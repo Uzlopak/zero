@@ -1,0 +1,28 @@
+#pragma once
+#include <vulkan/vulkan.h>
+#include <cstdint>
+#include <vector>
+
+namespace zero {
+class VkDeviceContext {
+ public:
+  VkDeviceContext();
+  ~VkDeviceContext();
+  VkDeviceContext(const VkDeviceContext&) = delete;
+  VkDeviceContext& operator=(const VkDeviceContext&) = delete;
+  VkInstance instance() const { return instance_; }
+  VkPhysicalDevice physical_device() const { return physical_; }
+  VkDevice device() const { return device_; }
+  VkQueue queue() const { return queue_; }
+  uint32_t queue_family() const { return queue_family_; }
+  uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags required) const;
+  VkPhysicalDeviceMemoryProperties memory_properties() const { return memory_props_; }
+  VkPhysicalDeviceProperties properties() const { return properties_; }
+  void submit_and_wait(VkCommandBuffer cmd);
+ private:
+  VkInstance instance_{}; VkPhysicalDevice physical_{}; VkDevice device_{}; VkQueue queue_{};
+  uint32_t queue_family_{}; VkPhysicalDeviceMemoryProperties memory_props_{};
+  VkPhysicalDeviceProperties properties_{};
+};
+}
+

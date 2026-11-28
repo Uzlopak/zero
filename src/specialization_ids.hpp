@@ -1,0 +1,6 @@
+#pragma once
+#define SPEC_ID_BATCH_M 0
+#define SPEC_ID_HIDDEN_DIM 1
+#define SPEC_ID_MOE_INTERMEDIATE_DIM 2
+#define SPEC_ID_NUM_EXPERTS 3
+
