@@ -1,6 +1,7 @@
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
 #include "moe_reference.hpp"
+#include "gguf.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -60,6 +61,7 @@ struct Runner {
   }
 };
 double pct(std::vector<double> v,double p){std::sort(v.begin(),v.end());size_t i=static_cast<size_t>(p*(v.size()-1));return v[i];}
+int validate_gguf_for_step1(const std::string& path){auto model=GgufFile::open(path,false);uint64_t hidden=0,intermediate=0,experts=0,topk=0;for(const auto& [key,value]:model.metadata()){if(key=="inkling2_loop.embedding_length")hidden=value.integer;if(key=="inkling2_loop.expert_feed_forward_length")intermediate=value.integer;if(key=="inkling2_loop.expert_count")experts=value.integer;if(key=="inkling2_loop.expert_used_count")topk=value.integer;}std::cout<<"gguf path="<<path<<" tensors="<<model.tensor_count()<<" hidden="<<hidden<<" intermediate="<<intermediate<<" experts="<<experts<<" top_k="<<topk<<"\n";for(const auto& t:model.tensors())if(t.name=="blk.0.ffn_gate_up_exps.weight"||t.name=="blk.0.ffn_down_exps.weight")std::cout<<"gguf tensor="<<t.name<<" type="<<gguf_type_name(t.type)<<" shape="<<t.shape[0]<<"x"<<t.shape[1]<<"x"<<t.shape[2]<<" offset="<<t.byte_offset<<" bytes="<<t.byte_size<<"\n";if(hidden!=2048||intermediate!=768||experts!=128||topk!=8)throw std::runtime_error("GGUF is incompatible with Step 1 pipeline: model uses 2304x1152 NVFP4 MoE tensors");return 0;}
 int active(uint32_t m){
   Runner r(m);const auto diag=r.pipe.diagnostics();std::cout<<"pipeline subgroup="<<diag.subgroup_size<<" registers="<<diag.registers<<" spills="<<diag.spills<<" fills="<<diag.fills<<" slm_bytes="<<diag.slm_bytes<<" stats_available="<<diag.available<<"\n";for(int i=0;i<2;++i)r.run(2);for(int i=0;i<5;++i)r.run(24);std::vector<double> t;for(int i=0;i<30;++i)t.push_back(r.run(24));
   const double med=pct(t,.5);const double p95=pct(t,.95);const double unique=8*2654208.0/med/1e6;const double effective=m*8*2654208.0/med/1e6;
@@ -68,4 +70,4 @@ int active(uint32_t m){
   std::cout<<"projected_48_layer_ms="<<med*48<<" projected_tokens_per_sec="<<(1000.0/(med*48))<<"\n";return med<.65?0:1;
 }
 }
-int main(int argc,char**argv){try{std::string mode=argc>1?argv[1]:"--bench-active";if(mode=="--bench-active")return active(4);if(mode=="--bench-suite"){for(uint32_t m:{1u,4u,8u})if(active(m)!=0)return 1;return 0;}std::cerr<<"usage: megakernel_bench --bench-active|--bench-suite\n";return 2;}catch(const std::exception&e){std::cerr<<"benchmark failure: "<<e.what()<<"\n";return 1;}}
+int main(int argc,char**argv){try{std::string mode=argc>1?argv[1]:"--bench-active";if(argc>2&&std::string(argv[2])=="--gguf"){if(argc<4){std::cerr<<"--gguf requires a path\n";return 2;}validate_gguf_for_step1(argv[3]);}if(mode=="--bench-active")return active(4);if(mode=="--bench-suite"){for(uint32_t m:{1u,4u,8u})if(active(m)!=0)return 1;return 0;}std::cerr<<"usage: megakernel_bench --bench-active|--bench-suite [--gguf FILE]\n";return 2;}catch(const std::exception&e){std::cerr<<"benchmark failure: "<<e.what()<<"\n";return 1;}}

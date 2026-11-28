@@ -34,13 +34,17 @@ VkDeviceContext::VkDeviceContext() {
   float priority = 1.0f; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
   qi.queueFamilyIndex=queue_family_; qi.queueCount=1; qi.pQueuePriorities=&priority;
   bool executable_properties = false;
+  bool external_memory_host = false;
   uint32_t extension_count = 0;
   vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, nullptr);
   std::vector<VkExtensionProperties> extensions(extension_count);
   vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, extensions.data());
-  for (const auto& extension : extensions)
+  for (const auto& extension : extensions) {
     if (std::string(extension.extensionName) == VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)
       executable_properties = true;
+    if (std::string(extension.extensionName) == VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)
+      external_memory_host = true;
+  }
 
   VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_features{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
@@ -63,12 +67,12 @@ VkDeviceContext::VkDeviceContext() {
   VkPhysicalDeviceFeatures features{};
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.pQueueCreateInfos=&qi; di.queueCreateInfoCount=1; di.pEnabledFeatures=&features;
   di.pNext = &executable_features;
-  const char* executable_extension = VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
-  if (executable_properties) {
-    di.enabledExtensionCount = 1;
-    di.ppEnabledExtensionNames = &executable_extension;
-  }
+  std::vector<const char*> enabled_extensions;
+  if (executable_properties) enabled_extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+  if (external_memory_host) enabled_extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+  if (!enabled_extensions.empty()) { di.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size()); di.ppEnabledExtensionNames = enabled_extensions.data(); }
   check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice");
+  external_memory_host_ = external_memory_host;
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_); vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
 }
 VkDeviceContext::~VkDeviceContext() { if (device_) { vkDeviceWaitIdle(device_); vkDestroyDevice(device_, nullptr); } if (instance_) vkDestroyInstance(instance_, nullptr); }

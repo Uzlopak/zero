@@ -18,11 +18,13 @@ class VkDeviceContext {
   uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags required) const;
   VkPhysicalDeviceMemoryProperties memory_properties() const { return memory_props_; }
   VkPhysicalDeviceProperties properties() const { return properties_; }
+  bool external_memory_host() const { return external_memory_host_; }
   void submit_and_wait(VkCommandBuffer cmd);
  private:
   VkInstance instance_{}; VkPhysicalDevice physical_{}; VkDevice device_{}; VkQueue queue_{};
   uint32_t queue_family_{}; VkPhysicalDeviceMemoryProperties memory_props_{};
   VkPhysicalDeviceProperties properties_{};
+  bool external_memory_host_{};
 };
 }
 

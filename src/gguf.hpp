@@ -1,0 +1,42 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace zero {
+enum class GgufType : uint32_t { F32=0, F16=1, Q6_K=14, Q8_0=8, Q4_K=12, BF16=30, NVFP4=40, Unknown=0xffffffffu };
+struct GgufMetadata { uint32_t type{}; std::string text; uint64_t integer{}; double real{}; bool boolean{}; };
+struct GgufTensor {
+  std::string name; std::vector<uint64_t> shape; GgufType type{GgufType::Unknown};
+  uint32_t raw_type{}; uint64_t relative_offset{}; uint64_t byte_offset{}; uint64_t byte_size{};
+};
+
+class GgufFile {
+ public:
+  GgufFile() = default;
+  ~GgufFile();
+  GgufFile(const GgufFile&) = delete; GgufFile& operator=(const GgufFile&) = delete;
+  GgufFile(GgufFile&&) noexcept; GgufFile& operator=(GgufFile&&) noexcept;
+  static GgufFile open(const std::string& path, bool populate = false);
+  uint32_t version() const { return version_; }
+  uint64_t tensor_count() const { return tensor_count_; }
+  uint64_t metadata_count() const { return metadata_count_; }
+  uint64_t alignment() const { return alignment_; }
+  uint64_t data_offset() const { return data_offset_; }
+  size_t mapped_size() const { return size_; }
+  size_t mapped_length() const;
+  const uint8_t* data() const { return static_cast<const uint8_t*>(mapping_); }
+  const std::unordered_map<std::string, GgufMetadata>& metadata() const { return metadata_; }
+  const std::vector<GgufTensor>& tensors() const { return tensors_; }
+ private:
+  void* mapping_{}; size_t size_{},map_length_{}; int fd_{-1}; uint32_t version_{}; uint64_t tensor_count_{},metadata_count_{},alignment_{32},data_offset_{};
+  std::unordered_map<std::string,GgufMetadata> metadata_; std::vector<GgufTensor> tensors_;
+};
+
+const char* gguf_type_name(GgufType type);
+bool run_gguf_tests();
+int inspect_gguf(const std::string& path);
+int benchmark_gguf(const std::string& path);
+}
