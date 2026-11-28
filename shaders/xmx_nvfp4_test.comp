@@ -1,0 +1,23 @@
+#version 460
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+
+layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
+layout(constant_id = 0) const uint SUBGROUP_SIZE = 16u;
+layout(std430, binding = 0) coherent readonly buffer InputA { float16_t values[]; } input_a;
+layout(std430, binding = 1) coherent readonly buffer InputB { float16_t values[]; } input_b;
+layout(std430, binding = 2) coherent writeonly buffer OutputC { float values[]; } output_c;
+
+void main() {
+    coopmat<float16_t, gl_ScopeSubgroup, 8, 16, gl_MatrixUseA> a;
+    coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB> b;
+    coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator> acc;
+    acc = coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>(0.0);
+    coopMatLoad(a, input_a.values, 0, 16, gl_CooperativeMatrixLayoutRowMajor);
+    coopMatLoad(b, input_b.values, 0, 8, gl_CooperativeMatrixLayoutRowMajor);
+    acc = coopMatMulAdd(a, b, acc);
+    coopMatStore(acc, output_c.values, 0, 8, gl_CooperativeMatrixLayoutRowMajor);
+}

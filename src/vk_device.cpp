@@ -41,10 +41,12 @@ const char* scope_name(VkScopeKHR scope) {
 }
 
 void report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
-                              bool extension_available) {
+                              bool extension_available, bool feature_supported) {
   std::cout << "cooperative_matrix extension="
             << (extension_available ? "available" : "unavailable") << '\n';
-  if (!extension_available) return;
+  std::cout << "cooperative_matrix feature="
+            << (feature_supported ? "supported" : "unavailable") << '\n';
+  if (!extension_available || !feature_supported) return;
   auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
       vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
   if (!query) {
@@ -119,21 +121,27 @@ VkDeviceContext::VkDeviceContext() {
     if (std::string(extension.extensionName) == VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME)
       cooperative_matrix = true;
   }
-  report_cooperative_matrix(instance_, physical_, cooperative_matrix);
+  const bool cooperative_extension = cooperative_matrix;
 
   VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_features{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+  VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative_features{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
   VkPhysicalDevice16BitStorageFeatures storage16{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES};
   VkPhysicalDeviceVulkanMemoryModelFeatures memory_model{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
+  cooperative_features.pNext = &executable_features;
   executable_features.pNext = &storage16;
   storage16.pNext = &memory_model;
   VkPhysicalDeviceFeatures2 available{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-  available.pNext = &executable_features;
+  available.pNext = &cooperative_features;
   vkGetPhysicalDeviceFeatures2(physical_, &available);
   executable_properties = executable_properties && executable_features.pipelineExecutableInfo;
+  cooperative_matrix = cooperative_matrix && cooperative_features.cooperativeMatrix;
   executable_features.pipelineExecutableInfo = executable_properties ? VK_TRUE : VK_FALSE;
+  cooperative_features.cooperativeMatrix = cooperative_matrix ? VK_TRUE : VK_FALSE;
+  report_cooperative_matrix(instance_, physical_, cooperative_extension, cooperative_matrix);
   if (!storage16.storageBuffer16BitAccess || !memory_model.vulkanMemoryModelDeviceScope)
     throw std::runtime_error("required 16-bit storage or Vulkan device memory model unavailable");
   storage16.storageBuffer16BitAccess = VK_TRUE;
@@ -141,10 +149,11 @@ VkDeviceContext::VkDeviceContext() {
   memory_model.vulkanMemoryModelDeviceScope = VK_TRUE;
   VkPhysicalDeviceFeatures features{};
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.pQueueCreateInfos=&qi; di.queueCreateInfoCount=1; di.pEnabledFeatures=&features;
-  di.pNext = &executable_features;
+  di.pNext = &cooperative_features;
   std::vector<const char*> enabled_extensions;
   if (executable_properties) enabled_extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
   if (external_memory_host) enabled_extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+  if (cooperative_matrix) enabled_extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
   if (!enabled_extensions.empty()) { di.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size()); di.ppEnabledExtensionNames = enabled_extensions.data(); }
   check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice");
   external_memory_host_ = external_memory_host;
