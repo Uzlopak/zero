@@ -60,6 +60,13 @@ void q4k_simd16_pair(uint w0, uint w1, uint w2, uint w3,
     value1 = fma(float(q1), eff_scale, eff_min);
 }
 
+void q4k_simd16_pair_uvec4(uint w0, uint w1, uint w2, uint w3,
+                           uvec4 qs_lo, uvec4 qs_hi, uint group, uint lane,
+                           out float value0, out float value1) {
+    q4k_simd16_pair(w0, w1, w2, w3, qs_lo[lane >> 2u], qs_hi[lane >> 2u],
+                    group, lane, value0, value1);
+}
+
 float q4k_dequant(const uint words[36], uint index) {
     // Group offsets are 32 values, while qs selects a nibble within a
     // 32-byte pair.  Hoist d*scale and -dmin*min before the inner K loop.
