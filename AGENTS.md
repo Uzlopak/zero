@@ -1,0 +1,35 @@
+# Repository instructions
+
+Use [task.md](task.md) for the active milestone, target hardware, implementation plan, and acceptance criteria.
+
+## Code and invariants
+
+- Keep each implementation file focused on one responsibility. Aim for roughly 60–180 lines where appropriate and keep small interfaces concise. Place `*_test.cpp` beside its C++ module in `src/`. Keep shader sources in `shaders/` and generated SPIR-V and executables in `build/`.
+- Keep the CPU reference independent of the GPU implementation. Share the production C++ modules, dispatch recording, queue submission, and mapped readback between the test and benchmark executables.
+- Document these four contracts in brief comments at the points of use. Omit comments that restate individual statements.
+  1. At the Q4_K decoder, explain block offsets, packed scale/min bits, nibble selection, and index units. At FP16 SLM packing, explain `channel / 2` as the word index and `channel & 1` as the half selector.
+  2. At packed SLM loads, record the subgroup lane-to-word mapping and the stride that keeps SIMD16 accesses contiguous across banks.
+  3. At the SwiGLU handoff, name the SSBO and barrier state. Explain how workgroup synchronization orders producer writes before device-scope publication and propagates the acquire to consumer lanes. Record the uniform abort condition.
+  4. Use the macros from `src/specialization_ids.hpp` for both the GLSL declarations and the host specialization entries in `src/vk_pipeline.cpp`. Refer to the shared header at both sites.
+
+## Build and tests
+
+Write the colocated tests first and use red–green–refactor. After building an implementation change, run the fast gates from the repository root.
+
+```sh
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Keep routine tests free of benchmark timing loops, warmups, and L2 eviction. Use [the milestone's benchmark commands](task.md#test-and-benchmark-commands) for performance acceptance. Collect profiler traces in separate runs. Use the same harness, fixtures, and timing settings for baseline and candidate comparisons.
+
+## Parallel implementation
+
+Agree on shared interfaces and the host–shader ABI before assigning work. Give each subagent exclusive ownership of its listed paths and start queued packages as slots free up. The orchestrator owns shared headers and the build definitions, coordinates interface changes, and serializes integrated GPU tests and benchmarks.
+
+## Git checkpoints
+
+When beginning an implementation that calls for Git checkpoints, initialize Git if the workspace has no repository. Create or extend `.gitignore` with `build/`, `*.spv`, `*.gguf`, and `*.bin`.
+
+The orchestrator creates the milestone commits specified in [task.md](task.md). Stage new milestone files by explicit path and use `git commit --only` with the milestone paths to preserve unrelated staged changes. Use the checkpoint that passed the required correctness and performance checks as the tuning baseline.

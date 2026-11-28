@@ -1,0 +1,175 @@
+# Zero-Copy LLM Inference Engine
+
+We are building a zero-copy LLM inference engine from scratch in C++20, without ggml or llama.cpp. The end-to-end goal is **60+ tokens/sec** on `Inkling-2-Mini-UD-Q4_K_XL.gguf`, which uses the `inkling2_loop` architecture with a 128 × 1.8B sparse MoE, Top-8 routing, a 3× looped core, and DSpark speculative verification.
+
+This is my third attempt. The previous two started with separate, unfused kernels and never reached a single-dispatch Megakernel. Step 1 starts with **one persistent Megakernel and exactly one `vkCmdDispatch` per transformer MoE layer**. Defer the GGUF parser, tokenizer, and any unfused baseline until after this milestone.
+
+Follow the [repository instructions](AGENTS.md) for implementation, validation, and Git workflow.
+
+## Target hardware and Linux stack
+
+| Component | Specification |
+| --- | --- |
+| CPU/SoC | Intel Core Ultra 7 265H (Arrow Lake-H) |
+| GPU | Intel Arc 140T (Intel(R) Graphics (ARL), `vendorID = 0x8086`, `deviceID = 0x7d51`), Xe-LPG+, 8 Xe Cores, 64 XVEs, 128 XMX Engines, 8 MiB L2 cache |
+| Memory | 32 GB unified RAM, dual-channel DDR5-5600, 89.6 GB/s theoretical peak bandwidth |
+| OS and driver | Linux kernel 7.3.4, Xe KMD, Mesa 26.0.8 (ANV), Vulkan 1.4.335 |
+
+## Step 1 — Single-dispatch MoE benchmark
+
+Run one complete MoE layer pass in **under 0.65 ms** for `M = 4` DSpark verification tokens, `hidden = 2048`, `moe_intermediate = 768`, 128 experts, Top-8 routing, and `Q4_K` weights. Supply the real model tensors as pre-extracted raw fixtures so the benchmark can run before the GGUF parser exists.
+
+In `--bench-suite`, report minimum, median, and p95 layer latency and the bandwidth metrics below. Use the measured `M = 4` layer latency and an assumed 48 logical layers to project against the **under 31 ms** goal. Verify the executed layer count during GGUF integration. Report projected throughput against **65+ tokens/sec** and state the assumed number of tokens emitted per verification pass.
+
+### Weight traffic and the DRAM budget
+
+An expert stores `3 × 2048 × 768 × (144 / 256) = 2,654,208` weight bytes, or 2.654 MB (2.531 MiB). At `M = 4` there are 32 token–expert pairs. For each fixture and batch size, count distinct experts `U` across all Top-8 selections in one layer dispatch during untimed validation. Keep routing fixed for the timed repetitions and report `U` once per row. Each `M = 1`, `4`, or `8` case in the suite has its own count. For example, 25 distinct experts represent 66.36 MB (63.28 MiB) of packed weights and about **0.741 ms** if every weight is read once from DRAM at 89.6 GB/s. The **0.65 ms** target allows at most 58.24 MB of DRAM traffic at peak, so that example needs at least 8.12 MB of weight traffic to be served without a DRAM read even before other traffic.
+
+Report `U × 2,654,208 / elapsed_seconds` as modeled unique-expert weight bandwidth and `M × 8 × 2,654,208 / elapsed_seconds` as effective token–expert bandwidth, converted to decimal GB/s. The second counts weight reuse across tokens. Report measured DRAM bandwidth and its share of the 89.6 GB/s peak when counters are available. A comparison of the two modeled rates quantifies token reuse, while attributing traffic to L2 requires counter evidence.
+
+### Batch-size specialization and spill diagnostics
+
+Expose `BATCH_M` as `layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;` using the shared specialization ID header. Create pipelines for the batch sizes used by the selected mode from the same SPIR-V module before timing. In `--bench-suite`, compare the supported values among `1`, `4`, and `8` using the same model weights, the first `M` tokens from one fixed fixture, and the same warmup and cache-eviction procedure. Report latency per layer, latency per input token, and the number of distinct routed experts for each value. `M = 4` is the primary DSpark acceptance case. [Khronos specialization constants guide](https://docs.vulkan.org/guide/latest/mapping_data_to_shaders.html#specialization-constants)
+
+Check register use, spill and fill counts, scratch bytes, and workgroup shared memory for each pipeline in a separate diagnostic run. Use `VK_KHR_pipeline_executable_properties` with `VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR` when available, or inspect the ANV compute shader assembly with `INTEL_DEBUG=cs`. Use compiler evidence to confirm spills, since batch size also changes SLM use and expert reuse. [Vulkan pipeline executable statistics](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineExecutableStatisticsKHR.html) · [Mesa Intel debugging options](https://docs.mesa3d.org/envvars.html#intel-debug)
+
+### Resident workgroup grid
+
+Request `subgroupSize = 16` via `VkPipelineShaderStageRequiredSubgroupSizeCreateInfo` and pass matrix dimensions through SPIR-V specialization constants with distinct IDs. Check the total per-workgroup shared memory against the device's `maxComputeSharedMemorySize` before creating each pipeline. Include routing and reduction storage in that total. [Vulkan compute shared memory limit](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceLimits.html)
+
+Cap the grid at `min(64, num_subslices * floor(slm_per_subslice_bytes / allocated_slm_per_workgroup_bytes))`. Use the physical SLM budget per subslice and the compiled workgroup allocation, including padding and hardware allocation granularity. With 8 subslices and a 64 KiB budget per subslice, allocations of exactly 16 KiB and 32 KiB give SLM-only ceilings of 32 and 16 workgroups, respectively. Account for register usage, subgroup count, and workgroup slots before selecting the grid. Report the actual grid for each batch size. [Intel Shared Local Memory guide](https://www.intel.com/content/www/us/en/docs/oneapi/optimization-guide-gpu/2025-0/shared-local-memory.html)
+
+Report the compiler's shared-memory byte count and the rounded hardware allocation separately. Mesa's pre-Xe2 Intel allocation rounds a 17–18 KiB workgroup to 32 KiB. At a 64 KiB budget per subslice, that is two workgroups per subslice and an SLM-only ceiling of 16 across eight subslices. Use the rounded allocation for grid sizing and the `M = 4` hardware gate. [Mesa Intel SLM allocation source](https://sources.debian.org/src/mesa/25.0.7-2%2Bdeb13u1/src/intel/common/intel_compute_slm.c/#L55)
+
+Start each supported specialization at **two workgroups** with the bounded Stage 3 barrier. Before trying a larger grid, require **100 consecutive successful stress dispatches** at two workgroups on the same shader build, specialization, and target stack. Then try larger grids within the resource bounds and verify each with an untimed correctness check. This is an empirical check of progress. Apply the bounded barrier at every grid size. [Vulkan shader scopes](https://docs.vulkan.org/spec/latest/chapters/shaders.html) · [Khronos workgroup forward-progress discussion](https://github.com/KhronosGroup/Vulkan-Docs/issues/2233)
+
+On a barrier abort, report the attempted grid and discard any in-progress timing series. For unpinned runs, fall back to the last passing smaller grid and start a fresh warmup before measuring again. Fail the case if two workgroups abort. Report the grid used for accepted timing. Skip and report any specialization that exceeds the per-workgroup memory limit or has a resource ceiling below two workgroups.
+
+### Stage 1 — RMSNorm and Top-8 routing
+
+Each workgroup independently computes FP32 `RMSNorm(x)`, Top-8 expert selection, and softmax weights for all `BATCH_M` tokens. Use the FP32 normalized values for routing. Store the projection activations as `shared uint x_norm_packed[BATCH_M][1024]` with `packHalf2x16` and read them as FP32 with `unpackHalf2x16`. The packed activation array uses **4 KiB (`M = 1`), 16 KiB (`M = 4`), or 32 KiB (`M = 8`)** per workgroup. Keep routing data local so projections can start without a grid barrier. [GLSL packing and unpacking functions](https://docs.vulkan.org/glsl/latest/chapters/builtinfunctions.html)
+
+#### SLM access and subgroup reductions
+
+- **Subgroup reductions.** Accumulate RMSNorm sums of squares and projection dot products in FP32 registers, then use `subgroupAdd()` wherever a sum spans lanes. Keep the reduction converged and contribute zero for masked elements. If a sum spans multiple subgroups, use `subgroupElect()` to store one partial per subgroup in SLM and synchronize the workgroup before combining the partials. Include that storage in the occupancy calculation. Check compute-stage support for `VK_SUBGROUP_FEATURE_ARITHMETIC_BIT` and enable `GL_KHR_shader_subgroup_basic` and `GL_KHR_shader_subgroup_arithmetic` in GLSL. [GLSL subgroup operations](https://docs.vulkan.org/glslext/latest/glslext/khr/GL_KHR_shader_subgroup.html) · [Vulkan subgroup support](https://docs.vulkan.org/guide/latest/subgroups.html)
+- **Contiguous packed loads.** In Stage 2, start with `x_norm_packed[m][k_base + gl_SubgroupInvocationID]` so SIMD16 lanes read consecutive 32-bit words. Avoid lane-to-lane strides of 16 or 32 words, which map to one bank under Intel's documented 16-bank, 4-byte model. For four words per lane, `k_base + lane + 16 * j` for `j = 0..3` keeps each scalar load contiguous across lanes. Treat a `uvec4` per lane as a tuning candidate. Inspect ANV's generated loads and compare timing and register usage before adopting it. Stage 3 reads its FP16 SwiGLU input directly from the SSBO. Apply the same layout to any SLM reads needed for its reductions. [Intel SLM bank-conflict guide](https://www.intel.com/content/www/us/en/docs/oneapi/optimization-guide-gpu/2025-2/shared-local-memory.html)
+
+### Stage 2 — Fused Q4_K Gate, Up, and SwiGLU
+
+Workgroups claim `(expert_group, output_tile)` work items through `atomicAdd(global_work_counter, 1)`. Group tokens by active expert and reuse each loaded `Q4_K` weight tile across the routed tokens with register blocking specialized for `BATCH_M`.
+
+#### Data movement and L2 residency
+
+- **Direct CPU/GPU access.** Allocate each Step 1 buffer for weights, inputs, outputs, and scratch from a memory type with `HOST_VISIBLE | HOST_COHERENT | DEVICE_LOCAL` that matches the buffer's `memoryTypeBits`. Load fixtures directly into the mapped final buffers. After dispatch, record `vkCmdPipelineBarrier2` for the mapped readback ranges with source `VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT` / `VK_ACCESS_2_SHADER_WRITE_BIT` and destination `VK_PIPELINE_STAGE_2_HOST_BIT` / `VK_ACCESS_2_HOST_READ_BIT`. Submit with a fence and wait for completion before reading the mapped outputs. Use zero staging buffers and zero `vkCmdCopyBuffer` calls. Report an unavailable compatible memory type as unsupported. [Vulkan unified memory guide](https://docs.vulkan.org/guide/latest/memory_allocation.html#transfer) · [Vulkan host readback synchronization](https://docs.vulkan.org/guide/latest/synchronization_examples.html#cpu-read-back-of-data-written-by-a-compute-shader)
+- **Register fusion.** Keep normalized projection inputs in SLM. Accumulate Gate and Up in FP32 registers in the same inner loop, using the same activation load for both. Compute `silu(gate) * up` in registers and store the fused result as the first projection output. Omit separate Gate and Up buffers.
+- **FP16 SwiGLU handoff.** Store `BATCH_M × 8 × 768` SwiGLU values in a tightly packed `std430` `float16_t` SSBO. This is the only intermediate tensor shared between Stages 2 and 3, at **12 KiB (`M = 1`), 48 KiB (`M = 4`), or 96 KiB (`M = 8`)**. Enable `storageBuffer16BitAccess` and use `GL_EXT_shader_16bit_storage`. Read the handoff immediately after the Stage 3 acquire and convert to FP32 for Down accumulation. Aim to keep the handoff in the Arc 140T's 8 MiB L2 and report cache and DRAM counter evidence when available. [Vulkan 16-bit storage feature](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevice16BitStorageFeatures.html) · [GLSL 16-bit storage](https://github.com/KhronosGroup/GLSL/blob/main/extensions/ext/GL_EXT_shader_16bit_storage.txt)
+
+#### Q4_K weight layout for Gate, Up, and Down
+
+Each little-endian `block_q4_K` stores 256 weights in **144 bytes**. Read the packed block directly with aligned 32-bit or vector loads in GLSL and dequantize into FP32 inside the projection. [Reference `block_q4_K` definition](https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-common.h)
+
+| Byte offset | Field | Encoding |
+| ---: | --- | --- |
+| 0 | `uint16_t d` | Binary16 scale for the eight group scales |
+| 2 | `uint16_t dmin` | Binary16 scale for the eight group minima |
+| 4 | `uint8_t scales[12]` | Eight 6-bit scales and eight 6-bit minima |
+| 16 | `uint8_t qs[128]` | Packed 4-bit weight values |
+
+For group `g` in `0..7` and index `i` in `0..31`, read `qs[(g / 2) * 32 + i]`. Take the low nibble for even groups and the high nibble for odd groups. Decode the group scale and minimum from `scales` using the following bit layout. The reconstructed weight is `(d * scale) * q - (dmin * min)`. [Reference Q4_K decoder](https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-quants.c)
+
+| Group | `scale` | `min` |
+| --- | --- | --- |
+| `g < 4` | `scales[g] & 63` | `scales[g + 4] & 63` |
+| `g >= 4` | `(scales[g + 4] & 15) \| ((scales[g - 4] >> 6) << 4)` | `(scales[g + 4] >> 4) \| ((scales[g] >> 6) << 4)` |
+
+**Worked scale/min test vector.** Test `scales = {0x45, 0x8A, 0xC3, 0x0F, 0x12, 0x23, 0x34, 0x3F, 0xA1, 0xB2, 0xC3, 0xD4}` in both the CPU and GPU decoder checks. In group order `0..7`, require scales `{5, 10, 3, 15, 17, 34, 51, 4}` and minima `{18, 35, 52, 63, 10, 11, 12, 13}`. For `g = 6`, the high two minimum bits come from `0x34 >> 6 = 0`, so the minimum is `12`.
+
+**FP16 accuracy.** Under round-to-nearest in the normal binary16 range, a storage conversion has relative unit roundoff `2^-11`. For a Down dot product with weights `w_i` and activation errors `delta_i`, the absolute contribution is bounded by `sum_i(abs(w_i) * abs(delta_i))`. The first FP16 handoff also propagates through Gate, Up, and SwiGLU. Keep the measured `max_abs_err < 1e-2` gate against the independent FP32 reference for both storage conversions combined. [Floating-point error model](https://www.cambridge.org/core/services/aop-cambridge-core/content/view/43CA701BA29251B5790C653E66F46197/S0962492922000022a.pdf/div-class-title-mixed-precision-algorithms-in-numerical-linear-algebra-div.pdf)
+
+##### Xe ISA and register usage
+
+- **32-bit indices in the inner K loops.** Use `uint` element indices relative to the bound SSBO range, in `uint` or `uvec4` units for packed weights. Check index and stride arithmetic for overflow. Keep file and descriptor byte offsets in 64-bit host types such as `VkDeviceSize`. Bind aligned tensor ranges within `maxStorageBufferRange`, with descriptor offsets respecting `minStorageBufferOffsetAlignment`. [Vulkan descriptor buffer offsets](https://docs.vulkan.org/refpages/latest/refpages/source/VkDescriptorBufferInfo.html) · [Vulkan storage buffer limits](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceLimits.html)
+- **Hoisted Q4_K coefficients.** Before the inner loop for each 32-weight group, compute FP32 `eff_scale = d * float(scale)` and `eff_min = -dmin * float(min)`. Reuse the coefficients and reconstruct each weight with `fma(float(q), eff_scale, eff_min)` in registers. [GLSL `fma`](https://docs.vulkan.org/glsl/latest/chapters/builtinfunctions.html#fma)
+
+In the separate `INTEL_DEBUG=cs` diagnostic run, inspect the generated K loops for multiply-add fusion, loop-carried address arithmetic, and scratch traffic. Record what ANV emits on the Arc 140T. [Mesa Intel debugging options](https://docs.mesa3d.org/envvars.html#intel-debug)
+
+### Stage 3 — Grid barrier and fused Q4_K Down projection
+
+Enable `vulkanMemoryModel` and `vulkanMemoryModelDeviceScope`. Use `GL_KHR_memory_scope_semantics` to express device-scope acquire-release updates and acquire loads on the barrier state, with buffer availability and visibility semantics. Synchronize all producer lanes' SwiGLU buffer writes within each workgroup before publishing arrival, and propagate the acquire to all consumer lanes before buffer reads. [Vulkan memory model](https://docs.vulkan.org/spec/latest/appendices/memorymodel.html) · [GLSL memory scopes and barrier semantics](https://github.com/KhronosGroup/GLSL/blob/main/extensions/khr/GL_KHR_memory_scope_semantics.txt)
+
+Keep the arrival count and terminal state in one atomic word per dispatch. The last arrival transitions it to ready. A workgroup that exhausts its finite polling budget attempts to transition it to aborted. Make the two terminal states mutually exclusive and have all lanes in each workgroup branch uniformly on the observed state. After a ready state, claim Down-projection tiles, dequantize `Q4_K` weights, and accumulate the Top-8 weighted outputs into `y[BATCH_M][2048]` in the same dispatch. On abort, exit before Down projection and have the host discard the output and timing sample.
+
+### Test-driven development and regression gates
+
+Require all four fast gates to pass before accepting a benchmark or shader change. Run `engine_tests` to execute the gates serially in one process and reuse the Vulkan context. Use `engine_tests <gate>` to run a named gate in isolation. Return nonzero on failure and print the failing test module and case, plus the relevant fixture, batch size, or metric.
+
+1. **`q4k_decode` — Exact packed decode.** In `q4k_codec_test.cpp`, verify the CPU decoder against known integer fields in fixed patterns. Compile a test-only shader variant from `moe_megakernel.comp` that calls the same `q4k_dequant.glsl` helpers as the Megakernel. Before multiplying any matrix, check a multi-block fixture containing a real 144-byte `block_q4_K` and fixed patterns covering all eight groups, low and high nibbles, and the split scale/min bits for `g >= 4`. Require exact integer matches for the decoded nibbles, scales, and minima. Compare every reconstructed finite FP32 weight with the independent CPU decoder using `max_abs_err < 1e-5`.
+2. **`fixtures` — Deterministic full-layer checks.** Use `moe_reference_test.cpp` to verify the CPU reference with known RMSNorm, Top-8 softmax, and single-hot routing results. In `moe_megakernel_test.cpp`, run the three fixed fixture types once per supported batch size among `M = 1`, `4`, and `8`. Compare finite outputs to the independent FP32 CPU reference with `max_abs_err < 1e-2`.
+   - **Zero input and canaries.** Prefill the output with quiet NaNs and surround it with fixed guard words. Require every output to be overwritten with zero and both guards to retain their original bits.
+   - **Single-hot expert.** Use fixed router weights and inputs that produce a weight of 1.0 for a known nonzero expert index and zero for every other expert. Verify the selected expert's contribution and offset with distinguishable expert weights.
+   - **Asymmetric tokens.** Use distinct tokens within each multi-token batch, including four distinct tokens at `M = 4`, with both shared and distinct routed experts. Verify each token's output at its original index.
+3. **`barrier_stress` — Consecutive dispatches.** Use two workgroups and alternate fixed fixtures with different expected outputs. The fast `M = 4` gate queues **10 dispatches**. Use **100** for `engine_tests barrier_stress --iterations 100` and for the untimed preflight of each specialization before grid escalation. Run without host waits, cache eviction, or clearing the reused tensor scratch. Give each dispatch fresh work counters, a fresh barrier state, and a distinct output slot. Synchronize reuse of the shared scratch between dispatches. After completion, check every result for successful barrier completion, finite output, and `max_abs_err < 1e-2` against its CPU reference. Fail on any abort or timeout. [Vulkan compute synchronization](https://docs.vulkan.org/guide/latest/synchronization_examples.html#compute-to-compute-dependencies)
+4. **`hardware` — Hardware limits.** Use `vk_device_test.cpp` to check Arc 140T selection, compute-queue support, and the compatible unified memory type. In `vk_buffer_test.cpp`, check mapping and alignment, then reuse one mapped output buffer across four dispatches of the existing decoder test shader. Vary a known output word and check that the host reads its new value at the same offset after each dispatch through the shared barrier and fence path. In `vk_pipeline_test.cpp`, verify the actual compute subgroup size is 16 and require zero spills and fills for each supported batch size. Fail if the `M = 4` rounded hardware SLM allocation used for grid sizing exceeds **32,768 bytes**. Use `VK_KHR_pipeline_executable_properties` or equivalent ANV diagnostics, and fail with a diagnostic if a required value cannot be verified. Verify the production shader's emitted `SpecId` mapping against `src/specialization_ids.hpp` at build time or in this gate. [Vulkan pipeline executable statistics](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetPipelineExecutableStatisticsKHR.html) · [Vulkan pipeline executable properties](https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineExecutablePropertiesKHR.html)
+
+#### Test and benchmark commands
+
+- **`engine_tests`** uses small fixed fixtures. Target **under 250 ms** for total process wall-clock time on a warm ANV shader cache, including startup and pipeline creation. When characterizing startup, report cold-cache process time separately. Report gate execution time excluding pipeline compilation. CTest pass/fail follows the four gates, and runtimes are diagnostic. [Mesa shader cache configuration](https://docs.mesa3d.org/envvars.html#mesa-shader-cache-dir)
+- **`megakernel_bench --bench-active`** measures only the real-weight `M = 4` DSpark acceptance case. After the untimed grid preflight, use **5 warmups and 30 timed runs** with L2 eviction. Print median layer latency and the bandwidth metrics above. Fail on a numerical error, when grid fallback produces no valid timing series, or when the median meets or exceeds **0.65 ms** or a tighter configured budget. Target wall-clock runtime is **under 200 ms**.
+- **`megakernel_bench --bench-suite`** runs only on explicit request. Use the same untimed grid preflight per specialization and measure the full `M = 1`, `4`, and `8` matrix across the configured shapes with **20 warmups and 100 timed runs per case**. Report the full latency and bandwidth table and apply the same `M = 4` acceptance limit. The standalone 100-dispatch `engine_tests` command can be used to reproduce the `M = 4` two-workgroup preflight.
+
+In both benchmark modes, use a cache-eviction buffer larger than 16 MiB before each timed dispatch, outside the timestamp interval. Time only the single layer dispatch with `VK_QUERY_TYPE_TIMESTAMP` and `timestampPeriod`. Include `grid_workgroups` and `U` in every benchmark row. Report total wall-clock runtime and grid preflight time separately from the Vulkan timestamp measurements.
+
+For the first Step 1 acceptance run, `--bench-active` selects a qualified grid using the preflight above. For comparisons with that accepted baseline, invoke both revisions with `--bench-active --grid-workgroups N`, where `N` is the baseline's recorded grid. Run the two-workgroup preflight and qualify the requested grid before timing. Fail the comparison on an abort, grid mismatch, or unavailable pinned grid, and report the requested and actual sizes. Report speedups only for matching grids.
+
+### Step 1 deliverables
+
+Deliver the Megakernel and FP32 CPU reference, the two Linux executables `megakernel_bench` and `engine_tests`, and the CMake build. Check each supported batch size against the FP32 layer reference before timing it.
+
+#### Modular repository layout with colocated tests
+
+- `CMakeLists.txt` links both executables to one internal CMake library for the production modules. Build `engine_tests` from the six `*_test.cpp` files and register the binary with `enable_testing()` and `add_test()`. Compile both shader variants with `glslc` or `glslangValidator`, passing the source `shaders/` and `src/` directories with `-I`. List both shared includes as build dependencies of both variants. [CMake `add_test`](https://cmake.org/cmake/help/latest/command/add_test.html)
+- `shaders/q4k_dequant.glsl` contains the 144-byte `block_q4_K` bit-unpacking and dequantization helpers shared by the Megakernel and the decoder test.
+- `shaders/moe_megakernel.comp` contains the persistent single-dispatch Stages 1–3 and the test-only decoder path. Include `q4k_dequant.glsl` and `specialization_ids.hpp` with `GL_GOOGLE_include_directive`. Both executables use the same layer SPIR-V, and Xe-Forge shader trials edit this entry file.
+- `src/specialization_ids.hpp` is a preprocessor-only header shared by C++ and GLSL. Define `SPEC_ID_BATCH_M = 0`, `SPEC_ID_HIDDEN_DIM = 1`, `SPEC_ID_MOE_INTERMEDIATE_DIM = 2`, and `SPEC_ID_NUM_EXPERTS = 3` as plain integer macros.
+- `src/vk_device.hpp` and `src/vk_device.cpp` handle Vulkan 1.4 setup, `VK_EXT_memory_budget`, and the compute queue. Select the Arc 140T using `vendorID == 0x8086` and `deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU`, excluding llvmpipe. Put the device and memory selection checks in `src/vk_device_test.cpp`.
+- `src/vk_buffer.hpp` and `src/vk_buffer.cpp` handle `HOST_VISIBLE | HOST_COHERENT | DEVICE_LOCAL` buffers, mapped access, and the cache-eviction helper using a buffer larger than 16 MiB. `src/vk_buffer_test.cpp` verifies direct mapping and alignment.
+- `src/vk_pipeline.hpp` and `src/vk_pipeline.cpp` handle SPIR-V loading, specialization, SIMD16 control, dispatch recording, and `VK_KHR_pipeline_executable_properties` diagnostics. `src/vk_pipeline_test.cpp` verifies subgroup size, spills and fills, and the `M = 4` SLM limit.
+- `src/q4k_codec.hpp` and `src/q4k_codec.cpp` define the 144-byte `block_q4_K` layout and independent CPU decoder. `src/q4k_codec_test.cpp` verifies the CPU decoder and GPU unpacking for all eight groups.
+- `src/moe_reference.hpp` and `src/moe_reference.cpp` provide deterministic fixtures and the FP32 MoE reference. `src/moe_reference_test.cpp` checks RMSNorm, Top-8 softmax, and single-hot routing.
+- `src/moe_megakernel_test.cpp` owns the `engine_tests` entry point, end-to-end GPU accuracy checks, and the barrier stress test.
+- `src/bench_main.cpp` owns argument parsing, `--bench-active`, `--bench-suite`, and Vulkan timestamp collection. It calls the shared cache-eviction helper during benchmark runs.
+
+### Parallel Step 1 implementation
+
+1. **Define the interfaces.** The orchestrator writes `src/vk_device.hpp`, `src/vk_buffer.hpp`, `src/vk_pipeline.hpp`, `src/q4k_codec.hpp`, `src/moe_reference.hpp`, `src/specialization_ids.hpp`, and the initial `CMakeLists.txt` before assigning work. Agree on descriptor bindings, buffer layouts, push constants, specialization IDs, per-dispatch state, and test entry signatures.
+2. **Assign disjoint file ownership.** Assign each work package to a subagent following the [parallel implementation rules](AGENTS.md#parallel-implementation).
+
+   | Work package | Owned files |
+   | --- | --- |
+   | Vulkan device and buffers | `src/vk_device.cpp`, `src/vk_device_test.cpp`, `src/vk_buffer.cpp`, `src/vk_buffer_test.cpp` |
+   | Pipeline and diagnostics | `src/vk_pipeline.cpp`, `src/vk_pipeline_test.cpp` |
+   | Q4_K codec and CPU reference | `src/q4k_codec.cpp`, `src/q4k_codec_test.cpp`, `src/moe_reference.cpp`, `src/moe_reference_test.cpp` |
+   | GLSL decoder and Megakernel | `shaders/q4k_dequant.glsl`, `shaders/moe_megakernel.comp` |
+
+3. **Integrate and verify.** The orchestrator owns `src/moe_megakernel_test.cpp` and `src/bench_main.cpp`. After integration, run the [build and test commands](AGENTS.md#build-and-tests), followed by `./build/megakernel_bench --bench-active`. Resolve build, SPIR-V, and correctness failures. Report the four gate results and the active benchmark row against the 0.65 ms target.
+
+4. **Git checkpoints.** Prepare the repository before Phase 1 and follow the [Git checkpoint rules](AGENTS.md#git-checkpoints).
+
+   - `chore(step1): add shared interfaces and CMake build` after reviewing the shared interfaces and initial build definitions. Include `.gitignore` in this checkpoint.
+   - `feat(step1): implement Vulkan, Q4_K, and shader modules` after all four subagents finish and the orchestrator reviews their changes and module checks.
+   - `feat(step1): pass all 4 TDD gates and M=4 active benchmark` after CTest and `--bench-active` first succeed. Record the commit hash, accepted fixture, and measured `grid_workgroups` as the Xe-Forge baseline.
+
+### Local profiling and benchmark tools
+
+- **Xe-Forge** (`/home/aras/.local/bin/xe-forge`, `/home/aras/.local/bin/xe-forge-skill`). Use the accepted Step 1 checkpoint and restrict shader trials to `shaders/moe_megakernel.comp`. The `xe-forge-skill benchmark --external-benchmark` adapter runs `engine_tests` on each candidate SPIR-V build, then compares both revisions using the pinned-grid `--bench-active` command above. A failed gate or active benchmark returns a nonzero exit code and its diagnostic. [Installed Xe-Forge benchmark documentation](/home/aras/opt/xe-forge/docs/KERNEL.md:155)
+- **Intel VTune Profiler** (`/opt/intel/oneapi/vtune/latest/bin64/vtune`, verified as 2026.6). Use Hotspots to investigate CPU time in command recording, queue submission, and benchmark setup when host overhead matters. [Intel VTune Hotspots documentation](https://www.intel.com/content/www/us/en/docs/vtune-profiler/user-guide/2026-0/basic-hotspots-analysis.html)
+- **Unitrace** (`/home/aras/.local/bin/unitrace`, the Arc 140T wrapper for `/home/aras/.local/opt/unitrace-arc140t/bin/unitrace`). This build's API and per-kernel tracing target Level Zero. For Vulkan, `--chrome-kmd-logging` can provide a separate Xe kernel-driver trace if a suitable `bpftrace` script and tracing privileges are available. [Unitrace kernel-driver tracing documentation](https://github.com/intel/pti-gpu/blob/master/tools/unitrace/README.md#trace-operating-system-kernel-andor-device-driver-activities-linux)
+- **Intel GTPin 5.0.0** (`/home/aras/opt/gtpin-5.0.0/Profilers/Bin/gtpin`). Intel lists Vulkan support. Treat instruction and basic-block profiling as experimental on Mesa ANV until a test shows GTPin capturing the actual Vulkan compute shader on this Arc 140T. [Intel GTPin supported platforms](https://software.intel.com/sites/landingpage/gtpin/introduction.html#supported-platforms)
+
+## After Step 1 — Zero-copy model integration
+
+Add `src/gguf.hpp`, `src/gguf.cpp`, and `src/gguf_test.cpp` for the GGUF v3 parser and tests. Include the loader in the internal library and its tests in `engine_tests`. The tensor inspector covers the header, `inkling2_loop.*` metadata, and tensor table. Print the shapes, offsets, and quantization types (`Q4_K`, `Q6_K`, `Q8_0`, `F16`) for Layer 0 and Layer 6 (loop start).
+
+Map `Inkling-2-Mini-UD-Q4_K_XL.gguf` with `mmap` (`MAP_PRIVATE | MAP_POPULATE`) and `madvise(MADV_HUGEPAGE)`. Use `VK_EXT_external_memory_host` with `VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT` to import an aligned range covering the tensors with zero `memcpy`. Report `minImportedHostPointerAlignment`, check the import address and size, and intersect the memory type masks from `vkGetMemoryHostPointerPropertiesEXT` and the buffer requirements. Preserve tensor offsets within the imported range and keep the mapping alive until the Vulkan memory is released. [Vulkan host memory import](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_external_memory_host.html)
+
+If needed, retry with an aligned file mapping covering the required tensor range. If the range cannot be imported with valid alignment, size, and a compatible memory type, report zero-copy import as unsupported for the file and device, including the failed requirement. Keep this path copy-free.
