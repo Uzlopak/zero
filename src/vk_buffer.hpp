@@ -2,6 +2,7 @@
 #include "vk_device.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace zero {
 class Buffer {
@@ -30,8 +31,11 @@ class HostImportedBuffer {
   VkBuffer handle() const { return buffer_; }
   VkDeviceSize size() const { return size_; }
   VkDeviceSize min_alignment() const { return min_alignment_; }
+  bool imported() const { return imported_; }
+  const std::string& fallback_reason() const { return fallback_reason_; }
  private:
-  VkDeviceContext* ctx_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; VkDeviceSize size_{}; VkDeviceSize min_alignment_{};
+  VkDeviceContext* ctx_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; void* mapped_{};
+  VkDeviceSize size_{}; VkDeviceSize min_alignment_{}; bool imported_{}; std::string fallback_reason_;
 };
 }
 

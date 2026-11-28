@@ -8,11 +8,13 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #include "specialization_ids.hpp"
 #include "q4k_dequant.glsl"
+#include "nvfp4_dequant.glsl"
 layout(local_size_x=128,local_size_y=1,local_size_z=1) in;
 layout(constant_id=SPEC_ID_BATCH_M) const uint BATCH_M=4u;
 layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM=2048u;
 layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint MOE_INTERMEDIATE_DIM=768u;
 layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint NUM_EXPERTS=128u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint WEIGHT_FORMAT=0u;
 // ABI order matches DescriptorBinding: input, norm, router, gate, up, down, handoff, output, state, routing.
 layout(std430,binding=0) readonly buffer InputX{float v[];} input_x;
 layout(std430,binding=1) readonly buffer NormW{float v[];} norm_w;
@@ -24,7 +26,9 @@ layout(std430,binding=6) buffer Handoff{float16_t v[];} handoff;
 layout(std430,binding=7) buffer OutputY{float v[];} output_y;
 layout(std430,binding=8) coherent buffer State{uint v[];} state;
 layout(std430,binding=9) buffer Routing{uint v[];} routing;
-shared uint x_norm_packed[BATCH_M][1024];
+layout(std430,binding=10) readonly buffer GateUpScale{float v[];} gate_up_scale;
+layout(std430,binding=11) readonly buffer DownScale{float v[];} down_scale;
+shared uint x_norm_packed[BATCH_M][(HIDDEN_DIM + 1u) / 2u];
 shared float s_partial[8];
 shared float s_logits[128];
 shared uint route_expert[BATCH_M][8];
@@ -50,7 +54,7 @@ void route_all(){
     float sq=0.0;for(uint k=tid;k<HIDDEN_DIM;k+=128u){float x=input_x.v[t*HIDDEN_DIM+k];sq+=x*x;}
     float sg=subgroupAdd(sq);if(gl_SubgroupInvocationID==0u)s_partial[gl_SubgroupID]=sg;barrier();
     float total=0.0;for(uint s=0u;s<8u;++s)total+=s_partial[s];float inv=inversesqrt(total/float(HIDDEN_DIM)+1e-6);
-    for(uint word=tid;word<1024u;word+=128u){uint k=word*2u;x_norm_packed[t][word]=packHalf2x16(vec2(input_x.v[t*HIDDEN_DIM+k]*inv*norm_w.v[k],input_x.v[t*HIDDEN_DIM+k+1u]*inv*norm_w.v[k+1u]));}
+    for(uint word=tid;word<(HIDDEN_DIM+1u)/2u;word+=128u){uint k=word*2u;float x0=input_x.v[t*HIDDEN_DIM+k]*inv*norm_w.v[k];float x1=k+1u<HIDDEN_DIM?input_x.v[t*HIDDEN_DIM+k+1u]*inv*norm_w.v[k+1u]:0.0;x_norm_packed[t][word]=packHalf2x16(vec2(x0,x1));}
     for(uint k=tid;k<HIDDEN_DIM;k+=128u)routing.v[BATCH_M*16u+t*HIDDEN_DIM+k]=floatBitsToUint(input_x.v[t*HIDDEN_DIM+k]*inv*norm_w.v[k]);barrier();
     float logit=0.0;for(uint k=0u;k<HIDDEN_DIM;++k)logit+=uintBitsToFloat(routing.v[BATCH_M*16u+t*HIDDEN_DIM+k])*router_w.v[tid*HIDDEN_DIM+k];s_logits[tid]=logit;barrier();
     if(tid==0u){float mx=s_logits[0];for(uint e=1u;e<128u;++e)mx=max(mx,s_logits[e]);float den=0;for(uint e=0u;e<128u;++e){s_logits[e]=exp(s_logits[e]-mx);den+=s_logits[e];}for(uint r=0u;r<8u;++r){uint b=0u;for(uint e=1u;e<128u;++e)if(s_logits[e]>s_logits[b]||(s_logits[e]==s_logits[b]&&e<b))b=e;route_expert[t][r]=b;route_weight[t][r]=s_logits[b]/den;s_logits[b]=-1.0;}}
@@ -61,19 +65,59 @@ void load_route(uint t,out uint e[8],out float p[8]){
   for(uint r=0u;r<8u;++r){e[r]=routing.v[t*8u+r];p[r]=uintBitsToFloat(routing.v[BATCH_M*8u+t*8u+r]);}
 }
 float norm_value(uint t,uint k){return unpackHalf2x16(x_norm_packed[t][k>>1u])[k&1u];}
+
 void main(){
   uint l=gl_LocalInvocationID.x,wg=gl_WorkGroupID.x;
   route_all();
   if(wg==0u&&l==0u)state.v[0]=0x11111111u;
   if(l==0u){for(uint t=0u;t<BATCH_M;++t)for(uint r=0u;r<8u;++r){routing.v[t*8u+r]=route_expert[t][r];routing.v[BATCH_M*8u+t*8u+r]=floatBitsToUint(route_weight[t][r]);}}
   memoryBarrierBuffer();
-  for(uint iter=0u;iter<4096u;++iter){uint task=0xffffffffu;if(gl_SubgroupInvocationID==0u)task=atomicAdd(state.v[2],1u);task=subgroupBroadcastFirst(task);if(task>=BATCH_M*8u*MOE_INTERMEDIATE_DIM)break;uint t=task/(8u*MOE_INTERMEDIATE_DIM),slot=(task/MOE_INTERMEDIATE_DIM)%8u,row=task%MOE_INTERMEDIATE_DIM,expert=route_expert[t][slot];float ga=0,ua=0;uint base=expert*MOE_INTERMEDIATE_DIM*((HIDDEN_DIM+255u)>>8u)*36u;for(uint block=0u;block<8u;++block){uint off=base+row*8u*36u+block*36u;uint w0g=qword(0u,off),w1g=qword(0u,off+1u),w2g=qword(0u,off+2u),w3g=qword(0u,off+3u),w0u=qword(1u,off),w1u=qword(1u,off+1u),w2u=qword(1u,off+2u),w3u=qword(1u,off+3u);for(uint group=0u;group<8u;++group){uint pair=off+4u+(group>>1u)*8u;uvec4 lo_g=uvec4(qword(0u,pair),qword(0u,pair+1u),qword(0u,pair+2u),qword(0u,pair+3u)),hi_g=uvec4(qword(0u,pair+4u),qword(0u,pair+5u),qword(0u,pair+6u),qword(0u,pair+7u)),lo_u=uvec4(qword(1u,pair),qword(1u,pair+1u),qword(1u,pair+2u),qword(1u,pair+3u)),hi_u=uvec4(qword(1u,pair+4u),qword(1u,pair+5u),qword(1u,pair+6u),qword(1u,pair+7u));float wg0,wg1,wu0,wu1;q4k_simd16_pair_uvec4(w0g,w1g,w2g,w3g,lo_g,hi_g,group,gl_SubgroupInvocationID,wg0,wg1);q4k_simd16_pair_uvec4(w0u,w1u,w2u,w3u,lo_u,hi_u,group,gl_SubgroupInvocationID,wu0,wu1);uint k0=block*256u+group*32u+gl_SubgroupInvocationID,k1=k0+16u;float x0=norm_value(t,k0),x1=norm_value(t,k1);ga+=x0*wg0+x1*wg1;ua+=x0*wu0+x1*wu1;}}float g=subgroupAdd(ga),u=subgroupAdd(ua);if(gl_SubgroupInvocationID==0u)handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+row]=float16_t(silu(g)*u*route_weight[t][slot]);}
+  for(uint iter=0u;iter<4096u;++iter){
+    uint task=0xffffffffu;if(gl_SubgroupInvocationID==0u)task=atomicAdd(state.v[2],1u);task=subgroupBroadcastFirst(task);
+    if(task>=BATCH_M*8u*MOE_INTERMEDIATE_DIM)break;
+    uint t=task/(8u*MOE_INTERMEDIATE_DIM),slot=(task/MOE_INTERMEDIATE_DIM)%8u,row=task%MOE_INTERMEDIATE_DIM,expert=route_expert[t][slot];float ga=0,ua=0;
+    if(WEIGHT_FORMAT==1u){
+      uint blocks=(HIDDEN_DIM+63u)/64u,expert_stride=2u*MOE_INTERMEDIATE_DIM*blocks*9u;
+      for(uint block=0u;block<blocks;++block){
+        uint goff=expert*expert_stride+row*blocks*9u+block*9u;
+        uint uoff=expert*expert_stride+(row+MOE_INTERMEDIATE_DIM)*blocks*9u+block*9u;
+        for(uint group=0u;group<4u;++group){
+          uint byte_index=group*8u+(gl_SubgroupInvocationID>>1u),shift=(byte_index&3u)*8u;
+          uint bg=(gate_q4k.v[goff+1u+(byte_index>>2u)]>>shift)&255u;
+          uint bu=(gate_q4k.v[uoff+1u+(byte_index>>2u)]>>shift)&255u;
+          uint eg=(gate_q4k.v[goff]>>(group*8u))&255u,eu=(gate_q4k.v[uoff]>>(group*8u))&255u;
+          uint k=block*64u+group*16u+gl_SubgroupInvocationID;float x=norm_value(t,k);
+          // Keep the fused activation in FP16 range. The per-expert Gate+Up
+          // scale is algebraically applied to Down after the handoff.
+          ga+=x*nvfp4_value(bg,eg,gl_SubgroupInvocationID&1u);ua+=x*nvfp4_value(bu,eu,gl_SubgroupInvocationID&1u);
+        }
+      }
+    }else{
+      uint blocks=(HIDDEN_DIM+255u)>>8u,base=expert*MOE_INTERMEDIATE_DIM*blocks*36u;
+      for(uint block=0u;block<blocks;++block){uint off=base+row*blocks*36u+block*36u;uint w0g=qword(0u,off),w1g=qword(0u,off+1u),w2g=qword(0u,off+2u),w3g=qword(0u,off+3u),w0u=qword(1u,off),w1u=qword(1u,off+1u),w2u=qword(1u,off+2u),w3u=qword(1u,off+3u);for(uint group=0u;group<8u;++group){uint pair=off+4u+(group>>1u)*8u;uvec4 lo_g=uvec4(qword(0u,pair),qword(0u,pair+1u),qword(0u,pair+2u),qword(0u,pair+3u)),hi_g=uvec4(qword(0u,pair+4u),qword(0u,pair+5u),qword(0u,pair+6u),qword(0u,pair+7u)),lo_u=uvec4(qword(1u,pair),qword(1u,pair+1u),qword(1u,pair+2u),qword(1u,pair+3u)),hi_u=uvec4(qword(1u,pair+4u),qword(1u,pair+5u),qword(1u,pair+6u),qword(1u,pair+7u));float wg0,wg1,wu0,wu1;q4k_simd16_pair_uvec4(w0g,w1g,w2g,w3g,lo_g,hi_g,group,gl_SubgroupInvocationID,wg0,wg1);q4k_simd16_pair_uvec4(w0u,w1u,w2u,w3u,lo_u,hi_u,group,gl_SubgroupInvocationID,wu0,wu1);uint k0=block*256u+group*32u+gl_SubgroupInvocationID,k1=k0+16u;float x0=norm_value(t,k0),x1=norm_value(t,k1);ga+=x0*wg0+x1*wg1;ua+=x0*wu0+x1*wu1;}}
+    }
+    float g=subgroupAdd(ga),u=subgroupAdd(ua);if(gl_SubgroupInvocationID==0u)handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+row]=float16_t(silu(g)*u*route_weight[t][slot]);
+  }
   if(wg==0u&&l==0u)state.v[0]=0x22222222u;
   memoryBarrierBuffer();barrier();
   if(l==0u){uint prev=atomicAdd(state.v[1],1u);if(prev==gl_NumWorkGroups.x-1u)atomicOr(state.v[1],READY);}
   bool ready=false,aborted=false;
   for(uint poll=0u;poll<65536u;++poll){uint s=atomicCompSwap(state.v[1],0u,0u);ready=(s&READY)!=0u;aborted=(s&ABORT)!=0u;if(ready||aborted)break;}
   barrier();memoryBarrierBuffer();if(aborted||!ready)return;
-  for(uint iter=0u;iter<4096u;++iter){uint task=0xffffffffu;if(gl_SubgroupInvocationID==0u)task=atomicAdd(state.v[3],1u);task=subgroupBroadcastFirst(task);if(task>=BATCH_M*HIDDEN_DIM)break;uint t=task/HIDDEN_DIM,k=task%HIDDEN_DIM;float y=0;uint blocks=(MOE_INTERMEDIATE_DIM+255u)>>8u;for(uint slot=0u;slot<8u;++slot){uint expert=route_expert[t][slot];float sum=0;uint base=expert*HIDDEN_DIM*blocks*36u+k*blocks*36u;for(uint block=0u;block<blocks;++block){uint off=base+block*36u,w0=qword(2u,off),w1=qword(2u,off+1u),w2=qword(2u,off+2u),w3=qword(2u,off+3u);for(uint group=0u;group<8u;++group){uint pair=off+4u+(group>>1u)*8u;uvec4 lo=uvec4(qword(2u,pair),qword(2u,pair+1u),qword(2u,pair+2u),qword(2u,pair+3u)),hi=uvec4(qword(2u,pair+4u),qword(2u,pair+5u),qword(2u,pair+6u),qword(2u,pair+7u));float w0v,w1v;q4k_simd16_pair_uvec4(w0,w1,w2,w3,lo,hi,group,gl_SubgroupInvocationID,w0v,w1v);uint j0=block*256u+group*32u+gl_SubgroupInvocationID,j1=j0+16u;sum+=float(handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+j0])*w0v+float(handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+j1])*w1v;}}y+=subgroupAdd(sum)*route_weight[t][slot];}if(gl_SubgroupInvocationID==0u)output_y.v[t*HIDDEN_DIM+k]=y;}
+  for(uint iter=0u;iter<4096u;++iter){
+    uint task=0xffffffffu;if(gl_SubgroupInvocationID==0u)task=atomicAdd(state.v[3],1u);task=subgroupBroadcastFirst(task);if(task>=BATCH_M*HIDDEN_DIM)break;
+    uint t=task/HIDDEN_DIM,k=task%HIDDEN_DIM;float y=0;
+    if(WEIGHT_FORMAT==1u){
+      uint blocks=(MOE_INTERMEDIATE_DIM+63u)/64u;
+      for(uint slot=0u;slot<8u;++slot){uint expert=route_expert[t][slot];float sum=0;uint base=expert*HIDDEN_DIM*blocks*9u+k*blocks*9u;
+        for(uint block=0u;block<blocks;++block){uint off=base+block*9u;for(uint group=0u;group<4u;++group){uint byte_index=group*8u+(gl_SubgroupInvocationID>>1u),shift=(byte_index&3u)*8u;uint packed=(down_q4k.v[off+1u+(byte_index>>2u)]>>shift)&255u;uint exponent=(down_q4k.v[off]>>(group*8u))&255u;uint j=block*64u+group*16u+gl_SubgroupInvocationID;sum+=float(handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+j])*nvfp4_value(packed,exponent,gl_SubgroupInvocationID&1u)*gate_up_scale.v[expert]*down_scale.v[expert];}}
+        y+=subgroupAdd(sum)*route_weight[t][slot];
+      }
+    }else{
+      uint blocks=(MOE_INTERMEDIATE_DIM+255u)>>8u;
+      for(uint slot=0u;slot<8u;++slot){uint expert=route_expert[t][slot];float sum=0;uint base=expert*HIDDEN_DIM*blocks*36u+k*blocks*36u;for(uint block=0u;block<blocks;++block){uint off=base+block*36u,w0=qword(2u,off),w1=qword(2u,off+1u),w2=qword(2u,off+2u),w3=qword(2u,off+3u);for(uint group=0u;group<8u;++group){uint pair=off+4u+(group>>1u)*8u;uvec4 lo=uvec4(qword(2u,pair),qword(2u,pair+1u),qword(2u,pair+2u),qword(2u,pair+3u)),hi=uvec4(qword(2u,pair+4u),qword(2u,pair+5u),qword(2u,pair+6u),qword(2u,pair+7u));float w0v,w1v;q4k_simd16_pair_uvec4(w0,w1,w2,w3,lo,hi,group,gl_SubgroupInvocationID,w0v,w1v);uint j0=block*256u+group*32u+gl_SubgroupInvocationID,j1=j0+16u;sum+=float(handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+j0])*w0v+float(handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+j1])*w1v;}}y+=subgroupAdd(sum)*route_weight[t][slot];}
+    }
+    if(gl_SubgroupInvocationID==0u)output_y.v[t*HIDDEN_DIM+k]=y;
+  }
   if(wg==0u&&l==0u)state.v[0]=0x33333333u;
 }

@@ -79,15 +79,15 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
   VkResult result = vkCreateShaderModule(ctx.device(), &module_info, nullptr, &shader);
   if (result != VK_SUCCESS) fail("vkCreateShaderModule failed", result);
 
-  VkDescriptorSetLayoutBinding bindings[10]{};
-  for (uint32_t i = 0; i < 10; ++i) {
+  VkDescriptorSetLayoutBinding bindings[12]{};
+  for (uint32_t i = 0; i < 12; ++i) {
     bindings[i].binding = i;
     bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[i].descriptorCount = 1;
     bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
   }
   VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  set_info.bindingCount = 10;
+  set_info.bindingCount = 12;
   set_info.pBindings = bindings;
   result = vkCreateDescriptorSetLayout(ctx.device(), &set_info, nullptr, &descriptor_set_layout_);
   if (result != VK_SUCCESS) {
@@ -109,9 +109,10 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
       {SPEC_ID_HIDDEN_DIM, offsetof(PipelineSpec, hidden), sizeof(spec.hidden)},
       {SPEC_ID_MOE_INTERMEDIATE_DIM, offsetof(PipelineSpec, intermediate), sizeof(spec.intermediate)},
       {SPEC_ID_NUM_EXPERTS, offsetof(PipelineSpec, experts), sizeof(spec.experts)},
+      {SPEC_ID_WEIGHT_FORMAT, offsetof(PipelineSpec, weight_format), sizeof(spec.weight_format)},
   };
   VkSpecializationInfo specialization{};
-  specialization.mapEntryCount = 4;
+  specialization.mapEntryCount = 5;
   specialization.pMapEntries = entries;
   specialization.dataSize = sizeof(spec);
   specialization.pData = &spec;

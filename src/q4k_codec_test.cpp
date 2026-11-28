@@ -40,7 +40,7 @@ bool q4k_codec_tests() {
   Buffer output(ctx, 512 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
   std::memcpy(input.mapped(), words.data(), words.size() * sizeof(uint32_t));
   std::memset(output.mapped(), 0, output.size());
-  VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 10};
+  VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 12};
   VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pool_info.maxSets = 1; pool_info.poolSizeCount = 1; pool_info.pPoolSizes = &pool_size;
   VkDescriptorPool pool{};

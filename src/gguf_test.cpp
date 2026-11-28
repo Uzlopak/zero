@@ -1,7 +1,11 @@
 #include "gguf.hpp"
+#include "vk_buffer.hpp"
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <unistd.h>
 #include <vector>
 
 namespace zero {
@@ -20,8 +24,40 @@ bool run_gguf_tests(){
   b.resize(b.size()+((256ull*768+255)/256)*144+((768ull*2048+255)/256)*144,0);
   auto path=std::filesystem::temp_directory_path()/"zero-gguf-test.gguf";
   std::ofstream out(path,std::ios::binary);out.write(reinterpret_cast<const char*>(b.data()),b.size());out.close();
-  try{auto f=GgufFile::open(path.string());if(f.version()!=3||f.tensor_count()!=2||f.alignment()!=64||f.data_offset()%64!=0||f.tensors().size()!=2||f.tensors()[0].byte_offset%64!=0||f.tensors()[0].type!=GgufType::Q4_K||f.tensors()[1].byte_size!=((768ull*2048+255)/256)*144){std::filesystem::remove(path);return false;}}
+  try{auto f=GgufFile::open(path.string());if(f.version()!=3||f.tensor_count()!=2||f.alignment()!=64||f.data_offset()%64!=0||f.mapped_length()<f.mapped_size()||f.tensors().size()!=2||f.tensors()[0].byte_offset%64!=0||f.tensors()[0].type!=GgufType::Q4_K||f.tensors()[1].byte_size!=((768ull*2048+255)/256)*144){std::filesystem::remove(path);return false;}}
   catch(...){std::filesystem::remove(path);return false;}
   std::filesystem::remove(path);return true;
+}
+
+bool run_gguf_import_tests() {
+  const long page = sysconf(_SC_PAGESIZE);
+  void* memory = nullptr;
+  if (page <= 0 || posix_memalign(&memory, static_cast<size_t>(page), static_cast<size_t>(page)) != 0)
+    return false;
+  std::memset(memory, 0x5a, static_cast<size_t>(page));
+  try {
+    VkDeviceContext context;
+    HostImportedBuffer tensor(context, memory, static_cast<VkDeviceSize>(page));
+    if (!tensor.handle() || tensor.size() != static_cast<VkDeviceSize>(page)) {
+      std::free(memory);
+      return false;
+    }
+    std::cout << "PASS gguf_host_buffer storage=" << (tensor.imported() ? "imported" : "fallback_memcpy")
+              << " alignment=" << tensor.min_alignment() << '\n';
+    auto* unaligned = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(page) + 1u));
+    if (!unaligned) { std::free(memory); return false; }
+    std::memset(unaligned + 1u, 0x3c, static_cast<size_t>(page));
+    HostImportedBuffer fallback(context, unaligned + 1u, static_cast<VkDeviceSize>(page));
+    const bool fallback_ok = !fallback.imported() && !fallback.fallback_reason().empty();
+    std::free(unaligned);
+    if (!fallback_ok) { std::free(memory); return false; }
+    std::cout << "PASS gguf_host_fallback reason=\"" << fallback.fallback_reason() << "\"\n";
+  } catch (const std::exception& error) {
+    std::cerr << "GGUF host buffer test: " << error.what() << '\n';
+    std::free(memory);
+    return false;
+  }
+  std::free(memory);
+  return true;
 }
 }
