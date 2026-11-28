@@ -21,6 +21,12 @@ bench_output=$(./build/megakernel_bench --bench-active)
 bench_rc=$?
 set -e
 printf '%s\n' "$bench_output" >&2
+if ! grep -q 'M=4 grid_workgroups=24 ' <<<"$bench_output"; then
+  echo 'CORRECTNESS: fail'
+  echo 'VERDICT: FAILED_GRID_PIN'
+  echo DONE
+  exit 1
+fi
 spills=$(awk -F'value=' '/pipeline_stat name="Spill Count"/{split($2,a," "); print a[1]}' <<<"$bench_output" | tail -1)
 fills=$(awk -F'value=' '/pipeline_stat name="Fill Count"/{split($2,a," "); print a[1]}' <<<"$bench_output" | tail -1)
 slm=$(awk -F'value=' '/pipeline_stat name="Workgroup Memory Size"/{split($2,a," "); print a[1]}' <<<"$bench_output" | tail -1)
