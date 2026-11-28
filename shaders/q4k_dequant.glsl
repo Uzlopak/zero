@@ -1,0 +1,37 @@
+// Q4_K is a 144-byte little-endian block: d/dmin, twelve packed scale/min
+// bytes, then 128 nibbles.  The helpers use byte offsets so callers can use
+// either a byte-addressed fixture or a uint SSBO without unaligned accesses.
+uint q4k_byte(const uint words[36], uint byte_offset) {
+    uint word = words[byte_offset >> 2u];
+    return (word >> ((byte_offset & 3u) * 8u)) & 0xffu;
+}
+
+uint q4k_scale(const uint words[36], uint group) {
+    uint s = q4k_byte(words, 4u + group);
+    if (group < 4u) return s & 63u;
+    return (s & 15u) | ((q4k_byte(words, 4u + group - 4u) >> 6u) << 4u);
+}
+
+uint q4k_minimum(const uint words[36], uint group) {
+    uint s = q4k_byte(words, 4u + group);
+    if (group < 4u) return q4k_byte(words, 8u + group) & 63u;
+    return (s >> 4u) | ((q4k_byte(words, 4u + group - 4u) >> 6u) << 4u);
+}
+
+uint q4k_nibble(const uint words[36], uint index) {
+    uint group = index >> 5u;
+    uint in_group = index & 31u;
+    uint packed = q4k_byte(words, 16u + (group >> 1u) * 32u + in_group);
+    return ((group & 1u) == 0u) ? (packed & 15u) : (packed >> 4u);
+}
+
+float q4k_dequant(const uint words[36], uint index) {
+    // Group offsets are 32 values, while qs selects a nibble within a
+    // 32-byte pair.  Hoist d*scale and -dmin*min before the inner K loop.
+    uint group = index >> 5u;
+    float d = unpackHalf2x16(words[0]).x;
+    float dmin = unpackHalf2x16(words[0]).y;
+    float eff_scale = d * float(q4k_scale(words, group));
+    float eff_min = -dmin * float(q4k_minimum(words, group));
+    return fma(float(q4k_nibble(words, index)), eff_scale, eff_min);
+}

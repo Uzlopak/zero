@@ -1,0 +1,115 @@
+#include "vk_pipeline.hpp"
+#include "specialization_ids.hpp"
+
+#include <cstddef>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace zero {
+namespace {
+
+[[noreturn]] void fail(const char* what, VkResult result) {
+  throw std::runtime_error(std::string(what) + " (VkResult=" +
+                           std::to_string(static_cast<int>(result)) + ")");
+}
+
+std::vector<uint32_t> read_spirv(const std::string& path) {
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  if (!file) throw std::runtime_error("cannot open SPIR-V module: " + path);
+  const std::streamoff bytes = file.tellg();
+  if (bytes <= 0 || bytes % sizeof(uint32_t) != 0)
+    throw std::runtime_error("SPIR-V module has an invalid size: " + path);
+  std::vector<uint32_t> code(static_cast<size_t>(bytes / sizeof(uint32_t)));
+  file.seekg(0);
+  file.read(reinterpret_cast<char*>(code.data()), bytes);
+  if (!file || code.empty() || code.front() != 0x07230203u)
+    throw std::runtime_error("invalid SPIR-V module: " + path);
+  return code;
+}
+
+void destroy(VkDevice device, VkPipeline& pipeline, VkPipelineLayout& layout) {
+  if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
+  if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
+  pipeline = VK_NULL_HANDLE;
+  layout = VK_NULL_HANDLE;
+}
+
+}  // namespace
+
+ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module,
+                                 const PipelineSpec& spec)
+    : ctx_(&ctx) {
+  if (spec.batch_m == 0 || spec.hidden == 0 || spec.intermediate == 0 ||
+      spec.experts == 0)
+    throw std::invalid_argument("pipeline specialization dimensions must be nonzero");
+
+  VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+  VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES2};
+  properties.pNext = &subgroup;
+  vkGetPhysicalDeviceProperties2(ctx.physical_device(), &properties);
+  if ((subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) == 0 ||
+      subgroup.subgroupSize < 16 || (subgroup.subgroupSize % 16) != 0)
+    throw std::runtime_error("compute subgroup size 16 is unavailable");
+
+  const auto code = read_spirv(module);
+  VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+  module_info.codeSize = code.size() * sizeof(uint32_t);
+  module_info.pCode = code.data();
+  VkShaderModule shader = VK_NULL_HANDLE;
+  VkResult result = vkCreateShaderModule(ctx.device(), &module_info, nullptr, &shader);
+  if (result != VK_SUCCESS) fail("vkCreateShaderModule failed", result);
+
+  VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  result = vkCreatePipelineLayout(ctx.device(), &layout_info, nullptr, &layout_);
+  if (result != VK_SUCCESS) {
+    vkDestroyShaderModule(ctx.device(), shader, nullptr);
+    fail("vkCreatePipelineLayout failed", result);
+  }
+
+  VkSpecializationMapEntry entries[] = {
+      {SPEC_ID_BATCH_M, offsetof(PipelineSpec, batch_m), sizeof(spec.batch_m)},
+      {SPEC_ID_HIDDEN_DIM, offsetof(PipelineSpec, hidden), sizeof(spec.hidden)},
+      {SPEC_ID_MOE_INTERMEDIATE_DIM, offsetof(PipelineSpec, intermediate), sizeof(spec.intermediate)},
+      {SPEC_ID_NUM_EXPERTS, offsetof(PipelineSpec, experts), sizeof(spec.experts)},
+  };
+  VkSpecializationInfo specialization{};
+  specialization.mapEntryCount = 4;
+  specialization.pMapEntries = entries;
+  specialization.dataSize = sizeof(spec);
+  specialization.pData = &spec;
+
+  VkPipelineShaderStageRequiredSubgroupSizeCreateInfo required{
+      VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
+  required.requiredSubgroupSize = 16;
+  VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  stage.pNext = &required;
+  stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  stage.module = shader;
+  stage.pName = "main";
+  stage.pSpecializationInfo = &specialization;
+  VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+  info.stage = stage;
+  info.layout = layout_;
+  result = vkCreateComputePipelines(ctx.device(), VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_);
+  vkDestroyShaderModule(ctx.device(), shader, nullptr);
+  if (result != VK_SUCCESS) {
+    destroy(ctx.device(), pipeline_, layout_);
+    fail("vkCreateComputePipelines failed", result);
+  }
+}
+
+ComputePipeline::~ComputePipeline() {
+  if (ctx_) destroy(ctx_->device(), pipeline_, layout_);
+}
+
+void ComputePipeline::dispatch(VkCommandBuffer command, uint32_t x, uint32_t y,
+                               uint32_t z) const {
+  if (!pipeline_ || !command || x == 0 || y == 0 || z == 0)
+    throw std::invalid_argument("invalid compute pipeline dispatch");
+  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
+  vkCmdDispatch(command, x, y, z);
+}
+
+}  // namespace zero

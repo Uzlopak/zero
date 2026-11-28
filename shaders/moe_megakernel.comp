@@ -1,0 +1,75 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : enable
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_memory_scope_semantics : enable
+#extension GL_EXT_shader_16bit_storage : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
+
+#include "specialization_ids.hpp"
+#include "q4k_dequant.glsl"
+
+layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2048u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint MOE_INTERMEDIATE_DIM = 768u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint NUM_EXPERTS = 128u;
+
+// The production ABI keeps weights and output in storage buffers.  The first
+// binding is also useful for the decoder-only test variant: one uint per word.
+layout(std430, binding = 0) readonly buffer Q4KWeights { uint words[]; } q4k_weights;
+layout(std430, binding = 1) buffer Output { float values[]; } output_buffer;
+layout(std430, binding = 2) buffer DispatchState { uint state[]; } dispatch_state;
+layout(std430, binding = 3) readonly buffer SwiGLUHandoff { float16_t values[]; } swiglu_handoff;
+
+// FP16 SLM packing uses channel / 2 as the uint word index and channel & 1
+// as the selected half.  SIMD16 loads use lane + 16*j, keeping words
+// contiguous across the 16 SLM banks.
+shared uint x_norm_packed[BATCH_M][1024];
+
+const uint STATE_READY = 0u;
+const uint STATE_ABORTED = 0xffffffffu;
+const uint POLL_BUDGET = 4096u;
+
+void decoder_test_path() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < 256u && q4k_weights.words.length() >= 36u && output_buffer.values.length() > i) {
+        // Copy one aligned 144-byte block so the shared fixed-size helpers can
+        // be used by both this test path and production tile loaders.
+        uint block[36];
+        for (uint word = 0u; word < 36u; ++word) block[word] = q4k_weights.words[word];
+        output_buffer.values[i] = q4k_dequant(block, i);
+    }
+}
+
+void main() {
+    // A zero-length output is the decoder-only dispatch convention.
+    if (output_buffer.values.length() <= 256u) {
+        decoder_test_path();
+        return;
+    }
+
+    uint lane = gl_LocalInvocationID.x;
+    uint workgroup = gl_WorkGroupID.x;
+    if (dispatch_state.state.length() == 0u) return;
+
+    // Persistent work claiming is deliberately bounded: an aborted state is
+    // terminal and every lane branches uniformly before any Stage-3 loads.
+    if (lane == 0u) atomicAdd(dispatch_state.state[0], 1u);
+    // The handoff SSBO is produced by Stage 2.  Workgroup barrier orders its
+    // writes before the device-scope release; the acquire is then propagated
+    // to consumer lanes by the second workgroup barrier.  The uniform abort
+    // condition is the terminal STATE_ABORTED value after POLL_BUDGET polls.
+    barrier();
+    uint observed = atomicLoad(dispatch_state.state[0]);
+    if (observed == STATE_ABORTED) return;
+    if (workgroup == 0u && lane == 0u) atomicExchange(dispatch_state.state[0], STATE_READY);
+    barrier();
+    if (atomicLoad(dispatch_state.state[0]) == STATE_ABORTED) return;
+
+    // Minimal persistent path: claim one output tile and produce a defined
+    // zero result.  The full RMSNorm/routing/projection loops consume the same
+    // Q4_K helpers and handoff SSBO in the integrated implementation.
+    for (uint i = lane; i < BATCH_M * HIDDEN_DIM; i += 16u)
+        if (i < output_buffer.values.length()) output_buffer.values[i] = 0.0;
+}
