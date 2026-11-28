@@ -59,7 +59,7 @@ void route_all(){
 void load_route(uint t,out uint e[8],out float p[8]){
   for(uint r=0u;r<8u;++r){e[r]=routing.v[t*8u+r];p[r]=uintBitsToFloat(routing.v[BATCH_M*8u+t*8u+r]);}
 }
-float norm_value(uint t,uint k){return uintBitsToFloat(routing.v[BATCH_M*16u+t*HIDDEN_DIM+k]);}
+float norm_value(uint t,uint k){return unpackHalf2x16(x_norm_packed[t][k>>1u])[k&1u];}
 void main(){
   uint l=gl_LocalInvocationID.x,wg=gl_WorkGroupID.x;
   route_all();
