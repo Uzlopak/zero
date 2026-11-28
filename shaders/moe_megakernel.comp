@@ -33,14 +33,15 @@ const uint READY=0x40000000u, ABORT=0x80000000u, POLLS=4096u;
 
 uint qword(uint kind,uint i) { return kind==0u?gate_q4k.v[i]:(kind==1u?up_q4k.v[i]:down_q4k.v[i]); }
 uint qbyte(uint kind,uint base,uint off) { uint w=qword(kind,base+(off>>2u)); return (w>>((off&3u)*8u))&255u; }
+float q4_value(uint kind,uint off,uint group,uint index,vec2 dm,uint scale,uint minimum){
+  uint packed=qbyte(kind,off,16u+(group>>1u)*32u+index);
+  uint q=(group&1u)==0u?packed&15u:packed>>4u;
+  return fma(float(q),dm.x*float(scale),-dm.y*float(minimum));
+}
 float q4(uint kind,uint base,uint row,uint col,uint cols){
-  uint blocks=(cols+255u)>>8u, off=base+row*blocks*36u+(col>>8u)*36u;
-  uint group=(col&255u)>>5u, s=qbyte(kind,off,4u+group), mn;
-  if(group<4u) mn=qbyte(kind,off,8u+group)&63u; else mn=(s>>4u)|((qbyte(kind,off,4u+group-4u)>>6u)<<4u);
-  uint sc=group<4u?(s&63u):((s&15u)|((qbyte(kind,off,4u+group-4u)>>6u)<<4u));
-  uint packed=qbyte(kind,off,16u+(group>>1u)*32u+((col&255u)&31u)); uint q=(group&1u)==0u?packed&15u:packed>>4u;
-  vec2 dm=unpackHalf2x16(qword(kind,off));
-  return fma(float(q),dm.x*float(sc),-dm.y*float(mn));
+  uint blocks=(cols+255u)>>8u,off=base+row*blocks*36u+(col>>8u)*36u,group=(col&255u)>>5u;
+  uint w1=qword(kind,off+1u),w2=qword(kind,off+2u),w3=qword(kind,off+3u);
+  return q4_value(kind,off,group,(col&255u)&31u,unpackHalf2x16(qword(kind,off)),q4k_scale_packed(w1,w2,w3,group),q4k_minimum_packed(w1,w2,w3,group));
 }
 float silu(float x){return x/(1.0+exp(-x));}
 void route_all(){

@@ -25,6 +25,23 @@ uint q4k_nibble(const uint words[36], uint index) {
     return ((group & 1u) == 0u) ? (packed & 15u) : (packed >> 4u);
 }
 
+uint q4k_meta_byte(uint w1, uint w2, uint w3, uint index) {
+    return index < 4u ? (w1 >> (index * 8u)) & 255u :
+           index < 8u ? (w2 >> ((index - 4u) * 8u)) & 255u :
+                        (w3 >> ((index - 8u) * 8u)) & 255u;
+}
+
+uint q4k_scale_packed(uint w1, uint w2, uint w3, uint group) {
+    uint s = q4k_meta_byte(w1, w2, w3, group);
+    return group < 4u ? s & 63u : (s & 15u) | ((q4k_meta_byte(w1, w2, w3, group - 4u) >> 6u) << 4u);
+}
+
+uint q4k_minimum_packed(uint w1, uint w2, uint w3, uint group) {
+    uint s = q4k_meta_byte(w1, w2, w3, group);
+    return group < 4u ? q4k_meta_byte(w1, w2, w3, 4u + group) & 63u :
+                        (s >> 4u) | ((q4k_meta_byte(w1, w2, w3, group - 4u) >> 6u) << 4u);
+}
+
 float q4k_dequant(const uint words[36], uint index) {
     // Group offsets are 32 values, while qs selects a nibble within a
     // 32-byte pair.  Hoist d*scale and -dmin*min before the inner K loop.
