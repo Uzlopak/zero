@@ -8,6 +8,7 @@
 #include <vector>
 #include <algorithm>
 #include <cctype>
+#include <iostream>
 
 namespace zero {
 namespace {
@@ -173,10 +174,11 @@ PipelineDiagnostics ComputePipeline::diagnostics() const {
     if (statistics(ctx_->device(), &info, &count, values.data()) != VK_SUCCESS) continue;
     for (const auto& statistic : values) {
       const uint32_t value = statistic_value(statistic);
-      if (has_word(statistic.name, "register")) result.registers = value;
+      std::cout << "pipeline_stat name=\"" << statistic.name << "\" value=" << value << " format=" << statistic.format << '\n';
+      if (has_word(statistic.name, "max live registers") || has_word(statistic.name, "grf registers")) result.registers = value;
       else if (has_word(statistic.name, "spill")) result.spills = value;
       else if (has_word(statistic.name, "fill")) result.fills = value;
-      else if (has_word(statistic.name, "shared") || has_word(statistic.name, "slm") || has_word(statistic.name, "local memory")) result.slm_bytes = value;
+      else if (has_word(statistic.name, "workgroup memory") || has_word(statistic.name, "shared") || has_word(statistic.name, "slm") || has_word(statistic.name, "local memory")) result.slm_bytes = value;
     }
   }
   return result;

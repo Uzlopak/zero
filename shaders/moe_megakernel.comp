@@ -52,7 +52,7 @@ void route_all(){
     for(uint word=tid;word<1024u;word+=128u){uint k=word*2u;x_norm_packed[t][word]=packHalf2x16(vec2(input_x.v[t*HIDDEN_DIM+k]*inv*norm_w.v[k],input_x.v[t*HIDDEN_DIM+k+1u]*inv*norm_w.v[k+1u]));}
     for(uint k=tid;k<HIDDEN_DIM;k+=128u)routing.v[BATCH_M*16u+t*HIDDEN_DIM+k]=floatBitsToUint(input_x.v[t*HIDDEN_DIM+k]*inv*norm_w.v[k]);barrier();
     float logit=0.0;for(uint k=0u;k<HIDDEN_DIM;++k)logit+=uintBitsToFloat(routing.v[BATCH_M*16u+t*HIDDEN_DIM+k])*router_w.v[tid*HIDDEN_DIM+k];s_logits[tid]=logit;barrier();
-    if(tid==0u){float z[128];for(uint e=0u;e<128u;++e)z[e]=s_logits[e];float mx=z[0];for(uint e=1u;e<128u;++e)mx=max(mx,z[e]);float den=0;for(uint e=0u;e<128u;++e){z[e]=exp(z[e]-mx);den+=z[e];}for(uint r=0u;r<8u;++r){uint b=0u;for(uint e=1u;e<128u;++e)if(z[e]>z[b]||(z[e]==z[b]&&e<b))b=e;route_expert[t][r]=b;route_weight[t][r]=z[b]/den;z[b]=-1.0;}}
+    if(tid==0u){float mx=s_logits[0];for(uint e=1u;e<128u;++e)mx=max(mx,s_logits[e]);float den=0;for(uint e=0u;e<128u;++e){s_logits[e]=exp(s_logits[e]-mx);den+=s_logits[e];}for(uint r=0u;r<8u;++r){uint b=0u;for(uint e=1u;e<128u;++e)if(s_logits[e]>s_logits[b]||(s_logits[e]==s_logits[b]&&e<b))b=e;route_expert[t][r]=b;route_weight[t][r]=s_logits[b]/den;s_logits[b]=-1.0;}}
     barrier();
   }
 }
