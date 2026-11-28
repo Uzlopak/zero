@@ -32,14 +32,32 @@ uint q4k_meta_byte(uint w1, uint w2, uint w3, uint index) {
 }
 
 uint q4k_scale_packed(uint w1, uint w2, uint w3, uint group) {
-    uint s = q4k_meta_byte(w1, w2, w3, group);
+    uint s = q4k_meta_byte(w1, w2, w3, group < 4u ? group : group + 4u);
     return group < 4u ? s & 63u : (s & 15u) | ((q4k_meta_byte(w1, w2, w3, group - 4u) >> 6u) << 4u);
 }
 
 uint q4k_minimum_packed(uint w1, uint w2, uint w3, uint group) {
-    uint s = q4k_meta_byte(w1, w2, w3, group);
-    return group < 4u ? q4k_meta_byte(w1, w2, w3, 4u + group) & 63u :
-                        (s >> 4u) | ((q4k_meta_byte(w1, w2, w3, group - 4u) >> 6u) << 4u);
+    uint s = q4k_meta_byte(w1, w2, w3, group < 4u ? 4u + group : group + 4u);
+    return group < 4u ? s & 63u :
+                        (s >> 4u) | ((q4k_meta_byte(w1, w2, w3, group) >> 6u) << 4u);
+}
+
+// Zero-copy SIMD16 pair decode. The caller supplies only the four metadata
+// words and the two packed qs words addressed from its SSBO; no 36-word block
+// is copied into registers. lane selects i0=lane and i1=lane+16.
+void q4k_simd16_pair(uint w0, uint w1, uint w2, uint w3,
+                     uint qs_lo, uint qs_hi, uint group, uint lane,
+                     out float value0, out float value1) {
+    vec2 dm = unpackHalf2x16(w0);
+    float eff_scale = dm.x * float(q4k_scale_packed(w1, w2, w3, group));
+    float eff_min = -dm.y * float(q4k_minimum_packed(w1, w2, w3, group));
+    uint shift = (lane & 3u) * 8u;
+    uint b0 = (qs_lo >> shift) & 255u;
+    uint b1 = (qs_hi >> shift) & 255u;
+    uint q0 = (group & 1u) == 0u ? b0 & 15u : b0 >> 4u;
+    uint q1 = (group & 1u) == 0u ? b1 & 15u : b1 >> 4u;
+    value0 = fma(float(q0), eff_scale, eff_min);
+    value1 = fma(float(q1), eff_scale, eff_min);
 }
 
 float q4k_dequant(const uint words[36], uint index) {

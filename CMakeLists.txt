@@ -14,7 +14,11 @@ if(GLSLC)
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_megakernel.comp -o ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
     DEPENDS shaders/moe_megakernel.comp shaders/q4k_dequant.glsl src/specialization_ids.hpp)
-  add_custom_target(shaders DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/q4k_decode_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv
+    DEPENDS shaders/q4k_decode_test.comp shaders/q4k_dequant.glsl)
+  add_custom_target(shaders DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv)
 endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/moe_reference_test.cpp)
 target_link_libraries(engine_tests PRIVATE zero_core)
