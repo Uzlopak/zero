@@ -4,7 +4,13 @@
 #include <vector>
 
 namespace zero {
+enum DescriptorBinding : uint32_t {
+  kInputX=0, kRmsNormWeight=1, kRouterWeight=2, kGateWeights=3,
+  kUpWeights=4, kDownWeights=5, kSwiGluHandoff=6, kOutputY=7, kDispatchState=8,
+  kRoutingScratch=9,
+};
 struct PipelineSpec { uint32_t batch_m=4, hidden=2048, intermediate=768, experts=128; };
+struct PipelineDiagnostics { uint32_t subgroup_size=0, registers=0, spills=0, fills=0, slm_bytes=0; bool available=false; };
 class ComputePipeline {
  public:
   ComputePipeline() = default;
@@ -14,6 +20,7 @@ class ComputePipeline {
   VkPipelineLayout layout() const { return layout_; }
   VkDescriptorSetLayout descriptor_set_layout() const { return descriptor_set_layout_; }
   uint32_t subgroup_size() const { return subgroup_size_; }
+  PipelineDiagnostics diagnostics() const;
   void dispatch(VkCommandBuffer, uint32_t x=1, uint32_t y=1, uint32_t z=1) const;
  private:
   VkDeviceContext* ctx_{}; VkPipeline pipeline_{}; VkPipelineLayout layout_{};

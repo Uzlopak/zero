@@ -33,8 +33,41 @@ VkDeviceContext::VkDeviceContext() {
   if (!found_queue) throw std::runtime_error("no compute queue");
   float priority = 1.0f; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
   qi.queueFamilyIndex=queue_family_; qi.queueCount=1; qi.pQueuePriorities=&priority;
+  bool executable_properties = false;
+  uint32_t extension_count = 0;
+  vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, nullptr);
+  std::vector<VkExtensionProperties> extensions(extension_count);
+  vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, extensions.data());
+  for (const auto& extension : extensions)
+    if (std::string(extension.extensionName) == VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)
+      executable_properties = true;
+
+  VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_features{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+  VkPhysicalDevice16BitStorageFeatures storage16{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES};
+  VkPhysicalDeviceVulkanMemoryModelFeatures memory_model{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
+  executable_features.pNext = &storage16;
+  storage16.pNext = &memory_model;
+  VkPhysicalDeviceFeatures2 available{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+  available.pNext = &executable_features;
+  vkGetPhysicalDeviceFeatures2(physical_, &available);
+  executable_properties = executable_properties && executable_features.pipelineExecutableInfo;
+  executable_features.pipelineExecutableInfo = executable_properties ? VK_TRUE : VK_FALSE;
+  if (!storage16.storageBuffer16BitAccess || !memory_model.vulkanMemoryModelDeviceScope)
+    throw std::runtime_error("required 16-bit storage or Vulkan device memory model unavailable");
+  storage16.storageBuffer16BitAccess = VK_TRUE;
+  memory_model.vulkanMemoryModel = VK_TRUE;
+  memory_model.vulkanMemoryModelDeviceScope = VK_TRUE;
   VkPhysicalDeviceFeatures features{};
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.pQueueCreateInfos=&qi; di.queueCreateInfoCount=1; di.pEnabledFeatures=&features;
+  di.pNext = &executable_features;
+  const char* executable_extension = VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+  if (executable_properties) {
+    di.enabledExtensionCount = 1;
+    di.ppEnabledExtensionNames = &executable_extension;
+  }
   check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice");
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_); vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
 }

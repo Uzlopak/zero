@@ -10,6 +10,15 @@ void vk_pipeline_test(const ComputePipeline& pipeline) {
   assert(pipeline.pipeline() != VK_NULL_HANDLE);
   assert(pipeline.layout() != VK_NULL_HANDLE);
   assert(pipeline.subgroup_size() == 16);
+  const PipelineDiagnostics diagnostics = pipeline.diagnostics();
+  assert(diagnostics.subgroup_size == 16);
+  // A driver without VK_KHR_pipeline_executable_properties is a supported fallback.
+  if (diagnostics.available) {
+    assert(diagnostics.registers >= 0);
+    assert(diagnostics.spills >= 0);
+    assert(diagnostics.fills >= 0);
+    assert(diagnostics.slm_bytes >= 0);
+  }
 }
 
 }  // namespace zero

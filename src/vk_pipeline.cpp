@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <algorithm>
+#include <cctype>
 
 namespace zero {
 namespace {
@@ -36,6 +38,21 @@ void destroy(VkDevice device, VkPipeline& pipeline, VkPipelineLayout& layout) {
   layout = VK_NULL_HANDLE;
 }
 
+uint32_t statistic_value(const VkPipelineExecutableStatisticKHR& statistic) {
+  if (statistic.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR)
+    return static_cast<uint32_t>(statistic.value.u64);
+  if (statistic.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR)
+    return statistic.value.i64 > 0 ? static_cast<uint32_t>(statistic.value.i64) : 0;
+  return 0;
+}
+
+bool has_word(const char* name, const char* word) {
+  std::string value(name);
+  std::transform(value.begin(), value.end(), value.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return value.find(word) != std::string::npos;
+}
+
 }  // namespace
 
 ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module,
@@ -61,15 +78,15 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
   VkResult result = vkCreateShaderModule(ctx.device(), &module_info, nullptr, &shader);
   if (result != VK_SUCCESS) fail("vkCreateShaderModule failed", result);
 
-  VkDescriptorSetLayoutBinding bindings[4]{};
-  for (uint32_t i = 0; i < 4; ++i) {
+  VkDescriptorSetLayoutBinding bindings[10]{};
+  for (uint32_t i = 0; i < 10; ++i) {
     bindings[i].binding = i;
     bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     bindings[i].descriptorCount = 1;
     bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
   }
   VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  set_info.bindingCount = 4;
+  set_info.bindingCount = 10;
   set_info.pBindings = bindings;
   result = vkCreateDescriptorSetLayout(ctx.device(), &set_info, nullptr, &descriptor_set_layout_);
   if (result != VK_SUCCESS) {
@@ -113,7 +130,8 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
   // Keep compiler statistics attached to the production pipeline when the
   // device exposes VK_KHR_pipeline_executable_properties.
 #ifdef VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR
-  info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+  if (vkGetDeviceProcAddr(ctx.device(), "vkGetPipelineExecutablePropertiesKHR"))
+    info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
 #endif
   result = vkCreateComputePipelines(ctx.device(), VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_);
   vkDestroyShaderModule(ctx.device(), shader, nullptr);
@@ -123,6 +141,45 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
     descriptor_set_layout_ = VK_NULL_HANDLE;
     fail("vkCreateComputePipelines failed", result);
   }
+}
+
+PipelineDiagnostics ComputePipeline::diagnostics() const {
+  PipelineDiagnostics result;
+  result.subgroup_size = subgroup_size_;
+  if (!ctx_ || !pipeline_) return result;
+  auto properties = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+      vkGetDeviceProcAddr(ctx_->device(), "vkGetPipelineExecutablePropertiesKHR"));
+  auto statistics = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+      vkGetDeviceProcAddr(ctx_->device(), "vkGetPipelineExecutableStatisticsKHR"));
+  if (!properties || !statistics) return result;
+  VkPipelineInfoKHR pipeline_info{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+  pipeline_info.pipeline = pipeline_;
+  uint32_t executable_count = 0;
+  if (properties(ctx_->device(), &pipeline_info, &executable_count, nullptr) != VK_SUCCESS || !executable_count)
+    return result;
+  std::vector<VkPipelineExecutablePropertiesKHR> executables(executable_count,
+      {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+  if (properties(ctx_->device(), &pipeline_info, &executable_count, executables.data()) != VK_SUCCESS)
+    return result;
+  result.available = true;
+  for (uint32_t i = 0; i < executable_count; ++i) {
+    result.subgroup_size = executables[i].subgroupSize ? executables[i].subgroupSize : result.subgroup_size;
+    VkPipelineExecutableInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+    info.pipeline = pipeline_; info.executableIndex = i;
+    uint32_t count = 0;
+    if (statistics(ctx_->device(), &info, &count, nullptr) != VK_SUCCESS) continue;
+    std::vector<VkPipelineExecutableStatisticKHR> values(count,
+        {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+    if (statistics(ctx_->device(), &info, &count, values.data()) != VK_SUCCESS) continue;
+    for (const auto& statistic : values) {
+      const uint32_t value = statistic_value(statistic);
+      if (has_word(statistic.name, "register")) result.registers = value;
+      else if (has_word(statistic.name, "spill")) result.spills = value;
+      else if (has_word(statistic.name, "fill")) result.fills = value;
+      else if (has_word(statistic.name, "shared") || has_word(statistic.name, "slm") || has_word(statistic.name, "local memory")) result.slm_bytes = value;
+    }
+  }
+  return result;
 }
 
 ComputePipeline::~ComputePipeline() {

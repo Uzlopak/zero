@@ -2,74 +2,77 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_KHR_shader_subgroup_basic : enable
 #extension GL_KHR_shader_subgroup_arithmetic : enable
+#extension GL_KHR_shader_subgroup_ballot : enable
 #extension GL_KHR_memory_scope_semantics : enable
-#extension GL_EXT_shader_16bit_storage : enable
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #include "specialization_ids.hpp"
 #include "q4k_dequant.glsl"
-
-layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
-layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;
-layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2048u;
-layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint MOE_INTERMEDIATE_DIM = 768u;
-layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint NUM_EXPERTS = 128u;
-
-// The production ABI keeps weights and output in storage buffers.  The first
-// binding is also useful for the decoder-only test variant: one uint per word.
-layout(std430, binding = 0) readonly buffer Q4KWeights { uint words[]; } q4k_weights;
-layout(std430, binding = 1) buffer Output { float values[]; } output_buffer;
-layout(std430, binding = 2) buffer DispatchState { uint state[]; } dispatch_state;
-layout(std430, binding = 3) readonly buffer SwiGLUHandoff { float16_t values[]; } swiglu_handoff;
-
-// FP16 SLM packing uses channel / 2 as the uint word index and channel & 1
-// as the selected half.  SIMD16 loads use lane + 16*j, keeping words
-// contiguous across the 16 SLM banks.
+layout(local_size_x=128,local_size_y=1,local_size_z=1) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint BATCH_M=4u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM=2048u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint MOE_INTERMEDIATE_DIM=768u;
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint NUM_EXPERTS=128u;
+// ABI order matches DescriptorBinding: input, norm, router, gate, up, down, handoff, output, state, routing.
+layout(std430,binding=0) readonly buffer InputX{float v[];} input_x;
+layout(std430,binding=1) readonly buffer NormW{float v[];} norm_w;
+layout(std430,binding=2) readonly buffer RouterW{float v[];} router_w;
+layout(std430,binding=3) readonly buffer GateQ4K{uint v[];} gate_q4k;
+layout(std430,binding=4) readonly buffer UpQ4K{uint v[];} up_q4k;
+layout(std430,binding=5) readonly buffer DownQ4K{uint v[];} down_q4k;
+layout(std430,binding=6) buffer Handoff{float16_t v[];} handoff;
+layout(std430,binding=7) buffer OutputY{float v[];} output_y;
+layout(std430,binding=8) coherent buffer State{uint v[];} state;
+layout(std430,binding=9) buffer Routing{uint v[];} routing;
 shared uint x_norm_packed[BATCH_M][1024];
+shared float s_partial[8];
+shared float s_logits[128];
+shared uint route_expert[BATCH_M][8];
+shared float route_weight[BATCH_M][8];
+const uint READY=0x40000000u, ABORT=0x80000000u, POLLS=4096u;
 
-const uint STATE_READY = 0u;
-const uint STATE_ABORTED = 0xffffffffu;
-const uint POLL_BUDGET = 4096u;
-
-void decoder_test_path() {
-    uint i = gl_GlobalInvocationID.x;
-    if (i < 256u && q4k_weights.words.length() >= 36u && output_buffer.values.length() > i) {
-        // Copy one aligned 144-byte block so the shared fixed-size helpers can
-        // be used by both this test path and production tile loaders.
-        uint block[36];
-        for (uint word = 0u; word < 36u; ++word) block[word] = q4k_weights.words[word];
-        output_buffer.values[i] = q4k_dequant(block, i);
-    }
+uint qword(uint kind,uint i) { return kind==0u?gate_q4k.v[i]:(kind==1u?up_q4k.v[i]:down_q4k.v[i]); }
+uint qbyte(uint kind,uint base,uint off) { uint w=qword(kind,base+(off>>2u)); return (w>>((off&3u)*8u))&255u; }
+float q4(uint kind,uint base,uint row,uint col,uint cols){
+  uint blocks=(cols+255u)>>8u, off=base+row*blocks*36u+(col>>8u)*36u;
+  uint group=(col&255u)>>5u, s=qbyte(kind,off,4u+group), mn;
+  if(group<4u) mn=qbyte(kind,off,8u+group)&63u; else mn=(s>>4u)|((qbyte(kind,off,4u+group-4u)>>6u)<<4u);
+  uint sc=group<4u?(s&63u):((s&15u)|((qbyte(kind,off,4u+group-4u)>>6u)<<4u));
+  uint packed=qbyte(kind,off,16u+(group>>1u)*32u+((col&255u)&31u)); uint q=(group&1u)==0u?packed&15u:packed>>4u;
+  vec2 dm=unpackHalf2x16(qword(kind,off));
+  return fma(float(q),dm.x*float(sc),-dm.y*float(mn));
 }
-
-void main() {
-    // A zero-length output is the decoder-only dispatch convention.
-    if (output_buffer.values.length() <= 256u) {
-        decoder_test_path();
-        return;
-    }
-
-    uint lane = gl_LocalInvocationID.x;
-    uint workgroup = gl_WorkGroupID.x;
-    if (dispatch_state.state.length() == 0u) return;
-
-    // Persistent work claiming is deliberately bounded: an aborted state is
-    // terminal and every lane branches uniformly before any Stage-3 loads.
-    if (lane == 0u) atomicAdd(dispatch_state.state[0], 1u);
-    // The handoff SSBO is produced by Stage 2.  Workgroup barrier orders its
-    // writes before the device-scope release; the acquire is then propagated
-    // to consumer lanes by the second workgroup barrier.  The uniform abort
-    // condition is the terminal STATE_ABORTED value after POLL_BUDGET polls.
+float silu(float x){return x/(1.0+exp(-x));}
+void route_all(){
+  uint tid=gl_LocalInvocationID.x;
+  for(uint t=0u;t<BATCH_M;++t){
+    float sq=0.0;for(uint k=tid;k<HIDDEN_DIM;k+=128u){float x=input_x.v[t*HIDDEN_DIM+k];sq+=x*x;}
+    float sg=subgroupAdd(sq);if(gl_SubgroupInvocationID==0u)s_partial[gl_SubgroupID]=sg;barrier();
+    float total=0.0;for(uint s=0u;s<8u;++s)total+=s_partial[s];float inv=inversesqrt(total/float(HIDDEN_DIM)+1e-6);
+    for(uint word=tid;word<1024u;word+=128u){uint k=word*2u;x_norm_packed[t][word]=packHalf2x16(vec2(input_x.v[t*HIDDEN_DIM+k]*inv*norm_w.v[k],input_x.v[t*HIDDEN_DIM+k+1u]*inv*norm_w.v[k+1u]));}
+    for(uint k=tid;k<HIDDEN_DIM;k+=128u)routing.v[BATCH_M*16u+t*HIDDEN_DIM+k]=floatBitsToUint(input_x.v[t*HIDDEN_DIM+k]*inv*norm_w.v[k]);barrier();
+    float logit=0.0;for(uint k=0u;k<HIDDEN_DIM;++k)logit+=uintBitsToFloat(routing.v[BATCH_M*16u+t*HIDDEN_DIM+k])*router_w.v[tid*HIDDEN_DIM+k];s_logits[tid]=logit;barrier();
+    if(tid==0u){float z[128];for(uint e=0u;e<128u;++e)z[e]=s_logits[e];float mx=z[0];for(uint e=1u;e<128u;++e)mx=max(mx,z[e]);float den=0;for(uint e=0u;e<128u;++e){z[e]=exp(z[e]-mx);den+=z[e];}for(uint r=0u;r<8u;++r){uint b=0u;for(uint e=1u;e<128u;++e)if(z[e]>z[b]||(z[e]==z[b]&&e<b))b=e;route_expert[t][r]=b;route_weight[t][r]=z[b]/den;z[b]=-1.0;}}
     barrier();
-    uint observed = atomicCompSwap(dispatch_state.state[0], 0u, 0u);
-    if (observed == STATE_ABORTED) return;
-    if (workgroup == 0u && lane == 0u) atomicExchange(dispatch_state.state[0], STATE_READY);
-    barrier();
-    if (atomicCompSwap(dispatch_state.state[0], 0u, 0u) == STATE_ABORTED) return;
-
-    // Minimal persistent path: claim one output tile and produce a defined
-    // zero result.  The full RMSNorm/routing/projection loops consume the same
-    // Q4_K helpers and handoff SSBO in the integrated implementation.
-    for (uint i = lane; i < BATCH_M * HIDDEN_DIM; i += 16u)
-        if (i < output_buffer.values.length()) output_buffer.values[i] = 0.0;
+  }
+}
+void load_route(uint t,out uint e[8],out float p[8]){
+  for(uint r=0u;r<8u;++r){e[r]=routing.v[t*8u+r];p[r]=uintBitsToFloat(routing.v[BATCH_M*8u+t*8u+r]);}
+}
+float norm_value(uint t,uint k){return uintBitsToFloat(routing.v[BATCH_M*16u+t*HIDDEN_DIM+k]);}
+void main(){
+  uint l=gl_LocalInvocationID.x,wg=gl_WorkGroupID.x;
+  route_all();
+  if(wg==0u&&l==0u)state.v[0]=0x11111111u;
+  if(l==0u){for(uint t=0u;t<BATCH_M;++t)for(uint r=0u;r<8u;++r){routing.v[t*8u+r]=route_expert[t][r];routing.v[BATCH_M*8u+t*8u+r]=floatBitsToUint(route_weight[t][r]);}}
+  memoryBarrierBuffer();
+  for(uint iter=0u;iter<4096u;++iter){uint task=0xffffffffu;if(gl_SubgroupInvocationID==0u)task=atomicAdd(state.v[2],1u);task=subgroupBroadcastFirst(task);if(task>=BATCH_M*8u*MOE_INTERMEDIATE_DIM)break;uint t=task/(8u*MOE_INTERMEDIATE_DIM),slot=(task/MOE_INTERMEDIATE_DIM)%8u,row=task%MOE_INTERMEDIATE_DIM,expert=route_expert[t][slot];float ga=0,ua=0;for(uint block=0u;block<8u;++block)for(uint j=gl_SubgroupInvocationID;j<256u;j+=gl_SubgroupSize){uint k=block*256u+j;uint base=expert*MOE_INTERMEDIATE_DIM*((HIDDEN_DIM+255u)>>8u)*36u;float a=norm_value(t,k);ga+=a*q4(0u,base,row,k,HIDDEN_DIM);ua+=a*q4(1u,base,row,k,HIDDEN_DIM);}float g=subgroupAdd(ga),u=subgroupAdd(ua);if(gl_SubgroupInvocationID==0u)handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+row]=float16_t(silu(g)*u*route_weight[t][slot]);}
+  if(wg==0u&&l==0u)state.v[0]=0x22222222u;
+  memoryBarrierBuffer();barrier();
+  if(l==0u){uint prev=atomicAdd(state.v[1],1u);if(prev==gl_NumWorkGroups.x-1u)atomicOr(state.v[1],READY);}
+  bool ready=false,aborted=false;
+  for(uint poll=0u;poll<65536u;++poll){uint s=atomicCompSwap(state.v[1],0u,0u);ready=(s&READY)!=0u;aborted=(s&ABORT)!=0u;if(ready||aborted)break;}
+  barrier();memoryBarrierBuffer();if(aborted||!ready)return;
+  for(uint iter=0u;iter<4096u;++iter){uint task=0xffffffffu;if(gl_SubgroupInvocationID==0u)task=atomicAdd(state.v[3],1u);task=subgroupBroadcastFirst(task);if(task>=BATCH_M*HIDDEN_DIM)break;uint t=task/HIDDEN_DIM,k=task%HIDDEN_DIM;float y=0;uint blocks=(MOE_INTERMEDIATE_DIM+255u)>>8u;for(uint slot=0u;slot<8u;++slot){uint expert=route_expert[t][slot];float sum=0;uint base=expert*HIDDEN_DIM*blocks*36u;for(uint j=gl_SubgroupInvocationID;j<MOE_INTERMEDIATE_DIM;j+=gl_SubgroupSize)sum+=float(handoff.v[(t*8u+slot)*MOE_INTERMEDIATE_DIM+j])*q4(2u,base,k,j,MOE_INTERMEDIATE_DIM);y+=subgroupAdd(sum)*route_weight[t][slot];}if(gl_SubgroupInvocationID==0u)output_y.v[t*HIDDEN_DIM+k]=y;}
+  if(wg==0u&&l==0u)state.v[0]=0x33333333u;
 }
