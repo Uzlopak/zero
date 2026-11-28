@@ -61,9 +61,27 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
   VkResult result = vkCreateShaderModule(ctx.device(), &module_info, nullptr, &shader);
   if (result != VK_SUCCESS) fail("vkCreateShaderModule failed", result);
 
+  VkDescriptorSetLayoutBinding bindings[4]{};
+  for (uint32_t i = 0; i < 4; ++i) {
+    bindings[i].binding = i;
+    bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    bindings[i].descriptorCount = 1;
+    bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+  }
+  VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  set_info.bindingCount = 4;
+  set_info.pBindings = bindings;
+  result = vkCreateDescriptorSetLayout(ctx.device(), &set_info, nullptr, &descriptor_set_layout_);
+  if (result != VK_SUCCESS) {
+    vkDestroyShaderModule(ctx.device(), shader, nullptr);
+    fail("vkCreateDescriptorSetLayout failed", result);
+  }
   VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  layout_info.setLayoutCount = 1;
+  layout_info.pSetLayouts = &descriptor_set_layout_;
   result = vkCreatePipelineLayout(ctx.device(), &layout_info, nullptr, &layout_);
   if (result != VK_SUCCESS) {
+    vkDestroyDescriptorSetLayout(ctx.device(), descriptor_set_layout_, nullptr);
     vkDestroyShaderModule(ctx.device(), shader, nullptr);
     fail("vkCreatePipelineLayout failed", result);
   }
@@ -92,16 +110,26 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
   VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
   info.stage = stage;
   info.layout = layout_;
+  // Keep compiler statistics attached to the production pipeline when the
+  // device exposes VK_KHR_pipeline_executable_properties.
+#ifdef VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR
+  info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+#endif
   result = vkCreateComputePipelines(ctx.device(), VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_);
   vkDestroyShaderModule(ctx.device(), shader, nullptr);
   if (result != VK_SUCCESS) {
     destroy(ctx.device(), pipeline_, layout_);
+    vkDestroyDescriptorSetLayout(ctx.device(), descriptor_set_layout_, nullptr);
+    descriptor_set_layout_ = VK_NULL_HANDLE;
     fail("vkCreateComputePipelines failed", result);
   }
 }
 
 ComputePipeline::~ComputePipeline() {
-  if (ctx_) destroy(ctx_->device(), pipeline_, layout_);
+  if (ctx_) {
+    destroy(ctx_->device(), pipeline_, layout_);
+    if (descriptor_set_layout_) vkDestroyDescriptorSetLayout(ctx_->device(), descriptor_set_layout_, nullptr);
+  }
 }
 
 void ComputePipeline::dispatch(VkCommandBuffer command, uint32_t x, uint32_t y,
