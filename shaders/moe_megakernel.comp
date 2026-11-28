@@ -61,11 +61,11 @@ void main() {
     // to consumer lanes by the second workgroup barrier.  The uniform abort
     // condition is the terminal STATE_ABORTED value after POLL_BUDGET polls.
     barrier();
-    uint observed = atomicLoad(dispatch_state.state[0]);
+    uint observed = atomicCompSwap(dispatch_state.state[0], 0u, 0u);
     if (observed == STATE_ABORTED) return;
     if (workgroup == 0u && lane == 0u) atomicExchange(dispatch_state.state[0], STATE_READY);
     barrier();
-    if (atomicLoad(dispatch_state.state[0]) == STATE_ABORTED) return;
+    if (atomicCompSwap(dispatch_state.state[0], 0u, 0u) == STATE_ABORTED) return;
 
     // Minimal persistent path: claim one output tile and produce a defined
     // zero result.  The full RMSNorm/routing/projection loops consume the same
