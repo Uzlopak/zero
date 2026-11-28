@@ -61,9 +61,9 @@ struct Runner {
 };
 double pct(std::vector<double> v,double p){std::sort(v.begin(),v.end());size_t i=static_cast<size_t>(p*(v.size()-1));return v[i];}
 int active(uint32_t m){
-  Runner r(m);const auto diag=r.pipe.diagnostics();std::cout<<"pipeline subgroup="<<diag.subgroup_size<<" registers="<<diag.registers<<" spills="<<diag.spills<<" fills="<<diag.fills<<" slm_bytes="<<diag.slm_bytes<<" stats_available="<<diag.available<<"\n";for(int i=0;i<2;++i)r.run(2);for(int i=0;i<5;++i)r.run(16);std::vector<double> t;for(int i=0;i<30;++i)t.push_back(r.run(16));
+  Runner r(m);const auto diag=r.pipe.diagnostics();std::cout<<"pipeline subgroup="<<diag.subgroup_size<<" registers="<<diag.registers<<" spills="<<diag.spills<<" fills="<<diag.fills<<" slm_bytes="<<diag.slm_bytes<<" stats_available="<<diag.available<<"\n";for(int i=0;i<2;++i)r.run(2);for(int i=0;i<5;++i)r.run(24);std::vector<double> t;for(int i=0;i<30;++i)t.push_back(r.run(24));
   const double med=pct(t,.5);const double p95=pct(t,.95);const double unique=8*2654208.0/med/1e6;const double effective=m*8*2654208.0/med/1e6;
-  std::cout<<std::fixed<<std::setprecision(6)<<"M="<<m<<" grid_workgroups=16 producer_tasks="<<(m*8*12)<<" down_tasks="<<(m*128)<<" U=32 min_ms="<<pct(t,0)<<" median_ms="<<med<<" p95_ms="<<p95<<"\n";
+  std::cout<<std::fixed<<std::setprecision(6)<<"M="<<m<<" grid_workgroups=24 producer_tasks="<<(m*8*12)<<" down_tasks="<<(m*128)<<" U=32 min_ms="<<pct(t,0)<<" median_ms="<<med<<" p95_ms="<<p95<<"\n";
   std::cout<<"modeled_unique_expert_GBps="<<unique<<" effective_token_expert_GBps="<<effective<<" peak_share_percent="<<effective/89.6*100.0<<"\n";
   std::cout<<"projected_48_layer_ms="<<med*48<<" projected_tokens_per_sec="<<(1000.0/(med*48))<<"\n";return med<.65?0:1;
 }
