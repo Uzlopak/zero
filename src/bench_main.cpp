@@ -1,3 +1,4 @@
+#include "gguf.hpp"
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
 #include "moe_reference.hpp"
@@ -74,6 +75,11 @@ int active(uint32_t m){
 int main(int argc, char** argv) {
   try {
     const std::string mode = argc > 1 ? argv[1] : "--bench-active";
+    if (mode == "--inspect-model") {
+      if (argc != 4 || std::string_view(argv[2]) != "--gguf")
+        throw std::invalid_argument("usage: megakernel_bench --inspect-model --gguf FILE");
+      return zero::inspect_gguf(argv[3], true);
+    }
     std::string gguf_path;
     std::optional<uint32_t> layer;
     std::optional<uint32_t> batch;
@@ -106,7 +112,8 @@ int main(int argc, char** argv) {
     if (mode != "--bench-active" && mode != "--bench-suite")
       throw std::invalid_argument("usage: megakernel_bench --bench-active|--bench-suite "
                                   "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] "
-                                  "[--grid-workgroups N] [--batch 4|6|8] [--warm-l2]]");
+                                  "[--grid-workgroups N] [--batch 4|6|8] [--warm-l2]]\n"
+                                  "       megakernel_bench --inspect-model --gguf FILE");
     if (xmx && gguf_path.empty())
       throw std::invalid_argument(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
                                                   : "--xmx requires --gguf FILE");

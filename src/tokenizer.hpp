@@ -1,0 +1,56 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace zero {
+class GgufFile;
+
+class Tokenizer {
+ public:
+  // The vocabulary borrows the file mapping for the lifetime of the tokenizer.
+  explicit Tokenizer(const GgufFile& file);
+  Tokenizer(GgufFile&&) = delete;
+
+  size_t size() const { return tokens_.size(); }
+  std::optional<int32_t> bos_id() const { return bos_; }
+  std::optional<int32_t> eos_id() const { return eos_; }
+  std::optional<int32_t> eot_id() const { return eot_; }
+  std::optional<int32_t> pad_id() const { return pad_; }
+  std::optional<int32_t> special_id(std::string_view piece) const;
+
+  // Ordinary BPE text never interprets literal control-token spellings.
+  std::vector<int32_t> encode(std::string_view text, bool add_bos = false) const;
+  // Explicit control IDs are rendered as their vocabulary spelling.
+  std::string decode(std::span<const int32_t> ids) const;
+
+ private:
+  struct Merge { int32_t id; uint32_t rank; };
+
+  void encode_bpe(std::string_view, std::vector<int32_t>&) const;
+  void encode_spm(std::string_view, std::vector<int32_t>&) const;
+  int32_t byte_id(unsigned char byte) const;
+  int32_t normal_id(std::string_view text) const;
+
+  bool bpe_{};
+  bool add_space_prefix_{};
+  std::string_view pre_;
+  std::vector<std::string_view> tokens_;
+  std::vector<int32_t> types_;
+  std::vector<float> scores_;
+  std::unordered_map<std::string_view, int32_t> ids_;
+  std::unordered_map<std::string_view, int32_t> special_;
+  std::vector<int32_t> user_defined_;
+  std::unordered_map<uint64_t, Merge> merges_;
+  std::array<int32_t, 256> byte_ids_{};
+  std::optional<int32_t> bos_, eos_, eot_, pad_, unk_;
+};
+
+} // namespace zero
