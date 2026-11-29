@@ -443,3 +443,21 @@ Reuse the Step 19 Release prompts and compare `--no-speculative` and
 `--ngram-draft --draft-tokens 3` against `fdf1084` for 97 and 200 generated
 tokens. Compare both the visible output and `--trace-token-ids`. Collect GPU,
 logit selection, and cursor rewind times in a separate trace.
+
+## Step 21 — GPU token chaining and four-row verification
+
+Keep the latest target and draft selections in separate GPU token banks.
+Step word 2 holds a one-based row index for the pending token when it matches
+the retained selection. The embedding reads that row from the bank and
+uses the submitted IDs for proposals and explicit inputs. A verifier rewind
+keeps the correction or bonus row corresponding to the accepted prefix.
+Check route weights on the GPU and read a single error word after the fence.
+
+Reuse the Step 19 prompts and the Step 20 outputs with
+`--ngram-draft --draft-tokens 3 --trace-token-ids`. Compare XMX and packed
+SIMD16 variants at verification width four. The vector trial extends the
+packed M=1 projection to each active token and route, preserving inactive
+rows and the reduction order. Check output bytes, token IDs, and executable
+statistics before selecting a default. Measure submit, fence management,
+step writes, route validation, suffix lookup, and history updates separately
+from the fence wait. Report thread CPU time and GPU timestamps independently.

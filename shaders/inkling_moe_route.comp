@@ -12,7 +12,9 @@ layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
 layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint CHECK_ROUTE_WEIGHTS = 0u;
 
+layout(std430, binding = 0) buffer RouteError { uint route_error; };
 layout(std430, binding = 1) readonly buffer Bias { float bias[]; };
 layout(std430, binding = 7) readonly buffer Logits { float logits[]; };
 layout(std430, binding = 8) readonly buffer Params { float beta, linear_beta, route_scale; };
@@ -66,9 +68,15 @@ void main() {
     }
     if (lane == 0u) {
         float denominator = max(sum, 6.103515625e-5);
+        bool invalid = false;
         for (uint slot = 0u; slot < top; ++slot) {
             uint expert = selected[slot];
-            routes[route_base + slot] = MoeRoute(expert, (probabilities[expert] / denominator) * route_scale);
+            float weight = (probabilities[expert] / denominator) * route_scale;
+            invalid = invalid || isnan(weight) || isinf(weight);
+            routes[route_base + slot] = MoeRoute(expert, weight);
         }
+        // The selection mask guarantees distinct, in-range IDs. Publish
+        // nonfinite weights from any layer through one per-step error word.
+        if (CHECK_ROUTE_WEIGHTS != 0u && invalid) atomicOr(route_error, 1u);
     }
 }

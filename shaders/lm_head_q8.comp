@@ -20,6 +20,7 @@ layout(std430, binding = 1) readonly restrict buffer Payload { uvec4 payload[]; 
 layout(std430, binding = 2) readonly restrict buffer Scales { uint scales[]; };
 layout(std430, binding = 3) writeonly restrict buffer Output { float output_values[]; };
 layout(std430, binding = 10) readonly restrict buffer StepState { uvec4 step_header; };
+layout(std430, binding = 11) readonly restrict buffer GreedyIds { uint greedy_ids[]; };
 
 const uint PANELS_PER_ROW = K / 16u;
 const uint BLOCKS_PER_ROW = K / 32u;
@@ -148,7 +149,9 @@ void write_embedding(uint token) {
     uint channel = gl_GlobalInvocationID.x;
     if (channel >= K) return;
 
-    uint row = input_words[(OP == 2u ? 1u : 0u) + token / 4u][token & 3u];
+    uint previous = OP == 2u && token == 0u ? input_words[0].z : 0u;
+    uint row = previous != 0u ? greedy_ids[previous - 1u]
+                             : input_words[(OP == 2u ? 1u : 0u) + token / 4u][token & 3u];
     if (row >= N) return;
 
     uint block = row * BLOCKS_PER_ROW + channel / 32u;

@@ -303,10 +303,12 @@ int generate(const Options& options) {
                          : model_cli_detail::greedy_token(visible, runner);
   };
   std::string pending_text;
-  std::vector<int32_t> pending_ids;
+  std::string pending_trace;
   const auto flush = [&] {
-    for (const auto id : pending_ids) std::cerr << "token_id=" << id << '\n';
-    pending_ids.clear();
+    if (!pending_trace.empty()) {
+      std::cerr << pending_trace;
+      pending_trace.clear();
+    }
     if (!pending_text.empty() && !(std::cout << pending_text << std::flush))
       throw std::runtime_error("streaming model output failed");
     pending_text.clear();
@@ -331,7 +333,11 @@ int generate(const Options& options) {
           draft_ms += Milliseconds(elapsed).count();
         }
       }
-      if (options.trace_ids) pending_ids.push_back(token);
+      if (options.trace_ids) {
+        char digits[16];
+        const auto* end = std::to_chars(digits, digits + sizeof(digits), token).ptr;
+        pending_trace.append("token_id=").append(digits, size_t(end - digits)).push_back('\n');
+      }
       pending_text += chat.push(token);
       ++generated;
     }

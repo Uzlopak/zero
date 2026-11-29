@@ -67,6 +67,28 @@ void quantization_and_lookup(VkDeviceContext& ctx) {
   if (ops.batch().compute_barriers() != 0)
     throw std::runtime_error("Independent projections triggered a storage barrier");
   ops.verify();
+
+  // A verifier consumes the previous GPU result for its first token. The
+  // remaining rows still use the submitted proposal IDs.
+  const auto payload = kernel_upload<uint32_t>(ctx, packed.payload);
+  const auto headers = kernel_upload<uint32_t>(ctx, packed.scales);
+  const auto step = kernel_upload<uint32_t>(ctx, std::array<uint32_t, 20>{0, 3, 2, 0, 1, 0, 2});
+  const auto selected = kernel_upload<int32_t>(ctx, std::array<int32_t, 3>{0, 2, 1});
+  const auto output = kernel_buffer(ctx, 3 * 32 * sizeof(float));
+  KernelBatch decode(ctx);
+  decode.add("chained embeddings", "lm_head_q8", {3,32,3,1,2}, {1,3,1},
+             {{0,step},{1,payload},{2,headers},{3,output,true},{11,selected}});
+  const std::array first_rows{1u, 0u, 2u};
+  for (const uint32_t previous : {2u, 0u, 1u}) {
+    step.data<uint32_t>()[2] = previous;
+    decode.run();
+    for (size_t i = 0; i < ids.size(); ++i) {
+      const auto row = i == 0 ? first_rows[previous] : ids[i];
+      q8_decode_row(std::span(raw).subspan(row * 34, 34), decoded);
+      require_kernel_accuracy("chained Q8_0 embedding",
+          kernel_max_error({output.data<float>() + i * 32, 32}, decoded), 1e-6f);
+    }
+  }
 }
 
 void staged_lm_head(VkDeviceContext& ctx) {

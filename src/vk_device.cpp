@@ -251,19 +251,30 @@ VkDeviceContext::VkDeviceContext(bool report_capabilities) {
                                 properties_.deviceID == 0x7d51u;
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_); vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
 }
-VkDeviceContext::~VkDeviceContext() { if (device_) { vkDeviceWaitIdle(device_); vkDestroyDevice(device_, nullptr); } if (instance_) vkDestroyInstance(instance_, nullptr); }
+VkDeviceContext::~VkDeviceContext() {
+  if (device_) {
+    vkDeviceWaitIdle(device_);
+    if (submit_fence_) vkDestroyFence(device_, submit_fence_, nullptr);
+    vkDestroyDevice(device_, nullptr);
+  }
+  if (instance_) vkDestroyInstance(instance_, nullptr);
+}
 uint32_t VkDeviceContext::memory_type(uint32_t bits, VkMemoryPropertyFlags required) const {
   for (uint32_t i=0;i<memory_props_.memoryTypeCount;++i) if ((bits & (1u<<i)) && (memory_props_.memoryTypes[i].propertyFlags & required)==required) return i;
   throw std::runtime_error("no compatible Vulkan memory type");
 }
 void VkDeviceContext::submit_and_wait(VkCommandBuffer cmd, const std::function<void()>& on_submitted) {
-  VkFence fence{};
-  VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-  check(vkCreateFence(device_, &fi, nullptr, &fence), "vkCreateFence");
+  // This synchronous queue completes each submission before its fence is reused.
+  if (!submit_fence_) {
+    VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    check(vkCreateFence(device_, &fi, nullptr, &submit_fence_), "vkCreateFence");
+  } else {
+    check(vkResetFences(device_, 1, &submit_fence_), "vkResetFences");
+  }
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1;
   si.pCommandBuffers = &cmd;
-  auto result = vkQueueSubmit(queue_, 1, &si, fence);
+  auto result = vkQueueSubmit(queue_, 1, &si, submit_fence_);
   std::exception_ptr callback_error;
   if (result == VK_SUCCESS) {
     try {
@@ -272,9 +283,8 @@ void VkDeviceContext::submit_and_wait(VkCommandBuffer cmd, const std::function<v
       callback_error = std::current_exception();
     }
     // The caller owns the command buffer and may unwind after this call.
-    result = vkWaitForFences(device_, 1, &fence, VK_TRUE, UINT64_MAX);
+    result = vkWaitForFences(device_, 1, &submit_fence_, VK_TRUE, UINT64_MAX);
   }
-  vkDestroyFence(device_, fence, nullptr);
   check(result, "queue submission");
   if (callback_error) std::rethrow_exception(callback_error);
 }

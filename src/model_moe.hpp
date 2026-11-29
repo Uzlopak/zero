@@ -47,8 +47,9 @@ class ModelMoeWeights {
   // Input and output are [batch][hidden] FP32. Batched execution reads the
   // active count from std430 step word 1, or uses every row when step is null.
   // Only active output rows are written. Keep the buffers alive through the batch.
+  // An optional uint32_t error word accumulates nonfinite route failures.
   void record(KernelBatch&, const Buffer& input, const Buffer& output, ModelMoeScratch&,
-              const Buffer* step = nullptr) const;
+              const Buffer* step = nullptr, const Buffer* route_error = nullptr) const;
 
  private:
   struct Projection {

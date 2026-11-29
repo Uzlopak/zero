@@ -139,7 +139,7 @@ ModelMoeWeights::ModelMoeWeights(VkDeviceContext& ctx, ModelMoeSpec s, ModelMoeI
 }
 
 void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buffer& output,
-                             ModelMoeScratch& scratch, const Buffer* step) const {
+                             ModelMoeScratch& scratch, const Buffer* step, const Buffer* route_error) const {
   const auto& s = spec_;
   const auto& t = scratch.spec_;
   const size_t row_bytes = size_t(s.hidden) * sizeof(float);
@@ -149,6 +149,8 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
     throw std::invalid_argument("Inkling MoE input, output or scratch shape mismatch");
   if (scratch.batch_ > 1 && step && (!step->handle() || step->size() < kStepWords * sizeof(uint32_t)))
     throw std::invalid_argument("Inkling MoE step buffer is too small");
+  if (route_error && route_error->size() < sizeof(uint32_t))
+    throw std::invalid_argument("Inkling MoE route error buffer is too small");
   const auto& active = scratch.batch_ == 1 ? bias_ : (step ? *step : scratch.full_step_);
   const uint32_t rows = scratch.batch_;
   const uint32_t routes = rows * t.top;
@@ -156,8 +158,11 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
   batch.add("moe router", "inkling_moe_router", pipeline, {groups(s.experts, 8), rows, 1},
             {{0, input}, {2, router_}, {7, scratch.logits_, true}, {10, active}},
             input_bytes + uint64_t(rows) * router_.size());
-  batch.add("moe_route", "inkling_moe_route", pipeline, {rows, 1, 1},
-            {{1, bias_}, {7, scratch.logits_}, {8, params_},
+  PipelineSpec route_pipeline = pipeline;
+  route_pipeline.weight_format = route_error ? 1u : 0u;
+  batch.add("moe_route", "inkling_moe_route", route_pipeline, {rows, 1, 1},
+            {{0, route_error ? *route_error : bias_, route_error != nullptr},
+             {1, bias_}, {7, scratch.logits_}, {8, params_},
              {9, scratch.routes_, true}, {10, active}},
             scratch.logits_.size() + bias_.size());
 

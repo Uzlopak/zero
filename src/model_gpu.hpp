@@ -17,7 +17,7 @@ class ModelGpu {
   const Buffer& dense(std::string, const Buffer&, ModelMatrix, uint32_t m = 0, bool lm_head = false);
   std::array<const Buffer*, 3> qkv(std::array<const Buffer*, 3>, ModelMatrix,
                                    uint32_t q, uint32_t kv);
-  const Buffer& embed(const Buffer& token, ModelMatrix);
+  const Buffer& embed(const Buffer& step, const Buffer& greedy, ModelMatrix);
   const Buffer& norm(const Buffer&, uint32_t rows, uint32_t width, const ModelMatrix* weight);
   const Buffer& clip(const Buffer&, uint32_t rows, uint32_t width, float threshold,
                      bool scale_position, const ModelMatrix* weight);

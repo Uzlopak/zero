@@ -178,14 +178,16 @@ void check_model_moe(VkDeviceContext& ctx, bool q8) {
   ModelMoeScratch scratch(ctx, spec);
   const auto input = kernel_buffer(ctx, x.size() * sizeof(float));
   const auto output = kernel_buffer(ctx, (x.size() + 1) * sizeof(float));
+  const auto route_error = kernel_upload<uint32_t>(ctx, std::array{0u});
   std::fill_n(output.data<float>(), x.size(), std::numeric_limits<float>::quiet_NaN());
   output.data<float>()[x.size()] = 1234.0f;
   KernelBatch batch(ctx);
-  weights.record(batch, input, output, scratch);
+  weights.record(batch, input, output, scratch, nullptr, &route_error);
   const auto check = [&](const Reference& reference_output) {
     std::ranges::copy(x, input.data<float>());
     batch.run();
-    if (batch.compute_barriers() != 4 || scratch.active_experts() != spec.top ||
+    if (*route_error.data<uint32_t>() != 0 || batch.compute_barriers() != 4 ||
+        scratch.active_experts() != spec.top ||
         output.data<float>()[x.size()] != 1234.0f)
       throw std::runtime_error("Inkling MoE dispatch barriers, route count, or output extent mismatch");
     for (size_t i = 0; i < spec.top; ++i) {
@@ -201,6 +203,12 @@ void check_model_moe(VkDeviceContext& ctx, bool q8) {
   x[0] = 0.125f;
   check(reference(spec, inputs, x));
   x.fill(0.0f);
+  check(reference(spec, inputs, x));
+  std::fill_n(input.data<float>(), x.size(), std::numeric_limits<float>::quiet_NaN());
+  batch.run();
+  if (*route_error.data<uint32_t>() != 1)
+    throw std::runtime_error("GPU route checker missed nonfinite weights");
+  *route_error.data<uint32_t>() = 0;
   check(reference(spec, inputs, x));
 }
 

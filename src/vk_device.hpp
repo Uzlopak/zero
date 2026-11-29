@@ -36,6 +36,7 @@ class VkDeviceContext {
   bool xmx_int8_supported_{};
   bool xmx_anv_accumulator_layout_{};
   bool synchronization2_supported_{};
+  VkFence submit_fence_{};
 };
 }
 

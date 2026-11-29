@@ -479,12 +479,16 @@ void check_speculative_rounds(const GgufFile& file, std::optional<double> top_p)
   std::mt19937_64 rng(37);
   using Speculation = ModelRunner::Speculation;
   ModelRunner serial(file, speculative_context);
-  ModelRunner runner(file, speculative_context, top_p ? Speculation::scalar : Speculation::batched);
+  ModelRunner runner(file, speculative_context, top_p ? Speculation::scalar : Speculation::batched,
+                     INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, top_p ? 0u : unpadded_vocab);
   const auto expected_prompt = serial.prefill(prefix);
   const auto actual_prompt = runner.prefill(prefix);
   if (top_p && !std::ranges::equal(expected_prompt, actual_prompt))
     throw std::runtime_error("Sampled speculative prefill changed the scalar-head logits");
   check_logits(actual_prompt, expected_prompt, "speculative prompt parity");
+  if (!top_p && model_cli_detail::greedy_token(actual_prompt, runner) !=
+                    model_cli_detail::greedy_token(expected_prompt))
+    throw std::runtime_error("Speculative prompt stored the wrong GPU token");
   runner.draft_prefill(prefix);
   auto pending = uint32_t(model_cli_detail::greedy_token(expected_prompt));
   for (uint32_t count = 1; count < generated;) {
@@ -535,6 +539,22 @@ void check_ngram_verification(const GgufFile& file, std::optional<double> top_p)
   const size_t expected_submissions = top_p ? 6u : 3u;
   if (submissions != expected_submissions)
     throw std::runtime_error("Submission callback did not run once per graph");
+  if (top_p) return;
+
+  // Accept one proposal, then use the correction as the next input. The
+  // correction is in an earlier GPU result row than the rejected suffix.
+  const uint32_t next = no_proposal.tokens.front();
+  const auto first_accepted = model_cli_detail::greedy_token(serial.forward(next).first(unpadded_vocab));
+  const auto correction = model_cli_detail::greedy_token(serial.forward(first_accepted).first(unpadded_vocab));
+  const std::array<uint32_t, 3> partial{uint32_t(first_accepted), (uint32_t(correction) + 1) % unpadded_vocab, 0};
+  const auto rejected = verify_ngram(runner, next, partial, unpadded_vocab, top_p, ngram_rng);
+  if (rejected.accepted != 1 || !std::ranges::equal(rejected.tokens, std::array{first_accepted, correction}) ||
+      runner.position() != serial.position())
+    throw std::runtime_error("N-gram partial acceptance failed to rewind to the correction");
+  const auto expected_next = model_cli_detail::greedy_token(serial.forward(correction).first(unpadded_vocab));
+  const auto chained = verify_ngram(runner, correction, {}, unpadded_vocab, top_p, ngram_rng);
+  if (!std::ranges::equal(chained.tokens, std::array{expected_next}))
+    throw std::runtime_error("N-gram correction did not feed the next embedding");
 }
 
 void check_four_row_verifier_and_full_draft() {

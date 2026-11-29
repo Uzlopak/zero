@@ -10,8 +10,7 @@
 namespace zero {
 namespace {
 struct alignas(16) ModelStep {
-  uint32_t past, count;
-  uint32_t reserved[2];
+  uint32_t past, count, greedy_row, reserved;
   std::array<uint32_t, INKLING_PREFILL_BATCH> ids;
   std::array<float, INKLING_PREFILL_BATCH> tau;
 };
@@ -35,7 +34,7 @@ struct ModelRunner::Impl {
     KernelBatch batch;
     ModelGpu gpu;
     const Buffer* logits = nullptr;
-    Buffer greedy_partials, greedy;
+    Buffer greedy_partials;
     Graph(VkDeviceContext& ctx, const ModelConfig& config, ModelMoeSpec moe,
           const Buffer& step, uint32_t batch_width, std::vector<ModelState>& graph_states,
           bool is_draft = false, bool row_logits = false)
@@ -47,11 +46,12 @@ struct ModelRunner::Impl {
       for (size_t i = 0; i < states.size(); ++i) scratch.emplace_back(ctx,moe,width);
     }
   };
-  Buffer step;
+  Buffer step, route_error, target_ids, draft_ids;
   std::unique_ptr<Graph> decode, prompt, small_verifier, draft_decode, draft_prompt;
   const Graph* submitted = nullptr;
   size_t greedy_count = 0;
   uint32_t greedy_vocab;
+  uint32_t target_greedy_row = 0, draft_greedy_row = 0;
   std::function<void()> submit_callback;
   uint32_t past = 0, max_positions;
   uint32_t draft_past = 0, draft_rewind_floor = 0, logit_stride = 0;
@@ -77,7 +77,11 @@ ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation sp
     : config(file), weights(context,file),
       moe_spec{config.hidden,config.intermediate,config.experts,config.top,
                config.situ_beta,config.situ_linear_beta,config.route_scale},
-      step(kernel_buffer(context,sizeof(ModelStep))), greedy_vocab(visible_vocab), max_positions(positions) {
+      step(kernel_buffer(context,sizeof(ModelStep))),
+      route_error(kernel_buffer(context,sizeof(uint32_t))),
+      target_ids(kernel_buffer(context, INKLING_PREFILL_BATCH * sizeof(int32_t))),
+      draft_ids(kernel_buffer(context,sizeof(int32_t))),
+      greedy_vocab(visible_vocab), max_positions(positions) {
   if (!positions || positions > config.context) throw std::invalid_argument("Invalid model context length");
   if (verification_width != INKLING_SMALL_VERIFY_BATCH && verification_width != INKLING_PREFILL_BATCH)
     throw std::invalid_argument("Inkling verification width must be four or eight");
@@ -216,7 +220,7 @@ const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t
   const auto norm = matrix("ffn_norm",h,1);
   const auto& normalized_ffn = gpu.norm(*ffn,1,h,&norm);
   const auto& expert_out = gpu.allocate(size_t(graph.width) * h);
-  experts[p]->record(graph.batch,normalized_ffn,expert_out,graph.scratch[slot],&step);
+  experts[p]->record(graph.batch,normalized_ffn,expert_out,graph.scratch[slot],&step,&route_error);
   const auto& filtered = gpu.convolve(expert_out,*matrix("ffn_post_conv",config.taps,h).payload,
                                       state.convolution[3],h);
   return gpu.elementwise(residual,filtered,false);
@@ -229,7 +233,7 @@ void ModelRunner::Impl::record(Graph& graph) {
   const auto emb = weights.matrix("token_embd.weight",h,uint32_t(weights.tensor("token_embd.weight").shape.at(1)));
   const auto emb_norm = weights.matrix("token_embd_norm.weight",h,1);
   if (emb.n < config.vocab) throw std::invalid_argument("Vocabulary exceeds embedding tensor");
-  const auto* x = &gpu.norm(gpu.embed(step,emb),1,h,&emb_norm);
+  const auto* x = &gpu.norm(gpu.embed(step,graph.draft ? draft_ids : target_ids,emb),1,h,&emb_norm);
 
   Bank blocks;
   for (uint32_t p = 0; p < config.loop_start; ++p) x = &record_block(graph,p,p,*x,blocks,nullptr);
@@ -272,11 +276,10 @@ void ModelRunner::Impl::record(Graph& graph) {
 void ModelRunner::Impl::record_greedy(Graph& graph, uint32_t rows) {
   const uint32_t chunks = (greedy_vocab - 1) / INKLING_GREEDY_CHUNK + 1;
   graph.greedy_partials = kernel_buffer(context, size_t(rows) * chunks * 2 * sizeof(uint32_t));
-  graph.greedy = kernel_buffer(context, rows * sizeof(int32_t));
   graph.batch.add("greedy partials", "inkling_greedy", {rows,logit_stride,greedy_vocab,1,0}, {chunks,rows,1},
                   {{0,*graph.logits},{1,graph.greedy_partials,true},{10,step}});
   graph.batch.add("greedy merge", "inkling_greedy", {rows,logit_stride,greedy_vocab,1,1}, {1,rows,1},
-                  {{1,graph.greedy_partials},{2,graph.greedy,true},{10,step}});
+                  {{1,graph.greedy_partials},{2,graph.draft ? draft_ids : target_ids,true},{10,step}});
 }
 
 void ModelRunner::Impl::validate(std::span<const uint32_t> tokens, uint32_t position) const {
@@ -289,33 +292,31 @@ void ModelRunner::Impl::validate(std::span<const uint32_t> tokens, uint32_t posi
 std::span<const float> ModelRunner::Impl::advance(Graph& graph, std::span<const uint32_t> tokens,
                                                 bool need_logits) {
   auto& position = graph.draft ? draft_past : past;
+  auto& next_row = graph.draft ? draft_greedy_row : target_greedy_row;
+  const auto& token_bank = graph.draft ? draft_ids : target_ids;
   ModelStep s{};
   s.past = position;
   s.count = uint32_t(tokens.size());
-  s.ids.fill(tokens.back());
-  std::ranges::copy(tokens,s.ids.begin());
+  // A 1-based row selects the retained GPU result for the pending token.
+  // External inputs and speculative proposals still come from this step.
+  if (next_row && uint32_t(token_bank.data<int32_t>()[next_row - 1]) == tokens.front())
+    s.greedy_row = next_row;
+  if (tokens.size() > 1 || !s.greedy_row) s.ids.fill(tokens.back());
+  const size_t first = s.greedy_row ? 1 : 0;
+  std::ranges::copy(tokens.subspan(first),s.ids.begin() + first);
   for (uint32_t t = 0; t < graph.width; ++t)
     s.tau[t] = 1.0f + config.log_alpha *
         std::log(std::max(1.0f,float(position+t+1)/float(config.log_floor)));
   *step.data<ModelStep>() = s;
+  *route_error.data<uint32_t>() = 0u;
 
   if (need_logits) graph.batch.run(false, submit_callback);
   else graph.batch.run_prefix(submit_callback);
   submitted = &graph;
   greedy_count = need_logits && greedy_vocab ? (graph.all_logits ? tokens.size() : 1) : 0;
-
-  for (const auto& scratch : graph.scratch) {
-    auto picked = scratch.routes();
-    for (size_t t = 0; t < tokens.size(); ++t) {
-      const auto selected = picked.subspan(t * graph.top, graph.top);
-      for (size_t i = 0; i < selected.size(); ++i) {
-        if (selected[i].expert >= config.experts || !std::isfinite(selected[i].weight) ||
-            std::any_of(selected.begin(),selected.begin()+i,[&](auto r) { return r.expert == selected[i].expert; }))
-          throw std::runtime_error("GPU produced an invalid MoE route");
-      }
-      if (!graph.draft) routed += selected.size();
-    }
-  }
+  next_row = uint32_t(greedy_count);
+  if (*route_error.data<uint32_t>()) throw std::runtime_error("GPU produced an invalid MoE route");
+  if (!graph.draft) routed += uint64_t(s.count) * graph.top * graph.states.size();
   position += s.count;
   if (graph.draft && position > INKLING_PREFILL_BATCH)
     draft_rewind_floor = std::max(draft_rewind_floor, position - INKLING_PREFILL_BATCH);
@@ -343,6 +344,7 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
   // Ring capacity keeps the live KV and ShortConv history across a verifier
   // batch. Moving the cursor excludes rejected rows and leaves them for overwrite.
   routed -= uint64_t(past - position) * config.top * states.size();
+  target_greedy_row = target_greedy_row && target_rewind_floor ? position - *target_rewind_floor : 0u;
   past = position;
   target_rewind_floor.reset();
 }
@@ -408,6 +410,7 @@ void ModelRunner::rewind_draft(uint32_t position) {
   if (!impl_->draft_decode || position < impl_->draft_rewind_floor || position > impl_->draft_past)
     throw std::out_of_range("Draft rewind exceeds retained history");
   impl_->draft_past = position;
+  impl_->draft_greedy_row = 0;
 }
 
 size_t ModelRunner::logits_stride() const { return impl_->logit_stride; }
@@ -420,7 +423,8 @@ uint32_t ModelRunner::draft_top_k() const {
 }
 std::span<const int32_t> ModelRunner::greedy_tokens(size_t vocab) const {
   if (!impl_->greedy_count || vocab != impl_->greedy_vocab) return {};
-  return {impl_->submitted->greedy.data<int32_t>(), impl_->greedy_count};
+  const auto& token_bank = impl_->submitted->draft ? impl_->draft_ids : impl_->target_ids;
+  return {token_bank.data<int32_t>(), impl_->greedy_count};
 }
 void ModelRunner::on_submit(std::function<void()> callback) {
   impl_->submit_callback = std::move(callback);

@@ -111,11 +111,11 @@ std::array<const Buffer*, 3> ModelGpu::qkv(std::array<const Buffer*, 3> x, Model
   return y;
 }
 
-const Buffer& ModelGpu::embed(const Buffer& token, ModelMatrix w) {
+const Buffer& ModelGpu::embed(const Buffer& step, const Buffer& greedy, ModelMatrix w) {
   if (w.type != GgufType::Q8_0) throw std::invalid_argument("expected Q8_0 token embeddings");
   const auto& y = allocate(size_t(m_) * w.k);
   batch_.add("embedding","lm_head_q8",{m_,w.k,w.n,1,2},{groups(w.k,128),m_,1},
-             {{0,token},{1,*w.payload},{2,*w.scales},{3,y,true}});
+             {{0,step},{1,*w.payload},{2,*w.scales},{3,y,true},{11,greedy}});
   return y;
 }
 
