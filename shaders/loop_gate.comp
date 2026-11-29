@@ -99,7 +99,7 @@ void up_blend(uint token, uint row) {
         vec2 gates = tanh(sum);
         uint index = token * H + row;
         float current = cur[index];
-        y[index] = current - gates.y * current + gates.x * msg[(MESSAGE_SLOT - 1u) * H + index];
+        y[index] = current - gates.y * current + gates.x * msg[(token * 4u + MESSAGE_SLOT - 1u) * H + row];
     }
 }
 

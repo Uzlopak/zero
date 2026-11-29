@@ -9,6 +9,8 @@
 #include "inkling_moe.glsl"
 
 layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 
@@ -24,13 +26,22 @@ shared uint selected[EXPERTS];
 
 void main() {
     const uint quads = HIDDEN / 4u;
+    uint token = gl_WorkGroupID.x;
+    uint top = uint(routes.length()) / BATCH_M;
+    uint input_base = token * quads;
+    uint route_base = token * top;
+    if (BATCH_M > 1u && token >= step.y) {
+        for (uint slot = gl_LocalInvocationIndex; slot < top; slot += gl_WorkGroupSize.x)
+            routes[route_base + slot] = MoeRoute(0xffffffffu, 0.0);
+        return;
+    }
     const uint subgroup_count = gl_WorkGroupSize.x / MOE_LANES;
     uint lane = gl_SubgroupInvocationID;
     for (uint expert = gl_SubgroupID; expert < EXPERTS; expert += subgroup_count) {
         float partial = 0.0;
         // Each lane consumes adjacent FP32 input/router quads at SIMD16 stride.
         [[dont_unroll]] for (uint q = lane; q < quads; q += MOE_LANES)
-            partial += dot(x[q], router[expert * quads + q]);
+            partial += dot(x[input_base + q], router[expert * quads + q]);
         float logit = subgroupAdd(partial);
         if (lane == 0u) {
             float probability = moe_sigmoid(logit);
@@ -44,7 +55,6 @@ void main() {
     const uint no_expert = 0xffffffffu;
     const float lowest = uintBitsToFloat(0xff800000u);
     uint used = 0u;
-    uint top = uint(routes.length());
     float sum = 0.0;
     for (uint slot = 0u; slot < top; ++slot) {
         float best = lowest;
@@ -70,7 +80,7 @@ void main() {
         float denominator = max(sum, 6.103515625e-5);
         for (uint slot = 0u; slot < top; ++slot) {
             uint expert = selected[slot];
-            routes[slot] = MoeRoute(expert, (probabilities[expert] / denominator) * route_scale);
+            routes[route_base + slot] = MoeRoute(expert, (probabilities[expert] / denominator) * route_scale);
         }
     }
 }

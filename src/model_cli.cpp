@@ -279,8 +279,8 @@ int generate(const Options& options) {
   const auto runner_start = Clock::now();
   ModelRunner runner(file, static_cast<uint32_t>(positions));
   const auto prefill_start = Clock::now();
-  for (const auto token : std::span(prompt).first(prompt.size() - 1)) runner.forward(token, false);
-  const auto prefill_logits = runner.forward(prompt.back());
+  const std::vector<uint32_t> prompt_ids(prompt.begin(),prompt.end());
+  const auto prefill_logits = runner.prefill(prompt_ids);
   const auto prefill_end = Clock::now();
 
   std::mt19937_64 rng(options.seed);

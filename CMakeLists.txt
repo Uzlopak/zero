@@ -65,10 +65,10 @@ if(GLSLC)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
-  foreach(kernel IN ITEMS lm_head_q8 dense_proj loop_gate loop_down shortconv_gqa block_ops
+  foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down shortconv_gqa block_ops
                           inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce)
     unset(kernel_includes)
-    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj")
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
     elseif(kernel STREQUAL "shortconv_gqa")
       list(APPEND kernel_includes shaders/gqa_grouped.glsl)

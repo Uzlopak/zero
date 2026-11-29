@@ -1,11 +1,21 @@
 #include "model_runner.hpp"
 #include "model_gpu.hpp"
 #include "model_moe.hpp"
+#include "specialization_ids.hpp"
 
 #include <cmath>
 #include <stdexcept>
 
 namespace zero {
+namespace {
+struct alignas(16) ModelStep {
+  uint32_t past, count;
+  uint32_t reserved[2];
+  std::array<uint32_t, INKLING_PREFILL_BATCH> ids;
+  std::array<float, INKLING_PREFILL_BATCH> tau;
+};
+static_assert(offsetof(ModelStep,ids) == 16 && offsetof(ModelStep,tau) == 48);
+}
 struct ModelRunner::Impl {
   using Bank = std::vector<const Buffer*>;
 
@@ -15,29 +25,42 @@ struct ModelRunner::Impl {
   ModelMoeSpec moe_spec;
   std::vector<std::unique_ptr<ModelMoeWeights>> experts;
   std::vector<ModelState> states;
-  std::vector<ModelMoeScratch> scratch;
-  Buffer token;
-  KernelBatch batch;
-  ModelGpu gpu;
-  const Buffer* logits = nullptr;
+  struct Graph {
+    uint32_t width;
+    std::vector<ModelMoeScratch> scratch;
+    KernelBatch batch;
+    ModelGpu gpu;
+    const Buffer* logits = nullptr;
+    Graph(VkDeviceContext& ctx, const ModelConfig& config, ModelMoeSpec moe,
+          const Buffer& step, uint32_t batch_width)
+        : width(batch_width), batch(ctx,64 * config.state_slots() + 16),
+          gpu(ctx,batch,config,step,width) {
+      scratch.reserve(config.state_slots());
+      for (uint32_t i = 0; i < config.state_slots(); ++i) scratch.emplace_back(ctx,moe,width);
+    }
+  };
+  Buffer step;
+  std::unique_ptr<Graph> decode, prompt;
+  const Graph* submitted = nullptr;
   uint32_t past = 0, max_positions;
   uint64_t routed = 0;
 
   Impl(const GgufFile&, uint32_t);
-  const Buffer& record_block(uint32_t physical, uint32_t slot, const Buffer& input,
+  const Buffer& record_block(Graph&, uint32_t physical, uint32_t slot, const Buffer& input,
                              Bank& blocks, const Buffer* message);
-  const Buffer& record_control(std::string_view prefix, const Buffer& input, const Buffer& message,
-                               uint32_t branch);
-  void record();
-  std::span<const float> forward(uint32_t id, bool need_logits);
+  const Buffer& record_control(ModelGpu&, std::string_view prefix, const Buffer& input,
+                               const Buffer& message, uint32_t branch);
+  void record(Graph&);
+  std::span<const float> advance(Graph&, std::span<const uint32_t>, bool need_logits);
+  std::span<const float> prefill(std::span<const uint32_t>, bool need_logits);
+  void validate(std::span<const uint32_t>) const;
 };
 
 ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions)
     : config(file), weights(context,file),
       moe_spec{config.hidden,config.intermediate,config.experts,config.top,
                config.situ_beta,config.situ_linear_beta,config.route_scale},
-      token(kernel_buffer(context,16)), batch(context,64 * config.state_slots() + 16),
-      gpu(context,batch,config), max_positions(positions) {
+      step(kernel_buffer(context,sizeof(ModelStep))), max_positions(positions) {
   if (!positions || positions > config.context) throw std::invalid_argument("Invalid model context length");
   const auto [h,i,e] = std::array{config.hidden,config.intermediate,config.experts};
   const std::vector<float> unit_scale(e,1.0f);
@@ -60,17 +83,20 @@ ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions)
   }
   const auto slots = config.state_slots();
   states.reserve(slots);
-  scratch.reserve(slots);
   for (uint32_t slot = 0; slot < slots; ++slot) {
     const auto physical = slot < config.blocks ? slot :
         config.loop_start + (slot - config.blocks) % (config.loop_end - config.loop_start);
     states.emplace_back(context,config,physical,positions);
-    scratch.emplace_back(context,moe_spec);
   }
-  record();
+  decode = std::make_unique<Graph>(context,config,moe_spec,step,1);
+  record(*decode);
+  if (max_positions > 1) {
+    prompt = std::make_unique<Graph>(context,config,moe_spec,step,INKLING_PREFILL_BATCH);
+    record(*prompt);
+  }
 }
 
-const Buffer& ModelRunner::Impl::record_control(std::string_view prefix, const Buffer& input,
+const Buffer& ModelRunner::Impl::record_control(ModelGpu& gpu, std::string_view prefix, const Buffer& input,
                                                 const Buffer& message, uint32_t branch) {
   constexpr std::array names{"q","k","v","ffn"};
   const auto base = std::string(prefix) + "loop_" + names[branch] + "_ctrl_";
@@ -79,8 +105,10 @@ const Buffer& ModelRunner::Impl::record_control(std::string_view prefix, const B
       weights.matrix(base+"gain.weight",r,h),weights.matrix(base+"forget.weight",r,h));
 }
 
-const Buffer& ModelRunner::Impl::record_block(uint32_t p, uint32_t slot, const Buffer& input,
-                                              Bank& blocks, const Buffer* messages) {
+const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t slot,
+                                              const Buffer& input, Bank& blocks,
+                                              const Buffer* messages) {
+  auto& gpu = graph.gpu;
   const auto h = config.hidden;
   const auto prefix = "blk." + std::to_string(p) + ".";
   auto matrix = [&](std::string_view name, uint32_t k, uint32_t n) {
@@ -102,7 +130,7 @@ const Buffer& ModelRunner::Impl::record_block(uint32_t p, uint32_t slot, const B
       continue;
     }
     const auto* src = normalized[j];
-    if (messages) src = &record_control(prefix,*src,*messages,j);
+    if (messages) src = &record_control(gpu,prefix,*src,*messages,j);
     auto w = matrix(a.sliding ? "attn_norm" : norm_names[j],h,1);
     normalized[j] = &gpu.norm(*src,1,h,&w);
   }
@@ -140,25 +168,27 @@ const Buffer& ModelRunner::Impl::record_block(uint32_t p, uint32_t slot, const B
   if (starts_block) blocks.push_back(&input);
   const auto& residual = starts_block ? attended : gpu.elementwise(input,attended,false);
   const auto* ffn = &gpu.mix(blocks,residual,matrix("ffn_res_query",h,1));
-  if (messages) ffn = &record_control(prefix,*ffn,*messages,3);
+  if (messages) ffn = &record_control(gpu,prefix,*ffn,*messages,3);
   const auto norm = matrix("ffn_norm",h,1);
   const auto& normalized_ffn = gpu.norm(*ffn,1,h,&norm);
-  const auto& expert_out = gpu.allocate(h);
-  experts[p]->record(batch,normalized_ffn,expert_out,scratch[slot]);
+  const auto& expert_out = gpu.allocate(size_t(graph.width) * h);
+  experts[p]->record(graph.batch,normalized_ffn,expert_out,graph.scratch[slot],&step);
   const auto& filtered = gpu.convolve(expert_out,*matrix("ffn_post_conv",config.taps,h).payload,
                                       state.convolution[3],h);
   return gpu.elementwise(residual,filtered,false);
 }
 
-void ModelRunner::Impl::record() {
+void ModelRunner::Impl::record(Graph& graph) {
+  auto& gpu = graph.gpu;
+  auto& batch = graph.batch;
   const auto h = config.hidden;
   const auto emb = weights.matrix("token_embd.weight",h,uint32_t(weights.tensor("token_embd.weight").shape.at(1)));
   const auto emb_norm = weights.matrix("token_embd_norm.weight",h,1);
   if (emb.n < config.vocab) throw std::invalid_argument("Vocabulary exceeds embedding tensor");
-  const auto* x = &gpu.norm(gpu.embed(token,emb),1,h,&emb_norm);
+  const auto* x = &gpu.norm(gpu.embed(step,emb),1,h,&emb_norm);
 
   Bank blocks;
-  for (uint32_t p = 0; p < config.loop_start; ++p) x = &record_block(p,p,*x,blocks,nullptr);
+  for (uint32_t p = 0; p < config.loop_start; ++p) x = &record_block(graph,p,p,*x,blocks,nullptr);
   const auto* prelude = x;
   const auto prelude_blocks = blocks;
   for (uint32_t pass = 0; pass < config.passes; ++pass) {
@@ -177,50 +207,87 @@ void ModelRunner::Impl::record() {
         messages = &gpu.mix(previous_blocks,*previous_out,weights.matrix(name,h,4));
       }
       const auto slot = pass ? config.blocks+(pass-1)*(config.loop_end-config.loop_start)+p-config.loop_start : p;
-      x = &record_block(p,slot,*x,blocks,messages);
+      x = &record_block(graph,p,slot,*x,blocks,messages);
     }
   }
-  for (uint32_t p = config.loop_end; p < config.blocks; ++p) x = &record_block(p,p,*x,blocks,nullptr);
+  for (uint32_t p = config.loop_end; p < config.blocks; ++p) x = &record_block(graph,p,p,*x,blocks,nullptr);
 
   const auto prefill_count = batch.measurements().size();
   const auto& mixed = gpu.mix(blocks,*x,weights.matrix("output_res_query.weight",h,1));
   const auto output_norm = weights.matrix("output_norm.weight",h,1);
   const auto& normalized = gpu.norm(mixed,1,h,&output_norm);
   const auto w = weights.matrix("output.weight",h,emb.n);
-  logits = &gpu.softcap(gpu.dense("lm_head",normalized,w,1,true),w.n);
+  graph.logits = &gpu.softcap(gpu.dense("lm_head",gpu.last_row(normalized),w,1,true),w.n);
   batch.prepare(batch.measurements().size()-prefill_count,true);
 }
 
-std::span<const float> ModelRunner::Impl::forward(uint32_t id, bool need_logits) {
-  if (id >= config.vocab) throw std::out_of_range("Token outside Inkling vocabulary");
-  if (past >= max_positions) throw std::out_of_range("Inkling context is full");
-  token.data<uint32_t>()[0] = id;
-  for (auto& s : states) s.position.data<uint32_t>()[0] = past;
-  gpu.set_position_scale(1.0f + config.log_alpha *
-      std::log(std::max(1.0f,float(past+1)/float(config.log_floor))));
-  if (need_logits) batch.run();
-  else batch.run_prefix();
+void ModelRunner::Impl::validate(std::span<const uint32_t> tokens) const {
+  if (tokens.empty()) throw std::invalid_argument("Empty Inkling input");
+  if (tokens.size() > max_positions - past) throw std::out_of_range("Inkling context is full");
+  if (std::ranges::any_of(tokens,[&](uint32_t id) { return id >= config.vocab; }))
+    throw std::out_of_range("Token outside Inkling vocabulary");
+}
 
-  for (auto& s : scratch) {
-    const auto selected = s.routes();
-    for (size_t i = 0; i < selected.size(); ++i) {
-      if (selected[i].expert >= config.experts || !std::isfinite(selected[i].weight) ||
-          std::any_of(selected.begin(),selected.begin()+i,[&](auto r) { return r.expert == selected[i].expert; }))
-        throw std::runtime_error("GPU produced an invalid MoE route");
+std::span<const float> ModelRunner::Impl::advance(Graph& graph, std::span<const uint32_t> tokens,
+                                                bool need_logits) {
+  ModelStep s{};
+  s.past = past;
+  s.count = uint32_t(tokens.size());
+  s.ids.fill(tokens.back());
+  std::ranges::copy(tokens,s.ids.begin());
+  for (uint32_t t = 0; t < graph.width; ++t)
+    s.tau[t] = 1.0f + config.log_alpha *
+        std::log(std::max(1.0f,float(past+t+1)/float(config.log_floor)));
+  *step.data<ModelStep>() = s;
+
+  if (need_logits) graph.batch.run();
+  else graph.batch.run_prefix();
+  submitted = &graph;
+
+  for (const auto& scratch : graph.scratch) {
+    auto picked = scratch.routes();
+    for (size_t t = 0; t < tokens.size(); ++t) {
+      const auto selected = picked.subspan(t * config.top, config.top);
+      for (size_t i = 0; i < selected.size(); ++i) {
+        if (selected[i].expert >= config.experts || !std::isfinite(selected[i].weight) ||
+            std::any_of(selected.begin(),selected.begin()+i,[&](auto r) { return r.expert == selected[i].expert; }))
+          throw std::runtime_error("GPU produced an invalid MoE route");
+      }
+      routed += selected.size();
     }
-    routed += selected.size();
   }
-  ++past;
-  return need_logits ? std::span<const float>(logits->data<float>(),config.vocab) : std::span<const float>{};
+  past += s.count;
+  return need_logits ? std::span<const float>(graph.logits->data<float>(),config.vocab)
+                     : std::span<const float>{};
+}
+
+std::span<const float> ModelRunner::Impl::prefill(std::span<const uint32_t> tokens, bool need_logits) {
+  validate(tokens);
+  std::span<const float> logits;
+  while (!tokens.empty()) {
+    const auto n = std::min<size_t>(tokens.size(),INKLING_PREFILL_BATCH);
+    auto& graph = n == 1 ? *decode : *prompt;
+    logits = advance(graph,tokens.first(n),need_logits && n == tokens.size());
+    tokens = tokens.subspan(n);
+  }
+  return logits;
 }
 
 ModelRunner::ModelRunner(const GgufFile& file, uint32_t max_positions)
     : impl_(std::make_unique<Impl>(file,max_positions)) {}
 ModelRunner::~ModelRunner() = default;
 std::span<const float> ModelRunner::forward(uint32_t token, bool logits) {
-  return impl_->forward(token,logits);
+  const std::span<const uint32_t> ids(&token,1);
+  impl_->validate(ids);
+  return impl_->advance(*impl_->decode,ids,logits);
 }
-double ModelRunner::last_gpu_ms() const { return impl_->batch.timings().total_ms; }
+std::span<const float> ModelRunner::prefill(std::span<const uint32_t> tokens, bool logits) {
+  return impl_->prefill(tokens,logits);
+}
+double ModelRunner::last_gpu_ms() const {
+  if (!impl_->submitted) throw std::logic_error("No Inkling graph has been submitted");
+  return impl_->submitted->batch.timings().total_ms;
+}
 uint32_t ModelRunner::state_slots() const { return impl_->config.state_slots(); }
 uint32_t ModelRunner::position() const { return impl_->past; }
 double ModelRunner::mean_active_experts() const {

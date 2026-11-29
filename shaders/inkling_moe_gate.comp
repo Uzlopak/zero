@@ -10,6 +10,8 @@
 #include "inkling_moe.glsl"
 
 layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
+layout(std430, binding = 11) readonly buffer Step { uvec4 step; };
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
 
@@ -26,6 +28,9 @@ void main() {
     if (row >= INTERMEDIATE) return;
 
     uint slot = gl_WorkGroupID.y;
+    uint top = uint(routes.length()) / BATCH_M;
+    uint token = slot / top;
+    if (BATCH_M > 1u && token >= step.y) return;
     uint expert = routes[slot].expert;
     uint shard = 0u;
     uint local_expert = expert;
@@ -38,7 +43,7 @@ void main() {
     uint lane = gl_SubgroupInvocationID;
     vec2 partial = vec2(0.0);
     [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
-        uint quad = moe_input_quad(panel);
+        uint quad = token * (HIDDEN / 4u) + moe_input_quad(panel);
         vec4 front = x[quad], back = x[quad + INPUT_QUAD_DISTANCE];
         vec2 g = moe_dot_panel(shard, gate_row, panel, front, back);
         vec2 u = moe_dot_panel(shard, up_row, panel, front, back);

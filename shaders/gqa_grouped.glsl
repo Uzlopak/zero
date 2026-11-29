@@ -8,18 +8,11 @@ const uint HEAD_VECTORS = GROUP_WIDTH / 4u;
 const uint PARTIAL_STRIDE = INKLING_GQA_PARTIAL_STRIDE;
 layout(std430, binding = 9) buffer GqaPartials { float gqa_partial[]; };
 
-shared vec4 gqa_query[MODE == 3u ? GROUP_HEADS : 1u][MODE == 3u ? HEAD_VECTORS : 1u];
-shared vec4 gqa_coeff[MODE == 3u ? GQA_CHUNK : 1u];
+shared vec4 gqa_query[OP == 3u ? GROUP_HEADS : 1u][OP == 3u ? HEAD_VECTORS : 1u];
+shared vec4 gqa_coeff[OP == 3u ? GQA_CHUNK : 1u];
 
 uint gqa_partial_base(uint query, uint chunk) {
     return (query * gl_NumWorkGroups.z + chunk) * PARTIAL_STRIDE;
-}
-
-uint gqa_row(uint token, uint distance) {
-    if (distance <= token) return token - distance;
-    uint slot = past % capacity;
-    uint lag = distance - token;
-    return lag > slot ? capacity - (lag - slot) : slot - lag;
 }
 
 void gqa_grouped(uint token) {
@@ -28,10 +21,13 @@ void gqa_grouped(uint token) {
     uint query = token * TAPS_OR_Q_HEADS + kv * GROUP_HEADS;
     uint tid = gl_LocalInvocationID.x;
     uint lane = gl_SubgroupInvocationID;
-    uint count = token + 1u + min(past, capacity);
-    if (window != 0u) count = min(count, window);
+    uint prior = attention_past();
+    uint count = gqa_count(token, prior);
     uint from = chunk * GQA_CHUNK;
+    // The fixed grid can include empty chunks. All lanes exit before barriers.
+    if (MODEL_STEP && from >= count) return;
     uint count_here = min(GQA_CHUNK, count - min(count, from));
+    uint next_slot = prior % max(capacity, 1u);
 
     if (tid < GROUP_HEADS * HEAD_VECTORS)
         gqa_query[tid / HEAD_VECTORS][tid % HEAD_VECTORS] = q4[query * HEAD_VECTORS + tid];
@@ -40,7 +36,7 @@ void gqa_grouped(uint token) {
     [[dont_unroll]] for (uint i = gl_SubgroupID; i < count_here; i += SUBGROUPS) {
         uint distance = from + i;
         bool cached = distance > token;
-        uint base = (gqa_row(token, distance) * KV_HEADS + kv) * HEAD_VECTORS + lane;
+        uint base = (gqa_row(token, distance, next_slot) * KV_HEADS + kv) * HEAD_VECTORS + lane;
         vec3 score = vec3(0.0);
         [[dont_unroll]] for (uint d = 0u; d < HEAD_VECTORS; d += SIMD) {
             vec4 key = cached ? ck4[base + d] : k4[base + d];
@@ -90,7 +86,7 @@ void gqa_grouped(uint token) {
     vec3 accum = vec3(0.0);
     [[dont_unroll]] for (uint i = 0u; i < count_here; ++i) {
         uint distance = from + i;
-        uint index = (gqa_row(token, distance) * KV_HEADS + kv) * WIDTH + tid;
+        uint index = (gqa_row(token, distance, next_slot) * KV_HEADS + kv) * WIDTH + tid;
         float value = distance > token ? dynamic_or_v[index] : state_or_v[index];
         accum = fma(gqa_coeff[i].xyz, vec3(value), accum);
     }
@@ -101,9 +97,11 @@ void gqa_grouped(uint token) {
 void gqa_merge(uint token) {
     uint query = token * TAPS_OR_Q_HEADS + gl_WorkGroupID.x;
     uint channel = gl_LocalInvocationID.x;
-    // The merge dispatch has one z group; the producer grid size is a uniform.
+    // p[5] matches the producer's fixed Z grid and remains the query stride.
+    uint base = query * mode_parameter * PARTIAL_STRIDE;
     uint chunks = mode_parameter;
-    uint base = query * chunks * PARTIAL_STRIDE;
+    if (MODEL_STEP)
+        chunks = (gqa_count(token, attention_past()) + GQA_CHUNK - 1u) / GQA_CHUNK;
     float sink = sinks[query];
     float peak = sink;
     for (uint i = 0u; i < chunks; ++i)

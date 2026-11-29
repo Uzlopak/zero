@@ -1,0 +1,88 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+#include "specialization_ids.hpp"
+#include "q8_dequant.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint K = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N = 3072u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint KV_ROWS = 1024u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint FORMAT = 8u;
+
+layout(std430,binding=0) readonly buffer Inputs { vec4 x[]; };
+layout(std430,binding=1) readonly buffer Payload { uvec4 weights[]; };
+layout(std430,binding=2) readonly buffer Scales { uint scales[]; };
+layout(std430,binding=3) writeonly buffer Output { float y[]; };
+layout(std430,binding=4) readonly buffer InputK { vec4 x_k[]; };
+layout(std430,binding=5) readonly buffer InputV { vec4 x_v[]; };
+layout(std430,binding=6) writeonly buffer OutputK { float y_k[]; };
+layout(std430,binding=7) writeonly buffer OutputV { float y_v[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+
+const uint TOKENS = INKLING_DENSE_PREFILL_TILE;
+const uint ROWS = 8u;
+
+vec4 activation(uint role, uint index) {
+    if (role == 1u) return x_k[index];
+    if (role == 2u) return x_v[index];
+    return x[index];
+}
+
+vec4 q8_values(uint word) {
+    return vec4(q8_word_value(word,0u),q8_word_value(word,1u),
+                q8_word_value(word,2u),q8_word_value(word,3u));
+}
+
+void main() {
+    uint group = gl_WorkGroupID.x;
+    uint role = 0u;
+    uint size = N;
+    uint offset = 0u;
+    const uint q_groups = (N + ROWS - 1u) / ROWS;
+    const uint kv_groups = (KV_ROWS + ROWS - 1u) / ROWS;
+    if (FORMAT == INKLING_DENSE_Q8_QKV && group >= q_groups) {
+        group -= q_groups;
+        role = group < kv_groups ? 1u : 2u;
+        if (role == 2u) group -= kv_groups;
+        size = KV_ROWS;
+        offset = N + (role - 1u) * KV_ROWS;
+    }
+    uint row = group * ROWS + gl_SubgroupID;
+    uint token = gl_WorkGroupID.y * TOKENS;
+    if (row >= size || token >= step.y) return;
+
+    const uint count = min(TOKENS,step.y - token);
+    uint lane = gl_SubgroupInvocationID;
+    float sum[TOKENS];
+    [[unroll]] for (uint t = 0u; t < TOKENS; ++t) sum[t] = 0.0;
+    const uint panels = K / 16u;
+    // Each SIMD16 lane loads one adjacent 16-byte panel and reuses its decoded
+    // coefficients across prompt rows. Each row keeps the decode dot order.
+    [[dont_unroll]] for (uint panel = lane; panel < panels; panel += 16u) {
+        uint index = (offset + row) * panels + panel;
+        uint block = index / 2u;
+        float scale = q8_block_scale(scales[block / 2u],block);
+        uvec4 packed = weights[index];
+        float partial[TOKENS];
+        [[unroll]] for (uint t = 0u; t < TOKENS; ++t) partial[t] = 0.0;
+        [[dont_unroll]] for (uint w = 0u; w < 4u; ++w) {
+            vec4 q = q8_values(packed[w]);
+            [[unroll]] for (uint t = 0u; t < TOKENS; ++t)
+                partial[t] += dot(q,activation(role,(token + t) * (K / 4u) + panel * 4u + w));
+        }
+        [[unroll]] for (uint t = 0u; t < TOKENS; ++t) sum[t] = fma(partial[t],scale,sum[t]);
+    }
+    [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
+        float v = subgroupAdd(sum[t]);
+        if (lane == 0u && t < count) {
+            uint dst = (token + t) * size + row;
+            if (role == 1u) y_k[dst] = v;
+            else if (role == 2u) y_v[dst] = v;
+            else y[dst] = v;
+        }
+    }
+}

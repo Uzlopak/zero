@@ -323,3 +323,22 @@ assistant text header so the token limit applies to the answer. The default
 is greedy generation. Use `--top-p P --seed N` for reproducible
 nucleus sampling. Text streams to stdout, and stderr reports startup and
 token throughput. Reuse the same prompt and generation policy for comparisons.
+
+## Step 17A — Batched Inkling prompt prefill
+
+Keep the decode and prompt command buffers pre-recorded and bind both to the
+same recurrent state. The host writes one mapped step record per submission.
+The prompt graph accepts up to eight active token rows. ShortConv reads the
+previous history until all active outputs are ready, and KV append writes
+only active rows. Grouped attention uses the causal key count to skip empty
+chunks and restricts the merge to populated scratch entries.
+
+Run the model gate and the full CTest suite. Compare prefill logits and greedy
+IDs with single-token decode on the mixed-quantization mini-model. Also
+compare the exact generated token IDs and visible answer on the real model
+against `82aaa42`. Use the Step 16 prompt and `--max-tokens 97`, and report
+prefill and decode tokens/s with decode GPU median and p95.
+
+The accepted prompt graph keeps FP32 activations in the production expert
+kernels and shares Q8_0 projection loads across token pairs. The residual
+FP16 XMX trial is retained under the build directory for comparison.

@@ -169,12 +169,82 @@ void check_model_moe(VkDeviceContext& ctx, bool q8) {
   x.fill(0.0f);
   check(reference(spec, inputs, x));
 }
+
+void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
+  constexpr uint32_t tokens = 8;
+  const ModelMoeSpec spec{192, 192, 12, 3, 0.7f, 1.25f, 1.75f};
+  const auto make_fixture = q8 ? q8_fixture : fixture;
+  const size_t blocks = spec.hidden / 64;
+  const auto gate = make_fixture(2 * spec.intermediate * spec.experts * blocks, 3);
+  const auto down = make_fixture(spec.hidden * spec.experts * blocks, 7);
+  const std::array<std::array<uint32_t, 3>, tokens> picks{{
+      {6, 3, 0}, {2, 6, 0}, {6, 1, 0}, {11, 0, 6},
+      {7, 2, 0}, {8, 7, 0}, {9, 3, 0}, {10, 3, 6}}};
+  std::vector<float> router(spec.experts * spec.hidden), bias(spec.experts), scale(spec.experts);
+  for (uint32_t e = 0; e < spec.experts; ++e) scale[e] = 0.75f + 0.1f * e;
+  for (uint32_t t = 0; t < tokens; ++t)
+    for (uint32_t slot = 0; slot < spec.top; ++slot)
+      router[picks[t][slot] * spec.hidden + t] = 5.0f - slot;
+
+  const ModelMoeWeights weights(ctx, spec, {gate, down, router, bias, scale, scale, q8});
+  const size_t row_bytes = spec.hidden * sizeof(float);
+  const auto single_in = kernel_buffer(ctx, row_bytes);
+  const auto single_out = kernel_buffer(ctx, row_bytes);
+  const auto input = kernel_buffer(ctx, tokens * row_bytes);
+  const auto output = kernel_buffer(ctx, tokens * row_bytes + sizeof(float));
+  const auto step = kernel_buffer(ctx, 20 * sizeof(uint32_t));
+  std::fill_n(step.data<uint32_t>(), 20, 0u);
+  ModelMoeScratch scalar(ctx, spec), prefill(ctx, spec, tokens);
+  KernelBatch decode(ctx), batched(ctx), all_rows(ctx);
+  weights.record(decode, single_in, single_out, scalar);
+  weights.record(batched, input, output, prefill, &step);
+  weights.record(all_rows, input, output, prefill);
+
+  std::vector<float> expected(tokens * spec.hidden);
+  std::vector<ModelMoeRoute> routes;
+  for (uint32_t t = 0; t < tokens; ++t) {
+    auto* row = input.data<float>() + t * spec.hidden;
+    std::fill_n(row, tokens, 0.0f);
+    row[t] = 1.0f;
+    for (uint32_t i = tokens; i < spec.hidden; ++i)
+      row[i] = float(int((int(t) * 4327 + int(i) * 41) % 257) - 128) / 251.0f;
+    std::copy_n(row, spec.hidden, single_in.data<float>());
+    decode.run();
+    std::copy_n(single_out.data<float>(), spec.hidden, expected.data() + t * spec.hidden);
+    for (uint32_t slot = 0; slot < spec.top; ++slot) {
+      if (scalar.routes()[slot].expert != picks[t][slot])
+        throw std::runtime_error("Inkling MoE batch fixture missed its intended route");
+      routes.push_back(scalar.routes()[slot]);
+    }
+  }
+
+  const auto check = [&](KernelBatch& batch, uint32_t count) {
+    constexpr float guard = 1234.0f;
+    std::fill_n(output.data<float>(), expected.size() + 1, guard);
+    step.data<uint32_t>()[1] = count;
+    batch.run();
+    if (batch.compute_barriers() != 3 || prefill.routes().size() != routes.size())
+      throw std::runtime_error("Inkling batch MoE dispatch barriers or route extent mismatch");
+    if (!std::equal(expected.begin(), expected.begin() + count * spec.hidden, output.data<float>()) ||
+        !std::all_of(output.data<float>() + count * spec.hidden, output.data<float>() + expected.size() + 1,
+                     [](float value) { return value == guard; }))
+      throw std::runtime_error("Inkling batch MoE output differs from scalar or writes inactive rows");
+    for (size_t i = 0; i < count * spec.top; ++i) {
+      if (prefill.routes()[i].expert != routes[i].expert || prefill.routes()[i].weight != routes[i].weight)
+        throw std::runtime_error("Inkling batch MoE routing differs from scalar");
+    }
+  };
+  for (uint32_t count : {8u, 3u, 1u, 8u}) check(batched, count);
+  check(all_rows, tokens);
+}
 }
 
 bool run_model_moe_tests() {
   VkDeviceContext context;
   check_model_moe(context, false);
   check_model_moe(context, true);
+  check_prefill_moe(context, false);
+  check_prefill_moe(context, true);
   return true;
 }
 }

@@ -11,9 +11,9 @@ struct ModelState {
 
 class ModelGpu {
  public:
-  ModelGpu(VkDeviceContext&, KernelBatch&, const ModelConfig&);
+  ModelGpu(VkDeviceContext&, KernelBatch&, const ModelConfig&, const Buffer& step, uint32_t batch);
   const Buffer& allocate(size_t values);
-  const Buffer& dense(std::string, const Buffer&, ModelMatrix, uint32_t m = 1, bool lm_head = false);
+  const Buffer& dense(std::string, const Buffer&, ModelMatrix, uint32_t m = 0, bool lm_head = false);
   std::array<const Buffer*, 3> qkv(std::array<const Buffer*, 3>, ModelMatrix,
                                    uint32_t q, uint32_t kv);
   const Buffer& embed(const Buffer& token, ModelMatrix);
@@ -31,7 +31,7 @@ class ModelGpu {
   const Buffer& attention(const Buffer& q, const Buffer& k, const Buffer& v,
                            const Buffer& relative, const Buffer& bias, const Buffer& sink,
                            ModelState&, uint32_t physical);
-  void set_position_scale(float);
+  const Buffer& last_row(const Buffer&);
  private:
   const Buffer& op(std::string, uint32_t mode, const Buffer&, uint32_t width,
                    const Buffer* operand, uint32_t aux = 1);
@@ -40,7 +40,8 @@ class ModelGpu {
   KernelBatch& batch_;
   const ModelConfig& c_;
   std::deque<Buffer> storage_;
-  std::vector<Buffer*> position_scales_;
+  const Buffer& step_;
+  const uint32_t m_;
   const Buffer& norm_parameters_;
   const Buffer& mix_parameters_;
 };

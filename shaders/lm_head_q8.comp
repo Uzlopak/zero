@@ -54,7 +54,7 @@ void write_embedding(uint token) {
     uint channel = gl_GlobalInvocationID.x;
     if (channel >= K) return;
 
-    uint row = input_words[token / 4u][token & 3u];
+    uint row = input_words[(OP == 2u ? 1u : 0u) + token / 4u][token & 3u];
     if (row >= N) return;
 
     uint block = row * BLOCKS_PER_ROW + channel / 32u;
@@ -67,5 +67,5 @@ void main() {
     uint token = gl_WorkGroupID.y;
     if (token >= M) return;
     if (OP == 0u) write_logits(token);
-    else if (OP == 1u) write_embedding(token);
+    else if (OP == 1u || OP == 2u) write_embedding(token);
 }

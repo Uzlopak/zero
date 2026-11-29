@@ -26,23 +26,27 @@ struct ModelMoeRoute {
 };
 
 struct ModelMoeScratch {
-  ModelMoeScratch(VkDeviceContext&, ModelMoeSpec);
+  ModelMoeScratch(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1);
   uint32_t active_experts() const { return spec_.top; }
-  // Mapped routing records are readable after the batch completes.
+  // Mapped [batch][top] routes are readable after completion. Inactive rows
+  // have expert UINT32_MAX and zero weight.
   std::span<const ModelMoeRoute> routes() const;
 
  private:
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
-  Buffer routes_, handoff_, partials_;
+  uint32_t batch_;
+  Buffer routes_, handoff_, partials_, full_step_;
 };
 
 class ModelMoeWeights {
  public:
   ModelMoeWeights(VkDeviceContext&, ModelMoeSpec, ModelMoeInputs);
-  // The input supplies one normalized FP32 row. Keep weights and buffers
-  // alive through the batch; execution overwrites the FP32 output row.
-  void record(KernelBatch&, const Buffer& input, const Buffer& output, ModelMoeScratch&) const;
+  // Input and output are [batch][hidden] FP32. Batched execution reads the
+  // active count from std430 step word 1, or uses every row when step is null.
+  // Only active output rows are written. Keep the buffers alive through the batch.
+  void record(KernelBatch&, const Buffer& input, const Buffer& output, ModelMoeScratch&,
+              const Buffer* step = nullptr) const;
 
  private:
   struct Projection {
@@ -58,5 +62,6 @@ class ModelMoeWeights {
   ModelMoeSpec spec_;
   Projection gate_up_, down_;
   Buffer router_, bias_, gate_scale_, down_scale_, params_;
+
 };
 }

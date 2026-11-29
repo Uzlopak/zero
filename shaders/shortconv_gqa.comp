@@ -14,6 +14,9 @@ layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS_OR_Q_HEADS = 
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint KV_HEADS = 1u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
 
+const bool MODEL_STEP = MODE >= 11u && MODE <= 15u;
+const uint OP = MODEL_STEP ? MODE - 10u : MODE;
+
 layout(std430, binding = 0) readonly restrict buffer Input { float x_or_q[]; };
 layout(std430, binding = 1) readonly restrict buffer WeightsOrK { float w_or_k[]; };
 layout(std430, binding = 2) readonly restrict buffer StateOrV { float state_or_v[]; };
@@ -29,6 +32,10 @@ layout(std430, binding = 1) readonly restrict buffer KeyVectors { vec4 k4[]; };
 layout(std430, binding = 2) readonly restrict buffer ValueVectors { vec4 v4[]; };
 layout(std430, binding = 4) readonly restrict buffer CachedKeyVectors { vec4 ck4[]; };
 layout(std430, binding = 5) readonly restrict buffer CachedValueVectors { vec4 cv4[]; };
+layout(std430, binding = 10) readonly restrict buffer StepState {
+    uint step_past;
+    uint active_count;
+};
 layout(std430, binding = 11) readonly restrict buffer Parameters {
     uint past;
     uint capacity;
@@ -40,7 +47,7 @@ layout(std430, binding = 11) readonly restrict buffer Parameters {
 
 const uint SIMD = 16u;
 const uint SUBGROUPS = gl_WorkGroupSize.x / SIMD;
-const uint ATTENTION_WIDTH = MODE == 1u ? WIDTH : 1u;
+const uint ATTENTION_WIDTH = OP == 1u ? WIDTH : 1u;
 const bool VECTOR_HEAD = ATTENTION_WIDTH % (SIMD * 4u) == 0u;
 const uint COMPONENTS = VECTOR_HEAD ? 4u : 1u;
 const uint SLICE_WIDTH = SIMD * COMPONENTS;
@@ -52,21 +59,17 @@ float conv_input(uint frame, uint channel) {
     const uint history = TAPS_OR_Q_HEADS - 1u;
     if (frame < history) {
         uint index = frame * WIDTH + channel;
-        return MODE == 5u ? next_or_k[index] : state_or_v[index];
+        return OP == 5u ? next_or_k[index] : state_or_v[index];
     }
     return x_or_q[(frame - history) * WIDTH + channel];
 }
 
-void shortconv(uint token) {
-    uint channel = gl_GlobalInvocationID.x;
-    if (channel >= WIDTH) return;
-
+void shortconv_output(uint token, uint channel, uint heads, float scale) {
     const uint taps = TAPS_OR_Q_HEADS;
     float sum = 0.0;
     [[dont_unroll]] for (uint tap = 0u; tap < taps; ++tap)
         sum = fma(conv_input(token + tap, channel), w_or_k[channel * taps + tap], sum);
 
-    uint heads = mode_parameter;
     if (heads != 0u) {
         // Static taps are oldest first. The projected taps are indexed by lag.
         uint head = channel / (WIDTH / heads);
@@ -76,12 +79,47 @@ void shortconv(uint token) {
     }
 
     uint index = token * WIDTH + channel;
-    float scale = inversesqrt(float(taps * (heads == 0u ? 1u : 2u) + 1u));
     result[index] = (x_or_q[index] + sum) * scale;
-    if (token == 0u) {
-        [[dont_unroll]] for (uint frame = 0u; frame < taps - 1u; ++frame)
-            next_or_k[frame * WIDTH + channel] = conv_input(BATCH_M + frame, channel);
+}
+
+void shortconv(uint token, uint active_tokens) {
+    uint channel = gl_GlobalInvocationID.x;
+    if (channel >= WIDTH || (MODEL_STEP && token != 0u)) return;
+
+    const uint taps = TAPS_OR_Q_HEADS;
+    uint heads = mode_parameter;
+    float scale = inversesqrt(float(taps * (heads == 0u ? 1u : 2u) + 1u));
+    if (MODEL_STEP && BATCH_M > 1u) {
+        [[dont_unroll]] for (uint t = 0u; t < active_tokens; ++t)
+            shortconv_output(t, channel, heads, scale);
+    } else {
+        shortconv_output(token, channel, heads, scale);
     }
+
+    if (token == 0u) {
+        // Each invocation owns one channel. Roll history after its outputs,
+        // copying oldest first so any old-history source is still intact.
+        [[dont_unroll]] for (uint frame = 0u; frame < taps - 1u; ++frame)
+            next_or_k[frame * WIDTH + channel] = conv_input(active_tokens + frame, channel);
+    }
+}
+
+uint attention_past() {
+    return MODEL_STEP ? step_past : past;
+}
+
+uint gqa_count(uint token, uint prior) {
+    uint retained = min(prior, capacity);
+    // Match the history a serial append would leave before this query.
+    uint earlier = MODEL_STEP ? min(token, capacity - retained) : token;
+    uint count = 1u + earlier + retained;
+    return window != 0u ? min(count, window) : count;
+}
+
+uint gqa_row(uint token, uint distance, uint next_slot) {
+    if (distance <= token) return token - distance;
+    uint lag = distance - token;
+    return lag > next_slot ? capacity - (lag - next_slot) : next_slot - lag;
 }
 
 float softmax_weight(float logit, float peak) {
@@ -97,9 +135,9 @@ void gqa(uint token) {
     uint q_base = query * WIDTH;
     uint lane = gl_SubgroupInvocationID;
     uint subgroup = gl_SubgroupID;
-    uint count = token + 1u + min(past, capacity);
-    if (window != 0u) count = min(count, window);
-    uint next_slot = past % max(capacity, 1u);
+    uint prior = attention_past();
+    uint count = gqa_count(token, prior);
+    uint next_slot = prior % max(capacity, 1u);
 
     vec4 accum[SLICES];
     [[unroll]] for (uint i = 0u; i < SLICES; ++i)
@@ -110,11 +148,7 @@ void gqa(uint token) {
     float norm = 0.0;
     [[dont_unroll]] for (uint distance = subgroup; distance < count; distance += SUBGROUPS) {
         bool cached = distance > token;
-        uint row = token - distance;
-        if (cached) {
-            uint lag = distance - token;
-            row = lag > next_slot ? capacity - (lag - next_slot) : next_slot - lag;
-        }
+        uint row = gqa_row(token, distance, next_slot);
         uint kv_base = (row * KV_HEADS + kv_head) * WIDTH;
         float qk = 0.0;
         [[dont_unroll]] for (uint i = 0u; i < SLICES; ++i) {
@@ -194,12 +228,12 @@ void gqa(uint token) {
     }
 }
 
-void append_kv(uint token) {
+void append_kv(uint token, uint active_tokens) {
     uint component = gl_GlobalInvocationID.x;
     const uint stride = KV_HEADS * WIDTH;
     // Only the last writer to each ring slot participates, even for M > capacity.
-    if (component >= stride || BATCH_M - token > capacity) return;
-    uint start = past % capacity;
+    if (component >= stride || active_tokens - token > capacity) return;
+    uint start = attention_past() % capacity;
     uint offset = token % capacity;
     uint end = capacity - start;
     uint slot = offset < end ? start + offset : offset - end;
@@ -213,10 +247,11 @@ void append_kv(uint token) {
 
 void main() {
     uint token = gl_WorkGroupID.y;
-    if (token >= BATCH_M) return;
-    if (MODE == 0u || MODE == 5u) shortconv(token);
-    else if (MODE == 1u) gqa(token);
-    else if (MODE == 2u) append_kv(token);
-    else if (MODE == 3u) gqa_grouped(token);
-    else if (MODE == 4u) gqa_merge(token);
+    uint active_tokens = MODEL_STEP ? min(active_count, BATCH_M) : BATCH_M;
+    if (token >= active_tokens) return;
+    if (OP == 0u || OP == 5u) shortconv(token, active_tokens);
+    else if (OP == 1u) gqa(token);
+    else if (OP == 2u) append_kv(token, active_tokens);
+    else if (OP == 3u) gqa_grouped(token);
+    else if (OP == 4u) gqa_merge(token);
 }

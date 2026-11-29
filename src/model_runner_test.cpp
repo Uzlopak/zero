@@ -21,6 +21,8 @@ using Floats = std::span<const float>;
 
 constexpr uint32_t kv_width = head_dim * kv_heads;
 constexpr float tolerance = 1e-2f;
+constexpr std::array<uint32_t, 8> tokens{7, 13, 4, 19, 2, 23, 7, 28};
+static_assert(tokens.size() == context);
 
 float dot(Floats x, Floats y) {
   return std::inner_product(x.begin(), x.end(), y.begin(), 0.0f);
@@ -274,16 +276,127 @@ class Oracle {
   std::array<Slot, slots> state_;
 };
 
-void check_forward_rejected(ModelRunner& runner, uint32_t token, std::string_view scenario) {
+void check_position(const ModelRunner& runner, uint32_t expected, std::string_view scenario) {
+  if (runner.position() != expected)
+    throw std::runtime_error(std::string(scenario) + " position=" +
+                             std::to_string(runner.position()) + " expected=" + std::to_string(expected));
+}
+
+template<class Error = std::out_of_range, class Submit>
+void check_rejected(const ModelRunner& runner, Submit submit, std::string_view scenario) {
   const auto position = runner.position();
   try {
-    runner.forward(token);
-  } catch (const std::out_of_range&) {
-    if (runner.position() != position)
-      throw std::runtime_error(std::string(scenario) + " changed the runner position");
+    submit();
+  } catch (const Error&) {
+    check_position(runner, position, scenario);
     return;
   }
   throw std::runtime_error(std::string(scenario) + " was accepted");
+}
+
+float check_logits(Floats actual, Floats expected, std::string_view scenario) {
+  if (actual.size() != expected.size())
+    throw std::runtime_error(std::string(scenario) + " logits=" + std::to_string(actual.size()) +
+                             " expected=" + std::to_string(expected.size()));
+  float max_error = 0.0f;
+  for (size_t i = 0; i < actual.size(); ++i) {
+    const float error = std::abs(actual[i] - expected[i]);
+    if (!std::isfinite(error) || error >= tolerance)
+      throw std::runtime_error(std::string(scenario) + " logit[" + std::to_string(i) + "]=" +
+                               std::to_string(actual[i]) + " expected=" + std::to_string(expected[i]) +
+                               " abs_error=" + std::to_string(error));
+    max_error = std::max(max_error, error);
+  }
+  return max_error;
+}
+
+struct StepLogits {
+  Vector cpu, m1;
+};
+using Baseline = std::array<StepLogits, tokens.size()>;
+
+double check_routes(const ModelRunner& runner, std::string_view scenario) {
+  const double active = runner.mean_active_experts();
+  if (active != top)
+    throw std::runtime_error(std::string(scenario) + " mean_active_experts=" + std::to_string(active) +
+                             " expected=" + std::to_string(top));
+  return active;
+}
+
+Baseline check_forward(const GgufFile& file) {
+  Oracle oracle(file);
+  ModelRunner runner(file, context);
+  if (runner.state_slots() != slots)
+    throw std::runtime_error("forward initial slots=" + std::to_string(runner.state_slots()) +
+                             " expected=" + std::to_string(slots));
+  check_position(runner, 0, "forward initial state");
+
+  Baseline baseline;
+  float max_error = 0.0f;
+  for (uint32_t position = 0; position < tokens.size(); ++position) {
+    if (position == 3)
+      check_rejected(runner, [&] { runner.forward(unpadded_vocab); }, "forward token in vocabulary padding");
+    const bool want_logits = position != 1 && position != 4;
+    auto& step = baseline[position];
+    step.cpu = oracle.forward(tokens[position], position);
+    const auto actual = want_logits ? runner.forward(tokens[position]) : runner.forward(tokens[position], false);
+    const auto scenario = "forward token=" + std::to_string(tokens[position]) +
+                          " at position=" + std::to_string(position);
+    check_position(runner, position + 1, scenario);
+    const Floats expected = want_logits ? Floats(step.cpu) : Floats{};
+    max_error = std::max(max_error, check_logits(actual, expected, scenario));
+    if (want_logits) step.m1.assign(actual.begin(), actual.end());
+  }
+  check_rejected(runner, [&] { runner.forward(tokens.back()); }, "forward token beyond full context");
+  const auto active = check_routes(runner, "forward");
+  std::cout << "PASS model_runner forward slots=" << runner.state_slots() << " tokens=" << tokens.size()
+            << " mean_active_experts=" << active << " max_abs_err=" << max_error << '\n';
+  return baseline;
+}
+
+void check_step(const ModelRunner& runner, Floats actual, uint32_t next_position,
+                const Baseline& baseline, std::string_view scenario) {
+  check_position(runner, next_position, scenario);
+  const auto& expected = baseline[next_position - 1];
+  check_logits(actual, expected.cpu, std::string(scenario) + " vs CPU");
+  check_logits(actual, expected.m1, std::string(scenario) + " vs M=1");
+}
+
+size_t greedy_token(Floats logits) {
+  return std::ranges::max_element(logits) - logits.begin();
+}
+
+void check_full_prefill(const GgufFile& file, const Baseline& baseline) {
+  ModelRunner runner(file, context);
+  const auto actual = runner.prefill(tokens);
+  check_step(runner, actual, context, baseline, "eight-token prefill");
+  const auto greedy = greedy_token(actual);
+  const auto cpu = greedy_token(baseline.back().cpu);
+  const auto m1 = greedy_token(baseline.back().m1);
+  if (greedy != cpu || greedy != m1)
+    throw std::runtime_error("eight-token prefill greedy token=" + std::to_string(greedy) +
+                             " CPU=" + std::to_string(cpu) + " M=1=" + std::to_string(m1));
+  check_routes(runner, "eight-token prefill");
+}
+
+void check_partial_prefill(const GgufFile& file, const Baseline& baseline) {
+  ModelRunner runner(file, context);
+  const std::span input(tokens);
+  check_step(runner, runner.forward(input[0]), 1, baseline, "decode before prefill");
+  check_rejected<std::invalid_argument>(runner, [&] { runner.prefill({}); }, "empty prefill");
+  const std::array invalid{input.back(), unpadded_vocab};
+  check_rejected(runner, [&] { runner.prefill(invalid); }, "prefill with a padded token after a valid token");
+
+  // Positions 1–3 cross the SWA and ShortConv history boundaries with state from forward().
+  const auto prefix = runner.prefill(input.subspan(1, 3), false);
+  check_position(runner, 4, "prefill without logits");
+  check_logits(prefix, {}, "prefill without logits");
+  check_step(runner, runner.prefill(input.subspan(4, 2)), 6, baseline, "prefill from wrapped history");
+
+  check_step(runner, runner.forward(input[6]), 7, baseline, "decode after prefill");
+  check_rejected(runner, [&] { runner.prefill(input.last<2>()); }, "prefill beyond remaining context");
+  check_step(runner, runner.forward(input[7]), 8, baseline, "decode after rejected prefill");
+  check_routes(runner, "mixed prefill and decode");
 }
 
 }  // namespace
@@ -291,48 +404,10 @@ void check_forward_rejected(ModelRunner& runner, uint32_t token, std::string_vie
 bool run_model_runner_tests() {
   try {
     const auto file = open_fixture();
-    Oracle oracle(file);
-    ModelRunner runner(file, context);
-    if (runner.state_slots() != slots || runner.position() != 0) {
-      std::cerr << "model_runner initial slots=" << runner.state_slots()
-                << " position=" << runner.position() << " expected slots=" << slots
-                << " position=0\n";
-      return false;
-    }
-
-    constexpr std::array<uint32_t, context> tokens{7, 13, 4, 19, 2, 23, 7, 28};
-    float max_error = 0.0f;
-    for (uint32_t position = 0; position < tokens.size(); ++position) {
-      if (position == 3) check_forward_rejected(runner, unpadded_vocab, "token in vocabulary padding");
-      const bool want_logits = position != 1 && position != 4;
-      const auto expected = oracle.forward(tokens[position], position);
-      const auto actual = want_logits ? runner.forward(tokens[position]) : runner.forward(tokens[position], false);
-      const size_t expected_size = want_logits ? expected.size() : 0;
-      if (runner.position() != position + 1 || actual.size() != expected_size) {
-        std::cerr << "model_runner forward token=" << tokens[position]
-                  << " position=" << runner.position() << " expected_position=" << position + 1
-                  << " logits=" << actual.size() << " expected_logits=" << expected_size << '\n';
-        return false;
-      }
-      for (size_t i = 0; i < actual.size(); ++i) {
-        const float error = std::abs(actual[i] - expected[i]);
-        if (!std::isfinite(error) || error >= tolerance) {
-          std::cerr << "model_runner logits mismatch position=" << position << " token=" << tokens[position]
-                    << " index=" << i << " actual=" << actual[i] << " expected=" << expected[i]
-                    << " abs_error=" << error << '\n';
-          return false;
-        }
-        max_error = std::max(max_error, error);
-      }
-    }
-    check_forward_rejected(runner, tokens.back(), "token beyond full context");
-    const double active = runner.mean_active_experts();
-    if (active != top) {
-      std::cerr << "model_runner mean_active_experts=" << active << " expected=" << top << '\n';
-      return false;
-    }
-    std::cout << "PASS model_runner slots=" << runner.state_slots() << " tokens=" << tokens.size()
-              << " mean_active_experts=" << active << " max_abs_err=" << max_error << '\n';
+    const auto baseline = check_forward(file);
+    check_full_prefill(file, baseline);
+    check_partial_prefill(file, baseline);
+    std::cout << "PASS model_runner prefill full and partial chunks\n";
     return true;
   } catch (const std::exception& error) {
     std::cerr << "model_runner test failed: " << error.what() << '\n';

@@ -1,4 +1,6 @@
 #include "inkling_kernels.hpp"
+#include "block_reference.hpp"
+#include "specialization_ids.hpp"
 #include "q8_codec.hpp"
 #include <array>
 #include <bit>
@@ -129,6 +131,50 @@ void real_attention_shape(VkDeviceContext& ctx) {
   ops.verify();
 }
 
+void grouped_prompt_window(VkDeviceContext& ctx) {
+  constexpr uint32_t m = INKLING_PREFILL_BATCH, active = 5, d = INKLING_GQA_HEAD_WIDTH;
+  constexpr uint32_t heads = 6, kv = 2, rw = 16, extent = 64, cap = 67, past = 70;
+  constexpr uint32_t chunks = 3;
+  auto fixture = [](size_t count, uint32_t variant) {
+    std::vector<float> data(count);
+    for (size_t i = 0; i < count; ++i)
+      data[i] = (float(((i + 1) * variant + i / 29) % 131) - 57) / 96;
+    return data;
+  };
+  const auto x = fixture(m*heads*d,3), k = fixture(m*kv*d,5), v = fixture(m*kv*d,7),
+             r = fixture(m*heads*rw,13), bias = fixture(extent*rw,17), sink = fixture(m*heads,19);
+  auto cache_k = fixture(cap*kv*d,11), cache_v = fixture(cap*kv*d,23);
+  auto upload = [&](std::span<const float> values) { return kernel_upload<float>(ctx,values); };
+  const auto x_gpu = upload(x), k_gpu = upload(k), v_gpu = upload(v), rel_gpu = upload(r),
+             bias_gpu = upload(bias), sink_gpu = upload(sink);
+  const auto ck = upload(cache_k), cv = upload(cache_v);
+  const auto step = kernel_upload<uint32_t>(ctx,std::array<uint32_t,20>{past,active});
+  const auto params = kernel_upload<uint32_t>(ctx,std::array{0u,cap,cap,rw,extent,chunks});
+  const auto scratch = kernel_buffer(ctx,m*heads*chunks*INKLING_GQA_PARTIAL_STRIDE*sizeof(float));
+  const auto out = kernel_buffer(ctx,m*heads*d*sizeof(float));
+  std::fill_n(out.data<float>(),m*heads*d,-123.0f);
+  KernelBatch commands(ctx);
+  commands.add("grouped prompt partials","shortconv_gqa",{m,d,heads,kv,13},{kv,m,chunks},
+               {{0,x_gpu},{1,k_gpu},{2,v_gpu},{4,ck},{5,cv},{6,rel_gpu},{7,bias_gpu},
+                {9,scratch,true},{10,step},{11,params}});
+  commands.add("grouped prompt merge","shortconv_gqa",{m,d,heads,kv,14},{heads,m,1},
+               {{3,out,true},{8,sink_gpu},{9,scratch},{10,step},{11,params}});
+  commands.add("grouped prompt append","shortconv_gqa",{m,d,heads,kv,12},{kv*d/128,m,1},
+               {{1,k_gpu},{2,v_gpu},{4,ck,true},{5,cv,true},{10,step},{11,params}});
+  commands.run();
+  auto first = [=](std::span<const float> values, uint32_t width) { return values.first(active*width); };
+  std::vector<float> expected(active*heads*d);
+  gqa_reference(active,d,heads,kv,past,cap,cap,rw,extent,first(x,heads*d),first(k,kv*d),
+                first(v,kv*d),expected,cache_k,cache_v,first(r,heads*rw),bias,first(sink,heads));
+  require_kernel_accuracy("grouped prompt logits",kernel_max_error({out.data<float>(),expected.size()},expected));
+  if (!std::ranges::all_of(std::span(out.data<float>()+expected.size(),(m-active)*heads*d),
+                          [](float value) { return value == -123.0f; }))
+    throw std::runtime_error("grouped prompt wrote inactive outputs");
+  kv_append_reference(active,d,kv,past,cap,first(k,kv*d),first(v,kv*d),cache_k,cache_v);
+  require_kernel_accuracy("grouped prompt KV keys",kernel_max_error({ck.data<float>(),cache_k.size()},cache_k),1e-6f);
+  require_kernel_accuracy("grouped prompt KV values",kernel_max_error({cv.data<float>(),cache_v.size()},cache_v),1e-6f);
+}
+
 }
 
 bool run_non_moe_tests() {
@@ -136,6 +182,7 @@ bool run_non_moe_tests() {
   quantization_and_lookup(ctx);
   block_wave(ctx);
   real_attention_shape(ctx);
+  grouped_prompt_window(ctx);
   std::cout << "Non-MoE GPU gates passed: Q8_0 embedding/LM head, F32/F16/BF16/Q8_0 dense, "
                "rank gates, ShortConv state and causal GQA/KV append\n";
   return true;

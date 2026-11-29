@@ -33,8 +33,10 @@ ModelState::ModelState(VkDeviceContext& ctx, const ModelConfig& c, uint32_t phys
                   zeroed(ctx,size_t(c.taps - 1) * c.hidden),
                   zeroed(ctx,convolution[2].size() / sizeof(float))} {}
 
-ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg)
-    : ctx_(ctx), batch_(batch), c_(cfg), norm_parameters_(parameters(cfg.epsilon)),
+ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
+                   const Buffer& step, uint32_t width)
+    : ctx_(ctx), batch_(batch), c_(cfg), step_(step), m_(width),
+      norm_parameters_(parameters(cfg.epsilon)),
       mix_parameters_(parameters(1e-6f)) {}
 
 Buffer& ModelGpu::parameters(float epsilon, float threshold, float cap) {
@@ -49,34 +51,40 @@ const Buffer& ModelGpu::allocate(size_t values) {
 
 const Buffer& ModelGpu::dense(std::string name, const Buffer& x, ModelMatrix w, uint32_t m,
                               bool lm_head) {
+  if (!m) m = m_;
   if (lm_head && w.type != GgufType::Q8_0) throw std::invalid_argument("expected Q8_0 LM head");
   const auto& y = allocate(size_t(m) * w.n);
-  batch_.add(std::move(name),lm_head ? "lm_head_q8" : "dense_proj",
-             {m,w.k,w.n,1,lm_head ? 0u : uint32_t(w.type)},{groups(w.n,8),m,1},
-             {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true}});
+  const bool reuse = m_ > 1 && m == m_ && w.type == GgufType::Q8_0 && !lm_head;
+  const auto* shader = lm_head ? "lm_head_q8" : reuse ? "dense_prefill" : "dense_proj";
+  const auto groups_y = reuse ? groups(m,INKLING_DENSE_PREFILL_TILE) : m;
+  batch_.add(std::move(name),shader,{m,w.k,w.n,1,lm_head ? 0u : uint32_t(w.type)},
+             {groups(w.n,8),groups_y,1},
+             {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true},{10,step_}});
   return y;
 }
 
 std::array<const Buffer*, 3> ModelGpu::qkv(std::array<const Buffer*, 3> x, ModelMatrix w,
                                            uint32_t q, uint32_t kv) {
-  const std::array y{&allocate(q),&allocate(kv),&allocate(kv)};
-  batch_.add("qkv","dense_proj",{1,w.k,q,kv,INKLING_DENSE_Q8_QKV},{groups(q,8)+2*groups(kv,8),1,1},
+  const std::array y{&allocate(size_t(m_) * q),&allocate(size_t(m_) * kv),&allocate(size_t(m_) * kv)};
+  const auto* shader = m_ > 1 ? "dense_prefill" : "dense_proj";
+  const auto groups_y = m_ > 1 ? groups(m_,INKLING_DENSE_PREFILL_TILE) : 1u;
+  batch_.add("qkv",shader,{m_,w.k,q,kv,INKLING_DENSE_Q8_QKV},{groups(q,8)+2*groups(kv,8),groups_y,1},
              {{0,*x[0]},{1,*w.payload},{2,*w.scales},{3,*y[0],true},
-              {4,*x[1]},{5,*x[2]},{6,*y[1],true},{7,*y[2],true}});
+              {4,*x[1]},{5,*x[2]},{6,*y[1],true},{7,*y[2],true},{10,step_}});
   return y;
 }
 
 const Buffer& ModelGpu::embed(const Buffer& token, ModelMatrix w) {
   if (w.type != GgufType::Q8_0) throw std::invalid_argument("expected Q8_0 token embeddings");
-  const auto& y = allocate(w.k);
-  batch_.add("embedding","lm_head_q8",{1,w.k,w.n,1,1},{groups(w.k,128),1,1},
+  const auto& y = allocate(size_t(m_) * w.k);
+  batch_.add("embedding","lm_head_q8",{m_,w.k,w.n,1,2},{groups(w.k,128),m_,1},
              {{0,token},{1,*w.payload},{2,*w.scales},{3,y,true}});
   return y;
 }
 
 const Buffer& ModelGpu::norm(const Buffer& x, uint32_t rows, uint32_t width, const ModelMatrix* w) {
-  const auto& y = allocate(size_t(rows) * width);
-  batch_.add("rms","block_ops",{rows,width,1,w ? 1u : 2u,0},{rows,1,1},
+  const auto& y = allocate(size_t(m_) * rows * width);
+  batch_.add("rms","block_ops",{m_*rows,width,1,w ? 1u : 2u,0},{m_*rows,1,1},
              {{0,x},{1,w ? *w->payload : x},{2,norm_parameters_},{3,y,true}});
   return y;
 }
@@ -84,15 +92,11 @@ const Buffer& ModelGpu::norm(const Buffer& x, uint32_t rows, uint32_t width, con
 const Buffer& ModelGpu::clip(const Buffer& x, uint32_t rows, uint32_t width, float threshold,
                              bool scale_position, const ModelMatrix* w) {
   auto& p = parameters(c_.epsilon,threshold);
-  if (scale_position) position_scales_.push_back(&p);
-  const auto& y = allocate(size_t(rows) * width);
-  batch_.add("clip","block_ops",{rows,width,1,w ? 1u : 2u,1},{rows,1,1},
-             {{0,x},{1,w ? *w->payload : x},{2,p},{3,y,true}});
+  p.data<float>()[2] = scale_position ? 1.0f : 0.0f;
+  const auto& y = allocate(size_t(m_) * rows * width);
+  batch_.add("clip","block_ops",{m_*rows,width,rows,w ? 1u : 2u,9},{m_*rows,1,1},
+             {{0,x},{1,w ? *w->payload : x},{2,p},{3,y,true},{10,step_}});
   return y;
-}
-
-void ModelGpu::set_position_scale(float value) {
-  for (auto* p : position_scales_) p->data<float>()[2] = value;
 }
 
 const Buffer& ModelGpu::op(std::string name, uint32_t mode, const Buffer& x, uint32_t width,
@@ -113,7 +117,11 @@ const Buffer& ModelGpu::softcap(const Buffer& x, uint32_t width) {
 }
 
 const Buffer& ModelGpu::select_row(const Buffer& x, uint32_t width, uint32_t row) {
-  return op("select_row",7,x,width,nullptr,row + 1);
+  const auto stride = uint32_t(x.size() / (size_t(m_) * width * sizeof(float)));
+  const auto& y = allocate(size_t(m_) * width);
+  batch_.add("select_row","block_ops",{m_,width,row+1,stride,11},{groups(width,128),m_,1},
+             {{0,x},{3,y,true}});
+  return y;
 }
 
 const Buffer& ModelGpu::mix(std::span<const Buffer* const> earlier, const Buffer& current,
@@ -123,13 +131,21 @@ const Buffer& ModelGpu::mix(std::span<const Buffer* const> earlier, const Buffer
   std::array<const Buffer*, 5> x;
   x.fill(&current);
   std::ranges::copy(earlier,x.begin());
-  const auto& normalized = allocate(size_t(rows) * c_.hidden);
-  batch_.add("depth_sources","block_ops",{rows,c_.hidden,1,1,8},{rows,1,1},
+  const auto& normalized = allocate(size_t(m_) * rows * c_.hidden);
+  batch_.add("depth_sources","block_ops",{rows,c_.hidden,1,1,8},{rows,m_,1},
              {{0,*x[0]},{1,*x[1]},{2,mix_parameters_},{3,normalized,true},{4,*x[2]},{5,*x[3]},{6,*x[4]}});
-  const auto& scores = dense("depth_scores",normalized,queries,rows);
-  const auto& y = allocate(size_t(queries.n) * c_.hidden);
-  batch_.add("depth_mix","block_ops",{queries.n,c_.hidden,rows,1,4},{groups(c_.hidden,128),queries.n,1},
+  const auto& scores = dense("depth_scores",normalized,queries,m_*rows);
+  const auto& y = allocate(size_t(m_) * queries.n * c_.hidden);
+  batch_.add("depth_mix","block_ops",{queries.n,c_.hidden,rows,1,4},{groups(c_.hidden,128),queries.n,m_},
              {{0,normalized},{1,scores},{3,y,true}});
   return y;
 }
+const Buffer& ModelGpu::last_row(const Buffer& x) {
+  if (m_ == 1) return x;
+  const auto& y = allocate(c_.hidden);
+  batch_.add("last_prompt_row","block_ops",{m_,c_.hidden,1,1,10},{groups(c_.hidden,128),1,1},
+             {{0,x},{3,y,true},{10,step_}});
+  return y;
+}
+
 }

@@ -5,6 +5,8 @@
 #include "specialization_ids.hpp"
 
 layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 
 layout(std430, binding = 5) readonly buffer Partials { float partials[]; };
@@ -12,9 +14,12 @@ layout(std430, binding = 7) writeonly buffer Output { float y[]; };
 
 void main() {
     uint column = gl_GlobalInvocationID.x;
-    if (column >= HIDDEN) return;
+    uint token = gl_WorkGroupID.y;
+    if (column >= HIDDEN || (BATCH_M > 1u && token >= step.y)) return;
+    const uint stride = uint(partials.length()) / BATCH_M;
+    const uint first = token * stride + column;
     float sum = 0.0;
     // Each output column sums its selected experts in routing order.
-    for (uint i = column; i < uint(partials.length()); i += HIDDEN) sum += partials[i];
-    y[column] = sum;
+    for (uint i = first; i < first + stride; i += HIDDEN) sum += partials[i];
+    y[token * HIDDEN + column] = sum;
 }

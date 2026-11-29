@@ -18,24 +18,30 @@ layout(std430, binding = 3) writeonly restrict buffer Output { float y[]; };
 layout(std430, binding = 4) readonly buffer DepthInput2 { float depth_input2[]; };
 layout(std430, binding = 5) readonly buffer DepthInput3 { float depth_input3[]; };
 layout(std430, binding = 6) readonly buffer DepthInput4 { float depth_input4[]; };
+// Shared model step: position, active rows, padded token IDs, and NoPE scales.
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; uvec4 ids[2]; vec4 tau[2]; };
 
 shared float partial[8];
 shared float depth_weight[64];
 
 float row_value(uint row, uint column) {
     if (OP == 8u) {
-        if (row == 0u) return x[column];
-        if (row == 1u) return operand[column];
-        if (row == 2u) return depth_input2[column];
-        if (row == 3u) return depth_input3[column];
-        return depth_input4[column];
+        const uint i = gl_WorkGroupID.y * WIDTH + column;
+        if (row == 0u) return x[i];
+        if (row == 1u) return operand[i];
+        if (row == 2u) return depth_input2[i];
+        if (row == 3u) return depth_input3[i];
+        return depth_input4[i];
     }
     if (OP == 5u) {
         // Last depth state comes from a separate input (the current block).
         if (row + 1u == ROWS) return operand[column];
     }
     float value = x[row * WIDTH + column];
-    if (USE_WEIGHT == 1u && OP == 1u) value *= operand[row * WIDTH + column];
+    if (USE_WEIGHT == 1u && (OP == 1u || OP == 9u)) {
+        uint head = OP == 9u ? row % AUX : row;
+        value *= operand[head * WIDTH + column];
+    }
     return value;
 }
 
@@ -50,23 +56,35 @@ void normalize(uint row, uint lane) {
     barrier();
     float total = 0.0;
     for (uint i = 0u; i < 8u; ++i) total += partial[i];
-    const float scale = OP == 1u ? p[1] * p[2] / max(sqrt(total), p[1])
-                                 : inversesqrt(total / float(WIDTH) + p[0]);
+    float scale;
+    if (OP == 1u || OP == 9u) {
+        float position_scale = p[2];
+        if (OP == 9u) {
+            uint token = row / AUX;
+            position_scale = p[2] != 0.0 ? tau[token / 4u][token & 3u] : 1.0;
+        }
+        scale = p[1] * position_scale / max(sqrt(total), p[1]);
+    } else {
+        scale = inversesqrt(total / float(WIDTH) + p[0]);
+    }
+    const uint output_row = OP == 8u ? gl_WorkGroupID.y * ROWS + row : row;
     for (uint i = lane; i < WIDTH; i += 128u) {
         float v = row_value(row, i);
         if (OP == 0u && USE_WEIGHT == 1u) v *= operand[i];
-        y[row * WIDTH + i] = v * scale;
+        y[output_row * WIDTH + i] = v * scale;
     }
 }
 
 void depth_mix(uint query, uint column, uint lane) {
+    const uint token = gl_WorkGroupID.z;
+    const uint score = token * AUX * ROWS + query;
     if (lane == 0u) {
-        float peak = operand[query];
-        for (uint s = 1u; s < AUX; ++s) peak = max(peak, operand[s * ROWS + query]);
+        float peak = operand[score];
+        for (uint s = 1u; s < AUX; ++s) peak = max(peak, operand[s * ROWS + score]);
         float sum = 0.0;
         const float scale = inversesqrt(float(WIDTH));
         for (uint s = 0u; s < AUX; ++s) {
-            depth_weight[s] = exp((operand[s * ROWS + query] - peak) * scale);
+            depth_weight[s] = exp((operand[s * ROWS + score] - peak) * scale);
             sum += depth_weight[s];
         }
         for (uint s = 0u; s < AUX; ++s) depth_weight[s] /= sum;
@@ -74,15 +92,15 @@ void depth_mix(uint query, uint column, uint lane) {
     barrier();
     if (column >= WIDTH) return;
     float v = 0.0;
-    for (uint s = 0u; s < AUX; ++s) v = fma(x[s * WIDTH + column], depth_weight[s], v);
-    y[query * WIDTH + column] = v;
+    for (uint s = 0u; s < AUX; ++s) v = fma(x[(token * AUX + s) * WIDTH + column], depth_weight[s], v);
+    y[(token * ROWS + query) * WIDTH + column] = v;
 }
 
 void main() {
     const uint lane = gl_LocalInvocationID.x;
     const uint column = gl_GlobalInvocationID.x;
     const uint row = gl_WorkGroupID.y;
-    if (OP == 0u || OP == 1u || OP == 5u || OP == 8u) {
+    if (OP == 0u || OP == 1u || OP == 5u || OP == 8u || OP == 9u) {
         normalize(gl_WorkGroupID.x, lane);
     } else if (OP == 4u) {
         depth_mix(row, column, lane);
@@ -92,5 +110,7 @@ void main() {
         if (OP == 3u) y[i] = p[3] * tanh(x[i] / p[3]);
         if (OP == 6u) y[i] = x[i] + operand[i];
         if (OP == 7u) y[i] = x[(AUX - 1u) * WIDTH + column];
+        if (OP == 10u) y[i] = x[(step.y - 1u) * WIDTH + column];
+        if (OP == 11u) y[i] = x[(row * USE_WEIGHT + AUX - 1u) * WIDTH + column];
     }
 }
