@@ -542,7 +542,9 @@ void check_ngram_verification(const GgufFile& file, std::optional<double> top_p)
   if (no_proposal.tokens.size() != 1 ||
       no_proposal.tokens.front() != model_cli_detail::sample(serial.forward(token), top_p, serial_rng))
     throw std::runtime_error("N-gram decode with no match diverged from serial");
-  const size_t expected_submissions = top_p ? 6u : 3u;
+  // Greedy N-gram verification probes the first proposal with M=1 before
+  // recording the compact remainder batch. Sampling retains its scalar path.
+  const size_t expected_submissions = top_p ? 6u : 4u;
   if (submissions != expected_submissions)
     throw std::runtime_error("Submission callback did not run once per graph");
   if (top_p) return;

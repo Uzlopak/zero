@@ -128,10 +128,9 @@ uint attention_past() {
 }
 
 uint gqa_count(uint token, uint prior) {
-    uint retained = min(prior, capacity);
-    // Match the history a serial append would leave before this query.
-    uint earlier = MODEL_STEP ? min(token, capacity - retained) : token;
-    uint count = 1u + earlier + retained;
+    // The ring may be allocated for the full context, but only this prefix is
+    // populated. Bound every query by the active sequence, then apply SWA.
+    uint count = min(prior + token + 1u, capacity);
     return window != 0u ? min(count, window) : count;
 }
 

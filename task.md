@@ -462,6 +462,20 @@ statistics before selecting a default. Measure submit, fence management,
 step writes, route validation, suffix lookup, and history updates separately
 from the fence wait. Report thread CPU time and GPU timestamps independently.
 
+## Step 22B — Adaptive verification and active GQA bound
+
+Greedy N-gram verification probes the pending token with the M=1 graph before
+submitting a verifier batch. A mismatch returns immediately; a match verifies
+only the remaining proposal rows. This keeps open-ended suffix misses off the
+padded M=4 path while preserving the exact target token stream. The GQA
+shader bounds each query to `min(step_past + token + 1, capacity)` before the
+sliding-window limit.
+
+The current Q8 staged projection and shared 20-word step ABI remain the
+verified M=8 prefill contract. A true M=16/XMX QKV path requires a separate
+step ABI and shader specialization and is intentionally not enabled by this
+checkpoint.
+
 ## Step 22A — End-to-end GPU timestamp profiling
 
 `--profile-e2e` enables the existing per-dispatch Vulkan timestamp stream on
