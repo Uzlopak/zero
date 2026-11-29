@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ ${1:-} == --phase-split || ${1:-} == --gate-up ]]; then
+if [[ ${1:-} == --phase-split || ${1:-} == --gate-up || ${1:-} == --down || ${1:-} == --route ]]; then
   if [[ $# != 5 || ! $5 =~ ^(0|6)$ ]]; then
-    echo 'usage: xe_forge_eval.sh --phase-split|--gate-up MODEL BASELINE_SPV TRIAL_SPV LAYER' >&2
+    echo 'usage: xe_forge_eval.sh --phase-split|--route|--gate-up|--down MODEL BASELINE_SPV TRIAL_SPV LAYER' >&2
     exit 2
   fi
   repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
   model=$(realpath -- "$2")
   mode=$1
   layer=$5
+  phase=${mode#--}
+  phase=${phase//-/_}
   mkdir -p "$repo/build/xmx-phases"
   logs=$(mktemp -d "$repo/build/xmx-phases/compare.XXXXXX")
   printf 'Phase comparison logs: %s\n' "$logs" >&2
@@ -32,8 +34,8 @@ if [[ ${1:-} == --phase-split || ${1:-} == --gate-up ]]; then
     echo DONE
     exit 1
   fi
-  awk -v mode="$mode" -v layer="$layer" '
-    (mode == "--gate-up" && /^phase=gate_up /) || (mode == "--phase-split" && /^M=4 /) {
+  awk -v mode="$mode" -v phase="$phase" -v layer="$layer" '
+    $1 == "phase=" phase || (mode == "--phase-split" && /^M=4 /) {
       for (i=1; i<=NF; ++i) if ($i ~ /^median_ms=/) {
         split($i,kv,"=")
         times[++n]=kv[2]*1000

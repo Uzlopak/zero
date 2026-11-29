@@ -199,3 +199,22 @@ weighted contributions to the zeroed FP32 output. Route launches one workgroup.
 Projection dispatch X covers 32 output rows per workgroup and Y covers the
 active-expert capacity. Workgroups outside the compact list skip all weight
 reads. Phase IDs 0, 1 and 2 use specialization ID 5.
+
+## Step 7 — Parallel Route and projection activation reuse
+
+Compare against `e775e39` on the real M=4 Layer 0 and Layer 6 workloads.
+Record the logits and Top-8 finalization dispatches in the Route timestamp
+interval. Synchronization2 publishes the FP32 logits before finalization.
+Binding 9 appends the token-major M×experts logits after the packed FP16
+activation region. All dispatches still use a single command buffer and
+submission.
+
+Keep the phase projection grids shape-derived. At M=4 they launch 1,152
+Gate/Up and 2,304 Down workgroups. The 24-workgroup residency cap applies
+to the legacy single-dispatch kernel with its device-scope grid barrier.
+Compare projection activation reuse with the existing one-tile shader at the
+same logical dispatch size. Use zero projection SLM, verified SIMD16, zero
+spills and fills, and at most 56 live registers for Route and 64 for each
+projection. The performance targets are below 0.08 ms and 50,000 compiler
+cycles for Route, over 60 modeled GB/s for the projections, and about 2 ms
+for the layer.

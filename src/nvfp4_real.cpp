@@ -1,6 +1,7 @@
 #include "nvfp4_gpu.hpp"
 #include "gguf.hpp"
 #include "nvfp4_codec.hpp"
+#include "specialization_ids.hpp"
 
 #include <algorithm>
 #include <array>
@@ -193,7 +194,14 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
   const double median = times[14];
   const double bytes_per_expert = double(inputs.gate_up.size() + inputs.down.size()) / kExperts;
   std::cout << std::fixed << std::setprecision(6) << "M=4 ";
-  if (phased) std::cout << "execution=phase-split";
+  if (phased) {
+    const auto capacity = std::min(kExperts, kM * kTop);
+    std::cout << "execution=phase-split"
+              << " route_logits_workgroups=" << kM * MOE_PHASE_ROUTE_EXPERT_GROUPS
+              << " route_finalize_workgroups=1"
+              << " gate_up_workgroups=" << capacity * kIntermediate / MOE_PHASE_ROWS_PER_WORKGROUP
+              << " down_workgroups=" << capacity * kHidden / MOE_PHASE_ROWS_PER_WORKGROUP;
+  }
   else std::cout << "grid_workgroups=" << grid;
   std::cout
             << " U=" << expected.unique << " min_ms=" << times.front()

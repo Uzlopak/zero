@@ -58,6 +58,7 @@ class PhasePipelines {
   VkDescriptorSetLayout descriptor_set_layout_{};
   VkPipelineLayout layout_{};
   std::array<VkPipeline, 3> pipelines_{};
+  VkPipeline route_finalize_{};
 };
 }
 

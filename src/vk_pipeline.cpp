@@ -21,9 +21,9 @@ struct PhaseInfo {
   uint32_t register_limit;
 };
 constexpr std::array kPhases{
-    PhaseInfo{MOE_PHASE_ROUTE, "Route", "build/moe_route.spv", 48},
-    PhaseInfo{MOE_PHASE_GATE_UP, "GateUpSwiGLU", "build/moe_gate_up.spv", 56},
-    PhaseInfo{MOE_PHASE_DOWN, "Down", "build/moe_down.spv", 56},
+    PhaseInfo{MOE_PHASE_ROUTE, "Route", "build/moe_route.spv", 56},
+    PhaseInfo{MOE_PHASE_GATE_UP, "GateUpSwiGLU", "build/moe_gate_up.spv", 64},
+    PhaseInfo{MOE_PHASE_DOWN, "Down", "build/moe_down.spv", 64},
 };
 
 [[noreturn]] void fail(const char* what, VkResult result) {
@@ -285,6 +285,8 @@ PhasePipelines::PhasePipelines(VkDeviceContext& ctx, PipelineSpec spec)
     for (size_t i = 0; i < kPhases.size(); ++i)
       pipelines_[i] = create_compute_pipeline(device_, layout_, kPhases[i].module, spec,
                                               kPhases[i].specialization);
+    route_finalize_ = create_compute_pipeline(device_, layout_, "build/moe_route_finalize.spv",
+                                              spec, MOE_PHASE_ROUTE);
   } catch (...) {
     destroy_resources();
     throw;
@@ -296,6 +298,7 @@ PhasePipelines::~PhasePipelines() { destroy_resources(); }
 void PhasePipelines::destroy_resources() {
   for (auto pipeline : pipelines_)
     if (pipeline) vkDestroyPipeline(device_, pipeline, nullptr);
+  if (route_finalize_) vkDestroyPipeline(device_, route_finalize_, nullptr);
   destroy_layouts(device_, layout_, descriptor_set_layout_);
 }
 
@@ -305,8 +308,8 @@ void PhasePipelines::record(VkCommandBuffer command, VkDescriptorSet set, VkQuer
   vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
 
   constexpr auto compute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-  // Publish Route's scratch SSBO (binding 9) and GateUpSwiGLU's FP16 handoff
-  // SSBO (binding 6) at the two dispatch boundaries.
+  // Publish logits and the route directory in binding 9, then GateUpSwiGLU's
+  // FP16 handoff in binding 6. There is no in-dispatch grid synchronization.
   const VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr,
                                  compute, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                                  compute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
@@ -315,13 +318,18 @@ void PhasePipelines::record(VkCommandBuffer command, VkDescriptorSet set, VkQuer
   dependency.pMemoryBarriers = &barrier;
 
   const uint32_t capacity = std::min(spec_.experts, spec_.batch_m * 8u);
-  const std::array x_counts{1u, spec_.intermediate / MOE_PHASE_ROWS_PER_WORKGROUP,
+  const std::array x_counts{uint32_t(MOE_PHASE_ROUTE_EXPERT_GROUPS), spec_.intermediate / MOE_PHASE_ROWS_PER_WORKGROUP,
                            spec_.hidden / MOE_PHASE_ROWS_PER_WORKGROUP};
   for (uint32_t i = 0; i < pipelines_.size(); ++i) {
     if (i > 0) vkCmdPipelineBarrier2(command, &dependency);
     vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines_[i]);
     if (queries) vkCmdWriteTimestamp2(command, compute, queries, 2 * i);
-    vkCmdDispatch(command, x_counts[i], i == 0 ? 1u : capacity, 1);
+    vkCmdDispatch(command, x_counts[i], i == 0 ? spec_.batch_m : capacity, 1);
+    if (i == 0) {
+      vkCmdPipelineBarrier2(command, &dependency);
+      vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, route_finalize_);
+      vkCmdDispatch(command, 1, 1, 1);
+    }
     if (queries) vkCmdWriteTimestamp2(command, compute, queries, 2 * i + 1);
   }
 }
@@ -330,6 +338,20 @@ std::array<PipelineDiagnostics, 3> PhasePipelines::diagnostics() const {
   std::array<PipelineDiagnostics, 3> result;
   for (size_t i = 0; i < result.size(); ++i)
     result[i] = query_diagnostics(device_, pipelines_[i], false);
+  const auto finish = query_diagnostics(device_, route_finalize_, false);
+  auto& route = result[0];
+  route.available &= finish.available;
+  route.register_spill_stats &= route.registers > 0 && finish.register_spill_stats &&
+                                finish.registers > 0;
+  route.workgroup_memory_stats &= finish.workgroup_memory_stats;
+  if (route.subgroup_size != finish.subgroup_size) route.subgroup_size = 0;
+  route.registers = std::max(route.registers, finish.registers);
+  route.spills += finish.spills;
+  route.fills += finish.fills;
+  route.slm_bytes = std::max(route.slm_bytes, finish.slm_bytes);
+  route.send_count += finish.send_count;
+  route.cycle_count += finish.cycle_count;
+  route.instruction_count += finish.instruction_count;
   return result;
 }
 

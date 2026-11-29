@@ -4,7 +4,6 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 
-// Share specialization IDs and phase values with the host.
 #include "specialization_ids.hpp"
 
 layout(local_size_x = MOE_PHASE_ROUTE_LOCAL_SIZE) in;
@@ -13,166 +12,45 @@ layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2304u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(constant_id = SPEC_ID_PHASE) const uint PHASE = MOE_PHASE_ROUTE;
 
-layout(std430, binding = 0) readonly buffer Input { float x[]; };
-layout(std430, binding = 1) readonly buffer Norm { float norm[]; };
-layout(std430, binding = 2) readonly buffer Router { vec2 router[]; };
+layout(std430, binding = 0) readonly buffer Input { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer Norm { vec4 norm[]; };
+layout(std430, binding = 2) readonly buffer Router { vec4 weights[]; };
 layout(std430, binding = 9) writeonly buffer RoutingScratch { uint route[]; };
 
-const uint SIMD_WIDTH = 16u;
-const uint SUBGROUPS = gl_WorkGroupSize.x / SIMD_WIDTH;
-const uint TOP_K = 8u;
-const uint ROUTES = BATCH_M * TOP_K;
-const uint CAPACITY = EXPERTS < ROUTES ? EXPERTS : ROUTES;
-const uint ACTIVE_COUNT = 2u * ROUTES;
-const uint ACTIVE_EXPERTS = ACTIVE_COUNT + 1u;
-const uint TOKEN_SLOT_MASKS = ACTIVE_EXPERTS + CAPACITY;
-const uint XNORM = TOKEN_SLOT_MASKS + CAPACITY;
-const uint HIDDEN_WORDS = HIDDEN_DIM / 2u;
-const uint TILE_CHANNELS = HIDDEN_DIM < 3072u ? HIDDEN_DIM : 3072u;
-const float NEGATIVE_INF = -1.0 / 0.0;
-
-shared float partial[SUBGROUPS];
-shared float inv_rms[BATCH_M];
-shared float normalized[2][TILE_CHANNELS];
-shared float logits[2][EXPERTS];
-shared uint active_slots[EXPERTS];
-shared uint active_experts[CAPACITY];
-shared uint active_count;
-
-void select_routes(uint token, uint row) {
-    float largest = logits[row][0];
-    [[dont_unroll]] for (uint e = 1u; e < EXPERTS; ++e) largest = max(largest, logits[row][e]);
-    float denominator = 0.0;
-    [[dont_unroll]] for (uint e = 0u; e < EXPERTS; ++e)
-        denominator += exp(logits[row][e] - largest);
-
-    // Scan in expert ID order and replace the winner only on a strictly larger logit.
-    [[dont_unroll]] for (uint slot = 0u; slot < TOP_K; ++slot) {
-        uint best = 0u;
-        float best_logit = logits[row][0];
-        [[dont_unroll]] for (uint e = 1u; e < EXPERTS; ++e) {
-            float candidate = logits[row][e];
-            if (candidate > best_logit) {
-                best_logit = candidate;
-                best = e;
-            }
-        }
-        logits[row][best] = NEGATIVE_INF;
-        uint index = token * TOP_K + slot;
-        route[index] = best;
-        route[ROUTES + index] = floatBitsToUint(exp(best_logit - largest) / denominator);
-
-        // Each four-bit token field holds slot + 1. A zero mask marks a new expert.
-        uint mask = active_slots[best];
-        if (mask == 0u) {
-            active_experts[active_count] = best;
-            ++active_count;
-        }
-        active_slots[best] = mask | ((slot + 1u) << (4u * token));
-    }
-}
-
-void compute_rms(uint tid, uint lane, uint subgroup) {
-    [[dont_unroll]] for (uint token = 0u; token < BATCH_M; ++token) {
-        uint offset = token * HIDDEN_DIM;
-        float squares = 0.0;
-        [[dont_unroll]] for (uint k = tid; k < HIDDEN_DIM; k += gl_WorkGroupSize.x) {
-            float value = x[offset + k];
-            squares = fma(value, value, squares);
-        }
-        float sum = subgroupAdd(squares);
-        if (lane == 0u) partial[subgroup] = sum;
-        barrier();
-
-        if (tid == 0u) {
-            float total = 0.0;
-            [[dont_unroll]] for (uint s = 0u; s < SUBGROUPS; ++s) total += partial[s];
-            inv_rms[token] = inversesqrt(total / float(HIDDEN_DIM) + 1e-6);
-        }
-        barrier();
-    }
-}
-
-void pack_tile(uint token, uint row, uint base, uint channels, uint tid) {
-    uint dst = XNORM + token * HIDDEN_WORDS + base / 2u;
-    // channel / 2 selects the packed word and channel & 1 selects its half.
-    [[dont_unroll]] for (uint w = tid; w < channels / 2u; w += gl_WorkGroupSize.x) {
-        uint k = 2u * w;
-        route[dst + w] = packHalf2x16(vec2(normalized[row][k], normalized[row][k + 1u]));
-    }
-}
-
-void project_pair(uint token, uint tid, uint lane, uint subgroup) {
-    bool paired = token + 1u < BATCH_M;
-    [[dont_unroll]] for (uint base = 0u; base < HIDDEN_DIM; base += TILE_CHANNELS) {
-        uint channels = min(TILE_CHANNELS, HIDDEN_DIM - base);
-        uint offset = token * HIDDEN_DIM + base;
-        float inv_first = inv_rms[token];
-        float inv_second = paired ? inv_rms[token + 1u] : 0.0;
-        [[dont_unroll]] for (uint k = tid; k < channels; k += gl_WorkGroupSize.x) {
-            float scale = norm[base + k];
-            normalized[0][k] = x[offset + k] * inv_first * scale;
-            if (BATCH_M > 1u) {
-                normalized[1][k] = paired ? x[offset + HIDDEN_DIM + k] * inv_second * scale : 0.0;
-            }
-        }
-        barrier();
-
-        pack_tile(token, 0u, base, channels, tid);
-        if (paired) pack_tile(token + 1u, 1u, base, channels, tid);
-        [[dont_unroll]] for (uint e = subgroup; e < EXPERTS; e += SUBGROUPS) {
-            uint row = e * HIDDEN_DIM + base;
-            float first_dot = 0.0;
-            float second_dot = 0.0;
-            // SIMD16 lane n reads channel n + 16*j, one contiguous word per bank.
-            [[dont_unroll]] for (uint p = lane; p < channels / 2u; p += SIMD_WIDTH) {
-                vec2 weight = router[row / 2u + p];
-                uint k = p * 2u;
-                first_dot = fma(normalized[0][k], weight.x, first_dot);
-                first_dot = fma(normalized[0][k + 1u], weight.y, first_dot);
-                if (BATCH_M > 1u) {
-                    second_dot = fma(normalized[1][k], weight.x, second_dot);
-                    second_dot = fma(normalized[1][k + 1u], weight.y, second_dot);
-                }
-            }
-            float first_logit = subgroupAdd(first_dot);
-            float second_logit = BATCH_M > 1u ? subgroupAdd(second_dot) : 0.0;
-            if (lane == 0u) {
-                bool accumulate = HIDDEN_DIM > TILE_CHANNELS && base != 0u;
-                logits[0][e] = accumulate ? logits[0][e] + first_logit : first_logit;
-                if (BATCH_M > 1u)
-                    logits[1][e] = accumulate ? logits[1][e] + second_logit : second_logit;
-            }
-        }
-        // Finish tile reads before reuse and publish the logits to the selector.
-        barrier();
-    }
-}
+const uint QUADS = HIDDEN_DIM / 4u;
+const uint SUBGROUPS = MOE_PHASE_ROUTE_LOCAL_SIZE / 16u;
+const uint ROUTES = BATCH_M * 8u;
+const uint XNORM = ROUTES * 2u + 1u + 2u * (EXPERTS < ROUTES ? EXPERTS : ROUTES);
+const uint LOGITS = XNORM + BATCH_M * HIDDEN_DIM / 2u;
 
 void main() {
-    if (PHASE != MOE_PHASE_ROUTE) return;
+    uint token = gl_WorkGroupID.y;
+    uint expert = gl_WorkGroupID.x * SUBGROUPS + gl_SubgroupID;
+    if (PHASE != MOE_PHASE_ROUTE || expert >= EXPERTS) return;
+
     uint lane = gl_SubgroupInvocationID;
-    uint subgroup = gl_SubgroupID;
-    uint tid = subgroup * SIMD_WIDTH + lane;
-    if (tid == 0u) active_count = 0u;
-    if (tid < EXPERTS) active_slots[tid] = 0u;
-    compute_rms(tid, lane, subgroup);
-
-    [[dont_unroll]] for (uint token = 0u; token < BATCH_M; token += 2u) {
-        project_pair(token, tid, lane, subgroup);
-        if (tid == 0u) {
-            select_routes(token, 0u);
-            if (token + 1u < BATCH_M) select_routes(token + 1u, 1u);
-        }
-        // Finish Top-8 before the next token overwrites logits or lanes read the directory.
-        barrier();
+    uint input_base = token * QUADS;
+    uint weight_base = expert * QUADS;
+    float squares = 0.0, projection = 0.0;
+    // Each SIMD16 subgroup loads adjacent vec4s. Apply the shared RMS
+    // factor after the FP32 dot so router rows can run without a workgroup barrier.
+    [[dont_unroll]] for (uint q = lane; q < QUADS; q += 16u) {
+        vec4 value = x[input_base + q];
+        squares += dot(value, value);
+        projection += dot(value * norm[q], weights[weight_base + q]);
     }
+    vec2 partial = subgroupAdd(vec2(squares, projection));
+    float inv = inversesqrt(partial.x / float(HIDDEN_DIM) + 1e-6);
+    if (lane == 0u)
+        route[LOGITS + token * EXPERTS + expert] = floatBitsToUint(partial.y * inv);
 
-    uint count = active_count;
-    if (tid < count) {
-        uint expert = active_experts[tid];
-        route[ACTIVE_EXPERTS + tid] = expert;
-        route[TOKEN_SLOT_MASKS + tid] = active_slots[expert];
+    // Subgroups used the same input and reduction order, so their RMS
+    // factors agree. Distribute packed-activation writes across router rows.
+    [[dont_unroll]] for (uint q = expert * 16u + lane; q < QUADS; q += EXPERTS * 16u) {
+        vec4 normalized = (x[input_base + q] * inv) * norm[q];
+        // channel/2 selects the packed word and channel&1 selects its half.
+        uint word = XNORM + 2u * (input_base + q);
+        route[word] = packHalf2x16(normalized.xy);
+        route[word + 1u] = packHalf2x16(normalized.zw);
     }
-    if (tid == 0u) route[ACTIVE_COUNT] = count;
 }

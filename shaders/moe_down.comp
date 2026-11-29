@@ -11,15 +11,15 @@
 // Share specialization IDs and phase values with the host.
 #include "specialization_ids.hpp"
 
-// Four SIMD16 subgroups each project eight output rows.
-layout(local_size_x = 64) in;
+// Two SIMD16 subgroups each project two adjacent eight-row tiles.
+layout(local_size_x = 32) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(constant_id = SPEC_ID_PHASE) const uint PHASE = MOE_PHASE_DOWN;
 
-layout(std430, binding = 5) readonly buffer DownWeights { uvec4 down[]; };
+layout(std430, binding = 5) readonly buffer DownWeights { uvec2 down[]; };
 layout(std430, binding = 6) readonly buffer SwiGluHandoff { f16vec2 handoff[]; };
 layout(std430, binding = 7) buffer Output { float y[]; };
 layout(std430, binding = 9) readonly buffer RoutingScratch { uint route[]; };
@@ -34,6 +34,9 @@ const uint ACTIVE_EXPERTS = ACTIVE_COUNT + 1u;
 const uint TOKEN_SLOT_MASKS = ACTIVE_EXPERTS + CAPACITY;
 const uint BLOCKS = INTERMEDIATE / 64u;
 const uint HANDOFF_PAIRS = INTERMEDIATE / 2u;
+// Each K64 block contains four scale pairs and four groups of eight payload pairs.
+const uint WEIGHT_PAIRS_PER_BLOCK = 36u;
+const uint WEIGHT_PAIRS_PER_TILE = BLOCKS * WEIGHT_PAIRS_PER_BLOCK;
 
 #define MatA coopmat<float16_t, gl_ScopeSubgroup, 8, 16, gl_MatrixUseA>
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
@@ -50,23 +53,25 @@ f16vec2 unpack_fp4_pair(uint byte_pair) {
     return unpackFloat2x16((biased << 9u) | ((codes & 0x00080008u) << 12u));
 }
 
-void accumulate_group(inout vec2 sum, uvec2 weights, uint exponent, uint pair,
-                      uint lane_half, bool selected0, bool selected2) {
+MatA load_activation(uint pair, uint token) {
     // ANV's A fragment uses lane & 7 for channel / 2 and lane / 8 for
-    // the token parity. Each f16vec2 holds the two channel & 1 halves.
-    // The GateUp-to-Down dispatch barrier publishes SwiGluHandoff before these reads.
+    // the token parity. The GateUp-to-Down barrier publishes SwiGluHandoff.
+    // A padded token row can reuse the last valid activation because the
+    // rows are independent and the route mask suppresses its output.
     MatA a = MatA(float16_t(0.0));
-    if (selected0) {
-        f16vec2 x = handoff[pair];
-        a[0] = x.x;
-        a[1] = x.y;
+    f16vec2 x0 = handoff[pair + (BATCH_M == 1u ? 0u : token) * HANDOFF_PAIRS];
+    a[0] = x0.x;
+    a[1] = x0.y;
+    if (BATCH_M > 2u) {
+        uint token2 = BATCH_M == 3u ? 2u : token + 2u;
+        f16vec2 x2 = handoff[pair + token2 * HANDOFF_PAIRS];
+        a[2] = x2.x;
+        a[3] = x2.y;
     }
-    if (selected2) {
-        f16vec2 x = handoff[pair + 2u * HANDOFF_PAIRS];
-        a[2] = x.x;
-        a[3] = x.y;
-    }
+    return a;
+}
 
+void accumulate_group(inout vec2 sum, MatA a, uvec2 weights, uint exponent, uint lane_half) {
     // Each pair of ANV SIMD16 lanes shares one B column. The lane halves
     // select alternating bytes, each carrying two consecutive FP4 values.
     weights >>= lane_half * 8u;
@@ -86,10 +91,13 @@ void accumulate_group(inout vec2 sum, uvec2 weights, uint exponent, uint pair,
     sum = fma(vec2(product[0], product[1]), vec2(scale), sum);
 }
 
-void add_output(uint row, uint token, uint slot, float dot, float expert_scale) {
+void add_output(uint row, uint token, uint slot, float dot, float next_dot, float expert_scale) {
     if (slot != 0u) {
         float probability = uintBitsToFloat(route[ROUTES + token * TOP_K + slot - 1u]);
-        atomicAdd(y[token * HIDDEN_DIM + row], dot * (probability * expert_scale));
+        uint index = token * HIDDEN_DIM + row;
+        float weighted_scale = probability * expert_scale;
+        atomicAdd(y[index], dot * weighted_scale);
+        atomicAdd(y[index + 8u], next_dot * weighted_scale);
     }
 }
 
@@ -100,30 +108,37 @@ void main() {
     uint expert = route[ACTIVE_EXPERTS + active_index];
     uint lane = gl_SubgroupInvocationID;
     uint token = lane >> 3u, column = lane & 7u;
-    uint slots = route[TOKEN_SLOT_MASKS + active_index] >> (4u * token);
-    uint tile = expert * (HIDDEN_DIM / 8u) + gl_WorkGroupID.x * 4u + gl_SubgroupID;
-    uint tile_base = tile * BLOCKS * 18u;
-    uint pair = (active_index * BATCH_M + token) * HANDOFF_PAIRS + column;
-    uint slot0 = slots & 15u;
-    // M=1 and M=2 never consume accumulator component 1. Specializing it
-    // away also drops its activation load and loop-carried sum.
-    uint slot2 = BATCH_M > 2u ? (slots >> 8u) & 15u : 0u;
-    vec2 sum = vec2(0.0);
+    uint tile = expert * (HIDDEN_DIM / 8u)
+              + gl_WorkGroupID.x * (MOE_PHASE_ROWS_PER_WORKGROUP / 8u) + 2u * gl_SubgroupID;
+    uint tile_base = tile * WEIGHT_PAIRS_PER_TILE;
+    uint pair = active_index * BATCH_M * HANDOFF_PAIRS + column;
+    vec2 sum = vec2(0.0), next_sum = vec2(0.0);
     [[dont_unroll]] for (uint k = 0u; k < INTERMEDIATE / 16u; ++k) {
-        // A K64 tile interleaves eight adjacent Down rows in each K16.
-        uint block = tile_base + (k / 4u) * 18u;
+        // Both adjacent output tiles use the same FP16 A fragment.
+        MatA a = load_activation(pair + k * 8u, token);
+        uint base = tile_base + (k / 4u) * WEIGHT_PAIRS_PER_BLOCK;
         uint group = k & 3u;
-        uvec4 packed = down[block + 2u + 4u * group + column / 2u];
-        uvec2 words = (column & 1u) == 0u ? packed.xy : packed.zw;
-        uint exponent = (down[block + column / 4u][column & 3u] >> (group * 8u)) & 255u;
-        accumulate_group(sum, words, exponent,
-                         pair + k * 8u, token, token < BATCH_M, token + 2u < BATCH_M);
+        for (uint i = 0u; i < 2u; ++i) {
+            uint block = base + i * WEIGHT_PAIRS_PER_TILE;
+            // Each column's two FP4 words are adjacent in the interleaved payload.
+            uvec2 words = down[block + 4u + 8u * group + column];
+            uint exponent = (down[block + column / 2u][column & 1u] >> (group * 8u)) & 255u;
+            accumulate_group(sum, a, words, exponent, token);
+            vec2 tmp = sum;
+            sum = next_sum;
+            next_sum = tmp;
+        }
     }
 
     // ANV places FP32 result components 0 and 1 at tokens lane / 8 and
     // lane / 8 + 2 respectively, both for this lane's output column.
-    uint row = gl_WorkGroupID.x * MOE_PHASE_ROWS_PER_WORKGROUP + gl_SubgroupID * 8u + column;
+    uint row = gl_WorkGroupID.x * MOE_PHASE_ROWS_PER_WORKGROUP + gl_SubgroupID * 16u + column;
+    uint slots = route[TOKEN_SLOT_MASKS + active_index] >> (4u * token);
+    uint slot0 = slots & 15u;
+    // M=1 and M=2 never consume accumulator component 1. Specializing it
+    // away also drops its activation load and loop-carried sum.
+    uint slot2 = BATCH_M > 2u ? (slots >> 8u) & 15u : 0u;
     float scale = gate_scale[expert] * down_scale[expert];
-    add_output(row, token, slot0, sum.x, scale);
-    add_output(row, token + 2u, slot2, sum.y, scale);
+    add_output(row, token, slot0, sum.x, next_sum.x, scale);
+    add_output(row, token + 2u, slot2, sum.y, next_sum.y, scale);
 }

@@ -49,7 +49,7 @@ if(GLSLC)
     ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_fp16.spv
     ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv)
   add_dependencies(shaders xmx_shader)
-  foreach(phase IN ITEMS moe_route moe_gate_up moe_down)
+  foreach(phase IN ITEMS moe_route moe_route_finalize moe_gate_up moe_down)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${phase}.spv
       COMMAND ${GLSLC} --target-env=vulkan1.3
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders

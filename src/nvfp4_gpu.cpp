@@ -59,7 +59,7 @@ size_t routing_words(PipelineSpec spec, bool xmx, bool phased) {
   const size_t header = size_t(spec.batch_m) * 16u;
   if (phased)
     return header + 1u + 2u * std::min(spec.experts, spec.batch_m * 8u) +
-           size_t(spec.batch_m) * spec.hidden / 2u;
+           size_t(spec.batch_m) * (spec.hidden / 2u + spec.experts);
   if (xmx) return header + size_t(kXmxMaxGrid) * 4u * spec.hidden;
   return header + size_t(spec.batch_m) * spec.hidden;
 }

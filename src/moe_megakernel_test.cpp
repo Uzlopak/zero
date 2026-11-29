@@ -40,7 +40,7 @@ bool check_phase_fixture(uint32_t batch, Nvfp4MoeShape shape, uint32_t expert_st
   }
   nvfp4_route_reference(fixture, fixture.routed_experts, fixture.route_weights);
   const uint32_t unique = nvfp4_distinct_experts(fixture);
-  if (unique != 8u + (batch - 1u) * expert_stride)
+  if (unique != 8u + (batch - 1u) * std::min(expert_stride, 8u))
     throw std::runtime_error("unexpected phased fixture expert coverage");
 
   // Vary the scale bytes across rows and K blocks to break the codec
@@ -113,6 +113,8 @@ bool xmx_phase_tests() {
   passed &= check_phase_fixture(2, {128, 64, 13, 8}, 3);
   passed &= check_phase_fixture(3, {128, 192, 16, 8}, 3);
   passed &= check_phase_fixture(4, {128, 64, 32, 8}, 8);
+  // The fourth token selects experts 120–127 in the last Route workgroup.
+  passed &= check_phase_fixture(4, {128, 64, 128, 8}, 40);
   return passed;
 }
 
