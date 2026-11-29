@@ -14,7 +14,7 @@ inline constexpr float epsilon = 1e-6f, qk_clip = 2.4f, relative_clip = 1.3f;
 inline constexpr float log_alpha = 0.35f, expert_scale = 1.7f;
 inline constexpr float situ_beta = 1.2f, situ_linear_beta = 1.5f, logit_cap = 1.4f;
 
-GgufFile open_fixture(uint32_t positions = context);
+GgufFile open_fixture(uint32_t positions = context, uint32_t expert_top = top);
 std::vector<float> decode_fixture_tensor(const GgufFile& file, const GgufTensor& tensor);
 
 }  // namespace zero::model_runner_test

@@ -20,7 +20,7 @@ class NgramDraft {
  private:
   static constexpr size_t kMinSuffix = 2;
   static constexpr size_t kMaxSuffix = 4;
-  static constexpr size_t kMaxProposal = 6;
+  static constexpr size_t kMaxProposal = 7;
   using Key = std::array<uint32_t, kMaxSuffix>;
   struct KeyHash {
     size_t operator()(const Key& key) const noexcept;

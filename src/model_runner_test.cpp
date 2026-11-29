@@ -529,6 +529,33 @@ void check_ngram_verification(const GgufFile& file, std::optional<double> top_p)
     throw std::runtime_error("N-gram decode with no match diverged from serial");
 }
 
+void check_four_row_verifier_and_full_draft() {
+  const auto file = open_fixture(speculative_context, experts);
+  const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
+  using Speculation = ModelRunner::Speculation;
+  using DraftRouting = ModelRunner::DraftRouting;
+  ModelRunner serial(file, speculative_context);
+  ModelRunner runner(file, speculative_context, Speculation::batched, 4, DraftRouting::full);
+  ModelRunner reduced(file, speculative_context, Speculation::batched, 4);
+  if (runner.draft_top_k() != experts || reduced.draft_top_k() != 2)
+    throw std::runtime_error("Early exit did not preserve the model's full routing width");
+  const auto pending = model_cli_detail::greedy_token(serial.prefill(prefix));
+  if (model_cli_detail::greedy_token(runner.prefill(prefix)) != pending)
+    throw std::runtime_error("M=4 verify setup diverged from serial prefill");
+  runner.draft_prefill(prefix);
+  const std::array<uint32_t, 5> too_wide{7, 13, 4, 19, 8};
+  check_rejected<std::invalid_argument>(runner, [&] { runner.verify(too_wide); }, "M=4 oversized verify");
+
+  std::mt19937_64 rng(37);
+  const auto round = speculate(runner, pending, 3, unpadded_vocab, std::nullopt, rng);
+  auto current = pending;
+  for (const auto token : round.tokens) {
+    current = model_cli_detail::greedy_token(serial.forward(current));
+    if (token != current) throw std::runtime_error("Full-routing early exit changed greedy output");
+  }
+  check_position(runner, serial.position(), "M=4 early-exit target position");
+}
+
 }  // namespace
 
 bool run_model_runner_tests() {
@@ -554,6 +581,7 @@ bool run_model_speculative_tests() {
     check_speculative_rounds(file, 1e-6);
     check_ngram_verification(file, std::nullopt);
     check_ngram_verification(file, 0.9);
+    check_four_row_verifier_and_full_draft();
     std::cout << "PASS model_runner speculative verification and rollback\n";
     return true;
   } catch (const std::exception& error) {

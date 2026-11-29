@@ -61,7 +61,8 @@ const Buffer& ModelGpu::allocate(size_t values) {
 
 bool ModelGpu::can_stage_q8(uint32_t k, uint32_t n) const {
   const auto& limits = ctx_.properties().limits;
-  return m_ == INKLING_PREFILL_BATCH && groups(n, INKLING_Q8_STAGED_ROWS) <= limits.maxComputeWorkGroupCount[0] &&
+  return (m_ == INKLING_SMALL_VERIFY_BATCH || m_ == INKLING_PREFILL_BATCH) &&
+      groups(n, INKLING_Q8_STAGED_ROWS) <= limits.maxComputeWorkGroupCount[0] &&
       uint64_t(k) * INKLING_Q8_STAGED_ROWS * 17 / 16 <= limits.maxComputeSharedMemorySize;
 }
 

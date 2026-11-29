@@ -52,7 +52,7 @@ struct Metadata {
   }
 };
 
-Metadata metadata(uint32_t positions) {
+Metadata metadata(uint32_t positions, uint32_t expert_top) {
   Metadata m;
   m.key("general.architecture", String);
   append_string(m.bytes, "inkling2_loop");
@@ -63,7 +63,7 @@ Metadata metadata(uint32_t positions) {
   for (const auto& [key, value] : {
            Integer{"embedding_length", hidden}, {"block_count", layers}, {"context_length", positions},
            {"feed_forward_length", intermediate}, {"expert_feed_forward_length", intermediate},
-           {"expert_count", experts}, {"expert_used_count", top}, {"attn_res.block_size", block_size},
+           {"expert_count", experts}, {"expert_used_count", expert_top}, {"attn_res.block_size", block_size},
            {"loop.start", loop_start}, {"loop.end", loop_end}, {"loop.count", passes},
            {"loop.gate_rank", rank}, {"shortconv.l_cache", taps}, {"vocab_size", vocab},
            {"vocab_size_unpadded", unpadded_vocab}, {"attention.key_length", head_dim},
@@ -223,7 +223,7 @@ void add_layer(Tensors& tensors, uint32_t layer) {
   }
 }
 
-Bytes file_bytes(uint32_t positions) {
+Bytes file_bytes(uint32_t positions, uint32_t expert_top) {
   Tensors tensors;
   tensors.add("token_embd.weight", GgufType::Q8_0, {hidden, vocab});
   tensors.add("token_embd_norm.weight", GgufType::F32, {hidden}, 0.17f, 1.0f);
@@ -231,7 +231,7 @@ Bytes file_bytes(uint32_t positions) {
   tensors.add("output_norm.weight", GgufType::F32, {hidden}, 0.19f, 1.0f);
   tensors.add("output.weight", GgufType::Q8_0, {hidden, vocab});
   for (uint32_t layer = 0; layer < layers; ++layer) add_layer(tensors, layer);
-  const auto m = metadata(positions);
+  const auto m = metadata(positions, expert_top);
   Bytes bytes{'G', 'G', 'U', 'F'};
   append(bytes, uint32_t(3));
   append(bytes, tensors.count);
@@ -265,12 +265,12 @@ void decode_nvfp4(std::span<const uint8_t, 36> block, std::span<float, 64> out) 
 
 }  // namespace
 
-GgufFile open_fixture(uint32_t positions) {
+GgufFile open_fixture(uint32_t positions, uint32_t expert_top) {
   struct TemporaryPath {
     std::string name;
     ~TemporaryPath() { unlink(name.c_str()); }
   };
-  const auto bytes = file_bytes(positions);
+  const auto bytes = file_bytes(positions, expert_top);
   auto name = (std::filesystem::temp_directory_path() / "zero-runner-XXXXXX").string();
   const int fd = mkstemp(name.data());
   if (fd < 0) throw std::runtime_error("could not create the synthetic GGUF");

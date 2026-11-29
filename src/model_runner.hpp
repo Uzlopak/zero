@@ -5,6 +5,8 @@
 #include <memory>
 #include <span>
 
+#include "specialization_ids.hpp"
+
 namespace zero {
 class GgufFile;
 
@@ -13,7 +15,9 @@ class GgufFile;
 class ModelRunner {
  public:
   enum class Speculation { disabled, batched, scalar, ngram };
-  ModelRunner(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled);
+  enum class DraftRouting { top_two, full };
+  ModelRunner(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled,
+              uint32_t verification_width = INKLING_PREFILL_BATCH, DraftRouting = DraftRouting::top_two);
   ~ModelRunner();
   std::span<const float> forward(uint32_t token, bool logits = true);
   // Updates the same state as forward, in prompt chunks of up to eight.
@@ -28,6 +32,8 @@ class ModelRunner {
   void rewind(uint32_t position);
   void rewind_draft(uint32_t position);
   size_t logits_stride() const;
+  uint32_t verification_width() const;
+  uint32_t draft_top_k() const;
   double mean_active_experts() const;
   double last_gpu_ms() const;
   uint32_t state_slots() const;

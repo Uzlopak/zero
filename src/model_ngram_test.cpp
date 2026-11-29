@@ -35,8 +35,9 @@ void test_bounds() {
   check(bounded.propose(0).empty(), "a zero budget produced tokens");
   const auto partial = bounded.propose(2);
   check_tokens(partial, {50, 60}, "partial token budget was ignored");
+  check_tokens(bounded.propose(3), {50, 60, 70}, "K=3 lost a known continuation");
   const auto capped = bounded.propose(std::numeric_limits<size_t>::max());
-  check_tokens(capped, {50, 60, 70, 80, 90, 100}, "a proposal exceeded the six-token cap");
+  check_tokens(capped, {50, 60, 70, 80, 90, 100, 110}, "a proposal exceeded the seven-token cap");
   check(partial.data() == capped.data(), "proposal views must share the history slice");
 
   NgramDraft one_token_match;
@@ -104,7 +105,7 @@ std::span<const uint32_t> scan(std::span<const uint32_t> history, size_t max_tok
       --start;
       if (std::ranges::equal(history.subspan(start, length), suffix)) {
         const auto continuation = history.subspan(start + length);
-        return continuation.first(std::min({size_t(6), max_tokens, continuation.size()}));
+        return continuation.first(std::min({size_t(7), max_tokens, continuation.size()}));
       }
     }
   }
@@ -126,7 +127,7 @@ void test_stream() {
     } else {
       continue;
     }
-    for (size_t budget : {0u, 1u, 5u, 6u, 9u})
+    for (size_t budget : {0u, 1u, 3u, 5u, 6u, 7u, 9u})
       check(std::ranges::equal(draft.propose(budget), scan(history, budget)),
             "incremental proposals differ from a backward scan");
   }

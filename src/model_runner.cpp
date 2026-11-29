@@ -39,23 +39,22 @@ struct ModelRunner::Impl {
           const Buffer& step, uint32_t batch_width, std::vector<ModelState>& graph_states,
           bool is_draft = false, bool row_logits = false)
         : width(batch_width), passes(is_draft ? 1 : config.passes),
-          top(is_draft ? std::min(config.experts, 2u) : config.top), draft(is_draft),
+          top(moe.top), draft(is_draft),
           all_logits(row_logits), states(graph_states), batch(ctx,64 * states.size() + 16),
           gpu(ctx,batch,config,step,width,row_logits) {
-      moe.top = top;
       scratch.reserve(states.size());
       for (size_t i = 0; i < states.size(); ++i) scratch.emplace_back(ctx,moe,width);
     }
   };
   Buffer step;
-  std::unique_ptr<Graph> decode, prompt, draft_decode, draft_prompt;
+  std::unique_ptr<Graph> decode, prompt, small_verifier, draft_decode, draft_prompt;
   const Graph* submitted = nullptr;
   uint32_t past = 0, max_positions;
   uint32_t draft_past = 0, draft_rewind_floor = 0, logit_stride = 0;
   std::optional<uint32_t> target_rewind_floor;
   uint64_t routed = 0;
 
-  Impl(const GgufFile&, uint32_t, Speculation);
+  Impl(const GgufFile&, uint32_t, Speculation, uint32_t verification_width, DraftRouting);
   const Buffer& record_block(Graph&, uint32_t physical, uint32_t slot, const Buffer& input,
                              Bank& blocks, const Buffer* message);
   const Buffer& record_control(ModelGpu&, std::string_view prefix, const Buffer& input,
@@ -65,14 +64,18 @@ struct ModelRunner::Impl {
   std::span<const float> prefill(std::span<const uint32_t>, bool need_logits);
   void validate(std::span<const uint32_t>, uint32_t position) const;
   void rewind_target(uint32_t);
+  Graph* verifier() const;
 };
 
-ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation speculation)
+ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation speculation,
+                       uint32_t verification_width, DraftRouting draft_routing)
     : config(file), weights(context,file),
       moe_spec{config.hidden,config.intermediate,config.experts,config.top,
                config.situ_beta,config.situ_linear_beta,config.route_scale},
       step(kernel_buffer(context,sizeof(ModelStep))), max_positions(positions) {
   if (!positions || positions > config.context) throw std::invalid_argument("Invalid model context length");
+  if (verification_width != INKLING_SMALL_VERIFY_BATCH && verification_width != INKLING_PREFILL_BATCH)
+    throw std::invalid_argument("Inkling verification width must be four or eight");
   const auto [h,i,e] = std::array{config.hidden,config.intermediate,config.experts};
   const std::vector<float> unit_scale(e,1.0f);
   experts.reserve(config.blocks);
@@ -102,21 +105,33 @@ ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation sp
   decode = std::make_unique<Graph>(context,config,moe_spec,step,1,states);
   record(*decode);
   const bool batched = speculation == Speculation::batched || speculation == Speculation::ngram;
+  const bool small_batch = batched && verification_width == INKLING_SMALL_VERIFY_BATCH;
   if (max_positions > 1 || batched) {
     prompt = std::make_unique<Graph>(context,config,moe_spec,step,INKLING_PREFILL_BATCH,states,
-                                    false,batched);
+                                    false,batched && !small_batch);
     record(*prompt);
+  }
+  if (small_batch) {
+    small_verifier = std::make_unique<Graph>(context,config,moe_spec,step,verification_width,states,false,true);
+    record(*small_verifier);
   }
   if (speculation == Speculation::batched || speculation == Speculation::scalar) {
     draft_states.reserve(config.blocks);
     for (uint32_t p = 0; p < config.blocks; ++p)
       draft_states.emplace_back(context,config,p,positions);
-    draft_decode = std::make_unique<Graph>(context,config,moe_spec,step,1,draft_states,true);
+    auto draft_spec = moe_spec;
+    if (draft_routing == DraftRouting::top_two) draft_spec.top = std::min(config.experts, 2u);
+    draft_decode = std::make_unique<Graph>(context,config,draft_spec,step,1,draft_states,true);
     record(*draft_decode);
-    draft_prompt = std::make_unique<Graph>(context,config,moe_spec,step,INKLING_PREFILL_BATCH,
+    draft_prompt = std::make_unique<Graph>(context,config,draft_spec,step,INKLING_PREFILL_BATCH,
                                           draft_states,true);
     record(*draft_prompt);
   }
+}
+
+ModelRunner::Impl::Graph* ModelRunner::Impl::verifier() const {
+  if (small_verifier) return small_verifier.get();
+  return prompt && prompt->all_logits ? prompt.get() : nullptr;
 }
 
 const Buffer& ModelRunner::Impl::record_control(ModelGpu& gpu, std::string_view prefix, const Buffer& input,
@@ -312,8 +327,9 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
   target_rewind_floor.reset();
 }
 
-ModelRunner::ModelRunner(const GgufFile& file, uint32_t max_positions, Speculation speculation)
-    : impl_(std::make_unique<Impl>(file,max_positions,speculation)) {}
+ModelRunner::ModelRunner(const GgufFile& file, uint32_t max_positions, Speculation speculation,
+                         uint32_t verification_width, DraftRouting draft_routing)
+    : impl_(std::make_unique<Impl>(file,max_positions,speculation,verification_width,draft_routing)) {}
 ModelRunner::~ModelRunner() = default;
 std::span<const float> ModelRunner::forward(uint32_t token, bool logits) {
   const std::span<const uint32_t> ids(&token,1);
@@ -352,11 +368,12 @@ std::span<const float> ModelRunner::draft_forward(uint32_t token, bool logits) {
 }
 
 std::span<const float> ModelRunner::verify(std::span<const uint32_t> tokens) {
-  if (!impl_->prompt || !impl_->prompt->all_logits) throw std::logic_error("Verification graph was not requested");
-  if (tokens.size() > INKLING_PREFILL_BATCH) throw std::invalid_argument("Verification batch exceeds eight rows");
+  auto* graph = impl_->verifier();
+  if (!graph) throw std::logic_error("Verification graph was not requested");
+  if (tokens.size() > graph->width) throw std::invalid_argument("Verification batch exceeds the recorded width");
   impl_->validate(tokens, impl_->past);
   const auto position = impl_->past;
-  auto logits = impl_->advance(*impl_->prompt, tokens, true);
+  auto logits = impl_->advance(*graph, tokens, true);
   impl_->target_rewind_floor = position;
   return logits;
 }
@@ -374,6 +391,13 @@ void ModelRunner::rewind_draft(uint32_t position) {
 }
 
 size_t ModelRunner::logits_stride() const { return impl_->logit_stride; }
+uint32_t ModelRunner::verification_width() const {
+  const auto* graph = impl_->verifier();
+  return graph ? graph->width : 1;
+}
+uint32_t ModelRunner::draft_top_k() const {
+  return impl_->draft_decode ? impl_->draft_decode->top : 0;
+}
 double ModelRunner::last_gpu_ms() const {
   if (!impl_->submitted) throw std::logic_error("No Inkling graph has been submitted");
   return impl_->submitted->batch.timings().total_ms;

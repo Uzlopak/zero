@@ -401,3 +401,27 @@ In Release mode, compare `--no-speculative` and `--ngram-draft` on the
 97-token German prompt. Add `--trace-token-ids` and compare the ID stream
 and visible answer with `1279594`. Report decode rate, lookup overhead,
 hits, accepted proposals, and the warm and instrumented verification times.
+
+## Step 19 — Verification width and full-routing early exit
+
+`--ngram-draft --draft-tokens 3` records a four-row target verifier.
+`--ngram-draft --draft-tokens 7` uses the eight-row verifier. Suffix misses use
+M=1 in both modes. The greedy default uses three proposals. In the two Release
+comparisons, the combined decode time for K=3 and K=5 differed by 0.05%.
+K=3 had lower matched-round verification latency on both workloads.
+`--early-exit-draft` uses one pass over the 24 physical
+blocks with the checkpoint's full Top-8 routing and three proposals by default.
+The earlier `--speculative` mode retains Top-2 routing.
+
+Compare both n-gram widths, the five-proposal Step 18 default, early exit,
+and `--no-speculative` in a Release build with `--trace-token-ids`. Use the
+Step 16 prompt with `--max-tokens 97` and the following QA input with
+`--max-tokens 200`. This input renders to 200 prompt tokens with the checkpoint
+chat template. Compare every generated ID against its M=1 reference.
+Report decode throughput, accepted versus proposed tokens, and matched-round
+verification time. Also report fixed-input M=4 and M=8 times and the mean
+distinct expert count across the 48 logical slots.
+
+```text
+Lies den Bericht über den Park. Die Stadt hat den Park im Mai nach zwei Jahren Bauzeit eröffnet. Der Eintritt ist frei. Der Haupteingang liegt an der Bahnhofstraße. Die Buslinie 4 hält am Nordtor. Der Park ist täglich von sechs bis zweiundzwanzig Uhr geöffnet. Im Süden gibt es einen Spielplatz, im Westen einen Teich. Hunde müssen an der Leine bleiben. Am Teich darf man weder baden noch Enten füttern. Im Sommer verkauft ein Kiosk Getränke. Die Wege sind barrierefrei. Jeden Samstag führt eine Gärtnerin durch den Park. Fasse die wichtigsten Angaben in zwölf Frage-Antwort-Paaren zusammen. Verwende dabei immer genau die Zeilenanfänge „Frage zum Stadtpark:“ und „Antwort aus dem Bericht:“. Schreibe keine Einleitung.
+```
