@@ -1,0 +1,52 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+#include "inkling_moe.glsl"
+layout(local_size_x=1024) in;
+// Shared IDs match the host map in src/vk_pipeline.cpp. High format bits
+// encode expert count; low bits retain residual and route-check choices.
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint WIDTH=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS=4u;
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint SOURCES=1u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint FORMAT=32774u;
+const uint EXPERTS=FORMAT>>8u;
+const bool ADD_RESIDUAL=(FORMAT&2u)!=0u, CHECK_ROUTE=(FORMAT&4u)!=0u;
+layout(std430,binding=0) readonly buffer Source0 { float x0[]; };
+layout(std430,binding=1) readonly buffer Source1 { float x1[]; };
+layout(std430,binding=2) readonly buffer Source2 { float x2[]; };
+layout(std430,binding=3) readonly buffer Source3 { float x3[]; };
+layout(std430,binding=4) readonly buffer Router { vec4 router[]; };
+layout(std430,binding=5) readonly buffer Query { vec4 query[]; };
+// Header8: source/output eps, taps, frames, beta, linear beta, route scale,0;
+// then WIDTH norm values, WIDTH*TAPS convolution coefficients, expert bias.
+layout(std430,binding=6) readonly buffer Static { float p[]; };
+layout(std430,binding=7) buffer Mixed { float mixed[]; };
+layout(std430,binding=8) writeonly buffer Logits { float logits[]; };
+layout(std430,binding=9) writeonly buffer Routing { MoeRoute routes[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+layout(std430,binding=11) readonly buffer Projected { float projected[]; };
+layout(std430,binding=12) buffer Error { uint route_error; };
+layout(std430,binding=13) buffer History { float history[]; };
+layout(std430,binding=14) writeonly buffer ResidualOutput { float residual_out[]; };
+layout(std430,binding=15) readonly buffer InputResidual { float residual[]; };
+shared float current[WIDTH], scratch[WIDTH], partial[8];
+shared float source_partial[SOURCES][8], inverse[SOURCES], score[SOURCES], probability[SOURCES];
+shared float route_probability[EXPERTS], route_score[EXPERTS];
+shared uint route_selected[EXPERTS];
+#include "fused_boundary_route_stage.glsl"
+#include "fused_boundary_router_stage.glsl"
+void main() {
+    if (M!=1u) return;
+    if (step.y!=0u) boundary_stage();
+    else {
+        // Boundary holds its state at active0, while legacy M1 routing still
+        // executes on the retained normalized-input buffer.
+        for (uint c=gl_LocalInvocationIndex;c<WIDTH;c+=1024u) scratch[c]=mixed[c];
+        barrier();
+    }
+    router_stage();
+}

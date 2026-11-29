@@ -8,6 +8,7 @@
 #include "specialization_ids.hpp"
 #define INKLING_MOE_PROJECTION
 #include "inkling_moe.glsl"
+#include "nvfp4_down_values.glsl"
 
 layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
@@ -61,13 +62,6 @@ void write_direct_rows() {
     float projected = subgroupAdd(partial);
     if (lane == 0u)
         partials[slot * HIDDEN + row] = (projected * down_scale[expert]) * routes[slot].weight;
-}
-
-vec4 down_fp4(uint packed) {
-    const uvec4 shifts = uvec4(0u, 4u, 8u, 12u);
-    uvec4 nibbles = (uvec4(packed) >> shifts) & 15u;
-    uvec4 magnitude = (uvec4(0xc8643210u) >> ((nibbles & 7u) * 4u)) & 15u;
-    return uintBitsToFloat(floatBitsToUint(vec4(magnitude)) | ((nibbles & 8u) << 28u));
 }
 
 void write_cached_rows() {

@@ -1,0 +1,187 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// Shared with the host specialization entries in src/vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+layout(local_size_x = 1024) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 128u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint HEADS = 3u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint KV_HEADS = 1u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint GATED = 0u;
+layout(std430,binding=0) readonly buffer Query { vec4 q4[]; };
+layout(std430,binding=1) readonly buffer Key { vec4 k4[]; };
+layout(std430,binding=1) readonly buffer KeyScalars { float keys[]; };
+layout(std430,binding=2) readonly buffer Value { float values[]; };
+layout(std430,binding=3) writeonly buffer Output { float output_value[]; };
+layout(std430,binding=4) buffer CachedKey { float cached_keys[]; };
+layout(std430,binding=4) readonly buffer CachedKeyVectors { vec4 ck4[]; };
+layout(std430,binding=5) buffer CachedValue { float cached_values[]; };
+layout(std430,binding=6) readonly buffer Relative { float relative[]; };
+layout(std430,binding=7) readonly buffer Bias { float relative_bias[]; };
+layout(std430,binding=8) readonly buffer Sink { float sinks[]; };
+layout(std430,binding=9) buffer Partials { float partials[]; };
+layout(std430,binding=10) readonly buffer Step { uint step_past; uint active_count; };
+layout(std430,binding=11) readonly buffer Parameters {
+    uint past, capacity, window, relative_width, relative_extent, chunk_stride;
+};
+layout(std430,binding=12) readonly buffer Gate { float gates[]; };
+const uint SIMD = 16u, VIRTUAL_SIZE = 128u, SUBGROUPS = VIRTUAL_SIZE/SIMD;
+const uint GROUPS = 8u, CHUNK = INKLING_GQA_CHUNK;
+const uint GROUP_HEADS = INKLING_GQA_GROUP_HEADS, HEAD_VECTORS = INKLING_GQA_HEAD_WIDTH/4u;
+const uint STRIDE = INKLING_GQA_PARTIAL_STRIDE;
+shared vec4 query_cache[GROUP_HEADS][HEAD_VECTORS];
+shared float coeff[GROUPS][GROUP_HEADS][CHUNK];
+uint row_at(uint distance, uint next_slot) {
+    if (distance == 0u) return 0u;
+    return distance > next_slot ? capacity-(distance-next_slot) : next_slot-distance;
+}
+uint partial_base(uint query, uint chunk) { return (query*chunk_stride+chunk)*STRIDE; }
+uint key_count() {
+    uint count = min(step_past+1u,capacity);
+    return window != 0u ? min(count,window) : count;
+}
+void chunk_scores(uint chunk) {
+    const uint group = gl_SubgroupID/SUBGROUPS;
+    const uint subgroup = gl_SubgroupID%SUBGROUPS, lane = gl_SubgroupInvocationID;
+    const uint kv = gl_WorkGroupID.x, query = kv*GROUP_HEADS;
+    uint count = key_count(), from = chunk*CHUNK;
+    uint count_here = min(CHUNK,count-min(count,from));
+    uint next_slot = step_past%max(capacity,1u);
+        // Eight virtual old 128-invocation groups retain their SIMD16 mapping,
+        // dot order and distance stripes; inactive virtual groups still synchronize.
+        [[dont_unroll]] for (uint i = subgroup; i < count_here; i += SUBGROUPS) {
+            uint distance = from+i;
+            uint base = (row_at(distance,next_slot)*KV_HEADS+kv)*HEAD_VECTORS+lane;
+            vec3 score = vec3(0.0);
+            [[unroll]] for (uint d = 0u; d < HEAD_VECTORS; d += SIMD) {
+                vec4 key = distance > 0u ? ck4[base+d] : k4[base+d];
+                [[unroll]] for (uint h = 0u; h < GROUP_HEADS; ++h)
+                    score[h] += dot(key,query_cache[h][lane+d]);
+            }
+            score *= inversesqrt(float(INKLING_GQA_HEAD_WIDTH));
+            if (distance < relative_extent) {
+                uint pos = distance*relative_width;
+                for (uint k = lane; k < relative_width; k += SIMD) {
+                    uint r = query*relative_width+k;
+                    float b = relative_bias[pos+k];
+                    score = fma(vec3(relative[r],relative[r+relative_width],relative[r+2u*relative_width]),vec3(b),score);
+                }
+            }
+            score = subgroupAdd(score);
+            if (lane == 0u) {
+                [[unroll]] for (uint h = 0u; h < GROUP_HEADS; ++h) coeff[group][h][i] = score[h];
+            }
+        }
+}
+void chunk_softmax(uint chunk) {
+    const uint group = gl_SubgroupID/SUBGROUPS;
+    const uint subgroup = gl_SubgroupID%SUBGROUPS, lane = gl_SubgroupInvocationID;
+    const uint kv = gl_WorkGroupID.x, query = kv*GROUP_HEADS;
+    uint count = key_count(), from = chunk*CHUNK;
+    uint count_here = min(CHUNK,count-min(count,from));
+    uint chunks = (count+CHUNK-1u)/CHUNK;
+        if (subgroup < GROUP_HEADS) {
+            float local_peak = uintBitsToFloat(0xff800000u);
+            for (uint i = lane; i < count_here; i += SIMD) local_peak = max(local_peak,coeff[group][subgroup][i]);
+            local_peak = subgroupMax(local_peak);
+            float local_sum = 0.0;
+            for (uint i = lane; i < count_here; i += SIMD) {
+                float w = exp(coeff[group][subgroup][i]-local_peak);
+                coeff[group][subgroup][i] = w;
+                local_sum += w;
+            }
+            local_sum = subgroupAdd(local_sum);
+            if (lane == 0u && chunk < chunks) {
+                uint base = partial_base(query+subgroup,chunk);
+                partials[base+INKLING_GQA_HEAD_WIDTH] = local_peak;
+                partials[base+INKLING_GQA_HEAD_WIDTH+1u] = local_sum;
+            }
+        }
+}
+void chunk_values(uint chunk) {
+    const uint group = gl_SubgroupID/SUBGROUPS;
+    const uint subgroup = gl_SubgroupID%SUBGROUPS, lane = gl_SubgroupInvocationID;
+    const uint kv = gl_WorkGroupID.x, query = kv*GROUP_HEADS;
+    uint count = key_count(), from = chunk*CHUNK;
+    uint count_here = min(CHUNK,count-min(count,from));
+    uint chunks = (count+CHUNK-1u)/CHUNK;
+    uint next_slot = step_past%max(capacity,1u), tid = subgroup*SIMD+lane;
+        float ax = 0.0, ay = 0.0, az = 0.0;
+        [[dont_unroll]] for (uint i = 0u; i < count_here; ++i) {
+            uint distance = from+i;
+            uint index = (row_at(distance,next_slot)*KV_HEADS+kv)*WIDTH+tid;
+            float value = distance > 0u ? cached_values[index] : values[index];
+            ax = fma(coeff[group][0][i],value,ax);
+            ay = fma(coeff[group][1][i],value,ay);
+            az = fma(coeff[group][2][i],value,az);
+        }
+        if (chunk < chunks) {
+            partials[partial_base(query,chunk)+tid] = ax;
+            partials[partial_base(query+1u,chunk)+tid] = ay;
+            partials[partial_base(query+2u,chunk)+tid] = az;
+        }
+}
+void merge_output() {
+    const uint group = gl_SubgroupID/SUBGROUPS;
+    const uint subgroup = gl_SubgroupID%SUBGROUPS, lane = gl_SubgroupInvocationID;
+    const uint kv = gl_WorkGroupID.x, query = kv*GROUP_HEADS;
+    uint chunks = (key_count()+CHUNK-1u)/CHUNK, tid = subgroup*SIMD+lane;
+    if (group < GROUP_HEADS) {
+        uint head = query+group, base = partial_base(head,0u);
+        float sink = sinks[head], peak = sink;
+        for (uint i = 0u; i < chunks; ++i)
+            peak = max(peak,partials[base+i*STRIDE+INKLING_GQA_HEAD_WIDTH]);
+        float num = 0.0, den = exp(sink-peak);
+        for (uint i = 0u; i < chunks; ++i) {
+            uint p = base+i*STRIDE;
+            float w = exp(partials[p+INKLING_GQA_HEAD_WIDTH]-peak);
+            num = fma(w,partials[p+tid],num);
+            den = fma(w,partials[p+INKLING_GQA_HEAD_WIDTH+1u],den);
+        }
+        uint index = head*WIDTH+tid;
+        precise float merged = num/den;
+        output_value[index] = GATED != 0u ? merged/(1.0+exp(-gates[index])) : merged;
+    }
+}
+void append_current() {
+    const uint group = gl_SubgroupID/SUBGROUPS;
+    const uint subgroup = gl_SubgroupID%SUBGROUPS, lane = gl_SubgroupInvocationID;
+    const uint kv = gl_WorkGroupID.x, query = kv*GROUP_HEADS;
+    uint next_slot = step_past%max(capacity,1u), tid = subgroup*SIMD+lane;
+    // All cached reads ended at the last uniform batch barrier. Merge reads
+    // only scratch; group zero owns this KV head's append, disjoint from every
+    // other workgroup's cache channels, so no grid-wide barrier is required.
+    if (group == 0u && capacity != 0u) {
+        uint src = kv*WIDTH+tid, dst = (next_slot*KV_HEADS+kv)*WIDTH+tid;
+        cached_keys[dst] = keys[src];
+        cached_values[dst] = values[src];
+    }}
+void main() {
+    const uint kv = gl_WorkGroupID.x;
+    // Uniform abort precedes every barrier and all writes, including ring append.
+    if (BATCH_M != 1u || WIDTH != 128u || HEADS != GROUP_HEADS*KV_HEADS ||
+        kv >= KV_HEADS || active_count == 0u) return;
+    if (gl_LocalInvocationIndex < GROUP_HEADS*HEAD_VECTORS) {
+        uint i = gl_LocalInvocationIndex;
+        query_cache[i/HEAD_VECTORS][i%HEAD_VECTORS] = q4[kv*GROUP_HEADS*HEAD_VECTORS+i];
+    }
+    barrier();
+    uint chunks = (key_count()+CHUNK-1u)/CHUNK;
+    [[dont_unroll]] for (uint batch = 0u; batch < chunks; batch += GROUPS) {
+        uint chunk = batch+gl_SubgroupID/SUBGROUPS;
+        chunk_scores(chunk);
+        barrier();
+        chunk_softmax(chunk);
+        barrier();
+        chunk_values(chunk);
+        // Publish private SSBO partials before merge; finish all coefficient
+        // reads before the next batch reuses its eight independent SLM slices.
+        memoryBarrierBuffer();
+        barrier();
+    }
+    merge_output();
+    append_current();
+}

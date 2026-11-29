@@ -142,7 +142,7 @@ ModelMoeWeights::ModelMoeWeights(VkDeviceContext& ctx, ModelMoeSpec s, ModelMoeI
 
 void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buffer& output,
                              ModelMoeScratch& scratch, const Buffer* step, const Buffer* route_error,
-                             const ModelMoeEpilogue* epilogue) const {
+                             const ModelMoeEpilogue* epilogue, bool routing_ready) const {
   const auto& s = spec_;
   const auto& t = scratch.spec_;
   const size_t row_bytes = size_t(s.hidden) * sizeof(float);
@@ -156,6 +156,8 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
     throw std::invalid_argument("Inkling MoE step buffer is too small");
   if (route_error && route_error->size() < sizeof(uint32_t))
     throw std::invalid_argument("Inkling MoE route error buffer is too small");
+  if (routing_ready && scratch.batch_!=1)
+    throw std::invalid_argument("fused boundary routing currently requires M=1");
   if (epilogue && (!step || step->size() < 2 * sizeof(uint32_t) ||
       !epilogue->taps || !epilogue->state || !epilogue->residual ||
       !epilogue->tap_count || epilogue->ring_frames < epilogue->tap_count - 1 + scratch.batch_ ||
@@ -169,7 +171,7 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
   PipelineSpec pipeline{rows, s.hidden, s.intermediate, s.experts};
   PipelineSpec route_pipeline = pipeline;
   route_pipeline.weight_format = route_error ? 1u : 0u;
-  batch.add("moe router+route", "fused_moe_route", route_pipeline, {rows, 1, 1},
+  if (!routing_ready) batch.add("moe router+route", "fused_moe_route", route_pipeline, {rows, 1, 1},
             {{0,input},{1,bias_},{2,router_},
              {3,route_error ? *route_error : bias_,route_error != nullptr},
              {7,scratch.logits_,true},{8,params_},{9,scratch.routes_,true},{10,active}},
@@ -224,6 +226,28 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
               0, &scratch.xmx_launch_, sizeof(VkDispatchIndirectCommand));
   }
   pipeline.weight_format = down_.specialization | fallback;
+  if (rows == 1 && (!epilogue || (epilogue->tap_count <= INKLING_DOWN_EPILOGUE_MASK &&
+                                epilogue->ring_frames <= INKLING_DOWN_EPILOGUE_MASK))) {
+    // One workgroup owns eight complete columns, including every selected
+    // expert. Routing-order FP32 additions precede the optional stateful tail;
+    // no other workgroup produces or reads this column's reduction/state.
+    pipeline.experts = epilogue ? epilogue->tap_count |
+        (epilogue->ring_frames << INKLING_DOWN_EPILOGUE_SHIFT) : 1u;
+    if (epilogue)
+      batch.add("moe_down_reduce_post_residual", "inkling_moe_down_output", pipeline,
+          {groups(s.hidden,kProjectionRows),1,1},
+          {{1,down_.binding(0)},{2,down_.binding(1)},{3,down_.binding(2)},{4,down_.binding(3)},
+           {5,output,true},{6,scratch.handoff_},{9,scratch.routes_},{10,*step},{11,down_scale_},
+           {12,*epilogue->state,true},{13,*epilogue->residual},{14,*epilogue->taps}},
+          down_.expert_bytes * routes);
+    else
+      batch.add("moe_down_reduce", "inkling_moe_down_output", pipeline,
+          {groups(s.hidden,kProjectionRows),1,1},
+          {{1,down_.binding(0)},{2,down_.binding(1)},{3,down_.binding(2)},{4,down_.binding(3)},
+           {5,output,true},{6,scratch.handoff_},{9,scratch.routes_},{10,active},{11,down_scale_}},
+          down_.expert_bytes * routes);
+    return;
+  }
   batch.add("moe_down", "inkling_moe_down", pipeline, {groups(s.hidden,kProjectionRows),routes,1},
             {{1,down_.binding(0)},{2,down_.binding(1)},{3,down_.binding(2)},{4,down_.binding(3)},
              {5,scratch.partials_,true},{6,scratch.handoff_},{7,down_fallback},

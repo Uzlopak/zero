@@ -6,7 +6,8 @@
 namespace zero {
 std::array<const Buffer*,2> ModelGpu::attention_boundary(std::span<const Buffer* const> earlier,
     const Buffer& input, const Buffer& projected, ModelMatrix taps, Buffer& state,
-    ModelMatrix queries, const ModelMatrix* norm, bool add_residual) {
+    ModelMatrix queries, const ModelMatrix* norm, bool add_residual,
+    const ModelMoeRouting* routing, const ModelLoopProjection* loop) {
   const auto sources = uint32_t(earlier.size())+1u;
   if (!sources || sources > 5 || !c_.hidden || !c_.taps ||
       !(m_ == 1 || m_ == 4 || m_ == 8 || m_ == INKLING_EXPERT_PREFILL_BATCH))
@@ -27,6 +28,12 @@ std::array<const Buffer*,2> ModelGpu::attention_boundary(std::span<const Buffer*
       taps.payload->size() < size_t(c_.hidden)*c_.taps*sizeof(float) ||
       (norm && norm->payload->size() < size_t(c_.hidden)*sizeof(float)))
     throw std::invalid_argument("attention boundary buffer size mismatch");
+  if (routing && loop) throw std::invalid_argument("boundary consumers are mutually exclusive");
+  if (routing) return boundary_route(earlier,input,projected,taps,state,queries,norm,add_residual,*routing);
+  if (loop) {
+    if (norm) throw std::invalid_argument("rank-input boundary must precede loop normalization");
+    return boundary_loop(earlier,input,projected,taps,state,queries,add_residual,*loop);
+  }
   const auto& residual = allocate(size_t(m_)*c_.hidden);
   const auto& mixed = allocate(size_t(m_)*c_.hidden);
   std::array<const Buffer*,5> source;

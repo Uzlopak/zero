@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Matched real-model greedy runs; also a Xe-Forge external benchmark adapter.
 set -euo pipefail
-baseline= trial= model= prompt_file= logs= max_tokens= profile=0 trial_first=0
+baseline= trial= model= prompt_file= logs= max_tokens= profile=0 trial_first=0 expert_prefill=0 measure_prefill=0
 usage() {
-  echo 'usage: compare_model_fusion.sh --baseline DIR --trial DIR --gguf FILE --prompt-file FILE --max-tokens N --logs DIR [--profile] [--trial-first]' >&2
+  echo 'usage: compare_model_fusion.sh --baseline DIR --trial DIR --gguf FILE --prompt-file FILE --max-tokens N --logs DIR [--profile] [--trial-first] [--expert-prefill] [--measure-prefill]' >&2
   exit 2
 }
 while (($#)); do
   case $1 in
     --profile) profile=1; shift ;;
     --trial-first) trial_first=1; shift ;;
+    --expert-prefill) expert_prefill=1; shift ;;
+    --measure-prefill) measure_prefill=1; shift ;;
     --baseline|--trial|--gguf|--prompt-file|--max-tokens|--logs)
       (($# >= 2)) || usage
       case $1 in
@@ -42,6 +44,7 @@ run_arm() {
   local -a command=("$binary" --gguf "$model" --prompt "$prompt" --max-tokens "$max_tokens"
                     --ngram-draft --draft-tokens 3 --trace-token-ids)
   if ((profile)); then command+=(--profile-e2e); fi
+  if ((expert_prefill)); then command+=(--expert-prefill); fi
   {
     printf 'cwd=%s\ncommand=' "$arm"
     printf '%q ' "${command[@]}"
@@ -61,15 +64,18 @@ if ((trial_first)); then run_arm trial "$trial"; run_arm baseline "$baseline"
 else run_arm baseline "$baseline"; run_arm trial "$trial"; fi
 cmp -s -- "$logs/baseline.ids" "$logs/trial.ids" || fail 'greedy token-ID parity failed'
 cmp -s -- "$logs/baseline.txt" "$logs/trial.txt" || fail 'output-byte parity failed'
-b_rate=$(metric "$logs/baseline.log" decode_tok_per_sec)
-t_rate=$(metric "$logs/trial.log" decode_tok_per_sec)
-[[ $b_rate =~ ^[0-9]+([.][0-9]+)?$ && $t_rate =~ ^[0-9]+([.][0-9]+)?$ ]] || fail 'missing decode timing'
-awk -v b="$b_rate" -v t="$t_rate" -v profile="$profile" '
+rate_key=decode_tok_per_sec
+if ((measure_prefill)); then rate_key=prefill_tok_per_sec; fi
+b_rate=$(metric "$logs/baseline.log" "$rate_key")
+t_rate=$(metric "$logs/trial.log" "$rate_key")
+[[ $b_rate =~ ^[0-9]+([.][0-9]+)?$ && $t_rate =~ ^[0-9]+([.][0-9]+)?$ ]] || fail 'missing timing'
+awk -v b="$b_rate" -v t="$t_rate" -v profile="$profile" -v prefill="$measure_prefill" '
   BEGIN {
     if(b<=0 || t<=0) {print "CORRECTNESS: fail\nVERDICT: FAILED_TIMING\nDONE"; exit 1}
     print "CORRECTNESS: pass"
     printf "BASELINE_US: %.6f\nTRIAL_US: %.6f\n",1e6/b,1e6/t
-    print "TIMER: end-to-end decode per token; identical prompt, warmup and greedy IDs"
+    if(prefill) print "TIMER: wall prefill per token; model upload excluded, identical prompt and greedy IDs"
+    else print "TIMER: end-to-end decode per token; identical prompt, warmup and greedy IDs"
     if(profile) print "SCOPE: instrumented command buffer; separate from normal throughput"
     ratio=t/b
     if(ratio>1.02) printf "SPEEDUP: %.6f\nVERDICT: FASTER\n",ratio

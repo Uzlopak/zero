@@ -690,3 +690,141 @@ Raw manifests/results and separate instrumented comparisons are in
 throughput. Existing prefill profiling omits `run_prefix()` submissions and
 includes the load-time warmup: propose repairing that coverage separately,
 and do not infer full prefill GPU throughput from the incomplete stage table.
+
+## Step 29 — Remove remaining output-owner boundaries
+
+Freeze d06ba41 binaries/SPIR-V and source in `build/step29/before/`. Continue
+the native Vulkan C++/Bash workflow, preserving exact greedy IDs on both
+German workloads, <=64 live GRFs, zero spills/fills, and <=32768 SLM bytes in
+new kernels. Keep tests/benchmarks and rejected variants for analysis; no stash.
+
+- Fuse Q8 embedding lookup and its exact strided-128 weighted RMSNorm, one
+  128-thread workgroup per token (M1/4/8/64).
+- Decode Down: one workgroup owns eight complete output columns, visits the
+  selected experts in routing order, and applies ShortConv/residual/ring writes
+  directly. Keep all 288 output-row workgroups at hidden2304. Preserve cached
+  packed NVFP4 and raw/sharded NVFP4/Q8 decode helpers and old FP32 edges.
+- Decode GQA: one 1024-thread workgroup owns a KV head and its three Q heads,
+  with eight virtual128-thread chunk groups. Publish private chunk partials
+  within the workgroup, merge in exact old chunk order, then append the owned
+  KV slice and apply the gate. No cross-workgroup result dependency.
+
+Parent owns shared headers/build/runner and Down shader/test/integration.
+Embedding worker owns `embedding_norm.comp`, `model_gpu_embedding.cpp`, and
+`embedding_norm_test.cpp`. GQA worker owns `fused_gqa_decode.comp`,
+`model_gpu_gqa.cpp`, and `fused_gqa_decode_test.cpp`. CPU implementation is
+parallel; the orchestrator serializes all GPU work.
+
+Expected normal real M1 graph if all three pass: 588 dispatches / 533 barriers
+(685/630 baseline). Keep M4/M8/M64 projection and cache contracts covered by
+the existing gates. Re-export Mermaid to `mermaid.mmd` and
+`build/pipeline_graph_step29.mmd`; run CMake/CTest and matched German97/QA200
+throughput through Xe-Forge. Leave this follow-up uncommitted for inspection.
+
+## Step 30 — Fuse rank-input producers and boundary routing
+
+The current user request authorizes a verified Step29/30 checkpoint. Freeze
+the tested Step29 source, binaries and SPIR-V in `build/step30/before/` (588
+dispatches / 533 barriers). Do not stash or discard the fusion stack merely
+because throughput does not improve. Measure that outcome explicitly.
+
+- Non-loop decode: combine the attention boundary with the existing parallel
+  1024-invocation router/Top-8 implementation, publishing normalized activations,
+  logits, routes, residual and ring state in one dispatch.
+- Loop decode: combine the attention boundary with the 64-row FFN rank-down,
+  and combine depth mixing with the 192-row horizontal Q/K/V rank-down.
+  Keep one SIMD16 workgroup per rank row. Recompute immutable producer inputs
+  locally instead of adding an unsafe grid barrier or serializing the rank grid.
+  Only row zero publishes mixed vectors and ring updates; inactive producer
+  headers retain their previous mixed values while rank-down still executes.
+- Preserve every stored FP32 edge, reduction order, exact greedy token ID,
+  <=56 live GRFs and zero spills/fills in the new kernels. Separate numerical
+  parity, invalid-ABI, inactive-header, ring-wrap/rewind and guard tests belong
+  beside the new host modules. Do not weaken existing <=64-GRF gates.
+
+Ownership: orchestrator owns interfaces, build definitions, boundary/router
+fusion, runner integration, documentation, integrated verification and commit.
+The depth worker owns `depth_loop_down.comp`, `model_gpu_mix_loop.cpp` and
+`depth_loop_test.cpp`. The boundary worker owns `boundary_loop_down.comp`,
+`model_gpu_boundary_loop.cpp` and `boundary_loop_test.cpp`. GPU leases are
+exclusive; CPU work may run concurrently.
+
+The candidate can remove 80 dispatches and 72 barriers: four full-attention
+loop steps merge three depth mixes alongside rank-down, saving two additional
+dispatches each. Expected real M1 recording is 508 / 461; verify the exported
+graph rather than reporting this estimate as a result. Export
+`build/pipeline_graph_final.mmd` and `mermaid.mmd`, run Release CMake/CTest,
+matched German97 and QA200 throughput plus separate `--profile-e2e` captures,
+and the 570-token `--expert-prefill` prompt. Use the same frozen baseline and
+timing settings; preserve all IDs/output bytes. Commit the verified milestone
+only after these checks finish.
+
+Step30 leaf gates are green: boundary/router42 GRFs, depth/QKV-rank49,
+boundary/FFN-rank53, zero spills/fills. Each compares against the old GPU
+chain bit-for-bit and an independent CPU reference, with inactive rows,
+guards and ring rewind covered. Runtime epsilon preserves the old RMS
+divide/add lowering; precise source-normalization edges stay isolated from
+the reduction. Split uniform guards avoid invalid glslc specialization IR.
+The real exported graph measures508 dispatches /463 barriers (80/70 fewer
+than Step29), not the estimated461 barriers. Its rank grids remain192/64.
+
+Barrier accounting: f0 removes24, f2 removes24 and f1 removes22. At the
+two loop restarts (logical18/30), the original depth producer could run
+before its messages were ready, so fusing it into rank-down removes a
+dispatch but not a dependency level. Compute barriers531->461, plus two
+endpoint barriers in both captures, explain533->463.
+
+Release final verification:34/34 CTest gates pass (136.37s), including
+colocated boundary/router, boundary/rank and depth/rank tests. The updated
+mini-model budget is603 dispatches /510 barriers; its arbitrary-width GQA
+fallback remains different from the real128-wide grouped-head path. Mermaid
+parses as flowchart-v2 (101 displayed nodes,147 edges).
+
+Matched normal Xe-Forge native Vulkan runs versus the frozen Step29 binary:
+
+| Workload | Before prefill tok/s | Fused prefill tok/s | Before decode tok/s | Fused decode tok/s |
+| --- | ---: | ---: | ---: | ---: |
+| German97 (38 prompt tokens) | 27.727 | 25.892 | 11.236 | 8.684 |
+| QA200 (200 prompt tokens) | 27.661 | 27.313 | 13.013 | 11.531 |
+| Expert-prefill570 (one output token) | 38.817 | 38.969 | -- | -- |
+
+Every generated ID and output byte matches both Step29 and the Step28
+reference. Both decode comparisons are SLOWER; retain the fused stack as
+requested, with no claim of a performance win. These are individual matched
+pairs, with reversed arm order on QA, not confidence intervals.
+The570-token expert-prefill pair is INDISTINGUISHABLE and produces the same
+next token74855. Model upload is excluded from all prefill throughput rates;
+normal and instrumented runs remain separate. New M1 rank fusions do not
+replace the expert-prefill projection path.
+
+Separate per-dispatch timestamp captures (mean ms/adaptive decode round):
+
+| Stage | German before | German fused | QA before | QA fused |
+| --- | ---: | ---: | ---: | ---: |
+| Total GPU | 102.748 | 129.329 | 146.018 | 162.303 |
+| Embedding/norm | 0.038 | 0.036 | 0.035 | 0.038 |
+| Non-MoE | 51.472 | 73.932 | 55.827 | 71.022 |
+| Separate routing | 3.924 | 2.090 | 4.093 | 3.032 |
+| Fused boundary/routing | 0.000 | 4.883 | 0.000 | 2.855 |
+| Gate/Up | 23.172 | 23.549 | 48.360 | 47.790 |
+| Down/tail | 15.430 | 15.764 | 26.389 | 26.448 |
+| Other MoE | 0.017 | 0.015 | 0.216 | 0.207 |
+| Final norm/head | 7.354 | 7.315 | 9.283 | 8.258 |
+| Token verification | 0.094 | 0.102 | 0.132 | 0.127 |
+| Unaccounted GPU gap | 1.247 | 1.642 | 1.683 | 2.526 |
+
+There are92 German rounds and112 QA rounds. Combined Non-MoE+routing is
+55.396->80.905ms and59.921->76.910ms; that conserved scope accounts for most
+of the regression. The rank substage now includes absorbed producers, so
+its7.268->40.689ms (German) must not be treated as equal-scope rank-only
+timing. F1 repeats preparation64/192 times per selected query; F0 repeats
+convolution/source preparation across64 rank WGs. Retain those costs for
+follow-up analysis. Existing prefill profile coverage omits prefix-only
+submissions; only wall-clock prefill rates above are used. Existing GQA name
+classification also excludes gqa_* names and includes attention boundaries;
+do not interpret that raw substage as isolated GQA time. Repair those separate
+profiling coverage issues only after proposing them to the user.
+
+Raw manifests, exact ID traces, normal Xe-Forge verdicts and separate profile
+captures are in `build/step30/`. `scripts/compare_model_fusion.sh` now also
+supports `--expert-prefill --measure-prefill` for a paired prompt-only metric.

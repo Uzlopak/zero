@@ -7,6 +7,9 @@ const Buffer& ModelGpu::attention(const Buffer& q, const Buffer& k, const Buffer
                                   ModelState& state, uint32_t physical, const Buffer* gate) {
   const char* shader = m_ == INKLING_EXPERT_PREFILL_BATCH ? "shortconv_gqa_expert_prefill" : "shortconv_gqa";
   const auto& a = c_.attention[physical];
+  if (m_ == 1 && a.dim == INKLING_GQA_HEAD_WIDTH &&
+      a.heads == INKLING_GQA_GROUP_HEADS * a.kv_heads)
+    return attention_decode(q,k,v,relative,bias,sink,state,physical,gate);
   const auto& p = state.position;
   const auto& y = allocate(size_t(m_) * a.heads * a.dim);
   if (a.dim == INKLING_GQA_HEAD_WIDTH && a.heads == INKLING_GQA_GROUP_HEADS * a.kv_heads) {

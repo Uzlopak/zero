@@ -187,9 +187,9 @@ void check_model_moe(VkDeviceContext& ctx, bool q8) {
   const auto check = [&](const Reference& reference_output) {
     std::ranges::copy(x, input.data<float>());
     batch.run();
-    // Projection/Top-8 is one producer now, followed by Gate/Up, Down, reduction.
-    if (*route_error.data<uint32_t>() != 0 || batch.compute_barriers() != 3 ||
-        batch.measurements().size() != 4 ||
+    // The output owner fuses Down with routing-order reduction after Gate/Up.
+    if (*route_error.data<uint32_t>() != 0 || batch.compute_barriers() != 2 ||
+        batch.measurements().size() != 3 ||
         batch.recorded_graph().dispatches.front().shader != "fused_moe_route" ||
         scratch.active_experts() != spec.top ||
         output.data<float>()[x.size()] != 1234.0f)

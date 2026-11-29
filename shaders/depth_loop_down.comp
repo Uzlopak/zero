@@ -1,0 +1,104 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+
+layout(local_size_x=16) in;
+// Same five IDs as src/specialization_ids.hpp and the host specialization map.
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint WIDTH=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint RANK=64u;
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint SOURCES=1u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint QUERY_COUNT=3u;
+layout(std430,binding=0) readonly buffer Earlier0 { float source0[]; };
+layout(std430,binding=1) readonly buffer Earlier1 { float source1[]; };
+layout(std430,binding=2) readonly buffer Earlier2 { float source2[]; };
+layout(std430,binding=3) readonly buffer Earlier3 { float source3[]; };
+layout(std430,binding=4) readonly buffer Current { float current[]; };
+layout(std430,binding=0) readonly buffer EarlierQuads0 { vec4 source0_quad[]; };
+layout(std430,binding=1) readonly buffer EarlierQuads1 { vec4 source1_quad[]; };
+layout(std430,binding=2) readonly buffer EarlierQuads2 { vec4 source2_quad[]; };
+layout(std430,binding=3) readonly buffer EarlierQuads3 { vec4 source3_quad[]; };
+layout(std430,binding=4) readonly buffer CurrentQuads { vec4 current_quad[]; };
+// F32 vec4 units: QUERY_COUNT*(WIDTH/4) query quads, followed by three
+// RANK-row down matrices. Each down row stores WIDTH current then WIDTH message.
+// One final vec4 holds runtime mix epsilon in .x, matching block_ops' SSBO load.
+layout(std430,binding=5) readonly buffer StaticWeights { vec4 weights[]; };
+layout(std430,binding=6) readonly buffer Messages { vec4 message[]; };
+layout(std430,binding=7) buffer MixedQ { vec4 mixed_q[]; };
+layout(std430,binding=8) buffer MixedK { vec4 mixed_k[]; };
+layout(std430,binding=9) buffer MixedV { vec4 mixed_v[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+layout(std430,binding=11) writeonly buffer RankQ { float rank_q[]; };
+layout(std430,binding=12) writeonly buffer RankK { float rank_k[]; };
+layout(std430,binding=13) writeonly buffer RankV { float rank_v[]; };
+
+float mix_source_scalar(uint s,uint c) {
+    if (s+1u==SOURCES) return current[c];
+    if (s==0u) return source0[c];
+    if (s==1u) return source1[c];
+    if (s==2u) return source2[c];
+    return source3[c];
+}
+vec4 mix_source_quad(uint s,uint q) {
+    if (s+1u==SOURCES) return current_quad[q];
+    if (s==0u) return source0_quad[q];
+    if (s==1u) return source1_quad[q];
+    if (s==2u) return source2_quad[q];
+    return source3_quad[q];
+}
+vec4 mix_query_quad(uint q) {
+    uint selected=QUERY_COUNT==1u?0u:gl_WorkGroupID.x/RANK;
+    return weights[selected*(WIDTH/4u)+q];
+}
+float mix_epsilon() { return weights[(QUERY_COUNT+6u*RANK)*(WIDTH/4u)].x; }
+#include "fused_mix_subgroup.glsl"
+
+vec4 retained_mix(uint role,uint q) {
+    if (role==0u) return mixed_q[q];
+    if (role==1u) return mixed_k[q];
+    return mixed_v[q];
+}
+void publish_mix(uint role,uint q,vec4 value) {
+    if (role==0u) mixed_q[q]=value;
+    else if (role==1u) mixed_k[q]=value;
+    else mixed_v[q]=value;
+}
+void main() {
+    uint group=gl_WorkGroupID.x;
+    // Guards are uniform before the helper's one-subgroup workgroup barrier.
+    if (M!=1u || RANK==0u || group>=3u*RANK) return;
+    uint role=group/RANK,row=group%RANK,lane=gl_SubgroupInvocationID;
+    bool has_active_step=step.y!=0u;
+    // Each of 3*RANK WGs repeats the SOURCES RMS/query/softmax preparation and
+    // computes its own WIDTH mixed values. This duplicates producer work to
+    // retain all 192 independent rank WGs at RANK=64. No rank WG reads another
+    // WG's just-published mix: no grid wait, spin, or publication race is needed.
+    if (has_active_step) mix_sg_prepare();
+    const uint quads=WIDTH/4u;
+    uint down_base=(QUERY_COUNT+role*2u*RANK)*quads;
+    vec2 current_sum=vec2(0.0),message_sum=vec2(0.0);
+    [[dont_unroll]] for (uint q=lane;q<quads;q+=gl_SubgroupSize) {
+        vec4 c=has_active_step?mix_sg_quad(q):retained_mix(role,q);
+        if (has_active_step && row==0u) publish_mix(role,q,c);
+        // Copy loop_down_qkv's vec2 dot accumulation and weight-row order.
+        current_sum+=vec2(dot(c,c),dot(c,weights[down_base+2u*row*quads+q]));
+    }
+    [[dont_unroll]] for (uint q=lane;q<quads;q+=gl_SubgroupSize) {
+        vec4 m=message[role*quads+q];
+        message_sum+=vec2(dot(m,m),dot(m,weights[down_base+(2u*row+1u)*quads+q]));
+    }
+    current_sum=subgroupAdd(current_sum);
+    message_sum=subgroupAdd(message_sum);
+    if (lane==0u) {
+        vec2 scale=inversesqrt(vec2(current_sum.x,message_sum.x)/float(WIDTH)+vec2(1e-6));
+        float value=dot(vec2(current_sum.y,message_sum.y),scale);
+        // The legacy rank projection executes even for a zero active header;
+        // only the producer preparation/publication is skipped in that case.
+        if (role==0u) rank_q[row]=value;
+        else if (role==1u) rank_k[row]=value;
+        else rank_v[row]=value;
+    }
+}

@@ -1,0 +1,130 @@
+#include "model_gpu.hpp"
+#include "model_runner_test_fixture.hpp"
+#include "q8_codec.hpp"
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <iostream>
+#include <stdexcept>
+
+namespace zero {
+namespace {
+constexpr float canary = -731.25f;
+uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t k) try {
+  cfg.hidden = k;
+  constexpr uint32_t vocab = 7;
+  const size_t row_bytes = q8_row_bytes(k), count = size_t(m)*k;
+  std::vector<uint8_t> raw(vocab*row_bytes);
+  constexpr std::array<uint16_t,6> bits{0x0000,0x8000,0x1400,0x3000,0x3c00,0xb800};
+  for (uint32_t row = 0; row < vocab; ++row) for (uint32_t b = 0; b < k/32; ++b) {
+    const uint16_t d = row == 0 ? 0 : bits[(row+b)%bits.size()];
+    auto* block = raw.data()+row*row_bytes+b*34;
+    block[0] = uint8_t(d); block[1] = uint8_t(d>>8);
+    // Opposed channels prevent a signed sum from masquerading as sum-of-squares.
+    for (uint32_t i = 0; i < 32; ++i) {
+      const int v = i < 2 ? (i == 0 ? -128 : 127) : (i&1 ? -1 : 1)*int((i+row+b)%113);
+      block[2+i] = uint8_t(int8_t(v));
+    }
+  }
+  const auto packed = pack_q8_rows(raw);
+  auto payload = kernel_upload<uint32_t>(ctx,packed.payload), scales = kernel_upload<uint32_t>(ctx,packed.scales);
+  std::vector<float> norm(k);
+  for (uint32_t i = 0; i < k; ++i) norm[i] = i%5 == 0 ? 0 : float(int(i%13)-6)*0.1875f;
+  auto nw = kernel_upload<float>(ctx,norm);
+  const ModelMatrix embedding{&payload,&scales,k,vocab,GgufType::Q8_0};
+  const ModelMatrix weight{&nw,&nw,k,1,GgufType::F32};
+  std::vector<uint32_t> step_words(4+((m+3)/4)*4);
+  for (uint32_t t = 0; t < m; ++t) step_words[4+t] = (t*3+2)%vocab;
+  auto step = kernel_upload<uint32_t>(ctx,step_words);
+  // Constructor step differs deliberately: embed_norm must use its explicit step argument.
+  auto unused_step = kernel_upload<uint32_t>(ctx,std::array{0u,0u,0u,0u});
+  std::vector<uint32_t> ids(m+2);
+  for (uint32_t i = 0; i < ids.size(); ++i) ids[i] = i%vocab;
+  ids[0] = 0; ids[m] = vocab-1;
+  auto greedy = kernel_upload<uint32_t>(ctx,ids);
+  KernelBatch old(ctx), fused(ctx);
+  ModelGpu legacy(ctx,old,cfg,unused_step,m), candidate(ctx,fused,cfg,unused_step,m);
+  const auto& decoded = legacy.embed(step,greedy,embedding);
+  const auto& expected = legacy.norm(decoded,1,k,&weight);
+  const auto& actual = candidate.embed_norm(step,greedy,embedding,weight);
+  if (fused.measurements().size() != 1) throw std::runtime_error("embedding_norm must use one dispatch");
+  fused.prepare();
+  if (fused.recorded_graph().dispatches[0].grid != std::array{m,1u,1u})
+    throw std::runtime_error("embedding_norm requires one 128-thread WG per token");
+  std::vector<std::vector<float>> cpu(vocab,std::vector<float>(k));
+  for (uint32_t row = 0; row < vocab; ++row) {
+    q8_decode_row(std::span(raw).subspan(row*row_bytes,row_bytes),cpu[row]);
+    double sum = 0;
+    for (float v : cpu[row]) sum += double(v)*v;
+    const double inv = 1/std::sqrt(sum/k+cfg.epsilon);
+    for (uint32_t i = 0; i < k; ++i) cpu[row][i] = float(double(cpu[row][i])*norm[i]*inv);
+  }
+  const auto label = "embedding_norm M="+std::to_string(m)+" K="+std::to_string(k);
+  for (uint32_t previous : {0u,1u,m+1})
+    for (uint32_t active : {m,m > 1 ? m-1 : 0u,0u,m}) {
+      step.data<uint32_t>()[0] = active == 0 ? 2 : 9;
+      step.data<uint32_t>()[1] = active; step.data<uint32_t>()[2] = previous;
+      std::fill_n(actual.data<float>(),count,canary);
+      old.run(); fused.run(); // Orchestrator grants the serialized GPU lease.
+      if (std::memcmp(actual.mapped(),expected.mapped(),count*4))
+        throw std::runtime_error(label+" differs bitwise from embed + weighted RMS, previous="+std::to_string(previous));
+      for (uint32_t t = 0; t < m; ++t) {
+        const uint32_t row = t == 0 && previous ? ids[previous-1] : step_words[4+t];
+        require_kernel_accuracy(label+" independent CPU",kernel_max_error({actual.data<float>()+t*k,k},cpu[row]),4e-6f);
+      }
+    }
+  // Invalid submitted IDs, greedy IDs, and one-based greedy pointers must
+  // uniformly abort only the affected token before any shared-memory barrier.
+  for (uint32_t invalid = 0; invalid < 3; ++invalid) {
+    std::copy(step_words.begin(),step_words.end(),step.data<uint32_t>());
+    step.data<uint32_t>()[1] = m;
+    std::copy(ids.begin(),ids.end(),greedy.data<uint32_t>());
+    const uint32_t skipped = invalid == 0 ? m-1 : 0;
+    if (invalid == 0) step.data<uint32_t>()[4+skipped] = vocab;
+    else {
+      step.data<uint32_t>()[2] = invalid == 1 ? 1u : uint32_t(ids.size()+1);
+      if (invalid == 1) greedy.data<uint32_t>()[0] = vocab;
+    }
+    std::fill_n(actual.data<float>(),count,canary);
+    fused.run();
+    for (uint32_t t = 0; t < m; ++t) for (uint32_t i = 0; i < k; ++i) {
+      const float value = actual.data<float>()[t*k+i];
+      if (t == skipped ? value != canary : !(std::abs(value-cpu[step_words[4+t]][i]) < 4e-6f))
+        throw std::runtime_error(label+" invalid-token/pointer guard failed");
+    }
+  }
+  // Host metadata validation precedes recording, including on this sealed batch.
+  const auto rejects = [&](const Buffer& submitted_step, const Buffer& selected, ModelMatrix e, ModelMatrix n) {
+    try { candidate.embed_norm(submitted_step,selected,e,n); }
+    catch (const std::invalid_argument&) { return; }
+    throw std::runtime_error(label+" failed to reject malformed metadata");
+  };
+  auto short_step = kernel_upload<uint32_t>(ctx,std::array{0u,0u,0u,0u});
+  auto short_buffer = kernel_buffer(ctx,4);
+  auto bad = embedding; bad.type = GgufType::F32; rejects(step,greedy,bad,weight);
+  bad = embedding; bad.payload = &short_buffer; rejects(step,greedy,bad,weight);
+  bad = embedding; bad.scales = &short_buffer; rejects(step,greedy,bad,weight);
+  bad = weight; bad.type = GgufType::BF16; rejects(step,greedy,embedding,bad);
+  bad = weight; bad.n = 2; rejects(step,greedy,embedding,bad);
+  bad = weight; bad.k = k+32; rejects(step,greedy,embedding,bad);
+  bad = embedding; bad.n = 0; rejects(step,greedy,bad,weight);
+  rejects(short_step,greedy,embedding,weight);
+  const Buffer empty;
+  rejects(step,empty,embedding,weight);
+  return fused.measurements()[0].diagnostics.registers;
+} catch (const std::exception& error) {
+  throw std::runtime_error("embedding_norm M="+std::to_string(m)+" K="+std::to_string(k)+": "+error.what());
+}
+}
+bool run_embedding_norm_tests() {
+  const auto file = model_runner_test::open_fixture();
+  const ModelConfig cfg(file);
+  VkDeviceContext ctx;
+  uint32_t maximum = 0;
+  for (uint32_t m : {1u,4u,8u,64u}) for (uint32_t k : {64u,160u,2304u})
+    maximum = std::max(maximum,check_case(ctx,cfg,m,k));
+  std::cout << "PASS embedding_norm old-chain/CPU, all padded rows, greedy/header IDs, guards and zero rows; max GRFs="
+            << maximum << ", zero spills/fills\n";
+  return true;
+}
+}

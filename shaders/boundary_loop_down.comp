@@ -1,0 +1,125 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// Same five specialization IDs as the host entries in src/vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+layout(local_size_x = 16) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS = 4u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint SOURCES = 1u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint FORMAT = 0u;
+const bool ADD_RESIDUAL = (FORMAT & 2u) != 0u;
+layout(std430,binding=0) readonly buffer Earlier0 { float x0[]; };
+layout(std430,binding=1) readonly buffer Earlier1 { float x1[]; };
+layout(std430,binding=2) readonly buffer Earlier2 { float x2[]; };
+layout(std430,binding=3) readonly buffer Earlier3 { float x3[]; };
+layout(std430,binding=0) readonly buffer Earlier0Quads { vec4 x04[]; };
+layout(std430,binding=1) readonly buffer Earlier1Quads { vec4 x14[]; };
+layout(std430,binding=2) readonly buffer Earlier2Quads { vec4 x24[]; };
+layout(std430,binding=3) readonly buffer Earlier3Quads { vec4 x34[]; };
+layout(std430,binding=4) readonly buffer Messages { vec4 message[]; };
+layout(std430,binding=5) readonly buffer DepthQuery { vec4 query[]; };
+layout(std430,binding=6) readonly buffer DownWeights { vec4 down[]; };
+layout(std430,binding=7) buffer Mixed { vec4 mixed[]; };
+layout(std430,binding=8) readonly buffer Parameters { float p[]; };
+layout(std430,binding=9) writeonly buffer Rank { float rank_output[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+layout(std430,binding=11) readonly buffer Projected { float projected[]; };
+layout(std430,binding=11) readonly buffer ProjectedQuads { vec4 projected4[]; };
+layout(std430,binding=12) readonly buffer ConvTaps { float weights[]; };
+layout(std430,binding=13) buffer History { float history[]; };
+layout(std430,binding=13) buffer HistoryQuads { vec4 history4[]; };
+layout(std430,binding=14) writeonly buffer Residual { vec4 residual[]; };
+layout(std430,binding=15) readonly buffer InputResidual { float input_residual[]; };
+
+float current_value(uint c) {
+    float sum = 0.0;
+    [[dont_unroll]] for (uint tap = 0u; tap < TAPS; ++tap) {
+        uint lag = TAPS-1u-tap;
+        float v;
+        if (lag == 0u) v = projected[c];
+        else if (lag > step.x) v = 0.0;
+        else v = history[((step.x-lag)%uint(p[3]))*WIDTH+c];
+        sum = fma(v,weights[c*TAPS+tap],sum);
+    }
+    // Retain ShortConv's actual multiply-by-inversesqrt expression and its
+    // stored FP32 edge, then the separate residual-add edge before source RMS.
+    precise float conv = (projected[c]+sum)*inversesqrt(float(TAPS+1u));
+    precise float value = conv;
+    if (ADD_RESIDUAL) value = input_residual[c]+conv;
+    return value;
+}
+vec4 current_quad(uint q) {
+    return vec4(current_value(4u*q),current_value(4u*q+1u),
+                current_value(4u*q+2u),current_value(4u*q+3u));
+}
+float mix_source_scalar(uint s, uint c) {
+    if (s+1u == SOURCES) return current_value(c);
+    if (s == 0u) return x0[c];
+    if (s == 1u) return x1[c];
+    if (s == 2u) return x2[c];
+    return x3[c];
+}
+vec4 mix_source_quad(uint s, uint q) {
+    if (s+1u == SOURCES) return current_quad(q);
+    if (s == 0u) return x04[q];
+    if (s == 1u) return x14[q];
+    if (s == 2u) return x24[q];
+    return x34[q];
+}
+vec4 mix_query_quad(uint q) { return query[q]; }
+float mix_epsilon() { return p[0]; }
+#include "fused_mix_subgroup.glsl"
+
+void main() {
+    const uint quads = WIDTH/4u, row = gl_WorkGroupID.x;
+    // Uniform shape/row abort before the helper's barrier. Step.y==0 only
+    // suppresses boundary writes: the old loop_down still computes rank from
+    // retained Mixed, so inactive rows must not take this early-return path.
+    // Separate guards avoid glslc putting function-local OpPhi operands into
+    // global specialization expressions when chaining short-circuit operators.
+    if (M != 1u) return;
+    if (WIDTH == 0u) return;
+    if (WIDTH%4u != 0u) return;
+    if (SOURCES == 0u) return;
+    if (SOURCES > 5u) return;
+    uint ranks = uint(down.length())/(2u*quads);
+    if (row >= ranks) return;
+    const bool boundary_active = step.y != 0u;
+    const uint lane = gl_SubgroupInvocationID;
+    if (boundary_active) mix_sg_prepare();
+    vec2 current_sum = vec2(0.0), message_sum = vec2(0.0);
+    [[dont_unroll]] for (uint i = lane; i < quads; i += gl_SubgroupSize) {
+        vec4 c;
+        // Active rank workgroups recompute locally and never consume WG0's
+        // published Mixed. The inactive path reads the retained prior output.
+        if (boundary_active) c = mix_sg_quad(i); else c = mixed[i];
+        current_sum += vec2(dot(c,c),dot(c,down[2u*row*quads+i]));
+        if (boundary_active && row == 0u) {
+            mixed[i] = c;
+            residual[i] = current_quad(i);
+        }
+    }
+    // Preserve loop_down's two distinct vec2 dot/RMS chains and final dot.
+    [[dont_unroll]] for (uint i = lane; i < quads; i += gl_SubgroupSize) {
+        vec4 m = message[3u*quads+i];
+        message_sum += vec2(dot(m,m),dot(m,down[(2u*row+1u)*quads+i]));
+    }
+    current_sum = subgroupAdd(current_sum);
+    message_sum = subgroupAdd(message_sum);
+    if (lane == 0u) {
+        vec2 scale = inversesqrt(vec2(current_sum.x,message_sum.x)/float(WIDTH)+vec2(1e-6));
+        rank_output[row] = dot(vec2(current_sum.y,message_sum.y),scale);
+    }
+    // WG0 alone appends. Its new slot is disjoint from every WG's old-history
+    // lags 1..TAPS-1 because frames>=TAPS; all current taps read Projected.
+    // Consumers of Mixed/Residual/rank wait for KernelBatch's dispatch barrier.
+    if (boundary_active && row == 0u) {
+        uint slot = step.x%uint(p[3]);
+        for (uint i = lane; i < quads; i += gl_SubgroupSize)
+            history4[slot*quads+i] = projected4[i];
+    }
+}

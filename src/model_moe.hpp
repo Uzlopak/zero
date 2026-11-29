@@ -34,6 +34,13 @@ struct ModelMoeEpilogue {
   uint32_t tap_count, ring_frames;
 };
 
+// Borrowed M=1 routing descriptors for a boundary producer fused with routing.
+// Buffers remain owned by ModelMoeWeights/Scratch and outlive recorded replay.
+struct ModelMoeRouting {
+  ModelMoeSpec spec;
+  const Buffer *router, *bias, *params, *logits, *routes, *error;
+};
+
 struct ModelMoeScratch {
   ModelMoeScratch(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1);
   uint32_t active_experts() const { return spec_.top; }
@@ -59,7 +66,8 @@ class ModelMoeWeights {
   // An optional uint32_t error word accumulates nonfinite route failures.
   void record(KernelBatch&, const Buffer& input, const Buffer& output, ModelMoeScratch&,
               const Buffer* step = nullptr, const Buffer* route_error = nullptr,
-              const ModelMoeEpilogue* epilogue = nullptr) const;
+              const ModelMoeEpilogue* epilogue = nullptr, bool routing_ready = false) const;
+  ModelMoeRouting routing(ModelMoeScratch&, const Buffer* error) const;
 
  private:
   struct Projection {

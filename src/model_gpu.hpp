@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model_weights.hpp"
+#include "model_moe.hpp"
 
 namespace zero {
 struct ModelState {
@@ -13,6 +14,11 @@ struct ModelHeadResult {
   const Buffer* logits;
   const Buffer* partials;
   uint32_t partial_count;
+};
+struct ModelLoopProjection {
+  const Buffer* messages;
+  ModelMatrix down;
+  const Buffer* rank;
 };
 
 class ModelGpu {
@@ -29,6 +35,7 @@ class ModelGpu {
   std::array<const Buffer*, 3> qkv(std::array<const Buffer*, 3>, ModelMatrix,
                                    uint32_t q, uint32_t kv);
   const Buffer& embed(const Buffer& step, const Buffer& greedy, ModelMatrix);
+  const Buffer& embed_norm(const Buffer& step, const Buffer& greedy, ModelMatrix, ModelMatrix norm);
   const Buffer& norm(const Buffer&, uint32_t rows, uint32_t width, const ModelMatrix* weight,
                      std::string name = "rms");
   const Buffer& clip(const Buffer&, uint32_t rows, uint32_t width, float threshold,
@@ -41,15 +48,22 @@ class ModelGpu {
   const Buffer& control(const Buffer&, const Buffer& messages, uint32_t branch,
                          ModelMatrix down, ModelMatrix gain, ModelMatrix forget);
   const Buffer& control_norm(const Buffer&, const Buffer& messages, uint32_t branch,
-                            ModelMatrix down, ModelMatrix gain, ModelMatrix forget, ModelMatrix norm);
+                            ModelMatrix down, ModelMatrix gain, ModelMatrix forget, ModelMatrix norm,
+                            const Buffer* supplied_rank = nullptr);
   std::array<const Buffer*,3> control_qkv_norm(std::array<const Buffer*,3> input,
                             const Buffer& messages, std::array<ModelMatrix,3> down,
                             std::array<ModelMatrix,3> gain, std::array<ModelMatrix,3> forget,
-                            std::array<ModelMatrix,3> norm);
+                            std::array<ModelMatrix,3> norm,
+                            std::array<const Buffer*,3> supplied_rank = {});
+  std::array<const Buffer*,3> control_qkv_mix_norm(std::span<const Buffer* const> earlier,
+      const Buffer& current, ModelMatrix queries, const Buffer& messages,
+      std::array<ModelMatrix,3> down, std::array<ModelMatrix,3> gain,
+      std::array<ModelMatrix,3> forget, std::array<ModelMatrix,3> norm);
   std::array<const Buffer*,2> attention_boundary(std::span<const Buffer* const> earlier,
                             const Buffer& input, const Buffer& projected, ModelMatrix taps,
                             Buffer& state, ModelMatrix queries, const ModelMatrix* norm,
-                            bool add_residual);
+                            bool add_residual, const ModelMoeRouting* routing = nullptr,
+                            const ModelLoopProjection* loop = nullptr);
   std::array<const Buffer*,4> qkv_post(const Buffer& q, const Buffer& k, const Buffer& v,
                                      const Buffer& relative, ModelMatrix k_taps, ModelMatrix v_taps,
                                      ModelMatrix q_clip, ModelMatrix relative_clip, ModelState&,
@@ -61,6 +75,15 @@ class ModelGpu {
                            ModelState&, uint32_t physical, const Buffer* gate = nullptr);
   const Buffer& last_row(const Buffer&);
  private:
+  std::array<const Buffer*,2> boundary_route(std::span<const Buffer* const> earlier,
+      const Buffer& input, const Buffer& projected, ModelMatrix taps, Buffer& state,
+      ModelMatrix queries, const ModelMatrix* norm, bool add_residual, const ModelMoeRouting&);
+  std::array<const Buffer*,2> boundary_loop(std::span<const Buffer* const> earlier,
+      const Buffer& input, const Buffer& projected, ModelMatrix taps, Buffer& state,
+      ModelMatrix queries, bool add_residual, const ModelLoopProjection&);
+  const Buffer& attention_decode(const Buffer& q, const Buffer& k, const Buffer& v,
+      const Buffer& relative, const Buffer& bias, const Buffer& sink,
+      ModelState&, uint32_t physical, const Buffer* gate);
   const Buffer& op(std::string, uint32_t mode, const Buffer&, uint32_t width,
                    const Buffer* operand, uint32_t aux = 1);
   Buffer& parameters(float epsilon, float threshold = 0.0f, float cap = 0.0f);

@@ -66,7 +66,8 @@ struct ModelRunner::Impl {
   const Buffer& record_block(Graph&, uint32_t physical, uint32_t slot, const Buffer& input,
                              Bank& blocks, const Buffer* message);
   const Buffer& record_control(ModelGpu&, std::string_view prefix, const Buffer& input,
-                               const Buffer& message, uint32_t branch, ModelMatrix norm);
+                               const Buffer& message, uint32_t branch, ModelMatrix norm,
+                               const Buffer* supplied_rank = nullptr);
   void record(Graph&);
   std::span<const float> advance(Graph&, std::span<const uint32_t>, bool need_logits);
   std::span<const float> prefill(std::span<const uint32_t>, bool need_logits);
@@ -158,12 +159,13 @@ void ModelRunner::Impl::append_profile(const Graph& graph) {
 }
 
 const Buffer& ModelRunner::Impl::record_control(ModelGpu& gpu, std::string_view prefix, const Buffer& input,
-                                                const Buffer& message, uint32_t branch, ModelMatrix norm) {
+                                                const Buffer& message, uint32_t branch, ModelMatrix norm,
+                                                const Buffer* supplied_rank) {
   constexpr std::array names{"q","k","v","ffn"};
   const auto base = std::string(prefix) + "loop_" + names[branch] + "_ctrl_";
   const auto h = config.hidden, r = config.rank;
   return gpu.control_norm(input,message,branch,weights.matrix(base+"down.weight",2*h,r),
-      weights.matrix(base+"gain.weight",r,h),weights.matrix(base+"forget.weight",r,h),norm);
+      weights.matrix(base+"gain.weight",r,h),weights.matrix(base+"forget.weight",r,h),norm,supplied_rank);
 }
 
 const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t slot,
@@ -180,15 +182,17 @@ const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t
   auto& state = graph.states[slot];
   std::array<const Buffer*,3> normalized{&input,&input,&input};
   const bool has_mix = weights.has(prefix+"attn_res_query.weight");
+  const bool fused_depth = messages && graph.width==1 && has_mix &&
+      weights.tensor(prefix+"attn_res_query.weight").type==GgufType::F32;
   const Buffer* shared_mix = nullptr;
-  if (has_mix && messages && a.sliding)
+  if (has_mix && messages && a.sliding && !fused_depth)
     shared_mix = &gpu.mix(blocks,input,matrix("attn_res_query",h,1));
   constexpr std::array norm_names{"attn_q_inp_norm","attn_k_inp_norm","attn_v_inp_norm"};
   if (messages) {
     std::array<ModelMatrix,3> down, gain, forget, norms;
     constexpr std::array branch_names{"q","k","v"};
     for (uint32_t j = 0; j < 3; ++j) {
-      if (has_mix) normalized[j] = a.sliding ? shared_mix :
+      if (has_mix && !fused_depth) normalized[j] = a.sliding ? shared_mix :
           &gpu.mix(blocks,input,matrix("attn_res_query",h,3),nullptr,j);
       const auto base = "loop_" + std::string(branch_names[j]) + "_ctrl_";
       down[j] = matrix(base+"down",2*h,config.rank);
@@ -196,7 +200,9 @@ const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t
       forget[j] = matrix(base+"forget",config.rank,h);
       norms[j] = matrix(a.sliding ? "attn_norm" : norm_names[j],h,1);
     }
-    normalized = gpu.control_qkv_norm(normalized,*messages,down,gain,forget,norms);
+    normalized = fused_depth ? gpu.control_qkv_mix_norm(blocks,input,
+        matrix("attn_res_query",h,a.sliding?1u:3u),*messages,down,gain,forget,norms) :
+        gpu.control_qkv_norm(normalized,*messages,down,gain,forget,norms);
   } else {
     for (uint32_t j = 0; j < 3; ++j) {
       if (a.sliding && j != 0) { normalized[j] = normalized[0]; continue; }
@@ -227,17 +233,23 @@ const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t
   const bool starts_block = p % config.block_span == 0;
   if (starts_block) blocks.push_back(&input);
   const auto norm = matrix("ffn_norm",h,1);
+  const bool routed = graph.width==1 && !messages;
+  const auto routing = routed ? std::optional(experts[p]->routing(graph.scratch[slot],&route_error))
+                              : std::nullopt;
+  const Buffer* rank = graph.width==1 && messages ? &gpu.allocate(config.rank) : nullptr;
+  const ModelLoopProjection loop{messages,
+      rank ? matrix("loop_ffn_ctrl_down",2*h,config.rank) : ModelMatrix{},rank};
   const auto boundary = gpu.attention_boundary(blocks,input,projected,
       matrix("attn_post_conv",config.taps,h),state.convolution[2],matrix("ffn_res_query",h,1),
-      messages ? nullptr : &norm,!starts_block);
+      messages ? nullptr : &norm,!starts_block,routing ? &*routing : nullptr,rank ? &loop : nullptr);
   const auto& residual = *boundary[0];
-  const auto* normalized_ffn = messages ? &record_control(gpu,prefix,*boundary[1],*messages,3,norm) : boundary[1];
+  const auto* normalized_ffn = messages ? &record_control(gpu,prefix,*boundary[1],*messages,3,norm,rank) : boundary[1];
   const auto& expert_out = gpu.allocate(size_t(graph.width) * h);
   const auto post_weights = matrix("ffn_post_conv",config.taps,h);
   const uint32_t ring = config.taps-1 + (graph.width == INKLING_EXPERT_PREFILL_BATCH ?
       INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH);
   const ModelMoeEpilogue epilogue{post_weights.payload,&state.convolution[3],&residual,config.taps,ring};
-  experts[p]->record(graph.batch,*normalized_ffn,expert_out,graph.scratch[slot],&step,&route_error,&epilogue);
+  experts[p]->record(graph.batch,*normalized_ffn,expert_out,graph.scratch[slot],&step,&route_error,&epilogue,routed);
   return expert_out;
 }
 
@@ -249,7 +261,7 @@ void ModelRunner::Impl::record(Graph& graph) {
   const auto emb_norm = weights.matrix("token_embd_norm.weight",h,1);
   if (emb.n < config.vocab) throw std::invalid_argument("Vocabulary exceeds embedding tensor");
   batch.set_scope({"Q8_0 Embedding + RMSNorm"});
-  const auto* x = &gpu.norm(gpu.embed(step,graph.draft ? draft_ids : target_ids,emb),1,h,&emb_norm);
+  const auto* x = &gpu.embed_norm(step,graph.draft ? draft_ids : target_ids,emb,emb_norm);
 
   uint32_t logical = 0;
   const auto begin_block = [&](uint32_t physical, int32_t pass) {

@@ -1,7 +1,7 @@
 flowchart TD
   %% Historical candidate analysis of the Step 26 implementation, tuned in Step 27.
-  %% Candidates 2/3, 4 and 5 are implemented in Step 28. This preserves their
-  %% pre-fusion evidence; the current recorded graph is mermaid.mmd (685/630).
+  %% Candidates 2/3, 4 and 5 were implemented in Step 28; candidate 1 in Step29.
+  %% This preserves their pre-fusion evidence; the latest graph is mermaid.mmd.
   %% Observed nodes/IDs/grids/GRFs/barriers: build/pipeline_graph_remaining_capture.mmd.
   %% Full captured metadata: build/step26/remaining-fusion-capture.tsv.
   %% Tensor formats: build/step15a/tensor-inventory.tsv and current host builder.
@@ -16,7 +16,7 @@ flowchart TD
   classDef boundary fill:#ffe8e8,stroke:#b03535,stroke-width:2px
   classDef note fill:#fafafa,stroke:#999,stroke-dasharray:4 3
 
-  capture["PRE-STEP28 M=1 capture: 48 logical blocks<br/>879 dispatches / 632 vkCmdPipelineBarrier2 calls<br/>Candidates 2/3, 4 and 5 are now implemented: see mermaid.mmd"]:::note
+  capture["PRE-STEP28 M=1 capture: 48 logical blocks<br/>879 dispatches / 632 vkCmdPipelineBarrier2 calls<br/>Candidates 1 through 5 are now implemented: see mermaid.mmd"]:::note
   legend["BLUE = existing dispatch; GRAY = existing barrier<br/>GREEN = plausible fusion experiment; AMBER = redesign / performance risk<br/>RED = cross-workgroup completion boundary to preserve"]:::note
   capture -.-> legend
 

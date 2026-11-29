@@ -283,13 +283,14 @@ void print_profile(std::string_view label, const ModelProfile& profile) {
   std::map<std::string, Total> totals;
   for (const auto& entry : profile.entries) {
     std::string category = "Non-MoE";
-    if (entry.name == "embedding") category = "Embedding lookup";
+    if (entry.name == "attention_boundary_route") category = "Boundary+Route";
+    else if (entry.name == "embedding" || entry.name == "embedding_norm") category = "Embedding lookup";
     else if (entry.name == "final_rms" || entry.name.starts_with("lm_head")) category = "Final RMSNorm + Q8_0 LM-Head";
     else if (entry.name.find("greedy") != std::string::npos) category = "GPU route/token verification";
     else if (entry.name.find("moe router") != std::string::npos || entry.name == "moe_route") category = "Route";
     else if (entry.name == "moe_gate_up" || entry.name == "xmx gate and up" ||
              entry.name == "compact gate fallback" || entry.name == "split expert input") category = "Gate/Up";
-    else if (entry.name == "moe_down" || entry.name == "xmx down" ||
+    else if (entry.name.starts_with("moe_down") || entry.name == "xmx down" ||
              entry.name == "compact down fallback" || entry.name.starts_with("moe_reduce") ||
              entry.name.find("handoff") != std::string::npos) category = "Down";
     else if (entry.name.find("moe") != std::string::npos) category = "MoE other";
@@ -307,6 +308,7 @@ void print_profile(std::string_view label, const ModelProfile& profile) {
   std::cerr << "profile=" << label << " total_gpu_ms=" << profile.total_ms
             << " dispatches=" << profile.entries.size() << '\n';
   emit("Embedding lookup"); emit("Non-MoE"); emit("Route"); emit("Gate/Up"); emit("Down");
+  emit("Boundary+Route");
   emit("MoE other"); emit("Final RMSNorm + Q8_0 LM-Head"); emit("GPU route/token verification");
   const auto& non_moe = totals["Non-MoE"];
   auto substage = [&](std::string_view name, auto predicate) {
@@ -321,7 +323,7 @@ void print_profile(std::string_view label, const ModelProfile& profile) {
   substage("GQA", [](std::string_view n) { return n.find("attention") != n.npos && n.find("project") == n.npos; });
   substage("Rank-64 Loop Gates", [](std::string_view n) { return n.find("control") != n.npos || n.find("loop") != n.npos; });
   std::cerr << "profile=" << label << " unaccounted_gpu_ms="
-            << std::max(0.0, profile.total_ms - (totals["Embedding lookup"].ms + non_moe.ms +
+            << std::max(0.0, profile.total_ms - (totals["Embedding lookup"].ms + non_moe.ms + totals["Boundary+Route"].ms +
                                                  totals["Route"].ms + totals["Gate/Up"].ms + totals["Down"].ms +
                                                  totals["MoE other"].ms + totals["Final RMSNorm + Q8_0 LM-Head"].ms +
                                                  totals["GPU route/token verification"].ms)) << '\n';

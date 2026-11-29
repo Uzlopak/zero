@@ -23,6 +23,10 @@ namespace zero { bool q4k_codec_tests(); bool nvfp4_codec_tests(); bool nvfp4_gp
 namespace zero { bool run_fused_depth_tests(); bool run_fused_qkv_tests(); bool run_fused_output_tests(); bool run_fused_loop_tests(); }
 namespace zero { bool run_fused_boundary_tests(); bool run_fused_router_tests(); }
 namespace zero { bool run_fused_head_tests(); bool run_attention_projection_tests(); bool run_loop_down_tests(); }
+namespace zero { bool run_fused_moe_down_tests(); }
+namespace zero { bool run_embedding_norm_tests(); }
+namespace zero { bool run_fused_gqa_decode_tests(); }
+namespace zero { bool run_boundary_route_tests(); bool run_boundary_loop_tests(); bool run_depth_loop_tests(); }
 namespace zero { bool run_kernel_profile_tests(); }
 
 namespace {
@@ -207,6 +211,12 @@ int main(int argc, char** argv) {
     if (gate == "fused_head") return zero::run_fused_head_tests() ? 0 : 1;
     if (gate == "fused_projections") return zero::run_attention_projection_tests() ? 0 : 1;
     if (gate == "loop_down_qkv") return zero::run_loop_down_tests() ? 0 : 1;
+    if (gate == "fused_moe_down") return zero::run_fused_moe_down_tests() ? 0 : 1;
+    if (gate == "embedding_norm") return zero::run_embedding_norm_tests() ? 0 : 1;
+    if (gate == "fused_gqa_decode") return zero::run_fused_gqa_decode_tests() ? 0 : 1;
+    if (gate == "boundary_route") return zero::run_boundary_route_tests() ? 0 : 1;
+    if (gate == "boundary_loop") return zero::run_boundary_loop_tests() ? 0 : 1;
+    if (gate == "depth_loop") return zero::run_depth_loop_tests() ? 0 : 1;
     if (gate == "tokenizer") {
       if (argc == 2) return zero::run_tokenizer_tests() ? 0 : 1;
       if (argc != 4 || std::string_view(argv[2]) != "--gguf")

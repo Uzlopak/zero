@@ -602,8 +602,9 @@ bool run_model_runner_tests() {
     const auto expert_logits = expert_prefill.prefill(tokens);
     check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
     const auto& recorded = expert_prefill.recorded_graph();
-    for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "fused_moe_output",
-                               "fused_attention_proj", "loop_down_qkv"})
+    for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "inkling_moe_down_output",
+                               "fused_attention_proj", "depth_loop_down", "boundary_loop_down",
+                               "fused_boundary_route"})
       if (std::ranges::none_of(recorded.dispatches,[&](const auto& d) { return d.shader == shader; }))
         throw std::runtime_error("Model graph bypassed fused shader " + std::string(shader));
     if (std::ranges::any_of(recorded.dispatches,[](const auto& d) {
@@ -615,9 +616,20 @@ bool run_model_runner_tests() {
           return d.shader == "fused_attention_proj";
         }) != slots)
       throw std::runtime_error("Horizontal attention fusion must cover every logical block");
+    if (std::ranges::count_if(recorded.dispatches,[](const auto& d) {
+          return d.shader == "inkling_moe_down_output";
+        }) != slots || std::ranges::count_if(recorded.dispatches,[](const auto& d) {
+          return d.shader == "embedding_norm";
+        }) != 1)
+      throw std::runtime_error("Decode graph bypassed output-owner or embedding fusion");
     const auto barrier_count = std::ranges::count_if(recorded.commands,[](const auto& c) { return c.is_barrier; });
-    if (recorded.dispatches.size() >= 1050 || barrier_count >= 650)
+    // This mini-model uses the arbitrary-head-width GQA reference fallback.
+    // The real 128-wide grouped-head model removes 48 additional boundaries.
+    if (recorded.dispatches.size() >= 604 || barrier_count >= 511)
       throw std::runtime_error("48-slot fused graph exceeded the dispatch/barrier budget");
+    for (const auto* shader : {"fused_boundary_route","boundary_loop_down","depth_loop_down"})
+      if (std::ranges::count_if(recorded.dispatches,[&](const auto& d) { return d.shader==shader; })!=24)
+        throw std::runtime_error("Rank/boundary fusion must cover all 24 eligible logical blocks");
     std::cout << "PASS fused model graph dispatches=" << recorded.dispatches.size()
               << " barriers=" << barrier_count
               << '\n';

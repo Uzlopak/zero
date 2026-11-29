@@ -1,0 +1,146 @@
+#include "model_moe.hpp"
+#include "model_moe_pack.hpp"
+#include "non_moe_gpu.hpp"
+#include "q8_codec.hpp"
+#include "specialization_ids.hpp"
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <iostream>
+#include <stdexcept>
+
+namespace zero {
+namespace {
+constexpr float canary=-713.25f;
+float weight(std::span<const uint8_t> raw, size_t row, uint32_t k, uint32_t c) {
+  const auto* b=raw.data()+(row*(k/64)+c/64)*36;
+  const uint32_t within=c%64, group=within/16, scale=b[group];
+  if (scale==127) return 0.f;
+  const uint32_t e=scale>>3, m=scale&7;
+  const double s=e?std::ldexp(1.+double(m)/8,int(e)-7):std::ldexp(double(m),-9);
+  const uint8_t q=b[4+group*8+within%8];
+  const uint32_t nibble=within%16<8?q&15:q>>4;
+  const std::array<double,8> lut{0,.5,1,1.5,2,3,4,6};
+  return float(s*lut[nibble&7]*(nibble&8?-1.:1.));
+}
+uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
+               bool q8, bool packed, bool sharded, bool epilogue) {
+  constexpr uint32_t experts=8, taps=4, frames=11, guards=16;
+  const size_t row_bytes=k/64*(q8?68:36);
+  std::vector<uint8_t> raw(experts*h*row_bytes), uploaded(raw.size());
+  for (size_t b=0;b<raw.size()/(q8?34:36);++b) {
+    auto* p=raw.data()+b*(q8?34:36);
+    if (q8) {
+      const uint16_t scale=uint16_t(0x1800+b%13);
+      std::memcpy(p,&scale,2);
+      for (uint32_t i=0;i<32;++i) p[2+i]=uint8_t(int8_t(int((b*3+i*7)%23)-11));
+    } else {
+      for (uint32_t g=0;g<4;++g) p[g]=uint8_t(24+(b+g)%9);
+      for (uint32_t i=0;i<32;++i) p[4+i]=uint8_t(b*31+i*17);
+    }
+  }
+  if (q8) for (size_t b=0;b<raw.size();b+=68) {
+    std::memcpy(uploaded.data()+b,raw.data()+b,2);
+    std::memcpy(uploaded.data()+b+2,raw.data()+b+34,2);
+    std::memcpy(uploaded.data()+b+4,raw.data()+b+2,32);
+    std::memcpy(uploaded.data()+b+36,raw.data()+b+36,32);
+  } else if (packed) pack_xmx_nvfp4(raw,uploaded.data(),h,k/64,experts,false);
+  else uploaded=raw;
+  std::array<Buffer,4> weights;
+  const uint32_t shard_experts=sharded?2:experts;
+  for (uint32_t b=0;b<experts/shard_experts;++b)
+    weights[b]=kernel_upload<uint8_t>(ctx,std::span(uploaded).subspan(size_t(b)*shard_experts*h*row_bytes,
+                                                           size_t(shard_experts)*h*row_bytes));
+  std::vector<ModelMoeRoute> routes(top);
+  std::vector<float> x(size_t(top)*k), scale(experts), residual(h), conv(h*taps), initial(frames*h+guards,canary);
+  for (uint32_t e=0;e<experts;++e) scale[e]=float(int(e)-3)*.125f;
+  for (uint32_t s=0;s<top;++s) routes[s]={uint32_t((s*3+7)%experts),float(s+1)/float(top*top)};
+  for (size_t i=0;i<x.size();++i) x[i]=float(int((i*19+i/k*3)%53)-26)/61.f;
+  for (uint32_t c=0;c<h;++c) {
+    residual[c]=float(int(c%19)-9)/31.f;
+    for (uint32_t t=0;t<taps;++t) conv[c*taps+t]=float(int((c+t*7)%23)-11)/127.f;
+  }
+  for (size_t i=0;i<size_t(frames)*h;++i) initial[i]=float(int((i*13)%47)-23)/97.f;
+  auto rb=kernel_upload<ModelMoeRoute>(ctx,routes), xb=kernel_upload<float>(ctx,x), sb=kernel_upload<float>(ctx,scale);
+  auto res=kernel_upload<float>(ctx,residual), cb=kernel_upload<float>(ctx,conv);
+  auto state=kernel_upload<float>(ctx,initial), old_state=kernel_upload<float>(ctx,initial);
+  auto out=kernel_buffer(ctx,(h+guards)*4), expected=kernel_buffer(ctx,(h+guards)*4);
+  auto partials=kernel_buffer(ctx,size_t(top)*h*4);
+  auto step=kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u});
+  const uint32_t format=(q8?0x80000000u:packed?INKLING_MOE_PACKED:0u)|(sharded?shard_experts:0u);
+  const auto binding=[&](uint32_t i)->const Buffer& { return weights[i].handle()?weights[i]:weights[0]; };
+  KernelBatch old(ctx), candidate(ctx);
+  old.add("old down","inkling_moe_down",{1,h,k,experts,format},{h/8,top,1},
+      {{1,binding(0)},{2,binding(1)},{3,binding(2)},{4,binding(3)},
+       {5,partials,true},{6,xb},{9,rb},{10,step},{11,sb}});
+  if (epilogue) old.add("old reduce tail","fused_moe_output",{1,h,taps,frames,0},{(h+127)/128,1,1},
+      {{1,cb},{4,old_state,true},{5,partials},{6,res},{7,expected,true},{10,step}});
+  else old.add("old reduce","inkling_moe_reduce",{1,h,k,experts,0},{(h+127)/128,1,1},
+      {{5,partials},{7,expected,true},{10,step}});
+  const uint32_t shape=epilogue?taps|(frames<<INKLING_DOWN_EPILOGUE_SHIFT):1u;
+  candidate.add("fused down output","inkling_moe_down_output",{1,h,k,shape,format},{h/8+1,1,1},
+      {{1,binding(0)},{2,binding(1)},{3,binding(2)},{4,binding(3)},
+       {5,out,true},{6,xb},{9,rb},{10,step},{11,sb},{12,state,true},{13,res},{14,cb}});
+  const auto& d=candidate.measurements().front().diagnostics;
+  if (d.registers>64 || d.spills || d.fills || d.slm_bytes>32768)
+    throw std::runtime_error("fused down output exceeded register/spill/SLM gate");
+  std::vector<float> decoded(k), cpu(h);
+  for (uint32_t s=0;s<top;++s) for (uint32_t c=0;c<h;++c) {
+    const size_t row=size_t(routes[s].expert)*h+c;
+    if (q8) q8_decode_row(std::span(raw).subspan(row*row_bytes,row_bytes),decoded);
+    double sum=0;
+    for (uint32_t j=0;j<k;++j) sum+=double(x[size_t(s)*k+j])*(q8?decoded[j]:weight(raw,row,k,j));
+    cpu[c]+=float((float(sum)*scale[routes[s].expert])*routes[s].weight);
+  }
+  for (uint32_t past : {0u,1u,10u,11u,25u,12u}) {
+    step.data<uint32_t>()[0]=past;
+    std::fill_n(out.data<float>(),h+guards,canary);
+    std::fill_n(expected.data<float>(),h+guards,canary);
+    const std::vector<float> prior(state.data<float>(),state.data<float>()+frames*h);
+    old.run(); candidate.run();
+    if (std::memcmp(out.mapped(),expected.mapped(),out.size()) ||
+        std::memcmp(state.mapped(),old_state.mapped(),state.size()))
+      throw std::runtime_error("Down owner changed old output/state bits H="+std::to_string(h)+
+          " K="+std::to_string(k)+" packed="+std::to_string(packed)+" q8="+std::to_string(q8));
+    std::vector<float> reference=cpu;
+    if (epilogue) for (uint32_t c=0;c<h;++c) {
+      double sum=0;
+      for (uint32_t t=0;t<taps;++t) {
+        const uint32_t lag=taps-1-t;
+        const double v=lag==0?cpu[c]:lag>past?0:prior[((past-lag)%frames)*h+c];
+        sum+=v*conv[c*taps+t];
+      }
+      reference[c]=float((cpu[c]+sum)/std::sqrt(double(taps+1))+residual[c]);
+    }
+    require_kernel_accuracy("fused down independent CPU",kernel_max_error({out.data<float>(),h},reference),2e-5f);
+    for (uint32_t i=h;i<h+guards;++i)
+      if (out.data<float>()[i]!=canary) throw std::runtime_error("Down owner wrote output tail");
+  }
+  if (epilogue) {
+    step.data<uint32_t>()[1]=0;
+    std::fill_n(out.data<float>(),h+guards,canary);
+    const std::vector<float> prior(state.data<float>(),state.data<float>()+frames*h+guards);
+    candidate.run();
+    for (uint32_t c=0;c<h+guards;++c)
+      if (out.data<float>()[c]!=canary) throw std::runtime_error("Empty Down epilogue wrote output");
+    if (std::memcmp(state.mapped(),prior.data(),state.size()))
+      throw std::runtime_error("Empty Down epilogue changed history");
+  }
+  return d.registers;
+}
+}
+bool run_fused_moe_down_tests() {
+  VkDeviceContext ctx;
+  uint32_t registers=0;
+  for (bool epi : {false,true}) for (uint32_t top : {1u,3u,8u})
+    for (uint32_t mode=0;mode<6;++mode)
+      registers=std::max(registers,check(ctx,192,192,top,mode==1||mode==3,mode>=4,
+                                       mode==2||mode==3||mode==5,epi));
+  for (uint32_t k : {3584u,3648u})
+    registers=std::max(registers,check(ctx,64,k,3,false,true,false,true));
+  registers=std::max(registers,check(ctx,2304,1152,8,false,true,false,true));
+  std::cout<<"PASS fused Down owner: exact old bits/state, independent CPU, raw/packed/sharded NVFP4/Q8, ring rewind; max GRFs="<<registers<<'\n';
+  return true;
+}
+}
