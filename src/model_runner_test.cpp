@@ -596,6 +596,11 @@ bool run_model_runner_tests() {
   try {
     const auto file = open_fixture();
     const auto baseline = check_forward(file);
+    ModelRunner expert_prefill(file, context, ModelRunner::Speculation::disabled,
+                    INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, 0, true);
+    const auto expert_logits = expert_prefill.prefill(tokens);
+    check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
+    std::cout << "PASS model_runner expert-prefill parity\n";
     check_full_prefill(file, baseline);
     check_partial_prefill(file, baseline);
     std::cout << "PASS model_runner prefill full and partial chunks\n";

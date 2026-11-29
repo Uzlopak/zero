@@ -18,7 +18,7 @@ Buffer zeroed(VkDeviceContext& ctx, size_t count) {
 uint32_t kv_capacity(const ModelConfig& c, uint32_t physical, uint32_t positions) {
   // Keep the oldest key a rejected eight-row write could still need.
   return c.attention[physical].sliding
-      ? uint32_t(std::min<uint64_t>(positions, uint64_t(c.window) + INKLING_PREFILL_BATCH - 1))
+      ? uint32_t(std::min<uint64_t>(positions, uint64_t(c.window) + INKLING_EXPERT_PREFILL_BATCH - 1))
       : positions;
 }
 
@@ -37,10 +37,10 @@ ModelState::ModelState(VkDeviceContext& ctx, const ModelConfig& c, uint32_t phys
                        kv_capacity(c, physical, positions))),
       values(zeroed(ctx,keys.size() / sizeof(float))),
       position(kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions))),
-      convolution{zeroed(ctx,size_t(c.taps - 1 + INKLING_PREFILL_BATCH) *
+      convolution{zeroed(ctx,size_t(c.taps - 1 + INKLING_EXPERT_PREFILL_BATCH) *
                              c.attention[physical].kv_heads * c.attention[physical].dim),
                   zeroed(ctx,convolution[0].size() / sizeof(float)),
-                  zeroed(ctx,size_t(c.taps - 1 + INKLING_PREFILL_BATCH) * c.hidden),
+                  zeroed(ctx,size_t(c.taps - 1 + INKLING_EXPERT_PREFILL_BATCH) * c.hidden),
                   zeroed(ctx,convolution[2].size() / sizeof(float))} {}
 
 ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,

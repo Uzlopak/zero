@@ -11,10 +11,11 @@ namespace zero {
 namespace {
 struct alignas(16) ModelStep {
   uint32_t past, count, greedy_row, reserved;
-  std::array<uint32_t, INKLING_PREFILL_BATCH> ids;
-  std::array<float, INKLING_PREFILL_BATCH> tau;
+  std::array<uint32_t, INKLING_EXPERT_PREFILL_BATCH> ids;
+  std::array<float, INKLING_EXPERT_PREFILL_BATCH> tau;
 };
-static_assert(offsetof(ModelStep,ids) == 16 && offsetof(ModelStep,tau) == 48);
+static_assert(offsetof(ModelStep,ids) == 16 && offsetof(ModelStep,tau) == 272);
+static_assert(sizeof(ModelStep) == 16 + 2 * INKLING_EXPERT_PREFILL_BATCH * sizeof(uint32_t));
 }
 struct ModelRunner::Impl {
   using Bank = std::vector<const Buffer*>;
@@ -53,6 +54,7 @@ struct ModelRunner::Impl {
   uint32_t greedy_vocab;
   uint32_t target_greedy_row = 0, draft_greedy_row = 0;
   std::function<void()> submit_callback;
+  bool expert_prefill = false;
   bool profile_enabled = false;
   ModelProfile profile_data;
   uint32_t past = 0, max_positions;
@@ -60,7 +62,8 @@ struct ModelRunner::Impl {
   std::optional<uint32_t> target_rewind_floor;
   uint64_t routed = 0;
 
-  Impl(const GgufFile&, uint32_t, Speculation, uint32_t verification_width, DraftRouting, uint32_t greedy_vocab);
+  Impl(const GgufFile&, uint32_t, Speculation, uint32_t verification_width, DraftRouting,
+       uint32_t greedy_vocab, bool expert_prefill);
   const Buffer& record_block(Graph&, uint32_t physical, uint32_t slot, const Buffer& input,
                              Bank& blocks, const Buffer* message);
   const Buffer& record_control(ModelGpu&, std::string_view prefix, const Buffer& input,
@@ -76,15 +79,16 @@ struct ModelRunner::Impl {
 };
 
 ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation speculation,
-                       uint32_t verification_width, DraftRouting draft_routing, uint32_t visible_vocab)
+                       uint32_t verification_width, DraftRouting draft_routing, uint32_t visible_vocab,
+                       bool expert_prefill_)
     : config(file), weights(context,file),
       moe_spec{config.hidden,config.intermediate,config.experts,config.top,
                config.situ_beta,config.situ_linear_beta,config.route_scale},
       step(kernel_buffer(context,sizeof(ModelStep))),
       route_error(kernel_buffer(context,sizeof(uint32_t))),
-      target_ids(kernel_buffer(context, INKLING_PREFILL_BATCH * sizeof(int32_t))),
+      target_ids(kernel_buffer(context, INKLING_EXPERT_PREFILL_BATCH * sizeof(int32_t))),
       draft_ids(kernel_buffer(context,sizeof(int32_t))),
-      greedy_vocab(visible_vocab), max_positions(positions) {
+      greedy_vocab(visible_vocab), expert_prefill(expert_prefill_), max_positions(positions) {
   if (!positions || positions > config.context) throw std::invalid_argument("Invalid model context length");
   if (verification_width != INKLING_SMALL_VERIFY_BATCH && verification_width != INKLING_PREFILL_BATCH)
     throw std::invalid_argument("Inkling verification width must be four or eight");
@@ -120,7 +124,8 @@ ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation sp
   const bool batched = speculation == Speculation::batched || speculation == Speculation::ngram;
   const bool small_batch = batched && verification_width == INKLING_SMALL_VERIFY_BATCH;
   if (max_positions > 1 || batched) {
-    prompt = std::make_unique<Graph>(context,config,moe_spec,step,INKLING_PREFILL_BATCH,states,
+      prompt = std::make_unique<Graph>(context,config,moe_spec,step,
+          expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH,states,
                                     false,batched && !small_batch);
     record(*prompt);
   }
@@ -343,8 +348,9 @@ std::span<const float> ModelRunner::Impl::prefill(std::span<const uint32_t> toke
   validate(tokens, past);
   target_rewind_floor.reset();
   std::span<const float> logits;
+  const size_t chunk = expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH;
   while (!tokens.empty()) {
-    const auto n = std::min<size_t>(tokens.size(),INKLING_PREFILL_BATCH);
+    const auto n = std::min<size_t>(tokens.size(),chunk);
     auto& graph = n == 1 ? *decode : *prompt;
     logits = advance(graph,tokens.first(n),need_logits && n == tokens.size());
     if (graph.all_logits && !logits.empty())
@@ -364,8 +370,10 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
 }
 
 ModelRunner::ModelRunner(const GgufFile& file, uint32_t max_positions, Speculation speculation,
-                         uint32_t verification_width, DraftRouting draft_routing, uint32_t greedy_vocab)
-    : impl_(std::make_unique<Impl>(file,max_positions,speculation,verification_width,draft_routing,greedy_vocab)) {}
+                         uint32_t verification_width, DraftRouting draft_routing, uint32_t greedy_vocab,
+                         bool expert_prefill)
+    : impl_(std::make_unique<Impl>(file,max_positions,speculation,verification_width,draft_routing,
+                                   greedy_vocab,expert_prefill)) {}
 ModelRunner::~ModelRunner() = default;
 std::span<const float> ModelRunner::forward(uint32_t token, bool logits) {
   const std::span<const uint32_t> ids(&token,1);

@@ -12,8 +12,8 @@ namespace {
 constexpr uint32_t kExpertLimit = 512;  // 16 lanes with a 32-bit selected mask per lane.
 constexpr uint32_t kProjectionRows = 8;
 constexpr uint32_t kReduceWidth = 128;
-constexpr uint32_t kMaxBatch = INKLING_PREFILL_BATCH;
-constexpr uint32_t kStepWords = 20;
+constexpr uint32_t kMaxBatch = INKLING_EXPERT_PREFILL_BATCH;
+constexpr uint32_t kStepWords = 4 + 2 * INKLING_EXPERT_PREFILL_BATCH;
 constexpr uint32_t kQ8Format = 1u << 31;  // Matches inkling_moe.glsl.
 constexpr auto kIndirectUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 static_assert(sizeof(ModelMoeRoute) == 8 && offsetof(ModelMoeRoute, weight) == 4);
@@ -147,7 +147,9 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
   if (s.hidden != t.hidden || s.intermediate != t.intermediate ||
       s.experts != t.experts || input.size() < input_bytes || output.size() < input_bytes)
     throw std::invalid_argument("Inkling MoE input, output or scratch shape mismatch");
-  if (scratch.batch_ > 1 && step && (!step->handle() || step->size() < kStepWords * sizeof(uint32_t)))
+  // Existing M<=8 callers only need the four-word header. The runner's M=64
+  // prompt graph supplies the expanded token and tau payload.
+  if (scratch.batch_ > 1 && step && (!step->handle() || step->size() < 20u * sizeof(uint32_t)))
     throw std::invalid_argument("Inkling MoE step buffer is too small");
   if (route_error && route_error->size() < sizeof(uint32_t))
     throw std::invalid_argument("Inkling MoE route error buffer is too small");

@@ -462,6 +462,14 @@ statistics before selecting a default. Measure submit, fence management,
 step writes, route validation, suffix lookup, and history updates separately
 from the fence wait. Report thread CPU time and GPU timestamps independently.
 
+## Step 24 — Expert-prefill graph
+
+`--expert-prefill` enables a separate 64-row prompt graph. The mode keeps the
+decode graphs unchanged, expands the prompt step payload, uses a 64-row
+ShortConv/GQA ring, and fixes compact MoE token bucketing with a two-word
+64-token mask. Its public name describes the execution mode rather than the
+implementation batch size. The existing M=1..8 path remains the default.
+
 ## Step 22B — Active GQA bound
 
 The verified greedy N-gram path submits a non-empty proposal in one target

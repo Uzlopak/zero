@@ -198,6 +198,7 @@ struct Options {
   Drafter drafter = Drafter::none;
   bool trace_ids = false;
   bool profile_e2e = false;
+  bool expert_prefill = false;
 };
 
 template <typename Number>
@@ -214,6 +215,7 @@ Options parse_options(int argc, char** argv) {
   std::optional<Drafter> drafter;
   bool trace_ids = false;
   bool profile_e2e = false;
+  bool expert_prefill = false;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--trace-token-ids") {
@@ -224,6 +226,11 @@ Options parse_options(int argc, char** argv) {
     if (flag == "--profile-e2e") {
       if (profile_e2e) throw std::invalid_argument("duplicate --profile-e2e");
       profile_e2e = true;
+      continue;
+    }
+    if (flag == "--expert-prefill") {
+      if (expert_prefill) throw std::invalid_argument("duplicate --expert-prefill");
+      expert_prefill = true;
       continue;
     }
     if (flag == "--speculative" || flag == "--ngram-draft" ||
@@ -255,6 +262,7 @@ Options parse_options(int argc, char** argv) {
   options.drafter = drafter.value_or(options.top_p || options.max_tokens == 1 ? Drafter::none : Drafter::ngram);
   options.trace_ids = trace_ids;
   options.profile_e2e = profile_e2e;
+  options.expert_prefill = expert_prefill;
   if (draft && options.drafter == Drafter::none)
     throw std::invalid_argument("--draft-tokens requires a draft mode");
   if (options.drafter != Drafter::none) {
@@ -341,7 +349,7 @@ int generate(const Options& options) {
                    ? INKLING_SMALL_VERIFY_BATCH : INKLING_PREFILL_BATCH;
   ModelRunner runner(file, static_cast<uint32_t>(positions), speculation, width,
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
-                     options.top_p ? 0u : uint32_t(tokenizer.size()));
+                     options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill);
   runner.enable_profile(options.profile_e2e);
   if (options.draft_tokens) runner.warmup(prompt_ids.front());
   const auto prefill_start = Clock::now();
@@ -467,7 +475,8 @@ int generate(const Options& options) {
     print_profile("decode", runner.profile());
     std::cerr << "profile=prompt prompt_tokens=" << prompt.size()
               << " prefill_ms=" << Milliseconds(prefill_end - prefill_start).count()
-              << " prefill_batch=" << (prompt.size() > 1 ? INKLING_PREFILL_BATCH : 1)
+              << " prefill_batch=" << (prompt.size() > 1 ?
+                  (options.expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH) : 1)
               << " prefill_tok_per_sec=" << rate(prompt.size(), prefill_end - prefill_start) << '\n';
     if (options.draft_tokens) {
       std::cerr << "profile=ngram accepted_histogram_0_1_2_3=" << accepted_hist[0] << ','

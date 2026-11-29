@@ -56,7 +56,11 @@ const uint SLICES = (ATTENTION_WIDTH + SLICE_WIDTH - 1u) / SLICE_WIDTH;
 shared vec2 partial_stats[SUBGROUPS];
 shared float partial_value[SUBGROUPS][ATTENTION_WIDTH];
 
+#ifdef INKLING_EXPERT_PREFILL
+const uint CONV_RING_FRAMES = TAPS_OR_Q_HEADS - 1u + INKLING_EXPERT_PREFILL_BATCH;
+#else
 const uint CONV_RING_FRAMES = TAPS_OR_Q_HEADS - 1u + INKLING_PREFILL_BATCH;
+#endif
 
 float conv_input(uint frame, uint channel, uint step_start) {
     const uint history = TAPS_OR_Q_HEADS - 1u;

@@ -34,7 +34,7 @@ class ModelRunner {
   enum class DraftRouting { top_two, full };
   ModelRunner(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled,
               uint32_t verification_width = INKLING_PREFILL_BATCH, DraftRouting = DraftRouting::top_two,
-              uint32_t greedy_vocab = 0);
+              uint32_t greedy_vocab = 0, bool expert_prefill = false);
   ~ModelRunner();
   std::span<const float> forward(uint32_t token, bool logits = true);
   // Updates the same state as forward, in prompt chunks of up to eight.

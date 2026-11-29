@@ -37,18 +37,25 @@ void main() {
     barrier();
 
     for (uint expert = lane; expert < EXPERTS; expert += gl_WorkGroupSize.x) {
-        uint present = 0u;
+        uint present_lo = 0u;
+        uint present_hi = 0u;
         [[dont_unroll]] for (uint token = 0u; token < rows; ++token)
-            if (token_slots[token * EXPERTS + expert] != NO_SLOT) present |= 1u << token;
-        if (present != 0u) {
+            if (token_slots[token * EXPERTS + expert] != NO_SLOT) {
+                if (token < 32u) present_lo |= 1u << token;
+                else present_hi |= 1u << (token - 32u);
+            }
+        if (present_lo != 0u || present_hi != 0u) {
             uint base = atomicAdd(job_count, 1u) * MOE_JOB_WORDS;
             compact.jobs[base] = expert;
-            compact.jobs[base + 1u] = uint(bitCount(present));
+            compact.jobs[base + 1u] = uint(bitCount(present_lo) + bitCount(present_hi));
             uint offset = base + 2u;
-            for (uint n = 0u; n < BATCH_M && present != 0u; ++n) {
-                uint token = uint(findLSB(present));
+            for (uint n = 0u; n < BATCH_M && (present_lo != 0u || present_hi != 0u); ++n) {
+                bool high = present_lo == 0u;
+                uint bit = uint(findLSB(high ? present_hi : present_lo));
+                uint token = high ? bit + 32u : bit;
                 compact.jobs[offset++] = (token << 16u) | token_slots[token * EXPERTS + expert];
-                present &= present - 1u;
+                if (high) present_hi &= present_hi - 1u;
+                else present_lo &= present_lo - 1u;
             }
         }
     }

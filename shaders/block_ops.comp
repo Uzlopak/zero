@@ -19,7 +19,7 @@ layout(std430, binding = 4) readonly buffer DepthInput2 { float depth_input2[]; 
 layout(std430, binding = 5) readonly buffer DepthInput3 { float depth_input3[]; };
 layout(std430, binding = 6) readonly buffer DepthInput4 { float depth_input4[]; };
 // Shared model step: position, active rows, padded token IDs, and NoPE scales.
-layout(std430, binding = 10) readonly buffer Step { uvec4 step; uvec4 ids[2]; vec4 tau[2]; };
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; uvec4 ids[16]; vec4 tau[16]; };
 
 shared float partial[8];
 shared float depth_weight[64];

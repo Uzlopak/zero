@@ -83,6 +83,12 @@ if(GLSLC)
       DEPENDS shaders/${kernel}.comp src/specialization_ids.hpp ${kernel_includes})
     list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv)
   endforeach()
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_EXPERT_PREFILL
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shortconv_gqa.comp -o ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv
+    DEPENDS shaders/shortconv_gqa.comp shaders/gqa_grouped.glsl src/specialization_ids.hpp)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv)
   foreach(projection IN ITEMS gate down)
     set(xmx_define)
     if(projection STREQUAL "gate")
