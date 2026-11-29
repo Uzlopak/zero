@@ -1,0 +1,113 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// Shared with the host specialization entries in src/vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint DIM = 128u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint QHEADS = 6u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint KVHEADS = 2u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint REL = 32u;
+layout(std430,binding=0) readonly restrict buffer Q { float q[]; };
+layout(std430,binding=1) readonly restrict buffer K { float k[]; };
+layout(std430,binding=2) readonly restrict buffer V { float v[]; };
+layout(std430,binding=3) readonly restrict buffer R { float r[]; };
+layout(std430,binding=4) restrict buffer KState { float ks[]; };
+layout(std430,binding=5) restrict buffer VState { float vs[]; };
+layout(std430,binding=6) writeonly restrict buffer QOut { float qo[]; };
+layout(std430,binding=7) writeonly restrict buffer KOut { float ko[]; };
+layout(std430,binding=8) writeonly restrict buffer VOut { float vo[]; };
+layout(std430,binding=9) writeonly restrict buffer ROut { float ro[]; };
+layout(std430,binding=10) readonly restrict buffer Step { uvec4 step; uvec4 ids[16]; vec4 tau[16]; };
+layout(std430,binding=11) readonly restrict buffer KDynamic { float kd[]; };
+layout(std430,binding=12) readonly restrict buffer VDynamic { float vd[]; };
+// Header: taps, dynamic K/V flags, position scaling, epsilon, Q/R thresholds, padding.
+// Followed by K taps, V taps, Q clip weights and relative clip weights (float units).
+layout(std430,binding=13) readonly restrict buffer Static { uint p[]; };
+shared float partial[8];
+shared float values[DIM+REL];
+float param(uint i) { return uintBitsToFloat(p[i]); }
+uint frames() { return p[0]-1u + (BATCH == INKLING_EXPERT_PREFILL_BATCH ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH); }
+float source(bool key, uint frame, uint channel) {
+    const uint history=p[0]-1u;
+    if (frame < history) {
+        const uint lag=history-frame;
+        if (lag>step.x) return 0.0;
+        const uint index=((step.x-lag)%frames())*(KVHEADS*DIM)+channel;
+        return key ? ks[index] : vs[index];
+    }
+    const uint index=(frame-history)*(KVHEADS*DIM)+channel;
+    return key ? k[index] : v[index];
+}
+float convolution(bool key, uint token, uint channel) {
+    const uint taps=p[0];
+    const uint offset=8u+(key?0u:KVHEADS*DIM*taps)+channel*taps;
+    float sum=0.0;
+    [[dont_unroll]] for (uint tap=0u; tap<taps; ++tap)
+        sum=fma(source(key,token+tap,channel),param(offset+tap),sum);
+    const bool dynamic=p[key?1u:2u]!=0u;
+    if (dynamic) {
+        const uint base=(token*KVHEADS+channel/DIM)*taps;
+        [[dont_unroll]] for (uint lag=0u; lag<taps; ++lag)
+            sum=fma(source(key,token+taps-1u-lag,channel),key?kd[base+lag]:vd[base+lag],sum);
+    }
+    const uint index=token*(KVHEADS*DIM)+channel;
+    return ((key?k[index]:v[index])+sum)*inversesqrt(float(taps*(dynamic?2u:1u)+1u));
+}
+void main() {
+    const uint lane=gl_LocalInvocationID.x;
+    const uint group=gl_WorkGroupID.x;
+    const uint kind=group<QHEADS?0u:group<QHEADS+KVHEADS?1u:group<QHEADS+2u*KVHEADS?2u:3u;
+    const uint head=group-(kind==0u?0u:kind==1u?QHEADS:kind==2u?QHEADS+KVHEADS:QHEADS+2u*KVHEADS);
+    const uint width=kind==3u?REL:DIM;
+    const uint heads=(kind==1u || kind==2u)?KVHEADS:QHEADS;
+    const uint weights=8u+2u*KVHEADS*DIM*p[0]+(kind==3u?QHEADS*DIM:0u);
+    const uint active_tokens=min(step.y,BATCH);
+    // One workgroup owns a complete head. Every active output reads the old
+    // ring before this workgroup appends; no other workgroup accesses its channels.
+    [[dont_unroll]] for (uint token=0u; token<active_tokens; ++token) {
+        float sum=0.0;
+        for (uint i=lane; i<width; i+=128u) {
+            const uint index=(token*heads+head)*width+i;
+            float value;
+            if (kind==0u) value=q[index]*param(weights+head*width+i);
+            else if (kind==3u) value=r[index]*param(weights+head*width+i);
+            else value=convolution(kind==1u,token,head*DIM+i);
+            values[i]=value;
+            sum=fma(value,value,sum);
+        }
+        // Match block_ops: SIMD16 subgroup sums, then all eight partials in
+        // increasing order. Retain the FP32 rounding at the convolution output.
+        sum=subgroupAdd(sum);
+        if (gl_SubgroupInvocationID==0u) partial[gl_SubgroupID]=sum;
+        barrier();
+        precise float total=0.0;
+        for (uint i=0u; i<8u; ++i) total+=partial[i];
+        float scale;
+        if (kind==2u) scale=inversesqrt(total/float(width)+param(4u));
+        else {
+            const float threshold=param(kind==3u?6u:5u);
+            const float position=(kind==0u || kind==3u) && p[3]!=0u?tau[token/4u][token&3u]:1.0;
+            scale=threshold*position/max(sqrt(total),threshold);
+        }
+        for (uint i=lane; i<width; i+=128u) {
+            const uint index=(token*heads+head)*width+i;
+            const float value=values[i]*scale;
+            if (kind==0u) qo[index]=value;
+            else if (kind==1u) ko[index]=value;
+            else if (kind==2u) vo[index]=value;
+            else ro[index]=value;
+        }
+        barrier();
+    }
+    if (kind==1u || kind==2u) {
+        for (uint token=0u; token<active_tokens; ++token) for (uint i=lane; i<DIM; i+=128u) {
+            const uint channel=head*DIM+i;
+            const uint dst=((step.x+token)%frames())*(KVHEADS*DIM)+channel;
+            const uint src=token*(KVHEADS*DIM)+channel;
+            if (kind==1u) ks[dst]=k[src]; else vs[dst]=v[src];
+        }
+    }
+}

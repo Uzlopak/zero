@@ -1,0 +1,166 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+
+layout(local_size_x = 128) in;
+// Same five specialization macros as the host map in src/vk_pipeline.cpp.
+layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS = 4u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint SOURCES = 1u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint FORMAT = 0u;
+const bool RMS = (FORMAT & 1u) != 0u, ADD_RESIDUAL = (FORMAT & 2u) != 0u;
+layout(std430,binding=0) readonly buffer Source0 { float x0[]; };
+layout(std430,binding=1) readonly buffer Source1 { float x1[]; };
+layout(std430,binding=2) readonly buffer Source2 { float x2[]; };
+layout(std430,binding=3) readonly buffer Source3 { float x3[]; };
+layout(std430,binding=4) readonly buffer Source4 { float x4[]; };
+layout(std430,binding=5) readonly buffer Queries { float query[]; };
+layout(std430,binding=5) readonly buffer QueryQuads { vec4 query4[]; };
+layout(std430,binding=6) readonly buffer Norm { float norm[]; };
+layout(std430,binding=7) writeonly buffer Mixed { float mixed[]; };
+// p[0..3]: source RMS epsilon, output RMS epsilon, tap count, ring frames.
+layout(std430,binding=8) readonly buffer Parameters { float p[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+layout(std430,binding=11) readonly buffer Projected { float projected[]; };
+layout(std430,binding=12) readonly buffer ConvTaps { float weights[]; };
+layout(std430,binding=13) buffer State { float state[]; };
+layout(std430,binding=14) writeonly buffer ResidualOutput { float residual_out[]; };
+layout(std430,binding=15) readonly buffer InputResidual { float input_residual[]; };
+
+shared float current[WIDTH], scratch[WIDTH], partial[8];
+shared float inverse[SOURCES], score[SOURCES], probability[SOURCES];
+
+void convolve(uint token, uint lane) {
+    const uint frames = uint(p[3]);
+    const float scale = inversesqrt(float(TAPS + 1u));
+    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 128u) {
+        float sum = 0.0;
+        [[dont_unroll]] for (uint tap = 0u; tap < TAPS; ++tap) {
+            uint frame = token + tap;
+            float v;
+            if (frame < TAPS - 1u) {
+                uint lag = TAPS - 1u - frame;
+                v = lag > step.x ? 0.0 : state[((step.x-lag)%frames)*WIDTH+c];
+            } else v = projected[(frame-(TAPS-1u))*WIDTH+c];
+            sum = fma(v,weights[c*TAPS+tap],sum);
+        }
+        uint i = token*WIDTH+c;
+        // These FP32 edges replace ShortConv's stored output and the separate
+        // block_ops residual add. Keep their rounding before depth normalization.
+        precise float conv = (projected[i]+sum)*scale;
+        precise float value = conv;
+        if (ADD_RESIDUAL) value = input_residual[i]+conv;
+        current[c] = value;
+    }
+    barrier();
+}
+float source(uint s, uint c) {
+    if (s+1u == SOURCES) return current[c];
+    uint i = gl_WorkGroupID.x*WIDTH+c;
+    if (s == 0u) return x0[i];
+    if (s == 1u) return x1[i];
+    if (s == 2u) return x2[i];
+    if (s == 3u) return x3[i];
+    return x4[i];
+}
+#include "fused_source_rms.glsl"
+
+float rms_scale(float sum, float epsilon) {
+    sum = subgroupAdd(sum);
+    if (subgroupElect()) partial[gl_SubgroupID] = sum;
+    barrier();
+    // block_ops: 128 strided FMAs, SIMD16 add, eight sequential WG partials.
+    float total = 0.0;
+    for (uint s = 0u; s < 8u; ++s) total += partial[s];
+    return inversesqrt(total/float(WIDTH)+epsilon);
+}
+float projection(uint s, float inv) {
+    float sum = 0.0;
+    uint lane = gl_SubgroupInvocationID;
+    if (WIDTH%4u == 0u) {
+        // Identical vec4 dot and SIMD16 lane stride to dense_proj/fused_depth.
+        [[dont_unroll]] for (uint q = lane; q < WIDTH/4u; q += 16u) {
+            // Match the old normalized SSBO's FP32 storage edge before dot;
+            // only the source multiplication is precise, not the dot's tree.
+            precise vec4 x = vec4(source(s,4u*q),source(s,4u*q+1u),
+                                 source(s,4u*q+2u),source(s,4u*q+3u))*inv;
+            sum += dot(x,query4[q]);
+        }
+    } else {
+        [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 16u) {
+            precise float x = source(s,c)*inv;
+            sum = fma(x,query[c],sum);
+        }
+    }
+    return subgroupAdd(sum);
+}
+float depth(uint lane) {
+    // All 128 lanes prepare every source after convolve publishes current.
+    // The helper writes distinct source_partials[s][subgroup] slots and has
+    // one WG barrier after all sources, preserving the old strided FMA chains.
+    source_rms_prepare();
+    if (gl_SubgroupID < SOURCES) {
+        // One SIMD16 subgroup per source sums its eight partials in old order
+        // and projects the precisely rounded normalized values directly.
+        uint s = gl_SubgroupID;
+        float inv = source_rms_finish(s,p[0]);
+        float value = projection(s,inv);
+        if (gl_SubgroupInvocationID == 0u) {
+            inverse[s] = inv;
+            score[s] = value;
+        }
+    }
+    // Publish every source's inverse and score before lane zero's softmax.
+    barrier();
+    if (lane == 0u) {
+        float peak = score[0];
+        for (uint s = 1u; s < SOURCES; ++s) peak = max(peak,score[s]);
+        float sum = 0.0;
+        const float scale = inversesqrt(float(WIDTH));
+        [[dont_unroll]] for (uint s = 0u; s < SOURCES; ++s) {
+            probability[s] = exp((score[s]-peak)*scale);
+            sum += probability[s];
+        }
+        for (uint s = 0u; s < SOURCES; ++s) probability[s] /= sum;
+    }
+    barrier();
+    float squares = 0.0;
+    // Keep each channel's source-ordered FMAs in a register, rounding each
+    // normalized source before mixing. The square chain retains the old
+    // strided-128 channel order without rereading the stored mixed values.
+    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 128u) {
+        float value = 0.0;
+        [[dont_unroll]] for (uint s = 0u; s < SOURCES; ++s) {
+            precise float normalized = source(s,c)*inverse[s];
+            value = fma(normalized,probability[s],value);
+        }
+        scratch[c] = value;
+        if (RMS) squares = fma(value,value,squares);
+    }
+    return squares;
+}
+void main() {
+    uint token = gl_WorkGroupID.x, lane = gl_LocalInvocationID.x;
+    // Uniform abort before any barrier; inactive rows leave outputs/ring intact.
+    if (token >= M || token >= step.y) return;
+    convolve(token,lane);
+    float squares = depth(lane);
+    float inv = 1.0;
+    if (RMS) inv = rms_scale(squares,p[1]);
+    // All external writes occur here. With frames >= M+TAPS-1, current-batch
+    // slots are disjoint from every WG's old-history reads, even across wrap.
+    // Current-batch taps read Projected, never State: no inter-WG synchronization.
+    uint slot = (step.x+token)%uint(p[3]);
+    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 128u) {
+        uint i = token*WIDTH+c;
+        float v = scratch[c];
+        if (RMS) v *= norm[c];
+        mixed[i] = v*inv;
+        residual_out[i] = current[c];
+        state[slot*WIDTH+c] = projected[i];
+    }
+}

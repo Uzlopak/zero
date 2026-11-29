@@ -284,11 +284,13 @@ void print_profile(std::string_view label, const ModelProfile& profile) {
   for (const auto& entry : profile.entries) {
     std::string category = "Non-MoE";
     if (entry.name == "embedding") category = "Embedding lookup";
-    else if (entry.name == "final_rms" || entry.name == "lm_head") category = "Final RMSNorm + Q8_0 LM-Head";
+    else if (entry.name == "final_rms" || entry.name.starts_with("lm_head")) category = "Final RMSNorm + Q8_0 LM-Head";
     else if (entry.name.find("greedy") != std::string::npos) category = "GPU route/token verification";
     else if (entry.name.find("moe router") != std::string::npos || entry.name == "moe_route") category = "Route";
-    else if (entry.name.find("gate") != std::string::npos) category = "Gate/Up";
-    else if (entry.name.find("down") != std::string::npos || entry.name == "moe_reduce" ||
+    else if (entry.name == "moe_gate_up" || entry.name == "xmx gate and up" ||
+             entry.name == "compact gate fallback" || entry.name == "split expert input") category = "Gate/Up";
+    else if (entry.name == "moe_down" || entry.name == "xmx down" ||
+             entry.name == "compact down fallback" || entry.name.starts_with("moe_reduce") ||
              entry.name.find("handoff") != std::string::npos) category = "Down";
     else if (entry.name.find("moe") != std::string::npos) category = "MoE other";
     auto& total = totals[category];

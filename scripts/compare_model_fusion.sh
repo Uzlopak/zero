@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Matched real-model greedy runs; also a Xe-Forge external benchmark adapter.
+set -euo pipefail
+baseline= trial= model= prompt_file= logs= max_tokens= profile=0 trial_first=0
+usage() {
+  echo 'usage: compare_model_fusion.sh --baseline DIR --trial DIR --gguf FILE --prompt-file FILE --max-tokens N --logs DIR [--profile] [--trial-first]' >&2
+  exit 2
+}
+while (($#)); do
+  case $1 in
+    --profile) profile=1; shift ;;
+    --trial-first) trial_first=1; shift ;;
+    --baseline|--trial|--gguf|--prompt-file|--max-tokens|--logs)
+      (($# >= 2)) || usage
+      case $1 in
+        --baseline) baseline=$2 ;; --trial) trial=$2 ;; --gguf) model=$2 ;;
+        --prompt-file) prompt_file=$2 ;; --max-tokens) max_tokens=$2 ;; --logs) logs=$2 ;;
+      esac
+      shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ -n $baseline && -n $trial && -f $model && -f $prompt_file && -n $logs && $max_tokens =~ ^[1-9][0-9]*$ ]] || usage
+baseline=$(realpath -- "$baseline")
+trial=$(realpath -- "$trial")
+model=$(realpath -- "$model")
+prompt=$(cat -- "$prompt_file")
+mkdir -p -- "$logs"
+logs=$(realpath -- "$logs")
+fail() {
+  echo "$*; logs: $logs" >&2
+  printf 'CORRECTNESS: fail\nVERDICT: FAILED_NATIVE_GATE\nDONE\n'
+  exit 1
+}
+metric() {
+  awk -v key="$2" '/^load_ms=/ {for(i=1;i<=NF;i++) {split($i,v,"="); if(v[1]==key) {print v[2]; exit}}}' "$1"
+}
+run_arm() {
+  local label=$1 arm=$2 binary
+  binary=$arm/build/megakernel_bench
+  [[ -x $binary ]] || fail "missing $label executable"
+  local -a command=("$binary" --gguf "$model" --prompt "$prompt" --max-tokens "$max_tokens"
+                    --ngram-draft --draft-tokens 3 --trace-token-ids)
+  if ((profile)); then command+=(--profile-e2e); fi
+  {
+    printf 'cwd=%s\ncommand=' "$arm"
+    printf '%q ' "${command[@]}"
+    printf '\n'
+    sha256sum -- "$binary" "$arm"/build/*.spv
+  } > "$logs/$label.manifest"
+  if ! (cd -- "$arm" && "${command[@]}") > "$logs/$label.txt" 2> "$logs/$label.log"; then
+    fail "$label execution failed"
+  fi
+  awk '/^token_id=[0-9]+$/ {print substr($0,10)}' "$logs/$label.log" > "$logs/$label.ids"
+  local count generated
+  count=$(wc -l < "$logs/$label.ids")
+  generated=$(metric "$logs/$label.log" generated_tokens)
+  [[ $count -gt 0 && $generated == "$count" ]] || fail "$label token trace length mismatch"
+}
+if ((trial_first)); then run_arm trial "$trial"; run_arm baseline "$baseline"
+else run_arm baseline "$baseline"; run_arm trial "$trial"; fi
+cmp -s -- "$logs/baseline.ids" "$logs/trial.ids" || fail 'greedy token-ID parity failed'
+cmp -s -- "$logs/baseline.txt" "$logs/trial.txt" || fail 'output-byte parity failed'
+b_rate=$(metric "$logs/baseline.log" decode_tok_per_sec)
+t_rate=$(metric "$logs/trial.log" decode_tok_per_sec)
+[[ $b_rate =~ ^[0-9]+([.][0-9]+)?$ && $t_rate =~ ^[0-9]+([.][0-9]+)?$ ]] || fail 'missing decode timing'
+awk -v b="$b_rate" -v t="$t_rate" -v profile="$profile" '
+  BEGIN {
+    if(b<=0 || t<=0) {print "CORRECTNESS: fail\nVERDICT: FAILED_TIMING\nDONE"; exit 1}
+    print "CORRECTNESS: pass"
+    printf "BASELINE_US: %.6f\nTRIAL_US: %.6f\n",1e6/b,1e6/t
+    print "TIMER: end-to-end decode per token; identical prompt, warmup and greedy IDs"
+    if(profile) print "SCOPE: instrumented command buffer; separate from normal throughput"
+    ratio=t/b
+    if(ratio>1.02) printf "SPEEDUP: %.6f\nVERDICT: FASTER\n",ratio
+    else if(ratio<1/1.02) printf "SPEEDUP: %.6f\nVERDICT: SLOWER\n",ratio
+    else print "VERDICT: INDISTINGUISHABLE"
+    print "DONE"
+  }'

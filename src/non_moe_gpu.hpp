@@ -55,6 +55,7 @@ class KernelBatch {
   void run_prefix(const std::function<void()>& on_submitted = {});
   size_t compute_barriers() const { return compute_barriers_; }
   struct Times {
+    // Per-dispatch arrays use registration IDs, even when replay is reordered.
     std::vector<double> dispatch_ms;
     std::vector<double> dispatch_start_ms;
     double total_ms = 0.0;
@@ -80,6 +81,7 @@ class KernelBatch {
   std::vector<std::unique_ptr<Program>> programs_;
   std::vector<Dispatch> dispatches_;
   std::vector<KernelMeasurement> measurements_;
+  std::vector<uint32_t> profile_order_;
   std::array<bool, 3> recorded_{};
   size_t prefix_count_ = 0;
   bool carries_state_ = false;

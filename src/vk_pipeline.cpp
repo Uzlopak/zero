@@ -75,8 +75,8 @@ void check_subgroup_size(const VkDeviceContext& ctx) {
     throw std::runtime_error("compute subgroup size 16 is unavailable");
 }
 
-VkDescriptorSetLayout create_descriptor_layout(VkDevice device) {
-  std::array<VkDescriptorSetLayoutBinding, kDownScale + 1> bindings{};
+VkDescriptorSetLayout create_descriptor_layout(VkDevice device, uint32_t count = kDownScale + 1) {
+  std::vector<VkDescriptorSetLayoutBinding> bindings(count);
   for (uint32_t i = 0; i < bindings.size(); ++i) {
     bindings[i].binding = i;
     bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -239,7 +239,7 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
     throw std::invalid_argument("pipeline specialization dimensions must be nonzero");
   check_subgroup_size(ctx);
   try {
-    descriptor_set_layout_ = create_descriptor_layout(ctx.device());
+    descriptor_set_layout_ = create_descriptor_layout(ctx.device(),spec.storage_bindings);
     layout_ = create_pipeline_layout(ctx.device(), descriptor_set_layout_);
     pipeline_ = create_compute_pipeline(ctx.device(), layout_, module, spec);
   } catch (...) {

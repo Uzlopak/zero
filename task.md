@@ -163,8 +163,9 @@ Deliver the Megakernel and FP32 CPU reference, the two Linux executables `megake
 
 - **Xe-Forge** (`/home/aras/.local/bin/xe-forge`, `/home/aras/.local/bin/xe-forge-skill`). Use the accepted Step 1 checkpoint and restrict shader trials to `shaders/moe_megakernel.comp`. The `xe-forge-skill benchmark --external-benchmark` adapter runs `engine_tests` on each candidate SPIR-V build, then compares both revisions using the pinned-grid `--bench-active` command above. A failed gate or active benchmark returns a nonzero exit code and its diagnostic. [Installed Xe-Forge benchmark documentation](/home/aras/opt/xe-forge/docs/KERNEL.md:155)
 - **Intel VTune Profiler** (`/opt/intel/oneapi/vtune/latest/bin64/vtune`, verified as 2026.6). Use Hotspots to investigate CPU time in command recording, queue submission, and benchmark setup when host overhead matters. [Intel VTune Hotspots documentation](https://www.intel.com/content/www/us/en/docs/vtune-profiler/user-guide/2026-0/basic-hotspots-analysis.html)
-- **Unitrace** (`/home/aras/.local/bin/unitrace`, the Arc 140T wrapper for `/home/aras/.local/opt/unitrace-arc140t/bin/unitrace`). This build's API and per-kernel tracing target Level Zero. For Vulkan, `--chrome-kmd-logging` can provide a separate Xe kernel-driver trace if a suitable `bpftrace` script and tracing privileges are available. [Unitrace kernel-driver tracing documentation](https://github.com/intel/pti-gpu/blob/master/tools/unitrace/README.md#trace-operating-system-kernel-andor-device-driver-activities-linux)
-- **Intel GTPin 5.0.0** (`/home/aras/opt/gtpin-5.0.0/Profilers/Bin/gtpin`). Intel lists Vulkan support. Treat instruction and basic-block profiling as experimental on Mesa ANV until a test shows GTPin capturing the actual Vulkan compute shader on this Arc 140T. [Intel GTPin supported platforms](https://software.intel.com/sites/landingpage/gtpin/introduction.html#supported-platforms)
+- **Intel VTune Profiler** (`/opt/intel/oneapi/vtune/latest/bin64/vtune`, verified as 2026.6). Use Hotspots to investigate CPU time in command recording, queue submission, and benchmark setup when host overhead matters. Do not use its generic `i915` message as evidence that Xe OA counters are permission-blocked. [Intel VTune Hotspots documentation](https://www.intel.com/content/www/us/en/docs/vtune-profiler/user-guide/2026-0/basic-hotspots-analysis.html)
+- **Unitrace** (`/home/aras/.local/bin/unitrace`, the Arc 140T wrapper for `/home/aras/.local/opt/unitrace-arc140t/bin/unitrace`). This build's API and per-kernel tracing target Level Zero. It can open the Xe OA stream, but its installed Level Zero tracer cannot attribute Vulkan dispatches. For Vulkan, `--chrome-kmd-logging` can provide a separate Xe kernel-driver trace if a suitable `bpftrace` script and tracing privileges are available; this is not per-dispatch OA attribution. [Unitrace kernel-driver tracing documentation](https://github.com/intel/pti-gpu/blob/master/tools/unitrace/README.md#trace-operating-system-kernel-andor-device-driver-activities-linux)
+- **Intel GTPin 5.0.0** (`/home/aras/opt/gtpin-5.0.0/Profilers/Bin/gtpin`). Although Intel lists Vulkan support, these captures lack the ANV driver handshake required by GTPin. Treat instruction and basic-block profiling as unavailable on this stack unless a capture proves that GTPin attached to and instrumented the actual Vulkan compute dispatch. [Intel GTPin supported platforms](https://software.intel.com/sites/landingpage/gtpin/introduction.html#supported-platforms)
 
 ## After Step 1 — Zero-copy model integration
 
@@ -541,3 +542,151 @@ Colocated `dispatch_graph_test.cpp` covers hazards, recording reordering,
 barrier masks, indirect arguments, escaping, and candidate selection.
 `model_runner_test.cpp` checks the 48-slot overview and loop-gate detail without
 changing runner state.
+
+## Step 26 — Systematic micro-dispatch fusion
+
+Baseline `6b66683` records 1,895 dispatches and 1,256 barriers for M=1.
+Fuse depth mixing with optional weighted RMS, K/V ShortConv with Q/K/V and
+relative preprocessing, GQA merge with cache append and output gating,
+rank-gate blending with weighted RMS, and the MoE reduction/ShortConv/residual
+tail. Preserve FP32 operation order, causal rings, speculative rollback,
+inactive rows, and M=1/4/8/64 contracts. Keep the standalone kernels as test
+references. KernelBatch uses 16 descriptors for these fused interfaces;
+bindings 0..11 retain their existing meanings in existing shaders.
+
+Require colocated fused-versus-unfused/CPU tests, <=64 live registers and zero
+spills/fills, all CTest gates, exact token-ID parity on both Step 19 German
+workloads, and matched end-to-end timings. Re-export
+`build/pipeline_graph_fused.mmd` to measure the actual dispatch/barrier reduction;
+targets are fewer than 1,050 dispatches and 650 barriers. The user explicitly
+requested that this work remain uncommitted and that fused candidates be
+preserved even if performance does not improve. Do not create the checkpoint
+commit for this step unless the user later requests it.
+
+The user approved extending the five chains with fused router/Top-8 selection
+and the post-attention ShortConv/residual/depth-mix boundary to pursue the
+remaining barrier target.
+
+Use `scripts/compare_model_fusion.sh` for paired real-model runs with exact
+token-ID and output-byte checks, binary/SPIR-V hashes, and retained raw logs.
+Its `--profile` mode is a separate instrumented run, not normal throughput.
+For example, pass `--baseline BASELINE_DIR --trial . --gguf MODEL
+--prompt-file build/step19/qa-de.txt --max-tokens 200 --logs build/step26/pair`.
+The corrected profile classifies loop gates as Non-MoE; the fused MoE tail is
+charged to Down. Export the final graph to both `build/pipeline_graph_fused.mmd`
+and the requested repository-root `mermaid.mmd`.
+
+For per-operation analysis, run `model_fusion_bench --gguf MODEL --prompt-file
+build/step19/qa-de.txt --iterations 3`. It uses the production runner and Vulkan
+timestamps for M=1 decode, M=4 verification with rewind, and M=8 prefill. It
+reports dispatch counts and per-operation mean times; decode register counts
+are explicitly not attributed to other batch widths. It checks finite logits,
+timestamp consistency, and cursor progression. This instrumented benchmark is
+kept out of routine CTest and separate from end-to-end throughput.
+
+## Step 27 — Repair fusion performance regressions
+
+Keep Step 26's fused paths and uncommitted state. Snapshot the pre-tuning fused
+shaders and executables in `build/step27/before/`. Use the existing C++/Bash
+native Vulkan harness; do not add Python adapters or port inference to Triton.
+Run ten controlled shader trials with serialized GPU execution, following the
+xpu-kernels occupancy/fusion guidance. Check exact old-chain/CPU parity,
+<=64 live registers, zero spills/fills, tails and cache rewind before timing.
+
+Investigate router workgroup concurrency, shared activation reuse and paired
+expert dot products. In depth/boundary kernels, investigate parallel source
+reductions while retaining the strided-128, SIMD16, sequential-eight-partial
+FP32 reduction tree. Keep source-dependent algorithm choices tied to actual
+parallelism and validate every source count. Collect profiler data separately
+from clean timing runs, compare the real German workloads, and refresh the
+recorded Mermaid graph. Do not commit or revert the fused implementation merely
+because a trial is slower.
+
+Follow-up: retain the virtual 128-lane RMS tree while increasing the fused
+loop-gate projection workgroup to the verified 1024-invocation device limit.
+Keep source-ordered depth mixing in a per-channel register, store the mixed
+value once, and accumulate its RMS square in the original channel order.
+Re-run exact old-chain, independent CPU, ring-state and complete model gates.
+
+Profiler workflow and reporting rules for this Xe/Mesa stack:
+
+- Xe-Forge's native Vulkan comparison remains the performance path.
+- Unitrace's successful OA stream open proves stream access only. Its installed
+  Level Zero tracer does not attribute Vulkan dispatches, so do not report
+  per-dispatch OA values from those captures. Kernel-driver traces, when
+  available, are separate activity evidence and not dispatch counter data.
+- GTPin profiling is not established for these captures because the required
+  ANV driver handshake is absent. Do not claim instruction or basic-block
+  results without evidence that the actual Vulkan shader was instrumented.
+- Classify VTune's generic `i915` warning as an unsupported/generic driver
+  diagnostic, not as proof that Xe hardware counters are permission-blocked.
+  Diagnose permissions only from a direct OA open/access failure or an
+  authoritative Xe permission check.
+
+Keep profiler captures separate from clean throughput measurements. Report
+counter attribution as unavailable when the tool did not capture Vulkan
+dispatches; do not substitute stream-open success or generic driver warnings
+for per-dispatch evidence.
+
+Profiler schedule contract: per-dispatch profiling uses the same dependency-
+depth order and hazard barriers as normal replay. Preserve a query-slot to
+registration-ID map so `Times` arrays retain their public indexing and profile
+entries name the dispatch that actually ran. The `profile_schedule` CTest gate
+must exercise a graph whose registration and replay orders differ.
+
+The decode normalized-source cache trial is saved under `build/step27/` for
+continued analysis. Its first old-GPU mismatch was two ULPs, so it is not in
+the default shaders and its performance is not an accepted result. Keep the
+fully fused, exact-parity implementation as the runnable state.
+
+## Step 28 — Parallelism-preserving horizontal fusions
+
+The user now authorizes the final Step 26/27/28 commit. Freeze the current
+879-dispatch / 632-barrier stack in `build/step28/before/`. Retain every useful
+output tile and padded/inactive-row contract; do not serialize projections
+into one token workgroup. Preserve <=64 live registers, zero spills/fills,
+and exact 97-token/200-token German greedy IDs and output bytes.
+
+- LM head: Q8 dot -> exact FP32 softcap -> per-workgroup visible-vocabulary
+  winner in one pass, followed by one greedy merge. Keep full softcapped logits
+  for sampling/oracle callers. Use `INKLING_Q8_HEAD_EPILOGUE` and supplied
+  partial-count merge mode `INKLING_GREEDY_HEAD_MERGE`; no host readback.
+- Attention input projections: one multi-range dispatch for QKV, gate, sink,
+  and relative. Preserve distinct Q/K/V inputs, Q8/F32/F16/BF16 decoding,
+  existing arithmetic orders, and all M=1/4/8/64 modes.
+- Rank projections: one 3*rank workgroup X range for Q/K/V loop-down, then
+  the existing gate/RMS barrier; 192 workgroups at rank64, <=45 GRFs.
+
+Contracts/ownership: orchestrator owns shared headers, build, LM-head shader/
+module/tests, model-runner wiring, profiling labels, integration and commits.
+The projection worker owns `model_gpu_projections.cpp`, its colocated tests,
+and `fused_attention_proj.comp`; its private metadata uses word offsets and
+bindings 0..14, with StepState at10 and six distinct output buffers.
+The rank worker owns `model_gpu_loop.cpp`, `fused_loop_test.cpp`,
+`loop_down_qkv.comp` and `loop_down_test.cpp`; no static weight repacking needed.
+GPU tests and benchmarks remain serialized by the orchestrator.
+
+Target actual normal M1 graph: <=689 dispatches (expected685), barriers
+remain below650. Re-export `build/pipeline_graph_step28.mmd` and `mermaid.mmd`.
+Run Release CMake/CTest, both normal paired throughput runs and separate
+`--profile-e2e` runs. Commit only after verification as:
+`perf(step28): horizontal projection fusions and fused LM-head softcap/argmax epilogue`.
+
+Step 28 verified recording: 685 dispatches / 630 barriers on the real M=1
+48-slot graph (`mermaid.mmd`), versus 879 / 632 before these three fusions.
+The attention input range retains 1,075 workgroups (60 GRFs at real M=1),
+Q/K/V loop-down retains 192 (44 GRFs), and the head/merge scope has two
+dispatches. New leaf coverage reaches 64/60/44 GRFs respectively, with zero
+spills/fills, independent CPU checks and bitwise old-GPU comparisons.
+
+Matched Release German97 and QA200 runs preserve every ID and output byte,
+also matching the unfused reference. Normal short prefill/decode changed
+26.016/11.429 -> 25.199/11.332 tok/s; QA changed 26.395/12.638 ->
+25.281/13.021 tok/s. Short decode is indistinguishable; QA decode improved
+3.03% in this pair; prefill regressed 3--4%. Retain the fused stack for analysis.
+Raw manifests/results and separate instrumented comparisons are in
+`build/step28/`. Profiled mean decode-round GPU time is 103.223 -> 97.886 ms
+(short) and 150.900 -> 145.465 ms (QA); do not substitute these for normal
+throughput. Existing prefill profiling omits `run_prefix()` submissions and
+includes the load-time warmup: propose repairing that coverage separately,
+and do not infer full prefill GPU throughput from the incomplete stage table.

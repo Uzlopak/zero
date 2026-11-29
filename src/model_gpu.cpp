@@ -169,22 +169,6 @@ const Buffer& ModelGpu::select_row(const Buffer& x, uint32_t width, uint32_t row
   return y;
 }
 
-const Buffer& ModelGpu::mix(std::span<const Buffer* const> earlier, const Buffer& current,
-                            ModelMatrix queries) {
-  const auto rows = uint32_t(earlier.size()) + 1;
-  if (rows > 5) throw std::logic_error("Inkling depth bank exceeds five sources");
-  std::array<const Buffer*, 5> x;
-  x.fill(&current);
-  std::ranges::copy(earlier,x.begin());
-  const auto& normalized = allocate(size_t(m_) * rows * c_.hidden);
-  batch_.add("depth_sources","block_ops",{rows,c_.hidden,1,1,8},{rows,m_,1},
-             {{0,*x[0]},{1,*x[1]},{2,mix_parameters_},{3,normalized,true},{4,*x[2]},{5,*x[3]},{6,*x[4]}});
-  const auto& scores = dense("depth_scores",normalized,queries,m_*rows);
-  const auto& y = allocate(size_t(m_) * queries.n * c_.hidden);
-  batch_.add("depth_mix","block_ops",{queries.n,c_.hidden,rows,1,4},{groups(c_.hidden,128),queries.n,m_},
-             {{0,normalized},{1,scores},{3,y,true}});
-  return y;
-}
 const Buffer& ModelGpu::last_row(const Buffer& x) {
   if (m_ == 1) return x;
   const auto& y = allocate(c_.hidden);

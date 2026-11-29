@@ -602,6 +602,25 @@ bool run_model_runner_tests() {
     const auto expert_logits = expert_prefill.prefill(tokens);
     check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
     const auto& recorded = expert_prefill.recorded_graph();
+    for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "fused_moe_output",
+                               "fused_attention_proj", "loop_down_qkv"})
+      if (std::ranges::none_of(recorded.dispatches,[&](const auto& d) { return d.shader == shader; }))
+        throw std::runtime_error("Model graph bypassed fused shader " + std::string(shader));
+    if (std::ranges::any_of(recorded.dispatches,[](const auto& d) {
+          return d.name == "depth_sources" || d.name == "depth_scores" || d.name == "moe_reduce" ||
+              d.name == "qkv" || d.name == "attention_gate" || d.name == "attention_sink" ||
+              d.name == "attention_relative" || d.name == "greedy partials";
+        })) throw std::runtime_error("Model graph retained a retired micro-dispatch chain");
+    if (std::ranges::count_if(recorded.dispatches,[](const auto& d) {
+          return d.shader == "fused_attention_proj";
+        }) != slots)
+      throw std::runtime_error("Horizontal attention fusion must cover every logical block");
+    const auto barrier_count = std::ranges::count_if(recorded.commands,[](const auto& c) { return c.is_barrier; });
+    if (recorded.dispatches.size() >= 1050 || barrier_count >= 650)
+      throw std::runtime_error("48-slot fused graph exceeded the dispatch/barrier budget");
+    std::cout << "PASS fused model graph dispatches=" << recorded.dispatches.size()
+              << " barriers=" << barrier_count
+              << '\n';
     if (std::ranges::count_if(recorded.scopes,[](const auto& s) { return s.logical >= 0; }) != slots)
       throw std::runtime_error("Mermaid trace omitted logical model steps");
     const auto diagram = expert_prefill.mermaid();

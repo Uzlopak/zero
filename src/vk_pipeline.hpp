@@ -13,6 +13,7 @@ enum DescriptorBinding : uint32_t {
 struct PipelineSpec {
   uint32_t batch_m=4, hidden=2048, intermediate=768, experts=128, weight_format=0;
   bool full_subgroups=false;
+  uint32_t storage_bindings=12;
 };
 struct PipelineDiagnostics {
   uint32_t subgroup_size=0, registers=0, spills=0, fills=0, slm_bytes=0;

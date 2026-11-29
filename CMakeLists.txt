@@ -14,6 +14,8 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/non_moe_gpu.cpp src/q8_codec.cpp src/block_reference.cpp
   src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp
   src/model_runner.cpp src/model_weights.cpp src/model_gpu.cpp src/model_gpu_block.cpp
+  src/model_gpu_depth.cpp src/model_gpu_qkv.cpp src/model_gpu_attention.cpp src/model_gpu_loop.cpp
+  src/model_gpu_boundary.cpp src/model_gpu_head.cpp src/model_gpu_projections.cpp
   src/model_moe.cpp src/model_cli.cpp src/model_graph_cli.cpp src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
 if(GLSLC)
@@ -68,14 +70,22 @@ if(GLSLC)
   add_dependencies(shaders moe_phase_shaders)
   foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down shortconv_gqa block_ops inkling_greedy
                           inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
-                          inkling_moe_pack inkling_moe_compact inkling_moe_fallback)
+                          inkling_moe_pack inkling_moe_compact inkling_moe_fallback
+                          fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm
+                          fused_attention_boundary fused_moe_route fused_attention_proj loop_down_qkv)
     unset(kernel_includes)
-    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill")
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill" OR kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_proj")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
     elseif(kernel STREQUAL "shortconv_gqa")
       list(APPEND kernel_includes shaders/gqa_grouped.glsl)
-    elseif(kernel MATCHES "^inkling_moe_")
+    elseif(kernel MATCHES "^inkling_moe_" OR kernel STREQUAL "fused_moe_route")
       list(APPEND kernel_includes shaders/inkling_moe.glsl shaders/q8_dequant.glsl)
+    endif()
+    if(kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_boundary")
+      list(APPEND kernel_includes shaders/fused_source_rms.glsl)
+    endif()
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "inkling_greedy")
+      list(APPEND kernel_includes shaders/greedy_reduce.glsl)
     endif()
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv
       COMMAND ${GLSLC} --target-env=vulkan1.3
@@ -134,7 +144,7 @@ if(GLSLC)
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_BUILD_STAGED_Q8
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lm_head_q8.comp -o ${staged_q8}
-    DEPENDS shaders/lm_head_q8.comp shaders/q8_dequant.glsl src/specialization_ids.hpp)
+    DEPENDS shaders/lm_head_q8.comp shaders/q8_dequant.glsl shaders/greedy_reduce.glsl src/specialization_ids.hpp)
   list(APPEND non_moe_shader_outputs ${staged_q8})
   add_custom_target(non_moe_shaders DEPENDS ${non_moe_shader_outputs})
   add_dependencies(shaders non_moe_shaders)
@@ -142,7 +152,10 @@ endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/nvfp4_codec_test.cpp src/xmx_nvfp4_test.cpp src/nvfp4_moe_reference_test.cpp src/moe_reference_test.cpp src/gguf_test.cpp)
 target_sources(engine_tests PRIVATE src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp
   src/dispatch_graph_test.cpp
-  src/non_moe_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
+  src/fused_depth_test.cpp src/fused_qkv_test.cpp src/fused_output_test.cpp src/fused_loop_test.cpp
+  src/fused_boundary_test.cpp src/fused_router_test.cpp src/fused_head_test.cpp
+  src/model_gpu_projections_test.cpp src/loop_down_test.cpp
+  src/non_moe_test.cpp src/non_moe_gpu_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
   src/model_runner_test.cpp src/model_runner_test_fixture.cpp src/model_moe_test.cpp src/model_cli_test.cpp
   src/model_ngram_test.cpp src/model_sampling_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
@@ -150,9 +163,12 @@ target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
 add_executable(megakernel_bench src/bench_main.cpp src/non_moe_bench.cpp)
 target_link_libraries(megakernel_bench PRIVATE zero_core)
+add_executable(model_fusion_bench src/model_fusion_bench.cpp)
+target_link_libraries(model_fusion_bench PRIVATE zero_core)
 if(TARGET shaders)
   add_dependencies(engine_tests shaders)
   add_dependencies(megakernel_bench shaders)
+  add_dependencies(model_fusion_bench shaders)
 endif()
 enable_testing()
 add_executable(nvfp4_phase_pack_test src/nvfp4_phase_pack_test.cpp)
@@ -166,6 +182,8 @@ add_test(NAME nvfp4_xmx_phases COMMAND engine_tests --xmx-phases)
 add_test(NAME q8_codec COMMAND engine_tests q8_codec)
 add_test(NAME block_reference COMMAND engine_tests block_reference)
 add_test(NAME non_moe_kernels COMMAND engine_tests non_moe)
+add_test(NAME kernel_profile_schedule COMMAND engine_tests profile_schedule)
+set_tests_properties(kernel_profile_schedule PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_runner COMMAND engine_tests model_runner)
 add_test(NAME inkling_moe COMMAND engine_tests inkling_moe)
 add_test(NAME model_cli COMMAND engine_tests model_cli)
@@ -173,6 +191,12 @@ add_test(NAME model_sampling COMMAND engine_tests model_sampling)
 add_test(NAME model_ngram COMMAND engine_tests model_ngram)
 add_test(NAME model_speculative COMMAND engine_tests model_speculative)
 add_test(NAME dispatch_graph COMMAND engine_tests dispatch_graph)
+foreach(fusion depth qkv output loop boundary router head projections)
+  add_test(NAME fused_${fusion} COMMAND engine_tests fused_${fusion})
+  set_tests_properties(fused_${fusion} PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+endforeach()
+add_test(NAME loop_down_qkv COMMAND engine_tests loop_down_qkv)
+set_tests_properties(loop_down_qkv PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME mermaid_cli_missing_model COMMAND megakernel_bench --dump-mermaid missing.mmd)
 add_test(NAME mermaid_cli_missing_path COMMAND megakernel_bench --gguf missing.gguf --dump-mermaid)
 set_tests_properties(mermaid_cli_missing_model mermaid_cli_missing_path PROPERTIES WILL_FAIL TRUE)

@@ -20,6 +20,10 @@
 #include <cstring>
 
 namespace zero { bool q4k_codec_tests(); bool nvfp4_codec_tests(); bool nvfp4_gpu_tests(); bool xmx_nvfp4_tests(); bool nvfp4_moe_reference_tests(); bool run_moe_reference_tests(); bool run_gguf_tests(); bool run_gguf_import_tests(); void run_vk_device_tests(); void run_vk_buffer_tests(); }
+namespace zero { bool run_fused_depth_tests(); bool run_fused_qkv_tests(); bool run_fused_output_tests(); bool run_fused_loop_tests(); }
+namespace zero { bool run_fused_boundary_tests(); bool run_fused_router_tests(); }
+namespace zero { bool run_fused_head_tests(); bool run_attention_projection_tests(); bool run_loop_down_tests(); }
+namespace zero { bool run_kernel_profile_tests(); }
 
 namespace {
 using namespace zero;
@@ -193,6 +197,16 @@ int main(int argc, char** argv) {
   const std::string gate = argc > 1 ? argv[1] : "all";
   try {
     if (gate == "dispatch_graph") return zero::run_dispatch_graph_tests() ? 0 : 1;
+    if (gate == "profile_schedule") return zero::run_kernel_profile_tests() ? 0 : 1;
+    if (gate == "fused_depth") return zero::run_fused_depth_tests() ? 0 : 1;
+    if (gate == "fused_qkv") return zero::run_fused_qkv_tests() ? 0 : 1;
+    if (gate == "fused_output") return zero::run_fused_output_tests() ? 0 : 1;
+    if (gate == "fused_loop") return zero::run_fused_loop_tests() ? 0 : 1;
+    if (gate == "fused_boundary") return zero::run_fused_boundary_tests() ? 0 : 1;
+    if (gate == "fused_router") return zero::run_fused_router_tests() ? 0 : 1;
+    if (gate == "fused_head") return zero::run_fused_head_tests() ? 0 : 1;
+    if (gate == "fused_projections") return zero::run_attention_projection_tests() ? 0 : 1;
+    if (gate == "loop_down_qkv") return zero::run_loop_down_tests() ? 0 : 1;
     if (gate == "tokenizer") {
       if (argc == 2) return zero::run_tokenizer_tests() ? 0 : 1;
       if (argc != 4 || std::string_view(argv[2]) != "--gguf")

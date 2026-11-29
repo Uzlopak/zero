@@ -1,0 +1,58 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+
+// Same five specialization IDs as the host map in src/vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS = 4u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint RING_FRAMES = 11u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
+layout(std430, binding = 1) readonly restrict buffer Weights { float weights[]; };
+layout(std430, binding = 4) restrict buffer State { float state[]; };
+layout(std430, binding = 5) readonly restrict buffer Partials { float partials[]; };
+layout(std430, binding = 6) readonly restrict buffer Residual { float residual[]; };
+layout(std430, binding = 7) writeonly restrict buffer Output { float output_value[]; };
+layout(std430, binding = 10) readonly restrict buffer Step { uint step_past; uint active_count; };
+
+float reduced(uint token, uint channel) {
+    uint stride = uint(partials.length()) / BATCH_M;
+    uint first = token * stride + channel;
+    precise float sum = 0.0;
+    // Identical routing-order FP32 additions to inkling_moe_reduce.comp.
+    [[dont_unroll]] for (uint i = first; i < first + stride; i += HIDDEN) sum += partials[i];
+    return sum;
+}
+
+void main() {
+    uint channel = gl_GlobalInvocationID.x;
+    if (channel >= HIDDEN) return;
+    uint active_tokens = min(active_count, BATCH_M);
+    float scale = inversesqrt(float(TAPS + 1u));
+    // One invocation owns a channel across every token. Recompute current
+    // batch inputs from read-only partials, and append only after all outputs:
+    // no other workgroup can observe or overwrite this channel's old history.
+    [[dont_unroll]] for (uint token = 0u; token < active_tokens; ++token) {
+        float sum = 0.0;
+        [[dont_unroll]] for (uint tap = 0u; tap < TAPS; ++tap) {
+            uint frame = token + tap;
+            float x;
+            if (frame < TAPS - 1u) {
+                uint lag = TAPS - 1u - frame;
+                x = lag > step_past ? 0.0 : state[((step_past - lag) % RING_FRAMES) * HIDDEN + channel];
+            } else {
+                x = reduced(frame - (TAPS - 1u), channel);
+            }
+            sum = fma(x, weights[channel * TAPS + tap], sum);
+        }
+        // These intermediates replace stored FP32 values in the old graph.
+        // Prevent contraction across reduction, ShortConv and residual edges.
+        precise float conv = (reduced(token, channel) + sum) * scale;
+        precise float result = conv + residual[token * HIDDEN + channel];
+        output_value[token * HIDDEN + channel] = result;
+    }
+    [[dont_unroll]] for (uint token = 0u; token < active_tokens; ++token)
+        state[((step_past + token) % RING_FRAMES) * HIDDEN + channel] = reduced(token, channel);
+}

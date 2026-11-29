@@ -7,6 +7,7 @@
 // Use the shared host specialization IDs from specialization_ids.hpp.
 #include "specialization_ids.hpp"
 #include "q8_dequant.glsl"
+#include "greedy_reduce.glsl"
 
 layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
@@ -19,6 +20,9 @@ layout(std430, binding = 0) readonly restrict buffer Input { uvec4 input_words[]
 layout(std430, binding = 1) readonly restrict buffer Payload { uvec4 payload[]; };
 layout(std430, binding = 2) readonly restrict buffer Scales { uint scales[]; };
 layout(std430, binding = 3) writeonly restrict buffer Output { float output_values[]; };
+// cap bits, visible vocabulary, partial stride, reserved; all are per-head constants.
+layout(std430, binding = 4) readonly restrict buffer HeadParameters { uvec4 head_meta; };
+layout(std430, binding = 5) writeonly restrict buffer HeadPartials { uvec2 head_partials[]; };
 layout(std430, binding = 10) readonly restrict buffer StepState { uvec4 step_header; };
 layout(std430, binding = 11) readonly restrict buffer GreedyIds { uint greedy_ids[]; };
 
@@ -26,6 +30,8 @@ const uint PANELS_PER_ROW = K / 16u;
 const uint BLOCKS_PER_ROW = K / 32u;
 const uint SUBGROUP_SIZE = 16u;
 const uint ROWS_PER_WORKGROUP = gl_WorkGroupSize.x / SUBGROUP_SIZE;
+const bool HEAD_EPILOGUE = (OP & uint(INKLING_Q8_HEAD_EPILOGUE)) != 0u;
+const uint BASE_OP = OP & ~uint(INKLING_Q8_HEAD_EPILOGUE);
 #ifdef INKLING_BUILD_STAGED_Q8
 // The shared pipeline map stores nonzero dimension values. In this kernel
 // its expert field encodes the first packed Q/K/V weight row plus one.
@@ -33,7 +39,44 @@ layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint WEIGHT_OFFSET_PLUS_ONE = 1u
 const uint STAGED_ROWS = INKLING_Q8_STAGED_ROWS;
 shared uvec4 staged_payload[STAGED_ROWS * PANELS_PER_ROW];
 shared uint staged_scales[STAGED_ROWS * BLOCKS_PER_ROW / 2u];
+shared float head_raw[ROWS_PER_WORKGROUP][STAGED_ROWS];
+#else
+shared float head_raw[2][ROWS_PER_WORKGROUP];
 #endif
+
+void finish_head_row(uint token, uint tile_rows, uint raw_token) {
+    uint lane = gl_SubgroupInvocationID;
+    uint row = gl_WorkGroupID.x*tile_rows+lane;
+    uvec2 candidate = EMPTY;
+    if (lane < tile_rows && row < N) {
+        float value = head_raw[raw_token][lane];
+        float cap = uintBitsToFloat(head_meta.x);
+        // Match block_ops softcap before comparing: saturation can create ties.
+        if (cap > 0.0) value = cap*tanh(value/cap);
+        output_values[token*N+row] = value;
+        if (row < head_meta.y) candidate = logit_candidate(row,floatBitsToUint(value));
+    }
+    // All lanes participate; padded vocabulary values never poison the winner.
+    if (head_meta.y != 0u) {
+        uvec2 winner = reduce_subgroup(candidate);
+        if (lane == 0u && gl_WorkGroupID.x < head_meta.z)
+            head_partials[token*head_meta.z+gl_WorkGroupID.x] = winner;
+    }
+}
+
+void finish_head(uint first, uint count) {
+    // The dot-producing subgroups all return here, including inactive row tails.
+    // Publish FP32 raw logits before coalescing softcap/stores across lanes.
+    barrier();
+#ifdef INKLING_BUILD_STAGED_Q8
+    uint token = gl_SubgroupID;
+    if (token < count) finish_head_row(token,STAGED_ROWS,token);
+#else
+    uint local_token = gl_SubgroupID;
+    if (local_token < count)
+        finish_head_row(first+local_token,ROWS_PER_WORKGROUP,local_token);
+#endif
+}
 
 void write_logits(uint token) {
     uint row = gl_WorkGroupID.x * ROWS_PER_WORKGROUP + gl_SubgroupID;
@@ -57,7 +100,10 @@ void write_logits(uint token) {
     }
 
     float logit = subgroupAdd(sum);
-    if (lane == 0u) output_values[token * N + row] = logit;
+    if (lane == 0u) {
+        if (HEAD_EPILOGUE) head_raw[0][gl_SubgroupID] = logit;
+        else output_values[token * N + row] = logit;
+    }
 }
 
 vec2 q8_dot_tokens(uint word, uint first, uint second) {
@@ -72,27 +118,38 @@ void write_logits_pair(uint token) {
     if (row >= N) return;
 
     uint lane = gl_SubgroupInvocationID;
-    uint payload_base = row * PANELS_PER_ROW;
-    uint block_base = row * BLOCKS_PER_ROW;
     const uint token_stride = K / 4u;
     vec2 sum = vec2(0.0);
     // Share the packed panel, scale and decoded coefficients while retaining
     // the scalar four-dot order, scaled FMA, and SIMD16 reduction per token.
     [[dont_unroll]] for (uint panel = lane; panel < PANELS_PER_ROW; panel += SUBGROUP_SIZE) {
         uint x = token * token_stride + panel * 4u;
-        uint block = block_base + panel / 2u;
-        uvec4 q = payload[payload_base + panel];
+        uint index = row * PANELS_PER_ROW + panel;
+        uint block = index / 2u;
         float scale = q8_block_scale(scales[block / 2u], block);
-        vec2 partial = q8_dot_tokens(q.x, x, x + token_stride);
-        [[dont_unroll]] for (uint word = 1u; word < 4u; ++word)
-            partial += q8_dot_tokens(q[word], x + word, x + word + token_stride);
+        vec2 partial;
+        if (HEAD_EPILOGUE && M > 8u) {
+            partial = q8_dot_tokens(payload[index].x,x,x+token_stride);
+            [[dont_unroll]] for (uint word = 1u; word < 4u; ++word)
+                partial += q8_dot_tokens(payload[index][word],x+word,x+word+token_stride);
+        } else {
+            uvec4 q = payload[index];
+            partial = q8_dot_tokens(q.x, x, x + token_stride);
+            [[dont_unroll]] for (uint word = 1u; word < 4u; ++word)
+                partial += q8_dot_tokens(q[word], x + word, x + word + token_stride);
+        }
         sum = fma(vec2(scale), partial, sum);
     }
 
     vec2 logits = subgroupAdd(sum);
     if (lane == 0u) {
-        output_values[token * N + row] = logits.x;
-        output_values[(token + 1u) * N + row] = logits.y;
+        if (HEAD_EPILOGUE) {
+            head_raw[0][gl_SubgroupID] = logits.x;
+            head_raw[1][gl_SubgroupID] = logits.y;
+        } else {
+            output_values[token * N + row] = logits.x;
+            output_values[(token + 1u) * N + row] = logits.y;
+        }
     }
 }
 
@@ -140,7 +197,10 @@ void write_logits_batch() {
     }
     [[unroll]] for (uint r = 0u; r < STAGED_ROWS; ++r) {
         float logit = subgroupAdd(sum[r]);
-        if (lane == 0u && r < rows) output_values[token * N + first_row + r] = logit;
+        if (lane == 0u && r < rows) {
+            if (HEAD_EPILOGUE) head_raw[token][r] = logit;
+            else output_values[token * N + first_row + r] = logit;
+        }
     }
 }
 #endif
@@ -162,22 +222,27 @@ void write_embedding(uint token) {
 
 void main() {
 #ifdef INKLING_BUILD_STAGED_Q8
-    if (OP == INKLING_Q8_STAGED_OP) {
+    if (BASE_OP == INKLING_Q8_STAGED_OP) {
         write_logits_batch();
+        if (HEAD_EPILOGUE) finish_head(0u,min(M,step_header.y));
     }
 #else
-    if (OP == 3u) {
+    if (BASE_OP == 3u) {
         uint first = gl_WorkGroupID.y * 2u;
         uint count = min(M, step_header.y);
         if (first >= count) return;
         if (first + 1u < count) write_logits_pair(first);
         else write_logits(first);
+        if (HEAD_EPILOGUE) finish_head(first,min(2u,count-first));
         return;
     }
 
     uint token = gl_WorkGroupID.y;
     if (token >= M) return;
-    if (OP == 0u) write_logits(token);
-    else if (OP == 1u || OP == 2u) write_embedding(token);
+    if (HEAD_EPILOGUE && M > 1u && token >= min(M,step_header.y)) return;
+    if (BASE_OP == 0u) {
+        write_logits(token);
+        if (HEAD_EPILOGUE) finish_head(token,1u);
+    } else if (BASE_OP == 1u || BASE_OP == 2u) write_embedding(token);
 #endif
 }

@@ -1,0 +1,91 @@
+#include "model_gpu.hpp"
+#include "specialization_ids.hpp"
+#include <algorithm>
+#include <stdexcept>
+
+namespace zero {
+const Buffer& ModelGpu::control_norm(const Buffer& input, const Buffer& messages, uint32_t branch,
+                                    ModelMatrix down, ModelMatrix gain, ModelMatrix forget,
+                                    ModelMatrix norm) {
+  const auto& rank = allocate(size_t(m_) * c_.rank);
+  // Keep the existing projection: its rank rows span independent workgroups.
+  batch_.add("loop_down", "loop_down", {m_,c_.hidden,c_.rank,branch+1,0}, {c_.rank,m_,1},
+             {{0,input},{1,messages},{2,*down.payload},{3,rank,true}});
+  const auto& y = allocate(size_t(m_) * c_.hidden);
+  // KernelBatch orders the rank SSBO producer before the fused gate/RMS consumer.
+  batch_.add("loop_gate_norm", "fused_loop_norm", {m_,c_.hidden,c_.rank,branch+1,0}, {m_,1,1},
+             {{0,rank},{1,*gain.payload},{2,*forget.payload},{3,input},{4,messages},
+              {5,y,true},{6,*norm.payload},{7,norm_parameters_}});
+  return y;
+}
+
+std::array<const Buffer*,3> ModelGpu::control_qkv_norm(std::array<const Buffer*,3> input,
+    const Buffer& messages, std::array<ModelMatrix,3> down, std::array<ModelMatrix,3> gain,
+    std::array<ModelMatrix,3> forget, std::array<ModelMatrix,3> norm) {
+  const auto& limits = ctx_.properties().limits;
+  const uint64_t h = c_.hidden, r = c_.rank, branches = INKLING_LOOP_QKV_BRANCHES;
+  if (!h || h%4 || !r ||
+      (m_ != 1 && m_ != INKLING_SMALL_VERIFY_BATCH && m_ != INKLING_PREFILL_BATCH &&
+       m_ != INKLING_EXPERT_PREFILL_BATCH) ||
+      branches*r > limits.maxComputeWorkGroupCount[0] ||
+      m_ > limits.maxComputeWorkGroupCount[0] || m_ > limits.maxComputeWorkGroupCount[1] ||
+      branches > limits.maxComputeWorkGroupCount[1] ||
+      (h+8)*sizeof(float) > limits.maxComputeSharedMemorySize)
+    throw std::invalid_argument("invalid QKV loop dimensions or device limits");
+  const uint64_t range = limits.maxStorageBufferRange;
+  // Preflight every branch before packing or recording. Bound packed counts
+  // before byte multiplication, covering allocation size and shader uint indices.
+  if (h*r > range/(branches*sizeof(float)) || h > range/(branches*sizeof(float)) ||
+      uint64_t(m_)*r > range/sizeof(float) || uint64_t(m_)*4*h > range/sizeof(float))
+    throw std::invalid_argument("QKV loop buffers exceed storage range");
+  const auto valid_buffer = [&](const Buffer* b, uint64_t bytes) {
+    return b && b->handle() && b->size() >= bytes && b->size() <= range;
+  };
+  if (!valid_buffer(&messages,uint64_t(m_)*4*h*sizeof(float)))
+    throw std::invalid_argument("invalid QKV loop messages");
+  const auto validate = [&](ModelMatrix w, uint64_t k, uint64_t n, bool mapped) {
+    if (w.type != GgufType::F32 || w.k != k || w.n != n ||
+        !valid_buffer(w.payload,k*n*sizeof(float)) || (mapped && !w.payload->mapped()))
+      throw std::invalid_argument("QKV loop requires full F32 matrices with matching shapes");
+  };
+  for (size_t b = 0; b < input.size(); ++b) {
+    if (!valid_buffer(input[b],uint64_t(m_)*h*sizeof(float)))
+      throw std::invalid_argument("invalid QKV loop input");
+    validate(down[b],2*h,r,false);
+    validate(gain[b],r,h,true);
+    validate(forget[b],r,h,true);
+    validate(norm[b],h,1,true);
+  }
+  const auto pack = [&](const std::array<ModelMatrix,3>& matrices, size_t count) -> const Buffer& {
+    const auto& packed = allocate(3 * count);
+    // Static mapped F32 weights are concatenated once during graph recording;
+    // no submitted work, GPU readback, or per-inference packing is needed.
+    for (size_t b = 0; b < matrices.size(); ++b) {
+      const auto& w = matrices[b];
+      std::copy_n(w.payload->data<float>(),count,packed.data<float>() + b * count);
+    }
+    return packed;
+  };
+  const auto& gains = pack(gain,size_t(c_.hidden) * c_.rank);
+  const auto& forgets = pack(forget,size_t(c_.hidden) * c_.rank);
+  const auto& norms = pack(norm,c_.hidden);
+  std::array<const Buffer*,3> rank, output;
+  for (uint32_t b = 0; b < INKLING_LOOP_QKV_BRANCHES; ++b) {
+    rank[b] = &allocate(size_t(m_) * c_.rank);
+    output[b] = &allocate(size_t(m_) * c_.hidden);
+  }
+  // Preserve all three independent rank-row ranges (192 workgroups at rank64)
+  // and bind the original weights directly, without repacking down matrices.
+  batch_.add("loop_down_qkv", "loop_down_qkv", {m_,c_.hidden,c_.rank,1,0},
+             {INKLING_LOOP_QKV_BRANCHES*c_.rank,m_,1},
+             {{0,*input[0]},{1,messages},{2,*down[0].payload},{3,*rank[0],true},
+              {4,*input[1]},{5,*input[2]},{6,*down[1].payload},{7,*down[2].payload},
+              {8,*rank[1],true},{9,*rank[2],true}});
+  // OP1 uses workgroup Y for Q/K/V; KernelBatch acquires all three rank SSBOs.
+  batch_.add("loop_qkv_gate_norm", "fused_loop_norm", {m_,c_.hidden,c_.rank,1,1}, {m_,3,1},
+             {{0,*rank[0]},{1,gains},{2,forgets},{3,*input[0]},{4,messages},{5,*output[0],true},
+              {6,norms},{7,norm_parameters_},{8,*rank[1]},{9,*rank[2]},
+              {10,*input[1]},{11,*input[2]},{12,*output[1],true},{13,*output[2],true}});
+  return output;
+}
+}

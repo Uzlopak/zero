@@ -35,7 +35,6 @@ struct ModelRunner::Impl {
     KernelBatch batch;
     ModelGpu gpu;
     const Buffer* logits = nullptr;
-    Buffer greedy_partials;
     Graph(VkDeviceContext& ctx, const ModelConfig& config, ModelMoeSpec moe,
           const Buffer& step, uint32_t batch_width, std::vector<ModelState>& graph_states,
           bool is_draft = false, bool row_logits = false)
@@ -67,9 +66,8 @@ struct ModelRunner::Impl {
   const Buffer& record_block(Graph&, uint32_t physical, uint32_t slot, const Buffer& input,
                              Bank& blocks, const Buffer* message);
   const Buffer& record_control(ModelGpu&, std::string_view prefix, const Buffer& input,
-                               const Buffer& message, uint32_t branch);
+                               const Buffer& message, uint32_t branch, ModelMatrix norm);
   void record(Graph&);
-  void record_greedy(Graph&, uint32_t rows);
   std::span<const float> advance(Graph&, std::span<const uint32_t>, bool need_logits);
   std::span<const float> prefill(std::span<const uint32_t>, bool need_logits);
   void validate(std::span<const uint32_t>, uint32_t position) const;
@@ -160,12 +158,12 @@ void ModelRunner::Impl::append_profile(const Graph& graph) {
 }
 
 const Buffer& ModelRunner::Impl::record_control(ModelGpu& gpu, std::string_view prefix, const Buffer& input,
-                                                const Buffer& message, uint32_t branch) {
+                                                const Buffer& message, uint32_t branch, ModelMatrix norm) {
   constexpr std::array names{"q","k","v","ffn"};
   const auto base = std::string(prefix) + "loop_" + names[branch] + "_ctrl_";
   const auto h = config.hidden, r = config.rank;
-  return gpu.control(input,message,branch,weights.matrix(base+"down.weight",2*h,r),
-      weights.matrix(base+"gain.weight",r,h),weights.matrix(base+"forget.weight",r,h));
+  return gpu.control_norm(input,message,branch,weights.matrix(base+"down.weight",2*h,r),
+      weights.matrix(base+"gain.weight",r,h),weights.matrix(base+"forget.weight",r,h),norm);
 }
 
 const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t slot,
@@ -181,28 +179,37 @@ const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t
   const auto d = a.dim, q = a.heads * d, kv = a.kv_heads * d;
   auto& state = graph.states[slot];
   std::array<const Buffer*,3> normalized{&input,&input,&input};
-  if (weights.has(prefix+"attn_res_query.weight")) {
-    const auto& mixed = gpu.mix(blocks,input,matrix("attn_res_query",h,a.sliding ? 1 : 3));
-    for (uint32_t j = 0; j < 3; ++j)
-      normalized[j] = a.sliding ? &mixed : &gpu.select_row(mixed,h,j);
-  }
+  const bool has_mix = weights.has(prefix+"attn_res_query.weight");
+  const Buffer* shared_mix = nullptr;
+  if (has_mix && messages && a.sliding)
+    shared_mix = &gpu.mix(blocks,input,matrix("attn_res_query",h,1));
   constexpr std::array norm_names{"attn_q_inp_norm","attn_k_inp_norm","attn_v_inp_norm"};
-  for (uint32_t j = 0; j < 3; ++j) {
-    if (a.sliding && !messages && j != 0) {
-      normalized[j] = normalized[0];
-      continue;
+  if (messages) {
+    std::array<ModelMatrix,3> down, gain, forget, norms;
+    constexpr std::array branch_names{"q","k","v"};
+    for (uint32_t j = 0; j < 3; ++j) {
+      if (has_mix) normalized[j] = a.sliding ? shared_mix :
+          &gpu.mix(blocks,input,matrix("attn_res_query",h,3),nullptr,j);
+      const auto base = "loop_" + std::string(branch_names[j]) + "_ctrl_";
+      down[j] = matrix(base+"down",2*h,config.rank);
+      gain[j] = matrix(base+"gain",config.rank,h);
+      forget[j] = matrix(base+"forget",config.rank,h);
+      norms[j] = matrix(a.sliding ? "attn_norm" : norm_names[j],h,1);
     }
-    const auto* src = normalized[j];
-    if (messages) src = &record_control(gpu,prefix,*src,*messages,j);
-    auto w = matrix(a.sliding ? "attn_norm" : norm_names[j],h,1);
-    normalized[j] = &gpu.norm(*src,1,h,&w);
+    normalized = gpu.control_qkv_norm(normalized,*messages,down,gain,forget,norms);
+  } else {
+    for (uint32_t j = 0; j < 3; ++j) {
+      if (a.sliding && j != 0) { normalized[j] = normalized[0]; continue; }
+      auto w = matrix(a.sliding ? "attn_norm" : norm_names[j],h,1);
+      normalized[j] = has_mix ?
+          &gpu.mix(blocks,input,matrix("attn_res_query",h,a.sliding ? 1 : 3),&w,a.sliding ? UINT32_MAX : j) :
+          &gpu.norm(input,1,h,&w);
+    }
   }
 
-  const auto [q0,k0,v0] = gpu.qkv(normalized,weights.qkv(prefix,h,q,kv),q,kv);
-  const auto& aq = *normalized[0];
-  const auto& gate = gpu.dense("attention_gate",aq,matrix("attn_gate",h,q));
-  const auto& sink = gpu.dense("attention_sink",aq,matrix("attn_sink_proj",h,a.heads));
-  const auto& r = gpu.dense("attention_relative",aq,matrix("attn_rel",h,config.relative*a.heads));
+  const auto [q0,k0,v0,gate,sink,r] = gpu.attention_projections(normalized,
+      weights.qkv(prefix,h,q,kv),matrix("attn_gate",h,q),matrix("attn_sink_proj",h,a.heads),
+      matrix("attn_rel",h,config.relative*a.heads),q,kv);
   const Buffer* k_dynamic = nullptr;
   const Buffer* v_dynamic = nullptr;
   if (!a.sliding) {
@@ -210,35 +217,28 @@ const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t
     k_dynamic = &gpu.dense("key_dynamic_taps",*normalized[1],matrix("attn_k_conv_proj",h,n));
     v_dynamic = &gpu.dense("value_dynamic_taps",*normalized[2],matrix("attn_v_conv_proj",h,n));
   }
-  const auto& k = gpu.convolve(*k0,*matrix("attn_k_conv",config.taps,kv).payload,state.convolution[0],
-                               kv,k_dynamic ? a.kv_heads : 0,k_dynamic);
-  const auto& v = gpu.convolve(*v0,*matrix("attn_v_conv",config.taps,kv).payload,state.convolution[1],
-                               kv,v_dynamic ? a.kv_heads : 0,v_dynamic);
   const auto q_clip = matrix("attn_q_clip",d,a.heads);
   const auto r_clip = matrix("attn_rel_clip",config.relative,a.heads);
-  const auto& qc = gpu.clip(*q0,a.heads,d,config.qk_clip,!a.sliding,&q_clip);
-  const auto& kc = gpu.clip(k,a.kv_heads,d,config.qk_clip,false,nullptr);
-  const auto& vn = gpu.norm(v,a.kv_heads,d,nullptr);
-  const auto& rc = gpu.clip(r,a.heads,config.relative,config.rel_clip,!a.sliding,&r_clip);
+  const auto post = gpu.qkv_post(*q0,*k0,*v0,*r,matrix("attn_k_conv",config.taps,kv),
+      matrix("attn_v_conv",config.taps,kv),q_clip,r_clip,state,p,k_dynamic,v_dynamic);
   const auto bias = matrix("attn_rel_bias",config.relative,a.sliding ? config.window : config.extent);
-  const auto& attn = gpu.attention(qc,kc,vn,rc,*bias.payload,sink,state,p);
-  const auto& gated = gpu.elementwise(attn,gate,true);
+  const auto& gated = gpu.attention(*post[0],*post[1],*post[2],*post[3],*bias.payload,*sink,state,p,gate);
   const auto& projected = gpu.dense("attention_project",gated,matrix("attn_output",q,h));
-  const auto& attended = gpu.convolve(projected,*matrix("attn_post_conv",config.taps,h).payload,
-                                      state.convolution[2],h);
-
   const bool starts_block = p % config.block_span == 0;
   if (starts_block) blocks.push_back(&input);
-  const auto& residual = starts_block ? attended : gpu.elementwise(input,attended,false);
-  const auto* ffn = &gpu.mix(blocks,residual,matrix("ffn_res_query",h,1));
-  if (messages) ffn = &record_control(gpu,prefix,*ffn,*messages,3);
   const auto norm = matrix("ffn_norm",h,1);
-  const auto& normalized_ffn = gpu.norm(*ffn,1,h,&norm);
+  const auto boundary = gpu.attention_boundary(blocks,input,projected,
+      matrix("attn_post_conv",config.taps,h),state.convolution[2],matrix("ffn_res_query",h,1),
+      messages ? nullptr : &norm,!starts_block);
+  const auto& residual = *boundary[0];
+  const auto* normalized_ffn = messages ? &record_control(gpu,prefix,*boundary[1],*messages,3,norm) : boundary[1];
   const auto& expert_out = gpu.allocate(size_t(graph.width) * h);
-  experts[p]->record(graph.batch,normalized_ffn,expert_out,graph.scratch[slot],&step,&route_error);
-  const auto& filtered = gpu.convolve(expert_out,*matrix("ffn_post_conv",config.taps,h).payload,
-                                      state.convolution[3],h);
-  return gpu.elementwise(residual,filtered,false);
+  const auto post_weights = matrix("ffn_post_conv",config.taps,h);
+  const uint32_t ring = config.taps-1 + (graph.width == INKLING_EXPERT_PREFILL_BATCH ?
+      INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH);
+  const ModelMoeEpilogue epilogue{post_weights.payload,&state.convolution[3],&residual,config.taps,ring};
+  experts[p]->record(graph.batch,*normalized_ffn,expert_out,graph.scratch[slot],&step,&route_error,&epilogue);
+  return expert_out;
 }
 
 void ModelRunner::Impl::record(Graph& graph) {
@@ -293,26 +293,20 @@ void ModelRunner::Impl::record(Graph& graph) {
 
   const auto prefill_count = batch.measurements().size();
   batch.set_scope({"OutputNorm + depth mix"});
-  const auto& mixed = gpu.mix(blocks,*x,weights.matrix("output_res_query.weight",h,1));
   const auto output_norm = weights.matrix("output_norm.weight",h,1);
-  const auto& normalized = gpu.norm(mixed,1,h,&output_norm,"final_rms");
+  const auto& normalized = gpu.mix(blocks,*x,weights.matrix("output_res_query.weight",h,1),&output_norm);
   const auto w = weights.matrix("output.weight",h,emb.n);
   logit_stride = w.n;
   batch.set_scope({"Q8_0 LM Head + softcap / greedy"});
   const auto& head_input = graph.all_logits ? normalized : gpu.last_row(normalized);
   const auto head_rows = graph.all_logits ? graph.width : 1;
-  graph.logits = &gpu.softcap(gpu.dense("lm_head",head_input,w,head_rows,true),w.n,head_rows);
-  if (greedy_vocab) record_greedy(graph, head_rows);
+  const auto head = gpu.lm_head(head_input,w,head_rows,greedy_vocab);
+  graph.logits = head.logits;
+  if (greedy_vocab)
+    batch.add("greedy merge", "inkling_greedy",
+              {head_rows,logit_stride,greedy_vocab,head.partial_count,INKLING_GREEDY_HEAD_MERGE},
+              {1,head_rows,1},{{1,*head.partials},{2,graph.draft ? draft_ids : target_ids,true},{10,step}});
   batch.prepare(batch.measurements().size()-prefill_count,true);
-}
-
-void ModelRunner::Impl::record_greedy(Graph& graph, uint32_t rows) {
-  const uint32_t chunks = (greedy_vocab - 1) / INKLING_GREEDY_CHUNK + 1;
-  graph.greedy_partials = kernel_buffer(context, size_t(rows) * chunks * 2 * sizeof(uint32_t));
-  graph.batch.add("greedy partials", "inkling_greedy", {rows,logit_stride,greedy_vocab,1,0}, {chunks,rows,1},
-                  {{0,*graph.logits},{1,graph.greedy_partials,true},{10,step}});
-  graph.batch.add("greedy merge", "inkling_greedy", {rows,logit_stride,greedy_vocab,1,1}, {1,rows,1},
-                  {{1,graph.greedy_partials},{2,graph.draft ? draft_ids : target_ids,true},{10,step}});
 }
 
 void ModelRunner::Impl::validate(std::span<const uint32_t> tokens, uint32_t position) const {

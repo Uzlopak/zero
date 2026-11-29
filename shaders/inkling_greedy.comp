@@ -6,12 +6,14 @@
 
 // These specialization IDs are shared with the host entries in vk_pipeline.cpp.
 #include "specialization_ids.hpp"
+#include "greedy_reduce.glsl"
 
 layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint LOGIT_STRIDE = 201024u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint VOCAB = 201024u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint HEAD_PARTIAL_COUNT = 1u;
 
 layout(std430, binding = 0) readonly restrict buffer Logits { float logits[]; };
 // Binding 1 is written by the partial pass and read by the merge pass.
@@ -21,28 +23,10 @@ layout(std430, binding = 2) writeonly restrict buffer Result { int result[]; };
 layout(std430, binding = 10) readonly restrict buffer StepState { uvec4 step; };
 
 const uint TILE_SIZE = INKLING_GREEDY_CHUNK;
-const uint PARTIAL_COUNT = (VOCAB + TILE_SIZE - 1u) / TILE_SIZE;
+const uint PARTIAL_COUNT = MODE == INKLING_GREEDY_HEAD_MERGE ? HEAD_PARTIAL_COUNT
+    : (VOCAB + TILE_SIZE - 1u) / TILE_SIZE;
 const uint SUBGROUPS = gl_WorkGroupSize.x / 16u;
-const uint SIGN = 0x80000000u;
-const uint POSITIVE_INF = 0x7f800000u;
-const uint NEGATIVE_INF = SIGN | POSITIVE_INF;
-const uint NO_TOKEN = 0xffffffffu;
-const uvec2 EMPTY = uvec2(NO_TOKEN, NEGATIVE_INF);
-const uvec2 BAD_LOGIT = uvec2(NO_TOKEN, POSITIVE_INF);
 shared uvec2 subgroup_best[SUBGROUPS];
-
-uint score_key(uint bits) {
-    // Unsigned keys preserve finite FP32 order, including subnormals, and tie both zeros.
-    return (bits & SIGN) != 0u ? 0u - bits : (bits | SIGN);
-}
-
-void consider(inout uvec2 best, inout uint best_key, uvec2 candidate) {
-    uint key = score_key(candidate.y);
-    if (key > best_key || (key == best_key && candidate.x < best.x)) {
-        best = candidate;
-        best_key = key;
-    }
-}
 
 uvec2 scan_logits(uint row, uint tile, uint local_index) {
     uint first = tile * TILE_SIZE;
@@ -71,19 +55,10 @@ uvec2 scan_partials(uint row, uint local_index) {
     return best;
 }
 
-uvec2 reduce_subgroup(uvec2 best) {
-    uint key = score_key(best.y);
-    uint peak = subgroupMax(key);
-    uint id = subgroupMin(key == peak ? best.x : NO_TOKEN);
-    // Preserve the winning logit's original bits, including the sign of zero.
-    uint bits = subgroupOr(key == peak && best.x == id ? best.y : 0u);
-    return uvec2(id, bits);
-}
-
 void main() {
     uint row = gl_WorkGroupID.y;
     uint rows = BATCH_M == 1u ? 1u : min(BATCH_M, step.y);
-    if (row >= rows || MODE > 1u) return;
+    if (row >= rows || MODE > INKLING_GREEDY_HEAD_MERGE) return;
 
     uint tile = gl_WorkGroupID.x;
     uint local_index = gl_LocalInvocationIndex;

@@ -24,27 +24,5 @@ const Buffer& ModelGpu::convolve(const Buffer& x, const Buffer& w, Buffer& state
   return y;
 }
 
-const Buffer& ModelGpu::attention(const Buffer& q, const Buffer& k, const Buffer& v,
-                                  const Buffer& relative, const Buffer& bias, const Buffer& sink,
-                                  ModelState& state, uint32_t physical) {
-  const char* shader = m_ == INKLING_EXPERT_PREFILL_BATCH ? "shortconv_gqa_expert_prefill" : "shortconv_gqa";
-  const auto& a = c_.attention[physical];
-  const auto& p = state.position;
-  const auto& y = allocate(size_t(m_) * a.heads * a.dim);
-  if (a.dim == INKLING_GQA_HEAD_WIDTH && a.heads == INKLING_GQA_GROUP_HEADS * a.kv_heads) {
-    const uint32_t chunks = p.data<uint32_t>()[5];
-    const auto& scratch = allocate(size_t(m_) * a.heads * chunks * INKLING_GQA_PARTIAL_STRIDE);
-    batch_.add("gqa_partials",shader,{m_,a.dim,a.heads,a.kv_heads,13},{a.kv_heads,m_,chunks},
-               {{0,q},{1,k},{2,v},{4,state.keys},{5,state.values},{6,relative},{7,bias},{9,scratch,true},{10,step_},{11,p}});
-    batch_.add("gqa_merge",shader,{m_,a.dim,a.heads,a.kv_heads,14},{a.heads,m_,1},
-               {{3,y,true},{8,sink},{9,scratch},{10,step_},{11,p}});
-  } else {
-    batch_.add("gqa",shader,{m_,a.dim,a.heads,a.kv_heads,11},{a.heads,m_,1},
-               {{0,q},{1,k},{2,v},{3,y,true},{4,state.keys},{5,state.values},
-                {6,relative},{7,bias},{8,sink},{10,step_},{11,p}});
-  }
-  batch_.add("kv_append",shader,{m_,a.dim,a.heads,a.kv_heads,12},{(a.kv_heads*a.dim+127)/128,m_,1},
-             {{1,k},{2,v},{4,state.keys,true},{5,state.values,true},{10,step_},{11,p}});
-  return y;
-}
+
 }

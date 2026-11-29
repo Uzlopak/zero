@@ -141,7 +141,8 @@ ModelMoeWeights::ModelMoeWeights(VkDeviceContext& ctx, ModelMoeSpec s, ModelMoeI
 }
 
 void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buffer& output,
-                             ModelMoeScratch& scratch, const Buffer* step, const Buffer* route_error) const {
+                             ModelMoeScratch& scratch, const Buffer* step, const Buffer* route_error,
+                             const ModelMoeEpilogue* epilogue) const {
   const auto& s = spec_;
   const auto& t = scratch.spec_;
   const size_t row_bytes = size_t(s.hidden) * sizeof(float);
@@ -155,20 +156,24 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
     throw std::invalid_argument("Inkling MoE step buffer is too small");
   if (route_error && route_error->size() < sizeof(uint32_t))
     throw std::invalid_argument("Inkling MoE route error buffer is too small");
+  if (epilogue && (!step || step->size() < 2 * sizeof(uint32_t) ||
+      !epilogue->taps || !epilogue->state || !epilogue->residual ||
+      !epilogue->tap_count || epilogue->ring_frames < epilogue->tap_count - 1 + scratch.batch_ ||
+      epilogue->taps->size() < size_t(epilogue->tap_count) * row_bytes ||
+      epilogue->state->size() < size_t(epilogue->ring_frames) * row_bytes ||
+      epilogue->residual->size() < input_bytes))
+    throw std::invalid_argument("invalid Inkling MoE fused epilogue buffers or ring shape");
   const auto& active = scratch.batch_ == 1 ? bias_ : (step ? *step : scratch.full_step_);
   const uint32_t rows = scratch.batch_;
   const uint32_t routes = rows * t.top;
   PipelineSpec pipeline{rows, s.hidden, s.intermediate, s.experts};
-  batch.add("moe router", "inkling_moe_router", pipeline, {groups(s.experts, 8), rows, 1},
-            {{0, input}, {2, router_}, {7, scratch.logits_, true}, {10, active}},
-            input_bytes + uint64_t(rows) * router_.size());
   PipelineSpec route_pipeline = pipeline;
   route_pipeline.weight_format = route_error ? 1u : 0u;
-  batch.add("moe_route", "inkling_moe_route", route_pipeline, {rows, 1, 1},
-            {{0, route_error ? *route_error : bias_, route_error != nullptr},
-             {1, bias_}, {7, scratch.logits_}, {8, params_},
-             {9, scratch.routes_, true}, {10, active}},
-            scratch.logits_.size() + bias_.size());
+  batch.add("moe router+route", "fused_moe_route", route_pipeline, {rows, 1, 1},
+            {{0,input},{1,bias_},{2,router_},
+             {3,route_error ? *route_error : bias_,route_error != nullptr},
+             {7,scratch.logits_,true},{8,params_},{9,scratch.routes_,true},{10,active}},
+            input_bytes + uint64_t(rows) * router_.size() + bias_.size());
 
   const bool xmx = rows > 1 && xmx_layout_;
   const bool expert_prefill = rows == INKLING_EXPERT_PREFILL_BATCH;
@@ -225,6 +230,15 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
              {9,scratch.routes_},{10,active},{11,down_scale_}},
             down_.expert_bytes * routes, xmx ? &down_fallback : nullptr);
 
+  if (epilogue) {
+    batch.add("moe_reduce_post_residual", "fused_moe_output",
+              {rows,s.hidden,epilogue->tap_count,epilogue->ring_frames,0},
+              {groups(s.hidden,kReduceWidth),1,1},
+              {{1,*epilogue->taps},{4,*epilogue->state,true},{5,scratch.partials_},
+               {6,*epilogue->residual},{7,output,true},{10,*step}},
+              scratch.partials_.size() + input_bytes);
+    return;
+  }
   pipeline.weight_format = 0;
   batch.add("moe_reduce", "inkling_moe_reduce", pipeline, {groups(s.hidden,kReduceWidth),rows,1},
             {{5,scratch.partials_},{7,output,true},{10,active}},

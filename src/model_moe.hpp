@@ -25,6 +25,15 @@ struct ModelMoeRoute {
   float weight;
 };
 
+// Optional fused tail consumes routing-order partials, updates the ShortConv
+// ring only after all active outputs, and adds the block residual.
+struct ModelMoeEpilogue {
+  const Buffer* taps;
+  Buffer* state;
+  const Buffer* residual;
+  uint32_t tap_count, ring_frames;
+};
+
 struct ModelMoeScratch {
   ModelMoeScratch(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1);
   uint32_t active_experts() const { return spec_.top; }
@@ -49,7 +58,8 @@ class ModelMoeWeights {
   // Only active output rows are written. Keep the buffers alive through the batch.
   // An optional uint32_t error word accumulates nonfinite route failures.
   void record(KernelBatch&, const Buffer& input, const Buffer& output, ModelMoeScratch&,
-              const Buffer* step = nullptr, const Buffer* route_error = nullptr) const;
+              const Buffer* step = nullptr, const Buffer* route_error = nullptr,
+              const ModelMoeEpilogue* epilogue = nullptr) const;
 
  private:
   struct Projection {

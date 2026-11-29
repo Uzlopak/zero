@@ -11,6 +11,7 @@ namespace zero {
 namespace {
 constexpr auto kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 constexpr auto kStorageWrite = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+constexpr uint32_t kGraphBindings = 16;
 
 void check(VkResult result, const char* call) {
   if (result != VK_SUCCESS)
@@ -40,7 +41,8 @@ struct KernelBatch::Dispatch {
 
 KernelBatch::KernelBatch(VkDeviceContext& ctx, uint32_t capacity)
     : ctx_(ctx), capacity_(capacity), unused_descriptor_(kernel_buffer(ctx, 16)) {
-  if (!capacity_ || capacity_ > UINT32_MAX / 12)
+  if (!capacity_ || capacity_ > UINT32_MAX / kGraphBindings ||
+      ctx.properties().limits.maxPerStageDescriptorStorageBuffers < kGraphBindings)
     throw std::invalid_argument("Invalid Vulkan graph capacity");
   if (!ctx_.synchronization2_supported() || !ctx_.timestamp_valid_bits())
     throw std::runtime_error("Non-MoE kernels require synchronization2 and compute timestamps");
@@ -52,7 +54,7 @@ KernelBatch::KernelBatch(VkDeviceContext& ctx, uint32_t capacity)
     const VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
                                         command_pool_, VK_COMMAND_BUFFER_LEVEL_PRIMARY, uint32_t(commands_.size())};
     check(vkAllocateCommandBuffers(device, &ai, commands_.data()), "vkAllocateCommandBuffers");
-    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, capacity_ * 12};
+    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, capacity_ * kGraphBindings};
     const VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr,
                                        0, capacity_, 1, &size};
     check(vkCreateDescriptorPool(device, &di, nullptr, &descriptors_), "vkCreateDescriptorPool");
@@ -91,6 +93,9 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
   if (recorded_[0] || recorded_[1] || recorded_[2] || dispatches_.size() == capacity_)
     throw std::logic_error("Kernel batch is sealed or full");
   spec.full_subgroups = true;
+  // Fused graph kernels append bindings 12..15; the existing tensor ABI stays
+  // at bindings 0..11. Standalone Step 1 pipelines retain their 12-entry layout.
+  spec.storage_bindings = kGraphBindings;
   const auto found = std::ranges::find_if(programs_, [&](const auto& entry) {
     return entry->shader == shader && spec_key(entry->spec) == spec_key(spec);
   });
@@ -114,8 +119,8 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
                                        nullptr, descriptors_, 1, &layout};
   VkDescriptorSet set{};
   check(vkAllocateDescriptorSets(ctx_.device(), &ai, &set), "vkAllocateDescriptorSets");
-  std::array<VkDescriptorBufferInfo, 12> buffers{};
-  std::array<VkWriteDescriptorSet, 12> writes{};
+  std::array<VkDescriptorBufferInfo, kGraphBindings> buffers{};
+  std::array<VkWriteDescriptorSet, kGraphBindings> writes{};
   if (bindings.size() > writes.size()) throw std::invalid_argument("too many kernel bindings");
   // One shader module can retain descriptors for other specialization modes.
   for (uint32_t i = 0; i < buffers.size(); ++i) {
@@ -186,7 +191,9 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
   }
   std::vector<uint32_t> order(count);
   std::iota(order.begin(), order.end(), 0);
-  if (!profile_dispatches) {
+  {
+    // Profiling must replay the same schedule and barriers as normal execution;
+    // only timestamp commands differ. Preserve the ID map for query readback.
     // Group all independent work at each dependency depth. A write waits for
     // earlier readers as well as writers, so changing order preserves the KV ring.
     struct AccessDepth { uint32_t read_after{}, write_after{}; };
@@ -206,6 +213,7 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
     }
     std::ranges::stable_sort(order, {}, [&](uint32_t i) { return depths[i]; });
   }
+  if (profile_dispatches) profile_order_ = order;
   std::unordered_set<VkBuffer> pending_reads, pending_writes;
   bool pending_argument_reads = false, pending_argument_writes = false;
   size_t barriers = 0;
@@ -289,11 +297,15 @@ KernelBatch::Times KernelBatch::timings() const {
   const double scale = ctx_.properties().limits.timestampPeriod * 1e-6;
   auto elapsed = [=](uint64_t start, uint64_t end) { return double((end - start) & mask) * scale; };
   Times result;
-  if (*last_profiled_)
-    for (size_t i = 0; i < ticks.size(); i += 2) {
-      result.dispatch_ms.push_back(elapsed(ticks[i], ticks[i + 1]));
-      result.dispatch_start_ms.push_back(elapsed(ticks.front(), ticks[i]));
+  if (*last_profiled_) {
+    result.dispatch_ms.resize(profile_order_.size());
+    result.dispatch_start_ms.resize(profile_order_.size());
+    for (size_t i = 0; i < profile_order_.size(); ++i) {
+      const auto registration = profile_order_[i];
+      result.dispatch_ms[registration] = elapsed(ticks[2*i], ticks[2*i+1]);
+      result.dispatch_start_ms[registration] = elapsed(ticks.front(), ticks[2*i]);
     }
+  }
   result.total_ms = elapsed(ticks.front(), ticks.back());
   return result;
 }
@@ -305,8 +317,10 @@ KernelProfile KernelBatch::profile() const {
   KernelProfile result;
   result.total_ms = times.total_ms;
   result.entries.reserve(measurements_.size());
-  for (size_t i = 0; i < measurements_.size(); ++i)
-    result.entries.push_back({measurements_[i].name, times.dispatch_ms[i], measurements_[i].modeled_bytes});
+  for (uint32_t registration : profile_order_) {
+    const auto& measurement = measurements_[registration];
+    result.entries.push_back({measurement.name, times.dispatch_ms[registration], measurement.modeled_bytes});
+  }
   return result;
 }
 
