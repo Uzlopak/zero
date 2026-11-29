@@ -123,15 +123,14 @@ bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
                    uint32_t requested_grid, bool phased, uint32_t batch,
                    Nvfp4RoutingFixture fixture, Nvfp4CacheMode cache) {
-  constexpr uint32_t kSharedExperts = 14;
   constexpr uint32_t kProjectedLayers = 48;
   const bool shared = fixture == Nvfp4RoutingFixture::shared;
-  if (batch != 4 && (batch != 8 || !phased))
-    throw std::invalid_argument("real NVFP4 supports batch 4 and phase-split batch 8");
+  if (batch != 4 && (!phased || (batch != 6 && batch != 8)))
+    throw std::invalid_argument("real NVFP4 supports batch 4 and phase-split batches 6 and 8");
   if (phased && requested_grid)
     throw std::invalid_argument("--grid-workgroups requires single-dispatch execution");
-  if (shared && (!phased || batch != 4))
-    throw std::invalid_argument("shared-expert fixture requires phase-split batch 4");
+  if (shared && !phased)
+    throw std::invalid_argument("shared-expert fixture requires phase-split execution");
   const auto model = GgufFile::open(path, false);
   const std::string prefix = "blk." + std::to_string(layer) + ".";
   const auto raw = [&](const std::string& name, GgufType type, const std::vector<uint64_t>& shape) {
@@ -147,14 +146,24 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
   // Preserve the real-weight harness convention: convert to [expert][channel].
   for (uint32_t k = 0; k < kHidden; ++k)
     for (uint32_t e = 0; e < kExperts; ++e) router[e * kHidden + k] = router_raw[k * kExperts + e];
-  // A common signal with token-specific perturbations gives Inkling Layers
-  // 0 and 6 fourteen experts through the real router. Keep spread inputs intact.
+  // Both layers route the first 4, 6, and 8 prefixes to 14, 16, and 18
+  // experts. Each extra token perturbs the same shared signal.
+  constexpr std::array<std::array<float, 3>, 4> extensions{{
+      {0.033f, 0.45f, 1.5f}, {0.101f, 0.75f, 0.0f},
+      {0.119f, 0.45f, 1.0f}, {0.097f, 0.90f, 0.5f}}};
   for (uint32_t t = 0; t < batch; ++t) {
     for (uint32_t k = 0; k < kHidden; ++k) {
-      x[t * kHidden + k] = shared
-          ? 0.1f * (std::sin(0.002f * float(k + 1u)) +
-                    0.6f * std::sin(0.013f * float((t + 4u) * (k + 1u))))
-          : 0.1f * std::sin(0.013f * float((t + 1u) * (k + 1u)));
+      auto& value = x[t * kHidden + k];
+      const auto channel = float(k + 1u);
+      if (!shared) {
+        value = 0.1f * std::sin(0.013f * float((t + 1u) * (k + 1u)));
+      } else if (t < 4) {
+        value = 0.1f * (std::sin(0.002f * channel) +
+                        0.6f * std::sin(0.013f * float((t + 4u) * (k + 1u))));
+      } else {
+        const auto [frequency, amplitude, phase] = extensions[t - 4];
+        value = 0.1f * (std::sin(0.002f * channel) + amplitude * std::sin(frequency * channel + phase));
+      }
     }
   }
   const Nvfp4GpuInputs inputs{
@@ -171,7 +180,7 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
             << " activation=" << (gpu.uses_xmx_int8() ? "int8" : "fp16")
             << " hidden=" << kHidden << " intermediate=" << kIntermediate
             << " experts=" << kExperts << " top_k=" << kTop
-            << " gate_storage=" << (phased ? (batch == 8 ? "interleaved_upload" : "split_payload_upload")
+            << " gate_storage=" << (phased ? (batch > 4 ? "interleaved_upload" : "split_payload_upload")
                                            : gpu.gate_imported() ? "external_host" : "fallback_memcpy")
             << " down_storage=" << (phased ? "split_payload_upload"
                                            : gpu.down_imported() ? "external_host" : "fallback_memcpy")
@@ -192,8 +201,10 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
                        << " grid_limit=" << grid_limit << '\n';
   }
   const Reference expected = real_reference(inputs, batch);
-  if (shared && expected.unique != kSharedExperts)
-    throw std::runtime_error("shared-expert fixture expected U=14, got U=" + std::to_string(expected.unique));
+  const uint32_t shared_experts = batch + 10u;
+  if (shared && expected.unique != shared_experts)
+    throw std::runtime_error("shared-expert fixture expected U=" + std::to_string(shared_experts) +
+                             ", got U=" + std::to_string(expected.unique));
   gpu.dispatch(phased ? 0u : 2u);
   if (xmx && !validate(gpu, expected, true, layer)) return 1;
   if (!timing) return 0;

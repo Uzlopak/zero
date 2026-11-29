@@ -21,7 +21,7 @@ layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(constant_id = SPEC_ID_PHASE) const uint PHASE = MOE_PHASE_GATE_UP;
 
 // Upload pairs K16 panels at M=4, splits headers at M<4, and uses
-// interleaved headers at M=8. Both payload views use binding 3.
+// interleaved headers above M=4. Both payload views use binding 3.
 layout(std430, binding = 3) readonly buffer GateUp { uvec2 weight_pairs[]; };
 layout(std430, binding = 3) readonly buffer PackedGateUp { uvec4 weight_quads[]; };
 layout(std430, binding = 4) readonly buffer WeightHeaders { uint headers[]; };
@@ -54,11 +54,13 @@ MatA load_activation(uint pair, uint token) {
         a[2] = x2.x;
         a[3] = x2.y;
     }
-    if (BATCH_M == 8u) {
+    if (BATCH_M > 4u) {
         f16vec2 x4 = unpackFloat2x16(route[pair + (token + 4u) * HIDDEN_WORDS]);
-        f16vec2 x6 = unpackFloat2x16(route[pair + (token + 6u) * HIDDEN_WORDS]);
         a[4] = x4.x;
         a[5] = x4.y;
+    }
+    if (BATCH_M > 6u) {
+        f16vec2 x6 = unpackFloat2x16(route[pair + (token + 6u) * HIDDEN_WORDS]);
         a[6] = x6.x;
         a[7] = x6.y;
     }
@@ -79,8 +81,10 @@ void accumulate_group(inout vec4 sum, MatA a, uvec2 weights, uint exponent, uint
     float scale = uintBitsToFloat((exponent << 23u) | (uint(exponent == 0u) << 22u));
     // Each accumulator component belongs to token = lane / 8 + 2*i.
     sum.xy = fma(vec2(product[0], product[1]), vec2(scale), sum.xy);
-    if (BATCH_M == 8u)
+    if (BATCH_M > 6u)
         sum.zw = fma(vec2(product[2], product[3]), vec2(scale), sum.zw);
+    else if (BATCH_M > 4u)
+        sum.z = fma(product[2], scale, sum.z);
 }
 
 void accumulate_panel(inout vec4 sum, uvec2 payload, uint activation_pair,
@@ -112,16 +116,16 @@ void main() {
     [[dont_unroll]] for (uint block = 0u; block < BLOCKS_PER_ROW; ++block) {
         // Four K16 panels share the E8M0 header of this K64 block.
         uint tile_block = tile_base + block;
-        uint pair = tile_block * (BATCH_M == 8u ? 36u : 32u);
-        uint exponents = BATCH_M == 8u ? weight_pairs[pair + column / 2u][column & 1u]
+        uint pair = tile_block * (BATCH_M > 4u ? 36u : 32u);
+        uint exponents = BATCH_M > 4u ? weight_pairs[pair + column / 2u][column & 1u]
                                        : headers[tile_block * 8u + column];
-        uint first_payload = pair + (BATCH_M == 8u ? 4u : 0u);
+        uint first_payload = pair + (BATCH_M > 4u ? 4u : 0u);
         if (BATCH_M == 4u) {
             uint payload = tile_block * 16u + column;
             uint x_word = x_base + block * 32u;
             accumulate_panel_pair(sum, weight_quads[payload], x_word, exponents, token);
             accumulate_panel_pair(sum, weight_quads[payload + 8u], x_word + 16u, exponents >> 16u, token);
-        } else if (BATCH_M == 8u) {
+        } else if (BATCH_M > 4u) {
             // Limit the number of live dense A fragments across panels.
             [[dont_unroll]] for (uint group = 0u; group < 4u; ++group) {
                 uint exponent = exponents & 255u;
@@ -146,7 +150,7 @@ void main() {
     bool selected2 = BATCH_M > 2u && (slots & 0xf00u) != 0u;
     vec2 up = vec2(subgroupShuffleXor(sum.x, 4u), subgroupShuffleXor(sum.y, 4u));
     vec2 up46;
-    if (BATCH_M == 8u)
+    if (BATCH_M > 4u)
         up46 = vec2(subgroupShuffleXor(sum.z, 4u), subgroupShuffleXor(sum.w, 4u));
     if ((lane & 4u) == 0u) {
         vec2 activated = sum.xy / (1.0 + exp(-sum.xy)) * up;
@@ -155,11 +159,11 @@ void main() {
         // The host compute-to-compute barrier publishes SwiGluHandoff to Down.
         if (selected0) handoff[index] = float16_t(activated.x);
         if (selected2) handoff[index + 2u * INTERMEDIATE] = float16_t(activated.y);
-        if (BATCH_M == 8u) {
+        if (BATCH_M > 4u) {
             vec2 activated46 = sum.zw / (1.0 + exp(-sum.zw)) * up46;
             if ((slots & 0x000f0000u) != 0u)
                 handoff[index + 4u * INTERMEDIATE] = float16_t(activated46.x);
-            if ((slots & 0x0f000000u) != 0u)
+            if (BATCH_M > 6u && (slots & 0x0f000000u) != 0u)
                 handoff[index + 6u * INTERMEDIATE] = float16_t(activated46.y);
         }
     }

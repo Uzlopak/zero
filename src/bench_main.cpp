@@ -87,8 +87,8 @@ int main(int argc, char** argv) {
       else if (arg == "--layer" && i + 1 < argc) layer = std::stoul(argv[++i]);
       else if (arg == "--batch" && i + 1 < argc) {
         const std::string value = argv[++i];
-        if (value != "4" && value != "8") throw std::invalid_argument("invalid --batch");
-        batch = value == "8" ? 8u : 4u;
+        if (value != "4" && value != "6" && value != "8") throw std::invalid_argument("invalid --batch");
+        batch = uint32_t(value.front() - '0');
       }
       else if (arg == "--grid-workgroups" && i + 1 < argc) {
         const auto value = std::stoul(argv[++i]);
@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
     if (mode != "--bench-active" && mode != "--bench-suite")
       throw std::invalid_argument("usage: megakernel_bench --bench-active|--bench-suite "
                                   "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] "
-                                  "[--grid-workgroups N] [--batch 4|8] [--warm-l2]]");
+                                  "[--grid-workgroups N] [--batch 4|6|8] [--warm-l2]]");
     if (xmx && gguf_path.empty())
       throw std::invalid_argument(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
                                                   : "--xmx requires --gguf FILE");
@@ -125,12 +125,15 @@ int main(int argc, char** argv) {
         const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid, phased, m, fixture, cache);
         return int(first || second);
       };
-      const int first = run_batch(batch.value_or(4));
-      if (!phased || mode != "--bench-suite") return first;
-      const bool shared_case = batch != 8 && (!layer || *layer == 0 || *layer == 6);
-      const int shared_result = shared_case ? run_batch(4, shared) : 0;
-      const int full_tile_result = batch ? 0 : run_batch(8);
-      return first || shared_result || full_tile_result;
+      int result = run_batch(batch.value_or(4));
+      if (!phased || mode != "--bench-suite") return result;
+      if (!layer || *layer == 0 || *layer == 6) {
+        for (uint32_t m : {4u, 6u, 8u}) {
+          if (!batch || *batch == m) result |= run_batch(m, shared);
+        }
+      }
+      if (!batch) result |= run_batch(8);
+      return result;
     }
     if (mode == "--bench-active") return active(4);
     for (uint32_t m : {1u, 4u, 8u}) if (active(m) != 0) return 1;

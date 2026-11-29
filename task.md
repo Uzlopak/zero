@@ -235,8 +235,11 @@ in the real-model harness.
 shared-expert M=4 rows for Inkling Layers 0 and 6. The shared fixture uses
 correlated synthetic activations with the real router and expects 14 distinct
 experts on each layer. The original spread fixture and M=8 rows remain in the
-suite. The 48-layer projection multiplies the measured layer median by 48 and
-assumes every token in the batch is emitted in one pass. It covers MoE only.
+suite. Shared-expert batches of six and eight extend the same four-token
+fixture and expect 16 and 18 routed experts on each layer. Use `--batch 4`,
+`--batch 6`, or `--batch 8` to select a batch size. The 48-layer projection
+multiplies the measured layer median by 48 and assumes every token in the batch
+is emitted in one pass. It covers MoE only.
 
 Use `--warm-l2` with the phase-split benchmark to time the second of two
 consecutive passes in one command buffer. Output is cleared on the GPU

@@ -46,7 +46,7 @@ std::unique_ptr<PhasePipelines> make_phases(VkDeviceContext& ctx, PipelineSpec s
       !ctx.synchronization2_supported())
     throw std::runtime_error("phase-split NVFP4 requires the Arc 140T ANV XMX layout and synchronization2");
   if (spec.weight_format != 1 || !spec.batch_m ||
-      (spec.batch_m > 4 && spec.batch_m != 8) || !spec.hidden ||
+      (spec.batch_m > 4 && spec.batch_m != 6 && spec.batch_m != 8) || !spec.hidden ||
       !spec.intermediate || spec.hidden % 64 || spec.intermediate % 64 ||
       spec.experts < 8 || spec.experts > 128)
     throw std::invalid_argument("unsupported phase-split NVFP4 shape");
@@ -142,7 +142,7 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
   // These Gate/Up formats are selected by the same batch specialization
   // as the payload loads in moe_gate_up.comp.
   using enum Nvfp4PanelLayout;
-  const auto gate_format = !phased || spec.batch_m == 8 ? interleaved :
+  const auto gate_format = !phased || spec.batch_m > 4 ? interleaved :
                            spec.batch_m == 4 ? split_k32 : split_k16;
   const auto down_format = phased ? split_k16 : interleaved;
   const size_t alignment = std::max<size_t>(64, ctx_.properties().limits.minStorageBufferOffsetAlignment);
