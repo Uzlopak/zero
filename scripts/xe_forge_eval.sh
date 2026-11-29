@@ -1,6 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ ${1:-} == --phase-split || ${1:-} == --gate-up ]]; then
+  if [[ $# != 5 || ! $5 =~ ^(0|6)$ ]]; then
+    echo 'usage: xe_forge_eval.sh --phase-split|--gate-up MODEL BASELINE_SPV TRIAL_SPV LAYER' >&2
+    exit 2
+  fi
+  repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+  model=$(realpath -- "$2")
+  mode=$1
+  layer=$5
+  mkdir -p "$repo/build/xmx-phases"
+  logs=$(mktemp -d "$repo/build/xmx-phases/compare.XXXXXX")
+  printf 'Phase comparison logs: %s\n' "$logs" >&2
+  run_phase_layer() {
+    local shader arm
+    shader=$(realpath -- "$1")
+    arm=$(dirname -- "$(dirname -- "$shader")")
+    if [[ "$shader" == "$arm/build/moe_gate_up.spv" ]]; then
+      (cd -- "$arm" && ./build/megakernel_bench --bench-active --xmx --gguf "$model" --layer "$layer")
+    elif [[ "$mode" == --phase-split && "$shader" == "$arm/build/moe_xmx_megakernel.spv" ]]; then
+      (cd -- "$arm" && ./build/megakernel_bench --bench-active --xmx --gguf "$model" --layer "$layer" --grid-workgroups 24)
+    else
+      return 1
+    fi
+  }
+  if ! run_phase_layer "$3" >"$logs/baseline.log" 2>&1 ||
+     ! run_phase_layer "$4" >"$logs/trial.log" 2>&1; then
+    echo 'CORRECTNESS: fail'
+    echo 'VERDICT: FAILED_NATIVE_GATE'
+    echo DONE
+    exit 1
+  fi
+  awk -v mode="$mode" -v layer="$layer" '
+    (mode == "--gate-up" && /^phase=gate_up /) || (mode == "--phase-split" && /^M=4 /) {
+      for (i=1; i<=NF; ++i) if ($i ~ /^median_ms=/) {
+        split($i,kv,"=")
+        times[++n]=kv[2]*1000
+      }
+    }
+    END {
+      if (n != 2 || times[1] <= 0 || times[2] <= 0) {
+        print "CORRECTNESS: fail\nVERDICT: FAILED_TIMING\nDONE"
+        exit 1
+      }
+      printf "CORRECTNESS: pass\nBASELINE_US: %.3f\nTRIAL_US: %.3f\n",times[1],times[2]
+      printf "TIMER: Vulkan timestamps for %s on M=4 Inkling layer %s\n",mode,layer
+      ratio=times[1]/times[2]
+      if (ratio > 1.02) printf "SPEEDUP: %.6f\nVERDICT: FASTER\n",ratio
+      else if (ratio < 1/1.02) printf "SPEEDUP: %.6f\nVERDICT: SLOWER\n",ratio
+      else print "VERDICT: INDISTINGUISHABLE"
+      print "DONE"
+    }' "$logs/baseline.log" "$logs/trial.log"
+  exit
+fi
+
 if [[ ${1:-} == --xmx ]]; then
   if [[ $# != 5 || ! $5 =~ ^(0|6)$ ]]; then
     echo 'usage: xe_forge_eval.sh --xmx MODEL BASELINE_SPV TRIAL_SPV LAYER' >&2

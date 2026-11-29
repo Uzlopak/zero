@@ -1,7 +1,7 @@
 #pragma once
 #include "vk_device.hpp"
+#include <array>
 #include <string>
-#include <vector>
 
 namespace zero {
 enum DescriptorBinding : uint32_t {
@@ -17,6 +17,8 @@ struct PipelineSpec {
 struct PipelineDiagnostics {
   uint32_t subgroup_size=0, registers=0, spills=0, fills=0, slm_bytes=0;
   bool available=false, register_spill_stats=false;
+  bool workgroup_memory_stats=false;
+  uint64_t send_count=0, cycle_count=0, instruction_count=0;
 };
 class ComputePipeline {
  public:
@@ -32,6 +34,30 @@ class ComputePipeline {
  private:
   VkDeviceContext* ctx_{}; VkPipeline pipeline_{}; VkPipelineLayout layout_{};
   VkDescriptorSetLayout descriptor_set_layout_{}; uint32_t subgroup_size_{16};
+};
+
+class PhasePipelines {
+ public:
+  static constexpr uint32_t kTimestampCount = 6;
+
+  PhasePipelines(VkDeviceContext&, PipelineSpec);
+  ~PhasePipelines();
+  PhasePipelines(const PhasePipelines&) = delete;
+  PhasePipelines& operator=(const PhasePipelines&) = delete;
+
+  VkDescriptorSetLayout descriptor_set_layout() const { return descriptor_set_layout_; }
+  // The timestamp slots hold start/end pairs in Route, GateUpSwiGLU, Down order.
+  void record(VkCommandBuffer, VkDescriptorSet, VkQueryPool) const;
+  std::array<PipelineDiagnostics, 3> diagnostics() const;
+  static void require_diagnostics(const std::array<PipelineDiagnostics, 3>&);
+
+ private:
+  void destroy_resources();
+  VkDevice device_;
+  PipelineSpec spec_;
+  VkDescriptorSetLayout descriptor_set_layout_{};
+  VkPipelineLayout layout_{};
+  std::array<VkPipeline, 3> pipelines_{};
 };
 }
 

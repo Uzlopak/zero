@@ -49,6 +49,16 @@ if(GLSLC)
     ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_fp16.spv
     ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv)
   add_dependencies(shaders xmx_shader)
+  foreach(phase IN ITEMS moe_route moe_gate_up moe_down)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${phase}.spv
+      COMMAND ${GLSLC} --target-env=vulkan1.3
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${phase}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${phase}.spv
+      DEPENDS shaders/${phase}.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
+    list(APPEND phase_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/${phase}.spv)
+  endforeach()
+  add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
+  add_dependencies(shaders moe_phase_shaders)
 endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/nvfp4_codec_test.cpp src/xmx_nvfp4_test.cpp src/nvfp4_moe_reference_test.cpp src/moe_reference_test.cpp src/gguf_test.cpp)
 target_sources(engine_tests PRIVATE src/nvfp4_gpu_test.cpp)
@@ -65,5 +75,6 @@ enable_testing()
 add_test(NAME engine_tests COMMAND engine_tests)
 add_test(NAME nvfp4_xmx_megakernel COMMAND engine_tests --xmx)
 add_test(NAME xmx_int8_tile COMMAND engine_tests xmx_int8)
-set_tests_properties(engine_tests nvfp4_xmx_megakernel xmx_int8_tile PROPERTIES
+add_test(NAME nvfp4_xmx_phases COMMAND engine_tests --xmx-phases)
+set_tests_properties(engine_tests nvfp4_xmx_megakernel xmx_int8_tile nvfp4_xmx_phases PROPERTIES
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)

@@ -1,10 +1,12 @@
 #include "nvfp4_gpu.hpp"
+#include "specialization_ids.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <bitset>
 #include <cstring>
+#include <iostream>
 #include <stdexcept>
 
 namespace zero {
@@ -38,6 +40,58 @@ const char* shader_for(const VkDeviceContext& ctx, PipelineSpec spec, bool xmx, 
   return int8 ? "build/moe_xmx_megakernel.spv" : "build/moe_xmx_megakernel_fp16.spv";
 }
 
+std::unique_ptr<PhasePipelines> make_phases(VkDeviceContext& ctx, PipelineSpec spec, bool xmx) {
+  if (!xmx || !ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout() ||
+      !ctx.synchronization2_supported())
+    throw std::runtime_error("phase-split NVFP4 requires the Arc 140T ANV XMX layout and synchronization2");
+  if (spec.weight_format != 1 || !spec.batch_m || spec.batch_m > 4 || !spec.hidden ||
+      !spec.intermediate || spec.hidden % 64 || spec.intermediate % 64 ||
+      spec.experts < 8 || spec.experts > 128)
+    throw std::invalid_argument("unsupported phase-split NVFP4 shape");
+  const auto limits = ctx.properties().limits;
+  if (limits.maxComputeWorkGroupInvocations < MOE_PHASE_ROUTE_LOCAL_SIZE ||
+      limits.maxComputeWorkGroupSize[0] < MOE_PHASE_ROUTE_LOCAL_SIZE)
+    throw std::runtime_error("device cannot launch the phase-split Route workgroup");
+  return std::make_unique<PhasePipelines>(ctx, spec);
+}
+
+size_t routing_words(PipelineSpec spec, bool xmx, bool phased) {
+  const size_t header = size_t(spec.batch_m) * 16u;
+  if (phased)
+    return header + 1u + 2u * std::min(spec.experts, spec.batch_m * 8u) +
+           size_t(spec.batch_m) * spec.hidden / 2u;
+  if (xmx) return header + size_t(kXmxMaxGrid) * 4u * spec.hidden;
+  return header + size_t(spec.batch_m) * spec.hidden;
+}
+
+Buffer interleave_phase_weights(VkDeviceContext& ctx, PipelineSpec spec,
+                                std::span<const uint8_t> source, bool gate_up) {
+  Buffer buffer(ctx, source.size_bytes(), kStorage);
+  // An eight-row tile preserves every NVFP4 bit. Put the eight exponent
+  // words first, followed by each K16 group interleaved across columns.
+  constexpr uint32_t kTileBytes = 8u * 36u;
+  auto* destination = buffer.data<uint8_t>();
+  const uint32_t blocks = (gate_up ? spec.hidden : spec.intermediate) / 64u;
+  const uint32_t rows = gate_up ? spec.intermediate : spec.hidden;
+  const uint32_t tile_rows = gate_up ? 4u : 8u;
+  for (uint32_t expert = 0; expert < spec.experts; ++expert) {
+    size_t first_row = size_t(expert) * rows * (gate_up ? 2u : 1u);
+    for (uint32_t tile = 0; tile < rows; tile += tile_rows) {
+      for (uint32_t block = 0; block < blocks; ++block, destination += kTileBytes) {
+        for (uint32_t col = 0; col < 8; ++col) {
+          size_t row = first_row + tile + col % tile_rows + (col / tile_rows) * rows;
+          const auto* raw = source.data() + (row * blocks + block) * 36u;
+          std::memcpy(destination + col * 4u, raw, 4u);
+          for (uint32_t group = 0; group < 4; ++group)
+            std::memcpy(destination + 32u + group * 64u + col * 8u,
+                        raw + 4u + group * 8u, 8u);
+        }
+      }
+    }
+  }
+  return buffer;
+}
+
 template <typename T>
 Buffer upload(VkDeviceContext& ctx, std::span<const T> values, size_t count) {
   if (values.size() != count) throw std::invalid_argument("NVFP4 tensor size does not match shape");
@@ -48,13 +102,14 @@ Buffer upload(VkDeviceContext& ctx, std::span<const T> values, size_t count) {
 
 } // namespace
 
-Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, bool timing)
-    : spec_(spec), xmx_(xmx), xmx_int8_(use_int8(ctx_, spec, xmx)),
-      pipeline_(ctx_, shader_for(ctx_, spec, xmx, xmx_int8_), [=] {
+Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, bool timing, bool phased)
+    : spec_(spec), xmx_(xmx), xmx_int8_(!phased && use_int8(ctx_, spec, xmx)),
+      pipeline_(phased ? nullptr : [&] {
         auto config = spec;
         config.full_subgroups = xmx;
-        return config;
+        return std::make_unique<ComputePipeline>(ctx_, shader_for(ctx_, spec, xmx, xmx_int8_), config);
       }()),
+      phases_(phased ? make_phases(ctx_, spec, xmx) : nullptr),
       input_(upload(ctx_, tensors.input, size_t(spec.batch_m) * spec.hidden)),
       norm_(upload(ctx_, tensors.norm, spec.hidden)),
       router_(upload(ctx_, tensors.router, size_t(spec.experts) * spec.hidden)),
@@ -63,19 +118,21 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
       // INT8 handoff has 64 packed words and 8 scale words per K32 tile.
       handoff_(ctx_, (xmx ? std::min(spec.experts, spec.batch_m * 8u) : spec.batch_m) *
                          (xmx_int8_ ? spec.intermediate / 32ull * 72u * sizeof(uint32_t)
-                                    : 8ull * spec.intermediate * sizeof(uint16_t)), kStorage),
+                                    : (phased ? spec.batch_m : 8u) *
+                                      size_t(spec.intermediate) * sizeof(uint16_t)), kStorage),
       output_(ctx_, tensors.input.size_bytes(), kStorage),
       state_(ctx_, 4 * sizeof(uint32_t), kStorage),
-      // The header is shared with the scalar ABI. XMX appends one padded
-      // eight-row packed activation matrix per workgroup. The FP16 layout is
-      // larger than the INT8 one and supplies the common allocation stride.
-      routing_(ctx_, (size_t(spec.batch_m) * 16u + (xmx ? size_t(kXmxMaxGrid) * 4u * spec.hidden
-                                                      : size_t(spec.batch_m) * spec.hidden)) *
-                        sizeof(uint32_t), kStorage) {
+      routing_(ctx_, routing_words(spec, xmx, phased) * sizeof(uint32_t), kStorage) {
+  if (timing && !ctx_.timestamp_valid_bits()) throw std::runtime_error("compute queue has no timestamps");
+  // Down can load dense token rows. Unselected rows start at zero and are never added to OutputY.
+  if (phased) std::memset(handoff_.mapped(), 0, handoff_.size());
   const size_t down_bytes = size_t(spec.experts) * spec.hidden * (spec.intermediate / 64u) * 36u;
   if (tensors.down.size() != down_bytes || tensors.gate_up.size() != 2u * down_bytes)
     throw std::invalid_argument("NVFP4 weight buffer size does not match shape");
-  if (tensors.file_backed) {
+  if (phased) {
+    gate_ = interleave_phase_weights(ctx_, spec, tensors.gate_up, true);
+    down_ = interleave_phase_weights(ctx_, spec, tensors.down, false);
+  } else if (tensors.file_backed) {
     gate_import_ = HostImportedBuffer(ctx_, const_cast<uint8_t*>(tensors.gate_up.data()), 2u * down_bytes);
     down_import_ = HostImportedBuffer(ctx_, const_cast<uint8_t*>(tensors.down.data()), down_bytes);
   } else {
@@ -98,7 +155,7 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
     if (timing) {
       VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
       info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-      info.queryCount = 2;
+      info.queryCount = phased ? PhasePipelines::kTimestampCount : 2u;
       check(vkCreateQueryPool(ctx_.device(), &info, nullptr, &queries_), "NVFP4 timestamp pool");
     }
     const std::array<VkDescriptorBufferInfo, 12> buffers{{
@@ -115,7 +172,7 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
     info.poolSizeCount = 1;
     info.pPoolSizes = &size;
     check(vkCreateDescriptorPool(ctx_.device(), &info, nullptr, &descriptors_), "NVFP4 descriptor pool");
-    VkDescriptorSetLayout layout = pipeline_.descriptor_set_layout();
+    VkDescriptorSetLayout layout = phased ? phases_->descriptor_set_layout() : pipeline_->descriptor_set_layout();
     VkDescriptorSetAllocateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     set_info.descriptorPool = descriptors_;
     set_info.descriptorSetCount = 1;
@@ -145,6 +202,7 @@ void Nvfp4Gpu::destroy_resources() {
 Nvfp4Gpu::~Nvfp4Gpu() { destroy_resources(); }
 
 double Nvfp4Gpu::dispatch(uint32_t grid) {
+  if (phases_ && grid) throw std::invalid_argument("phase-split dispatch has a shape-derived grid");
   if (xmx_ && grid > kXmxMaxGrid) throw std::invalid_argument("XMX grid exceeds activation scratch capacity");
   std::memset(state_.mapped(), 0, state_.size());
   std::memset(output_.mapped(), 0, output_.size()); // XMX Down accumulates with atomicAdd.
@@ -152,11 +210,15 @@ double Nvfp4Gpu::dispatch(uint32_t grid) {
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   check(vkBeginCommandBuffer(command_, &begin), "NVFP4 command begin");
-  if (queries_) vkCmdResetQueryPool(command_, queries_, 0, 2);
-  vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_.layout(), 0, 1, &set_, 0, nullptr);
-  if (queries_) vkCmdWriteTimestamp(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries_, 0);
-  pipeline_.dispatch(command_, grid);
-  if (queries_) vkCmdWriteTimestamp(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries_, 1);
+  if (phases_) {
+    phases_->record(command_, set_, queries_);
+  } else {
+    if (queries_) vkCmdResetQueryPool(command_, queries_, 0, 2);
+    vkCmdBindDescriptorSets(command_, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_->layout(), 0, 1, &set_, 0, nullptr);
+    if (queries_) vkCmdWriteTimestamp(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries_, 0);
+    pipeline_->dispatch(command_, grid);
+    if (queries_) vkCmdWriteTimestamp(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries_, 1);
+  }
   VkMemoryBarrier host_read{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   host_read.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
   host_read.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
@@ -164,29 +226,61 @@ double Nvfp4Gpu::dispatch(uint32_t grid) {
                        0, 1, &host_read, 0, nullptr, 0, nullptr);
   check(vkEndCommandBuffer(command_), "NVFP4 command end");
   ctx_.submit_and_wait(command_);
-  const auto* state = state_.data<uint32_t>();
   if (xmx_) {
     std::bitset<128> active;
     for (uint32_t expert : routed_experts()) {
       if (expert >= spec_.experts) throw std::runtime_error("XMX returned an invalid expert ID");
       active.set(expert);
     }
-    const auto check_claims = [&](uint32_t claims, uint32_t dimension, uint32_t rows_per_tile) {
-      const size_t tiles = active.count() * (dimension / rows_per_tile);
-      return claims >= tiles && claims <= tiles + grid * 8u;
-    };
-    if (active.count() < 8 || state[0] != 0x33333333u || state[1] != (kReady | grid) ||
-        !check_claims(state[2], spec_.intermediate, xmx_int8_ ? 16u : 8u) ||
-        !check_claims(state[3], spec_.hidden, 8u))
-      throw std::runtime_error("XMX dispatch incomplete at grid=" + std::to_string(grid) +
-          " arrivals=" + std::to_string(state[1]) + " gate_claims=" + std::to_string(state[2]) +
-          " down_claims=" + std::to_string(state[3]));
+    if (phases_) {
+      if (active.count() != routing_.data<uint32_t>()[spec_.batch_m * 16u])
+        throw std::runtime_error("phase-split routing active count differs from routed IDs");
+    } else {
+      const auto* state = state_.data<uint32_t>();
+      const auto check_claims = [&](uint32_t claims, uint32_t dimension, uint32_t rows_per_tile) {
+        const size_t tiles = active.count() * (dimension / rows_per_tile);
+        return claims >= tiles && claims <= tiles + grid * 8u;
+      };
+      const uint32_t rows_per_tile = xmx_int8_ ? 16u : 8u;
+      if (active.count() < 8 || state[0] != 0x33333333u || state[1] != (kReady | grid) ||
+          !check_claims(state[2], spec_.intermediate, rows_per_tile) ||
+          !check_claims(state[3], spec_.hidden, 8u))
+        throw std::runtime_error("XMX dispatch incomplete at grid=" + std::to_string(grid) +
+            " arrivals=" + std::to_string(state[1]) + " gate_claims=" + std::to_string(state[2]) +
+            " down_claims=" + std::to_string(state[3]));
+    }
   }
   if (!queries_) return 0.0;
-  uint64_t timestamps[2]{};
-  check(vkGetQueryPoolResults(ctx_.device(), queries_, 0, 2, sizeof(timestamps),
+  uint64_t timestamps[PhasePipelines::kTimestampCount]{};
+  const uint32_t count = phases_ ? PhasePipelines::kTimestampCount : 2u;
+  check(vkGetQueryPoolResults(ctx_.device(), queries_, 0, count, sizeof(timestamps),
                              timestamps, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT), "NVFP4 timestamps");
-  return double(timestamps[1] - timestamps[0]) * ctx_.properties().limits.timestampPeriod * 1e-6;
+  const uint32_t valid_bits = ctx_.timestamp_valid_bits();
+  const uint64_t mask = UINT64_MAX >> (64u - valid_bits);
+  const auto duration = [&](uint32_t start, uint32_t end) {
+    return double((timestamps[end] - timestamps[start]) & mask) *
+           ctx_.properties().limits.timestampPeriod * 1e-6;
+  };
+  if (phases_) {
+    for (uint32_t phase = 0; phase < phase_ms_.size(); ++phase)
+      phase_ms_[phase] = duration(phase * 2u, phase * 2u + 1u);
+  }
+  return duration(0, count - 1u);
+}
+
+std::array<PipelineDiagnostics, 3> Nvfp4Gpu::phase_diagnostics() const {
+  if (!phases_) throw std::logic_error("phase diagnostics require the phase-split pipeline");
+  const auto result = phases_->diagnostics();
+  constexpr std::array names{"route", "gate_up", "down"};
+  for (size_t i = 0; i < result.size(); ++i) {
+    const auto& diag = result[i];
+    std::cout << "phase_pipeline=" << names[i] << " subgroup=" << diag.subgroup_size
+              << " registers=" << diag.registers << " spills=" << diag.spills << " fills=" << diag.fills
+              << " slm_bytes=" << diag.slm_bytes << " sends=" << diag.send_count
+              << " cycles=" << diag.cycle_count << " instructions=" << diag.instruction_count << '\n';
+  }
+  PhasePipelines::require_diagnostics(result);
+  return result;
 }
 
 std::span<const float> Nvfp4Gpu::output() const {

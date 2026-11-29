@@ -1,0 +1,129 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_atomic_float : require
+#extension GL_EXT_control_flow_attributes : require
+
+// Share specialization IDs and phase values with the host.
+#include "specialization_ids.hpp"
+
+// Four SIMD16 subgroups each project eight output rows.
+layout(local_size_x = 64) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
+layout(constant_id = SPEC_ID_PHASE) const uint PHASE = MOE_PHASE_DOWN;
+
+layout(std430, binding = 5) readonly buffer DownWeights { uvec4 down[]; };
+layout(std430, binding = 6) readonly buffer SwiGluHandoff { f16vec2 handoff[]; };
+layout(std430, binding = 7) buffer Output { float y[]; };
+layout(std430, binding = 9) readonly buffer RoutingScratch { uint route[]; };
+layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
+layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
+
+const uint TOP_K = 8u;
+const uint ROUTES = BATCH_M * TOP_K;
+const uint CAPACITY = EXPERTS < ROUTES ? EXPERTS : ROUTES;
+const uint ACTIVE_COUNT = 2u * ROUTES;
+const uint ACTIVE_EXPERTS = ACTIVE_COUNT + 1u;
+const uint TOKEN_SLOT_MASKS = ACTIVE_EXPERTS + CAPACITY;
+const uint BLOCKS = INTERMEDIATE / 64u;
+const uint HANDOFF_PAIRS = INTERMEDIATE / 2u;
+
+#define MatA coopmat<float16_t, gl_ScopeSubgroup, 8, 16, gl_MatrixUseA>
+#define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
+#define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
+
+f16vec2 unpack_fp4_pair(uint byte_pair) {
+    // Low and high nibbles are adjacent weights. In units of 0x0200,
+    // their unsigned binary16 encodings are 0, 28, then magnitude_code + 28.
+    uint codes = (byte_pair & 0x0fu) | ((byte_pair & 0xf0u) << 12u);
+    uint magnitude = codes & 0x00070007u;
+    uint nonzero = (magnitude + 0x00070007u) & 0x00080008u;
+    uint normal = (magnitude + 0x00060006u) & 0x00080008u;
+    uint biased = magnitude + ((nonzero * 27u + normal) >> 3u);
+    return unpackFloat2x16((biased << 9u) | ((codes & 0x00080008u) << 12u));
+}
+
+void accumulate_group(inout vec2 sum, uvec2 weights, uint exponent, uint pair,
+                      uint lane_half, bool selected0, bool selected2) {
+    // ANV's A fragment uses lane & 7 for channel / 2 and lane / 8 for
+    // the token parity. Each f16vec2 holds the two channel & 1 halves.
+    // The GateUp-to-Down dispatch barrier publishes SwiGluHandoff before these reads.
+    MatA a = MatA(float16_t(0.0));
+    if (selected0) {
+        f16vec2 x = handoff[pair];
+        a[0] = x.x;
+        a[1] = x.y;
+    }
+    if (selected2) {
+        f16vec2 x = handoff[pair + 2u * HANDOFF_PAIRS];
+        a[2] = x.x;
+        a[3] = x.y;
+    }
+
+    // Each pair of ANV SIMD16 lanes shares one B column. The lane halves
+    // select alternating bytes, each carrying two consecutive FP4 values.
+    weights >>= lane_half * 8u;
+    MatB b;
+    f16vec2 w0 = unpack_fp4_pair(weights.x);
+    f16vec2 w1 = unpack_fp4_pair(weights.x >> 16u);
+    f16vec2 w2 = unpack_fp4_pair(weights.y);
+    f16vec2 w3 = unpack_fp4_pair(weights.y >> 16u);
+    b[0] = w0.x; b[1] = w0.y;
+    b[2] = w1.x; b[3] = w1.y;
+    b[4] = w2.x; b[5] = w2.y;
+    b[6] = w3.x; b[7] = w3.y;
+    Acc product = coopMatMulAdd(a, b, Acc(0.0));
+    // A K16 product shares one E8M0 exponent. Scaling it in FP32 also
+    // preserves weights whose magnitudes fall outside the binary16 range.
+    float scale = uintBitsToFloat(exponent == 0u ? 0x00400000u : exponent << 23u);
+    sum = fma(vec2(product[0], product[1]), vec2(scale), sum);
+}
+
+void add_output(uint row, uint token, uint slot, float dot, float expert_scale) {
+    if (slot != 0u) {
+        float probability = uintBitsToFloat(route[ROUTES + token * TOP_K + slot - 1u]);
+        atomicAdd(y[token * HIDDEN_DIM + row], dot * (probability * expert_scale));
+    }
+}
+
+void main() {
+    uint active_index = gl_WorkGroupID.y;
+    if (PHASE != MOE_PHASE_DOWN || active_index >= route[ACTIVE_COUNT]) return;
+
+    uint expert = route[ACTIVE_EXPERTS + active_index];
+    uint lane = gl_SubgroupInvocationID;
+    uint token = lane >> 3u, column = lane & 7u;
+    uint slots = route[TOKEN_SLOT_MASKS + active_index] >> (4u * token);
+    uint tile = expert * (HIDDEN_DIM / 8u) + gl_WorkGroupID.x * 4u + gl_SubgroupID;
+    uint tile_base = tile * BLOCKS * 18u;
+    uint pair = (active_index * BATCH_M + token) * HANDOFF_PAIRS + column;
+    uint slot0 = slots & 15u;
+    // M=1 and M=2 never consume accumulator component 1. Specializing it
+    // away also drops its activation load and loop-carried sum.
+    uint slot2 = BATCH_M > 2u ? (slots >> 8u) & 15u : 0u;
+    vec2 sum = vec2(0.0);
+    [[dont_unroll]] for (uint k = 0u; k < INTERMEDIATE / 16u; ++k) {
+        // A K64 tile interleaves eight adjacent Down rows in each K16.
+        uint block = tile_base + (k / 4u) * 18u;
+        uint group = k & 3u;
+        uvec4 packed = down[block + 2u + 4u * group + column / 2u];
+        uvec2 words = (column & 1u) == 0u ? packed.xy : packed.zw;
+        uint exponent = (down[block + column / 4u][column & 3u] >> (group * 8u)) & 255u;
+        accumulate_group(sum, words, exponent,
+                         pair + k * 8u, token, token < BATCH_M, token + 2u < BATCH_M);
+    }
+
+    // ANV places FP32 result components 0 and 1 at tokens lane / 8 and
+    // lane / 8 + 2 respectively, both for this lane's output column.
+    uint row = gl_WorkGroupID.x * MOE_PHASE_ROWS_PER_WORKGROUP + gl_SubgroupID * 8u + column;
+    float scale = gate_scale[expert] * down_scale[expert];
+    add_output(row, token, slot0, sum.x, scale);
+    add_output(row, token + 2u, slot2, sum.y, scale);
+}

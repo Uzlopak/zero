@@ -78,6 +78,7 @@ int main(int argc, char** argv) {
     std::optional<uint32_t> layer;
     uint32_t grid = 0;
     bool xmx = false;
+    bool single_dispatch = false;
     for (int i = 2; i < argc; ++i) {
       const std::string arg = argv[i];
       if (arg == "--gguf" && i + 1 < argc) gguf_path = argv[++i];
@@ -88,16 +89,26 @@ int main(int argc, char** argv) {
         grid = value;
       }
       else if (arg == "--xmx") xmx = true;
+      else if (arg == "--xmx-single-dispatch") {
+        xmx = true;
+        single_dispatch = true;
+      }
       else throw std::invalid_argument("unknown or incomplete option: " + arg);
     }
     if (mode != "--bench-active" && mode != "--bench-suite")
-      throw std::invalid_argument("usage: megakernel_bench --bench-active|--bench-suite [--gguf FILE [--layer N] [--xmx] [--grid-workgroups N]]");
-    if (xmx && gguf_path.empty()) throw std::invalid_argument("--xmx requires --gguf FILE");
+      throw std::invalid_argument("usage: megakernel_bench --bench-active|--bench-suite "
+                                  "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] [--grid-workgroups N]]");
+    if (xmx && gguf_path.empty())
+      throw std::invalid_argument(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
+                                                  : "--xmx requires --gguf FILE");
     if (grid && gguf_path.empty()) throw std::invalid_argument("--grid-workgroups requires --gguf FILE");
     if (!gguf_path.empty()) {
-      if (!xmx || layer) return zero::run_real_nvfp4(gguf_path, layer.value_or(0), xmx, true, grid);
-      const int first = zero::run_real_nvfp4(gguf_path, 0, true, true, grid);
-      const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid);
+      // An explicit grid still selects the existing single-dispatch benchmark.
+      const bool phased = xmx && !single_dispatch && !grid;
+      if (!xmx || layer)
+        return zero::run_real_nvfp4(gguf_path, layer.value_or(0), xmx, true, grid, phased);
+      const int first = zero::run_real_nvfp4(gguf_path, 0, true, true, grid, phased);
+      const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid, phased);
       return first || second;
     }
     if (mode == "--bench-active") return active(4);

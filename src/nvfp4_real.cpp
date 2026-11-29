@@ -15,6 +15,7 @@
 namespace zero {
 namespace {
 constexpr uint32_t kM = 4, kHidden = 2304, kIntermediate = 1152, kExperts = 128, kTop = 8;
+constexpr std::array kPhaseNames{"route", "gate_up", "down"};
 
 const GgufTensor& tensor(const GgufFile& file, const std::string& name, GgufType type,
                          const std::vector<uint64_t>& shape) {
@@ -118,7 +119,9 @@ bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_
 } // namespace
 
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
-                   uint32_t requested_grid) {
+                   uint32_t requested_grid, bool phased) {
+  if (phased && requested_grid)
+    throw std::invalid_argument("--grid-workgroups requires single-dispatch execution");
   const auto model = GgufFile::open(path, false);
   const std::string prefix = "blk." + std::to_string(layer) + ".";
   const auto raw = [&](const std::string& name, GgufType type, const std::vector<uint64_t>& shape) {
@@ -143,44 +146,79 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
     raw("ffn_gate_up_exps.weight", GgufType::NVFP4, {kHidden, 2 * kIntermediate, kExperts}),
     raw("ffn_down_exps.weight", GgufType::NVFP4, {kIntermediate, kHidden, kExperts}), true
   };
-  Nvfp4Gpu gpu({kM, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing);
-  const auto diag = gpu.diagnostics();
-  std::cout << "real_model layer=" << layer << " format=NVFP4 kernel=" << (xmx ? "xmx" : "scalar")
+  Nvfp4Gpu gpu({kM, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing, phased);
+  std::cout << "real_model layer=" << layer << " format=NVFP4 kernel="
+            << (phased ? "phase-split" : xmx ? "xmx" : "scalar")
             << " activation=" << (gpu.uses_xmx_int8() ? "int8" : "fp16")
             << " hidden=" << kHidden << " intermediate=" << kIntermediate
             << " experts=" << kExperts << " top_k=" << kTop
-            << " gate_storage=" << (gpu.gate_imported() ? "external_host" : "fallback_memcpy")
-            << " down_storage=" << (gpu.down_imported() ? "external_host" : "fallback_memcpy") << '\n';
-  std::cout << "pipeline subgroup=" << diag.subgroup_size << " registers=" << diag.registers
-            << " spills=" << diag.spills << " fills=" << diag.fills << " slm_bytes=" << diag.slm_bytes
-            << " stats_available=" << diag.available << std::endl;
-  if (xmx) require_xmx_diagnostics(diag, gpu.uses_xmx_int8());
-  const uint32_t grid_limit = xmx ? xmx_grid_limit(diag.slm_bytes) : 24u;
-  const uint32_t grid = requested_grid ? requested_grid : grid_limit;
-  if (grid < 2 || grid > grid_limit) throw std::invalid_argument("real NVFP4 grid exceeds supported bounds");
-  if (xmx) std::cout << "rounded_slm_bytes=" << std::bit_ceil(std::max(1024u, diag.slm_bytes))
-                     << " grid_limit=" << grid_limit << '\n';
+            << " gate_storage=" << (phased ? "interleaved_upload" : gpu.gate_imported() ? "external_host" : "fallback_memcpy")
+            << " down_storage=" << (phased ? "interleaved_upload" : gpu.down_imported() ? "external_host" : "fallback_memcpy")
+            << '\n';
+  uint32_t grid = 0;
+  if (phased) {
+    gpu.phase_diagnostics();
+  } else {
+    const auto diag = gpu.diagnostics();
+    std::cout << "pipeline subgroup=" << diag.subgroup_size << " registers=" << diag.registers
+              << " spills=" << diag.spills << " fills=" << diag.fills << " slm_bytes=" << diag.slm_bytes
+              << " stats_available=" << diag.available << std::endl;
+    if (xmx) require_xmx_diagnostics(diag, gpu.uses_xmx_int8());
+    const uint32_t grid_limit = xmx ? xmx_grid_limit(diag.slm_bytes) : 24u;
+    grid = requested_grid ? requested_grid : grid_limit;
+    if (grid < 2 || grid > grid_limit) throw std::invalid_argument("real NVFP4 grid exceeds supported bounds");
+    if (xmx) std::cout << "rounded_slm_bytes=" << std::bit_ceil(std::max(1024u, diag.slm_bytes))
+                       << " grid_limit=" << grid_limit << '\n';
+  }
   const Reference expected = real_reference(inputs);
-  gpu.dispatch(2);
+  gpu.dispatch(phased ? 0u : 2u);
   if (xmx && !validate(gpu, expected, true, layer)) return 1;
   if (!timing) return 0;
-  for (uint32_t i = 1; i < 100; ++i) gpu.dispatch(2);
+  if (!phased)
+    for (uint32_t i = 1; i < 100; ++i) gpu.dispatch(2);
   for (uint32_t i = 0; i < 5; ++i) gpu.dispatch(grid);
   if (xmx && !validate(gpu, expected, true, layer)) return 1;
   std::array<double, 30> times;
-  for (double& time : times) {
-    time = gpu.dispatch(grid);
+  std::array<std::array<double, times.size()>, kPhaseNames.size()> phase_times{};
+  for (size_t run = 0; run < times.size(); ++run) {
+    times[run] = gpu.dispatch(grid);
+    if (phased) {
+      const auto sample = gpu.phase_ms();
+      for (size_t phase = 0; phase < sample.size(); ++phase) phase_times[phase][run] = sample[phase];
+    }
     if (xmx && !validate(gpu, expected, true, layer, false)) return 1;
   }
   if (!validate(gpu, expected, xmx, layer)) return 1;
   std::sort(times.begin(), times.end());
   const double median = times[14];
   const double bytes_per_expert = double(inputs.gate_up.size() + inputs.down.size()) / kExperts;
-  std::cout << std::fixed << std::setprecision(6) << "M=4 grid_workgroups=" << grid
+  std::cout << std::fixed << std::setprecision(6) << "M=4 ";
+  if (phased) std::cout << "execution=phase-split";
+  else std::cout << "grid_workgroups=" << grid;
+  std::cout
             << " U=" << expected.unique << " min_ms=" << times.front()
             << " median_ms=" << median << " p95_ms=" << times[27] << '\n'
             << "modeled_unique_expert_GBps=" << expected.unique * bytes_per_expert / median / 1e6
             << " effective_token_expert_GBps=" << kM * kTop * bytes_per_expert / median / 1e6 << '\n';
+  if (phased) {
+    const std::array<double, kPhaseNames.size()> unique_bytes{
+        double(inputs.input.size_bytes() + inputs.norm.size_bytes() + inputs.router.size_bytes()),
+        double(expected.unique) * inputs.gate_up.size() / kExperts,
+        double(expected.unique) * inputs.down.size() / kExperts};
+    for (size_t phase = 0; phase < phase_times.size(); ++phase) {
+      auto& samples = phase_times[phase];
+      std::sort(samples.begin(), samples.end());
+      const double ms = samples[14];
+      if (!(ms > 0.0)) throw std::runtime_error("phase timestamp interval is zero");
+      std::cout << "phase=" << kPhaseNames[phase] << " min_ms=" << samples.front()
+                << " median_ms=" << ms << " p95_ms=" << samples[27]
+                << " modeled_unique_GBps=" << unique_bytes[phase] / ms / 1e6;
+      if (phase != 0)
+        std::cout << " effective_token_expert_GBps="
+                  << unique_bytes[phase] * kM * kTop / expected.unique / ms / 1e6;
+      std::cout << '\n';
+    }
+  }
   return 0;
 }
 } // namespace zero

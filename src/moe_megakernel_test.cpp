@@ -1,10 +1,13 @@
 #include "moe_reference.hpp"
 #include "nvfp4_gpu.hpp"
+#include "nvfp4_moe_reference.hpp"
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -15,6 +18,104 @@ namespace zero { bool q4k_codec_tests(); bool nvfp4_codec_tests(); bool nvfp4_gp
 
 namespace {
 using namespace zero;
+
+bool check_phase_fixture(uint32_t batch, Nvfp4MoeShape shape, uint32_t expert_stride,
+                         bool zero_input = false) {
+  auto fixture = make_nvfp4_moe_fixture(4, shape);
+  fixture.batch = batch;
+  fixture.input.assign(batch * shape.hidden, 0.0f);
+  std::ranges::fill(fixture.router_weight, 0.0f);
+  if (!zero_input) {
+    // Token-specific router channels keep Top8 rankings stable while the
+    // remaining channels vary the projections for each token.
+    for (uint32_t token = 0; token < batch; ++token) {
+      auto* x = fixture.input.data() + token * shape.hidden;
+      x[token] = 1.0f + 0.125f * float(token);
+      for (uint32_t k = batch; k < shape.hidden; ++k)
+        x[k] = 0.013f * float(int((k * 7u + token * 3u) % 17u) - 8);
+      for (uint32_t e = token * expert_stride; e < token * expert_stride + 8u; ++e)
+        fixture.router_weight[e * shape.hidden + token] =
+            0.16f + 0.01f * float((e + 5u * token) % 8u);
+    }
+  }
+  nvfp4_route_reference(fixture, fixture.routed_experts, fixture.route_weights);
+  const uint32_t unique = nvfp4_distinct_experts(fixture);
+  if (unique != 8u + (batch - 1u) * expert_stride)
+    throw std::runtime_error("unexpected phased fixture expert coverage");
+
+  // Vary the scale bytes across rows and K blocks to break the codec
+  // fixture's eight-row repetition and expose misplaced output tiles.
+  auto vary_blocks = [](std::vector<uint8_t>& weights, uint32_t blocks_per_row) {
+    for (size_t block = 0; block < weights.size() / 36u; ++block)
+      for (size_t group = 0; group < 4; ++group)
+        weights[block * 36u + group] -=
+            1u + ((block / blocks_per_row + 3u * block + group) % 11u < 5u);
+  };
+  vary_blocks(fixture.gate_up, shape.hidden / 64u);
+  vary_blocks(fixture.down, shape.intermediate / 64u);
+
+  // Down is linear, so its CPU reference can encode the product of the two
+  // external power-of-two scales in the Down exponents, after SwiGLU.
+  auto reference = fixture;
+  std::vector<float> gate_scale(shape.experts), down_scale(shape.experts);
+  const size_t down_stride = fixture.down.size() / shape.experts;
+  for (uint32_t e = 0; e < shape.experts; ++e) {
+    const int gate_shift = int(e % 3u) - 1, down_shift = int(e / 3u % 3u) - 1;
+    gate_scale[e] = std::ldexp(1.0f, gate_shift);
+    down_scale[e] = std::ldexp(1.0f, down_shift);
+    for (size_t block = e * down_stride; block < (e + 1u) * down_stride; block += 36u)
+      for (size_t group = 0; group < 4; ++group)
+        reference.down[block + group] += gate_shift + down_shift;
+  }
+  std::vector<float> expected;
+  nvfp4_moe_reference(reference, expected);
+  const Nvfp4GpuInputs inputs{fixture.input, fixture.norm_weight, fixture.router_weight,
+                            gate_scale, down_scale, fixture.gate_up, fixture.down};
+  Nvfp4Gpu gpu({batch, shape.hidden, shape.intermediate, shape.experts, 1}, inputs,
+               true, false, true);
+  const auto diagnostics = gpu.phase_diagnostics();
+  gpu.dispatch(0);
+  const auto actual = gpu.output();
+  if (actual.size() != expected.size()) throw std::runtime_error("phased output size mismatch");
+  const bool routes_match = std::ranges::equal(gpu.routed_experts(), fixture.routed_experts);
+  float error = 0.0f, peak = 0.0f;
+  double relative_l2 = 0.0;
+  bool token_peaks_match = true;
+  for (uint32_t token = 0; token < batch; ++token) {
+    float token_peak = 0.0f;
+    double squared_error = 0.0, norm = 0.0;
+    for (size_t i = token * shape.hidden; i < (token + 1u) * shape.hidden; ++i) {
+      if (!std::isfinite(actual[i]) || !std::isfinite(expected[i]))
+        throw std::runtime_error("nonfinite phased output at index " + std::to_string(i));
+      const double delta = double(actual[i]) - expected[i];
+      error = std::max(error, float(std::abs(delta)));
+      token_peak = std::max(token_peak, std::abs(actual[i]));
+      squared_error += delta * delta;
+      norm += double(expected[i]) * expected[i];
+    }
+    peak = std::max(peak, token_peak);
+    token_peaks_match &= zero_input ? token_peak == 0.0f : token_peak > 0.0f;
+    const double token_l2 = norm > 0.0 ? std::sqrt(squared_error / norm)
+        : (zero_input && squared_error == 0.0 ? 0.0 : std::numeric_limits<double>::infinity());
+    relative_l2 = std::max(relative_l2, token_l2);
+  }
+  std::cout << "xmx_phases synthetic M=" << batch << " U=" << unique
+            << " zero_input=" << zero_input << " max_abs_err=" << error
+            << " max_token_relative_l2=" << relative_l2 << " peak=" << peak
+            << " routes_match=" << routes_match << " phase_registers=" << diagnostics[0].registers
+            << ',' << diagnostics[1].registers << ',' << diagnostics[2].registers << '\n';
+  return routes_match && token_peaks_match && error < 1e-2f && relative_l2 < 0.02;
+}
+
+bool xmx_phase_tests() {
+  bool passed = check_phase_fixture(4, {64, 64, 8, 8}, 0, true);
+  passed &= check_phase_fixture(1, {64, 128, 8, 8}, 0);
+  passed &= check_phase_fixture(2, {128, 64, 13, 8}, 3);
+  passed &= check_phase_fixture(3, {128, 192, 16, 8}, 3);
+  passed &= check_phase_fixture(4, {128, 64, 32, 8}, 8);
+  return passed;
+}
+
 PipelineSpec selected_spec() {
   if (std::getenv("ZERO_TRIAGE_SMALL")) return PipelineSpec{1,32,8,2};
   return PipelineSpec{};
@@ -68,6 +169,14 @@ namespace zero { bool nvfp4_xmx_megakernel_test(); bool xmx_int8_tests(); }
 int main(int argc, char** argv) {
   const std::string gate = argc > 1 ? argv[1] : "all";
   try {
+    if (gate == "--xmx-phases") {
+      if (argc == 2) return xmx_phase_tests() ? 0 : 1;
+      if (argc != 4 || std::string(argv[2]) != "--gguf")
+        throw std::invalid_argument("usage: engine_tests --xmx-phases [--gguf FILE]");
+      const int first = zero::run_real_nvfp4(argv[3], 0, true, false, 0, true);
+      const int second = zero::run_real_nvfp4(argv[3], 6, true, false, 0, true);
+      return first || second;
+    }
     if (gate == "--xmx") {
       if (argc == 2) return zero::nvfp4_xmx_megakernel_test() ? 0 : 1;
       if (argc != 4 || std::string(argv[2]) != "--gguf")

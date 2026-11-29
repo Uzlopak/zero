@@ -173,3 +173,29 @@ Add `src/gguf.hpp`, `src/gguf.cpp`, and `src/gguf_test.cpp` for the GGUF v3 pars
 Map `Inkling-2-Mini-UD-Q4_K_XL.gguf` with `mmap` (`MAP_PRIVATE | MAP_POPULATE`) and `madvise(MADV_HUGEPAGE)`. Use `VK_EXT_external_memory_host` with `VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT` to import an aligned range covering the tensors with zero `memcpy`. Report `minImportedHostPointerAlignment`, check the import address and size, and intersect the memory type masks from `vkGetMemoryHostPointerPropertiesEXT` and the buffer requirements. Preserve tensor offsets within the imported range and keep the mapping alive until the Vulkan memory is released. [Vulkan host memory import](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_external_memory_host.html)
 
 If needed, retry with an aligned file mapping covering the required tensor range. If the range cannot be imported with valid alignment, size, and a compatible memory type, report zero-copy import as unsupported for the file and device, including the failed requirement. Keep this path copy-free.
+
+## Step 5c — Phase-split NVFP4 benchmark
+
+Use `515bfea` as the single-dispatch comparison baseline. Record Route,
+GateUpSwiGLU and Down in one Vulkan command buffer and submit it once. Two
+compute-to-compute synchronization2 barriers publish each producer's SSBO
+writes. Time each dispatch and the whole command sequence with Vulkan timestamp
+queries. Validate real Inkling Layers 0 and 6 against the independent CPU
+reference, including route IDs and relative L2. Require SIMD16, zero spills and
+fills, at most 48 live registers for Route and 56 for each projection. The
+Layer 0 GateUpSwiGLU target is over 50 modeled unique-weight GB/s.
+
+Use the existing 12 descriptor slots. The phase benchmark interleaves the
+original NVFP4 Gate/Up and Down bytes during upload so each aligned weight vector
+covers neighboring output rows. It preserves the compressed byte count and
+excludes upload from the GPU timing interval.
+Binding 9 is addressed in uint words and starts with the M×8 expert IDs,
+followed by M×8 FP32 probabilities, active count, U-capacity expert IDs,
+U-capacity token-slot masks, and M×H/2 packed FP16 normalized activations.
+U-capacity is min(experts, M×8). Each mask has four bits per token, holding
+its route slot plus one. Binding 6 is FP16 SwiGLU indexed by
+`(active_index * M + token) * intermediate + row`. Down atomically adds
+weighted contributions to the zeroed FP32 output. Route launches one workgroup.
+Projection dispatch X covers 32 output rows per workgroup and Y covers the
+active-expert capacity. Workgroups outside the compact list skip all weight
+reads. Phase IDs 0, 1 and 2 use specialization ID 5.

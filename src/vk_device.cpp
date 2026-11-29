@@ -128,6 +128,7 @@ VkDeviceContext::VkDeviceContext() {
   for (uint32_t i=0; i<qcount; ++i) if ((qs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && !(qs[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) { queue_family_=i; found_queue=true; break; }
   if (!found_queue) for (uint32_t i=0; i<qcount; ++i) if (qs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { queue_family_=i; found_queue=true; break; }
   if (!found_queue) throw std::runtime_error("no compute queue");
+  timestamp_valid_bits_ = qs[queue_family_].timestampValidBits;
   float priority = 1.0f; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
   qi.queueFamilyIndex=queue_family_; qi.queueCount=1; qi.pQueuePriorities=&priority;
   bool executable_properties = false;
@@ -209,6 +210,7 @@ VkDeviceContext::VkDeviceContext() {
       memory_model_availability_chains ? VK_TRUE : VK_FALSE;
   vulkan13_features.subgroupSizeControl = subgroup_size_control ? VK_TRUE : VK_FALSE;
   vulkan13_features.computeFullSubgroups = full_subgroups ? VK_TRUE : VK_FALSE;
+  vulkan13_features.synchronization2 = supported_vulkan13.synchronization2;
   bool signed_int8_shape = false;
   const bool matching_matrix = report_cooperative_matrix(
       instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape);
@@ -238,6 +240,7 @@ VkDeviceContext::VkDeviceContext() {
   if (!enabled_extensions.empty()) { di.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size()); di.ppEnabledExtensionNames = enabled_extensions.data(); }
   check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice");
   external_memory_host_ = external_memory_host;
+  synchronization2_supported_ = vulkan13_features.synchronization2;
   xmx_moe_supported_ = cooperative_matrix_feature && matching_matrix && atomic_float_feature &&
                         shader_float16 && subgroup_size_control && full_subgroups &&
                         storage_buffer_16 && memory_model_supported && memory_model_device_scope &&
