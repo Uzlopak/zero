@@ -27,33 +27,38 @@ layout(std430, binding = 5) readonly buffer Down { uint down[]; };
 layout(std430, binding = 6) nonprivate buffer SwiGluHandoff { float16_t handoff[]; };
 layout(std430, binding = 7) buffer Output { float y[]; };
 layout(std430, binding = 8) buffer DispatchState { uint state[]; };
-layout(std430, binding = 9) writeonly buffer RoutingScratch { uint route[]; };
+layout(std430, binding = 9) nonprivate buffer RoutingScratch { uint route[]; };
 layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
 layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
 
-shared uint x_norm_packed[BATCH_M][HIDDEN_DIM / 2u];
 shared float partial[8];
 shared float logits[EXPERTS];
 shared float probability[BATCH_M][8];
-// Four bits per token store slot + 1 (zero means the token didn't route here).
-shared uint expert_slots[EXPERTS];
-shared uint active_experts[BATCH_M * 8u];
+const uint MAX_ACTIVE = EXPERTS < BATCH_M * 8u ? EXPERTS : BATCH_M * 8u;
+shared uint active_experts[MAX_ACTIVE];
+// A four-bit field per token records slot + 1. A zero field marks an inactive token.
+shared uint active_slots[MAX_ACTIVE];
 shared uint active_count;
 shared uint grid_ready;
-shared uint tile_a[8 * 64];
-shared uvec4 tile_b[8 * 16];
-shared uvec4 tile_up[8 * 16];
-shared float tile_c[8 * 64];
+// One 256-byte tile per subgroup. FP16 B and FP32 C occupy it at different times.
+shared uvec4 tile[8 * 16];
 
 #define MatA coopmat<float16_t, gl_ScopeSubgroup, 8, 16, gl_MatrixUseA>
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
 
+uint activation_base() {
+    return BATCH_M * 16u + gl_WorkGroupID.x * (8u * HIDDEN_DIM / 2u);
+}
+
 void route_tokens() {
     uint tid = gl_LocalInvocationIndex;
     uint lane = gl_SubgroupInvocationID;
-    for (uint e = tid; e < EXPERTS; e += 128u) expert_slots[e] = 0u;
-    barrier();
+    uint packed_base = activation_base();
+    if (tid == 0u) active_count = 0u;
+    // The rows beyond BATCH_M are zero padding for the 8-row XMX input.
+    for (uint w = BATCH_M * HIDDEN_DIM / 2u + tid; w < 8u * HIDDEN_DIM / 2u; w += 128u)
+        route[packed_base + w] = 0u;
     for (uint t = 0u; t < BATCH_M; ++t) {
         uint offset = t * HIDDEN_DIM;
         float squares = 0.0;
@@ -69,7 +74,7 @@ void route_tokens() {
         // as half selector. The router independently consumes FP32 values.
         for (uint w = tid; w < HIDDEN_DIM / 2u; w += 128u) {
             uint k = 2u * w;
-            x_norm_packed[t][w] = packHalf2x16(vec2(
+            route[packed_base + t * (HIDDEN_DIM / 2u) + w] = packHalf2x16(vec2(
                 x[offset + k] * inv * norm[k], x[offset + k + 1u] * inv * norm[k + 1u]));
         }
         for (uint e = gl_SubgroupID; e < EXPERTS; e += 8u) {
@@ -89,7 +94,15 @@ void route_tokens() {
                 uint best = 0u;
                 for (uint e = 1u; e < EXPERTS; ++e)
                     if (logits[e] > logits[best]) best = e;
-                expert_slots[best] |= (slot + 1u) << (4u * t);
+                uint index = 0u;
+                for (; index < active_count; ++index)
+                    if (active_experts[index] == best) break;
+                if (index == active_count) {
+                    active_experts[index] = best;
+                    active_slots[index] = 0u;
+                    ++active_count;
+                }
+                active_slots[index] |= (slot + 1u) << (4u * t);
                 probability[t][slot] = exp(logits[best] - largest) / denominator;
                 logits[best] = -1.0 / 0.0;
                 if (gl_WorkGroupID.x == 0u) {
@@ -100,12 +113,9 @@ void route_tokens() {
         }
         barrier();
     }
-    if (tid == 0u) {
-        active_count = 0u;
-        for (uint expert = 0u; expert < EXPERTS; ++expert)
-            if (expert_slots[expert] != 0u) active_experts[active_count++] = expert;
-    }
-    barrier();
+    // Each workgroup publishes its own packed A matrix to all its subgroups.
+    controlBarrier(gl_ScopeWorkgroup, gl_ScopeWorkgroup, gl_StorageSemanticsBuffer,
+                   gl_SemanticsAcquireRelease | gl_SemanticsMakeAvailable | gl_SemanticsMakeVisible);
 }
 
 uint slot_plus_one(uint slots, uint token) {
@@ -117,26 +127,12 @@ void tile_sync() {
                    gl_SemanticsAcquireRelease);
 }
 
-void stage_activation(uint base, uint k) {
-    uint lane = gl_SubgroupInvocationID;
-    // Each eight-lane half loads consecutive packed words for one token.
-    // Two rows per step keep SIMD16 accesses adjacent within each K=16 row.
-    for (uint pair = 0u; pair < (BATCH_M + 1u) / 2u; ++pair) {
-        uint t = 2u * pair + lane / 8u;
-        uint col = (lane % 8u) * 2u;
-        uint dst = base + t * 8u + col / 2u;
-        uint values = 0u;
-        if (t < BATCH_M) values = x_norm_packed[t][(k + col) / 2u];
-        tile_a[dst] = values;
-    }
-}
-
 uvec4 unpack_weights(uint row, uint stride, uint k, bool is_down) {
     uint lane = gl_SubgroupInvocationID;
     uint group = (k / 16u) % 4u;
     // NVFP4 is 9 words per 64 weights. Each lane decodes one 32-bit
     // payload word (8 nibbles); a pair of lanes fills one B column.
-    uint block = (row + lane / 2u) * stride + (k / 64u) * 9u;
+    uint block = row * stride + (k / 64u) * 9u;
     uint payload = block + 1u + group * 2u + (lane & 1u);
     uint bits = is_down ? down[payload] : gate_up[payload];
     uint scales = is_down ? down[block] : gate_up[block];
@@ -160,76 +156,76 @@ uint claim(uint counter) {
     return subgroupBroadcastFirst(task);
 }
 
+void project_tile(uint row, uint handoff_base, bool is_down) {
+    uint lane = gl_SubgroupInvocationID;
+    uint base = gl_SubgroupID * 16u;
+    uint inner = is_down ? INTERMEDIATE : HIDDEN_DIM;
+    Acc acc = Acc(0.0);
+    for (uint k = 0u; k < inner; k += 16u) {
+        // Adjacent lanes write the two consecutive 16-byte halves of each B column.
+        tile[base + lane] = unpack_weights(row, inner / 64u * 9u, k, is_down);
+        tile_sync();
+        MatA a;
+        MatB b;
+        if (is_down)
+            coopMatLoad(a, handoff, handoff_base + k, INTERMEDIATE, gl_CooperativeMatrixLayoutRowMajor);
+        else
+            coopMatLoad(a, route, activation_base() + k / 2u, HIDDEN_DIM / 2u,
+                        gl_CooperativeMatrixLayoutRowMajor);
+        coopMatLoad(b, tile, base, 2u, gl_CooperativeMatrixLayoutColumnMajor);
+        acc = coopMatMulAdd(a, b, acc);
+        tile_sync();
+    }
+    // Two uvec4 storage elements per row, now interpreted as eight FP32 values.
+    coopMatStore(acc, tile, base, 2u, gl_CooperativeMatrixLayoutRowMajor);
+    tile_sync();
+}
+
+float tile_result(uint index) {
+    return uintBitsToFloat(tile[gl_SubgroupID * 16u + index / 4u][index & 3u]);
+}
+
 void project(bool is_down) {
     uint row_tiles = (is_down ? HIDDEN_DIM : INTERMEDIATE) / 8u;
-    uint inner = is_down ? INTERMEDIATE : HIDDEN_DIM;
-    uint stride = inner / 64u * 9u;
     uint limit = active_count * row_tiles;
-    uint base_a = gl_SubgroupID * 64u;
-    uint base_b = gl_SubgroupID * 16u;
     uint lane = gl_SubgroupInvocationID;
-    uint result_base = gl_SubgroupID * 64u;
-    // The padded token rows never change between expert or K tiles.
-    if (!is_down) {
-        for (uint i = ((BATCH_M + 1u) / 2u) * 16u + lane; i < 64u; i += 16u)
-            tile_a[base_a + i] = 0u;
-    }
-    tile_sync();
     for (uint iter = 0u; iter < limit; ++iter) {
         uint task = claim(is_down ? 3u : 2u);
         if (task >= limit) break;
         uint expert_index = task / row_tiles;
         uint expert = active_experts[expert_index];
-        uint slots = expert_slots[expert];
+        uint slots = active_slots[expert_index];
         uint first_row = (task % row_tiles) * 8u;
         // Dense, expert-major layout lets Down read a full A tile directly.
         uint handoff_base = expert_index * 8u * INTERMEDIATE;
-        uint row = expert * (is_down ? HIDDEN_DIM : 2u * INTERMEDIATE) + first_row;
-        Acc acc = Acc(0.0);
-        Acc up = Acc(0.0);
-        for (uint k = 0u; k < inner; k += 16u) {
-            if (!is_down) stage_activation(base_a, k);
-            tile_b[base_b + lane] = unpack_weights(row, stride, k, is_down);
-            if (!is_down)
-                tile_up[base_b + lane] = unpack_weights(row + INTERMEDIATE, stride, k, false);
-            tile_sync();
-            MatA a;
-            MatB b;
-            // Cooperative loads use storage-element strides (uint for A,
-            // uvec4 for B), with 16 FP16 values per row/column.
-            if (is_down)
-                coopMatLoad(a, handoff, handoff_base + k, INTERMEDIATE, gl_CooperativeMatrixLayoutRowMajor);
-            else
-                coopMatLoad(a, tile_a, base_a, 8u, gl_CooperativeMatrixLayoutRowMajor);
-            coopMatLoad(b, tile_b, base_b, 2u, gl_CooperativeMatrixLayoutColumnMajor);
-            acc = coopMatMulAdd(a, b, acc);
-            if (!is_down) {
-                coopMatLoad(b, tile_up, base_b, 2u, gl_CooperativeMatrixLayoutColumnMajor);
-                up = coopMatMulAdd(a, b, up);
-            }
-            tile_sync();
-        }
-        if (!is_down) {
-            for (int i = 0; i < acc.length(); ++i)
-                acc[i] = acc[i] / (1.0 + exp(-acc[i])) * up[i];
-        }
-        coopMatStore(acc, tile_c, result_base, 8u, gl_CooperativeMatrixLayoutRowMajor);
-        tile_sync();
-        for (uint i = gl_SubgroupInvocationID; i < (is_down ? BATCH_M * 8u : 64u); i += 16u) {
-            uint t = i / 8u;
-            uint slot = slot_plus_one(slots, t);
-            uint col = first_row + (i & 7u);
-            if (!is_down || slot != 0u) {
-                float value = tile_c[result_base + i];
-                if (is_down) {
+        if (is_down) {
+            project_tile(expert * HIDDEN_DIM + first_row + lane / 2u, handoff_base, true);
+            for (uint i = lane; i < BATCH_M * 8u; i += 16u) {
+                uint t = i / 8u;
+                uint slot = slot_plus_one(slots, t);
+                if (slot != 0u) {
                     float scale = probability[t][slot - 1u] * gate_scale[expert] * down_scale[expert];
-                    atomicAdd(y[t * HIDDEN_DIM + col], value * scale);
-                } else {
-                    handoff[handoff_base + t * INTERMEDIATE + col] = float16_t(value);
+                    atomicAdd(y[t * HIDDEN_DIM + first_row + (i & 7u)], tile_result(i) * scale);
                 }
             }
+            tile_sync();
+        } else {
+            // Columns 0..3 are Gate, 4..7 are Up. Two four-row halves
+            // complete the original eight-row claim with one live accumulator.
+            uint row = expert * (2u * INTERMEDIATE) + first_row;
+            for (uint half_tile = 0u; half_tile < 8u; half_tile += 4u) {
+                uint weight_row = row + half_tile + (lane / 2u & 3u) + (lane / 8u) * INTERMEDIATE;
+                project_tile(weight_row, handoff_base, false);
+                for (uint i = lane; i < 32u; i += 16u) {
+                    uint t = i / 4u, col = i & 3u;
+                    float g = tile_result(t * 8u + col);
+                    float u = tile_result(t * 8u + col + 4u);
+                    handoff[handoff_base + t * INTERMEDIATE + first_row + half_tile + col] =
+                        float16_t(g / (1.0 + exp(-g)) * u);
+                }
+                tile_sync();
+            }
         }
-        tile_sync();
     }
 }
 

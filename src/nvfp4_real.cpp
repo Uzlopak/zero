@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iomanip>
@@ -118,11 +119,6 @@ bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_
 
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
                    uint32_t requested_grid) {
-  // The XMX kernel uses >16 KiB of compiled SLM and ANV reserves 32 KiB
-  // per workgroup. Two workgroups per subslice gives a ceiling of 16.
-  const uint32_t default_grid = xmx ? 16u : 24u;
-  const uint32_t grid = requested_grid ? requested_grid : default_grid;
-  if (grid < 2 || grid > default_grid) throw std::invalid_argument("real NVFP4 grid exceeds supported bounds");
   const auto model = GgufFile::open(path, false);
   const std::string prefix = "blk." + std::to_string(layer) + ".";
   const auto raw = [&](const std::string& name, GgufType type, const std::vector<uint64_t>& shape) {
@@ -158,6 +154,11 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
             << " spills=" << diag.spills << " fills=" << diag.fills << " slm_bytes=" << diag.slm_bytes
             << " stats_available=" << diag.available << std::endl;
   if (xmx) require_xmx_diagnostics(diag);
+  const uint32_t grid_limit = xmx ? xmx_grid_limit(diag.slm_bytes) : 24u;
+  const uint32_t grid = requested_grid ? requested_grid : grid_limit;
+  if (grid < 2 || grid > grid_limit) throw std::invalid_argument("real NVFP4 grid exceeds supported bounds");
+  if (xmx) std::cout << "rounded_slm_bytes=" << std::bit_ceil(std::max(1024u, diag.slm_bytes))
+                     << " grid_limit=" << grid_limit << '\n';
   const Reference expected = real_reference(inputs);
   gpu.dispatch(2);
   if (xmx && !validate(gpu, expected, true, layer)) return 1;

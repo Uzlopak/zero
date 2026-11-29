@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <bitset>
 #include <cstring>
 #include <stdexcept>
@@ -23,8 +24,9 @@ const char* shader_for(const VkDeviceContext& ctx, PipelineSpec spec, bool xmx) 
   if (spec.weight_format != 1 || spec.batch_m > 8 || spec.hidden % 64 ||
       spec.intermediate % 64 || spec.experts < 8 || spec.experts > 128)
     throw std::invalid_argument("unsupported XMX NVFP4 shape");
-  const uint64_t shared_bytes = uint64_t(spec.batch_m) * spec.hidden * 2u + 8192u +
-      32u + 8u + spec.experts * 8u + spec.batch_m * 64u;
+  const uint64_t shared_bytes = 2048u + 32u + 8u +
+      spec.experts * sizeof(float) + spec.batch_m * 8u * sizeof(float) +
+      std::min(spec.experts, spec.batch_m * 8u) * 2u * sizeof(uint32_t) + 16u;
   if (shared_bytes > ctx.properties().limits.maxComputeSharedMemorySize || shared_bytes > 32768u)
     throw std::invalid_argument("XMX NVFP4 shape exceeds shared memory budget");
   return "build/moe_xmx_megakernel.spv";
@@ -56,7 +58,11 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
                          8ull * spec.intermediate * sizeof(uint16_t), kStorage),
       output_(ctx_, tensors.input.size_bytes(), kStorage),
       state_(ctx_, 4 * sizeof(uint32_t), kStorage),
-      routing_(ctx_, size_t(spec.batch_m) * (16u + spec.hidden) * sizeof(uint32_t), kStorage) {
+      // The header is shared with the scalar ABI. XMX appends one padded
+      // eight-token activation matrix per workgroup, in packed-half words.
+      routing_(ctx_, (size_t(spec.batch_m) * 16u + (xmx ? size_t(kXmxMaxGrid) * 4u * spec.hidden
+                                                      : size_t(spec.batch_m) * spec.hidden)) *
+                        sizeof(uint32_t), kStorage) {
   const size_t down_bytes = size_t(spec.experts) * spec.hidden * (spec.intermediate / 64u) * 36u;
   if (tensors.down.size() != down_bytes || tensors.gate_up.size() != 2u * down_bytes)
     throw std::invalid_argument("NVFP4 weight buffer size does not match shape");
@@ -130,6 +136,7 @@ void Nvfp4Gpu::destroy_resources() {
 Nvfp4Gpu::~Nvfp4Gpu() { destroy_resources(); }
 
 double Nvfp4Gpu::dispatch(uint32_t grid) {
+  if (xmx_ && grid > kXmxMaxGrid) throw std::invalid_argument("XMX grid exceeds activation scratch capacity");
   std::memset(state_.mapped(), 0, state_.size());
   std::memset(output_.mapped(), 0, output_.size()); // XMX Down accumulates with atomicAdd.
   if (queries_) evict_cache(ctx_, eviction_);
@@ -155,9 +162,12 @@ double Nvfp4Gpu::dispatch(uint32_t grid) {
       if (expert >= spec_.experts) throw std::runtime_error("XMX returned an invalid expert ID");
       active.set(expert);
     }
+    const auto check_claims = [&](uint32_t claims, uint32_t dimension) {
+      const size_t tiles = active.count() * (dimension / 8u);
+      return claims >= tiles && claims <= tiles + grid * 8u;
+    };
     if (active.count() < 8 || state[0] != 0x33333333u || state[1] != (kReady | grid) ||
-        state[2] < active.count() * (spec_.intermediate / 8u) ||
-        state[3] < active.count() * (spec_.hidden / 8u))
+        !check_claims(state[2], spec_.intermediate) || !check_claims(state[3], spec_.hidden))
       throw std::runtime_error("XMX dispatch incomplete at grid=" + std::to_string(grid) +
           " arrivals=" + std::to_string(state[1]) + " gate_claims=" + std::to_string(state[2]) +
           " down_claims=" + std::to_string(state[3]));
@@ -179,5 +189,13 @@ void require_xmx_diagnostics(const PipelineDiagnostics& d) {
   if (!d.register_spill_stats || d.subgroup_size != 16 || d.registers > 128 ||
       d.spills || d.fills || d.slm_bytes > 32768)
     throw std::runtime_error("XMX requires verified SIMD16, at most 128 live registers, zero spills/fills and at most 32 KiB SLM");
+}
+
+uint32_t xmx_grid_limit(uint32_t compiled_slm_bytes) {
+  // Arc 140T has eight subslices and 64 KiB SLM per subslice. ANV rounds
+  // pre-Xe2 allocations to powers of two. The bounded barrier is also
+  // qualified at the resulting grid by the real-model preflight.
+  const uint32_t allocated = std::bit_ceil(std::max(1024u, compiled_slm_bytes));
+  return std::min(kXmxMaxGrid, 8u * (65536u / allocated));
 }
 } // namespace zero

@@ -7,6 +7,8 @@
 
 namespace zero {
 
+inline constexpr uint32_t kXmxMaxGrid = 24;
+
 struct Nvfp4GpuInputs {
   std::span<const float> input, norm, router, gate_scale, down_scale;
   std::span<const uint8_t> gate_up, down;
@@ -44,6 +46,7 @@ class Nvfp4Gpu {
 };
 
 void require_xmx_diagnostics(const PipelineDiagnostics&);
+uint32_t xmx_grid_limit(uint32_t compiled_slm_bytes);
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
                    uint32_t requested_grid = 0);
 
