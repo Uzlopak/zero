@@ -18,13 +18,14 @@ void verify_greedy(ModelRunner& runner, std::span<const uint32_t> inputs, size_t
                    SpeculativeRound& result) {
   using model_cli_detail::greedy_token;
   if (inputs.size() == 1) {
-    result.tokens.push_back(greedy_token(runner.forward(inputs.front()).first(vocab)));
+    const auto logits = runner.forward(inputs.front()).first(vocab);
+    result.tokens.push_back(greedy_token(logits, runner));
     return;
   }
   const auto start_position = runner.position();
   const auto rows = runner.verify(inputs);
   for (size_t i = 0; i < inputs.size(); ++i) {
-    const auto target = greedy_token(rows.subspan(i * runner.logits_stride(), vocab));
+    const auto target = greedy_token(rows.subspan(i * runner.logits_stride(), vocab), runner, i);
     result.tokens.push_back(target);
     if (i + 1 == inputs.size() || uint32_t(target) != inputs[i + 1]) break;
     ++result.accepted;
@@ -52,7 +53,7 @@ SpeculativeRound speculate(ModelRunner& runner, uint32_t pending, uint32_t draft
       draft_distributions.push_back(nucleus(logits, *top_p));
       inputs[i + 1] = draft_distributions.back().draw(rng);
     } else {
-      inputs[i + 1] = greedy_token(logits);
+      inputs[i + 1] = greedy_token(logits, runner);
     }
   }
   result.draft_ms = Milliseconds(Clock::now() - draft_start).count();

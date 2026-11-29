@@ -7,6 +7,8 @@
 #include <vector>
 
 namespace zero {
+class ModelRunner;
+
 namespace model_cli_detail {
 
 class SamplingDistribution {
@@ -32,6 +34,7 @@ class SamplingDistribution {
 };
 
 int32_t greedy_token(std::span<const float> logits);
+int32_t greedy_token(std::span<const float> logits, const ModelRunner&, size_t row = std::dynamic_extent);
 SamplingDistribution nucleus(std::span<const float> logits, double top_p);
 int32_t sample(std::span<const float> logits, std::optional<double> top_p, std::mt19937_64& rng);
 

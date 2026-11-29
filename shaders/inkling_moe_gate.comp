@@ -23,6 +23,33 @@ layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
 
 layout(std430, binding = 7) readonly buffer FallbackRows { uint grid[3]; uint slots[]; } fallback;
 
+layout(std430, binding = 1) readonly buffer WeightPairs { uvec2 pairs[]; };
+const bool VECTOR_GATE = BATCH_M == 1u && PACKED && EXPERTS_PER_SHARD == 0u && !FALLBACK;
+
+vec2 packed_vector_gate(uint tile, uint col, uint lane) {
+    uint header = (tile + lane / 8u) * 72u + col;
+    uint sub = lane & 7u;
+    uint payload_offset = 4u + (sub >> 1u) * 8u;
+    uint nibble_shift = (sub & 1u) * 16u;
+    uint scale_shift = (sub >> 1u) * 8u;
+    vec2 partial = vec2(0.0);
+    [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
+        uint quad = moe_input_quad(panel);
+        vec4 front = x[quad], back = x[quad + 2u];
+        // A K64 tile starts at a multiple of 72 words. Its low three
+        // address bits carry the output column into the aligned pair index.
+        uint payload = (header + (header & 7u)) / 2u + payload_offset;
+        uvec2 g = pairs[payload] >> nibble_shift;
+        partial.x = fma(dot(front, packed_gemv_fp4(g.x)) + dot(back, packed_gemv_fp4(g.y)),
+                        nvfp4_scale((words0[header] >> scale_shift) & 255u), partial.x);
+        uvec2 u = pairs[payload + 4u] >> nibble_shift;
+        partial.y = fma(dot(front, packed_gemv_fp4(u.x)) + dot(back, packed_gemv_fp4(u.y)),
+                        nvfp4_scale((words0[header + 4u] >> scale_shift) & 255u), partial.y);
+        header += 144u;
+    }
+    return partial;
+}
+
 void main() {
     const uint row_words = K64_WORDS * (HIDDEN / 64u);
     const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
@@ -46,14 +73,18 @@ void main() {
     uint col = row & 3u;
     uint lane = gl_SubgroupInvocationID;
     vec2 partial = vec2(0.0);
-    [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
-        uint quad = token * (HIDDEN / 4u) + moe_input_quad(panel);
-        vec4 front = x[quad], back = x[quad + INPUT_QUAD_DISTANCE];
-        vec2 g = PACKED ? packed_dot(shard, tile, col, panel, front, back)
-                        : moe_dot_panel(shard, gate_row, panel, front, back);
-        vec2 u = PACKED ? packed_dot(shard, tile, col + 4u, panel, front, back)
-                        : moe_dot_panel(shard, up_row, panel, front, back);
-        partial = fma(vec2(g.x, u.x), vec2(g.y, u.y), partial);
+    if (VECTOR_GATE) {
+        partial = packed_vector_gate(tile, col, lane);
+    } else {
+        [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
+            uint quad = token * (HIDDEN / 4u) + moe_input_quad(panel);
+            vec4 front = x[quad], back = x[quad + INPUT_QUAD_DISTANCE];
+            vec2 g = PACKED ? packed_dot(shard, tile, col, panel, front, back)
+                            : moe_dot_panel(shard, gate_row, panel, front, back);
+            vec2 u = PACKED ? packed_dot(shard, tile, col + 4u, panel, front, back)
+                            : moe_dot_panel(shard, up_row, panel, front, back);
+            partial = fma(vec2(g.x, u.x), vec2(g.y, u.y), partial);
+        }
     }
     vec2 dot_product = subgroupAdd(partial);
     if (lane == 0u) {

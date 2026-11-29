@@ -1,4 +1,5 @@
 #include "model_sampling.hpp"
+#include "model_runner.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -46,6 +47,16 @@ int32_t greedy_token(std::span<const float> logits) {
   }
   if (best < 0) throw std::runtime_error("no sampleable model logits");
   return best;
+}
+
+int32_t greedy_token(std::span<const float> logits, const ModelRunner& runner, size_t row) {
+  const auto tokens = runner.greedy_tokens(logits.size());
+  if (tokens.empty()) return greedy_token(logits);
+  if (row == std::dynamic_extent) row = tokens.size() - 1;
+  if (row >= tokens.size()) throw std::logic_error("Greedy readback row is outside the active batch");
+  const auto token = tokens[row];
+  if (token < 0) throw std::runtime_error("Invalid or empty model logits");
+  return token;
 }
 
 void SamplingDistribution::add_mass(double mass) {

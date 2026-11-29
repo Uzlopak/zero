@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <span>
 
@@ -17,7 +18,8 @@ class ModelRunner {
   enum class Speculation { disabled, batched, scalar, ngram };
   enum class DraftRouting { top_two, full };
   ModelRunner(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled,
-              uint32_t verification_width = INKLING_PREFILL_BATCH, DraftRouting = DraftRouting::top_two);
+              uint32_t verification_width = INKLING_PREFILL_BATCH, DraftRouting = DraftRouting::top_two,
+              uint32_t greedy_vocab = 0);
   ~ModelRunner();
   std::span<const float> forward(uint32_t token, bool logits = true);
   // Updates the same state as forward, in prompt chunks of up to eight.
@@ -34,6 +36,11 @@ class ModelRunner {
   size_t logits_stride() const;
   uint32_t verification_width() const;
   uint32_t draft_top_k() const;
+  // Returns the active selection rows when this vocabulary was recorded.
+  std::span<const int32_t> greedy_tokens(size_t vocab) const;
+  // Runs after submission and before the fence wait. The callback must not
+  // access runner buffers or submit work to the queue.
+  void on_submit(std::function<void()> callback);
   double mean_active_experts() const;
   double last_gpu_ms() const;
   uint32_t state_slots() const;

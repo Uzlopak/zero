@@ -1,5 +1,6 @@
 #include "inkling_kernels.hpp"
 #include "block_reference.hpp"
+#include "model_sampling.hpp"
 #include "specialization_ids.hpp"
 #include "q8_codec.hpp"
 #include <algorithm>
@@ -118,6 +119,74 @@ void staged_lm_head(VkDeviceContext& ctx) {
   }
 }
 
+void greedy_argmax(VkDeviceContext& ctx) {
+  constexpr uint32_t batch = 4, chunk = INKLING_GREEDY_CHUNK, vocab = 2 * chunk + 5, stride = vocab + 13;
+  constexpr uint32_t chunks = (vocab + chunk - 1) / chunk, scratch_words_per_row = 2 * chunks;
+  constexpr float infinity = std::numeric_limits<float>::infinity();
+  constexpr uint32_t scratch_guard = 0xa5a5a5a5u;
+  constexpr int32_t result_guard = -1234;
+  const auto input = kernel_buffer(ctx, batch * stride * sizeof(float));
+  const auto scratch = kernel_buffer(ctx, batch * scratch_words_per_row * sizeof(uint32_t));
+  const auto output = kernel_buffer(ctx, batch * sizeof(int32_t));
+  const auto step = kernel_upload<uint32_t>(ctx, std::array<uint32_t, 4>{});
+  const std::span logits(input.data<float>(), batch * stride);
+  const std::span partials(scratch.data<uint32_t>(), batch * scratch_words_per_row);
+  const std::span results(output.data<int32_t>(), batch);
+  const auto row = [&](uint32_t token) { return logits.subspan(token * stride, vocab); };
+  const auto clear_visible = [&] {
+    for (uint32_t t = 0; t < batch; ++t) std::ranges::fill(row(t), -infinity);
+  };
+
+  KernelBatch commands(ctx);
+  commands.add("Greedy partial", "inkling_greedy", {batch,stride,vocab,1,0}, {chunks,batch,1},
+               {{0,input},{1,scratch,true},{10,step}});
+  commands.add("Greedy merge", "inkling_greedy", {batch,stride,vocab,1,1}, {1,batch,1},
+               {{1,scratch},{2,output,true},{10,step}});
+  const auto check = [&](const std::string& scenario, std::span<const int32_t> expected) {
+    const auto active = uint32_t(expected.size());
+    step.data<uint32_t>()[1] = active;
+    std::ranges::fill(partials, scratch_guard);
+    std::ranges::fill(results, result_guard);
+    commands.run();
+    for (uint32_t t = 0; t < active; ++t) {
+      int32_t scalar;
+      try {
+        scalar = model_cli_detail::greedy_token(row(t));
+      } catch (const std::runtime_error&) {
+        scalar = -1;
+      }
+      if (scalar != expected[t] || results[t] != scalar)
+        throw std::runtime_error(scenario + " row=" + std::to_string(t) +
+                                 " GPU=" + std::to_string(results[t]) +
+                                 " scalar=" + std::to_string(scalar) +
+                                 " expected=" + std::to_string(expected[t]));
+    }
+    if (!std::ranges::all_of(results.subspan(active), [](int32_t id) { return id == result_guard; }) ||
+        !std::ranges::all_of(partials.subspan(active * scratch_words_per_row),
+                             [](uint32_t word) { return word == scratch_guard; }))
+      throw std::runtime_error(scenario + " wrote an inactive greedy row");
+  };
+
+  // Positive infinities in padded columns must stay outside validation and reduction.
+  std::ranges::fill(logits, infinity);
+  clear_visible();
+  row(0)[chunk - 1] = row(0)[chunk] = 4.0f;
+  row(1)[17] = -0.0f;
+  row(1)[2 * chunk] = +0.0f;
+  row(2).back() = -2.0f;
+  row(3)[1] = 3.0f;
+  check("Greedy ties and vocabulary tail", std::array<int32_t, 3>{chunk - 1, 17, vocab - 1});
+
+  clear_visible();
+  row(1)[3] = 2.0f;
+  row(1).back() = std::numeric_limits<float>::quiet_NaN();
+  row(2)[chunk - 1] = infinity;
+  row(2)[chunk + 1] = 7.0f;
+  row(3)[chunk] = +0.0f;
+  row(3)[2 * chunk] = -0.0f;
+  check("Greedy non-finite logits", std::array<int32_t, batch>{-1, -1, -1, chunk});
+}
+
 void block_wave(VkDeviceContext& ctx) {
   InklingKernels ops(ctx);
   const std::array<float, 6> x{1,2,3,4,5,6};
@@ -234,11 +303,12 @@ bool run_non_moe_tests() {
   VkDeviceContext ctx;
   quantization_and_lookup(ctx);
   staged_lm_head(ctx);
+  greedy_argmax(ctx);
   block_wave(ctx);
   real_attention_shape(ctx);
   grouped_prompt_window(ctx);
   std::cout << "Non-MoE GPU gates passed: Q8_0 embedding/LM head, F32/F16/BF16/Q8_0 dense, "
-               "rank gates, ShortConv state and causal GQA/KV append\n";
+               "greedy argmax, rank gates, ShortConv state and causal GQA/KV append\n";
   return true;
 }
 }

@@ -58,12 +58,12 @@ ModelMoeScratch::ModelMoeScratch(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t 
     : spec_(validate(ctx, s, batch)), batch_(batch),
       routes_(kernel_buffer(ctx, size_t(batch) * s.top * sizeof(ModelMoeRoute))),
       handoff_(kernel_buffer(ctx, size_t(batch) * s.top * s.intermediate * sizeof(float))),
-      partials_(kernel_buffer(ctx, size_t(batch) * s.top * s.hidden * sizeof(float))) {
+      partials_(kernel_buffer(ctx, size_t(batch) * s.top * s.hidden * sizeof(float))),
+      logits_(kernel_buffer(ctx, size_t(batch) * s.experts * sizeof(float))) {
   if (batch == 1) return;
   std::array<uint32_t, kStepWords> full_step{};
   full_step[1] = batch;
   full_step_ = kernel_upload<uint32_t>(ctx, full_step);
-  logits_ = kernel_buffer(ctx, size_t(batch) * s.experts * sizeof(float));
   if (ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout()) {
     const auto routes = batch * s.top;
     jobs_ = kernel_buffer(ctx, (1 + std::min(s.experts, routes) * (2 + batch)) * sizeof(uint32_t));
@@ -153,14 +153,13 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
   const uint32_t rows = scratch.batch_;
   const uint32_t routes = rows * t.top;
   PipelineSpec pipeline{rows, s.hidden, s.intermediate, s.experts};
-  if (rows > 1)
-    batch.add("moe router", "inkling_moe_router", pipeline, {groups(s.experts, 8), rows, 1},
-              {{0, input}, {2, router_}, {7, scratch.logits_, true}, {10, active}},
-              rows * router_.size());
+  batch.add("moe router", "inkling_moe_router", pipeline, {groups(s.experts, 8), rows, 1},
+            {{0, input}, {2, router_}, {7, scratch.logits_, true}, {10, active}},
+            input_bytes + uint64_t(rows) * router_.size());
   batch.add("moe_route", "inkling_moe_route", pipeline, {rows, 1, 1},
-            {{0, input}, {1, bias_}, {2, router_}, {7, rows > 1 ? scratch.logits_ : bias_}, {8, params_},
+            {{1, bias_}, {7, scratch.logits_}, {8, params_},
              {9, scratch.routes_, true}, {10, active}},
-            input_bytes + uint64_t(rows) * (bias_.size() + (rows == 1 ? router_.size() : 0)));
+            scratch.logits_.size() + bias_.size());
 
   const bool xmx = rows > 1 && xmx_layout_;
   const auto& gate_fallback = xmx ? scratch.gate_fallback_ : bias_;

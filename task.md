@@ -425,3 +425,21 @@ distinct expert count across the 48 logical slots.
 ```text
 Lies den Bericht über den Park. Die Stadt hat den Park im Mai nach zwei Jahren Bauzeit eröffnet. Der Eintritt ist frei. Der Haupteingang liegt an der Bahnhofstraße. Die Buslinie 4 hält am Nordtor. Der Park ist täglich von sechs bis zweiundzwanzig Uhr geöffnet. Im Süden gibt es einen Spielplatz, im Westen einen Teich. Hunde müssen an der Leine bleiben. Am Teich darf man weder baden noch Enten füttern. Im Sommer verkauft ein Kiosk Getränke. Die Wege sind barrierefrei. Jeden Samstag führt eine Gärtnerin durch den Park. Fasse die wichtigsten Angaben in zwölf Frage-Antwort-Paaren zusammen. Verwende dabei immer genau die Zeilenanfänge „Frage zum Stadtpark:“ und „Antwort aus dem Bericht:“. Schreibe keine Einleitung.
 ```
+
+## Step 20 — GPU greedy selection and M=1 projections
+
+Keep target rollback to a cursor and route-count reset. The KV and ShortConv
+rings retain the live history across speculative batches. Reduce greedy logits
+on the GPU and read one token ID per selected row. Compare only the visible
+tokenizer vocabulary and resolve ties by lower ID. Flush accepted output after
+the next submission and before waiting for its fence. Flush the final output
+at the end of generation.
+
+Dispatch the FP32 router across experts for M=1, retaining the SIMD16 reduction
+order. Tune the packed NVFP4 subgroup projections on the production decode
+graph. Check the executable register counts and spill and fill counts.
+
+Reuse the Step 19 Release prompts and compare `--no-speculative` and
+`--ngram-draft --draft-tokens 3` against `fdf1084` for 97 and 200 generated
+tokens. Compare both the visible output and `--trace-token-ids`. Collect GPU,
+logit selection, and cursor rewind times in a separate trace.

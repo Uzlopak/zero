@@ -89,6 +89,21 @@ vec2 packed_dot(uint shard, uint row_tile, uint col, uint panel, vec4 front, vec
     return vec2(dot(front,lo) + dot(back,hi),nvfp4_scale(scale));
 }
 
+vec4 packed_gemv_fp4(uint packed) {
+    // Expand four E2M1 nibbles into bytes. Bias exact binary16 encodings
+    // of the doubled magnitudes, then widen the two packed pairs to FP32.
+    packed &= 0xffffu;
+    uint nibbles = (packed | (packed << 8u)) & 0x00ff00ffu;
+    nibbles = (nibbles | (nibbles << 4u)) & 0x0f0f0f0fu;
+    uint magnitude = nibbles & 0x07070707u;
+    uint nonzero = (magnitude + 0x07070707u) & 0x08080808u;
+    uint normal = (magnitude + 0x06060606u) & 0x08080808u;
+    uint biased = magnitude + ((nonzero * 29u + normal) >> 3u);
+    uint half_bits = (biased << 1u) | ((nibbles & 0x08080808u) << 4u);
+    uint lo = ((half_bits << 8u) & 0x0000ff00u) | ((half_bits << 16u) & 0xff000000u);
+    uint hi = ((half_bits >> 8u) & 0x0000ff00u) | (half_bits & 0xff000000u);
+    return vec4(unpackHalf2x16(lo), unpackHalf2x16(hi));
+}
 
 vec2 moe_dot_panel(uint shard, uint row, uint panel, vec4 front, vec4 back) {
     if (Q8) return q8_dot_pair(shard, row, panel, front, back);

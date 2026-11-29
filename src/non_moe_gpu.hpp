@@ -38,8 +38,8 @@ class KernelBatch {
            uint64_t modeled_bytes = 0, const Buffer* indirect = nullptr,
            VkDeviceSize indirect_offset = 0);
   void prepare(size_t tail_dispatches = 0, bool carries_state = false);
-  void run(bool profile_dispatches = false);
-  void run_prefix();
+  void run(bool profile_dispatches = false, const std::function<void()>& on_submitted = {});
+  void run_prefix(const std::function<void()>& on_submitted = {});
   size_t compute_barriers() const { return compute_barriers_; }
   struct Times {
     std::vector<double> dispatch_ms;

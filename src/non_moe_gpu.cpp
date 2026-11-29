@@ -237,15 +237,15 @@ void KernelBatch::prepare(size_t tail_dispatches, bool carries_state) {
   }
 }
 
-void KernelBatch::run_prefix() {
+void KernelBatch::run_prefix(const std::function<void()>& on_submitted) {
   if (!prefix_count_ || !recorded_[2]) throw std::logic_error("no kernel graph prefix");
-  ctx_.submit_and_wait(commands_[2]);
+  ctx_.submit_and_wait(commands_[2], on_submitted);
   last_profiled_ = false;
 }
 
-void KernelBatch::run(bool profile_dispatches) {
+void KernelBatch::run(bool profile_dispatches, const std::function<void()>& on_submitted) {
   if (!recorded_[profile_dispatches]) record(profile_dispatches, dispatches_.size());
-  ctx_.submit_and_wait(commands_[profile_dispatches]);
+  ctx_.submit_and_wait(commands_[profile_dispatches], on_submitted);
   last_profiled_ = profile_dispatches;
 }
 

@@ -507,9 +507,14 @@ void check_ngram_verification(const GgufFile& file, std::optional<double> top_p)
   const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
   std::mt19937_64 serial_rng(194), ngram_rng(194);
   ModelRunner serial(file, speculative_context);
-  ModelRunner runner(file, speculative_context, top_p ? Speculation::disabled : Speculation::ngram);
+  ModelRunner runner(file, speculative_context, top_p ? Speculation::disabled : Speculation::ngram,
+                    INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, top_p ? 0u : unpadded_vocab);
+  size_t submissions = 0;
+  runner.on_submit([&] { ++submissions; });
   const auto pending = model_cli_detail::sample(serial.prefill(prefix), top_p, serial_rng);
-  const auto first = model_cli_detail::sample(runner.prefill(prefix), top_p, ngram_rng);
+  const auto logits = runner.prefill(prefix);
+  const auto first = top_p ? model_cli_detail::sample(logits, top_p, ngram_rng)
+                           : model_cli_detail::greedy_token(logits, runner);
   if (first != pending) throw std::runtime_error("N-gram setup diverged from serial prefill");
   std::array<int32_t, 4> expected{};
   auto token = pending;
@@ -527,6 +532,9 @@ void check_ngram_verification(const GgufFile& file, std::optional<double> top_p)
   if (no_proposal.tokens.size() != 1 ||
       no_proposal.tokens.front() != model_cli_detail::sample(serial.forward(token), top_p, serial_rng))
     throw std::runtime_error("N-gram decode with no match diverged from serial");
+  const size_t expected_submissions = top_p ? 6u : 3u;
+  if (submissions != expected_submissions)
+    throw std::runtime_error("Submission callback did not run once per graph");
 }
 
 void check_four_row_verifier_and_full_draft() {

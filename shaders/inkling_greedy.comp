@@ -1,0 +1,104 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// These specialization IDs are shared with the host entries in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint LOGIT_STRIDE = 201024u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint VOCAB = 201024u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
+
+layout(std430, binding = 0) readonly restrict buffer Logits { float logits[]; };
+// Binding 1 is written by the partial pass and read by the merge pass.
+layout(std430, binding = 1) writeonly restrict buffer PartialOutput { uvec2 partial_out[]; };
+layout(std430, binding = 1) readonly restrict buffer PartialInput { uvec2 partial_in[]; };
+layout(std430, binding = 2) writeonly restrict buffer Result { int result[]; };
+layout(std430, binding = 10) readonly restrict buffer StepState { uvec4 step; };
+
+const uint TILE_SIZE = INKLING_GREEDY_CHUNK;
+const uint PARTIAL_COUNT = (VOCAB + TILE_SIZE - 1u) / TILE_SIZE;
+const uint SUBGROUPS = gl_WorkGroupSize.x / 16u;
+const uint SIGN = 0x80000000u;
+const uint POSITIVE_INF = 0x7f800000u;
+const uint NEGATIVE_INF = SIGN | POSITIVE_INF;
+const uint NO_TOKEN = 0xffffffffu;
+const uvec2 EMPTY = uvec2(NO_TOKEN, NEGATIVE_INF);
+const uvec2 BAD_LOGIT = uvec2(NO_TOKEN, POSITIVE_INF);
+shared uvec2 subgroup_best[SUBGROUPS];
+
+uint score_key(uint bits) {
+    // Unsigned keys preserve finite FP32 order, including subnormals, and tie both zeros.
+    return (bits & SIGN) != 0u ? 0u - bits : (bits | SIGN);
+}
+
+void consider(inout uvec2 best, inout uint best_key, uvec2 candidate) {
+    uint key = score_key(candidate.y);
+    if (key > best_key || (key == best_key && candidate.x < best.x)) {
+        best = candidate;
+        best_key = key;
+    }
+}
+
+uvec2 scan_logits(uint row, uint tile, uint local_index) {
+    uint first = tile * TILE_SIZE;
+    uint end = min(first + TILE_SIZE, VOCAB);
+    uint base = row * LOGIT_STRIDE;
+    uvec2 best = EMPTY;
+    uint best_key = score_key(EMPTY.y);
+    [[dont_unroll]] for (uint id = first + local_index; id < end; id += gl_WorkGroupSize.x) {
+        uint bits = floatBitsToUint(logits[base + id]);
+        if ((bits & ~SIGN) >= POSITIVE_INF) {
+            // A bad logit outranks every candidate. Masked logits have no candidate.
+            if (bits != NEGATIVE_INF) return BAD_LOGIT;
+            continue;
+        }
+        consider(best, best_key, uvec2(id, bits));
+    }
+    return best;
+}
+
+uvec2 scan_partials(uint row, uint local_index) {
+    uint base = row * PARTIAL_COUNT;
+    uvec2 best = EMPTY;
+    uint best_key = score_key(EMPTY.y);
+    [[dont_unroll]] for (uint i = local_index; i < PARTIAL_COUNT; i += gl_WorkGroupSize.x)
+        consider(best, best_key, partial_in[base + i]);
+    return best;
+}
+
+uvec2 reduce_subgroup(uvec2 best) {
+    uint key = score_key(best.y);
+    uint peak = subgroupMax(key);
+    uint id = subgroupMin(key == peak ? best.x : NO_TOKEN);
+    // Preserve the winning logit's original bits, including the sign of zero.
+    uint bits = subgroupOr(key == peak && best.x == id ? best.y : 0u);
+    return uvec2(id, bits);
+}
+
+void main() {
+    uint row = gl_WorkGroupID.y;
+    uint rows = BATCH_M == 1u ? 1u : min(BATCH_M, step.y);
+    if (row >= rows || MODE > 1u) return;
+
+    uint tile = gl_WorkGroupID.x;
+    uint local_index = gl_LocalInvocationIndex;
+    uvec2 best = MODE == 0u ? scan_logits(row, tile, local_index) : scan_partials(row, local_index);
+    uint lane = gl_SubgroupInvocationID;
+    best = reduce_subgroup(best);
+    if (lane == 0u) subgroup_best[gl_SubgroupID] = best;
+    barrier();
+
+    if (gl_SubgroupID != 0u) return;
+    best = reduce_subgroup(lane < SUBGROUPS ? subgroup_best[lane] : EMPTY);
+    if (lane == 0u) {
+        if (MODE == 0u)
+            partial_out[row * PARTIAL_COUNT + tile] = best;
+        else
+            result[row] = best.x == NO_TOKEN ? -1 : int(best.x);
+    }
+}

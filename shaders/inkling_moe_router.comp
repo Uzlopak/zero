@@ -9,6 +9,7 @@
 #include "inkling_moe.glsl"
 
 layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(std430, binding = 0) readonly buffer Input { vec4 x[]; };
@@ -19,7 +20,7 @@ layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 void main() {
     uint token = gl_WorkGroupID.y;
     uint expert = gl_WorkGroupID.x * (gl_WorkGroupSize.x / MOE_LANES) + gl_SubgroupID;
-    if (token >= step.y || expert >= EXPERTS) return;
+    if ((BATCH_M > 1u && token >= step.y) || expert >= EXPERTS) return;
     const uint quads = HIDDEN / 4u;
     uint lane = gl_SubgroupInvocationID;
     float partial = 0.0;

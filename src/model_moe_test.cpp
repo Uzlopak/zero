@@ -1,6 +1,7 @@
 #include "model_moe.hpp"
 #include "non_moe_gpu.hpp"
 #include "q8_codec.hpp"
+#include "specialization_ids.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -184,7 +185,7 @@ void check_model_moe(VkDeviceContext& ctx, bool q8) {
   const auto check = [&](const Reference& reference_output) {
     std::ranges::copy(x, input.data<float>());
     batch.run();
-    if (batch.compute_barriers() != 3 || scratch.active_experts() != spec.top ||
+    if (batch.compute_barriers() != 4 || scratch.active_experts() != spec.top ||
         output.data<float>()[x.size()] != 1234.0f)
       throw std::runtime_error("Inkling MoE dispatch barriers, route count, or output extent mismatch");
     for (size_t i = 0; i < spec.top; ++i) {
@@ -275,6 +276,19 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
   for (uint32_t count : {8u, 3u, 1u, 8u}) check(batched, count);
   check(all_rows, tokens);
 }
+
+void check_decode_projection_budget(VkDeviceContext& ctx) {
+  if (!ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout()) return;
+  const PipelineSpec spec{1, 2304, 1152, 128, INKLING_MOE_PACKED, true};
+  for (const auto* shader : {"inkling_moe_gate", "inkling_moe_down"}) {
+    const ComputePipeline pipeline(ctx, "build/" + std::string(shader) + ".spv", spec);
+    const auto d = pipeline.diagnostics(false);
+    if (!d.available || !d.register_spill_stats || d.subgroup_size != 16 ||
+        d.registers == 0 || d.registers > 56 || d.spills || d.fills)
+      throw std::runtime_error(std::string(shader) + " exceeded the M=1 SIMD16 register budget (" +
+                               std::to_string(d.registers) + " live registers)");
+  }
+}
 }
 
 bool run_model_moe_tests() {
@@ -284,6 +298,7 @@ bool run_model_moe_tests() {
   check_model_moe(context, true);
   check_prefill_moe(context, false);
   check_prefill_moe(context, true);
+  check_decode_projection_budget(context);
   return true;
 }
 }

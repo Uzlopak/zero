@@ -284,7 +284,8 @@ int generate(const Options& options) {
   const auto width = options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
                    ? INKLING_SMALL_VERIFY_BATCH : INKLING_PREFILL_BATCH;
   ModelRunner runner(file, static_cast<uint32_t>(positions), speculation, width,
-                     early_exit ? DraftRouting::full : DraftRouting::top_two);
+                     early_exit ? DraftRouting::full : DraftRouting::top_two,
+                     options.top_p ? 0u : uint32_t(tokenizer.size()));
   if (options.draft_tokens) runner.warmup(prompt_ids.front());
   const auto prefill_start = Clock::now();
   if (model_draft && options.max_tokens > 1) runner.draft_prefill(prompt_ids);
@@ -297,12 +298,20 @@ int generate(const Options& options) {
   const auto draw = [&](std::span<const float> logits) {
     // The checkpoint pads the LM head beyond the tokenizer's vocabulary.
     if (logits.size() < tokenizer.size()) throw std::runtime_error("LM head is smaller than the vocabulary");
-    return model_cli_detail::sample(logits.first(tokenizer.size()), options.top_p, rng);
+    const auto visible = logits.first(tokenizer.size());
+    return options.top_p ? model_cli_detail::sample(visible, options.top_p, rng)
+                         : model_cli_detail::greedy_token(visible, runner);
   };
-  const auto stream = [&](const std::string& piece) {
-    if (!piece.empty() && !(std::cout << piece << std::flush))
+  std::string pending_text;
+  std::vector<int32_t> pending_ids;
+  const auto flush = [&] {
+    for (const auto id : pending_ids) std::cerr << "token_id=" << id << '\n';
+    pending_ids.clear();
+    if (!pending_text.empty() && !(std::cout << pending_text << std::flush))
       throw std::runtime_error("streaming model output failed");
+    pending_text.clear();
   };
+  runner.on_submit(flush);
 
   auto token = draw(prefill_logits);
   uint32_t generated = 0;
@@ -322,8 +331,8 @@ int generate(const Options& options) {
           draft_ms += Milliseconds(elapsed).count();
         }
       }
-      if (options.trace_ids) std::cerr << "token_id=" << token << '\n';
-      stream(chat.push(token));
+      if (options.trace_ids) pending_ids.push_back(token);
+      pending_text += chat.push(token);
       ++generated;
     }
   };
@@ -359,7 +368,8 @@ int generate(const Options& options) {
       emit(next, true);
     }
   }
-  stream(chat.finish());
+  pending_text += chat.finish();
+  flush();
 
   // The first sample uses the prefill logits. Count only forward-and-sample pairs in decode throughput.
   const auto load_time = (tokenizer_loaded - load_start) + (prefill_start - runner_start);

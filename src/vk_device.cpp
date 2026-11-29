@@ -1,5 +1,6 @@
 #include "vk_device.hpp"
 #include <algorithm>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -255,9 +256,26 @@ uint32_t VkDeviceContext::memory_type(uint32_t bits, VkMemoryPropertyFlags requi
   for (uint32_t i=0;i<memory_props_.memoryTypeCount;++i) if ((bits & (1u<<i)) && (memory_props_.memoryTypes[i].propertyFlags & required)==required) return i;
   throw std::runtime_error("no compatible Vulkan memory type");
 }
-void VkDeviceContext::submit_and_wait(VkCommandBuffer cmd) {
-  VkFence fence{}; VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; check(vkCreateFence(device_, &fi, nullptr, &fence), "vkCreateFence");
-  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO}; si.commandBufferCount=1; si.pCommandBuffers=&cmd;
-  VkResult r=vkQueueSubmit(queue_,1,&si,fence); if (r==VK_SUCCESS) r=vkWaitForFences(device_,1,&fence,VK_TRUE,UINT64_MAX); vkDestroyFence(device_,fence,nullptr); check(r,"queue submission");
+void VkDeviceContext::submit_and_wait(VkCommandBuffer cmd, const std::function<void()>& on_submitted) {
+  VkFence fence{};
+  VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  check(vkCreateFence(device_, &fi, nullptr, &fence), "vkCreateFence");
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1;
+  si.pCommandBuffers = &cmd;
+  auto result = vkQueueSubmit(queue_, 1, &si, fence);
+  std::exception_ptr callback_error;
+  if (result == VK_SUCCESS) {
+    try {
+      if (on_submitted) on_submitted();
+    } catch (...) {
+      callback_error = std::current_exception();
+    }
+    // The caller owns the command buffer and may unwind after this call.
+    result = vkWaitForFences(device_, 1, &fence, VK_TRUE, UINT64_MAX);
+  }
+  vkDestroyFence(device_, fence, nullptr);
+  check(result, "queue submission");
+  if (callback_error) std::rethrow_exception(callback_error);
 }
 }

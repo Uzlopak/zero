@@ -1,6 +1,7 @@
 #pragma once
 #include <vulkan/vulkan.h>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace zero {
@@ -24,7 +25,7 @@ class VkDeviceContext {
   bool xmx_int8_supported() const { return xmx_int8_supported_; }
   bool xmx_anv_accumulator_layout() const { return xmx_anv_accumulator_layout_; }
   bool synchronization2_supported() const { return synchronization2_supported_; }
-  void submit_and_wait(VkCommandBuffer cmd);
+  void submit_and_wait(VkCommandBuffer cmd, const std::function<void()>& on_submitted = {});
  private:
   VkInstance instance_{}; VkPhysicalDevice physical_{}; VkDevice device_{}; VkQueue queue_{};
   uint32_t queue_family_{}; VkPhysicalDeviceMemoryProperties memory_props_{};

@@ -22,7 +22,14 @@ layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
 
 layout(std430, binding = 7) readonly buffer FallbackRows { uint grid[3]; uint slots[]; } fallback;
 
-void main() {
+layout(std430, binding = 1) readonly buffer WeightQuads { uvec4 weight_quads[]; };
+const uint QUADS_PER_TILE = INTERMEDIATE / 64u * 18u;
+// At most 16 KiB of workgroup memory for 56 packed K64 blocks.
+const bool VECTOR_DOWN = BATCH_M == 1u && PACKED && !FALLBACK && EXPERTS_PER_SHARD == 0u &&
+                         INTERMEDIATE <= 3584u;
+shared uvec4 weight_tile[VECTOR_DOWN ? QUADS_PER_TILE : 1u];
+
+void write_direct_rows() {
     const uint row_words = K64_WORDS * (INTERMEDIATE / 64u);
     const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
     uint row = gl_WorkGroupID.x * rows_per_group + gl_SubgroupID;
@@ -54,4 +61,49 @@ void main() {
     float projected = subgroupAdd(partial);
     if (lane == 0u)
         partials[slot * HIDDEN + row] = (projected * down_scale[expert]) * routes[slot].weight;
+}
+
+vec4 down_fp4(uint packed) {
+    const uvec4 shifts = uvec4(0u, 4u, 8u, 12u);
+    uvec4 nibbles = (uvec4(packed) >> shifts) & 15u;
+    uvec4 magnitude = (uvec4(0xc8643210u) >> ((nibbles & 7u) * 4u)) & 15u;
+    return uintBitsToFloat(floatBitsToUint(vec4(magnitude)) | ((nibbles & 8u) << 28u));
+}
+
+void write_cached_rows() {
+    const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
+    uint first = gl_WorkGroupID.x * rows_per_group;
+    uint slot = gl_WorkGroupID.y;
+    uint expert = routes[slot].expert;
+    uint tile = expert * (HIDDEN / rows_per_group) + gl_WorkGroupID.x;
+    // Each packed tile is a contiguous eight-row run. Consecutive lanes
+    // load consecutive uvec4s and only the weights occupy shared memory.
+    for (uint i = gl_LocalInvocationIndex; i < QUADS_PER_TILE; i += gl_WorkGroupSize.x)
+        weight_tile[i] = weight_quads[tile * QUADS_PER_TILE + i];
+    barrier();
+
+    uint col = gl_SubgroupID;
+    uint lane = gl_SubgroupInvocationID;
+    float partial = 0.0;
+    [[dont_unroll]] for (uint panel = lane; panel < INTERMEDIATE / 8u; panel += MOE_LANES) {
+        uint quad = moe_input_quad(panel);
+        vec4 front = handoff[slot * (INTERMEDIATE / 4u) + quad];
+        vec4 back = handoff[slot * (INTERMEDIATE / 4u) + quad + 2u];
+        uint block = (panel / 8u) * 18u;
+        uint sub = panel & 7u;
+        uvec4 pair_bits = weight_tile[block + 2u + (sub >> 1u) * 4u + col / 2u];
+        uvec2 q = ((col & 1u) == 0u ? pair_bits.xy : pair_bits.zw) >> ((sub & 1u) * 16u);
+        float product = dot(front, down_fp4(q.x)) + dot(back, down_fp4(q.y));
+        uint header = weight_tile[block + col / 4u][col & 3u];
+        float scale = nvfp4_scale((header >> ((sub >> 1u) * 8u)) & 255u);
+        partial = fma(product, scale, partial);
+    }
+    float projected = subgroupAdd(partial);
+    if (lane == 0u)
+        partials[slot * HIDDEN + first + col] = (projected * down_scale[expert]) * routes[slot].weight;
+}
+
+void main() {
+    if (VECTOR_DOWN) write_cached_rows();
+    else write_direct_rows();
 }

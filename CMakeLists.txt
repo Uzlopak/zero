@@ -65,7 +65,7 @@ if(GLSLC)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
-  foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down shortconv_gqa block_ops
+  foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down shortconv_gqa block_ops inkling_greedy
                           inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback)
     unset(kernel_includes)
