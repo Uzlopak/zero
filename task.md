@@ -288,3 +288,38 @@ distinct. Fold the loop gate's two RMS scales into the rank-down projection.
 For three queries per KV head, read each K/V slice once per token and chunk,
 then merge the chunk-local softmax statistics with the query's sink. Keep the
 existing accuracy and executable-statistics gates.
+
+## Step 16 — End-to-end Inkling generation
+
+`ModelRunner` prepares two Vulkan command buffers from the same GPU graph.
+The prefill prefix updates recurrent state without projecting the vocabulary.
+A decode submission executes all logical layers and evaluates the LM head.
+All three core passes share the physical weights and use separate recurrent
+slots. Full-attention slots retain the configured context. Sliding-window
+slots wrap at the GGUF window. Each slot owns four ShortConv streams.
+
+The production MoE path uses the GGUF checkpoint's UE4M3 scales and split
+nibbles for the NVFP4 blocks, and Q8_0 for the final four physical blocks.
+It applies biased sigmoid selection, normalizes the selected unbiased
+probabilities, and evaluates SiTU with the tensor scales at their graph
+positions. The earlier synthetic MoE benchmarks have their own fixture ABI.
+
+Run the colocated tests with `ctest --test-dir build --output-on-failure`.
+The 48-step mini-model gate checks every exposed logit against an independent
+FP32 graph while advancing enough tokens to wrap the sliding cache. The
+separate MoE and chat gates cover routing, expert math, greedy and top-p
+sampling, and UTF-8 streaming.
+
+Run the live GPU benchmark with:
+
+```sh
+./build/megakernel_bench --gguf MODEL \
+  --prompt "Erkläre in drei kurzen Sätzen, wie ein Mixture-of-Experts Sprachmodell funktioniert." \
+  --max-tokens 64
+```
+
+The CLI formats the user turn using the embedded template and supplies the
+assistant text header so the token limit applies to the answer. The default
+is greedy generation. Use `--top-p P --seed N` for reproducible
+nucleus sampling. Text streams to stdout, and stderr reports startup and
+token throughput. Reuse the same prompt and generation policy for comparisons.

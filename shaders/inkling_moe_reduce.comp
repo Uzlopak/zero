@@ -1,0 +1,20 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// SpecIds are shared with the host map in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+
+layout(std430, binding = 5) readonly buffer Partials { float partials[]; };
+layout(std430, binding = 7) writeonly buffer Output { float y[]; };
+
+void main() {
+    uint column = gl_GlobalInvocationID.x;
+    if (column >= HIDDEN) return;
+    float sum = 0.0;
+    // Each output column sums its selected experts in routing order.
+    for (uint i = column; i < uint(partials.length()); i += HIDDEN) sum += partials[i];
+    y[column] = sum;
+}

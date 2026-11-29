@@ -6,7 +6,7 @@
 namespace zero {
 class VkDeviceContext {
  public:
-  VkDeviceContext();
+  explicit VkDeviceContext(bool report_capabilities = true);
   ~VkDeviceContext();
   VkDeviceContext(const VkDeviceContext&) = delete;
   VkDeviceContext& operator=(const VkDeviceContext&) = delete;

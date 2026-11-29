@@ -28,7 +28,7 @@ struct KernelMeasurement {
 // outlive the batch. A submission is complete before mapped outputs are read.
 class KernelBatch {
  public:
-  explicit KernelBatch(VkDeviceContext&);
+  explicit KernelBatch(VkDeviceContext&, uint32_t capacity = 64);
   ~KernelBatch();
   KernelBatch(const KernelBatch&) = delete;
   KernelBatch& operator=(const KernelBatch&) = delete;
@@ -36,7 +36,9 @@ class KernelBatch {
   void add(std::string name, std::string_view shader, PipelineSpec,
            std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding>,
            uint64_t modeled_bytes = 0);
+  void prepare(size_t tail_dispatches = 0, bool carries_state = false);
   void run(bool profile_dispatches = false);
+  void run_prefix();
   size_t compute_barriers() const { return compute_barriers_; }
   struct Times {
     std::vector<double> dispatch_ms;
@@ -49,18 +51,21 @@ class KernelBatch {
  private:
   struct Program;
   struct Dispatch;
-  void record(bool profile_dispatches);
+  void record(uint32_t command_index, size_t count);
   void destroy();
   VkDeviceContext& ctx_;
+  const uint32_t capacity_;
   Buffer unused_descriptor_;
   VkCommandPool command_pool_{};
   VkDescriptorPool descriptors_{};
   VkQueryPool queries_{};
-  std::array<VkCommandBuffer, 2> commands_{};
+  std::array<VkCommandBuffer, 3> commands_{};
   std::vector<std::unique_ptr<Program>> programs_;
   std::vector<Dispatch> dispatches_;
   std::vector<KernelMeasurement> measurements_;
-  std::array<bool, 2> recorded_{};
+  std::array<bool, 3> recorded_{};
+  size_t prefix_count_ = 0;
+  bool carries_state_ = false;
   std::optional<bool> last_profiled_;
   size_t compute_barriers_ = 0;
 };

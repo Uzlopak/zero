@@ -50,7 +50,10 @@ shared float partial_value[SUBGROUPS][ATTENTION_WIDTH];
 
 float conv_input(uint frame, uint channel) {
     const uint history = TAPS_OR_Q_HEADS - 1u;
-    if (frame < history) return state_or_v[frame * WIDTH + channel];
+    if (frame < history) {
+        uint index = frame * WIDTH + channel;
+        return MODE == 5u ? next_or_k[index] : state_or_v[index];
+    }
     return x_or_q[(frame - history) * WIDTH + channel];
 }
 
@@ -211,7 +214,7 @@ void append_kv(uint token) {
 void main() {
     uint token = gl_WorkGroupID.y;
     if (token >= BATCH_M) return;
-    if (MODE == 0u) shortconv(token);
+    if (MODE == 0u || MODE == 5u) shortconv(token);
     else if (MODE == 1u) gqa(token);
     else if (MODE == 2u) append_kv(token);
     else if (MODE == 3u) gqa_grouped(token);

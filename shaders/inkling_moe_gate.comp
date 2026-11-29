@@ -1,0 +1,55 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// SpecIds are shared with the host map in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#define INKLING_MOE_PROJECTION
+#include "inkling_moe.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+
+layout(std430, binding = 0) readonly buffer Input { vec4 x[]; };
+layout(std430, binding = 6) writeonly buffer SituHandoff { float handoff[]; };
+layout(std430, binding = 8) readonly buffer Params { float beta, linear_beta, route_scale; };
+layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
+layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
+
+void main() {
+    const uint row_words = K64_WORDS * (HIDDEN / 64u);
+    const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
+    uint row = gl_WorkGroupID.x * rows_per_group + gl_SubgroupID;
+    if (row >= INTERMEDIATE) return;
+
+    uint slot = gl_WorkGroupID.y;
+    uint expert = routes[slot].expert;
+    uint shard = 0u;
+    uint local_expert = expert;
+    if (EXPERTS_PER_SHARD != 0u) {
+        shard = expert / EXPERTS_PER_SHARD;
+        local_expert = expert % EXPERTS_PER_SHARD;
+    }
+    uint gate_row = (local_expert * 2u * INTERMEDIATE + row) * row_words;
+    uint up_row = gate_row + INTERMEDIATE * row_words;
+    uint lane = gl_SubgroupInvocationID;
+    vec2 partial = vec2(0.0);
+    [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
+        uint quad = moe_input_quad(panel);
+        vec4 front = x[quad], back = x[quad + INPUT_QUAD_DISTANCE];
+        vec2 g = moe_dot_panel(shard, gate_row, panel, front, back);
+        vec2 u = moe_dot_panel(shard, up_row, panel, front, back);
+        partial = fma(vec2(g.x, u.x), vec2(g.y, u.y), partial);
+    }
+    vec2 dot_product = subgroupAdd(partial);
+    if (lane == 0u) {
+        vec2 scaled = dot_product * gate_scale[expert];
+        float gate = beta * tanh(scaled.x / beta) * moe_sigmoid(scaled.x);
+        float up = linear_beta * tanh(scaled.y / linear_beta);
+        // KernelBatch publishes SituHandoff with a compute-to-compute barrier.
+        handoff[slot * INTERMEDIATE + row] = gate * up;
+    }
+}

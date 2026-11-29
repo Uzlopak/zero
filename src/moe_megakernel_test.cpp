@@ -1,3 +1,5 @@
+#include "model_runner.hpp"
+#include "model_cli.hpp"
 #include "non_moe_gpu.hpp"
 #include "moe_reference.hpp"
 #include "nvfp4_gpu.hpp"
@@ -181,6 +183,7 @@ bool xmx_int8_tests();
 bool run_tokenizer_tests();
 bool run_q8_codec_tests();
 bool run_block_reference_tests();
+bool run_model_moe_tests();
 bool run_tokenizer_model_test(const std::string& path);
 }
 
@@ -211,6 +214,9 @@ int main(int argc, char** argv) {
     }
     if (gate == "q8_codec") return zero::run_q8_codec_tests() ? 0 : 1;
     if (gate == "block_reference") return zero::run_block_reference_tests() ? 0 : 1;
+    if (gate == "model_runner") return zero::run_model_runner_tests() ? 0 : 1;
+    if (gate == "inkling_moe") return zero::run_model_moe_tests() ? 0 : 1;
+    if (gate == "model_cli") return zero::run_model_cli_tests() ? 0 : 1;
     if (gate == "non_moe") return zero::run_non_moe_tests() ? 0 : 1;
     if (gate == "q4k_decode") return zero::q4k_codec_tests() ? 0 : 1;
     if (gate == "nvfp4_decode") return zero::nvfp4_codec_tests() && zero::nvfp4_gpu_tests() ? 0 : 1;

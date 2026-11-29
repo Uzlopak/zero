@@ -1,0 +1,76 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// SpecIds are shared with the host map in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#include "inkling_moe.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
+
+layout(std430, binding = 0) readonly buffer Input { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer Bias { float bias[]; };
+layout(std430, binding = 2) readonly buffer Router { vec4 router[]; };
+layout(std430, binding = 8) readonly buffer Params { float beta, linear_beta, route_scale; };
+layout(std430, binding = 9) writeonly buffer Routing { MoeRoute routes[]; };
+
+shared float probabilities[EXPERTS];
+shared float scores[EXPERTS];
+shared uint selected[EXPERTS];
+
+void main() {
+    const uint quads = HIDDEN / 4u;
+    const uint subgroup_count = gl_WorkGroupSize.x / MOE_LANES;
+    uint lane = gl_SubgroupInvocationID;
+    for (uint expert = gl_SubgroupID; expert < EXPERTS; expert += subgroup_count) {
+        float partial = 0.0;
+        // Each lane consumes adjacent FP32 input/router quads at SIMD16 stride.
+        [[dont_unroll]] for (uint q = lane; q < quads; q += MOE_LANES)
+            partial += dot(x[q], router[expert * quads + q]);
+        float logit = subgroupAdd(partial);
+        if (lane == 0u) {
+            float probability = moe_sigmoid(logit);
+            probabilities[expert] = probability;
+            scores[expert] = probability + bias[expert];
+        }
+    }
+    barrier();
+    if (gl_SubgroupID != 0u) return;
+
+    const uint no_expert = 0xffffffffu;
+    const float lowest = uintBitsToFloat(0xff800000u);
+    uint used = 0u;
+    uint top = uint(routes.length());
+    float sum = 0.0;
+    for (uint slot = 0u; slot < top; ++slot) {
+        float best = lowest;
+        uint candidate = no_expert;
+        // Each lane owns every 16th expert. A bit per candidate tracks picks.
+        [[dont_unroll]] for (uint e = lane; e < EXPERTS; e += MOE_LANES) {
+            if ((used & (1u << (e / MOE_LANES))) != 0u) continue;
+            float score = isnan(scores[e]) ? lowest : scores[e];
+            if (candidate == no_expert || score > best) {
+                best = score;
+                candidate = e;
+            }
+        }
+        float peak = subgroupMax(best);
+        uint expert = subgroupMin(best == peak ? candidate : no_expert);
+        if (expert % MOE_LANES == lane) used |= 1u << (expert / MOE_LANES);
+        if (lane == 0u) {
+            selected[slot] = expert;
+            sum += probabilities[expert];
+        }
+    }
+    if (lane == 0u) {
+        float denominator = max(sum, 6.103515625e-5);
+        for (uint slot = 0u; slot < top; ++slot) {
+            uint expert = selected[slot];
+            routes[slot] = MoeRoute(expert, (probabilities[expert] / denominator) * route_scale);
+        }
+    }
+}

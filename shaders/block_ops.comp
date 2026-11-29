@@ -15,10 +15,21 @@ layout(std430, binding = 1) readonly restrict buffer Operand { float operand[]; 
 layout(std430, binding = 2) readonly restrict buffer Parameters { float p[]; };
 layout(std430, binding = 3) writeonly restrict buffer Output { float y[]; };
 
+layout(std430, binding = 4) readonly buffer DepthInput2 { float depth_input2[]; };
+layout(std430, binding = 5) readonly buffer DepthInput3 { float depth_input3[]; };
+layout(std430, binding = 6) readonly buffer DepthInput4 { float depth_input4[]; };
+
 shared float partial[8];
 shared float depth_weight[64];
 
 float row_value(uint row, uint column) {
+    if (OP == 8u) {
+        if (row == 0u) return x[column];
+        if (row == 1u) return operand[column];
+        if (row == 2u) return depth_input2[column];
+        if (row == 3u) return depth_input3[column];
+        return depth_input4[column];
+    }
     if (OP == 5u) {
         // Last depth state comes from a separate input (the current block).
         if (row + 1u == ROWS) return operand[column];
@@ -71,7 +82,7 @@ void main() {
     const uint lane = gl_LocalInvocationID.x;
     const uint column = gl_GlobalInvocationID.x;
     const uint row = gl_WorkGroupID.y;
-    if (OP == 0u || OP == 1u || OP == 5u) {
+    if (OP == 0u || OP == 1u || OP == 5u || OP == 8u) {
         normalize(gl_WorkGroupID.x, lane);
     } else if (OP == 4u) {
         depth_mix(row, column, lane);

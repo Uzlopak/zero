@@ -42,10 +42,10 @@ const char* scope_name(VkScopeKHR scope) {
 
 bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
                                bool extension_available, bool feature_supported,
-                               bool& signed_int8_shape) {
-  std::cout << "cooperative_matrix extension="
+                               bool& signed_int8_shape, bool report) {
+  if (report) std::cout << "cooperative_matrix extension="
             << (extension_available ? "available" : "unavailable") << '\n';
-  std::cout << "cooperative_matrix feature="
+  if (report) std::cout << "cooperative_matrix feature="
             << (feature_supported ? "supported" : "unavailable") << '\n';
   if (!extension_available || !feature_supported) return false;
   VkPhysicalDeviceCooperativeMatrixPropertiesKHR supported_stages{
@@ -56,13 +56,13 @@ bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
   auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
       vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
   if (!query) {
-    std::cout << "cooperative_matrix properties=unavailable (loader entry point missing)\n";
+    if (report) std::cout << "cooperative_matrix properties=unavailable (loader entry point missing)\n";
     return false;
   }
   uint32_t count = 0;
   VkResult result = query(physical, &count, nullptr);
   if (result == VK_ERROR_EXTENSION_NOT_PRESENT) {
-    std::cout << "cooperative_matrix properties=unavailable (extension query rejected)\n";
+    if (report) std::cout << "cooperative_matrix properties=unavailable (extension query rejected)\n";
     return false;
   }
   if (result != VK_SUCCESS && result != VK_INCOMPLETE)
@@ -76,11 +76,11 @@ bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
       throw std::runtime_error("vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR failed: " +
                                std::to_string(result));
   }
-  std::cout << "cooperative_matrix properties=" << count << '\n';
+  if (report) std::cout << "cooperative_matrix properties=" << count << '\n';
   bool required_shape = false;
   for (uint32_t i = 0; i < count; ++i) {
     const auto& p = properties[i];
-    std::cout << "  M=" << p.MSize << " N=" << p.NSize << " K=" << p.KSize
+    if (report) std::cout << "  M=" << p.MSize << " N=" << p.NSize << " K=" << p.KSize
               << " A=" << component_name(p.AType)
               << " B=" << component_name(p.BType)
               << " C=" << component_name(p.CType)
@@ -101,13 +101,13 @@ bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
   }
   required_shape &= (supported_stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
   signed_int8_shape &= (supported_stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
-  std::cout << "cooperative_matrix nvfp4_xmx_shape="
+  if (report) std::cout << "cooperative_matrix nvfp4_xmx_shape="
             << (required_shape ? "supported" : "unavailable") << '\n';
   return required_shape;
 }
 }
 
-VkDeviceContext::VkDeviceContext() {
+VkDeviceContext::VkDeviceContext(bool report_capabilities) {
   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
   app.pApplicationName = "zero"; app.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
   app.pEngineName = "zero"; app.engineVersion = VK_MAKE_VERSION(1, 0, 0);
@@ -213,7 +213,7 @@ VkDeviceContext::VkDeviceContext() {
   vulkan13_features.synchronization2 = supported_vulkan13.synchronization2;
   bool signed_int8_shape = false;
   const bool matching_matrix = report_cooperative_matrix(
-      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape);
+      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape, report_capabilities);
   VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
   VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
   subgroup.pNext = &driver;

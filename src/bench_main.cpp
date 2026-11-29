@@ -1,3 +1,4 @@
+#include "model_cli.hpp"
 #include "non_moe_gpu.hpp"
 #include "gguf.hpp"
 #include "vk_buffer.hpp"
@@ -75,6 +76,10 @@ int active(uint32_t m){
 }
 int main(int argc, char** argv) {
   try {
+    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
+          return std::string_view(arg) == "--prompt";
+        }))
+      return zero::run_model_cli(argc, argv);
     const std::string mode = argc > 1 ? argv[1] : "--bench-active";
     if (mode == "--bench-non-moe") {
       if ((argc != 4 && argc != 6) || std::string_view(argv[2]) != "--gguf" ||

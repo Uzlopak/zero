@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// SpecIds are shared with the host map in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#define INKLING_MOE_PROJECTION
+#include "inkling_moe.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+
+layout(std430, binding = 5) writeonly buffer Partials { float partials[]; };
+layout(std430, binding = 6) readonly buffer SituHandoff { vec4 handoff[]; };
+layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
+layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
+
+void main() {
+    const uint row_words = K64_WORDS * (INTERMEDIATE / 64u);
+    const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
+    uint row = gl_WorkGroupID.x * rows_per_group + gl_SubgroupID;
+    if (row >= HIDDEN) return;
+
+    uint slot = gl_WorkGroupID.y;
+    uint expert = routes[slot].expert;
+    uint shard = 0u;
+    uint local_expert = expert;
+    if (EXPERTS_PER_SHARD != 0u) {
+        shard = expert / EXPERTS_PER_SHARD;
+        local_expert = expert % EXPERTS_PER_SHARD;
+    }
+    uint weight_row = (local_expert * HIDDEN + row) * row_words;
+    uint x_base = slot * (INTERMEDIATE / 4u);
+    uint lane = gl_SubgroupInvocationID;
+    float partial = 0.0;
+    [[dont_unroll]] for (uint panel = lane; panel < INTERMEDIATE / 8u; panel += MOE_LANES) {
+        uint quad = x_base + moe_input_quad(panel);
+        vec2 v = moe_dot_panel(shard, weight_row, panel, handoff[quad], handoff[quad + INPUT_QUAD_DISTANCE]);
+        partial = fma(v.x, v.y, partial);
+    }
+    float projected = subgroupAdd(partial);
+    if (lane == 0u)
+        partials[slot * HIDDEN + row] = (projected * down_scale[expert]) * routes[slot].weight;
+}

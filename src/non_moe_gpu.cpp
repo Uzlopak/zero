@@ -9,7 +9,6 @@
 
 namespace zero {
 namespace {
-constexpr uint32_t kDispatchCapacity = 64;
 constexpr auto kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 constexpr auto kStorageWrite = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 
@@ -37,7 +36,10 @@ struct KernelBatch::Dispatch {
   std::vector<std::pair<VkBuffer, bool>> uses;
 };
 
-KernelBatch::KernelBatch(VkDeviceContext& ctx) : ctx_(ctx), unused_descriptor_(kernel_buffer(ctx, 16)) {
+KernelBatch::KernelBatch(VkDeviceContext& ctx, uint32_t capacity)
+    : ctx_(ctx), capacity_(capacity), unused_descriptor_(kernel_buffer(ctx, 16)) {
+  if (!capacity_ || capacity_ > UINT32_MAX / 12)
+    throw std::invalid_argument("Invalid Vulkan graph capacity");
   if (!ctx_.synchronization2_supported() || !ctx_.timestamp_valid_bits())
     throw std::runtime_error("Non-MoE kernels require synchronization2 and compute timestamps");
   const auto device = ctx_.device();
@@ -48,12 +50,12 @@ KernelBatch::KernelBatch(VkDeviceContext& ctx) : ctx_(ctx), unused_descriptor_(k
     const VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
                                         command_pool_, VK_COMMAND_BUFFER_LEVEL_PRIMARY, uint32_t(commands_.size())};
     check(vkAllocateCommandBuffers(device, &ai, commands_.data()), "vkAllocateCommandBuffers");
-    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kDispatchCapacity * 12};
+    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, capacity_ * 12};
     const VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr,
-                                       0, kDispatchCapacity, 1, &size};
+                                       0, capacity_, 1, &size};
     check(vkCreateDescriptorPool(device, &di, nullptr, &descriptors_), "vkCreateDescriptorPool");
     const VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, nullptr, 0,
-                                   VK_QUERY_TYPE_TIMESTAMP, kDispatchCapacity * 2, 0};
+                                   VK_QUERY_TYPE_TIMESTAMP, capacity_ * 2, 0};
     check(vkCreateQueryPool(device, &qi, nullptr, &queries_), "vkCreateQueryPool");
   } catch (...) {
     destroy();
@@ -73,7 +75,7 @@ void KernelBatch::destroy() {
 void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec spec,
                       std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding> bindings,
                       uint64_t modeled_bytes) {
-  if (recorded_[0] || recorded_[1] || dispatches_.size() == kDispatchCapacity)
+  if (recorded_[0] || recorded_[1] || recorded_[2] || dispatches_.size() == capacity_)
     throw std::logic_error("Kernel batch is sealed or full");
   spec.full_subgroups = true;
   const auto found = std::ranges::find_if(programs_, [&](const auto& entry) {
@@ -121,24 +123,27 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
   measurements_.push_back({std::move(name), program.diagnostic, modeled_bytes});
 }
 
-void KernelBatch::record(bool profile_dispatches) {
-  if (dispatches_.empty()) throw std::logic_error("empty kernel batch");
-  auto command = commands_[profile_dispatches];
+void KernelBatch::record(uint32_t command_index, size_t count) {
+  if (!count || count > dispatches_.size()) throw std::logic_error("invalid kernel batch range");
+  const bool profile_dispatches = command_index == 1;
+  auto command = commands_[command_index];
   const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   check(vkBeginCommandBuffer(command, &bi), "vkBeginCommandBuffer");
-  const auto query_count = profile_dispatches ? uint32_t(dispatches_.size() * 2) : 2u;
+  const auto query_count = profile_dispatches ? uint32_t(count * 2) : 2u;
   vkCmdResetQueryPool(command, queries_, 0, query_count);
   VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr, kCompute, kStorageWrite,
                            kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | kStorageWrite};
   const VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 1, &barrier};
-  std::vector<uint32_t> order(dispatches_.size());
+  // Recurrent storage is produced by the previous submission on this queue.
+  if (carries_state_) vkCmdPipelineBarrier2(command, &dependency);
+  std::vector<uint32_t> order(count);
   std::iota(order.begin(), order.end(), 0);
   if (!profile_dispatches) {
     // Group all independent work at each dependency depth. A write waits for
     // earlier readers as well as writers, so changing order preserves the KV ring.
     struct AccessDepth { uint32_t read_after{}, write_after{}; };
     std::unordered_map<VkBuffer, AccessDepth> after;
-    std::vector<uint32_t> depths(dispatches_.size());
+    std::vector<uint32_t> depths(count);
     for (uint32_t i : order) {
       for (const auto& [buffer, writes] : dispatches_[i].uses) {
         const auto& last = after[buffer];
@@ -176,19 +181,37 @@ void KernelBatch::record(bool profile_dispatches) {
     if (profile_dispatches || i == 0)
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i : 0);
     pipeline->dispatch(command, grid[0], grid[1], grid[2]);
-    if (profile_dispatches || i + 1 == dispatches_.size())
+    if (profile_dispatches || i + 1 == count)
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i + 1 : 1);
   }
   barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
   barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
   vkCmdPipelineBarrier2(command, &dependency);
   check(vkEndCommandBuffer(command), "vkEndCommandBuffer");
-  if (!profile_dispatches) compute_barriers_ = barriers;
-  recorded_[profile_dispatches] = true;
+  if (command_index == 0) compute_barriers_ = barriers;
+  recorded_[command_index] = true;
+}
+
+void KernelBatch::prepare(size_t tail_dispatches, bool carries_state) {
+  if (recorded_[0] || recorded_[1] || recorded_[2])
+    throw std::logic_error("kernel batch already prepared");
+  carries_state_ = carries_state;
+  if (tail_dispatches >= dispatches_.size()) throw std::logic_error("invalid graph tail size");
+  if (!recorded_[0]) record(0, dispatches_.size());
+  if (tail_dispatches && !recorded_[2]) {
+    prefix_count_ = dispatches_.size() - tail_dispatches;
+    record(2, prefix_count_);
+  }
+}
+
+void KernelBatch::run_prefix() {
+  if (!prefix_count_ || !recorded_[2]) throw std::logic_error("no kernel graph prefix");
+  ctx_.submit_and_wait(commands_[2]);
+  last_profiled_ = false;
 }
 
 void KernelBatch::run(bool profile_dispatches) {
-  if (!recorded_[profile_dispatches]) record(profile_dispatches);
+  if (!recorded_[profile_dispatches]) record(profile_dispatches, dispatches_.size());
   ctx_.submit_and_wait(commands_[profile_dispatches]);
   last_profiled_ = profile_dispatches;
 }

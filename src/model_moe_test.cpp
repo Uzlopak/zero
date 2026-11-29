@@ -1,0 +1,180 @@
+#include "model_moe.hpp"
+#include "non_moe_gpu.hpp"
+#include "q8_codec.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
+#include <vector>
+
+namespace zero {
+namespace {
+float reference_weight(std::span<const uint8_t> row, size_t column) {
+  auto block = row.subspan(column / 64 * 36, 36);
+  const auto within = column % 64;
+  const auto group = within / 16;
+  const uint8_t scale = block[group];
+  if (scale == 0x7f) return 0.0f;
+  const int exponent = (scale >> 3) & 15;
+  const int mantissa = scale & 7;
+  const float multiplier = exponent == 0 ? std::ldexp(float(mantissa), -9)
+      : std::ldexp(1.0f + float(mantissa) / 8.0f, exponent - 7);
+  const uint8_t packed = block[4 + group * 8 + within % 8];
+  const std::array<float, 16> e2m1{0, 0.5f, 1, 1.5f, 2, 3, 4, 6,
+                                   0, -0.5f, -1, -1.5f, -2, -3, -4, -6};
+  return multiplier * e2m1[within % 16 < 8 ? packed & 15 : packed >> 4];
+}
+
+float reference_dot(std::span<const uint8_t> matrix, size_t row, std::span<const float> x, bool q8) {
+  const size_t stride = x.size() / 64 * (q8 ? 68 : 36);
+  const auto raw = matrix.subspan(row * stride, stride);
+  if (q8) return q8_dot_row(raw, x);
+  double sum = 0.0;
+  for (size_t k = 0; k < x.size(); ++k) sum += double(x[k]) * reference_weight(raw, k);
+  return float(sum);
+}
+
+float sigmoid(float x) { return float(1.0 / (1.0 + std::exp(-double(x)))); }
+
+struct Reference {
+  std::vector<float> output;
+  std::vector<ModelMoeRoute> routes;
+};
+
+Reference reference(ModelMoeSpec s, ModelMoeInputs weights, std::span<const float> x) {
+  std::vector<uint32_t> order(s.experts);
+  std::iota(order.begin(), order.end(), 0u);
+  std::vector<float> scores(s.experts), probabilities(s.experts);
+  for (uint32_t e : order) {
+    const auto row = weights.router.subspan(size_t(e) * s.hidden, s.hidden);
+    probabilities[e] = sigmoid(std::inner_product(row.begin(), row.end(), x.begin(), 0.0f));
+    scores[e] = probabilities[e] + weights.bias[e];
+  }
+  std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return scores[a] > scores[b]; });
+  order.resize(s.top);
+  float sum = 0.0f;
+  for (uint32_t e : order) sum += probabilities[e];
+  const float denominator = std::max(sum, 6.103515625e-5f);
+
+  Reference result{std::vector<float>(s.hidden), {}};
+  std::vector<float> activation(s.intermediate);
+  for (uint32_t e : order) {
+    const float probability = probabilities[e] / denominator * s.route_scale;
+    result.routes.push_back({e, probability});
+    for (uint32_t i = 0; i < s.intermediate; ++i) {
+      const size_t row = size_t(e) * 2 * s.intermediate + i;
+      const float gate = reference_dot(weights.gate_up, row, x, weights.q8) * weights.gate_scale[e];
+      const float up = reference_dot(weights.gate_up, row + s.intermediate, x, weights.q8) * weights.gate_scale[e];
+      activation[i] = s.beta * std::tanh(gate / s.beta) * sigmoid(gate) *
+                      s.linear_beta * std::tanh(up / s.linear_beta);
+    }
+    for (uint32_t i = 0; i < s.hidden; ++i) {
+      const float down = reference_dot(weights.down, size_t(e) * s.hidden + i, activation, weights.q8);
+      result.output[i] += down * weights.down_scale[e] * probability;
+    }
+  }
+  return result;
+}
+
+std::vector<uint8_t> fixture(size_t blocks, size_t seed) {
+  const std::array<uint8_t, 8> scales{0x00, 0x7f, 0x02, 0x08, 0x10, 0x15, 0x1c, 0x26};
+  std::vector<uint8_t> raw(blocks * 36);
+  for (size_t b = 0; b < blocks; ++b) {
+    for (size_t i = 0; i < 4; ++i) raw[b * 36 + i] = scales[(b + 3 * i + seed) % scales.size()];
+    for (size_t i = 0; i < 32; ++i) {
+      const auto low = (3 * b + 5 * i + 7 * (b / 64) + seed) % 16;
+      const auto high = (7 * b + 3 * i + i / 8 + seed) % 16;
+      raw[b * 36 + 4 + i] = uint8_t(low | (high << 4));
+    }
+  }
+  return raw;
+}
+
+std::vector<uint8_t> q8_fixture(size_t rows, size_t seed) {
+  const std::array<uint16_t, 5> scales{0, 0x2000, 0x9800, 0x1a00, 0x2110};
+  std::vector<uint8_t> raw(rows * 68);
+  for (size_t block = 0; block < rows * 2; ++block) {
+    const uint16_t scale = scales[(block + 2 * (block / 128) + seed) % scales.size()];
+    raw[block * 34] = uint8_t(scale);
+    raw[block * 34 + 1] = uint8_t(scale >> 8);
+    for (size_t i = 0; i < 32; ++i)
+      raw[block * 34 + 2 + i] = uint8_t(block * 53 + i * 37 + seed);
+  }
+  return raw;
+}
+
+void check_model_moe(VkDeviceContext& ctx, bool q8) {
+  const ModelMoeSpec spec{64, 64, 4, 2, 0.7f, 1.25f, 1.75f};
+  const auto make_fixture = q8 ? q8_fixture : fixture;
+  auto gate = make_fixture(2 * spec.intermediate * spec.experts, 3);
+  const auto down = make_fixture(spec.hidden * spec.experts, 7);
+  // One selected expert has a finite exponent-15 scale. Two asymmetric
+  // nibbles share this byte, with the high nibble eight columns later.
+  if (!q8) {
+    const size_t expert_one = 2 * spec.intermediate * 36;
+    gate[expert_one] = 0x7e;
+    std::fill_n(gate.begin() + expert_one + 4, 8, uint8_t(0));
+    gate[expert_one + 4] = 0x91;
+    auto known_row = std::span(gate).subspan(expert_one, 36);
+    if (reference_weight(known_row, 0) != 224.0f || reference_weight(known_row, 8) != -224.0f)
+      throw std::runtime_error("Inkling MoE reference misdecoded finite UE4M3 or split nibbles");
+  }
+
+  std::array<float, 64> x{};
+  for (size_t i = 0; i < x.size(); ++i) x[i] = float(int(i % 13) - 6) * 0.0625f;
+  x[0] = 1.0f;
+  std::array<float, 256> router{};
+  const std::array<float, 4> bias{-1.0f, 1.0f, 0.25f, 1.0f};
+  const std::array<float, 4> ones{1, 1, 1, 1};
+  const auto gate_scale = q8 ? ones : std::array{0.5f, 1.2f, 0.75f, 1.5f};
+  const auto down_scale = q8 ? ones : std::array{1.25f, 0.8f, 1.5f, -0.6f};
+  for (size_t e = 0; e < 4; ++e) {
+    router[e * x.size()] = -10.0f - float(e) * 0.5f;
+    router[e * x.size() + 9 + e] = 0.125f * float(e + 1);
+  }
+  const ModelMoeInputs inputs{gate, down, router, bias, gate_scale, down_scale, q8};
+  const auto expected = reference(spec, inputs, x);
+  if (expected.routes[0].expert != 1 || expected.routes[1].expert != 3 ||
+      expected.routes[0].weight + expected.routes[1].weight >= spec.route_scale)
+    throw std::runtime_error("Inkling MoE fixture missed biased top-k or the small-sum clamp");
+
+  const ModelMoeWeights weights(ctx, spec, inputs);
+  ModelMoeScratch scratch(ctx, spec);
+  const auto input = kernel_buffer(ctx, x.size() * sizeof(float));
+  const auto output = kernel_buffer(ctx, (x.size() + 1) * sizeof(float));
+  std::fill_n(output.data<float>(), x.size(), std::numeric_limits<float>::quiet_NaN());
+  output.data<float>()[x.size()] = 1234.0f;
+  KernelBatch batch(ctx);
+  weights.record(batch, input, output, scratch);
+  const auto check = [&](const Reference& reference_output) {
+    std::ranges::copy(x, input.data<float>());
+    batch.run();
+    if (batch.compute_barriers() != 3 || scratch.active_experts() != spec.top ||
+        output.data<float>()[x.size()] != 1234.0f)
+      throw std::runtime_error("Inkling MoE dispatch barriers, route count, or output extent mismatch");
+    for (size_t i = 0; i < spec.top; ++i) {
+      if (scratch.routes()[i].expert != reference_output.routes[i].expert)
+        throw std::runtime_error("Inkling MoE expert order mismatch");
+      require_kernel_accuracy("Inkling MoE route weight",
+          std::abs(scratch.routes()[i].weight - reference_output.routes[i].weight), 1e-5f);
+    }
+    require_kernel_accuracy("Inkling MoE output",
+        kernel_max_error({output.data<float>(), x.size()}, reference_output.output), 2e-5f);
+  };
+  check(expected);
+  x[0] = 0.125f;
+  check(reference(spec, inputs, x));
+  x.fill(0.0f);
+  check(reference(spec, inputs, x));
+}
+}
+
+bool run_model_moe_tests() {
+  VkDeviceContext context;
+  check_model_moe(context, false);
+  check_model_moe(context, true);
+  return true;
+}
+}
