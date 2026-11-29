@@ -246,3 +246,30 @@ consecutive passes in one command buffer. Output is cleared on the GPU
 between passes and the usual cache eviction is skipped. The measurement
 captures cache reuse of the same layer. Active expert weights exceed L2
 capacity and are still streamed.
+
+## Step 15B — Inkling non-MoE compute kernels
+
+Use the tensor inventory from `megakernel_bench --inspect-model --gguf MODEL`.
+The selected Inkling checkpoint stores embeddings and the LM head as Q8_0
+`[2304, 201024]`. The Q/K/V/O, attention gate, and relative projections are
+Q8_0. The per-head sink and full-attention dynamic K/V convolution taps use
+BF16. ShortConv filters, norms, relative biases, and the rank-64 loop controllers
+use F32. Layers 0, 1, and 6 use sliding-window attention. Layer 17 uses full
+attention and dynamic K/V taps. None of these selected tensors use Q4_K or Q6_K.
+
+- `engine_tests q8_codec` and `engine_tests block_reference` cover the codecs
+  and independent FP32 references on CPU.
+- `engine_tests non_moe` checks GPU Q8_0 embedding and logits, F32/F16/BF16/Q8_0
+  projections, rank gates, recurrent ShortConv, and NoPE GQA with relative bias,
+  per-query sinks, and circular KV state. Require finite results with
+  `max_abs_err < 1e-2`, SIMD16, at most 64 live registers, and zero spills/fills.
+- `megakernel_bench --bench-non-moe --gguf MODEL` benchmarks Layers 0 and 6,
+  the embedding lookup, and all 201,024 LM head rows. Use `--layer 17` to verify
+  the full-attention path with dynamic K/V taps. These runs use real weights
+  with deterministic activations, KV history and previous-pass state. The
+  FFN post-convolution receives a seeded MoE output.
+- Record each graph into one command buffer with compute-to-compute barriers.
+  Capture per-dispatch Vulkan timestamps and the first-start to last-end
+  graph interval. Use 5 warmups and 30 back-to-back timed runs, excluding GGUF
+  mapping, upload and CPU verification. Bandwidth is modeled from the tensor
+  bytes consumed by each kernel.

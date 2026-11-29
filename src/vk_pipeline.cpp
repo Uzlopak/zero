@@ -248,8 +248,8 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
   }
 }
 
-PipelineDiagnostics ComputePipeline::diagnostics() const {
-  auto result = pipeline_ ? query_diagnostics(ctx_->device(), pipeline_, true) : PipelineDiagnostics{};
+PipelineDiagnostics ComputePipeline::diagnostics(bool log_statistics) const {
+  auto result = pipeline_ ? query_diagnostics(ctx_->device(), pipeline_, log_statistics) : PipelineDiagnostics{};
   if (!result.subgroup_size) result.subgroup_size = subgroup_size_;
   result.register_spill_stats &= result.workgroup_memory_stats;
   return result;

@@ -1,0 +1,75 @@
+#pragma once
+
+#include "vk_buffer.hpp"
+#include "vk_pipeline.hpp"
+#include <algorithm>
+#include <string_view>
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace zero {
+struct KernelBinding {
+  uint32_t index;
+  const Buffer& buffer;
+};
+
+struct KernelMeasurement {
+  std::string name;
+  PipelineDiagnostics diagnostics;
+  uint64_t modeled_bytes;
+};
+
+// Records all dependent dispatches once. Inputs and intermediate buffers must
+// outlive the batch. A submission is complete before mapped outputs are read.
+class KernelBatch {
+ public:
+  explicit KernelBatch(VkDeviceContext&);
+  ~KernelBatch();
+  KernelBatch(const KernelBatch&) = delete;
+  KernelBatch& operator=(const KernelBatch&) = delete;
+
+  void add(std::string name, std::string_view shader, PipelineSpec,
+           std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding>,
+           uint64_t modeled_bytes = 0);
+  void run();
+  struct Times {
+    std::vector<double> dispatch_ms;
+    double total_ms = 0.0;
+  };
+  Times timings() const;
+  const std::vector<KernelMeasurement>& measurements() const { return measurements_; }
+
+ private:
+  struct Program;
+  struct Dispatch;
+  void record();
+  void destroy();
+  VkDeviceContext& ctx_;
+  Buffer unused_descriptor_;
+  VkCommandPool command_pool_{};
+  VkDescriptorPool descriptors_{};
+  VkQueryPool queries_{};
+  VkCommandBuffer command_{};
+  std::vector<std::unique_ptr<Program>> programs_;
+  std::vector<Dispatch> dispatches_;
+  std::vector<KernelMeasurement> measurements_;
+  bool recorded_ = false;
+};
+
+Buffer kernel_buffer(VkDeviceContext&, size_t bytes);
+template<class T>
+Buffer kernel_upload(VkDeviceContext& ctx, std::span<const T> values) {
+  auto buffer = kernel_buffer(ctx, values.size_bytes());
+  std::ranges::copy(values, buffer.template data<T>());
+  return buffer;
+}
+
+float kernel_max_error(std::span<const float> actual, std::span<const float> expected);
+void require_kernel_accuracy(std::string_view name, float max_error, float limit = 1e-2f);
+bool run_non_moe_tests();
+int benchmark_non_moe(const std::string& path, std::optional<uint32_t> layer = {});
+}

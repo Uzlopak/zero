@@ -1,0 +1,71 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Use the shared host specialization IDs from specialization_ids.hpp.
+#include "specialization_ids.hpp"
+#include "q8_dequant.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint K = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N = 201024u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint OP = 0u;
+
+// Binding 0 holds FP32 bit patterns for logits or uint token IDs for embedding.
+layout(std430, binding = 0) readonly restrict buffer Input { uvec4 input_words[]; };
+layout(std430, binding = 1) readonly restrict buffer Payload { uvec4 payload[]; };
+layout(std430, binding = 2) readonly restrict buffer Scales { uint scales[]; };
+layout(std430, binding = 3) writeonly restrict buffer Output { float output_values[]; };
+
+const uint PANELS_PER_ROW = K / 16u;
+const uint BLOCKS_PER_ROW = K / 32u;
+const uint SUBGROUP_SIZE = 16u;
+const uint ROWS_PER_WORKGROUP = gl_WorkGroupSize.x / SUBGROUP_SIZE;
+
+void write_logits(uint token) {
+    uint row = gl_WorkGroupID.x * ROWS_PER_WORKGROUP + gl_SubgroupID;
+    if (row >= N) return;
+
+    uint lane = gl_SubgroupInvocationID;
+    uint payload_base = row * PANELS_PER_ROW;
+    uint block_base = row * BLOCKS_PER_ROW;
+    float sum = 0.0;
+    // Each lane loads one aligned 16-byte panel of the same weight row.
+    [[dont_unroll]] for (uint panel = lane; panel < PANELS_PER_ROW; panel += SUBGROUP_SIZE) {
+        uint x = token * (K / 4u) + panel * 4u;
+        uint block = block_base + panel / 2u;
+        uvec4 q = payload[payload_base + panel];
+        float scale = q8_block_scale(scales[block / 2u], block);
+        float partial = q8_dot_panel(q, uintBitsToFloat(input_words[x]),
+                                     uintBitsToFloat(input_words[x + 1u]),
+                                     uintBitsToFloat(input_words[x + 2u]),
+                                     uintBitsToFloat(input_words[x + 3u]));
+        sum = fma(scale, partial, sum);
+    }
+
+    float logit = subgroupAdd(sum);
+    if (lane == 0u) output_values[token * N + row] = logit;
+}
+
+void write_embedding(uint token) {
+    uint channel = gl_GlobalInvocationID.x;
+    if (channel >= K) return;
+
+    uint row = input_words[token / 4u][token & 3u];
+    if (row >= N) return;
+
+    uint block = row * BLOCKS_PER_ROW + channel / 32u;
+    float scale = q8_block_scale(scales[block / 2u], block);
+    uint word = payload[row * PANELS_PER_ROW + channel / 16u][(channel / 4u) & 3u];
+    output_values[token * K + channel] = scale * float(q8_word_value(word, channel & 3u));
+}
+
+void main() {
+    uint token = gl_WorkGroupID.y;
+    if (token >= M) return;
+    if (OP == 0u) write_logits(token);
+    else if (OP == 1u) write_embedding(token);
+}

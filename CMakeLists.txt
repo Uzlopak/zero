@@ -9,7 +9,9 @@ endif()
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
-  src/tokenizer.cpp src/tokenizer_pretokenize.cpp)
+  src/tokenizer.cpp src/tokenizer_pretokenize.cpp
+  src/non_moe_gpu.cpp src/q8_codec.cpp src/block_reference.cpp
+  src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
 if(GLSLC)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
@@ -61,13 +63,28 @@ if(GLSLC)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
+  foreach(kernel IN ITEMS lm_head_q8 dense_proj loop_gate shortconv_gqa block_ops)
+    unset(kernel_includes)
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj")
+      list(APPEND kernel_includes shaders/q8_dequant.glsl)
+    endif()
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv
+      COMMAND ${GLSLC} --target-env=vulkan1.3
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${kernel}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv
+      DEPENDS shaders/${kernel}.comp src/specialization_ids.hpp ${kernel_includes})
+    list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv)
+  endforeach()
+  add_custom_target(non_moe_shaders DEPENDS ${non_moe_shader_outputs})
+  add_dependencies(shaders non_moe_shaders)
 endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/nvfp4_codec_test.cpp src/xmx_nvfp4_test.cpp src/nvfp4_moe_reference_test.cpp src/moe_reference_test.cpp src/gguf_test.cpp)
-target_sources(engine_tests PRIVATE src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp)
+target_sources(engine_tests PRIVATE src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp
+  src/non_moe_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
-add_executable(megakernel_bench src/bench_main.cpp)
+add_executable(megakernel_bench src/bench_main.cpp src/non_moe_bench.cpp)
 target_link_libraries(megakernel_bench PRIVATE zero_core)
 if(TARGET shaders)
   add_dependencies(engine_tests shaders)
@@ -82,5 +99,8 @@ add_test(NAME tokenizer COMMAND engine_tests tokenizer)
 add_test(NAME nvfp4_xmx_megakernel COMMAND engine_tests --xmx)
 add_test(NAME xmx_int8_tile COMMAND engine_tests xmx_int8)
 add_test(NAME nvfp4_xmx_phases COMMAND engine_tests --xmx-phases)
-set_tests_properties(engine_tests nvfp4_xmx_megakernel xmx_int8_tile nvfp4_xmx_phases PROPERTIES
+add_test(NAME q8_codec COMMAND engine_tests q8_codec)
+add_test(NAME block_reference COMMAND engine_tests block_reference)
+add_test(NAME non_moe_kernels COMMAND engine_tests non_moe)
+set_tests_properties(non_moe_kernels engine_tests nvfp4_xmx_megakernel xmx_int8_tile nvfp4_xmx_phases PROPERTIES
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)

@@ -1,0 +1,124 @@
+#include "inkling_kernels.hpp"
+#include "q8_codec.hpp"
+#include <array>
+#include <bit>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace zero {
+namespace {
+template<class T, size_t N>
+auto bytes(const std::array<T, N>& weights) {
+  return std::span(reinterpret_cast<const uint8_t*>(weights.data()), sizeof(weights));
+}
+
+void quantization_and_lookup(VkDeviceContext& ctx) {
+  // Three odd-width-in-blocks rows exercise cross-row half-scale packing.
+  std::array<uint8_t, 3 * 34> raw{};
+  const std::array<uint16_t, 3> scales{0x3800, 0xb400, 0x3c00};
+  for (uint32_t r = 0; r < 3; ++r) {
+    raw[r * 34] = scales[r] & 255;
+    raw[r * 34 + 1] = scales[r] >> 8;
+    for (uint32_t j = 0; j < 32; ++j) raw[r * 34 + 2 + j] = uint8_t(int(r * 9 + j) - 24);
+  }
+  raw[2] = 128;  // Negative endpoint for signed INT8.
+  std::array<float, 32> decoded{};
+  q8_decode_row(std::span(raw).first(34), decoded);
+  if (decoded.front() != -64.0f || decoded.back() != 3.5f)
+    throw std::runtime_error("Q8_0 known-value decoding failed");
+  const auto packed = pack_q8_rows(raw);
+  if (packed.payload.size() != 24 || packed.scales != std::vector<uint32_t>{0xb4003800, 0x3c00})
+    throw std::runtime_error("Q8_0 packed block ABI mismatch");
+
+  InklingKernels ops(ctx);
+  std::array<float, 64> x{};
+  for (uint32_t i = 0; i < x.size(); ++i) x[i] = (float(i % 13) - 5) * 0.125f;
+  const auto& in = ops.input(x);
+  const MatrixWeights weights{32, 3, GgufType::Q8_0, raw};
+  ops.dense("LM head Q8_0", 2, in, weights, true);
+  ops.dense("Dense Q8_0", 2, in, weights);
+  const std::array<uint32_t, 3> ids{2, 0, 2};
+  ops.embedding(ids, weights);
+
+  // Odd matrix stride puts the second packed row on the high half of a word.
+  const std::array<uint16_t, 6> fp16{0x3c00,0xbc00,0x3800,0x4000,0x3400,0xb400};
+  const std::array<uint16_t, 6> bf16{0x3f80,0xbf80,0x3f00,0x4000,0x3e80,0xbe80};
+  const std::array<float, 6> fp32{1,-1,0.5f,2,0.25f,-0.25f};
+  const auto& small = ops.input(std::span(x).first(6));
+  ops.dense("Dense F16", 2, small, {3, 2, GgufType::F16, bytes(fp16)});
+  ops.dense("Dense BF16", 2, small, {3, 2, GgufType::BF16, bytes(bf16)});
+  ops.dense("Dense F32", 2, small, {3, 2, GgufType::F32, bytes(fp32)});
+  ops.batch().run();
+  ops.verify();
+}
+
+void block_wave(VkDeviceContext& ctx) {
+  InklingKernels ops(ctx);
+  const std::array<float, 6> x{1,2,3,4,5,6};
+  const auto& initial = ops.input(std::array<float, 9>{0,1,0,2,0,3,0,4,0});
+  const std::array<float, 12> taps{0,0,1,1, 1,0,0,1, 0,1,0,0};
+  auto wave = ops.convolve("ShortConv", 2, 3, 4, ops.input(x), taps, initial);
+  const auto& dynamic = ops.input(std::array<float, 4>{0.25f,-0.5f,0.75f,1.0f});
+  auto next = ops.convolve("ShortConv dynamic", 1, 3, 4, ops.input(std::span(x).first(3)),
+                           taps, wave.state, 1, &dynamic);
+  require_kernel_accuracy("ShortConv known first output",
+      std::abs(wave.output.reference[0] - 2.0f / std::sqrt(5.0f)), 1e-6f);
+  require_kernel_accuracy("ShortConv known rolled state", kernel_max_error(next.state.reference, std::array<float, 9>{1,2,3,4,5,6,1,2,3}),
+                          1e-6f);
+
+  const auto& q = ops.input(std::array<float, 8>{1,0,0,1, 1,0,0,1});
+  const auto& k = ops.input(std::array<float, 4>{1,0,8,0});
+  const auto& v = ops.input(std::array<float, 4>{3,-1,80,0});
+  const auto& oldk = ops.input(std::array<float, 6>{0,1,0,2,0,3});
+  const auto& oldv = ops.input(std::array<float, 6>{1,2,3,4,5,6});
+  const auto& rel = ops.input(std::array<float, 8>{0.1f,0,0,1, 0.1f,0,0,1});
+  const auto& bias = ops.input(std::array<float, 4>{0,-1,0.25f,0.5f});
+  const auto& sink = ops.input(std::array<float, 4>{0.25f,0,0.25f,0});
+  const auto& a = ops.attention({2,2,2,1,4,3,3,2,2}, q, k, v, oldk, oldv, rel, bias, sink, true);
+  if (!(a.reference[0] < 5 && a.reference[4] > 40))
+    throw std::runtime_error("GQA reference let a query see a future token");
+
+  const auto& input = ops.input(std::array<float, 2>{1,-1});
+  const auto& message = ops.input(std::array<float, 2>{0,3});
+  const std::array<float, 8> down{1,-1,0.5f,0.5f, 0,-1,0.25f,-0.5f};
+  const std::array<float, 4> gain{0.25f,0,-0.5f,0.5f};
+  const std::array<float, 4> forget{0.5f,0,0.5f,-0.25f};
+  ops.loop_gate("rank gate", input, message, {4,2,GgufType::F32,bytes(down)},
+                {2,2,GgufType::F32,bytes(gain)}, {2,2,GgufType::F32,bytes(forget)});
+  ops.depth_mix("depth mix", input, message, {2,2,GgufType::F32,bytes(gain)});
+  ops.batch().run();
+  ops.verify();
+}
+void real_attention_shape(VkDeviceContext& ctx) {
+  // Small inputs, real specialization. Keep compiler occupancy in the gate.
+  constexpr uint32_t d = 128, heads = 24, kv = 8, relative = 16, extent = 1024;
+  InklingKernels ops(ctx);
+  auto input = [&](size_t n, uint32_t salt) -> const KernelValue& {
+    std::vector<float> data(n);
+    for (size_t i = 0; i < n; ++i) data[i] = (float((i * 7 + salt) % 31) - 15) / 32;
+    return ops.input(data);
+  };
+  const auto& q = input(d * heads, 1);
+  const auto& k = input(d * kv, 2);
+  const auto& v = input(d * kv, 3);
+  const auto& ck = input(6 * d * kv, 4);
+  const auto& cv = input(6 * d * kv, 5);
+  ops.attention({1,d,heads,kv,5,6,extent,relative,extent}, q, k, v, ck, cv,
+                input(heads * relative, 6), input(relative * extent, 7), input(heads, 8), true);
+  ops.batch().run();
+  ops.verify();
+}
+
+}
+
+bool run_non_moe_tests() {
+  VkDeviceContext ctx;
+  quantization_and_lookup(ctx);
+  block_wave(ctx);
+  real_attention_shape(ctx);
+  std::cout << "Non-MoE GPU gates passed: Q8_0 embedding/LM head, F32/F16/BF16/Q8_0 dense, "
+               "rank gates, ShortConv state and causal GQA/KV append\n";
+  return true;
+}
+}

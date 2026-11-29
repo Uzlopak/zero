@@ -1,0 +1,215 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// These IDs are shared with the host entries in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 128u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS_OR_Q_HEADS = 4u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint KV_HEADS = 1u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
+
+layout(std430, binding = 0) readonly restrict buffer Input { float x_or_q[]; };
+layout(std430, binding = 1) readonly restrict buffer WeightsOrK { float w_or_k[]; };
+layout(std430, binding = 2) readonly restrict buffer StateOrV { float state_or_v[]; };
+layout(std430, binding = 3) writeonly restrict buffer Output { float result[]; };
+layout(std430, binding = 4) restrict buffer NextStateOrCachedK { float next_or_k[]; };
+layout(std430, binding = 5) restrict buffer DynamicOrCachedV { float dynamic_or_v[]; };
+layout(std430, binding = 6) readonly restrict buffer Relative { float relative[]; };
+layout(std430, binding = 7) readonly restrict buffer RelativeBias { float relative_bias[]; };
+layout(std430, binding = 8) readonly restrict buffer Sink { float sinks[]; };
+// Aligned attention heads use the same buffers with 16-byte vector loads.
+layout(std430, binding = 0) readonly restrict buffer QueryVectors { vec4 q4[]; };
+layout(std430, binding = 1) readonly restrict buffer KeyVectors { vec4 k4[]; };
+layout(std430, binding = 2) readonly restrict buffer ValueVectors { vec4 v4[]; };
+layout(std430, binding = 4) readonly restrict buffer CachedKeyVectors { vec4 ck4[]; };
+layout(std430, binding = 5) readonly restrict buffer CachedValueVectors { vec4 cv4[]; };
+layout(std430, binding = 11) readonly restrict buffer Parameters {
+    uint past;
+    uint capacity;
+    uint window;
+    uint relative_width;
+    uint relative_extent;
+    uint dynamic_heads;
+};
+
+const uint SIMD = 16u;
+const uint SUBGROUPS = gl_WorkGroupSize.x / SIMD;
+const uint ATTENTION_WIDTH = MODE == 1u ? WIDTH : 1u;
+const bool VECTOR_HEAD = ATTENTION_WIDTH % (SIMD * 4u) == 0u;
+const uint COMPONENTS = VECTOR_HEAD ? 4u : 1u;
+const uint SLICE_WIDTH = SIMD * COMPONENTS;
+const uint SLICES = (ATTENTION_WIDTH + SLICE_WIDTH - 1u) / SLICE_WIDTH;
+shared vec2 partial_stats[SUBGROUPS];
+shared float partial_value[SUBGROUPS][ATTENTION_WIDTH];
+
+float conv_input(uint frame, uint channel) {
+    const uint history = TAPS_OR_Q_HEADS - 1u;
+    if (frame < history) return state_or_v[frame * WIDTH + channel];
+    return x_or_q[(frame - history) * WIDTH + channel];
+}
+
+void shortconv(uint token) {
+    uint channel = gl_GlobalInvocationID.x;
+    if (channel >= WIDTH) return;
+
+    const uint taps = TAPS_OR_Q_HEADS;
+    float sum = 0.0;
+    [[dont_unroll]] for (uint tap = 0u; tap < taps; ++tap)
+        sum = fma(conv_input(token + tap, channel), w_or_k[channel * taps + tap], sum);
+
+    uint heads = dynamic_heads;
+    if (heads != 0u) {
+        // Static taps are oldest first. The projected taps are indexed by lag.
+        uint head = channel / (WIDTH / heads);
+        uint base = (token * heads + head) * taps;
+        [[dont_unroll]] for (uint lag = 0u; lag < taps; ++lag)
+            sum = fma(conv_input(token + taps - 1u - lag, channel), dynamic_or_v[base + lag], sum);
+    }
+
+    uint index = token * WIDTH + channel;
+    float scale = inversesqrt(float(taps * (heads == 0u ? 1u : 2u) + 1u));
+    result[index] = (x_or_q[index] + sum) * scale;
+    if (token == 0u) {
+        [[dont_unroll]] for (uint frame = 0u; frame < taps - 1u; ++frame)
+            next_or_k[frame * WIDTH + channel] = conv_input(BATCH_M + frame, channel);
+    }
+}
+
+float softmax_weight(float logit, float peak) {
+    return logit == peak ? 1.0 : exp(logit - peak);
+}
+
+void gqa(uint token) {
+    const uint q_heads = TAPS_OR_Q_HEADS;
+    uint head = gl_WorkGroupID.x;
+    if (head >= q_heads) return;
+    uint query = token * q_heads + head;
+    uint kv_head = head / (q_heads / KV_HEADS);
+    uint q_base = query * WIDTH;
+    uint lane = gl_SubgroupInvocationID;
+    uint subgroup = gl_SubgroupID;
+    uint count = token + 1u + min(past, capacity);
+    if (window != 0u) count = min(count, window);
+    uint next_slot = past % max(capacity, 1u);
+
+    vec4 accum[SLICES];
+    [[unroll]] for (uint i = 0u; i < SLICES; ++i)
+        accum[i] = vec4(0.0);
+
+    // Each subgroup streams one stripe of key distances with online softmax.
+    float peak = uintBitsToFloat(0xff800000u);
+    float norm = 0.0;
+    [[dont_unroll]] for (uint distance = subgroup; distance < count; distance += SUBGROUPS) {
+        bool cached = distance > token;
+        uint row = token - distance;
+        if (cached) {
+            uint lag = distance - token;
+            row = lag > next_slot ? capacity - (lag - next_slot) : next_slot - lag;
+        }
+        uint kv_base = (row * KV_HEADS + kv_head) * WIDTH;
+        float qk = 0.0;
+        [[dont_unroll]] for (uint i = 0u; i < SLICES; ++i) {
+            uint component = i * SLICE_WIDTH + lane * COMPONENTS;
+            if (VECTOR_HEAD) {
+                uint index = (kv_base + component) / 4u;
+                vec4 key = cached ? ck4[index] : k4[index];
+                qk += dot(q4[(q_base + component) / 4u], key);
+            } else if (component < WIDTH) {
+                uint index = kv_base + component;
+                float key = cached ? next_or_k[index] : w_or_k[index];
+                qk = fma(x_or_q[q_base + component], key, qk);
+            }
+        }
+
+        // Inkling gathers a padded zero row at relative_extent.
+        float bias = 0.0;
+        if (distance < relative_extent) {
+            uint r_base = query * relative_width;
+            uint b_base = distance * relative_width;
+            [[dont_unroll]] for (uint i = lane; i < relative_width; i += SIMD)
+                bias = fma(relative[r_base + i], relative_bias[b_base + i], bias);
+        }
+        float logit = subgroupAdd(qk * inversesqrt(float(WIDTH)) + bias);
+        float new_peak = max(peak, logit);
+        float carry = softmax_weight(peak, new_peak);
+        float weight = softmax_weight(logit, new_peak);
+        norm = fma(norm, carry, weight);
+        peak = new_peak;
+
+        [[unroll]] for (uint i = 0u; i < SLICES; ++i) {
+            uint component = i * SLICE_WIDTH + lane * COMPONENTS;
+            if (VECTOR_HEAD) {
+                uint index = (kv_base + component) / 4u;
+                vec4 value = cached ? cv4[index] : v4[index];
+                accum[i] = fma(vec4(weight), value, carry * accum[i]);
+            } else if (component < WIDTH) {
+                uint index = kv_base + component;
+                float value = cached ? dynamic_or_v[index] : state_or_v[index];
+                accum[i].x = fma(weight, value, carry * accum[i].x);
+            }
+        }
+    }
+
+    if (lane == 0u) partial_stats[subgroup] = vec2(peak, norm);
+    // Each lane publishes its components to its subgroup's SLM row.
+    [[unroll]] for (uint i = 0u; i < SLICES; ++i) {
+        uint component = i * SLICE_WIDTH + lane * COMPONENTS;
+        if (component < WIDTH)
+            partial_value[subgroup][component] = accum[i].x;
+        if (VECTOR_HEAD) {
+            partial_value[subgroup][component + 1u] = accum[i].y;
+            partial_value[subgroup][component + 2u] = accum[i].z;
+            partial_value[subgroup][component + 3u] = accum[i].w;
+        }
+    }
+    barrier();
+
+    // The per-query sink contributes exp(sink) to the denominator and zero to V.
+    uint local_index = gl_LocalInvocationID.x;
+    if (local_index >= WIDTH) return;
+    float sink = sinks[query];
+    peak = sink;
+    [[dont_unroll]] for (uint group = 0u; group < SUBGROUPS; ++group)
+        peak = max(peak, partial_stats[group].x);
+
+    [[dont_unroll]] for (uint component = local_index; component < WIDTH; component += gl_WorkGroupSize.x) {
+        float sum = 0.0;
+        norm = softmax_weight(sink, peak);
+        [[dont_unroll]] for (uint group = 0u; group < SUBGROUPS; ++group) {
+            vec2 stats = partial_stats[group];
+            float weight = softmax_weight(stats.x, peak);
+            norm = fma(weight, stats.y, norm);
+            sum = fma(weight, partial_value[group][component], sum);
+        }
+        result[q_base + component] = sum / norm;
+    }
+}
+
+void append_kv(uint token) {
+    uint component = gl_GlobalInvocationID.x;
+    const uint stride = KV_HEADS * WIDTH;
+    // Only the last writer to each ring slot participates, even for M > capacity.
+    if (component >= stride || BATCH_M - token > capacity) return;
+    uint start = past % capacity;
+    uint offset = token % capacity;
+    uint end = capacity - start;
+    uint slot = offset < end ? start + offset : offset - end;
+    uint src = token * stride + component;
+    uint dst = slot * stride + component;
+    next_or_k[dst] = w_or_k[src];
+    dynamic_or_v[dst] = state_or_v[src];
+}
+
+void main() {
+    uint token = gl_WorkGroupID.y;
+    if (token >= BATCH_M) return;
+    if (MODE == 0u) shortconv(token);
+    else if (MODE == 1u) gqa(token);
+    else if (MODE == 2u) append_kv(token);
+}

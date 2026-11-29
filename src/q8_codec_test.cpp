@@ -1,0 +1,119 @@
+#include "q8_codec.hpp"
+
+#include <algorithm>
+#include <array>
+#include <iostream>
+#include <stdexcept>
+
+namespace zero {
+namespace {
+
+constexpr std::array<uint8_t, 102> kRaw{
+    // +1.5, then 32 signed bytes.
+    0x00, 0x3e,
+    0x80, 0x7f, 0xff, 0x00, 0x0f, 0x10, 0xf0, 0x08,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0x11,
+    // -0.5.
+    0x00, 0xb8,
+    0x01, 0x81, 0x7e, 0xf8, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0xe3,
+    // Smallest negative FP16 subnormal.
+    0x01, 0x80,
+    0x7f, 0x80, 0x01, 0xff, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+};
+
+void check(bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+template<class F>
+void expect_invalid(F operation, const char* message) {
+  try {
+    operation();
+  } catch (const std::invalid_argument&) {
+    return;
+  }
+  throw std::runtime_error(message);
+}
+
+void check_decode_and_dot() {
+  check(q8_row_bytes(32) == 34 && q8_row_bytes(64) == 68, "wrong row byte count");
+  const auto raw = std::span{kRaw}.first<68>();
+  std::array<float, 64> decoded{};
+  std::array<float, 64> expected{-192.0f, 190.5f, -1.5f, 0.0f, 22.5f, 24.0f, -24.0f, 12.0f};
+  expected[31] = 25.5f;
+  expected[32] = -0.5f;
+  expected[33] = 63.5f;
+  expected[34] = -63.0f;
+  expected[35] = 4.0f;
+  expected[63] = 14.5f;
+  q8_decode_row(raw, decoded);
+  check(decoded == expected, "signed values or per-block scales decoded incorrectly");
+
+  std::array<float, 64> input{-0.5f, 2.0f, 0.0f, 0.0f, 1.25f};
+  input[31] = 2.0f;
+  input[33] = -2.0f;
+  input[34] = 0.5f;
+  input[63] = 2.0f;
+  check(q8_dot_row(raw, input) == 426.625f, "wrong two-block dot product");
+
+  constexpr float unit = 0x1p-24f;
+  const auto subnormal = std::span{kRaw}.last<34>();
+  const std::array<float, 32> expected_small{-127.0f * unit, 128.0f * unit, -unit, unit};
+  const std::array<float, 32> input_small{1.0f, 1.0f, 3.0f, -2.0f};
+  std::array<float, 32> decoded_small{};
+  q8_decode_row(subnormal, decoded_small);
+  check(decoded_small == expected_small, "negative subnormal scale decoded incorrectly");
+  check(q8_dot_row(subnormal, input_small) == -4.0f * unit, "wrong subnormal-scale dot product");
+}
+
+void check_packing() {
+  // Treat the fixture as three 32-value rows. The first scale word spans rows 0 and 1.
+  constexpr std::array<uint32_t, 24> expected_payload{
+      0x00ff7f80u, 0x08f0100fu, 0, 0, 0, 0, 0, 0x11000000u,
+      0xf87e8101u, 0, 0, 0, 0, 0, 0, 0xe3000000u,
+      0xff01807fu, 0, 0, 0, 0, 0, 0, 0,
+  };
+  constexpr std::array<uint32_t, 2> expected_scales{0xb8003e00u, 0x00008001u};
+  const auto packed = pack_q8_rows(kRaw);
+  check(std::ranges::equal(packed.payload, expected_payload), "wrong packed payload byte order");
+  check(std::ranges::equal(packed.scales, expected_scales), "wrong scale pairing or padding");
+}
+
+void check_bad_shapes() {
+  const auto full = std::span{kRaw}.first<34>();
+  const auto partial = std::span{kRaw}.first<35>();
+  std::array<float, 32> values{};
+  std::array<float, 64> two_blocks{};
+  expect_invalid([] { q8_row_bytes(33); }, "accepted a width of 33");
+  expect_invalid([&] { pack_q8_rows(partial); }, "packed a partial block");
+  expect_invalid([&] { q8_decode_row(partial, values); }, "decoded a partial block");
+  expect_invalid([&] { q8_dot_row(partial, values); }, "used a partial block in dot");
+  expect_invalid([&] { q8_decode_row(full, two_blocks); }, "decoded a mismatched row length");
+  expect_invalid([&] { q8_dot_row(full, two_blocks); }, "used a mismatched row length in dot");
+  expect_invalid([&] { q8_decode_row(full, std::span{values}.first<31>()); }, "accepted 31 decode values");
+  expect_invalid([&] { q8_dot_row(full, std::span{values}.first<31>()); }, "accepted 31 dot values");
+}
+
+} // namespace
+
+bool run_q8_codec_tests() {
+  try {
+    check_decode_and_dot();
+    check_packing();
+    check_bad_shapes();
+    return true;
+  } catch (const std::exception& error) {
+    std::cerr << "Q8_0 CPU test failed: " << error.what() << '\n';
+    return false;
+  }
+}
+
+} // namespace zero

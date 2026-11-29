@@ -1,3 +1,4 @@
+#include "non_moe_gpu.hpp"
 #include "gguf.hpp"
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
@@ -75,6 +76,18 @@ int active(uint32_t m){
 int main(int argc, char** argv) {
   try {
     const std::string mode = argc > 1 ? argv[1] : "--bench-active";
+    if (mode == "--bench-non-moe") {
+      if ((argc != 4 && argc != 6) || std::string_view(argv[2]) != "--gguf" ||
+          (argc == 6 && std::string_view(argv[4]) != "--layer"))
+        throw std::invalid_argument("usage: megakernel_bench --bench-non-moe --gguf FILE [--layer N]");
+      if (argc == 6) {
+        const std::string_view n = argv[5];
+        if (n != "0" && n != "1" && n != "6" && n != "17")
+          throw std::invalid_argument("invalid --bench-non-moe --layer");
+        return zero::benchmark_non_moe(argv[3], std::stoul(argv[5]));
+      }
+      return zero::benchmark_non_moe(argv[3]);
+    }
     if (mode == "--inspect-model") {
       if (argc != 4 || std::string_view(argv[2]) != "--gguf")
         throw std::invalid_argument("usage: megakernel_bench --inspect-model --gguf FILE");
@@ -113,7 +126,7 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("usage: megakernel_bench --bench-active|--bench-suite "
                                   "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] "
                                   "[--grid-workgroups N] [--batch 4|6|8] [--warm-l2]]\n"
-                                  "       megakernel_bench --inspect-model --gguf FILE");
+                                  "       megakernel_bench --inspect-model|--bench-non-moe --gguf FILE");
     if (xmx && gguf_path.empty())
       throw std::invalid_argument(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
                                                   : "--xmx requires --gguf FILE");
