@@ -38,6 +38,14 @@ void quantization_and_lookup(VkDeviceContext& ctx) {
   const MatrixWeights weights{32, 3, GgufType::Q8_0, raw};
   ops.dense("LM head Q8_0", 2, in, weights, true);
   ops.dense("Dense Q8_0", 2, in, weights);
+  // Inputs differ across Q/K/V, and an odd Q row count changes scale parity.
+  const auto& altered = ops.input(std::span(x).subspan(1,32));
+  const auto& reversed = ops.input(std::span(x).last(32));
+  const auto& unshifted = ops.input(std::span(x).first(32));
+  ops.qkv(1, {&unshifted,&altered,&reversed},
+          {weights,MatrixWeights{32,1,GgufType::Q8_0,std::span(raw).last(34)},
+           MatrixWeights{32,1,GgufType::Q8_0,std::span(raw).subspan(34,34)}});
+
   const std::array<uint32_t, 3> ids{2, 0, 2};
   ops.embedding(ids, weights);
 
@@ -50,6 +58,8 @@ void quantization_and_lookup(VkDeviceContext& ctx) {
   ops.dense("Dense BF16", 2, small, {3, 2, GgufType::BF16, bytes(bf16)});
   ops.dense("Dense F32", 2, small, {3, 2, GgufType::F32, bytes(fp32)});
   ops.batch().run();
+  if (ops.batch().compute_barriers() != 0)
+    throw std::runtime_error("Independent projections triggered a storage barrier");
   ops.verify();
 }
 
@@ -86,26 +96,35 @@ void block_wave(VkDeviceContext& ctx) {
   const std::array<float, 4> forget{0.5f,0,0.5f,-0.25f};
   ops.loop_gate("rank gate", input, message, {4,2,GgufType::F32,bytes(down)},
                 {2,2,GgufType::F32,bytes(gain)}, {2,2,GgufType::F32,bytes(forget)});
+  // The fused vector path reads a later message row without a gather dispatch.
+  const auto& vector_input = ops.input(std::array<float,4>{1,-1,2,0});
+  const auto& message_bank = ops.input(std::array<float,8>{9,9,9,9,0,3,-1,2});
+  const std::array<float,16> vector_down{1,-1,0.5f,0,0.5f,1,0.25f,0, 0,-1,0.25f,-0.5f,1,0,0.5f,-1};
+  const std::array<float,8> vector_up{0.25f,0,-0.5f,0.5f,0.5f,0,0.5f,-0.25f};
+  ops.loop_gate("fused rank gate", vector_input, message_bank, {8,2,GgufType::F32,bytes(vector_down)},
+                {2,4,GgufType::F32,bytes(vector_up)}, {2,4,GgufType::F32,bytes(vector_up)}, 1);
   ops.depth_mix("depth mix", input, message, {2,2,GgufType::F32,bytes(gain)});
   ops.batch().run();
   ops.verify();
 }
 void real_attention_shape(VkDeviceContext& ctx) {
-  // Small inputs, real specialization. Keep compiler occupancy in the gate.
-  constexpr uint32_t d = 128, heads = 24, kv = 8, relative = 16, extent = 1024;
+  constexpr uint32_t d = 128, heads = 24, kv = 8, relative = 16, extent = 70;
+  constexpr uint32_t batch = 2, capacity = 127, window = 129, past = 179;
   InklingKernels ops(ctx);
   auto input = [&](size_t n, uint32_t salt) -> const KernelValue& {
     std::vector<float> data(n);
-    for (size_t i = 0; i < n; ++i) data[i] = (float((i * 7 + salt) % 31) - 15) / 32;
+    for (size_t i = 0; i < n; ++i)
+      data[i] = (float(((i + 1) * (salt + 3) + i / 31) % 167) - 83) / 96;
     return ops.input(data);
   };
-  const auto& q = input(d * heads, 1);
-  const auto& k = input(d * kv, 2);
-  const auto& v = input(d * kv, 3);
-  const auto& ck = input(6 * d * kv, 4);
-  const auto& cv = input(6 * d * kv, 5);
-  ops.attention({1,d,heads,kv,5,6,extent,relative,extent}, q, k, v, ck, cv,
-                input(heads * relative, 6), input(relative * extent, 7), input(heads, 8), true);
+  const auto& q = input(batch * d * heads, 1);
+  const auto& k = input(batch * d * kv, 2);
+  const auto& v = input(batch * d * kv, 3);
+  const auto& ck = input(capacity * d * kv, 4);
+  const auto& cv = input(capacity * d * kv, 5);
+  ops.attention({batch,d,heads,kv,past,capacity,window,relative,extent}, q,k,v,ck,cv,
+                input(batch * heads * relative, 6), input(relative * extent, 7),
+                input(batch * heads, 8), true);
   ops.batch().run();
   ops.verify();
 }

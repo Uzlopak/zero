@@ -4,6 +4,7 @@
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 
@@ -63,13 +64,29 @@ void time_graph(std::string_view label, InklingKernels& ops) {
   const auto errors = ops.verify();
   const auto& measurements = batch.measurements();
   for (uint32_t i = 1; i < kWarmups; ++i) batch.run();
+
+  // Two timestamps measure the normal graph. Per-dispatch profiling is a
+  // separate pass because compute timestamp writes can drain earlier work.
+  std::vector<double> total, profiled_total, inside, gaps, gqa;
   std::vector<std::vector<double>> samples(measurements.size());
-  std::vector<double> total;
   for (uint32_t i = 0; i < kSamples; ++i) {
     batch.run();
-    auto timing = batch.timings();
-    for (size_t j = 0; j < samples.size(); ++j) samples[j].push_back(timing.dispatch_ms[j]);
-    total.push_back(timing.total_ms);
+    total.push_back(batch.timings().total_ms);
+  }
+  for (uint32_t i = 0; i < kSamples; ++i) {
+    batch.run(true);
+    const auto t = batch.timings();
+    double partial_start = -1.0;
+    for (size_t j = 0; j < samples.size(); ++j) {
+      samples[j].push_back(t.dispatch_ms[j]);
+      if (measurements[j].name == "attention.gqa_partials") partial_start = t.dispatch_start_ms[j];
+      if (measurements[j].name == "attention.gqa")
+        gqa.push_back(t.dispatch_ms[j] + (partial_start < 0 ? 0 : t.dispatch_start_ms[j] - partial_start));
+    }
+    const double sum = std::accumulate(t.dispatch_ms.begin(), t.dispatch_ms.end(), 0.0);
+    profiled_total.push_back(t.total_ms);
+    inside.push_back(sum);
+    gaps.push_back(t.total_ms - sum);
   }
   ops.verify();
 
@@ -86,9 +103,22 @@ void time_graph(std::string_view label, InklingKernels& ops) {
               << '\t' << std::setprecision(2) << (median == 0 ? 0.0 : bytes / median / 1e6)
               << '\t' << diag.registers << '\t' << diag.spills << '\t' << diag.fills
               << '\t' << diag.slm_bytes << '\t' << diag.send_count << '\t' << diag.cycle_count
-              << '\t' << std::scientific << std::setprecision(6) << errors.at(name) << '\n';
+              << '\t';
+    if (name == "attention.gqa_partials") std::cout << "checked by merge";
+    else std::cout << std::scientific << std::setprecision(6) << errors.at(name);
+    std::cout << '\n';
   }
-  std::ranges::sort(total);
+  for (auto* series : {&total, &profiled_total, &inside, &gaps, &gqa})
+    std::ranges::sort(*series);
+  if (!gqa.empty())
+    std::cout << std::fixed << std::setprecision(6)
+              << "gqa_ms min=" << gqa.front() << " median=" << percentile(gqa, 0.5)
+              << " p95=" << percentile(gqa, 0.95) << '\n';
+  std::cout << std::fixed << std::setprecision(6)
+            << "dispatches=" << measurements.size() << " compute_barriers=" << batch.compute_barriers()
+            << " profiled_total_median_ms=" << percentile(profiled_total, 0.5)
+            << " profiled_dispatch_sum_median_ms=" << percentile(inside, 0.5)
+            << " profiled_gap_median_ms=" << percentile(gaps, 0.5) << '\n';
   std::cout << std::fixed << std::setprecision(6)
             << "total_ms min=" << total.front() << " median=" << percentile(total, 0.5)
             << " p95=" << percentile(total, 0.95) << '\n' << std::flush;
@@ -141,9 +171,8 @@ void benchmark_layer(VkDeviceContext& ctx, const ModelWeights& model, uint32_t l
       -> const KernelValue& {
     if (!messages) return value;
     const auto base = "loop_" + branch;
-    const auto& message = ops.select_row(base + ".message", *messages, h, row);
-    return ops.loop_gate(base, value, message, matrix(base + "_ctrl_down"),
-                         matrix(base + "_ctrl_gain"), matrix(base + "_ctrl_forget"));
+    return ops.loop_gate(base, value, *messages, matrix(base + "_ctrl_down"),
+                        matrix(base + "_ctrl_gain"), matrix(base + "_ctrl_forget"), row);
   };
   const auto& aq = control(!sliding ? ops.select_row("attn_mix_q", *attn_input, h, 0) : *attn_input, "q", 0);
   const auto& ak = !sliding ? ops.select_row("attn_mix_k", *attn_input, h, 1) : *attn_input;
@@ -164,19 +193,18 @@ void benchmark_layer(VkDeviceContext& ctx, const ModelWeights& model, uint32_t l
                         dynamic ? kvh : 0, dynamic).output;
   };
 
-  const auto& q = dense("attn_q", qin);
-  const auto& k = dense("attn_k", kin);
-  const auto& v = dense("attn_v", vin);
+  const auto [q, k, v] = ops.qkv(1, {&qin,&kin,&vin},
+                                  {matrix("attn_q"),matrix("attn_k"),matrix("attn_v")});
   const auto& r = dense("attn_rel", qin);
   const auto& sink = dense("attn_sink_proj", qin);
   const float q_clip = model.meta("attention.qk_clip").real;
   const float r_clip = model.meta("attention.relative_clip").real;
   const float tau = sliding ? 1.0f : 1.0f + float(model.meta("attention.log_scale_alpha").real) *
       std::log(std::max(1.0f, context / float(model.meta("attention.log_scale_floor").integer)));
-  const auto& qc = ops.clip("attn_q_clip",qh,d,q,q_clip,tau,weights("attn_q_clip",qw));
-  const auto& kc = ops.clip("attn_k_clip",kvh,d, conv("attn_k_conv",kw,k,5,
+  const auto& qc = ops.clip("attn_q_clip",qh,d,*q,q_clip,tau,weights("attn_q_clip",qw));
+  const auto& kc = ops.clip("attn_k_clip",kvh,d, conv("attn_k_conv",kw,*k,5,
                             sliding ? nullptr : &dense("attn_k_conv_proj",kin)),q_clip,1.0f);
-  const auto& vn = ops.norm("attn_v_rms",kvh,d,conv("attn_v_conv",kw,v,6,
+  const auto& vn = ops.norm("attn_v_rms",kvh,d,conv("attn_v_conv",kw,*v,6,
                             sliding ? nullptr : &dense("attn_v_conv_proj",vin)));
   const auto& rc = ops.clip("attn_rel_clip",qh,rel_width,r,r_clip,tau,
                             weights("attn_rel_clip",qh*rel_width));
@@ -223,7 +251,7 @@ int benchmark_non_moe(const std::string& path, std::optional<uint32_t> layer) {
     throw std::invalid_argument("--bench-non-moe requires an inkling2_loop GGUF");
   const ModelWeights model(file);
   VkDeviceContext ctx;
-  std::cout << "Step 15B real GGUF weights with deterministic activations and recurrent state"
+  std::cout << "Step 15C real GGUF weights with deterministic activations and recurrent state"
             << " | GPU=" << ctx.properties().deviceName << " | Vulkan timestamps"
             << " | back-to-back runs, upload and CPU validation outside timestamps\n";
   if (layer) {

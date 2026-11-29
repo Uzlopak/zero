@@ -15,6 +15,7 @@ namespace zero {
 struct KernelBinding {
   uint32_t index;
   const Buffer& buffer;
+  bool writes = false;
 };
 
 struct KernelMeasurement {
@@ -35,9 +36,11 @@ class KernelBatch {
   void add(std::string name, std::string_view shader, PipelineSpec,
            std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding>,
            uint64_t modeled_bytes = 0);
-  void run();
+  void run(bool profile_dispatches = false);
+  size_t compute_barriers() const { return compute_barriers_; }
   struct Times {
     std::vector<double> dispatch_ms;
+    std::vector<double> dispatch_start_ms;
     double total_ms = 0.0;
   };
   Times timings() const;
@@ -46,18 +49,20 @@ class KernelBatch {
  private:
   struct Program;
   struct Dispatch;
-  void record();
+  void record(bool profile_dispatches);
   void destroy();
   VkDeviceContext& ctx_;
   Buffer unused_descriptor_;
   VkCommandPool command_pool_{};
   VkDescriptorPool descriptors_{};
   VkQueryPool queries_{};
-  VkCommandBuffer command_{};
+  std::array<VkCommandBuffer, 2> commands_{};
   std::vector<std::unique_ptr<Program>> programs_;
   std::vector<Dispatch> dispatches_;
   std::vector<KernelMeasurement> measurements_;
-  bool recorded_ = false;
+  std::array<bool, 2> recorded_{};
+  std::optional<bool> last_profiled_;
+  size_t compute_barriers_ = 0;
 };
 
 Buffer kernel_buffer(VkDeviceContext&, size_t bytes);

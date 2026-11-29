@@ -35,7 +35,7 @@ layout(std430, binding = 11) readonly restrict buffer Parameters {
     uint window;
     uint relative_width;
     uint relative_extent;
-    uint dynamic_heads;
+    uint mode_parameter; // ShortConv dynamic head count or GQA partial count.
 };
 
 const uint SIMD = 16u;
@@ -63,7 +63,7 @@ void shortconv(uint token) {
     [[dont_unroll]] for (uint tap = 0u; tap < taps; ++tap)
         sum = fma(conv_input(token + tap, channel), w_or_k[channel * taps + tap], sum);
 
-    uint heads = dynamic_heads;
+    uint heads = mode_parameter;
     if (heads != 0u) {
         // Static taps are oldest first. The projected taps are indexed by lag.
         uint head = channel / (WIDTH / heads);
@@ -206,10 +206,14 @@ void append_kv(uint token) {
     dynamic_or_v[dst] = state_or_v[src];
 }
 
+#include "gqa_grouped.glsl"
+
 void main() {
     uint token = gl_WorkGroupID.y;
     if (token >= BATCH_M) return;
     if (MODE == 0u) shortconv(token);
     else if (MODE == 1u) gqa(token);
     else if (MODE == 2u) append_kv(token);
+    else if (MODE == 3u) gqa_grouped(token);
+    else if (MODE == 4u) gqa_merge(token);
 }

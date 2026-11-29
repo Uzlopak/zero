@@ -27,6 +27,8 @@ class InklingKernels {
   KernelValue& input(std::span<const float>);
   KernelValue& dense(std::string name, uint32_t m, const KernelValue&, MatrixWeights,
                      bool lm_head = false);
+  std::array<const KernelValue*, 3> qkv(uint32_t m, std::array<const KernelValue*, 3>,
+                                        std::array<MatrixWeights, 3>);
   KernelValue& embedding(std::span<const uint32_t> ids, MatrixWeights);
   KernelValue& norm(std::string name, uint32_t rows, uint32_t width, const KernelValue&,
                     std::span<const float> weight = {});
@@ -39,7 +41,8 @@ class InklingKernels {
                          const KernelValue& history, MatrixWeights queries);
   KernelValue& select_row(std::string name, const KernelValue&, uint32_t width, uint32_t row);
   KernelValue& loop_gate(std::string name, const KernelValue&, const KernelValue& message,
-                        MatrixWeights down, MatrixWeights gain, MatrixWeights forget);
+                        MatrixWeights down, MatrixWeights gain, MatrixWeights forget,
+                        uint32_t message_row = 0);
   struct ConvResult { KernelValue& output; KernelValue& state; };
   ConvResult convolve(std::string name, uint32_t m, uint32_t channels, uint32_t taps,
                       const KernelValue&, std::span<const float> weights, const KernelValue& state,

@@ -63,10 +63,12 @@ if(GLSLC)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
-  foreach(kernel IN ITEMS lm_head_q8 dense_proj loop_gate shortconv_gqa block_ops)
+  foreach(kernel IN ITEMS lm_head_q8 dense_proj loop_gate loop_down shortconv_gqa block_ops)
     unset(kernel_includes)
     if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
+    elseif(kernel STREQUAL "shortconv_gqa")
+      list(APPEND kernel_includes shaders/gqa_grouped.glsl)
     endif()
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv
       COMMAND ${GLSLC} --target-env=vulkan1.3

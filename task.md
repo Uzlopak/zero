@@ -273,3 +273,18 @@ attention and dynamic K/V taps. None of these selected tensors use Q4_K or Q6_K.
   graph interval. Use 5 warmups and 30 back-to-back timed runs, excluding GGUF
   mapping, upload and CPU verification. Bandwidth is modeled from the tensor
   bytes consumed by each kernel.
+
+## Step 15C — Non-MoE bottleneck audit
+
+Measure Layer 0 and Layer 6 with `megakernel_bench --bench-non-moe --gguf
+MODEL --layer N`. The benchmark measures the normal dependency-ordered graph
+with two GPU timestamps, then captures a separate per-dispatch series. The
+profiled gap is computed within each submission before taking the median.
+Report the combined GQA partial-and-merge interval and the number of compute
+barriers in the normal graph.
+
+Fuse Q8_0 Q/K/V while keeping their per-branch activations and output ranges
+distinct. Fold the loop gate's two RMS scales into the rank-down projection.
+For three queries per KV head, read each K/V slice once per token and chunk,
+then merge the chunk-local softmax statistics with the query's sink. Keep the
+existing accuracy and executable-statistics gates.

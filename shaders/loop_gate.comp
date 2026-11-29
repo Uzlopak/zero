@@ -11,6 +11,7 @@ layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint H = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint R = 64u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint MESSAGE_SLOT = 1u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint OP = 0u;
 
 const uint LANES = 16u, SUBGROUPS = 8u;
@@ -53,25 +54,25 @@ void rms_concat(uint token) {
         uint dst = 2u * src;
         [[dont_unroll]] for (uint q = tid; q < quads; q += THREADS) {
             vec4 c = input0_4[src + q];
-            vec4 m = input1_4[src + q];
+            vec4 m = input1_4[src + (MESSAGE_SLOT - 1u) * quads + q];
             squares += vec2(dot(c, c), dot(m, m));
         }
         vec2 inv = inverse_rms(squares);
         [[dont_unroll]] for (uint q = tid; q < quads; q += THREADS) {
             concat4[dst + q] = input0_4[src + q] * inv.x;
-            concat4[dst + quads + q] = input1_4[src + q] * inv.y;
+            concat4[dst + quads + q] = input1_4[src + (MESSAGE_SLOT - 1u) * quads + q] * inv.y;
         }
     } else {
         uint src = token * H;
         uint dst = 2u * src;
         [[dont_unroll]] for (uint h = tid; h < H; h += THREADS) {
-            vec2 values = vec2(input0[src + h], input1[src + h]);
+            vec2 values = vec2(input0[src + h], input1[src + (MESSAGE_SLOT - 1u) * H + h]);
             squares = fma(values, values, squares);
         }
         vec2 inv = inverse_rms(squares);
         [[dont_unroll]] for (uint h = tid; h < H; h += THREADS) {
             concat[dst + h] = input0[src + h] * inv.x;
-            concat[dst + H + h] = input1[src + h] * inv.y;
+            concat[dst + H + h] = input1[src + (MESSAGE_SLOT - 1u) * H + h] * inv.y;
         }
     }
 }
@@ -98,7 +99,7 @@ void up_blend(uint token, uint row) {
         vec2 gates = tanh(sum);
         uint index = token * H + row;
         float current = cur[index];
-        y[index] = current - gates.y * current + gates.x * msg[index];
+        y[index] = current - gates.y * current + gates.x * msg[(MESSAGE_SLOT - 1u) * H + index];
     }
 }
 

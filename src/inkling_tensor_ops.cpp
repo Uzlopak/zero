@@ -1,5 +1,6 @@
 #include "inkling_kernels.hpp"
 #include "q8_codec.hpp"
+#include "specialization_ids.hpp"
 #include <cmath>
 #include <stdexcept>
 
@@ -11,7 +12,29 @@ KernelValue& InklingKernels::dense(std::string name, uint32_t m, const KernelVal
   const auto [payload, scales] = upload(w);
   batch_.add(name, lm_head ? "lm_head_q8" : "dense_proj",
              {m, w.k, w.n, 1, lm_head ? 0u : uint32_t(w.type)}, {groups(w.n, 8), m, 1},
-             {{0,x.buffer}, {1,payload}, {2,scales}, {3,y.buffer}}, w.raw.size());
+             {{0,x.buffer}, {1,payload}, {2,scales}, {3,y.buffer,true}}, w.raw.size());
+  return y;
+}
+
+std::array<const KernelValue*, 3> InklingKernels::qkv(
+    uint32_t m, std::array<const KernelValue*, 3> x, std::array<MatrixWeights, 3> weights) {
+  const uint32_t width = weights[0].k;
+  std::vector<uint8_t> packed_rows;
+  std::array<const KernelValue*, 3> y{};
+  shape(weights[1].n == weights[2].n, "Q8_0 QKV equal K and V output widths");
+  uint32_t grid = 0, rows = 0;
+  for (size_t i = 0; i < x.size(); ++i) {
+    const auto& w = weights[i];
+    shape(x[i] && w.type == GgufType::Q8_0 && w.k == width && w.k % 32 == 0, "Q8_0 QKV");
+    y[i] = &output("attn_qkv", project(m, view(*x[i]), w));
+    packed_rows.insert(packed_rows.end(), w.raw.begin(), w.raw.end());
+    rows += w.n;
+    grid += groups(w.n, 8);
+  }
+  const auto [payload, scales] = upload({width,rows,GgufType::Q8_0,packed_rows});
+  batch_.add("attn_qkv", "dense_proj", {m,width,weights[0].n,weights[1].n,INKLING_DENSE_Q8_QKV}, {grid,m,1},
+             {{0,x[0]->buffer}, {1,payload}, {2,scales}, {3,y[0]->buffer,true},
+              {4,x[1]->buffer}, {5,x[2]->buffer}, {6,y[1]->buffer,true}, {7,y[2]->buffer,true}}, packed_rows.size());
   return y;
 }
 
@@ -31,7 +54,7 @@ KernelValue& InklingKernels::embedding(std::span<const uint32_t> ids, MatrixWeig
   std::vector<uint32_t> padded_ids((ids.size() + 3) & ~size_t(3));
   std::ranges::copy(ids, padded_ids.begin());
   batch_.add("token_embd", "lm_head_q8", {m,w.k,w.n,1,1}, {groups(w.k,128),m,1},
-             {{0,upload<uint32_t>(padded_ids)}, {1,payload}, {2,scales}, {3,y.buffer}}, ids.size() * stride);
+             {{0,upload<uint32_t>(padded_ids)}, {1,payload}, {2,scales}, {3,y.buffer,true}}, ids.size() * stride);
   return y;
 }
 
@@ -48,7 +71,7 @@ KernelValue& InklingKernels::norm(std::string name, uint32_t rows, uint32_t widt
   auto& y = output(name, std::move(result));
   batch_.add(name, "block_ops", {rows,width,1,weight.empty() ? 2u : 1u,0}, {rows,1,1},
              {{0,x.buffer}, {1,weight.empty() ? x.buffer : upload<float>(weight)},
-              {2,params()}, {3,y.buffer}}, x.buffer.size() + weight.size_bytes());
+              {2,params()}, {3,y.buffer,true}}, x.buffer.size() + weight.size_bytes());
   return y;
 }
 
@@ -71,7 +94,7 @@ KernelValue& InklingKernels::clip(std::string name, uint32_t rows, uint32_t widt
   auto& y = output(name, std::move(values));
   batch_.add(name, "block_ops", {rows,width,1,weight.empty() ? 2u : 1u,1}, {rows,1,1},
              {{0,x.buffer}, {1,weight.empty() ? x.buffer : upload<float>(weight)},
-              {2,params(threshold,position_scale)}, {3,y.buffer}}, x.buffer.size() + weight.size_bytes());
+              {2,params(threshold,position_scale)}, {3,y.buffer,true}}, x.buffer.size() + weight.size_bytes());
   return y;
 }
 
@@ -85,7 +108,7 @@ KernelValue& InklingKernels::elementwise(std::string name, const KernelValue& x,
                                : x.reference[i] + second.reference[i];
   auto& y = output(name, std::move(expected));
   batch_.add(name, "block_ops", {1,width,1,1,sigmoid_gate ? 2u : 6u}, {groups(width,128),1,1},
-             {{0,x.buffer},{1,second.buffer},{3,y.buffer}}, x.buffer.size() + second.buffer.size());
+             {{0,x.buffer},{1,second.buffer},{3,y.buffer,true}}, x.buffer.size() + second.buffer.size());
   return y;
 }
 
@@ -95,7 +118,7 @@ KernelValue& InklingKernels::logit_softcap(const KernelValue& x, float cap) {
   for (float& v : values) v = cap * std::tanh(v / cap);
   auto& y = output("logit_softcap", std::move(values));
   batch_.add("logit_softcap", "block_ops", {1,width,1,1,3}, {groups(width,128),1,1},
-             {{0,x.buffer}, {2,params(0,1,cap)}, {3,y.buffer}}, x.buffer.size());
+             {{0,x.buffer}, {2,params(0,1,cap)}, {3,y.buffer,true}}, x.buffer.size());
   return y;
 }
 
@@ -115,7 +138,7 @@ KernelValue& InklingKernels::depth_mix(std::string name, const KernelValue& curr
   auto& normalized = output(norm_name, std::move(states));
   const std::array floats{1e-6f, 0.0f, 1.0f, 0.0f};
   batch_.add(norm_name, "block_ops", {rows,width,1,1,5}, {rows,1,1},
-             {{0,history.buffer}, {1,current.buffer}, {2,upload<float>(floats)}, {3,normalized.buffer}},
+             {{0,history.buffer}, {1,current.buffer}, {2,upload<float>(floats)}, {3,normalized.buffer,true}},
              normalized.buffer.size());
   const auto& scores = dense(name + ".scores", rows, normalized, queries);
   std::vector<float> mixed(size_t(queries.n) * width);
@@ -135,7 +158,7 @@ KernelValue& InklingKernels::depth_mix(std::string name, const KernelValue& curr
   }
   auto& y = output(name, std::move(mixed));
   batch_.add(name, "block_ops", {queries.n,width,rows,1,4}, {groups(width,128),queries.n,1},
-             {{0,normalized.buffer}, {1,scores.buffer}, {3,y.buffer}},
+             {{0,normalized.buffer}, {1,scores.buffer}, {3,y.buffer,true}},
              normalized.buffer.size() + scores.buffer.size());
   return y;
 }
@@ -146,7 +169,7 @@ KernelValue& InklingKernels::select_row(std::string name, const KernelValue& x,
   const auto selected = view(x).subspan(size_t(row) * width, width);
   auto& y = output(name, {selected.begin(), selected.end()});
   batch_.add(name, "block_ops", {1,width,row+1,1,7}, {groups(width,128),1,1},
-             {{0,x.buffer}, {3,y.buffer}}, width * sizeof(float));
+             {{0,x.buffer}, {3,y.buffer,true}}, width * sizeof(float));
   return y;
 }
 }
