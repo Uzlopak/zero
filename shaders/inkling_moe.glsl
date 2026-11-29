@@ -19,7 +19,9 @@ float moe_sigmoid(float x) {
 // The host places the Q8_0 flag above the descriptor's experts-per-shard count.
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint PROJECTION_FORMAT = 0u;
 const bool Q8 = (PROJECTION_FORMAT & 0x80000000u) != 0u;
-const uint EXPERTS_PER_SHARD = PROJECTION_FORMAT & 0x7fffffffu;
+const bool PACKED = (PROJECTION_FORMAT & INKLING_MOE_PACKED) != 0u;
+const bool FALLBACK = (PROJECTION_FORMAT & INKLING_MOE_FALLBACK) != 0u;
+const uint EXPERTS_PER_SHARD = PROJECTION_FORMAT & 0x1fffffffu;
 const uint K64_WORDS = Q8 ? 17u : 9u;
 const uint INPUT_QUAD_DISTANCE = Q8 ? 1u : 2u;
 
@@ -74,6 +76,19 @@ vec2 q8_dot_pair(uint shard, uint row, uint panel, vec4 front, vec4 back) {
                         q8_dot_word(moe_word(shard, word + 1u), back);
     return vec2(dot_product, q8_block_scale(moe_word(shard, block), panel / 4u));
 }
+
+vec2 packed_dot(uint shard, uint row_tile, uint col, uint panel, vec4 front, vec4 back) {
+    const uint block = (row_tile + panel / 8u) * 72u;
+    const uint sub = panel & 7u;
+    const uint offset = block + 8u + (sub >> 1u) * 16u + col * 2u;
+    const uint shift = (sub & 1u) * 16u;
+    const uvec4 nibble = uvec4(0,4,8,12);
+    vec4 lo = nvfp4_values((uvec4(moe_word(shard,offset) >> shift) >> nibble) & 15u);
+    vec4 hi = nvfp4_values((uvec4(moe_word(shard,offset+1u) >> shift) >> nibble) & 15u);
+    uint scale = (moe_word(shard,block+col) >> (sub / 2u * 8u)) & 255u;
+    return vec2(dot(front,lo) + dot(back,hi),nvfp4_scale(scale));
+}
+
 
 vec2 moe_dot_panel(uint shard, uint row, uint panel, vec4 front, vec4 back) {
     if (Q8) return q8_dot_pair(shard, row, panel, front, back);

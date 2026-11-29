@@ -31,6 +31,7 @@ class ComputePipeline {
   uint32_t subgroup_size() const { return subgroup_size_; }
   PipelineDiagnostics diagnostics(bool log_statistics = true) const;
   void dispatch(VkCommandBuffer, uint32_t x=1, uint32_t y=1, uint32_t z=1) const;
+  void dispatch_indirect(VkCommandBuffer, VkBuffer, VkDeviceSize offset) const;
  private:
   VkDeviceContext* ctx_{}; VkPipeline pipeline_{}; VkPipelineLayout layout_{};
   VkDescriptorSetLayout descriptor_set_layout_{}; uint32_t subgroup_size_{16};

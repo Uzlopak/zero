@@ -21,13 +21,15 @@ layout(std430, binding = 8) readonly buffer Params { float beta, linear_beta, ro
 layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
 layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
 
+layout(std430, binding = 7) readonly buffer FallbackRows { uint grid[3]; uint slots[]; } fallback;
+
 void main() {
     const uint row_words = K64_WORDS * (HIDDEN / 64u);
     const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
     uint row = gl_WorkGroupID.x * rows_per_group + gl_SubgroupID;
     if (row >= INTERMEDIATE) return;
 
-    uint slot = gl_WorkGroupID.y;
+    uint slot = FALLBACK ? fallback.slots[gl_WorkGroupID.y] : gl_WorkGroupID.y;
     uint top = uint(routes.length()) / BATCH_M;
     uint token = slot / top;
     if (BATCH_M > 1u && token >= step.y) return;
@@ -40,13 +42,17 @@ void main() {
     }
     uint gate_row = (local_expert * 2u * INTERMEDIATE + row) * row_words;
     uint up_row = gate_row + INTERMEDIATE * row_words;
+    uint tile = (local_expert * (INTERMEDIATE / 4u) + row / 4u) * (HIDDEN / 64u);
+    uint col = row & 3u;
     uint lane = gl_SubgroupInvocationID;
     vec2 partial = vec2(0.0);
     [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
         uint quad = token * (HIDDEN / 4u) + moe_input_quad(panel);
         vec4 front = x[quad], back = x[quad + INPUT_QUAD_DISTANCE];
-        vec2 g = moe_dot_panel(shard, gate_row, panel, front, back);
-        vec2 u = moe_dot_panel(shard, up_row, panel, front, back);
+        vec2 g = PACKED ? packed_dot(shard, tile, col, panel, front, back)
+                        : moe_dot_panel(shard, gate_row, panel, front, back);
+        vec2 u = PACKED ? packed_dot(shard, tile, col + 4u, panel, front, back)
+                        : moe_dot_panel(shard, up_row, panel, front, back);
         partial = fma(vec2(g.x, u.x), vec2(g.y, u.y), partial);
     }
     vec2 dot_product = subgroupAdd(partial);

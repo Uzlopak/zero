@@ -34,6 +34,8 @@ struct KernelBatch::Dispatch {
   VkDescriptorSet set;
   std::array<uint32_t, 3> grid;
   std::vector<std::pair<VkBuffer, bool>> uses;
+  VkBuffer indirect{};
+  VkDeviceSize indirect_offset{};
 };
 
 KernelBatch::KernelBatch(VkDeviceContext& ctx, uint32_t capacity)
@@ -74,7 +76,7 @@ void KernelBatch::destroy() {
 
 void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec spec,
                       std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding> bindings,
-                      uint64_t modeled_bytes) {
+                      uint64_t modeled_bytes, const Buffer* indirect, VkDeviceSize indirect_offset) {
   if (recorded_[0] || recorded_[1] || recorded_[2] || dispatches_.size() == capacity_)
     throw std::logic_error("Kernel batch is sealed or full");
   spec.full_subgroups = true;
@@ -111,6 +113,14 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
                  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &buffers[i], nullptr};
   }
   Dispatch dispatch{&program.pipeline, set, grid, {}};
+  if (indirect) {
+    if (!indirect->handle() || indirect_offset % 4 || indirect_offset > indirect->size() ||
+        indirect->size() - indirect_offset < sizeof(VkDispatchIndirectCommand))
+      throw std::invalid_argument("invalid dispatch arguments for " + name);
+    dispatch.indirect = indirect->handle();
+    dispatch.indirect_offset = indirect_offset;
+    dispatch.uses.emplace_back(dispatch.indirect, false);
+  }
   for (const auto& [index, buffer, writes_buffer] : bindings) {
     if (index >= buffers.size() || !buffer.handle() ||
         buffer.size() > ctx_.properties().limits.maxStorageBufferRange)
@@ -133,6 +143,13 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
   vkCmdResetQueryPool(command, queries_, 0, query_count);
   VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr, kCompute, kStorageWrite,
                            kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | kStorageWrite};
+  if (std::ranges::any_of(std::span(dispatches_).first(count),
+                         [](const auto& dispatch) { return dispatch.indirect != VK_NULL_HANDLE; })) {
+    barrier.dstStageMask |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+    barrier.dstAccessMask |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+    // Order indirect argument reads before overwriting a shared argument buffer.
+    barrier.srcStageMask |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+  }
   const VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 1, &barrier};
   // Recurrent storage is produced by the previous submission on this queue.
   if (carries_state_) vkCmdPipelineBarrier2(command, &dependency);
@@ -161,7 +178,7 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
   std::unordered_set<VkBuffer> pending_reads, pending_writes;
   size_t barriers = 0;
   for (uint32_t i = 0; i < order.size(); ++i) {
-    const auto& [pipeline, set, grid, uses] = dispatches_[order[i]];
+    const auto& [pipeline, set, grid, uses, indirect, indirect_offset] = dispatches_[order[i]];
     // A global compute barrier publishes outstanding writes and also orders
     // read-before-write hazards, including GQA reads before KV-ring updates.
     const bool hazard = std::ranges::any_of(uses, [&](const auto& use) {
@@ -180,7 +197,8 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
                             0, 1, &set, 0, nullptr);
     if (profile_dispatches || i == 0)
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i : 0);
-    pipeline->dispatch(command, grid[0], grid[1], grid[2]);
+    if (indirect) pipeline->dispatch_indirect(command, indirect, indirect_offset);
+    else pipeline->dispatch(command, grid[0], grid[1], grid[2]);
     if (profile_dispatches || i + 1 == count)
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i + 1 : 1);
   }

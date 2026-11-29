@@ -36,7 +36,9 @@ struct ModelMoeScratch {
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
-  Buffer routes_, handoff_, partials_, full_step_;
+  Buffer routes_, handoff_, partials_, full_step_, logits_;
+  Buffer jobs_, packed_input_, packed_handoff_, invalid_input_, invalid_handoff_;
+  Buffer xmx_launch_, gate_fallback_, down_fallback_;
 };
 
 class ModelMoeWeights {
@@ -55,11 +57,12 @@ class ModelMoeWeights {
     size_t expert_bytes = 0;
 
     void upload(VkDeviceContext&, std::span<const uint8_t>, uint32_t columns,
-                size_t rows, uint32_t experts, bool q8);
+                size_t rows, uint32_t experts, bool q8, bool packed, bool gate);
     const Buffer& binding(size_t) const;
   };
 
   ModelMoeSpec spec_;
+  bool xmx_layout_ = false;
   Projection gate_up_, down_;
   Buffer router_, bias_, gate_scale_, down_scale_, params_;
 

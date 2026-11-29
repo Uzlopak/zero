@@ -66,7 +66,8 @@ if(GLSLC)
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
   foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down shortconv_gqa block_ops
-                          inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce)
+                          inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
+                          inkling_moe_pack inkling_moe_compact inkling_moe_fallback)
     unset(kernel_includes)
     if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
@@ -81,6 +82,20 @@ if(GLSLC)
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${kernel}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv
       DEPENDS shaders/${kernel}.comp src/specialization_ids.hpp ${kernel_includes})
     list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv)
+  endforeach()
+  foreach(projection IN ITEMS gate down)
+    set(xmx_define)
+    if(projection STREQUAL "gate")
+      set(xmx_define -DXMX_GATE)
+    endif()
+    set(output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_xmx_${projection}.spv)
+    add_custom_command(OUTPUT ${output}
+      COMMAND ${GLSLC} --target-env=vulkan1.3 ${xmx_define}
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx.comp -o ${output}
+      DEPENDS shaders/inkling_moe_xmx.comp shaders/inkling_moe.glsl
+        shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
+    list(APPEND non_moe_shader_outputs ${output})
   endforeach()
   add_custom_target(non_moe_shaders DEPENDS ${non_moe_shader_outputs})
   add_dependencies(shaders non_moe_shaders)

@@ -17,6 +17,7 @@ layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(std430, binding = 0) readonly buffer Input { vec4 x[]; };
 layout(std430, binding = 1) readonly buffer Bias { float bias[]; };
 layout(std430, binding = 2) readonly buffer Router { vec4 router[]; };
+layout(std430, binding = 7) readonly buffer Logits { float logits[]; };
 layout(std430, binding = 8) readonly buffer Params { float beta, linear_beta, route_scale; };
 layout(std430, binding = 9) writeonly buffer Routing { MoeRoute routes[]; };
 
@@ -37,16 +38,24 @@ void main() {
     }
     const uint subgroup_count = gl_WorkGroupSize.x / MOE_LANES;
     uint lane = gl_SubgroupInvocationID;
-    for (uint expert = gl_SubgroupID; expert < EXPERTS; expert += subgroup_count) {
-        float partial = 0.0;
-        // Each lane consumes adjacent FP32 input/router quads at SIMD16 stride.
-        [[dont_unroll]] for (uint q = lane; q < quads; q += MOE_LANES)
-            partial += dot(x[input_base + q], router[expert * quads + q]);
-        float logit = subgroupAdd(partial);
-        if (lane == 0u) {
-            float probability = moe_sigmoid(logit);
+    if (BATCH_M > 1u) {
+        for (uint expert = gl_LocalInvocationIndex; expert < EXPERTS; expert += gl_WorkGroupSize.x) {
+            float probability = moe_sigmoid(logits[token * EXPERTS + expert]);
             probabilities[expert] = probability;
             scores[expert] = probability + bias[expert];
+        }
+    } else {
+        for (uint expert = gl_SubgroupID; expert < EXPERTS; expert += subgroup_count) {
+            float partial = 0.0;
+            // Each lane consumes adjacent FP32 input/router quads at SIMD16 stride.
+            [[dont_unroll]] for (uint q = lane; q < quads; q += MOE_LANES)
+                partial += dot(x[input_base + q], router[expert * quads + q]);
+            float logit = subgroupAdd(partial);
+            if (lane == 0u) {
+                float probability = moe_sigmoid(logit);
+                probabilities[expert] = probability;
+                scores[expert] = probability + bias[expert];
+            }
         }
     }
     barrier();

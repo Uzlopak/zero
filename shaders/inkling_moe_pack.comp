@@ -1,0 +1,57 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+#include "specialization_ids.hpp"
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
+layout(std430, binding = 0) readonly buffer Input { vec2 x[]; };
+layout(std430, binding = 1) writeonly buffer Components { uint parts[]; };
+layout(std430, binding = 2) writeonly buffer Flags { uint invalid[]; };
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
+shared uint subgroup_flags[8];
+
+vec2 half_value(uint word) {
+    uvec2 bits = uvec2(word & 0xffffu, word >> 16u);
+    uvec2 exponent = (bits >> 10u) & 31u;
+    uvec2 mantissa = bits & 1023u;
+    uvec2 sign = (bits & 0x8000u) << 16u;
+    vec2 value = uintBitsToFloat(((exponent + 112u) << 23u) | (mantissa << 13u));
+    value = mix(value, vec2(mantissa) * 5.9604644775390625e-8, equal(exponent, uvec2(0u)));
+    value = mix(value, uintBitsToFloat(0x7f800000u | (mantissa << 13u)), equal(exponent, uvec2(31u)));
+    return uintBitsToFloat(floatBitsToUint(value) | sign);
+}
+
+void main() {
+    uint row = gl_WorkGroupID.x;
+    uint plane = uint(parts.length()) / 3u;
+    uint rows_per_token = plane / ((WIDTH / 2u) * BATCH_M);
+    if (row >= rows_per_token * min(step.y, BATCH_M)) return;
+    uint bad = 0u;
+    for (uint i = gl_LocalInvocationID.x; i < WIDTH / 2u; i += gl_WorkGroupSize.x) {
+        uint id = row * (WIDTH / 2u) + i;
+        vec2 a = x[id];
+        // Reconstruct the stored binary16 bits explicitly. ANV can
+        // otherwise fold the FP32-to-FP16-to-FP32 round trip in residuals.
+        uint high = packHalf2x16(a);
+        precise vec2 remainder = (a - half_value(high)) * 4096.0;
+        uint middle = packHalf2x16(remainder);
+        precise vec2 tail = (remainder - half_value(middle)) * 4096.0;
+        uint low = packHalf2x16(tail);
+        bool loses_bits = any(notEqual(half_value(low), tail));
+        bad |= uint(loses_bits);
+        // Zero an unrepresentable pair so discarded matrix rows cannot introduce NaNs.
+        parts[id] = loses_bits ? 0u : high;
+        parts[plane + id] = loses_bits ? 0u : middle;
+        parts[2u * plane + id] = loses_bits ? 0u : low;
+    }
+    bad = subgroupOr(bad);
+    if (gl_SubgroupInvocationID == 0u) subgroup_flags[gl_SubgroupID] = bad;
+    barrier();
+    if (gl_LocalInvocationID.x == 0u) {
+        for (uint g = 0u; g < 8u; ++g) bad |= subgroup_flags[g];
+        invalid[row] = bad;
+    }
+}

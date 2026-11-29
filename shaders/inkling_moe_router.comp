@@ -1,0 +1,31 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// SpecIds are shared with the host map in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#include "inkling_moe.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
+layout(std430, binding = 0) readonly buffer Input { vec4 x[]; };
+layout(std430, binding = 2) readonly buffer Router { vec4 router[]; };
+layout(std430, binding = 7) writeonly buffer Logits { float logits[]; };
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
+
+void main() {
+    uint token = gl_WorkGroupID.y;
+    uint expert = gl_WorkGroupID.x * (gl_WorkGroupSize.x / MOE_LANES) + gl_SubgroupID;
+    if (token >= step.y || expert >= EXPERTS) return;
+    const uint quads = HIDDEN / 4u;
+    uint lane = gl_SubgroupInvocationID;
+    float partial = 0.0;
+    // Match the single-token reduction order, with one subgroup per expert.
+    [[dont_unroll]] for (uint q = lane; q < quads; q += MOE_LANES)
+        partial += dot(x[token * quads + q], router[expert * quads + q]);
+    float logit = subgroupAdd(partial);
+    if (lane == 0u) logits[token * EXPERTS + expert] = logit;
+}

@@ -1,0 +1,33 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// SpecIds are shared with the host map in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint OUTPUT_WIDTH = 2304u;
+layout(std430, binding = 2) readonly buffer Flags { uint invalid[]; };
+layout(std430, binding = 7) writeonly buffer Fallback {
+    uint grid[3];
+    uint slots[];
+};
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
+shared uint count;
+
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    uint size = uint(slots.length());
+    uint top = size / BATCH_M;
+    uint active_slots = min(step.y, BATCH_M) * top;
+    bool by_token = uint(invalid.length()) == BATCH_M;
+    if (tid == 0u) count = 0u;
+    barrier();
+    for (uint slot = tid; slot < active_slots; slot += gl_WorkGroupSize.x) {
+        if (invalid[by_token ? slot / top : slot] != 0u) {
+            uint index = atomicAdd(count, 1u);
+            slots[index] = slot;
+        }
+    }
+    barrier();
+    if (tid == 0u) grid = uint[3](OUTPUT_WIDTH / 8u, count, 1u);
+}

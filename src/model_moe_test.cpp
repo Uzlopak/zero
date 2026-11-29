@@ -105,6 +105,39 @@ std::vector<uint8_t> q8_fixture(size_t rows, size_t seed) {
   return raw;
 }
 
+void check_activation_components(VkDeviceContext& ctx) {
+  constexpr uint32_t rows = 2, width = 64, values = rows * width;
+  std::array<float, values> activations{};
+  for (uint32_t i = 0; i < width; ++i)
+    activations[i] = (float(i) - 31.0f) / 127.0f;
+  activations[0] = std::ldexp(1.0f, -24);
+  activations[width] = std::ldexp(1.0f, -80);
+  const auto input = kernel_upload<float>(ctx, activations);
+  const auto components = kernel_buffer(ctx, 3 * values * sizeof(uint16_t));
+  const auto flags = kernel_buffer(ctx, rows * sizeof(uint32_t));
+  const auto step = kernel_upload<uint32_t>(ctx, std::array<uint32_t, 4>{0, rows});
+  KernelBatch batch(ctx);
+  batch.add("activation components", "inkling_moe_pack", {rows, width, 1, 1}, {rows, 1, 1},
+            {{0, input}, {1, components, true}, {2, flags, true}, {10, step}});
+  batch.run();
+  if (flags.data<uint32_t>()[0] != 0 || flags.data<uint32_t>()[1] != 1)
+    throw std::runtime_error("Incorrect Inkling XMX activation fallback flags");
+  const auto decode = [](uint16_t bits) {
+    const int exp = (bits >> 10) & 31;
+    const int mantissa = bits & 1023;
+    const double value = exp ? std::ldexp(1024.0 + mantissa, exp - 25)
+                             : std::ldexp(mantissa, -24);
+    return bits & 0x8000 ? -value : value;
+  };
+  const uint16_t* packed = components.data<uint16_t>();
+  for (uint32_t i = 0; i < width; ++i) {
+    const double reconstructed = decode(packed[i]) + std::ldexp(decode(packed[values + i]), -12)
+                             + std::ldexp(decode(packed[2 * values + i]), -24);
+    if (reconstructed != activations[i])
+      throw std::runtime_error("Inkling XMX activation components lost FP32 bits");
+  }
+}
+
 void check_model_moe(VkDeviceContext& ctx, bool q8) {
   const ModelMoeSpec spec{64, 64, 4, 2, 0.7f, 1.25f, 1.75f};
   const auto make_fixture = q8 ? q8_fixture : fixture;
@@ -187,6 +220,7 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
       router[picks[t][slot] * spec.hidden + t] = 5.0f - slot;
 
   const ModelMoeWeights weights(ctx, spec, {gate, down, router, bias, scale, scale, q8});
+  const bool xmx = !q8 && ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout();
   const size_t row_bytes = spec.hidden * sizeof(float);
   const auto single_in = kernel_buffer(ctx, row_bytes);
   const auto single_out = kernel_buffer(ctx, row_bytes);
@@ -208,6 +242,7 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
     row[t] = 1.0f;
     for (uint32_t i = tokens; i < spec.hidden; ++i)
       row[i] = float(int((int(t) * 4327 + int(i) * 41) % 257) - 128) / 251.0f;
+    if (t == tokens - 1) row[spec.hidden - 1] = std::ldexp(1.0f, -80);
     std::copy_n(row, spec.hidden, single_in.data<float>());
     decode.run();
     std::copy_n(single_out.data<float>(), spec.hidden, expected.data() + t * spec.hidden);
@@ -223,12 +258,15 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
     std::fill_n(output.data<float>(), expected.size() + 1, guard);
     step.data<uint32_t>()[1] = count;
     batch.run();
-    if (batch.compute_barriers() != 3 || prefill.routes().size() != routes.size())
+    if (batch.compute_barriers() < 3 || prefill.routes().size() != routes.size())
       throw std::runtime_error("Inkling batch MoE dispatch barriers or route extent mismatch");
-    if (!std::equal(expected.begin(), expected.begin() + count * spec.hidden, output.data<float>()) ||
-        !std::all_of(output.data<float>() + count * spec.hidden, output.data<float>() + expected.size() + 1,
+    const size_t active = count * spec.hidden;
+    const auto error = kernel_max_error({output.data<float>(), active}, std::span(expected).first(active));
+    if (xmx) require_kernel_accuracy("Inkling batched XMX versus FP32", error, 2e-4f);
+    else if (error != 0.0f) throw std::runtime_error("Inkling batch MoE output differs from scalar");
+    if (!std::all_of(output.data<float>() + active, output.data<float>() + expected.size() + 1,
                      [](float value) { return value == guard; }))
-      throw std::runtime_error("Inkling batch MoE output differs from scalar or writes inactive rows");
+      throw std::runtime_error("Inkling batch MoE wrote inactive rows");
     for (size_t i = 0; i < count * spec.top; ++i) {
       if (prefill.routes()[i].expert != routes[i].expert || prefill.routes()[i].weight != routes[i].weight)
         throw std::runtime_error("Inkling batch MoE routing differs from scalar");
@@ -241,6 +279,7 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
 
 bool run_model_moe_tests() {
   VkDeviceContext context;
+  check_activation_components(context);
   check_model_moe(context, false);
   check_model_moe(context, true);
   check_prefill_moe(context, false);

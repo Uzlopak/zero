@@ -339,6 +339,15 @@ compare the exact generated token IDs and visible answer on the real model
 against `82aaa42`. Use the Step 16 prompt and `--max-tokens 97`, and report
 prefill and decode tokens/s with decode GPU median and p95.
 
-The accepted prompt graph keeps FP32 activations in the production expert
-kernels and shares Q8_0 projection loads across token pairs. The residual
-FP16 XMX trial is retained under the build directory for comparison.
+The prompt graph shares Q8_0 projection loads across token pairs and dispatches
+the FP32 router dot products across experts before Top-8 selection. On
+compatible ANV hardware, it reuses NVFP4 weight tiles across routed tokens
+with XMX. Upload repacks the weight nibbles without increasing the GPU weight
+footprint. The same tiles feed the single-token FP32 decode path. The prompt
+packer splits each activation into three binary16 components and routes
+unrepresentable rows through FP32 projections. CTest covers reconstruction,
+fallback, partial batches, route ordering, and full-graph logit accuracy.
+
+For a prefill performance comparison, record the full CLI rate and the
+timings of subsequent prompt chunks. Retain the first Vulkan submission in
+the CLI rate. Report startup and the sustained chunk rate separately.

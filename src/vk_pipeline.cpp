@@ -270,6 +270,14 @@ void ComputePipeline::dispatch(VkCommandBuffer command, uint32_t x, uint32_t y,
   vkCmdDispatch(command, x, y, z);
 }
 
+void ComputePipeline::dispatch_indirect(VkCommandBuffer command, VkBuffer arguments,
+                                        VkDeviceSize offset) const {
+  if (!pipeline_ || !command || !arguments || offset % 4)
+    throw std::invalid_argument("invalid indirect compute pipeline dispatch");
+  vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
+  vkCmdDispatchIndirect(command, arguments, offset);
+}
+
 PhasePipelines::PhasePipelines(VkDeviceContext& ctx, PipelineSpec spec)
     : device_(ctx.device()), spec_(spec) {
   if (!spec.batch_m || (spec.batch_m > 4 && spec.batch_m != 6 && spec.batch_m != 8) ||

@@ -35,7 +35,8 @@ class KernelBatch {
 
   void add(std::string name, std::string_view shader, PipelineSpec,
            std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding>,
-           uint64_t modeled_bytes = 0);
+           uint64_t modeled_bytes = 0, const Buffer* indirect = nullptr,
+           VkDeviceSize indirect_offset = 0);
   void prepare(size_t tail_dispatches = 0, bool carries_state = false);
   void run(bool profile_dispatches = false);
   void run_prefix();

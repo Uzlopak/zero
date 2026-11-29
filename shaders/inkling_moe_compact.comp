@@ -1,0 +1,61 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+
+// SpecIds are shared with the host map in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#include "inkling_moe.glsl"
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+layout(std430, binding = 7) writeonly buffer Compact { uint count; uint jobs[]; } compact;
+layout(std430, binding = 8) writeonly buffer Dispatch { uint gate[3]; uint down[3]; } dispatches;
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
+const uint MOE_JOB_WORDS = 2u + BATCH_M;
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
+layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
+
+const uint NO_SLOT = 0xffffffffu;
+shared uint token_slots[BATCH_M * EXPERTS];
+shared uint job_count;
+
+void main() {
+    uint lane = gl_LocalInvocationIndex;
+    uint rows = min(step.y, BATCH_M);
+    uint top = uint(routes.length()) / BATCH_M;
+    if (lane == 0u) job_count = 0u;
+    for (uint i = lane; i < rows * EXPERTS; i += gl_WorkGroupSize.x) token_slots[i] = NO_SLOT;
+    barrier();
+
+    // The router picks each expert at most once per token. Each slot has one writer.
+    for (uint slot = lane; slot < rows * top; slot += gl_WorkGroupSize.x) {
+        uint token = slot / top;
+        token_slots[token * EXPERTS + routes[slot].expert] = slot;
+    }
+    barrier();
+
+    for (uint expert = lane; expert < EXPERTS; expert += gl_WorkGroupSize.x) {
+        uint present = 0u;
+        [[dont_unroll]] for (uint token = 0u; token < rows; ++token)
+            if (token_slots[token * EXPERTS + expert] != NO_SLOT) present |= 1u << token;
+        if (present != 0u) {
+            uint base = atomicAdd(job_count, 1u) * MOE_JOB_WORDS;
+            compact.jobs[base] = expert;
+            compact.jobs[base + 1u] = uint(bitCount(present));
+            uint offset = base + 2u;
+            for (uint n = 0u; n < BATCH_M && present != 0u; ++n) {
+                uint token = uint(findLSB(present));
+                compact.jobs[offset++] = (token << 16u) | token_slots[token * EXPERTS + expert];
+                present &= present - 1u;
+            }
+        }
+    }
+    barrier();
+    if (lane == 0u) {
+        compact.count = job_count;
+        dispatches.gate = uint[3](INTERMEDIATE / 32u, job_count, (rows + 3u) / 4u);
+        dispatches.down = uint[3](HIDDEN / 64u, job_count, (rows + 3u) / 4u);
+    }
+}
