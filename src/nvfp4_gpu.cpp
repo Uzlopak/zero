@@ -244,7 +244,7 @@ double Nvfp4Gpu::dispatch(uint32_t grid) {
       const uint32_t rows_per_tile = xmx_int8_ ? 16u : 8u;
       if (active.count() < 8 || state[0] != 0x33333333u || state[1] != (kReady | grid) ||
           !check_claims(state[2], spec_.intermediate, rows_per_tile) ||
-          !check_claims(state[3], spec_.hidden, 8u))
+          !check_claims(state[3], spec_.hidden, rows_per_tile))
         throw std::runtime_error("XMX dispatch incomplete at grid=" + std::to_string(grid) +
             " arrivals=" + std::to_string(state[1]) + " gate_claims=" + std::to_string(state[2]) +
             " down_claims=" + std::to_string(state[3]));

@@ -210,32 +210,39 @@ uint claim(uint counter) {
 }
 
 #ifdef XMX_INT8
-vec2 project_tile_i8(uint row, uint input_base, bool is_down) {
+void accumulate_tile_i8(inout vec2 sum, I8A a, uint block, uint group, float scale_a, bool is_down) {
+    uint lane_half = gl_SubgroupInvocationID >> 3u;
+    uint payload = block + 1u + group * 2u;
+    uvec4 packed;
+    if (is_down) packed = uvec4(down[payload], down[payload + 1u],
+                               down[payload + 2u], down[payload + 3u]);
+    else packed = uvec4(gate_up[payload], gate_up[payload + 1u],
+                        gate_up[payload + 2u], gate_up[payload + 3u]);
+    uint scales = is_down ? down[block] : gate_up[block];
+    float scale_b = nvfp4_i8_weight_scale(scales, group + lane_half);
+    I8B b = unpack_i8_fragment(packed, lane_half);
+    I32C dot = coopMatMulAdd(a, b, I32C(0));
+    i8_accumulate_anv(sum, dot, scale_a, scale_b);
+}
+
+vec4 project_tiles_i8(uint row, uint input_base, bool is_down) {
     uint lane = gl_SubgroupInvocationID;
-    uint sg = gl_SubgroupID;
     uint inner = is_down ? INTERMEDIATE : HIDDEN_DIM;
-    uint row_base = row * (inner / 64u * 9u);
-    vec2 sum = vec2(0.0);
+    uint stride = inner / 64u * 9u;
+    uint row_base = row * stride;
+    vec4 sum = vec4(0.0);
     [[dont_unroll]] for (uint k = 0u; k < inner; k += 32u) {
         uint a_base = input_base + (k / 32u) * 72u;
         uint scale_index = a_base + 64u + (lane & 7u);
         float scale_a = uintBitsToFloat(is_down ? handoff_words[scale_index] : route[scale_index]);
         uint block = row_base + (k / 64u) * 9u;
         uint group = (k / 16u) & 3u;
-        uint payload = block + 1u + group * 2u;
-        uvec4 packed;
-        if (is_down) packed = uvec4(down[payload], down[payload + 1u],
-                                   down[payload + 2u], down[payload + 3u]);
-        else packed = uvec4(gate_up[payload], gate_up[payload + 1u],
-                            gate_up[payload + 2u], gate_up[payload + 3u]);
-        uint scales = is_down ? down[block] : gate_up[block];
-        float scale_b = nvfp4_i8_weight_scale(scales, group + (lane >> 3u));
-        I8B b = unpack_i8_fragment(packed, lane >> 3u);
         I8A a;
         if (is_down) coopMatLoad(a, handoff_words, a_base, 8u, gl_CooperativeMatrixLayoutRowMajor);
         else coopMatLoad(a, route, a_base, 8u, gl_CooperativeMatrixLayoutRowMajor);
-        I32C dot = coopMatMulAdd(a, b, I32C(0));
-        i8_accumulate_anv(sum, dot, scale_a, scale_b);
+        accumulate_tile_i8(sum.xy, a, block, group, scale_a, is_down);
+        if (is_down)
+            accumulate_tile_i8(sum.zw, a, block + 8u * stride, group, scale_a, true);
     }
     return sum;
 }
@@ -280,7 +287,7 @@ void produce_i8_handoff(uint expert, uint expert_index, uint first_row) {
     // Gate and Up occupy separate columns of the same MMA.
     [[dont_unroll]] for (uint half_tile = 0u; half_tile < 16u; half_tile += 4u) {
         uint row = weight_row + half_tile + (lane & 3u) + ((lane & 7u) / 4u) * INTERMEDIATE;
-        vec2 gate = project_tile_i8(row, activation_base(), false);
+        vec2 gate = project_tiles_i8(row, activation_base(), false).xy;
         vec2 up = subgroupShuffleXor(gate, 4u);
         if ((lane & 4u) == 0u) {
             uint token = lane >> 3u;
@@ -313,7 +320,7 @@ void produce_i8_handoff(uint expert, uint expert_index, uint first_row) {
 
 void project(bool is_down) {
 #ifdef XMX_INT8
-    uint rows_per_task = is_down ? 8u : 16u;
+    const uint rows_per_task = 16u;
 #else
     const uint rows_per_task = 8u;
 #endif
@@ -336,7 +343,7 @@ void project(bool is_down) {
         if (is_down) {
 #ifdef XMX_INT8
             uint row = expert * HIDDEN_DIM + first_row + (lane & 7u);
-            vec2 result = project_tile_i8(row, handoff_base, true);
+            vec4 result = project_tiles_i8(row, handoff_base, true);
 #else
             uint row = expert * HIDDEN_DIM + first_row + lane / 2u;
             project_tile_f16(row, handoff_base, true);
@@ -346,15 +353,19 @@ void project(bool is_down) {
                 uint slot = slot_plus_one(slots, t);
                 if (slot != 0u) {
                     float scale = probability[t][slot - 1u] * gate_scale[expert] * down_scale[expert];
+                    uint output_index = t * HIDDEN_DIM + first_row + (i & 7u);
 #ifdef XMX_INT8
-                    float value = result[i / 16u];
+                    uint component = i / 16u;
+                    atomicAdd(y[output_index], result[component] * scale);
+                    atomicAdd(y[output_index + 8u], result[component + 2u] * scale);
 #else
-                    float value = tile_result(i);
+                    atomicAdd(y[output_index], tile_result(i) * scale);
 #endif
-                    atomicAdd(y[t * HIDDEN_DIM + first_row + (i & 7u)], value * scale);
                 }
             }
+#ifndef XMX_INT8
             tile_sync();
+#endif
         } else {
 #ifdef XMX_INT8
             produce_i8_handoff(expert, expert_index, first_row);
