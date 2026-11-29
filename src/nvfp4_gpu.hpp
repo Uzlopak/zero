@@ -1,0 +1,50 @@
+#pragma once
+
+#include "vk_buffer.hpp"
+#include "vk_pipeline.hpp"
+
+#include <span>
+
+namespace zero {
+
+struct Nvfp4GpuInputs {
+  std::span<const float> input, norm, router, gate_scale, down_scale;
+  std::span<const uint8_t> gate_up, down;
+  bool file_backed = false;
+};
+
+class Nvfp4Gpu {
+ public:
+  Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, bool timing = false);
+  ~Nvfp4Gpu();
+  Nvfp4Gpu(const Nvfp4Gpu&) = delete;
+  Nvfp4Gpu& operator=(const Nvfp4Gpu&) = delete;
+
+  double dispatch(uint32_t grid);
+  PipelineDiagnostics diagnostics() const { return pipeline_.diagnostics(); }
+  std::span<const float> output() const;
+  std::span<const uint32_t> routed_experts() const;
+  bool gate_imported() const { return gate_import_.imported(); }
+  bool down_imported() const { return down_import_.imported(); }
+
+ private:
+  void destroy_resources();
+  VkDeviceContext ctx_;
+  PipelineSpec spec_;
+  bool xmx_;
+  ComputePipeline pipeline_;
+  Buffer input_, norm_, router_, gate_, down_, gate_scale_, down_scale_;
+  HostImportedBuffer gate_import_, down_import_;
+  Buffer handoff_, output_, state_, routing_, eviction_;
+  VkCommandPool pool_{};
+  VkCommandBuffer command_{};
+  VkDescriptorPool descriptors_{};
+  VkDescriptorSet set_{};
+  VkQueryPool queries_{};
+};
+
+void require_xmx_diagnostics(const PipelineDiagnostics&);
+int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
+                   uint32_t requested_grid = 0);
+
+} // namespace zero

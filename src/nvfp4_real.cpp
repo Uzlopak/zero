@@ -1,0 +1,184 @@
+#include "nvfp4_gpu.hpp"
+#include "gguf.hpp"
+#include "nvfp4_codec.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <stdexcept>
+
+namespace zero {
+namespace {
+constexpr uint32_t kM = 4, kHidden = 2304, kIntermediate = 1152, kExperts = 128, kTop = 8;
+
+const GgufTensor& tensor(const GgufFile& file, const std::string& name, GgufType type,
+                         const std::vector<uint64_t>& shape) {
+  for (const auto& entry : file.tensors()) {
+    if (entry.name != name) continue;
+    if (entry.type != type || entry.shape != shape)
+      throw std::runtime_error("unexpected GGUF tensor type or shape: " + name);
+    return entry;
+  }
+  throw std::runtime_error("missing GGUF tensor: " + name);
+}
+
+float dot_nvfp4(std::span<const uint8_t> weights, uint32_t row, std::span<const float> x) {
+  const size_t row_start = size_t(row) * (x.size() / 64u) * sizeof(BlockNVFP4);
+  float sum = 0.0f;
+  for (size_t k = 0; k < x.size(); k += 64) {
+    BlockNVFP4 block;
+    std::memcpy(&block, weights.data() + row_start + k / 64u * sizeof(block), sizeof(block));
+    for (uint32_t i = 0; i < 64; ++i) sum += x[k + i] * nvfp4_value(block, i);
+  }
+  return sum;
+}
+
+struct Reference {
+  std::array<float, kM * kHidden> output{};
+  std::array<uint32_t, kM * kTop> routed{};
+  uint32_t unique{};
+};
+
+Reference real_reference(const Nvfp4GpuInputs& input) {
+  Reference result;
+  std::array<float, kHidden> normalized;
+  std::array<float, kExperts> logits;
+  std::array<uint32_t, kExperts> order;
+  std::array<bool, kExperts> used{};
+  std::array<float, kIntermediate> activation;
+  for (uint32_t t = 0; t < kM; ++t) {
+    const auto x = input.input.subspan(t * kHidden, kHidden);
+    const float squares = std::inner_product(x.begin(), x.end(), x.begin(), 0.0f);
+    const float inv = 1.0f / std::sqrt(squares / float(kHidden) + 1e-6f);
+    for (uint32_t k = 0; k < kHidden; ++k) normalized[k] = x[k] * inv * input.norm[k];
+    for (uint32_t e = 0; e < kExperts; ++e) {
+      logits[e] = std::inner_product(normalized.begin(), normalized.end(),
+                                    input.router.begin() + e * kHidden, 0.0f);
+      order[e] = e;
+    }
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+      return logits[a] > logits[b] || (logits[a] == logits[b] && a < b);
+    });
+    const float largest = logits[order[0]];
+    float denominator = 0.0f;
+    for (float value : logits) denominator += std::exp(value - largest);
+    for (uint32_t slot = 0; slot < kTop; ++slot) {
+      const uint32_t expert = order[slot];
+      result.routed[t * kTop + slot] = expert;
+      result.unique += !used[expert];
+      used[expert] = true;
+      for (uint32_t row = 0; row < kIntermediate; ++row) {
+        const uint32_t first = 2u * expert * kIntermediate + row;
+        const float g = dot_nvfp4(input.gate_up, first, normalized);
+        const float u = dot_nvfp4(input.gate_up, first + kIntermediate, normalized);
+        activation[row] = g / (1.0f + std::exp(-g)) * u;
+      }
+      const float scale = std::exp(logits[expert] - largest) / denominator *
+                          input.gate_scale[expert] * input.down_scale[expert];
+      for (uint32_t col = 0; col < kHidden; ++col) {
+        const float down = dot_nvfp4(input.down, expert * kHidden + col, activation);
+        result.output[t * kHidden + col] += scale * down;
+      }
+    }
+  }
+  return result;
+}
+
+bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_t layer,
+              bool report = true) {
+  float error = 0.0f, peak = 0.0f;
+  double norm = 0.0, squared_error = 0.0;
+  for (size_t i = 0; i < reference.output.size(); ++i) {
+    const float actual = gpu.output()[i], expected = reference.output[i];
+    if (!std::isfinite(actual) || !std::isfinite(expected))
+      throw std::runtime_error("nonfinite GPU or CPU output at index " + std::to_string(i));
+    const double delta = double(actual) - expected;
+    error = std::max(error, float(std::abs(delta)));
+    norm += double(expected) * expected;
+    squared_error += delta * delta;
+    peak = std::max(peak, std::abs(actual));
+  }
+  const double relative_l2 = std::sqrt(squared_error / norm);
+  const bool routes = std::ranges::equal(reference.routed, gpu.routed_experts());
+  // The real model produces tiny values. A pure absolute tolerance would
+  // admit empty or partially computed output from the XMX kernel.
+  const bool passed = error < 1e-2f && peak > 1e-15f && norm > 0.0 &&
+                      (!xmx || (routes && relative_l2 < 0.02));
+  if (report || !passed)
+    std::cout << "accuracy layer=" << layer << " max_abs_err=" << std::scientific << error
+              << " relative_l2=" << relative_l2 << " actual_peak=" << peak
+              << " routes_match=" << routes << '\n';
+  return passed;
+}
+} // namespace
+
+int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
+                   uint32_t requested_grid) {
+  // The XMX kernel uses >16 KiB of compiled SLM and ANV reserves 32 KiB
+  // per workgroup. Two workgroups per subslice gives a ceiling of 16.
+  const uint32_t default_grid = xmx ? 16u : 24u;
+  const uint32_t grid = requested_grid ? requested_grid : default_grid;
+  if (grid < 2 || grid > default_grid) throw std::invalid_argument("real NVFP4 grid exceeds supported bounds");
+  const auto model = GgufFile::open(path, false);
+  const std::string prefix = "blk." + std::to_string(layer) + ".";
+  const auto raw = [&](const std::string& name, GgufType type, const std::vector<uint64_t>& shape) {
+    const auto& entry = tensor(model, prefix + name, type, shape);
+    return std::span(model.data() + entry.byte_offset, entry.byte_size);
+  };
+  const auto f32 = [&](const std::string& name, const std::vector<uint64_t>& shape) {
+    const auto bytes = raw(name, GgufType::F32, shape);
+    return std::span(reinterpret_cast<const float*>(bytes.data()), bytes.size_bytes() / sizeof(float));
+  };
+  std::vector<float> x(kM * kHidden), router(kExperts * kHidden);
+  const auto router_raw = f32("ffn_gate_inp.weight", {kHidden, kExperts});
+  // Preserve the real-weight harness convention: convert to [expert][channel].
+  for (uint32_t k = 0; k < kHidden; ++k)
+    for (uint32_t e = 0; e < kExperts; ++e) router[e * kHidden + k] = router_raw[k * kExperts + e];
+  for (uint32_t t = 0; t < kM; ++t)
+    for (uint32_t k = 0; k < kHidden; ++k)
+      x[t * kHidden + k] = 0.1f * std::sin(0.013f * float((t + 1u) * (k + 1u)));
+  const Nvfp4GpuInputs inputs{
+    x, f32("ffn_norm.weight", {kHidden}), router,
+    f32("ffn_gate_up_exps.scale", {kExperts}), f32("ffn_down_exps.scale", {kExperts}),
+    raw("ffn_gate_up_exps.weight", GgufType::NVFP4, {kHidden, 2 * kIntermediate, kExperts}),
+    raw("ffn_down_exps.weight", GgufType::NVFP4, {kIntermediate, kHidden, kExperts}), true
+  };
+  Nvfp4Gpu gpu({kM, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing);
+  const auto diag = gpu.diagnostics();
+  std::cout << "real_model layer=" << layer << " format=NVFP4 kernel=" << (xmx ? "xmx" : "scalar")
+            << " hidden=" << kHidden << " intermediate=" << kIntermediate
+            << " experts=" << kExperts << " top_k=" << kTop
+            << " gate_storage=" << (gpu.gate_imported() ? "external_host" : "fallback_memcpy")
+            << " down_storage=" << (gpu.down_imported() ? "external_host" : "fallback_memcpy") << '\n';
+  std::cout << "pipeline subgroup=" << diag.subgroup_size << " registers=" << diag.registers
+            << " spills=" << diag.spills << " fills=" << diag.fills << " slm_bytes=" << diag.slm_bytes
+            << " stats_available=" << diag.available << std::endl;
+  if (xmx) require_xmx_diagnostics(diag);
+  const Reference expected = real_reference(inputs);
+  gpu.dispatch(2);
+  if (xmx && !validate(gpu, expected, true, layer)) return 1;
+  if (!timing) return 0;
+  for (uint32_t i = 1; i < 100; ++i) gpu.dispatch(2);
+  for (uint32_t i = 0; i < 5; ++i) gpu.dispatch(grid);
+  if (xmx && !validate(gpu, expected, true, layer)) return 1;
+  std::array<double, 30> times;
+  for (double& time : times) {
+    time = gpu.dispatch(grid);
+    if (xmx && !validate(gpu, expected, true, layer, false)) return 1;
+  }
+  if (!validate(gpu, expected, xmx, layer)) return 1;
+  std::sort(times.begin(), times.end());
+  const double median = times[14];
+  const double bytes_per_expert = double(inputs.gate_up.size() + inputs.down.size()) / kExperts;
+  std::cout << std::fixed << std::setprecision(6) << "M=4 grid_workgroups=" << grid
+            << " U=" << expected.unique << " min_ms=" << times.front()
+            << " median_ms=" << median << " p95_ms=" << times[27] << '\n'
+            << "modeled_unique_expert_GBps=" << expected.unique * bytes_per_expert / median / 1e6
+            << " effective_token_expert_GBps=" << kM * kTop * bytes_per_expert / median / 1e6 << '\n';
+  return 0;
+}
+} // namespace zero

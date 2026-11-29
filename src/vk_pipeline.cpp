@@ -122,6 +122,7 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
   required.requiredSubgroupSize = 16;
   VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
   stage.pNext = &required;
+  if (spec.full_subgroups) stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
   stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
   stage.module = shader;
   stage.pName = "main";
@@ -131,10 +132,8 @@ ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module
   info.layout = layout_;
   // Keep compiler statistics attached to the production pipeline when the
   // device exposes VK_KHR_pipeline_executable_properties.
-#ifdef VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR
   if (vkGetDeviceProcAddr(ctx.device(), "vkGetPipelineExecutablePropertiesKHR"))
     info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
-#endif
   result = vkCreateComputePipelines(ctx.device(), VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_);
   vkDestroyShaderModule(ctx.device(), shader, nullptr);
   if (result != VK_SUCCESS) {
@@ -164,23 +163,41 @@ PipelineDiagnostics ComputePipeline::diagnostics() const {
   if (properties(ctx_->device(), &pipeline_info, &executable_count, executables.data()) != VK_SUCCESS)
     return result;
   result.available = true;
+  result.register_spill_stats = true;
   for (uint32_t i = 0; i < executable_count; ++i) {
     result.subgroup_size = executables[i].subgroupSize ? executables[i].subgroupSize : result.subgroup_size;
     VkPipelineExecutableInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
     info.pipeline = pipeline_; info.executableIndex = i;
     uint32_t count = 0;
-    if (statistics(ctx_->device(), &info, &count, nullptr) != VK_SUCCESS) continue;
+    if (statistics(ctx_->device(), &info, &count, nullptr) != VK_SUCCESS) {
+      result.register_spill_stats = false;
+      continue;
+    }
     std::vector<VkPipelineExecutableStatisticKHR> values(count,
         {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
-    if (statistics(ctx_->device(), &info, &count, values.data()) != VK_SUCCESS) continue;
+    if (statistics(ctx_->device(), &info, &count, values.data()) != VK_SUCCESS) {
+      result.register_spill_stats = false;
+      continue;
+    }
+    bool has_registers = false, has_spills = false, has_fills = false, has_slm = false;
     for (const auto& statistic : values) {
       const uint32_t value = statistic_value(statistic);
       std::cout << "pipeline_stat name=\"" << statistic.name << "\" value=" << value << " format=" << statistic.format << '\n';
-      if (has_word(statistic.name, "max live registers") || has_word(statistic.name, "grf registers")) result.registers = value;
-      else if (has_word(statistic.name, "spill")) result.spills = value;
-      else if (has_word(statistic.name, "fill")) result.fills = value;
-      else if (has_word(statistic.name, "workgroup memory") || has_word(statistic.name, "shared") || has_word(statistic.name, "slm") || has_word(statistic.name, "local memory")) result.slm_bytes = value;
+      if (has_word(statistic.name, "max live registers")) {
+        result.registers = std::max(result.registers, value);
+        has_registers = value > 0;
+      } else if (has_word(statistic.name, "spill count")) {
+        result.spills = std::max(result.spills, value);
+        has_spills = true;
+      } else if (has_word(statistic.name, "fill count")) {
+        result.fills = std::max(result.fills, value);
+        has_fills = true;
+      } else if (has_word(statistic.name, "workgroup memory") || has_word(statistic.name, "slm")) {
+        result.slm_bytes = std::max(result.slm_bytes, value);
+        has_slm = true;
+      }
     }
+    result.register_spill_stats &= has_registers && has_spills && has_fills && has_slm;
   }
   return result;
 }

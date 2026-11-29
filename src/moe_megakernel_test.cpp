@@ -1,4 +1,5 @@
 #include "moe_reference.hpp"
+#include "nvfp4_gpu.hpp"
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
 #include <cmath>
@@ -62,4 +63,43 @@ static int barrier_stress(uint32_t n){
   if (!std::getenv("ZERO_TRIAGE_SMALL")) { auto f=make_fixture(4,2); std::vector<float> expected; moe_reference(f,expected); std::vector<float> actual(h.output[0].data<float>(),h.output[0].data<float>()+expected.size()); float err=max_abs_error(actual,expected); if(err>=1e-2f) throw std::runtime_error("GPU/CPU max_abs_err="+std::to_string(err)+" actual0="+std::to_string(actual[0])+" expected0="+std::to_string(expected[0])+" breadcrumb="+std::to_string(h.state[0].data<uint32_t>()[0])+" arrivals="+std::to_string(h.state[0].data<uint32_t>()[1])+" down_claimed="+std::to_string(h.state[0].data<uint32_t>()[3])+" route0="+std::to_string(h.routing.data<uint32_t>()[0])+" route_w0="+std::to_string(reinterpret_cast<float*>(h.routing.data<uint32_t>())[32])+" handoff0="+std::to_string(h.handoff[0].data<uint16_t>()[0])); std::cout<<"max_abs_err="<<err<<" U="<<distinct_experts(f)<<'\n'; }
   std::cout<<"PASS barrier_stress iterations="<<n<<" grid_workgroups=384+512\n"; return 0;
 }
-int main(int argc,char**argv){std::string g=argc>1?argv[1]:"all";try{if(g=="q4k_decode")return zero::q4k_codec_tests()?0:1;if(g=="nvfp4_decode")return(zero::nvfp4_codec_tests()&&zero::nvfp4_gpu_tests())?0:1;if(g=="xmx_nvfp4")return zero::xmx_nvfp4_tests()?0:1;if(g=="nvfp4_reference")return zero::nvfp4_moe_reference_tests()?0:1;if(g=="fixtures")return zero::run_moe_reference_tests()?0:1;if(g=="gguf")return(zero::run_gguf_tests()&&zero::run_gguf_import_tests())?0:1;if(g=="hardware"){zero::run_vk_device_tests();zero::run_vk_buffer_tests();std::cout<<"PASS hardware\n";return 0;}if(g=="barrier_stress"){uint32_t n=10;if(argc>=4&&std::string(argv[2])=="--iterations")n=std::stoul(argv[3]);return barrier_stress(n);}return(zero::q4k_codec_tests()&&zero::nvfp4_codec_tests()&&zero::nvfp4_gpu_tests()&&zero::xmx_nvfp4_tests()&&zero::nvfp4_moe_reference_tests()&&zero::run_moe_reference_tests()&&zero::run_gguf_tests()&&zero::run_gguf_import_tests()&&barrier_stress(1)==0)?0:1;}catch(const std::exception&e){std::cerr<<"FAIL "<<g<<": "<<e.what()<<'\n';return 1;}}
+namespace zero { bool nvfp4_xmx_megakernel_test(); }
+
+int main(int argc, char** argv) {
+  const std::string gate = argc > 1 ? argv[1] : "all";
+  try {
+    if (gate == "--xmx") {
+      if (argc == 2) return zero::nvfp4_xmx_megakernel_test() ? 0 : 1;
+      if (argc != 4 || std::string(argv[2]) != "--gguf")
+        throw std::invalid_argument("usage: engine_tests --xmx [--gguf FILE]");
+      const int first = zero::run_real_nvfp4(argv[3], 0, true, false);
+      const int second = zero::run_real_nvfp4(argv[3], 6, true, false);
+      return first || second;
+    }
+    if (gate == "q4k_decode") return zero::q4k_codec_tests() ? 0 : 1;
+    if (gate == "nvfp4_decode") return zero::nvfp4_codec_tests() && zero::nvfp4_gpu_tests() ? 0 : 1;
+    if (gate == "xmx_nvfp4") return zero::xmx_nvfp4_tests() ? 0 : 1;
+    if (gate == "nvfp4_reference") return zero::nvfp4_moe_reference_tests() ? 0 : 1;
+    if (gate == "fixtures") return zero::run_moe_reference_tests() ? 0 : 1;
+    if (gate == "gguf") return zero::run_gguf_tests() && zero::run_gguf_import_tests() ? 0 : 1;
+    if (gate == "hardware") {
+      zero::run_vk_device_tests();
+      zero::run_vk_buffer_tests();
+      std::cout << "PASS hardware\n";
+      return 0;
+    }
+    if (gate == "barrier_stress") {
+      uint32_t iterations = 10;
+      if (argc >= 4 && std::string(argv[2]) == "--iterations") iterations = std::stoul(argv[3]);
+      return barrier_stress(iterations);
+    }
+    if (gate != "all") throw std::invalid_argument("unknown test gate");
+    return zero::q4k_codec_tests() && zero::nvfp4_codec_tests() && zero::nvfp4_gpu_tests() &&
+           zero::xmx_nvfp4_tests() && zero::nvfp4_moe_reference_tests() &&
+           zero::run_moe_reference_tests() && zero::run_gguf_tests() &&
+           zero::run_gguf_import_tests() && barrier_stress(1) == 0 ? 0 : 1;
+  } catch (const std::exception& error) {
+    std::cerr << "FAIL " << gate << ": " << error.what() << '\n';
+    return 1;
+  }
+}

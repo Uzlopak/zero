@@ -8,6 +8,7 @@ if(NOT GLSLC)
 endif()
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
+target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
 if(GLSLC)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
@@ -27,8 +28,15 @@ if(GLSLC)
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xmx_nvfp4_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/xmx_nvfp4_test.spv
     DEPENDS shaders/xmx_nvfp4_test.comp)
   add_custom_target(shaders DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/nvfp4_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/xmx_nvfp4_test.spv)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_xmx_megakernel.comp -o ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel.spv
+    DEPENDS shaders/moe_xmx_megakernel.comp shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
+  add_custom_target(xmx_shader DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel.spv)
+  add_dependencies(shaders xmx_shader)
 endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/nvfp4_codec_test.cpp src/xmx_nvfp4_test.cpp src/nvfp4_moe_reference_test.cpp src/moe_reference_test.cpp src/gguf_test.cpp)
+target_sources(engine_tests PRIVATE src/nvfp4_gpu_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
@@ -40,4 +48,6 @@ if(TARGET shaders)
 endif()
 enable_testing()
 add_test(NAME engine_tests COMMAND engine_tests)
-set_tests_properties(engine_tests PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME nvfp4_xmx_megakernel COMMAND engine_tests --xmx)
+set_tests_properties(engine_tests nvfp4_xmx_megakernel PROPERTIES
+  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)

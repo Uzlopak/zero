@@ -40,24 +40,29 @@ const char* scope_name(VkScopeKHR scope) {
   }
 }
 
-void report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
-                              bool extension_available, bool feature_supported) {
+bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
+                               bool extension_available, bool feature_supported) {
   std::cout << "cooperative_matrix extension="
             << (extension_available ? "available" : "unavailable") << '\n';
   std::cout << "cooperative_matrix feature="
             << (feature_supported ? "supported" : "unavailable") << '\n';
-  if (!extension_available || !feature_supported) return;
+  if (!extension_available || !feature_supported) return false;
+  VkPhysicalDeviceCooperativeMatrixPropertiesKHR supported_stages{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR};
+  VkPhysicalDeviceProperties2 device_properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+  device_properties.pNext = &supported_stages;
+  vkGetPhysicalDeviceProperties2(physical, &device_properties);
   auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
       vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
   if (!query) {
     std::cout << "cooperative_matrix properties=unavailable (loader entry point missing)\n";
-    return;
+    return false;
   }
   uint32_t count = 0;
   VkResult result = query(physical, &count, nullptr);
   if (result == VK_ERROR_EXTENSION_NOT_PRESENT) {
     std::cout << "cooperative_matrix properties=unavailable (extension query rejected)\n";
-    return;
+    return false;
   }
   if (result != VK_SUCCESS && result != VK_INCOMPLETE)
     throw std::runtime_error("vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR failed: " +
@@ -71,6 +76,7 @@ void report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
                                std::to_string(result));
   }
   std::cout << "cooperative_matrix properties=" << count << '\n';
+  bool required_shape = false;
   for (uint32_t i = 0; i < count; ++i) {
     const auto& p = properties[i];
     std::cout << "  M=" << p.MSize << " N=" << p.NSize << " K=" << p.KSize
@@ -79,7 +85,17 @@ void report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
               << " C=" << component_name(p.CType)
               << " result=" << component_name(p.ResultType)
               << " scope=" << scope_name(p.scope) << '\n';
+    required_shape |= p.MSize == 8 && p.NSize == 8 && p.KSize == 16 &&
+                      p.AType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                      p.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                      p.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                      p.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                      p.scope == VK_SCOPE_SUBGROUP_KHR;
   }
+  required_shape &= (supported_stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+  std::cout << "cooperative_matrix nvfp4_xmx_shape="
+            << (required_shape ? "supported" : "unavailable") << '\n';
+  return required_shape;
 }
 }
 
@@ -108,7 +124,8 @@ VkDeviceContext::VkDeviceContext() {
   qi.queueFamilyIndex=queue_family_; qi.queueCount=1; qi.pQueuePriorities=&priority;
   bool executable_properties = false;
   bool external_memory_host = false;
-  bool cooperative_matrix = false;
+  bool cooperative_matrix_extension = false;
+  bool shader_atomic_float_extension = false;
   uint32_t extension_count = 0;
   vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, nullptr);
   std::vector<VkExtensionProperties> extensions(extension_count);
@@ -119,44 +136,91 @@ VkDeviceContext::VkDeviceContext() {
     if (std::string(extension.extensionName) == VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)
       external_memory_host = true;
     if (std::string(extension.extensionName) == VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME)
-      cooperative_matrix = true;
+      cooperative_matrix_extension = true;
+    if (std::string(extension.extensionName) == VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME)
+      shader_atomic_float_extension = true;
   }
-  const bool cooperative_extension = cooperative_matrix;
 
-  VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_features{
+  VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR supported_executable{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+  VkPhysicalDeviceCooperativeMatrixFeaturesKHR supported_cooperative{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+  VkPhysicalDeviceShaderAtomicFloatFeaturesEXT supported_atomic_float{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
+  VkPhysicalDeviceVulkan12Features supported_vulkan12{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+  VkPhysicalDeviceVulkan13Features supported_vulkan13{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+  VkPhysicalDevice16BitStorageFeatures supported_storage16{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES};
+  supported_cooperative.pNext = &supported_atomic_float;
+  supported_atomic_float.pNext = &supported_vulkan12;
+  supported_vulkan12.pNext = &supported_vulkan13;
+  supported_vulkan13.pNext = &supported_executable;
+  supported_executable.pNext = &supported_storage16;
+  VkPhysicalDeviceFeatures2 available{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+  available.pNext = &supported_cooperative;
+  vkGetPhysicalDeviceFeatures2(physical_, &available);
+  executable_properties = executable_properties && supported_executable.pipelineExecutableInfo;
+  const bool cooperative_matrix_feature = cooperative_matrix_extension &&
+                                          supported_cooperative.cooperativeMatrix;
+  const bool atomic_float_feature = shader_atomic_float_extension &&
+                                    supported_atomic_float.shaderBufferFloat32AtomicAdd;
+  const bool subgroup_size_control = supported_vulkan13.subgroupSizeControl;
+  const bool full_subgroups = supported_vulkan13.computeFullSubgroups;
+  const bool shader_float16 = supported_vulkan12.shaderFloat16;
+  const bool storage_buffer_16 = supported_storage16.storageBuffer16BitAccess;
+  const bool memory_model_supported = supported_vulkan12.vulkanMemoryModel;
+  const bool memory_model_device_scope = supported_vulkan12.vulkanMemoryModelDeviceScope;
+  const bool memory_model_availability_chains =
+      supported_vulkan12.vulkanMemoryModelAvailabilityVisibilityChains;
   VkPhysicalDeviceCooperativeMatrixFeaturesKHR cooperative_features{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+  VkPhysicalDeviceShaderAtomicFloatFeaturesEXT atomic_float_features{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_FLOAT_FEATURES_EXT};
+  VkPhysicalDeviceVulkan12Features vulkan12_features{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+  VkPhysicalDeviceVulkan13Features vulkan13_features{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+  VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executable_features{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
   VkPhysicalDevice16BitStorageFeatures storage16{
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES};
-  VkPhysicalDeviceVulkanMemoryModelFeatures memory_model{
-      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
-  cooperative_features.pNext = &executable_features;
+  cooperative_features.pNext = &atomic_float_features;
+  atomic_float_features.pNext = &vulkan12_features;
+  vulkan12_features.pNext = &vulkan13_features;
+  vulkan13_features.pNext = &executable_features;
   executable_features.pNext = &storage16;
-  storage16.pNext = &memory_model;
-  VkPhysicalDeviceFeatures2 available{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-  available.pNext = &cooperative_features;
-  vkGetPhysicalDeviceFeatures2(physical_, &available);
-  executable_properties = executable_properties && executable_features.pipelineExecutableInfo;
-  cooperative_matrix = cooperative_matrix && cooperative_features.cooperativeMatrix;
   executable_features.pipelineExecutableInfo = executable_properties ? VK_TRUE : VK_FALSE;
-  cooperative_features.cooperativeMatrix = cooperative_matrix ? VK_TRUE : VK_FALSE;
-  report_cooperative_matrix(instance_, physical_, cooperative_extension, cooperative_matrix);
-  if (!storage16.storageBuffer16BitAccess || !memory_model.vulkanMemoryModelDeviceScope)
+  cooperative_features.cooperativeMatrix = cooperative_matrix_feature ? VK_TRUE : VK_FALSE;
+  atomic_float_features.shaderBufferFloat32AtomicAdd = atomic_float_feature ? VK_TRUE : VK_FALSE;
+  vulkan12_features.shaderFloat16 = shader_float16 ? VK_TRUE : VK_FALSE;
+  vulkan12_features.vulkanMemoryModel = memory_model_supported ? VK_TRUE : VK_FALSE;
+  vulkan12_features.vulkanMemoryModelDeviceScope = memory_model_device_scope ? VK_TRUE : VK_FALSE;
+  vulkan12_features.vulkanMemoryModelAvailabilityVisibilityChains =
+      memory_model_availability_chains ? VK_TRUE : VK_FALSE;
+  vulkan13_features.subgroupSizeControl = subgroup_size_control ? VK_TRUE : VK_FALSE;
+  vulkan13_features.computeFullSubgroups = full_subgroups ? VK_TRUE : VK_FALSE;
+  const bool matching_matrix = report_cooperative_matrix(
+      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature);
+  if (!storage_buffer_16 || !memory_model_supported || !memory_model_device_scope)
     throw std::runtime_error("required 16-bit storage or Vulkan device memory model unavailable");
   storage16.storageBuffer16BitAccess = VK_TRUE;
-  memory_model.vulkanMemoryModel = VK_TRUE;
-  memory_model.vulkanMemoryModelDeviceScope = VK_TRUE;
   VkPhysicalDeviceFeatures features{};
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.pQueueCreateInfos=&qi; di.queueCreateInfoCount=1; di.pEnabledFeatures=&features;
   di.pNext = &cooperative_features;
   std::vector<const char*> enabled_extensions;
   if (executable_properties) enabled_extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
   if (external_memory_host) enabled_extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
-  if (cooperative_matrix) enabled_extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+  if (cooperative_matrix_feature) enabled_extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+  if (atomic_float_feature) enabled_extensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
   if (!enabled_extensions.empty()) { di.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size()); di.ppEnabledExtensionNames = enabled_extensions.data(); }
   check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice");
   external_memory_host_ = external_memory_host;
+  xmx_moe_supported_ = cooperative_matrix_feature && matching_matrix && atomic_float_feature &&
+                        shader_float16 && subgroup_size_control && full_subgroups &&
+                        storage_buffer_16 && memory_model_supported && memory_model_device_scope &&
+                        memory_model_availability_chains;
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_); vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
 }
 VkDeviceContext::~VkDeviceContext() { if (device_) { vkDeviceWaitIdle(device_); vkDestroyDevice(device_, nullptr); } if (instance_) vkDestroyInstance(instance_, nullptr); }

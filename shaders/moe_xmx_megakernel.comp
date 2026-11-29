@@ -1,0 +1,278 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_atomic_float : require
+#pragma use_vulkan_memory_model
+
+#include "specialization_ids.hpp"
+#include "nvfp4_dequant.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
+
+layout(std430, binding = 0) readonly buffer Input { float x[]; };
+layout(std430, binding = 1) readonly buffer Norm { float norm[]; };
+layout(std430, binding = 2) readonly buffer Router { float router[]; };
+layout(std430, binding = 3) readonly buffer GateUp { uint gate_up[]; };
+layout(std430, binding = 5) readonly buffer Down { uint down[]; };
+layout(std430, binding = 6) nonprivate buffer SwiGluHandoff { float16_t handoff[]; };
+layout(std430, binding = 7) buffer Output { float y[]; };
+layout(std430, binding = 8) buffer DispatchState { uint state[]; };
+layout(std430, binding = 9) writeonly buffer RoutingScratch { uint route[]; };
+layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
+layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
+
+shared uint x_norm_packed[BATCH_M][HIDDEN_DIM / 2u];
+shared float partial[8];
+shared float logits[EXPERTS];
+shared float probability[BATCH_M][8];
+// Four bits per token store slot + 1 (zero means the token didn't route here).
+shared uint expert_slots[EXPERTS];
+shared uint active_experts[BATCH_M * 8u];
+shared uint active_count;
+shared uint grid_ready;
+shared uint tile_a[8 * 64];
+shared uvec4 tile_b[8 * 16];
+shared uvec4 tile_up[8 * 16];
+shared float tile_c[8 * 64];
+
+#define MatA coopmat<float16_t, gl_ScopeSubgroup, 8, 16, gl_MatrixUseA>
+#define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
+#define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
+
+void route_tokens() {
+    uint tid = gl_LocalInvocationIndex;
+    uint lane = gl_SubgroupInvocationID;
+    for (uint e = tid; e < EXPERTS; e += 128u) expert_slots[e] = 0u;
+    barrier();
+    for (uint t = 0u; t < BATCH_M; ++t) {
+        uint offset = t * HIDDEN_DIM;
+        float squares = 0.0;
+        for (uint k = tid; k < HIDDEN_DIM; k += 128u)
+            squares = fma(x[offset + k], x[offset + k], squares);
+        float sum = subgroupAdd(squares);
+        if (lane == 0u) partial[gl_SubgroupID] = sum;
+        barrier();
+        float total = 0.0;
+        for (uint s = 0u; s < 8u; ++s) total += partial[s];
+        float inv = inversesqrt(total / float(HIDDEN_DIM) + 1e-6);
+        // Projection activations use channel/2 as word index and channel&1
+        // as half selector. The router independently consumes FP32 values.
+        for (uint w = tid; w < HIDDEN_DIM / 2u; w += 128u) {
+            uint k = 2u * w;
+            x_norm_packed[t][w] = packHalf2x16(vec2(
+                x[offset + k] * inv * norm[k], x[offset + k + 1u] * inv * norm[k + 1u]));
+        }
+        for (uint e = gl_SubgroupID; e < EXPERTS; e += 8u) {
+            float dot = 0.0;
+            for (uint k = lane; k < HIDDEN_DIM; k += 16u)
+                dot = fma(x[offset + k] * inv * norm[k], router[e * HIDDEN_DIM + k], dot);
+            float logit = subgroupAdd(dot);
+            if (lane == 0u) logits[e] = logit;
+        }
+        barrier();
+        if (tid == 0u) {
+            float largest = logits[0];
+            for (uint e = 1u; e < EXPERTS; ++e) largest = max(largest, logits[e]);
+            float denominator = 0.0;
+            for (uint e = 0u; e < EXPERTS; ++e) denominator += exp(logits[e] - largest);
+            for (uint slot = 0u; slot < 8u; ++slot) {
+                uint best = 0u;
+                for (uint e = 1u; e < EXPERTS; ++e)
+                    if (logits[e] > logits[best]) best = e;
+                expert_slots[best] |= (slot + 1u) << (4u * t);
+                probability[t][slot] = exp(logits[best] - largest) / denominator;
+                logits[best] = -1.0 / 0.0;
+                if (gl_WorkGroupID.x == 0u) {
+                    route[t * 8u + slot] = best;
+                    route[(BATCH_M + t) * 8u + slot] = floatBitsToUint(probability[t][slot]);
+                }
+            }
+        }
+        barrier();
+    }
+    if (tid == 0u) {
+        active_count = 0u;
+        for (uint expert = 0u; expert < EXPERTS; ++expert)
+            if (expert_slots[expert] != 0u) active_experts[active_count++] = expert;
+    }
+    barrier();
+}
+
+uint slot_plus_one(uint slots, uint token) {
+    return (slots >> (4u * token)) & 15u;
+}
+
+void tile_sync() {
+    controlBarrier(gl_ScopeSubgroup, gl_ScopeSubgroup, gl_StorageSemanticsShared,
+                   gl_SemanticsAcquireRelease);
+}
+
+void stage_activation(uint base, uint k) {
+    uint lane = gl_SubgroupInvocationID;
+    // Each eight-lane half loads consecutive packed words for one token.
+    // Two rows per step keep SIMD16 accesses adjacent within each K=16 row.
+    for (uint pair = 0u; pair < (BATCH_M + 1u) / 2u; ++pair) {
+        uint t = 2u * pair + lane / 8u;
+        uint col = (lane % 8u) * 2u;
+        uint dst = base + t * 8u + col / 2u;
+        uint values = 0u;
+        if (t < BATCH_M) values = x_norm_packed[t][(k + col) / 2u];
+        tile_a[dst] = values;
+    }
+}
+
+uvec4 unpack_weights(uint row, uint stride, uint k, bool is_down) {
+    uint lane = gl_SubgroupInvocationID;
+    uint group = (k / 16u) % 4u;
+    // NVFP4 is 9 words per 64 weights. Each lane decodes one 32-bit
+    // payload word (8 nibbles); a pair of lanes fills one B column.
+    uint block = (row + lane / 2u) * stride + (k / 64u) * 9u;
+    uint payload = block + 1u + group * 2u + (lane & 1u);
+    uint bits = is_down ? down[payload] : gate_up[payload];
+    uint scales = is_down ? down[block] : gate_up[block];
+    uint scale_bits = floatBitsToUint(nvfp4_scale((scales >> (group * 8u)) & 255u) * 0.5);
+    uvec4 values;
+    for (uint i = 0u; i < 4u; ++i) {
+        uint byte_pair = bits >> (i * 8u);
+        uvec2 codes = uvec2(byte_pair, byte_pair >> 4u);
+        // Twice the E2M1 magnitudes, in eight four-bit fields.
+        uvec2 mag = (uvec2(0xc8643210u) >> ((codes & 7u) * 4u)) & 15u;
+        vec2 scale = uintBitsToFloat(uvec2(scale_bits) | ((codes & 8u) << 28u));
+        values[i] = packHalf2x16(vec2(mag) * scale);
+    }
+    return values;
+}
+
+uint claim(uint counter) {
+    uint task = 0u;
+    if (gl_SubgroupInvocationID == 0u)
+        task = atomicAdd(state[counter], 1u, gl_ScopeDevice, 0, gl_SemanticsRelaxed);
+    return subgroupBroadcastFirst(task);
+}
+
+void project(bool is_down) {
+    uint row_tiles = (is_down ? HIDDEN_DIM : INTERMEDIATE) / 8u;
+    uint inner = is_down ? INTERMEDIATE : HIDDEN_DIM;
+    uint stride = inner / 64u * 9u;
+    uint limit = active_count * row_tiles;
+    uint base_a = gl_SubgroupID * 64u;
+    uint base_b = gl_SubgroupID * 16u;
+    uint lane = gl_SubgroupInvocationID;
+    uint result_base = gl_SubgroupID * 64u;
+    // The padded token rows never change between expert or K tiles.
+    if (!is_down) {
+        for (uint i = ((BATCH_M + 1u) / 2u) * 16u + lane; i < 64u; i += 16u)
+            tile_a[base_a + i] = 0u;
+    }
+    tile_sync();
+    for (uint iter = 0u; iter < limit; ++iter) {
+        uint task = claim(is_down ? 3u : 2u);
+        if (task >= limit) break;
+        uint expert_index = task / row_tiles;
+        uint expert = active_experts[expert_index];
+        uint slots = expert_slots[expert];
+        uint first_row = (task % row_tiles) * 8u;
+        // Dense, expert-major layout lets Down read a full A tile directly.
+        uint handoff_base = expert_index * 8u * INTERMEDIATE;
+        uint row = expert * (is_down ? HIDDEN_DIM : 2u * INTERMEDIATE) + first_row;
+        Acc acc = Acc(0.0);
+        Acc up = Acc(0.0);
+        for (uint k = 0u; k < inner; k += 16u) {
+            if (!is_down) stage_activation(base_a, k);
+            tile_b[base_b + lane] = unpack_weights(row, stride, k, is_down);
+            if (!is_down)
+                tile_up[base_b + lane] = unpack_weights(row + INTERMEDIATE, stride, k, false);
+            tile_sync();
+            MatA a;
+            MatB b;
+            // Cooperative loads use storage-element strides (uint for A,
+            // uvec4 for B), with 16 FP16 values per row/column.
+            if (is_down)
+                coopMatLoad(a, handoff, handoff_base + k, INTERMEDIATE, gl_CooperativeMatrixLayoutRowMajor);
+            else
+                coopMatLoad(a, tile_a, base_a, 8u, gl_CooperativeMatrixLayoutRowMajor);
+            coopMatLoad(b, tile_b, base_b, 2u, gl_CooperativeMatrixLayoutColumnMajor);
+            acc = coopMatMulAdd(a, b, acc);
+            if (!is_down) {
+                coopMatLoad(b, tile_up, base_b, 2u, gl_CooperativeMatrixLayoutColumnMajor);
+                up = coopMatMulAdd(a, b, up);
+            }
+            tile_sync();
+        }
+        if (!is_down) {
+            for (int i = 0; i < acc.length(); ++i)
+                acc[i] = acc[i] / (1.0 + exp(-acc[i])) * up[i];
+        }
+        coopMatStore(acc, tile_c, result_base, 8u, gl_CooperativeMatrixLayoutRowMajor);
+        tile_sync();
+        for (uint i = gl_SubgroupInvocationID; i < (is_down ? BATCH_M * 8u : 64u); i += 16u) {
+            uint t = i / 8u;
+            uint slot = slot_plus_one(slots, t);
+            uint col = first_row + (i & 7u);
+            if (!is_down || slot != 0u) {
+                float value = tile_c[result_base + i];
+                if (is_down) {
+                    float scale = probability[t][slot - 1u] * gate_scale[expert] * down_scale[expert];
+                    atomicAdd(y[t * HIDDEN_DIM + col], value * scale);
+                } else {
+                    handoff[handoff_base + t * INTERMEDIATE + col] = float16_t(value);
+                }
+            }
+        }
+        tile_sync();
+    }
+}
+
+bool publish_handoff() {
+    const uint ready = 0x40000000u, abort_bit = 0x80000000u;
+    const int storage = gl_StorageSemanticsBuffer;
+    const int release = gl_SemanticsRelease | gl_SemanticsMakeAvailable;
+    const int acquire = gl_SemanticsAcquire | gl_SemanticsMakeVisible;
+    // Publish all workgroup lanes' SwiGluHandoff writes before incrementing
+    // the device-scope arrival chain. The final acquire is propagated to
+    // all consumer lanes. Timeout wins via CAS or observes the ready state.
+    memoryBarrier(gl_ScopeDevice, storage, release);
+    controlBarrier(gl_ScopeWorkgroup, gl_ScopeWorkgroup, gl_StorageSemanticsBuffer,
+                   gl_SemanticsAcquireRelease);
+    if (gl_LocalInvocationIndex == 0u) {
+        uint count = gl_NumWorkGroups.x;
+        uint seen = atomicAdd(state[1], 1u, gl_ScopeDevice, storage,
+                              gl_SemanticsAcquireRelease |
+                              gl_SemanticsMakeAvailable | gl_SemanticsMakeVisible) + 1u;
+        if (seen == count)
+            atomicCompSwap(state[1], count, ready | count, gl_ScopeDevice, storage,
+                           release, 0, gl_SemanticsRelaxed);
+        for (uint spin = 0u; spin < 1048576u; ++spin) {
+            seen = atomicLoad(state[1], gl_ScopeDevice, storage, acquire);
+            if ((seen & (ready | abort_bit)) != 0u) break;
+        }
+        for (uint attempt = 0u; attempt <= count && (seen & (ready | abort_bit)) == 0u; ++attempt) {
+            uint old = atomicCompSwap(state[1], seen, seen | abort_bit, gl_ScopeDevice, 0,
+                                      gl_SemanticsRelaxed, 0, gl_SemanticsRelaxed);
+            seen = old == seen ? seen | abort_bit : old;
+        }
+        grid_ready = uint((seen & ready) != 0u);
+    }
+    barrier();
+    // Each consumer lane acquires the same terminal publication.
+    if (grid_ready == 0u) return false;
+    return (atomicLoad(state[1], gl_ScopeDevice, storage, acquire) & ready) != 0u;
+}
+
+void main() {
+    route_tokens();
+    project(false);
+    if (!publish_handoff()) return; // Workgroup-uniform abort, no Down writes.
+    project(true);
+    if (gl_GlobalInvocationID.x == 0u) state[0] = 0x33333333u;
+}
