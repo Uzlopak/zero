@@ -237,3 +237,9 @@ correlated synthetic activations with the real router and expects 14 distinct
 experts on each layer. The original spread fixture and M=8 rows remain in the
 suite. The 48-layer projection multiplies the measured layer median by 48 and
 assumes every token in the batch is emitted in one pass. It covers MoE only.
+
+Use `--warm-l2` with the phase-split benchmark to time the second of two
+consecutive passes in one command buffer. Output is cleared on the GPU
+between passes and the usual cache eviction is skipped. The measurement
+captures cache reuse of the same layer. Active expert weights exceed L2
+capacity and are still streamed.

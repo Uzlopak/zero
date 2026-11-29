@@ -122,7 +122,7 @@ bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_
 
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
                    uint32_t requested_grid, bool phased, uint32_t batch,
-                   Nvfp4RoutingFixture fixture) {
+                   Nvfp4RoutingFixture fixture, Nvfp4CacheMode cache) {
   constexpr uint32_t kSharedExperts = 14;
   constexpr uint32_t kProjectedLayers = 48;
   const bool shared = fixture == Nvfp4RoutingFixture::shared;
@@ -163,8 +163,9 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
     raw("ffn_gate_up_exps.weight", GgufType::NVFP4, {kHidden, 2 * kIntermediate, kExperts}),
     raw("ffn_down_exps.weight", GgufType::NVFP4, {kIntermediate, kHidden, kExperts}), true
   };
-  Nvfp4Gpu gpu({batch, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing, phased);
+  Nvfp4Gpu gpu({batch, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing, phased, cache);
   std::cout << "real_model layer=" << layer << " routing_fixture=" << (shared ? "shared" : "spread")
+            << " l2=" << (cache == Nvfp4CacheMode::warm ? "warm" : "cold")
             << " format=NVFP4 kernel="
             << (phased ? "phase-split" : xmx ? "xmx" : "scalar")
             << " activation=" << (gpu.uses_xmx_int8() ? "int8" : "fp16")

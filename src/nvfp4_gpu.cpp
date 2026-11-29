@@ -84,10 +84,32 @@ Buffer upload(VkDeviceContext& ctx, std::span<const T> values, size_t count) {
   return buffer;
 }
 
+void reset_phase_output(VkCommandBuffer cmd, const Buffer& output) {
+  constexpr auto compute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+  constexpr auto clear = VK_PIPELINE_STAGE_2_CLEAR_BIT;
+  constexpr auto read = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+  constexpr auto write = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+  constexpr auto transfer_write = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+  // Complete the first pass before reusing RoutingScratch and SwiGluHandoff.
+  VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr,
+                           compute, write, compute | clear, read | write | transfer_write};
+  VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+  dep.memoryBarrierCount = 1;
+  dep.pMemoryBarriers = &barrier;
+  vkCmdPipelineBarrier2(cmd, &dep);
+  // Down uses atomics, so the second pass must start with zero output.
+  vkCmdFillBuffer(cmd, output.handle(), 0, output.size(), 0);
+  barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr,
+             clear, transfer_write, compute, read | write};
+  vkCmdPipelineBarrier2(cmd, &dep);
+}
+
 } // namespace
 
-Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, bool timing, bool phased)
+Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, bool timing,
+                   bool phased, Nvfp4CacheMode cache)
     : spec_(spec), xmx_(xmx), xmx_int8_(!phased && use_int8(ctx_, spec, xmx)),
+      cache_(cache),
       pipeline_(phased ? nullptr : [&] {
         auto config = spec;
         config.full_subgroups = xmx;
@@ -104,10 +126,13 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
                          (xmx_int8_ ? spec.intermediate / 32ull * 72u * sizeof(uint32_t)
                                     : (phased ? spec.batch_m : 8u) *
                                       size_t(spec.intermediate) * sizeof(uint16_t)), kStorage),
-      output_(ctx_, tensors.input.size_bytes(), kStorage),
+      output_(ctx_, tensors.input.size_bytes(), kStorage | (cache == Nvfp4CacheMode::warm
+                                                           ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0)),
       state_(ctx_, 4 * sizeof(uint32_t), kStorage),
       routing_(ctx_, routing_words(spec, xmx, phased) * sizeof(uint32_t), kStorage) {
   if (timing && !ctx_.timestamp_valid_bits()) throw std::runtime_error("compute queue has no timestamps");
+  if (!phased && cache == Nvfp4CacheMode::warm)
+    throw std::invalid_argument("warm L2 timing requires phase-split dispatch");
   // Down can load dense token rows. Unselected rows start at zero and are never added to OutputY.
   if (phased) std::memset(handoff_.mapped(), 0, handoff_.size());
   const size_t down_bytes = size_t(spec.experts) * spec.hidden * (spec.intermediate / 64u) * 36u;
@@ -133,7 +158,7 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
     gate_ = upload(ctx_, tensors.gate_up, 2u * down_bytes);
     down_ = upload(ctx_, tensors.down, down_bytes);
   }
-  if (timing) eviction_ = Buffer(ctx_, 20u * 1024u * 1024u, kStorage);
+  if (timing && cache == Nvfp4CacheMode::cold) eviction_ = Buffer(ctx_, 20u * 1024u * 1024u, kStorage);
   const auto gate = gate_.handle() ? gate_.handle() : gate_import_.handle();
   const auto down = down_.handle() ? down_.handle() : down_import_.handle();
   try {
@@ -206,11 +231,15 @@ double Nvfp4Gpu::dispatch(uint32_t grid) {
   if (xmx_ && grid > kXmxMaxGrid) throw std::invalid_argument("XMX grid exceeds activation scratch capacity");
   std::memset(state_.mapped(), 0, state_.size());
   std::memset(output_.mapped(), 0, output_.size()); // XMX Down accumulates with atomicAdd.
-  if (queries_) evict_cache(ctx_, eviction_);
+  if (queries_ && cache_ == Nvfp4CacheMode::cold) evict_cache(ctx_, eviction_);
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   check(vkBeginCommandBuffer(command_, &begin), "NVFP4 command begin");
   if (phases_) {
+    if (cache_ == Nvfp4CacheMode::warm) {
+      phases_->record(command_, set_, VK_NULL_HANDLE);
+      reset_phase_output(command_, output_);
+    }
     phases_->record(command_, set_, queries_);
   } else {
     if (queries_) vkCmdResetQueryPool(command_, queries_, 0, 2);

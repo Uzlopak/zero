@@ -20,7 +20,7 @@ namespace {
 using namespace zero;
 
 bool check_phase_fixture(uint32_t batch, Nvfp4MoeShape shape, uint32_t expert_stride,
-                         bool zero_input = false) {
+                         bool zero_input = false, Nvfp4CacheMode cache = Nvfp4CacheMode::cold) {
   auto fixture = make_nvfp4_moe_fixture(4, shape);
   fixture.batch = batch;
   fixture.input.assign(batch * shape.hidden, 0.0f);
@@ -72,7 +72,7 @@ bool check_phase_fixture(uint32_t batch, Nvfp4MoeShape shape, uint32_t expert_st
   const Nvfp4GpuInputs inputs{fixture.input, fixture.norm_weight, fixture.router_weight,
                             gate_scale, down_scale, fixture.gate_up, fixture.down};
   Nvfp4Gpu gpu({batch, shape.hidden, shape.intermediate, shape.experts, 1}, inputs,
-               true, false, true);
+               true, false, true, cache);
   const auto diagnostics = gpu.phase_diagnostics();
   gpu.dispatch(0);
   const auto actual = gpu.output();
@@ -114,6 +114,8 @@ bool xmx_phase_tests() {
   passed &= check_phase_fixture(3, {128, 192, 16, 8}, 3);
   passed &= check_phase_fixture(4, {128, 64, 32, 8}, 8);
   passed &= check_phase_fixture(4, {128, 192, 16, 8}, 2);  // U=14 with shared experts.
+  // A second recording in the same submission must clear Down's atomic sums.
+  passed &= check_phase_fixture(4, {128, 192, 16, 8}, 2, false, Nvfp4CacheMode::warm);
   // The fourth token selects experts 120–127 in the last Route workgroup.
   passed &= check_phase_fixture(4, {128, 64, 128, 8}, 40);
   // The full XMX tile covers shared experts and the last of 64 disjoint slots.

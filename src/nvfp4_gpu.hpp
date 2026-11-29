@@ -18,10 +18,12 @@ struct Nvfp4GpuInputs {
   bool file_backed = false;
 };
 
+enum class Nvfp4CacheMode { cold, warm };
+
 class Nvfp4Gpu {
  public:
   Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, bool timing = false,
-           bool phased = false);
+           bool phased = false, Nvfp4CacheMode cache = Nvfp4CacheMode::cold);
   ~Nvfp4Gpu();
   Nvfp4Gpu(const Nvfp4Gpu&) = delete;
   Nvfp4Gpu& operator=(const Nvfp4Gpu&) = delete;
@@ -41,6 +43,7 @@ class Nvfp4Gpu {
   VkDeviceContext ctx_;
   PipelineSpec spec_;
   bool xmx_, xmx_int8_;
+  Nvfp4CacheMode cache_;
   std::unique_ptr<ComputePipeline> pipeline_;
   std::unique_ptr<PhasePipelines> phases_;
   Buffer input_, norm_, router_, gate_, down_, gate_scale_, down_scale_;
@@ -59,6 +62,7 @@ uint32_t xmx_grid_limit(uint32_t compiled_slm_bytes);
 enum class Nvfp4RoutingFixture { spread, shared };
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
                    uint32_t requested_grid = 0, bool phased = false, uint32_t batch = 4,
-                   Nvfp4RoutingFixture fixture = Nvfp4RoutingFixture::spread);
+                   Nvfp4RoutingFixture fixture = Nvfp4RoutingFixture::spread,
+                   Nvfp4CacheMode cache = Nvfp4CacheMode::cold);
 
 } // namespace zero

@@ -80,6 +80,7 @@ int main(int argc, char** argv) {
     uint32_t grid = 0;
     bool xmx = false;
     bool single_dispatch = false;
+    auto cache = zero::Nvfp4CacheMode::cold;
     for (int i = 2; i < argc; ++i) {
       const std::string arg = argv[i];
       if (arg == "--gguf" && i + 1 < argc) gguf_path = argv[++i];
@@ -95,6 +96,7 @@ int main(int argc, char** argv) {
         grid = value;
       }
       else if (arg == "--xmx") xmx = true;
+      else if (arg == "--warm-l2") cache = zero::Nvfp4CacheMode::warm;
       else if (arg == "--xmx-single-dispatch") {
         xmx = true;
         single_dispatch = true;
@@ -104,21 +106,23 @@ int main(int argc, char** argv) {
     if (mode != "--bench-active" && mode != "--bench-suite")
       throw std::invalid_argument("usage: megakernel_bench --bench-active|--bench-suite "
                                   "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] "
-                                  "[--grid-workgroups N] [--batch 4|8]]");
+                                  "[--grid-workgroups N] [--batch 4|8] [--warm-l2]]");
     if (xmx && gguf_path.empty())
       throw std::invalid_argument(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
                                                   : "--xmx requires --gguf FILE");
     if (grid && gguf_path.empty()) throw std::invalid_argument("--grid-workgroups requires --gguf FILE");
-    if (batch && (gguf_path.empty() || !xmx || single_dispatch || grid))
+    const bool phased = xmx && !single_dispatch && !grid;
+    if (batch && (gguf_path.empty() || !phased))
       throw std::invalid_argument("--batch requires phase-split --xmx with --gguf FILE");
+    if (cache == zero::Nvfp4CacheMode::warm && (!phased || gguf_path.empty()))
+      throw std::invalid_argument("--warm-l2 requires phase-split --xmx with --gguf FILE");
     if (!gguf_path.empty()) {
-      // An explicit grid still selects the existing single-dispatch benchmark.
-      const bool phased = xmx && !single_dispatch && !grid;
       using enum zero::Nvfp4RoutingFixture;
       const auto run_batch = [&](uint32_t m, zero::Nvfp4RoutingFixture fixture = spread) {
-        const int first = zero::run_real_nvfp4(gguf_path, layer.value_or(0), xmx, true, grid, phased, m, fixture);
+        const int first = zero::run_real_nvfp4(gguf_path, layer.value_or(0), xmx, true, grid, phased,
+                                               m, fixture, cache);
         if (!xmx || layer) return first;
-        const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid, phased, m, fixture);
+        const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid, phased, m, fixture, cache);
         return int(first || second);
       };
       const int first = run_batch(batch.value_or(4));
