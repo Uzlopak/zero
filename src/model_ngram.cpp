@@ -22,18 +22,12 @@ void NgramDraft::append(uint32_t token) {
   size_t count = 0;
   // Stage entries before growing history. Zero marks a new entry during the
   // update because a known continuation follows at least two tokens.
-  try {
-    const size_t longest = std::min(kMaxSuffix, continuation);
-    for (size_t length = kMinSuffix; length <= longest; ++length) {
-      entries[count] = continuations_[count].try_emplace(key_ending_at(continuation, length), 0).first;
-      ++count;
-    }
-    history_.push_back(token);
-  } catch (...) {
-    for (size_t i = 0; i < count; ++i)
-      if (entries[i]->second == 0) continuations_[i].erase(entries[i]);
-    throw;
+  const size_t longest = std::min(kMaxSuffix, continuation);
+  for (size_t length = kMinSuffix; length <= longest; ++length) {
+    entries[count] = continuations_[count].try_emplace(key_ending_at(continuation, length), 0).first;
+    ++count;
   }
+  history_.push_back(token);
   // Publish only suffixes that now have a known continuation. A later
   // occurrence of the same key supersedes the previous one.
   for (size_t i = 0; i < count; ++i) entries[i]->second = continuation;

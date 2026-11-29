@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vk_buffer.hpp"
+#include "status.hpp"
 #include <array>
 #include <span>
 
@@ -42,13 +43,15 @@ struct ModelMoeRouting {
 };
 
 struct ModelMoeScratch {
-  ModelMoeScratch(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1);
+  [[nodiscard]] static Result<ModelMoeScratch> create(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1);
   uint32_t active_experts() const { return spec_.top; }
   // Mapped [batch][top] routes are readable after completion. Inactive rows
   // have expert UINT32_MAX and zero weight.
   std::span<const ModelMoeRoute> routes() const;
 
  private:
+  ModelMoeScratch() = default;
+  [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, uint32_t);
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
@@ -59,23 +62,25 @@ struct ModelMoeScratch {
 
 class ModelMoeWeights {
  public:
-  ModelMoeWeights(VkDeviceContext&, ModelMoeSpec, ModelMoeInputs);
+  [[nodiscard]] static Result<ModelMoeWeights> create(VkDeviceContext&, ModelMoeSpec, ModelMoeInputs);
   // Input and output are [batch][hidden] FP32. Batched execution reads the
   // active count from std430 step word 1, or uses every row when step is null.
   // Only active output rows are written. Keep the buffers alive through the batch.
   // An optional uint32_t error word accumulates nonfinite route failures.
-  void record(KernelBatch&, const Buffer& input, const Buffer& output, ModelMoeScratch&,
+  [[nodiscard]] Status record(KernelBatch&, const Buffer& input, const Buffer& output, ModelMoeScratch&,
               const Buffer* step = nullptr, const Buffer* route_error = nullptr,
               const ModelMoeEpilogue* epilogue = nullptr, bool routing_ready = false) const;
-  ModelMoeRouting routing(ModelMoeScratch&, const Buffer* error) const;
+  [[nodiscard]] Result<ModelMoeRouting> routing(ModelMoeScratch&, const Buffer* error) const;
 
  private:
+  ModelMoeWeights() = default;
+  [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, ModelMoeInputs);
   struct Projection {
     std::array<Buffer, 4> buffers;
     uint32_t specialization = 0;
     size_t expert_bytes = 0;
 
-    void upload(VkDeviceContext&, std::span<const uint8_t>, uint32_t columns,
+    [[nodiscard]] Status upload(VkDeviceContext&, std::span<const uint8_t>, uint32_t columns,
                 size_t rows, uint32_t experts, bool q8, bool packed, bool gate);
     const Buffer& binding(size_t) const;
   };

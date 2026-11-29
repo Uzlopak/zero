@@ -8,7 +8,7 @@ namespace zero {
 class Buffer {
  public:
   Buffer() = default;
-  Buffer(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage);
+  [[nodiscard]] static Result<Buffer> create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage);
   ~Buffer();
   Buffer(const Buffer&) = delete; Buffer& operator=(const Buffer&) = delete;
   Buffer(Buffer&&) noexcept; Buffer& operator=(Buffer&&) noexcept;
@@ -17,14 +17,15 @@ class Buffer {
   VkDeviceSize size() const { return size_; }
   template<class T> T* data() const { return static_cast<T*>(mapped_); }
  private:
-  VkDeviceContext* ctx_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; void* mapped_{}; VkDeviceSize size_{};
+  void swap(Buffer&) noexcept;
+  VkDevice device_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; void* mapped_{}; VkDeviceSize size_{};
 };
-void evict_cache(VkDeviceContext& ctx, Buffer& buffer);
+[[nodiscard]] Status evict_cache(VkDeviceContext& ctx, Buffer& buffer);
 
 class HostImportedBuffer {
  public:
   HostImportedBuffer() = default;
-  HostImportedBuffer(VkDeviceContext& ctx, void* host_pointer, VkDeviceSize size);
+  [[nodiscard]] static Result<HostImportedBuffer> create(VkDeviceContext& ctx, void* host_pointer, VkDeviceSize size);
   ~HostImportedBuffer();
   HostImportedBuffer(const HostImportedBuffer&) = delete; HostImportedBuffer& operator=(const HostImportedBuffer&) = delete;
   HostImportedBuffer(HostImportedBuffer&&) noexcept; HostImportedBuffer& operator=(HostImportedBuffer&&) noexcept;
@@ -34,7 +35,10 @@ class HostImportedBuffer {
   bool imported() const { return imported_; }
   const std::string& fallback_reason() const { return fallback_reason_; }
  private:
-  VkDeviceContext* ctx_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; void* mapped_{};
+  [[nodiscard]] Status initialize(VkDeviceContext&, void*, VkDeviceSize);
+  void swap(HostImportedBuffer&) noexcept;
+  void release() noexcept;
+  VkDevice device_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; void* mapped_{};
   VkDeviceSize size_{}; VkDeviceSize min_alignment_{}; bool imported_{}; std::string fallback_reason_;
 };
 }

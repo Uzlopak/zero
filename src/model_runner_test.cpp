@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "model_runner.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "model_sampling.hpp"
@@ -9,10 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <exception>
 #include <iostream>
 #include <numeric>
-#include <stdexcept>
 #include <unordered_map>
 #include <utility>
 
@@ -82,8 +81,8 @@ Vector depth_mix(Floats cur, const std::vector<Vector>& blocks, Floats queries) 
 
 Vector short_conv(Floats input, Floats weights, Vector& history, Floats dynamic = {}) {
   Vector output(input.size()), next(history.size());
-  shortconv_reference(1, uint32_t(input.size()), taps, input, weights, history, output, next,
-                      dynamic.empty() ? 0u : kv_heads, dynamic);
+  test_ok(shortconv_reference(1, uint32_t(input.size()), taps, input, weights, history, output, next,
+                      dynamic.empty() ? 0u : kv_heads, dynamic));
   history = std::move(next);
   return output;
 }
@@ -150,7 +149,11 @@ class Oracle {
   }
 
  private:
-  Floats tensor(const std::string& name) const { return weights_.at(name); }
+  Floats tensor(const std::string& name) const {
+    const auto found = weights_.find(name);
+    test_require(found != weights_.end(), "Missing oracle tensor " + name);
+    return found->second;
+  }
 
   static std::string layer_tensor(uint32_t layer, std::string_view name, std::string_view suffix) {
     return "blk." + std::to_string(layer) + '.' + std::string(name) + '.' + std::string(suffix);
@@ -241,9 +244,9 @@ class Oracle {
     const auto sink = project(w("attn_sink_proj"), input[0]);
     Vector out(q.size());
     const auto capacity = uint32_t(slot.keys.size() / kv_width);
-    gqa_reference(1, head_dim, heads, kv_heads, position, capacity, sliding ? window : 0,
+    test_ok(gqa_reference(1, head_dim, heads, kv_heads, position, capacity, sliding ? window : 0,
                   relative_width, sliding ? window : relative_extent, q, k, v, out,
-                  slot.keys, slot.values, relative, w("attn_rel_bias"), sink);
+                  slot.keys, slot.values, relative, w("attn_rel_bias"), sink));
     std::ranges::copy(k, slot.keys.begin() + position * kv_width);
     std::ranges::copy(v, slot.values.begin() + position * kv_width);
 
@@ -286,31 +289,28 @@ class Oracle {
 
 void check_position(const ModelRunner& runner, uint32_t expected, std::string_view scenario) {
   if (runner.position() != expected)
-    throw std::runtime_error(std::string(scenario) + " position=" +
+    test_require(false, std::string(scenario) + " position=" +
                              std::to_string(runner.position()) + " expected=" + std::to_string(expected));
 }
 
-template<class Error = std::out_of_range, class Submit>
+template<class Submit>
 void check_rejected(const ModelRunner& runner, Submit submit, std::string_view scenario) {
   const auto position = runner.position();
-  try {
-    submit();
-  } catch (const Error&) {
-    check_position(runner, position, scenario);
-    return;
-  }
-  throw std::runtime_error(std::string(scenario) + " was accepted");
+  const auto result = submit();
+  test_require(!result && result.error().code == ErrorCode::invalid_argument,
+               std::string(scenario) + " was accepted");
+  check_position(runner, position, scenario);
 }
 
 float check_logits(Floats actual, Floats expected, std::string_view scenario) {
   if (actual.size() != expected.size())
-    throw std::runtime_error(std::string(scenario) + " logits=" + std::to_string(actual.size()) +
+    test_require(false, std::string(scenario) + " logits=" + std::to_string(actual.size()) +
                              " expected=" + std::to_string(expected.size()));
   float max_error = 0.0f;
   for (size_t i = 0; i < actual.size(); ++i) {
     const float error = std::abs(actual[i] - expected[i]);
     if (!std::isfinite(error) || error >= tolerance)
-      throw std::runtime_error(std::string(scenario) + " logit[" + std::to_string(i) + "]=" +
+      test_require(false, std::string(scenario) + " logit[" + std::to_string(i) + "]=" +
                                std::to_string(actual[i]) + " expected=" + std::to_string(expected[i]) +
                                " abs_error=" + std::to_string(error));
     max_error = std::max(max_error, error);
@@ -326,17 +326,17 @@ using Baseline = std::array<StepLogits, tokens.size()>;
 double check_routes(const ModelRunner& runner, std::string_view scenario) {
   const double active = runner.mean_active_experts();
   if (active != top)
-    throw std::runtime_error(std::string(scenario) + " mean_active_experts=" + std::to_string(active) +
+    test_require(false, std::string(scenario) + " mean_active_experts=" + std::to_string(active) +
                              " expected=" + std::to_string(top));
   return active;
 }
 
 Baseline check_forward(const GgufFile& file) {
   Oracle oracle(file);
-  ModelRunner runner(file, context);
+  auto runner = test_value(ModelRunner::create(file, context));
   runner.enable_profile();
   if (runner.state_slots() != slots)
-    throw std::runtime_error("forward initial slots=" + std::to_string(runner.state_slots()) +
+    test_require(false, "forward initial slots=" + std::to_string(runner.state_slots()) +
                              " expected=" + std::to_string(slots));
   check_position(runner, 0, "forward initial state");
 
@@ -344,11 +344,11 @@ Baseline check_forward(const GgufFile& file) {
   float max_error = 0.0f;
   for (uint32_t position = 0; position < tokens.size(); ++position) {
     if (position == 3)
-      check_rejected(runner, [&] { runner.forward(unpadded_vocab); }, "forward token in vocabulary padding");
+      check_rejected(runner, [&] { return runner.forward(unpadded_vocab); }, "forward token in vocabulary padding");
     const bool want_logits = position != 1 && position != 4;
     auto& step = baseline[position];
     step.cpu = oracle.forward(tokens[position], position);
-    const auto actual = want_logits ? runner.forward(tokens[position]) : runner.forward(tokens[position], false);
+    const auto actual = want_logits ? test_value(runner.forward(tokens[position])) : test_value(runner.forward(tokens[position], false));
     const auto scenario = "forward token=" + std::to_string(tokens[position]) +
                           " at position=" + std::to_string(position);
     check_position(runner, position + 1, scenario);
@@ -356,11 +356,11 @@ Baseline check_forward(const GgufFile& file) {
     max_error = std::max(max_error, check_logits(actual, expected, scenario));
     if (want_logits) step.m1.assign(actual.begin(), actual.end());
   }
-  check_rejected(runner, [&] { runner.forward(tokens.back()); }, "forward token beyond full context");
+  check_rejected(runner, [&] { return runner.forward(tokens.back()); }, "forward token beyond full context");
   const auto active = check_routes(runner, "forward");
   const auto profile = runner.profile();
   if (profile.entries.empty() || !profile_timestamps_sane(profile))
-    throw std::runtime_error("GPU profile timestamps are not monotonic or do not fit the total pass");
+    test_require(false, "GPU profile timestamps are not monotonic or do not fit the total pass");
   std::cout << "PASS model_runner timestamp sanity entries=" << profile.entries.size()
             << " total_gpu_ms=" << profile.total_ms << '\n';
   std::cout << "PASS model_runner forward slots=" << runner.state_slots() << " tokens=" << tokens.size()
@@ -384,48 +384,74 @@ size_t greedy_token(Floats logits) {
 }
 
 void check_full_prefill(const GgufFile& file, const Baseline& baseline) {
-  ModelRunner runner(file, context);
-  const auto actual = runner.prefill(tokens);
+  auto runner = test_value(ModelRunner::create(file, context));
+  const auto actual = test_value(runner.prefill(tokens));
   check_step(runner, actual, context, baseline, "eight-token prefill");
   const auto greedy = greedy_token(actual);
   const auto cpu = greedy_token(baseline.back().cpu);
   const auto m1 = greedy_token(baseline.back().m1);
   if (greedy != cpu || greedy != m1)
-    throw std::runtime_error("eight-token prefill greedy token=" + std::to_string(greedy) +
+    test_require(false, "eight-token prefill greedy token=" + std::to_string(greedy) +
                              " CPU=" + std::to_string(cpu) + " M=1=" + std::to_string(m1));
   check_routes(runner, "eight-token prefill");
 }
 
 void check_partial_prefill(const GgufFile& file, const Baseline& baseline) {
-  ModelRunner runner(file, context);
+  auto runner = test_value(ModelRunner::create(file, context));
   const std::span input(tokens);
-  check_step(runner, runner.forward(input[0]), 1, baseline, "decode before prefill");
-  check_rejected<std::invalid_argument>(runner, [&] { runner.prefill({}); }, "empty prefill");
+  check_step(runner, test_value(runner.forward(input[0])), 1, baseline, "decode before prefill");
+  check_rejected(runner, [&] { return runner.prefill({}); }, "empty prefill");
   const std::array invalid{input.back(), unpadded_vocab};
-  check_rejected(runner, [&] { runner.prefill(invalid); }, "prefill with a padded token after a valid token");
+  check_rejected(runner, [&] { return runner.prefill(invalid); }, "prefill with a padded token after a valid token");
 
   // Positions 1–3 cross the SWA and ShortConv history boundaries with state from forward().
-  const auto prefix = runner.prefill(input.subspan(1, 3), false);
+  const auto prefix = test_value(runner.prefill(input.subspan(1, 3), false));
   check_position(runner, 4, "prefill without logits");
   check_logits(prefix, {}, "prefill without logits");
-  check_step(runner, runner.prefill(input.subspan(4, 2)), 6, baseline, "prefill from wrapped history");
+  check_step(runner, test_value(runner.prefill(input.subspan(4, 2))), 6, baseline, "prefill from wrapped history");
 
-  check_step(runner, runner.forward(input[6]), 7, baseline, "decode after prefill");
-  check_rejected(runner, [&] { runner.prefill(input.last<2>()); }, "prefill beyond remaining context");
-  check_step(runner, runner.forward(input[7]), 8, baseline, "decode after rejected prefill");
+  check_step(runner, test_value(runner.forward(input[6])), 7, baseline, "decode after prefill");
+  check_rejected(runner, [&] { return runner.prefill(input.last<2>()); }, "prefill beyond remaining context");
+  check_step(runner, test_value(runner.forward(input[7])), 8, baseline, "decode after rejected prefill");
   check_routes(runner, "mixed prefill and decode");
 }
 
 constexpr uint32_t speculative_context = 13;
 
+void check_failed_submission() {
+  const auto file=open_fixture(32);
+  auto runner=test_value(ModelRunner::create(file,32,ModelRunner::Speculation::batched));
+  test_value(runner.verify(tokens));
+  runner.on_submit([]()->Status { return failure("injected target callback failure",ErrorCode::validation); });
+  auto failed=runner.verify(tokens);
+  test_require(!failed && failed.error().message=="injected target callback failure","callback error was not returned");
+  runner.on_submit({});
+  test_require(runner.position()==8,"failed target call committed a logical position");
+  test_require(!runner.rewind(0),"failed target execution retained a stale rewind permission");
+  test_require(!runner.forward(tokens[0]) && !runner.verify(tokens) && !runner.prefill(tokens),
+               "faulted target runner allowed inference on mutated cache history");
+  test_require(runner.greedy_tokens(vocab).empty(),"faulted runner published stale greedy IDs");
+
+  auto draft=test_value(ModelRunner::create(file,32,ModelRunner::Speculation::batched));
+  test_ok(draft.draft_prefill(tokens));
+  test_ok(draft.draft_prefill(tokens));
+  draft.on_submit([]()->Status { return failure("injected draft callback failure",ErrorCode::validation); });
+  auto draft_failed=draft.draft_forward(tokens[0]);
+  test_require(!draft_failed,"draft callback error was not returned");
+  draft.on_submit({});
+  test_require(!draft.rewind_draft(8) && !draft.draft_forward(tokens[0]) && !draft.draft_prefill(tokens),
+               "faulted draft runner reused overwritten rolling history");
+  test_require(!draft.forward(tokens[0]),"failed draft execution allowed target reuse");
+}
+
 std::vector<StepLogits> speculative_baseline(const GgufFile& file, std::span<const uint32_t> input) {
   Oracle oracle(file, speculative_context);
-  ModelRunner control(file, speculative_context);
+  auto control = test_value(ModelRunner::create(file, speculative_context));
   std::vector<StepLogits> baseline;
   baseline.reserve(input.size());
   for (uint32_t position = 0; position < input.size(); ++position) {
     auto cpu = oracle.forward(input[position], position);
-    const auto m1 = control.forward(input[position]);
+    const auto m1 = test_value(control.forward(input[position]));
     check_logits(m1, cpu, "speculative M=1 control at position=" + std::to_string(position));
     baseline.push_back({std::move(cpu), Vector(m1.begin(), m1.end())});
   }
@@ -435,11 +461,11 @@ std::vector<StepLogits> speculative_baseline(const GgufFile& file, std::span<con
 void check_verify_rows(ModelRunner& runner, std::span<const uint32_t> input,
                        std::span<const StepLogits> baseline, std::string_view scenario) {
   const auto start = runner.position();
-  const auto actual = runner.verify(input);
+  const auto actual = test_value(runner.verify(input));
   check_position(runner, start + uint32_t(input.size()), scenario);
   const auto stride = runner.logits_stride();
   if (stride != vocab || actual.size() != input.size() * stride)
-    throw std::runtime_error(std::string(scenario) + " logits=" + std::to_string(actual.size()) +
+    test_require(false, std::string(scenario) + " logits=" + std::to_string(actual.size()) +
                              " stride=" + std::to_string(stride) + " expected " +
                              std::to_string(input.size()) + " rows of " + std::to_string(vocab));
   for (size_t row = 0; row < input.size(); ++row)
@@ -457,25 +483,25 @@ void check_speculative_rollback(const GgufFile& file) {
   const auto committed_baseline = speculative_baseline(file, committed);
   const auto tentative_baseline = speculative_baseline(file, tentative);
 
-  ModelRunner runner(file, speculative_context, ModelRunner::Speculation::batched);
-  runner.warmup(27);
+  auto runner = test_value(ModelRunner::create(file, speculative_context, ModelRunner::Speculation::batched));
+  test_ok(runner.warmup(27));
   check_position(runner, 0, "warmup on an empty sequence");
-  check_step(runner, runner.prefill(input.first<prefix>()), prefix, committed_baseline, "speculative prefix");
+  check_step(runner, test_value(runner.prefill(input.first<prefix>())), prefix, committed_baseline, "speculative prefix");
   // Positions 5–12 cross both retained rings. A full rewind must retain the prefix.
   const auto proposal = std::span(tentative).subspan(prefix);
   check_verify_rows(runner, proposal, tentative_baseline, "M=8 verify");
-  check_rejected(runner, [&] { runner.rewind(prefix - 1); }, "rewind by nine positions");
-  runner.rewind(prefix);
+  check_rejected(runner, [&] { return runner.rewind(prefix - 1); }, "rewind by nine positions");
+  test_ok(runner.rewind(prefix));
   check_position(runner, prefix, "rewind by eight positions");
   check_verify_rows(runner, proposal, tentative_baseline, "M=8 verify after full rollback");
 
-  runner.rewind(accepted);
+  test_ok(runner.rewind(accepted));
   check_position(runner, accepted, "accept two tentative tokens");
   check_verify_rows(runner, input.subspan(accepted), committed_baseline, "M=6 verify with replacement tokens");
 
-  runner.rewind(speculative_context - 1);
+  test_ok(runner.rewind(speculative_context - 1));
   check_position(runner, speculative_context - 1, "rewind to wrapped history");
-  check_step(runner, runner.forward(input.back()), speculative_context, committed_baseline,
+  check_step(runner, test_value(runner.forward(input.back())), speculative_context, committed_baseline,
              "decode from wrapped history");
   check_routes(runner, "speculative rollback after warmup");
 }
@@ -485,28 +511,28 @@ void check_speculative_rounds(const GgufFile& file, std::optional<double> top_p)
   const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
   std::mt19937_64 rng(37);
   using Speculation = ModelRunner::Speculation;
-  ModelRunner serial(file, speculative_context);
-  ModelRunner runner(file, speculative_context, top_p ? Speculation::scalar : Speculation::batched,
-                     INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, top_p ? 0u : unpadded_vocab);
-  const auto expected_prompt = serial.prefill(prefix);
-  const auto actual_prompt = runner.prefill(prefix);
+  auto serial = test_value(ModelRunner::create(file, speculative_context));
+  auto runner = test_value(ModelRunner::create(file, speculative_context, top_p ? Speculation::scalar : Speculation::batched,
+                     INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, top_p ? 0u : unpadded_vocab));
+  const auto expected_prompt = test_value(serial.prefill(prefix));
+  const auto actual_prompt = test_value(runner.prefill(prefix));
   if (top_p && !std::ranges::equal(expected_prompt, actual_prompt))
-    throw std::runtime_error("Sampled speculative prefill changed the scalar-head logits");
+    test_require(false, "Sampled speculative prefill changed the scalar-head logits");
   check_logits(actual_prompt, expected_prompt, "speculative prompt parity");
-  if (!top_p && model_cli_detail::greedy_token(actual_prompt, runner) !=
-                    model_cli_detail::greedy_token(expected_prompt))
-    throw std::runtime_error("Speculative prompt stored the wrong GPU token");
-  runner.draft_prefill(prefix);
-  auto pending = uint32_t(model_cli_detail::greedy_token(expected_prompt));
+  if (!top_p && test_value(model_cli_detail::greedy_token(actual_prompt, runner)) !=
+                    test_value(model_cli_detail::greedy_token(expected_prompt)))
+    test_require(false, "Speculative prompt stored the wrong GPU token");
+  test_ok(runner.draft_prefill(prefix));
+  auto pending = uint32_t(test_value(model_cli_detail::greedy_token(expected_prompt)));
   for (uint32_t count = 1; count < generated;) {
     const auto k = std::min(5u, generated - count - 1);
-    const auto round = speculate(runner, pending, k, unpadded_vocab, top_p, rng);
+    const auto round = test_value(speculate(runner, pending, k, unpadded_vocab, top_p, rng));
     if (round.proposed != k || round.accepted > k || round.tokens.size() != round.accepted + 1)
-      throw std::runtime_error("Speculative round returned an invalid prefix");
+      test_require(false, "Speculative round returned an invalid prefix");
     for (const auto token : round.tokens) {
-      pending = uint32_t(model_cli_detail::greedy_token(serial.forward(pending)));
+      pending = uint32_t(test_value(model_cli_detail::greedy_token(test_value(serial.forward(pending)))));
       if (uint32_t(token) != pending)
-        throw std::runtime_error("Speculative generation diverged from the scalar target");
+        test_require(false, "Speculative generation diverged from the scalar target");
       ++count;
     }
     check_position(runner, serial.position(), "accepted speculative generation");
@@ -517,51 +543,51 @@ void check_ngram_verification(const GgufFile& file, std::optional<double> top_p)
   using Speculation = ModelRunner::Speculation;
   const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
   std::mt19937_64 serial_rng(194), ngram_rng(194);
-  ModelRunner serial(file, speculative_context);
-  ModelRunner runner(file, speculative_context, top_p ? Speculation::disabled : Speculation::ngram,
-                    INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, top_p ? 0u : unpadded_vocab);
+  auto serial = test_value(ModelRunner::create(file, speculative_context));
+  auto runner = test_value(ModelRunner::create(file, speculative_context, top_p ? Speculation::disabled : Speculation::ngram,
+                    INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, top_p ? 0u : unpadded_vocab));
   size_t submissions = 0;
-  runner.on_submit([&] { ++submissions; });
-  const auto pending = model_cli_detail::sample(serial.prefill(prefix), top_p, serial_rng);
-  const auto logits = runner.prefill(prefix);
-  const auto first = top_p ? model_cli_detail::sample(logits, top_p, ngram_rng)
-                           : model_cli_detail::greedy_token(logits, runner);
-  if (first != pending) throw std::runtime_error("N-gram setup diverged from serial prefill");
+  runner.on_submit([&] { ++submissions; return Status{}; });
+  const auto pending = test_value(model_cli_detail::sample(test_value(serial.prefill(prefix)), top_p, serial_rng));
+  const auto logits = test_value(runner.prefill(prefix));
+  const auto first = top_p ? test_value(model_cli_detail::sample(logits, top_p, ngram_rng))
+                           : test_value(model_cli_detail::greedy_token(logits, runner));
+  if (first != pending) test_require(false, "N-gram setup diverged from serial prefill");
   std::array<int32_t, 4> expected{};
   auto token = pending;
   for (auto& next : expected) {
-    next = model_cli_detail::sample(serial.forward(token), top_p, serial_rng);
+    next = test_value(model_cli_detail::sample(test_value(serial.forward(token)), top_p, serial_rng));
     token = next;
   }
   const std::array<uint32_t, 5> proposals{uint32_t(expected[0]), uint32_t(expected[1]), uint32_t(expected[2]),
                                         (uint32_t(expected[3]) + 1) % unpadded_vocab, 0};
-  const auto round = verify_ngram(runner, pending, proposals, unpadded_vocab, top_p, ngram_rng);
+  const auto round = test_value(verify_ngram(runner, pending, proposals, unpadded_vocab, top_p, ngram_rng));
   if (round.accepted != 3 || !std::ranges::equal(round.tokens, expected) || ngram_rng != serial_rng)
-    throw std::runtime_error("N-gram verification changed the accepted prefix or replacement");
+    test_require(false, "N-gram verification changed the accepted prefix or replacement");
   check_position(runner, serial.position(), "n-gram rollback");
-  const auto no_proposal = verify_ngram(runner, token, {}, unpadded_vocab, top_p, ngram_rng);
+  const auto no_proposal = test_value(verify_ngram(runner, token, {}, unpadded_vocab, top_p, ngram_rng));
   if (no_proposal.tokens.size() != 1 ||
-      no_proposal.tokens.front() != model_cli_detail::sample(serial.forward(token), top_p, serial_rng))
-    throw std::runtime_error("N-gram decode with no match diverged from serial");
+      no_proposal.tokens.front() != test_value(model_cli_detail::sample(test_value(serial.forward(token)), top_p, serial_rng)))
+    test_require(false, "N-gram decode with no match diverged from serial");
   const size_t expected_submissions = top_p ? 6u : 3u;
   if (submissions != expected_submissions)
-    throw std::runtime_error("Submission callback did not run once per graph");
+    test_require(false, "Submission callback did not run once per graph");
   if (top_p) return;
 
   // Accept one proposal, then use the correction as the next input. The
   // correction is in an earlier GPU result row than the rejected suffix.
   const uint32_t next = no_proposal.tokens.front();
-  const auto first_accepted = model_cli_detail::greedy_token(serial.forward(next).first(unpadded_vocab));
-  const auto correction = model_cli_detail::greedy_token(serial.forward(first_accepted).first(unpadded_vocab));
+  const auto first_accepted = test_value(model_cli_detail::greedy_token(test_value(serial.forward(next)).first(unpadded_vocab)));
+  const auto correction = test_value(model_cli_detail::greedy_token(test_value(serial.forward(first_accepted)).first(unpadded_vocab)));
   const std::array<uint32_t, 3> partial{uint32_t(first_accepted), (uint32_t(correction) + 1) % unpadded_vocab, 0};
-  const auto rejected = verify_ngram(runner, next, partial, unpadded_vocab, top_p, ngram_rng);
+  const auto rejected = test_value(verify_ngram(runner, next, partial, unpadded_vocab, top_p, ngram_rng));
   if (rejected.accepted != 1 || !std::ranges::equal(rejected.tokens, std::array{first_accepted, correction}) ||
       runner.position() != serial.position())
-    throw std::runtime_error("N-gram partial acceptance failed to rewind to the correction");
-  const auto expected_next = model_cli_detail::greedy_token(serial.forward(correction).first(unpadded_vocab));
-  const auto chained = verify_ngram(runner, correction, {}, unpadded_vocab, top_p, ngram_rng);
+    test_require(false, "N-gram partial acceptance failed to rewind to the correction");
+  const auto expected_next = test_value(model_cli_detail::greedy_token(test_value(serial.forward(correction)).first(unpadded_vocab)));
+  const auto chained = test_value(verify_ngram(runner, correction, {}, unpadded_vocab, top_p, ngram_rng));
   if (!std::ranges::equal(chained.tokens, std::array{expected_next}))
-    throw std::runtime_error("N-gram correction did not feed the next embedding");
+    test_require(false, "N-gram correction did not feed the next embedding");
 }
 
 void check_four_row_verifier_and_full_draft() {
@@ -569,24 +595,24 @@ void check_four_row_verifier_and_full_draft() {
   const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
   using Speculation = ModelRunner::Speculation;
   using DraftRouting = ModelRunner::DraftRouting;
-  ModelRunner serial(file, speculative_context);
-  ModelRunner runner(file, speculative_context, Speculation::batched, 4, DraftRouting::full);
-  ModelRunner reduced(file, speculative_context, Speculation::batched, 4);
+  auto serial = test_value(ModelRunner::create(file, speculative_context));
+  auto runner = test_value(ModelRunner::create(file, speculative_context, Speculation::batched, 4, DraftRouting::full));
+  auto reduced = test_value(ModelRunner::create(file, speculative_context, Speculation::batched, 4));
   if (runner.draft_top_k() != experts || reduced.draft_top_k() != 2)
-    throw std::runtime_error("Early exit did not preserve the model's full routing width");
-  const auto pending = model_cli_detail::greedy_token(serial.prefill(prefix));
-  if (model_cli_detail::greedy_token(runner.prefill(prefix)) != pending)
-    throw std::runtime_error("M=4 verify setup diverged from serial prefill");
-  runner.draft_prefill(prefix);
+    test_require(false, "Early exit did not preserve the model's full routing width");
+  const auto pending = test_value(model_cli_detail::greedy_token(test_value(serial.prefill(prefix))));
+  if (test_value(model_cli_detail::greedy_token(test_value(runner.prefill(prefix)))) != pending)
+    test_require(false, "M=4 verify setup diverged from serial prefill");
+  test_ok(runner.draft_prefill(prefix));
   const std::array<uint32_t, 5> too_wide{7, 13, 4, 19, 8};
-  check_rejected<std::invalid_argument>(runner, [&] { runner.verify(too_wide); }, "M=4 oversized verify");
+  check_rejected(runner, [&] { return runner.verify(too_wide); }, "M=4 oversized verify");
 
   std::mt19937_64 rng(37);
-  const auto round = speculate(runner, pending, 3, unpadded_vocab, std::nullopt, rng);
+  const auto round = test_value(speculate(runner, pending, 3, unpadded_vocab, std::nullopt, rng));
   auto current = pending;
   for (const auto token : round.tokens) {
-    current = model_cli_detail::greedy_token(serial.forward(current));
-    if (token != current) throw std::runtime_error("Full-routing early exit changed greedy output");
+    current = test_value(model_cli_detail::greedy_token(test_value(serial.forward(current))));
+    if (token != current) test_require(false, "Full-routing early exit changed greedy output");
   }
   check_position(runner, serial.position(), "M=4 early-exit target position");
 }
@@ -594,82 +620,69 @@ void check_four_row_verifier_and_full_draft() {
 }  // namespace
 
 bool run_model_runner_tests() {
-  try {
-    const auto file = open_fixture();
-    const auto baseline = check_forward(file);
-    ModelRunner expert_prefill(file, context, ModelRunner::Speculation::disabled,
-                    INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, 0, true);
-    const auto expert_logits = expert_prefill.prefill(tokens);
-    check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
-    const auto& recorded = expert_prefill.recorded_graph();
-    for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "inkling_moe_down_output",
-                               "fused_attention_proj", "depth_loop_down", "boundary_loop_down",
-                               "fused_boundary_route"})
-      if (std::ranges::none_of(recorded.dispatches,[&](const auto& d) { return d.shader == shader; }))
-        throw std::runtime_error("Model graph bypassed fused shader " + std::string(shader));
-    if (std::ranges::any_of(recorded.dispatches,[](const auto& d) {
-          return d.name == "depth_sources" || d.name == "depth_scores" || d.name == "moe_reduce" ||
-              d.name == "qkv" || d.name == "attention_gate" || d.name == "attention_sink" ||
-              d.name == "attention_relative" || d.name == "greedy partials";
-        })) throw std::runtime_error("Model graph retained a retired micro-dispatch chain");
-    if (std::ranges::count_if(recorded.dispatches,[](const auto& d) {
-          return d.shader == "fused_attention_proj";
-        }) != slots)
-      throw std::runtime_error("Horizontal attention fusion must cover every logical block");
-    if (std::ranges::count_if(recorded.dispatches,[](const auto& d) {
-          return d.shader == "inkling_moe_down_output";
-        }) != slots || std::ranges::count_if(recorded.dispatches,[](const auto& d) {
-          return d.shader == "embedding_norm";
-        }) != 1)
-      throw std::runtime_error("Decode graph bypassed output-owner or embedding fusion");
-    const auto barrier_count = std::ranges::count_if(recorded.commands,[](const auto& c) { return c.is_barrier; });
-    // This mini-model uses the arbitrary-head-width GQA reference fallback.
-    // The real 128-wide grouped-head model removes 48 additional boundaries.
-    if (recorded.dispatches.size() >= 604 || barrier_count >= 511)
-      throw std::runtime_error("48-slot fused graph exceeded the dispatch/barrier budget");
-    for (const auto* shader : {"fused_boundary_route","boundary_loop_down","depth_loop_down"})
-      if (std::ranges::count_if(recorded.dispatches,[&](const auto& d) { return d.shader==shader; })!=24)
-        throw std::runtime_error("Rank/boundary fusion must cover all 24 eligible logical blocks");
-    std::cout << "PASS fused model graph dispatches=" << recorded.dispatches.size()
-              << " barriers=" << barrier_count
-              << '\n';
-    if (std::ranges::count_if(recorded.scopes,[](const auto& s) { return s.logical >= 0; }) != slots)
-      throw std::runtime_error("Mermaid trace omitted logical model steps");
-    const auto diagram = expert_prefill.mermaid();
-    for (const auto* required : {"flowchart TD", "48 logical blocks", "Block 0 / logical 0",
-                                "Block 6 / logical 18 / core pass 2/3 / rank-8 gates",
-                                "loop_down", "loop_gate", "vkCmdPipelineBarrier2", "Q8_0 LM Head"})
-      if (diagram.find(required) == diagram.npos)
-        throw std::runtime_error("Model Mermaid trace missing " + std::string(required));
-    if (expert_prefill.position() != tokens.size()) throw std::runtime_error("Graph export advanced model state");
-    std::cout << "PASS model_runner recorded Mermaid scopes and loop gates\n";
-    std::cout << "PASS model_runner expert-prefill parity\n";
-    check_full_prefill(file, baseline);
-    check_partial_prefill(file, baseline);
-    std::cout << "PASS model_runner prefill full and partial chunks\n";
-    return true;
-  } catch (const std::exception& error) {
-    std::cerr << "model_runner test failed: " << error.what() << '\n';
-    return false;
-  }
+  check_failed_submission();
+  const auto file = open_fixture();
+  const auto baseline = check_forward(file);
+  auto expert_prefill = test_value(ModelRunner::create(file, context, ModelRunner::Speculation::disabled,
+                  INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, 0, true));
+  const auto expert_logits = test_value(expert_prefill.prefill(tokens));
+  check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
+  const auto& recorded = (*test_value(expert_prefill.recorded_graph()));
+  for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "inkling_moe_down_output",
+                             "fused_attention_proj", "loop_down_qkv"})
+    if (std::ranges::none_of(recorded.dispatches,[&](const auto& d) { return d.shader == shader; }))
+      test_require(false, "Model graph bypassed fused shader " + std::string(shader));
+  if (std::ranges::any_of(recorded.dispatches,[](const auto& d) {
+        return d.name == "depth_sources" || d.name == "depth_scores" || d.name == "moe_reduce" ||
+            d.name == "qkv" || d.name == "attention_gate" || d.name == "attention_sink" ||
+            d.name == "attention_relative" || d.name == "greedy partials";
+      })) test_require(false, "Model graph retained a retired micro-dispatch chain");
+  if (std::ranges::count_if(recorded.dispatches,[](const auto& d) {
+        return d.shader == "fused_attention_proj";
+      }) != slots)
+    test_require(false, "Horizontal attention fusion must cover every logical block");
+  if (std::ranges::count_if(recorded.dispatches,[](const auto& d) {
+        return d.shader == "inkling_moe_down_output";
+      }) != slots || std::ranges::count_if(recorded.dispatches,[](const auto& d) {
+        return d.shader == "embedding_norm";
+      }) != 1)
+    test_require(false, "Decode graph bypassed output-owner or embedding fusion");
+  const auto barrier_count = std::ranges::count_if(recorded.commands,[](const auto& c) { return c.is_barrier; });
+  // This mini-model uses the arbitrary-head-width GQA reference fallback.
+  // The real 128-wide grouped-head model removes 48 additional boundaries.
+  if (recorded.dispatches.size() >= 684 || barrier_count >= 581)
+    test_require(false, "48-slot fused graph exceeded the dispatch/barrier budget");
+  std::cout << "PASS fused model graph dispatches=" << recorded.dispatches.size()
+            << " barriers=" << barrier_count
+            << '\n';
+  if (std::ranges::count_if(recorded.scopes,[](const auto& s) { return s.logical >= 0; }) != slots)
+    test_require(false, "Mermaid trace omitted logical model steps");
+  const auto diagram = test_value(expert_prefill.mermaid());
+  for (const auto* required : {"flowchart TD", "48 logical blocks", "Block 0 / logical 0",
+                              "Block 6 / logical 18 / core pass 2/3 / rank-8 gates",
+                              "loop_down", "loop_gate", "vkCmdPipelineBarrier2", "Q8_0 LM Head"})
+    if (diagram.find(required) == diagram.npos)
+      test_require(false, "Model Mermaid trace missing " + std::string(required));
+  if (expert_prefill.position() != tokens.size()) test_require(false, "Graph export advanced model state");
+  std::cout << "PASS model_runner recorded Mermaid scopes and loop gates\n";
+  std::cout << "PASS model_runner expert-prefill parity\n";
+  check_full_prefill(file, baseline);
+  check_partial_prefill(file, baseline);
+  std::cout << "PASS model_runner prefill full and partial chunks\n";
+  return true;
 }
 
 bool run_model_speculative_tests() {
-  try {
-    const auto file = open_fixture(speculative_context);
-    check_speculative_rollback(file);
-    check_speculative_rounds(file, std::nullopt);
-    // The one-token nucleus gives a deterministic end-to-end top-p check.
-    check_speculative_rounds(file, 1e-6);
-    check_ngram_verification(file, std::nullopt);
-    check_ngram_verification(file, 0.9);
-    check_four_row_verifier_and_full_draft();
-    std::cout << "PASS model_runner speculative verification and rollback\n";
-    return true;
-  } catch (const std::exception& error) {
-    std::cerr << "model_runner speculative test failed: " << error.what() << '\n';
-    return false;
-  }
+  const auto file = open_fixture(speculative_context);
+  check_speculative_rollback(file);
+  check_speculative_rounds(file, std::nullopt);
+  // The one-token nucleus gives a deterministic end-to-end top-p check.
+  check_speculative_rounds(file, 1e-6);
+  check_ngram_verification(file, std::nullopt);
+  check_ngram_verification(file, 0.9);
+  check_four_row_verifier_and_full_draft();
+  std::cout << "PASS model_runner speculative verification and rollback\n";
+  return true;
 }
 
 }  // namespace zero

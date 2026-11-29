@@ -1,10 +1,10 @@
+#include "test_support.hpp"
 #include "non_moe_gpu.hpp"
 #include "specialization_ids.hpp"
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <iostream>
-#include <stdexcept>
 #include <vector>
 
 namespace zero {
@@ -13,21 +13,21 @@ constexpr float sentinel = -713.25f;
 Buffer values(VkDeviceContext& ctx, size_t count, uint32_t seed) {
   std::vector<float> x(count);
   for (size_t i = 0; i < count; ++i) x[i] = (int((i * 17 + seed) % 53) - 26) * 0.015625f;
-  return kernel_upload<float>(ctx, x);
+  return test_value(kernel_upload<float>(ctx, x));
 }
 Buffer blank(VkDeviceContext& ctx, size_t count) {
-  return kernel_upload<float>(ctx, std::vector<float>(count, sentinel));
+  return test_value(kernel_upload<float>(ctx, std::vector<float>(count, sentinel)));
 }
 void exact(const Buffer& a, const Buffer& b, const char* what) {
   if (a.size() != b.size() || std::memcmp(a.mapped(), b.mapped(), a.size()))
-    throw std::runtime_error(what);
+    test_require(false, what);
 }
 void budget(const KernelBatch& batch) {
   for (const auto& measurement : batch.measurements()) {
     if (measurement.name.find("fused") == std::string::npos) continue;
     const auto& d = measurement.diagnostics;
     if (d.register_spill_stats && (d.registers > 64 || d.spills || d.fills))
-      throw std::runtime_error("fused output exceeds register/spill budget");
+      test_require(false, "fused output exceeds register/spill budget");
   }
 }
 
@@ -44,22 +44,22 @@ void attention(VkDeviceContext& ctx, uint32_t m, uint32_t capacity, bool gate, b
   auto merged = blank(ctx, m * heads * width);
   auto scratch = blank(ctx, size_t(m) * heads * chunks * INKLING_GQA_PARTIAL_STRIDE);
   auto fscratch = blank(ctx, size_t(m) * heads * chunks * INKLING_GQA_PARTIAL_STRIDE);
-  auto step = kernel_upload<uint32_t>(ctx, std::array<uint32_t, 132>{});
-  auto params = kernel_upload<uint32_t>(ctx, std::array{0u,capacity,window,rel,extent,chunks});
-  KernelBatch reference(ctx), candidate(ctx);
-  reference.add("reference partials", "shortconv_gqa", {m,width,heads,kv,13}, {kv,m,chunks},
-    {{0,q},{1,k},{2,v},{4,ck},{5,cv},{6,r},{7,b},{9,scratch,true},{10,step},{11,params}});
-  reference.add("reference merge", "shortconv_gqa", {m,width,heads,kv,14}, {heads,m,1},
-    {{3,gate ? merged : expected,true},{8,sink},{9,scratch},{10,step},{11,params}});
-  reference.add("reference append", "shortconv_gqa", {m,width,heads,kv,12}, {2,m,1},
-    {{1,k},{2,v},{4,ck,true},{5,cv,true},{10,step},{11,params}});
-  if (gate) reference.add("reference gate", "block_ops", {1,m*heads*width,1,1,2},
-    {(m*heads*width+127)/128,1,1}, {{0,merged},{1,g},{3,expected,true}});
-  candidate.add("producer", "shortconv_gqa", {m,width,heads,kv,13}, {kv,m,chunks},
-    {{0,q},{1,k},{2,v},{4,fk},{5,fv},{6,r},{7,b},{9,fscratch,true},{10,step},{11,params}});
-  candidate.add("fused gqa", "fused_gqa_output", {m,width,heads,kv,gate ? 1u : 0u}, {heads,m,1},
+  auto step = test_value(kernel_upload<uint32_t>(ctx, std::array<uint32_t, 132>{}));
+  auto params = test_value(kernel_upload<uint32_t>(ctx, std::array{0u,capacity,window,rel,extent,chunks}));
+  auto reference = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx));
+  test_ok(reference.add("reference partials", "shortconv_gqa", {m,width,heads,kv,13}, {kv,m,chunks},
+    {{0,q},{1,k},{2,v},{4,ck},{5,cv},{6,r},{7,b},{9,scratch,true},{10,step},{11,params}}));
+  test_ok(reference.add("reference merge", "shortconv_gqa", {m,width,heads,kv,14}, {heads,m,1},
+    {{3,gate ? merged : expected,true},{8,sink},{9,scratch},{10,step},{11,params}}));
+  test_ok(reference.add("reference append", "shortconv_gqa", {m,width,heads,kv,12}, {2,m,1},
+    {{1,k},{2,v},{4,ck,true},{5,cv,true},{10,step},{11,params}}));
+  if (gate) test_ok(reference.add("reference gate", "block_ops", {1,m*heads*width,1,1,2},
+    {(m*heads*width+127)/128,1,1}, {{0,merged},{1,g},{3,expected,true}}));
+  test_ok(candidate.add("producer", "shortconv_gqa", {m,width,heads,kv,13}, {kv,m,chunks},
+    {{0,q},{1,k},{2,v},{4,fk},{5,fv},{6,r},{7,b},{9,fscratch,true},{10,step},{11,params}}));
+  test_ok(candidate.add("fused gqa", "fused_gqa_output", {m,width,heads,kv,gate ? 1u : 0u}, {heads,m,1},
     {{1,k},{2,v},{3,y,true},{4,fk,true},{5,fv,true},{8,sink},{9,fscratch},
-     {10,step},{11,params},{12,g}});
+     {10,step},{11,params},{12,g}}));
   // Forward, wrap, partial batch and cursor-only rollback. Extra ring frames
   // retain all history needed when the accepted prefix is shorter than M.
   const uint32_t active = partial_batch && m > 1 ? m - 1 : m;
@@ -74,16 +74,16 @@ void attention(VkDeviceContext& ctx, uint32_t m, uint32_t capacity, bool gate, b
       cpu_keys[((past+t)%capacity)*kv*width+c] = k.data<float>()[t*kv*width+c];
       cpu_values[((past+t)%capacity)*kv*width+c] = v.data<float>()[t*kv*width+c];
     }
-    reference.run();
-    candidate.run();
+    test_ok(reference.run());
+    test_ok(candidate.run());
     if (std::memcmp(fk.mapped(),cpu_keys.data(),fk.size()) ||
         std::memcmp(fv.mapped(),cpu_values.data(),fv.size()))
-      throw std::runtime_error("fused GQA CPU ring mismatch");
+      test_require(false, "fused GQA CPU ring mismatch");
     // The old block gate has no active mask; compare its active prefix only.
     if (std::memcmp(y.mapped(), expected.mapped(), size_t(active)*heads*width*sizeof(float)))
-      throw std::runtime_error("fused GQA differs from old merge/gate");
+      test_require(false, "fused GQA differs from old merge/gate");
     for (size_t i = size_t(active)*heads*width; i < size_t(m)*heads*width; ++i)
-      if (y.data<float>()[i] != sentinel) throw std::runtime_error("GQA inactive output changed");
+      if (y.data<float>()[i] != sentinel) test_require(false, "GQA inactive output changed");
     exact(ck,fk,"fused GQA key ring mismatch");
     exact(cv,fv,"fused GQA value ring mismatch");
   }
@@ -91,7 +91,7 @@ void attention(VkDeviceContext& ctx, uint32_t m, uint32_t capacity, bool gate, b
   // complete values, relative bias, causal mask and the zero-value sink.
   step.data<uint32_t>()[0] = 0;
   step.data<uint32_t>()[1] = active;
-  candidate.run();
+  test_ok(candidate.run());
   for (uint32_t t = 0; t < active; ++t) for (uint32_t h = 0; h < heads; ++h) {
     std::vector<double> weights(std::min(t+1,window ? std::min(capacity,window) : capacity));
     double den = std::exp(double(sink.data<float>()[t*heads+h]));
@@ -113,19 +113,19 @@ void attention(VkDeviceContext& ctx, uint32_t m, uint32_t capacity, bool gate, b
       double result = num/den;
       if (gate) result /= 1+std::exp(-double(g.data<float>()[i]));
       if (std::abs(y.data<float>()[i]-result) > 2e-6)
-        throw std::runtime_error("fused GQA CPU reference mismatch");
+        test_require(false, "fused GQA CPU reference mismatch");
     }
   }
   step.data<uint32_t>()[1] = 0;
   std::fill_n(y.data<float>(),m*heads*width,sentinel);
   std::vector<float> saved_keys(fk.data<float>(),fk.data<float>()+capacity*kv*width);
   std::vector<float> saved_values(fv.data<float>(),fv.data<float>()+capacity*kv*width);
-  candidate.run();
+  test_ok(candidate.run());
   for (size_t i = 0; i < size_t(m)*heads*width; ++i)
-    if (y.data<float>()[i] != sentinel) throw std::runtime_error("GQA empty batch wrote output");
+    if (y.data<float>()[i] != sentinel) test_require(false, "GQA empty batch wrote output");
   if (std::memcmp(fk.mapped(),saved_keys.data(),fk.size()) ||
       std::memcmp(fv.mapped(),saved_values.data(),fv.size()))
-    throw std::runtime_error("GQA empty batch changed ring");
+    test_require(false, "GQA empty batch changed ring");
   budget(candidate);
 }
 
@@ -142,18 +142,18 @@ void moe(VkDeviceContext& ctx, uint32_t m, bool partial_batch) {
     partial.data<float>()[(t*top+1)*hidden+c] = 0.001f;
     partial.data<float>()[(t*top+2)*hidden+c] = -65536.0f;
   }
-  auto step = kernel_upload<uint32_t>(ctx, std::array<uint32_t,132>{});
-  auto params = kernel_upload<uint32_t>(ctx, std::array<uint32_t,6>{});
-  KernelBatch old(ctx), fused(ctx);
-  old.add("reference reduction", "inkling_moe_reduce", {m,hidden,1,1,0}, {(hidden+127)/128,m,1},
-    {{5,partial},{7,reduced,true},{10,step}});
-  old.add("reference conv", m == 64 ? "shortconv_gqa_expert_prefill" : "shortconv_gqa",
+  auto step = test_value(kernel_upload<uint32_t>(ctx, std::array<uint32_t,132>{}));
+  auto params = test_value(kernel_upload<uint32_t>(ctx, std::array<uint32_t,6>{}));
+  auto old = test_value(KernelBatch::create(ctx)), fused = test_value(KernelBatch::create(ctx));
+  test_ok(old.add("reference reduction", "inkling_moe_reduce", {m,hidden,1,1,0}, {(hidden+127)/128,m,1},
+    {{5,partial},{7,reduced,true},{10,step}}));
+  test_ok(old.add("reference conv", m == 64 ? "shortconv_gqa_expert_prefill" : "shortconv_gqa",
     {m,hidden,taps,1,16}, {(hidden+127)/128,1,1},
-    {{0,reduced},{1,weights},{3,conv,true},{4,oldstate,true},{10,step},{11,params}});
-  old.add("reference residual", "block_ops", {1,m*hidden,1,1,6}, {(m*hidden+127)/128,1,1},
-    {{0,conv},{1,residual},{3,expected,true}});
-  fused.add("fused moe", "fused_moe_output", {m,hidden,taps,frames,0}, {(hidden+127)/128,1,1},
-    {{1,weights},{4,state,true},{5,partial},{6,residual},{7,out,true},{10,step}});
+    {{0,reduced},{1,weights},{3,conv,true},{4,oldstate,true},{10,step},{11,params}}));
+  test_ok(old.add("reference residual", "block_ops", {1,m*hidden,1,1,6}, {(m*hidden+127)/128,1,1},
+    {{0,conv},{1,residual},{3,expected,true}}));
+  test_ok(fused.add("fused moe", "fused_moe_output", {m,hidden,taps,frames,0}, {(hidden+127)/128,1,1},
+    {{1,weights},{4,state,true},{5,partial},{6,residual},{7,out,true},{10,step}}));
   const uint32_t active = partial_batch && m > 1 ? m-1 : m;
   for (const uint32_t past : {0u,frames-1,frames+active,frames+1}) {
     step.data<uint32_t>()[0] = past;
@@ -177,32 +177,32 @@ void moe(VkDeviceContext& ctx, uint32_t m, bool partial_batch) {
       cpu[t*hidden+c] = scaled+residual.data<float>()[t*hidden+c];
     }
     std::fill_n(out.data<float>(),m*hidden,sentinel);
-    old.run();
-    fused.run();
+    test_ok(old.run());
+    test_ok(fused.run());
     if (std::memcmp(out.mapped(),expected.mapped(),size_t(active)*hidden*sizeof(float)))
-      throw std::runtime_error("fused MoE differs from old reduction/conv/residual");
-    require_kernel_accuracy("fused MoE CPU",kernel_max_error({out.data<float>(),cpu.size()},cpu),2e-6f);
+      test_require(false, "fused MoE differs from old reduction/conv/residual");
+    test_ok(require_kernel_accuracy("fused MoE CPU",test_value(kernel_max_error({out.data<float>(),cpu.size()},cpu)),2e-6f));
     for (size_t i = size_t(active)*hidden; i < size_t(m)*hidden; ++i)
-      if (out.data<float>()[i] != sentinel) throw std::runtime_error("MoE inactive output changed");
+      if (out.data<float>()[i] != sentinel) test_require(false, "MoE inactive output changed");
     exact(state,oldstate,"fused MoE state mismatch");
     for (uint32_t t = 0; t < active; ++t) for (uint32_t c = 0; c < hidden; ++c)
       cpu_state[((past+t)%frames)*hidden+c] = reduce(t,c);
     if (std::memcmp(state.mapped(),cpu_state.data(),state.size()))
-      throw std::runtime_error("fused MoE CPU state mismatch");
+      test_require(false, "fused MoE CPU state mismatch");
   }
   step.data<uint32_t>()[1] = 0;
   std::fill_n(out.data<float>(),m*hidden,sentinel);
   std::vector<float> saved(state.data<float>(),state.data<float>()+frames*hidden);
-  fused.run();
+  test_ok(fused.run());
   for (size_t i = 0; i < size_t(m)*hidden; ++i)
-    if (out.data<float>()[i] != sentinel) throw std::runtime_error("MoE empty batch wrote output");
+    if (out.data<float>()[i] != sentinel) test_require(false, "MoE empty batch wrote output");
   if (std::memcmp(state.mapped(),saved.data(),state.size()))
-    throw std::runtime_error("MoE empty batch changed ring");
+    test_require(false, "MoE empty batch changed ring");
   budget(fused);
 }
 }
 bool run_fused_output_tests() {
-  VkDeviceContext ctx;
+  auto ctx = test_value(VkDeviceContext::create());
   for (uint32_t m : {1u,4u,8u,64u}) {
     for (bool partial_batch : {false,true}) {
       attention(ctx,m,137,false,partial_batch);

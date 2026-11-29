@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <stdexcept>
 #include <string>
 
 namespace zero {
@@ -171,10 +170,10 @@ size_t inkling_end(std::string_view text, size_t pos, Rune first) {
 
 }  // namespace
 
-std::vector<std::string_view> tokenizer_pretokenize(std::string_view text, std::string_view pre) {
+Result<std::vector<std::string_view>> tokenizer_pretokenize(std::string_view text, std::string_view pre) {
   const bool inkling = pre == "inkling2";
   if (!inkling && !pre.empty() && pre != "gpt2" && pre != "gpt-2" && pre != "default")
-    throw std::invalid_argument("unsupported BPE pre-tokenizer: " + std::string(pre));
+    return failure("unsupported BPE pre-tokenizer: " + std::string(pre),ErrorCode::unsupported);
   std::vector<std::string_view> pieces;
   for (size_t pos = 0; pos < text.size();) {
     const Rune first = read(text, pos);

@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "model_gpu.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "specialization_ids.hpp"
@@ -5,7 +6,6 @@
 #include <bit>
 #include <cmath>
 #include <iostream>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -59,34 +59,34 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
   const auto gain = fixture(size_t(h)*r,17,0.04f), forget = fixture(size_t(h)*r,23,0.05f);
   auto weight = fixture(h,29);
   for (auto& v : weight) v += 0.75f;
-  const auto xb = kernel_upload<float>(ctx,x), mb = kernel_upload<float>(ctx,messages);
-  const auto db = kernel_upload<float>(ctx,down), gb = kernel_upload<float>(ctx,gain);
-  const auto fb = kernel_upload<float>(ctx,forget), wb = kernel_upload<float>(ctx,weight);
-  const auto step = kernel_upload<uint32_t>(ctx,std::array<uint32_t,4>{19,m});
-  const auto params = kernel_upload<float>(ctx,std::array{cfg.epsilon,0.0f,1.0f,0.0f});
+  const auto xb = test_value(kernel_upload<float>(ctx,x)), mb = test_value(kernel_upload<float>(ctx,messages));
+  const auto db = test_value(kernel_upload<float>(ctx,down)), gb = test_value(kernel_upload<float>(ctx,gain));
+  const auto fb = test_value(kernel_upload<float>(ctx,forget)), wb = test_value(kernel_upload<float>(ctx,weight));
+  const auto step = test_value(kernel_upload<uint32_t>(ctx,std::array<uint32_t,4>{19,m}));
+  const auto params = test_value(kernel_upload<float>(ctx,std::array{cfg.epsilon,0.0f,1.0f,0.0f}));
   const ModelMatrix dm{&db,nullptr,2*h,r,GgufType::F32}, gm{&gb,nullptr,r,h,GgufType::F32};
   const ModelMatrix fm{&fb,nullptr,r,h,GgufType::F32}, wm{&wb,nullptr,h,1,GgufType::F32};
   constexpr size_t guards = 16;
   constexpr float canary = -32768.0f;
   for (uint32_t branch = 0; branch < 4; ++branch) {
     const size_t count = size_t(m)*h;
-    const auto rank = kernel_buffer(ctx,(size_t(m)*r+guards)*sizeof(float));
-    const auto blend = kernel_buffer(ctx,(count+guards)*sizeof(float));
-    const auto old = kernel_buffer(ctx,(count+guards)*sizeof(float));
-    const auto fused = kernel_buffer(ctx,(count+guards)*sizeof(float));
-    KernelBatch baseline(ctx), candidate(ctx), production(ctx);
-    baseline.add("reference down","loop_down",{m,h,r,branch+1,0},{r,m,1},
-                 {{0,xb},{1,mb},{2,db},{3,rank,true}});
-    baseline.add("reference blend","loop_gate",{m,h,r,branch+1,1},{(h+7)/8,m,1},
-                 {{0,rank},{1,gb},{2,fb},{3,xb},{4,mb},{5,blend,true}});
-    baseline.add("reference weighted RMS","block_ops",{m,h,1,1,0},{m,1,1},
-                 {{0,blend},{1,wb},{2,params},{3,old,true}});
-    candidate.add("fused blend RMS","fused_loop_norm",{m,h,r,branch+1,0},{m,1,1},
-                  {{0,rank},{1,gb},{2,fb},{3,xb},{4,mb},{5,fused,true},{6,wb},{7,params}});
-    ModelGpu gpu(ctx,production,cfg,step,m);
-    const auto& result = gpu.control_norm(xb,mb,branch,dm,gm,fm,wm);
+    const auto rank = test_value(kernel_buffer(ctx,(size_t(m)*r+guards)*sizeof(float)));
+    const auto blend = test_value(kernel_buffer(ctx,(count+guards)*sizeof(float)));
+    const auto old = test_value(kernel_buffer(ctx,(count+guards)*sizeof(float)));
+    const auto fused = test_value(kernel_buffer(ctx,(count+guards)*sizeof(float)));
+    auto baseline = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx)), production = test_value(KernelBatch::create(ctx));
+    test_ok(baseline.add("reference down","loop_down",{m,h,r,branch+1,0},{r,m,1},
+                 {{0,xb},{1,mb},{2,db},{3,rank,true}}));
+    test_ok(baseline.add("reference blend","loop_gate",{m,h,r,branch+1,1},{(h+7)/8,m,1},
+                 {{0,rank},{1,gb},{2,fb},{3,xb},{4,mb},{5,blend,true}}));
+    test_ok(baseline.add("reference weighted RMS","block_ops",{m,h,1,1,0},{m,1,1},
+                 {{0,blend},{1,wb},{2,params},{3,old,true}}));
+    test_ok(candidate.add("fused blend RMS","fused_loop_norm",{m,h,r,branch+1,0},{m,1,1},
+                  {{0,rank},{1,gb},{2,fb},{3,xb},{4,mb},{5,fused,true},{6,wb},{7,params}}));
+    auto gpu = test_value(ModelGpu::create(ctx,production,cfg,step,m));
+    const auto& result = (*test_value(gpu.control_norm(xb,mb,branch,dm,gm,fm,wm)));
     if (production.measurements().size() != 2)
-      throw std::runtime_error("control_norm must record exactly two dispatches");
+      test_require(false, "control_norm must record exactly two dispatches");
     const auto cpu = reference(m,h,r,branch,cfg.epsilon,x,messages,down,gain,forget,weight);
     // Cursor rewind and partial active counts must not mask padded loop rows.
     // Ring storage is owned by the runner; this kernel must remain state independent.
@@ -95,28 +95,28 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
       step.data<uint32_t>()[1] = active;
       std::fill_n(rank.data<float>(),size_t(m)*r+guards,canary);
       for (const Buffer* b : {&blend,&old,&fused}) std::fill_n(b->data<float>(),count+guards,canary);
-      baseline.run(); candidate.run(); production.run();
+      test_ok(baseline.run()); test_ok(candidate.run()); test_ok(production.run());
       for (size_t i = 0; i < count; ++i) {
         if (!std::isfinite(fused.data<float>()[i]) ||
             std::bit_cast<uint32_t>(fused.data<float>()[i]) != std::bit_cast<uint32_t>(old.data<float>()[i]) ||
             std::bit_cast<uint32_t>(result.data<float>()[i]) != std::bit_cast<uint32_t>(old.data<float>()[i]))
-          throw std::runtime_error("fused loop differs from baseline: M="+std::to_string(m)+
+          test_require(false, "fused loop differs from baseline: M="+std::to_string(m)+
               " H="+std::to_string(h)+" branch="+std::to_string(branch)+" index="+std::to_string(i));
       }
-      require_kernel_accuracy("fused loop independent CPU",kernel_max_error({result.data<float>(),count},cpu),2e-4f);
+      test_ok(require_kernel_accuracy("fused loop independent CPU",test_value(kernel_max_error({result.data<float>(),count},cpu)),2e-4f));
       for (const Buffer* b : {&blend,&old,&fused})
         if (!std::all_of(b->data<float>()+count,b->data<float>()+count+guards,
                          [](float v) { return v == canary; }))
-          throw std::runtime_error("fused loop output canary overwritten");
+          test_require(false, "fused loop output canary overwritten");
       if (!std::all_of(rank.data<float>()+size_t(m)*r,rank.data<float>()+size_t(m)*r+guards,
                        [](float v) { return v == canary; }))
-        throw std::runtime_error("loop down rank canary overwritten");
+        test_require(false, "loop down rank canary overwritten");
     }
     for (const auto& measurement : production.measurements()) {
       const auto& d = measurement.diagnostics;
       const uint32_t limit = measurement.name == "loop_gate_norm" ? 50u : 64u;
       if (d.register_spill_stats && (d.registers > limit || d.spills || d.fills))
-        throw std::runtime_error("fused loop exceeds GRF limit or spills/fills");
+        test_require(false, "fused loop exceeds GRF limit or spills/fills");
     }
   }
 }
@@ -124,61 +124,61 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
 void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, uint32_t r) {
   cfg.hidden = h; cfg.rank = r; cfg.epsilon = 3e-5f;
   const auto messages = fixture(size_t(m)*4*h,31);
-  const auto mb = kernel_upload<float>(ctx,messages);
-  const auto step = kernel_upload<uint32_t>(ctx,std::array<uint32_t,4>{23,m});
+  const auto mb = test_value(kernel_upload<float>(ctx,messages));
+  const auto step = test_value(kernel_upload<uint32_t>(ctx,std::array<uint32_t,4>{23,m}));
   std::array<Values,3> x, down, gain, forget, weight, cpu;
   std::array<Buffer,3> xb, db, gb, fb, wb;
   std::array<ModelMatrix,3> dm, gm, fm, wm;
   std::array<const Buffer*,3> inputs, expected;
-  KernelBatch baseline(ctx), candidate(ctx);
-  ModelGpu old_gpu(ctx,baseline,cfg,step,m), gpu(ctx,candidate,cfg,step,m);
+  auto baseline = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx));
+  auto old_gpu = test_value(ModelGpu::create(ctx,baseline,cfg,step,m)), gpu = test_value(ModelGpu::create(ctx,candidate,cfg,step,m));
   for (uint32_t b = 0; b < 3; ++b) {
-    // Distinct inputs and weights catch branch descriptor and packed-offset swaps.
+    // Distinct inputs and weights detect branch descriptor and packed-offset swaps.
     x[b] = fixture(size_t(m)*h,3+b*7);
     down[b] = fixture(size_t(2)*h*r,11+b*3,0.016f);
     gain[b] = fixture(size_t(h)*r,17+b*5,0.04f);
     forget[b] = fixture(size_t(h)*r,23+b*7,0.05f);
     weight[b] = fixture(h,29+b*11);
     for (auto& v : weight[b]) v += 0.75f;
-    xb[b] = kernel_upload<float>(ctx,x[b]); db[b] = kernel_upload<float>(ctx,down[b]);
-    gb[b] = kernel_upload<float>(ctx,gain[b]); fb[b] = kernel_upload<float>(ctx,forget[b]);
-    wb[b] = kernel_upload<float>(ctx,weight[b]); inputs[b] = &xb[b];
+    xb[b] = test_value(kernel_upload<float>(ctx,x[b])); db[b] = test_value(kernel_upload<float>(ctx,down[b]));
+    gb[b] = test_value(kernel_upload<float>(ctx,gain[b])); fb[b] = test_value(kernel_upload<float>(ctx,forget[b]));
+    wb[b] = test_value(kernel_upload<float>(ctx,weight[b])); inputs[b] = &xb[b];
     dm[b] = {&db[b],nullptr,2*h,r,GgufType::F32};
     gm[b] = {&gb[b],nullptr,r,h,GgufType::F32};
     fm[b] = {&fb[b],nullptr,r,h,GgufType::F32};
     wm[b] = {&wb[b],nullptr,h,1,GgufType::F32};
-    const auto& blend = old_gpu.control(xb[b],mb,b,dm[b],gm[b],fm[b]);
-    expected[b] = &old_gpu.norm(blend,1,h,&wm[b]);
+    const auto& blend = (*test_value(old_gpu.control(xb[b],mb,b,dm[b],gm[b],fm[b])));
+    expected[b] = &(*test_value(old_gpu.norm(blend,1,h,&wm[b])));
     cpu[b] = reference(m,h,r,b,cfg.epsilon,x[b],messages,down[b],gain[b],forget[b],weight[b]);
   }
-  const auto result = gpu.control_qkv_norm(inputs,mb,dm,gm,fm,wm);
+  const auto result = test_value(gpu.control_qkv_norm(inputs,mb,dm,gm,fm,wm));
   if (candidate.measurements().size() != 2 || baseline.measurements().size() != 9 ||
       candidate.measurements().front().name != "loop_down_qkv" ||
       candidate.measurements().back().name != "loop_qkv_gate_norm")
-    throw std::runtime_error("QKV control must record one horizontal down and one gate/RMS dispatch");
+    test_require(false, "QKV control must record one horizontal down and one gate/RMS dispatch");
   const auto& down_diagnostics = candidate.measurements().front().diagnostics;
   if (!down_diagnostics.register_spill_stats || down_diagnostics.subgroup_size != 16 ||
       down_diagnostics.registers == 0 || down_diagnostics.registers > 45 ||
       down_diagnostics.spills || down_diagnostics.fills)
-    throw std::runtime_error("QKV loop down requires SIMD16, <=45 GRFs and zero spills/fills");
+    test_require(false, "QKV loop down requires SIMD16, <=45 GRFs and zero spills/fills");
   const auto& diagnostics = candidate.measurements().back().diagnostics;
   if (!diagnostics.register_spill_stats || diagnostics.registers == 0 || diagnostics.registers > 50 ||
       diagnostics.spills || diagnostics.fills)
-    throw std::runtime_error("QKV fused loop requires <=50 GRFs and zero spills/fills");
+    test_require(false, "QKV fused loop requires <=50 GRFs and zero spills/fills");
   for (uint32_t active : {m,std::max(1u,m-1),1u}) {
     step.data<uint32_t>()[0] = active == m ? 23 : 19;
     step.data<uint32_t>()[1] = active;
     for (const auto* out : result) std::fill_n(out->data<float>(),size_t(m)*h,-32768.0f);
-    baseline.run(); candidate.run();
+    test_ok(baseline.run()); test_ok(candidate.run());
     for (uint32_t b = 0; b < 3; ++b) {
       for (size_t i = 0; i < size_t(m)*h; ++i)
         if (!std::isfinite(result[b]->data<float>()[i]) ||
             std::bit_cast<uint32_t>(result[b]->data<float>()[i]) !=
             std::bit_cast<uint32_t>(expected[b]->data<float>()[i]))
-          throw std::runtime_error("QKV fused loop baseline mismatch M="+std::to_string(m)+
+          test_require(false, "QKV fused loop baseline mismatch M="+std::to_string(m)+
               " H="+std::to_string(h)+" branch="+std::to_string(b)+" index="+std::to_string(i));
-      require_kernel_accuracy("QKV fused loop independent CPU",
-          kernel_max_error({result[b]->data<float>(),size_t(m)*h},cpu[b]),2e-4f);
+      test_ok(require_kernel_accuracy("QKV fused loop independent CPU",
+          test_value(kernel_max_error({result[b]->data<float>(),size_t(m)*h},cpu[b])),2e-4f));
     }
   }
 }
@@ -186,15 +186,15 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
 void check_invalid_qkv(VkDeviceContext& ctx, ModelConfig cfg) {
   constexpr uint32_t h = 32, r = 8, m = 4;
   cfg.hidden = h; cfg.rank = r;
-  const auto input = kernel_buffer(ctx,m*h*4), messages = kernel_buffer(ctx,m*4*h*4);
-  const auto down = kernel_buffer(ctx,2*h*r*4), gain = kernel_buffer(ctx,h*r*4);
-  const auto norm = kernel_buffer(ctx,h*4);
-  const auto short_input = kernel_buffer(ctx,(m*h-1)*4);
-  const auto short_messages = kernel_buffer(ctx,(m*4*h-1)*4);
-  const auto short_down = kernel_buffer(ctx,(2*h*r-1)*4);
-  const auto short_gain = kernel_buffer(ctx,(h*r-1)*4), short_norm = kernel_buffer(ctx,(h-1)*4);
+  const auto input = test_value(kernel_buffer(ctx,m*h*4)), messages = test_value(kernel_buffer(ctx,m*4*h*4));
+  const auto down = test_value(kernel_buffer(ctx,2*h*r*4)), gain = test_value(kernel_buffer(ctx,h*r*4));
+  const auto norm = test_value(kernel_buffer(ctx,h*4));
+  const auto short_input = test_value(kernel_buffer(ctx,(m*h-1)*4));
+  const auto short_messages = test_value(kernel_buffer(ctx,(m*4*h-1)*4));
+  const auto short_down = test_value(kernel_buffer(ctx,(2*h*r-1)*4));
+  const auto short_gain = test_value(kernel_buffer(ctx,(h*r-1)*4)), short_norm = test_value(kernel_buffer(ctx,(h-1)*4));
   const Buffer empty;
-  const auto step = kernel_upload<uint32_t>(ctx,std::array{0u,m,0u,0u});
+  const auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{0u,m,0u,0u}));
   struct Arguments {
     ModelConfig cfg;
     uint32_t batch;
@@ -207,16 +207,13 @@ void check_invalid_qkv(VkDeviceContext& ctx, ModelConfig cfg) {
   const auto reject = [&](std::string_view name, auto mutate) {
     Arguments args{cfg,m,{&input,&input,&input},&messages,{dm,dm,dm},{gm,gm,gm},{gm,gm,gm},{nm,nm,nm}};
     mutate(args);
-    KernelBatch batch(ctx);
-    ModelGpu gpu(ctx,batch,args.cfg,step,args.batch);
-    try {
-      gpu.control_qkv_norm(args.inputs,*args.messages,args.down,args.gain,args.forget,args.norm);
-    } catch (const std::invalid_argument&) {
-      if (!batch.measurements().empty())
-        throw std::runtime_error("invalid QKV call recorded a partial graph: "+std::string(name));
-      return;
-    }
-    throw std::runtime_error("QKV call accepted invalid "+std::string(name));
+    auto batch = test_value(KernelBatch::create(ctx));
+    auto gpu = test_value(ModelGpu::create(ctx,batch,args.cfg,step,args.batch));
+    const auto result = gpu.control_qkv_norm(args.inputs,*args.messages,args.down,args.gain,args.forget,args.norm);
+    test_require(!result && result.error().code == ErrorCode::invalid_argument,
+                 "QKV call accepted invalid "+std::string(name));
+    test_require(batch.measurements().empty(),
+                 "invalid QKV call recorded a partial graph: "+std::string(name));
   };
   for (uint32_t width : {0u,31u,0xfffffffcu})
     reject("hidden width",[&](auto& a) { a.cfg.hidden = width; });
@@ -250,8 +247,8 @@ void check_invalid_qkv(VkDeviceContext& ctx, ModelConfig cfg) {
 
 bool run_fused_loop_tests() {
   const auto file = model_runner_test::open_fixture();
-  const ModelConfig cfg(file);
-  VkDeviceContext ctx;
+  const auto cfg = test_value(ModelConfig::create(file));
+  auto ctx = test_value(VkDeviceContext::create());
   check_invalid_qkv(ctx,cfg);
   for (uint32_t m : {1u,4u,8u,64u}) {
     check_shape(ctx,cfg,m,32,8);

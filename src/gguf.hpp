@@ -1,4 +1,5 @@
 #pragma once
+#include "status.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -22,8 +23,8 @@ struct GgufMetadata {
   std::span<const uint8_t> array_bytes;
   std::vector<std::string_view> strings;
 
-  int32_t int32_at(size_t index) const;
-  float float32_at(size_t index) const;
+  [[nodiscard]] Result<int32_t> int32_at(size_t index) const;
+  [[nodiscard]] Result<float> float32_at(size_t index) const;
 };
 struct GgufTensor {
   std::string name; std::vector<uint64_t> shape; GgufType type{GgufType::Unknown};
@@ -36,7 +37,7 @@ class GgufFile {
   ~GgufFile();
   GgufFile(const GgufFile&) = delete; GgufFile& operator=(const GgufFile&) = delete;
   GgufFile(GgufFile&&) noexcept; GgufFile& operator=(GgufFile&&) noexcept;
-  static GgufFile open(const std::string& path, bool populate = false);
+  [[nodiscard]] static Result<GgufFile> open(const std::string& path, bool populate = false);
   uint32_t version() const { return version_; }
   uint64_t tensor_count() const { return tensor_count_; }
   uint64_t metadata_count() const { return metadata_count_; }
@@ -55,6 +56,6 @@ class GgufFile {
 
 const char* gguf_type_name(GgufType type);
 bool run_gguf_tests();
-int inspect_gguf(const std::string& path, bool full_model = false);
-int benchmark_gguf(const std::string& path);
+[[nodiscard]] Status inspect_gguf(const std::string& path, bool full_model = false);
+[[nodiscard]] Status benchmark_gguf(const std::string& path);
 }

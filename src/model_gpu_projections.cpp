@@ -3,41 +3,41 @@
 #include <array>
 #include <cstring>
 #include <limits>
-#include <stdexcept>
 
 namespace zero {
 namespace {
 uint32_t groups(uint32_t n, uint32_t tile) { return (n+tile-1)/tile; }
-size_t payload_bytes(ModelMatrix w) {
+Result<size_t> payload_bytes(ModelMatrix w) {
   const size_t values = size_t(w.k)*w.n;
   switch (w.type) {
     case GgufType::Q8_0: return values;
     case GgufType::F32: return values*4;
     case GgufType::F16: case GgufType::BF16: return values*2;
-    default: throw std::invalid_argument("unsupported attention projection weight type");
+    default: return failure("unsupported attention projection weight type");
   }
 }
-void validate(ModelMatrix w, uint32_t width) {
-  const auto bytes = payload_bytes(w);
+Status validate(ModelMatrix w, uint32_t width) {
+  ZERO_ASSIGN(bytes, payload_bytes(w));
   if (!w.payload || !w.k || !w.n || w.k != width || w.payload->size() < bytes ||
       (w.type == GgufType::Q8_0 && (width%32 || !w.scales ||
           w.scales->size() < ((size_t(w.k)*w.n/32+1)/2)*4)))
-    throw std::invalid_argument("invalid attention projection matrix");
+    return failure("invalid attention projection matrix");
+  return {};
 }
 }
 
-std::array<const Buffer*,6> ModelGpu::attention_projections(std::array<const Buffer*,3> input,
+Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<const Buffer*,3> input,
     ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
     uint32_t q_rows, uint32_t kv_rows) {
   if (!q_rows || !kv_rows || qkv.n != uint64_t(q_rows)+2ull*kv_rows ||
       !c_.hidden || (m_ != 1 && m_ != 4 && m_ != 8 && m_ != 64))
-    throw std::invalid_argument("invalid attention projection dimensions");
+    return failure("invalid attention projection dimensions");
   const std::array auxiliary{gate,sink,relative};
-  validate(qkv,c_.hidden);
-  for (const auto& w : auxiliary) validate(w,c_.hidden);
+  ZERO_CHECK(validate(qkv,c_.hidden));
+  for (const auto& w : auxiliary) ZERO_CHECK(validate(w,c_.hidden));
   for (const auto* x : input)
     if (!x || x->size() < size_t(m_)*c_.hidden*4)
-      throw std::invalid_argument("invalid attention projection input");
+      return failure("invalid attention projection input");
 
   // Static graph construction only: auxiliary payload bases are padded to
   // 16 bytes; scales start on a uint32 word, preserving each tensor's original
@@ -47,7 +47,8 @@ std::array<const Buffer*,6> ModelGpu::attention_projections(std::array<const Buf
   for (uint32_t i = 0; i < 3; ++i) {
     payload_size = (payload_size+15)&~size_t(15);
     payload_offset[i] = uint32_t(payload_size/4);
-    payload_size += payload_bytes(auxiliary[i]);
+    ZERO_ASSIGN(bytes, payload_bytes(auxiliary[i]));
+    payload_size += bytes;
     scale_offset[i] = uint32_t(scale_size/4);
     if (auxiliary[i].type == GgufType::Q8_0)
       scale_size += ((size_t(c_.hidden)*auxiliary[i].n/32+1)/2)*4;
@@ -55,22 +56,27 @@ std::array<const Buffer*,6> ModelGpu::attention_projections(std::array<const Buf
   payload_size = (payload_size+15)&~size_t(15);
   if (payload_size > ctx_.properties().limits.maxStorageBufferRange ||
       scale_size > ctx_.properties().limits.maxStorageBufferRange)
-    throw std::invalid_argument("attention auxiliary pack exceeds storage range");
-  storage_.push_back(kernel_buffer(ctx_,payload_size));
+    return failure("attention auxiliary pack exceeds storage range");
+  ZERO_ASSIGN(uploaded_buffer_1, kernel_buffer(ctx_,payload_size));
+  storage_.push_back(std::move(uploaded_buffer_1));
   const auto& packed = storage_.back();
-  storage_.push_back(kernel_buffer(ctx_,std::max(size_t(4),scale_size)));
+  ZERO_ASSIGN(uploaded_buffer_2, kernel_buffer(ctx_,std::max(size_t(4),scale_size)));
+  storage_.push_back(std::move(uploaded_buffer_2));
   const auto& scales = storage_.back();
   std::memset(packed.mapped(),0,packed.size());
   std::memset(scales.mapped(),0,scales.size());
   for (uint32_t i = 0; i < 3; ++i) {
-    std::memcpy(packed.data<uint8_t>()+4ull*payload_offset[i],auxiliary[i].payload->mapped(),payload_bytes(auxiliary[i]));
+    ZERO_ASSIGN(bytes, payload_bytes(auxiliary[i]));
+    std::memcpy(packed.data<uint8_t>()+4ull*payload_offset[i],auxiliary[i].payload->mapped(),bytes);
     if (auxiliary[i].type == GgufType::Q8_0)
       std::memcpy(scales.data<uint32_t>()+scale_offset[i],auxiliary[i].scales->mapped(),
           ((size_t(c_.hidden)*auxiliary[i].n/32+1)/2)*4);
   }
   const std::array rows{q_rows,kv_rows,kv_rows,gate.n,sink.n,relative.n};
   std::array<const Buffer*,6> output;
-  for (uint32_t role = 0; role < 6; ++role) output[role] = &allocate(size_t(m_)*rows[role]);
+  for (uint32_t role = 0; role < 6; ++role) {
+    ZERO_ASSIGN(buffer, allocate(size_t(m_)*rows[role])); output[role] = buffer;
+  }
   // b14 contains six eight-word records. All offsets are uint32 word units:
   // {output rows, first weight row, payload offset, scale offset, row groups,
   // cumulative flattened grid end, mode, reserved}. Modes: dense=0,
@@ -91,20 +97,21 @@ std::array<const Buffer*,6> ModelGpu::attention_projections(std::array<const Buf
     const auto row_groups = groups(rows[role],stage ? INKLING_Q8_STAGED_ROWS : 8u);
     grid += uint64_t(row_groups)*groups(m_,token_tile);
     if (grid > ctx_.properties().limits.maxComputeWorkGroupCount[0])
-      throw std::invalid_argument("attention projection flattened grid exceeds device limit");
+      return failure("attention projection flattened grid exceeds device limit");
     const uint32_t first = role == 1 ? q_rows : role == 2 ? q_rows+kv_rows : 0u;
     const auto record = std::array{rows[role],first,role < 3 ? 0u : payload_offset[role-3],
         role < 3 ? 0u : scale_offset[role-3],row_groups,uint32_t(grid),mode,0u};
     std::ranges::copy(record,metadata.begin()+role*8);
   }
-  storage_.push_back(kernel_upload<uint32_t>(ctx_,metadata));
+  ZERO_ASSIGN(uploaded_buffer_3, kernel_upload<uint32_t>(ctx_,metadata));
+  storage_.push_back(std::move(uploaded_buffer_3));
   // The five specialization fields use src/specialization_ids.hpp. FORMAT's
   // four five-bit type fields are followed by four staged-range enable bits.
-  batch_.add("attention_projections","fused_attention_proj",{m_,c_.hidden,q_rows,kv_rows,format},
+  ZERO_CHECK(batch_.add("attention_projections","fused_attention_proj",{m_,c_.hidden,q_rows,kv_rows,format},
       {uint32_t(grid),1,1},{{0,*input[0]},{1,*input[1]},{2,*input[2]},
        {3,*qkv.payload},{4,qkv.scales ? *qkv.scales : *qkv.payload},{5,packed},{6,scales},
        {7,*output[0],true},{8,*output[1],true},{9,*output[2],true},{10,step_},
-       {11,*output[3],true},{12,*output[4],true},{13,*output[5],true},{14,storage_.back()}});
+       {11,*output[3],true},{12,*output[4],true},{13,*output[5],true},{14,storage_.back()}}));
   return output;
 }
 }

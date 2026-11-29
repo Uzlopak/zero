@@ -1,4 +1,5 @@
 #pragma once
+#include "status.hpp"
 
 #include <vulkan/vulkan.h>
 #include <array>
@@ -46,9 +47,9 @@ struct DispatchGraph {
   std::vector<DispatchScope> scopes;
   std::vector<RecordedDispatch> dispatches;
   std::vector<RecordedCommand> commands;
-  std::vector<DispatchDependency> dependencies() const;
-  std::vector<FusionCandidate> fusion_candidates() const;
-  std::string mermaid(std::span<const uint32_t> detail_scopes) const;
+  [[nodiscard]] Result<std::vector<DispatchDependency>> dependencies() const;
+  [[nodiscard]] Result<std::vector<FusionCandidate>> fusion_candidates() const;
+  [[nodiscard]] Result<std::string> mermaid(std::span<const uint32_t> detail_scopes) const;
 };
 
 bool run_dispatch_graph_tests();

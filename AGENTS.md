@@ -4,6 +4,18 @@ Use [task.md](task.md) for the active milestone, target hardware, implementation
 
 ## Code and invariants
 
+- Engine C++ uses explicit `Result<T>` / `Status` error returns from
+  `src/status.hpp`; owning objects with fallible initialization use checked
+  factories. C++ exception handling, `#include <stdexcept>`, `throw`, and
+  `try`/`catch` are forbidden throughout `src/`, including tests. Every engine
+  target compiles as C++23 with `-fno-exceptions`. Validate indices before
+  access, use checked lookup rather than exception-based `.at()`, and parse
+  numbers with `std::from_chars()`. Propagate errors while preserving RAII
+  cleanup; do not substitute unconditional process termination for recoverable
+  input, file, Vulkan or model errors. Tests inspect expected failures directly;
+  the test assertion helper may terminate a failing test process.
+- Mark fallible `Result`/`Status` APIs `[[nodiscard]]`. The build treats ignored
+  results as errors so a failed operation cannot silently disappear at a call site.
 - Keep each implementation file focused on one responsibility. Aim for roughly 60–180 lines where appropriate and keep small interfaces concise. Place `*_test.cpp` beside its C++ module in `src/`. Keep shader sources in `shaders/` and generated SPIR-V and executables in `build/`.
 - Keep the CPU reference independent of the GPU implementation. Share the production C++ modules, dispatch recording, queue submission, and mapped readback between the test and benchmark executables.
 - Document these four contracts in brief comments at the points of use. Omit comments that restate individual statements.

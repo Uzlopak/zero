@@ -1,5 +1,6 @@
 #pragma once
 
+#include "status.hpp"
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
 #include "dispatch_graph.hpp"
@@ -41,18 +42,19 @@ struct KernelProfile {
 // outlive the batch. A submission is complete before mapped outputs are read.
 class KernelBatch {
  public:
-  explicit KernelBatch(VkDeviceContext&, uint32_t capacity = 64);
+  [[nodiscard]] static Result<KernelBatch> create(VkDeviceContext&, uint32_t capacity = 64);
+  KernelBatch(KernelBatch&&) noexcept;
   ~KernelBatch();
   KernelBatch(const KernelBatch&) = delete;
   KernelBatch& operator=(const KernelBatch&) = delete;
 
-  void add(std::string name, std::string_view shader, PipelineSpec,
+  [[nodiscard]] Status add(std::string name, std::string_view shader, PipelineSpec,
            std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding>,
            uint64_t modeled_bytes = 0, const Buffer* indirect = nullptr,
            VkDeviceSize indirect_offset = 0);
-  void prepare(size_t tail_dispatches = 0, bool carries_state = false);
-  void run(bool profile_dispatches = false, const std::function<void()>& on_submitted = {});
-  void run_prefix(const std::function<void()>& on_submitted = {});
+  [[nodiscard]] Status prepare(size_t tail_dispatches = 0, bool carries_state = false);
+  [[nodiscard]] Status run(bool profile_dispatches = false, const std::function<Status()>& on_submitted = {});
+  [[nodiscard]] Status run_prefix(const std::function<Status()>& on_submitted = {});
   size_t compute_barriers() const { return compute_barriers_; }
   struct Times {
     // Per-dispatch arrays use registration IDs, even when replay is reordered.
@@ -60,16 +62,18 @@ class KernelBatch {
     std::vector<double> dispatch_start_ms;
     double total_ms = 0.0;
   };
-  Times timings() const;
-  KernelProfile profile() const;
+  [[nodiscard]] Result<Times> timings() const;
+  [[nodiscard]] Result<KernelProfile> profile() const;
   const std::vector<KernelMeasurement>& measurements() const { return measurements_; }
-  void set_scope(DispatchScope);
-  const DispatchGraph& recorded_graph() const;
+  [[nodiscard]] Status set_scope(DispatchScope);
+  [[nodiscard]] Result<const DispatchGraph*> recorded_graph() const;
 
  private:
+  KernelBatch(VkDeviceContext&, uint32_t capacity);
+  [[nodiscard]] Status initialize();
   struct Program;
   struct Dispatch;
-  void record(uint32_t command_index, size_t count);
+  [[nodiscard]] Status record(uint32_t command_index, size_t count);
   void destroy();
   VkDeviceContext& ctx_;
   const uint32_t capacity_;
@@ -92,16 +96,16 @@ class KernelBatch {
   std::unordered_map<VkBuffer, uint32_t> graph_buffers_;
 };
 
-Buffer kernel_buffer(VkDeviceContext&, size_t bytes);
+[[nodiscard]] Result<Buffer> kernel_buffer(VkDeviceContext&, size_t bytes);
 template<class T>
-Buffer kernel_upload(VkDeviceContext& ctx, std::span<const T> values) {
-  auto buffer = kernel_buffer(ctx, values.size_bytes());
+[[nodiscard]] Result<Buffer> kernel_upload(VkDeviceContext& ctx, std::span<const T> values) {
+  ZERO_ASSIGN(buffer, kernel_buffer(ctx, values.size_bytes()));
   std::ranges::copy(values, buffer.template data<T>());
   return buffer;
 }
 
-float kernel_max_error(std::span<const float> actual, std::span<const float> expected);
-void require_kernel_accuracy(std::string_view name, float max_error, float limit = 1e-2f);
+[[nodiscard]] Result<float> kernel_max_error(std::span<const float> actual, std::span<const float> expected);
+[[nodiscard]] Status require_kernel_accuracy(std::string_view name, float max_error, float limit = 1e-2f);
 bool run_non_moe_tests();
 int benchmark_non_moe(const std::string& path, std::optional<uint32_t> layer = {});
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "status.hpp"
+
 #include <cstdint>
 #include <vector>
 
@@ -36,20 +38,20 @@ struct Nvfp4MoeFixture {
   std::vector<float> route_weights;
 };
 
-Nvfp4MoeFixture make_nvfp4_moe_fixture(uint32_t batch,
+[[nodiscard]] Result<Nvfp4MoeFixture> make_nvfp4_moe_fixture(uint32_t batch,
                                        Nvfp4MoeShape shape = {});
 
 uint32_t nvfp4_block_count(uint32_t values);
-uint64_t nvfp4_gate_up_byte_offset(const Nvfp4MoeShape& shape,
+[[nodiscard]] Result<uint64_t> nvfp4_gate_up_byte_offset(const Nvfp4MoeShape& shape,
                                    uint32_t expert, uint32_t row,
                                    uint32_t block);
-uint64_t nvfp4_down_byte_offset(const Nvfp4MoeShape& shape,
+[[nodiscard]] Result<uint64_t> nvfp4_down_byte_offset(const Nvfp4MoeShape& shape,
                                 uint32_t expert, uint32_t row,
                                 uint32_t block);
 
 // Computes RMSNorm, router logits, stable Top-K, all-expert softmax, fused
 // Gate/Up SwiGLU, and weighted Down accumulation in FP32.
-void nvfp4_moe_reference(const Nvfp4MoeFixture& fixture,
+[[nodiscard]] Status nvfp4_moe_reference(const Nvfp4MoeFixture& fixture,
                          std::vector<float>& output);
 
 float nvfp4_max_abs_error(const std::vector<float>& actual,
@@ -58,7 +60,7 @@ uint32_t nvfp4_distinct_experts(const Nvfp4MoeFixture& fixture);
 
 // Recomputes routing from input so tests can compare stored route metadata
 // against the reference rather than trusting fixture construction state.
-void nvfp4_route_reference(const Nvfp4MoeFixture& fixture,
+[[nodiscard]] Status nvfp4_route_reference(const Nvfp4MoeFixture& fixture,
                            std::vector<uint32_t>& experts,
                            std::vector<float>& weights);
 

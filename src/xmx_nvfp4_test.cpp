@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "vk_buffer.hpp"
 #include "nvfp4_codec.hpp"
 #include "vk_pipeline.hpp"
@@ -8,7 +9,6 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -20,13 +20,13 @@ void run_tile(VkDeviceContext& ctx, const ComputePipeline& pipeline,
   pi.maxSets = 1; pi.poolSizeCount = 1; pi.pPoolSizes = &ps;
   VkDescriptorPool pool{};
   if (vkCreateDescriptorPool(ctx.device(), &pi, nullptr, &pool) != VK_SUCCESS)
-    throw std::runtime_error("xmx descriptor pool");
+    test_require(false, "xmx descriptor pool");
   VkDescriptorSetLayout layout = pipeline.descriptor_set_layout();
   VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   ai.descriptorPool = pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &layout;
   VkDescriptorSet set{};
   if (vkAllocateDescriptorSets(ctx.device(), &ai, &set) != VK_SUCCESS)
-    throw std::runtime_error("xmx descriptor set");
+    test_require(false, "xmx descriptor set");
   VkDescriptorBufferInfo bi[3] = {{a.handle(), 0, a.size()}, {b.handle(), 0, b.size()},
                                   {c.handle(), 0, c.size()}};
   VkWriteDescriptorSet writes[3]{};
@@ -39,35 +39,35 @@ void run_tile(VkDeviceContext& ctx, const ComputePipeline& pipeline,
   VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   ci.queueFamilyIndex = ctx.queue_family(); VkCommandPool command_pool{};
   if (vkCreateCommandPool(ctx.device(), &ci, nullptr, &command_pool) != VK_SUCCESS)
-    throw std::runtime_error("xmx command pool");
+    test_require(false, "xmx command pool");
   VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   cai.commandPool = command_pool; cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; cai.commandBufferCount = 1;
   VkCommandBuffer command{};
   if (vkAllocateCommandBuffers(ctx.device(), &cai, &command) != VK_SUCCESS)
-    throw std::runtime_error("xmx command buffer");
+    test_require(false, "xmx command buffer");
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-  if (vkBeginCommandBuffer(command, &begin) != VK_SUCCESS) throw std::runtime_error("xmx begin");
+  if (vkBeginCommandBuffer(command, &begin) != VK_SUCCESS) test_require(false, "xmx begin");
   vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, 1, &set, 0, nullptr);
-  pipeline.dispatch(command);
+  test_ok(pipeline.dispatch(command));
   VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
   barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
   vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                        0, 1, &barrier, 0, nullptr, 0, nullptr);
-  if (vkEndCommandBuffer(command) != VK_SUCCESS) throw std::runtime_error("xmx end");
-  ctx.submit_and_wait(command);
+  if (vkEndCommandBuffer(command) != VK_SUCCESS) test_require(false, "xmx end");
+  test_ok(ctx.submit_and_wait(command));
   vkDestroyCommandPool(ctx.device(), command_pool, nullptr);
   vkDestroyDescriptorPool(ctx.device(), pool, nullptr);
 }
 } // namespace
 
 bool xmx_nvfp4_tests() {
-  VkDeviceContext ctx;
-  ComputePipeline pipeline(ctx, "build/xmx_nvfp4_test.spv", PipelineSpec{});
+  auto ctx = test_value(VkDeviceContext::create());
+  auto pipeline = test_value(ComputePipeline::create(ctx, "build/xmx_nvfp4_test.spv", PipelineSpec{}));
   constexpr auto storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-  Buffer a(ctx, 8u * 16u * sizeof(uint16_t), storage);
-  Buffer b(ctx, 16u * 8u * sizeof(uint16_t), storage);
-  Buffer c(ctx, 8u * 8u * sizeof(float), storage);
+  auto a = test_value(Buffer::create(ctx, 8u * 16u * sizeof(uint16_t), storage));
+  auto b = test_value(Buffer::create(ctx, 16u * 8u * sizeof(uint16_t), storage));
+  auto c = test_value(Buffer::create(ctx, 8u * 8u * sizeof(float), storage));
   std::fill_n(a.data<uint16_t>(), 8u * 16u, 0x3c00u);
   for (uint32_t k = 0; k < 16; ++k)
     for (uint32_t n = 0; n < 8; ++n)
@@ -85,10 +85,10 @@ bool xmx_nvfp4_tests() {
 }
 
 bool xmx_int8_tests() {
-  VkDeviceContext ctx;
+  auto ctx = test_value(VkDeviceContext::create());
   if (!ctx.xmx_int8_supported() || !ctx.xmx_anv_accumulator_layout())
-    throw std::runtime_error("signed XMX 8x8x32 with the Arc 140T ANV fragment layout is unavailable");
-  ComputePipeline pipeline(ctx, "build/xmx_int8_test.spv", {4, 2048, 768, 128, 0, true});
+    test_require(false, "signed XMX 8x8x32 with the Arc 140T ANV fragment layout is unavailable");
+  auto pipeline = test_value(ComputePipeline::create(ctx, "build/xmx_int8_test.spv", {4, 2048, 768, 128, 0, true}));
   constexpr auto storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
   std::array<BlockNVFP4, 8> weights{};
   for (uint32_t col = 0; col < 8; ++col) {
@@ -97,9 +97,9 @@ bool xmx_int8_tests() {
     for (uint32_t i = 0; i < 32; ++i)
       weights[col].qs[i] = uint8_t((i * 37u + col * 53u + 0x19u) & 255u);
   }
-  Buffer a(ctx, 4u * 32u * sizeof(float), storage);
-  Buffer b(ctx, sizeof(weights), storage);
-  Buffer c(ctx, 4u * 8u * sizeof(float), storage);
+  auto a = test_value(Buffer::create(ctx, 4u * 32u * sizeof(float), storage));
+  auto b = test_value(Buffer::create(ctx, sizeof(weights), storage));
+  auto c = test_value(Buffer::create(ctx, 4u * 8u * sizeof(float), storage));
   for (uint32_t t = 0; t < 4; ++t)
     for (uint32_t k = 0; k < 32; ++k)
       a.data<float>()[t * 32u + k] = (t == 3u && k >= 16u) ? 0.0f :

@@ -3,17 +3,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace zero {
 namespace {
 
-void require_rows(std::size_t size, std::size_t rows, std::size_t width,
+Status require_rows(std::size_t size, std::size_t rows, std::size_t width,
                   const char* tensor) {
   if (width && rows > size / width)
-    throw std::invalid_argument(std::string(tensor) + " span is too small");
+    return failure(std::string(tensor) + " span is too small");
+  return {};
 }
 
 double dot(std::span<const float> a, std::span<const float> b) {
@@ -29,21 +29,21 @@ double softmax_weight(double logit, double peak) {
 
 }  // namespace
 
-void shortconv_reference(uint32_t m, uint32_t channels, uint32_t taps,
+Status shortconv_reference(uint32_t m, uint32_t channels, uint32_t taps,
     std::span<const float> x, std::span<const float> weights,
     std::span<const float> state, std::span<float> out,
     std::span<float> next_state, uint32_t dynamic_heads,
     std::span<const float> dynamic_taps) {
   if (!channels || !taps || (dynamic_heads && channels % dynamic_heads))
-    throw std::invalid_argument("invalid ShortConv dimensions");
+    return failure("invalid ShortConv dimensions");
   const std::size_t history = taps - 1;
-  require_rows(x.size(), m, channels, "ShortConv input");
-  require_rows(weights.size(), channels, taps, "ShortConv weights");
-  require_rows(state.size(), history, channels, "ShortConv state");
-  require_rows(out.size(), m, channels, "ShortConv output");
-  require_rows(next_state.size(), history, channels, "ShortConv next state");
-  require_rows(dynamic_taps.size(), std::size_t(m) * dynamic_heads, taps,
-               "ShortConv dynamic taps");
+  ZERO_CHECK(require_rows(x.size(), m, channels, "ShortConv input"));
+  ZERO_CHECK(require_rows(weights.size(), channels, taps, "ShortConv weights"));
+  ZERO_CHECK(require_rows(state.size(), history, channels, "ShortConv state"));
+  ZERO_CHECK(require_rows(out.size(), m, channels, "ShortConv output"));
+  ZERO_CHECK(require_rows(next_state.size(), history, channels, "ShortConv next state"));
+  ZERO_CHECK(require_rows(dynamic_taps.size(), std::size_t(m) * dynamic_heads, taps,
+               "ShortConv dynamic taps"));
 
   const std::size_t history_size = history * channels;
   const std::size_t input_size = std::size_t(m) * channels;
@@ -67,9 +67,10 @@ void shortconv_reference(uint32_t m, uint32_t channels, uint32_t taps,
     }
   }
   std::copy_n(sequence.begin() + input_size, history_size, next_state.begin());
+  return {};
 }
 
-void gqa_reference(uint32_t m, uint32_t d, uint32_t q_heads,
+Status gqa_reference(uint32_t m, uint32_t d, uint32_t q_heads,
     uint32_t kv_heads, uint32_t past, uint32_t capacity, uint32_t window,
     uint32_t relative_width, uint32_t relative_extent,
     std::span<const float> q, std::span<const float> k,
@@ -78,20 +79,20 @@ void gqa_reference(uint32_t m, uint32_t d, uint32_t q_heads,
     std::span<const float> relative, std::span<const float> relative_bias,
     std::span<const float> sink) {
   if (!d || !q_heads || !kv_heads || q_heads % kv_heads)
-    throw std::invalid_argument("invalid GQA dimensions");
+    return failure("invalid GQA dimensions");
   const std::size_t query_rows = std::size_t(m) * q_heads;
   const std::size_t kv_width = std::size_t(kv_heads) * d;
   const uint32_t retained = std::min(past, capacity);
-  require_rows(q.size(), query_rows, d, "GQA Q");
-  require_rows(out.size(), query_rows, d, "GQA output");
-  require_rows(k.size(), m, kv_width, "GQA current K");
-  require_rows(v.size(), m, kv_width, "GQA current V");
-  require_rows(prior_k.size(), retained, kv_width, "GQA prior K");
-  require_rows(prior_v.size(), retained, kv_width, "GQA prior V");
-  require_rows(relative.size(), query_rows, relative_extent ? relative_width : 0,
-               "GQA relative features");
-  require_rows(relative_bias.size(), relative_extent, relative_width, "GQA relative bias");
-  require_rows(sink.size(), query_rows, 1, "GQA sink");
+  ZERO_CHECK(require_rows(q.size(), query_rows, d, "GQA Q"));
+  ZERO_CHECK(require_rows(out.size(), query_rows, d, "GQA output"));
+  ZERO_CHECK(require_rows(k.size(), m, kv_width, "GQA current K"));
+  ZERO_CHECK(require_rows(v.size(), m, kv_width, "GQA current V"));
+  ZERO_CHECK(require_rows(prior_k.size(), retained ? capacity : 0, kv_width, "GQA prior K"));
+  ZERO_CHECK(require_rows(prior_v.size(), retained ? capacity : 0, kv_width, "GQA prior V"));
+  ZERO_CHECK(require_rows(relative.size(), query_rows, relative_extent ? relative_width : 0,
+               "GQA relative features"));
+  ZERO_CHECK(require_rows(relative_bias.size(), relative_extent, relative_width, "GQA relative bias"));
+  ZERO_CHECK(require_rows(sink.size(), query_rows, 1, "GQA sink"));
 
   const double scale = 1.0 / std::sqrt(double(d));
   const uint32_t heads_per_group = q_heads / kv_heads;
@@ -137,25 +138,27 @@ void gqa_reference(uint32_t m, uint32_t d, uint32_t q_heads,
         out[query * d + j] = static_cast<float>(numerator[j] / denominator);
     }
   }
+  return {};
 }
 
-void kv_append_reference(uint32_t m, uint32_t d, uint32_t kv_heads,
+Status kv_append_reference(uint32_t m, uint32_t d, uint32_t kv_heads,
     uint32_t past, uint32_t capacity, std::span<const float> k,
     std::span<const float> v, std::span<float> cache_k,
     std::span<float> cache_v) {
-  if (!d || !kv_heads) throw std::invalid_argument("invalid KV dimensions");
-  if (!capacity) return;
+  if (!d || !kv_heads) return failure("invalid KV dimensions");
+  if (!capacity) return {};
   const std::size_t width = std::size_t(d) * kv_heads;
-  require_rows(k.size(), m, width, "KV current K");
-  require_rows(v.size(), m, width, "KV current V");
-  require_rows(cache_k.size(), capacity, width, "KV ring K");
-  require_rows(cache_v.size(), capacity, width, "KV ring V");
+  ZERO_CHECK(require_rows(k.size(), m, width, "KV current K"));
+  ZERO_CHECK(require_rows(v.size(), m, width, "KV current V"));
+  ZERO_CHECK(require_rows(cache_k.size(), capacity, width, "KV ring K"));
+  ZERO_CHECK(require_rows(cache_v.size(), capacity, width, "KV ring V"));
   for (uint32_t t = 0; t < m; ++t) {
     const std::size_t src = std::size_t(t) * width;
     const std::size_t dst = ((uint64_t(past) + t) % capacity) * width;
     std::copy_n(k.begin() + src, width, cache_k.begin() + dst);
     std::copy_n(v.begin() + src, width, cache_v.begin() + dst);
   }
+  return {};
 }
 
 }  // namespace zero

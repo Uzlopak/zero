@@ -2,6 +2,7 @@
 
 #include "gguf.hpp"
 #include "non_moe_gpu.hpp"
+#include "status.hpp"
 #include <deque>
 
 namespace zero {
@@ -16,8 +17,10 @@ struct ModelConfig {
     bool sliding;
   };
   std::vector<Attention> attention;
-  explicit ModelConfig(const GgufFile&);
+  [[nodiscard]] static Result<ModelConfig> create(const GgufFile&);
   uint32_t state_slots() const;
+ private:
+  [[nodiscard]] Status initialize(const GgufFile&);
 };
 
 struct ModelMatrix {
@@ -29,15 +32,16 @@ struct ModelMatrix {
 
 class ModelWeights {
  public:
-  ModelWeights(VkDeviceContext&, const GgufFile&);
-  const GgufTensor& tensor(const std::string&) const;
+  [[nodiscard]] static Result<ModelWeights> create(VkDeviceContext&, const GgufFile&);
+  [[nodiscard]] Result<const GgufTensor*> tensor(const std::string&) const;
   bool has(const std::string&) const;
-  std::span<const uint8_t> raw(const std::string&, GgufType, std::initializer_list<uint64_t>) const;
-  std::span<const float> f32(const std::string&, std::initializer_list<uint64_t>) const;
-  ModelMatrix matrix(const std::string&, uint32_t k, uint32_t n);
-  ModelMatrix qkv(const std::string& prefix, uint32_t k, uint32_t q, uint32_t kv);
+  [[nodiscard]] Result<std::span<const uint8_t>> raw(const std::string&, GgufType, std::initializer_list<uint64_t>) const;
+  [[nodiscard]] Result<std::span<const float>> f32(const std::string&, std::initializer_list<uint64_t>) const;
+  [[nodiscard]] Result<ModelMatrix> matrix(const std::string&, uint32_t k, uint32_t n);
+  [[nodiscard]] Result<ModelMatrix> qkv(const std::string& prefix, uint32_t k, uint32_t q, uint32_t kv);
  private:
-  ModelMatrix upload_q8(std::span<const std::span<const uint8_t>>, uint32_t k, uint32_t n);
+  ModelWeights(VkDeviceContext& ctx, const GgufFile& file) : ctx_(ctx), file_(file) {}
+  [[nodiscard]] Result<ModelMatrix> upload_q8(std::span<const std::span<const uint8_t>>, uint32_t k, uint32_t n);
   VkDeviceContext& ctx_;
   const GgufFile& file_;
   std::unordered_map<std::string, const GgufTensor*> tensors_;

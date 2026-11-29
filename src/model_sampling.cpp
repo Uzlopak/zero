@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <stdexcept>
 
 namespace zero::model_cli_detail {
 namespace {
@@ -14,8 +13,8 @@ double uniform(std::mt19937_64& rng) {
 }
 
 template <typename Mass, typename Weight>
-int32_t draw_weighted(std::span<const int32_t> order, Mass total, Weight weight, std::mt19937_64& rng) {
-  if (!(total > 0) || order.empty()) throw std::logic_error("no positive sampling mass");
+Result<int32_t> draw_weighted(std::span<const int32_t> order, Mass total, Weight weight, std::mt19937_64& rng) {
+  if (!(total > 0) || order.empty()) return failure("no positive sampling mass");
   Mass draw = uniform(rng) * total;
   int32_t last = -1;
   for (int32_t token : order) {
@@ -30,32 +29,32 @@ int32_t draw_weighted(std::span<const int32_t> order, Mass total, Weight weight,
 
 } // namespace
 
-int32_t greedy_token(std::span<const float> logits) {
+Result<int32_t> greedy_token(std::span<const float> logits) {
   constexpr float infinity = std::numeric_limits<float>::infinity();
   if (logits.size() > size_t(std::numeric_limits<int32_t>::max()) + 1)
-    throw std::invalid_argument("model vocabulary exceeds the token ID range");
+    return failure("model vocabulary exceeds the token ID range");
 
   float maximum = -infinity;
   int32_t best = -1;
   for (size_t i = 0; i < logits.size(); ++i) {
     const float logit = logits[i];
-    if (std::isnan(logit) || logit == infinity) throw std::runtime_error("invalid model logit");
+    if (std::isnan(logit) || logit == infinity) return failure("invalid model logit",ErrorCode::validation);
     if (logit > maximum) {
       maximum = logit;
       best = static_cast<int32_t>(i);
     }
   }
-  if (best < 0) throw std::runtime_error("no sampleable model logits");
+  if (best < 0) return failure("no sampleable model logits",ErrorCode::validation);
   return best;
 }
 
-int32_t greedy_token(std::span<const float> logits, const ModelRunner& runner, size_t row) {
+Result<int32_t> greedy_token(std::span<const float> logits, const ModelRunner& runner, size_t row) {
   const auto tokens = runner.greedy_tokens(logits.size());
   if (tokens.empty()) return greedy_token(logits);
   if (row == std::dynamic_extent) row = tokens.size() - 1;
-  if (row >= tokens.size()) throw std::logic_error("Greedy readback row is outside the active batch");
+  if (row >= tokens.size()) return failure("Greedy readback row is outside the active batch");
   const auto token = tokens[row];
-  if (token < 0) throw std::runtime_error("Invalid or empty model logits");
+  if (token < 0) return failure("Invalid or empty model logits",ErrorCode::validation);
   return token;
 }
 
@@ -66,9 +65,10 @@ void SamplingDistribution::add_mass(double mass) {
   sum_error_ += previous >= mass ? (previous - total_) + mass : (mass - total_) + previous;
 }
 
-SamplingDistribution nucleus(std::span<const float> logits, double top_p) {
-  if (!(top_p > 0 && top_p <= 1)) throw std::invalid_argument("top-p must be in (0, 1]");
-  const float maximum = logits[greedy_token(logits)];
+Result<SamplingDistribution> nucleus(std::span<const float> logits, double top_p) {
+  if (!(top_p > 0 && top_p <= 1)) return failure("top-p must be in (0, 1]");
+  ZERO_ASSIGN(best,greedy_token(logits));
+  const float maximum = logits[best];
   SamplingDistribution result;
   result.masses_.resize(logits.size());
   result.order_.reserve(logits.size());
@@ -105,18 +105,20 @@ double SamplingDistribution::probability(int32_t token) const {
   return weight == 0 ? 0 : static_cast<double>(weight / (total_ + sum_error_));
 }
 
-int32_t SamplingDistribution::draw(std::mt19937_64& rng) const {
+Result<int32_t> SamplingDistribution::draw(std::mt19937_64& rng) const {
   return draw_weighted(order_, total_, [&](int32_t token) { return masses_[token]; }, rng);
 }
 
-int32_t sample(std::span<const float> logits, std::optional<double> top_p, std::mt19937_64& rng) {
-  return top_p ? nucleus(logits, *top_p).draw(rng) : greedy_token(logits);
+Result<int32_t> sample(std::span<const float> logits, std::optional<double> top_p, std::mt19937_64& rng) {
+  if (!top_p) return greedy_token(logits);
+  ZERO_ASSIGN(distribution,nucleus(logits,*top_p));
+  return distribution.draw(rng);
 }
 
-std::optional<int32_t> reject_draft(int32_t proposal, const SamplingDistribution& target,
+Result<std::optional<int32_t>> reject_draft(int32_t proposal, const SamplingDistribution& target,
                                     const SamplingDistribution& draft, std::mt19937_64& rng) {
   const long double q = draft.mass(proposal);
-  if (q == 0) throw std::invalid_argument("proposal is outside the draft support");
+  if (q == 0) return failure("proposal is outside the draft support");
   const long double p = target.mass(proposal);
   const auto ratio = (p * (draft.total_ + draft.sum_error_)) / (q * (target.total_ + target.sum_error_));
   if (uniform(rng) < ratio) return std::nullopt;
@@ -131,7 +133,8 @@ std::optional<int32_t> reject_draft(int32_t proposal, const SamplingDistribution
   };
   long double total = 0;
   for (int32_t token : target.order_) total += residual(token);
-  return draw_weighted(target.order_, total, residual, rng);
+  ZERO_ASSIGN(replacement,draw_weighted(target.order_,total,residual,rng));
+  return std::optional<int32_t>{replacement};
 }
 
 } // namespace zero::model_cli_detail

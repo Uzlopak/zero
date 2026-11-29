@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "model_gpu.hpp"
 #include "q8_codec.hpp"
 #include <array>
@@ -7,7 +8,6 @@
 #include <iostream>
 #include <iomanip>
 #include <sstream>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -59,7 +59,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
       // Opposed sources and zero channels exercise cancellation and RMS epsilon.
       x[s][i] = i%7 == 0 ? 0 : (s&1 ? -v : v) + (cancellation ? 0.f : float(s)*0.015625f);
     }
-    input.push_back(kernel_upload<float>(ctx,x[s]));
+    input.push_back(test_value(kernel_upload<float>(ctx,x[s])));
   }
   std::vector<float> query(k*n), norm(weighted ? k : 0);
   for (size_t i = 0; i < query.size(); ++i) query[i] = cancellation ? 0.f : float(int(i%11)-5)*0.125f;
@@ -73,41 +73,41 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
     raw[b*34] = 0; raw[b*34+1] = 0x30; // half scale 0.125
     for (uint32_t i = 0; i < 32; ++i) raw[b*34+2+i] = uint8_t(int8_t(query[b*32+i]*8));
   }
-  const auto packed = pack_q8_rows(raw);
-  auto w = type == GgufType::F32 ? kernel_upload<float>(ctx,query)
-      : type == GgufType::Q8_0 ? kernel_upload<uint32_t>(ctx,packed.payload)
-      : kernel_upload<uint16_t>(ctx,halves);
-  auto scales = kernel_upload<uint32_t>(ctx,packed.scales);
-  auto nw = kernel_upload<float>(ctx,weighted ? std::span<const float>(norm) : std::span<const float>(query));
-  auto params = kernel_upload<float>(ctx,std::array{1e-6f,3e-5f});
-  auto mix_params = kernel_upload<float>(ctx,std::array{1e-6f,0.f,1.f,0.f});
-  auto norm_params = kernel_upload<float>(ctx,std::array{3e-5f,0.f,1.f,0.f});
-  auto step = kernel_upload<uint32_t>(ctx,std::array{9u,m,0u,0u});
+  const auto packed = test_value(pack_q8_rows(raw));
+  auto w = type == GgufType::F32 ? test_value(kernel_upload<float>(ctx,query))
+      : type == GgufType::Q8_0 ? test_value(kernel_upload<uint32_t>(ctx,packed.payload))
+      : test_value(kernel_upload<uint16_t>(ctx,halves));
+  auto scales = test_value(kernel_upload<uint32_t>(ctx,packed.scales));
+  auto nw = test_value(kernel_upload<float>(ctx,weighted ? std::span<const float>(norm) : std::span<const float>(query)));
+  auto params = test_value(kernel_upload<float>(ctx,std::array{1e-6f,3e-5f}));
+  auto mix_params = test_value(kernel_upload<float>(ctx,std::array{1e-6f,0.f,1.f,0.f}));
+  auto norm_params = test_value(kernel_upload<float>(ctx,std::array{3e-5f,0.f,1.f,0.f}));
+  auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{9u,m,0u,0u}));
   const uint32_t rows = selected == UINT32_MAX ? n : 1u;
-  auto normalized = kernel_buffer(ctx,size_t(m)*sources*k*4);
-  auto scores = kernel_buffer(ctx,size_t(m)*sources*n*4);
-  auto mixed = kernel_buffer(ctx,size_t(m)*n*k*4);
-  auto picked = kernel_buffer(ctx,size_t(m)*rows*k*4);
-  auto expected = kernel_buffer(ctx,size_t(m)*rows*k*4);
-  auto actual = kernel_buffer(ctx,size_t(m)*rows*k*4);
+  auto normalized = test_value(kernel_buffer(ctx,size_t(m)*sources*k*4));
+  auto scores = test_value(kernel_buffer(ctx,size_t(m)*sources*n*4));
+  auto mixed = test_value(kernel_buffer(ctx,size_t(m)*n*k*4));
+  auto picked = test_value(kernel_buffer(ctx,size_t(m)*rows*k*4));
+  auto expected = test_value(kernel_buffer(ctx,size_t(m)*rows*k*4));
+  auto actual = test_value(kernel_buffer(ctx,size_t(m)*rows*k*4));
   std::array<const Buffer*,5> in{};
   for (uint32_t s = 0; s < 5; ++s) in[s] = &input[std::min(s,sources-1)];
-  KernelBatch batch(ctx);
-  batch.add("reference sources","block_ops",{sources,k,1,1,8},{sources,m,1},
-      {{0,*in[0]},{1,*in[1]},{2,mix_params},{3,normalized,true},{4,*in[2]},{5,*in[3]},{6,*in[4]}});
-  batch.add("reference scores","dense_proj",{m*sources,k,n,1,uint32_t(type)},{1,m*sources,1},
-      {{0,normalized},{1,w},{2,scales},{3,scores,true}});
-  batch.add("reference mix","block_ops",{n,k,sources,1,4},{(k+127)/128,n,m},
-      {{0,normalized},{1,scores},{3,mixed,true}});
+  auto batch = test_value(KernelBatch::create(ctx));
+  test_ok(batch.add("reference sources","block_ops",{sources,k,1,1,8},{sources,m,1},
+      {{0,*in[0]},{1,*in[1]},{2,mix_params},{3,normalized,true},{4,*in[2]},{5,*in[3]},{6,*in[4]}}));
+  test_ok(batch.add("reference scores","dense_proj",{m*sources,k,n,1,uint32_t(type)},{1,m*sources,1},
+      {{0,normalized},{1,w},{2,scales},{3,scores,true}}));
+  test_ok(batch.add("reference mix","block_ops",{n,k,sources,1,4},{(k+127)/128,n,m},
+      {{0,normalized},{1,scores},{3,mixed,true}}));
   const Buffer* old = &mixed;
   if (selected != UINT32_MAX) {
-    batch.add("reference select","block_ops",{m,k,selected+1,n,11},{(k+127)/128,m,1},
-        {{0,mixed},{3,picked,true}});
+    test_ok(batch.add("reference select","block_ops",{m,k,selected+1,n,11},{(k+127)/128,m,1},
+        {{0,mixed},{3,picked,true}}));
     old = &picked;
   }
   if (weighted) {
-    batch.add("reference norm","block_ops",{m*rows,k,1,1,0},{m*rows,1,1},
-        {{0,*old},{1,nw},{2,norm_params},{3,expected,true}});
+    test_ok(batch.add("reference norm","block_ops",{m*rows,k,1,1,0},{m*rows,1,1},
+        {{0,*old},{1,nw},{2,norm_params},{3,expected,true}}));
     old = &expected;
   }
   // FORMAT: low byte GGUF query type; bit 8 RMS; bit 9 select; bits 10..11 query.
@@ -117,9 +117,9 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
       " sources=" + std::to_string(sources) + " queries=" + std::to_string(n) +
       " format=" + std::to_string(format) + " cancellation=" + std::to_string(cancellation) +
       " wide_range=" + std::to_string(wide_range);
-  batch.add(label,"fused_depth",{m,k,n,sources,format},{m,rows,1},
+  test_ok(batch.add(label,"fused_depth",{m,k,n,sources,format},{m,rows,1},
       {{0,*in[0]},{1,*in[1]},{2,*in[2]},{3,*in[3]},{4,*in[4]},
-       {5,w},{6,nw},{7,actual,true},{8,params},{9,scales},{10,step}});
+       {5,w},{6,nw},{7,actual,true},{8,params},{9,scales},{10,step}}));
   const auto cpu = reference(x,query,norm,m,k,n,selected);
   // Reuse the graph across active-tail changes and a cursor rollback. This
   // stateless kernel must neither depend on position nor overwrite inactive rows.
@@ -127,7 +127,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
     step.data<uint32_t>()[0] = active == 0 ? 2 : 9;
     step.data<uint32_t>()[1] = active;
     std::fill_n(actual.data<float>(),size_t(m)*rows*k,-12345.f);
-    batch.run(); // Only invoked by the orchestrator's serialized test entry.
+    test_ok(batch.run()); // Only invoked by the orchestrator's serialized test entry.
     const size_t count = size_t(active)*rows*k;
     for (size_t i = 0; i < count; ++i) {
       const uint32_t got = std::bit_cast<uint32_t>(actual.data<float>()[i]);
@@ -138,12 +138,12 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
                 << " active=" << active << std::setprecision(9)
                 << " actual=" << actual.data<float>()[i] << " expected=" << old->data<float>()[i]
                 << std::hex << " actual_bits=0x" << got << " expected_bits=0x" << expected;
-        throw std::runtime_error(message.str());
+        test_require(false, message.str());
       }
     }
     if (count) {
       const auto expected_cpu = std::span(cpu).first(count);
-      const float error = kernel_max_error({actual.data<float>(),count},expected_cpu);
+      const float error = test_value(kernel_max_error({actual.data<float>(),count},expected_cpu));
       float max_reference = 0.f;
       for (float value : expected_cpu) max_reference = std::max(max_reference,std::abs(value));
       // Adversarial source cancellation magnifies the baseline FP32 reduction
@@ -151,7 +151,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
       // there; every element must still match the old GPU chain bit for bit.
       const float limit = wide_range ? std::min(1e-4f,4e-5f+1e-5f*max_reference) : 4e-5f;
       if (!(error < limit)) {
-        const float old_error = kernel_max_error({old->data<float>(),count},expected_cpu);
+        const float old_error = test_value(kernel_max_error({old->data<float>(),count},expected_cpu));
         size_t worst = 0;
         for (size_t i = 0; i < count; ++i) {
           if (std::abs(actual.data<float>()[i]-cpu[i]) >
@@ -165,18 +165,18 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
                 << " max_CPU_reference_magnitude=" << max_reference
                 << " worst_index=" << worst << " actual=" << actual.data<float>()[worst]
                 << " old_chain=" << old->data<float>()[worst] << " CPU=" << cpu[worst];
-        throw std::runtime_error(message.str());
+        test_require(false, message.str());
       }
     }
     for (size_t i = count; i < size_t(m)*rows*k; ++i)
-      if (actual.data<float>()[i] != -12345.f) throw std::runtime_error("fused depth wrote inactive tail");
+      if (actual.data<float>()[i] != -12345.f) test_require(false, "fused depth wrote inactive tail");
   }
   return batch.measurements().back().diagnostics.registers;
 }
 }
 
 bool run_fused_depth_tests() {
-  VkDeviceContext ctx;
+  auto ctx = test_value(VkDeviceContext::create());
   uint32_t max_registers = 0;
   const auto check = [&](auto... args) {
     max_registers = std::max(max_registers,check_case(ctx,args...));

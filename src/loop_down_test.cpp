@@ -1,10 +1,10 @@
+#include "test_support.hpp"
 #include "non_moe_gpu.hpp"
 #include "specialization_ids.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
 #include <iostream>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -46,34 +46,34 @@ Values reference(uint32_t m, uint32_t h, uint32_t rank, uint32_t branch,
 
 uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t h, uint32_t rank) {
   const auto message_values = fixture(size_t(m)*4*h,29);
-  const auto messages = kernel_upload<float>(ctx,message_values);
-  auto step = kernel_upload<uint32_t>(ctx,std::array{23u,m,0u,0u});
+  const auto messages = test_value(kernel_upload<float>(ctx,message_values));
+  auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{23u,m,0u,0u}));
   const size_t count = size_t(m)*rank;
   std::array<Values,branches> x, weights, cpu;
   std::array<Buffer,branches> current, down, expected, actual;
-  KernelBatch baseline(ctx), candidate(ctx);
+  auto baseline = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx));
   for (uint32_t b = 0; b < branches; ++b) {
     // Each branch and token differs: swaps must not pass via shared fixtures.
     x[b] = fixture(size_t(m)*h,3+b*7);
     weights[b] = fixture(size_t(2)*h*rank,11+b*3,0.016f);
-    current[b] = kernel_upload<float>(ctx,x[b]);
-    down[b] = kernel_upload<float>(ctx,weights[b]);
-    expected[b] = kernel_buffer(ctx,(count+guards)*sizeof(float));
-    actual[b] = kernel_buffer(ctx,(count+guards)*sizeof(float));
+    current[b] = test_value(kernel_upload<float>(ctx,x[b]));
+    down[b] = test_value(kernel_upload<float>(ctx,weights[b]));
+    expected[b] = test_value(kernel_buffer(ctx,(count+guards)*sizeof(float)));
+    actual[b] = test_value(kernel_buffer(ctx,(count+guards)*sizeof(float)));
     cpu[b] = reference(m,h,rank,b,x[b],message_values,weights[b]);
-    baseline.add("old down branch "+std::to_string(b),"loop_down",{m,h,rank,b+1,0},
-        {rank,m,1},{{0,current[b]},{1,messages},{2,down[b]},{3,expected[b],true}});
+    test_ok(baseline.add("old down branch "+std::to_string(b),"loop_down",{m,h,rank,b+1,0},
+        {rank,m,1},{{0,current[b]},{1,messages},{2,down[b]},{3,expected[b],true}}));
   }
   // Extra workgroups exercise uniform rank/role and token guards. Step is
   // intentionally irrelevant: every padded row must still match the old path.
-  candidate.add("horizontal down","loop_down_qkv",{m,h,rank,1,0},{branches*rank+2,m+1,1},
+  test_ok(candidate.add("horizontal down","loop_down_qkv",{m,h,rank,1,0},{branches*rank+2,m+1,1},
       {{0,current[0]},{1,messages},{2,down[0]},{3,actual[0],true},
        {4,current[1]},{5,current[2]},{6,down[1]},{7,down[2]},
-       {8,actual[1],true},{9,actual[2],true},{10,step}});
+       {8,actual[1],true},{9,actual[2],true},{10,step}}));
   const auto& d = candidate.measurements().back().diagnostics;
   if (!d.register_spill_stats || d.subgroup_size != 16 || !d.registers || d.registers > 45 ||
       d.spills || d.fills)
-    throw std::runtime_error("horizontal down requires SIMD16, <=45 GRFs and zero spills/fills");
+    test_require(false, "horizontal down requires SIMD16, <=45 GRFs and zero spills/fills");
   for (uint32_t active : {m,m-1,0u}) {
     step.data<uint32_t>()[0] = active == m ? 23 : 17;
     step.data<uint32_t>()[1] = active;
@@ -81,21 +81,21 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t h, uint32_t rank)
       std::fill_n(expected[b].data<float>(),count+guards,canary);
       std::fill_n(actual[b].data<float>(),count+guards,canary);
     }
-    baseline.run(); candidate.run(); // Only under the orchestrator's GPU lease.
+    test_ok(baseline.run()); test_ok(candidate.run()); // Only under the orchestrator's GPU lease.
     for (uint32_t b = 0; b < branches; ++b) {
       for (size_t i = 0; i < count; ++i)
         if (!std::isfinite(actual[b].data<float>()[i]) ||
             std::bit_cast<uint32_t>(actual[b].data<float>()[i]) !=
             std::bit_cast<uint32_t>(expected[b].data<float>()[i]))
-          throw std::runtime_error("horizontal down mismatch M="+std::to_string(m)+
+          test_require(false, "horizontal down mismatch M="+std::to_string(m)+
               " H="+std::to_string(h)+" R="+std::to_string(rank)+
               " branch="+std::to_string(b)+" index="+std::to_string(i));
-      require_kernel_accuracy("loop down independent FP64",
-          kernel_max_error({actual[b].data<float>(),count},cpu[b]),2e-5f);
+      test_ok(require_kernel_accuracy("loop down independent FP64",
+          test_value(kernel_max_error({actual[b].data<float>(),count},cpu[b])),2e-5f));
       for (const auto* output : {&expected[b],&actual[b]})
         if (!std::all_of(output->data<float>()+count,output->data<float>()+count+guards,
                          [](float v) { return v == canary; }))
-          throw std::runtime_error("horizontal down output canary overwritten");
+          test_require(false, "horizontal down output canary overwritten");
     }
   }
   return d.registers;
@@ -103,7 +103,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t h, uint32_t rank)
 }
 
 bool run_loop_down_tests() {
-  VkDeviceContext ctx;
+  auto ctx = test_value(VkDeviceContext::create());
   uint32_t registers = 0;
   for (uint32_t m : {1u,4u,8u,64u})
     for (auto [h,rank] : {std::array{4u,1u},std::array{68u,7u},

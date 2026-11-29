@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "model_moe.hpp"
 #include "non_moe_gpu.hpp"
 #include <algorithm>
@@ -8,7 +9,6 @@
 #include <iostream>
 #include <limits>
 #include <numeric>
-#include <stdexcept>
 #include <vector>
 
 namespace zero {
@@ -18,12 +18,12 @@ constexpr uint32_t top = 8;
 enum class Case { dot, ties, bias, nan_bias, nan_input, nan_scale, infinity };
 
 Buffer guarded(VkDeviceContext& ctx, size_t bytes) {
-  auto buffer = kernel_buffer(ctx,bytes+sizeof(uint32_t));
+  auto buffer = test_value(kernel_buffer(ctx,bytes+sizeof(uint32_t)));
   std::fill_n(buffer.data<uint32_t>(),buffer.size()/sizeof(uint32_t),canary);
   return buffer;
 }
 void check(bool condition, const char* message) {
-  if (!condition) throw std::runtime_error(message);
+  if (!condition) test_require(false, message);
 }
 void intact(const Buffer& buffer) {
   check(buffer.data<uint32_t>()[buffer.size()/sizeof(uint32_t)-1] == canary,
@@ -88,11 +88,11 @@ void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden
   auto logits = guarded(ctx,size_t(m)*experts*sizeof(float));
   auto old_routes = guarded(ctx,size_t(m)*top*sizeof(ModelMoeRoute));
   auto routes = guarded(ctx,size_t(m)*top*sizeof(ModelMoeRoute));
-  auto old_error = kernel_upload<uint32_t>(ctx,std::array{0x80u,canary,canary,canary});
-  auto error = kernel_upload<uint32_t>(ctx,std::array{0x80u,canary,canary,canary});
-  const auto step = kernel_upload<uint32_t>(ctx,std::array<uint32_t,132>{});
+  auto old_error = test_value(kernel_upload<uint32_t>(ctx,std::array{0x80u,canary,canary,canary}));
+  auto error = test_value(kernel_upload<uint32_t>(ctx,std::array{0x80u,canary,canary,canary}));
+  const auto step = test_value(kernel_upload<uint32_t>(ctx,std::array<uint32_t,132>{}));
   const float scale = kind == Case::nan_scale ? std::numeric_limits<float>::quiet_NaN() : 1.75f;
-  const auto params = kernel_upload<float>(ctx,std::array{0.7f,1.2f,scale});
+  const auto params = test_value(kernel_upload<float>(ctx,std::array{0.7f,1.2f,scale}));
   for (uint32_t i = 0; i < m*hidden; ++i) input.data<float>()[i] = float(int((i*7)%17)-8)/32;
   for (uint32_t e = 0; e < experts; ++e) {
     bias.data<float>()[e] = kind == Case::bias ? float((e*11)%13)/8 : 0;
@@ -115,22 +115,22 @@ void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden
   const std::vector<uint32_t> saved_input(input.data<uint32_t>(),input.data<uint32_t>()+input.size()/4);
   const std::vector<uint32_t> saved_router(router.data<uint32_t>(),router.data<uint32_t>()+router.size()/4);
   const std::vector<uint32_t> saved_bias(bias.data<uint32_t>(),bias.data<uint32_t>()+bias.size()/4);
-  KernelBatch old(ctx), fused(ctx);
-  old.add("reference router","inkling_moe_router",{m,hidden,64,experts,0},{(experts+7)/8,m,1},
-    {{0,input},{2,router},{7,old_logits,true},{10,step}});
-  old.add("reference route","inkling_moe_route",{m,hidden,64,experts,checked ? 1u : 0u},{m,1,1},
+  auto old = test_value(KernelBatch::create(ctx)), fused = test_value(KernelBatch::create(ctx));
+  test_ok(old.add("reference router","inkling_moe_router",{m,hidden,64,experts,0},{(experts+7)/8,m,1},
+    {{0,input},{2,router},{7,old_logits,true},{10,step}}));
+  test_ok(old.add("reference route","inkling_moe_route",{m,hidden,64,experts,checked ? 1u : 0u},{m,1,1},
     {{0,checked ? old_error : bias,checked},{1,bias},{7,old_logits},{8,params},
-     {9,old_routes,true},{10,step}});
-  fused.add("fused router","fused_moe_route",{m,hidden,64,experts,checked ? 1u : 0u},{m,1,1},
+     {9,old_routes,true},{10,step}}));
+  test_ok(fused.add("fused router","fused_moe_route",{m,hidden,64,experts,checked ? 1u : 0u},{m,1,1},
     {{0,input},{1,bias},{2,router},{3,checked ? error : bias,checked},{7,logits,true},
-     {8,params},{9,routes,true},{10,step}});
+     {8,params},{9,routes,true},{10,step}}));
   for (uint32_t active : {m,m>1 ? m-1 : 0u,0u}) {
     step.data<uint32_t>()[1] = active;
     for (const Buffer* b : {&old_logits,&logits,&old_routes,&routes})
       std::fill_n(b->data<uint32_t>(),b->size()/4,canary);
     old_error.data<uint32_t>()[0] = error.data<uint32_t>()[0] = 0x80u;
-    old.run();
-    fused.run();
+    test_ok(old.run());
+    test_ok(fused.run());
     check(std::memcmp(logits.mapped(),old_logits.mapped(),logits.size()) == 0,
           "fused router differs from old logits (including canaries)");
     check(std::memcmp(routes.mapped(),old_routes.mapped(),routes.size()) == 0,
@@ -149,7 +149,7 @@ void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden
 }
 
 bool run_fused_router_tests() {
-  VkDeviceContext ctx;
+  auto ctx = test_value(VkDeviceContext::create());
   for (uint32_t m : {1u,4u,8u,64u}) {
     for (uint32_t experts : {8u,17u,128u,257u,512u})
       routing(ctx,m,experts,192,Case::dot,true);
@@ -157,7 +157,7 @@ bool run_fused_router_tests() {
       for (bool checked : {false,true}) routing(ctx,m,128,64,kind,checked);
   }
   routing(ctx,1,128,2304,Case::dot,true);
-  // Real K and token widths catch shared-activation indexing and a paired
+  // Real K and token widths detect shared-activation indexing and a paired
   // expert tail that the small arithmetic fixtures cannot exercise together.
   routing(ctx,4,128,2304,Case::dot,true);
   routing(ctx,8,129,2304,Case::dot,true);

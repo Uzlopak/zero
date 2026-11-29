@@ -1,4 +1,5 @@
 #include "inkling_kernels.hpp"
+#include "model_weights.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -6,38 +7,37 @@
 #include <iostream>
 #include <numeric>
 #include <optional>
-#include <stdexcept>
 
 namespace zero {
 namespace {
 constexpr uint32_t kWarmups = 5, kSamples = 30;
 
-class ModelWeights {
+class BenchWeights {
  public:
-  explicit ModelWeights(const GgufFile& file) : file_(file) {}
-  const GgufTensor& tensor(const std::string& name) const {
+  explicit BenchWeights(const GgufFile& file) : file_(file) {}
+  Result<const GgufTensor*> tensor(const std::string& name) const {
     const auto found = std::ranges::find(file_.tensors(), name, &GgufTensor::name);
-    if (found == file_.tensors().end()) throw std::runtime_error("Missing GGUF tensor " + name);
-    return *found;
+    if (found == file_.tensors().end()) return failure("Missing GGUF tensor " + name);
+    return &*found;
   }
-  MatrixWeights matrix(const std::string& name) const {
-    const auto& t = tensor(name);
+  Result<MatrixWeights> matrix(const std::string& name) const {
+    ZERO_ASSIGN(entry, tensor(name));
+    const auto& t = *entry;
     if (t.shape.empty() || t.shape.size() > 2 || t.shape[0] > UINT32_MAX ||
         (t.shape.size() == 2 && t.shape[1] > UINT32_MAX))
-      throw std::runtime_error("Expected a matrix for " + name);
-    return {uint32_t(t.shape[0]), t.shape.size() == 2 ? uint32_t(t.shape[1]) : 1,
+      return failure("Expected a matrix for " + name);
+    if (t.byte_offset > file_.mapped_size() || t.byte_size > file_.mapped_size() - t.byte_offset)
+      return failure("GGUF tensor is outside the mapped file", ErrorCode::io);
+    return MatrixWeights{uint32_t(t.shape[0]), t.shape.size() == 2 ? uint32_t(t.shape[1]) : 1,
             t.type, {file_.data() + t.byte_offset, t.byte_size}};
   }
-  std::vector<float> f32(const std::string& name, size_t size) const {
-    const auto w = matrix(name);
+  Result<std::vector<float>> f32(const std::string& name, size_t size) const {
+    ZERO_ASSIGN(w, matrix(name));
     if (w.type != GgufType::F32 || w.raw.size() != size * sizeof(float))
-      throw std::runtime_error("Unexpected GGUF F32 tensor size for " + name);
+      return failure("Unexpected GGUF F32 tensor size for " + name);
     std::vector<float> data(size);
     std::memcpy(data.data(), w.raw.data(), w.raw.size());
     return data;
-  }
-  const GgufMetadata& meta(std::string_view key) const {
-    return file_.metadata().at("inkling2_loop." + std::string(key));
   }
  private:
   const GgufFile& file_;
@@ -58,24 +58,25 @@ double percentile(const std::vector<double>& sorted, double p) {
   return std::lerp(sorted[low], sorted[high], i - low);
 }
 
-void time_graph(std::string_view label, InklingKernels& ops) {
+Status time_graph(std::string_view label, InklingKernels& ops) {
   auto& batch = ops.batch();
-  batch.run();
-  const auto errors = ops.verify();
+  ZERO_CHECK(batch.run());
+  ZERO_ASSIGN(errors, ops.verify());
   const auto& measurements = batch.measurements();
-  for (uint32_t i = 1; i < kWarmups; ++i) batch.run();
+  for (uint32_t i = 1; i < kWarmups; ++i) ZERO_CHECK(batch.run());
 
   // Two timestamps measure the normal graph. Per-dispatch profiling is a
   // separate pass because compute timestamp writes can drain earlier work.
   std::vector<double> total, profiled_total, inside, gaps, gqa;
   std::vector<std::vector<double>> samples(measurements.size());
   for (uint32_t i = 0; i < kSamples; ++i) {
-    batch.run();
-    total.push_back(batch.timings().total_ms);
+    ZERO_CHECK(batch.run());
+    ZERO_ASSIGN(timing, batch.timings());
+    total.push_back(timing.total_ms);
   }
   for (uint32_t i = 0; i < kSamples; ++i) {
-    batch.run(true);
-    const auto t = batch.timings();
+    ZERO_CHECK(batch.run(true));
+    ZERO_ASSIGN(t, batch.timings());
     double partial_start = -1.0;
     for (size_t j = 0; j < samples.size(); ++j) {
       samples[j].push_back(t.dispatch_ms[j]);
@@ -88,7 +89,7 @@ void time_graph(std::string_view label, InklingKernels& ops) {
     inside.push_back(sum);
     gaps.push_back(t.total_ms - sum);
   }
-  ops.verify();
+  ZERO_CHECK(ops.verify());
 
   std::cout << "\n[" << label << "] warmups=" << kWarmups << " samples=" << kSamples << '\n'
             << "kernel\tmin_ms\tmedian_ms\tp95_ms\tmodeled_GB/s\tregs\tspills\tfills\t"
@@ -105,7 +106,11 @@ void time_graph(std::string_view label, InklingKernels& ops) {
               << '\t' << diag.slm_bytes << '\t' << diag.send_count << '\t' << diag.cycle_count
               << '\t';
     if (name == "attention.gqa_partials") std::cout << "checked by merge";
-    else std::cout << std::scientific << std::setprecision(6) << errors.at(name);
+    else {
+      const auto found = errors.find(name);
+      if (found == errors.end()) return failure("Missing validation result for " + name, ErrorCode::validation);
+      std::cout << std::scientific << std::setprecision(6) << found->second;
+    }
     std::cout << '\n';
   }
   for (auto* series : {&total, &profiled_total, &inside, &gaps, &gqa})
@@ -122,147 +127,208 @@ void time_graph(std::string_view label, InklingKernels& ops) {
   std::cout << std::fixed << std::setprecision(6)
             << "total_ms min=" << total.front() << " median=" << percentile(total, 0.5)
             << " p95=" << percentile(total, 0.95) << '\n' << std::flush;
+  return {};
 }
 
-void benchmark_layer(VkDeviceContext& ctx, const ModelWeights& model, uint32_t layer) {
-  const auto h = uint32_t(model.meta("embedding_length").integer);
-  const auto taps = uint32_t(model.meta("shortconv.l_cache").integer);
-  const auto layer_block = uint32_t(model.meta("attn_res.block_size").integer);
-  const uint32_t qh = model.meta("attention.head_count").int32_at(layer);
-  const uint32_t kvh = model.meta("attention.head_count_kv").int32_at(layer);
-  const auto& pattern = model.meta("attention.sliding_window_pattern");
-  const bool sliding = pattern.array_bytes[layer] != 0;
-  const auto d = uint32_t(model.meta(sliding ? "attention.key_length_swa" : "attention.key_length").integer);
-  const auto swa = uint32_t(model.meta("attention.sliding_window").integer);
-  const auto rel_width = uint32_t(model.meta("attention.relative_length").integer);
-  const auto rel_extent = sliding ? swa : uint32_t(model.meta("attention.relative_extent").integer);
+Status benchmark_layer(VkDeviceContext& ctx, const BenchWeights& model,
+                       const ModelConfig& config, uint32_t layer) {
+  if (layer >= config.attention.size() || !config.block_span)
+    return failure("non-MoE benchmark layer is outside model configuration");
+  const auto h = config.hidden, taps = config.taps, layer_block = config.block_span;
+  const auto attention = config.attention[layer];
+  const auto qh = attention.heads, kvh = attention.kv_heads, d = attention.dim;
+  const bool sliding = attention.sliding;
+  const auto swa = config.window, rel_width = config.relative;
+  const auto rel_extent = sliding ? swa : config.extent;
   constexpr uint32_t context = 1024;
   const uint32_t qw = qh * d, kw = kvh * d;
-  const bool loop = layer >= model.meta("loop.start").integer && layer < model.meta("loop.end").integer;
-  const float eps = model.meta("attention.layer_norm_rms_epsilon").real;
+  const bool loop = layer >= config.loop_start && layer < config.loop_end;
   const std::string prefix = "blk." + std::to_string(layer) + '.';
   auto matrix = [&](const std::string& name) { return model.matrix(prefix + name + ".weight"); };
   auto weights = [&](const std::string& name, size_t count) {
     return model.f32(prefix + name + ".weight", count);
   };
-
-  InklingKernels ops(ctx, eps);
-  auto init = [&](size_t n, uint32_t seed, float scale = 0.35f) -> const KernelValue& {
+  ZERO_ASSIGN(ops, InklingKernels::create(ctx, config.epsilon));
+  auto init = [&](size_t n, uint32_t seed, float scale = 0.35f) {
     return ops.input(fixture(n, seed + 1013904223u * layer, scale));
   };
-  const auto& x = init(h, 1);
+  ZERO_ASSIGN(x, init(h, 1));
   const bool block_start = layer % layer_block == 0;
   const uint32_t ffn_depth = layer / layer_block + 1;
-  const auto& history = init(size_t(h) * ffn_depth, 14);
-  const KernelValue* attn_input = &x;
+  ZERO_ASSIGN(history, init(size_t(h) * ffn_depth, 14));
+  const KernelValue* attn_input = x;
   if (layer != 0) {
-    const auto& earlier_blocks = init(size_t(h) * (block_start ? ffn_depth - 1 : ffn_depth), 14);
-    attn_input = &ops.depth_mix("attn_res_query", x, earlier_blocks, matrix("attn_res_query"));
+    ZERO_ASSIGN(earlier, init(size_t(h) * (block_start ? ffn_depth - 1 : ffn_depth), 14));
+    ZERO_ASSIGN(query, matrix("attn_res_query"));
+    ZERO_ASSIGN(mixed, ops.depth_mix("attn_res_query", *x, *earlier, query));
+    attn_input = mixed;
   }
   const KernelValue* messages = nullptr;
   if (loop) {
-    const auto& bank_out = init(h, 3);
-    const auto bank_blocks = (model.meta("loop.end").integer - model.meta("loop.start").integer) /
-                             layer_block - 1;
-    const auto& bank = init(size_t(h) * bank_blocks, 4);
-    messages = &ops.depth_mix("loop_msg_query", bank_out, bank, matrix("loop_msg_query"));
+    ZERO_ASSIGN(bank_out, init(h, 3));
+    const auto bank_blocks = (config.loop_end - config.loop_start) / layer_block - 1;
+    ZERO_ASSIGN(bank, init(size_t(h) * bank_blocks, 4));
+    ZERO_ASSIGN(query, matrix("loop_msg_query"));
+    ZERO_ASSIGN(mixed, ops.depth_mix("loop_msg_query", *bank_out, *bank, query));
+    messages = mixed;
   }
-  auto control = [&](const KernelValue& value, std::string branch, uint32_t row)
-      -> const KernelValue& {
-    if (!messages) return value;
+  auto control = [&](const KernelValue& value, const std::string& branch, uint32_t row)
+      -> Result<const KernelValue*> {
+    if (!messages) return &value;
     const auto base = "loop_" + branch;
-    return ops.loop_gate(base, value, *messages, matrix(base + "_ctrl_down"),
-                        matrix(base + "_ctrl_gain"), matrix(base + "_ctrl_forget"), row);
+    ZERO_ASSIGN(down, matrix(base + "_ctrl_down"));
+    ZERO_ASSIGN(gain, matrix(base + "_ctrl_gain"));
+    ZERO_ASSIGN(forget, matrix(base + "_ctrl_forget"));
+    return ops.loop_gate(base, value, *messages, down, gain, forget, row);
   };
-  const auto& aq = control(!sliding ? ops.select_row("attn_mix_q", *attn_input, h, 0) : *attn_input, "q", 0);
-  const auto& ak = !sliding ? ops.select_row("attn_mix_k", *attn_input, h, 1) : *attn_input;
-  const auto& av = !sliding ? ops.select_row("attn_mix_v", *attn_input, h, 2) : *attn_input;
-  const auto& qin = ops.norm(sliding ? "attn_norm.q" : "attn_q_inp_norm",1,h,aq,
-                             weights(sliding ? "attn_norm" : "attn_q_inp_norm",h));
-  const auto& kin = sliding && !loop ? qin : ops.norm(sliding ? "attn_norm.k" : "attn_k_inp_norm",
-      1,h,control(ak,"k",1),weights(sliding ? "attn_norm" : "attn_k_inp_norm",h));
-  const auto& vin = sliding && !loop ? qin : ops.norm(sliding ? "attn_norm.v" : "attn_v_inp_norm",
-      1,h,control(av,"v",2),weights(sliding ? "attn_norm" : "attn_v_inp_norm",h));
-
-  auto dense = [&](const char* name, const KernelValue& input) -> const KernelValue& {
-    return ops.dense(name, 1, input, matrix(name));
+  auto select = [&](const std::string& name, uint32_t row) -> Result<const KernelValue*> {
+    if (sliding) return attn_input;
+    return ops.select_row(name, *attn_input, h, row);
   };
-  auto conv = [&](const std::string& name, uint32_t channels, const KernelValue& in, uint32_t seed,
-                  const KernelValue* dynamic = nullptr) -> const KernelValue& {
-    return ops.convolve(name,1,channels,taps,in,weights(name,channels*taps),init(channels*(taps-1),seed),
-                        dynamic ? kvh : 0, dynamic).output;
+  ZERO_ASSIGN(qrow, select("attn_mix_q", 0));
+  ZERO_ASSIGN(aq, control(*qrow, "q", 0));
+  ZERO_ASSIGN(ak, select("attn_mix_k", 1));
+  ZERO_ASSIGN(av, select("attn_mix_v", 2));
+  const auto norm_input = [&](const std::string& name, const std::string& weight,
+                              const KernelValue& value) -> Result<KernelValue*> {
+    ZERO_ASSIGN(w, weights(weight, h));
+    return ops.norm(name, 1, h, value, w);
   };
-
-  const auto [q, k, v] = ops.qkv(1, {&qin,&kin,&vin},
-                                  {matrix("attn_q"),matrix("attn_k"),matrix("attn_v")});
-  const auto& r = dense("attn_rel", qin);
-  const auto& sink = dense("attn_sink_proj", qin);
-  const float q_clip = model.meta("attention.qk_clip").real;
-  const float r_clip = model.meta("attention.relative_clip").real;
-  const float tau = sliding ? 1.0f : 1.0f + float(model.meta("attention.log_scale_alpha").real) *
-      std::log(std::max(1.0f, context / float(model.meta("attention.log_scale_floor").integer)));
-  const auto& qc = ops.clip("attn_q_clip",qh,d,*q,q_clip,tau,weights("attn_q_clip",qw));
-  const auto& kc = ops.clip("attn_k_clip",kvh,d, conv("attn_k_conv",kw,*k,5,
-                            sliding ? nullptr : &dense("attn_k_conv_proj",kin)),q_clip,1.0f);
-  const auto& vn = ops.norm("attn_v_rms",kvh,d,conv("attn_v_conv",kw,*v,6,
-                            sliding ? nullptr : &dense("attn_v_conv_proj",vin)));
-  const auto& rc = ops.clip("attn_rel_clip",qh,rel_width,r,r_clip,tau,
-                            weights("attn_rel_clip",qh*rel_width));
-  const auto& bias = ops.input(weights("attn_rel_bias",size_t(rel_width)*rel_extent));
-  const auto& attn = ops.attention({1,d,qh,kvh,context-1,context,sliding ? swa : 0,rel_width,rel_extent},
-      qc,kc,vn,init(size_t(kw)*context,7,0.8f),init(size_t(kw)*context,8,1.0f),rc,bias,sink,true);
-  const auto& gated = ops.elementwise("attn_sigmoid_gate",attn,dense("attn_gate",qin),true);
-  const auto& attn_out = conv("attn_post_conv",h,dense("attn_output",gated),9);
-  const auto& ffn_input = block_start ? attn_out : ops.elementwise("attn_residual",attn_out,x,false);
-  const auto& ffn_mixed = ops.depth_mix("ffn_res_query",ffn_input,history,matrix("ffn_res_query"));
-  ops.norm("ffn_norm",1,h,control(ffn_mixed,"ffn",3),weights("ffn_norm",h));
+  ZERO_ASSIGN(qin, norm_input(sliding ? "attn_norm.q" : "attn_q_inp_norm",
+                             sliding ? "attn_norm" : "attn_q_inp_norm", *aq));
+  const KernelValue* kin = qin;
+  const KernelValue* vin = qin;
+  if (!sliding || loop) {
+    ZERO_ASSIGN(ck, control(*ak, "k", 1));
+    ZERO_ASSIGN(kn, norm_input(sliding ? "attn_norm.k" : "attn_k_inp_norm",
+                               sliding ? "attn_norm" : "attn_k_inp_norm", *ck));
+    kin = kn;
+    ZERO_ASSIGN(cv, control(*av, "v", 2));
+    ZERO_ASSIGN(vn, norm_input(sliding ? "attn_norm.v" : "attn_v_inp_norm",
+                               sliding ? "attn_norm" : "attn_v_inp_norm", *cv));
+    vin = vn;
+  }
+  auto dense = [&](const char* name, const KernelValue& input) -> Result<KernelValue*> {
+    ZERO_ASSIGN(w, matrix(name));
+    return ops.dense(name, 1, input, w);
+  };
+  auto conv = [&](const std::string& name, uint32_t channels, const KernelValue& in,
+                  uint32_t seed, const KernelValue* dynamic = nullptr) -> Result<KernelValue*> {
+    ZERO_ASSIGN(w, weights(name, size_t(channels) * taps));
+    ZERO_ASSIGN(state, init(size_t(channels) * (taps - 1), seed));
+    ZERO_ASSIGN(result, ops.convolve(name, 1, channels, taps, in, w, *state,
+                                     dynamic ? kvh : 0, dynamic));
+    return &result.output;
+  };
+  ZERO_ASSIGN(qwgt, matrix("attn_q"));
+  ZERO_ASSIGN(kwgt, matrix("attn_k"));
+  ZERO_ASSIGN(vwgt, matrix("attn_v"));
+  ZERO_ASSIGN(qkv, ops.qkv(1, {qin, kin, vin}, {qwgt, kwgt, vwgt}));
+  const auto [q, k, v] = qkv;
+  ZERO_ASSIGN(r, dense("attn_rel", *qin));
+  ZERO_ASSIGN(sink, dense("attn_sink_proj", *qin));
+  const float tau = sliding ? 1.0f : 1.0f + config.log_alpha *
+      std::log(std::max(1.0f, context / float(config.log_floor)));
+  ZERO_ASSIGN(qclip, weights("attn_q_clip", qw));
+  ZERO_ASSIGN(qc, ops.clip("attn_q_clip", qh, d, *q, config.qk_clip, tau, qclip));
+  const KernelValue* kd = nullptr;
+  const KernelValue* vd = nullptr;
+  if (!sliding) {
+    ZERO_ASSIGN(kt, dense("attn_k_conv_proj", *kin));
+    kd = kt;
+  }
+  ZERO_ASSIGN(kconv, conv("attn_k_conv", kw, *k, 5, kd));
+  ZERO_ASSIGN(kc, ops.clip("attn_k_clip", kvh, d, *kconv, config.qk_clip, 1.0f));
+  if (!sliding) {
+    ZERO_ASSIGN(vt, dense("attn_v_conv_proj", *vin));
+    vd = vt;
+  }
+  ZERO_ASSIGN(vconv, conv("attn_v_conv", kw, *v, 6, vd));
+  ZERO_ASSIGN(vn, ops.norm("attn_v_rms", kvh, d, *vconv));
+  ZERO_ASSIGN(rclip, weights("attn_rel_clip", size_t(qh) * rel_width));
+  ZERO_ASSIGN(rc, ops.clip("attn_rel_clip", qh, rel_width, *r, config.rel_clip, tau, rclip));
+  ZERO_ASSIGN(bias_weight, weights("attn_rel_bias", size_t(rel_width) * rel_extent));
+  ZERO_ASSIGN(bias, ops.input(bias_weight));
+  ZERO_ASSIGN(cache_k, init(size_t(kw) * context, 7, 0.8f));
+  ZERO_ASSIGN(cache_v, init(size_t(kw) * context, 8, 1.0f));
+  ZERO_ASSIGN(attn, ops.attention({1, d, qh, kvh, context - 1, context, sliding ? swa : 0,
+                                  rel_width, rel_extent}, *qc, *kc, *vn, *cache_k, *cache_v,
+                                 *rc, *bias, *sink, true));
+  ZERO_ASSIGN(gate, dense("attn_gate", *qin));
+  ZERO_ASSIGN(gated, ops.elementwise("attn_sigmoid_gate", *attn, *gate, true));
+  ZERO_ASSIGN(projected, dense("attn_output", *gated));
+  ZERO_ASSIGN(attn_out, conv("attn_post_conv", h, *projected, 9));
+  const KernelValue* ffn_input = attn_out;
+  if (!block_start) {
+    ZERO_ASSIGN(residual, ops.elementwise("attn_residual", *attn_out, *x, false));
+    ffn_input = residual;
+  }
+  ZERO_ASSIGN(ffn_query, matrix("ffn_res_query"));
+  ZERO_ASSIGN(ffn_mixed, ops.depth_mix("ffn_res_query", *ffn_input, *history, ffn_query));
+  ZERO_ASSIGN(ffn_control, control(*ffn_mixed, "ffn", 3));
+  ZERO_ASSIGN(ffn_weight, weights("ffn_norm", h));
+  ZERO_CHECK(ops.norm("ffn_norm", 1, h, *ffn_control, ffn_weight));
   // A deterministic MoE output is supplied to time the post-FFN ShortConv alone.
-  conv("ffn_post_conv",h,init(h,11),12);
-  time_graph("Layer " + std::to_string(layer) + (loop ? " loop pass" : "") +
-             (sliding ? " SWA" : " full") + " M=1 KV=1024", ops);
+  ZERO_ASSIGN(moe_output, init(h, 11));
+  ZERO_CHECK(conv("ffn_post_conv", h, *moe_output, 12));
+  return time_graph("Layer " + std::to_string(layer) + (loop ? " loop pass" : "") +
+                    (sliding ? " SWA" : " full") + " M=1 KV=1024", ops);
 }
 
-void benchmark_embedding_and_head(VkDeviceContext& ctx, const ModelWeights& model) {
-  const auto h = uint32_t(model.meta("embedding_length").integer);
-  const float eps = model.meta("attention.layer_norm_rms_epsilon").real;
+Status benchmark_embedding_and_head(VkDeviceContext& ctx, const BenchWeights& model,
+                                    const ModelConfig& config) {
+  const auto h = config.hidden;
   {
-    InklingKernels ops(ctx, eps);
-    const std::array<uint32_t,1> token{99116};
-    ops.embedding(token, model.matrix("token_embd.weight"));
-    time_graph("Q8_0 embedding M=1 token=99116", ops);
+    ZERO_ASSIGN(ops, InklingKernels::create(ctx, config.epsilon));
+    const std::array<uint32_t, 1> token{99116};
+    ZERO_ASSIGN(w, model.matrix("token_embd.weight"));
+    ZERO_CHECK(ops.embedding(token, w));
+    ZERO_CHECK(time_graph("Q8_0 embedding M=1 token=99116", ops));
   }
   {
-    InklingKernels ops(ctx, eps);
-    const auto& hidden = ops.input(fixture(h,1,0.35f));
-    const auto& previous = ops.input(fixture(size_t(h)*3,6,0.35f));
-    const auto& mixed = ops.depth_mix("output_res_query",hidden,previous,model.matrix("output_res_query.weight"));
-    const auto& norm = ops.norm("output_norm",1,h,mixed,model.f32("output_norm.weight",h));
-    const auto w = model.matrix("output.weight");
-    const auto& logits = ops.dense("lm_head_q8",1,norm,w,true);
-    ops.logit_softcap(logits,model.meta("final_logit_softcapping").real);
-    time_graph("Q8_0 LM head M=1 K=" + std::to_string(w.k) + " N=" + std::to_string(w.n), ops);
+    ZERO_ASSIGN(ops, InklingKernels::create(ctx, config.epsilon));
+    ZERO_ASSIGN(hidden, ops.input(fixture(h, 1, 0.35f)));
+    ZERO_ASSIGN(previous, ops.input(fixture(size_t(h) * 3, 6, 0.35f)));
+    ZERO_ASSIGN(query, model.matrix("output_res_query.weight"));
+    ZERO_ASSIGN(mixed, ops.depth_mix("output_res_query", *hidden, *previous, query));
+    ZERO_ASSIGN(norm_weight, model.f32("output_norm.weight", h));
+    ZERO_ASSIGN(norm, ops.norm("output_norm", 1, h, *mixed, norm_weight));
+    ZERO_ASSIGN(w, model.matrix("output.weight"));
+    ZERO_ASSIGN(logits, ops.dense("lm_head_q8", 1, *norm, w, true));
+    ZERO_CHECK(ops.logit_softcap(*logits, config.softcap));
+    ZERO_CHECK(time_graph("Q8_0 LM head M=1 K=" + std::to_string(w.k) + " N=" + std::to_string(w.n), ops));
   }
-}
+  return {};
 }
 
-int benchmark_non_moe(const std::string& path, std::optional<uint32_t> layer) {
-  const auto file = GgufFile::open(path);
-  if (file.metadata().at("general.architecture").text != "inkling2_loop")
-    throw std::invalid_argument("--bench-non-moe requires an inkling2_loop GGUF");
-  const ModelWeights model(file);
-  VkDeviceContext ctx;
+Status benchmark_non_moe_checked(const std::string& path, std::optional<uint32_t> layer) {
+  ZERO_ASSIGN(file, GgufFile::open(path));
+  const auto architecture = file.metadata().find("general.architecture");
+  if (architecture == file.metadata().end() || architecture->second.text != "inkling2_loop")
+    return failure("--bench-non-moe requires an inkling2_loop GGUF");
+  if (layer && *layer != 0 && *layer != 1 && *layer != 6 && *layer != 17)
+    return failure("non-MoE benchmark layer must be 0, 1, 6, or 17");
+  ZERO_ASSIGN(config, ModelConfig::create(file));
+  const BenchWeights model(file);
+  ZERO_ASSIGN(ctx, VkDeviceContext::create());
   std::cout << "Step 15C real GGUF weights with deterministic activations and recurrent state"
             << " | GPU=" << ctx.properties().deviceName << " | Vulkan timestamps"
             << " | back-to-back runs, upload and CPU validation outside timestamps\n";
   if (layer) {
-    if (*layer != 0 && *layer != 1 && *layer != 6 && *layer != 17)
-      throw std::invalid_argument("non-MoE benchmark layer must be 0, 1, 6, or 17");
-    benchmark_layer(ctx,model,*layer);
+    ZERO_CHECK(benchmark_layer(ctx, model, config, *layer));
   } else {
-    benchmark_layer(ctx,model,0);
-    benchmark_layer(ctx,model,6);
-    benchmark_embedding_and_head(ctx,model);
+    ZERO_CHECK(benchmark_layer(ctx, model, config, 0));
+    ZERO_CHECK(benchmark_layer(ctx, model, config, 6));
+    ZERO_CHECK(benchmark_embedding_and_head(ctx, model, config));
   }
-  return 0;
+  return {};
+}
+}
+
+int benchmark_non_moe(const std::string& path, std::optional<uint32_t> layer) {
+  const auto result = benchmark_non_moe_checked(path, layer);
+  if (result) return 0;
+  std::cerr << "non_moe_bench: " << result.error().message << '\n';
+  return 1;
 }
 }

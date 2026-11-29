@@ -1,4 +1,5 @@
 #pragma once
+#include "status.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -19,21 +20,22 @@ bool run_model_cli_tests();
 namespace model_cli_detail {
 class InklingChat {
  public:
-  InklingChat(const GgufFile& file, const Tokenizer& tokenizer);
-  std::vector<int32_t> prompt(std::string_view user_text, double effort = 0) const;
-  std::vector<int32_t> begin_answer(std::string_view user_text);
+  [[nodiscard]] static Result<InklingChat> create(const GgufFile& file, const Tokenizer& tokenizer);
+  [[nodiscard]] Result<std::vector<int32_t>> prompt(std::string_view user_text, double effort = 0) const;
+  [[nodiscard]] Result<std::vector<int32_t>> begin_answer(std::string_view user_text);
   bool is_stop(int32_t token) const;
-  std::string push(int32_t token);
-  std::string finish();
+  [[nodiscard]] Result<std::string> push(int32_t token);
+  [[nodiscard]] Result<std::string> finish();
 
  private:
+  explicit InklingChat(const Tokenizer& tokenizer) : tokenizer_(tokenizer) {}
   enum class Content { outside, model_header, text };
   const Tokenizer& tokenizer_;
-  int32_t system_, user_, model_, text_, end_, stop_;
+  int32_t system_{}, user_{}, model_{}, text_{}, end_{}, stop_{};
   Content content_ = Content::outside;
   std::string pending_utf8_;
 };
 
-int32_t sample(std::span<const float> logits, std::optional<double> top_p, std::mt19937_64& rng);
+[[nodiscard]] Result<int32_t> sample(std::span<const float> logits, std::optional<double> top_p, std::mt19937_64& rng);
 }
 }

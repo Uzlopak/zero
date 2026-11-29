@@ -8,7 +8,6 @@
 #include <cmath>
 #include <limits>
 #include <queue>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -35,7 +34,7 @@ struct ByteAlphabet {
         pieces[byte] += char(0xc0 | (codepoint >> 6));
         pieces[byte] += char(0x80 | (codepoint & 0x3f));
       }
-      bytes.at(codepoint) = static_cast<int16_t>(byte);
+      bytes[codepoint] = static_cast<int16_t>(byte);
     }
   }
 };
@@ -145,39 +144,48 @@ void merge_symbols(std::vector<Symbol>& symbols, FindRule find_rule) {
 
 } // namespace
 
-Tokenizer::Tokenizer(const GgufFile& file) {
+Result<Tokenizer> Tokenizer::create(const GgufFile& file) {
+  Tokenizer tokenizer;
+  ZERO_CHECK(tokenizer.initialize(file));
+  return tokenizer;
+}
+
+Status Tokenizer::initialize(const GgufFile& file) {
   const auto& metadata = file.metadata();
   const auto find = [&](const std::string& key) -> const GgufMetadata* {
     const auto it = metadata.find(key);
     return it == metadata.end() ? nullptr : &it->second;
   };
   const auto* model = find("tokenizer.ggml.model");
-  if (!model || model->type != kString) throw std::runtime_error("missing GGUF tokenizer model");
+  if (!model || model->type != kString) return failure("missing GGUF tokenizer model");
   bpe_ = model->text == "gpt2";
   if (!bpe_ && model->text != "llama")
-    throw std::runtime_error("unsupported GGUF tokenizer model: " + std::string(model->text));
+    return failure("unsupported GGUF tokenizer model: " + std::string(model->text));
   if (const auto* pre = find("tokenizer.ggml.pre")) {
-    if (pre->type != kString) throw std::runtime_error("invalid GGUF pre-tokenizer type");
+    if (pre->type != kString) return failure("invalid GGUF pre-tokenizer type");
     pre_ = pre->text;
   }
-  if (bpe_) (void)tokenizer_pretokenize({}, pre_);
+  if (bpe_) { ZERO_CHECK(tokenizer_pretokenize({}, pre_)); }
   const auto* tokens = find("tokenizer.ggml.tokens");
   if (!tokens || tokens->type != kArray || tokens->array_type != kString || tokens->strings.empty() ||
       tokens->strings.size() > size_t(std::numeric_limits<int32_t>::max()))
-    throw std::runtime_error("invalid GGUF tokenizer vocabulary");
+    return failure("invalid GGUF tokenizer vocabulary");
   tokens_ = tokens->strings;
   types_.assign(tokens_.size(), kNormal);
   if (const auto* types = find("tokenizer.ggml.token_type")) {
     if (types->type != kArray || types->array_type != kI32 || types->array_size != tokens_.size())
-      throw std::runtime_error("invalid GGUF tokenizer token types");
-    for (size_t i = 0; i < types_.size(); ++i) types_[i] = types->int32_at(i);
+      return failure("invalid GGUF tokenizer token types");
+    for (size_t i = 0; i < types_.size(); ++i) {
+      ZERO_ASSIGN(type, types->int32_at(i));
+      types_[i] = type;
+    }
   }
   ids_.reserve(tokens_.size());
   byte_ids_.fill(-1);
   for (size_t i = 0; i < tokens_.size(); ++i) {
     const auto id = static_cast<int32_t>(i);
     if (!ids_.emplace(tokens_[i], id).second)
-      throw std::runtime_error("duplicate GGUF tokenizer token at index " + std::to_string(i));
+      return failure("duplicate GGUF tokenizer token at index " + std::to_string(i));
     if (types_[i] == kUnknown || types_[i] == kControl || types_[i] == kUserDefined)
       special_.emplace(tokens_[i], id);
     if (types_[i] == kUnknown && !unk_) unk_ = id;
@@ -191,9 +199,9 @@ Tokenizer::Tokenizer(const GgufFile& file) {
     const bool unsigned_id = value.type == kU32 || value.type == kU64;
     const bool signed_id = value.type == kI32 || value.type == kI64;
     if ((!unsigned_id && !signed_id) || (signed_id && value.signed_integer < 0))
-      throw std::runtime_error("invalid GGUF tokenizer ID: " + key);
+      return failure("invalid GGUF tokenizer ID: " + key);
     const auto raw = unsigned_id ? value.integer : uint64_t(value.signed_integer);
-    if (raw >= tokens_.size()) throw std::runtime_error("GGUF tokenizer ID out of range: " + key);
+    if (raw >= tokens_.size()) return failure("GGUF tokenizer ID out of range: " + key);
     const auto id = static_cast<int32_t>(raw);
     special_.emplace(tokens_[id], id);
     if (key == "tokenizer.ggml.bos_token_id") bos_ = id;
@@ -211,7 +219,7 @@ Tokenizer::Tokenizer(const GgufFile& file) {
     const auto* merges = find("tokenizer.ggml.merges");
     if (!merges || merges->type != kArray || merges->array_type != kString ||
         merges->strings.size() > std::numeric_limits<uint32_t>::max())
-      throw std::runtime_error("missing or invalid GGUF tokenizer merges");
+      return failure("missing or invalid GGUF tokenizer merges");
     merges_.reserve(merges->strings.size());
     std::string joined;
     for (size_t i = 0; i < merges->strings.size(); ++i) {
@@ -219,33 +227,34 @@ Tokenizer::Tokenizer(const GgufFile& file) {
       const size_t split = entry.find(' ');
       if (split == std::string_view::npos || split == 0 || split + 1 == entry.size() ||
           entry.find(' ', split + 1) != std::string_view::npos)
-        throw std::runtime_error("invalid GGUF BPE merge at index " + std::to_string(i));
+        return failure("invalid GGUF BPE merge at index " + std::to_string(i));
       const auto left = entry.substr(0, split), right = entry.substr(split + 1);
       joined.assign(left);
       joined.append(right);
       const int32_t a = normal_id(left), b = normal_id(right), id = normal_id(joined);
       if (a < 0 || b < 0 || id < 0)
-        throw std::runtime_error("GGUF BPE merge references missing token at index " + std::to_string(i));
+        return failure("GGUF BPE merge references missing token at index " + std::to_string(i));
       merges_.try_emplace(pair_key(a, b), Merge{id, static_cast<uint32_t>(i)});
     }
   } else {
     const auto* scores = find("tokenizer.ggml.scores");
     if (!scores || scores->type != kArray || scores->array_type != kF32 ||
         scores->array_size != tokens_.size())
-      throw std::runtime_error("missing or invalid GGUF SentencePiece scores");
+      return failure("missing or invalid GGUF SentencePiece scores");
     scores_.reserve(tokens_.size());
     for (size_t i = 0; i < tokens_.size(); ++i) {
-      const float score = scores->float32_at(i);
-      if (std::isnan(score)) throw std::runtime_error("invalid GGUF SentencePiece token score");
+      ZERO_ASSIGN(score, scores->float32_at(i));
+      if (std::isnan(score)) return failure("invalid GGUF SentencePiece token score");
       scores_.push_back(score);
     }
     const auto* prefix = find("tokenizer.ggml.add_space_prefix");
-    if (prefix && prefix->type != kBool) throw std::runtime_error("invalid GGUF SentencePiece space prefix");
+    if (prefix && prefix->type != kBool) return failure("invalid GGUF SentencePiece space prefix");
     add_space_prefix_ = !prefix || prefix->boolean;
     std::stable_sort(user_defined_.begin(), user_defined_.end(), [&](int32_t a, int32_t b) {
       return tokens_[a].size() > tokens_[b].size();
     });
   }
+  return {};
 }
 
 std::optional<int32_t> Tokenizer::special_id(std::string_view piece) const {
@@ -259,25 +268,26 @@ int32_t Tokenizer::normal_id(std::string_view piece) const {
       ? -1 : found->second;
 }
 
-int32_t Tokenizer::byte_id(unsigned char byte) const {
+Result<int32_t> Tokenizer::byte_id(unsigned char byte) const {
   if (byte_ids_[byte] >= 0) return byte_ids_[byte];
   if (unk_) return *unk_;
-  throw std::runtime_error("GGUF tokenizer is missing byte " + std::to_string(byte));
+  return failure("GGUF tokenizer is missing byte " + std::to_string(byte));
 }
 
-std::vector<int32_t> Tokenizer::encode(std::string_view text, bool add_bos) const {
+Result<std::vector<int32_t>> Tokenizer::encode(std::string_view text, bool add_bos) const {
   std::vector<int32_t> ids;
   if (add_bos && bos_) ids.push_back(*bos_);
   if (!text.empty()) {
-    if (bpe_) encode_bpe(text, ids);
-    else encode_spm(text, ids);
+    if (bpe_) { ZERO_CHECK(encode_bpe(text, ids)); }
+    else { ZERO_CHECK(encode_spm(text, ids)); }
   }
   return ids;
 }
 
-void Tokenizer::encode_bpe(std::string_view text, std::vector<int32_t>& ids) const {
+Status Tokenizer::encode_bpe(std::string_view text, std::vector<int32_t>& ids) const {
   const auto& alphabet = byte_alphabet().pieces;
-  for (const auto piece : tokenizer_pretokenize(text, pre_)) {
+  ZERO_ASSIGN(pieces, tokenizer_pretokenize(text, pre_));
+  for (const auto piece : pieces) {
     if (pre_ == "inkling2") {
       // The Inkling tokenizer accepts a whole pre-token from the vocabulary
       // before applying pair ranks, matching the model's ignore_merges setting.
@@ -290,8 +300,10 @@ void Tokenizer::encode_bpe(std::string_view text, std::vector<int32_t>& ids) con
     }
     std::vector<Symbol> symbols;
     symbols.reserve(piece.size());
-    for (size_t i = 0; i < piece.size(); ++i)
-      symbols.push_back({i, i + 1, byte_id(static_cast<unsigned char>(piece[i]))});
+    for (size_t i = 0; i < piece.size(); ++i) {
+      ZERO_ASSIGN(id, byte_id(static_cast<unsigned char>(piece[i])));
+      symbols.push_back({i, i + 1, id});
+    }
     merge_symbols(symbols, [&](const Symbol& a, const Symbol& b) -> std::optional<Rule> {
       const auto found = merges_.find(pair_key(a.id, b.id));
       if (found == merges_.end()) return std::nullopt;
@@ -299,9 +311,10 @@ void Tokenizer::encode_bpe(std::string_view text, std::vector<int32_t>& ids) con
     });
     for (auto i = size_t{0}; i < symbols.size(); i = symbols[i].next) ids.push_back(symbols[i].id);
   }
+  return {};
 }
 
-void Tokenizer::encode_spm(std::string_view text, std::vector<int32_t>& ids) const {
+Status Tokenizer::encode_spm(std::string_view text, std::vector<int32_t>& ids) const {
   std::string normalized;
   std::vector<Symbol> symbols;
   const auto append_piece = [&](std::string_view piece, int32_t id, bool locked = false) {
@@ -333,13 +346,17 @@ void Tokenizer::encode_spm(std::string_view text, std::vector<int32_t>& ids) con
   for (auto i = size_t{0}; i < symbols.size(); i = symbols[i].next) {
     const auto& symbol = symbols[i];
     if (symbol.id >= 0) ids.push_back(symbol.id);
-    else
-      for (unsigned char byte : source.substr(symbol.begin, symbol.end - symbol.begin))
-        ids.push_back(byte_id(byte));
+    else {
+      for (unsigned char byte : source.substr(symbol.begin, symbol.end - symbol.begin)) {
+        ZERO_ASSIGN(id, byte_id(byte));
+        ids.push_back(id);
+      }
+    }
   }
+  return {};
 }
 
-std::string Tokenizer::decode(std::span<const int32_t> ids) const {
+Result<std::string> Tokenizer::decode(std::span<const int32_t> ids) const {
   std::string text, normalized;
   bool strip_prefix = add_space_prefix_;
   const auto flush_spm = [&] {
@@ -356,7 +373,7 @@ std::string Tokenizer::decode(std::span<const int32_t> ids) const {
     normalized.clear();
   };
   for (int32_t id : ids) {
-    if (id < 0 || size_t(id) >= tokens_.size()) throw std::out_of_range("GGUF tokenizer ID out of range");
+    if (id < 0 || size_t(id) >= tokens_.size()) return failure("GGUF tokenizer ID out of range");
     const auto piece = tokens_[id];
     if (special_.contains(piece)) {
       flush_spm();

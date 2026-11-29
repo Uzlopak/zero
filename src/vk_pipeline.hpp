@@ -24,39 +24,49 @@ struct PipelineDiagnostics {
 class ComputePipeline {
  public:
   ComputePipeline() = default;
-  ComputePipeline(VkDeviceContext&, const std::string&, const PipelineSpec&);
+  [[nodiscard]] static Result<ComputePipeline> create(VkDeviceContext&, const std::string&, const PipelineSpec&);
   ~ComputePipeline();
+  ComputePipeline(const ComputePipeline&) = delete;
+  ComputePipeline& operator=(const ComputePipeline&) = delete;
+  ComputePipeline(ComputePipeline&&) noexcept;
+  ComputePipeline& operator=(ComputePipeline&&) noexcept;
   VkPipeline pipeline() const { return pipeline_; }
   VkPipelineLayout layout() const { return layout_; }
   VkDescriptorSetLayout descriptor_set_layout() const { return descriptor_set_layout_; }
   uint32_t subgroup_size() const { return subgroup_size_; }
-  PipelineDiagnostics diagnostics(bool log_statistics = true) const;
-  void dispatch(VkCommandBuffer, uint32_t x=1, uint32_t y=1, uint32_t z=1) const;
-  void dispatch_indirect(VkCommandBuffer, VkBuffer, VkDeviceSize offset) const;
+  [[nodiscard]] Result<PipelineDiagnostics> diagnostics(bool log_statistics = true) const;
+  [[nodiscard]] Status dispatch(VkCommandBuffer, uint32_t x=1, uint32_t y=1, uint32_t z=1) const;
+  [[nodiscard]] Status dispatch_indirect(VkCommandBuffer, VkBuffer, VkDeviceSize offset) const;
  private:
-  VkDeviceContext* ctx_{}; VkPipeline pipeline_{}; VkPipelineLayout layout_{};
+  void swap(ComputePipeline&) noexcept;
+  VkDevice device_{}; VkPipeline pipeline_{}; VkPipelineLayout layout_{};
   VkDescriptorSetLayout descriptor_set_layout_{}; uint32_t subgroup_size_{16};
+  std::array<uint32_t,3> max_groups_{};
 };
 
 class PhasePipelines {
  public:
   static constexpr uint32_t kTimestampCount = 6;
 
-  PhasePipelines(VkDeviceContext&, PipelineSpec);
+  PhasePipelines() = default;
+  [[nodiscard]] static Result<PhasePipelines> create(VkDeviceContext&, PipelineSpec);
   ~PhasePipelines();
   PhasePipelines(const PhasePipelines&) = delete;
   PhasePipelines& operator=(const PhasePipelines&) = delete;
+  PhasePipelines(PhasePipelines&&) noexcept;
+  PhasePipelines& operator=(PhasePipelines&&) noexcept;
 
   VkDescriptorSetLayout descriptor_set_layout() const { return descriptor_set_layout_; }
   // The timestamp slots hold start/end pairs in Route, GateUpSwiGLU, Down order.
-  void record(VkCommandBuffer, VkDescriptorSet, VkQueryPool) const;
-  std::array<PipelineDiagnostics, 3> diagnostics() const;
-  static void require_diagnostics(const std::array<PipelineDiagnostics, 3>&);
+  [[nodiscard]] Status record(VkCommandBuffer, VkDescriptorSet, VkQueryPool) const;
+  [[nodiscard]] Result<std::array<PipelineDiagnostics, 3>> diagnostics() const;
+  [[nodiscard]] static Status require_diagnostics(const std::array<PipelineDiagnostics, 3>&);
 
  private:
   void destroy_resources();
-  VkDevice device_;
-  PipelineSpec spec_;
+  void swap(PhasePipelines&) noexcept;
+  VkDevice device_{};
+  PipelineSpec spec_{};
   VkDescriptorSetLayout descriptor_set_layout_{};
   VkPipelineLayout layout_{};
   std::array<VkPipeline, 3> pipelines_{};

@@ -1,10 +1,10 @@
+#include "test_support.hpp"
 #include "model_gpu.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "specialization_ids.hpp"
 #include <cmath>
 #include <cstring>
 #include <iostream>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -20,10 +20,10 @@ Values fixture(size_t count, uint32_t seed, float scale = 1.0f) {
 Buffer guarded(VkDeviceContext& ctx, size_t count, uint32_t seed) {
   auto values = fixture(count,seed);
   values.resize(count+guards,sentinel);
-  return kernel_upload<float>(ctx,values);
+  return test_value(kernel_upload<float>(ctx,values));
 }
 void exact(const Buffer& a, const Buffer& b, size_t count, const char* what) {
-  if (std::memcmp(a.mapped(),b.mapped(),count*sizeof(float))) throw std::runtime_error(what);
+  if (std::memcmp(a.mapped(),b.mapped(),count*sizeof(float))) test_require(false, what);
 }
 // Independent FP64 boundary reference: scalar chronological convolution,
 // scalar L2/query sums and source-ordered depth mixing, without SIMD emulation.
@@ -87,43 +87,43 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t 
   const uint32_t allocated = taps-1+INKLING_EXPERT_PREFILL_BATCH;
   auto input = guarded(ctx,h,1), projected = guarded(ctx,h,2), weights = guarded(ctx,h*taps,3);
   auto query = guarded(ctx,h,4), messages = guarded(ctx,4*h,5);
-  auto down = kernel_upload<float>(ctx,fixture(size_t(2)*h*rank,7,0.016f));
+  auto down = test_value(kernel_upload<float>(ctx,fixture(size_t(2)*h*rank,7,0.016f)));
   auto state = guarded(ctx,size_t(allocated)*h,8), oldstate = guarded(ctx,size_t(allocated)*h,8);
   auto actual = guarded(ctx,h,9), expected = guarded(ctx,h,9);
   auto residual = guarded(ctx,h,10), oldresidual = guarded(ctx,h,10);
   auto actual_rank = guarded(ctx,rank,11), expected_rank = guarded(ctx,rank,11);
-  auto step = kernel_upload<uint32_t>(ctx,std::array{0u,0u,0u,0u});
-  auto params = kernel_upload<float>(ctx,std::array{1e-6f,cfg.epsilon,float(taps),float(frames)});
+  auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{0u,0u,0u,0u}));
+  auto params = test_value(kernel_upload<float>(ctx,std::array{1e-6f,cfg.epsilon,float(taps),float(frames)}));
   std::vector<Buffer> bank;
   for (uint32_t s = 1; s < sources; ++s) bank.push_back(guarded(ctx,h,13+s));
   std::array<const Buffer*,5> x; x.fill(&input);
   for (size_t s = 0; s < bank.size(); ++s) x[s] = &bank[s];
-  KernelBatch old(ctx), candidate(ctx), production(ctx);
-  old.add("old boundary","fused_attention_boundary",{1,h,taps,sources,add?2u:0u},{1,1,1},
+  auto old = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx)), production = test_value(KernelBatch::create(ctx));
+  test_ok(old.add("old boundary","fused_attention_boundary",{1,h,taps,sources,add?2u:0u},{1,1,1},
       {{0,*x[0]},{1,*x[1]},{2,*x[2]},{3,*x[3]},{4,*x[4]},{5,query},{6,input},{7,expected,true},
-       {8,params},{10,step},{11,projected},{12,weights},{13,oldstate,true},{14,oldresidual,true},{15,input}});
-  old.add("old FFN loop down","loop_down",{1,h,rank,4,0},{rank,1,1},
-      {{0,expected},{1,messages},{2,down},{3,expected_rank,true}});
-  candidate.add("boundary loop down","boundary_loop_down",{1,h,taps,sources,add?2u:0u},{rank,1,1},
+       {8,params},{10,step},{11,projected},{12,weights},{13,oldstate,true},{14,oldresidual,true},{15,input}}));
+  test_ok(old.add("old FFN loop down","loop_down",{1,h,rank,4,0},{rank,1,1},
+      {{0,expected},{1,messages},{2,down},{3,expected_rank,true}}));
+  test_ok(candidate.add("boundary loop down","boundary_loop_down",{1,h,taps,sources,add?2u:0u},{rank,1,1},
       {{0,*x[0]},{1,*x[1]},{2,*x[2]},{3,*x[3]},{4,messages},{5,query},{6,down},
        {7,actual,true},{8,params},{9,actual_rank,true},{10,step},{11,projected},{12,weights},
-       {13,state,true},{14,residual,true},{15,input}});
+       {13,state,true},{14,residual,true},{15,input}}));
   auto pstate = guarded(ctx,size_t(allocated)*h,8), prank = guarded(ctx,rank,11);
-  ModelGpu gpu(ctx,production,cfg,step,1);
+  auto gpu = test_value(ModelGpu::create(ctx,production,cfg,step,1));
   const ModelMatrix tw{&weights,nullptr,taps,h,GgufType::F32}, qw{&query,nullptr,h,1,GgufType::F32};
   const ModelLoopProjection loop{&messages,{&down,nullptr,2*h,rank,GgufType::F32},&prank};
   const std::span earlier(x.data(),bank.size());
-  const auto result = gpu.attention_boundary(earlier,input,projected,tw,pstate,qw,nullptr,add,nullptr,&loop);
+  const auto result = test_value(gpu.attention_boundary(earlier,input,projected,tw,pstate,qw,nullptr,add,nullptr,&loop));
   std::copy_n(oldresidual.data<float>(),h,result[0]->data<float>());
   std::copy_n(expected.data<float>(),h,result[1]->data<float>());
-  production.prepare();
+  test_ok(production.prepare());
   if (production.measurements().size() != 1 || production.measurements().front().name != "boundary_loop_down" ||
-      production.recorded_graph().dispatches.front().grid != std::array{rank,1u,1u})
-    throw std::runtime_error("boundary/FFN loop down must retain one rank-row grid");
+      (*test_value(production.recorded_graph())).dispatches.front().grid != std::array{rank,1u,1u})
+    test_require(false, "boundary/FFN loop down must retain one rank-row grid");
   const auto& d = candidate.measurements().front().diagnostics;
   if (!d.register_spill_stats || d.subgroup_size != 16 || !d.registers || d.registers > 56 ||
       d.spills || d.fills || !d.workgroup_memory_stats || d.slm_bytes > 64)
-    throw std::runtime_error("boundary loop exceeds SIMD16/56-GRF/zero-spill/tiny-SLM budget");
+    test_require(false, "boundary loop exceeds SIMD16/56-GRF/zero-spill/tiny-SLM budget");
   Values cpu_mixed(expected.data<float>(),expected.data<float>()+h);
   Values cpu_residual(oldresidual.data<float>(),oldresidual.data<float>()+h);
   const std::array steps{std::array{0u,0u},std::array{0u,1u},std::array{1u,0u},std::array{frames-1,1u},
@@ -138,7 +138,7 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t 
     Values cpu_state(oldstate.data<float>(),oldstate.data<float>()+oldstate.size()/4);
     if (active) std::copy_n(projected.data<float>(),h,cpu_state.data()+(past%frames)*h);
     for (const auto* b : {&actual_rank,&expected_rank,&prank}) std::fill_n(b->data<float>(),rank+guards,sentinel);
-    old.run(); candidate.run(); production.run(); // Only with the orchestrator's GPU lease.
+    test_ok(old.run()); test_ok(candidate.run()); test_ok(production.run()); // Only with the orchestrator's GPU lease.
     exact(actual,expected,h+guards,"boundary loop mixed/guard differs from old boundary");
     exact(residual,oldresidual,h+guards,"boundary loop residual/guard differs from old boundary");
     exact(actual_rank,expected_rank,rank+guards,"boundary loop rank/guard differs from old loop down");
@@ -147,10 +147,10 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t 
     exact(*result[1],expected,h,"production boundary mix differs");
     exact(prank,expected_rank,rank+guards,"production boundary rank/guard differs");
     exact(pstate,oldstate,pstate.size()/4,"production boundary history differs");
-    if (std::memcmp(state.mapped(),cpu_state.data(),state.size())) throw std::runtime_error("CPU boundary ring mismatch");
-    require_kernel_accuracy("boundary loop CPU residual",kernel_max_error({residual.data<float>(),h},cpu_residual),3e-6f);
-    require_kernel_accuracy("boundary loop CPU mix",kernel_max_error({actual.data<float>(),h},cpu_mixed),2e-4f);
-    require_kernel_accuracy("boundary loop CPU rank",kernel_max_error({actual_rank.data<float>(),rank},cpu_rank),2e-5f);
+    if (std::memcmp(state.mapped(),cpu_state.data(),state.size())) test_require(false, "CPU boundary ring mismatch");
+    test_ok(require_kernel_accuracy("boundary loop CPU residual",test_value(kernel_max_error({residual.data<float>(),h},cpu_residual)),3e-6f));
+    test_ok(require_kernel_accuracy("boundary loop CPU mix",test_value(kernel_max_error({actual.data<float>(),h},cpu_mixed)),2e-4f));
+    test_ok(require_kernel_accuracy("boundary loop CPU rank",test_value(kernel_max_error({actual_rank.data<float>(),rank},cpu_rank)),2e-5f));
   }
   return d.registers;
 }
@@ -160,13 +160,13 @@ void check_invalid(VkDeviceContext& ctx, ModelConfig cfg) {
   cfg.hidden = h; cfg.rank = rank; cfg.taps = taps;
   auto input = guarded(ctx,h,1), projected = guarded(ctx,h,2), history = guarded(ctx,frames*h,3);
   auto weights = guarded(ctx,h*taps,4), query = guarded(ctx,h,5), messages = guarded(ctx,4*h,6);
-  auto down = kernel_buffer(ctx,2*h*rank*4), ranks = guarded(ctx,rank,7);
-  auto short_row = kernel_buffer(ctx,(h-1)*4), short_messages = kernel_buffer(ctx,(4*h-1)*4);
-  auto short_taps = kernel_buffer(ctx,(h*taps-1)*4), short_history = kernel_buffer(ctx,(frames*h-1)*4);
-  auto short_rank = kernel_buffer(ctx,(rank-1)*4), short_down = kernel_buffer(ctx,(2*h*rank-1)*4);
-  auto extra_down_row = kernel_buffer(ctx,2*h*(rank+1)*4);
-  auto step = kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u});
-  auto short_step = kernel_upload<uint32_t>(ctx,std::array{0u});
+  auto down = test_value(kernel_buffer(ctx,2*h*rank*4)), ranks = guarded(ctx,rank,7);
+  auto short_row = test_value(kernel_buffer(ctx,(h-1)*4)), short_messages = test_value(kernel_buffer(ctx,(4*h-1)*4));
+  auto short_taps = test_value(kernel_buffer(ctx,(h*taps-1)*4)), short_history = test_value(kernel_buffer(ctx,(frames*h-1)*4));
+  auto short_rank = test_value(kernel_buffer(ctx,(rank-1)*4)), short_down = test_value(kernel_buffer(ctx,(2*h*rank-1)*4));
+  auto extra_down_row = test_value(kernel_buffer(ctx,2*h*(rank+1)*4));
+  auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u}));
+  auto short_step = test_value(kernel_upload<uint32_t>(ctx,std::array{0u}));
   Buffer empty;
   struct Arguments {
     ModelConfig cfg;
@@ -183,17 +183,14 @@ void check_invalid(VkDeviceContext& ctx, ModelConfig cfg) {
       {&weights,nullptr,taps,h,GgufType::F32},{&query,nullptr,h,1,GgufType::F32},
       {&messages,{&down,nullptr,2*h,rank,GgufType::F32},&ranks}};
     mutate(a);
-    KernelBatch batch(ctx);
-    ModelGpu gpu(ctx,batch,a.cfg,*a.step,a.batch);
-    try {
-      gpu.attention_boundary(a.earlier,*a.input,*a.projected,a.taps,*a.history,a.query,
-          a.final_norm ? &a.query : nullptr,false,nullptr,&a.loop);
-    } catch (const std::invalid_argument&) {
-      if (!batch.measurements().empty())
-        throw std::runtime_error("invalid boundary loop recorded a partial graph: "+std::string(name));
-      return;
-    }
-    throw std::runtime_error("boundary loop accepted invalid "+std::string(name));
+    auto batch = test_value(KernelBatch::create(ctx));
+    auto gpu = test_value(ModelGpu::create(ctx,batch,a.cfg,*a.step,a.batch));
+    const auto result = gpu.attention_boundary(a.earlier,*a.input,*a.projected,a.taps,*a.history,a.query,
+        a.final_norm ? &a.query : nullptr,false,nullptr,&a.loop);
+    test_require(!result && result.error().code == ErrorCode::invalid_argument,
+                 "boundary loop accepted invalid "+std::string(name));
+    test_require(batch.measurements().empty(),
+                 "invalid boundary loop recorded a partial graph: "+std::string(name));
   };
   reject("zero width",[&](auto& a) { a.cfg.hidden = 0; });
   reject("non-quad width",[&](auto& a) { a.cfg.hidden = h-1; a.query.k = h-1; a.taps.n = h-1; });
@@ -238,8 +235,8 @@ void check_invalid(VkDeviceContext& ctx, ModelConfig cfg) {
 
 }
 bool run_boundary_loop_tests() {
-  auto file = model_runner_test::open_fixture(); const ModelConfig cfg(file);
-  VkDeviceContext ctx;
+  auto file = model_runner_test::open_fixture(); const auto cfg = test_value(ModelConfig::create(file));
+  auto ctx = test_value(VkDeviceContext::create());
   check_invalid(ctx,cfg);
   uint32_t registers = 0;
   for (uint32_t h : {64u,2304u}) for (uint32_t rank : {8u,64u})

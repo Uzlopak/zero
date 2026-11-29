@@ -828,3 +828,84 @@ profiling coverage issues only after proposing them to the user.
 Raw manifests, exact ID traces, normal Xe-Forge verdicts and separate profile
 captures are in `build/step30/`. `scripts/compare_model_fusion.sh` now also
 supports `--expert-prefill --measure-prefill` for a paired prompt-only metric.
+
+## Production boundary restore and explicit C++ error handling
+
+The user authorizes restoring only the regressing f0/f1/f2 production wiring
+from the frozen Step29 builder. Preserve output-owner Down/GQA, embedding
+normalization, horizontal projections, LM-head epilogue and expert-prefill.
+Keep the three independent fusion leaf tests and all34 CTest gates; their
+experimental shaders are tested but no longer selected by ModelRunner.
+The restored real graph exports588 dispatches /533 barriers; mini-model
+fallback records683/580 and retains its original parity/resource assertions.
+
+All engine targets now use C++23 and `-fno-exceptions`. `status.hpp` defines
+`Result<T>` (`std::expected<T,Error>`) and `Status`; recoverable input, file,
+Vulkan, tokenizer, graph and model errors propagate explicitly. Fallible
+owners use checked factories and ordinary RAII destruction on error returns.
+No process-abort or nonlocal-jump replacement is allowed in production code.
+Test assertions may exit a failed test, while expected invalid-input cases
+inspect errors and unchanged state directly. Number parsing uses from_chars;
+container indices and lookups are validated instead of exception-based access.
+AGENTS.md documents the policy and an ALL build target scans src for violations.
+Status tests exercise parsing boundaries, checked indexing and RAII cleanup
+on failed propagation without adding benchmark loops or another CTest gate.
+
+Interfaces were agreed before parallel packages. Parent owns status/build/
+policy/docs, runner, sampling/speculation and integration. Vulkan worker owns
+device/buffer/pipeline and their tests; parser worker owns GGUF/tokenizer and
+their tests; model worker owns ModelGpu/Weights/MoE production modules; kernel
+worker owns KernelBatch/reference/Q8/graph/InklingKernels, then the released
+CLI/driver package; test worker owns remaining colocated tests; NVFP4 worker
+owns its reference/GPU/benchmark modules. GPU verification remains serialized.
+
+Freeze49d7476 under build/no-exceptions/before and the restored pre-migration
+binary/SPIR-V under build/no-exceptions/fast-before. Final acceptance: clean
+policy scan and Release configure/build,34/34 CTest, exact German97/QA200
+greedy IDs, restored588/533 Mermaid, German decode>=11.2tok/s, QA>=13.0tok/s,
+and570-token expert-prefill about39tok/s in matched uninstrumented runs.
+Commit only after verification as:
+`perf(core): restore fast 588-dispatch boundary and enforce -fno-exceptions`.
+
+Migration validation: the full project builds with C++23,
+`-fno-exceptions` and `-Werror=unused-result`. Fallible public APIs are nodiscard;
+that compiler check caught three decoder test dispatches ignoring their Status,
+which now inspect it. The default engine_tests gate also executes device/buffer/
+pipeline failure checks (missing/malformed SPIR-V, invalid device/memory,
+move ownership, callback failure with completed reusable fence). Both full
+34-gate runs passed before the final callback-state regression was added.
+
+Read-only review then reproduced a stale-rewind bug: a failed post-submit
+callback could leave old target/draft rewind permissions usable after GPU ring
+history was overwritten. The new colocated test fails on that old behavior.
+Execution/in-step profiling/route errors now fault the runner, clear selection/rewind
+permissions and reject subsequent inference/rewind until recreation; ordinary
+preflight errors remain non-mutating and do not fault a valid runner. Successful
+dispatch recording/math are unchanged. Post-commit timing-query failures
+return errors without discarding an already committed, coherent model state.
+Keep the red/green logs in
+build/no-exceptions/fault-{red,green}.log and rerun final gates/benchmarks.
+
+Final verification: Release configure/build succeeds; all six C++ targets carry
+C++23, -fno-exceptions and -Werror=unused-result. Source policy scan is clean.
+The final fault-safe code passes34/34 CTest gates (136.40s), including target
+and draft callback-failure regressions. Native export confirms588 dispatches /
+533 barriers, max62 GRFs in displayed production scopes; Mermaid parses with
+109 displayed nodes and163 edges. No shader sources changed in this milestone.
+
+Final matched uninstrumented measurements, frozen fast reference -> candidate:
+
+| Workload | Reference | Candidate | Scope |
+| --- | ---: | ---: | --- |
+| German97 decode | 11.219 | 11.207 | tok/s; all97 IDs and output bytes identical |
+| QA200 decode | 13.012 | 12.878 | tok/s; all200 IDs and output bytes identical |
+| Expert-prefill570 | 36.553 | 38.556 | prompt tok/s; next token74855 in both arms |
+
+German meets11.2 and expert-prefill is approximately39. QA is within about1%
+of its matched fast reference but does not meet the strict13.0 floor in this
+pair. Do not round that miss into a pass. Earlier pre-fault-guard migration
+runs measured11.302/12.997 decode tok/s, also exact parity, but the table above
+is the final revision. Extra fixed QA repeats were stopped at the user's
+explicit request to finish before consuming their weekly limit; incomplete
+pair2 is excluded and no three-pair median is claimed. Keep all raw manifests,
+completed comparison logs and canceled-repeat note in build/no-exceptions/.

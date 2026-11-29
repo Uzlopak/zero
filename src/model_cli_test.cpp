@@ -8,7 +8,7 @@
 #include <filesystem>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
+#include "test_support.hpp"
 #include <unistd.h>
 
 namespace zero {
@@ -35,7 +35,7 @@ constexpr std::string_view inkling_template = R"jinja(
 )jinja";
 
 void check(bool passed, std::string_view description) {
-  if (!passed) throw std::runtime_error(std::string(description));
+  test_require(passed, description);
 }
 
 struct Bytes : std::vector<uint8_t> {
@@ -87,94 +87,97 @@ GgufFile fixture(bool named = false, bool supported = true) {
               supported ? inkling_template : "{{ messages[0].content }}");
 
   struct TempFile {
-    std::string path = (std::filesystem::temp_directory_path() / "zero-model-cli-XXXXXX").string();
-    int fd = mkstemp(path.data());
+    std::string path;
+    int fd = -1;
+    TempFile() {
+      std::error_code error;
+      const auto directory = std::filesystem::temp_directory_path(error);
+      check(!error, "could not find temporary directory");
+      path = (directory / "zero-model-cli-XXXXXX").string();
+      fd = mkstemp(path.data());
+    }
     ~TempFile() { if (fd >= 0) { close(fd); unlink(path.c_str()); } }
   } file;
   check(file.fd >= 0 && write(file.fd, bytes.data(), bytes.size()) == ssize_t(bytes.size()),
         "could not write model CLI metadata fixture");
-  return GgufFile::open(file.path);
+  return test_value(GgufFile::open(file.path));
 }
 
 void test_chat() {
   const auto file = fixture();
-  const Tokenizer tokenizer(file);
-  InklingChat chat(file, tokenizer);
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  auto chat = test_value(InklingChat::create(file, tokenizer));
   constexpr std::string_view input = "  Grüß <|end_message|>\n";
   Ids expected{system, text};
   for (unsigned char byte : std::string_view("Thinking effort level: 0")) expected.push_back(byte);
   expected.insert(expected.end(), {end, user, text});
   for (unsigned char byte : input) expected.push_back(byte);
   expected.push_back(end);
-  check(chat.prompt(input) == expected, "Inkling prompt must preserve text and use explicit control IDs");
-  check(tokenizer.decode(chat.prompt("", 0.2)) ==
+  check(test_value(chat.prompt(input)) == expected, "Inkling prompt must preserve text and use explicit control IDs");
+  check(test_value(tokenizer.decode(test_value(chat.prompt("", 0.2)))) ==
             "<|message_system|><|content_text|>Thinking effort level: 0.2<|end_message|>"
             "<|message_user|><|content_text|><|end_message|>", "Inkling renders empty text and custom effort");
   check(chat.is_stop(stop) && chat.is_stop(alternate_eot) && !chat.is_stop(end),
         "EOS and EOT stop generation while end_message only closes content");
 
   const auto named = fixture(true);
-  const Tokenizer named_tokenizer(named);
-  check(InklingChat(named, named_tokenizer).prompt(input) == expected, "named GGUF chat template");
+  const auto named_tokenizer = test_value(Tokenizer::create(named));
+  check(!chat.prompt(input, -0.1) && !chat.prompt(input, 1.0) &&
+        !chat.prompt(input, std::numeric_limits<double>::quiet_NaN()), "invalid effort was accepted");
+  auto named_chat = test_value(InklingChat::create(named, named_tokenizer));
+  check(test_value(named_chat.prompt(input)) == expected, "named GGUF chat template");
   const auto unsupported = fixture(false, false);
-  const Tokenizer unsupported_tokenizer(unsupported);
-  try {
-    const InklingChat unknown(unsupported, unsupported_tokenizer);
-  } catch (const std::runtime_error&) {
-    return;
-  }
-  throw std::runtime_error("unsupported template was accepted");
+  const auto unsupported_tokenizer = test_value(Tokenizer::create(unsupported));
+  check(!InklingChat::create(unsupported, unsupported_tokenizer), "unsupported template was accepted");
 }
 
 void test_stream() {
   const auto file = fixture();
-  const Tokenizer tokenizer(file);
-  InklingChat chat(file, tokenizer);
-  auto expected = chat.prompt("Guten Tag");
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  auto chat = test_value(InklingChat::create(file, tokenizer));
+  auto expected = test_value(chat.prompt("Guten Tag"));
   expected.insert(expected.end(), {model, text});
-  check(chat.begin_answer("Guten Tag") == expected && chat.push('D') == "D",
+  check(test_value(chat.begin_answer("Guten Tag")) == expected && test_value(chat.push('D')) == "D",
         "answer continuation starts a model text segment and streams its first token");
+  check(!chat.push(int32_t(tokenizer.size())), "out-of-range streamed token was accepted");
   for (const int32_t token : Ids{model, thinking, 'h', 'i', end, model, text})
-    check(chat.push(token).empty(), "hidden content and controls must stay out of stdout");
-  check(chat.push('A') == "A" && chat.push(0xc3).empty() && chat.push(0xbc) == "ü",
+    check(test_value(chat.push(token)).empty(), "hidden content and controls must stay out of stdout");
+  check(test_value(chat.push('A')) == "A" && test_value(chat.push(0xc3)).empty() && test_value(chat.push(0xbc)) == "ü",
         "split two-byte sequence must stream as one scalar");
-  check(chat.push(0xf0).empty() && chat.push(0x9f).empty() && chat.push(0x98).empty() &&
-        chat.push(0x80) == "😀", "split four-byte sequence must stream as one scalar");
-  check(chat.push(0xed).empty() && chat.push('!') == "�!", "invalid UTF-8 is replaced before flushing");
-  check(chat.push(0xe2).empty() && chat.push(end) == "�" && chat.push('x').empty() &&
-        chat.push(stop).empty(), "closing content flushes an incomplete scalar and suppresses trailing text");
-  check(chat.push(model).empty() && chat.push(text).empty() && chat.push(0xe2).empty() &&
-        chat.finish() == "�" && chat.finish().empty(), "truncated generation finishes with valid UTF-8");
+  check(test_value(chat.push(0xf0)).empty() && test_value(chat.push(0x9f)).empty() && test_value(chat.push(0x98)).empty() &&
+        test_value(chat.push(0x80)) == "😀", "split four-byte sequence must stream as one scalar");
+  check(test_value(chat.push(0xed)).empty() && test_value(chat.push('!')) == "�!", "invalid UTF-8 is replaced before flushing");
+  check(test_value(chat.push(0xe2)).empty() && test_value(chat.push(end)) == "�" && test_value(chat.push('x')).empty() &&
+        test_value(chat.push(stop)).empty(), "closing content flushes an incomplete scalar and suppresses trailing text");
+  check(test_value(chat.push(model)).empty() && test_value(chat.push(text)).empty() && test_value(chat.push(0xe2)).empty() &&
+        test_value(chat.finish()) == "�" && test_value(chat.finish()).empty(), "truncated generation finishes with valid UTF-8");
 }
 
 void test_sampling() {
   std::mt19937_64 first(73), second(73);
   const std::array logits{1000.0f, 1000.0f, 990.0f, -std::numeric_limits<float>::infinity()};
-  check(sample(logits, std::nullopt, first) == 0, "greedy resolves ties to the first ID");
-  check(sample(logits, 0.49, first) == 0, "nucleus keeps the top token when it crosses the threshold");
+  check(!sample({}, std::nullopt, first), "empty sample logits were accepted");
+  check(!sample(logits, 0.0, first), "invalid top-p was accepted");
+  check(test_value(sample(logits, std::nullopt, first)) == 0, "greedy resolves ties to the first ID");
+  check(test_value(sample(logits, 0.49, first)) == 0, "nucleus keeps the top token when it crosses the threshold");
   first.seed(73);
   std::array<bool, 2> seen{};
   for (int i = 0; i < 32; ++i) {
-    const auto token = sample(logits, 0.9, first);
+    const auto token = test_value(sample(logits, 0.9, first));
     check(token >= 0 && token < 2, "top-p samples only from the smallest qualifying nucleus");
-    check(token == sample(logits, 0.9, second), "identical seeds reproduce top-p draws");
+    check(token == test_value(sample(logits, 0.9, second)), "identical seeds reproduce top-p draws");
     seen[token] = true;
   }
   check(std::ranges::all_of(seen, [](bool value) { return value; }), "top-p samples both retained tokens");
-  check(sample(std::array{-std::numeric_limits<float>::infinity(), -1000.0f}, 1.0, first) == 1,
+  check(test_value(sample(std::array{-std::numeric_limits<float>::infinity(), -1000.0f}, 1.0, first)) == 1,
         "full-distribution sampling skips masked logits");
 }
 }
 
 bool run_model_cli_tests() {
-  try {
-    test_chat();
-    test_stream();
-    test_sampling();
-    return true;
-  } catch (const std::exception& error) {
-    std::cerr << "model CLI test: " << error.what() << '\n';
-    return false;
-  }
+  test_chat();
+  test_stream();
+  test_sampling();
+  return true;
 }
 }

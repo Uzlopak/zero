@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "q4k_codec.hpp"
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
@@ -6,7 +7,6 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
-#include <stdexcept>
 #include <vector>
 
 namespace zero {
@@ -34,10 +34,10 @@ bool q4k_codec_tests() {
   std::vector<uint32_t> words(72);
   std::memcpy(words.data(), &b, sizeof b);
   std::memcpy(words.data() + 36, &second, sizeof second);
-  VkDeviceContext ctx;
-  ComputePipeline pipeline(ctx, "build/q4k_decode_test.spv", PipelineSpec{});
-  Buffer input(ctx, words.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-  Buffer output(ctx, 512 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  auto ctx = test_value(VkDeviceContext::create());
+  auto pipeline = test_value(ComputePipeline::create(ctx, "build/q4k_decode_test.spv", PipelineSpec{}));
+  auto input = test_value(Buffer::create(ctx, words.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+  auto output = test_value(Buffer::create(ctx, 512 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
   std::memcpy(input.mapped(), words.data(), words.size() * sizeof(uint32_t));
   std::memset(output.mapped(), 0, output.size());
   VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 12};
@@ -45,13 +45,13 @@ bool q4k_codec_tests() {
   pool_info.maxSets = 1; pool_info.poolSizeCount = 1; pool_info.pPoolSizes = &pool_size;
   VkDescriptorPool pool{};
   if (vkCreateDescriptorPool(ctx.device(), &pool_info, nullptr, &pool) != VK_SUCCESS)
-    throw std::runtime_error("q4k test descriptor pool");
+    test_require(false, "q4k test descriptor pool");
   VkDescriptorSetLayout layout = pipeline.descriptor_set_layout();
   VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   alloc.descriptorPool = pool; alloc.descriptorSetCount = 1; alloc.pSetLayouts = &layout;
   VkDescriptorSet set{};
   if (vkAllocateDescriptorSets(ctx.device(), &alloc, &set) != VK_SUCCESS)
-    throw std::runtime_error("q4k test descriptor set");
+    test_require(false, "q4k test descriptor set");
   VkDescriptorBufferInfo infos[2] = {{input.handle(), 0, input.size()}, {output.handle(), 0, output.size()}};
   VkWriteDescriptorSet writes[2]{};
   for (uint32_t i = 0; i < 2; ++i) {
@@ -64,19 +64,19 @@ bool q4k_codec_tests() {
   command_pool_info.queueFamilyIndex = ctx.queue_family();
   VkCommandPool command_pool{};
   if (vkCreateCommandPool(ctx.device(), &command_pool_info, nullptr, &command_pool) != VK_SUCCESS)
-    throw std::runtime_error("q4k test command pool");
+    test_require(false, "q4k test command pool");
   VkCommandBufferAllocateInfo command_alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   command_alloc.commandPool = command_pool; command_alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   command_alloc.commandBufferCount = 1;
   VkCommandBuffer command{};
   if (vkAllocateCommandBuffers(ctx.device(), &command_alloc, &command) != VK_SUCCESS)
-    throw std::runtime_error("q4k test command buffer");
+    test_require(false, "q4k test command buffer");
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-  if (vkBeginCommandBuffer(command, &begin) != VK_SUCCESS) throw std::runtime_error("q4k test begin");
+  if (vkBeginCommandBuffer(command, &begin) != VK_SUCCESS) test_require(false, "q4k test begin");
   vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline.layout(), 0, 1, &set, 0, nullptr);
-  pipeline.dispatch(command, 2);
-  if (vkEndCommandBuffer(command) != VK_SUCCESS) throw std::runtime_error("q4k test end");
-  ctx.submit_and_wait(command);
+  test_ok(pipeline.dispatch(command,2));
+  if (vkEndCommandBuffer(command) != VK_SUCCESS) test_require(false, "q4k test end");
+  test_ok(ctx.submit_and_wait(command));
   const auto expected0 = decode_block(b), expected1 = decode_block(second);
   float error = 0.0f;
   for (uint32_t i = 0; i < 256; ++i) {

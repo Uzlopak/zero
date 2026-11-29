@@ -8,7 +8,6 @@
 #include <fcntl.h>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -36,32 +35,35 @@ struct Reader {
 
   size_t remaining() const { return bytes.size() - at; }
 
-  std::span<const uint8_t> take(size_t n) {
-    if (n > remaining()) throw std::runtime_error("truncated GGUF");
+  Result<std::span<const uint8_t>> take(size_t n) {
+    if (n > remaining()) return failure("truncated GGUF",ErrorCode::validation);
     const auto value = bytes.subspan(at, n);
     at += n;
     return value;
   }
 
   template <typename T>
-  T get() { return load_le<T>(take(sizeof(T)).data()); }
+  Result<T> get() {
+    ZERO_ASSIGN(value,take(sizeof(T)));
+    return load_le<T>(value.data());
+  }
 
-  std::string_view str() {
-    const auto n = get<uint64_t>();
-    if (n > remaining()) throw std::runtime_error("invalid GGUF string length");
-    const auto value = take(static_cast<size_t>(n));
-    return {reinterpret_cast<const char*>(value.data()), value.size()};
+  Result<std::string_view> str() {
+    ZERO_ASSIGN(n,get<uint64_t>());
+    if (n > remaining()) return failure("invalid GGUF string length",ErrorCode::validation);
+    ZERO_ASSIGN(value,take(static_cast<size_t>(n)));
+    return std::string_view{reinterpret_cast<const char*>(value.data()),value.size()};
   }
 };
 
-void read_array(Reader& reader, GgufMetadata* metadata, unsigned depth = 0) {
+Status read_array(Reader& reader, GgufMetadata* metadata, unsigned depth = 0) {
   constexpr std::array<size_t, 13> widths{1, 1, 2, 2, 4, 4, 4, 1, 8, 12, 8, 8, 8};
-  if (depth >= 64) throw std::runtime_error("GGUF metadata array nesting too deep");
-  const auto type = reader.get<uint32_t>();
-  const auto n = reader.get<uint64_t>();
-  if (type >= widths.size()) throw std::runtime_error("unknown GGUF array element type");
+  if (depth >= 64) return failure("GGUF metadata array nesting too deep",ErrorCode::validation);
+  ZERO_ASSIGN(type,reader.get<uint32_t>());
+  ZERO_ASSIGN(n,reader.get<uint64_t>());
+  if (type >= widths.size()) return failure("unknown GGUF array element type",ErrorCode::validation);
   const size_t width = widths[type];
-  if (n > reader.remaining() / width) throw std::runtime_error("invalid GGUF array length");
+  if (n > reader.remaining() / width) return failure("invalid GGUF array length",ErrorCode::validation);
   const auto count = static_cast<size_t>(n);
   const auto start = reader.at;
   if (metadata) {
@@ -71,61 +73,63 @@ void read_array(Reader& reader, GgufMetadata* metadata, unsigned depth = 0) {
   if (type == String) {
     if (metadata) metadata->strings.reserve(count);
     for (size_t i = 0; i < count; ++i) {
-      const auto value = reader.str();
+      ZERO_ASSIGN(value,reader.str());
       if (metadata) metadata->strings.push_back(value);
     }
   } else if (type == Array) {
     // The API stores nested arrays as their serialized payload in the mmap.
-    for (size_t i = 0; i < count; ++i) read_array(reader, nullptr, depth + 1);
+    for (size_t i = 0; i < count; ++i) ZERO_CHECK(read_array(reader,nullptr,depth+1));
   } else {
-    const auto values = reader.take(count * width);
+    ZERO_ASSIGN(values,reader.take(count*width));
     if (type == Bool && std::ranges::any_of(values, [](uint8_t value) { return value > 1; }))
-      throw std::runtime_error("invalid GGUF boolean array element");
+      return failure("invalid GGUF boolean array element",ErrorCode::validation);
   }
   if (metadata && type != String)
     metadata->array_bytes = reader.bytes.subspan(start, reader.at - start);
+  return {};
 }
 
-GgufMetadata read_value(Reader& r, uint32_t type) {
+Result<GgufMetadata> read_value(Reader& r, uint32_t type) {
   GgufMetadata m{};
   m.type = type;
   switch (type) {
-    case U8: m.integer = r.get<uint8_t>(); break;
-    case I8: m.signed_integer = r.get<int8_t>(); break;
-    case U16: m.integer = r.get<uint16_t>(); break;
-    case I16: m.signed_integer = r.get<int16_t>(); break;
-    case U32: m.integer = r.get<uint32_t>(); break;
-    case I32: m.signed_integer = r.get<int32_t>(); break;
-    case U64: m.integer = r.get<uint64_t>(); break;
-    case I64: m.signed_integer = r.get<int64_t>(); break;
-    case F32: m.real = r.get<float>(); break;
-    case F64: m.real = r.get<double>(); break;
+    case U8: { ZERO_ASSIGN(value,r.get<uint8_t>()); m.integer=value; break; }
+    case I8: { ZERO_ASSIGN(value,r.get<int8_t>()); m.signed_integer=value; break; }
+    case U16: { ZERO_ASSIGN(value,r.get<uint16_t>()); m.integer=value; break; }
+    case I16: { ZERO_ASSIGN(value,r.get<int16_t>()); m.signed_integer=value; break; }
+    case U32: { ZERO_ASSIGN(value,r.get<uint32_t>()); m.integer=value; break; }
+    case I32: { ZERO_ASSIGN(value,r.get<int32_t>()); m.signed_integer=value; break; }
+    case U64: { ZERO_ASSIGN(value,r.get<uint64_t>()); m.integer=value; break; }
+    case I64: { ZERO_ASSIGN(value,r.get<int64_t>()); m.signed_integer=value; break; }
+    case F32: { ZERO_ASSIGN(value,r.get<float>()); m.real=value; break; }
+    case F64: { ZERO_ASSIGN(value,r.get<double>()); m.real=value; break; }
     case Bool: {
-      const auto value = r.get<uint8_t>();
-      if (value > 1) throw std::runtime_error("invalid GGUF boolean");
+      ZERO_ASSIGN(value,r.get<uint8_t>());
+      if (value > 1) return failure("invalid GGUF boolean",ErrorCode::validation);
       m.boolean = value != 0;
       break;
     }
-    case String: m.text = r.str(); break;
-    case Array: read_array(r, &m); break;
-    default: throw std::runtime_error("unknown GGUF metadata type");
+    case String: { ZERO_ASSIGN(value,r.str()); m.text=value; break; }
+    case Array: ZERO_CHECK(read_array(r,&m)); break;
+    default: return failure("unknown GGUF metadata type",ErrorCode::validation);
   }
   return m;
 }
 
 template <typename T>
-T array_element(const GgufMetadata& metadata, uint32_t type, size_t index) {
+Result<T> array_element(const GgufMetadata& metadata, uint32_t type, size_t index) {
   if (metadata.type != Array || metadata.array_type != type)
-    throw std::invalid_argument("incorrect GGUF array element type");
+    return failure("incorrect GGUF array element type");
   if (index >= metadata.array_size || index >= metadata.array_bytes.size() / sizeof(T))
-    throw std::out_of_range("GGUF array index out of range");
+    return failure("GGUF array index out of range");
   return load_le<T>(metadata.array_bytes.data() + index * sizeof(T));
 }
 
-uint64_t align_up(uint64_t offset, uint64_t alignment) {
+Result<uint64_t> align_up(uint64_t offset, uint64_t alignment) {
+  if (!alignment) return failure("invalid GGUF alignment",ErrorCode::validation);
   const auto padding = (alignment - offset % alignment) % alignment;
   if (offset > std::numeric_limits<uint64_t>::max() - padding)
-    throw std::runtime_error("GGUF alignment overflow");
+    return failure("GGUF alignment overflow",ErrorCode::validation);
   return offset + padding;
 }
 
@@ -143,29 +147,35 @@ const TensorFormat* tensor_format(uint32_t raw_type) {
   return nullptr;
 }
 
-uint64_t checked_product(uint64_t a, uint64_t b) {
+Result<uint64_t> checked_product(uint64_t a, uint64_t b) {
   if (b && a > std::numeric_limits<uint64_t>::max() / b)
-    throw std::runtime_error("GGUF tensor size overflow");
+    return failure("GGUF tensor size overflow",ErrorCode::validation);
   return a * b;
 }
 
-GgufTensor read_tensor(Reader& r) {
+Result<GgufTensor> read_tensor(Reader& r) {
   GgufTensor tensor{};
-  tensor.name = r.str();
-  const auto dims = r.get<uint32_t>();
-  if (dims > 64) throw std::runtime_error("invalid GGUF tensor rank");
+  ZERO_ASSIGN(name,r.str());
+  tensor.name=name;
+  ZERO_ASSIGN(dims,r.get<uint32_t>());
+  if (dims > 64) return failure("invalid GGUF tensor rank",ErrorCode::validation);
   tensor.shape.resize(dims);
   uint64_t elements = 1;
   for (auto& dim : tensor.shape) {
-    dim = r.get<uint64_t>();
-    elements = checked_product(elements, dim);
+    ZERO_ASSIGN(value,r.get<uint64_t>());
+    dim=value;
+    ZERO_ASSIGN(product,checked_product(elements,dim));
+    elements=product;
   }
-  tensor.raw_type = r.get<uint32_t>();
-  tensor.relative_offset = r.get<uint64_t>();
+  ZERO_ASSIGN(type,r.get<uint32_t>());
+  tensor.raw_type=type;
+  ZERO_ASSIGN(offset,r.get<uint64_t>());
+  tensor.relative_offset=offset;
   if (const auto* format = tensor_format(tensor.raw_type)) {
     tensor.type = format->type;
     const auto blocks = elements / format->block + (elements % format->block != 0);
-    tensor.byte_size = checked_product(blocks, format->bytes);
+    ZERO_ASSIGN(bytes,checked_product(blocks,format->bytes));
+    tensor.byte_size=bytes;
   }
   return tensor;
 }
@@ -191,14 +201,16 @@ void write_escaped(std::ostream& out, std::string_view value) {
 }
 
 template <typename T>
-void write_number(std::ostream& out, T value) {
+Status write_number(std::ostream& out, T value) {
   char buffer[32];
   const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
-  if (result.ec != std::errc{}) throw std::runtime_error("cannot format GGUF number");
+  if (result.ec != std::errc{}) return failure("cannot format GGUF number",ErrorCode::internal);
   out.write(buffer, result.ptr - buffer);
+  if (!out) return failure("cannot write GGUF inspection output",ErrorCode::io);
+  return {};
 }
 
-void write_value(std::ostream& out, const GgufMetadata& m, bool full) {
+Status write_value(std::ostream& out, const GgufMetadata& m, bool full) {
   switch (m.type) {
     case String:
       if (full) write_escaped(out, m.text);
@@ -209,24 +221,31 @@ void write_value(std::ostream& out, const GgufMetadata& m, bool full) {
       Reader payload{m.array_bytes};
       for (size_t i = 0; i < m.array_size; ++i) {
         if (i != 0) out.put(',');
-        if (m.array_type == String) write_escaped(out, m.strings[i]);
-        else write_value(out, read_value(payload, m.array_type), true);
+        if (m.array_type == String) {
+          if (i >= m.strings.size()) return failure("invalid GGUF string array",ErrorCode::validation);
+          write_escaped(out,m.strings[i]);
+        } else {
+          ZERO_ASSIGN(value,read_value(payload,m.array_type));
+          ZERO_CHECK(write_value(out,value,true));
+        }
       }
       out.put(']');
       break;
     }
     case F32:
-      if (full) write_number(out, static_cast<float>(m.real));
+      if (full) ZERO_CHECK(write_number(out,static_cast<float>(m.real)));
       else out << m.real;
       break;
     case F64:
-      if (full) write_number(out, m.real);
+      if (full) ZERO_CHECK(write_number(out,m.real));
       else out << m.real;
       break;
     case Bool: out << (m.boolean ? "true" : "false"); break;
-    case I8: case I16: case I32: case I64: write_number(out, m.signed_integer); break;
-    default: write_number(out, m.integer); break;
+    case I8: case I16: case I32: case I64: ZERO_CHECK(write_number(out,m.signed_integer)); break;
+    default: ZERO_CHECK(write_number(out,m.integer)); break;
   }
+  if (!out) return failure("cannot write GGUF inspection output",ErrorCode::io);
+  return {};
 }
 
 bool inspected_tensor(std::string_view name, bool full) {
@@ -242,8 +261,8 @@ bool inspected_tensor(std::string_view name, bool full) {
 
 }  // namespace
 
-int32_t GgufMetadata::int32_at(size_t index) const { return array_element<int32_t>(*this, I32, index); }
-float GgufMetadata::float32_at(size_t index) const { return array_element<float>(*this, F32, index); }
+Result<int32_t> GgufMetadata::int32_at(size_t index) const { return array_element<int32_t>(*this,I32,index); }
+Result<float> GgufMetadata::float32_at(size_t index) const { return array_element<float>(*this,F32,index); }
 
 void GgufFile::release() noexcept {
   metadata_.clear();
@@ -276,55 +295,63 @@ GgufFile& GgufFile::operator=(GgufFile&& other) noexcept {
 
 size_t GgufFile::mapped_length() const { return map_length_; }
 
-GgufFile GgufFile::open(const std::string& path, bool populate) {
+Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
   GgufFile f;
   f.fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-  if (f.fd_ < 0) throw std::runtime_error("cannot open GGUF: " + path);
+  if (f.fd_ < 0) return failure("cannot open GGUF: "+path,ErrorCode::io);
   struct stat st{};
   if (fstat(f.fd_, &st) != 0 || st.st_size < 24)
-    throw std::runtime_error("invalid GGUF file size");
+    return failure("invalid GGUF file size",ErrorCode::io);
   const auto file_size = static_cast<uint64_t>(st.st_size);
   const long page = sysconf(_SC_PAGESIZE);
-  const auto mapped = align_up(file_size, page > 0 ? static_cast<uint64_t>(page) : 4096u);
+  ZERO_ASSIGN(mapped,align_up(file_size,page>0?static_cast<uint64_t>(page):4096u));
   if (mapped > std::numeric_limits<size_t>::max())
-    throw std::runtime_error("GGUF mapping exceeds addressable size");
+    return failure("GGUF mapping exceeds addressable size",ErrorCode::unsupported);
   f.size_ = static_cast<size_t>(file_size);
   f.map_length_ = static_cast<size_t>(mapped);
   const int flags = MAP_PRIVATE | (populate ? MAP_POPULATE : 0);
   void* mapping = mmap(nullptr, f.map_length_, PROT_READ, flags, f.fd_, 0);
-  if (mapping == MAP_FAILED) throw std::runtime_error("mmap GGUF failed");
+  if (mapping == MAP_FAILED) return failure("mmap GGUF failed",ErrorCode::io);
   f.mapping_ = mapping;
   madvise(mapping, f.map_length_, MADV_HUGEPAGE);
 
   Reader r{{f.data(), f.size_}};
-  if (r.get<uint32_t>() != 0x46554747u) throw std::runtime_error("bad GGUF magic");
-  f.version_ = r.get<uint32_t>();
-  if (f.version_ != 3) throw std::runtime_error("unsupported GGUF version or byte order");
-  f.tensor_count_ = r.get<uint64_t>();
-  f.metadata_count_ = r.get<uint64_t>();
+  ZERO_ASSIGN(magic,r.get<uint32_t>());
+  if (magic != 0x46554747u) return failure("bad GGUF magic",ErrorCode::validation);
+  ZERO_ASSIGN(version,r.get<uint32_t>());
+  f.version_=version;
+  if (f.version_ != 3) return failure("unsupported GGUF version or byte order",ErrorCode::unsupported);
+  ZERO_ASSIGN(tensor_count,r.get<uint64_t>());
+  ZERO_ASSIGN(metadata_count,r.get<uint64_t>());
+  f.tensor_count_=tensor_count;
+  f.metadata_count_=metadata_count;
   for (uint64_t i = 0; i < f.metadata_count_; ++i) {
-    const auto key = r.str();
-    auto value = read_value(r, r.get<uint32_t>());
+    ZERO_ASSIGN(key,r.str());
+    ZERO_ASSIGN(type,r.get<uint32_t>());
+    ZERO_ASSIGN(value,read_value(r,type));
     if (!f.metadata_.emplace(key, std::move(value)).second)
-      throw std::runtime_error("duplicate GGUF metadata key: " + std::string(key));
+      return failure("duplicate GGUF metadata key: "+std::string(key),ErrorCode::validation);
   }
   if (const auto it = f.metadata_.find("general.alignment"); it != f.metadata_.end()) {
     const auto& value = it->second;
     if (value.type != U32 || value.integer == 0 || value.integer % 8 != 0)
-      throw std::runtime_error("invalid GGUF general.alignment");
+      return failure("invalid GGUF general.alignment",ErrorCode::validation);
     f.alignment_ = value.integer;
   }
-  for (uint64_t i = 0; i < f.tensor_count_; ++i)
-    f.tensors_.push_back(read_tensor(r));
-  f.data_offset_ = align_up(r.at, f.alignment_);
+  for (uint64_t i = 0; i < f.tensor_count_; ++i) {
+    ZERO_ASSIGN(tensor,read_tensor(r));
+    f.tensors_.push_back(std::move(tensor));
+  }
+  ZERO_ASSIGN(data_offset,align_up(r.at,f.alignment_));
+  f.data_offset_=data_offset;
   if (!f.tensors_.empty() && f.data_offset_ > f.size_)
-    throw std::runtime_error("GGUF tensor data starts outside file");
+    return failure("GGUF tensor data starts outside file",ErrorCode::validation);
   for (auto& t : f.tensors_) {
     if (t.relative_offset > f.size_ - f.data_offset_)
-      throw std::runtime_error("GGUF tensor offset outside file");
+      return failure("GGUF tensor offset outside file",ErrorCode::validation);
     t.byte_offset = f.data_offset_ + t.relative_offset;
     if (t.byte_size > f.size_ - t.byte_offset)
-      throw std::runtime_error("GGUF tensor size outside file");
+      return failure("GGUF tensor size outside file",ErrorCode::validation);
   }
   return f;
 }
@@ -334,8 +361,8 @@ const char* gguf_type_name(GgufType type) {
   return format ? format->name : "OTHER";
 }
 
-int inspect_gguf(const std::string& path, bool full_model) {
-  const auto f = GgufFile::open(path, false);
+Status inspect_gguf(const std::string& path, bool full_model) {
+  ZERO_ASSIGN(f,GgufFile::open(path,false));
   std::cout << "GGUF version=" << f.version() << " tensors=" << f.tensor_count()
             << " metadata=" << f.metadata_count() << " alignment=" << f.alignment()
             << " data_offset=" << f.data_offset() << '\n';
@@ -352,7 +379,7 @@ int inspect_gguf(const std::string& path, bool full_model) {
   for (const auto* entry : entries) {
     const auto& [key, value] = *entry;
     std::cout << "metadata " << key << " type=" << value.type << " value=";
-    write_value(std::cout, value, full_model);
+    ZERO_CHECK(write_value(std::cout,value,full_model));
     std::cout.put('\n');
   }
   for (const auto& t : f.tensors()) {
@@ -365,13 +392,14 @@ int inspect_gguf(const std::string& path, bool full_model) {
     if (full_model) std::cout << " relative_offset=" << t.relative_offset;
     std::cout.put('\n');
   }
-  return 0;
+  if (!std::cout) return failure("cannot write GGUF inspection output",ErrorCode::io);
+  return {};
 }
 
-int benchmark_gguf(const std::string& path) {
+Status benchmark_gguf(const std::string& path) {
   using clock = std::chrono::steady_clock;
   const auto t0 = clock::now();
-  const auto f = GgufFile::open(path, false);
+  ZERO_ASSIGN(f,GgufFile::open(path,false));
   const auto t1 = clock::now();
   volatile uint8_t sink = 0;
   uint64_t bytes = 0;
@@ -389,7 +417,8 @@ int benchmark_gguf(const std::string& path) {
             << " parse_ms=" << parse << " touch_ms=" << touch
             << " touch_GBps=" << (touch > 0 ? bytes / touch / 1.0e6 : 0)
             << " mapping_length=" << f.mapped_length() << " sink=" << unsigned(sink) << '\n';
-  return 0;
+  if (!std::cout) return failure("cannot write GGUF benchmark output",ErrorCode::io);
+  return {};
 }
 
 }  // namespace zero

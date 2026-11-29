@@ -8,7 +8,7 @@
 #include <iostream>
 #include <limits>
 #include <optional>
-#include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace zero {
@@ -26,22 +26,27 @@ constexpr std::array kPhases{
     PhaseInfo{MOE_PHASE_DOWN, "Down", "build/moe_down.spv", 64},
 };
 
-[[noreturn]] void fail(const char* what, VkResult result) {
-  throw std::runtime_error(std::string(what) + " (VkResult=" +
-                           std::to_string(static_cast<int>(result)) + ")");
+std::unexpected<Error> fail(const char* what, VkResult result) {
+  return failure(std::string(what) + " (VkResult=" +
+                 std::to_string(static_cast<int>(result)) + ")",ErrorCode::vulkan);
 }
 
-std::vector<uint32_t> read_spirv(const std::string& path) {
+Result<std::vector<uint32_t>> read_spirv(const std::string& path) {
   std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file) throw std::runtime_error("cannot open SPIR-V module: " + path);
+  if (!file) return failure("cannot open SPIR-V module: " + path,ErrorCode::io);
   const std::streamoff bytes = file.tellg();
-  if (bytes <= 0 || bytes % sizeof(uint32_t) != 0)
-    throw std::runtime_error("SPIR-V module has an invalid size: " + path);
+  if (bytes < 0) return failure("cannot size SPIR-V module: " + path,ErrorCode::io);
+  if (bytes < 5*static_cast<std::streamoff>(sizeof(uint32_t)) || bytes % sizeof(uint32_t) != 0)
+    return failure("SPIR-V module has an invalid size: " + path,ErrorCode::validation);
+  if (static_cast<uint64_t>(bytes)>std::numeric_limits<size_t>::max() ||
+      bytes>std::numeric_limits<std::streamsize>::max())
+    return failure("SPIR-V module exceeds addressable size: " + path,ErrorCode::io);
   std::vector<uint32_t> code(static_cast<size_t>(bytes / sizeof(uint32_t)));
   file.seekg(0);
   file.read(reinterpret_cast<char*>(code.data()), bytes);
-  if (!file || code.empty() || code.front() != 0x07230203u)
-    throw std::runtime_error("invalid SPIR-V module: " + path);
+  if (!file) return failure("cannot read SPIR-V module: " + path,ErrorCode::io);
+  if (code.front() != 0x07230203u)
+    return failure("invalid SPIR-V module: " + path,ErrorCode::validation);
   return code;
 }
 
@@ -65,17 +70,19 @@ std::string lowercase_name(const char* name) {
   return value;
 }
 
-void check_subgroup_size(const VkDeviceContext& ctx) {
+Status check_subgroup_size(const VkDeviceContext& ctx) {
+  if (!ctx.device() || !ctx.physical_device()) return failure("pipeline requires an initialized device");
   VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
   VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
   properties.pNext = &subgroup;
   vkGetPhysicalDeviceProperties2(ctx.physical_device(), &properties);
   if ((subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) == 0 ||
       subgroup.subgroupSize < 16 || (subgroup.subgroupSize % 16) != 0)
-    throw std::runtime_error("compute subgroup size 16 is unavailable");
+    return failure("compute subgroup size 16 is unavailable",ErrorCode::unsupported);
+  return {};
 }
 
-VkDescriptorSetLayout create_descriptor_layout(VkDevice device, uint32_t count = kDownScale + 1) {
+Result<VkDescriptorSetLayout> create_descriptor_layout(VkDevice device, uint32_t count = kDownScale + 1) {
   std::vector<VkDescriptorSetLayoutBinding> bindings(count);
   for (uint32_t i = 0; i < bindings.size(); ++i) {
     bindings[i].binding = i;
@@ -88,30 +95,29 @@ VkDescriptorSetLayout create_descriptor_layout(VkDevice device, uint32_t count =
   set_info.pBindings = bindings.data();
   VkDescriptorSetLayout set_layout{};
   const auto result = vkCreateDescriptorSetLayout(device, &set_info, nullptr, &set_layout);
-  if (result != VK_SUCCESS) fail("vkCreateDescriptorSetLayout failed", result);
+  if (result != VK_SUCCESS) return fail("vkCreateDescriptorSetLayout failed", result);
   return set_layout;
 }
 
-VkPipelineLayout create_pipeline_layout(VkDevice device, VkDescriptorSetLayout set_layout) {
+Result<VkPipelineLayout> create_pipeline_layout(VkDevice device, VkDescriptorSetLayout set_layout) {
   VkPipelineLayoutCreateInfo layout_info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   layout_info.setLayoutCount = 1;
   layout_info.pSetLayouts = &set_layout;
   VkPipelineLayout layout{};
   const auto result = vkCreatePipelineLayout(device, &layout_info, nullptr, &layout);
-  if (result != VK_SUCCESS) fail("vkCreatePipelineLayout failed", result);
+  if (result != VK_SUCCESS) return fail("vkCreatePipelineLayout failed", result);
   return layout;
 }
 
-VkPipeline create_compute_pipeline(VkDevice device, VkPipelineLayout layout,
-                                   const std::string& module, const PipelineSpec& spec,
+Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout layout,
+                                   const std::vector<uint32_t>& code, const PipelineSpec& spec,
                                    std::optional<uint32_t> phase = std::nullopt) {
-  const auto code = read_spirv(module);
   VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
   module_info.codeSize = code.size() * sizeof(uint32_t);
   module_info.pCode = code.data();
   VkShaderModule shader{};
   const auto module_result = vkCreateShaderModule(device, &module_info, nullptr, &shader);
-  if (module_result != VK_SUCCESS) fail("vkCreateShaderModule failed", module_result);
+  if (module_result != VK_SUCCESS) return fail("vkCreateShaderModule failed", module_result);
 
   struct SpecializationData {
     PipelineSpec spec;
@@ -151,12 +157,28 @@ VkPipeline create_compute_pipeline(VkDevice device, VkPipelineLayout layout,
   vkDestroyShaderModule(device, shader, nullptr);
   if (result != VK_SUCCESS) {
     if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
-    fail("vkCreateComputePipelines failed", result);
+    return fail("vkCreateComputePipelines failed", result);
   }
   return pipeline;
 }
 
-PipelineDiagnostics query_diagnostics(VkDevice device, VkPipeline pipeline, bool log_statistics) {
+template<class T, class Query>
+Result<std::vector<T>> enumerate_diagnostics(Query query, VkStructureType type, const char* operation) {
+  for (uint32_t attempt=0; attempt<4; ++attempt) {
+    uint32_t count=0;
+    auto status=query(&count,nullptr);
+    if (status!=VK_SUCCESS && status!=VK_INCOMPLETE) return fail(operation,status);
+    if (!count) return std::vector<T>{};
+    std::vector<T> values(count,T{type});
+    status=query(&count,values.data());
+    if (status!=VK_SUCCESS && status!=VK_INCOMPLETE) return fail(operation,status);
+    if (count>values.size()) return failure(std::string(operation)+" returned an invalid count",ErrorCode::vulkan);
+    if (status==VK_SUCCESS) { values.resize(count); return values; }
+  }
+  return fail(operation,VK_INCOMPLETE);
+}
+
+Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeline, bool log_statistics) {
   PipelineDiagnostics result;
   auto properties = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
       vkGetDeviceProcAddr(device, "vkGetPipelineExecutablePropertiesKHR"));
@@ -165,37 +187,25 @@ PipelineDiagnostics query_diagnostics(VkDevice device, VkPipeline pipeline, bool
   if (!properties || !statistics) return result;
   VkPipelineInfoKHR pipeline_info{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
   pipeline_info.pipeline = pipeline;
-  uint32_t executable_count = 0;
-  if (properties(device, &pipeline_info, &executable_count, nullptr) != VK_SUCCESS || !executable_count)
-    return result;
-  std::vector<VkPipelineExecutablePropertiesKHR> executables(executable_count,
-      {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
-  if (properties(device, &pipeline_info, &executable_count, executables.data()) != VK_SUCCESS || !executable_count)
-    return result;
+  ZERO_ASSIGN(executables,enumerate_diagnostics<VkPipelineExecutablePropertiesKHR>(
+      [&](uint32_t* count, VkPipelineExecutablePropertiesKHR* values) {
+        return properties(device,&pipeline_info,count,values);
+      },VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR,"vkGetPipelineExecutablePropertiesKHR"));
+  if (executables.empty()) return result;
   result.available = true;
   result.register_spill_stats = true;
   result.workgroup_memory_stats = true;
   result.subgroup_size = executables.front().subgroupSize;
-  for (uint32_t i = 0; i < executable_count; ++i) {
+  for (uint32_t i = 0; i < executables.size(); ++i) {
     if (executables[i].subgroupSize != result.subgroup_size) result.subgroup_size = 0;
     VkPipelineExecutableInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
     info.pipeline = pipeline;
     info.executableIndex = i;
-    uint32_t count = 0;
-    if (statistics(device, &info, &count, nullptr) != VK_SUCCESS) {
-      result.register_spill_stats = false;
-      result.workgroup_memory_stats = false;
-      continue;
-    }
-    std::vector<VkPipelineExecutableStatisticKHR> values(count,
-        {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
-    if (statistics(device, &info, &count, values.data()) != VK_SUCCESS) {
-      result.register_spill_stats = false;
-      result.workgroup_memory_stats = false;
-      continue;
-    }
+    ZERO_ASSIGN(values,enumerate_diagnostics<VkPipelineExecutableStatisticKHR>(
+        [&](uint32_t* count, VkPipelineExecutableStatisticKHR* data) {
+          return statistics(device,&info,count,data);
+        },VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR,"vkGetPipelineExecutableStatisticsKHR"));
     bool has_registers = false, has_spills = false, has_fills = false, has_slm = false;
-    values.resize(count);
     for (const auto& statistic : values) {
       const auto value = statistic_value(statistic);
       if (log_statistics)
@@ -232,87 +242,134 @@ PipelineDiagnostics query_diagnostics(VkDevice device, VkPipeline pipeline, bool
 
 }  // namespace
 
-ComputePipeline::ComputePipeline(VkDeviceContext& ctx, const std::string& module,
-                                 const PipelineSpec& spec)
-    : ctx_(&ctx) {
-  if (spec.batch_m == 0 || spec.hidden == 0 || spec.intermediate == 0 || spec.experts == 0)
-    throw std::invalid_argument("pipeline specialization dimensions must be nonzero");
-  check_subgroup_size(ctx);
-  try {
-    descriptor_set_layout_ = create_descriptor_layout(ctx.device(),spec.storage_bindings);
-    layout_ = create_pipeline_layout(ctx.device(), descriptor_set_layout_);
-    pipeline_ = create_compute_pipeline(ctx.device(), layout_, module, spec);
-  } catch (...) {
-    destroy_layouts(ctx.device(), layout_, descriptor_set_layout_);
-    throw;
-  }
+Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std::string& module,
+                                               const PipelineSpec& spec) {
+  if (!spec.batch_m || !spec.hidden || !spec.intermediate || !spec.experts || !spec.storage_bindings)
+    return failure("pipeline specialization dimensions and binding count must be nonzero");
+  ZERO_ASSIGN(code,read_spirv(module));
+  ZERO_CHECK(check_subgroup_size(ctx));
+  const auto& limits=ctx.properties().limits;
+  if (spec.storage_bindings>limits.maxPerStageDescriptorStorageBuffers ||
+      spec.storage_bindings>limits.maxDescriptorSetStorageBuffers)
+    return failure("pipeline storage bindings exceed device limits",ErrorCode::unsupported);
+  ComputePipeline owner;
+  owner.device_=ctx.device();
+  std::copy_n(limits.maxComputeWorkGroupCount,3,owner.max_groups_.begin());
+  ZERO_ASSIGN(set_layout,create_descriptor_layout(owner.device_,spec.storage_bindings));
+  owner.descriptor_set_layout_=set_layout;
+  ZERO_ASSIGN(layout,create_pipeline_layout(owner.device_,set_layout));
+  owner.layout_=layout;
+  ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec));
+  owner.pipeline_=pipeline;
+  return owner;
 }
 
-PipelineDiagnostics ComputePipeline::diagnostics(bool log_statistics) const {
-  auto result = pipeline_ ? query_diagnostics(ctx_->device(), pipeline_, log_statistics) : PipelineDiagnostics{};
+Result<PipelineDiagnostics> ComputePipeline::diagnostics(bool log_statistics) const {
+  if (!device_ || !pipeline_) return failure("diagnostics require an initialized pipeline");
+  ZERO_ASSIGN(result,query_diagnostics(device_,pipeline_,log_statistics));
   if (!result.subgroup_size) result.subgroup_size = subgroup_size_;
   result.register_spill_stats &= result.workgroup_memory_stats;
   return result;
 }
 
 ComputePipeline::~ComputePipeline() {
-  if (ctx_) {
-    if (pipeline_) vkDestroyPipeline(ctx_->device(), pipeline_, nullptr);
-    destroy_layouts(ctx_->device(), layout_, descriptor_set_layout_);
+  if (device_) {
+    if (pipeline_) vkDestroyPipeline(device_, pipeline_, nullptr);
+    destroy_layouts(device_, layout_, descriptor_set_layout_);
   }
 }
 
-void ComputePipeline::dispatch(VkCommandBuffer command, uint32_t x, uint32_t y,
+void ComputePipeline::swap(ComputePipeline& other) noexcept {
+  using std::swap;
+  swap(device_,other.device_); swap(pipeline_,other.pipeline_); swap(layout_,other.layout_);
+  swap(descriptor_set_layout_,other.descriptor_set_layout_); swap(subgroup_size_,other.subgroup_size_);
+  swap(max_groups_,other.max_groups_);
+}
+ComputePipeline::ComputePipeline(ComputePipeline&& other) noexcept { swap(other); }
+ComputePipeline& ComputePipeline::operator=(ComputePipeline&& other) noexcept {
+  if (this!=&other) { ComputePipeline previous(std::move(*this)); swap(other); }
+  return *this;
+}
+
+Status ComputePipeline::dispatch(VkCommandBuffer command, uint32_t x, uint32_t y,
                                uint32_t z) const {
-  if (!pipeline_ || !command || x == 0 || y == 0 || z == 0)
-    throw std::invalid_argument("invalid compute pipeline dispatch");
+  if (!pipeline_ || !command || !x || !y || !z ||
+      x>max_groups_[0] || y>max_groups_[1] || z>max_groups_[2])
+    return failure("invalid compute pipeline dispatch or group count exceeds device limits");
   vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
   vkCmdDispatch(command, x, y, z);
+  return {};
 }
 
-void ComputePipeline::dispatch_indirect(VkCommandBuffer command, VkBuffer arguments,
+Status ComputePipeline::dispatch_indirect(VkCommandBuffer command, VkBuffer arguments,
                                         VkDeviceSize offset) const {
   if (!pipeline_ || !command || !arguments || offset % 4)
-    throw std::invalid_argument("invalid indirect compute pipeline dispatch");
+    return failure("invalid indirect compute pipeline dispatch");
   vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_);
   vkCmdDispatchIndirect(command, arguments, offset);
+  return {};
 }
 
-PhasePipelines::PhasePipelines(VkDeviceContext& ctx, PipelineSpec spec)
-    : device_(ctx.device()), spec_(spec) {
+Result<PhasePipelines> PhasePipelines::create(VkDeviceContext& ctx, PipelineSpec spec) {
   if (!spec.batch_m || (spec.batch_m > 4 && spec.batch_m != 6 && spec.batch_m != 8) ||
       !spec.hidden || spec.hidden % 64 ||
       !spec.intermediate || spec.intermediate % 64 || spec.experts < 8 || spec.experts > 128)
-    throw std::invalid_argument("unsupported phase-split NVFP4 shape");
+    return failure("unsupported phase-split NVFP4 shape");
+  ZERO_CHECK(check_subgroup_size(ctx));
   if (!ctx.synchronization2_supported())
-    throw std::runtime_error("phase-split NVFP4 requires Vulkan synchronization2");
-  check_subgroup_size(ctx);
+    return failure("phase-split NVFP4 requires Vulkan synchronization2",ErrorCode::unsupported);
+  const auto& limits=ctx.properties().limits;
+  if (MOE_PHASE_ROUTE_EXPERT_GROUPS>limits.maxComputeWorkGroupCount[0] ||
+      spec.intermediate/MOE_PHASE_ROWS_PER_WORKGROUP>limits.maxComputeWorkGroupCount[0] ||
+      spec.hidden/MOE_PHASE_ROWS_PER_WORKGROUP>limits.maxComputeWorkGroupCount[0] ||
+      std::min(spec.experts,spec.batch_m*8u)>limits.maxComputeWorkGroupCount[1] ||
+      MOE_PHASE_DOWN_K_SPLITS>limits.maxComputeWorkGroupCount[2])
+    return failure("phase-split dispatch exceeds device limits",ErrorCode::unsupported);
+  PhasePipelines owner;
+  owner.device_=ctx.device();
   spec.full_subgroups = true;
-  try {
-    descriptor_set_layout_ = create_descriptor_layout(device_);
-    layout_ = create_pipeline_layout(device_, descriptor_set_layout_);
-    for (size_t i = 0; i < kPhases.size(); ++i)
-      pipelines_[i] = create_compute_pipeline(device_, layout_, kPhases[i].module, spec,
-                                              kPhases[i].specialization);
-    route_finalize_ = create_compute_pipeline(device_, layout_, "build/moe_route_finalize.spv",
-                                              spec, MOE_PHASE_ROUTE);
-  } catch (...) {
-    destroy_resources();
-    throw;
+  owner.spec_=spec;
+  ZERO_ASSIGN(set_layout,create_descriptor_layout(owner.device_));
+  owner.descriptor_set_layout_=set_layout;
+  ZERO_ASSIGN(layout,create_pipeline_layout(owner.device_,set_layout));
+  owner.layout_=layout;
+  for (size_t i = 0; i < kPhases.size(); ++i) {
+    ZERO_ASSIGN(code,read_spirv(kPhases[i].module));
+    ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec,kPhases[i].specialization));
+    owner.pipelines_[i]=pipeline;
   }
+  ZERO_ASSIGN(code,read_spirv("build/moe_route_finalize.spv"));
+  ZERO_ASSIGN(finalize,create_compute_pipeline(owner.device_,layout,code,spec,MOE_PHASE_ROUTE));
+  owner.route_finalize_=finalize;
+  return owner;
 }
 
 PhasePipelines::~PhasePipelines() { destroy_resources(); }
 
 void PhasePipelines::destroy_resources() {
+  if (!device_) return;
   for (auto pipeline : pipelines_)
     if (pipeline) vkDestroyPipeline(device_, pipeline, nullptr);
   if (route_finalize_) vkDestroyPipeline(device_, route_finalize_, nullptr);
   destroy_layouts(device_, layout_, descriptor_set_layout_);
+  pipelines_={}; route_finalize_={}; layout_={}; descriptor_set_layout_={};
 }
 
-void PhasePipelines::record(VkCommandBuffer command, VkDescriptorSet set, VkQueryPool queries) const {
-  if (!command || !set) throw std::invalid_argument("invalid phase-split dispatch");
+void PhasePipelines::swap(PhasePipelines& other) noexcept {
+  using std::swap;
+  swap(device_,other.device_); swap(spec_,other.spec_); swap(descriptor_set_layout_,other.descriptor_set_layout_);
+  swap(layout_,other.layout_); swap(pipelines_,other.pipelines_); swap(route_finalize_,other.route_finalize_);
+}
+PhasePipelines::PhasePipelines(PhasePipelines&& other) noexcept { swap(other); }
+PhasePipelines& PhasePipelines::operator=(PhasePipelines&& other) noexcept {
+  if (this!=&other) { PhasePipelines previous(std::move(*this)); swap(other); }
+  return *this;
+}
+
+Status PhasePipelines::record(VkCommandBuffer command, VkDescriptorSet set, VkQueryPool queries) const {
+  if (!device_ || !layout_ || !route_finalize_ || !command || !set ||
+      std::any_of(pipelines_.begin(),pipelines_.end(),[](VkPipeline pipeline) { return !pipeline; }))
+    return failure("invalid phase-split dispatch");
   if (queries) vkCmdResetQueryPool(command, queries, 0, kTimestampCount);
   vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set, 0, nullptr);
 
@@ -342,13 +399,19 @@ void PhasePipelines::record(VkCommandBuffer command, VkDescriptorSet set, VkQuer
     }
     if (queries) vkCmdWriteTimestamp2(command, compute, queries, 2 * i + 1);
   }
+  return {};
 }
 
-std::array<PipelineDiagnostics, 3> PhasePipelines::diagnostics() const {
-  std::array<PipelineDiagnostics, 3> result;
-  for (size_t i = 0; i < result.size(); ++i)
-    result[i] = query_diagnostics(device_, pipelines_[i], false);
-  const auto finish = query_diagnostics(device_, route_finalize_, false);
+Result<std::array<PipelineDiagnostics, 3>> PhasePipelines::diagnostics() const {
+  if (!device_ || !route_finalize_ ||
+      std::any_of(pipelines_.begin(),pipelines_.end(),[](VkPipeline pipeline) { return !pipeline; }))
+    return failure("diagnostics require initialized phase pipelines");
+  std::array<PipelineDiagnostics, 3> result{};
+  for (size_t i = 0; i < result.size(); ++i) {
+    ZERO_ASSIGN(phase,query_diagnostics(device_,pipelines_[i],false));
+    result[i]=phase;
+  }
+  ZERO_ASSIGN(finish,query_diagnostics(device_,route_finalize_,false));
   auto& route = result[0];
   route.available &= finish.available;
   route.register_spill_stats &= route.registers > 0 && finish.register_spill_stats &&
@@ -365,19 +428,20 @@ std::array<PipelineDiagnostics, 3> PhasePipelines::diagnostics() const {
   return result;
 }
 
-void PhasePipelines::require_diagnostics(const std::array<PipelineDiagnostics, 3>& diagnostics) {
+Status PhasePipelines::require_diagnostics(const std::array<PipelineDiagnostics, 3>& diagnostics) {
   for (size_t i = 0; i < diagnostics.size(); ++i) {
     const auto& actual = diagnostics[i];
     const auto& phase = kPhases[i];
     if (!actual.register_spill_stats || actual.subgroup_size != 16 || !actual.registers ||
         actual.registers > phase.register_limit || actual.spills || actual.fills) {
-      throw std::runtime_error(std::string(phase.name) + " requires verified SIMD16, at most " +
+      return failure(std::string(phase.name) + " requires verified SIMD16, at most " +
           std::to_string(phase.register_limit) + " live registers and zero spills/fills. Compiler reported subgroup=" +
           std::to_string(actual.subgroup_size) + " registers=" + std::to_string(actual.registers) +
           " spills=" + std::to_string(actual.spills) + " fills=" + std::to_string(actual.fills) +
-          " register_spill_stats=" + std::to_string(actual.register_spill_stats));
+          " register_spill_stats=" + std::to_string(actual.register_spill_stats),ErrorCode::validation);
     }
   }
+  return {};
 }
 
 }  // namespace zero

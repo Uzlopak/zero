@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "model_gpu.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "q8_codec.hpp"
@@ -6,7 +7,6 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -31,16 +31,16 @@ struct FixtureMatrix {
           decoded[b*32+i] = float(q)*scale;
         }
       }
-      const auto packed = pack_q8_rows(raw);
-      payload = kernel_upload<uint32_t>(ctx,packed.payload);
-      scales = kernel_upload<uint32_t>(ctx,packed.scales);
-    } else if (type == GgufType::F32) payload = kernel_upload<float>(ctx,decoded);
+      const auto packed = test_value(pack_q8_rows(raw));
+      payload = test_value(kernel_upload<uint32_t>(ctx,packed.payload));
+      scales = test_value(kernel_upload<uint32_t>(ctx,packed.scales));
+    } else if (type == GgufType::F32) payload = test_value(kernel_upload<float>(ctx,decoded));
     else {
       std::vector<uint16_t> bits(decoded.size());
       for (size_t i = 0; i < bits.size(); ++i)
         bits[i] = type == GgufType::F16 ? std::bit_cast<uint16_t>(_Float16(decoded[i]))
                                       : uint16_t(std::bit_cast<uint32_t>(decoded[i])>>16);
-      payload = kernel_upload<uint16_t>(ctx,bits);
+      payload = test_value(kernel_upload<uint16_t>(ctx,bits));
     }
     matrix = {&payload,type == GgufType::Q8_0 ? &scales : &payload,k,n,type};
   }
@@ -49,7 +49,7 @@ uint32_t groups(uint32_t n, uint32_t tile) { return (n+tile-1)/tile; }
 
 uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     bool staged, bool even_qkv, uint32_t formats, bool real_shape = false,
-    GgufType qkv_type = GgufType::Q8_0) try {
+    GgufType qkv_type = GgufType::Q8_0) {
   const uint32_t k = cfg.hidden;
   const uint32_t q = real_shape ? 3072 : even_qkv ? 16 : 13;
   const uint32_t kv = real_shape ? 1024 : even_qkv ? 6 : 7;
@@ -62,7 +62,7 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     x[role].resize(size_t(m)*k);
     for (size_t i = 0; i < x[role].size(); ++i)
       x[role][i] = float(int((i*11+role*13)%31)-15)*0.03125f*(1.f+float(i%5)*0.017f);
-    inputs[role] = kernel_upload<float>(ctx,x[role]);
+    inputs[role] = test_value(kernel_upload<float>(ctx,x[role]));
   }
   FixtureMatrix weights(ctx,k,q+2*kv,qkv_type,1);
   // Format 4 is the real inventory: Q8 gate, BF16 sink, Q8 relative.
@@ -70,32 +70,32 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
   FixtureMatrix gate(ctx,k,gate_rows,formats == 1 ? GgufType::BF16 : GgufType::Q8_0,2);
   FixtureMatrix sink(ctx,k,sink_rows,formats == 2 ? GgufType::Q8_0 : formats == 1 ? GgufType::F16 : GgufType::BF16,3);
   FixtureMatrix relative(ctx,k,relative_rows,formats ? GgufType::Q8_0 : GgufType::F32,4);
-  auto step = kernel_upload<uint32_t>(ctx,std::array{9u,m,0u,0u});
-  KernelBatch old(ctx), fused(ctx);
-  ModelGpu legacy(ctx,old,cfg,step,m,staged), candidate(ctx,fused,cfg,step,m,staged);
+  auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{9u,m,0u,0u}));
+  auto old = test_value(KernelBatch::create(ctx)), fused = test_value(KernelBatch::create(ctx));
+  auto legacy = test_value(ModelGpu::create(ctx,old,cfg,step,m,staged)), candidate = test_value(ModelGpu::create(ctx,fused,cfg,step,m,staged));
   const std::array<const Buffer*,3> in{&inputs[0],&inputs[1],&inputs[2]};
   std::array<const Buffer*,3> qkv;
   std::array<Buffer,3> sliced;
-  if (qkv_type == GgufType::Q8_0) qkv = legacy.qkv(in,weights.matrix,q,kv);
+  if (qkv_type == GgufType::Q8_0) qkv = test_value(legacy.qkv(in,weights.matrix,q,kv));
   else {
     // Legacy qkv() is Q8-only; its typed equivalent is three dense calls.
     const size_t element_bytes = qkv_type == GgufType::F32 ? 4 : 2;
     for (uint32_t role = 0; role < 3; ++role) {
       const uint32_t first = role == 1 ? q : role == 2 ? q+kv : 0;
-      sliced[role] = kernel_buffer(ctx,size_t(rows[role])*k*element_bytes);
+      sliced[role] = test_value(kernel_buffer(ctx,size_t(rows[role])*k*element_bytes));
       std::memcpy(sliced[role].mapped(),weights.payload.data<uint8_t>()+size_t(first)*k*element_bytes,sliced[role].size());
-      qkv[role] = &legacy.dense("legacy typed QKV",inputs[role],
-          {&sliced[role],&sliced[role],k,rows[role],qkv_type});
+      qkv[role] = &(*test_value(legacy.dense("legacy typed QKV",inputs[role],
+          {&sliced[role],&sliced[role],k,rows[role],qkv_type})));
     }
   }
   const std::array<const Buffer*,6> expected{qkv[0],qkv[1],qkv[2],
-      &legacy.dense("legacy gate",inputs[0],gate.matrix),
-      &legacy.dense("legacy sink",inputs[0],sink.matrix),
-      &legacy.dense("legacy relative",inputs[0],relative.matrix)};
-  const auto actual = candidate.attention_projections(in,weights.matrix,gate.matrix,sink.matrix,relative.matrix,q,kv);
-  if (fused.measurements().size() != 1) throw std::runtime_error("attention projections must be one dispatch");
-  fused.prepare();
-  const auto& graph = fused.recorded_graph();
+      &(*test_value(legacy.dense("legacy gate",inputs[0],gate.matrix))),
+      &(*test_value(legacy.dense("legacy sink",inputs[0],sink.matrix))),
+      &(*test_value(legacy.dense("legacy relative",inputs[0],relative.matrix)))};
+  const auto actual = test_value(candidate.attention_projections(in,weights.matrix,gate.matrix,sink.matrix,relative.matrix,q,kv));
+  if (fused.measurements().size() != 1) test_require(false, "attention projections must be one dispatch");
+  test_ok(fused.prepare());
+  const auto& graph = (*test_value(fused.recorded_graph()));
   uint32_t expected_groups = 0;
   for (uint32_t role = 0; role < 6; ++role) {
     const auto type = role < 3 ? qkv_type : role == 3 ? gate.matrix.type : role == 4 ? sink.matrix.type : relative.matrix.type;
@@ -105,8 +105,8 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     expected_groups += groups(rows[role],staged_role ? 4 : 8)*(staged_role ? 1 : groups(m,tokens));
   }
   if (graph.dispatches.size() != 1 || graph.dispatches[0].grid != std::array{expected_groups,1u,1u})
-    throw std::runtime_error("attention projection grid lost legacy tiles");
-  if (real_shape && expected_groups != 1075) throw std::runtime_error("M1 production grid must contain 1075 WGs");
+    test_require(false, "attention projection grid lost legacy tiles");
+  if (real_shape && expected_groups != 1075) test_require(false, "M1 production grid must contain 1075 WGs");
   const std::array<const std::vector<float>*,6> matrices{&weights.decoded,&weights.decoded,&weights.decoded,
       &gate.decoded,&sink.decoded,&relative.decoded};
   const std::array weight_rows{0u,q,q+kv,0u,0u,0u};
@@ -116,38 +116,32 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     step.data<uint32_t>()[0] = active == 0 ? 2 : 9;
     step.data<uint32_t>()[1] = active;
     for (const auto* out : actual) std::fill_n(out->data<float>(),out->size()/4,canary);
-    old.run(); fused.run(); // Orchestrator serializes all GPU submissions.
+    test_ok(old.run()); test_ok(fused.run()); // Orchestrator serializes all GPU submissions.
     for (uint32_t role = 0; role < 6; ++role) {
       const size_t count = size_t(active)*rows[role];
       if (std::memcmp(actual[role]->mapped(),expected[role]->mapped(),count*4))
-        throw std::runtime_error("attention projection bit parity M="+std::to_string(m)+
+        test_require(false, "attention projection bit parity M="+std::to_string(m)+
             " role="+std::to_string(role)+" staged="+std::to_string(staged));
       for (size_t i = count; i < actual[role]->size()/4; ++i)
-        if (actual[role]->data<float>()[i] != canary) throw std::runtime_error("projection inactive tail changed");
+        if (actual[role]->data<float>()[i] != canary) test_require(false, "projection inactive tail changed");
       for (uint32_t t = 0; t < active; ++t) for (uint32_t r = 0; r < rows[role]; ++r) {
         double sum = 0;
         for (uint32_t c = 0; c < k; ++c)
           sum += double(x[role < 3 ? role : 0][t*k+c])*(*matrices[role])[(weight_rows[role]+r)*k+c];
         if (std::abs(double(actual[role]->data<float>()[t*rows[role]+r])-sum) > 2e-5)
-          throw std::runtime_error("attention projection independent CPU mismatch");
+          test_require(false, "attention projection independent CPU mismatch");
       }
     }
   }
   return fused.measurements()[0].diagnostics.registers;
-} catch (const std::exception& error) {
-  throw std::runtime_error("attention projections M="+std::to_string(m)+
-      " K="+std::to_string(cfg.hidden)+" staged="+std::to_string(staged)+
-      " even_qkv="+std::to_string(even_qkv)+" formats="+std::to_string(formats)+
-      " qkv_type="+std::to_string(uint32_t(qkv_type))+
-      " production_rows="+std::to_string(real_shape)+": "+error.what());
 }
 }
 
 bool run_attention_projection_tests() {
   const auto file = model_runner_test::open_fixture();
-  ModelConfig cfg(file);
+  auto cfg = test_value(ModelConfig::create(file));
   cfg.hidden = 160; // Odd Q8 block count exercises scale parity at row boundaries.
-  VkDeviceContext ctx;
+  auto ctx = test_value(VkDeviceContext::create());
   uint32_t maximum = 0;
   for (uint32_t m : {1u,4u,8u,64u}) for (bool staged : {false,true})
     for (bool even : {false,true}) for (uint32_t formats : {0u,1u,2u,4u})

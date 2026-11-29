@@ -1,14 +1,13 @@
 #include "vk_device.hpp"
 #include <algorithm>
-#include <exception>
 #include <iostream>
-#include <stdexcept>
 #include <string>
 
 namespace zero {
 namespace {
-void check(VkResult r, const char* what) {
-  if (r != VK_SUCCESS) throw std::runtime_error(std::string(what) + " failed: " + std::to_string(r));
+Status check(VkResult r, const char* what) {
+  if (r != VK_SUCCESS) return failure(std::string(what) + " failed: " + std::to_string(r),ErrorCode::vulkan);
+  return {};
 }
 
 const char* component_name(VkComponentTypeKHR type) {
@@ -41,7 +40,7 @@ const char* scope_name(VkScopeKHR scope) {
   }
 }
 
-bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
+Result<bool> report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
                                bool extension_available, bool feature_supported,
                                bool& signed_int8_shape, bool report) {
   if (report) std::cout << "cooperative_matrix extension="
@@ -67,15 +66,15 @@ bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
     return false;
   }
   if (result != VK_SUCCESS && result != VK_INCOMPLETE)
-    throw std::runtime_error("vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR failed: " +
-                             std::to_string(result));
+    return failure("vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR failed: " +
+                   std::to_string(result),ErrorCode::vulkan);
   std::vector<VkCooperativeMatrixPropertiesKHR> properties(count,
       VkCooperativeMatrixPropertiesKHR{VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
   if (count != 0) {
     result = query(physical, &count, properties.data());
     if (result != VK_SUCCESS && result != VK_INCOMPLETE)
-      throw std::runtime_error("vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR failed: " +
-                               std::to_string(result));
+      return failure("vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR failed: " +
+                     std::to_string(result),ErrorCode::vulkan);
   }
   if (report) std::cout << "cooperative_matrix properties=" << count << '\n';
   bool required_shape = false;
@@ -108,27 +107,34 @@ bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
 }
 }
 
-VkDeviceContext::VkDeviceContext(bool report_capabilities) {
+Result<VkDeviceContext> VkDeviceContext::create(bool report_capabilities) {
+  VkDeviceContext context;
+  ZERO_CHECK(context.initialize(report_capabilities));
+  return context;
+}
+
+Status VkDeviceContext::initialize(bool report_capabilities) {
   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
   app.pApplicationName = "zero"; app.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
   app.pEngineName = "zero"; app.engineVersion = VK_MAKE_VERSION(1, 0, 0);
   app.apiVersion = VK_API_VERSION_1_4;
   VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; ci.pApplicationInfo = &app;
-  check(vkCreateInstance(&ci, nullptr, &instance_), "vkCreateInstance");
-  uint32_t count = 0; check(vkEnumeratePhysicalDevices(instance_, &count, nullptr), "enumerate devices");
-  if (!count) throw std::runtime_error("no Vulkan physical device");
-  std::vector<VkPhysicalDevice> devices(count); check(vkEnumeratePhysicalDevices(instance_, &count, devices.data()), "enumerate devices");
+  ZERO_CHECK(check(vkCreateInstance(&ci, nullptr, &instance_), "vkCreateInstance"));
+  uint32_t count = 0; ZERO_CHECK(check(vkEnumeratePhysicalDevices(instance_, &count, nullptr), "enumerate devices"));
+  if (!count) return failure("no Vulkan physical device",ErrorCode::unsupported);
+  std::vector<VkPhysicalDevice> devices(count);
+  ZERO_CHECK(check(vkEnumeratePhysicalDevices(instance_, &count, devices.data()), "enumerate devices"));
   for (auto d : devices) { VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(d, &p);
     if (p.vendorID == 0x8086 && p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU &&
         std::string(p.deviceName).find("llvmpipe") == std::string::npos) { physical_ = d; properties_ = p; break; }
   }
-  if (!physical_) { vkDestroyInstance(instance_, nullptr); instance_ = {}; throw std::runtime_error("Intel integrated Vulkan device (Arc 140T) not found"); }
+  if (!physical_) return failure("Intel integrated Vulkan device (Arc 140T) not found",ErrorCode::unsupported);
   uint32_t qcount = 0; vkGetPhysicalDeviceQueueFamilyProperties(physical_, &qcount, nullptr);
   std::vector<VkQueueFamilyProperties> qs(qcount); vkGetPhysicalDeviceQueueFamilyProperties(physical_, &qcount, qs.data());
   bool found_queue = false;
   for (uint32_t i=0; i<qcount; ++i) if ((qs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && !(qs[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) { queue_family_=i; found_queue=true; break; }
   if (!found_queue) for (uint32_t i=0; i<qcount; ++i) if (qs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { queue_family_=i; found_queue=true; break; }
-  if (!found_queue) throw std::runtime_error("no compute queue");
+  if (!found_queue) return failure("no compute queue",ErrorCode::unsupported);
   timestamp_valid_bits_ = qs[queue_family_].timestampValidBits;
   float priority = 1.0f; VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
   qi.queueFamilyIndex=queue_family_; qi.queueCount=1; qi.pQueuePriorities=&priority;
@@ -137,9 +143,9 @@ VkDeviceContext::VkDeviceContext(bool report_capabilities) {
   bool cooperative_matrix_extension = false;
   bool shader_atomic_float_extension = false;
   uint32_t extension_count = 0;
-  vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, nullptr);
+  ZERO_CHECK(check(vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, nullptr),"enumerate device extensions"));
   std::vector<VkExtensionProperties> extensions(extension_count);
-  vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, extensions.data());
+  ZERO_CHECK(check(vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, extensions.data()),"enumerate device extensions"));
   for (const auto& extension : extensions) {
     if (std::string(extension.extensionName) == VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)
       executable_properties = true;
@@ -213,8 +219,8 @@ VkDeviceContext::VkDeviceContext(bool report_capabilities) {
   vulkan13_features.computeFullSubgroups = full_subgroups ? VK_TRUE : VK_FALSE;
   vulkan13_features.synchronization2 = supported_vulkan13.synchronization2;
   bool signed_int8_shape = false;
-  const bool matching_matrix = report_cooperative_matrix(
-      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape, report_capabilities);
+  ZERO_ASSIGN(matching_matrix, report_cooperative_matrix(
+      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape, report_capabilities));
   VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
   VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
   subgroup.pNext = &driver;
@@ -228,7 +234,7 @@ VkDeviceContext::VkDeviceContext(bool report_capabilities) {
                            (subgroup.supportedOperations & required_shuffle) == required_shuffle;
   vulkan12_features.shaderInt8 = matrix_int8;
   if (!storage_buffer_16 || !memory_model_supported || !memory_model_device_scope)
-    throw std::runtime_error("required 16-bit storage or Vulkan device memory model unavailable");
+    return failure("required 16-bit storage or Vulkan device memory model unavailable",ErrorCode::unsupported);
   storage16.storageBuffer16BitAccess = VK_TRUE;
   VkPhysicalDeviceFeatures features{};
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.pQueueCreateInfos=&qi; di.queueCreateInfoCount=1; di.pEnabledFeatures=&features;
@@ -239,7 +245,7 @@ VkDeviceContext::VkDeviceContext(bool report_capabilities) {
   if (cooperative_matrix_feature) enabled_extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
   if (atomic_float_feature) enabled_extensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
   if (!enabled_extensions.empty()) { di.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size()); di.ppEnabledExtensionNames = enabled_extensions.data(); }
-  check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice");
+  ZERO_CHECK(check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice"));
   external_memory_host_ = external_memory_host;
   synchronization2_supported_ = vulkan13_features.synchronization2;
   xmx_moe_supported_ = cooperative_matrix_feature && matching_matrix && atomic_float_feature &&
@@ -250,42 +256,61 @@ VkDeviceContext::VkDeviceContext(bool report_capabilities) {
   xmx_anv_accumulator_layout_ = driver.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA &&
                                 properties_.deviceID == 0x7d51u;
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_); vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
+  if (!queue_) return failure("vkGetDeviceQueue returned no queue",ErrorCode::vulkan);
+  return {};
 }
 VkDeviceContext::~VkDeviceContext() {
   if (device_) {
-    vkDeviceWaitIdle(device_);
+    // Submission errors are returned by submit_and_wait; final RAII cleanup
+    // remains best effort, including after VK_ERROR_DEVICE_LOST.
+    (void)vkDeviceWaitIdle(device_);
     if (submit_fence_) vkDestroyFence(device_, submit_fence_, nullptr);
     vkDestroyDevice(device_, nullptr);
   }
   if (instance_) vkDestroyInstance(instance_, nullptr);
 }
-uint32_t VkDeviceContext::memory_type(uint32_t bits, VkMemoryPropertyFlags required) const {
+Result<uint32_t> VkDeviceContext::memory_type(uint32_t bits, VkMemoryPropertyFlags required) const {
+  if (!device_ || !bits) return failure("memory selection requires an initialized device and nonempty mask");
   for (uint32_t i=0;i<memory_props_.memoryTypeCount;++i) if ((bits & (1u<<i)) && (memory_props_.memoryTypes[i].propertyFlags & required)==required) return i;
-  throw std::runtime_error("no compatible Vulkan memory type");
+  return failure("no compatible Vulkan memory type",ErrorCode::unsupported);
 }
-void VkDeviceContext::submit_and_wait(VkCommandBuffer cmd, const std::function<void()>& on_submitted) {
+Status VkDeviceContext::submit_and_wait(VkCommandBuffer cmd, const std::function<Status()>& on_submitted) {
+  if (!device_ || !queue_ || !cmd) return failure("invalid Vulkan command submission");
   // This synchronous queue completes each submission before its fence is reused.
   if (!submit_fence_) {
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    check(vkCreateFence(device_, &fi, nullptr, &submit_fence_), "vkCreateFence");
+    ZERO_CHECK(check(vkCreateFence(device_, &fi, nullptr, &submit_fence_), "vkCreateFence"));
   } else {
-    check(vkResetFences(device_, 1, &submit_fence_), "vkResetFences");
+    ZERO_CHECK(check(vkResetFences(device_, 1, &submit_fence_), "vkResetFences"));
   }
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1;
   si.pCommandBuffers = &cmd;
-  auto result = vkQueueSubmit(queue_, 1, &si, submit_fence_);
-  std::exception_ptr callback_error;
-  if (result == VK_SUCCESS) {
-    try {
-      if (on_submitted) on_submitted();
-    } catch (...) {
-      callback_error = std::current_exception();
-    }
-    // The caller owns the command buffer and may unwind after this call.
-    result = vkWaitForFences(device_, 1, &submit_fence_, VK_TRUE, UINT64_MAX);
+  ZERO_CHECK(check(vkQueueSubmit(queue_, 1, &si, submit_fence_),"vkQueueSubmit"));
+  Status callback_status{};
+  if (on_submitted) callback_status = on_submitted();
+  // Complete the submission even if its callback returns an error: callers
+  // retain ordinary ownership and may release the command buffer on return.
+  auto waited = vkWaitForFences(device_, 1, &submit_fence_, VK_TRUE, UINT64_MAX);
+  if (waited != VK_SUCCESS) {
+    ZERO_CHECK(check(vkQueueWaitIdle(queue_),"vkQueueWaitIdle after fence wait failure"));
+    return failure("vkWaitForFences failed: "+std::to_string(waited),ErrorCode::vulkan);
   }
-  check(result, "queue submission");
-  if (callback_error) std::rethrow_exception(callback_error);
+  return callback_status;
+}
+
+void VkDeviceContext::swap(VkDeviceContext& other) noexcept {
+  using std::swap;
+  swap(instance_,other.instance_); swap(physical_,other.physical_); swap(device_,other.device_);
+  swap(queue_,other.queue_); swap(queue_family_,other.queue_family_); swap(memory_props_,other.memory_props_);
+  swap(timestamp_valid_bits_,other.timestamp_valid_bits_); swap(properties_,other.properties_);
+  swap(external_memory_host_,other.external_memory_host_); swap(xmx_moe_supported_,other.xmx_moe_supported_);
+  swap(xmx_int8_supported_,other.xmx_int8_supported_); swap(xmx_anv_accumulator_layout_,other.xmx_anv_accumulator_layout_);
+  swap(synchronization2_supported_,other.synchronization2_supported_); swap(submit_fence_,other.submit_fence_);
+}
+VkDeviceContext::VkDeviceContext(VkDeviceContext&& other) noexcept { swap(other); }
+VkDeviceContext& VkDeviceContext::operator=(VkDeviceContext&& other) noexcept {
+  if (this != &other) { VkDeviceContext previous(std::move(*this)); swap(other); }
+  return *this;
 }
 }

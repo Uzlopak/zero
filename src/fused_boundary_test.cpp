@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "non_moe_gpu.hpp"
 #include "specialization_ids.hpp"
 #include <array>
@@ -6,13 +7,12 @@
 #include <cstring>
 #include <deque>
 #include <iostream>
-#include <stdexcept>
 
 namespace zero {
 namespace {
 constexpr float sentinel = -12345.f, epsilon = 3e-5f;
 Buffer blank(VkDeviceContext& ctx, size_t count) {
-  return kernel_upload<float>(ctx,std::vector<float>(count,sentinel));
+  return test_value(kernel_upload<float>(ctx,std::vector<float>(count,sentinel)));
 }
 // Independent double reference; it shares neither the shader's indexing helpers
 // nor the lane/subgroup reduction implementation.
@@ -86,11 +86,11 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t width, uint32_t s
   std::vector<std::vector<float>> earlier(sources-1,std::vector<float>(count));
   std::deque<Buffer> bank;
   for (uint32_t s = 0; s+1 < sources; ++s) bank.push_back(blank(ctx,count));
-  auto step = kernel_upload<uint32_t>(ctx,std::array{0u,m,0u,0u});
-  auto params = kernel_upload<float>(ctx,std::array{1e-6f,epsilon,float(ntaps),float(frames)});
-  auto conv_params = kernel_upload<uint32_t>(ctx,std::array<uint32_t,6>{});
-  auto mix_params = kernel_upload<float>(ctx,std::array{1e-6f,0.f,1.f,0.f});
-  auto norm_params = kernel_upload<float>(ctx,std::array{epsilon,0.f,1.f,0.f});
+  auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{0u,m,0u,0u}));
+  auto params = test_value(kernel_upload<float>(ctx,std::array{1e-6f,epsilon,float(ntaps),float(frames)}));
+  auto conv_params = test_value(kernel_upload<uint32_t>(ctx,std::array<uint32_t,6>{}));
+  auto mix_params = test_value(kernel_upload<float>(ctx,std::array{1e-6f,0.f,1.f,0.f}));
+  auto norm_params = test_value(kernel_upload<float>(ctx,std::array{epsilon,0.f,1.f,0.f}));
   auto conv = blank(ctx,count), residual = blank(ctx,count), expected = blank(ctx,count);
   auto normalized = blank(ctx,count*sources), scores = blank(ctx,size_t(m)*sources);
   auto mixed = blank(ctx,count), actual = blank(ctx,count), actual_residual = blank(ctx,count);
@@ -98,28 +98,28 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t width, uint32_t s
   std::array<const Buffer*,5> source;
   source.fill(&current);
   for (uint32_t s = 0; s+1 < sources; ++s) source[s] = &bank[s];
-  KernelBatch old(ctx), candidate(ctx);
-  old.add("boundary reference conv",m == 64 ? "shortconv_gqa_expert_prefill" : "shortconv_gqa",
+  auto old = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx));
+  test_ok(old.add("boundary reference conv",m == 64 ? "shortconv_gqa_expert_prefill" : "shortconv_gqa",
       {m,width,ntaps,1,16},{(width+127)/128,1,1},
-      {{0,projected},{1,weights},{3,conv,true},{4,oldstate,true},{10,step},{11,conv_params}});
-  if (add_residual) old.add("boundary reference residual","block_ops",{1,uint32_t(count),1,1,6},
-      {uint32_t((count+127)/128),1,1},{{0,input},{1,conv},{3,residual,true}});
-  old.add("boundary reference sources","block_ops",{sources,width,1,1,8},{sources,m,1},
+      {{0,projected},{1,weights},{3,conv,true},{4,oldstate,true},{10,step},{11,conv_params}}));
+  if (add_residual) test_ok(old.add("boundary reference residual","block_ops",{1,uint32_t(count),1,1,6},
+      {uint32_t((count+127)/128),1,1},{{0,input},{1,conv},{3,residual,true}}));
+  test_ok(old.add("boundary reference sources","block_ops",{sources,width,1,1,8},{sources,m,1},
       {{0,*source[0]},{1,*source[1]},{2,mix_params},{3,normalized,true},
-       {4,*source[2]},{5,*source[3]},{6,*source[4]}});
-  old.add("boundary reference scores","dense_proj",{m*sources,width,1,1,0},{1,m*sources,1},
-      {{0,normalized},{1,queries},{3,scores,true}});
-  old.add("boundary reference mix","block_ops",{1,width,sources,1,4},{(width+127)/128,1,m},
-      {{0,normalized},{1,scores},{3,mixed,true}});
-  if (weighted) old.add("boundary reference norm","block_ops",{m,width,1,1,0},{m,1,1},
-      {{0,mixed},{1,norm},{2,norm_params},{3,expected,true}});
+       {4,*source[2]},{5,*source[3]},{6,*source[4]}}));
+  test_ok(old.add("boundary reference scores","dense_proj",{m*sources,width,1,1,0},{1,m*sources,1},
+      {{0,normalized},{1,queries},{3,scores,true}}));
+  test_ok(old.add("boundary reference mix","block_ops",{1,width,sources,1,4},{(width+127)/128,1,m},
+      {{0,normalized},{1,scores},{3,mixed,true}}));
+  if (weighted) test_ok(old.add("boundary reference norm","block_ops",{m,width,1,1,0},{m,1,1},
+      {{0,mixed},{1,norm},{2,norm_params},{3,expected,true}}));
   const auto label = "fused boundary M="+std::to_string(m)+" W="+std::to_string(width)+
       " S="+std::to_string(sources)+" residual="+std::to_string(add_residual)+" RMS="+std::to_string(weighted)+
       " adversarial="+std::to_string(adversarial);
-  candidate.add(label,"fused_attention_boundary",{m,width,ntaps,sources,(weighted ? 1u : 0u)|(add_residual ? 2u : 0u)},
+  test_ok(candidate.add(label,"fused_attention_boundary",{m,width,ntaps,sources,(weighted ? 1u : 0u)|(add_residual ? 2u : 0u)},
       {m,1,1},{{0,*source[0]},{1,*source[1]},{2,*source[2]},{3,*source[3]},{4,*source[4]},
        {5,queries},{6,norm},{7,actual,true},{8,params},{10,step},{11,projected},{12,weights},
-       {13,state,true},{14,actual_residual,true},{15,input}});
+       {13,state,true},{14,actual_residual,true},{15,input}}));
   // Wrap, a rejected suffix, cursor-only rewind, partial prefix and empty batch.
   const std::array steps{std::array{0u,m},std::array{frames-1,m},std::array{frames,m},
       std::array{frames+1,m > 1 ? m-1 : 1u},std::array{frames+2,0u},std::array{frames+2,m}};
@@ -153,30 +153,30 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t width, uint32_t s
       std::copy_n(projected.data<float>()+t*width,width,cpu_ring.data()+((past+t)%frames)*width);
     std::fill_n(actual.data<float>(),count,sentinel);
     std::fill_n(actual_residual.data<float>(),count,sentinel);
-    old.run(); candidate.run(); // Invoked only under the orchestrator's GPU lease.
+    test_ok(old.run()); test_ok(candidate.run()); // Invoked only under the orchestrator's GPU lease.
     const size_t active_bytes = size_t(active)*width*sizeof(float);
     const Buffer& oldmix = weighted ? expected : mixed;
     if (std::memcmp(actual_residual.mapped(),current.mapped(),active_bytes))
-      throw std::runtime_error(label+" residual differs from old convolution/residual");
+      test_require(false, label+" residual differs from old convolution/residual");
     if (std::memcmp(actual.mapped(),oldmix.mapped(),active_bytes))
-      throw std::runtime_error(label+" depth differs from old chain");
+      test_require(false, label+" depth differs from old chain");
     if (std::memcmp(state.mapped(),oldstate.mapped(),state.size()) ||
         std::memcmp(state.mapped(),cpu_ring.data(),state.size()))
-      throw std::runtime_error(label+" full ring differs after wrap/rewind");
+      test_require(false, label+" full ring differs after wrap/rewind");
     if (active) {
-      require_kernel_accuracy("boundary CPU residual",kernel_max_error({actual_residual.data<float>(),cpu[0].size()},cpu[0]),3e-6f);
-      require_kernel_accuracy("boundary CPU depth",kernel_max_error({actual.data<float>(),cpu[1].size()},cpu[1]),2e-4f);
+      test_ok(require_kernel_accuracy("boundary CPU residual",test_value(kernel_max_error({actual_residual.data<float>(),cpu[0].size()},cpu[0])),3e-6f));
+      test_ok(require_kernel_accuracy("boundary CPU depth",test_value(kernel_max_error({actual.data<float>(),cpu[1].size()},cpu[1])),2e-4f));
     }
     for (size_t i = size_t(active)*width; i < count; ++i)
       if (actual.data<float>()[i] != sentinel || actual_residual.data<float>()[i] != sentinel)
-        throw std::runtime_error(label+" inactive output changed");
+        test_require(false, label+" inactive output changed");
   }
   return candidate.measurements().back().diagnostics.registers;
 }
 }
 
 bool run_fused_boundary_tests() {
-  VkDeviceContext ctx;
+  auto ctx = test_value(VkDeviceContext::create());
   uint32_t registers = 0;
   const auto check = [&](auto... args) { registers = std::max(registers,check_case(ctx,args...)); };
   for (uint32_t m : {1u,4u,8u,64u}) {

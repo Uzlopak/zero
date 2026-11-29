@@ -2,15 +2,15 @@
 #include "specialization_ids.hpp"
 
 #include <cstring>
-#include <stdexcept>
 #include <utility>
 
 namespace zero {
 namespace {
 uint32_t groups(uint32_t n, uint32_t size) { return (n + size - 1) / size; }
 
-Buffer zeroed(VkDeviceContext& ctx, size_t count) {
-  auto b = kernel_buffer(ctx,count * sizeof(float));
+Result<Buffer> zeroed(VkDeviceContext& ctx, size_t count) {
+  if (!count || count > SIZE_MAX/sizeof(float)) return failure("invalid model state allocation size");
+  ZERO_ASSIGN(b, kernel_buffer(ctx,count * sizeof(float)));
   std::memset(b.mapped(),0,b.size());
   return b;
 }
@@ -32,32 +32,61 @@ auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t posi
 }
 }
 
-ModelState::ModelState(VkDeviceContext& ctx, const ModelConfig& c, uint32_t physical, uint32_t positions)
-    : keys(zeroed(ctx,size_t(c.attention[physical].kv_heads) * c.attention[physical].dim *
-                       kv_capacity(c, physical, positions))),
-      values(zeroed(ctx,keys.size() / sizeof(float))),
-      position(kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions))),
-      convolution{zeroed(ctx,size_t(c.taps - 1 + INKLING_EXPERT_PREFILL_BATCH) *
-                             c.attention[physical].kv_heads * c.attention[physical].dim),
-                  zeroed(ctx,convolution[0].size() / sizeof(float)),
-                  zeroed(ctx,size_t(c.taps - 1 + INKLING_EXPERT_PREFILL_BATCH) * c.hidden),
-                  zeroed(ctx,convolution[2].size() / sizeof(float))} {}
+Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c,
+                                      uint32_t physical, uint32_t positions) {
+  if (physical >= c.attention.size() || !positions || c.taps < 2 || !c.hidden)
+    return failure("invalid model state dimensions or physical layer");
+  const auto& a = c.attention[physical];
+  const uint64_t kv = uint64_t(a.kv_heads)*a.dim;
+  const uint64_t frames = uint64_t(c.taps)-1+INKLING_EXPERT_PREFILL_BATCH;
+  const auto max_values = std::min<uint64_t>(SIZE_MAX/sizeof(float),
+      ctx.properties().limits.maxStorageBufferRange/sizeof(float));
+  const auto capacity = kv_capacity(c,physical,positions);
+  if (!kv || !capacity || kv > max_values/capacity || kv > max_values/frames ||
+      c.hidden > max_values/frames)
+    return failure("model state exceeds buffer range");
+  // The local owner releases every completed allocation if a later one fails.
+  ModelState state;
+  ZERO_ASSIGN(keys, zeroed(ctx,size_t(kv)*capacity)); state.keys = std::move(keys);
+  ZERO_ASSIGN(values, zeroed(ctx,state.keys.size()/sizeof(float))); state.values = std::move(values);
+  ZERO_ASSIGN(position, kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions)));
+  state.position = std::move(position);
+  ZERO_ASSIGN(key_ring, zeroed(ctx,size_t(frames)*kv)); state.convolution[0] = std::move(key_ring);
+  ZERO_ASSIGN(value_ring, zeroed(ctx,state.convolution[0].size()/sizeof(float)));
+  state.convolution[1] = std::move(value_ring);
+  ZERO_ASSIGN(attention_ring, zeroed(ctx,size_t(frames)*c.hidden));
+  state.convolution[2] = std::move(attention_ring);
+  ZERO_ASSIGN(moe_ring, zeroed(ctx,state.convolution[2].size()/sizeof(float)));
+  state.convolution[3] = std::move(moe_ring);
+  return state;
+}
 
 ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
                    const Buffer& step, uint32_t width, bool staged_projections)
     : ctx_(ctx), batch_(batch), c_(cfg), step_(step), m_(width),
-      staged_projections_(staged_projections),
-      norm_parameters_(parameters(cfg.epsilon)),
-      mix_parameters_(parameters(1e-6f)) {}
+      staged_projections_(staged_projections) {}
 
-Buffer& ModelGpu::parameters(float epsilon, float threshold, float cap) {
-  storage_.push_back(kernel_upload<float>(ctx_,std::array{epsilon,threshold,1.0f,cap}));
-  return storage_.back();
+Result<ModelGpu> ModelGpu::create(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
+                                  const Buffer& step, uint32_t width, bool staged_projections) {
+  ModelGpu gpu(ctx,batch,cfg,step,width,staged_projections);
+  ZERO_ASSIGN(norm, gpu.parameters(cfg.epsilon)); gpu.norm_parameters_ = norm;
+  ZERO_ASSIGN(mix, gpu.parameters(1e-6f)); gpu.mix_parameters_ = mix;
+  return gpu;
 }
 
-const Buffer& ModelGpu::allocate(size_t values) {
-  storage_.push_back(kernel_buffer(ctx_,values * sizeof(float)));
-  return storage_.back();
+Result<Buffer*> ModelGpu::parameters(float epsilon, float threshold, float cap) {
+  ZERO_ASSIGN(uploaded_buffer_1, kernel_upload<float>(ctx_,std::array{epsilon,threshold,1.0f,cap}));
+  storage_.push_back(std::move(uploaded_buffer_1));
+  return &storage_.back();
+}
+
+Result<const Buffer*> ModelGpu::allocate(size_t values) {
+  if (!values || values > SIZE_MAX/sizeof(float) ||
+      values > ctx_.properties().limits.maxStorageBufferRange/sizeof(float))
+    return failure("invalid model GPU allocation size");
+  ZERO_ASSIGN(uploaded_buffer_2, kernel_buffer(ctx_,values * sizeof(float)));
+  storage_.push_back(std::move(uploaded_buffer_2));
+  return &storage_.back();
 }
 
 bool ModelGpu::can_stage_q8(uint32_t k, uint32_t n) const {
@@ -67,21 +96,26 @@ bool ModelGpu::can_stage_q8(uint32_t k, uint32_t n) const {
       uint64_t(k) * INKLING_Q8_STAGED_ROWS * 17 / 16 <= limits.maxComputeSharedMemorySize;
 }
 
-void ModelGpu::staged_q8(std::string name, const Buffer& x, ModelMatrix w, const Buffer& y,
+Status ModelGpu::staged_q8(std::string name, const Buffer& x, ModelMatrix w, const Buffer& y,
                          uint32_t width, uint32_t weight_offset) {
-  batch_.add(std::move(name), "lm_head_q8_staged", {m_,w.k,width,weight_offset + 1,INKLING_Q8_STAGED_OP},
+  ZERO_CHECK(batch_.add(std::move(name), "lm_head_q8_staged", {m_,w.k,width,weight_offset + 1,INKLING_Q8_STAGED_OP},
              {groups(width, INKLING_Q8_STAGED_ROWS),1,1},
-             {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true},{10,step_}});
+             {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true},{10,step_}}));
+  return {};
 }
 
-const Buffer& ModelGpu::dense(std::string name, const Buffer& x, ModelMatrix w, uint32_t m,
+Result<const Buffer*> ModelGpu::dense(std::string name, const Buffer& x, ModelMatrix w, uint32_t m,
                               bool lm_head) {
   if (!m) m = m_;
-  if (lm_head && w.type != GgufType::Q8_0) throw std::invalid_argument("expected Q8_0 LM head");
-  const auto& y = allocate(size_t(m) * w.n);
+  if (!w.payload || !w.scales || !w.k || !w.n || !m ||
+      x.size()/sizeof(float) < uint64_t(m)*w.k)
+    return failure("invalid dense projection buffers or dimensions");
+  if (lm_head && w.type != GgufType::Q8_0) return failure("expected Q8_0 LM head");
+  ZERO_ASSIGN(y_buffer, allocate(size_t(m) * w.n));
+  const auto& y = *y_buffer;
   if ((lm_head || staged_projections_) && w.type == GgufType::Q8_0 && m == m_ && can_stage_q8(w.k, w.n)) {
-    staged_q8(std::move(name), x, w, y, w.n);
-    return y;
+    ZERO_CHECK(staged_q8(std::move(name), x, w, y, w.n));
+    return &y;
   }
   const bool reuse = m_ > 1 && m == m_ && w.type == GgufType::Q8_0 && !lm_head;
   const auto* shader = lm_head ? "lm_head_q8" :
@@ -90,21 +124,30 @@ const Buffer& ModelGpu::dense(std::string name, const Buffer& x, ModelMatrix w, 
   const bool batched_head = lm_head && m > 1;
   const auto prefill_tile = m_ == INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
   const auto groups_y = batched_head ? groups(m,2) : reuse ? groups(m,prefill_tile) : m;
-  batch_.add(std::move(name),shader,{m,w.k,w.n,1,lm_head ? (batched_head ? 3u : 0u) : uint32_t(w.type)},
+  ZERO_CHECK(batch_.add(std::move(name),shader,{m,w.k,w.n,1,lm_head ? (batched_head ? 3u : 0u) : uint32_t(w.type)},
              {groups(w.n,8),groups_y,1},
-             {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true},{10,step_}});
-  return y;
+             {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true},{10,step_}}));
+  return &y;
 }
 
-std::array<const Buffer*, 3> ModelGpu::qkv(std::array<const Buffer*, 3> x, ModelMatrix w,
+Result<std::array<const Buffer*,3>> ModelGpu::qkv(std::array<const Buffer*, 3> x, ModelMatrix w,
                                            uint32_t q, uint32_t kv) {
-  const std::array y{&allocate(size_t(m_) * q),&allocate(size_t(m_) * kv),&allocate(size_t(m_) * kv)};
+  if (!q || !kv || w.type != GgufType::Q8_0 || !w.payload || !w.scales ||
+      !w.k || !m_ || uint64_t(q)+2ull*kv != w.n)
+    return failure("invalid QKV projection matrix or dimensions");
+  for (const auto* input : x)
+    if (!input || input->size()/sizeof(float) < uint64_t(m_)*w.k)
+      return failure("invalid QKV projection input");
+  ZERO_ASSIGN(yq, allocate(size_t(m_)*q));
+  ZERO_ASSIGN(yk, allocate(size_t(m_)*kv));
+  ZERO_ASSIGN(yv, allocate(size_t(m_)*kv));
+  const std::array y{yq,yk,yv};
   // Scale words hold two blocks. Even offsets preserve the staged tile's
   // low/high scale ordering for all supported key widths.
   if (staged_projections_ && (q | kv) % 2 == 0 && can_stage_q8(w.k, std::max(q, kv))) {
-    staged_q8("qkv", *x[0], w, *y[0], q);
-    staged_q8("qkv", *x[1], w, *y[1], kv, q);
-    staged_q8("qkv", *x[2], w, *y[2], kv, q + kv);
+    ZERO_CHECK(staged_q8("qkv", *x[0], w, *y[0], q));
+    ZERO_CHECK(staged_q8("qkv", *x[1], w, *y[1], kv, q));
+    ZERO_CHECK(staged_q8("qkv", *x[2], w, *y[2], kv, q + kv));
     return y;
   }
   const auto* shader = m_ > 1 ?
@@ -112,69 +155,89 @@ std::array<const Buffer*, 3> ModelGpu::qkv(std::array<const Buffer*, 3> x, Model
       : "dense_proj";
   const auto prefill_tile = m_ == INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
   const auto groups_y = m_ > 1 ? groups(m_,prefill_tile) : 1u;
-  batch_.add("qkv",shader,{m_,w.k,q,kv,INKLING_DENSE_Q8_QKV},{groups(q,8)+2*groups(kv,8),groups_y,1},
+  ZERO_CHECK(batch_.add("qkv",shader,{m_,w.k,q,kv,INKLING_DENSE_Q8_QKV},{groups(q,8)+2*groups(kv,8),groups_y,1},
              {{0,*x[0]},{1,*w.payload},{2,*w.scales},{3,*y[0],true},
-              {4,*x[1]},{5,*x[2]},{6,*y[1],true},{7,*y[2],true},{10,step_}});
+              {4,*x[1]},{5,*x[2]},{6,*y[1],true},{7,*y[2],true},{10,step_}}));
   return y;
 }
 
-const Buffer& ModelGpu::embed(const Buffer& step, const Buffer& greedy, ModelMatrix w) {
-  if (w.type != GgufType::Q8_0) throw std::invalid_argument("expected Q8_0 token embeddings");
-  const auto& y = allocate(size_t(m_) * w.k);
-  batch_.add("embedding","lm_head_q8",{m_,w.k,w.n,1,2},{groups(w.k,128),m_,1},
-             {{0,step},{1,*w.payload},{2,*w.scales},{3,y,true},{11,greedy}});
-  return y;
+Result<const Buffer*> ModelGpu::embed(const Buffer& step, const Buffer& greedy, ModelMatrix w) {
+  if (w.type != GgufType::Q8_0) return failure("expected Q8_0 token embeddings");
+  if (!w.payload || !w.scales || !w.k || !w.n)
+    return failure("invalid token embedding matrix");
+  ZERO_ASSIGN(y_buffer, allocate(size_t(m_) * w.k));
+  const auto& y = *y_buffer;
+  ZERO_CHECK(batch_.add("embedding","lm_head_q8",{m_,w.k,w.n,1,2},{groups(w.k,128),m_,1},
+             {{0,step},{1,*w.payload},{2,*w.scales},{3,y,true},{11,greedy}}));
+  return &y;
 }
 
-const Buffer& ModelGpu::norm(const Buffer& x, uint32_t rows, uint32_t width, const ModelMatrix* w,
+Result<const Buffer*> ModelGpu::norm(const Buffer& x, uint32_t rows, uint32_t width, const ModelMatrix* w,
                              std::string name) {
-  const auto& y = allocate(size_t(m_) * rows * width);
-  batch_.add(std::move(name),"block_ops",{m_*rows,width,1,w ? 1u : 2u,0},{m_*rows,1,1},
-             {{0,x},{1,w ? *w->payload : x},{2,norm_parameters_},{3,y,true}});
-  return y;
+  if (!m_ || !rows || !width || rows > UINT32_MAX/m_ ||
+      x.size()/sizeof(float) < uint64_t(m_)*rows*width || (w && !w->payload))
+    return failure("invalid RMS input, weight or dimensions");
+  ZERO_ASSIGN(y_buffer, allocate(size_t(m_) * rows * width));
+  const auto& y = *y_buffer;
+  ZERO_CHECK(batch_.add(std::move(name),"block_ops",{m_*rows,width,1,w ? 1u : 2u,0},{m_*rows,1,1},
+             {{0,x},{1,w ? *w->payload : x},{2,*norm_parameters_},{3,y,true}}));
+  return &y;
 }
 
-const Buffer& ModelGpu::clip(const Buffer& x, uint32_t rows, uint32_t width, float threshold,
+Result<const Buffer*> ModelGpu::clip(const Buffer& x, uint32_t rows, uint32_t width, float threshold,
                              bool scale_position, const ModelMatrix* w) {
-  auto& p = parameters(c_.epsilon,threshold);
+  if (!m_ || !rows || !width || rows > UINT32_MAX/m_ ||
+      x.size()/sizeof(float) < uint64_t(m_)*rows*width || (w && !w->payload))
+    return failure("invalid clip input, weight or dimensions");
+  ZERO_ASSIGN(p_buffer, parameters(c_.epsilon,threshold));
+  auto& p = *p_buffer;
   p.data<float>()[2] = scale_position ? 1.0f : 0.0f;
-  const auto& y = allocate(size_t(m_) * rows * width);
-  batch_.add("clip","block_ops",{m_*rows,width,rows,w ? 1u : 2u,9},{m_*rows,1,1},
-             {{0,x},{1,w ? *w->payload : x},{2,p},{3,y,true},{10,step_}});
-  return y;
+  ZERO_ASSIGN(y_buffer, allocate(size_t(m_) * rows * width));
+  const auto& y = *y_buffer;
+  ZERO_CHECK(batch_.add("clip","block_ops",{m_*rows,width,rows,w ? 1u : 2u,9},{m_*rows,1,1},
+             {{0,x},{1,w ? *w->payload : x},{2,p},{3,y,true},{10,step_}}));
+  return &y;
 }
 
-const Buffer& ModelGpu::op(std::string name, uint32_t mode, const Buffer& x, uint32_t width,
+Result<const Buffer*> ModelGpu::op(std::string name, uint32_t mode, const Buffer& x, uint32_t width,
                            const Buffer* operand, uint32_t aux) {
-  const auto& y = allocate(width);
-  batch_.add(std::move(name),"block_ops",{1,width,aux,1,mode},{groups(width,128),1,1},
-             {{0,x},{1,operand ? *operand : x},{2,parameters(c_.epsilon,0,c_.softcap)},{3,y,true}});
-  return y;
+  ZERO_ASSIGN(y_buffer, allocate(width));
+  const auto& y = *y_buffer;
+  ZERO_ASSIGN(p, parameters(c_.epsilon,0,c_.softcap));
+  ZERO_CHECK(batch_.add(std::move(name),"block_ops",{1,width,aux,1,mode},{groups(width,128),1,1},
+             {{0,x},{1,operand ? *operand : x},{2,*p},{3,y,true}}));
+  return &y;
 }
 
-const Buffer& ModelGpu::elementwise(const Buffer& x, const Buffer& y, bool gate) {
+Result<const Buffer*> ModelGpu::elementwise(const Buffer& x, const Buffer& y, bool gate) {
   return op(gate ? "attention_output_gate" : "residual",gate ? 2u : 6u,x,
             uint32_t(x.size() / sizeof(float)),&y);
 }
 
-const Buffer& ModelGpu::softcap(const Buffer& x, uint32_t width, uint32_t rows) {
-  return c_.softcap > 0 ? op("softcap",3,x,width * rows,nullptr) : x;
+Result<const Buffer*> ModelGpu::softcap(const Buffer& x, uint32_t width, uint32_t rows) {
+  if (c_.softcap > 0) return op("softcap",3,x,width * rows,nullptr);
+  return &x;
 }
 
-const Buffer& ModelGpu::select_row(const Buffer& x, uint32_t width, uint32_t row) {
+Result<const Buffer*> ModelGpu::select_row(const Buffer& x, uint32_t width, uint32_t row) {
+  if (!m_ || !width || x.size()%(uint64_t(m_)*width*sizeof(float)))
+    return failure("invalid row selection shape");
   const auto stride = uint32_t(x.size() / (size_t(m_) * width * sizeof(float)));
-  const auto& y = allocate(size_t(m_) * width);
-  batch_.add("select_row","block_ops",{m_,width,row+1,stride,11},{groups(width,128),m_,1},
-             {{0,x},{3,y,true}});
-  return y;
+  if (row >= stride) return failure("selected row is outside input");
+  ZERO_ASSIGN(y_buffer, allocate(size_t(m_) * width));
+  const auto& y = *y_buffer;
+  ZERO_CHECK(batch_.add("select_row","block_ops",{m_,width,row+1,stride,11},{groups(width,128),m_,1},
+             {{0,x},{3,y,true}}));
+  return &y;
 }
 
-const Buffer& ModelGpu::last_row(const Buffer& x) {
-  if (m_ == 1) return x;
-  const auto& y = allocate(c_.hidden);
-  batch_.add("last_prompt_row","block_ops",{m_,c_.hidden,1,1,10},{groups(c_.hidden,128),1,1},
-             {{0,x},{3,y,true},{10,step_}});
-  return y;
+Result<const Buffer*> ModelGpu::last_row(const Buffer& x) {
+  if (m_ == 1) return &x;
+  ZERO_ASSIGN(y_buffer, allocate(c_.hidden));
+  const auto& y = *y_buffer;
+  ZERO_CHECK(batch_.add("last_prompt_row","block_ops",{m_,c_.hidden,1,1,10},{groups(c_.hidden,128),1,1},
+             {{0,x},{3,y,true},{10,step_}}));
+  return &y;
 }
 
 }

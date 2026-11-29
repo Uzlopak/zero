@@ -7,18 +7,42 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
-#include <stdexcept>
 
 namespace zero {
 namespace {
 constexpr uint32_t kNvfp4Bytes = 36;
 constexpr float kRmsEpsilon = 1.0e-6f;
 
-void check_shape(const Nvfp4MoeShape& s) {
+Status check_shape(const Nvfp4MoeShape& s) {
   if (!s.hidden || !s.intermediate || !s.experts || !s.top_k ||
       s.top_k > s.experts || s.hidden % 64u || s.intermediate % 64u) {
-    throw std::invalid_argument("NVFP4 shape must use nonzero 64-value dimensions");
+    return failure("NVFP4 shape must use nonzero 64-value dimensions");
   }
+  const uint64_t row_bytes = uint64_t(s.hidden / 64u) * kNvfp4Bytes;
+  if (s.intermediate > UINT32_MAX / 2u ||
+      uint64_t(s.experts) * 2u * s.intermediate > SIZE_MAX / row_bytes)
+    return failure("NVFP4 shape byte size overflows");
+  return {};
+}
+
+uint64_t gate_offset(const Nvfp4MoeShape& s, uint32_t expert, uint32_t row, uint32_t block) {
+  return ((uint64_t(expert) * 2u * s.intermediate + row) * (s.hidden / 64u) + block) * kNvfp4Bytes;
+}
+
+uint64_t down_offset(const Nvfp4MoeShape& s, uint32_t expert, uint32_t row, uint32_t block) {
+  return ((uint64_t(expert) * s.hidden + row) * (s.intermediate / 64u) + block) * kNvfp4Bytes;
+}
+
+Status check_fixture(const Nvfp4MoeFixture& f, bool weights) {
+  ZERO_CHECK(check_shape(f.shape));
+  const auto& s = f.shape;
+  if (!f.batch || f.input.size() != uint64_t(f.batch) * s.hidden ||
+      f.norm_weight.size() != s.hidden || f.router_weight.size() != uint64_t(s.experts) * s.hidden)
+    return failure("NVFP4 fixture tensor size does not match shape");
+  if (weights && (f.gate_up.size() != gate_offset(s, s.experts, 0, 0) ||
+                  f.down.size() != down_offset(s, s.experts, 0, 0)))
+    return failure("NVFP4 fixture weight size does not match shape");
+  return {};
 }
 
 uint8_t fp4_nibble(uint32_t seed, uint32_t index) {
@@ -97,7 +121,7 @@ float gate_or_up(const Nvfp4MoeFixture& f, uint32_t expert, uint32_t row,
   const uint32_t fused_row = up ? s.intermediate + row : row;
   float sum = 0.0f;
   for (uint32_t k = 0; k < s.hidden; ++k) {
-    const auto offset = nvfp4_gate_up_byte_offset(s, expert, fused_row, k / 64u);
+    const auto offset = gate_offset(s, expert, fused_row, k / 64u);
     sum = std::fma(nvfp4_value(block_at(f.gate_up, offset), k % 64u),
                    x_norm[k], sum);
   }
@@ -106,33 +130,37 @@ float gate_or_up(const Nvfp4MoeFixture& f, uint32_t expert, uint32_t row,
 
 float down_value(const Nvfp4MoeFixture& f, uint32_t expert, uint32_t row,
                  uint32_t column) {
-  const auto offset = nvfp4_down_byte_offset(f.shape, expert, row, column / 64u);
+  const auto offset = down_offset(f.shape, expert, row, column / 64u);
   return nvfp4_value(block_at(f.down, offset), column % 64u);
 }
 }  // namespace
 
-uint32_t nvfp4_block_count(uint32_t values) { return (values + 63u) / 64u; }
+uint32_t nvfp4_block_count(uint32_t values) { return values / 64u + (values % 64u != 0); }
 
-uint64_t nvfp4_gate_up_byte_offset(const Nvfp4MoeShape& s, uint32_t expert,
+Result<uint64_t> nvfp4_gate_up_byte_offset(const Nvfp4MoeShape& s, uint32_t expert,
                                    uint32_t row, uint32_t block) {
-  check_shape(s);
+  ZERO_CHECK(check_shape(s));
+  if (expert >= s.experts || uint64_t(row) >= 2ull * s.intermediate || block >= s.hidden / 64u)
+    return failure("NVFP4 Gate/Up index outside shape");
   const uint32_t blocks = nvfp4_block_count(s.hidden);
   return (static_cast<uint64_t>(expert) * 2u * s.intermediate * blocks +
           static_cast<uint64_t>(row) * blocks + block) * kNvfp4Bytes;
 }
 
-uint64_t nvfp4_down_byte_offset(const Nvfp4MoeShape& s, uint32_t expert,
+Result<uint64_t> nvfp4_down_byte_offset(const Nvfp4MoeShape& s, uint32_t expert,
                                 uint32_t row, uint32_t block) {
-  check_shape(s);
+  ZERO_CHECK(check_shape(s));
+  if (expert >= s.experts || row >= s.hidden || block >= s.intermediate / 64u)
+    return failure("NVFP4 Down index outside shape");
   const uint32_t blocks = nvfp4_block_count(s.intermediate);
   return (static_cast<uint64_t>(expert) * s.hidden * blocks +
           static_cast<uint64_t>(row) * blocks + block) * kNvfp4Bytes;
 }
 
-Nvfp4MoeFixture make_nvfp4_moe_fixture(uint32_t batch, Nvfp4MoeShape shape) {
-  check_shape(shape);
+Result<Nvfp4MoeFixture> make_nvfp4_moe_fixture(uint32_t batch, Nvfp4MoeShape shape) {
+  ZERO_CHECK(check_shape(shape));
   if (batch != 1u && batch != 4u) {
-    throw std::invalid_argument("NVFP4 fixture supports M=1 and M=4");
+    return failure("NVFP4 fixture supports M=1 and M=4");
   }
   Nvfp4MoeFixture f;
   f.shape = shape;
@@ -167,37 +195,38 @@ Nvfp4MoeFixture make_nvfp4_moe_fixture(uint32_t batch, Nvfp4MoeShape shape) {
   for (uint32_t e = 0; e < shape.experts; ++e) {
     for (uint32_t row = 0; row < 2u * shape.intermediate; ++row) {
       for (uint32_t block = 0; block < gate_blocks; ++block) {
-        write_block(f.gate_up, nvfp4_gate_up_byte_offset(shape, e, row, block),
+        write_block(f.gate_up, gate_offset(shape, e, row, block),
                     17u + e * 19u + row * 7u + block);
       }
     }
     for (uint32_t row = 0; row < shape.hidden; ++row) {
       for (uint32_t block = 0; block < down_blocks; ++block) {
-        write_block(f.down, nvfp4_down_byte_offset(shape, e, row, block),
+        write_block(f.down, down_offset(shape, e, row, block),
                     101u + e * 23u + row * 5u + block);
       }
     }
   }
-  nvfp4_route_reference(f, f.routed_experts, f.route_weights);
+  ZERO_CHECK(nvfp4_route_reference(f, f.routed_experts, f.route_weights));
   return f;
 }
 
-void nvfp4_route_reference(const Nvfp4MoeFixture& f,
+Status nvfp4_route_reference(const Nvfp4MoeFixture& f,
                            std::vector<uint32_t>& experts,
                            std::vector<float>& weights) {
-  check_shape(f.shape);
+  ZERO_CHECK(check_fixture(f, false));
   experts.clear();
   weights.clear();
   for (uint32_t t = 0; t < f.batch; ++t) route_one(f, t, experts, weights);
+  return {};
 }
 
-void nvfp4_moe_reference(const Nvfp4MoeFixture& f, std::vector<float>& output) {
-  check_shape(f.shape);
+Status nvfp4_moe_reference(const Nvfp4MoeFixture& f, std::vector<float>& output) {
+  ZERO_CHECK(check_fixture(f, true));
   const auto& s = f.shape;
   output.assign(static_cast<size_t>(f.batch) * s.hidden, 0.0f);
   std::vector<uint32_t> experts;
   std::vector<float> weights;
-  nvfp4_route_reference(f, experts, weights);
+  ZERO_CHECK(nvfp4_route_reference(f, experts, weights));
   std::vector<float> x_norm;
   std::vector<float> activation(s.intermediate);
   for (uint32_t t = 0; t < f.batch; ++t) {
@@ -219,6 +248,7 @@ void nvfp4_moe_reference(const Nvfp4MoeFixture& f, std::vector<float>& output) {
       }
     }
   }
+  return {};
 }
 
 float nvfp4_max_abs_error(const std::vector<float>& actual,

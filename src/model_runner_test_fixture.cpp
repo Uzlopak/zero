@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "q8_codec.hpp"
 
@@ -11,7 +12,6 @@
 #include <functional>
 #include <numeric>
 #include <span>
-#include <stdexcept>
 #include <utility>
 #include <unistd.h>
 
@@ -163,7 +163,7 @@ struct Tensors {
         break;
       }
       default:
-        throw std::logic_error("unexpected fixture tensor type");
+        test_require(false, "unexpected fixture tensor type");
     }
   }
 };
@@ -271,19 +271,22 @@ GgufFile open_fixture(uint32_t positions, uint32_t expert_top) {
     ~TemporaryPath() { unlink(name.c_str()); }
   };
   const auto bytes = file_bytes(positions, expert_top);
-  auto name = (std::filesystem::temp_directory_path() / "zero-runner-XXXXXX").string();
+  std::error_code error;
+  const auto directory = std::filesystem::temp_directory_path(error);
+  test_require(!error, "could not locate the synthetic GGUF temporary directory");
+  auto name = (directory / "zero-runner-XXXXXX").string();
   const int fd = mkstemp(name.data());
-  if (fd < 0) throw std::runtime_error("could not create the synthetic GGUF");
+  if (fd < 0) test_require(false, "could not create the synthetic GGUF");
   const TemporaryPath path{std::move(name)};
   auto* file = fdopen(fd, "wb");
   if (!file) {
     close(fd);
-    throw std::runtime_error("could not open the synthetic GGUF for writing");
+    test_require(false, "could not open the synthetic GGUF for writing");
   }
   const bool written = fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
   if (fclose(file) != 0 || !written)
-    throw std::runtime_error("could not write the synthetic GGUF");
-  return GgufFile::open(path.name);
+    test_require(false, "could not write the synthetic GGUF");
+  return test_value(GgufFile::open(path.name));
 }
 
 std::vector<float> decode_fixture_tensor(const GgufFile& file, const GgufTensor& tensor) {
@@ -305,9 +308,9 @@ std::vector<float> decode_fixture_tensor(const GgufFile& file, const GgufTensor&
         out[i] = std::bit_cast<float>(uint32_t(raw[2 * i]) << 16 | uint32_t(raw[2 * i + 1]) << 24);
       break;
     case GgufType::Q8_0: {
-      const size_t stride = q8_row_bytes(width);
+      const size_t stride = test_value(q8_row_bytes(width));
       for (size_t row = 0; row < count / width; ++row)
-        q8_decode_row(raw.subspan(row * stride, stride), std::span(out).subspan(row * width, width));
+        test_ok(q8_decode_row(raw.subspan(row * stride, stride), std::span(out).subspan(row * width, width)));
       break;
     }
     case GgufType::NVFP4:
@@ -316,7 +319,7 @@ std::vector<float> decode_fixture_tensor(const GgufFile& file, const GgufTensor&
                      std::span<float, 64>(out.data() + 64 * block, 64));
       break;
     default:
-      throw std::logic_error("unexpected fixture tensor type");
+      test_require(false, "unexpected fixture tensor type");
   }
   return out;
 }

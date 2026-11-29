@@ -1,4 +1,5 @@
 #pragma once
+#include "status.hpp"
 #include <vulkan/vulkan.h>
 #include <cstdint>
 #include <functional>
@@ -7,17 +8,20 @@
 namespace zero {
 class VkDeviceContext {
  public:
-  explicit VkDeviceContext(bool report_capabilities = true);
+  VkDeviceContext() = default;
+  [[nodiscard]] static Result<VkDeviceContext> create(bool report_capabilities = true);
   ~VkDeviceContext();
   VkDeviceContext(const VkDeviceContext&) = delete;
   VkDeviceContext& operator=(const VkDeviceContext&) = delete;
+  VkDeviceContext(VkDeviceContext&&) noexcept;
+  VkDeviceContext& operator=(VkDeviceContext&&) noexcept;
   VkInstance instance() const { return instance_; }
   VkPhysicalDevice physical_device() const { return physical_; }
   VkDevice device() const { return device_; }
   VkQueue queue() const { return queue_; }
   uint32_t queue_family() const { return queue_family_; }
   uint32_t timestamp_valid_bits() const { return timestamp_valid_bits_; }
-  uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags required) const;
+  [[nodiscard]] Result<uint32_t> memory_type(uint32_t bits, VkMemoryPropertyFlags required) const;
   VkPhysicalDeviceMemoryProperties memory_properties() const { return memory_props_; }
   VkPhysicalDeviceProperties properties() const { return properties_; }
   bool external_memory_host() const { return external_memory_host_; }
@@ -25,8 +29,10 @@ class VkDeviceContext {
   bool xmx_int8_supported() const { return xmx_int8_supported_; }
   bool xmx_anv_accumulator_layout() const { return xmx_anv_accumulator_layout_; }
   bool synchronization2_supported() const { return synchronization2_supported_; }
-  void submit_and_wait(VkCommandBuffer cmd, const std::function<void()>& on_submitted = {});
+  [[nodiscard]] Status submit_and_wait(VkCommandBuffer cmd, const std::function<Status()>& on_submitted = {});
  private:
+  [[nodiscard]] Status initialize(bool report_capabilities);
+  void swap(VkDeviceContext&) noexcept;
   VkInstance instance_{}; VkPhysicalDevice physical_{}; VkDevice device_{}; VkQueue queue_{};
   uint32_t queue_family_{}; VkPhysicalDeviceMemoryProperties memory_props_{};
   uint32_t timestamp_valid_bits_{};

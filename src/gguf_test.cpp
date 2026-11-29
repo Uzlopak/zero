@@ -1,12 +1,13 @@
 #include "gguf.hpp"
 #include "vk_buffer.hpp"
+#include "test_support.hpp"
 #include <bit>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <string_view>
 #include <unistd.h>
 #include <vector>
@@ -46,18 +47,23 @@ void append_metadata(std::vector<uint8_t>& b) {
 
 bool check_metadata(const GgufFile& file) {
   const auto& metadata = file.metadata();
-  if (metadata.at("test.u8").integer != 241 || metadata.at("test.u16").integer != 50000 ||
-      metadata.at("test.i8").signed_integer != -7 || metadata.at("test.i16").signed_integer != -1234 ||
-      metadata.at("test.i32").signed_integer != -123456 ||
-      metadata.at("test.i64").signed_integer != -1099511627777LL || !metadata.at("test.bool").boolean) {
+  const auto at = [&](const std::string& key) -> const GgufMetadata& {
+    const auto found = metadata.find(key);
+    test_require(found != metadata.end(), "missing GGUF fixture metadata: " + key);
+    return found->second;
+  };
+  if (at("test.u8").integer != 241 || at("test.u16").integer != 50000 ||
+      at("test.i8").signed_integer != -7 || at("test.i16").signed_integer != -1234 ||
+      at("test.i32").signed_integer != -123456 ||
+      at("test.i64").signed_integer != -1099511627777LL || !at("test.bool").boolean) {
     std::cerr << "GGUF scalar metadata values differ\n";
     return false;
   }
 
-  const auto& strings = metadata.at("test.strings");
-  const auto& raw = metadata.at("test.u16_array");
-  const auto& ints = metadata.at("test.i32_array");
-  const auto& floats = metadata.at("test.f32_array");
+  const auto& strings = at("test.strings");
+  const auto& raw = at("test.u16_array");
+  const auto& ints = at("test.i32_array");
+  const auto& floats = at("test.f32_array");
   const bool arrays_ok = strings.type == 9 && strings.array_type == 8 && strings.array_size == 3 &&
       strings.strings.size() == 3 && strings.strings[0].empty() && strings.strings[1] == "Grüße" &&
       strings.strings[2] == std::string_view("a\0b", 3) &&
@@ -65,12 +71,70 @@ bool check_metadata(const GgufFile& file) {
       uint8_t(raw.array_bytes[0]) == 0x34 && uint8_t(raw.array_bytes[1]) == 0x12 &&
       uint8_t(raw.array_bytes[2]) == 0xcd && uint8_t(raw.array_bytes[3]) == 0xab &&
       ints.array_type == 5 && ints.array_size == 3 && ints.array_bytes.size() == 12 &&
-      ints.int32_at(0) == -1 && ints.int32_at(1) == 0x12345678 &&
-      ints.int32_at(2) == std::numeric_limits<int32_t>::min() &&
+      test_value(ints.int32_at(0)) == -1 && test_value(ints.int32_at(1)) == 0x12345678 &&
+      test_value(ints.int32_at(2)) == std::numeric_limits<int32_t>::min() &&
       floats.array_type == 6 && floats.array_size == 2 && floats.array_bytes.size() == 8 &&
-      floats.float32_at(0) == -2.5f && floats.float32_at(1) == 0.25f;
+      test_value(floats.float32_at(0)) == -2.5f && test_value(floats.float32_at(1)) == 0.25f;
+  test_require(!ints.int32_at(3) && !floats.float32_at(2), "GGUF accessors reject invalid indices");
+  test_require(!ints.float32_at(0) && !floats.int32_at(0) && !strings.int32_at(0),
+               "GGUF accessors reject incorrect element types");
   if (!arrays_ok) std::cerr << "GGUF array metadata values differ\n";
   return arrays_ok;
+}
+
+Result<GgufFile> open_fixture(const std::vector<uint8_t>& bytes) {
+  std::error_code error;
+  const auto directory = std::filesystem::temp_directory_path(error);
+  if (error) return failure("cannot locate GGUF fixture directory: " + error.message(), ErrorCode::io);
+  struct TempFile {
+    std::string path;
+    int fd = mkstemp(path.data());
+    ~TempFile() { if (fd >= 0) { close(fd); unlink(path.c_str()); } }
+  } file{(directory / "zero-gguf-test-XXXXXX").string()};
+  if (file.fd < 0 || write(file.fd, bytes.data(), bytes.size()) != static_cast<ssize_t>(bytes.size()))
+    return failure("cannot write GGUF fixture", ErrorCode::io);
+  // Unlinking the fixture after open must leave all borrowed mmap views valid.
+  return GgufFile::open(file.path);
+}
+
+std::vector<uint8_t> header(uint64_t tensors = 0, uint64_t metadata = 0) {
+  std::vector<uint8_t> b;
+  u32(b, 0x46554747u); u32(b, 3); u64(b, tensors); u64(b, metadata);
+  return b;
+}
+
+void check_invalid_files() {
+  const auto rejected = [](const std::vector<uint8_t>& bytes, std::string_view reason) {
+    const auto result = open_fixture(bytes);
+    test_require(!result, reason);
+    test_require(!result.error().message.empty(), "GGUF failure includes context");
+  };
+  auto b = header(); b[0] = 0; rejected(b, "GGUF accepted incorrect magic");
+  b = header(); b[4] = 2; rejected(b, "GGUF accepted unsupported version");
+  b = header(); b.resize(20); rejected(b, "GGUF accepted truncated header");
+  b = header(0, 1); u64(b, UINT64_MAX); rejected(b, "GGUF accepted overflowing string length");
+  b = header(0, 1); str(b, "bool"); u32(b, 7); b.push_back(2);
+  rejected(b, "GGUF accepted invalid boolean");
+  b = header(0, 1); array(b, "bools", 7, 1); b.push_back(2);
+  rejected(b, "GGUF accepted invalid boolean array");
+  b = header(0, 1); array(b, "array", 5, UINT64_MAX);
+  rejected(b, "GGUF accepted overflowing array length");
+  b = header(0, 1); str(b, "unknown"); u32(b, 99);
+  rejected(b, "GGUF accepted unknown metadata type");
+  b = header(0, 2);
+  for (unsigned i = 0; i < 2; ++i) { str(b, "duplicate"); u32(b, 4); u32(b, i); }
+  rejected(b, "GGUF accepted duplicate metadata keys");
+  for (uint32_t alignment : {0u, 7u}) {
+    b = header(0, 1); str(b, "general.alignment"); u32(b, 4); u32(b, alignment);
+    rejected(b, "GGUF accepted invalid alignment");
+  }
+  b = header(1); str(b, "rank"); u32(b, 65);
+  rejected(b, "GGUF accepted excessive tensor rank");
+  b = header(1); str(b, "overflow"); u32(b, 2); u64(b, UINT64_MAX); u64(b, 2);
+  rejected(b, "GGUF accepted overflowing tensor size");
+  b = header(1); str(b, "outside"); u32(b, 1); u64(b, 1); u32(b, 0); u64(b, UINT64_MAX);
+  while (b.size() % 32) b.push_back(0);
+  rejected(b, "GGUF accepted tensor offset outside mapping");
 }
 }
 bool run_gguf_tests(){
@@ -82,29 +146,19 @@ bool run_gguf_tests(){
   str(b,"blk.6.ffn_down");u32(b,2);u64(b,768);u64(b,2048);u32(b,12);u64(b,144);
   while(b.size()%64)b.push_back(0);
   b.resize(b.size()+((256ull*768+255)/256)*144+((768ull*2048+255)/256)*144,0);
-  std::string path = (std::filesystem::temp_directory_path() / "zero-gguf-test-XXXXXX").string();
-  const int fd = mkstemp(path.data());
-  if (fd < 0) return false;
-  close(fd);
-  std::ofstream out(path, std::ios::binary);
-  out.write(reinterpret_cast<const char*>(b.data()), b.size());
-  out.close();
-  if (!out) {
-    std::filesystem::remove(path);
-    return false;
-  }
-  bool passed = false;
-  try {
-    auto f = GgufFile::open(path);
-    passed = f.version() == 3 && f.tensor_count() == 2 && f.metadata_count() == 13 &&
-        f.alignment() == 64 && f.data_offset() % 64 == 0 && f.mapped_length() >= f.mapped_size() &&
-        f.tensors().size() == 2 && f.tensors()[0].byte_offset % 64 == 0 &&
-        f.tensors()[0].type == GgufType::Q4_K && f.tensors()[1].byte_size == ((768ull * 2048 + 255) / 256) * 144 &&
-        check_metadata(f);
-  } catch (const std::exception& error) {
-    std::cerr << "GGUF test: " << error.what() << '\n';
-  }
-  std::filesystem::remove(path);
+  auto original = test_value(open_fixture(b));
+  GgufFile f = std::move(original);
+  GgufFile moved;
+  moved = std::move(f);
+  f = std::move(moved);
+  const bool passed = f.version() == 3 && f.tensor_count() == 2 && f.metadata_count() == 13 &&
+      f.alignment() == 64 && f.data_offset() % 64 == 0 && f.mapped_length() >= f.mapped_size() &&
+      f.tensors().size() == 2 && f.tensors()[0].byte_offset % 64 == 0 &&
+      f.tensors()[0].type == GgufType::Q4_K && f.tensors()[1].byte_size == ((768ull * 2048 + 255) / 256) * 144 &&
+      check_metadata(f);
+  check_invalid_files();
+  const auto missing = GgufFile::open("/zero-no-such-directory/fixture.gguf");
+  test_require(!missing && missing.error().code == ErrorCode::io, "missing GGUF reports an IO error");
   return passed;
 }
 
@@ -114,29 +168,21 @@ bool run_gguf_import_tests() {
   if (page <= 0 || posix_memalign(&memory, static_cast<size_t>(page), static_cast<size_t>(page)) != 0)
     return false;
   std::memset(memory, 0x5a, static_cast<size_t>(page));
-  try {
-    VkDeviceContext context;
-    HostImportedBuffer tensor(context, memory, static_cast<VkDeviceSize>(page));
-    if (!tensor.handle() || tensor.size() != static_cast<VkDeviceSize>(page)) {
-      std::free(memory);
-      return false;
-    }
-    std::cout << "PASS gguf_host_buffer storage=" << (tensor.imported() ? "imported" : "fallback_memcpy")
-              << " alignment=" << tensor.min_alignment() << '\n';
-    auto* unaligned = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(page) + 1u));
-    if (!unaligned) { std::free(memory); return false; }
-    std::memset(unaligned + 1u, 0x3c, static_cast<size_t>(page));
-    HostImportedBuffer fallback(context, unaligned + 1u, static_cast<VkDeviceSize>(page));
-    const bool fallback_ok = !fallback.imported() && !fallback.fallback_reason().empty();
-    std::free(unaligned);
-    if (!fallback_ok) { std::free(memory); return false; }
-    std::cout << "PASS gguf_host_fallback reason=\"" << fallback.fallback_reason() << "\"\n";
-  } catch (const std::exception& error) {
-    std::cerr << "GGUF host buffer test: " << error.what() << '\n';
-    std::free(memory);
-    return false;
-  }
-  std::free(memory);
+  std::unique_ptr<void, decltype(&std::free)> allocation(memory, &std::free);
+  auto context = test_value(VkDeviceContext::create());
+  auto tensor = test_value(HostImportedBuffer::create(context, memory, static_cast<VkDeviceSize>(page)));
+  test_require(tensor.handle() && tensor.size() == static_cast<VkDeviceSize>(page),
+               "GGUF host buffer handle and size");
+  std::cout << "PASS gguf_host_buffer storage=" << (tensor.imported() ? "imported" : "fallback_memcpy")
+            << " alignment=" << tensor.min_alignment() << '\n';
+  auto* unaligned = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(page) + 1u));
+  if (!unaligned) return false;
+  std::unique_ptr<void, decltype(&std::free)> fallback_allocation(unaligned, &std::free);
+  std::memset(unaligned + 1u, 0x3c, static_cast<size_t>(page));
+  auto fallback = test_value(HostImportedBuffer::create(context, unaligned + 1u, static_cast<VkDeviceSize>(page)));
+  const bool fallback_ok = !fallback.imported() && !fallback.fallback_reason().empty();
+  if (!fallback_ok) return false;
+  std::cout << "PASS gguf_host_fallback reason=\"" << fallback.fallback_reason() << "\"\n";
   return true;
 }
 }

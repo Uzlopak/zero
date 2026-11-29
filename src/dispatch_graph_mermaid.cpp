@@ -46,10 +46,12 @@ std::string barrier_label(const RecordedCommand& c, uint32_t index) {
 }
 }
 
-std::string DispatchGraph::mermaid(std::span<const uint32_t> details) const {
+Result<std::string> DispatchGraph::mermaid(std::span<const uint32_t> details) const {
   std::ostringstream out;
-  const auto deps = dependencies();
-  const auto candidates = fusion_candidates();
+  ZERO_ASSIGN(deps, dependencies());
+  ZERO_ASSIGN(candidates, fusion_candidates());
+  for (auto scope : details)
+    if (scope >= scopes.size()) return failure("detail scope index outside graph");
   const auto barriers = std::ranges::count_if(commands, [](const auto& c) { return c.is_barrier; });
   out << "flowchart TD\n  %% Actual normal command buffer: " << dispatches.size()
       << " dispatches, " << barriers << " vkCmdPipelineBarrier2 calls.\n"
@@ -62,8 +64,8 @@ std::string DispatchGraph::mermaid(std::span<const uint32_t> details) const {
       << "  classDef external fill:#f4f4f4,stroke:#999\n";
   std::vector<uint32_t> counts(scopes.size()), registers(scopes.size());
   for (const auto& d : dispatches) {
-    ++counts.at(d.scope);
-    registers.at(d.scope) = std::max(registers.at(d.scope),d.registers);
+    ++counts[d.scope];
+    registers[d.scope] = std::max(registers[d.scope],d.registers);
   }
   out << "  subgraph overview[\"Logical builder scopes - "
       << std::ranges::count_if(scopes,[](const auto& s){return s.logical >= 0;}) << " logical blocks\"]\n";
@@ -113,7 +115,7 @@ std::string DispatchGraph::mermaid(std::span<const uint32_t> details) const {
     for (const auto& d : deps)
       if (chosen.contains(d.consumer) && d.hazard == BufferHazard::raw && d.barrier_command != no_barrier)
         events.insert(d.barrier_command);
-    out << "  subgraph " << prefix << "detail[\"" << escape(scopes.at(scope).label) << " - recorded detail\"]\n";
+    out << "  subgraph " << prefix << "detail[\"" << escape(scopes[scope].label) << " - recorded detail\"]\n";
     std::string prev;
     for (auto i : events) {
       const auto& c = commands[i];

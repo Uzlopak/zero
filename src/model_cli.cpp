@@ -16,7 +16,6 @@
 #include <iostream>
 #include <limits>
 #include <map>
-#include <stdexcept>
 
 namespace zero {
 namespace model_cli_detail {
@@ -35,7 +34,7 @@ bool is_inkling_template(std::string_view source) {
          std::ranges::all_of(clauses, [&](auto clause) { return source.find(clause) != source.npos; });
 }
 
-std::string_view chat_template(const GgufFile& file) {
+Result<std::string_view> chat_template(const GgufFile& file) {
   constexpr uint32_t kString = 8, kArray = 9;
   const auto& metadata = file.metadata();
   for (const char* key : {"tokenizer.chat_template", "tokenizer.chat_template.default",
@@ -54,15 +53,15 @@ std::string_view chat_template(const GgufFile& file) {
     const auto named = metadata.find("tokenizer.chat_template." + std::string(entry));
     if (named != metadata.end() && named->second.type == kString) entry = named->second.text;
     if (!is_inkling_template(entry)) continue;
-    if (!selected.empty() && selected != entry) throw std::runtime_error("ambiguous Inkling chat templates");
+    if (!selected.empty() && selected != entry) return failure("ambiguous Inkling chat templates", ErrorCode::validation);
     selected = entry;
   }
   return selected;
 }
 
-int32_t special(const Tokenizer& tokenizer, std::string_view spelling) {
+Result<int32_t> special(const Tokenizer& tokenizer, std::string_view spelling) {
   if (const auto id = tokenizer.special_id(spelling)) return *id;
-  throw std::runtime_error("missing Inkling special token " + std::string(spelling));
+  return failure("missing Inkling special token " + std::string(spelling), ErrorCode::validation);
 }
 
 constexpr std::string_view replacement = "\xef\xbf\xbd";
@@ -94,48 +93,57 @@ std::string utf8_prefix(std::string& pending, std::string_view bytes) {
 
 } // namespace
 
-InklingChat::InklingChat(const GgufFile& file, const Tokenizer& tokenizer) : tokenizer_(tokenizer) {
-  if (!is_inkling_template(chat_template(file)))
-    throw std::runtime_error("GGUF requires the shipped Inkling single-user chat template");
+Result<InklingChat> InklingChat::create(const GgufFile& file, const Tokenizer& tokenizer) {
+  ZERO_ASSIGN(source, chat_template(file));
+  if (!is_inkling_template(source))
+    return failure("GGUF requires the shipped Inkling single-user chat template", ErrorCode::unsupported);
+  InklingChat chat(tokenizer);
   const auto tokenizer_model = file.metadata().find("tokenizer.ggml.model");
   if (tokenizer_model == file.metadata().end() || tokenizer_model->second.text != "gpt2")
-    throw std::runtime_error("Inkling chat requires a byte-level GPT-2 tokenizer");
-  system_ = special(tokenizer, "<|message_system|>");
-  user_ = special(tokenizer, "<|message_user|>");
-  model_ = special(tokenizer, "<|message_model|>");
-  text_ = special(tokenizer, "<|content_text|>");
-  end_ = special(tokenizer, "<|end_message|>");
-  stop_ = special(tokenizer, "<|content_model_end_sampling|>");
-  if ((tokenizer.eos_id() != stop_ && tokenizer.eot_id() != stop_) ||
-      tokenizer.eos_id() == end_ || tokenizer.eot_id() == end_)
-    throw std::runtime_error("GGUF EOS/EOT must identify Inkling's end of sampling");
+    return failure("Inkling chat requires a byte-level GPT-2 tokenizer", ErrorCode::unsupported);
+  ZERO_ASSIGN(system, special(tokenizer, "<|message_system|>"));
+  chat.system_ = system;
+  ZERO_ASSIGN(user, special(tokenizer, "<|message_user|>"));
+  chat.user_ = user;
+  ZERO_ASSIGN(model, special(tokenizer, "<|message_model|>"));
+  chat.model_ = model;
+  ZERO_ASSIGN(text, special(tokenizer, "<|content_text|>"));
+  chat.text_ = text;
+  ZERO_ASSIGN(end, special(tokenizer, "<|end_message|>"));
+  chat.end_ = end;
+  ZERO_ASSIGN(stop, special(tokenizer, "<|content_model_end_sampling|>"));
+  chat.stop_ = stop;
+  if ((tokenizer.eos_id() != chat.stop_ && tokenizer.eot_id() != chat.stop_) ||
+      tokenizer.eos_id() == chat.end_ || tokenizer.eot_id() == chat.end_)
+    return failure("GGUF EOS/EOT must identify Inkling's end of sampling", ErrorCode::validation);
+  return chat;
 }
 
-std::vector<int32_t> InklingChat::prompt(std::string_view user_text, double effort) const {
+Result<std::vector<int32_t>> InklingChat::prompt(std::string_view user_text, double effort) const {
   if (!std::isfinite(effort) || effort < 0 || effort > 0.99)
-    throw std::invalid_argument("Inkling reasoning effort must be in [0, 0.99]");
+    return failure("Inkling reasoning effort must be in [0, 0.99]");
   std::string instruction = "Thinking effort level: ";
   if (effort == 0) instruction += '0';
   else {
     char number[32];
     const auto format = effort >= 1e-4 ? std::chars_format::fixed : std::chars_format::scientific;
     const auto [end, error] = std::to_chars(number, number + sizeof(number), effort, format);
-    if (error != std::errc{}) throw std::runtime_error("could not format Inkling reasoning effort");
+    if (error != std::errc{}) return failure("could not format Inkling reasoning effort", ErrorCode::internal);
     instruction.append(number, end);
   }
   std::vector<int32_t> tokens{system_, text_};
-  const auto effort_tokens = tokenizer_.encode(instruction);
+  ZERO_ASSIGN(effort_tokens, tokenizer_.encode(instruction));
   tokens.insert(tokens.end(), effort_tokens.begin(), effort_tokens.end());
   tokens.insert(tokens.end(), {end_, user_, text_});
-  const auto user_tokens = tokenizer_.encode(user_text);
+  ZERO_ASSIGN(user_tokens, tokenizer_.encode(user_text));
   tokens.insert(tokens.end(), user_tokens.begin(), user_tokens.end());
   // The shipped template leaves the next model message header to the model.
   tokens.push_back(end_);
   return tokens;
 }
 
-std::vector<int32_t> InklingChat::begin_answer(std::string_view user_text) {
-  auto ids = prompt(user_text);
+Result<std::vector<int32_t>> InklingChat::begin_answer(std::string_view user_text) {
+  ZERO_ASSIGN(ids, prompt(user_text));
   // Use the template's assistant text segment as the continuation so the
   // requested token budget goes to the visible answer.
   ids.insert(ids.end(), {model_, text_});
@@ -148,7 +156,7 @@ bool InklingChat::is_stop(int32_t token) const {
   return token == stop_ || token == tokenizer_.eos_id() || token == tokenizer_.eot_id();
 }
 
-std::string InklingChat::push(int32_t token) {
+Result<std::string> InklingChat::push(int32_t token) {
   if (token == model_) {
     content_ = Content::model_header;
     return finish();
@@ -162,7 +170,7 @@ std::string InklingChat::push(int32_t token) {
     content_ = Content::text;
     return {};
   }
-  const auto piece = tokenizer_.decode(std::span(&token, 1));
+  ZERO_ASSIGN(piece, tokenizer_.decode(std::span(&token, 1)));
   if (tokenizer_.special_id(piece) == token) {
     if (piece.starts_with("<|content_") || piece.starts_with("<|message_")) {
       content_ = Content::outside;
@@ -173,7 +181,7 @@ std::string InklingChat::push(int32_t token) {
   return content_ == Content::text ? utf8_prefix(pending_utf8_, piece) : std::string{};
 }
 
-std::string InklingChat::finish() {
+Result<std::string> InklingChat::finish() {
   if (pending_utf8_.empty()) return {};
   pending_utf8_.clear();
   return std::string(replacement);
@@ -201,16 +209,7 @@ struct Options {
   bool expert_prefill = false;
 };
 
-template <typename Number>
-Number parse_number(std::string_view value, std::string_view flag) {
-  Number number{};
-  const char* end = value.data() + value.size();
-  const auto [ptr, error] = std::from_chars(value.data(), end, number);
-  if (error != std::errc{} || ptr != end) throw std::invalid_argument("invalid " + std::string(flag));
-  return number;
-}
-
-Options parse_options(int argc, char** argv) {
+Result<Options> parse_options(int argc, char** argv) {
   std::optional<std::string_view> file, prompt, limit, p, seed, draft;
   std::optional<Drafter> drafter;
   bool trace_ids = false;
@@ -219,23 +218,23 @@ Options parse_options(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--trace-token-ids") {
-      if (trace_ids) throw std::invalid_argument("duplicate --trace-token-ids");
+      if (trace_ids) return failure("duplicate --trace-token-ids");
       trace_ids = true;
       continue;
     }
     if (flag == "--profile-e2e") {
-      if (profile_e2e) throw std::invalid_argument("duplicate --profile-e2e");
+      if (profile_e2e) return failure("duplicate --profile-e2e");
       profile_e2e = true;
       continue;
     }
     if (flag == "--expert-prefill") {
-      if (expert_prefill) throw std::invalid_argument("duplicate --expert-prefill");
+      if (expert_prefill) return failure("duplicate --expert-prefill");
       expert_prefill = true;
       continue;
     }
     if (flag == "--speculative" || flag == "--ngram-draft" ||
         flag == "--early-exit-draft" || flag == "--no-speculative") {
-      if (drafter) throw std::invalid_argument("select only one decoding mode");
+      if (drafter) return failure("select only one decoding mode");
       drafter = flag == "--speculative" ? Drafter::model
                 : flag == "--ngram-draft" ? Drafter::ngram
                 : flag == "--early-exit-draft" ? Drafter::early_exit : Drafter::none;
@@ -244,41 +243,51 @@ Options parse_options(int argc, char** argv) {
     auto* value = flag == "--gguf" ? &file : flag == "--prompt" ? &prompt :
                   flag == "--max-tokens" ? &limit : flag == "--top-p" ? &p :
                   flag == "--seed" ? &seed : flag == "--draft-tokens" ? &draft : nullptr;
-    if (!value) throw std::invalid_argument("unknown option " + std::string(flag));
+    if (!value) return failure("unknown option " + std::string(flag));
     if (value->has_value() || i == argc - 1)
-      throw std::invalid_argument("duplicate option or missing value for " + std::string(flag));
+      return failure("duplicate option or missing value for " + std::string(flag));
     *value = argv[++i];
   }
   if (!file || file->empty() || !prompt || !limit)
-    throw std::invalid_argument("--gguf, --prompt and --max-tokens are required");
-  Options options{std::string(*file), *prompt, parse_number<uint32_t>(*limit, "--max-tokens"),
-                  std::nullopt, seed ? parse_number<uint64_t>(*seed, "--seed") : 0};
-  if (options.max_tokens == 0) throw std::invalid_argument("--max-tokens must be positive");
+    return failure("--gguf, --prompt and --max-tokens are required");
+  ZERO_ASSIGN(max_tokens, parse_number<uint32_t>(*limit, "--max-tokens"));
+  uint64_t seed_value = 0;
+  if (seed) {
+    ZERO_ASSIGN(parsed_seed, parse_number<uint64_t>(*seed, "--seed"));
+    seed_value = parsed_seed;
+  }
+  Options options{std::string(*file), *prompt, max_tokens, std::nullopt, seed_value};
+  if (options.max_tokens == 0) return failure("--max-tokens must be positive");
   if (p) {
-    options.top_p = parse_number<double>(*p, "--top-p");
+    ZERO_ASSIGN(top_p, parse_number<double>(*p, "--top-p"));
+    options.top_p = top_p;
     if (!(*options.top_p > 0 && *options.top_p <= 1))
-      throw std::invalid_argument("--top-p must be in (0, 1]");
+      return failure("--top-p must be in (0, 1]");
   }
   options.drafter = drafter.value_or(options.top_p || options.max_tokens == 1 ? Drafter::none : Drafter::ngram);
   options.trace_ids = trace_ids;
   options.profile_e2e = profile_e2e;
   options.expert_prefill = expert_prefill;
   if (draft && options.drafter == Drafter::none)
-    throw std::invalid_argument("--draft-tokens requires a draft mode");
+    return failure("--draft-tokens requires a draft mode");
   if (options.drafter != Drafter::none) {
     const auto default_count = options.drafter == Drafter::model ? 5u : 3u;
-    options.draft_tokens = draft ? parse_number<uint32_t>(*draft, "--draft-tokens") : default_count;
+    options.draft_tokens = default_count;
+    if (draft) {
+      ZERO_ASSIGN(count, parse_number<uint32_t>(*draft, "--draft-tokens"));
+      options.draft_tokens = count;
+    }
     if (options.drafter == Drafter::ngram) {
       if (options.draft_tokens < 3 || options.draft_tokens >= INKLING_PREFILL_BATCH)
-        throw std::invalid_argument("--ngram-draft requires 3 to 7 draft tokens");
+        return failure("--ngram-draft requires 3 to 7 draft tokens");
     } else if (options.draft_tokens == 0 || options.draft_tokens >= INKLING_PREFILL_BATCH) {
-      throw std::invalid_argument("--draft-tokens must be between 1 and 7");
+      return failure("--draft-tokens must be between 1 and 7");
     }
   }
   return options;
 }
 
-void print_profile(std::string_view label, const ModelProfile& profile) {
+Status print_profile(std::string_view label, const ModelProfile& profile) {
   struct Total { double ms{}; uint64_t bytes{}; };
   std::map<std::string, Total> totals;
   for (const auto& entry : profile.entries) {
@@ -327,18 +336,20 @@ void print_profile(std::string_view label, const ModelProfile& profile) {
                                                  totals["Route"].ms + totals["Gate/Up"].ms + totals["Down"].ms +
                                                  totals["MoE other"].ms + totals["Final RMSNorm + Q8_0 LM-Head"].ms +
                                                  totals["GPU route/token verification"].ms)) << '\n';
+  if (!std::cerr) return failure("writing model profile failed", ErrorCode::io);
+  return {};
 }
 
-int generate(const Options& options) {
+Result<int> generate(const Options& options) {
   const auto load_start = Clock::now();
-  const auto file = GgufFile::open(options.gguf);
-  const Tokenizer tokenizer(file);
+  ZERO_ASSIGN(file, GgufFile::open(options.gguf));
+  ZERO_ASSIGN(tokenizer, Tokenizer::create(file));
   const auto tokenizer_loaded = Clock::now();
-  model_cli_detail::InklingChat chat(file, tokenizer);
-  const auto prompt = chat.begin_answer(options.prompt);
+  ZERO_ASSIGN(chat, model_cli_detail::InklingChat::create(file, tokenizer));
+  ZERO_ASSIGN(prompt, chat.begin_answer(options.prompt));
   const auto positions = uint64_t(prompt.size()) + options.max_tokens - 1;
   if (positions > std::numeric_limits<uint32_t>::max())
-    throw std::invalid_argument("prompt and generation exceed the position range");
+    return failure("prompt and generation exceed the position range");
   const auto runner_start = Clock::now();
   const std::vector<uint32_t> prompt_ids(prompt.begin(),prompt.end());
   using Speculation = ModelRunner::Speculation;
@@ -351,49 +362,50 @@ int generate(const Options& options) {
                          : options.top_p ? Speculation::scalar : Speculation::batched;
   const auto width = options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
                    ? INKLING_SMALL_VERIFY_BATCH : INKLING_PREFILL_BATCH;
-  ModelRunner runner(file, static_cast<uint32_t>(positions), speculation, width,
+  ZERO_ASSIGN(runner, ModelRunner::create(file, static_cast<uint32_t>(positions), speculation, width,
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
-                     options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill);
+                     options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill));
   runner.enable_profile(options.profile_e2e);
-  if (options.draft_tokens) runner.warmup(prompt_ids.front());
+  if (options.draft_tokens) ZERO_CHECK(runner.warmup(prompt_ids.front()));
   const auto prefill_start = Clock::now();
-  if (model_draft && options.max_tokens > 1) runner.draft_prefill(prompt_ids);
+  if (model_draft && options.max_tokens > 1) ZERO_CHECK(runner.draft_prefill(prompt_ids));
   NgramDraft history;
   if (ngram) history.append(prompt_ids);
-  const auto prefill_logits = runner.prefill(prompt_ids);
+  ZERO_ASSIGN(prefill_logits, runner.prefill(prompt_ids));
   const auto prefill_end = Clock::now();
   const auto prefill_profile = runner.profile();
   if (options.profile_e2e) runner.clear_profile();
 
   std::mt19937_64 rng(options.seed);
-  const auto draw = [&](std::span<const float> logits) {
+  const auto draw = [&](std::span<const float> logits) -> Result<int32_t> {
     // The checkpoint pads the LM head beyond the tokenizer's vocabulary.
-    if (logits.size() < tokenizer.size()) throw std::runtime_error("LM head is smaller than the vocabulary");
+    if (logits.size() < tokenizer.size()) return failure("LM head is smaller than the vocabulary", ErrorCode::validation);
     const auto visible = logits.first(tokenizer.size());
     return options.top_p ? model_cli_detail::sample(visible, options.top_p, rng)
                          : model_cli_detail::greedy_token(visible, runner);
   };
   std::string pending_text;
   std::string pending_trace;
-  const auto flush = [&] {
+  const auto flush = [&]() -> Status {
     if (!pending_trace.empty()) {
-      std::cerr << pending_trace;
+      if (!(std::cerr << pending_trace)) return failure("streaming token trace failed", ErrorCode::io);
       pending_trace.clear();
     }
     if (!pending_text.empty() && !(std::cout << pending_text << std::flush))
-      throw std::runtime_error("streaming model output failed");
+      return failure("streaming model output failed", ErrorCode::io);
     pending_text.clear();
+    return {};
   };
   runner.on_submit(flush);
 
-  auto token = draw(prefill_logits);
+  ZERO_ASSIGN(token, draw(prefill_logits));
   uint32_t generated = 0;
   size_t decode_steps = 0, rounds = 0, proposed = 0, accepted = 0, matches = 0;
   std::array<size_t, 4> accepted_hist{};
   double draft_ms = 0, verify_ms = 0, matched_verify_ms = 0;
   Seconds decode_time{};
   std::vector<double> decode_gpu_ms;
-  const auto emit = [&](int32_t next, bool decoding) {
+  const auto emit = [&](int32_t next, bool decoding) -> Status {
     token = next;
     if (!chat.is_stop(token)) {
       if (ngram) {
@@ -410,21 +422,23 @@ int generate(const Options& options) {
         const auto* end = std::to_chars(digits, digits + sizeof(digits), token).ptr;
         pending_trace.append("token_id=").append(digits, size_t(end - digits)).push_back('\n');
       }
-      pending_text += chat.push(token);
+      ZERO_ASSIGN(piece, chat.push(token));
+      pending_text += piece;
       ++generated;
     }
+    return {};
   };
-  emit(token, false);
+  ZERO_CHECK(emit(token, false));
   while (!chat.is_stop(token) && generated < options.max_tokens) {
     const auto start = Clock::now();
     if (options.draft_tokens) {
       const auto k = std::min(options.draft_tokens, options.max_tokens - generated - 1);
-      const auto round = [&] {
+      ZERO_ASSIGN(round, ([&]() -> Result<SpeculativeRound> {
         if (!ngram) return speculate(runner, token, k, tokenizer.size(), options.top_p, rng);
         const auto proposals = history.propose(k);
         draft_ms += Milliseconds(Clock::now() - start).count();
         return verify_ngram(runner, token, proposals, tokenizer.size(), options.top_p, rng);
-      }();
+      })());
       decode_time += Clock::now() - start;
       ++rounds;
       matches += round.proposed != 0;
@@ -436,19 +450,22 @@ int generate(const Options& options) {
       if (round.proposed) matched_verify_ms += round.verify_ms;
       for (const auto next : round.tokens) {
         ++decode_steps;
-        emit(next, true);
+        ZERO_CHECK(emit(next, true));
         if (chat.is_stop(token)) break;
       }
     } else {
-      const auto next = draw(runner.forward(token));
+      ZERO_ASSIGN(logits, runner.forward(token));
+      ZERO_ASSIGN(next, draw(logits));
       decode_time += Clock::now() - start;
-      decode_gpu_ms.push_back(runner.last_gpu_ms());
+      ZERO_ASSIGN(gpu_ms, runner.last_gpu_ms());
+      decode_gpu_ms.push_back(gpu_ms);
       ++decode_steps;
-      emit(next, true);
+      ZERO_CHECK(emit(next, true));
     }
   }
-  pending_text += chat.finish();
-  flush();
+  ZERO_ASSIGN(remaining, chat.finish());
+  pending_text += remaining;
+  ZERO_CHECK(flush());
 
   // The first sample uses the prefill logits. Count only forward-and-sample pairs in decode throughput.
   const auto load_time = (tokenizer_loaded - load_start) + (prefill_start - runner_start);
@@ -475,8 +492,8 @@ int generate(const Options& options) {
     std::cerr << " verify_ms=" << Milliseconds(decode_time).count() / decode_steps;
   }
   if (options.profile_e2e) {
-    print_profile("prefill", prefill_profile);
-    print_profile("decode", runner.profile());
+    ZERO_CHECK(print_profile("prefill", prefill_profile));
+    ZERO_CHECK(print_profile("decode", runner.profile()));
     std::cerr << "profile=prompt prompt_tokens=" << prompt.size()
               << " prefill_ms=" << Milliseconds(prefill_end - prefill_start).count()
               << " prefill_batch=" << (prompt.size() > 1 ?
@@ -503,20 +520,19 @@ int generate(const Options& options) {
     std::cerr << " decode_gpu_p50_ms=" << percentile(0.50) << " decode_gpu_p95_ms=" << percentile(0.95);
   }
   std::cerr << '\n';
+  if (!std::cerr) return failure("writing model timing summary failed", ErrorCode::io);
   return 0;
 }
 } // namespace
 
 int run_model_cli(int argc, char** argv) {
-  try {
-    return generate(parse_options(argc, argv));
-  } catch (const std::invalid_argument& error) {
-    std::cerr << "model CLI: " << error.what() << '\n';
-    return 2;
-  } catch (const std::exception& error) {
-    std::cerr << "model CLI: " << error.what() << '\n';
-    return 1;
-  }
+  const auto result = [&]() -> Result<int> {
+    ZERO_ASSIGN(options, parse_options(argc, argv));
+    return generate(options);
+  }();
+  if (result) return *result;
+  std::cerr << "model CLI: " << result.error().message << '\n';
+  return result.error().code == ErrorCode::invalid_argument ? 2 : 1;
 }
 
 } // namespace zero

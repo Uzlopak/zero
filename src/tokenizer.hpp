@@ -1,4 +1,5 @@
 #pragma once
+#include "status.hpp"
 
 #include <array>
 #include <cstddef>
@@ -16,8 +17,8 @@ class GgufFile;
 class Tokenizer {
  public:
   // The vocabulary borrows the file mapping for the lifetime of the tokenizer.
-  explicit Tokenizer(const GgufFile& file);
-  Tokenizer(GgufFile&&) = delete;
+  [[nodiscard]] static Result<Tokenizer> create(const GgufFile& file);
+  [[nodiscard]] static Result<Tokenizer> create(GgufFile&&) = delete;
 
   size_t size() const { return tokens_.size(); }
   std::optional<int32_t> bos_id() const { return bos_; }
@@ -27,16 +28,17 @@ class Tokenizer {
   std::optional<int32_t> special_id(std::string_view piece) const;
 
   // Ordinary BPE text never interprets literal control-token spellings.
-  std::vector<int32_t> encode(std::string_view text, bool add_bos = false) const;
+  [[nodiscard]] Result<std::vector<int32_t>> encode(std::string_view text, bool add_bos = false) const;
   // Explicit control IDs are rendered as their vocabulary spelling.
-  std::string decode(std::span<const int32_t> ids) const;
+  [[nodiscard]] Result<std::string> decode(std::span<const int32_t> ids) const;
 
  private:
   struct Merge { int32_t id; uint32_t rank; };
-
-  void encode_bpe(std::string_view, std::vector<int32_t>&) const;
-  void encode_spm(std::string_view, std::vector<int32_t>&) const;
-  int32_t byte_id(unsigned char byte) const;
+  Tokenizer() = default;
+  [[nodiscard]] Status initialize(const GgufFile&);
+  [[nodiscard]] Status encode_bpe(std::string_view, std::vector<int32_t>&) const;
+  [[nodiscard]] Status encode_spm(std::string_view, std::vector<int32_t>&) const;
+  [[nodiscard]] Result<int32_t> byte_id(unsigned char byte) const;
   int32_t normal_id(std::string_view text) const;
 
   bool bpe_{};

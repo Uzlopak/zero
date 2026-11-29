@@ -3,7 +3,6 @@
 #include <limits>
 #include <numeric>
 #include <unordered_map>
-#include <stdexcept>
 #include <tuple>
 #include <unordered_set>
 
@@ -13,9 +12,10 @@ constexpr auto kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 constexpr auto kStorageWrite = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
 constexpr uint32_t kGraphBindings = 16;
 
-void check(VkResult result, const char* call) {
+Status check(VkResult result, const char* call) {
   if (result != VK_SUCCESS)
-    throw std::runtime_error(std::string(call) + " returned " + std::to_string(result));
+    return failure(std::string(call) + " returned " + std::to_string(result), ErrorCode::vulkan);
+  return {};
 }
 
 auto spec_key(const PipelineSpec& s) {
@@ -40,58 +40,97 @@ struct KernelBatch::Dispatch {
 };
 
 KernelBatch::KernelBatch(VkDeviceContext& ctx, uint32_t capacity)
-    : ctx_(ctx), capacity_(capacity), unused_descriptor_(kernel_buffer(ctx, 16)) {
+    : ctx_(ctx), capacity_(capacity) {}
+
+Result<KernelBatch> KernelBatch::create(VkDeviceContext& ctx, uint32_t capacity) {
+  KernelBatch batch(ctx, capacity);
+  ZERO_CHECK(batch.initialize());
+  return batch;
+}
+
+KernelBatch::KernelBatch(KernelBatch&& other) noexcept
+    : ctx_(other.ctx_), capacity_(other.capacity_),
+      unused_descriptor_(std::move(other.unused_descriptor_)),
+      command_pool_(std::exchange(other.command_pool_, {})),
+      descriptors_(std::exchange(other.descriptors_, {})),
+      queries_(std::exchange(other.queries_, {})),
+      commands_(std::exchange(other.commands_, {})), programs_(std::move(other.programs_)),
+      dispatches_(std::move(other.dispatches_)), measurements_(std::move(other.measurements_)),
+      profile_order_(std::move(other.profile_order_)), recorded_(std::exchange(other.recorded_, {})),
+      prefix_count_(std::exchange(other.prefix_count_, 0)), carries_state_(other.carries_state_),
+      last_profiled_(std::exchange(other.last_profiled_, {})),
+      compute_barriers_(other.compute_barriers_), graph_(std::move(other.graph_)),
+      graph_scope_(other.graph_scope_), graph_buffers_(std::move(other.graph_buffers_)) {}
+
+Status KernelBatch::initialize() {
   if (!capacity_ || capacity_ > UINT32_MAX / kGraphBindings ||
-      ctx.properties().limits.maxPerStageDescriptorStorageBuffers < kGraphBindings)
-    throw std::invalid_argument("Invalid Vulkan graph capacity");
+      ctx_.properties().limits.maxPerStageDescriptorStorageBuffers < kGraphBindings)
+    return failure("Invalid Vulkan graph capacity");
   if (!ctx_.synchronization2_supported() || !ctx_.timestamp_valid_bits())
-    throw std::runtime_error("Non-MoE kernels require synchronization2 and compute timestamps");
+    return failure("Non-MoE kernels require synchronization2 and compute timestamps", ErrorCode::unsupported);
+  ZERO_ASSIGN(unused, kernel_buffer(ctx_, 16));
+  unused_descriptor_ = std::move(unused);
   const auto device = ctx_.device();
-  try {
-    VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-    ci.queueFamilyIndex = ctx_.queue_family();
-    check(vkCreateCommandPool(device, &ci, nullptr, &command_pool_), "vkCreateCommandPool");
-    const VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
-                                        command_pool_, VK_COMMAND_BUFFER_LEVEL_PRIMARY, uint32_t(commands_.size())};
-    check(vkAllocateCommandBuffers(device, &ai, commands_.data()), "vkAllocateCommandBuffers");
-    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, capacity_ * kGraphBindings};
-    const VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr,
-                                       0, capacity_, 1, &size};
-    check(vkCreateDescriptorPool(device, &di, nullptr, &descriptors_), "vkCreateDescriptorPool");
-    const VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, nullptr, 0,
-                                   VK_QUERY_TYPE_TIMESTAMP, capacity_ * 2, 0};
-    check(vkCreateQueryPool(device, &qi, nullptr, &queries_), "vkCreateQueryPool");
-  } catch (...) {
-    destroy();
-    throw;
-  }
+  VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  ci.queueFamilyIndex = ctx_.queue_family();
+  ZERO_CHECK(check(vkCreateCommandPool(device, &ci, nullptr, &command_pool_), "vkCreateCommandPool"));
+  const VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
+                                      command_pool_, VK_COMMAND_BUFFER_LEVEL_PRIMARY, uint32_t(commands_.size())};
+  ZERO_CHECK(check(vkAllocateCommandBuffers(device, &ai, commands_.data()), "vkAllocateCommandBuffers"));
+  const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, capacity_ * kGraphBindings};
+  const VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr,
+                                     0, capacity_, 1, &size};
+  ZERO_CHECK(check(vkCreateDescriptorPool(device, &di, nullptr, &descriptors_), "vkCreateDescriptorPool"));
+  const VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, nullptr, 0,
+                                 VK_QUERY_TYPE_TIMESTAMP, capacity_ * 2, 0};
+  ZERO_CHECK(check(vkCreateQueryPool(device, &qi, nullptr, &queries_), "vkCreateQueryPool"));
+  return {};
 }
 
 KernelBatch::~KernelBatch() { destroy(); }
 
-void KernelBatch::set_scope(DispatchScope scope) {
-  if (recorded_[0]) throw std::logic_error("cannot label a sealed graph");
+Status KernelBatch::set_scope(DispatchScope scope) {
+  if (recorded_[0] || recorded_[1] || recorded_[2]) return failure("cannot label a sealed graph");
   graph_scope_ = uint32_t(graph_.scopes.size());
   graph_.scopes.push_back(std::move(scope));
+  return {};
 }
 
-const DispatchGraph& KernelBatch::recorded_graph() const {
-  if (!recorded_[0]) throw std::logic_error("kernel graph has not been recorded");
-  return graph_;
+Result<const DispatchGraph*> KernelBatch::recorded_graph() const {
+  if (!recorded_[0]) return failure("kernel graph has not been recorded");
+  return &graph_;
 }
 
 void KernelBatch::destroy() {
   const auto device = ctx_.device();
-  if (command_pool_) vkDestroyCommandPool(device, command_pool_, nullptr);
-  if (queries_) vkDestroyQueryPool(device, queries_, nullptr);
-  if (descriptors_) vkDestroyDescriptorPool(device, descriptors_, nullptr);
+  if (command_pool_) vkDestroyCommandPool(device, std::exchange(command_pool_, {}), nullptr);
+  if (queries_) vkDestroyQueryPool(device, std::exchange(queries_, {}), nullptr);
+  if (descriptors_) vkDestroyDescriptorPool(device, std::exchange(descriptors_, {}), nullptr);
 }
 
-void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec spec,
+Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec spec,
                       std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding> bindings,
                       uint64_t modeled_bytes, const Buffer* indirect, VkDeviceSize indirect_offset) {
+  if (!command_pool_ || !descriptors_ || !queries_) return failure("uninitialized kernel batch");
   if (recorded_[0] || recorded_[1] || recorded_[2] || dispatches_.size() == capacity_)
-    throw std::logic_error("Kernel batch is sealed or full");
+    return failure("Kernel batch is sealed or full");
+  if (bindings.size() > kGraphBindings) return failure("too many kernel bindings");
+  std::array<bool, kGraphBindings> bound{};
+  for (const auto& binding : bindings) {
+    if (binding.index >= kGraphBindings || bound[binding.index] || !binding.buffer.handle() ||
+        !binding.buffer.size() || binding.buffer.size() > ctx_.properties().limits.maxStorageBufferRange)
+      return failure("invalid storage buffer for " + name);
+    bound[binding.index] = true;
+  }
+  if (indirect) {
+    if (!indirect->handle() || indirect_offset % 4 || indirect_offset > indirect->size() ||
+        indirect->size() - indirect_offset < sizeof(VkDispatchIndirectCommand))
+      return failure("invalid dispatch arguments for " + name);
+  } else {
+    for (size_t i = 0; i < grid.size(); ++i)
+      if (!grid[i] || grid[i] > ctx_.properties().limits.maxComputeWorkGroupCount[i])
+        return failure("invalid dispatch grid for " + name);
+  }
   spec.full_subgroups = true;
   // Fused graph kernels append bindings 12..15; the existing tensor ABI stays
   // at bindings 0..11. Standalone Step 1 pipelines retain their 12-entry layout.
@@ -101,15 +140,16 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
   });
   const Program* selected = found == programs_.end() ? nullptr : found->get();
   if (!selected) {
-    auto program = std::unique_ptr<Program>(new Program{std::string(shader), spec,
-        ComputePipeline(ctx_, "build/" + std::string(shader) + ".spv", spec), {}});
+    ZERO_ASSIGN(pipeline, ComputePipeline::create(ctx_, "build/" + std::string(shader) + ".spv", spec));
+    auto program = std::unique_ptr<Program>(new Program{std::string(shader), spec, std::move(pipeline), {}});
     auto& d = program->diagnostic;
-    d = program->pipeline.diagnostics(false);
+    ZERO_ASSIGN(diagnostic, program->pipeline.diagnostics(false));
+    d = diagnostic;
     if (!d.available || !d.register_spill_stats || d.subgroup_size != 16 ||
         d.registers == 0 || d.registers > 64 || d.spills || d.fills)
-      throw std::runtime_error(name + " executable gate failed (SIMD=" +
+      return failure(name + " executable gate failed (SIMD=" +
           std::to_string(d.subgroup_size) + ", registers=" + std::to_string(d.registers) +
-          ", spills=" + std::to_string(d.spills) + ", fills=" + std::to_string(d.fills) + ")");
+          ", spills=" + std::to_string(d.spills) + ", fills=" + std::to_string(d.fills) + ")", ErrorCode::validation);
     selected = program.get();
     programs_.push_back(std::move(program));
   }
@@ -118,10 +158,9 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
   const VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                        nullptr, descriptors_, 1, &layout};
   VkDescriptorSet set{};
-  check(vkAllocateDescriptorSets(ctx_.device(), &ai, &set), "vkAllocateDescriptorSets");
+  ZERO_CHECK(check(vkAllocateDescriptorSets(ctx_.device(), &ai, &set), "vkAllocateDescriptorSets"));
   std::array<VkDescriptorBufferInfo, kGraphBindings> buffers{};
   std::array<VkWriteDescriptorSet, kGraphBindings> writes{};
-  if (bindings.size() > writes.size()) throw std::invalid_argument("too many kernel bindings");
   // One shader module can retain descriptors for other specialization modes.
   for (uint32_t i = 0; i < buffers.size(); ++i) {
     buffers[i] = {unused_descriptor_.handle(), 0, unused_descriptor_.size()};
@@ -135,9 +174,6 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
     return graph_buffers_.try_emplace(handle, uint32_t(graph_buffers_.size()+1)).first->second;
   };
   if (indirect) {
-    if (!indirect->handle() || indirect_offset % 4 || indirect_offset > indirect->size() ||
-        indirect->size() - indirect_offset < sizeof(VkDispatchIndirectCommand))
-      throw std::invalid_argument("invalid dispatch arguments for " + name);
     dispatch.indirect = indirect->handle();
     dispatch.indirect_offset = indirect_offset;
     dispatch.uses.emplace_back(dispatch.indirect, false);
@@ -146,9 +182,6 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
     trace.buffers.push_back({trace.indirect_buffer, UINT32_MAX, indirect->size(), false});
   }
   for (const auto& [index, buffer, writes_buffer] : bindings) {
-    if (index >= buffers.size() || !buffer.handle() ||
-        buffer.size() > ctx_.properties().limits.maxStorageBufferRange)
-      throw std::invalid_argument("invalid storage buffer for " + name);
     buffers[index] = {buffer.handle(), 0, buffer.size()};
     dispatch.uses.emplace_back(buffer.handle(), writes_buffer);
     trace.buffers.push_back({buffer_id(buffer.handle()), index, buffer.size(), writes_buffer});
@@ -157,15 +190,18 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
   dispatches_.push_back(std::move(dispatch));
   graph_.dispatches.push_back(std::move(trace));
   measurements_.push_back({std::move(name), program.diagnostic, modeled_bytes});
+  return {};
 }
 
-void KernelBatch::record(uint32_t command_index, size_t count) {
-  if (!count || count > dispatches_.size()) throw std::logic_error("invalid kernel batch range");
+Status KernelBatch::record(uint32_t command_index, size_t count) {
+  if (!count || count > dispatches_.size()) return failure("invalid kernel batch range");
+  if (command_index >= commands_.size()) return failure("invalid command buffer index");
+  if (!commands_[command_index] || !queries_) return failure("uninitialized kernel batch");
   const bool profile_dispatches = command_index == 1;
   if (command_index == 0) graph_.commands.clear();
   auto command = commands_[command_index];
   const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-  check(vkBeginCommandBuffer(command, &bi), "vkBeginCommandBuffer");
+  ZERO_CHECK(check(vkBeginCommandBuffer(command, &bi), "vkBeginCommandBuffer"));
   const auto query_count = profile_dispatches ? uint32_t(count * 2) : 2u;
   vkCmdResetQueryPool(command, queries_, 0, query_count);
   VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr, kCompute, kStorageWrite,
@@ -246,8 +282,8 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
                             0, 1, &set, 0, nullptr);
     if (profile_dispatches || i == 0)
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i : 0);
-    if (indirect) pipeline->dispatch_indirect(command, indirect, indirect_offset);
-    else pipeline->dispatch(command, grid[0], grid[1], grid[2]);
+    if (indirect) ZERO_CHECK(pipeline->dispatch_indirect(command, indirect, indirect_offset));
+    else ZERO_CHECK(pipeline->dispatch(command, grid[0], grid[1], grid[2]));
     if (command_index == 0) graph_.commands.push_back({false,order[i]});
     if (profile_dispatches || i + 1 == count)
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i + 1 : 1);
@@ -257,41 +293,47 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
   barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
   vkCmdPipelineBarrier2(command, &dependency);
   trace_barrier("host readback");
-  check(vkEndCommandBuffer(command), "vkEndCommandBuffer");
+  ZERO_CHECK(check(vkEndCommandBuffer(command), "vkEndCommandBuffer"));
   if (command_index == 0) compute_barriers_ = barriers;
   recorded_[command_index] = true;
+  return {};
 }
 
-void KernelBatch::prepare(size_t tail_dispatches, bool carries_state) {
+Status KernelBatch::prepare(size_t tail_dispatches, bool carries_state) {
   if (recorded_[0] || recorded_[1] || recorded_[2])
-    throw std::logic_error("kernel batch already prepared");
+    return failure("kernel batch already prepared");
   carries_state_ = carries_state;
-  if (tail_dispatches >= dispatches_.size()) throw std::logic_error("invalid graph tail size");
-  if (!recorded_[0]) record(0, dispatches_.size());
+  if (tail_dispatches >= dispatches_.size()) return failure("invalid graph tail size");
+  if (!recorded_[0]) ZERO_CHECK(record(0, dispatches_.size()));
   if (tail_dispatches && !recorded_[2]) {
     prefix_count_ = dispatches_.size() - tail_dispatches;
-    record(2, prefix_count_);
+    ZERO_CHECK(record(2, prefix_count_));
   }
+  return {};
 }
 
-void KernelBatch::run_prefix(const std::function<void()>& on_submitted) {
-  if (!prefix_count_ || !recorded_[2]) throw std::logic_error("no kernel graph prefix");
-  ctx_.submit_and_wait(commands_[2], on_submitted);
+Status KernelBatch::run_prefix(const std::function<Status()>& on_submitted) {
+  if (!prefix_count_ || !recorded_[2]) return failure("no kernel graph prefix");
+  last_profiled_.reset();
+  ZERO_CHECK(ctx_.submit_and_wait(commands_[2], on_submitted));
   last_profiled_ = false;
+  return {};
 }
 
-void KernelBatch::run(bool profile_dispatches, const std::function<void()>& on_submitted) {
-  if (!recorded_[profile_dispatches]) record(profile_dispatches, dispatches_.size());
-  ctx_.submit_and_wait(commands_[profile_dispatches], on_submitted);
+Status KernelBatch::run(bool profile_dispatches, const std::function<Status()>& on_submitted) {
+  if (!recorded_[profile_dispatches]) ZERO_CHECK(record(profile_dispatches, dispatches_.size()));
+  last_profiled_.reset();
+  ZERO_CHECK(ctx_.submit_and_wait(commands_[profile_dispatches], on_submitted));
   last_profiled_ = profile_dispatches;
+  return {};
 }
 
-KernelBatch::Times KernelBatch::timings() const {
-  if (!last_profiled_.has_value()) throw std::logic_error("kernel batch has not run");
+Result<KernelBatch::Times> KernelBatch::timings() const {
+  if (!last_profiled_.has_value()) return failure("kernel batch has not run");
   std::vector<uint64_t> ticks(*last_profiled_ ? dispatches_.size() * 2 : 2);
-  check(vkGetQueryPoolResults(ctx_.device(), queries_, 0, ticks.size(),
+  ZERO_CHECK(check(vkGetQueryPoolResults(ctx_.device(), queries_, 0, ticks.size(),
                             ticks.size() * sizeof(uint64_t), ticks.data(), sizeof(uint64_t),
-                            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "vkGetQueryPoolResults");
+                            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "vkGetQueryPoolResults"));
   const uint32_t bits = ctx_.timestamp_valid_bits();
   const uint64_t mask = bits == 64 ? UINT64_MAX : (uint64_t{1} << bits) - 1;
   const double scale = ctx_.properties().limits.timestampPeriod * 1e-6;
@@ -310,10 +352,10 @@ KernelBatch::Times KernelBatch::timings() const {
   return result;
 }
 
-KernelProfile KernelBatch::profile() const {
+Result<KernelProfile> KernelBatch::profile() const {
   if (!last_profiled_.has_value() || !*last_profiled_)
-    throw std::logic_error("kernel batch was not run with dispatch profiling");
-  const auto times = timings();
+    return failure("kernel batch was not run with dispatch profiling");
+  ZERO_ASSIGN(times, timings());
   KernelProfile result;
   result.total_ms = times.total_ms;
   result.entries.reserve(measurements_.size());
@@ -324,13 +366,13 @@ KernelProfile KernelBatch::profile() const {
   return result;
 }
 
-Buffer kernel_buffer(VkDeviceContext& ctx, size_t bytes) {
-  if (!bytes) throw std::invalid_argument("kernel storage buffer size must be nonzero");
-  return Buffer(ctx, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+Result<Buffer> kernel_buffer(VkDeviceContext& ctx, size_t bytes) {
+  if (!bytes) return failure("kernel storage buffer size must be nonzero");
+  return Buffer::create(ctx, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 }
 
-float kernel_max_error(std::span<const float> actual, std::span<const float> expected) {
-  if (actual.size() != expected.size()) throw std::invalid_argument("kernel accuracy shape mismatch");
+Result<float> kernel_max_error(std::span<const float> actual, std::span<const float> expected) {
+  if (actual.size() != expected.size()) return failure("kernel accuracy shape mismatch");
   float error = 0;
   for (size_t i = 0; i < actual.size(); ++i) {
     if (!std::isfinite(actual[i]) || !std::isfinite(expected[i]))
@@ -340,9 +382,10 @@ float kernel_max_error(std::span<const float> actual, std::span<const float> exp
   return error;
 }
 
-void require_kernel_accuracy(std::string_view name, float error, float limit) {
+Status require_kernel_accuracy(std::string_view name, float error, float limit) {
   if (!(error < limit))
-    throw std::runtime_error(std::string(name) + " max_abs_err=" + std::to_string(error) +
-                             " exceeded " + std::to_string(limit));
+    return failure(std::string(name) + " max_abs_err=" + std::to_string(error) +
+                             " exceeded " + std::to_string(limit), ErrorCode::validation);
+  return {};
 }
 }

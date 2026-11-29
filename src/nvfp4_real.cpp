@@ -11,7 +11,6 @@
 #include <iomanip>
 #include <iostream>
 #include <numeric>
-#include <stdexcept>
 #include <vector>
 
 namespace zero {
@@ -19,15 +18,15 @@ namespace {
 constexpr uint32_t kHidden = 2304, kIntermediate = 1152, kExperts = 128, kTop = 8;
 constexpr std::array kPhaseNames{"route", "gate_up", "down"};
 
-const GgufTensor& tensor(const GgufFile& file, const std::string& name, GgufType type,
+Result<const GgufTensor*> tensor(const GgufFile& file, const std::string& name, GgufType type,
                          const std::vector<uint64_t>& shape) {
   for (const auto& entry : file.tensors()) {
     if (entry.name != name) continue;
     if (entry.type != type || entry.shape != shape)
-      throw std::runtime_error("unexpected GGUF tensor type or shape: " + name);
-    return entry;
+      return failure("unexpected GGUF tensor type or shape: " + name, ErrorCode::validation);
+    return &entry;
   }
-  throw std::runtime_error("missing GGUF tensor: " + name);
+  return failure("missing GGUF tensor: " + name, ErrorCode::validation);
 }
 
 float dot_nvfp4(std::span<const uint8_t> weights, uint32_t row, std::span<const float> x) {
@@ -92,14 +91,14 @@ Reference real_reference(const Nvfp4GpuInputs& input, uint32_t batch) {
   return result;
 }
 
-bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_t layer,
+Status validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_t layer,
               bool report = true) {
   float error = 0.0f, peak = 0.0f;
   double norm = 0.0, squared_error = 0.0;
   for (size_t i = 0; i < reference.output.size(); ++i) {
     const float actual = gpu.output()[i], expected = reference.output[i];
     if (!std::isfinite(actual) || !std::isfinite(expected))
-      throw std::runtime_error("nonfinite GPU or CPU output at index " + std::to_string(i));
+      return failure("nonfinite GPU or CPU output at index " + std::to_string(i), ErrorCode::validation);
     const double delta = double(actual) - expected;
     error = std::max(error, float(std::abs(delta)));
     norm += double(expected) * expected;
@@ -116,33 +115,39 @@ bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_
     std::cout << "accuracy layer=" << layer << " max_abs_err=" << std::scientific << error
               << " relative_l2=" << relative_l2 << " actual_peak=" << peak
               << " routes_match=" << routes << '\n';
-  return passed;
+  if (!passed) return failure("NVFP4 output accuracy validation failed", ErrorCode::validation);
+  return {};
 }
 } // namespace
 
-int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
+Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx, bool timing,
                    uint32_t requested_grid, bool phased, uint32_t batch,
                    Nvfp4RoutingFixture fixture, Nvfp4CacheMode cache) {
   constexpr uint32_t kProjectedLayers = 48;
   const bool shared = fixture == Nvfp4RoutingFixture::shared;
   if (batch != 4 && (!phased || (batch != 6 && batch != 8)))
-    throw std::invalid_argument("real NVFP4 supports batch 4 and phase-split batches 6 and 8");
+    return failure("real NVFP4 supports batch 4 and phase-split batches 6 and 8");
   if (phased && requested_grid)
-    throw std::invalid_argument("--grid-workgroups requires single-dispatch execution");
+    return failure("--grid-workgroups requires single-dispatch execution");
   if (shared && !phased)
-    throw std::invalid_argument("shared-expert fixture requires phase-split execution");
-  const auto model = GgufFile::open(path, false);
+    return failure("shared-expert fixture requires phase-split execution");
+  ZERO_ASSIGN(model, GgufFile::open(path, false));
   const std::string prefix = "blk." + std::to_string(layer) + ".";
-  const auto raw = [&](const std::string& name, GgufType type, const std::vector<uint64_t>& shape) {
-    const auto& entry = tensor(model, prefix + name, type, shape);
-    return std::span(model.data() + entry.byte_offset, entry.byte_size);
+  const auto raw = [&](const std::string& name, GgufType type, const std::vector<uint64_t>& shape) -> Result<std::span<const uint8_t>> {
+    ZERO_ASSIGN(entry, tensor(model, prefix + name, type, shape));
+    if (entry->byte_offset > model.mapped_size() ||
+        entry->byte_size > model.mapped_size() - entry->byte_offset)
+      return failure("GGUF tensor is outside the mapped file", ErrorCode::io);
+    return std::span(model.data() + entry->byte_offset, entry->byte_size);
   };
-  const auto f32 = [&](const std::string& name, const std::vector<uint64_t>& shape) {
-    const auto bytes = raw(name, GgufType::F32, shape);
+  const auto f32 = [&](const std::string& name, const std::vector<uint64_t>& shape) -> Result<std::span<const float>> {
+    ZERO_ASSIGN(bytes, raw(name, GgufType::F32, shape));
+    if (reinterpret_cast<uintptr_t>(bytes.data()) % alignof(float) || bytes.size() % sizeof(float))
+      return failure("GGUF F32 tensor is not aligned", ErrorCode::io);
     return std::span(reinterpret_cast<const float*>(bytes.data()), bytes.size_bytes() / sizeof(float));
   };
   std::vector<float> x(batch * kHidden), router(kExperts * kHidden);
-  const auto router_raw = f32("ffn_gate_inp.weight", {kHidden, kExperts});
+  ZERO_ASSIGN(router_raw, f32("ffn_gate_inp.weight", {kHidden, kExperts}));
   // Preserve the real-weight harness convention: convert to [expert][channel].
   for (uint32_t k = 0; k < kHidden; ++k)
     for (uint32_t e = 0; e < kExperts; ++e) router[e * kHidden + k] = router_raw[k * kExperts + e];
@@ -166,13 +171,13 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
       }
     }
   }
-  const Nvfp4GpuInputs inputs{
-    x, f32("ffn_norm.weight", {kHidden}), router,
-    f32("ffn_gate_up_exps.scale", {kExperts}), f32("ffn_down_exps.scale", {kExperts}),
-    raw("ffn_gate_up_exps.weight", GgufType::NVFP4, {kHidden, 2 * kIntermediate, kExperts}),
-    raw("ffn_down_exps.weight", GgufType::NVFP4, {kIntermediate, kHidden, kExperts}), true
-  };
-  Nvfp4Gpu gpu({batch, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing, phased, cache);
+  ZERO_ASSIGN(norm, f32("ffn_norm.weight", {kHidden}));
+  ZERO_ASSIGN(gate_scale, f32("ffn_gate_up_exps.scale", {kExperts}));
+  ZERO_ASSIGN(down_scale, f32("ffn_down_exps.scale", {kExperts}));
+  ZERO_ASSIGN(gate_up, raw("ffn_gate_up_exps.weight", GgufType::NVFP4, {kHidden, 2 * kIntermediate, kExperts}));
+  ZERO_ASSIGN(down, raw("ffn_down_exps.weight", GgufType::NVFP4, {kIntermediate, kHidden, kExperts}));
+  const Nvfp4GpuInputs inputs{x, norm, router, gate_scale, down_scale, gate_up, down, true};
+  ZERO_ASSIGN(gpu, Nvfp4Gpu::create({batch, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing, phased, cache));
   std::cout << "real_model layer=" << layer << " routing_fixture=" << (shared ? "shared" : "spread")
             << " l2=" << (cache == Nvfp4CacheMode::warm ? "warm" : "cold")
             << " format=NVFP4 kernel="
@@ -187,42 +192,43 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
             << '\n';
   uint32_t grid = 0;
   if (phased) {
-    gpu.phase_diagnostics();
+    ZERO_CHECK(gpu.phase_diagnostics());
   } else {
-    const auto diag = gpu.diagnostics();
+    ZERO_ASSIGN(diag, gpu.diagnostics());
     std::cout << "pipeline subgroup=" << diag.subgroup_size << " registers=" << diag.registers
               << " spills=" << diag.spills << " fills=" << diag.fills << " slm_bytes=" << diag.slm_bytes
               << " stats_available=" << diag.available << std::endl;
-    if (xmx) require_xmx_diagnostics(diag, gpu.uses_xmx_int8());
+    if (xmx) ZERO_CHECK(require_xmx_diagnostics(diag, gpu.uses_xmx_int8()));
     const uint32_t grid_limit = xmx ? xmx_grid_limit(diag.slm_bytes) : 24u;
     grid = requested_grid ? requested_grid : grid_limit;
-    if (grid < 2 || grid > grid_limit) throw std::invalid_argument("real NVFP4 grid exceeds supported bounds");
+    if (grid < 2 || grid > grid_limit) return failure("real NVFP4 grid exceeds supported bounds");
     if (xmx) std::cout << "rounded_slm_bytes=" << std::bit_ceil(std::max(1024u, diag.slm_bytes))
                        << " grid_limit=" << grid_limit << '\n';
   }
   const Reference expected = real_reference(inputs, batch);
   const uint32_t shared_experts = batch + 10u;
   if (shared && expected.unique != shared_experts)
-    throw std::runtime_error("shared-expert fixture expected U=" + std::to_string(shared_experts) +
-                             ", got U=" + std::to_string(expected.unique));
-  gpu.dispatch(phased ? 0u : 2u);
-  if (xmx && !validate(gpu, expected, true, layer)) return 1;
-  if (!timing) return 0;
+    return failure("shared-expert fixture expected U=" + std::to_string(shared_experts) +
+                             ", got U=" + std::to_string(expected.unique), ErrorCode::validation);
+  ZERO_CHECK(gpu.dispatch(phased ? 0u : 2u));
+  if (xmx) ZERO_CHECK(validate(gpu, expected, true, layer));
+  if (!timing) return {};
   if (!phased)
-    for (uint32_t i = 1; i < 100; ++i) gpu.dispatch(2);
-  for (uint32_t i = 0; i < 5; ++i) gpu.dispatch(grid);
-  if (xmx && !validate(gpu, expected, true, layer)) return 1;
+    for (uint32_t i = 1; i < 100; ++i) ZERO_CHECK(gpu.dispatch(2));
+  for (uint32_t i = 0; i < 5; ++i) ZERO_CHECK(gpu.dispatch(grid));
+  if (xmx) ZERO_CHECK(validate(gpu, expected, true, layer));
   std::array<double, 30> times;
   std::array<std::array<double, times.size()>, kPhaseNames.size()> phase_times{};
   for (size_t run = 0; run < times.size(); ++run) {
-    times[run] = gpu.dispatch(grid);
+    ZERO_ASSIGN(elapsed, gpu.dispatch(grid));
+    times[run] = elapsed;
     if (phased) {
       const auto sample = gpu.phase_ms();
       for (size_t phase = 0; phase < sample.size(); ++phase) phase_times[phase][run] = sample[phase];
     }
-    if (xmx && !validate(gpu, expected, true, layer, false)) return 1;
+    if (xmx) ZERO_CHECK(validate(gpu, expected, true, layer, false));
   }
-  if (!validate(gpu, expected, xmx, layer)) return 1;
+  ZERO_CHECK(validate(gpu, expected, xmx, layer));
   std::sort(times.begin(), times.end());
   const double median = times[14];
   const double projected_ms = kProjectedLayers * median;
@@ -257,7 +263,7 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
       auto& samples = phase_times[phase];
       std::sort(samples.begin(), samples.end());
       const double ms = samples[14];
-      if (!(ms > 0.0)) throw std::runtime_error("phase timestamp interval is zero");
+      if (!(ms > 0.0)) return failure("phase timestamp interval is zero", ErrorCode::validation);
       std::cout << "phase=" << kPhaseNames[phase] << " min_ms=" << samples.front()
                 << " median_ms=" << ms << " p95_ms=" << samples[27]
                 << " modeled_unique_GBps=" << unique_bytes[phase] / ms / 1e6;
@@ -267,6 +273,15 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
       std::cout << '\n';
     }
   }
-  return 0;
+  return {};
+}
+
+int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
+                   uint32_t requested_grid, bool phased, uint32_t batch,
+                   Nvfp4RoutingFixture fixture, Nvfp4CacheMode cache) {
+  const auto result = run_real_nvfp4_checked(path, layer, xmx, timing, requested_grid, phased, batch, fixture, cache);
+  if (result) return 0;
+  std::cerr << "real_nvfp4: " << result.error().message << '\n';
+  return 1;
 }
 } // namespace zero

@@ -1,4 +1,5 @@
 #pragma once
+#include "status.hpp"
 
 #include <cstdint>
 #include <cstddef>
@@ -18,8 +19,8 @@ struct SpeculativeRound {
 
 // The two caches contain the same committed prefix. pending is the last
 // emitted token and has not been consumed by either cache yet.
-SpeculativeRound speculate(ModelRunner&, uint32_t pending, uint32_t draft_tokens,
+[[nodiscard]] Result<SpeculativeRound> speculate(ModelRunner&, uint32_t pending, uint32_t draft_tokens,
                            size_t vocab, std::optional<double> top_p, std::mt19937_64&);
-SpeculativeRound verify_ngram(ModelRunner&, uint32_t pending, std::span<const uint32_t> proposals,
+[[nodiscard]] Result<SpeculativeRound> verify_ngram(ModelRunner&, uint32_t pending, std::span<const uint32_t> proposals,
                               size_t vocab, std::optional<double> top_p, std::mt19937_64&);
 }

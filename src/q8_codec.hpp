@@ -1,4 +1,5 @@
 #pragma once
+#include "status.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,11 +14,11 @@ struct Q8PackedRows {
 };
 
 // Pack complete 34-byte blocks. Scale pairs can span row boundaries.
-Q8PackedRows pack_q8_rows(std::span<const uint8_t> raw);
+[[nodiscard]] Result<Q8PackedRows> pack_q8_rows(std::span<const uint8_t> raw);
 
 // Row widths are multiples of 32. Decode and dot spans describe one exact row.
-std::size_t q8_row_bytes(uint32_t k);
-void q8_decode_row(std::span<const uint8_t> raw, std::span<float> output);
-float q8_dot_row(std::span<const uint8_t> raw, std::span<const float> input);
+[[nodiscard]] Result<std::size_t> q8_row_bytes(uint32_t k);
+[[nodiscard]] Status q8_decode_row(std::span<const uint8_t> raw, std::span<float> output);
+[[nodiscard]] Result<float> q8_dot_row(std::span<const uint8_t> raw, std::span<const float> input);
 
 } // namespace zero

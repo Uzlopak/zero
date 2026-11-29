@@ -1,4 +1,5 @@
 #pragma once
+#include "status.hpp"
 
 #include <cstdint>
 #include <span>
@@ -9,7 +10,7 @@ namespace zero {
 // State is [taps-1][channels], oldest first, with separate input and output.
 // Optional dynamic taps are [m][dynamic_heads][taps], current input first.
 // Each head covers a contiguous group of channels.
-void shortconv_reference(uint32_t m, uint32_t channels, uint32_t taps,
+[[nodiscard]] Status shortconv_reference(uint32_t m, uint32_t channels, uint32_t taps,
     std::span<const float> x, std::span<const float> weights,
     std::span<const float> state, std::span<float> out,
     std::span<float> next_state, uint32_t dynamic_heads = 0,
@@ -23,7 +24,7 @@ void shortconv_reference(uint32_t m, uint32_t channels, uint32_t taps,
 // Sink: [m][q_heads], a logit with zero value (-infinity disables it).
 // Supply Q/K/V and relative features after the graph's clipping, RMSNorm,
 // and log position scaling where applicable.
-void gqa_reference(uint32_t m, uint32_t d, uint32_t q_heads,
+[[nodiscard]] Status gqa_reference(uint32_t m, uint32_t d, uint32_t q_heads,
     uint32_t kv_heads, uint32_t past, uint32_t capacity, uint32_t window,
     uint32_t relative_width, uint32_t relative_extent,
     std::span<const float> q, std::span<const float> k,
@@ -34,7 +35,7 @@ void gqa_reference(uint32_t m, uint32_t d, uint32_t q_heads,
 
 // Append current K/V after attention has read the prior ring. If m exceeds
 // capacity, only the latest capacity rows survive. A zero-capacity ring is empty.
-void kv_append_reference(uint32_t m, uint32_t d, uint32_t kv_heads,
+[[nodiscard]] Status kv_append_reference(uint32_t m, uint32_t d, uint32_t kv_heads,
     uint32_t past, uint32_t capacity, std::span<const float> k,
     std::span<const float> v, std::span<float> cache_k,
     std::span<float> cache_v);

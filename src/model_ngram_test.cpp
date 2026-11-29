@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "model_ngram.hpp"
 
 #include <algorithm>
@@ -5,14 +6,13 @@
 #include <initializer_list>
 #include <iostream>
 #include <limits>
-#include <stdexcept>
 #include <vector>
 
 namespace zero {
 namespace {
 
 void check(bool ok, const char* message) {
-  if (!ok) throw std::runtime_error(message);
+  if (!ok) test_require(false, message);
 }
 
 void check_tokens(std::span<const uint32_t> actual, std::initializer_list<uint32_t> expected,
@@ -136,17 +136,12 @@ void test_stream() {
 } // namespace
 
 bool run_model_ngram_tests() {
-  try {
-    test_bounds();
-    test_match_priority();
-    test_overlap();
-    test_full_token_keys();
-    test_stream();
-    return true;
-  } catch (const std::exception& error) {
-    std::cerr << "model n-gram test: " << error.what() << '\n';
-    return false;
-  }
+  test_bounds();
+  test_match_priority();
+  test_overlap();
+  test_full_token_keys();
+  test_stream();
+  return true;
 }
 
 } // namespace zero

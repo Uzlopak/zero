@@ -1,10 +1,10 @@
+#include "test_support.hpp"
 #include "model_gpu.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "specialization_ids.hpp"
 #include <cmath>
 #include <cstring>
 #include <iostream>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -13,13 +13,13 @@ constexpr float sentinel = -713.25f;
 Buffer fixture(VkDeviceContext& ctx, size_t count, uint32_t seed) {
   std::vector<float> x(count);
   for (size_t i = 0; i < count; ++i) x[i] = (int((i*17+seed)%53)-26)*0.015625f;
-  return kernel_upload<float>(ctx,x);
+  return test_value(kernel_upload<float>(ctx,x));
 }
 Buffer blank(VkDeviceContext& ctx, size_t count) {
-  return kernel_upload<float>(ctx,std::vector<float>(count,sentinel));
+  return test_value(kernel_upload<float>(ctx,std::vector<float>(count,sentinel)));
 }
 void exact(const Buffer& a, const Buffer& b, size_t count, const char* what) {
-  if (std::memcmp(a.mapped(),b.mapped(),count*sizeof(float))) throw std::runtime_error(what);
+  if (std::memcmp(a.mapped(),b.mapped(),count*sizeof(float))) test_require(false, what);
 }
 // Scalar FP64 reference uses bounded causal distances and direct ring modulo;
 // it shares neither vec4/subgroup products nor the shader's chunk softmax tree.
@@ -72,37 +72,37 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
   auto fk = fixture(ctx,ring+guards,8), fv = fixture(ctx,ring+guards,9);
   auto expected = blank(ctx,n+guards), merged = blank(ctx,n+guards), actual = blank(ctx,n+guards);
   auto scratch = blank(ctx,partials+guards), fscratch = blank(ctx,partials+guards);
-  auto step = kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u});
-  auto params = kernel_upload<uint32_t>(ctx,std::array{0u,capacity,window,rel,extent,chunks});
-  KernelBatch old(ctx), candidate(ctx), production(ctx);
-  old.add("old chunks","shortconv_gqa",{1,width,heads,kv,13},{kv,1,chunks},
-      {{0,q},{1,k},{2,v},{4,ck},{5,cv},{6,relative},{7,bias},{9,scratch,true},{10,step},{11,params}});
-  old.add("old merge","shortconv_gqa",{1,width,heads,kv,14},{heads,1,1},
-      {{3,gated ? merged : expected,true},{8,sink},{9,scratch},{10,step},{11,params}});
-  old.add("old append","shortconv_gqa",{1,width,heads,kv,12},{kv,1,1},
-      {{1,k},{2,v},{4,ck,true},{5,cv,true},{10,step},{11,params}});
-  if (gated) old.add("old gate","block_ops",{1,n,1,1,2},{heads,1,1},
-      {{0,merged},{1,gate},{3,expected,true}});
-  candidate.add("fused decode","fused_gqa_decode",{1,width,heads,kv,gated?1u:0u},{kv,1,1},
+  auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u}));
+  auto params = test_value(kernel_upload<uint32_t>(ctx,std::array{0u,capacity,window,rel,extent,chunks}));
+  auto old = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx)), production = test_value(KernelBatch::create(ctx));
+  test_ok(old.add("old chunks","shortconv_gqa",{1,width,heads,kv,13},{kv,1,chunks},
+      {{0,q},{1,k},{2,v},{4,ck},{5,cv},{6,relative},{7,bias},{9,scratch,true},{10,step},{11,params}}));
+  test_ok(old.add("old merge","shortconv_gqa",{1,width,heads,kv,14},{heads,1,1},
+      {{3,gated ? merged : expected,true},{8,sink},{9,scratch},{10,step},{11,params}}));
+  test_ok(old.add("old append","shortconv_gqa",{1,width,heads,kv,12},{kv,1,1},
+      {{1,k},{2,v},{4,ck,true},{5,cv,true},{10,step},{11,params}}));
+  if (gated) test_ok(old.add("old gate","block_ops",{1,n,1,1,2},{heads,1,1},
+      {{0,merged},{1,gate},{3,expected,true}}));
+  test_ok(candidate.add("fused decode","fused_gqa_decode",{1,width,heads,kv,gated?1u:0u},{kv,1,1},
       {{0,q},{1,k},{2,v},{3,actual,true},{4,fk,true},{5,fv,true},{6,relative},{7,bias},
-       {8,sink},{9,fscratch,true},{10,step},{11,params},{12,gate}});
+       {8,sink},{9,fscratch,true},{10,step},{11,params},{12,gate}}));
   auto file = model_runner_test::open_fixture();
-  ModelConfig cfg(file);
+  auto cfg = test_value(ModelConfig::create(file));
   cfg.relative = rel; cfg.extent = extent; cfg.attention[0] = {heads,kv,width,false};
-  ModelState state(ctx,cfg,0,capacity);
+  auto state = test_value(ModelState::create(ctx,cfg,0,capacity));
   std::copy_n(ck.data<float>(),ring,state.keys.data<float>());
   std::copy_n(cv.data<float>(),ring,state.values.data<float>());
   std::copy_n(params.data<uint32_t>(),6,state.position.data<uint32_t>());
-  ModelGpu gpu(ctx,production,cfg,step,1);
-  const auto& result = gpu.attention(q,k,v,relative,bias,sink,state,0,gated?&gate:nullptr);
-  production.prepare();
+  auto gpu = test_value(ModelGpu::create(ctx,production,cfg,step,1));
+  const auto& result = (*test_value(gpu.attention(q,k,v,relative,bias,sink,state,0,gated?&gate:nullptr)));
+  test_ok(production.prepare());
   if (production.measurements().size() != 1 ||
-      production.recorded_graph().dispatches.front().grid != std::array{kv,1u,1u})
-    throw std::runtime_error("M1 grouped GQA must record one dispatch per KV-head grid");
+      (*test_value(production.recorded_graph())).dispatches.front().grid != std::array{kv,1u,1u})
+    test_require(false, "M1 grouped GQA must record one dispatch per KV-head grid");
   const auto& diag = candidate.measurements().front().diagnostics;
   if (!diag.register_spill_stats || diag.subgroup_size != 16 || !diag.registers || diag.registers > 64 ||
       diag.spills || diag.fills || !diag.workgroup_memory_stats || diag.slm_bytes > 32768)
-    throw std::runtime_error("decode GQA exceeds SIMD16/GRF/spill/SLM budget");
+    test_require(false, "decode GQA exceeds SIMD16/GRF/spill/SLM budget");
   std::vector<uint32_t> positions{0,1,62,63,64,126,127,128,510,511,512,1022,1023};
   if (capacity > 1024 && window == 0) positions.insert(positions.end(),{1024,2047,2048});
   positions.insert(positions.end(),{capacity-1,capacity+2,capacity+3,capacity+2});
@@ -116,7 +116,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
     for (const auto* buffer : {&expected,&merged,&actual}) std::fill_n(buffer->data<float>(),n+guards,sentinel);
     std::fill_n(scratch.data<float>(),partials+guards,sentinel);
     std::fill_n(fscratch.data<float>(),partials+guards,sentinel);
-    old.run(); candidate.run(); production.run(); // Only under an orchestrator GPU lease.
+    test_ok(old.run()); test_ok(candidate.run()); test_ok(production.run()); // Only under an orchestrator GPU lease.
     exact(actual,expected,n+guards,"decode GQA differs from old merge/gate or wrote output guard");
     exact(fscratch,scratch,partials+guards,"decode GQA changed chunk partials or scratch guard");
     exact(fk,ck,ring+guards,"decode GQA changed key ring/guard");
@@ -124,17 +124,17 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
     exact(result,expected,n,"production decode output differs");
     exact(state.keys,ck,ring,"production key ring differs"); exact(state.values,cv,ring,"production value ring differs");
     if (std::memcmp(fk.mapped(),cpu_k.data(),fk.size()) || std::memcmp(fv.mapped(),cpu_v.data(),fv.size()))
-      throw std::runtime_error("decode GQA disagrees with CPU cache append");
-    require_kernel_accuracy("decode GQA independent FP64",kernel_max_error({actual.data<float>(),n},cpu),2e-6f);
+      test_require(false, "decode GQA disagrees with CPU cache append");
+    test_ok(require_kernel_accuracy("decode GQA independent FP64",test_value(kernel_max_error({actual.data<float>(),n},cpu)),2e-6f));
   }
   step.data<uint32_t>()[1] = 0;
   std::fill_n(actual.data<float>(),n+guards,sentinel);
   std::fill_n(result.data<float>(),n,sentinel);
-  candidate.run(); production.run();
+  test_ok(candidate.run()); test_ok(production.run());
   for (uint32_t i = 0; i < n+guards; ++i)
-    if (actual.data<float>()[i] != sentinel) throw std::runtime_error("inactive decode wrote output/guard");
+    if (actual.data<float>()[i] != sentinel) test_require(false, "inactive decode wrote output/guard");
   for (uint32_t i = 0; i < n; ++i)
-    if (result.data<float>()[i] != sentinel) throw std::runtime_error("inactive production decode wrote output");
+    if (result.data<float>()[i] != sentinel) test_require(false, "inactive production decode wrote output");
   exact(fk,ck,ring+guards,"inactive decode changed key ring"); exact(fv,cv,ring+guards,"inactive decode changed value ring");
   exact(fscratch,scratch,partials+guards,"inactive decode changed scratch");
   exact(state.keys,ck,ring,"inactive production key ring changed"); exact(state.values,cv,ring,"inactive production value ring changed");
@@ -142,7 +142,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
 }
 }
 bool run_fused_gqa_decode_tests() {
-  VkDeviceContext ctx;
+  auto ctx = test_value(VkDeviceContext::create());
   uint32_t registers = 0;
   for (bool gated : {false,true}) for (uint32_t kv : {1u,2u}) {
     registers = std::max(registers,check_case(ctx,1024,0,kv,gated));

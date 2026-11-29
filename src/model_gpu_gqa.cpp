@@ -1,12 +1,12 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
-#include <stdexcept>
 
 namespace zero {
-const Buffer& ModelGpu::attention_decode(const Buffer& q, const Buffer& k, const Buffer& v,
+Result<const Buffer*> ModelGpu::attention_decode(const Buffer& q, const Buffer& k, const Buffer& v,
     const Buffer& relative, const Buffer& bias, const Buffer& sink, ModelState& state,
     uint32_t physical, const Buffer* gate) {
-  const auto& a = c_.attention.at(physical);
+  if (physical >= c_.attention.size()) return failure("invalid grouped decode GQA physical layer");
+  const auto& a = c_.attention[physical];
   const auto& limits = ctx_.properties().limits;
   constexpr uint32_t width = INKLING_GQA_HEAD_WIDTH, stride = INKLING_GQA_PARTIAL_STRIDE;
   constexpr uint32_t slm = INKLING_GQA_GROUP_HEADS*(width/4)*16 +
@@ -16,10 +16,10 @@ const Buffer& ModelGpu::attention_decode(const Buffer& q, const Buffer& k, const
       a.kv_heads > limits.maxComputeWorkGroupCount[0] ||
       limits.maxComputeWorkGroupInvocations < 1024 || limits.maxComputeWorkGroupSize[0] < 1024 ||
       limits.maxComputeSharedMemorySize < slm)
-    throw std::invalid_argument("invalid grouped decode GQA dimensions or device limits");
+    return failure("invalid grouped decode GQA dimensions or device limits");
   const auto& params = state.position;
   if (!params.handle() || !params.mapped() || params.size() < 6*sizeof(uint32_t))
-    throw std::invalid_argument("invalid grouped decode GQA parameters");
+    return failure("invalid grouped decode GQA parameters");
   const auto* p = params.data<uint32_t>();
   const uint32_t capacity = p[1], window = p[2], rw = p[3], extent = p[4], chunks = p[5];
   const uint64_t count = window ? std::min(capacity,window) : capacity;
@@ -27,7 +27,7 @@ const Buffer& ModelGpu::attention_decode(const Buffer& q, const Buffer& k, const
   const uint64_t range = limits.maxStorageBufferRange, max_floats = range/sizeof(float);
   if (!capacity || !chunks || chunks < (count+INKLING_GQA_CHUNK-1)/INKLING_GQA_CHUNK ||
       capacity > max_floats/kv_width || uint64_t(a.heads)*chunks > max_floats/stride)
-    throw std::invalid_argument("invalid grouped decode GQA ring or chunk stride");
+    return failure("invalid grouped decode GQA ring or chunk stride");
   const auto valid = [&](const Buffer& b, uint64_t values) {
     return b.handle() && b.size() <= range && values <= max_floats && b.size()/sizeof(float) >= values;
   };
@@ -35,16 +35,18 @@ const Buffer& ModelGpu::attention_decode(const Buffer& q, const Buffer& k, const
       !valid(relative,uint64_t(a.heads)*rw) || !valid(bias,uint64_t(rw)*extent) ||
       !valid(state.keys,uint64_t(capacity)*kv_width) || !valid(state.values,uint64_t(capacity)*kv_width) ||
       (gate && !valid(*gate,q_width)) || step_.size() < 2*sizeof(uint32_t))
-    throw std::invalid_argument("invalid grouped decode GQA buffer sizes");
-  const auto& y = allocate(q_width);
+    return failure("invalid grouped decode GQA buffer sizes");
+  ZERO_ASSIGN(y_buffer, allocate(q_width));
+  const auto& y = *y_buffer;
   // Preserve the old 130-float per-query/per-chunk SSBO layout and its fixed
   // parameter stride. Each KV-head workgroup owns all three query-head slices.
-  const auto& scratch = allocate(uint64_t(a.heads)*chunks*stride);
+  ZERO_ASSIGN(scratch_buffer, allocate(uint64_t(a.heads)*chunks*stride));
+  const auto& scratch = *scratch_buffer;
   // These five fields map through src/specialization_ids.hpp in vk_pipeline.cpp.
   // Mark both caches and scratch writable so KernelBatch retains surrounding hazards.
-  batch_.add("gqa_decode","fused_gqa_decode",{1,width,a.heads,a.kv_heads,gate?1u:0u},{a.kv_heads,1,1},
+  ZERO_CHECK(batch_.add("gqa_decode","fused_gqa_decode",{1,width,a.heads,a.kv_heads,gate?1u:0u},{a.kv_heads,1,1},
       {{0,q},{1,k},{2,v},{3,y,true},{4,state.keys,true},{5,state.values,true},{6,relative},{7,bias},
-       {8,sink},{9,scratch,true},{10,step_},{11,params},{12,gate?*gate:sink}});
-  return y;
+       {8,sink},{9,scratch,true},{10,step_},{11,params},{12,gate?*gate:sink}}));
+  return &y;
 }
 }

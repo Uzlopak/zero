@@ -5,7 +5,6 @@
 
 #include <cmath>
 #include <optional>
-#include <stdexcept>
 
 namespace zero {
 namespace {
@@ -20,7 +19,8 @@ static_assert(sizeof(ModelStep) == 16 + 2 * INKLING_EXPERT_PREFILL_BATCH * sizeo
 struct ModelRunner::Impl {
   using Bank = std::vector<const Buffer*>;
 
-  VkDeviceContext context{false};
+  std::unique_ptr<VkDeviceContext> context_owner;
+  VkDeviceContext& context;
   ModelConfig config;
   ModelWeights weights;
   ModelMoeSpec moe_spec;
@@ -33,17 +33,26 @@ struct ModelRunner::Impl {
     std::vector<ModelState>& states;
     std::vector<ModelMoeScratch> scratch;
     KernelBatch batch;
-    ModelGpu gpu;
+    std::optional<ModelGpu> gpu;
     const Buffer* logits = nullptr;
-    Graph(VkDeviceContext& ctx, const ModelConfig& config, ModelMoeSpec moe,
-          const Buffer& step, uint32_t batch_width, std::vector<ModelState>& graph_states,
-          bool is_draft = false, bool row_logits = false)
-        : width(batch_width), passes(is_draft ? 1 : config.passes),
-          top(moe.top), draft(is_draft),
-          all_logits(row_logits), states(graph_states), batch(ctx,64 * states.size() + 16),
-          gpu(ctx,batch,config,step,width,row_logits) {
-      scratch.reserve(states.size());
-      for (size_t i = 0; i < states.size(); ++i) scratch.emplace_back(ctx,moe,width);
+    Graph(KernelBatch value,const ModelConfig& config,ModelMoeSpec moe,uint32_t batch_width,
+          std::vector<ModelState>& graph_states,bool is_draft,bool row_logits)
+        : width(batch_width),passes(is_draft?1:config.passes),top(moe.top),draft(is_draft),
+          all_logits(row_logits),states(graph_states),batch(std::move(value)) {}
+    static Result<std::unique_ptr<Graph>> create(VkDeviceContext& ctx,const ModelConfig& config,
+        ModelMoeSpec moe,const Buffer& step,uint32_t width,std::vector<ModelState>& states,
+        bool draft=false,bool all_logits=false) {
+      ZERO_ASSIGN(batch,KernelBatch::create(ctx,64*states.size()+16));
+      auto graph=std::make_unique<Graph>(std::move(batch),config,moe,width,states,draft,all_logits);
+      // Place the graph before creating objects that borrow its batch address.
+      ZERO_ASSIGN(gpu,ModelGpu::create(ctx,graph->batch,config,step,width,all_logits));
+      graph->gpu.emplace(std::move(gpu));
+      graph->scratch.reserve(states.size());
+      for (size_t i=0;i<states.size();++i) {
+        ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width));
+        graph->scratch.push_back(std::move(scratch));
+      }
+      return graph;
     }
   };
   Buffer step, route_error, target_ids, draft_ids;
@@ -52,46 +61,43 @@ struct ModelRunner::Impl {
   size_t greedy_count = 0;
   uint32_t greedy_vocab;
   uint32_t target_greedy_row = 0, draft_greedy_row = 0;
-  std::function<void()> submit_callback;
+  std::function<Status()> submit_callback;
   bool expert_prefill = false;
   bool profile_enabled = false;
   ModelProfile profile_data;
   uint32_t past = 0, max_positions;
   uint32_t draft_past = 0, draft_rewind_floor = 0, logit_stride = 0;
   std::optional<uint32_t> target_rewind_floor;
+  std::optional<Error> execution_error;
   uint64_t routed = 0;
 
-  Impl(const GgufFile&, uint32_t, Speculation, uint32_t verification_width, DraftRouting,
-       uint32_t greedy_vocab, bool expert_prefill);
-  const Buffer& record_block(Graph&, uint32_t physical, uint32_t slot, const Buffer& input,
+  Impl(std::unique_ptr<VkDeviceContext> owner,ModelConfig c,ModelWeights w,uint32_t positions,
+       uint32_t vocab,bool expert)
+      :context_owner(std::move(owner)),context(*context_owner),config(std::move(c)),weights(std::move(w)),
+       moe_spec{config.hidden,config.intermediate,config.experts,config.top,
+                config.situ_beta,config.situ_linear_beta,config.route_scale},
+       greedy_vocab(vocab),expert_prefill(expert),max_positions(positions) {}
+  Status initialize(Speculation,uint32_t,DraftRouting);
+  Result<const Buffer*> record_block(Graph&, uint32_t physical, uint32_t slot, const Buffer& input,
                              Bank& blocks, const Buffer* message);
-  const Buffer& record_control(ModelGpu&, std::string_view prefix, const Buffer& input,
-                               const Buffer& message, uint32_t branch, ModelMatrix norm,
-                               const Buffer* supplied_rank = nullptr);
-  void record(Graph&);
-  std::span<const float> advance(Graph&, std::span<const uint32_t>, bool need_logits);
-  std::span<const float> prefill(std::span<const uint32_t>, bool need_logits);
-  void validate(std::span<const uint32_t>, uint32_t position) const;
+  Result<const Buffer*> record_control(ModelGpu&, std::string_view prefix, const Buffer& input,
+                               const Buffer& message, uint32_t branch, ModelMatrix norm);
+  Status record(Graph&);
+  Result<std::span<const float>> advance(Graph&, std::span<const uint32_t>, bool need_logits);
+  Result<std::span<const float>> prefill(std::span<const uint32_t>, bool need_logits);
+  Status validate(std::span<const uint32_t>, uint32_t position) const;
+  Status healthy() const;
+  Status check_execution(Status);
   void rewind_target(uint32_t);
   Graph* verifier() const;
-  void append_profile(const Graph&);
+  Status append_profile(const Graph&);
 };
 
-ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation speculation,
-                       uint32_t verification_width, DraftRouting draft_routing, uint32_t visible_vocab,
-                       bool expert_prefill_)
-    : config(file), weights(context,file),
-      moe_spec{config.hidden,config.intermediate,config.experts,config.top,
-               config.situ_beta,config.situ_linear_beta,config.route_scale},
-      step(kernel_buffer(context,sizeof(ModelStep))),
-      route_error(kernel_buffer(context,sizeof(uint32_t))),
-      target_ids(kernel_buffer(context, INKLING_EXPERT_PREFILL_BATCH * sizeof(int32_t))),
-      draft_ids(kernel_buffer(context,sizeof(int32_t))),
-      greedy_vocab(visible_vocab), expert_prefill(expert_prefill_), max_positions(positions) {
-  if (!positions || positions > config.context) throw std::invalid_argument("Invalid model context length");
-  if (verification_width != INKLING_SMALL_VERIFY_BATCH && verification_width != INKLING_PREFILL_BATCH)
-    throw std::invalid_argument("Inkling verification width must be four or eight");
-  if (greedy_vocab > config.vocab) throw std::invalid_argument("Greedy vocabulary exceeds model vocabulary");
+Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verification_width,DraftRouting draft_routing) {
+  ZERO_ASSIGN(s,kernel_buffer(context,sizeof(ModelStep))); step=std::move(s);
+  ZERO_ASSIGN(error,kernel_buffer(context,sizeof(uint32_t))); route_error=std::move(error);
+  ZERO_ASSIGN(ids,kernel_buffer(context,INKLING_EXPERT_PREFILL_BATCH*sizeof(int32_t))); target_ids=std::move(ids);
+  ZERO_ASSIGN(dids,kernel_buffer(context,sizeof(int32_t))); draft_ids=std::move(dids);
   const auto [h,i,e] = std::array{config.hidden,config.intermediate,config.experts};
   const std::vector<float> unit_scale(e,1.0f);
   experts.reserve(config.blocks);
@@ -99,51 +105,58 @@ ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation sp
     const auto prefix = "blk." + std::to_string(p) + ".";
     const auto gate = prefix + "ffn_gate_up_exps";
     const auto down = prefix + "ffn_down_exps";
-    const auto type = weights.tensor(gate+".weight").type;
+    ZERO_ASSIGN(tensor,weights.tensor(gate+".weight"));
+    const auto type=tensor->type;
     if (type != GgufType::NVFP4 && type != GgufType::Q8_0)
-      throw std::invalid_argument("Unsupported Inkling MoE format for " + gate);
-    const auto scale = [&](const std::string& name) -> std::span<const float> {
+      return failure("Unsupported Inkling MoE format for "+gate);
+    const auto scale = [&](const std::string& name) -> Result<std::span<const float>> {
       if (type == GgufType::Q8_0 && !weights.has(name+".scale")) return unit_scale;
       return weights.f32(name+".scale",{e});
     };
-    experts.push_back(std::make_unique<ModelMoeWeights>(context,moe_spec,ModelMoeInputs{
-        weights.raw(gate+".weight",type,{h,2*i,e}),weights.raw(down+".weight",type,{i,h,e}),
-        weights.f32(prefix+"ffn_gate_inp.weight",{h,e}),weights.f32(prefix+"exp_probs_b.bias",{e}),
-        scale(gate),scale(down),type == GgufType::Q8_0}));
+    ZERO_ASSIGN(gu,weights.raw(gate+".weight",type,{h,2*i,e}));
+    ZERO_ASSIGN(dw,weights.raw(down+".weight",type,{i,h,e}));
+    ZERO_ASSIGN(router,weights.f32(prefix+"ffn_gate_inp.weight",{h,e}));
+    ZERO_ASSIGN(bias,weights.f32(prefix+"exp_probs_b.bias",{e}));
+    ZERO_ASSIGN(gs,scale(gate)); ZERO_ASSIGN(ds,scale(down));
+    ZERO_ASSIGN(expert,ModelMoeWeights::create(context,moe_spec,ModelMoeInputs{gu,dw,router,bias,gs,ds,type==GgufType::Q8_0}));
+    experts.push_back(std::make_unique<ModelMoeWeights>(std::move(expert)));
   }
   const auto slots = config.state_slots();
   states.reserve(slots);
   for (uint32_t slot = 0; slot < slots; ++slot) {
     const auto physical = slot < config.blocks ? slot :
         config.loop_start + (slot - config.blocks) % (config.loop_end - config.loop_start);
-    states.emplace_back(context,config,physical,positions);
+    ZERO_ASSIGN(state,ModelState::create(context,config,physical,max_positions));
+    states.push_back(std::move(state));
   }
-  decode = std::make_unique<Graph>(context,config,moe_spec,step,1,states);
-  record(*decode);
+  ZERO_ASSIGN(d,Graph::create(context,config,moe_spec,step,1,states)); decode=std::move(d);
+  ZERO_CHECK(record(*decode));
   const bool batched = speculation == Speculation::batched || speculation == Speculation::ngram;
   const bool small_batch = batched && verification_width == INKLING_SMALL_VERIFY_BATCH;
   if (max_positions > 1 || batched) {
-      prompt = std::make_unique<Graph>(context,config,moe_spec,step,
+    ZERO_ASSIGN(p,Graph::create(context,config,moe_spec,step,
           expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH,states,
-                                    false,batched && !small_batch);
-    record(*prompt);
+                                    false,batched && !small_batch)); prompt=std::move(p);
+    ZERO_CHECK(record(*prompt));
   }
   if (small_batch) {
-    small_verifier = std::make_unique<Graph>(context,config,moe_spec,step,verification_width,states,false,true);
-    record(*small_verifier);
+    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,verification_width,states,false,true)); small_verifier=std::move(v);
+    ZERO_CHECK(record(*small_verifier));
   }
   if (speculation == Speculation::batched || speculation == Speculation::scalar) {
     draft_states.reserve(config.blocks);
-    for (uint32_t p = 0; p < config.blocks; ++p)
-      draft_states.emplace_back(context,config,p,positions);
+    for (uint32_t p=0;p<config.blocks;++p) {
+      ZERO_ASSIGN(state,ModelState::create(context,config,p,max_positions));
+      draft_states.push_back(std::move(state));
+    }
     auto draft_spec = moe_spec;
     if (draft_routing == DraftRouting::top_two) draft_spec.top = std::min(config.experts, 2u);
-    draft_decode = std::make_unique<Graph>(context,config,draft_spec,step,1,draft_states,true);
-    record(*draft_decode);
-    draft_prompt = std::make_unique<Graph>(context,config,draft_spec,step,INKLING_PREFILL_BATCH,
-                                          draft_states,true);
-    record(*draft_prompt);
+    ZERO_ASSIGN(dd,Graph::create(context,config,draft_spec,step,1,draft_states,true)); draft_decode=std::move(dd);
+    ZERO_CHECK(record(*draft_decode));
+    ZERO_ASSIGN(dp,Graph::create(context,config,draft_spec,step,INKLING_PREFILL_BATCH,draft_states,true)); draft_prompt=std::move(dp);
+    ZERO_CHECK(record(*draft_prompt));
   }
+  return {};
 }
 
 ModelRunner::Impl::Graph* ModelRunner::Impl::verifier() const {
@@ -151,27 +164,32 @@ ModelRunner::Impl::Graph* ModelRunner::Impl::verifier() const {
   return prompt && prompt->all_logits ? prompt.get() : nullptr;
 }
 
-void ModelRunner::Impl::append_profile(const Graph& graph) {
-  const auto measured = graph.batch.profile();
+Status ModelRunner::Impl::append_profile(const Graph& graph) {
+  ZERO_ASSIGN(measured,graph.batch.profile());
   profile_data.total_ms += measured.total_ms;
   for (const auto& entry : measured.entries)
     profile_data.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes});
+  return {};
 }
 
-const Buffer& ModelRunner::Impl::record_control(ModelGpu& gpu, std::string_view prefix, const Buffer& input,
-                                                const Buffer& message, uint32_t branch, ModelMatrix norm,
-                                                const Buffer* supplied_rank) {
+Result<const Buffer*> ModelRunner::Impl::record_control(ModelGpu& gpu, std::string_view prefix, const Buffer& input,
+                                                const Buffer& message, uint32_t branch, ModelMatrix norm) {
   constexpr std::array names{"q","k","v","ffn"};
+  if (branch>=names.size()) return failure("Invalid loop control branch");
   const auto base = std::string(prefix) + "loop_" + names[branch] + "_ctrl_";
   const auto h = config.hidden, r = config.rank;
-  return gpu.control_norm(input,message,branch,weights.matrix(base+"down.weight",2*h,r),
-      weights.matrix(base+"gain.weight",r,h),weights.matrix(base+"forget.weight",r,h),norm,supplied_rank);
+  ZERO_ASSIGN(down,weights.matrix(base+"down.weight",2*h,r));
+  ZERO_ASSIGN(gain,weights.matrix(base+"gain.weight",r,h));
+  ZERO_ASSIGN(forget,weights.matrix(base+"forget.weight",r,h));
+  return gpu.control_norm(input,message,branch,down,gain,forget,norm);
 }
 
-const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t slot,
+Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t slot,
                                               const Buffer& input, Bank& blocks,
                                               const Buffer* messages) {
-  auto& gpu = graph.gpu;
+  auto& gpu=*graph.gpu;
+  if (p>=config.attention.size() || p>=experts.size() || slot>=graph.states.size() || slot>=graph.scratch.size())
+    return failure("Model block or logical state outside configured bounds",ErrorCode::internal);
   const auto h = config.hidden;
   const auto prefix = "blk." + std::to_string(p) + ".";
   auto matrix = [&](std::string_view name, uint32_t k, uint32_t n) {
@@ -182,99 +200,113 @@ const Buffer& ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t
   auto& state = graph.states[slot];
   std::array<const Buffer*,3> normalized{&input,&input,&input};
   const bool has_mix = weights.has(prefix+"attn_res_query.weight");
-  const bool fused_depth = messages && graph.width==1 && has_mix &&
-      weights.tensor(prefix+"attn_res_query.weight").type==GgufType::F32;
   const Buffer* shared_mix = nullptr;
-  if (has_mix && messages && a.sliding && !fused_depth)
-    shared_mix = &gpu.mix(blocks,input,matrix("attn_res_query",h,1));
+  if (has_mix && messages && a.sliding) {
+    ZERO_ASSIGN(query,matrix("attn_res_query",h,1));
+    ZERO_ASSIGN(mixed,gpu.mix(blocks,input,query)); shared_mix=mixed;
+  }
   constexpr std::array norm_names{"attn_q_inp_norm","attn_k_inp_norm","attn_v_inp_norm"};
   if (messages) {
     std::array<ModelMatrix,3> down, gain, forget, norms;
     constexpr std::array branch_names{"q","k","v"};
     for (uint32_t j = 0; j < 3; ++j) {
-      if (has_mix && !fused_depth) normalized[j] = a.sliding ? shared_mix :
-          &gpu.mix(blocks,input,matrix("attn_res_query",h,3),nullptr,j);
+      if (has_mix) {
+        if (a.sliding) normalized[j]=shared_mix;
+        else {
+          ZERO_ASSIGN(query,matrix("attn_res_query",h,3));
+          ZERO_ASSIGN(mixed,gpu.mix(blocks,input,query,nullptr,j)); normalized[j]=mixed;
+        }
+      }
       const auto base = "loop_" + std::string(branch_names[j]) + "_ctrl_";
-      down[j] = matrix(base+"down",2*h,config.rank);
-      gain[j] = matrix(base+"gain",config.rank,h);
-      forget[j] = matrix(base+"forget",config.rank,h);
-      norms[j] = matrix(a.sliding ? "attn_norm" : norm_names[j],h,1);
+      ZERO_ASSIGN(down_value,matrix(base+"down",2*h,config.rank)); down[j]=down_value;
+      ZERO_ASSIGN(gain_value,matrix(base+"gain",config.rank,h)); gain[j]=gain_value;
+      ZERO_ASSIGN(forget_value,matrix(base+"forget",config.rank,h)); forget[j]=forget_value;
+      ZERO_ASSIGN(norm_value,matrix(a.sliding?"attn_norm":norm_names[j],h,1)); norms[j]=norm_value;
     }
-    normalized = fused_depth ? gpu.control_qkv_mix_norm(blocks,input,
-        matrix("attn_res_query",h,a.sliding?1u:3u),*messages,down,gain,forget,norms) :
-        gpu.control_qkv_norm(normalized,*messages,down,gain,forget,norms);
+    ZERO_ASSIGN(result,gpu.control_qkv_norm(normalized,*messages,down,gain,forget,norms)); normalized=result;
   } else {
     for (uint32_t j = 0; j < 3; ++j) {
       if (a.sliding && j != 0) { normalized[j] = normalized[0]; continue; }
-      auto w = matrix(a.sliding ? "attn_norm" : norm_names[j],h,1);
-      normalized[j] = has_mix ?
-          &gpu.mix(blocks,input,matrix("attn_res_query",h,a.sliding ? 1 : 3),&w,a.sliding ? UINT32_MAX : j) :
-          &gpu.norm(input,1,h,&w);
+      ZERO_ASSIGN(w,matrix(a.sliding?"attn_norm":norm_names[j],h,1));
+      if (has_mix) {
+        ZERO_ASSIGN(query,matrix("attn_res_query",h,a.sliding?1:3));
+        ZERO_ASSIGN(mixed,gpu.mix(blocks,input,query,&w,a.sliding?UINT32_MAX:j)); normalized[j]=mixed;
+      } else {
+        ZERO_ASSIGN(value,gpu.norm(input,1,h,&w)); normalized[j]=value;
+      }
     }
   }
 
-  const auto [q0,k0,v0,gate,sink,r] = gpu.attention_projections(normalized,
-      weights.qkv(prefix,h,q,kv),matrix("attn_gate",h,q),matrix("attn_sink_proj",h,a.heads),
-      matrix("attn_rel",h,config.relative*a.heads),q,kv);
+  ZERO_ASSIGN(qkv,weights.qkv(prefix,h,q,kv));
+  ZERO_ASSIGN(gate_weights,matrix("attn_gate",h,q));
+  ZERO_ASSIGN(sink_weights,matrix("attn_sink_proj",h,a.heads));
+  ZERO_ASSIGN(relative_weights,matrix("attn_rel",h,config.relative*a.heads));
+  ZERO_ASSIGN(projections,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv));
+  const auto [q0,k0,v0,gate,sink,r]=projections;
   const Buffer* k_dynamic = nullptr;
   const Buffer* v_dynamic = nullptr;
   if (!a.sliding) {
     const auto n = config.taps * a.kv_heads;
-    k_dynamic = &gpu.dense("key_dynamic_taps",*normalized[1],matrix("attn_k_conv_proj",h,n));
-    v_dynamic = &gpu.dense("value_dynamic_taps",*normalized[2],matrix("attn_v_conv_proj",h,n));
+    ZERO_ASSIGN(k_weights,matrix("attn_k_conv_proj",h,n));
+    ZERO_ASSIGN(v_weights,matrix("attn_v_conv_proj",h,n));
+    ZERO_ASSIGN(k_taps,gpu.dense("key_dynamic_taps",*normalized[1],k_weights)); k_dynamic=k_taps;
+    ZERO_ASSIGN(v_taps,gpu.dense("value_dynamic_taps",*normalized[2],v_weights)); v_dynamic=v_taps;
   }
-  const auto q_clip = matrix("attn_q_clip",d,a.heads);
-  const auto r_clip = matrix("attn_rel_clip",config.relative,a.heads);
-  const auto post = gpu.qkv_post(*q0,*k0,*v0,*r,matrix("attn_k_conv",config.taps,kv),
-      matrix("attn_v_conv",config.taps,kv),q_clip,r_clip,state,p,k_dynamic,v_dynamic);
-  const auto bias = matrix("attn_rel_bias",config.relative,a.sliding ? config.window : config.extent);
-  const auto& gated = gpu.attention(*post[0],*post[1],*post[2],*post[3],*bias.payload,*sink,state,p,gate);
-  const auto& projected = gpu.dense("attention_project",gated,matrix("attn_output",q,h));
+  ZERO_ASSIGN(q_clip,matrix("attn_q_clip",d,a.heads));
+  ZERO_ASSIGN(r_clip,matrix("attn_rel_clip",config.relative,a.heads));
+  ZERO_ASSIGN(k_taps,matrix("attn_k_conv",config.taps,kv));
+  ZERO_ASSIGN(v_taps,matrix("attn_v_conv",config.taps,kv));
+  ZERO_ASSIGN(post,gpu.qkv_post(*q0,*k0,*v0,*r,k_taps,v_taps,q_clip,r_clip,state,p,k_dynamic,v_dynamic));
+  ZERO_ASSIGN(bias,matrix("attn_rel_bias",config.relative,a.sliding?config.window:config.extent));
+  ZERO_ASSIGN(gated,gpu.attention(*post[0],*post[1],*post[2],*post[3],*bias.payload,*sink,state,p,gate));
+  ZERO_ASSIGN(out_weights,matrix("attn_output",q,h));
+  ZERO_ASSIGN(projected,gpu.dense("attention_project",*gated,out_weights));
   const bool starts_block = p % config.block_span == 0;
   if (starts_block) blocks.push_back(&input);
-  const auto norm = matrix("ffn_norm",h,1);
-  const bool routed = graph.width==1 && !messages;
-  const auto routing = routed ? std::optional(experts[p]->routing(graph.scratch[slot],&route_error))
-                              : std::nullopt;
-  const Buffer* rank = graph.width==1 && messages ? &gpu.allocate(config.rank) : nullptr;
-  const ModelLoopProjection loop{messages,
-      rank ? matrix("loop_ffn_ctrl_down",2*h,config.rank) : ModelMatrix{},rank};
-  const auto boundary = gpu.attention_boundary(blocks,input,projected,
-      matrix("attn_post_conv",config.taps,h),state.convolution[2],matrix("ffn_res_query",h,1),
-      messages ? nullptr : &norm,!starts_block,routing ? &*routing : nullptr,rank ? &loop : nullptr);
+  ZERO_ASSIGN(norm,matrix("ffn_norm",h,1));
+  ZERO_ASSIGN(post_conv,matrix("attn_post_conv",config.taps,h));
+  ZERO_ASSIGN(res_query,matrix("ffn_res_query",h,1));
+  ZERO_ASSIGN(boundary,gpu.attention_boundary(blocks,input,*projected,post_conv,state.convolution[2],res_query,
+      messages?nullptr:&norm,!starts_block));
   const auto& residual = *boundary[0];
-  const auto* normalized_ffn = messages ? &record_control(gpu,prefix,*boundary[1],*messages,3,norm,rank) : boundary[1];
-  const auto& expert_out = gpu.allocate(size_t(graph.width) * h);
-  const auto post_weights = matrix("ffn_post_conv",config.taps,h);
+  const Buffer* normalized_ffn=boundary[1];
+  if (messages) {
+    ZERO_ASSIGN(value,record_control(gpu,prefix,*boundary[1],*messages,3,norm)); normalized_ffn=value;
+  }
+  ZERO_ASSIGN(expert_out,gpu.allocate(size_t(graph.width)*h));
+  ZERO_ASSIGN(post_weights,matrix("ffn_post_conv",config.taps,h));
   const uint32_t ring = config.taps-1 + (graph.width == INKLING_EXPERT_PREFILL_BATCH ?
       INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH);
   const ModelMoeEpilogue epilogue{post_weights.payload,&state.convolution[3],&residual,config.taps,ring};
-  experts[p]->record(graph.batch,*normalized_ffn,expert_out,graph.scratch[slot],&step,&route_error,&epilogue,routed);
+  ZERO_CHECK(experts[p]->record(graph.batch,*normalized_ffn,*expert_out,graph.scratch[slot],&step,&route_error,&epilogue));
   return expert_out;
 }
 
-void ModelRunner::Impl::record(Graph& graph) {
-  auto& gpu = graph.gpu;
+Status ModelRunner::Impl::record(Graph& graph) {
+  auto& gpu=*graph.gpu;
   auto& batch = graph.batch;
   const auto h = config.hidden;
-  const auto emb = weights.matrix("token_embd.weight",h,uint32_t(weights.tensor("token_embd.weight").shape.at(1)));
-  const auto emb_norm = weights.matrix("token_embd_norm.weight",h,1);
-  if (emb.n < config.vocab) throw std::invalid_argument("Vocabulary exceeds embedding tensor");
-  batch.set_scope({"Q8_0 Embedding + RMSNorm"});
-  const auto* x = &gpu.embed_norm(step,graph.draft ? draft_ids : target_ids,emb,emb_norm);
+  ZERO_ASSIGN(embedding,weights.tensor("token_embd.weight"));
+  if (embedding->shape.size()!=2 || embedding->shape[1]>UINT32_MAX)
+    return failure("Invalid embedding tensor shape");
+  ZERO_ASSIGN(emb,weights.matrix("token_embd.weight",h,uint32_t(embedding->shape[1])));
+  ZERO_ASSIGN(emb_norm,weights.matrix("token_embd_norm.weight",h,1));
+  if (emb.n<config.vocab) return failure("Vocabulary exceeds embedding tensor");
+  ZERO_CHECK(batch.set_scope({"Q8_0 Embedding + RMSNorm"}));
+  ZERO_ASSIGN(x,gpu.embed_norm(step,graph.draft?draft_ids:target_ids,emb,emb_norm));
 
   uint32_t logical = 0;
   const auto begin_block = [&](uint32_t physical, int32_t pass) {
     const auto label = "Block " + std::to_string(physical) + " / logical " + std::to_string(logical) +
         (pass >= 0 ? " / core pass " + std::to_string(pass+1) + "/" + std::to_string(graph.passes) : "") +
         (pass > 0 ? " / rank-" + std::to_string(config.rank) + " gates" : "");
-    batch.set_scope({label,int32_t(physical),pass,int32_t(logical++)});
+    return batch.set_scope({label,int32_t(physical),pass,int32_t(logical++)});
   };
 
   Bank blocks;
   for (uint32_t p = 0; p < config.loop_start; ++p) {
-    begin_block(p,-1);
-    x = &record_block(graph,p,p,*x,blocks,nullptr);
+    ZERO_CHECK(begin_block(p,-1));
+    ZERO_ASSIGN(result,record_block(graph,p,p,*x,blocks,nullptr)); x=result;
   }
   const auto* prelude = x;
   const auto prelude_blocks = blocks;
@@ -283,52 +315,75 @@ void ModelRunner::Impl::record(Graph& graph) {
     Bank previous_blocks;
     if (pass) {
       // The previous pass exposes its completed blocks after the first core block.
+      if (blocks.size()<prelude_blocks.size()+1) return failure("Missing loop depth source",ErrorCode::internal);
       previous_blocks.assign(blocks.begin()+prelude_blocks.size()+1,blocks.end());
       x = prelude;
       blocks = prelude_blocks;
     }
     for (uint32_t p = config.loop_start; p < config.loop_end; ++p) {
-      begin_block(p,int32_t(pass));
+      ZERO_CHECK(begin_block(p,int32_t(pass)));
       const Buffer* messages = nullptr;
       if (pass) {
         const auto name = "blk."+std::to_string(p)+".loop_msg_query.weight";
-        messages = &gpu.mix(previous_blocks,*previous_out,weights.matrix(name,h,4));
+        ZERO_ASSIGN(query,weights.matrix(name,h,4));
+        ZERO_ASSIGN(value,gpu.mix(previous_blocks,*previous_out,query)); messages=value;
       }
       const auto slot = pass ? config.blocks+(pass-1)*(config.loop_end-config.loop_start)+p-config.loop_start : p;
-      x = &record_block(graph,p,slot,*x,blocks,messages);
+      ZERO_ASSIGN(result,record_block(graph,p,slot,*x,blocks,messages)); x=result;
     }
   }
   for (uint32_t p = config.loop_end; p < config.blocks; ++p) {
-    begin_block(p,-1);
-    x = &record_block(graph,p,p,*x,blocks,nullptr);
+    ZERO_CHECK(begin_block(p,-1));
+    ZERO_ASSIGN(result,record_block(graph,p,p,*x,blocks,nullptr)); x=result;
   }
 
   const auto prefill_count = batch.measurements().size();
-  batch.set_scope({"OutputNorm + depth mix"});
-  const auto output_norm = weights.matrix("output_norm.weight",h,1);
-  const auto& normalized = gpu.mix(blocks,*x,weights.matrix("output_res_query.weight",h,1),&output_norm);
-  const auto w = weights.matrix("output.weight",h,emb.n);
+  ZERO_CHECK(batch.set_scope({"OutputNorm + depth mix"}));
+  ZERO_ASSIGN(output_norm,weights.matrix("output_norm.weight",h,1));
+  ZERO_ASSIGN(query,weights.matrix("output_res_query.weight",h,1));
+  ZERO_ASSIGN(normalized,gpu.mix(blocks,*x,query,&output_norm));
+  ZERO_ASSIGN(w,weights.matrix("output.weight",h,emb.n));
   logit_stride = w.n;
-  batch.set_scope({"Q8_0 LM Head + softcap / greedy"});
-  const auto& head_input = graph.all_logits ? normalized : gpu.last_row(normalized);
+  ZERO_CHECK(batch.set_scope({"Q8_0 LM Head + softcap / greedy"}));
+  const Buffer* head_input=normalized;
+  if (!graph.all_logits) { ZERO_ASSIGN(last,gpu.last_row(*normalized)); head_input=last; }
   const auto head_rows = graph.all_logits ? graph.width : 1;
-  const auto head = gpu.lm_head(head_input,w,head_rows,greedy_vocab);
+  ZERO_ASSIGN(head,gpu.lm_head(*head_input,w,head_rows,greedy_vocab));
   graph.logits = head.logits;
   if (greedy_vocab)
-    batch.add("greedy merge", "inkling_greedy",
+    ZERO_CHECK(batch.add("greedy merge", "inkling_greedy",
               {head_rows,logit_stride,greedy_vocab,head.partial_count,INKLING_GREEDY_HEAD_MERGE},
-              {1,head_rows,1},{{1,*head.partials},{2,graph.draft ? draft_ids : target_ids,true},{10,step}});
-  batch.prepare(batch.measurements().size()-prefill_count,true);
+              {1,head_rows,1},{{1,*head.partials},{2,graph.draft ? draft_ids : target_ids,true},{10,step}}));
+  return batch.prepare(batch.measurements().size()-prefill_count,true);
 }
 
-void ModelRunner::Impl::validate(std::span<const uint32_t> tokens, uint32_t position) const {
-  if (tokens.empty()) throw std::invalid_argument("Empty Inkling input");
-  if (tokens.size() > max_positions - position) throw std::out_of_range("Inkling context is full");
+Status ModelRunner::Impl::validate(std::span<const uint32_t> tokens, uint32_t position) const {
+  ZERO_CHECK(healthy());
+  if (tokens.empty()) return failure("Empty Inkling input");
+  if (position>max_positions || tokens.size()>max_positions-position) return failure("Inkling context is full");
   if (std::ranges::any_of(tokens,[&](uint32_t id) { return id >= config.vocab; }))
-    throw std::out_of_range("Token outside Inkling vocabulary");
+    return failure("Token outside Inkling vocabulary");
+  return {};
 }
 
-std::span<const float> ModelRunner::Impl::advance(Graph& graph, std::span<const uint32_t> tokens,
+Status ModelRunner::Impl::healthy() const {
+  if (execution_error) return std::unexpected(*execution_error);
+  return {};
+}
+
+Status ModelRunner::Impl::check_execution(Status status) {
+  if (status) return {};
+  // Failed submissions/readback may already have overwritten rolling history.
+  // Old logical cursors cannot restore it; this runner must be recreated.
+  execution_error=std::move(status.error());
+  target_rewind_floor.reset();
+  target_greedy_row=draft_greedy_row=0;
+  greedy_count=0;
+  submitted=nullptr;
+  return std::unexpected(*execution_error);
+}
+
+Result<std::span<const float>> ModelRunner::Impl::advance(Graph& graph, std::span<const uint32_t> tokens,
                                                 bool need_logits) {
   auto& position = graph.draft ? draft_past : past;
   auto& next_row = graph.draft ? draft_greedy_row : target_greedy_row;
@@ -350,33 +405,34 @@ std::span<const float> ModelRunner::Impl::advance(Graph& graph, std::span<const 
   *route_error.data<uint32_t>() = 0u;
 
   if (need_logits) {
-    graph.batch.run(profile_enabled, submit_callback);
-    if (profile_enabled) append_profile(graph);
+    ZERO_CHECK(check_execution(graph.batch.run(profile_enabled,submit_callback)));
+    if (profile_enabled) ZERO_CHECK(check_execution(append_profile(graph)));
   } else {
-    graph.batch.run_prefix(submit_callback);
+    ZERO_CHECK(check_execution(graph.batch.run_prefix(submit_callback)));
   }
   submitted = &graph;
   greedy_count = need_logits && greedy_vocab ? (graph.all_logits ? tokens.size() : 1) : 0;
   next_row = uint32_t(greedy_count);
-  if (*route_error.data<uint32_t>()) throw std::runtime_error("GPU produced an invalid MoE route");
+  if (*route_error.data<uint32_t>())
+    ZERO_CHECK(check_execution(Status(failure("GPU produced an invalid MoE route",ErrorCode::validation))));
   if (!graph.draft) routed += uint64_t(s.count) * graph.top * graph.states.size();
   position += s.count;
   if (graph.draft && position > INKLING_PREFILL_BATCH)
     draft_rewind_floor = std::max(draft_rewind_floor, position - INKLING_PREFILL_BATCH);
   if (!need_logits) return {};
   const size_t count = graph.all_logits ? size_t(s.count) * logit_stride : config.vocab;
-  return {graph.logits->data<float>(), count};
+  return std::span<const float>{graph.logits->data<float>(),count};
 }
 
-std::span<const float> ModelRunner::Impl::prefill(std::span<const uint32_t> tokens, bool need_logits) {
-  validate(tokens, past);
+Result<std::span<const float>> ModelRunner::Impl::prefill(std::span<const uint32_t> tokens, bool need_logits) {
+  ZERO_CHECK(validate(tokens,past));
   target_rewind_floor.reset();
   std::span<const float> logits;
   const size_t chunk = expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH;
   while (!tokens.empty()) {
     const auto n = std::min<size_t>(tokens.size(),chunk);
     auto& graph = n == 1 ? *decode : *prompt;
-    logits = advance(graph,tokens.first(n),need_logits && n == tokens.size());
+    ZERO_ASSIGN(result,advance(graph,tokens.first(n),need_logits && n==tokens.size())); logits=result;
     if (graph.all_logits && !logits.empty())
       logits = logits.subspan((n - 1) * logit_stride, config.vocab);
     tokens = tokens.subspan(n);
@@ -393,86 +449,108 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
   target_rewind_floor.reset();
 }
 
-ModelRunner::ModelRunner(const GgufFile& file, uint32_t max_positions, Speculation speculation,
+Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positions,Speculation speculation,
                          uint32_t verification_width, DraftRouting draft_routing, uint32_t greedy_vocab,
                          bool expert_prefill)
-    : impl_(std::make_unique<Impl>(file,max_positions,speculation,verification_width,draft_routing,
-                                   greedy_vocab,expert_prefill)) {}
+{
+  ZERO_ASSIGN(config,ModelConfig::create(file));
+  if (!max_positions || max_positions>config.context) return failure("Invalid model context length");
+  if (verification_width!=INKLING_SMALL_VERIFY_BATCH && verification_width!=INKLING_PREFILL_BATCH)
+    return failure("Inkling verification width must be four or eight");
+  if (greedy_vocab>config.vocab) return failure("Greedy vocabulary exceeds model vocabulary");
+  ZERO_ASSIGN(device,VkDeviceContext::create(false));
+  auto context=std::make_unique<VkDeviceContext>(std::move(device));
+  ZERO_ASSIGN(weights,ModelWeights::create(*context,file));
+  auto impl=std::make_unique<Impl>(std::move(context),std::move(config),std::move(weights),
+                                 max_positions,greedy_vocab,expert_prefill);
+  ZERO_CHECK(impl->initialize(speculation,verification_width,draft_routing));
+  return ModelRunner(std::move(impl));
+}
+ModelRunner::ModelRunner(std::unique_ptr<Impl> impl):impl_(std::move(impl)) {}
 ModelRunner::~ModelRunner() = default;
-const DispatchGraph& ModelRunner::recorded_graph() const {
+ModelRunner::ModelRunner(ModelRunner&&) noexcept=default;
+ModelRunner& ModelRunner::operator=(ModelRunner&&) noexcept=default;
+Result<const DispatchGraph*> ModelRunner::recorded_graph() const {
   return impl_->decode->batch.recorded_graph();
 }
 
-std::string ModelRunner::mermaid() const {
-  const auto& graph = recorded_graph();
+Result<std::string> ModelRunner::mermaid() const {
+  ZERO_ASSIGN(view,recorded_graph());
+  const auto& graph=*view;
   std::vector<uint32_t> details;
   for (uint32_t i = 0; i < graph.scopes.size(); ++i)
     if (graph.scopes[i].block == 0 ||
         (graph.scopes[i].block == int32_t(impl_->config.loop_start) && graph.scopes[i].pass == 1))
       details.push_back(i);
-  auto result = graph.mermaid(details);
+  ZERO_ASSIGN(result,graph.mermaid(details));
   result.insert(result.find('\n')+1, "  %% M=1 decode; context_limit=" + std::to_string(impl_->max_positions) +
       "; state_slots=" + std::to_string(impl_->states.size()) + "; export submits no GPU work.\n");
   return result;
 }
-std::span<const float> ModelRunner::forward(uint32_t token, bool logits) {
+Result<std::span<const float>> ModelRunner::forward(uint32_t token, bool logits) {
   const std::span<const uint32_t> ids(&token,1);
-  impl_->validate(ids, impl_->past);
+  ZERO_CHECK(impl_->validate(ids,impl_->past));
   impl_->target_rewind_floor.reset();
   return impl_->advance(*impl_->decode,ids,logits);
 }
-std::span<const float> ModelRunner::prefill(std::span<const uint32_t> tokens, bool logits) {
+Result<std::span<const float>> ModelRunner::prefill(std::span<const uint32_t> tokens, bool logits) {
   return impl_->prefill(tokens,logits);
 }
 
-void ModelRunner::warmup(uint32_t token) {
-  if (impl_->past || impl_->draft_past) throw std::logic_error("Warmup requires an empty sequence");
+Status ModelRunner::warmup(uint32_t token) {
+  if (impl_->past || impl_->draft_past) return failure("Warmup requires an empty sequence");
   const std::span<const uint32_t> ids(&token,1);
-  impl_->validate(ids, 0);
-  impl_->advance(impl_->prompt ? *impl_->prompt : *impl_->decode, ids, true);
+  ZERO_CHECK(impl_->validate(ids,0));
+  ZERO_CHECK(impl_->advance(impl_->prompt?*impl_->prompt:*impl_->decode,ids,true));
   // At position zero, attention and ShortConv ignore the tentative cache row.
   impl_->rewind_target(0);
+  return {};
 }
 
-void ModelRunner::draft_prefill(std::span<const uint32_t> tokens) {
-  if (!impl_->draft_prompt) throw std::logic_error("Draft graph was not requested");
-  impl_->validate(tokens, impl_->draft_past);
+Status ModelRunner::draft_prefill(std::span<const uint32_t> tokens) {
+  if (!impl_->draft_prompt) return failure("Draft graph was not requested");
+  ZERO_CHECK(impl_->validate(tokens,impl_->draft_past));
   while (!tokens.empty()) {
     const auto n = std::min<size_t>(tokens.size(), INKLING_PREFILL_BATCH);
-    impl_->advance(n == 1 ? *impl_->draft_decode : *impl_->draft_prompt, tokens.first(n), false);
+    ZERO_CHECK(impl_->advance(n==1?*impl_->draft_decode:*impl_->draft_prompt,tokens.first(n),false));
     tokens = tokens.subspan(n);
   }
+  return {};
 }
 
-std::span<const float> ModelRunner::draft_forward(uint32_t token, bool logits) {
-  if (!impl_->draft_decode) throw std::logic_error("Draft graph was not requested");
+Result<std::span<const float>> ModelRunner::draft_forward(uint32_t token, bool logits) {
+  if (!impl_->draft_decode) return failure("Draft graph was not requested");
   const std::span<const uint32_t> ids(&token,1);
-  impl_->validate(ids, impl_->draft_past);
+  ZERO_CHECK(impl_->validate(ids,impl_->draft_past));
   return impl_->advance(*impl_->draft_decode, ids, logits);
 }
 
-std::span<const float> ModelRunner::verify(std::span<const uint32_t> tokens) {
+Result<std::span<const float>> ModelRunner::verify(std::span<const uint32_t> tokens) {
   auto* graph = impl_->verifier();
-  if (!graph) throw std::logic_error("Verification graph was not requested");
-  if (tokens.size() > graph->width) throw std::invalid_argument("Verification batch exceeds the recorded width");
-  impl_->validate(tokens, impl_->past);
+  if (!graph) return failure("Verification graph was not requested");
+  if (tokens.size()>graph->width) return failure("Verification batch exceeds the recorded width");
+  ZERO_CHECK(impl_->validate(tokens,impl_->past));
   const auto position = impl_->past;
-  auto logits = impl_->advance(*graph, tokens, true);
+  ZERO_ASSIGN(logits,impl_->advance(*graph,tokens,true));
   impl_->target_rewind_floor = position;
   return logits;
 }
 
-void ModelRunner::rewind(uint32_t position) {
+Status ModelRunner::rewind(uint32_t position) {
+  ZERO_CHECK(impl_->healthy());
   if (!impl_->target_rewind_floor || position < *impl_->target_rewind_floor || position > impl_->past)
-    throw std::out_of_range("Target rewind is outside the tentative batch");
+    return failure("Target rewind is outside the tentative batch");
   impl_->rewind_target(position);
+  return {};
 }
 
-void ModelRunner::rewind_draft(uint32_t position) {
+Status ModelRunner::rewind_draft(uint32_t position) {
+  ZERO_CHECK(impl_->healthy());
   if (!impl_->draft_decode || position < impl_->draft_rewind_floor || position > impl_->draft_past)
-    throw std::out_of_range("Draft rewind exceeds retained history");
+    return failure("Draft rewind exceeds retained history");
   impl_->draft_past = position;
   impl_->draft_greedy_row = 0;
+  return {};
 }
 
 size_t ModelRunner::logits_stride() const { return impl_->logit_stride; }
@@ -488,12 +566,13 @@ std::span<const int32_t> ModelRunner::greedy_tokens(size_t vocab) const {
   const auto& token_bank = impl_->submitted->draft ? impl_->draft_ids : impl_->target_ids;
   return {token_bank.data<int32_t>(), impl_->greedy_count};
 }
-void ModelRunner::on_submit(std::function<void()> callback) {
+void ModelRunner::on_submit(std::function<Status()> callback) {
   impl_->submit_callback = std::move(callback);
 }
-double ModelRunner::last_gpu_ms() const {
-  if (!impl_->submitted) throw std::logic_error("No Inkling graph has been submitted");
-  return impl_->submitted->batch.timings().total_ms;
+Result<double> ModelRunner::last_gpu_ms() const {
+  if (!impl_->submitted) return failure("No Inkling graph has been submitted");
+  ZERO_ASSIGN(timing,impl_->submitted->batch.timings());
+  return timing.total_ms;
 }
 void ModelRunner::enable_profile(bool enabled) { impl_->profile_enabled = enabled; }
 ModelProfile ModelRunner::profile() const { return impl_->profile_data; }

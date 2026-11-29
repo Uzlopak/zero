@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.20)
 project(zero LANGUAGES CXX)
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+                    $<$<COMPILE_LANGUAGE:CXX>:-Werror=unused-result>)
+add_custom_target(no_exceptions_policy ALL
+  COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/NoExceptions.cmake
+  COMMENT "Checking engine no-exceptions policy")
 find_package(Vulkan REQUIRED)
 find_program(GLSLC glslc)
 if(NOT GLSLC)
@@ -8,6 +15,7 @@ if(NOT GLSLC)
 endif()
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
+add_dependencies(zero_core no_exceptions_policy)
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp
   src/tokenizer.cpp src/tokenizer_pretokenize.cpp
@@ -164,7 +172,7 @@ if(GLSLC)
   add_dependencies(shaders non_moe_shaders)
 endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/nvfp4_codec_test.cpp src/xmx_nvfp4_test.cpp src/nvfp4_moe_reference_test.cpp src/moe_reference_test.cpp src/gguf_test.cpp)
-target_sources(engine_tests PRIVATE src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp
+target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp
   src/dispatch_graph_test.cpp
   src/fused_depth_test.cpp src/fused_qkv_test.cpp src/fused_output_test.cpp src/fused_loop_test.cpp
   src/fused_boundary_test.cpp src/fused_router_test.cpp src/fused_head_test.cpp

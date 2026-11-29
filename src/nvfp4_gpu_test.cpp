@@ -1,3 +1,4 @@
+#include "test_support.hpp"
 #include "nvfp4_gpu.hpp"
 #include "nvfp4_moe_reference.hpp"
 
@@ -11,10 +12,10 @@ bool check_fixture(uint32_t batch, bool zero_input, bool disjoint_experts = fals
                    bool packed_int8 = false) {
   const uint32_t experts = disjoint_experts ? 32u : 16u;
   const uint32_t intermediate = packed_int8 ? 128u : 64u;
-  auto fixture = make_nvfp4_moe_fixture(batch, {128, intermediate, experts, 8});
+  auto fixture = test_value(make_nvfp4_moe_fixture(batch, {128, intermediate, experts, 8}));
   if (zero_input) {
     std::ranges::fill(fixture.input, 0.0f);
-    nvfp4_route_reference(fixture, fixture.routed_experts, fixture.route_weights);
+    test_ok(nvfp4_route_reference(fixture, fixture.routed_experts, fixture.route_weights));
   } else if (disjoint_experts) {
     // Four orthogonal tokens each route to their own eight-expert block.
     // This fills the compact expert directory to its last slot.
@@ -24,7 +25,7 @@ bool check_fixture(uint32_t batch, bool zero_input, bool disjoint_experts = fals
       fixture.input[token * 128u + token] = 1.0f;
     for (uint32_t expert = 0; expert < experts; ++expert)
       fixture.router_weight[expert * 128u + expert / 8u] = 0.5f + 0.01f * float(expert % 8u);
-    nvfp4_route_reference(fixture, fixture.routed_experts, fixture.route_weights);
+    test_ok(nvfp4_route_reference(fixture, fixture.routed_experts, fixture.route_weights));
   }
   for (auto* weights : {&fixture.gate_up, &fixture.down}) {
     const uint8_t exponent_shift = packed_int8 && weights == &fixture.down ? 5 : 2;
@@ -32,7 +33,7 @@ bool check_fixture(uint32_t batch, bool zero_input, bool disjoint_experts = fals
       for (size_t group = 0; group < 4; ++group) (*weights)[i + group] -= exponent_shift;
   }
   std::vector<float> expected;
-  nvfp4_moe_reference(fixture, expected);
+  test_ok(nvfp4_moe_reference(fixture, expected));
   const auto unique = nvfp4_distinct_experts(fixture);
   if (disjoint_experts && unique != batch * 8u) return false;
   if (batch == 4 && !zero_input && !disjoint_experts && (unique <= 8 || unique >= experts)) {
@@ -42,16 +43,16 @@ bool check_fixture(uint32_t batch, bool zero_input, bool disjoint_experts = fals
   const std::vector<float> scale(experts, 1.0f);
   const Nvfp4GpuInputs inputs{fixture.input, fixture.norm_weight, fixture.router_weight,
                              scale, scale, fixture.gate_up, fixture.down};
-  Nvfp4Gpu gpu({batch, 128, intermediate, experts, 1}, inputs, true);
+  auto gpu = test_value(Nvfp4Gpu::create({batch, 128, intermediate, experts, 1}, inputs, true));
   if (packed_int8 != gpu.uses_xmx_int8()) return false;
-  const auto diagnostics = gpu.diagnostics();
-  require_xmx_diagnostics(diagnostics, gpu.uses_xmx_int8());
+  const auto diagnostics = test_value(gpu.diagnostics());
+  test_ok(require_xmx_diagnostics(diagnostics, gpu.uses_xmx_int8()));
   if (diagnostics.slm_bytes > 16384) {
     std::cerr << "XMX workspace exceeds the 24-workgroup SLM budget: " << diagnostics.slm_bytes << '\n';
     return false;
   }
   for (uint32_t grid : {2u, kXmxMaxGrid, 2u}) {
-    gpu.dispatch(grid);
+    test_value(gpu.dispatch(grid));
     float error = 0.0f, peak = 0.0f;
     double error_norm = 0.0, expected_norm = 0.0;
     for (size_t i = 0; i < expected.size(); ++i) {

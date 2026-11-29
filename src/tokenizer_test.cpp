@@ -1,5 +1,7 @@
 #include "gguf.hpp"
 #include "tokenizer.hpp"
+#include "test_support.hpp"
+#include "tokenizer_pretokenize.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,7 +10,7 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
-#include <stdexcept>
+#include <limits>
 #include <string_view>
 #include <unistd.h>
 
@@ -64,7 +66,7 @@ struct Fixture {
     array(name, type, values.size());
     for (const auto value : values) append_le(metadata, std::bit_cast<uint32_t>(value));
   }
-  GgufFile open() const {
+  Result<GgufFile> open() const {
     Bytes bytes{'G', 'G', 'U', 'F'};
     append_le(bytes, uint32_t(3));
     append_le(bytes, uint64_t(0));
@@ -72,19 +74,30 @@ struct Fixture {
     bytes.insert(bytes.end(), metadata.begin(), metadata.end());
     while (bytes.size() % 32) bytes.push_back(0);
 
+    std::error_code error;
+    const auto directory = std::filesystem::temp_directory_path(error);
+    if (error) return failure("could not locate fixture directory: " + error.message(), ErrorCode::io);
     struct TempFile {
-      std::string path = (std::filesystem::temp_directory_path() / "zero-tokenizer-XXXXXX").string();
+      std::string path;
       int fd = mkstemp(path.data());
       ~TempFile() { if (fd >= 0) { close(fd); unlink(path.c_str()); } }
-    } file;
+    } file{(directory / "zero-tokenizer-XXXXXX").string()};
     if (file.fd < 0 || write(file.fd, bytes.data(), bytes.size()) != static_cast<ssize_t>(bytes.size()))
-      throw std::runtime_error("could not write tokenizer GGUF fixture");
+      return failure("could not write tokenizer GGUF fixture", ErrorCode::io);
     return GgufFile::open(file.path);
   }
 };
 
 void check(bool passed, std::string_view description) {
-  if (!passed) throw std::runtime_error(std::string(description));
+  test_require(passed, description);
+}
+
+Ids encode(const Tokenizer& tokenizer, std::string_view text, bool bos = false) {
+  return test_value(tokenizer.encode(text, bos));
+}
+
+std::string decode(const Tokenizer& tokenizer, std::span<const int32_t> ids) {
+  return test_value(tokenizer.decode(ids));
 }
 
 enum BpeId : int32_t { kAb = 256, kBc, kBcd, kSpaceA, kASpace, kABang, kA1, kControl, kBos };
@@ -115,27 +128,30 @@ Fixture gpt2(std::string_view model = "gpt2", std::string_view pre = {}) {
 void test_gpt2() {
   auto fixture = gpt2();
   fixture.strings("merges", {"b c", "a b", "bc d", "a Ġ", "Ġ a", "a !", "a 1"});
-  const auto file = fixture.open();
-  const Tokenizer tokenizer(file);
+  const auto file = test_value(fixture.open());
+  const auto tokenizer = test_value(Tokenizer::create(file));
   check(tokenizer.size() == kBos + 1, "GPT-2 vocabulary size");
-  check(tokenizer.encode("abc") == Ids{'a', kBc}, "GPT-2 honors merge rank over leftmost position");
-  check(tokenizer.encode("abcd") == Ids{'a', kBcd}, "GPT-2 considers the new pair after a merge");
-  check(tokenizer.encode("a a") == Ids{'a', kSpaceA}, "GPT-2 never merges across word splits");
-  check(tokenizer.encode("a!") == Ids{'a', '!'}, "GPT-2 separates punctuation");
-  check(tokenizer.encode("a1") == Ids{'a', '1'}, "GPT-2 separates letters and digits");
-  check(tokenizer.encode("abc", true) == Ids{kBos, 'a', kBc}, "GPT-2 explicitly requested BOS");
+  check(encode(tokenizer, "abc") == Ids{'a', kBc}, "GPT-2 honors merge rank over leftmost position");
+  check(encode(tokenizer, "abcd") == Ids{'a', kBcd}, "GPT-2 considers the new pair after a merge");
+  check(encode(tokenizer, "a a") == Ids{'a', kSpaceA}, "GPT-2 never merges across word splits");
+  check(encode(tokenizer, "a!") == Ids{'a', '!'}, "GPT-2 separates punctuation");
+  check(encode(tokenizer, "a1") == Ids{'a', '1'}, "GPT-2 separates letters and digits");
+  check(encode(tokenizer, "abc", true) == Ids{kBos, 'a', kBc}, "GPT-2 explicitly requested BOS");
   check(tokenizer.bos_id() == kBos && tokenizer.eos_id() == kControl, "GPT-2 BOS and EOS IDs");
   check(tokenizer.special_id("<ctrl>") == kControl && !tokenizer.special_id("<absent>"),
         "GPT-2 special token lookup");
-  check(tokenizer.encode("<ctrl>") == Ids{'<', 'c', 't', 'r', 'l', '>'},
+  check(encode(tokenizer, "<ctrl>") == Ids{'<', 'c', 't', 'r', 'l', '>'},
         "GPT-2 treats control spelling as ordinary input");
-  check(tokenizer.decode(std::array<int32_t, 3>{kBos, 'a', kControl}) == "<bos>a<ctrl>",
+  check(decode(tokenizer, std::array<int32_t, 3>{kBos, 'a', kControl}) == "<bos>a<ctrl>",
         "GPT-2 decodes explicitly supplied controls");
   const std::string unicode = "Grüße\t 🇩🇪\n";
-  check(tokenizer.decode(tokenizer.encode(unicode)) == unicode, "GPT-2 multibyte and whitespace round trip");
+  check(decode(tokenizer, encode(tokenizer, unicode)) == unicode, "GPT-2 multibyte and whitespace round trip");
   std::string bytes;
   for (int i = 0; i < 256; ++i) bytes += static_cast<char>(i);
-  check(tokenizer.decode(tokenizer.encode(bytes)) == bytes, "GPT-2 lossless byte alphabet");
+  check(decode(tokenizer, encode(tokenizer, bytes)) == bytes, "GPT-2 lossless byte alphabet");
+  check(!tokenizer.decode(std::array<int32_t, 1>{-1}), "decode rejects negative IDs");
+  check(!tokenizer.decode(std::array<int32_t, 1>{int32_t(tokenizer.size())}),
+        "decode rejects IDs past the vocabulary");
 }
 
 enum LlamaId : int32_t { kUnknown, kSpace, kA, kB, kC, kLlamaAb, kLlamaBc, kPrefixA, kByteC3, kByteBC, kUser };
@@ -153,34 +169,29 @@ Fixture llama(std::optional<bool> prefix, const std::vector<float>& scores) {
 
 void test_llama() {
   const std::vector<float> scores{-5, -2, -2, -2, -2, 1, 3, 4, 0, 0, 0};
-  const auto plain_file = llama(false, scores).open();
-  const Tokenizer plain(plain_file);
-  check(plain.encode("abc") == Ids{kA, kLlamaBc}, "llama selects the higher score merge first");
-  check(!plain.bos_id() && plain.encode("abc", true) == plain.encode("abc"), "llama BOS is optional");
-  const auto with_space = plain.encode(" a");
-  check(with_space == Ids{kPrefixA} && plain.decode(with_space) == " a", "llama with prefix disabled");
-  const auto bytes = plain.encode("ü");
-  check(bytes == Ids{kByteC3, kByteBC} && plain.decode(bytes) == "ü", "llama byte fallback");
-  const auto user = plain.encode("a<user>c");
-  check(user == Ids{kA, kUser, kC} && plain.decode(user) == "a<user>c", "llama user-defined token is atomic");
+  const auto plain_file = test_value(llama(false, scores).open());
+  const auto plain = test_value(Tokenizer::create(plain_file));
+  check(encode(plain, "abc") == Ids{kA, kLlamaBc}, "llama selects the higher score merge first");
+  check(!plain.bos_id() && encode(plain, "abc", true) == encode(plain, "abc"), "llama BOS is optional");
+  const auto with_space = encode(plain, " a");
+  check(with_space == Ids{kPrefixA} && decode(plain, with_space) == " a", "llama with prefix disabled");
+  const auto bytes = encode(plain, "ü");
+  check(bytes == Ids{kByteC3, kByteBC} && decode(plain, bytes) == "ü", "llama byte fallback");
+  const auto user = encode(plain, "a<user>c");
+  check(user == Ids{kA, kUser, kC} && decode(plain, user) == "a<user>c", "llama user-defined token is atomic");
 
-  const auto prefix_file = llama(true, scores).open();
-  const Tokenizer prefixed(prefix_file);
-  const auto ids = prefixed.encode("abc");
-  check(ids == Ids{kPrefixA, kLlamaBc} && prefixed.decode(ids) == "abc", "llama with prefix enabled");
+  const auto prefix_file = test_value(llama(true, scores).open());
+  const auto prefixed = test_value(Tokenizer::create(prefix_file));
+  const auto ids = encode(prefixed, "abc");
+  check(ids == Ids{kPrefixA, kLlamaBc} && decode(prefixed, ids) == "abc", "llama with prefix enabled");
 
-  const auto default_file = llama(std::nullopt, scores).open();
-  check(Tokenizer(default_file).encode("abc") == ids, "llama defaults to adding the space prefix");
+  const auto default_file = test_value(llama(std::nullopt, scores).open());
+  check(encode(test_value(Tokenizer::create(default_file)), "abc") == ids, "llama defaults to adding the space prefix");
 }
 
 void expect_rejected(const Fixture& fixture, std::string_view description) {
-  const auto file = fixture.open();
-  try {
-    const Tokenizer tokenizer(file);
-  } catch (const std::exception&) {
-    return;
-  }
-  throw std::runtime_error(std::string(description));
+  const auto file = test_value(fixture.open());
+  check(!Tokenizer::create(file), description);
 }
 
 void test_invalid_metadata() {
@@ -196,46 +207,63 @@ void test_invalid_metadata() {
   expect_rejected(unknown_pre, "tokenizer accepted an unsupported pre-tokenizer");
   expect_rejected(llama(false, {}), "llama accepted missing scores");
   expect_rejected(llama(false, {1.0f}), "llama accepted a mismatched score count");
+  expect_rejected(llama(false, std::vector<float>(11, std::numeric_limits<float>::quiet_NaN())),
+                  "llama accepted NaN scores");
+  auto invalid_merge = gpt2();
+  invalid_merge.strings("merges", {"b  c"});
+  expect_rejected(invalid_merge, "GPT-2 accepted a malformed merge");
+  auto missing_token = gpt2();
+  missing_token.strings("merges", {"a missing"});
+  expect_rejected(missing_token, "GPT-2 accepted a missing merge token");
+  auto invalid_id = gpt2();
+  invalid_id.strings("merges", {});
+  invalid_id.id("padding_token_id", uint32_t(kBos + 1));
+  expect_rejected(invalid_id, "tokenizer accepted an out-of-range control ID");
+  Fixture duplicate;
+  duplicate.text("model", "gpt2");
+  duplicate.strings("tokens", {"a", "a"});
+  duplicate.strings("merges", {});
+  expect_rejected(duplicate, "tokenizer accepted duplicate vocabulary entries");
+  Fixture sparse;
+  sparse.text("model", "gpt2");
+  sparse.strings("tokens", {"a"});
+  sparse.strings("merges", {});
+  const auto file = test_value(sparse.open());
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  const auto missing_byte = tokenizer.encode("b");
+  check(!missing_byte && missing_byte.error().message.find("missing byte") != std::string::npos,
+        "encoding reports an absent byte fallback");
+  check(!tokenizer_pretokenize("text", "unsupported"), "unknown pre-tokenizer returns an error");
 }
 } // namespace
 
 bool run_tokenizer_tests() {
-  try {
-    test_gpt2();
-    test_llama();
-    test_invalid_metadata();
-    return true;
-  } catch (const std::exception& error) {
-    std::cerr << "tokenizer test: " << error.what() << '\n';
-    return false;
-  }
+  test_gpt2();
+  test_llama();
+  test_invalid_metadata();
+  return true;
 }
 
 bool run_tokenizer_model_test(const std::string& path) {
-  try {
-    const auto file = GgufFile::open(path);
-    const Tokenizer tokenizer(file);
-    constexpr std::string_view input = "Grüße aus Köln! Zwölf große Füchse springen über den weißen Zaun.";
-    // Thinking Machines Lab's Inkling-2-Mini tokenizer.json, revision ed40e7d,
-    // encoded with Hugging Face tokenizers 0.22.2 and add_special_tokens=False.
-    constexpr std::array<int32_t, 19> reference{99116, 70752, 150168, 185172, 0, 187823, 93929,
-        161455, 161170, 289, 270, 192941, 150275, 149969, 172620, 69946, 157060, 311, 13};
-    const auto ids = tokenizer.encode(input);
-    const auto decoded = tokenizer.decode(ids);
-    std::cout << "tokenizer input: " << input << "\ntokenizer IDs:";
-    for (int32_t id : ids) std::cout << ' ' << id;
-    std::cout << "\ntokenizer decoded: " << decoded << '\n';
+  const auto file = test_value(GgufFile::open(path));
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  constexpr std::string_view input = "Grüße aus Köln! Zwölf große Füchse springen über den weißen Zaun.";
+  // Thinking Machines Lab's Inkling-2-Mini tokenizer.json, revision ed40e7d,
+  // encoded with Hugging Face tokenizers 0.22.2 and add_special_tokens=False.
+  constexpr std::array<int32_t, 19> reference{99116, 70752, 150168, 185172, 0, 187823, 93929,
+      161455, 161170, 289, 270, 192941, 150275, 149969, 172620, 69946, 157060, 311, 13};
+  const auto ids = encode(tokenizer, input);
+  const auto decoded = decode(tokenizer, ids);
+  std::cout << "tokenizer input: " << input << "\ntokenizer IDs:";
+  for (int32_t id : ids) std::cout << ' ' << id;
+  std::cout << "\ntokenizer decoded: " << decoded << '\n';
 
-    check(tokenizer.size() == 200058, "Inkling-2-Mini vocabulary count");
-    check(!tokenizer.bos_id() && tokenizer.encode(input, true) == ids, "Inkling-2-Mini has no BOS");
-    check(tokenizer.eos_id() == 200006 && tokenizer.eot_id() == 200006, "Inkling-2-Mini EOS and EOT IDs");
-    check(tokenizer.special_id("<|content_model_end_sampling|>") == 200006, "Inkling-2-Mini control lookup");
-    check(std::ranges::equal(ids, reference), "Inkling-2-Mini IDs differ from the Hugging Face reference");
-    check(decoded == input, "Inkling-2-Mini German round trip");
-    return true;
-  } catch (const std::exception& error) {
-    std::cerr << "tokenizer model test: " << error.what() << '\n';
-    return false;
-  }
+  check(tokenizer.size() == 200058, "Inkling-2-Mini vocabulary count");
+  check(!tokenizer.bos_id() && encode(tokenizer, input, true) == ids, "Inkling-2-Mini has no BOS");
+  check(tokenizer.eos_id() == 200006 && tokenizer.eot_id() == 200006, "Inkling-2-Mini EOS and EOT IDs");
+  check(tokenizer.special_id("<|content_model_end_sampling|>") == 200006, "Inkling-2-Mini control lookup");
+  check(std::ranges::equal(ids, reference), "Inkling-2-Mini IDs differ from the Hugging Face reference");
+  check(decoded == input, "Inkling-2-Mini German round trip");
+  return true;
 }
 } // namespace zero

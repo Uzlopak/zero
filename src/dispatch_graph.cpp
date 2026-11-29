@@ -5,7 +5,12 @@
 #include <tuple>
 
 namespace zero {
-std::vector<DispatchDependency> DispatchGraph::dependencies() const {
+Result<std::vector<DispatchDependency>> DispatchGraph::dependencies() const {
+  for (const auto& dispatch : dispatches)
+    if (dispatch.scope >= scopes.size()) return failure("dispatch scope index outside graph");
+  for (const auto& command : commands)
+    if (!command.is_barrier && command.dispatch >= dispatches.size())
+      return failure("command dispatch index outside graph");
   struct Access { uint32_t dispatch, command; };
   std::map<uint32_t,Access> writers;
   std::map<uint32_t,std::vector<Access>> readers;
@@ -22,7 +27,7 @@ std::vector<DispatchDependency> DispatchGraph::dependencies() const {
     };
     // Merge aliased descriptor bindings before updating access history.
     std::map<uint32_t,bool> uses;
-    for (const auto& b : dispatches.at(c.dispatch).buffers) uses[b.buffer] = uses[b.buffer] || b.writes;
+    for (const auto& b : dispatches[c.dispatch].buffers) uses[b.buffer] = uses[b.buffer] || b.writes;
     for (auto [buffer, writes] : uses) {
       if (auto w = writers.find(buffer); w != writers.end())
         append(w->second,buffer,writes ? BufferHazard::waw : BufferHazard::raw);
@@ -36,14 +41,14 @@ std::vector<DispatchDependency> DispatchGraph::dependencies() const {
   return result;
 }
 
-std::vector<FusionCandidate> DispatchGraph::fusion_candidates() const {
+Result<std::vector<FusionCandidate>> DispatchGraph::fusion_candidates() const {
   std::vector<FusionCandidate> result;
-  const auto deps = dependencies();
+  ZERO_ASSIGN(deps, dependencies());
   for (uint32_t i = 1; i+1 < commands.size(); ++i) {
     if (!commands[i].is_barrier || commands[i-1].is_barrier || commands[i+1].is_barrier) continue;
     const auto from = commands[i-1].dispatch, to = commands[i+1].dispatch;
-    const auto& a = dispatches.at(from);
-    const auto& b = dispatches.at(to);
+    const auto& a = dispatches[from];
+    const auto& b = dispatches[to];
     if (!a.registers || !b.registers || a.registers > 45 || b.registers > 45 ||
         a.indirect_buffer || b.indirect_buffer || a.scope != b.scope) continue;
     if (std::ranges::any_of(deps,[&](const auto& d) {
