@@ -228,3 +228,12 @@ Both batches use the same deterministic activation sequence. Report the layer
 median, median divided by batch size, and modeled bandwidth from the distinct
 expert count. Compare M=4 against `0f234ab`. The checkpoint only supports M=4
 in the real-model harness.
+
+## Shared-expert NVFP4 bandwidth benchmark
+
+`megakernel_bench --bench-suite --xmx --gguf MODEL` includes spread and
+shared-expert M=4 rows for Inkling Layers 0 and 6. The shared fixture uses
+correlated synthetic activations with the real router and expects 14 distinct
+experts on each layer. The original spread fixture and M=8 rows remain in the
+suite. The 48-layer projection multiplies the measured layer median by 48 and
+assumes every token in the batch is emitted in one pass. It covers MoE only.

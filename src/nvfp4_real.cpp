@@ -121,11 +121,17 @@ bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_
 } // namespace
 
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
-                   uint32_t requested_grid, bool phased, uint32_t batch) {
+                   uint32_t requested_grid, bool phased, uint32_t batch,
+                   Nvfp4RoutingFixture fixture) {
+  constexpr uint32_t kSharedExperts = 14;
+  constexpr uint32_t kProjectedLayers = 48;
+  const bool shared = fixture == Nvfp4RoutingFixture::shared;
   if (batch != 4 && (batch != 8 || !phased))
     throw std::invalid_argument("real NVFP4 supports batch 4 and phase-split batch 8");
   if (phased && requested_grid)
     throw std::invalid_argument("--grid-workgroups requires single-dispatch execution");
+  if (shared && (!phased || batch != 4))
+    throw std::invalid_argument("shared-expert fixture requires phase-split batch 4");
   const auto model = GgufFile::open(path, false);
   const std::string prefix = "blk." + std::to_string(layer) + ".";
   const auto raw = [&](const std::string& name, GgufType type, const std::vector<uint64_t>& shape) {
@@ -141,9 +147,16 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
   // Preserve the real-weight harness convention: convert to [expert][channel].
   for (uint32_t k = 0; k < kHidden; ++k)
     for (uint32_t e = 0; e < kExperts; ++e) router[e * kHidden + k] = router_raw[k * kExperts + e];
-  for (uint32_t t = 0; t < batch; ++t)
-    for (uint32_t k = 0; k < kHidden; ++k)
-      x[t * kHidden + k] = 0.1f * std::sin(0.013f * float((t + 1u) * (k + 1u)));
+  // A common signal with token-specific perturbations gives Inkling Layers
+  // 0 and 6 fourteen experts through the real router. Keep spread inputs intact.
+  for (uint32_t t = 0; t < batch; ++t) {
+    for (uint32_t k = 0; k < kHidden; ++k) {
+      x[t * kHidden + k] = shared
+          ? 0.1f * (std::sin(0.002f * float(k + 1u)) +
+                    0.6f * std::sin(0.013f * float((t + 4u) * (k + 1u))))
+          : 0.1f * std::sin(0.013f * float((t + 1u) * (k + 1u)));
+    }
+  }
   const Nvfp4GpuInputs inputs{
     x, f32("ffn_norm.weight", {kHidden}), router,
     f32("ffn_gate_up_exps.scale", {kExperts}), f32("ffn_down_exps.scale", {kExperts}),
@@ -151,7 +164,8 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
     raw("ffn_down_exps.weight", GgufType::NVFP4, {kIntermediate, kHidden, kExperts}), true
   };
   Nvfp4Gpu gpu({batch, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing, phased);
-  std::cout << "real_model layer=" << layer << " format=NVFP4 kernel="
+  std::cout << "real_model layer=" << layer << " routing_fixture=" << (shared ? "shared" : "spread")
+            << " format=NVFP4 kernel="
             << (phased ? "phase-split" : xmx ? "xmx" : "scalar")
             << " activation=" << (gpu.uses_xmx_int8() ? "int8" : "fp16")
             << " hidden=" << kHidden << " intermediate=" << kIntermediate
@@ -177,6 +191,8 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
                        << " grid_limit=" << grid_limit << '\n';
   }
   const Reference expected = real_reference(inputs, batch);
+  if (shared && expected.unique != kSharedExperts)
+    throw std::runtime_error("shared-expert fixture expected U=14, got U=" + std::to_string(expected.unique));
   gpu.dispatch(phased ? 0u : 2u);
   if (xmx && !validate(gpu, expected, true, layer)) return 1;
   if (!timing) return 0;
@@ -197,6 +213,7 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
   if (!validate(gpu, expected, xmx, layer)) return 1;
   std::sort(times.begin(), times.end());
   const double median = times[14];
+  const double projected_ms = kProjectedLayers * median;
   const double bytes_per_expert = double(inputs.gate_up.size() + inputs.down.size()) / kExperts;
   std::cout << std::fixed << std::setprecision(6) << "M=" << batch << ' ';
   if (phased) {
@@ -214,7 +231,11 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
             << " median_ms=" << median << " p95_ms=" << times[27]
             << " median_ms_per_token=" << median / batch << '\n'
             << "modeled_unique_expert_GBps=" << expected.unique * bytes_per_expert / median / 1e6
-            << " effective_token_expert_GBps=" << batch * kTop * bytes_per_expert / median / 1e6 << '\n';
+            << " effective_token_expert_GBps=" << batch * kTop * bytes_per_expert / median / 1e6
+            << " modeled_unique_weight_MB=" << expected.unique * bytes_per_expert / 1e6 << '\n'
+            << "projected_48_layer_pass_ms=" << projected_ms
+            << " projected_tokens_per_sec=" << batch * 1000.0 / projected_ms
+            << " assumed_tokens_per_pass=" << batch << '\n';
   if (phased) {
     const std::array<double, kPhaseNames.size()> unique_bytes{
         double(inputs.input.size_bytes() + inputs.norm.size_bytes() + inputs.router.size_bytes()),

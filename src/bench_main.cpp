@@ -114,16 +114,19 @@ int main(int argc, char** argv) {
     if (!gguf_path.empty()) {
       // An explicit grid still selects the existing single-dispatch benchmark.
       const bool phased = xmx && !single_dispatch && !grid;
-      const auto run_batch = [&](uint32_t m) {
-        const int first = zero::run_real_nvfp4(gguf_path, layer.value_or(0), xmx, true, grid, phased, m);
+      using enum zero::Nvfp4RoutingFixture;
+      const auto run_batch = [&](uint32_t m, zero::Nvfp4RoutingFixture fixture = spread) {
+        const int first = zero::run_real_nvfp4(gguf_path, layer.value_or(0), xmx, true, grid, phased, m, fixture);
         if (!xmx || layer) return first;
-        const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid, phased, m);
+        const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid, phased, m, fixture);
         return int(first || second);
       };
       const int first = run_batch(batch.value_or(4));
-      if (batch || !phased || mode != "--bench-suite") return first;
-      const int second = run_batch(8);
-      return first || second;
+      if (!phased || mode != "--bench-suite") return first;
+      const bool shared_case = batch != 8 && (!layer || *layer == 0 || *layer == 6);
+      const int shared_result = shared_case ? run_batch(4, shared) : 0;
+      const int full_tile_result = batch ? 0 : run_batch(8);
+      return first || shared_result || full_tile_result;
     }
     if (mode == "--bench-active") return active(4);
     for (uint32_t m : {1u, 4u, 8u}) if (active(m) != 0) return 1;

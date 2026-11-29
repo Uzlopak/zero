@@ -113,6 +113,7 @@ bool xmx_phase_tests() {
   passed &= check_phase_fixture(2, {128, 64, 13, 8}, 3);
   passed &= check_phase_fixture(3, {128, 192, 16, 8}, 3);
   passed &= check_phase_fixture(4, {128, 64, 32, 8}, 8);
+  passed &= check_phase_fixture(4, {128, 192, 16, 8}, 2);  // U=14 with shared experts.
   // The fourth token selects experts 120–127 in the last Route workgroup.
   passed &= check_phase_fixture(4, {128, 64, 128, 8}, 40);
   // The full XMX tile covers shared experts and the last of 64 disjoint slots.
