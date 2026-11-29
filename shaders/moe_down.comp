@@ -102,17 +102,22 @@ void main() {
     uint pair = active_index * BATCH_M * HANDOFF_PAIRS + column;
     vec2 sum = vec2(0.0);
     const uint GROUPS_PER_PARTITION = INTERMEDIATE / 32u;
+    // A split may start halfway into a K64 block. Use pairs of K16
+    // panels for those shapes so every batch shares one E8M0 header.
+    const uint PANEL_BATCH = GROUPS_PER_PARTITION % 4u == 0u ? 4u : 2u;
     uint k_begin = k_partition * GROUPS_PER_PARTITION;
     uint k_end = k_begin + GROUPS_PER_PARTITION;
-    [[dont_unroll]] for (uint k = k_begin; k < k_end; ++k) {
+    [[dont_unroll]] for (uint k = k_begin; k < k_end; k += PANEL_BATCH) {
         uint block = tile_base + (k / 4u) * WEIGHT_PAIRS_PER_BLOCK;
-        uint group = k & 3u;
-        // Each K64 tile has eight scale words followed by four K16 groups.
-        uvec2 weights = down[block + 4u + 8u * group + column];
-        uint scales = down[block + column / 2u][column & 1u];
-        uint exponent = (scales >> (group * 8u)) & 255u;
-        MatA a = load_activation(pair + k * 8u, token);
-        accumulate_group(sum, a, weights, exponent, token);
+        uint first_group = k & 3u;
+        uint exponents = down[block + column / 2u][column & 1u] >> (8u * first_group);
+        [[unroll]] for (uint panel = 0u; panel < PANEL_BATCH; ++panel) {
+            uint payload = block + 4u + 8u * (first_group + panel) + column;
+            uvec2 weights = down[payload];
+            MatA a = load_activation(pair + (k + panel) * 8u, token);
+            uint exponent = (exponents >> (8u * panel)) & 255u;
+            accumulate_group(sum, a, weights, exponent, token);
+        }
     }
 
     // ANV places FP32 result components 0 and 1 at tokens lane / 8 and
