@@ -54,7 +54,8 @@ if(GLSLC)
       COMMAND ${GLSLC} --target-env=vulkan1.3
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${phase}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${phase}.spv
-      DEPENDS shaders/${phase}.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
+      DEPENDS shaders/${phase}.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_xmx_fp16.glsl
+        shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
     list(APPEND phase_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/${phase}.spv)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
