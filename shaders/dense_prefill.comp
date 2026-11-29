@@ -23,7 +23,14 @@ layout(std430,binding=6) writeonly buffer OutputK { float y_k[]; };
 layout(std430,binding=7) writeonly buffer OutputV { float y_v[]; };
 layout(std430,binding=10) readonly buffer Step { uvec4 step; };
 
+#ifdef INKLING_EXPERT_PREFILL_XMX
+// Four prompt rows share each Q8 panel in the dedicated graph. Its inner
+// loop uses one scalar dot accumulator per row rather than a second partial
+// array, keeping ANV's live range within the 64-register occupancy gate.
+const uint TOKENS = 4u;
+#else
 const uint TOKENS = INKLING_DENSE_PREFILL_TILE;
+#endif
 const uint ROWS = 8u;
 
 vec4 activation(uint role, uint index) {
@@ -67,6 +74,15 @@ void main() {
         uint block = index / 2u;
         float scale = q8_block_scale(scales[block / 2u],block);
         uvec4 packed = weights[index];
+#ifdef INKLING_EXPERT_PREFILL_XMX
+        [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
+            float dot_product = 0.0;
+            [[dont_unroll]] for (uint w = 0u; w < 4u; ++w)
+                dot_product += dot(q8_values(packed[w]), activation(role,
+                    (token + t) * (K / 4u) + panel * 4u + w));
+            sum[t] = fma(dot_product,scale,sum[t]);
+        }
+#else
         float partial[TOKENS];
         [[unroll]] for (uint t = 0u; t < TOKENS; ++t) partial[t] = 0.0;
         [[dont_unroll]] for (uint w = 0u; w < 4u; ++w) {
@@ -75,6 +91,7 @@ void main() {
                 partial[t] += dot(q,activation(role,(token + t) * (K / 4u) + panel * 4u + w));
         }
         [[unroll]] for (uint t = 0u; t < TOKENS; ++t) sum[t] = fma(partial[t],scale,sum[t]);
+#endif
     }
     [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
         float v = subgroupAdd(sum[t]);

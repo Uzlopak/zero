@@ -66,7 +66,9 @@ ModelMoeScratch::ModelMoeScratch(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t 
   full_step_ = kernel_upload<uint32_t>(ctx, full_step);
   if (ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout()) {
     const auto routes = batch * s.top;
-    jobs_ = kernel_buffer(ctx, (1 + std::min(s.experts, routes) * (2 + batch)) * sizeof(uint32_t));
+    const uint32_t job_rows = batch == INKLING_EXPERT_PREFILL_BATCH ? INKLING_PREFILL_BATCH : batch;
+    const uint32_t max_jobs = batch == INKLING_EXPERT_PREFILL_BATCH ? routes : std::min(s.experts, routes);
+    jobs_ = kernel_buffer(ctx, (1 + size_t(max_jobs) * (2 + job_rows)) * sizeof(uint32_t));
     packed_input_ = kernel_buffer(ctx, size_t(batch) * s.hidden * 3 * sizeof(uint16_t));
     packed_handoff_ = kernel_buffer(ctx, size_t(routes) * s.intermediate * 3 * sizeof(uint16_t));
     invalid_input_ = kernel_buffer(ctx, batch * sizeof(uint32_t));
@@ -169,16 +171,27 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
             scratch.logits_.size() + bias_.size());
 
   const bool xmx = rows > 1 && xmx_layout_;
+  const bool expert_prefill = rows == INKLING_EXPERT_PREFILL_BATCH;
+  const auto gate_xmx_shader = expert_prefill ? "inkling_moe_prefill_bucket_gate"
+                                               : "inkling_moe_xmx_gate";
+  const auto down_xmx_shader = expert_prefill ? "inkling_moe_prefill_bucket_down"
+                                               : "inkling_moe_xmx_down";
+  PipelineSpec xmx_pipeline = pipeline;
+  std::string compact_shader = "inkling_moe_compact";
+  if (expert_prefill) {
+    xmx_pipeline.batch_m = INKLING_PREFILL_BATCH;
+    compact_shader = "inkling_moe_compact_prefill";
+  }
   const auto& gate_fallback = xmx ? scratch.gate_fallback_ : bias_;
   const auto& down_fallback = xmx ? scratch.down_fallback_ : bias_;
   if (xmx) {
-    batch.add("moe compact", "inkling_moe_compact", pipeline, {1, 1, 1},
+    batch.add("moe compact", compact_shader, xmx_pipeline, {1, 1, 1},
               {{7, scratch.jobs_, true}, {8, scratch.xmx_launch_, true}, {9, scratch.routes_}, {10, active}});
     batch.add("split expert input", "inkling_moe_pack", {rows, s.hidden, 1, 1}, {rows, 1, 1},
               {{0, input}, {1, scratch.packed_input_, true}, {2, scratch.invalid_input_, true}, {10, active}});
     batch.add("compact gate fallback", "inkling_moe_fallback", {rows, s.intermediate, 1, 1}, {1, 1, 1},
               {{2, scratch.invalid_input_}, {7, gate_fallback, true}, {10, active}});
-    batch.add("xmx gate and up", "inkling_moe_xmx_gate", pipeline, {},
+    batch.add("xmx gate and up", gate_xmx_shader, expert_prefill ? xmx_pipeline : pipeline, {},
               {{0, scratch.packed_input_}, {1, gate_up_.binding(0)}, {6, scratch.handoff_, true},
                {7, scratch.jobs_}, {8, params_}, {10, gate_scale_}, {11, scratch.invalid_input_}},
               0, &scratch.xmx_launch_);
@@ -200,7 +213,7 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
                {2, scratch.invalid_handoff_, true}, {10, active}});
     batch.add("compact down fallback", "inkling_moe_fallback", {rows, s.hidden, 1, 1}, {1, 1, 1},
               {{2, scratch.invalid_handoff_}, {7, down_fallback, true}, {10, active}});
-    batch.add("xmx down", "inkling_moe_xmx_down", pipeline, {},
+    batch.add("xmx down", down_xmx_shader, expert_prefill ? xmx_pipeline : pipeline, {},
               {{1, down_.binding(0)}, {5, scratch.partials_, true}, {6, scratch.packed_handoff_},
                {7, scratch.jobs_}, {9, scratch.routes_}, {10, scratch.invalid_handoff_}, {11, down_scale_}},
               0, &scratch.xmx_launch_, sizeof(VkDispatchIndirectCommand));

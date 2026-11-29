@@ -470,6 +470,22 @@ ShortConv/GQA ring, and fixes compact MoE token bucketing with a two-word
 64-token mask. Its public name describes the execution mode rather than the
 implementation batch size. The existing M=1..8 path remains the default.
 
+## Step 24B — Expert-bucket prefill scheduling
+
+The opt-in `--expert-prefill` graph now uses a dedicated dense-prefill binary
+with a four-row Q8 panel tile and a dedicated MoE compact-job ABI. A 64-row
+prompt is compacted into bounded eight-token expert jobs; the production XMX
+projection binary is instantiated at its verified M=8 register footprint and
+keeps original token indices in the packed activation buffer. The M=1..8
+decode graph is unchanged. `model_moe_test.cpp` includes a synthetic 64-row
+route/output parity gate, including expert jobs split across the compact list.
+
+The larger eight-token accumulator experiment is retained behind the
+`INKLING_MOE_PREFILL_BUCKET` shader define for follow-up work. A
+metadata-reload variant reaches the <=64-register and parity gates, but its
+SLM traffic measured 4.444 tok/s on the 200-token real-model prompt, so the
+production graph keeps the faster verified M=8 projection binary.
+
 ## Step 22B — Active GQA bound
 
 The verified greedy N-gram path submits a non-empty proposal in one target

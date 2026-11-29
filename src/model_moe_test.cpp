@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <iostream>
 #include <stdexcept>
 #include <vector>
 
@@ -297,6 +298,50 @@ void check_decode_projection_budget(VkDeviceContext& ctx) {
                                std::to_string(d.registers) + " live registers)");
   }
 }
+
+void check_expert_bucket_prefill(VkDeviceContext& ctx) {
+  constexpr uint32_t tokens = INKLING_EXPERT_PREFILL_BATCH;
+  const ModelMoeSpec spec{192, 192, 12, 3, 0.7f, 1.25f, 1.75f};
+  const auto gate = fixture(2 * spec.intermediate * spec.experts * (spec.hidden / 64), 19);
+  const auto down = fixture(spec.hidden * spec.experts * (spec.intermediate / 64), 23);
+  std::vector<float> router(spec.experts * spec.hidden), bias(spec.experts), scale(spec.experts, 1.0f);
+  std::vector<float> input(size_t(tokens) * spec.hidden), expected(input.size());
+  std::vector<ModelMoeRoute> routes;
+  for (uint32_t token = 0; token < tokens; ++token) {
+    auto row = std::span(input).subspan(size_t(token) * spec.hidden, spec.hidden);
+    row[token] = 1.0f;
+    for (uint32_t slot = 0; slot < spec.top; ++slot) {
+      const uint32_t expert = (token + slot) % spec.experts;
+      router[size_t(expert) * spec.hidden + token] = 8.0f - float(slot);
+    }
+    const auto result = reference(spec, {gate, down, router, bias, scale, scale, false}, row);
+    std::ranges::copy(result.output, expected.begin() + size_t(token) * spec.hidden);
+    routes.insert(routes.end(), result.routes.begin(), result.routes.end());
+  }
+
+  const ModelMoeInputs inputs{gate, down, router, bias, scale, scale, false};
+  const ModelMoeWeights weights(ctx, spec, inputs);
+  ModelMoeScratch scratch(ctx, spec, tokens);
+  const auto input_buffer = kernel_upload<float>(ctx, input);
+  const auto output = kernel_buffer(ctx, (expected.size() + 1) * sizeof(float));
+  const auto step = kernel_buffer(ctx, 20 * sizeof(uint32_t));
+  step.data<uint32_t>()[1] = tokens;
+  std::fill_n(output.data<float>(), expected.size() + 1, 1234.0f);
+  KernelBatch batch(ctx);
+  weights.record(batch, input_buffer, output, scratch, &step);
+  batch.run();
+  if (batch.compute_barriers() < 3)
+    throw std::runtime_error("expert bucket prefill did not record compute dependencies");
+  require_kernel_accuracy("expert bucket prefill output",
+      kernel_max_error({output.data<float>(), expected.size()}, expected), 1e-3f);
+  if (output.data<float>()[expected.size()] != 1234.0f)
+    throw std::runtime_error("expert bucket prefill wrote past its output extent");
+  for (size_t i = 0; i < routes.size(); ++i)
+    if (scratch.routes()[i].expert != routes[i].expert ||
+        std::abs(scratch.routes()[i].weight - routes[i].weight) > 1e-5f)
+      throw std::runtime_error("expert bucket prefill route mismatch");
+  std::cout << "PASS expert-prefill 64-row MoE parity barriers=" << batch.compute_barriers() << '\n';
+}
 }
 
 bool run_model_moe_tests() {
@@ -306,6 +351,7 @@ bool run_model_moe_tests() {
   check_model_moe(context, true);
   check_prefill_moe(context, false);
   check_prefill_moe(context, true);
+  check_expert_bucket_prefill(context);
   check_decode_projection_budget(context);
   return true;
 }

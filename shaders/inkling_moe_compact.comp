@@ -11,20 +11,30 @@ layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 115
 layout(std430, binding = 7) writeonly buffer Compact { uint count; uint jobs[]; } compact;
 layout(std430, binding = 8) writeonly buffer Dispatch { uint gate[3]; uint down[3]; } dispatches;
 layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
-const uint MOE_JOB_WORDS = 2u + BATCH_M;
+#ifdef INKLING_MOE_BUCKET_COMPACT
+const uint COMPACT_ROWS = INKLING_EXPERT_PREFILL_BATCH;
+const uint JOB_ROWS = INKLING_PREFILL_BATCH;
+#else
+const uint COMPACT_ROWS = BATCH_M;
+const uint JOB_ROWS = BATCH_M;
+#endif
+const uint MOE_JOB_WORDS = 2u + JOB_ROWS;
 
 layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
 
 const uint NO_SLOT = 0xffffffffu;
-shared uint token_slots[BATCH_M * EXPERTS];
+shared uint token_slots[COMPACT_ROWS * EXPERTS];
 shared uint job_count;
 
 void main() {
     uint lane = gl_LocalInvocationIndex;
-    uint rows = min(step.y, BATCH_M);
-    uint top = uint(routes.length()) / BATCH_M;
+    uint rows = min(step.y, COMPACT_ROWS);
+    uint top = uint(routes.length()) / COMPACT_ROWS;
+#ifndef INKLING_MOE_BUCKET_COMPACT
+    top = uint(routes.length()) / BATCH_M;
+#endif
     if (lane == 0u) job_count = 0u;
     for (uint i = lane; i < rows * EXPERTS; i += gl_WorkGroupSize.x) token_slots[i] = NO_SLOT;
     barrier();
@@ -45,24 +55,29 @@ void main() {
                 else present_hi |= 1u << (token - 32u);
             }
         if (present_lo != 0u || present_hi != 0u) {
-            uint base = atomicAdd(job_count, 1u) * MOE_JOB_WORDS;
-            compact.jobs[base] = expert;
-            compact.jobs[base + 1u] = uint(bitCount(present_lo) + bitCount(present_hi));
-            uint offset = base + 2u;
-            for (uint n = 0u; n < BATCH_M && (present_lo != 0u || present_hi != 0u); ++n) {
-                bool high = present_lo == 0u;
-                uint bit = uint(findLSB(high ? present_hi : present_lo));
-                uint token = high ? bit + 32u : bit;
-                compact.jobs[offset++] = (token << 16u) | token_slots[token * EXPERTS + expert];
-                if (high) present_hi &= present_hi - 1u;
-                else present_lo &= present_lo - 1u;
+            for (uint chunk = 0u; chunk < (COMPACT_ROWS + JOB_ROWS - 1u) / JOB_ROWS &&
+                                  (present_lo != 0u || present_hi != 0u); ++chunk) {
+                uint base = atomicAdd(job_count, 1u) * MOE_JOB_WORDS;
+                compact.jobs[base] = expert;
+                uint remaining = uint(bitCount(present_lo) + bitCount(present_hi));
+                compact.jobs[base + 1u] = min(remaining, JOB_ROWS);
+                uint offset = base + 2u;
+                for (uint n = 0u; n < JOB_ROWS && (present_lo != 0u || present_hi != 0u); ++n) {
+                    bool high = present_lo == 0u;
+                    uint bit = uint(findLSB(high ? present_hi : present_lo));
+                    uint token = high ? bit + 32u : bit;
+                    compact.jobs[offset++] = (token << 16u) | token_slots[token * EXPERTS + expert];
+                    if (high) present_hi &= present_hi - 1u;
+                    else present_lo &= present_lo - 1u;
+                }
             }
         }
     }
     barrier();
     if (lane == 0u) {
         compact.count = job_count;
-        dispatches.gate = uint[3](INTERMEDIATE / 32u, job_count, (rows + 3u) / 4u);
-        dispatches.down = uint[3](HIDDEN / 64u, job_count, (rows + 3u) / 4u);
+        const uint slices = JOB_ROWS == INKLING_PREFILL_BATCH ? (JOB_ROWS + 3u) / 4u : (rows + 3u) / 4u;
+        dispatches.gate = uint[3](INTERMEDIATE / 32u, job_count, slices);
+        dispatches.down = uint[3](HIDDEN / 64u, job_count, slices);
     }
 }

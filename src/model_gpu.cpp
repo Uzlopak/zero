@@ -84,9 +84,12 @@ const Buffer& ModelGpu::dense(std::string name, const Buffer& x, ModelMatrix w, 
     return y;
   }
   const bool reuse = m_ > 1 && m == m_ && w.type == GgufType::Q8_0 && !lm_head;
-  const auto* shader = lm_head ? "lm_head_q8" : reuse ? "dense_prefill" : "dense_proj";
+  const auto* shader = lm_head ? "lm_head_q8" :
+      reuse ? (m_ == INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_xmx" : "dense_prefill")
+            : "dense_proj";
   const bool batched_head = lm_head && m > 1;
-  const auto groups_y = batched_head ? groups(m,2) : reuse ? groups(m,INKLING_DENSE_PREFILL_TILE) : m;
+  const auto prefill_tile = m_ == INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
+  const auto groups_y = batched_head ? groups(m,2) : reuse ? groups(m,prefill_tile) : m;
   batch_.add(std::move(name),shader,{m,w.k,w.n,1,lm_head ? (batched_head ? 3u : 0u) : uint32_t(w.type)},
              {groups(w.n,8),groups_y,1},
              {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true},{10,step_}});
@@ -104,8 +107,11 @@ std::array<const Buffer*, 3> ModelGpu::qkv(std::array<const Buffer*, 3> x, Model
     staged_q8("qkv", *x[2], w, *y[2], kv, q + kv);
     return y;
   }
-  const auto* shader = m_ > 1 ? "dense_prefill" : "dense_proj";
-  const auto groups_y = m_ > 1 ? groups(m_,INKLING_DENSE_PREFILL_TILE) : 1u;
+  const auto* shader = m_ > 1 ?
+      (m_ == INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_xmx" : "dense_prefill")
+      : "dense_proj";
+  const auto prefill_tile = m_ == INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
+  const auto groups_y = m_ > 1 ? groups(m_,prefill_tile) : 1u;
   batch_.add("qkv",shader,{m_,w.k,q,kv,INKLING_DENSE_Q8_QKV},{groups(q,8)+2*groups(kv,8),groups_y,1},
              {{0,*x[0]},{1,*w.payload},{2,*w.scales},{3,*y[0],true},
               {4,*x[1]},{5,*x[2]},{6,*y[1],true},{7,*y[2],true},{10,step_}});

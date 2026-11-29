@@ -81,6 +81,7 @@ vec2 dot_tile(MatB b, uvec2 indices) {
     return sum;
 }
 
+#ifndef INKLING_MOE_PREFILL_BUCKET
 void main() {
     uint job = gl_WorkGroupID.y;
     if (job >= compact.count) return;
@@ -136,3 +137,70 @@ void main() {
 #endif
     }
 }
+#else
+shared float bucket_acc[8][8][8];
+
+void main() {
+    uint job = gl_WorkGroupID.y;
+    if (job >= compact.count) return;
+    uint base = job * (2u + BATCH_M);
+    uint expert = compact.jobs[base];
+    uint count = compact.jobs[base + 1u];
+    uint lane = gl_SubgroupInvocationID;
+    uint column = lane & 7u, parity = lane / 8u;
+    uint r_tile = gl_WorkGroupID.x * 8u + gl_SubgroupID;
+    uint row = r_tile * ROWS_PER_SUBGROUP + (column % ROWS_PER_SUBGROUP);
+    [[unroll]] for (uint pair = 0u; pair < 2u; ++pair)
+        [[unroll]] for (uint i = 0u; i < 2u; ++i)
+            bucket_acc[gl_SubgroupID][4u * pair + 2u * i + parity][column] = 0.0;
+#ifdef XMX_GATE
+    uint tile = expert * (INTERMEDIATE / ROWS_PER_SUBGROUP) + r_tile;
+#else
+    uint tile = expert * (HIDDEN / ROWS_PER_SUBGROUP) + r_tile;
+#endif
+    [[dont_unroll]] for (uint panel = 0u; panel < K / 16u; ++panel) {
+        MatB b = weight_tile(tile, panel, column, parity);
+        [[dont_unroll]] for (uint pair = 0u; pair < 2u; ++pair) {
+            uvec2 slots;
+            [[unroll]] for (uint i = 0u; i < 2u; ++i) {
+                uint local = 4u * pair + 2u * i + parity;
+                uint slot = compact.jobs[base + 2u + min(local, count - 1u)];
+#ifdef XMX_GATE
+                slot |= invalid[slot >> 16u] << 31u;
+#endif
+                slots[i] = slot;
+            }
+#ifdef XMX_GATE
+            uvec2 rows = (slots >> 16u) & 0x7fffu;
+#else
+            uvec2 rows = slots & 0xffffu;
+#endif
+            const vec2 value = dot_tile(b, rows * (K / 2u) + column + 8u * panel);
+            [[unroll]] for (uint i = 0u; i < 2u; ++i) {
+                uint local = 4u * pair + 2u * i + parity;
+                bucket_acc[gl_SubgroupID][local][column] += value[i];
+            }
+        }
+    }
+    [[dont_unroll]] for (uint pair = 0u; pair < 2u; ++pair)
+        [[unroll]] for (uint i = 0u; i < 2u; ++i) {
+            uint local = 4u * pair + 2u * i + parity;
+            if (local >= count) continue;
+            uint slot = compact.jobs[base + 2u + local];
+            uint route = slot & 0xffffu;
+#ifdef XMX_GATE
+            float sum = bucket_acc[gl_SubgroupID][local][column] * gate_scale[expert];
+            float up = subgroupShuffleXor(sum, 4u);
+            if (column < 4u && slot < 0x80000000u) {
+                float g = beta * tanh(sum / beta) * moe_sigmoid(sum);
+                float u = linear_beta * tanh(up / linear_beta);
+                handoff[route * INTERMEDIATE + row] = g * u;
+            }
+#else
+            if (invalid[route] == 0u)
+                partials[route * HIDDEN + row] =
+                    (bucket_acc[gl_SubgroupID][local][column] * down_scale[expert]) * routes[route].weight;
+#endif
+        }
+}
+#endif

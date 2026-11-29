@@ -89,6 +89,19 @@ if(GLSLC)
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shortconv_gqa.comp -o ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv
     DEPENDS shaders/shortconv_gqa.comp shaders/gqa_grouped.glsl src/specialization_ids.hpp)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_xmx.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_EXPERT_PREFILL_XMX
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dense_prefill.comp -o ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_xmx.spv
+    DEPENDS shaders/dense_prefill.comp shaders/q8_dequant.glsl
+      src/specialization_ids.hpp)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_xmx.spv)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_prefill.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_BUCKET_COMPACT
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_compact.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_prefill.spv
+    DEPENDS shaders/inkling_moe_compact.comp src/specialization_ids.hpp)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_prefill.spv)
   foreach(projection IN ITEMS gate down)
     set(xmx_define)
     if(projection STREQUAL "gate")
@@ -102,6 +115,18 @@ if(GLSLC)
       DEPENDS shaders/inkling_moe_xmx.comp shaders/inkling_moe.glsl
         shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
     list(APPEND non_moe_shader_outputs ${output})
+    set(bucket_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill_bucket_${projection}.spv)
+    set(bucket_define)
+    if(projection STREQUAL "gate")
+      set(bucket_define -DXMX_GATE)
+    endif()
+    add_custom_command(OUTPUT ${bucket_output}
+      COMMAND ${GLSLC} --target-env=vulkan1.3 ${bucket_define}
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx.comp -o ${bucket_output}
+      DEPENDS shaders/inkling_moe_xmx.comp
+        shaders/inkling_moe.glsl shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
+    list(APPEND non_moe_shader_outputs ${bucket_output})
   endforeach()
   set(staged_q8 ${CMAKE_CURRENT_BINARY_DIR}/lm_head_q8_staged.spv)
   add_custom_command(OUTPUT ${staged_q8}
