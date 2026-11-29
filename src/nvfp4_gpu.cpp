@@ -44,7 +44,8 @@ std::unique_ptr<PhasePipelines> make_phases(VkDeviceContext& ctx, PipelineSpec s
   if (!xmx || !ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout() ||
       !ctx.synchronization2_supported())
     throw std::runtime_error("phase-split NVFP4 requires the Arc 140T ANV XMX layout and synchronization2");
-  if (spec.weight_format != 1 || !spec.batch_m || spec.batch_m > 4 || !spec.hidden ||
+  if (spec.weight_format != 1 || !spec.batch_m ||
+      (spec.batch_m > 4 && spec.batch_m != 8) || !spec.hidden ||
       !spec.intermediate || spec.hidden % 64 || spec.intermediate % 64 ||
       spec.experts < 8 || spec.experts > 128)
     throw std::invalid_argument("unsupported phase-split NVFP4 shape");

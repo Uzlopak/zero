@@ -218,3 +218,13 @@ spills and fills, and at most 56 live registers for Route and 64 for each
 projection. The performance targets are below 0.08 ms and 50,000 compiler
 cycles for Route, over 60 modeled GB/s for the projections, and about 2 ms
 for the layer.
+
+## Step 11 — Full eight-token FP16 XMX tiles
+
+Benchmark Inkling Layers 0 and 6 with `megakernel_bench --bench-suite --xmx --gguf MODEL`.
+For a single batch size use `--bench-active --xmx --gguf MODEL` with
+`--batch 4` or `--batch 8`.
+Both batches use the same deterministic activation sequence. Report the layer
+median, median divided by batch size, and modeled bandwidth from the distinct
+expert count. Compare M=4 against `0f234ab`. The checkpoint only supports M=4
+in the real-model harness.

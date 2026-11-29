@@ -57,10 +57,18 @@ MatA load_activation(uint pair, uint token) {
         a[2] = x2.x;
         a[3] = x2.y;
     }
+    if (BATCH_M == 8u) {
+        f16vec2 x4 = handoff[pair + (token + 4u) * HANDOFF_PAIRS];
+        f16vec2 x6 = handoff[pair + (token + 6u) * HANDOFF_PAIRS];
+        a[4] = x4.x;
+        a[5] = x4.y;
+        a[6] = x6.x;
+        a[7] = x6.y;
+    }
     return a;
 }
 
-void accumulate_group(inout vec2 sum, MatA a, uvec2 weights, uint exponent, uint lane_half) {
+void accumulate_group(inout vec4 sum, MatA a, uvec2 weights, uint exponent, uint lane_half) {
     // Each pair of ANV SIMD16 lanes shares one B column. The lane halves
     // select alternating bytes, each carrying two consecutive FP4 values.
     weights >>= lane_half * 8u;
@@ -73,7 +81,9 @@ void accumulate_group(inout vec2 sum, MatA a, uvec2 weights, uint exponent, uint
     // A K16 product shares one E8M0 exponent. Scaling it in FP32 also
     // preserves weights whose magnitudes fall outside the binary16 range.
     float scale = uintBitsToFloat(exponent == 0u ? 0x00400000u : exponent << 23u);
-    sum = fma(vec2(product[0], product[1]), vec2(scale), sum);
+    sum.xy = fma(vec2(product[0], product[1]), vec2(scale), sum.xy);
+    if (BATCH_M == 8u)
+        sum.zw = fma(vec2(product[2], product[3]), vec2(scale), sum.zw);
 }
 
 void add_output(uint row, uint token, uint slot, float dot, float expert_scale) {
@@ -100,11 +110,12 @@ void main() {
               + gl_WorkGroupID.x * (MOE_PHASE_ROWS_PER_WORKGROUP / 8u) + tile_in_group;
     uint tile_base = tile * WEIGHT_PAIRS_PER_TILE;
     uint pair = active_index * BATCH_M * HANDOFF_PAIRS + column;
-    vec2 sum = vec2(0.0);
+    vec4 sum = vec4(0.0);
     const uint GROUPS_PER_PARTITION = INTERMEDIATE / 32u;
-    // A split may start halfway into a K64 block. Use pairs of K16
-    // panels for those shapes so every batch shares one E8M0 header.
-    const uint PANEL_BATCH = GROUPS_PER_PARTITION % 4u == 0u ? 4u : 2u;
+    // A split may start halfway into a K64 block. Such shapes use
+    // two K16 panels per header load. M=8 also uses pairs to limit pressure.
+    const uint PANEL_BATCH = BATCH_M == 8u ? 2u
+                          : (GROUPS_PER_PARTITION % 4u == 0u ? 4u : 2u);
     uint k_begin = k_partition * GROUPS_PER_PARTITION;
     uint k_end = k_begin + GROUPS_PER_PARTITION;
     [[dont_unroll]] for (uint k = k_begin; k < k_end; k += PANEL_BATCH) {
@@ -120,8 +131,8 @@ void main() {
         }
     }
 
-    // ANV places FP32 result components 0 and 1 at tokens lane / 8 and
-    // lane / 8 + 2 respectively, both for this lane's output column.
+    // For this output column, accumulator component i belongs to
+    // token lane / 8 + 2*i.
     uint row = gl_WorkGroupID.x * MOE_PHASE_ROWS_PER_WORKGROUP + tile_in_group * 8u + column;
     uint slots = route[TOKEN_SLOT_MASKS + active_index] >> (4u * token);
     uint slot0 = slots & 15u;
@@ -131,4 +142,8 @@ void main() {
     float scale = gate_scale[expert] * down_scale[expert];
     add_output(row, token, slot0, sum.x, scale);
     add_output(row, token + 2u, slot2, sum.y, scale);
+    if (BATCH_M == 8u) {
+        add_output(row, token + 4u, (slots >> 16u) & 15u, sum.z, scale);
+        add_output(row, token + 6u, (slots >> 24u) & 15u, sum.w, scale);
+    }
 }

@@ -272,7 +272,8 @@ void ComputePipeline::dispatch(VkCommandBuffer command, uint32_t x, uint32_t y,
 
 PhasePipelines::PhasePipelines(VkDeviceContext& ctx, PipelineSpec spec)
     : device_(ctx.device()), spec_(spec) {
-  if (!spec.batch_m || spec.batch_m > 4 || !spec.hidden || spec.hidden % 64 ||
+  if (!spec.batch_m || (spec.batch_m > 4 && spec.batch_m != 8) ||
+      !spec.hidden || spec.hidden % 64 ||
       !spec.intermediate || spec.intermediate % 64 || spec.experts < 8 || spec.experts > 128)
     throw std::invalid_argument("unsupported phase-split NVFP4 shape");
   if (!ctx.synchronization2_supported())

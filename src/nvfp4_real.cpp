@@ -12,10 +12,11 @@
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
+#include <vector>
 
 namespace zero {
 namespace {
-constexpr uint32_t kM = 4, kHidden = 2304, kIntermediate = 1152, kExperts = 128, kTop = 8;
+constexpr uint32_t kHidden = 2304, kIntermediate = 1152, kExperts = 128, kTop = 8;
 constexpr std::array kPhaseNames{"route", "gate_up", "down"};
 
 const GgufTensor& tensor(const GgufFile& file, const std::string& name, GgufType type,
@@ -41,19 +42,19 @@ float dot_nvfp4(std::span<const uint8_t> weights, uint32_t row, std::span<const 
 }
 
 struct Reference {
-  std::array<float, kM * kHidden> output{};
-  std::array<uint32_t, kM * kTop> routed{};
+  std::vector<float> output;
+  std::vector<uint32_t> routed;
   uint32_t unique{};
 };
 
-Reference real_reference(const Nvfp4GpuInputs& input) {
-  Reference result;
+Reference real_reference(const Nvfp4GpuInputs& input, uint32_t batch) {
+  Reference result{std::vector<float>(input.input.size()), std::vector<uint32_t>(batch * kTop)};
   std::array<float, kHidden> normalized;
   std::array<float, kExperts> logits;
   std::array<uint32_t, kExperts> order;
   std::array<bool, kExperts> used{};
   std::array<float, kIntermediate> activation;
-  for (uint32_t t = 0; t < kM; ++t) {
+  for (uint32_t t = 0; t < batch; ++t) {
     const auto x = input.input.subspan(t * kHidden, kHidden);
     const float squares = std::inner_product(x.begin(), x.end(), x.begin(), 0.0f);
     const float inv = 1.0f / std::sqrt(squares / float(kHidden) + 1e-6f);
@@ -120,7 +121,9 @@ bool validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint32_
 } // namespace
 
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
-                   uint32_t requested_grid, bool phased) {
+                   uint32_t requested_grid, bool phased, uint32_t batch) {
+  if (batch != 4 && (batch != 8 || !phased))
+    throw std::invalid_argument("real NVFP4 supports batch 4 and phase-split batch 8");
   if (phased && requested_grid)
     throw std::invalid_argument("--grid-workgroups requires single-dispatch execution");
   const auto model = GgufFile::open(path, false);
@@ -133,12 +136,12 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
     const auto bytes = raw(name, GgufType::F32, shape);
     return std::span(reinterpret_cast<const float*>(bytes.data()), bytes.size_bytes() / sizeof(float));
   };
-  std::vector<float> x(kM * kHidden), router(kExperts * kHidden);
+  std::vector<float> x(batch * kHidden), router(kExperts * kHidden);
   const auto router_raw = f32("ffn_gate_inp.weight", {kHidden, kExperts});
   // Preserve the real-weight harness convention: convert to [expert][channel].
   for (uint32_t k = 0; k < kHidden; ++k)
     for (uint32_t e = 0; e < kExperts; ++e) router[e * kHidden + k] = router_raw[k * kExperts + e];
-  for (uint32_t t = 0; t < kM; ++t)
+  for (uint32_t t = 0; t < batch; ++t)
     for (uint32_t k = 0; k < kHidden; ++k)
       x[t * kHidden + k] = 0.1f * std::sin(0.013f * float((t + 1u) * (k + 1u)));
   const Nvfp4GpuInputs inputs{
@@ -147,7 +150,7 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
     raw("ffn_gate_up_exps.weight", GgufType::NVFP4, {kHidden, 2 * kIntermediate, kExperts}),
     raw("ffn_down_exps.weight", GgufType::NVFP4, {kIntermediate, kHidden, kExperts}), true
   };
-  Nvfp4Gpu gpu({kM, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing, phased);
+  Nvfp4Gpu gpu({batch, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing, phased);
   std::cout << "real_model layer=" << layer << " format=NVFP4 kernel="
             << (phased ? "phase-split" : xmx ? "xmx" : "scalar")
             << " activation=" << (gpu.uses_xmx_int8() ? "int8" : "fp16")
@@ -171,7 +174,7 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
     if (xmx) std::cout << "rounded_slm_bytes=" << std::bit_ceil(std::max(1024u, diag.slm_bytes))
                        << " grid_limit=" << grid_limit << '\n';
   }
-  const Reference expected = real_reference(inputs);
+  const Reference expected = real_reference(inputs, batch);
   gpu.dispatch(phased ? 0u : 2u);
   if (xmx && !validate(gpu, expected, true, layer)) return 1;
   if (!timing) return 0;
@@ -193,11 +196,11 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
   std::sort(times.begin(), times.end());
   const double median = times[14];
   const double bytes_per_expert = double(inputs.gate_up.size() + inputs.down.size()) / kExperts;
-  std::cout << std::fixed << std::setprecision(6) << "M=4 ";
+  std::cout << std::fixed << std::setprecision(6) << "M=" << batch << ' ';
   if (phased) {
-    const auto capacity = std::min(kExperts, kM * kTop);
+    const auto capacity = std::min(kExperts, batch * kTop);
     std::cout << "execution=phase-split"
-              << " route_logits_workgroups=" << kM * MOE_PHASE_ROUTE_EXPERT_GROUPS
+              << " route_logits_workgroups=" << batch * MOE_PHASE_ROUTE_EXPERT_GROUPS
               << " route_finalize_workgroups=1"
               << " gate_up_workgroups=" << capacity * kIntermediate / MOE_PHASE_ROWS_PER_WORKGROUP
               << " down_workgroups=" << capacity * kHidden / MOE_PHASE_ROWS_PER_WORKGROUP;
@@ -205,9 +208,10 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
   else std::cout << "grid_workgroups=" << grid;
   std::cout
             << " U=" << expected.unique << " min_ms=" << times.front()
-            << " median_ms=" << median << " p95_ms=" << times[27] << '\n'
+            << " median_ms=" << median << " p95_ms=" << times[27]
+            << " median_ms_per_token=" << median / batch << '\n'
             << "modeled_unique_expert_GBps=" << expected.unique * bytes_per_expert / median / 1e6
-            << " effective_token_expert_GBps=" << kM * kTop * bytes_per_expert / median / 1e6 << '\n';
+            << " effective_token_expert_GBps=" << batch * kTop * bytes_per_expert / median / 1e6 << '\n';
   if (phased) {
     const std::array<double, kPhaseNames.size()> unique_bytes{
         double(inputs.input.size_bytes() + inputs.norm.size_bytes() + inputs.router.size_bytes()),
@@ -223,7 +227,7 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
                 << " modeled_unique_GBps=" << unique_bytes[phase] / ms / 1e6;
       if (phase != 0)
         std::cout << " effective_token_expert_GBps="
-                  << unique_bytes[phase] * kM * kTop / expected.unique / ms / 1e6;
+                  << unique_bytes[phase] * batch * kTop / expected.unique / ms / 1e6;
       std::cout << '\n';
     }
   }

@@ -37,8 +37,8 @@ const uint BLOCKS_PER_ROW = HIDDEN_DIM / 64u;
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
 
 MatA load_activation(uint pair, uint token) {
-    // ANV uses lane & 7 to select a packed pair in rows lane / 8 and
-    // lane / 8 + 2. Padding rows read a valid token and have no handoff slot.
+    // ANV uses lane & 7 to select a packed pair in rows lane / 8 + 2*i.
+    // Padding rows read a valid token and have no handoff slot.
     MatA a = MatA(float16_t(0.0));
     uint row = BATCH_M == 1u ? 0u : token;
     f16vec2 x0 = unpackFloat2x16(route[pair + row * HIDDEN_WORDS]);
@@ -50,10 +50,18 @@ MatA load_activation(uint pair, uint token) {
         a[2] = x2.x;
         a[3] = x2.y;
     }
+    if (BATCH_M == 8u) {
+        f16vec2 x4 = unpackFloat2x16(route[pair + (token + 4u) * HIDDEN_WORDS]);
+        f16vec2 x6 = unpackFloat2x16(route[pair + (token + 6u) * HIDDEN_WORDS]);
+        a[4] = x4.x;
+        a[5] = x4.y;
+        a[6] = x6.x;
+        a[7] = x6.y;
+    }
     return a;
 }
 
-void accumulate_group(inout vec2 sum, MatA a, uvec2 weights, uint exponent, uint lane_half) {
+void accumulate_group(inout vec4 sum, MatA a, uvec2 weights, uint exponent, uint lane_half) {
     // B uses column lane&7. Each lane takes K pairs token + 2*i
     // from this 16-weight group, with one pair encoded per payload byte.
     weights >>= lane_half * 8u;
@@ -65,7 +73,17 @@ void accumulate_group(inout vec2 sum, MatA a, uvec2 weights, uint exponent, uint
     Acc product = coopMatMulAdd(a, b, Acc(0.0));
     // Keep E8M0 scaling in FP32, including exponent zero (2^-127).
     float scale = uintBitsToFloat((exponent << 23u) | (uint(exponent == 0u) << 22u));
-    sum = fma(vec2(product[0], product[1]), vec2(scale), sum);
+    // Each accumulator component belongs to token = lane / 8 + 2*i.
+    sum.xy = fma(vec2(product[0], product[1]), vec2(scale), sum.xy);
+    if (BATCH_M == 8u)
+        sum.zw = fma(vec2(product[2], product[3]), vec2(scale), sum.zw);
+}
+
+void accumulate_panel(inout vec4 sum, uint weight_pair, uint activation_pair,
+                      uint exponent, uint token) {
+    uvec2 payload = weight_pairs[weight_pair];
+    MatA a = load_activation(activation_pair, token);
+    accumulate_group(sum, a, payload, exponent, token);
 }
 
 void main() {
@@ -81,17 +99,26 @@ void main() {
     uint tile_base = (expert * (INTERMEDIATE / 4u) + first_tile) * BLOCKS_PER_ROW * 36u;
     uint column = lane & 7u;
     uint x_base = X_NORM + column;
-    vec2 sum = vec2(0.0);
+    vec4 sum = vec4(0.0);
     [[dont_unroll]] for (uint block = 0u; block < BLOCKS_PER_ROW; ++block) {
         // Four K16 panels share the E8M0 header of this K64 block.
         uint pair = tile_base + block * 36u;
         uint exponents = weight_pairs[pair + column / 2u][column & 1u];
-        [[unroll]] for (uint group = 0u; group < 4u; ++group) {
-            uint exponent = exponents & 255u;
-            exponents >>= 8u;
-            uvec2 payload = weight_pairs[pair + 4u + 8u * group + column];
-            MatA a = load_activation(x_base + block * 32u + group * 8u, token);
-            accumulate_group(sum, a, payload, exponent, token);
+        if (BATCH_M == 8u) {
+            // Limit the number of live dense A fragments across panels.
+            [[dont_unroll]] for (uint group = 0u; group < 4u; ++group) {
+                uint exponent = exponents & 255u;
+                exponents >>= 8u;
+                accumulate_panel(sum, pair + 4u + 8u * group + column,
+                                 x_base + block * 32u + group * 8u, exponent, token);
+            }
+        } else {
+            [[unroll]] for (uint group = 0u; group < 4u; ++group) {
+                uint exponent = exponents & 255u;
+                exponents >>= 8u;
+                accumulate_panel(sum, pair + 4u + 8u * group + column,
+                                 x_base + block * 32u + group * 8u, exponent, token);
+            }
         }
     }
 
@@ -101,12 +128,22 @@ void main() {
     bool selected0 = (slots & 15u) != 0u;
     bool selected2 = BATCH_M > 2u && (slots & 0xf00u) != 0u;
     vec2 up = vec2(subgroupShuffleXor(sum.x, 4u), subgroupShuffleXor(sum.y, 4u));
+    vec2 up46;
+    if (BATCH_M == 8u)
+        up46 = vec2(subgroupShuffleXor(sum.z, 4u), subgroupShuffleXor(sum.w, 4u));
     if ((lane & 4u) == 0u) {
-        vec2 activated = sum / (1.0 + exp(-sum)) * up;
+        vec2 activated = sum.xy / (1.0 + exp(-sum.xy)) * up;
         uint row = first_tile * 4u + (lane & 3u);
         uint index = (active_index * BATCH_M + token) * INTERMEDIATE + row;
         // The host compute-to-compute barrier publishes SwiGluHandoff to Down.
         if (selected0) handoff[index] = float16_t(activated.x);
         if (selected2) handoff[index + 2u * INTERMEDIATE] = float16_t(activated.y);
+        if (BATCH_M == 8u) {
+            vec2 activated46 = sum.zw / (1.0 + exp(-sum.zw)) * up46;
+            if ((slots & 0x000f0000u) != 0u)
+                handoff[index + 4u * INTERMEDIATE] = float16_t(activated46.x);
+            if ((slots & 0x0f000000u) != 0u)
+                handoff[index + 6u * INTERMEDIATE] = float16_t(activated46.y);
+        }
     }
 }

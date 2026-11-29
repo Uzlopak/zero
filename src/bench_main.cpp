@@ -76,6 +76,7 @@ int main(int argc, char** argv) {
     const std::string mode = argc > 1 ? argv[1] : "--bench-active";
     std::string gguf_path;
     std::optional<uint32_t> layer;
+    std::optional<uint32_t> batch;
     uint32_t grid = 0;
     bool xmx = false;
     bool single_dispatch = false;
@@ -83,6 +84,11 @@ int main(int argc, char** argv) {
       const std::string arg = argv[i];
       if (arg == "--gguf" && i + 1 < argc) gguf_path = argv[++i];
       else if (arg == "--layer" && i + 1 < argc) layer = std::stoul(argv[++i]);
+      else if (arg == "--batch" && i + 1 < argc) {
+        const std::string value = argv[++i];
+        if (value != "4" && value != "8") throw std::invalid_argument("invalid --batch");
+        batch = value == "8" ? 8u : 4u;
+      }
       else if (arg == "--grid-workgroups" && i + 1 < argc) {
         const auto value = std::stoul(argv[++i]);
         if (value < 2 || value > 24) throw std::invalid_argument("invalid --grid-workgroups");
@@ -97,18 +103,26 @@ int main(int argc, char** argv) {
     }
     if (mode != "--bench-active" && mode != "--bench-suite")
       throw std::invalid_argument("usage: megakernel_bench --bench-active|--bench-suite "
-                                  "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] [--grid-workgroups N]]");
+                                  "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] "
+                                  "[--grid-workgroups N] [--batch 4|8]]");
     if (xmx && gguf_path.empty())
       throw std::invalid_argument(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
                                                   : "--xmx requires --gguf FILE");
     if (grid && gguf_path.empty()) throw std::invalid_argument("--grid-workgroups requires --gguf FILE");
+    if (batch && (gguf_path.empty() || !xmx || single_dispatch || grid))
+      throw std::invalid_argument("--batch requires phase-split --xmx with --gguf FILE");
     if (!gguf_path.empty()) {
       // An explicit grid still selects the existing single-dispatch benchmark.
       const bool phased = xmx && !single_dispatch && !grid;
-      if (!xmx || layer)
-        return zero::run_real_nvfp4(gguf_path, layer.value_or(0), xmx, true, grid, phased);
-      const int first = zero::run_real_nvfp4(gguf_path, 0, true, true, grid, phased);
-      const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid, phased);
+      const auto run_batch = [&](uint32_t m) {
+        const int first = zero::run_real_nvfp4(gguf_path, layer.value_or(0), xmx, true, grid, phased, m);
+        if (!xmx || layer) return first;
+        const int second = zero::run_real_nvfp4(gguf_path, 6, true, true, grid, phased, m);
+        return int(first || second);
+      };
+      const int first = run_batch(batch.value_or(4));
+      if (batch || !phased || mode != "--bench-suite") return first;
+      const int second = run_batch(8);
       return first || second;
     }
     if (mode == "--bench-active") return active(4);

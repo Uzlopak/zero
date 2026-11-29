@@ -57,6 +57,6 @@ class Nvfp4Gpu {
 void require_xmx_diagnostics(const PipelineDiagnostics&, bool int8);
 uint32_t xmx_grid_limit(uint32_t compiled_slm_bytes);
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
-                   uint32_t requested_grid = 0, bool phased = false);
+                   uint32_t requested_grid = 0, bool phased = false, uint32_t batch = 4);
 
 } // namespace zero
