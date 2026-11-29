@@ -8,6 +8,7 @@
 namespace zero {
 
 inline constexpr uint32_t kXmxMaxGrid = 24;
+inline constexpr uint32_t kXmxInt8RegisterLimit = 96;
 
 struct Nvfp4GpuInputs {
   std::span<const float> input, norm, router, gate_scale, down_scale;
@@ -24,6 +25,7 @@ class Nvfp4Gpu {
 
   double dispatch(uint32_t grid);
   PipelineDiagnostics diagnostics() const { return pipeline_.diagnostics(); }
+  bool uses_xmx_int8() const { return xmx_int8_; }
   std::span<const float> output() const;
   std::span<const uint32_t> routed_experts() const;
   bool gate_imported() const { return gate_import_.imported(); }
@@ -33,7 +35,7 @@ class Nvfp4Gpu {
   void destroy_resources();
   VkDeviceContext ctx_;
   PipelineSpec spec_;
-  bool xmx_;
+  bool xmx_, xmx_int8_;
   ComputePipeline pipeline_;
   Buffer input_, norm_, router_, gate_, down_, gate_scale_, down_scale_;
   HostImportedBuffer gate_import_, down_import_;
@@ -45,7 +47,7 @@ class Nvfp4Gpu {
   VkQueryPool queries_{};
 };
 
-void require_xmx_diagnostics(const PipelineDiagnostics&);
+void require_xmx_diagnostics(const PipelineDiagnostics&, bool int8);
 uint32_t xmx_grid_limit(uint32_t compiled_slm_bytes);
 int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timing,
                    uint32_t requested_grid = 0);

@@ -17,19 +17,25 @@ void check(VkResult result, const char* operation) {
     throw std::runtime_error(std::string(operation) + " VkResult=" + std::to_string(result));
 }
 
-const char* shader_for(const VkDeviceContext& ctx, PipelineSpec spec, bool xmx) {
+bool use_int8(const VkDeviceContext& ctx, PipelineSpec spec, bool xmx) {
+  // Short intermediates have little projection work over which to amortize packing.
+  return xmx && ctx.xmx_int8_supported() && ctx.xmx_anv_accumulator_layout() &&
+         spec.batch_m <= 4 && spec.intermediate >= 128;
+}
+
+const char* shader_for(const VkDeviceContext& ctx, PipelineSpec spec, bool xmx, bool int8) {
   if (!xmx) return "build/moe_megakernel.spv";
   if (!ctx.xmx_moe_supported())
-    throw std::runtime_error("XMX NVFP4 requires SIMD16 FP16 8x8x16 cooperative matrices and FP32 buffer atomic add");
+    throw std::runtime_error("XMX NVFP4 requires SIMD16 FP16 cooperative matrices and FP32 buffer atomic add");
   if (spec.weight_format != 1 || spec.batch_m > 8 || spec.hidden % 64 ||
       spec.intermediate % 64 || spec.experts < 8 || spec.experts > 128)
     throw std::invalid_argument("unsupported XMX NVFP4 shape");
   const uint64_t shared_bytes = 2048u + 32u + 8u +
-      spec.experts * sizeof(float) + spec.batch_m * 8u * sizeof(float) +
-      std::min(spec.experts, spec.batch_m * 8u) * 2u * sizeof(uint32_t) + 16u;
+      spec.experts * (sizeof(float) + sizeof(uint32_t)) + spec.batch_m * 8u * sizeof(float) +
+      std::min(spec.experts, spec.batch_m * 8u) * sizeof(uint32_t) + 16u;
   if (shared_bytes > ctx.properties().limits.maxComputeSharedMemorySize || shared_bytes > 32768u)
     throw std::invalid_argument("XMX NVFP4 shape exceeds shared memory budget");
-  return "build/moe_xmx_megakernel.spv";
+  return int8 ? "build/moe_xmx_megakernel.spv" : "build/moe_xmx_megakernel_fp16.spv";
 }
 
 template <typename T>
@@ -43,8 +49,8 @@ Buffer upload(VkDeviceContext& ctx, std::span<const T> values, size_t count) {
 } // namespace
 
 Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, bool timing)
-    : spec_(spec), xmx_(xmx),
-      pipeline_(ctx_, shader_for(ctx_, spec, xmx), [=] {
+    : spec_(spec), xmx_(xmx), xmx_int8_(use_int8(ctx_, spec, xmx)),
+      pipeline_(ctx_, shader_for(ctx_, spec, xmx, xmx_int8_), [=] {
         auto config = spec;
         config.full_subgroups = xmx;
         return config;
@@ -54,12 +60,15 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
       router_(upload(ctx_, tensors.router, size_t(spec.experts) * spec.hidden)),
       gate_scale_(upload(ctx_, tensors.gate_scale, spec.experts)),
       down_scale_(upload(ctx_, tensors.down_scale, spec.experts)),
+      // INT8 handoff has 64 packed words and 8 scale words per K32 tile.
       handoff_(ctx_, (xmx ? std::min(spec.experts, spec.batch_m * 8u) : spec.batch_m) *
-                         8ull * spec.intermediate * sizeof(uint16_t), kStorage),
+                         (xmx_int8_ ? spec.intermediate / 32ull * 72u * sizeof(uint32_t)
+                                    : 8ull * spec.intermediate * sizeof(uint16_t)), kStorage),
       output_(ctx_, tensors.input.size_bytes(), kStorage),
       state_(ctx_, 4 * sizeof(uint32_t), kStorage),
       // The header is shared with the scalar ABI. XMX appends one padded
-      // eight-token activation matrix per workgroup, in packed-half words.
+      // eight-row packed activation matrix per workgroup. The FP16 layout is
+      // larger than the INT8 one and supplies the common allocation stride.
       routing_(ctx_, (size_t(spec.batch_m) * 16u + (xmx ? size_t(kXmxMaxGrid) * 4u * spec.hidden
                                                       : size_t(spec.batch_m) * spec.hidden)) *
                         sizeof(uint32_t), kStorage) {
@@ -162,12 +171,13 @@ double Nvfp4Gpu::dispatch(uint32_t grid) {
       if (expert >= spec_.experts) throw std::runtime_error("XMX returned an invalid expert ID");
       active.set(expert);
     }
-    const auto check_claims = [&](uint32_t claims, uint32_t dimension) {
-      const size_t tiles = active.count() * (dimension / 8u);
+    const auto check_claims = [&](uint32_t claims, uint32_t dimension, uint32_t rows_per_tile) {
+      const size_t tiles = active.count() * (dimension / rows_per_tile);
       return claims >= tiles && claims <= tiles + grid * 8u;
     };
     if (active.count() < 8 || state[0] != 0x33333333u || state[1] != (kReady | grid) ||
-        !check_claims(state[2], spec_.intermediate) || !check_claims(state[3], spec_.hidden))
+        !check_claims(state[2], spec_.intermediate, xmx_int8_ ? 16u : 8u) ||
+        !check_claims(state[3], spec_.hidden, 8u))
       throw std::runtime_error("XMX dispatch incomplete at grid=" + std::to_string(grid) +
           " arrivals=" + std::to_string(state[1]) + " gate_claims=" + std::to_string(state[2]) +
           " down_claims=" + std::to_string(state[3]));
@@ -185,10 +195,12 @@ std::span<const float> Nvfp4Gpu::output() const {
 std::span<const uint32_t> Nvfp4Gpu::routed_experts() const {
   return {routing_.data<uint32_t>(), size_t(spec_.batch_m) * 8u};
 }
-void require_xmx_diagnostics(const PipelineDiagnostics& d) {
-  if (!d.register_spill_stats || d.subgroup_size != 16 || d.registers > 128 ||
+void require_xmx_diagnostics(const PipelineDiagnostics& d, bool int8) {
+  const uint32_t register_limit = int8 ? kXmxInt8RegisterLimit : 128u;
+  if (!d.register_spill_stats || d.subgroup_size != 16 || d.registers > register_limit ||
       d.spills || d.fills || d.slm_bytes > 32768)
-    throw std::runtime_error("XMX requires verified SIMD16, at most 128 live registers, zero spills/fills and at most 32 KiB SLM");
+    throw std::runtime_error("XMX requires verified SIMD16, at most " + std::to_string(register_limit) +
+                             " live registers, zero spills/fills and at most 32 KiB SLM");
 }
 
 uint32_t xmx_grid_limit(uint32_t compiled_slm_bytes) {

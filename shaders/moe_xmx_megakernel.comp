@@ -8,6 +8,11 @@
 #extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_EXT_shader_atomic_float : require
+#ifdef XMX_INT8
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_control_flow_attributes : require
+#endif
 #pragma use_vulkan_memory_model
 
 #include "specialization_ids.hpp"
@@ -24,7 +29,11 @@ layout(std430, binding = 1) readonly buffer Norm { float norm[]; };
 layout(std430, binding = 2) readonly buffer Router { float router[]; };
 layout(std430, binding = 3) readonly buffer GateUp { uint gate_up[]; };
 layout(std430, binding = 5) readonly buffer Down { uint down[]; };
+#ifdef XMX_INT8
+layout(std430, binding = 6) nonprivate buffer PackedSwiGluHandoff { uint handoff_words[]; };
+#else
 layout(std430, binding = 6) nonprivate buffer SwiGluHandoff { float16_t handoff[]; };
+#endif
 layout(std430, binding = 7) buffer Output { float y[]; };
 layout(std430, binding = 8) buffer DispatchState { uint state[]; };
 layout(std430, binding = 9) nonprivate buffer RoutingScratch { uint route[]; };
@@ -37,28 +46,66 @@ shared float probability[BATCH_M][8];
 const uint MAX_ACTIVE = EXPERTS < BATCH_M * 8u ? EXPERTS : BATCH_M * 8u;
 shared uint active_experts[MAX_ACTIVE];
 // A four-bit field per token records slot + 1. A zero field marks an inactive token.
-shared uint active_slots[MAX_ACTIVE];
+shared uint active_slots[EXPERTS];
 shared uint active_count;
 shared uint grid_ready;
+#ifdef XMX_INT8
+shared float swiglu_fragment[8 * 4 * 16];
+#include "nvfp4_xmx_int8.glsl"
+#else
 // One 256-byte tile per subgroup. FP16 B and FP32 C occupy it at different times.
 shared uvec4 tile[8 * 16];
-
 #define MatA coopmat<float16_t, gl_ScopeSubgroup, 8, 16, gl_MatrixUseA>
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
+#endif
 
 uint activation_base() {
     return BATCH_M * 16u + gl_WorkGroupID.x * (8u * HIDDEN_DIM / 2u);
 }
+
+#ifdef XMX_INT8
+// Each K32 tile uses 64 packed matrix words followed by 8 activation scales.
+// Tokens in rows 0..3 use the first K16 group. Rows 4..7 use the second.
+void pack_gate_activations(uint token, uint packed_base, float inv) {
+    uint lane = gl_SubgroupInvocationID;
+    uint chunk = lane & 3u;
+    for (uint g = gl_SubgroupID * 4u; g < HIDDEN_DIM / 16u; g += 32u) {
+        uint group = g + lane / 4u;
+        uint k = group * 16u + chunk * 4u;
+        uint source = token * HIDDEN_DIM + k;
+        vec4 a = vec4(x[source], x[source + 1u], x[source + 2u], x[source + 3u]);
+        vec4 w = vec4(norm[k], norm[k + 1u], norm[k + 2u], norm[k + 3u]);
+        float scale;
+        uint value = quantize_i8_group(a * inv * w, scale);
+        uint half_group = group & 1u;
+        uint row = token + half_group * 4u;
+        uint base = packed_base + (group / 2u) * 72u;
+        route[base + row * 8u + chunk + half_group * 4u] = value;
+        route[base + row * 8u + chunk + (1u - half_group) * 4u] = 0u;
+        if (chunk == 0u) route[base + 64u + row] = floatBitsToUint(scale);
+    }
+}
+#endif
 
 void route_tokens() {
     uint tid = gl_LocalInvocationIndex;
     uint lane = gl_SubgroupInvocationID;
     uint packed_base = activation_base();
     if (tid == 0u) active_count = 0u;
+    if (tid < EXPERTS) active_slots[tid] = 0u;
     // The rows beyond BATCH_M are zero padding for the 8-row XMX input.
+#ifdef XMX_INT8
+    for (uint k = 0u; k < HIDDEN_DIM / 32u; ++k) {
+        uint row = tid / 8u;
+        if (tid < 64u && (row & 3u) >= BATCH_M) route[packed_base + k * 72u + tid] = 0u;
+        if (tid >= 64u && tid < 72u && (tid & 3u) >= BATCH_M)
+            route[packed_base + k * 72u + tid] = 0u;
+    }
+#else
     for (uint w = BATCH_M * HIDDEN_DIM / 2u + tid; w < 8u * HIDDEN_DIM / 2u; w += 128u)
         route[packed_base + w] = 0u;
+#endif
     for (uint t = 0u; t < BATCH_M; ++t) {
         uint offset = t * HIDDEN_DIM;
         float squares = 0.0;
@@ -70,13 +117,17 @@ void route_tokens() {
         float total = 0.0;
         for (uint s = 0u; s < 8u; ++s) total += partial[s];
         float inv = inversesqrt(total / float(HIDDEN_DIM) + 1e-6);
-        // Projection activations use channel/2 as word index and channel&1
-        // as half selector. The router independently consumes FP32 values.
+        // FP16 projection uses channel/2 as word index and channel&1 as half
+        // selector. The router independently consumes FP32 values.
+#ifdef XMX_INT8
+        pack_gate_activations(t, packed_base, inv);
+#else
         for (uint w = tid; w < HIDDEN_DIM / 2u; w += 128u) {
             uint k = 2u * w;
             route[packed_base + t * (HIDDEN_DIM / 2u) + w] = packHalf2x16(vec2(
                 x[offset + k] * inv * norm[k], x[offset + k + 1u] * inv * norm[k + 1u]));
         }
+#endif
         for (uint e = gl_SubgroupID; e < EXPERTS; e += 8u) {
             float dot = 0.0;
             for (uint k = lane; k < HIDDEN_DIM; k += 16u)
@@ -92,18 +143,18 @@ void route_tokens() {
             for (uint e = 0u; e < EXPERTS; ++e) denominator += exp(logits[e] - largest);
             for (uint slot = 0u; slot < 8u; ++slot) {
                 uint best = 0u;
-                for (uint e = 1u; e < EXPERTS; ++e)
-                    if (logits[e] > logits[best]) best = e;
-                uint index = 0u;
-                for (; index < active_count; ++index)
-                    if (active_experts[index] == best) break;
-                if (index == active_count) {
-                    active_experts[index] = best;
-                    active_slots[index] = 0u;
-                    ++active_count;
+                float best_logit = logits[0];
+                for (uint e = 1u; e < EXPERTS; ++e) {
+                    float candidate = logits[e];
+                    if (candidate > best_logit) {
+                        best = e;
+                        best_logit = candidate;
+                    }
                 }
-                active_slots[index] |= (slot + 1u) << (4u * t);
-                probability[t][slot] = exp(logits[best] - largest) / denominator;
+                uint mask = active_slots[best];
+                if (mask == 0u) active_experts[active_count++] = best;
+                active_slots[best] = mask | ((slot + 1u) << (4u * t));
+                probability[t][slot] = exp(best_logit - largest) / denominator;
                 logits[best] = -1.0 / 0.0;
                 if (gl_WorkGroupID.x == 0u) {
                     route[t * 8u + slot] = best;
@@ -127,6 +178,7 @@ void tile_sync() {
                    gl_SemanticsAcquireRelease);
 }
 
+#ifndef XMX_INT8
 uvec4 unpack_weights(uint row, uint stride, uint k, bool is_down) {
     uint lane = gl_SubgroupInvocationID;
     uint group = (k / 16u) % 4u;
@@ -148,6 +200,7 @@ uvec4 unpack_weights(uint row, uint stride, uint k, bool is_down) {
     }
     return values;
 }
+#endif
 
 uint claim(uint counter) {
     uint task = 0u;
@@ -156,7 +209,38 @@ uint claim(uint counter) {
     return subgroupBroadcastFirst(task);
 }
 
-void project_tile(uint row, uint handoff_base, bool is_down) {
+#ifdef XMX_INT8
+vec2 project_tile_i8(uint row, uint input_base, bool is_down) {
+    uint lane = gl_SubgroupInvocationID;
+    uint sg = gl_SubgroupID;
+    uint inner = is_down ? INTERMEDIATE : HIDDEN_DIM;
+    uint row_base = row * (inner / 64u * 9u);
+    vec2 sum = vec2(0.0);
+    [[dont_unroll]] for (uint k = 0u; k < inner; k += 32u) {
+        uint a_base = input_base + (k / 32u) * 72u;
+        uint scale_index = a_base + 64u + (lane & 7u);
+        float scale_a = uintBitsToFloat(is_down ? handoff_words[scale_index] : route[scale_index]);
+        uint block = row_base + (k / 64u) * 9u;
+        uint group = (k / 16u) & 3u;
+        uint payload = block + 1u + group * 2u;
+        uvec4 packed;
+        if (is_down) packed = uvec4(down[payload], down[payload + 1u],
+                                   down[payload + 2u], down[payload + 3u]);
+        else packed = uvec4(gate_up[payload], gate_up[payload + 1u],
+                            gate_up[payload + 2u], gate_up[payload + 3u]);
+        uint scales = is_down ? down[block] : gate_up[block];
+        float scale_b = nvfp4_i8_weight_scale(scales, group + (lane >> 3u));
+        I8B b = unpack_i8_fragment(packed, lane >> 3u);
+        I8A a;
+        if (is_down) coopMatLoad(a, handoff_words, a_base, 8u, gl_CooperativeMatrixLayoutRowMajor);
+        else coopMatLoad(a, route, a_base, 8u, gl_CooperativeMatrixLayoutRowMajor);
+        I32C dot = coopMatMulAdd(a, b, I32C(0));
+        i8_accumulate_anv(sum, dot, scale_a, scale_b);
+    }
+    return sum;
+}
+#else
+void project_tile_f16(uint row, uint handoff_base, bool is_down) {
     uint lane = gl_SubgroupInvocationID;
     uint base = gl_SubgroupID * 16u;
     uint inner = is_down ? INTERMEDIATE : HIDDEN_DIM;
@@ -180,13 +264,60 @@ void project_tile(uint row, uint handoff_base, bool is_down) {
     coopMatStore(acc, tile, base, 2u, gl_CooperativeMatrixLayoutRowMajor);
     tile_sync();
 }
+#endif
 
+#ifndef XMX_INT8
 float tile_result(uint index) {
     return uintBitsToFloat(tile[gl_SubgroupID * 16u + index / 4u][index & 3u]);
 }
+#endif
+
+#ifdef XMX_INT8
+void produce_i8_handoff(uint expert, uint expert_index, uint first_row) {
+    uint lane = gl_SubgroupInvocationID;
+    uint fragment = gl_SubgroupID * 64u;
+    uint weight_row = expert * (2u * INTERMEDIATE) + first_row;
+    // Gate and Up occupy separate columns of the same MMA.
+    [[dont_unroll]] for (uint half_tile = 0u; half_tile < 16u; half_tile += 4u) {
+        uint row = weight_row + half_tile + (lane & 3u) + ((lane & 7u) / 4u) * INTERMEDIATE;
+        vec2 gate = project_tile_i8(row, activation_base(), false);
+        vec2 up = subgroupShuffleXor(gate, 4u);
+        if ((lane & 4u) == 0u) {
+            uint token = lane >> 3u;
+            uint dest = fragment + token * 16u + half_tile + (lane & 3u);
+            vec2 activated = gate / (1.0 + exp(-gate)) * up;
+            if (token < BATCH_M) swiglu_fragment[dest] = activated.x;
+            if (token + 2u < BATCH_M) swiglu_fragment[dest + 32u] = activated.y;
+        }
+        tile_sync();
+    }
+    uint token = lane / 4u, chunk = lane & 3u;
+    vec4 x = vec4(0.0);
+    if (token < BATCH_M) {
+        uint src = fragment + token * 16u + chunk * 4u;
+        x = vec4(swiglu_fragment[src], swiglu_fragment[src + 1u],
+                 swiglu_fragment[src + 2u], swiglu_fragment[src + 3u]);
+    }
+    float scale;
+    uint q = quantize_i8_group(x, scale);
+    uint group = (first_row / 16u) & 1u;
+    uint row = token + group * 4u;
+    uint base = (expert_index * (INTERMEDIATE / 32u) + first_row / 32u) * 72u;
+    uint dest = base + row * 8u + chunk;
+    handoff_words[dest + group * 4u] = q;
+    handoff_words[dest + (1u - group) * 4u] = 0u;
+    if (chunk == 0u) handoff_words[base + 64u + row] = floatBitsToUint(scale);
+    tile_sync();
+}
+#endif
 
 void project(bool is_down) {
-    uint row_tiles = (is_down ? HIDDEN_DIM : INTERMEDIATE) / 8u;
+#ifdef XMX_INT8
+    uint rows_per_task = is_down ? 8u : 16u;
+#else
+    const uint rows_per_task = 8u;
+#endif
+    uint row_tiles = (is_down ? HIDDEN_DIM : INTERMEDIATE) / rows_per_task;
     uint limit = active_count * row_tiles;
     uint lane = gl_SubgroupInvocationID;
     for (uint iter = 0u; iter < limit; ++iter) {
@@ -194,28 +325,46 @@ void project(bool is_down) {
         if (task >= limit) break;
         uint expert_index = task / row_tiles;
         uint expert = active_experts[expert_index];
-        uint slots = active_slots[expert_index];
-        uint first_row = (task % row_tiles) * 8u;
+        uint slots = active_slots[expert];
+        uint first_row = (task % row_tiles) * rows_per_task;
         // Dense, expert-major layout lets Down read a full A tile directly.
+#ifdef XMX_INT8
+        uint handoff_base = expert_index * (INTERMEDIATE / 32u) * 72u;
+#else
         uint handoff_base = expert_index * 8u * INTERMEDIATE;
+#endif
         if (is_down) {
-            project_tile(expert * HIDDEN_DIM + first_row + lane / 2u, handoff_base, true);
+#ifdef XMX_INT8
+            uint row = expert * HIDDEN_DIM + first_row + (lane & 7u);
+            vec2 result = project_tile_i8(row, handoff_base, true);
+#else
+            uint row = expert * HIDDEN_DIM + first_row + lane / 2u;
+            project_tile_f16(row, handoff_base, true);
+#endif
             for (uint i = lane; i < BATCH_M * 8u; i += 16u) {
                 uint t = i / 8u;
                 uint slot = slot_plus_one(slots, t);
                 if (slot != 0u) {
                     float scale = probability[t][slot - 1u] * gate_scale[expert] * down_scale[expert];
-                    atomicAdd(y[t * HIDDEN_DIM + first_row + (i & 7u)], tile_result(i) * scale);
+#ifdef XMX_INT8
+                    float value = result[i / 16u];
+#else
+                    float value = tile_result(i);
+#endif
+                    atomicAdd(y[t * HIDDEN_DIM + first_row + (i & 7u)], value * scale);
                 }
             }
             tile_sync();
         } else {
+#ifdef XMX_INT8
+            produce_i8_handoff(expert, expert_index, first_row);
+#else
             // Columns 0..3 are Gate, 4..7 are Up. Two four-row halves
             // complete the original eight-row claim with one live accumulator.
             uint row = expert * (2u * INTERMEDIATE) + first_row;
             for (uint half_tile = 0u; half_tile < 8u; half_tile += 4u) {
                 uint weight_row = row + half_tile + (lane / 2u & 3u) + (lane / 8u) * INTERMEDIATE;
-                project_tile(weight_row, handoff_base, false);
+                project_tile_f16(weight_row, handoff_base, false);
                 for (uint i = lane; i < 32u; i += 16u) {
                     uint t = i / 4u, col = i & 3u;
                     float g = tile_result(t * 8u + col);
@@ -225,6 +374,7 @@ void project(bool is_down) {
                 }
                 tile_sync();
             }
+#endif
         }
     }
 }

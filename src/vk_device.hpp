@@ -20,6 +20,8 @@ class VkDeviceContext {
   VkPhysicalDeviceProperties properties() const { return properties_; }
   bool external_memory_host() const { return external_memory_host_; }
   bool xmx_moe_supported() const { return xmx_moe_supported_; }
+  bool xmx_int8_supported() const { return xmx_int8_supported_; }
+  bool xmx_anv_accumulator_layout() const { return xmx_anv_accumulator_layout_; }
   void submit_and_wait(VkCommandBuffer cmd);
  private:
   VkInstance instance_{}; VkPhysicalDevice physical_{}; VkDevice device_{}; VkQueue queue_{};
@@ -27,6 +29,8 @@ class VkDeviceContext {
   VkPhysicalDeviceProperties properties_{};
   bool external_memory_host_{};
   bool xmx_moe_supported_{};
+  bool xmx_int8_supported_{};
+  bool xmx_anv_accumulator_layout_{};
 };
 }
 

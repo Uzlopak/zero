@@ -28,11 +28,26 @@ if(GLSLC)
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xmx_nvfp4_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/xmx_nvfp4_test.spv
     DEPENDS shaders/xmx_nvfp4_test.comp)
   add_custom_target(shaders DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/nvfp4_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/xmx_nvfp4_test.spv)
-  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel.spv
-    COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
-      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_xmx_megakernel.comp -o ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel.spv
-    DEPENDS shaders/moe_xmx_megakernel.comp shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
-  add_custom_target(xmx_shader DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel.spv)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xmx_int8_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv
+    DEPENDS shaders/xmx_int8_test.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl)
+  foreach(xmx_format IN ITEMS INT8 FP16)
+    if(xmx_format STREQUAL "INT8")
+      set(xmx_shader_file moe_xmx_megakernel.spv)
+    else()
+      set(xmx_shader_file moe_xmx_megakernel_fp16.spv)
+    endif()
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${xmx_shader_file}
+      COMMAND ${GLSLC} --target-env=vulkan1.3 -DXMX_${xmx_format}
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_xmx_megakernel.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${xmx_shader_file}
+      DEPENDS shaders/moe_xmx_megakernel.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
+  endforeach()
+  add_custom_target(xmx_shader DEPENDS
+    ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel.spv
+    ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_fp16.spv
+    ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv)
   add_dependencies(shaders xmx_shader)
 endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/nvfp4_codec_test.cpp src/xmx_nvfp4_test.cpp src/nvfp4_moe_reference_test.cpp src/moe_reference_test.cpp src/gguf_test.cpp)
@@ -49,5 +64,6 @@ endif()
 enable_testing()
 add_test(NAME engine_tests COMMAND engine_tests)
 add_test(NAME nvfp4_xmx_megakernel COMMAND engine_tests --xmx)
-set_tests_properties(engine_tests nvfp4_xmx_megakernel PROPERTIES
+add_test(NAME xmx_int8_tile COMMAND engine_tests xmx_int8)
+set_tests_properties(engine_tests nvfp4_xmx_megakernel xmx_int8_tile PROPERTIES
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)

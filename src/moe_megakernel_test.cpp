@@ -63,7 +63,7 @@ static int barrier_stress(uint32_t n){
   if (!std::getenv("ZERO_TRIAGE_SMALL")) { auto f=make_fixture(4,2); std::vector<float> expected; moe_reference(f,expected); std::vector<float> actual(h.output[0].data<float>(),h.output[0].data<float>()+expected.size()); float err=max_abs_error(actual,expected); if(err>=1e-2f) throw std::runtime_error("GPU/CPU max_abs_err="+std::to_string(err)+" actual0="+std::to_string(actual[0])+" expected0="+std::to_string(expected[0])+" breadcrumb="+std::to_string(h.state[0].data<uint32_t>()[0])+" arrivals="+std::to_string(h.state[0].data<uint32_t>()[1])+" down_claimed="+std::to_string(h.state[0].data<uint32_t>()[3])+" route0="+std::to_string(h.routing.data<uint32_t>()[0])+" route_w0="+std::to_string(reinterpret_cast<float*>(h.routing.data<uint32_t>())[32])+" handoff0="+std::to_string(h.handoff[0].data<uint16_t>()[0])); std::cout<<"max_abs_err="<<err<<" U="<<distinct_experts(f)<<'\n'; }
   std::cout<<"PASS barrier_stress iterations="<<n<<" grid_workgroups=384+512\n"; return 0;
 }
-namespace zero { bool nvfp4_xmx_megakernel_test(); }
+namespace zero { bool nvfp4_xmx_megakernel_test(); bool xmx_int8_tests(); }
 
 int main(int argc, char** argv) {
   const std::string gate = argc > 1 ? argv[1] : "all";
@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
     if (gate == "q4k_decode") return zero::q4k_codec_tests() ? 0 : 1;
     if (gate == "nvfp4_decode") return zero::nvfp4_codec_tests() && zero::nvfp4_gpu_tests() ? 0 : 1;
     if (gate == "xmx_nvfp4") return zero::xmx_nvfp4_tests() ? 0 : 1;
+    if (gate == "xmx_int8") return zero::xmx_int8_tests() ? 0 : 1;
     if (gate == "nvfp4_reference") return zero::nvfp4_moe_reference_tests() ? 0 : 1;
     if (gate == "fixtures") return zero::run_moe_reference_tests() ? 0 : 1;
     if (gate == "gguf") return zero::run_gguf_tests() && zero::run_gguf_import_tests() ? 0 : 1;

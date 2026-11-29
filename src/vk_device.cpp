@@ -41,7 +41,8 @@ const char* scope_name(VkScopeKHR scope) {
 }
 
 bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
-                               bool extension_available, bool feature_supported) {
+                               bool extension_available, bool feature_supported,
+                               bool& signed_int8_shape) {
   std::cout << "cooperative_matrix extension="
             << (extension_available ? "available" : "unavailable") << '\n';
   std::cout << "cooperative_matrix feature="
@@ -91,8 +92,15 @@ bool report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
                       p.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
                       p.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
                       p.scope == VK_SCOPE_SUBGROUP_KHR;
+    signed_int8_shape |= p.MSize == 8 && p.NSize == 8 && p.KSize == 32 &&
+                         p.AType == VK_COMPONENT_TYPE_SINT8_KHR &&
+                         p.BType == VK_COMPONENT_TYPE_SINT8_KHR &&
+                         p.CType == VK_COMPONENT_TYPE_SINT32_KHR &&
+                         p.ResultType == VK_COMPONENT_TYPE_SINT32_KHR &&
+                         p.scope == VK_SCOPE_SUBGROUP_KHR && !p.saturatingAccumulation;
   }
   required_shape &= (supported_stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+  signed_int8_shape &= (supported_stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
   std::cout << "cooperative_matrix nvfp4_xmx_shape="
             << (required_shape ? "supported" : "unavailable") << '\n';
   return required_shape;
@@ -201,8 +209,21 @@ VkDeviceContext::VkDeviceContext() {
       memory_model_availability_chains ? VK_TRUE : VK_FALSE;
   vulkan13_features.subgroupSizeControl = subgroup_size_control ? VK_TRUE : VK_FALSE;
   vulkan13_features.computeFullSubgroups = full_subgroups ? VK_TRUE : VK_FALSE;
+  bool signed_int8_shape = false;
   const bool matching_matrix = report_cooperative_matrix(
-      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature);
+      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape);
+  VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+  VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+  subgroup.pNext = &driver;
+  VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+  properties.pNext = &subgroup;
+  vkGetPhysicalDeviceProperties2(physical_, &properties);
+  constexpr auto required_shuffle = VK_SUBGROUP_FEATURE_SHUFFLE_BIT |
+                                    VK_SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT;
+  const bool matrix_int8 = signed_int8_shape && supported_vulkan12.shaderInt8 &&
+                           (subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+                           (subgroup.supportedOperations & required_shuffle) == required_shuffle;
+  vulkan12_features.shaderInt8 = matrix_int8;
   if (!storage_buffer_16 || !memory_model_supported || !memory_model_device_scope)
     throw std::runtime_error("required 16-bit storage or Vulkan device memory model unavailable");
   storage16.storageBuffer16BitAccess = VK_TRUE;
@@ -221,6 +242,9 @@ VkDeviceContext::VkDeviceContext() {
                         shader_float16 && subgroup_size_control && full_subgroups &&
                         storage_buffer_16 && memory_model_supported && memory_model_device_scope &&
                         memory_model_availability_chains;
+  xmx_int8_supported_ = matrix_int8 && subgroup_size_control && full_subgroups && memory_model_supported;
+  xmx_anv_accumulator_layout_ = driver.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA &&
+                                properties_.deviceID == 0x7d51u;
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_); vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
 }
 VkDeviceContext::~VkDeviceContext() { if (device_) { vkDeviceWaitIdle(device_); vkDestroyDevice(device_, nullptr); } if (instance_) vkDestroyInstance(instance_, nullptr); }

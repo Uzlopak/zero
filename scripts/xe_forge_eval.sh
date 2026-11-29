@@ -1,6 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ ${1:-} == --xmx ]]; then
+  if [[ $# != 5 || ! $5 =~ ^(0|6)$ ]]; then
+    echo 'usage: xe_forge_eval.sh --xmx MODEL BASELINE_SPV TRIAL_SPV LAYER' >&2
+    exit 2
+  fi
+  repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+  model=$(realpath -- "$2")
+  baseline=$(realpath -- "$3")
+  trial=$(realpath -- "$4")
+  layer=$5
+  mkdir -p "$repo/build/xmx-step5b"
+  logs=$(mktemp -d "$repo/build/xmx-step5b/compare.XXXXXX")
+  printf 'XMX comparison logs: %s\n' "$logs" >&2
+  run_layer() {
+    local spv=$1
+    local bin="$repo/build/megakernel_bench"
+    local arm
+    arm=$(dirname -- "$(dirname -- "$spv")")
+    [[ "$spv" == "$arm/build/moe_xmx_megakernel.spv" && -f "$spv" ]] || return 1
+    if [[ -x "$arm/build/megakernel_bench" ]]; then
+      bin="$arm/build/megakernel_bench"
+    fi
+    (cd -- "$arm" && "$bin" --bench-active --xmx --gguf "$model" --layer "$layer" --grid-workgroups 24)
+  }
+  if ! run_layer "$baseline" >"$logs/baseline.log" 2>&1 ||
+     ! run_layer "$trial" >"$logs/trial.log" 2>&1; then
+    echo 'CORRECTNESS: fail'
+    echo 'VERDICT: FAILED_NATIVE_GATE'
+    echo DONE
+    exit 1
+  fi
+  awk -v layer="$layer" '
+    /^M=4 grid_workgroups=24 / {
+      for(i=1;i<=NF;++i) if($i~/^median_ms=/) {
+        split($i,kv,"=")
+        times[++n]=kv[2]*1000
+      }
+    }
+    END {
+      if (n != 2 || times[1] <= 0 || times[2] <= 0) {
+        print "CORRECTNESS: fail\nVERDICT: FAILED_TIMING\nDONE"
+        exit 1
+      }
+      printf "CORRECTNESS: pass\nBASELINE_US: %.3f\nTRIAL_US: %.3f\n",times[1],times[2]
+      printf "TIMER: Vulkan timestamps for M=4 Inkling layer %s, grid 24\n",layer
+      ratio=times[1]/times[2]
+      if (ratio > 1.02) printf "SPEEDUP: %.6f\nVERDICT: FASTER\n",ratio
+      else if (ratio < 1/1.02) printf "SPEEDUP: %.6f\nVERDICT: SLOWER\n",ratio
+      else print "VERDICT: INDISTINGUISHABLE"
+      print "DONE"
+    }' "$logs/baseline.log" "$logs/trial.log"
+  exit
+fi
+
 cmake --build build --parallel >&2
 ctest --test-dir build --output-on-failure >&2
 ./build/engine_tests q4k_decode >&2

@@ -146,6 +146,7 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
   Nvfp4Gpu gpu({kM, kHidden, kIntermediate, kExperts, 1}, inputs, xmx, timing);
   const auto diag = gpu.diagnostics();
   std::cout << "real_model layer=" << layer << " format=NVFP4 kernel=" << (xmx ? "xmx" : "scalar")
+            << " activation=" << (gpu.uses_xmx_int8() ? "int8" : "fp16")
             << " hidden=" << kHidden << " intermediate=" << kIntermediate
             << " experts=" << kExperts << " top_k=" << kTop
             << " gate_storage=" << (gpu.gate_imported() ? "external_host" : "fallback_memcpy")
@@ -153,7 +154,7 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
   std::cout << "pipeline subgroup=" << diag.subgroup_size << " registers=" << diag.registers
             << " spills=" << diag.spills << " fills=" << diag.fills << " slm_bytes=" << diag.slm_bytes
             << " stats_available=" << diag.available << std::endl;
-  if (xmx) require_xmx_diagnostics(diag);
+  if (xmx) require_xmx_diagnostics(diag, gpu.uses_xmx_int8());
   const uint32_t grid_limit = xmx ? xmx_grid_limit(diag.slm_bytes) : 24u;
   const uint32_t grid = requested_grid ? requested_grid : grid_limit;
   if (grid < 2 || grid > grid_limit) throw std::invalid_argument("real NVFP4 grid exceeds supported bounds");
