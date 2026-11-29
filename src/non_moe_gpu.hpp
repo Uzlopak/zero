@@ -2,6 +2,7 @@
 
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
+#include "dispatch_graph.hpp"
 #include <algorithm>
 #include <string_view>
 #include <initializer_list>
@@ -10,6 +11,7 @@
 #include <span>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 namespace zero {
 struct KernelBinding {
@@ -60,6 +62,8 @@ class KernelBatch {
   Times timings() const;
   KernelProfile profile() const;
   const std::vector<KernelMeasurement>& measurements() const { return measurements_; }
+  void set_scope(DispatchScope);
+  const DispatchGraph& recorded_graph() const;
 
  private:
   struct Program;
@@ -81,6 +85,9 @@ class KernelBatch {
   bool carries_state_ = false;
   std::optional<bool> last_profiled_;
   size_t compute_barriers_ = 0;
+  DispatchGraph graph_{{{"Unscoped"}}};
+  uint32_t graph_scope_ = 0;
+  std::unordered_map<VkBuffer, uint32_t> graph_buffers_;
 };
 
 Buffer kernel_buffer(VkDeviceContext&, size_t bytes);

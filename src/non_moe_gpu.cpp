@@ -67,6 +67,17 @@ KernelBatch::KernelBatch(VkDeviceContext& ctx, uint32_t capacity)
 
 KernelBatch::~KernelBatch() { destroy(); }
 
+void KernelBatch::set_scope(DispatchScope scope) {
+  if (recorded_[0]) throw std::logic_error("cannot label a sealed graph");
+  graph_scope_ = uint32_t(graph_.scopes.size());
+  graph_.scopes.push_back(std::move(scope));
+}
+
+const DispatchGraph& KernelBatch::recorded_graph() const {
+  if (!recorded_[0]) throw std::logic_error("kernel graph has not been recorded");
+  return graph_;
+}
+
 void KernelBatch::destroy() {
   const auto device = ctx_.device();
   if (command_pool_) vkDestroyCommandPool(device, command_pool_, nullptr);
@@ -113,6 +124,11 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
                  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &buffers[i], nullptr};
   }
   Dispatch dispatch{&program.pipeline, set, grid, {}};
+  RecordedDispatch trace{std::string(name), std::string(shader), graph_scope_,
+                         program.diagnostic.registers, grid, {}};
+  const auto buffer_id = [&](VkBuffer handle) {
+    return graph_buffers_.try_emplace(handle, uint32_t(graph_buffers_.size()+1)).first->second;
+  };
   if (indirect) {
     if (!indirect->handle() || indirect_offset % 4 || indirect_offset > indirect->size() ||
         indirect->size() - indirect_offset < sizeof(VkDispatchIndirectCommand))
@@ -120,6 +136,9 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
     dispatch.indirect = indirect->handle();
     dispatch.indirect_offset = indirect_offset;
     dispatch.uses.emplace_back(dispatch.indirect, false);
+    trace.indirect_buffer = buffer_id(dispatch.indirect);
+    trace.indirect_offset = indirect_offset;
+    trace.buffers.push_back({trace.indirect_buffer, UINT32_MAX, indirect->size(), false});
   }
   for (const auto& [index, buffer, writes_buffer] : bindings) {
     if (index >= buffers.size() || !buffer.handle() ||
@@ -127,15 +146,18 @@ void KernelBatch::add(std::string name, std::string_view shader, PipelineSpec sp
       throw std::invalid_argument("invalid storage buffer for " + name);
     buffers[index] = {buffer.handle(), 0, buffer.size()};
     dispatch.uses.emplace_back(buffer.handle(), writes_buffer);
+    trace.buffers.push_back({buffer_id(buffer.handle()), index, buffer.size(), writes_buffer});
   }
   vkUpdateDescriptorSets(ctx_.device(), writes.size(), writes.data(), 0, nullptr);
   dispatches_.push_back(std::move(dispatch));
+  graph_.dispatches.push_back(std::move(trace));
   measurements_.push_back({std::move(name), program.diagnostic, modeled_bytes});
 }
 
 void KernelBatch::record(uint32_t command_index, size_t count) {
   if (!count || count > dispatches_.size()) throw std::logic_error("invalid kernel batch range");
   const bool profile_dispatches = command_index == 1;
+  if (command_index == 0) graph_.commands.clear();
   auto command = commands_[command_index];
   const VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   check(vkBeginCommandBuffer(command, &bi), "vkBeginCommandBuffer");
@@ -149,6 +171,9 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
   for (const auto& dispatch : std::span(dispatches_).first(count))
     if (dispatch.indirect) arguments.insert(dispatch.indirect);
   const VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 1, &barrier};
+  const auto trace_barrier = [&](const char* purpose) {
+    if (command_index == 0) graph_.commands.push_back({true,0,barrier,purpose});
+  };
   // Recurrent storage is produced by the previous submission on this queue.
   if (carries_state_) {
     if (!arguments.empty()) {
@@ -157,6 +182,7 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
       barrier.dstAccessMask |= kIndirectRead;
     }
     vkCmdPipelineBarrier2(command, &dependency);
+    trace_barrier("previous submission / recurrent state");
   }
   std::vector<uint32_t> order(count);
   std::iota(order.begin(), order.end(), 0);
@@ -197,6 +223,7 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
       barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | kStorageWrite |
                               (pending_argument_writes ? kIndirectRead : 0);
       vkCmdPipelineBarrier2(command, &dependency);
+      trace_barrier("compute dependency");
       pending_argument_reads = pending_argument_writes = false;
       pending_reads.clear();
       pending_writes.clear();
@@ -213,6 +240,7 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i : 0);
     if (indirect) pipeline->dispatch_indirect(command, indirect, indirect_offset);
     else pipeline->dispatch(command, grid[0], grid[1], grid[2]);
+    if (command_index == 0) graph_.commands.push_back({false,order[i]});
     if (profile_dispatches || i + 1 == count)
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i + 1 : 1);
   }
@@ -220,6 +248,7 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
   barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
   barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
   vkCmdPipelineBarrier2(command, &dependency);
+  trace_barrier("host readback");
   check(vkEndCommandBuffer(command), "vkEndCommandBuffer");
   if (command_index == 0) compute_barriers_ = barriers;
   recorded_[command_index] = true;

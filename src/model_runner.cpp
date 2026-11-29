@@ -248,10 +248,22 @@ void ModelRunner::Impl::record(Graph& graph) {
   const auto emb = weights.matrix("token_embd.weight",h,uint32_t(weights.tensor("token_embd.weight").shape.at(1)));
   const auto emb_norm = weights.matrix("token_embd_norm.weight",h,1);
   if (emb.n < config.vocab) throw std::invalid_argument("Vocabulary exceeds embedding tensor");
+  batch.set_scope({"Q8_0 Embedding + RMSNorm"});
   const auto* x = &gpu.norm(gpu.embed(step,graph.draft ? draft_ids : target_ids,emb),1,h,&emb_norm);
 
+  uint32_t logical = 0;
+  const auto begin_block = [&](uint32_t physical, int32_t pass) {
+    const auto label = "Block " + std::to_string(physical) + " / logical " + std::to_string(logical) +
+        (pass >= 0 ? " / core pass " + std::to_string(pass+1) + "/" + std::to_string(graph.passes) : "") +
+        (pass > 0 ? " / rank-" + std::to_string(config.rank) + " gates" : "");
+    batch.set_scope({label,int32_t(physical),pass,int32_t(logical++)});
+  };
+
   Bank blocks;
-  for (uint32_t p = 0; p < config.loop_start; ++p) x = &record_block(graph,p,p,*x,blocks,nullptr);
+  for (uint32_t p = 0; p < config.loop_start; ++p) {
+    begin_block(p,-1);
+    x = &record_block(graph,p,p,*x,blocks,nullptr);
+  }
   const auto* prelude = x;
   const auto prelude_blocks = blocks;
   for (uint32_t pass = 0; pass < graph.passes; ++pass) {
@@ -264,6 +276,7 @@ void ModelRunner::Impl::record(Graph& graph) {
       blocks = prelude_blocks;
     }
     for (uint32_t p = config.loop_start; p < config.loop_end; ++p) {
+      begin_block(p,int32_t(pass));
       const Buffer* messages = nullptr;
       if (pass) {
         const auto name = "blk."+std::to_string(p)+".loop_msg_query.weight";
@@ -273,14 +286,19 @@ void ModelRunner::Impl::record(Graph& graph) {
       x = &record_block(graph,p,slot,*x,blocks,messages);
     }
   }
-  for (uint32_t p = config.loop_end; p < config.blocks; ++p) x = &record_block(graph,p,p,*x,blocks,nullptr);
+  for (uint32_t p = config.loop_end; p < config.blocks; ++p) {
+    begin_block(p,-1);
+    x = &record_block(graph,p,p,*x,blocks,nullptr);
+  }
 
   const auto prefill_count = batch.measurements().size();
+  batch.set_scope({"OutputNorm + depth mix"});
   const auto& mixed = gpu.mix(blocks,*x,weights.matrix("output_res_query.weight",h,1));
   const auto output_norm = weights.matrix("output_norm.weight",h,1);
   const auto& normalized = gpu.norm(mixed,1,h,&output_norm,"final_rms");
   const auto w = weights.matrix("output.weight",h,emb.n);
   logit_stride = w.n;
+  batch.set_scope({"Q8_0 LM Head + softcap / greedy"});
   const auto& head_input = graph.all_logits ? normalized : gpu.last_row(normalized);
   const auto head_rows = graph.all_logits ? graph.width : 1;
   graph.logits = &gpu.softcap(gpu.dense("lm_head",head_input,w,head_rows,true),w.n,head_rows);
@@ -375,6 +393,22 @@ ModelRunner::ModelRunner(const GgufFile& file, uint32_t max_positions, Speculati
     : impl_(std::make_unique<Impl>(file,max_positions,speculation,verification_width,draft_routing,
                                    greedy_vocab,expert_prefill)) {}
 ModelRunner::~ModelRunner() = default;
+const DispatchGraph& ModelRunner::recorded_graph() const {
+  return impl_->decode->batch.recorded_graph();
+}
+
+std::string ModelRunner::mermaid() const {
+  const auto& graph = recorded_graph();
+  std::vector<uint32_t> details;
+  for (uint32_t i = 0; i < graph.scopes.size(); ++i)
+    if (graph.scopes[i].block == 0 ||
+        (graph.scopes[i].block == int32_t(impl_->config.loop_start) && graph.scopes[i].pass == 1))
+      details.push_back(i);
+  auto result = graph.mermaid(details);
+  result.insert(result.find('\n')+1, "  %% M=1 decode; context_limit=" + std::to_string(impl_->max_positions) +
+      "; state_slots=" + std::to_string(impl_->states.size()) + "; export submits no GPU work.\n");
+  return result;
+}
 std::span<const float> ModelRunner::forward(uint32_t token, bool logits) {
   const std::span<const uint32_t> ids(&token,1);
   impl_->validate(ids, impl_->past);

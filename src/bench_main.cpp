@@ -77,6 +77,10 @@ int active(uint32_t m){
 int main(int argc, char** argv) {
   try {
     if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
+          return std::string_view(arg) == "--dump-mermaid";
+        }))
+      return zero::run_model_graph_cli(argc, argv);
+    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
           return std::string_view(arg) == "--prompt";
         }))
       return zero::run_model_cli(argc, argv);
@@ -131,7 +135,8 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("usage: megakernel_bench --bench-active|--bench-suite "
                                   "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] "
                                   "[--grid-workgroups N] [--batch 4|6|8] [--warm-l2]]\n"
-                                  "       megakernel_bench --inspect-model|--bench-non-moe --gguf FILE");
+                                  "       megakernel_bench --inspect-model|--bench-non-moe --gguf FILE\n"
+                                  "       megakernel_bench --gguf FILE --dump-mermaid PATH.mmd");
     if (xmx && gguf_path.empty())
       throw std::invalid_argument(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
                                                   : "--xmx requires --gguf FILE");

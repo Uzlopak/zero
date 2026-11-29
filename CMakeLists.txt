@@ -9,11 +9,12 @@ endif()
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
+  src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp
   src/tokenizer.cpp src/tokenizer_pretokenize.cpp
   src/non_moe_gpu.cpp src/q8_codec.cpp src/block_reference.cpp
   src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp
   src/model_runner.cpp src/model_weights.cpp src/model_gpu.cpp src/model_gpu_block.cpp
-  src/model_moe.cpp src/model_cli.cpp src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
+  src/model_moe.cpp src/model_cli.cpp src/model_graph_cli.cpp src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
 if(GLSLC)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
@@ -140,6 +141,7 @@ if(GLSLC)
 endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/nvfp4_codec_test.cpp src/xmx_nvfp4_test.cpp src/nvfp4_moe_reference_test.cpp src/moe_reference_test.cpp src/gguf_test.cpp)
 target_sources(engine_tests PRIVATE src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp
+  src/dispatch_graph_test.cpp
   src/non_moe_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
   src/model_runner_test.cpp src/model_runner_test_fixture.cpp src/model_moe_test.cpp src/model_cli_test.cpp
   src/model_ngram_test.cpp src/model_sampling_test.cpp)
@@ -170,5 +172,10 @@ add_test(NAME model_cli COMMAND engine_tests model_cli)
 add_test(NAME model_sampling COMMAND engine_tests model_sampling)
 add_test(NAME model_ngram COMMAND engine_tests model_ngram)
 add_test(NAME model_speculative COMMAND engine_tests model_speculative)
+add_test(NAME dispatch_graph COMMAND engine_tests dispatch_graph)
+add_test(NAME mermaid_cli_missing_model COMMAND megakernel_bench --dump-mermaid missing.mmd)
+add_test(NAME mermaid_cli_missing_path COMMAND megakernel_bench --gguf missing.gguf --dump-mermaid)
+set_tests_properties(mermaid_cli_missing_model mermaid_cli_missing_path PROPERTIES WILL_FAIL TRUE)
+set_tests_properties(dispatch_graph PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(model_runner model_speculative inkling_moe non_moe_kernels engine_tests nvfp4_xmx_megakernel xmx_int8_tile nvfp4_xmx_phases PROPERTIES
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)

@@ -518,3 +518,26 @@ GPU pass timestamp. Profile both German workloads with:
   --prompt "$(cat build/step19/qa-de.txt)" --max-tokens 200 \
   --ngram-draft --draft-tokens 3 --profile-e2e
 ```
+
+## Recorded Vulkan graph diagnostics
+
+`megakernel_bench --gguf FILE --dump-mermaid build/pipeline_graph.mmd` builds
+the ordinary M=1 decode command buffer and exports its actual dispatch order,
+grids, ANV register counts, and `vkCmdPipelineBarrier2` masks. It writes the
+same Mermaid source to stdout and the requested file, without submitting GPU
+work. The capture uses a context capacity of one model sliding window.
+
+The overview lists all 48 logical block scopes, including each loop-core
+pass. Expanded views show Block 0 and the second execution of the loop-start
+block, where the rank gates execute. Solid SSBO edges are derived from bound
+buffer identities and declared read/write uses; dotted edges retain recording
+order with unrelated scopes omitted. Read-only weights are omitted. Indirect
+dispatches retain their GPU argument-buffer identity and byte offset rather
+than inventing a grid. Low-register adjacent producer/barrier/consumer pairs
+(both <=45 GRFs) are highlighted as inspection candidates, not a proof that
+fusion is legal or profitable. No inference scheduling changes are made.
+
+Colocated `dispatch_graph_test.cpp` covers hazards, recording reordering,
+barrier masks, indirect arguments, escaping, and candidate selection.
+`model_runner_test.cpp` checks the 48-slot overview and loop-gate detail without
+changing runner state.

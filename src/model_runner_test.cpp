@@ -2,6 +2,7 @@
 #include "model_runner_test_fixture.hpp"
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
+#include "dispatch_graph.hpp"
 
 #include "block_reference.hpp"
 
@@ -600,6 +601,17 @@ bool run_model_runner_tests() {
                     INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, 0, true);
     const auto expert_logits = expert_prefill.prefill(tokens);
     check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
+    const auto& recorded = expert_prefill.recorded_graph();
+    if (std::ranges::count_if(recorded.scopes,[](const auto& s) { return s.logical >= 0; }) != slots)
+      throw std::runtime_error("Mermaid trace omitted logical model steps");
+    const auto diagram = expert_prefill.mermaid();
+    for (const auto* required : {"flowchart TD", "48 logical blocks", "Block 0 / logical 0",
+                                "Block 6 / logical 18 / core pass 2/3 / rank-8 gates",
+                                "loop_down", "loop_gate", "vkCmdPipelineBarrier2", "Q8_0 LM Head"})
+      if (diagram.find(required) == diagram.npos)
+        throw std::runtime_error("Model Mermaid trace missing " + std::string(required));
+    if (expert_prefill.position() != tokens.size()) throw std::runtime_error("Graph export advanced model state");
+    std::cout << "PASS model_runner recorded Mermaid scopes and loop gates\n";
     std::cout << "PASS model_runner expert-prefill parity\n";
     check_full_prefill(file, baseline);
     check_partial_prefill(file, baseline);

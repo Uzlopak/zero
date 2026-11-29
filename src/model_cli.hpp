@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace zero {
+int run_model_graph_cli(int argc, char** argv);
 class GgufFile;
 class Tokenizer;
 

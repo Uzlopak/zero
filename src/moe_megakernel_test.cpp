@@ -192,6 +192,7 @@ bool run_tokenizer_model_test(const std::string& path);
 int main(int argc, char** argv) {
   const std::string gate = argc > 1 ? argv[1] : "all";
   try {
+    if (gate == "dispatch_graph") return zero::run_dispatch_graph_tests() ? 0 : 1;
     if (gate == "tokenizer") {
       if (argc == 2) return zero::run_tokenizer_tests() ? 0 : 1;
       if (argc != 4 || std::string_view(argv[2]) != "--gguf")

@@ -1,0 +1,55 @@
+#pragma once
+
+#include <vulkan/vulkan.h>
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace zero {
+struct DispatchScope {
+  std::string label;
+  int32_t block = -1, pass = -1, logical = -1;
+};
+struct DispatchBufferUse {
+  uint32_t buffer, binding;
+  uint64_t bytes;
+  bool writes;
+};
+struct RecordedDispatch {
+  std::string name, shader;
+  uint32_t scope, registers;
+  std::array<uint32_t, 3> grid;
+  std::vector<DispatchBufferUse> buffers;
+  uint32_t indirect_buffer = 0;
+  uint64_t indirect_offset = 0;
+};
+struct RecordedCommand {
+  // A barrier is copied at the vkCmdPipelineBarrier2 call. Dispatch indices
+  // refer to registrations, while commands preserve actual recording order.
+  bool is_barrier = false;
+  uint32_t dispatch = 0;
+  VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+  std::string purpose;
+};
+enum class BufferHazard { raw, war, waw };
+struct DispatchDependency {
+  uint32_t producer, consumer, buffer, barrier_command;
+  BufferHazard hazard;
+};
+struct FusionCandidate {
+  uint32_t producer, consumer, barrier_command;
+};
+struct DispatchGraph {
+  static constexpr uint32_t no_barrier = UINT32_MAX;
+  std::vector<DispatchScope> scopes;
+  std::vector<RecordedDispatch> dispatches;
+  std::vector<RecordedCommand> commands;
+  std::vector<DispatchDependency> dependencies() const;
+  std::vector<FusionCandidate> fusion_candidates() const;
+  std::string mermaid(std::span<const uint32_t> detail_scopes) const;
+};
+
+bool run_dispatch_graph_tests();
+}

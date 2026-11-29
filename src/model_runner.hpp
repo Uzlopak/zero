@@ -12,6 +12,7 @@
 
 namespace zero {
 class GgufFile;
+struct DispatchGraph;
 
 struct ModelProfileEntry {
   std::string name;
@@ -63,6 +64,8 @@ class ModelRunner {
   void clear_profile();
   uint32_t state_slots() const;
   uint32_t position() const;
+  const DispatchGraph& recorded_graph() const;
+  std::string mermaid() const;
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
