@@ -36,16 +36,20 @@ const uint BLOCKS_PER_ROW = HIDDEN_DIM / 64u;
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
 
-MatA load_activation(uint x_word, bool selected0, bool selected2) {
-    // ANV SIMD16 A assigns each lane a packed pair in column lane&7 (in
-    // uint words), for rows lane/8 + 2*i. Masked and padding rows are zero.
-    uint packed0 = 0u, packed2 = 0u;
-    if (selected0) packed0 = route[x_word];
-    if (selected2) packed2 = route[x_word + 2u * HIDDEN_WORDS];
-    f16vec2 x0 = unpackFloat2x16(packed0), x2 = unpackFloat2x16(packed2);
+MatA load_activation(uint pair, uint token) {
+    // ANV uses lane & 7 to select a packed pair in rows lane / 8 and
+    // lane / 8 + 2. Padding rows read a valid token and have no handoff slot.
     MatA a = MatA(float16_t(0.0));
-    a[0] = x0.x; a[1] = x0.y;
-    a[2] = x2.x; a[3] = x2.y;
+    uint row = BATCH_M == 1u ? 0u : token;
+    f16vec2 x0 = unpackFloat2x16(route[pair + row * HIDDEN_WORDS]);
+    a[0] = x0.x;
+    a[1] = x0.y;
+    if (BATCH_M > 2u) {
+        uint row2 = BATCH_M == 3u ? 2u : token + 2u;
+        f16vec2 x2 = unpackFloat2x16(route[pair + row2 * HIDDEN_WORDS]);
+        a[2] = x2.x;
+        a[3] = x2.y;
+    }
     return a;
 }
 
@@ -76,10 +80,7 @@ void main() {
     uint first_tile = gl_WorkGroupID.x * (MOE_PHASE_ROWS_PER_WORKGROUP / 4u) + gl_SubgroupID;
     uint tile_base = (expert * (INTERMEDIATE / 4u) + first_tile) * BLOCKS_PER_ROW * 36u;
     uint column = lane & 7u;
-    uint slots = route[SLOT_MASKS + active_index] >> (4u * token);
-    bool selected0 = (slots & 15u) != 0u;
-    bool selected2 = BATCH_M > 2u && (slots & 0xf00u) != 0u;
-    uint x_base = X_NORM + token * HIDDEN_WORDS + column;
+    uint x_base = X_NORM + column;
     vec2 sum = vec2(0.0);
     [[dont_unroll]] for (uint block = 0u; block < BLOCKS_PER_ROW; ++block) {
         // Four K16 panels share the E8M0 header of this K64 block.
@@ -89,11 +90,16 @@ void main() {
             uint exponent = exponents & 255u;
             exponents >>= 8u;
             uvec2 payload = weight_pairs[pair + 4u + 8u * group + column];
-            MatA a = load_activation(x_base + block * 32u + group * 8u, selected0, selected2);
+            MatA a = load_activation(x_base + block * 32u + group * 8u, token);
             accumulate_group(sum, a, payload, exponent, token);
         }
     }
 
+    // Filter by route only when publishing the handoff. The K loop reads
+    // dense activations so loads and address arithmetic need no slot mask.
+    uint slots = route[SLOT_MASKS + active_index] >> (4u * token);
+    bool selected0 = (slots & 15u) != 0u;
+    bool selected2 = BATCH_M > 2u && (slots & 0xf00u) != 0u;
     vec2 up = vec2(subgroupShuffleXor(sum.x, 4u), subgroupShuffleXor(sum.y, 4u));
     if ((lane & 4u) == 0u) {
         vec2 activated = sum / (1.0 + exp(-sum)) * up;
