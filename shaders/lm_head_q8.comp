@@ -25,6 +25,14 @@ const uint PANELS_PER_ROW = K / 16u;
 const uint BLOCKS_PER_ROW = K / 32u;
 const uint SUBGROUP_SIZE = 16u;
 const uint ROWS_PER_WORKGROUP = gl_WorkGroupSize.x / SUBGROUP_SIZE;
+#ifdef INKLING_BUILD_STAGED_Q8
+// The shared pipeline map stores nonzero dimension values. In this kernel
+// its expert field encodes the first packed Q/K/V weight row plus one.
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint WEIGHT_OFFSET_PLUS_ONE = 1u;
+const uint STAGED_ROWS = INKLING_Q8_STAGED_ROWS;
+shared uvec4 staged_payload[STAGED_ROWS * PANELS_PER_ROW];
+shared uint staged_scales[STAGED_ROWS * BLOCKS_PER_ROW / 2u];
+#endif
 
 void write_logits(uint token) {
     uint row = gl_WorkGroupID.x * ROWS_PER_WORKGROUP + gl_SubgroupID;
@@ -87,6 +95,55 @@ void write_logits_pair(uint token) {
     }
 }
 
+#ifdef INKLING_BUILD_STAGED_Q8
+void write_logits_batch() {
+    uint first_row = gl_WorkGroupID.x * STAGED_ROWS;
+    uint count = min(min(M, step_header.y), ROWS_PER_WORKGROUP);
+    if (first_row >= N || count == 0u) return;
+
+    uint rows = min(STAGED_ROWS, N - first_row);
+    uint weight_row = first_row + WEIGHT_OFFSET_PLUS_ONE - 1u;
+    uint local = gl_LocalInvocationIndex;
+    // Workgroup lanes copy contiguous 16-byte panels. Each packed scale word
+    // is copied once, and the even row base preserves its low/high half order.
+    for (uint i = local; i < STAGED_ROWS * PANELS_PER_ROW; i += gl_WorkGroupSize.x)
+        staged_payload[i] = i < rows * PANELS_PER_ROW ? payload[weight_row * PANELS_PER_ROW + i] : uvec4(0);
+    for (uint i = local; i < STAGED_ROWS * BLOCKS_PER_ROW / 2u; i += gl_WorkGroupSize.x)
+        staged_scales[i] = i < (rows * BLOCKS_PER_ROW + 1u) / 2u ? scales[weight_row * BLOCKS_PER_ROW / 2u + i] : 0u;
+    barrier();
+
+    uint token = gl_SubgroupID;
+    if (token >= count) return;
+    uint lane = gl_SubgroupInvocationID;
+    float sum[STAGED_ROWS];
+    [[unroll]] for (uint r = 0u; r < STAGED_ROWS; ++r) sum[r] = 0.0;
+    [[dont_unroll]] for (uint panel = lane; panel < PANELS_PER_ROW; panel += SUBGROUP_SIZE) {
+        uint x = token * (K / 4u) + panel * 4u;
+        float partial[STAGED_ROWS];
+        [[unroll]] for (uint r = 0u; r < STAGED_ROWS; ++r) {
+            uint word = staged_payload[r * PANELS_PER_ROW + panel].x;
+            partial[r] = q8_dot_word(word, uintBitsToFloat(input_words[x]));
+        }
+        [[dont_unroll]] for (uint w = 1u; w < 4u; ++w) {
+            vec4 input_quad = uintBitsToFloat(input_words[x + w]);
+            [[unroll]] for (uint r = 0u; r < STAGED_ROWS; ++r) {
+                uint word = staged_payload[r * PANELS_PER_ROW + panel][w];
+                partial[r] += q8_dot_word(word, input_quad);
+            }
+        }
+        [[unroll]] for (uint r = 0u; r < STAGED_ROWS; ++r) {
+            uint block = r * BLOCKS_PER_ROW + panel / 2u;
+            float scale = q8_block_scale(staged_scales[block / 2u], block);
+            sum[r] = fma(scale, partial[r], sum[r]);
+        }
+    }
+    [[unroll]] for (uint r = 0u; r < STAGED_ROWS; ++r) {
+        float logit = subgroupAdd(sum[r]);
+        if (lane == 0u && r < rows) output_values[token * N + first_row + r] = logit;
+    }
+}
+#endif
+
 void write_embedding(uint token) {
     uint channel = gl_GlobalInvocationID.x;
     if (channel >= K) return;
@@ -101,6 +158,11 @@ void write_embedding(uint token) {
 }
 
 void main() {
+#ifdef INKLING_BUILD_STAGED_Q8
+    if (OP == INKLING_Q8_STAGED_OP) {
+        write_logits_batch();
+    }
+#else
     if (OP == 3u) {
         uint first = gl_WorkGroupID.y * 2u;
         uint count = min(M, step_header.y);
@@ -114,4 +176,5 @@ void main() {
     if (token >= M) return;
     if (OP == 0u) write_logits(token);
     else if (OP == 1u || OP == 2u) write_embedding(token);
+#endif
 }

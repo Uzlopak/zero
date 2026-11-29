@@ -502,6 +502,33 @@ void check_speculative_rounds(const GgufFile& file, std::optional<double> top_p)
   }
 }
 
+void check_ngram_verification(const GgufFile& file, std::optional<double> top_p) {
+  using Speculation = ModelRunner::Speculation;
+  const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
+  std::mt19937_64 serial_rng(194), ngram_rng(194);
+  ModelRunner serial(file, speculative_context);
+  ModelRunner runner(file, speculative_context, top_p ? Speculation::disabled : Speculation::ngram);
+  const auto pending = model_cli_detail::sample(serial.prefill(prefix), top_p, serial_rng);
+  const auto first = model_cli_detail::sample(runner.prefill(prefix), top_p, ngram_rng);
+  if (first != pending) throw std::runtime_error("N-gram setup diverged from serial prefill");
+  std::array<int32_t, 4> expected{};
+  auto token = pending;
+  for (auto& next : expected) {
+    next = model_cli_detail::sample(serial.forward(token), top_p, serial_rng);
+    token = next;
+  }
+  const std::array<uint32_t, 5> proposals{uint32_t(expected[0]), uint32_t(expected[1]), uint32_t(expected[2]),
+                                        (uint32_t(expected[3]) + 1) % unpadded_vocab, 0};
+  const auto round = verify_ngram(runner, pending, proposals, unpadded_vocab, top_p, ngram_rng);
+  if (round.accepted != 3 || !std::ranges::equal(round.tokens, expected) || ngram_rng != serial_rng)
+    throw std::runtime_error("N-gram verification changed the accepted prefix or replacement");
+  check_position(runner, serial.position(), "n-gram rollback");
+  const auto no_proposal = verify_ngram(runner, token, {}, unpadded_vocab, top_p, ngram_rng);
+  if (no_proposal.tokens.size() != 1 ||
+      no_proposal.tokens.front() != model_cli_detail::sample(serial.forward(token), top_p, serial_rng))
+    throw std::runtime_error("N-gram decode with no match diverged from serial");
+}
+
 }  // namespace
 
 bool run_model_runner_tests() {
@@ -525,6 +552,8 @@ bool run_model_speculative_tests() {
     check_speculative_rounds(file, std::nullopt);
     // The one-token nucleus gives a deterministic end-to-end top-p check.
     check_speculative_rounds(file, 1e-6);
+    check_ngram_verification(file, std::nullopt);
+    check_ngram_verification(file, 0.9);
     std::cout << "PASS model_runner speculative verification and rollback\n";
     return true;
   } catch (const std::exception& error) {

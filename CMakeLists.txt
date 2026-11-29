@@ -13,7 +13,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/non_moe_gpu.cpp src/q8_codec.cpp src/block_reference.cpp
   src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp
   src/model_runner.cpp src/model_weights.cpp src/model_gpu.cpp src/model_gpu_block.cpp
-  src/model_moe.cpp src/model_cli.cpp src/model_sampling.cpp src/model_speculative.cpp)
+  src/model_moe.cpp src/model_cli.cpp src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
 if(GLSLC)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
@@ -97,6 +97,13 @@ if(GLSLC)
         shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
     list(APPEND non_moe_shader_outputs ${output})
   endforeach()
+  set(staged_q8 ${CMAKE_CURRENT_BINARY_DIR}/lm_head_q8_staged.spv)
+  add_custom_command(OUTPUT ${staged_q8}
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_BUILD_STAGED_Q8
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lm_head_q8.comp -o ${staged_q8}
+    DEPENDS shaders/lm_head_q8.comp shaders/q8_dequant.glsl src/specialization_ids.hpp)
+  list(APPEND non_moe_shader_outputs ${staged_q8})
   add_custom_target(non_moe_shaders DEPENDS ${non_moe_shader_outputs})
   add_dependencies(shaders non_moe_shaders)
 endif()
@@ -104,7 +111,7 @@ add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp s
 target_sources(engine_tests PRIVATE src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp
   src/non_moe_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
   src/model_runner_test.cpp src/model_runner_test_fixture.cpp src/model_moe_test.cpp src/model_cli_test.cpp
-  src/model_sampling_test.cpp)
+  src/model_ngram_test.cpp src/model_sampling_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
@@ -130,6 +137,7 @@ add_test(NAME model_runner COMMAND engine_tests model_runner)
 add_test(NAME inkling_moe COMMAND engine_tests inkling_moe)
 add_test(NAME model_cli COMMAND engine_tests model_cli)
 add_test(NAME model_sampling COMMAND engine_tests model_sampling)
+add_test(NAME model_ngram COMMAND engine_tests model_ngram)
 add_test(NAME model_speculative COMMAND engine_tests model_speculative)
 set_tests_properties(model_runner model_speculative inkling_moe non_moe_kernels engine_tests nvfp4_xmx_megakernel xmx_int8_tile nvfp4_xmx_phases PROPERTIES
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)

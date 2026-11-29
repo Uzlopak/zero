@@ -41,7 +41,7 @@ struct ModelRunner::Impl {
         : width(batch_width), passes(is_draft ? 1 : config.passes),
           top(is_draft ? std::min(config.experts, 2u) : config.top), draft(is_draft),
           all_logits(row_logits), states(graph_states), batch(ctx,64 * states.size() + 16),
-          gpu(ctx,batch,config,step,width) {
+          gpu(ctx,batch,config,step,width,row_logits) {
       moe.top = top;
       scratch.reserve(states.size());
       for (size_t i = 0; i < states.size(); ++i) scratch.emplace_back(ctx,moe,width);
@@ -101,13 +101,13 @@ ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation sp
   }
   decode = std::make_unique<Graph>(context,config,moe_spec,step,1,states);
   record(*decode);
-  const bool speculative = speculation != Speculation::disabled;
-  if (max_positions > 1 || speculative) {
+  const bool batched = speculation == Speculation::batched || speculation == Speculation::ngram;
+  if (max_positions > 1 || batched) {
     prompt = std::make_unique<Graph>(context,config,moe_spec,step,INKLING_PREFILL_BATCH,states,
-                                    false,speculation == Speculation::batched);
+                                    false,batched);
     record(*prompt);
   }
-  if (speculative) {
+  if (speculation == Speculation::batched || speculation == Speculation::scalar) {
     draft_states.reserve(config.blocks);
     for (uint32_t p = 0; p < config.blocks; ++p)
       draft_states.emplace_back(context,config,p,positions);

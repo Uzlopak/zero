@@ -1,5 +1,6 @@
 #include "model_runner.hpp"
 #include "model_cli.hpp"
+#include "model_ngram.hpp"
 #include "model_sampling.hpp"
 #include "non_moe_gpu.hpp"
 #include "moe_reference.hpp"
@@ -218,6 +219,7 @@ int main(int argc, char** argv) {
     if (gate == "model_runner") return zero::run_model_runner_tests() ? 0 : 1;
     if (gate == "model_speculative") return zero::run_model_speculative_tests() ? 0 : 1;
     if (gate == "model_sampling") return zero::run_model_sampling_tests() ? 0 : 1;
+    if (gate == "model_ngram") return zero::run_model_ngram_tests() ? 0 : 1;
     if (gate == "inkling_moe") return zero::run_model_moe_tests() ? 0 : 1;
     if (gate == "model_cli") return zero::run_model_cli_tests() ? 0 : 1;
     if (gate == "non_moe") return zero::run_non_moe_tests() ? 0 : 1;

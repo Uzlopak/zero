@@ -43,8 +43,9 @@ ModelState::ModelState(VkDeviceContext& ctx, const ModelConfig& c, uint32_t phys
                   zeroed(ctx,convolution[2].size() / sizeof(float))} {}
 
 ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
-                   const Buffer& step, uint32_t width)
+                   const Buffer& step, uint32_t width, bool staged_projections)
     : ctx_(ctx), batch_(batch), c_(cfg), step_(step), m_(width),
+      staged_projections_(staged_projections),
       norm_parameters_(parameters(cfg.epsilon)),
       mix_parameters_(parameters(1e-6f)) {}
 
@@ -58,11 +59,28 @@ const Buffer& ModelGpu::allocate(size_t values) {
   return storage_.back();
 }
 
+bool ModelGpu::can_stage_q8(uint32_t k, uint32_t n) const {
+  const auto& limits = ctx_.properties().limits;
+  return m_ == INKLING_PREFILL_BATCH && groups(n, INKLING_Q8_STAGED_ROWS) <= limits.maxComputeWorkGroupCount[0] &&
+      uint64_t(k) * INKLING_Q8_STAGED_ROWS * 17 / 16 <= limits.maxComputeSharedMemorySize;
+}
+
+void ModelGpu::staged_q8(std::string name, const Buffer& x, ModelMatrix w, const Buffer& y,
+                         uint32_t width, uint32_t weight_offset) {
+  batch_.add(std::move(name), "lm_head_q8_staged", {m_,w.k,width,weight_offset + 1,INKLING_Q8_STAGED_OP},
+             {groups(width, INKLING_Q8_STAGED_ROWS),1,1},
+             {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true},{10,step_}});
+}
+
 const Buffer& ModelGpu::dense(std::string name, const Buffer& x, ModelMatrix w, uint32_t m,
                               bool lm_head) {
   if (!m) m = m_;
   if (lm_head && w.type != GgufType::Q8_0) throw std::invalid_argument("expected Q8_0 LM head");
   const auto& y = allocate(size_t(m) * w.n);
+  if ((lm_head || staged_projections_) && w.type == GgufType::Q8_0 && m == m_ && can_stage_q8(w.k, w.n)) {
+    staged_q8(std::move(name), x, w, y, w.n);
+    return y;
+  }
   const bool reuse = m_ > 1 && m == m_ && w.type == GgufType::Q8_0 && !lm_head;
   const auto* shader = lm_head ? "lm_head_q8" : reuse ? "dense_prefill" : "dense_proj";
   const bool batched_head = lm_head && m > 1;
@@ -76,6 +94,14 @@ const Buffer& ModelGpu::dense(std::string name, const Buffer& x, ModelMatrix w, 
 std::array<const Buffer*, 3> ModelGpu::qkv(std::array<const Buffer*, 3> x, ModelMatrix w,
                                            uint32_t q, uint32_t kv) {
   const std::array y{&allocate(size_t(m_) * q),&allocate(size_t(m_) * kv),&allocate(size_t(m_) * kv)};
+  // Scale words hold two blocks. Even offsets preserve the staged tile's
+  // low/high scale ordering for all supported key widths.
+  if (staged_projections_ && (q | kv) % 2 == 0 && can_stage_q8(w.k, std::max(q, kv))) {
+    staged_q8("qkv", *x[0], w, *y[0], q);
+    staged_q8("qkv", *x[1], w, *y[1], kv, q);
+    staged_q8("qkv", *x[2], w, *y[2], kv, q + kv);
+    return y;
+  }
   const auto* shader = m_ > 1 ? "dense_prefill" : "dense_proj";
   const auto groups_y = m_ > 1 ? groups(m_,INKLING_DENSE_PREFILL_TILE) : 1u;
   batch_.add("qkv",shader,{m_,w.k,q,kv,INKLING_DENSE_Q8_QKV},{groups(q,8)+2*groups(kv,8),groups_y,1},

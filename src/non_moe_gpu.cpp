@@ -143,16 +143,21 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
   vkCmdResetQueryPool(command, queries_, 0, query_count);
   VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr, kCompute, kStorageWrite,
                            kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | kStorageWrite};
-  if (std::ranges::any_of(std::span(dispatches_).first(count),
-                         [](const auto& dispatch) { return dispatch.indirect != VK_NULL_HANDLE; })) {
-    barrier.dstStageMask |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
-    barrier.dstAccessMask |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
-    // Order indirect argument reads before overwriting a shared argument buffer.
-    barrier.srcStageMask |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
-  }
+  constexpr auto kIndirect = VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+  constexpr auto kIndirectRead = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+  std::unordered_set<VkBuffer> arguments;
+  for (const auto& dispatch : std::span(dispatches_).first(count))
+    if (dispatch.indirect) arguments.insert(dispatch.indirect);
   const VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO, nullptr, 0, 1, &barrier};
   // Recurrent storage is produced by the previous submission on this queue.
-  if (carries_state_) vkCmdPipelineBarrier2(command, &dependency);
+  if (carries_state_) {
+    if (!arguments.empty()) {
+      barrier.srcStageMask |= kIndirect;
+      barrier.dstStageMask |= kIndirect;
+      barrier.dstAccessMask |= kIndirectRead;
+    }
+    vkCmdPipelineBarrier2(command, &dependency);
+  }
   std::vector<uint32_t> order(count);
   std::iota(order.begin(), order.end(), 0);
   if (!profile_dispatches) {
@@ -176,6 +181,7 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
     std::ranges::stable_sort(order, {}, [&](uint32_t i) { return depths[i]; });
   }
   std::unordered_set<VkBuffer> pending_reads, pending_writes;
+  bool pending_argument_reads = false, pending_argument_writes = false;
   size_t barriers = 0;
   for (uint32_t i = 0; i < order.size(); ++i) {
     const auto& [pipeline, set, grid, uses, indirect, indirect_offset] = dispatches_[order[i]];
@@ -186,13 +192,21 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
       return pending_writes.contains(buffer) || (writes && pending_reads.contains(buffer));
     });
     if (hazard) {
+      barrier.srcStageMask = kCompute | (pending_argument_reads ? kIndirect : 0);
+      barrier.dstStageMask = kCompute | (pending_argument_writes ? kIndirect : 0);
+      barrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | kStorageWrite |
+                              (pending_argument_writes ? kIndirectRead : 0);
       vkCmdPipelineBarrier2(command, &dependency);
+      pending_argument_reads = pending_argument_writes = false;
       pending_reads.clear();
       pending_writes.clear();
       ++barriers;
     }
-    for (const auto& [buffer, writes] : uses)
+    for (const auto& [buffer, writes] : uses) {
       (writes ? pending_writes : pending_reads).insert(buffer);
+      pending_argument_writes |= writes && arguments.contains(buffer);
+    }
+    pending_argument_reads |= indirect != VK_NULL_HANDLE;
     vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->layout(),
                             0, 1, &set, 0, nullptr);
     if (profile_dispatches || i == 0)
@@ -202,6 +216,7 @@ void KernelBatch::record(uint32_t command_index, size_t count) {
     if (profile_dispatches || i + 1 == count)
       vkCmdWriteTimestamp2(command, kCompute, queries_, profile_dispatches ? 2 * i + 1 : 1);
   }
+  barrier.srcStageMask = kCompute;
   barrier.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
   barrier.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
   vkCmdPipelineBarrier2(command, &dependency);

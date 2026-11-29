@@ -4,6 +4,7 @@
 #include "model_sampling.hpp"
 #include "specialization_ids.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <stdexcept>
@@ -12,6 +13,24 @@ namespace zero {
 namespace {
 using Clock = std::chrono::steady_clock;
 using Milliseconds = std::chrono::duration<double, std::milli>;
+
+void verify_greedy(ModelRunner& runner, std::span<const uint32_t> inputs, size_t vocab,
+                   SpeculativeRound& result) {
+  using model_cli_detail::greedy_token;
+  if (inputs.size() == 1) {
+    result.tokens.push_back(greedy_token(runner.forward(inputs.front()).first(vocab)));
+    return;
+  }
+  const auto start_position = runner.position();
+  const auto rows = runner.verify(inputs);
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    const auto target = greedy_token(rows.subspan(i * runner.logits_stride(), vocab));
+    result.tokens.push_back(target);
+    if (i + 1 == inputs.size() || uint32_t(target) != inputs[i + 1]) break;
+    ++result.accepted;
+  }
+  runner.rewind(start_position + 1 + uint32_t(result.accepted));
+}
 }
 
 SpeculativeRound speculate(ModelRunner& runner, uint32_t pending, uint32_t draft_tokens,
@@ -55,17 +74,8 @@ SpeculativeRound speculate(ModelRunner& runner, uint32_t pending, uint32_t draft
       if (replacement) break;
       ++result.accepted;
     }
-  } else if (draft_tokens == 0) {
-    result.tokens.push_back(greedy_token(runner.forward(pending).first(vocab)));
   } else {
-    const auto rows = runner.verify(std::span(inputs).first(draft_tokens + 1));
-    for (uint32_t i = 0; i <= draft_tokens; ++i) {
-      const auto target = greedy_token(rows.subspan(i * runner.logits_stride(), vocab));
-      result.tokens.push_back(target);
-      if (i == draft_tokens || uint32_t(target) != inputs[i + 1]) break;
-      ++result.accepted;
-    }
-    runner.rewind(start_position + 1 + uint32_t(result.accepted));
+    verify_greedy(runner, std::span(inputs).first(draft_tokens + 1), vocab, result);
   }
   result.verify_ms = Milliseconds(Clock::now() - verify_start).count();
 
@@ -78,6 +88,33 @@ SpeculativeRound speculate(ModelRunner& runner, uint32_t pending, uint32_t draft
     runner.rewind_draft(start_position + 1 + uint32_t(result.accepted));
   }
   result.draft_ms += Milliseconds(Clock::now() - reconcile_start).count();
+  return result;
+}
+
+SpeculativeRound verify_ngram(ModelRunner& runner, uint32_t pending, std::span<const uint32_t> proposals,
+                              size_t vocab, std::optional<double> top_p, std::mt19937_64& rng) {
+  if (proposals.size() >= INKLING_PREFILL_BATCH) throw std::invalid_argument("Too many speculative candidates");
+  if (vocab > runner.logits_stride()) throw std::invalid_argument("Vocabulary exceeds the LM head");
+  const auto start = Clock::now();
+  SpeculativeRound result;
+  result.tokens.reserve(proposals.size() + 1);
+  result.proposed = proposals.size();
+  std::array<uint32_t, INKLING_PREFILL_BATCH> inputs{pending};
+  std::ranges::copy(proposals, inputs.begin() + 1);
+  if (top_p) {
+    // A deterministic proposal has all its draft mass on one token. Drawing
+    // from p accepts that token with probability p(proposal) and otherwise
+    // draws from the residual. Keep the original M=1 logits and RNG order.
+    for (size_t i = 0; i <= proposals.size(); ++i) {
+      const auto token = model_cli_detail::sample(runner.forward(inputs[i]).first(vocab), top_p, rng);
+      result.tokens.push_back(token);
+      if (i == proposals.size() || uint32_t(token) != proposals[i]) break;
+      ++result.accepted;
+    }
+  } else {
+    verify_greedy(runner, std::span(inputs).first(proposals.size() + 1), vocab, result);
+  }
+  result.verify_ms = Milliseconds(Clock::now() - start).count();
   return result;
 }
 }

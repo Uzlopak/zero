@@ -1,6 +1,7 @@
 #include "model_cli.hpp"
 
 #include "gguf.hpp"
+#include "model_ngram.hpp"
 #include "model_runner.hpp"
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
@@ -182,6 +183,9 @@ std::string InklingChat::finish() {
 namespace {
 using Clock = std::chrono::steady_clock;
 using Seconds = std::chrono::duration<double>;
+using Milliseconds = std::chrono::duration<double, std::milli>;
+
+enum class Drafter { none, model, ngram };
 
 struct Options {
   std::string gguf;
@@ -190,6 +194,8 @@ struct Options {
   std::optional<double> top_p;
   uint64_t seed;
   uint32_t draft_tokens = 0;
+  Drafter drafter = Drafter::none;
+  bool trace_ids = false;
 };
 
 template <typename Number>
@@ -203,12 +209,19 @@ Number parse_number(std::string_view value, std::string_view flag) {
 
 Options parse_options(int argc, char** argv) {
   std::optional<std::string_view> file, prompt, limit, p, seed, draft;
-  bool speculative = false;
+  std::optional<Drafter> drafter;
+  bool trace_ids = false;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
-    if (flag == "--speculative") {
-      if (speculative) throw std::invalid_argument("duplicate --speculative");
-      speculative = true;
+    if (flag == "--trace-token-ids") {
+      if (trace_ids) throw std::invalid_argument("duplicate --trace-token-ids");
+      trace_ids = true;
+      continue;
+    }
+    if (flag == "--speculative" || flag == "--ngram-draft" || flag == "--no-speculative") {
+      if (drafter) throw std::invalid_argument("select only one decoding mode");
+      drafter = flag == "--speculative" ? Drafter::model
+                : flag == "--ngram-draft" ? Drafter::ngram : Drafter::none;
       continue;
     }
     auto* value = flag == "--gguf" ? &file : flag == "--prompt" ? &prompt :
@@ -229,11 +242,18 @@ Options parse_options(int argc, char** argv) {
     if (!(*options.top_p > 0 && *options.top_p <= 1))
       throw std::invalid_argument("--top-p must be in (0, 1]");
   }
-  if (draft && !speculative) throw std::invalid_argument("--draft-tokens requires --speculative");
-  if (speculative) {
+  options.drafter = drafter.value_or(options.top_p || options.max_tokens == 1 ? Drafter::none : Drafter::ngram);
+  options.trace_ids = trace_ids;
+  if (draft && options.drafter == Drafter::none)
+    throw std::invalid_argument("--draft-tokens requires --speculative or --ngram-draft");
+  if (options.drafter != Drafter::none) {
     options.draft_tokens = draft ? parse_number<uint32_t>(*draft, "--draft-tokens") : 5;
-    if (options.draft_tokens == 0 || options.draft_tokens >= INKLING_PREFILL_BATCH)
+    if (options.drafter == Drafter::ngram) {
+      if (options.draft_tokens < 4 || options.draft_tokens > 6)
+        throw std::invalid_argument("--ngram-draft requires 4 to 6 draft tokens");
+    } else if (options.draft_tokens == 0 || options.draft_tokens >= INKLING_PREFILL_BATCH) {
       throw std::invalid_argument("--draft-tokens must be between 1 and 7");
+    }
   }
   return options;
 }
@@ -251,12 +271,16 @@ int generate(const Options& options) {
   const auto runner_start = Clock::now();
   const std::vector<uint32_t> prompt_ids(prompt.begin(),prompt.end());
   using Speculation = ModelRunner::Speculation;
-  const auto speculation = !options.draft_tokens ? Speculation::disabled
+  const bool ngram = options.drafter == Drafter::ngram;
+  const auto speculation = ngram && !options.top_p ? Speculation::ngram
+                         : options.drafter != Drafter::model ? Speculation::disabled
                          : options.top_p ? Speculation::scalar : Speculation::batched;
   ModelRunner runner(file, static_cast<uint32_t>(positions), speculation);
   if (options.draft_tokens) runner.warmup(prompt_ids.front());
   const auto prefill_start = Clock::now();
-  if (options.draft_tokens && options.max_tokens > 1) runner.draft_prefill(prompt_ids);
+  if (options.drafter == Drafter::model && options.max_tokens > 1) runner.draft_prefill(prompt_ids);
+  NgramDraft history;
+  if (ngram) history.append(prompt_ids);
   const auto prefill_logits = runner.prefill(prompt_ids);
   const auto prefill_end = Clock::now();
 
@@ -273,32 +297,48 @@ int generate(const Options& options) {
 
   auto token = draw(prefill_logits);
   uint32_t generated = 0;
-  size_t decode_steps = 0, rounds = 0, proposed = 0, accepted = 0;
+  size_t decode_steps = 0, rounds = 0, proposed = 0, accepted = 0, matches = 0;
   double draft_ms = 0, verify_ms = 0;
   Seconds decode_time{};
   std::vector<double> decode_gpu_ms;
-  const auto emit = [&](int32_t next) {
+  const auto emit = [&](int32_t next, bool decoding) {
     token = next;
     if (!chat.is_stop(token)) {
+      if (ngram) {
+        const auto start = Clock::now();
+        history.append(token);
+        if (decoding) {
+          const auto elapsed = Clock::now() - start;
+          decode_time += elapsed;
+          draft_ms += Milliseconds(elapsed).count();
+        }
+      }
+      if (options.trace_ids) std::cerr << "token_id=" << token << '\n';
       stream(chat.push(token));
       ++generated;
     }
   };
-  emit(token);
+  emit(token, false);
   while (!chat.is_stop(token) && generated < options.max_tokens) {
     const auto start = Clock::now();
     if (options.draft_tokens) {
       const auto k = std::min(options.draft_tokens, options.max_tokens - generated - 1);
-      const auto round = speculate(runner, token, k, tokenizer.size(), options.top_p, rng);
+      const auto round = [&] {
+        if (!ngram) return speculate(runner, token, k, tokenizer.size(), options.top_p, rng);
+        const auto proposals = history.propose(k);
+        draft_ms += Milliseconds(Clock::now() - start).count();
+        return verify_ngram(runner, token, proposals, tokenizer.size(), options.top_p, rng);
+      }();
       decode_time += Clock::now() - start;
       ++rounds;
+      matches += round.proposed != 0;
       proposed += round.proposed;
       accepted += round.accepted;
       draft_ms += round.draft_ms;
       verify_ms += round.verify_ms;
       for (const auto next : round.tokens) {
         ++decode_steps;
-        emit(next);
+        emit(next, true);
         if (chat.is_stop(token)) break;
       }
     } else {
@@ -306,7 +346,7 @@ int generate(const Options& options) {
       decode_time += Clock::now() - start;
       decode_gpu_ms.push_back(runner.last_gpu_ms());
       ++decode_steps;
-      emit(next);
+      emit(next, true);
     }
   }
   stream(chat.finish());
@@ -322,7 +362,9 @@ int generate(const Options& options) {
             << " decode_steps=" << decode_steps << " stop=" << (chat.is_stop(token) ? "eos" : "limit")
             << " U=" << runner.mean_active_experts() << " state_slots=" << runner.state_slots();
   if (options.draft_tokens) {
-    std::cerr << " draft_tokens=" << options.draft_tokens << " rounds=" << rounds
+    std::cerr << " drafter=" << (ngram ? "ngram" : "model")
+              << " draft_tokens=" << options.draft_tokens << " rounds=" << rounds
+              << " matched_rounds=" << matches
               << " proposed=" << proposed << " accepted=" << accepted
               << " mean_acceptance_rate=" << (proposed ? double(accepted) / proposed : 0.0)
               << " draft_ms=" << (rounds ? draft_ms / rounds : 0.0)

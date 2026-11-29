@@ -373,3 +373,31 @@ Run CTest, including speculative sampling and rollback. Compare output with
 `--speculative --draft-tokens 5` and `--speculative --draft-tokens 7`. Report
 accepted proposals divided by attempted proposals, mean draft and verification
 milliseconds per round, and generated tokens per second including both phases.
+
+## Step 18 — Batched Q8 projections and suffix drafting
+
+Profile a warm M=8 verification on eight fixed tokens after the Step 16
+prompt, using one submission and a separate per-dispatch trace. Record the
+warm graph latency and partition the instrumented timings into MoE,
+non-MoE, and the LM head including logit softcap. The trace adds timestamp
+commands and need not match the uninstrumented graph latency.
+
+The batched Q8 head stages four output-weight rows at a time. The eight
+token subgroups reuse each staged tile, and each activation quad is shared
+across its four dot products. Use the same staged projection for compatible
+Q8 attention matrices in the batched verifier. Keep the sampled path on
+scalar target logits. Compute barriers synchronize indirect commands only
+when a pending argument write or read requires it.
+
+`--ngram-draft` looks up known continuations of two- to four-token suffixes
+in the prompt and emitted history. It defaults to five proposals and accepts
+`--draft-tokens 4..6`. Greedy multi-token generation defaults to this mode.
+A miss goes directly to M=1. With top-p, sampling
+the target once per position implements the exact accept-or-replace rule for
+a deterministic proposal and preserves the baseline RNG sequence. Plain M=1
+remains the default with top-p.
+
+In Release mode, compare `--no-speculative` and `--ngram-draft` on the
+97-token German prompt. Add `--trace-token-ids` and compare the ID stream
+and visible answer with `1279594`. Report decode rate, lookup overhead,
+hits, accepted proposals, and the warm and instrumented verification times.

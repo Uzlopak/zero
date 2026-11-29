@@ -2,11 +2,14 @@
 #include "block_reference.hpp"
 #include "specialization_ids.hpp"
 #include "q8_codec.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
+#include <string>
 
 namespace zero {
 namespace {
@@ -63,6 +66,56 @@ void quantization_and_lookup(VkDeviceContext& ctx) {
   if (ops.batch().compute_barriers() != 0)
     throw std::runtime_error("Independent projections triggered a storage barrier");
   ops.verify();
+}
+
+void staged_lm_head(VkDeviceContext& ctx) {
+  constexpr uint32_t m = INKLING_PREFILL_BATCH, k = 2304, n = 13;
+  constexpr uint32_t block_values = 32, block_bytes = 34, blocks_per_row = k / block_values;
+  constexpr std::array<uint16_t, 6> scale_bits{0x1800, 0x9c80, 0x1e00, 0, 0x2080, 0x9a00};
+  std::vector<uint8_t> raw(n * q8_row_bytes(k));
+  for (size_t b = 0; b < raw.size() / block_bytes; ++b) {
+    auto* block = raw.data() + b * block_bytes;
+    const uint16_t scale = scale_bits[(b + b / blocks_per_row) % scale_bits.size()];
+    block[0] = uint8_t(scale);
+    block[1] = uint8_t(scale >> 8);
+    for (uint32_t i = 0; i < block_values; ++i)
+      block[2 + i] = uint8_t(int((b * 43 + i * 29 + b / 7) % 256) - 128);
+  }
+  const auto packed = pack_q8_rows(raw);
+  const auto payload = kernel_upload<uint32_t>(ctx, packed.payload);
+  const auto scales = kernel_upload<uint32_t>(ctx, packed.scales);
+
+  std::vector<float> x(m * k);
+  for (uint32_t t = 0; t < m; ++t)
+    for (uint32_t i = 0; i < k; ++i)
+      x[t * k + i] = float(int((t * 73 + (t + 11) * i + i / 17) % 251) - 125) / 137.0f;
+  const auto input = kernel_upload<float>(ctx, x);
+  const auto scalar_out = kernel_buffer(ctx, m * n * sizeof(float));
+  const auto staged_out = kernel_buffer(ctx, (m * n + 1) * sizeof(float));
+  const auto step = kernel_upload<uint32_t>(ctx, std::array<uint32_t, 4>{});
+  const std::span expected(scalar_out.data<float>(), m * n);
+  const std::span actual(staged_out.data<float>(), m * n + 1);
+
+  KernelBatch scalar(ctx), staged(ctx);
+  scalar.add("LM head FP32 reference", "lm_head_q8", {m,k,n,1,0}, {(n + 7) / 8,m,1},
+             {{0,input},{1,payload},{2,scales},{3,scalar_out,true}});
+  // Overdispatch X to exercise the vocabulary guard beyond the final partial tile.
+  staged.add("Staged LM head", "lm_head_q8_staged", {m,k,n,1,INKLING_Q8_STAGED_OP}, {n,1,1},
+             {{0,input},{1,payload},{2,scales},{3,staged_out,true},{10,step}});
+  std::ranges::fill(expected, std::numeric_limits<float>::quiet_NaN());
+  scalar.run();
+
+  constexpr float guard = -32768.0f;
+  for (uint32_t count : {5u, 6u, m}) {
+    step.data<uint32_t>()[1] = count;
+    std::ranges::fill(actual, guard);
+    staged.run();
+    const size_t visible = count * n;
+    const auto name = "LM head mode 4 active=" + std::to_string(count);
+    require_kernel_accuracy(name, kernel_max_error(actual.first(visible), expected.first(visible)));
+    if (!std::ranges::all_of(actual.subspan(visible), [](float value) { return value == guard; }))
+      throw std::runtime_error(name + " wrote an inactive row or crossed the vocabulary tail");
+  }
 }
 
 void block_wave(VkDeviceContext& ctx) {
@@ -180,6 +233,7 @@ void grouped_prompt_window(VkDeviceContext& ctx) {
 bool run_non_moe_tests() {
   VkDeviceContext ctx;
   quantization_and_lookup(ctx);
+  staged_lm_head(ctx);
   block_wave(ctx);
   real_attention_shape(ctx);
   grouped_prompt_window(ctx);

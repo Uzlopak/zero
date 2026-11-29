@@ -12,7 +12,7 @@ class GgufFile;
 // next forward call. A prefill call can update state without evaluating logits.
 class ModelRunner {
  public:
-  enum class Speculation { disabled, batched, scalar };
+  enum class Speculation { disabled, batched, scalar, ngram };
   ModelRunner(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled);
   ~ModelRunner();
   std::span<const float> forward(uint32_t token, bool logits = true);
