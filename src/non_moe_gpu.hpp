@@ -24,6 +24,17 @@ struct KernelMeasurement {
   uint64_t modeled_bytes;
 };
 
+struct KernelProfileEntry {
+  std::string name;
+  double gpu_ms{};
+  uint64_t modeled_bytes{};
+};
+
+struct KernelProfile {
+  std::vector<KernelProfileEntry> entries;
+  double total_ms{};
+};
+
 // Records all dependent dispatches once. Inputs and intermediate buffers must
 // outlive the batch. A submission is complete before mapped outputs are read.
 class KernelBatch {
@@ -47,6 +58,7 @@ class KernelBatch {
     double total_ms = 0.0;
   };
   Times timings() const;
+  KernelProfile profile() const;
   const std::vector<KernelMeasurement>& measurements() const { return measurements_; }
 
  private:

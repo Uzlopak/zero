@@ -333,6 +333,7 @@ double check_routes(const ModelRunner& runner, std::string_view scenario) {
 Baseline check_forward(const GgufFile& file) {
   Oracle oracle(file);
   ModelRunner runner(file, context);
+  runner.enable_profile();
   if (runner.state_slots() != slots)
     throw std::runtime_error("forward initial slots=" + std::to_string(runner.state_slots()) +
                              " expected=" + std::to_string(slots));
@@ -356,6 +357,11 @@ Baseline check_forward(const GgufFile& file) {
   }
   check_rejected(runner, [&] { runner.forward(tokens.back()); }, "forward token beyond full context");
   const auto active = check_routes(runner, "forward");
+  const auto profile = runner.profile();
+  if (profile.entries.empty() || !profile_timestamps_sane(profile))
+    throw std::runtime_error("GPU profile timestamps are not monotonic or do not fit the total pass");
+  std::cout << "PASS model_runner timestamp sanity entries=" << profile.entries.size()
+            << " total_gpu_ms=" << profile.total_ms << '\n';
   std::cout << "PASS model_runner forward slots=" << runner.state_slots() << " tokens=" << tokens.size()
             << " mean_active_experts=" << active << " max_abs_err=" << max_error << '\n';
   return baseline;

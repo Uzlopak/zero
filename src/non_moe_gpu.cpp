@@ -269,6 +269,18 @@ KernelBatch::Times KernelBatch::timings() const {
   return result;
 }
 
+KernelProfile KernelBatch::profile() const {
+  if (!last_profiled_.has_value() || !*last_profiled_)
+    throw std::logic_error("kernel batch was not run with dispatch profiling");
+  const auto times = timings();
+  KernelProfile result;
+  result.total_ms = times.total_ms;
+  result.entries.reserve(measurements_.size());
+  for (size_t i = 0; i < measurements_.size(); ++i)
+    result.entries.push_back({measurements_[i].name, times.dispatch_ms[i], measurements_[i].modeled_bytes});
+  return result;
+}
+
 Buffer kernel_buffer(VkDeviceContext& ctx, size_t bytes) {
   if (!bytes) throw std::invalid_argument("kernel storage buffer size must be nonzero");
   return Buffer(ctx, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);

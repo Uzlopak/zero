@@ -18,7 +18,8 @@ class ModelGpu {
   std::array<const Buffer*, 3> qkv(std::array<const Buffer*, 3>, ModelMatrix,
                                    uint32_t q, uint32_t kv);
   const Buffer& embed(const Buffer& step, const Buffer& greedy, ModelMatrix);
-  const Buffer& norm(const Buffer&, uint32_t rows, uint32_t width, const ModelMatrix* weight);
+  const Buffer& norm(const Buffer&, uint32_t rows, uint32_t width, const ModelMatrix* weight,
+                     std::string name = "rms");
   const Buffer& clip(const Buffer&, uint32_t rows, uint32_t width, float threshold,
                      bool scale_position, const ModelMatrix* weight);
   const Buffer& elementwise(const Buffer&, const Buffer&, bool gate);

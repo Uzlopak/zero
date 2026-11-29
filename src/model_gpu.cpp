@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace zero {
 namespace {
@@ -119,9 +120,10 @@ const Buffer& ModelGpu::embed(const Buffer& step, const Buffer& greedy, ModelMat
   return y;
 }
 
-const Buffer& ModelGpu::norm(const Buffer& x, uint32_t rows, uint32_t width, const ModelMatrix* w) {
+const Buffer& ModelGpu::norm(const Buffer& x, uint32_t rows, uint32_t width, const ModelMatrix* w,
+                             std::string name) {
   const auto& y = allocate(size_t(m_) * rows * width);
-  batch_.add("rms","block_ops",{m_*rows,width,1,w ? 1u : 2u,0},{m_*rows,1,1},
+  batch_.add(std::move(name),"block_ops",{m_*rows,width,1,w ? 1u : 2u,0},{m_*rows,1,1},
              {{0,x},{1,w ? *w->payload : x},{2,norm_parameters_},{3,y,true}});
   return y;
 }

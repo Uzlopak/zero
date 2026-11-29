@@ -15,6 +15,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <stdexcept>
 
 namespace zero {
@@ -196,6 +197,7 @@ struct Options {
   uint32_t draft_tokens = 0;
   Drafter drafter = Drafter::none;
   bool trace_ids = false;
+  bool profile_e2e = false;
 };
 
 template <typename Number>
@@ -211,11 +213,17 @@ Options parse_options(int argc, char** argv) {
   std::optional<std::string_view> file, prompt, limit, p, seed, draft;
   std::optional<Drafter> drafter;
   bool trace_ids = false;
+  bool profile_e2e = false;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--trace-token-ids") {
       if (trace_ids) throw std::invalid_argument("duplicate --trace-token-ids");
       trace_ids = true;
+      continue;
+    }
+    if (flag == "--profile-e2e") {
+      if (profile_e2e) throw std::invalid_argument("duplicate --profile-e2e");
+      profile_e2e = true;
       continue;
     }
     if (flag == "--speculative" || flag == "--ngram-draft" ||
@@ -246,6 +254,7 @@ Options parse_options(int argc, char** argv) {
   }
   options.drafter = drafter.value_or(options.top_p || options.max_tokens == 1 ? Drafter::none : Drafter::ngram);
   options.trace_ids = trace_ids;
+  options.profile_e2e = profile_e2e;
   if (draft && options.drafter == Drafter::none)
     throw std::invalid_argument("--draft-tokens requires a draft mode");
   if (options.drafter != Drafter::none) {
@@ -259,6 +268,53 @@ Options parse_options(int argc, char** argv) {
     }
   }
   return options;
+}
+
+void print_profile(std::string_view label, const ModelProfile& profile) {
+  struct Total { double ms{}; uint64_t bytes{}; };
+  std::map<std::string, Total> totals;
+  for (const auto& entry : profile.entries) {
+    std::string category = "Non-MoE";
+    if (entry.name == "embedding") category = "Embedding lookup";
+    else if (entry.name == "final_rms" || entry.name == "lm_head") category = "Final RMSNorm + Q8_0 LM-Head";
+    else if (entry.name.find("greedy") != std::string::npos) category = "GPU route/token verification";
+    else if (entry.name.find("moe router") != std::string::npos || entry.name == "moe_route") category = "Route";
+    else if (entry.name.find("gate") != std::string::npos) category = "Gate/Up";
+    else if (entry.name.find("down") != std::string::npos || entry.name == "moe_reduce" ||
+             entry.name.find("handoff") != std::string::npos) category = "Down";
+    else if (entry.name.find("moe") != std::string::npos) category = "MoE other";
+    auto& total = totals[category];
+    total.ms += entry.gpu_ms;
+    total.bytes += entry.modeled_bytes;
+  }
+  const auto emit = [&](std::string_view category) {
+    const auto it = totals.find(std::string(category));
+    const Total value = it == totals.end() ? Total{} : it->second;
+    const double gbps = value.ms > 0.0 ? double(value.bytes) / value.ms / 1.0e6 : 0.0;
+    std::cerr << "profile=" << label << " stage=\"" << category << "\" ms=" << value.ms
+              << " modeled_GBps=" << gbps << " modeled_bytes=" << value.bytes << '\n';
+  };
+  std::cerr << "profile=" << label << " total_gpu_ms=" << profile.total_ms
+            << " dispatches=" << profile.entries.size() << '\n';
+  emit("Embedding lookup"); emit("Non-MoE"); emit("Route"); emit("Gate/Up"); emit("Down");
+  emit("MoE other"); emit("Final RMSNorm + Q8_0 LM-Head"); emit("GPU route/token verification");
+  const auto& non_moe = totals["Non-MoE"];
+  auto substage = [&](std::string_view name, auto predicate) {
+    double ms = 0.0; uint64_t bytes = 0;
+    for (const auto& entry : profile.entries)
+      if (predicate(entry.name)) { ms += entry.gpu_ms; bytes += entry.modeled_bytes; }
+    std::cerr << "profile=" << label << " substage=\"" << name << "\" ms=" << ms
+              << " modeled_GBps=" << (ms > 0 ? double(bytes) / ms / 1.0e6 : 0.0) << '\n';
+  };
+  substage("QKV/O", [](std::string_view n) { return n == "qkv" || n.find("attention_project") != n.npos; });
+  substage("ShortConv", [](std::string_view n) { return n.find("conv") != n.npos; });
+  substage("GQA", [](std::string_view n) { return n.find("attention") != n.npos && n.find("project") == n.npos; });
+  substage("Rank-64 Loop Gates", [](std::string_view n) { return n.find("control") != n.npos || n.find("loop") != n.npos; });
+  std::cerr << "profile=" << label << " unaccounted_gpu_ms="
+            << std::max(0.0, profile.total_ms - (totals["Embedding lookup"].ms + non_moe.ms +
+                                                 totals["Route"].ms + totals["Gate/Up"].ms + totals["Down"].ms +
+                                                 totals["MoE other"].ms + totals["Final RMSNorm + Q8_0 LM-Head"].ms +
+                                                 totals["GPU route/token verification"].ms)) << '\n';
 }
 
 int generate(const Options& options) {
@@ -286,6 +342,7 @@ int generate(const Options& options) {
   ModelRunner runner(file, static_cast<uint32_t>(positions), speculation, width,
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
                      options.top_p ? 0u : uint32_t(tokenizer.size()));
+  runner.enable_profile(options.profile_e2e);
   if (options.draft_tokens) runner.warmup(prompt_ids.front());
   const auto prefill_start = Clock::now();
   if (model_draft && options.max_tokens > 1) runner.draft_prefill(prompt_ids);
@@ -293,6 +350,8 @@ int generate(const Options& options) {
   if (ngram) history.append(prompt_ids);
   const auto prefill_logits = runner.prefill(prompt_ids);
   const auto prefill_end = Clock::now();
+  const auto prefill_profile = runner.profile();
+  if (options.profile_e2e) runner.clear_profile();
 
   std::mt19937_64 rng(options.seed);
   const auto draw = [&](std::span<const float> logits) {
@@ -318,6 +377,7 @@ int generate(const Options& options) {
   auto token = draw(prefill_logits);
   uint32_t generated = 0;
   size_t decode_steps = 0, rounds = 0, proposed = 0, accepted = 0, matches = 0;
+  std::array<size_t, 4> accepted_hist{};
   double draft_ms = 0, verify_ms = 0, matched_verify_ms = 0;
   Seconds decode_time{};
   std::vector<double> decode_gpu_ms;
@@ -358,6 +418,7 @@ int generate(const Options& options) {
       matches += round.proposed != 0;
       proposed += round.proposed;
       accepted += round.accepted;
+      ++accepted_hist[std::min<size_t>(round.accepted, accepted_hist.size() - 1)];
       draft_ms += round.draft_ms;
       verify_ms += round.verify_ms;
       if (round.proposed) matched_verify_ms += round.verify_ms;
@@ -400,6 +461,23 @@ int generate(const Options& options) {
               << " matched_verify_ms=" << (matches ? matched_verify_ms / matches : 0.0);
   } else if (decode_steps) {
     std::cerr << " verify_ms=" << Milliseconds(decode_time).count() / decode_steps;
+  }
+  if (options.profile_e2e) {
+    print_profile("prefill", prefill_profile);
+    print_profile("decode", runner.profile());
+    std::cerr << "profile=prompt prompt_tokens=" << prompt.size()
+              << " prefill_ms=" << Milliseconds(prefill_end - prefill_start).count()
+              << " prefill_batch=" << (prompt.size() > 1 ? INKLING_PREFILL_BATCH : 1)
+              << " prefill_tok_per_sec=" << rate(prompt.size(), prefill_end - prefill_start) << '\n';
+    if (options.draft_tokens) {
+      std::cerr << "profile=ngram accepted_histogram_0_1_2_3=" << accepted_hist[0] << ','
+                << accepted_hist[1] << ',' << accepted_hist[2] << ',' << accepted_hist[3]
+                << " mean_accepted_per_round=" << (rounds ? double(accepted) / rounds : 0.0)
+                << " ceiling_k3_tok_per_sec="
+                << (verify_ms > 0.0 ? 1000.0 * 4.0 / (verify_ms / rounds) : 0.0)
+                << " ceiling_k5_tok_per_sec="
+                << (verify_ms > 0.0 ? 1000.0 * 6.0 / (verify_ms / rounds) : 0.0) << '\n';
+    }
   }
   if (!decode_gpu_ms.empty()) {
     std::ranges::sort(decode_gpu_ms);

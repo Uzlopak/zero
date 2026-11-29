@@ -5,11 +5,26 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
+#include <vector>
 
 #include "specialization_ids.hpp"
 
 namespace zero {
 class GgufFile;
+
+struct ModelProfileEntry {
+  std::string name;
+  double gpu_ms{};
+  uint64_t modeled_bytes{};
+};
+
+struct ModelProfile {
+  std::vector<ModelProfileEntry> entries;
+  double total_ms{};
+};
+
+bool profile_timestamps_sane(const ModelProfile&);
 
 // One autoregressive sequence. Returned logits borrow the runner until the
 // next forward call. A prefill call can update state without evaluating logits.
@@ -43,6 +58,9 @@ class ModelRunner {
   void on_submit(std::function<void()> callback);
   double mean_active_experts() const;
   double last_gpu_ms() const;
+  void enable_profile(bool enabled = true);
+  ModelProfile profile() const;
+  void clear_profile();
   uint32_t state_slots() const;
   uint32_t position() const;
  private:

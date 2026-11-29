@@ -461,3 +461,25 @@ rows and the reduction order. Check output bytes, token IDs, and executable
 statistics before selecting a default. Measure submit, fence management,
 step writes, route validation, suffix lookup, and history updates separately
 from the fence wait. Report thread CPU time and GPU timestamps independently.
+
+## Step 22A — End-to-end GPU timestamp profiling
+
+`--profile-e2e` enables the existing per-dispatch Vulkan timestamp stream on
+the real model runner. It reports embedding, non-MoE substages, MoE Route,
+Gate/Up, Down, final RMSNorm and Q8_0 LM head, GPU greedy verification, and
+the residual inter-dispatch gap. The profiler also reports prompt token count,
+prefill batch width, N-gram acceptance histogram, and K=3/K=5 theoretical
+verification ceilings. Routine inference leaves profiling disabled.
+
+The model-runner test checks that every recorded interval is finite and
+monotonic and that the sum of dispatch intervals fits inside the enclosing
+GPU pass timestamp. Profile both German workloads with:
+
+```sh
+./build/megakernel_bench --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  --prompt "$(cat build/step19/short-de.txt)" --max-tokens 97 \
+  --ngram-draft --draft-tokens 3 --profile-e2e
+./build/megakernel_bench --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  --prompt "$(cat build/step19/qa-de.txt)" --max-tokens 200 \
+  --ngram-draft --draft-tokens 3 --profile-e2e
+```

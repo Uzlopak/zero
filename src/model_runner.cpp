@@ -53,6 +53,8 @@ struct ModelRunner::Impl {
   uint32_t greedy_vocab;
   uint32_t target_greedy_row = 0, draft_greedy_row = 0;
   std::function<void()> submit_callback;
+  bool profile_enabled = false;
+  ModelProfile profile_data;
   uint32_t past = 0, max_positions;
   uint32_t draft_past = 0, draft_rewind_floor = 0, logit_stride = 0;
   std::optional<uint32_t> target_rewind_floor;
@@ -70,6 +72,7 @@ struct ModelRunner::Impl {
   void validate(std::span<const uint32_t>, uint32_t position) const;
   void rewind_target(uint32_t);
   Graph* verifier() const;
+  void append_profile(const Graph&);
 };
 
 ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation speculation,
@@ -142,6 +145,13 @@ ModelRunner::Impl::Impl(const GgufFile& file, uint32_t positions, Speculation sp
 ModelRunner::Impl::Graph* ModelRunner::Impl::verifier() const {
   if (small_verifier) return small_verifier.get();
   return prompt && prompt->all_logits ? prompt.get() : nullptr;
+}
+
+void ModelRunner::Impl::append_profile(const Graph& graph) {
+  const auto measured = graph.batch.profile();
+  profile_data.total_ms += measured.total_ms;
+  for (const auto& entry : measured.entries)
+    profile_data.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes});
 }
 
 const Buffer& ModelRunner::Impl::record_control(ModelGpu& gpu, std::string_view prefix, const Buffer& input,
@@ -263,7 +273,7 @@ void ModelRunner::Impl::record(Graph& graph) {
   const auto prefill_count = batch.measurements().size();
   const auto& mixed = gpu.mix(blocks,*x,weights.matrix("output_res_query.weight",h,1));
   const auto output_norm = weights.matrix("output_norm.weight",h,1);
-  const auto& normalized = gpu.norm(mixed,1,h,&output_norm);
+  const auto& normalized = gpu.norm(mixed,1,h,&output_norm,"final_rms");
   const auto w = weights.matrix("output.weight",h,emb.n);
   logit_stride = w.n;
   const auto& head_input = graph.all_logits ? normalized : gpu.last_row(normalized);
@@ -310,8 +320,12 @@ std::span<const float> ModelRunner::Impl::advance(Graph& graph, std::span<const 
   *step.data<ModelStep>() = s;
   *route_error.data<uint32_t>() = 0u;
 
-  if (need_logits) graph.batch.run(false, submit_callback);
-  else graph.batch.run_prefix(submit_callback);
+  if (need_logits) {
+    graph.batch.run(profile_enabled, submit_callback);
+    if (profile_enabled) append_profile(graph);
+  } else {
+    graph.batch.run_prefix(submit_callback);
+  }
   submitted = &graph;
   greedy_count = need_logits && greedy_vocab ? (graph.all_logits ? tokens.size() : 1) : 0;
   next_row = uint32_t(greedy_count);
@@ -432,6 +446,18 @@ void ModelRunner::on_submit(std::function<void()> callback) {
 double ModelRunner::last_gpu_ms() const {
   if (!impl_->submitted) throw std::logic_error("No Inkling graph has been submitted");
   return impl_->submitted->batch.timings().total_ms;
+}
+void ModelRunner::enable_profile(bool enabled) { impl_->profile_enabled = enabled; }
+ModelProfile ModelRunner::profile() const { return impl_->profile_data; }
+void ModelRunner::clear_profile() { impl_->profile_data = {}; }
+bool profile_timestamps_sane(const ModelProfile& profile) {
+  if (!(profile.total_ms >= 0.0)) return false;
+  double sum = 0.0;
+  for (const auto& entry : profile.entries) {
+    if (!(entry.gpu_ms >= 0.0) || !std::isfinite(entry.gpu_ms)) return false;
+    sum += entry.gpu_ms;
+  }
+  return sum <= profile.total_ms + 1e-3 && std::isfinite(sum);
 }
 uint32_t ModelRunner::state_slots() const { return impl_->config.state_slots(); }
 uint32_t ModelRunner::position() const { return impl_->past; }
