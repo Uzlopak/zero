@@ -113,25 +113,9 @@ SpeculativeRound verify_ngram(ModelRunner& runner, uint32_t pending, std::span<c
       ++result.accepted;
     }
   } else {
-    // Probe the first proposal with the M=1 path. Open-ended text commonly
-    // has an n-gram hit whose first proposed token is wrong. Avoid recording
-    // and submitting a padded verifier graph in that case. If it matches,
-    // the remaining proposal rows are verified as one compact batch.
-    const auto first = runner.forward(pending).first(vocab);
-    const auto target = model_cli_detail::greedy_token(first, runner);
-    result.tokens.push_back(target);
-    if (proposals.empty() || uint32_t(target) != proposals.front())
-      return result;
-    ++result.accepted;
-    if (proposals.size() == 1) {
-      const auto bonus = runner.forward(proposals.front()).first(vocab);
-      result.tokens.push_back(model_cli_detail::greedy_token(bonus, runner));
-    } else {
-      SpeculativeRound tail;
-      verify_greedy(runner, proposals, vocab, tail);
-      result.accepted += tail.accepted;
-      result.tokens.insert(result.tokens.end(), tail.tokens.begin(), tail.tokens.end());
-    }
+    // A non-empty proposal is verified in one target submission. Empty
+    // suffixes naturally use verify_greedy's M=1 path.
+    verify_greedy(runner, std::span(inputs).first(proposals.size() + 1), vocab, result);
   }
   result.verify_ms = Milliseconds(Clock::now() - start).count();
   return result;
