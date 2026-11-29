@@ -1,4 +1,5 @@
 #include "nvfp4_gpu.hpp"
+#include "nvfp4_phase_pack.hpp"
 #include "specialization_ids.hpp"
 
 #include <algorithm>
@@ -66,30 +67,12 @@ size_t routing_words(PipelineSpec spec, bool xmx, bool phased) {
 }
 
 Buffer interleave_phase_weights(VkDeviceContext& ctx, PipelineSpec spec,
-                                std::span<const uint8_t> source, bool gate_up) {
-  Buffer buffer(ctx, source.size_bytes(), kStorage);
-  // An eight-row tile preserves every NVFP4 bit. Put the eight exponent
-  // words first, followed by each K16 group interleaved across columns.
-  constexpr uint32_t kTileBytes = 8u * 36u;
-  auto* destination = buffer.data<uint8_t>();
-  const uint32_t blocks = (gate_up ? spec.hidden : spec.intermediate) / 64u;
-  const uint32_t rows = gate_up ? spec.intermediate : spec.hidden;
-  const uint32_t tile_rows = gate_up ? 4u : 8u;
-  for (uint32_t expert = 0; expert < spec.experts; ++expert) {
-    size_t first_row = size_t(expert) * rows * (gate_up ? 2u : 1u);
-    for (uint32_t tile = 0; tile < rows; tile += tile_rows) {
-      for (uint32_t block = 0; block < blocks; ++block, destination += kTileBytes) {
-        for (uint32_t col = 0; col < 8; ++col) {
-          size_t row = first_row + tile + col % tile_rows + (col / tile_rows) * rows;
-          const auto* raw = source.data() + (row * blocks + block) * 36u;
-          std::memcpy(destination + col * 4u, raw, 4u);
-          for (uint32_t group = 0; group < 4; ++group)
-            std::memcpy(destination + 32u + group * 64u + col * 8u,
-                        raw + 4u + group * 8u, 8u);
-        }
-      }
-    }
-  }
+                                std::span<const uint8_t> source, bool gate_up,
+                                PhaseWeightPacking packing, Nvfp4PanelLayout layout) {
+  Buffer buffer(ctx, packing.bytes(), kStorage);
+  pack_phase_weights(source, {buffer.data<uint8_t>(), packing.bytes()}, packing, layout,
+                     spec.experts, gate_up ? spec.intermediate : spec.hidden,
+                     (gate_up ? spec.hidden : spec.intermediate) / 64u, gate_up);
   return buffer;
 }
 
@@ -130,9 +113,19 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
   const size_t down_bytes = size_t(spec.experts) * spec.hidden * (spec.intermediate / 64u) * 36u;
   if (tensors.down.size() != down_bytes || tensors.gate_up.size() != 2u * down_bytes)
     throw std::invalid_argument("NVFP4 weight buffer size does not match shape");
+
+  // These Gate/Up formats are selected by the same batch specialization
+  // as the payload loads in moe_gate_up.comp.
+  using enum Nvfp4PanelLayout;
+  const auto gate_format = !phased || spec.batch_m == 8 ? interleaved :
+                           spec.batch_m == 4 ? split_k32 : split_k16;
+  const auto down_format = phased ? split_k16 : interleaved;
+  const size_t alignment = std::max<size_t>(64, ctx_.properties().limits.minStorageBufferOffsetAlignment);
+  const auto gate_packing = phase_weight_packing(2u * down_bytes, alignment, gate_format);
+  const auto down_packing = phase_weight_packing(down_bytes, alignment, down_format);
   if (phased) {
-    gate_ = interleave_phase_weights(ctx_, spec, tensors.gate_up, true);
-    down_ = interleave_phase_weights(ctx_, spec, tensors.down, false);
+    gate_ = interleave_phase_weights(ctx_, spec, tensors.gate_up, true, gate_packing, gate_format);
+    down_ = interleave_phase_weights(ctx_, spec, tensors.down, false, down_packing, down_format);
   } else if (tensors.file_backed) {
     gate_import_ = HostImportedBuffer(ctx_, const_cast<uint8_t*>(tensors.gate_up.data()), 2u * down_bytes);
     down_import_ = HostImportedBuffer(ctx_, const_cast<uint8_t*>(tensors.down.data()), down_bytes);
@@ -159,12 +152,18 @@ Nvfp4Gpu::Nvfp4Gpu(PipelineSpec spec, const Nvfp4GpuInputs& tensors, bool xmx, b
       info.queryCount = phased ? PhasePipelines::kTimestampCount : 2u;
       check(vkCreateQueryPool(ctx_.device(), &info, nullptr, &queries_), "NVFP4 timestamp pool");
     }
+    // The phase shaders use the legacy Up and dispatch-state slots for
+    // the separately aligned Gate/Up and Down header views.
     const std::array<VkDescriptorBufferInfo, 12> buffers{{
       {input_.handle(), 0, input_.size()}, {norm_.handle(), 0, norm_.size()},
-      {router_.handle(), 0, router_.size()}, {gate, 0, 2u * down_bytes},
-      {gate, 0, 2u * down_bytes}, {down, 0, down_bytes},
+      {router_.handle(), 0, router_.size()}, {gate, 0, gate_packing.payload_bytes},
+      {gate, gate_packing.header_offset,
+       gate_packing.header_bytes ? gate_packing.header_bytes : gate_packing.payload_bytes},
+      {down, 0, down_packing.payload_bytes},
       {handoff_.handle(), 0, handoff_.size()}, {output_.handle(), 0, output_.size()},
-      {state_.handle(), 0, state_.size()}, {routing_.handle(), 0, routing_.size()},
+      {phased ? down : state_.handle(), down_packing.header_offset,
+       phased ? down_packing.header_bytes : state_.size()},
+      {routing_.handle(), 0, routing_.size()},
       {gate_scale_.handle(), 0, gate_scale_.size()}, {down_scale_.handle(), 0, down_scale_.size()}
     }};
     VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, uint32_t(buffers.size())};

@@ -156,8 +156,10 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
             << " activation=" << (gpu.uses_xmx_int8() ? "int8" : "fp16")
             << " hidden=" << kHidden << " intermediate=" << kIntermediate
             << " experts=" << kExperts << " top_k=" << kTop
-            << " gate_storage=" << (phased ? "interleaved_upload" : gpu.gate_imported() ? "external_host" : "fallback_memcpy")
-            << " down_storage=" << (phased ? "interleaved_upload" : gpu.down_imported() ? "external_host" : "fallback_memcpy")
+            << " gate_storage=" << (phased ? (batch == 8 ? "interleaved_upload" : "split_payload_upload")
+                                           : gpu.gate_imported() ? "external_host" : "fallback_memcpy")
+            << " down_storage=" << (phased ? "split_payload_upload"
+                                           : gpu.down_imported() ? "external_host" : "fallback_memcpy")
             << '\n';
   uint32_t grid = 0;
   if (phased) {
@@ -203,7 +205,8 @@ int run_real_nvfp4(const std::string& path, uint32_t layer, bool xmx, bool timin
               << " route_logits_workgroups=" << batch * MOE_PHASE_ROUTE_EXPERT_GROUPS
               << " route_finalize_workgroups=1"
               << " gate_up_workgroups=" << capacity * kIntermediate / MOE_PHASE_ROWS_PER_WORKGROUP
-              << " down_workgroups=" << capacity * kHidden / MOE_PHASE_ROWS_PER_WORKGROUP;
+              << " down_workgroups=" << capacity * kHidden / MOE_PHASE_ROWS_PER_WORKGROUP
+                                            * MOE_PHASE_DOWN_K_SPLITS;
   }
   else std::cout << "grid_workgroups=" << grid;
   std::cout

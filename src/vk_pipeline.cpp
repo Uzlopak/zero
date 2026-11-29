@@ -325,7 +325,8 @@ void PhasePipelines::record(VkCommandBuffer command, VkDescriptorSet set, VkQuer
     if (i > 0) vkCmdPipelineBarrier2(command, &dependency);
     vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines_[i]);
     if (queries) vkCmdWriteTimestamp2(command, compute, queries, 2 * i);
-    vkCmdDispatch(command, x_counts[i], i == 0 ? spec_.batch_m : capacity, 1);
+    vkCmdDispatch(command, x_counts[i], i == 0 ? spec_.batch_m : capacity,
+                  i == 2 ? MOE_PHASE_DOWN_K_SPLITS : 1);
     if (i == 0) {
       vkCmdPipelineBarrier2(command, &dependency);
       vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, route_finalize_);

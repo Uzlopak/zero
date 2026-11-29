@@ -12,7 +12,7 @@
 #include "specialization_ids.hpp"
 #include "nvfp4_xmx_fp16.glsl"
 
-layout(local_size_x = 128) in;
+layout(local_size_x = 64) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
@@ -22,6 +22,7 @@ layout(constant_id = SPEC_ID_PHASE) const uint PHASE = MOE_PHASE_DOWN;
 layout(std430, binding = 5) readonly buffer DownWeights { uvec2 down[]; };
 layout(std430, binding = 6) readonly buffer SwiGluHandoff { f16vec2 handoff[]; };
 layout(std430, binding = 7) buffer Output { float y[]; };
+layout(std430, binding = 8) readonly buffer DownHeaders { uint down_headers[]; };
 layout(std430, binding = 9) readonly buffer RoutingScratch { uint route[]; };
 layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
 layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
@@ -99,19 +100,18 @@ void main() {
     uint active_index = gl_WorkGroupID.y;
     if (PHASE != MOE_PHASE_DOWN || active_index >= route[ACTIVE_COUNT]) return;
 
-    // Two subgroups own the same eight rows and take disjoint K halves.
-    // Each emits one weighted atomic per routed token and output column.
-    uint tile_in_group = gl_SubgroupID / 2u;
-    uint k_partition = gl_SubgroupID & 1u;
+    // Each of the two z workgroups covers the same 32 rows for a
+    // disjoint K half. Its four SIMD16 subgroups own eight rows each.
+    uint tile_in_group = gl_SubgroupID;
+    uint k_partition = gl_WorkGroupID.z; // The host launches MOE_PHASE_DOWN_K_SPLITS groups in Z.
     uint expert = route[ACTIVE_EXPERTS + active_index];
     uint lane = gl_SubgroupInvocationID;
     uint token = lane >> 3u, column = lane & 7u;
     uint tile = expert * (HIDDEN_DIM / 8u)
               + gl_WorkGroupID.x * (MOE_PHASE_ROWS_PER_WORKGROUP / 8u) + tile_in_group;
-    uint tile_base = tile * WEIGHT_PAIRS_PER_TILE;
     uint pair = active_index * BATCH_M * HANDOFF_PAIRS + column;
     vec4 sum = vec4(0.0);
-    const uint GROUPS_PER_PARTITION = INTERMEDIATE / 32u;
+    const uint GROUPS_PER_PARTITION = INTERMEDIATE / (16u * MOE_PHASE_DOWN_K_SPLITS);
     // A split may start halfway into a K64 block. Such shapes use
     // two K16 panels per header load. M=8 also uses pairs to limit pressure.
     const uint PANEL_BATCH = BATCH_M == 8u ? 2u
@@ -119,12 +119,14 @@ void main() {
     uint k_begin = k_partition * GROUPS_PER_PARTITION;
     uint k_end = k_begin + GROUPS_PER_PARTITION;
     [[dont_unroll]] for (uint k = k_begin; k < k_end; k += PANEL_BATCH) {
-        uint block = tile_base + (k / 4u) * WEIGHT_PAIRS_PER_BLOCK;
         uint first_group = k & 3u;
-        uint exponents = down[block + column / 2u][column & 1u] >> (8u * first_group);
+        uint tile_block = tile * BLOCKS + k / 4u;
+        // The two SSBOs use the same tile/block order. A header has
+        // eight exponent words and a payload block has 32 FP4 pairs.
+        uint exponents = down_headers[tile_block * 8u + column] >> (8u * first_group);
+        uint payload = tile_block * 32u + 8u * first_group + column;
         [[unroll]] for (uint panel = 0u; panel < PANEL_BATCH; ++panel) {
-            uint payload = block + 4u + 8u * (first_group + panel) + column;
-            uvec2 weights = down[payload];
+            uvec2 weights = down[payload + 8u * panel];
             MatA a = load_activation(pair + (k + panel) * 8u, token);
             uint exponent = (exponents >> (8u * panel)) & 255u;
             accumulate_group(sum, a, weights, exponent, token);

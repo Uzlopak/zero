@@ -20,7 +20,11 @@ layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 115
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(constant_id = SPEC_ID_PHASE) const uint PHASE = MOE_PHASE_GATE_UP;
 
+// Upload pairs K16 panels at M=4, splits headers at M<4, and uses
+// interleaved headers at M=8. Both payload views use binding 3.
 layout(std430, binding = 3) readonly buffer GateUp { uvec2 weight_pairs[]; };
+layout(std430, binding = 3) readonly buffer PackedGateUp { uvec4 weight_quads[]; };
+layout(std430, binding = 4) readonly buffer WeightHeaders { uint headers[]; };
 layout(std430, binding = 6) writeonly buffer SwiGluHandoff { float16_t handoff[]; };
 layout(std430, binding = 9) readonly buffer RoutingScratch { uint route[]; };
 
@@ -79,11 +83,16 @@ void accumulate_group(inout vec4 sum, MatA a, uvec2 weights, uint exponent, uint
         sum.zw = fma(vec2(product[2], product[3]), vec2(scale), sum.zw);
 }
 
-void accumulate_panel(inout vec4 sum, uint weight_pair, uint activation_pair,
+void accumulate_panel(inout vec4 sum, uvec2 payload, uint activation_pair,
                       uint exponent, uint token) {
-    uvec2 payload = weight_pairs[weight_pair];
     MatA a = load_activation(activation_pair, token);
     accumulate_group(sum, a, payload, exponent, token);
+}
+
+void accumulate_panel_pair(inout vec4 sum, uvec4 weights, uint x_word,
+                           uint exponents, uint token) {
+    accumulate_panel(sum, weights.xy, x_word, exponents & 255u, token);
+    accumulate_panel(sum, weights.zw, x_word + 8u, (exponents >> 8u) & 255u, token);
 }
 
 void main() {
@@ -96,27 +105,35 @@ void main() {
     uint lane = gl_SubgroupInvocationID;
     uint token = lane / 8u;
     uint first_tile = gl_WorkGroupID.x * (MOE_PHASE_ROWS_PER_WORKGROUP / 4u) + gl_SubgroupID;
-    uint tile_base = (expert * (INTERMEDIATE / 4u) + first_tile) * BLOCKS_PER_ROW * 36u;
+    uint tile_base = (expert * (INTERMEDIATE / 4u) + first_tile) * BLOCKS_PER_ROW;
     uint column = lane & 7u;
     uint x_base = X_NORM + column;
     vec4 sum = vec4(0.0);
     [[dont_unroll]] for (uint block = 0u; block < BLOCKS_PER_ROW; ++block) {
         // Four K16 panels share the E8M0 header of this K64 block.
-        uint pair = tile_base + block * 36u;
-        uint exponents = weight_pairs[pair + column / 2u][column & 1u];
-        if (BATCH_M == 8u) {
+        uint tile_block = tile_base + block;
+        uint pair = tile_block * (BATCH_M == 8u ? 36u : 32u);
+        uint exponents = BATCH_M == 8u ? weight_pairs[pair + column / 2u][column & 1u]
+                                       : headers[tile_block * 8u + column];
+        uint first_payload = pair + (BATCH_M == 8u ? 4u : 0u);
+        if (BATCH_M == 4u) {
+            uint payload = tile_block * 16u + column;
+            uint x_word = x_base + block * 32u;
+            accumulate_panel_pair(sum, weight_quads[payload], x_word, exponents, token);
+            accumulate_panel_pair(sum, weight_quads[payload + 8u], x_word + 16u, exponents >> 16u, token);
+        } else if (BATCH_M == 8u) {
             // Limit the number of live dense A fragments across panels.
             [[dont_unroll]] for (uint group = 0u; group < 4u; ++group) {
                 uint exponent = exponents & 255u;
                 exponents >>= 8u;
-                accumulate_panel(sum, pair + 4u + 8u * group + column,
+                accumulate_panel(sum, weight_pairs[first_payload + 8u * group + column],
                                  x_base + block * 32u + group * 8u, exponent, token);
             }
         } else {
             [[unroll]] for (uint group = 0u; group < 4u; ++group) {
                 uint exponent = exponents & 255u;
                 exponents >>= 8u;
-                accumulate_panel(sum, pair + 4u + 8u * group + column,
+                accumulate_panel(sum, weight_pairs[first_payload + 8u * group + column],
                                  x_base + block * 32u + group * 8u, exponent, token);
             }
         }
