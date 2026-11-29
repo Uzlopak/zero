@@ -14,8 +14,9 @@ layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS_OR_Q_HEADS = 
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint KV_HEADS = 1u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
 
-const bool MODEL_STEP = MODE >= 11u && MODE <= 15u;
+const bool MODEL_STEP = MODE >= 11u && MODE <= 16u;
 const uint OP = MODEL_STEP ? MODE - 10u : MODE;
+const bool CIRCULAR_CONV = MODEL_STEP && OP == 6u;
 
 layout(std430, binding = 0) readonly restrict buffer Input { float x_or_q[]; };
 layout(std430, binding = 1) readonly restrict buffer WeightsOrK { float w_or_k[]; };
@@ -55,27 +56,36 @@ const uint SLICES = (ATTENTION_WIDTH + SLICE_WIDTH - 1u) / SLICE_WIDTH;
 shared vec2 partial_stats[SUBGROUPS];
 shared float partial_value[SUBGROUPS][ATTENTION_WIDTH];
 
-float conv_input(uint frame, uint channel) {
+const uint CONV_RING_FRAMES = TAPS_OR_Q_HEADS - 1u + INKLING_PREFILL_BATCH;
+
+float conv_input(uint frame, uint channel, uint step_start) {
     const uint history = TAPS_OR_Q_HEADS - 1u;
     if (frame < history) {
+        if (CIRCULAR_CONV) {
+            uint lag = history - frame;
+            // Check the absolute position before wrapping into the ring.
+            if (lag > step_start) return 0.0;
+            uint slot = (step_start - lag) % CONV_RING_FRAMES;
+            return next_or_k[slot * WIDTH + channel];
+        }
         uint index = frame * WIDTH + channel;
         return OP == 5u ? next_or_k[index] : state_or_v[index];
     }
     return x_or_q[(frame - history) * WIDTH + channel];
 }
 
-void shortconv_output(uint token, uint channel, uint heads, float scale) {
+void shortconv_output(uint token, uint channel, uint heads, float scale, uint step_start) {
     const uint taps = TAPS_OR_Q_HEADS;
     float sum = 0.0;
     [[dont_unroll]] for (uint tap = 0u; tap < taps; ++tap)
-        sum = fma(conv_input(token + tap, channel), w_or_k[channel * taps + tap], sum);
+        sum = fma(conv_input(token + tap, channel, step_start), w_or_k[channel * taps + tap], sum);
 
     if (heads != 0u) {
         // Static taps are oldest first. The projected taps are indexed by lag.
         uint head = channel / (WIDTH / heads);
         uint base = (token * heads + head) * taps;
         [[dont_unroll]] for (uint lag = 0u; lag < taps; ++lag)
-            sum = fma(conv_input(token + taps - 1u - lag, channel), dynamic_or_v[base + lag], sum);
+            sum = fma(conv_input(token + taps - 1u - lag, channel, step_start), dynamic_or_v[base + lag], sum);
     }
 
     uint index = token * WIDTH + channel;
@@ -88,19 +98,28 @@ void shortconv(uint token, uint active_tokens) {
 
     const uint taps = TAPS_OR_Q_HEADS;
     uint heads = mode_parameter;
+    uint step_start = CIRCULAR_CONV ? step_past : 0u;
     float scale = inversesqrt(float(taps * (heads == 0u ? 1u : 2u) + 1u));
     if (MODEL_STEP && BATCH_M > 1u) {
         [[dont_unroll]] for (uint t = 0u; t < active_tokens; ++t)
-            shortconv_output(t, channel, heads, scale);
+            shortconv_output(t, channel, heads, scale, step_start);
     } else {
-        shortconv_output(token, channel, heads, scale);
+        shortconv_output(token, channel, heads, scale, step_start);
     }
 
-    if (token == 0u) {
+    if (CIRCULAR_CONV) {
+        // Each channel appends only after computing its outputs. The extra
+        // frames preserve the history at the start of a speculative batch.
+        uint append_count = BATCH_M == 1u ? 1u : active_tokens;
+        for (uint t = 0u; t < append_count; ++t) {
+            uint slot = (step_start + t) % CONV_RING_FRAMES;
+            next_or_k[slot * WIDTH + channel] = x_or_q[t * WIDTH + channel];
+        }
+    } else if (token == 0u) {
         // Each invocation owns one channel. Roll history after its outputs,
         // copying oldest first so any old-history source is still intact.
         [[dont_unroll]] for (uint frame = 0u; frame < taps - 1u; ++frame)
-            next_or_k[frame * WIDTH + channel] = conv_input(active_tokens + frame, channel);
+            next_or_k[frame * WIDTH + channel] = conv_input(active_tokens + frame, channel, step_start);
     }
 }
 
@@ -249,7 +268,7 @@ void main() {
     uint token = gl_WorkGroupID.y;
     uint active_tokens = MODEL_STEP ? min(active_count, BATCH_M) : BATCH_M;
     if (token >= active_tokens) return;
-    if (OP == 0u || OP == 5u) shortconv(token, active_tokens);
+    if (OP == 0u || OP == 5u || CIRCULAR_CONV) shortconv(token, active_tokens);
     else if (OP == 1u) gqa(token);
     else if (OP == 2u) append_kv(token, active_tokens);
     else if (OP == 3u) gqa_grouped(token);

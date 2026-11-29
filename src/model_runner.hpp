@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
 #include <span>
 
@@ -11,12 +12,22 @@ class GgufFile;
 // next forward call. A prefill call can update state without evaluating logits.
 class ModelRunner {
  public:
-  ModelRunner(const GgufFile&, uint32_t max_positions);
+  enum class Speculation { disabled, batched, scalar };
+  ModelRunner(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled);
   ~ModelRunner();
   std::span<const float> forward(uint32_t token, bool logits = true);
   // Updates the same state as forward, in prompt chunks of up to eight.
   // When requested, returns the logits for the last input token.
   std::span<const float> prefill(std::span<const uint32_t> tokens, bool logits = true);
+  // Speculation uses a separate one-pass draft cache. The target verifier
+  // returns every active row, with logits_stride() elements per row.
+  void warmup(uint32_t token);
+  void draft_prefill(std::span<const uint32_t> tokens);
+  std::span<const float> draft_forward(uint32_t token, bool logits = true);
+  std::span<const float> verify(std::span<const uint32_t> tokens);
+  void rewind(uint32_t position);
+  void rewind_draft(uint32_t position);
+  size_t logits_stride() const;
   double mean_active_experts() const;
   double last_gpu_ms() const;
   uint32_t state_slots() const;
@@ -27,4 +38,5 @@ class ModelRunner {
 };
 
 bool run_model_runner_tests();
+bool run_model_speculative_tests();
 }

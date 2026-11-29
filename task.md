@@ -351,3 +351,25 @@ fallback, partial batches, route ordering, and full-graph logit accuracy.
 For a prefill performance comparison, record the full CLI rate and the
 timings of subsequent prompt chunks. Retain the first Vulkan submission in
 the CLI rate. Report startup and the sustained chunk rate separately.
+
+## Step 17B — Inkling self-speculative decoding
+
+The draft graph shares model weights and executes the physical blocks once,
+with two renormalized expert routes. It has its own attention and ShortConv
+state. The greedy verifier uses the full target graph and the batched Q8_0
+head. It consumes the pending token and up to seven proposals in one
+submission, keeps the longest matching prefix and emits the target's
+correction or bonus token. The KV and ShortConv rings retain enough history to
+rewind a batch by moving the cursor alone, including across a ring wrap.
+
+For top-p, retain the scalar prompt head and verify against M=1 target logits
+to preserve the original nucleus at floating-point cutoffs. Apply acceptance probability `min(1, p/q)`
+and draw replacements from normalized positive `p-q`. The speculative RNG
+sequence differs from plain seeded sampling. A warmup submission runs during
+speculative model loading and resets the target cursor before prefill.
+
+Run CTest, including speculative sampling and rollback. Compare output with
+`1279594` on the Step 16 German prompt with `--max-tokens 97`. Repeat with
+`--speculative --draft-tokens 5` and `--speculative --draft-tokens 7`. Report
+accepted proposals divided by attempted proposals, mean draft and verification
+milliseconds per round, and generated tokens per second including both phases.

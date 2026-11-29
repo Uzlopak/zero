@@ -14,23 +14,32 @@ Buffer zeroed(VkDeviceContext& ctx, size_t count) {
   return b;
 }
 
+uint32_t kv_capacity(const ModelConfig& c, uint32_t physical, uint32_t positions) {
+  // Keep the oldest key a rejected eight-row write could still need.
+  return c.attention[physical].sliding
+      ? uint32_t(std::min<uint64_t>(positions, uint64_t(c.window) + INKLING_PREFILL_BATCH - 1))
+      : positions;
+}
+
 auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t positions) {
   const bool sliding = c.attention[physical].sliding;
-  const uint32_t capacity = sliding ? std::min(positions,c.window) : positions;
+  const uint32_t capacity = kv_capacity(c, physical, positions);
   const uint32_t window = sliding ? c.window : 0u;
   const uint32_t extent = sliding ? c.window : c.extent;
-  return std::array{0u,capacity,window,c.relative,extent,groups(capacity,INKLING_GQA_CHUNK)};
+  return std::array{0u,capacity,window,c.relative,extent,groups(sliding ? std::min(positions, window) : capacity,
+                                                               INKLING_GQA_CHUNK)};
 }
 }
 
 ModelState::ModelState(VkDeviceContext& ctx, const ModelConfig& c, uint32_t physical, uint32_t positions)
     : keys(zeroed(ctx,size_t(c.attention[physical].kv_heads) * c.attention[physical].dim *
-                       (c.attention[physical].sliding ? std::min(positions,c.window) : positions))),
+                       kv_capacity(c, physical, positions))),
       values(zeroed(ctx,keys.size() / sizeof(float))),
       position(kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions))),
-      convolution{zeroed(ctx,size_t(c.taps - 1) * c.attention[physical].kv_heads * c.attention[physical].dim),
+      convolution{zeroed(ctx,size_t(c.taps - 1 + INKLING_PREFILL_BATCH) *
+                             c.attention[physical].kv_heads * c.attention[physical].dim),
                   zeroed(ctx,convolution[0].size() / sizeof(float)),
-                  zeroed(ctx,size_t(c.taps - 1) * c.hidden),
+                  zeroed(ctx,size_t(c.taps - 1 + INKLING_PREFILL_BATCH) * c.hidden),
                   zeroed(ctx,convolution[2].size() / sizeof(float))} {}
 
 ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
@@ -56,8 +65,9 @@ const Buffer& ModelGpu::dense(std::string name, const Buffer& x, ModelMatrix w, 
   const auto& y = allocate(size_t(m) * w.n);
   const bool reuse = m_ > 1 && m == m_ && w.type == GgufType::Q8_0 && !lm_head;
   const auto* shader = lm_head ? "lm_head_q8" : reuse ? "dense_prefill" : "dense_proj";
-  const auto groups_y = reuse ? groups(m,INKLING_DENSE_PREFILL_TILE) : m;
-  batch_.add(std::move(name),shader,{m,w.k,w.n,1,lm_head ? 0u : uint32_t(w.type)},
+  const bool batched_head = lm_head && m > 1;
+  const auto groups_y = batched_head ? groups(m,2) : reuse ? groups(m,INKLING_DENSE_PREFILL_TILE) : m;
+  batch_.add(std::move(name),shader,{m,w.k,w.n,1,lm_head ? (batched_head ? 3u : 0u) : uint32_t(w.type)},
              {groups(w.n,8),groups_y,1},
              {{0,x},{1,*w.payload},{2,*w.scales},{3,y,true},{10,step_}});
   return y;
@@ -112,8 +122,8 @@ const Buffer& ModelGpu::elementwise(const Buffer& x, const Buffer& y, bool gate)
             uint32_t(x.size() / sizeof(float)),&y);
 }
 
-const Buffer& ModelGpu::softcap(const Buffer& x, uint32_t width) {
-  return c_.softcap > 0 ? op("softcap",3,x,width,nullptr) : x;
+const Buffer& ModelGpu::softcap(const Buffer& x, uint32_t width, uint32_t rows) {
+  return c_.softcap > 0 ? op("softcap",3,x,width * rows,nullptr) : x;
 }
 
 const Buffer& ModelGpu::select_row(const Buffer& x, uint32_t width, uint32_t row) {

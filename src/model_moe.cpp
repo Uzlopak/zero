@@ -145,13 +145,13 @@ void ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Buff
   const size_t row_bytes = size_t(s.hidden) * sizeof(float);
   const size_t input_bytes = scratch.batch_ * row_bytes;
   if (s.hidden != t.hidden || s.intermediate != t.intermediate ||
-      s.experts != t.experts || s.top != t.top || input.size() < input_bytes || output.size() < input_bytes)
+      s.experts != t.experts || input.size() < input_bytes || output.size() < input_bytes)
     throw std::invalid_argument("Inkling MoE input, output or scratch shape mismatch");
   if (scratch.batch_ > 1 && step && (!step->handle() || step->size() < kStepWords * sizeof(uint32_t)))
     throw std::invalid_argument("Inkling MoE step buffer is too small");
   const auto& active = scratch.batch_ == 1 ? bias_ : (step ? *step : scratch.full_step_);
   const uint32_t rows = scratch.batch_;
-  const uint32_t routes = rows * s.top;
+  const uint32_t routes = rows * t.top;
   PipelineSpec pipeline{rows, s.hidden, s.intermediate, s.experts};
   if (rows > 1)
     batch.add("moe router", "inkling_moe_router", pipeline, {groups(s.experts, 8), rows, 1},

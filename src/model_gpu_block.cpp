@@ -18,7 +18,7 @@ const Buffer& ModelGpu::convolve(const Buffer& x, const Buffer& w, Buffer& state
   storage_.push_back(kernel_upload<uint32_t>(ctx_,std::array{0u,0u,0u,0u,0u,heads}));
   const auto& params = storage_.back();
   const auto& y = allocate(size_t(m_)*channels);
-  batch_.add("shortconv","shortconv_gqa",{m_,channels,c_.taps,1,15},{(channels+127)/128,1,1},
+  batch_.add("shortconv","shortconv_gqa",{m_,channels,c_.taps,1,16},{(channels+127)/128,1,1},
              {{0,x},{1,w},{3,y,true},{4,state,true},{5,dynamic ? *dynamic : x},{10,step_},{11,params}});
   return y;
 }

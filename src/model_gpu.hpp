@@ -21,7 +21,7 @@ class ModelGpu {
   const Buffer& clip(const Buffer&, uint32_t rows, uint32_t width, float threshold,
                      bool scale_position, const ModelMatrix* weight);
   const Buffer& elementwise(const Buffer&, const Buffer&, bool gate);
-  const Buffer& softcap(const Buffer&, uint32_t width);
+  const Buffer& softcap(const Buffer&, uint32_t width, uint32_t rows = 1);
   const Buffer& select_row(const Buffer&, uint32_t width, uint32_t row);
   const Buffer& mix(std::span<const Buffer* const> earlier, const Buffer& current, ModelMatrix queries);
   const Buffer& control(const Buffer&, const Buffer& messages, uint32_t branch,

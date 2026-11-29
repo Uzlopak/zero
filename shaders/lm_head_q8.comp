@@ -19,6 +19,7 @@ layout(std430, binding = 0) readonly restrict buffer Input { uvec4 input_words[]
 layout(std430, binding = 1) readonly restrict buffer Payload { uvec4 payload[]; };
 layout(std430, binding = 2) readonly restrict buffer Scales { uint scales[]; };
 layout(std430, binding = 3) writeonly restrict buffer Output { float output_values[]; };
+layout(std430, binding = 10) readonly restrict buffer StepState { uvec4 step_header; };
 
 const uint PANELS_PER_ROW = K / 16u;
 const uint BLOCKS_PER_ROW = K / 32u;
@@ -50,6 +51,42 @@ void write_logits(uint token) {
     if (lane == 0u) output_values[token * N + row] = logit;
 }
 
+vec2 q8_dot_tokens(uint word, uint first, uint second) {
+    vec4 q = vec4(q8_word_value(word, 0u), q8_word_value(word, 1u),
+                  q8_word_value(word, 2u), q8_word_value(word, 3u));
+    return vec2(dot(q, uintBitsToFloat(input_words[first])),
+                dot(q, uintBitsToFloat(input_words[second])));
+}
+
+void write_logits_pair(uint token) {
+    uint row = gl_WorkGroupID.x * ROWS_PER_WORKGROUP + gl_SubgroupID;
+    if (row >= N) return;
+
+    uint lane = gl_SubgroupInvocationID;
+    uint payload_base = row * PANELS_PER_ROW;
+    uint block_base = row * BLOCKS_PER_ROW;
+    const uint token_stride = K / 4u;
+    vec2 sum = vec2(0.0);
+    // Share the packed panel, scale and decoded coefficients while retaining
+    // the scalar four-dot order, scaled FMA, and SIMD16 reduction per token.
+    [[dont_unroll]] for (uint panel = lane; panel < PANELS_PER_ROW; panel += SUBGROUP_SIZE) {
+        uint x = token * token_stride + panel * 4u;
+        uint block = block_base + panel / 2u;
+        uvec4 q = payload[payload_base + panel];
+        float scale = q8_block_scale(scales[block / 2u], block);
+        vec2 partial = q8_dot_tokens(q.x, x, x + token_stride);
+        [[dont_unroll]] for (uint word = 1u; word < 4u; ++word)
+            partial += q8_dot_tokens(q[word], x + word, x + word + token_stride);
+        sum = fma(vec2(scale), partial, sum);
+    }
+
+    vec2 logits = subgroupAdd(sum);
+    if (lane == 0u) {
+        output_values[token * N + row] = logits.x;
+        output_values[(token + 1u) * N + row] = logits.y;
+    }
+}
+
 void write_embedding(uint token) {
     uint channel = gl_GlobalInvocationID.x;
     if (channel >= K) return;
@@ -64,6 +101,15 @@ void write_embedding(uint token) {
 }
 
 void main() {
+    if (OP == 3u) {
+        uint first = gl_WorkGroupID.y * 2u;
+        uint count = min(M, step_header.y);
+        if (first >= count) return;
+        if (first + 1u < count) write_logits_pair(first);
+        else write_logits(first);
+        return;
+    }
+
     uint token = gl_WorkGroupID.y;
     if (token >= M) return;
     if (OP == 0u) write_logits(token);

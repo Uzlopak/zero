@@ -1,5 +1,7 @@
 #include "model_runner.hpp"
 #include "model_runner_test_fixture.hpp"
+#include "model_sampling.hpp"
+#include "model_speculative.hpp"
 
 #include "block_reference.hpp"
 
@@ -89,16 +91,20 @@ enum Conv { Key, Value, Attention, FeedForward };
 
 struct Slot {
   // Store full chronological histories so the oracle's layout is independent of SWA rings.
-  std::array<float, context * kv_width> keys{}, values{};
+  Vector keys, values;
   std::array<Vector, 4> conv{Vector((taps - 1) * kv_width), Vector((taps - 1) * kv_width),
                              Vector((taps - 1) * hidden), Vector((taps - 1) * hidden)};
 };
 
 class Oracle {
  public:
-  explicit Oracle(const GgufFile& file) {
+  explicit Oracle(const GgufFile& file, uint32_t positions = context) {
     for (const auto& tensor : file.tensors())
       weights_.emplace(tensor.name, decode_fixture_tensor(file, tensor));
+    for (auto& slot : state_) {
+      slot.keys.resize(size_t(positions) * kv_width);
+      slot.values.resize(slot.keys.size());
+    }
   }
 
   Vector forward(uint32_t token, uint32_t position) {
@@ -233,7 +239,8 @@ class Oracle {
 
     const auto sink = project(w("attn_sink_proj"), input[0]);
     Vector out(q.size());
-    gqa_reference(1, head_dim, heads, kv_heads, position, context, sliding ? window : 0,
+    const auto capacity = uint32_t(slot.keys.size() / kv_width);
+    gqa_reference(1, head_dim, heads, kv_heads, position, capacity, sliding ? window : 0,
                   relative_width, sliding ? window : relative_extent, q, k, v, out,
                   slot.keys, slot.values, relative, w("attn_rel_bias"), sink);
     std::ranges::copy(k, slot.keys.begin() + position * kv_width);
@@ -354,12 +361,15 @@ Baseline check_forward(const GgufFile& file) {
   return baseline;
 }
 
-void check_step(const ModelRunner& runner, Floats actual, uint32_t next_position,
-                const Baseline& baseline, std::string_view scenario) {
-  check_position(runner, next_position, scenario);
-  const auto& expected = baseline[next_position - 1];
+void check_logit_parity(Floats actual, const StepLogits& expected, std::string_view scenario) {
   check_logits(actual, expected.cpu, std::string(scenario) + " vs CPU");
   check_logits(actual, expected.m1, std::string(scenario) + " vs M=1");
+}
+
+void check_step(const ModelRunner& runner, Floats actual, uint32_t next_position,
+                std::span<const StepLogits> baseline, std::string_view scenario) {
+  check_position(runner, next_position, scenario);
+  check_logit_parity(actual, baseline[next_position - 1], scenario);
 }
 
 size_t greedy_token(Floats logits) {
@@ -399,6 +409,99 @@ void check_partial_prefill(const GgufFile& file, const Baseline& baseline) {
   check_routes(runner, "mixed prefill and decode");
 }
 
+constexpr uint32_t speculative_context = 13;
+
+std::vector<StepLogits> speculative_baseline(const GgufFile& file, std::span<const uint32_t> input) {
+  Oracle oracle(file, speculative_context);
+  ModelRunner control(file, speculative_context);
+  std::vector<StepLogits> baseline;
+  baseline.reserve(input.size());
+  for (uint32_t position = 0; position < input.size(); ++position) {
+    auto cpu = oracle.forward(input[position], position);
+    const auto m1 = control.forward(input[position]);
+    check_logits(m1, cpu, "speculative M=1 control at position=" + std::to_string(position));
+    baseline.push_back({std::move(cpu), Vector(m1.begin(), m1.end())});
+  }
+  return baseline;
+}
+
+void check_verify_rows(ModelRunner& runner, std::span<const uint32_t> input,
+                       std::span<const StepLogits> baseline, std::string_view scenario) {
+  const auto start = runner.position();
+  const auto actual = runner.verify(input);
+  check_position(runner, start + uint32_t(input.size()), scenario);
+  const auto stride = runner.logits_stride();
+  if (stride != vocab || actual.size() != input.size() * stride)
+    throw std::runtime_error(std::string(scenario) + " logits=" + std::to_string(actual.size()) +
+                             " stride=" + std::to_string(stride) + " expected " +
+                             std::to_string(input.size()) + " rows of " + std::to_string(vocab));
+  for (size_t row = 0; row < input.size(); ++row)
+    check_logit_parity(actual.subspan(row * stride, unpadded_vocab), baseline[start + row],
+                       std::string(scenario) + " at position=" + std::to_string(start + row));
+}
+
+void check_speculative_rollback(const GgufFile& file) {
+  constexpr std::array<uint32_t, speculative_context> committed{7, 13, 4, 19, 2, 23, 7, 28, 16, 9, 25, 1, 14};
+  constexpr uint32_t prefix = 5, accepted = 7;
+  constexpr std::array<uint32_t, 6> rejected{3, 24, 12, 6, 21, 11};
+  auto tentative = committed;
+  std::ranges::copy(rejected, tentative.begin() + accepted);
+  const std::span input(committed);
+  const auto committed_baseline = speculative_baseline(file, committed);
+  const auto tentative_baseline = speculative_baseline(file, tentative);
+
+  ModelRunner runner(file, speculative_context, ModelRunner::Speculation::batched);
+  runner.warmup(27);
+  check_position(runner, 0, "warmup on an empty sequence");
+  check_step(runner, runner.prefill(input.first<prefix>()), prefix, committed_baseline, "speculative prefix");
+  // Positions 5–12 cross both retained rings. A full rewind must retain the prefix.
+  const auto proposal = std::span(tentative).subspan(prefix);
+  check_verify_rows(runner, proposal, tentative_baseline, "M=8 verify");
+  check_rejected(runner, [&] { runner.rewind(prefix - 1); }, "rewind by nine positions");
+  runner.rewind(prefix);
+  check_position(runner, prefix, "rewind by eight positions");
+  check_verify_rows(runner, proposal, tentative_baseline, "M=8 verify after full rollback");
+
+  runner.rewind(accepted);
+  check_position(runner, accepted, "accept two tentative tokens");
+  check_verify_rows(runner, input.subspan(accepted), committed_baseline, "M=6 verify with replacement tokens");
+
+  runner.rewind(speculative_context - 1);
+  check_position(runner, speculative_context - 1, "rewind to wrapped history");
+  check_step(runner, runner.forward(input.back()), speculative_context, committed_baseline,
+             "decode from wrapped history");
+  check_routes(runner, "speculative rollback after warmup");
+}
+
+void check_speculative_rounds(const GgufFile& file, std::optional<double> top_p) {
+  constexpr uint32_t generated = 9;
+  const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
+  std::mt19937_64 rng(37);
+  using Speculation = ModelRunner::Speculation;
+  ModelRunner serial(file, speculative_context);
+  ModelRunner runner(file, speculative_context, top_p ? Speculation::scalar : Speculation::batched);
+  const auto expected_prompt = serial.prefill(prefix);
+  const auto actual_prompt = runner.prefill(prefix);
+  if (top_p && !std::ranges::equal(expected_prompt, actual_prompt))
+    throw std::runtime_error("Sampled speculative prefill changed the scalar-head logits");
+  check_logits(actual_prompt, expected_prompt, "speculative prompt parity");
+  runner.draft_prefill(prefix);
+  auto pending = uint32_t(model_cli_detail::greedy_token(expected_prompt));
+  for (uint32_t count = 1; count < generated;) {
+    const auto k = std::min(5u, generated - count - 1);
+    const auto round = speculate(runner, pending, k, unpadded_vocab, top_p, rng);
+    if (round.proposed != k || round.accepted > k || round.tokens.size() != round.accepted + 1)
+      throw std::runtime_error("Speculative round returned an invalid prefix");
+    for (const auto token : round.tokens) {
+      pending = uint32_t(model_cli_detail::greedy_token(serial.forward(pending)));
+      if (uint32_t(token) != pending)
+        throw std::runtime_error("Speculative generation diverged from the scalar target");
+      ++count;
+    }
+    check_position(runner, serial.position(), "accepted speculative generation");
+  }
+}
+
 }  // namespace
 
 bool run_model_runner_tests() {
@@ -411,6 +514,21 @@ bool run_model_runner_tests() {
     return true;
   } catch (const std::exception& error) {
     std::cerr << "model_runner test failed: " << error.what() << '\n';
+    return false;
+  }
+}
+
+bool run_model_speculative_tests() {
+  try {
+    const auto file = open_fixture(speculative_context);
+    check_speculative_rollback(file);
+    check_speculative_rounds(file, std::nullopt);
+    // The one-token nucleus gives a deterministic end-to-end top-p check.
+    check_speculative_rounds(file, 1e-6);
+    std::cout << "PASS model_runner speculative verification and rollback\n";
+    return true;
+  } catch (const std::exception& error) {
+    std::cerr << "model_runner speculative test failed: " << error.what() << '\n';
     return false;
   }
 }
