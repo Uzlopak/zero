@@ -48,9 +48,14 @@
 #define INKLING_MOE_LAUNCH_GATHER 2
 #define INKLING_MOE_LAUNCH_GATE4 3
 #define INKLING_MOE_LAUNCH_DOWN4 4
-#define INKLING_MOE_PREFILL_LAUNCHES 5
+#define INKLING_MOE_LAUNCH_GATE2 5
+#define INKLING_MOE_LAUNCH_DOWN2 6
+#define INKLING_MOE_PREFILL_LAUNCHES 7
 // Gate/Up only: single-token expert jobs run on the direct kernel, not XMX.
 #define INKLING_MOE_DIRECT_SINGLES 1
+// Gather mode flags: input rows are tokens; short XMX operands initialize padding in registers.
+#define INKLING_MOE_PACK_BY_TOKEN 1
+#define INKLING_MOE_PACK_TIGHT_ROWS 2
 // Token sampler: vocabulary tokens per workgroup and histogram bins per pass.
 #define INKLING_SAMPLE_CHUNK 4096
 #define INKLING_SAMPLE_BINS 64

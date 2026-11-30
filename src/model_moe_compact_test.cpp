@@ -7,12 +7,46 @@
 #include <iostream>
 
 namespace zero {
+namespace {
+void check_tight_gather(VkDeviceContext& ctx) {
+  constexpr uint32_t width=64, plane=8*width/2, sentinel=0xdeadbeefu;
+  auto input=test_value(kernel_upload<float>(ctx,std::vector<float>(8*width,1.f)));
+  auto parts=test_value(kernel_buffer(ctx,3*plane*sizeof(uint32_t)));
+  auto flags=test_value(kernel_buffer(ctx,8*sizeof(uint32_t)));
+  auto jobs=test_value(kernel_buffer(ctx,11*sizeof(uint32_t)));
+  auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,8u,0u,0u}));
+  auto batch=test_value(KernelBatch::create(ctx));
+  // Short projection operands synthesize padding in registers.
+  test_ok(batch.add("tight gather","inkling_moe_gather_pack",{64,width,1,1,INKLING_MOE_PACK_BY_TOKEN|INKLING_MOE_PACK_TIGHT_ROWS},{8,1,1},
+      {{0,input},{1,parts,true},{2,flags,true},{7,jobs},{10,step}}));
+  for (uint32_t count : {1u,2u,3u,4u,5u,8u,1u}) {
+    auto* words=jobs.data<uint32_t>();
+    words[0]=1; words[1]=0; words[2]=count;
+    for (uint32_t row=0;row<count;++row) words[3+row]=(row<<16u)|row;
+    std::fill_n(parts.data<uint32_t>(),3*plane,sentinel);
+    std::fill_n(flags.data<uint32_t>(),8,sentinel);
+    test_ok(batch.run());
+    for (uint32_t row=0;row<8;++row) {
+      test_require(flags.data<uint32_t>()[row]==(row<count ? 0u : sentinel),
+          "gather wrote an inactive route flag");
+      for (uint32_t part=0;part<3;++part) {
+        const uint32_t expected=row<count ? (part ? 0u : 0x3c003c00u)
+            : count<=4 ? sentinel : 0u;
+        for (uint32_t word=0;word<width/2;++word)
+          test_require(parts.data<uint32_t>()[part*plane+row*(width/2)+word]==expected,
+              "short gather must leave padding untouched and preserve exact active components");
+      }
+    }
+  }
+}
+}
 bool run_model_moe_compact_tests() {
-  constexpr uint32_t rows=INKLING_EXPERT_PREFILL_BATCH, experts=128, top=8;
+  constexpr uint32_t rows=INKLING_EXPERT_PREFILL_BATCH, experts=144, top=8;
   constexpr uint32_t capacity=rows*top, job_words=2+INKLING_PREFILL_BATCH;
   constexpr uint32_t max_jobs=(capacity+7*std::min(experts,capacity))/8;
   constexpr uint32_t sentinel=0xdeadbeefu;
   auto ctx=test_value(VkDeviceContext::create());
+  check_tight_gather(ctx);
   auto routes=test_value(kernel_buffer(ctx,capacity*sizeof(ModelMoeRoute)));
   auto jobs=test_value(kernel_buffer(ctx,(2+max_jobs*(job_words+1)+4)*sizeof(uint32_t)));
   auto launch=test_value(kernel_buffer(ctx,3*INKLING_MOE_PREFILL_LAUNCHES*sizeof(uint32_t)));
@@ -23,7 +57,7 @@ bool run_model_moe_compact_tests() {
       {{7,jobs,true},{8,launch,true},{9,routes},{10,step},{13,state,true}}));
   const auto& diagnostic=batch.measurements().front().diagnostics;
   test_require(diagnostic.subgroup_size==8,"integer bucket compaction must use SIMD8");
-  test_require(diagnostic.workgroup_memory_stats && diagnostic.slm_bytes<=2048,
+  test_require(diagnostic.workgroup_memory_stats && diagnostic.slm_bytes<=4*experts*sizeof(uint32_t),
       "bucket compaction must use expert-sized SLM, independent of prompt rows");
   test_require(diagnostic.register_spill_stats && diagnostic.registers<=64 &&
       !diagnostic.spills && !diagnostic.fills,"bucket compaction register/spill budget");
@@ -65,21 +99,27 @@ bool run_model_moe_compact_tests() {
             state.data<uint32_t>()[2*capacity+slot]==sentinel,"compaction touched inactive metadata");
     }
     const uint32_t* partition=words+1+count*job_words;
-    uint32_t long_count=0;
-    for (uint32_t j=0;j<count;++j) long_count+=words[1+j*job_words+1]>4u;
-    test_require(partition[0]==long_count,"missing disjoint M8/M4 job partition");
+    uint32_t long_count=0, medium_count=0;
+    for (uint32_t j=0;j<count;++j) {
+      const uint32_t n=words[1+j*job_words+1];
+      long_count+=n>4u;
+      medium_count+=n>2u && n<=4u;
+    }
+    test_require(partition[0]==long_count && partition[1]==medium_count,"missing disjoint M8/M4/M2 job partition");
     std::vector<uint32_t> job_seen(count,0u);
     for (uint32_t i=0;i<count;++i) {
-      const uint32_t j=partition[1+i];
+      const uint32_t j=partition[2+i];
       test_require(j<count,"partition index outside canonical jobs");
-      test_require((words[1+j*job_words+1]>4u)==(i<long_count),"job assigned to wrong projection tile");
+      const uint32_t n=words[1+j*job_words+1];
+      test_require(i<long_count ? n>4u : i<long_count+medium_count ? n>2u && n<=4u : n<=2u,
+          "job assigned to wrong projection tile");
       ++job_seen[j];
     }
     test_require(std::ranges::all_of(job_seen,[](auto n){return n==1u;}),"missing or duplicate projection job");
-    test_require(std::all_of(partition+1+count,words+jobs.size()/4,
+    test_require(std::all_of(partition+2+count,words+jobs.size()/4,
         [](uint32_t v){return v==sentinel;}),"compaction wrote beyond its job list");
-    const std::array<uint32_t,15> expected{2,long_count,1,1,long_count,1,count*8,1,1,
-        2,count-long_count,1,1,count-long_count,1};
+    const std::array<uint32_t,3*INKLING_MOE_PREFILL_LAUNCHES> expected{2,long_count,1,1,long_count,1,count*8,1,1,
+        2,medium_count,1,1,medium_count,1,2,count-long_count-medium_count,1,1,count-long_count-medium_count,1};
     test_require(std::equal(expected.begin(),expected.end(),launch.data<uint32_t>()),"bad indirect dispatch counts");
   }
   }

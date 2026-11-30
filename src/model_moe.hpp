@@ -5,6 +5,7 @@
 #include <array>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace zero {
 class KernelBatch;
@@ -52,8 +53,9 @@ struct ModelMoeScratch {
   // Mapped [batch][top] routes are readable after completion. Inactive rows
   // have expert UINT32_MAX and zero weight.
   std::span<const ModelMoeRoute> routes() const;
-  // Route slots the last batched XMX submission sent to the direct Gate/Up
-  // kernel: single-token experts and inexact rows. Empty without that path.
+  // Route slots using scalar arithmetic in the last batched XMX submission:
+  // single-token experts and inexact rows. Gathered prefill handles
+  // inexact rows inside its projection dispatches; these accessors report them.
   std::span<const uint32_t> gate_direct_slots() const;
   std::span<const uint32_t> down_direct_slots() const;
 
@@ -63,12 +65,13 @@ struct ModelMoeScratch {
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
-  bool gathered_ = false, fused_packing_ = false;
+  bool gathered_ = false, fused_packing_ = false, inline_fallback_ = false;
   Buffer routes_, full_step_, logits_, routing_arrivals_;
   struct Workspace { VkDevice device{}; Buffer input, handoff, gate_output, partials; };
   std::shared_ptr<Workspace> workspace_;
   Buffer jobs_, invalid_input_, invalid_handoff_;
   Buffer xmx_launch_, gate_fallback_, down_fallback_;
+  mutable std::vector<uint32_t> gate_direct_, down_direct_;
 };
 
 class ModelMoeWeights {

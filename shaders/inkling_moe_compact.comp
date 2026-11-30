@@ -14,6 +14,9 @@ layout(std430, binding = 8) writeonly buffer Dispatch {
 #ifdef INKLING_MOE_GATHER_PACK
     uint gather[3];
     uint short_gate[3]; uint short_down[3];
+#ifdef INKLING_MOE_EPILOGUE_PACK
+    uint tiny_gate[3]; uint tiny_down[3];
+#endif
 #endif
 } dispatches;
 layout(std430, binding = 10) readonly buffer Step { uvec4 step; };

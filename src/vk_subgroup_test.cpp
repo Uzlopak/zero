@@ -12,6 +12,7 @@ bool run_vk_subgroup_tests() {
   test_ok(require_kernel_subgroup(supported,32,true));
   for (auto module : {"inkling_moe_pack", "build/inkling_greedy.spv",
                       "/tmp/build/inkling_moe_prefill8_gate_pack.spv", "mtp_dense",
+                      "inkling_moe_prefill2_gate_pack", "inkling_moe_prefill2_down_q8_pack",
                       "q4k_decode_test", "nvfp4_decode_test", "xmx_nvfp4_test"})
     test_require(kernel_subgroup_size(module)==8,"ported shader did not select SIMD8");
   for (auto module : {"dense_prefill_xmx", "loop_gate", "unknown.spv", "moe_gate_up"})

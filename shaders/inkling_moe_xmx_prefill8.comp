@@ -3,6 +3,7 @@
 #extension GL_KHR_cooperative_matrix : require
 #extension GL_KHR_memory_scope_semantics : require
 #extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
 #extension GL_KHR_shader_subgroup_shuffle : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_EXT_shader_16bit_storage : require
@@ -123,7 +124,11 @@ MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
 #endif
 }
 
-#ifdef SHORT_JOBS
+#ifdef TINY_JOBS
+#define ResultTile vec2
+#define TOKEN_ELEMENTS 2u
+#define ITEM(v,i) v[i]
+#elif defined(SHORT_JOBS)
 #define ResultTile vec4
 #define TOKEN_ELEMENTS 4u
 #define ITEM(v,i) v[i]
@@ -133,7 +138,7 @@ MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
 #define ITEM(v,i) v[(i)/4u][(i)%4u]
 #endif
 
-ResultTile dot_tile(MatB b, uint job, uint panel) {
+ResultTile dot_tile(MatB b, uint job, uint panel, uint count) {
     ResultTile sum = ResultTile(0.0);
 #if defined(INKLING_MOE_EPILOGUE_PACK) && !defined(XMX_GATE)
     const uint packed_offset = ROUTE_CAPACITY * INTERMEDIATE * 2u;
@@ -148,11 +153,22 @@ ResultTile dot_tile(MatB b, uint job, uint panel) {
     [[dont_unroll]]
 #endif
     for (uint part = 0u; part < 3u; ++part) {
+#if defined(SHORT_JOBS) && defined(INKLING_MOE_EPILOGUE_PACK)
+        MatA a=MatA(float16_t(0.0));
+        // ANV SIMD8 A: lane owns adjacent K halves; elements 2*i/2*i+1
+        // belong to token i. Load only present rows, leaving the rest in registers.
+        [[unroll]] for (uint i=0u;i<TOKEN_ELEMENTS;++i) {
+            if (i<count) {
+                uint id=packed_offset+job*8u*K+i*K+panel*16u+gl_SubgroupInvocationID*2u+part*plane;
+                a[2u*i]=activations[id];
+                a[2u*i+1u]=activations[id+1u];
+            }
+        }
+#else
         MatA a;
-        // Gathered planes have eight contiguous K rows per job, with zero
-        // padding. The short variant only consumes the first four result rows.
         coopMatLoad(a, activations, packed_offset + job * 8u * K + panel * 16u + part * plane,
                     K, gl_CooperativeMatrixLayoutRowMajor);
+#endif
         Acc y = coopMatMulAdd(a,b,Acc(0.0));
         float scale = uintBitsToFloat((127u - 12u * part) << 23u);
         [[unroll]] for (uint i=0u;i<TOKEN_ELEMENTS;++i)
@@ -161,15 +177,29 @@ ResultTile dot_tile(MatB b, uint job, uint panel) {
     return sum;
 }
 
+#ifdef INKLING_MOE_EPILOGUE_PACK
+#include "inkling_moe_inline_fallback.glsl"
+#endif
+
 void main() {
     uint list = compact.count * (2u + BATCH_M);
     uint full = compact.jobs[list];
-#ifdef SHORT_JOBS
-    if (gl_WorkGroupID.y >= compact.count-full) return;
-    uint job = compact.jobs[list+1u+full+gl_WorkGroupID.y];
+#ifdef INKLING_MOE_EPILOGUE_PACK
+    const uint headers=2u;
+    uint medium=compact.jobs[list+1u];
 #else
-    if (gl_WorkGroupID.y >= full) return;
-    uint job = compact.jobs[list+1u+gl_WorkGroupID.y];
+    const uint headers=1u;
+    uint medium=compact.count-full;
+#endif
+#ifdef TINY_JOBS
+    if (gl_WorkGroupID.y>=compact.count-full-medium) return;
+    uint job=compact.jobs[list+headers+full+medium+gl_WorkGroupID.y];
+#elif defined(SHORT_JOBS)
+    if (gl_WorkGroupID.y>=medium) return;
+    uint job=compact.jobs[list+headers+full+gl_WorkGroupID.y];
+#else
+    if (gl_WorkGroupID.y>=full) return;
+    uint job=compact.jobs[list+headers+gl_WorkGroupID.y];
 #endif
     if (job >= compact.count) return;
     uint base = job * (2u + BATCH_M);
@@ -185,8 +215,13 @@ void main() {
     uint r_tile = gl_WorkGroupID.x * 8u + gl_SubgroupID;
     // Separate indirect grids index disjoint canonical job lists. Keep the
     // uniform count guard as a defensive check before any matrix operations.
-#ifdef SHORT_JOBS
-    if (count == 0u || count > 4u) return;
+#ifdef TINY_JOBS
+    if (count==0u || count>2u) return;
+#elif defined(SHORT_JOBS)
+    if (count==0u || count>4u) return;
+#ifdef INKLING_MOE_EPILOGUE_PACK
+    if (count<=2u) return;
+#endif
 #else
     if (count <= 4u) return;
 #endif
@@ -199,7 +234,7 @@ void main() {
     [[dont_unroll]] for (uint panel = 0u; panel < K / 16u; ++panel) {
         float weight_scale;
         MatB b = weight_tile(tile, panel, column,weight_scale);
-        sum += dot_tile(b, job, panel)*weight_scale;
+        sum += dot_tile(b, job, panel,count)*weight_scale;
     }
 
     uint row = r_tile * ROWS_PER_SUBGROUP + (column % ROWS_PER_SUBGROUP);
@@ -211,7 +246,7 @@ void main() {
         // ANV SIMD8 C fragment element i owns token row i.
         uint token_row = i;
         if (token_row >= count) {
-#if defined(XMX_GATE) && defined(INKLING_MOE_EPILOGUE_PACK)
+#if defined(XMX_GATE) && defined(INKLING_MOE_EPILOGUE_PACK) && !defined(SHORT_JOBS)
             if (column < 4u && (column & 1u)==0u)
                 store_down_parts(job*8u+token_row,row,uvec3(0u));
 #endif
@@ -249,11 +284,7 @@ void main() {
             partials[route * HIDDEN + row] = (ITEM(sum,i) * down_scale[expert]) * routes[route].weight;
 #endif
     }
-#if defined(XMX_GATE) && defined(SHORT_JOBS) && defined(INKLING_MOE_EPILOGUE_PACK)
-    // The short Down matrix load may fetch the entire M8 operand. Its unused
-    // rows must be finite on first execution and after differently sized jobs.
-    if (column < 4u && (column & 1u)==0u)
-        [[unroll]] for (uint i=4u; i<8u; ++i)
-            store_down_parts(job*8u+i,row,uvec3(0u));
+#ifdef INKLING_MOE_EPILOGUE_PACK
+    direct_rows(tile,job,base,count,expert,r_tile);
 #endif
 }

@@ -220,7 +220,8 @@ if(GLSLC)
       COMMAND ${GLSLC} --target-env=vulkan1.3 ${xmx_define}
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${eight_output}
-      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe.glsl
+      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
+        shaders/q8_dequant.glsl shaders/inkling_moe.glsl
         shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
     list(APPEND non_moe_shader_outputs ${eight_output})
     set(short_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill4_${projection}.spv)
@@ -228,13 +229,16 @@ if(GLSLC)
       COMMAND ${GLSLC} --target-env=vulkan1.3 ${xmx_define} -DSHORT_JOBS
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${short_output}
-      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe.glsl
+      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
+        shaders/q8_dequant.glsl shaders/inkling_moe.glsl
               shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
     list(APPEND non_moe_shader_outputs ${short_output})
   endforeach()
-  foreach(rows IN ITEMS 8 4)
+  foreach(rows IN ITEMS 8 4 2)
     set(pack_define)
-    if(rows EQUAL 4)
+    if(rows EQUAL 2)
+      set(pack_define -DSHORT_JOBS -DTINY_JOBS)
+    elseif(rows EQUAL 4)
       set(pack_define -DSHORT_JOBS)
     endif()
     set(pack_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill${rows}_gate_pack.spv)
@@ -242,7 +246,8 @@ if(GLSLC)
       COMMAND ${GLSLC} --target-env=vulkan1.3 -DXMX_GATE -DINKLING_MOE_EPILOGUE_PACK ${pack_define}
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${pack_output}
-      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_fp16_parts.glsl
+      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
+        shaders/q8_dequant.glsl shaders/inkling_fp16_parts.glsl
         shaders/inkling_moe.glsl shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
     list(APPEND non_moe_shader_outputs ${pack_output})
     set(down_pack_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill${rows}_down_pack.spv)
@@ -250,14 +255,17 @@ if(GLSLC)
       COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_EPILOGUE_PACK ${pack_define}
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${down_pack_output}
-      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_fp16_parts.glsl
+      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
+        shaders/q8_dequant.glsl shaders/inkling_fp16_parts.glsl
         shaders/inkling_moe.glsl shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
     list(APPEND non_moe_shader_outputs ${down_pack_output})
   endforeach()
-  foreach(q8_rows IN ITEMS 8 4)
+  foreach(q8_rows IN ITEMS 8 4 2)
     foreach(q8_projection IN ITEMS gate down)
       set(q8_defines -DINKLING_MOE_EPILOGUE_PACK -DINKLING_MOE_Q8)
-      if(q8_rows EQUAL 4)
+      if(q8_rows EQUAL 2)
+        list(APPEND q8_defines -DSHORT_JOBS -DTINY_JOBS)
+      elseif(q8_rows EQUAL 4)
         list(APPEND q8_defines -DSHORT_JOBS)
       endif()
       if(q8_projection STREQUAL "gate")
@@ -267,7 +275,9 @@ if(GLSLC)
       add_custom_command(OUTPUT ${q8_output}
         COMMAND ${GLSLC} --target-env=vulkan1.3 ${q8_defines} -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
           ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${q8_output}
-        DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe.glsl shaders/inkling_fp16_parts.glsl
+        DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
+        shaders/q8_dequant.glsl shaders/inkling_moe.glsl
+          shaders/inkling_fp16_parts.glsl
           shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
       list(APPEND non_moe_shader_outputs ${q8_output})
     endforeach()
@@ -352,6 +362,13 @@ if(TARGET shaders)
 endif()
 add_test(NAME model_moe_q8 COMMAND model_moe_q8_test)
 set_tests_properties(model_moe_q8 PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+add_executable(model_moe_fallback_test src/model_moe_fallback_test.cpp)
+target_link_libraries(model_moe_fallback_test PRIVATE zero_core)
+if(TARGET shaders)
+  add_dependencies(model_moe_fallback_test shaders)
+endif()
+add_test(NAME model_moe_fallback COMMAND model_moe_fallback_test)
+set_tests_properties(model_moe_fallback PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_executable(nvfp4_phase_pack_test src/nvfp4_phase_pack_test.cpp)
 target_link_libraries(nvfp4_phase_pack_test PRIVATE zero_core)
 add_test(NAME nvfp4_phase_pack_parity COMMAND nvfp4_phase_pack_test)

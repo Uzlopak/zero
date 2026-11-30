@@ -21,6 +21,11 @@ void main() {
 #ifdef INKLING_MOE_GATHER_PACK
         uint tail=expert_count[e]%JOB_ROWS;
         short_prefix[e]=uint(tail>0u && tail<=4u);
+#ifdef INKLING_MOE_EPILOGUE_PACK
+        // The low/high halves scan <=4/<=2 tails together. Each of the <=512
+        // experts contributes at most one tail, so counts cannot carry between halves.
+        short_prefix[e]|=uint(tail>0u && tail<=2u)<<16u;
+#endif
 #endif
     }
     barrier();
@@ -51,18 +56,38 @@ void main() {
     barrier();
 #ifdef INKLING_MOE_GATHER_PACK
     uint total=first_job[EXPERTS-1u]+(expert_count[EXPERTS-1u]+JOB_ROWS-1u)/JOB_ROWS;
-    uint full=total-short_prefix[EXPERTS-1u];
+    uint short_count=short_prefix[EXPERTS-1u]&65535u;
+    uint full=total-short_count;
+#ifdef INKLING_MOE_EPILOGUE_PACK
+    uint tiny=short_prefix[EXPERTS-1u]>>16u, medium=short_count-tiny;
+    const uint headers=2u;
+#else
+    const uint headers=1u;
+#endif
     // Canonical jobs and inverse packed-row indices remain unchanged. Append
-    // [M8 count, M8 job IDs..., M4 job IDs...] after the actual canonical jobs.
+    // [M8 count, optional M4 count, partitioned canonical IDs] after the jobs.
     // The indirect ABI in specialization_ids.hpp assigns one grid to each list.
-    if (lane==0u) compact.jobs[total*MOE_JOB_WORDS]=full;
+    if (lane==0u) {
+        compact.jobs[total*MOE_JOB_WORDS]=full;
+#ifdef INKLING_MOE_EPILOGUE_PACK
+        compact.jobs[total*MOE_JOB_WORDS+1u]=medium;
+#endif
+    }
     for (uint e=lane; e<EXPERTS; e+=gl_WorkGroupSize.x) {
         uint tiles=(expert_count[e]+JOB_ROWS-1u)/JOB_ROWS;
-        uint earlier_short=e>0u ? short_prefix[e-1u] : 0u;
+        uint earlier_short=e>0u ? short_prefix[e-1u]&65535u : 0u;
         for (uint j=0u; j<tiles; ++j) {
             bool small=expert_count[e]-j*JOB_ROWS<=4u;
-            uint index=small ? full+short_prefix[e]-1u : first_job[e]-earlier_short+j;
-            compact.jobs[total*MOE_JOB_WORDS+1u+index]=first_job[e]+j;
+            uint index=small ? full+(short_prefix[e]&65535u)-1u : first_job[e]-earlier_short+j;
+#ifdef INKLING_MOE_EPILOGUE_PACK
+            if (small) {
+                bool two=expert_count[e]-j*JOB_ROWS<=2u;
+                uint tiny_prefix=short_prefix[e]>>16u;
+                index=two ? full+medium+tiny_prefix-1u
+                    : full+(short_prefix[e]&65535u)-tiny_prefix-1u;
+            }
+#endif
+            compact.jobs[total*MOE_JOB_WORDS+headers+index]=first_job[e]+j;
         }
     }
 #endif
@@ -86,8 +111,15 @@ void main() {
         dispatches.gate=uint[3](INTERMEDIATE/32u,full,1u);
         dispatches.down=uint[3](HIDDEN/64u,full,1u);
         dispatches.gather=uint[3](count*JOB_ROWS,1u,1u);
+#ifdef INKLING_MOE_EPILOGUE_PACK
+        dispatches.short_gate=uint[3](INTERMEDIATE/32u,medium,1u);
+        dispatches.short_down=uint[3](HIDDEN/64u,medium,1u);
+        dispatches.tiny_gate=uint[3](INTERMEDIATE/32u,tiny,1u);
+        dispatches.tiny_down=uint[3](HIDDEN/64u,tiny,1u);
+#else
         dispatches.short_gate=uint[3](INTERMEDIATE/32u,count-full,1u);
         dispatches.short_down=uint[3](HIDDEN/64u,count-full,1u);
+#endif
 #else
         dispatches.gate=uint[3](INTERMEDIATE/32u,count,(JOB_ROWS+3u)/4u);
         dispatches.down=uint[3](HIDDEN/64u,count,(JOB_ROWS+3u)/4u);

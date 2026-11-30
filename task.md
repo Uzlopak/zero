@@ -1761,3 +1761,83 @@ All four scripts pass Bash syntax, help, missing-model failure propagation
 and argument-forwarding checks, including prompts and paths containing
 spaces. These checks use a temporary CPU-only backend; no GPU benchmarks
 or profiling captures were launched for this script-only change.
+
+## Sparse expert-prefill optimization
+
+Work in `build/moe-prefill-opt/tree`, branch `perf/moe-prefill-sparse`, from
+committed `f7deee0`; keep the original workspace's unstaged changes out of this
+worktree. Target Arc 140T / Xe-LPG+ with DDR5-5600 and the existing Vulkan/ANV
+stack. Performance runs and instrumented captures require the user's explicit
+go-ahead for a free GPU window; correctness checks may proceed.
+The installed GGUF reports 128 experts, Top-8, hidden 2304 and intermediate
+1152. Keep that actual shape in model comparisons; compaction regressions
+also cover the requested 144-expert distribution.
+
+Remove the four standalone Gate/Down fallback dispatches from the fused
+expert-prefill graph. These are precision fallbacks, not unhandled remainder
+buckets: the original M4 already covers 1..4 rows. Repair nonrepresentable FP32
+rows inside their canonical projection jobs, preserving the original direct
+K8 panel arithmetic and SIMD16 reduction order. Two logical lane accumulators
+per SIMD8 lane reduce their contiguous halves before combining the half sums.
+Keep the legacy dispatches for paths without the fused gathered layout.
+
+Partition canonical jobs into M8 (5..8 rows), M4 (3..4) and M2 (1..2), with
+disjoint indirect grids. Preserve canonical rows, routes and the inverse map.
+The partition adds an M4 count before the canonical job-ID lists; indirect
+Gate2/Down2 commands extend the shared launch ABI at byte offsets 60/72.
+Pack the <=4 and <=2 prefix counts into two halves of the existing expert-sized
+SLM array; expert count is bounded by 512, so the counts cannot carry between
+halves. Short projections initialize unused A rows in registers. Tight input
+gathering and Gate handoff packing omit the unused global padding rows.
+ANV still emits native M8 DPAS: do not claim a smaller native matrix operation
+or proportionally less XMX arithmetic from the M2 result specialization.
+
+Retain SIMD8 for production. The remapped SIMD16 experiment has zero
+spills/fills but exceeds the repository's 64-live-register budget in its
+integrated Gate fallback (up to 71 registers). Keep its source, SPIR-V and
+diagnostics in `build/moe-prefill-opt/experiments/simd16` and `logs/inline3.log`.
+This is a resource rejection, not a measured SIMD16 throughput verdict.
+
+Validation requires Release configure/build and the full CTest suite, exact
+original/inline Gate and Down fallback regression checks on both weight
+formats, tight-gather padding/replay tests, and real-weight byte comparisons
+for Block 0 plus Q8_0 Blocks 20..23 at active batches 64 and 8. Include forced
+nonrepresentable inputs and naturally occurring Down fallbacks. Compare all
+visible logits and greedy IDs on QA200 and stress570 using frozen baseline
+and candidate binaries. Keep correctness captures free of timing loops.
+
+After the GPU window is authorized, use the existing
+`scripts/compare_model_fusion.sh` Xe-Forge adapter with identical prompts,
+`--expert-prefill --measure-prefill --max-tokens 1`, reversing arm order for
+confirmation. Retain all observations, including ties and regressions.
+Separately capture a fresh instrumented QA200 `mode=prefill` diagram, one
+discarded warmup and two retained samples, for both arms. Verify removed
+fallback shader registrations, M2/M4/M8 grids, zero spills/fills, reduced
+combined short-projection time and reduced `gpu_pass_ms`. Performance
+acceptance and the final Mermaid export remain pending the authorized runs;
+do not infer a speedup from launch counts or compiler resource statistics.
+
+The user subsequently limits performance work to one E2E benchmark because
+full-model runs destabilize the machine. Run the frozen candidate once on
+QA200 with `--expert-prefill --max-tokens 1 --trace-token-ids`, without warmup,
+speculation, profiling or an A/B adapter. That cold run exits successfully:
+200 prompt tokens, prefill 8.016 tok/s (approximately 24.95 seconds), load
+26,727.243 ms, total process wall 52.372 seconds. Its one generated token,
+74855, matches the reference. There are zero decode steps; decode throughput
+is not measured. This single observation establishes no speedup and is not
+comparable to the earlier warm instrumented captures. Do not start further
+benchmarks or Mermaid captures without a new user request. Raw evidence:
+`build/moe-prefill-opt/single-e2e-{command,result}.json` and
+`logs/single-e2e.{stdout,log}`. The candidate executable SHA256 is
+4933fc1b2d87881ae225926cebf84830ab9287da52be4b262dc7253bbe84706c.
+
+Correctness validation: the clean Release build passes all 60 CTest gates
+(230.10 seconds). Real-weight Block 0 and Q8_0 Blocks 20..23 match the original
+outputs and routing bytes exactly in all 1,658,880 output floats across
+active batches 64/8 and ordinary/nonrepresentable inputs. QA200 prefill plus
+two following decode steps match all 600,174 visible logits and greedy IDs.
+Projection diagnostics report SIMD8, 44..57 live registers, zero SLM and zero
+spills/fills. The final focused MoE checks also pass in approximately 0.5 s.
+Discard the earlier empty-executable CTest invocation; `logs/ctest-clean.log`
+is the full valid run. The user requests local integration with the single
+cold E2E observation retained and the broader performance/capture work deferred.

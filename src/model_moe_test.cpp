@@ -411,14 +411,20 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false) {
   test_ok(weights.record(batch, peer_input, peer_output, peer, &step));
   test_ok(batch.run());
   const auto* graph = test_value(batch.recorded_graph());
+  for (const auto& d : graph->dispatches)
+    test_require(d.shader!="inkling_moe_fallback" && d.shader!="inkling_moe_gate_pack" &&
+        d.shader!="inkling_moe_fallback_down_pack" && d.shader!="inkling_moe_down",
+        "gathered prefill must handle inexact rows within its projection dispatches");
   for (const auto& d : graph->dispatches) {
-    if (!d.shader.starts_with("inkling_moe_prefill8_") && !d.shader.starts_with("inkling_moe_prefill4_")) continue;
+    if (!d.shader.starts_with("inkling_moe_prefill8_") && !d.shader.starts_with("inkling_moe_prefill4_") &&
+        !d.shader.starts_with("inkling_moe_prefill2_")) continue;
     const bool short_jobs=d.shader.starts_with("inkling_moe_prefill4_");
+    const bool tiny_jobs=d.shader.starts_with("inkling_moe_prefill2_");
     const bool gate_job=d.shader.find("gate")!=std::string::npos;
-    const uint32_t index=gate_job ? (short_jobs ? INKLING_MOE_LAUNCH_GATE4 : INKLING_MOE_LAUNCH_GATE8)
-        : (short_jobs ? INKLING_MOE_LAUNCH_DOWN4 : INKLING_MOE_LAUNCH_DOWN8);
+    const uint32_t index=gate_job ? (tiny_jobs ? INKLING_MOE_LAUNCH_GATE2 : short_jobs ? INKLING_MOE_LAUNCH_GATE4 : INKLING_MOE_LAUNCH_GATE8)
+        : (tiny_jobs ? INKLING_MOE_LAUNCH_DOWN2 : short_jobs ? INKLING_MOE_LAUNCH_DOWN4 : INKLING_MOE_LAUNCH_DOWN8);
     test_require(d.indirect_buffer && d.indirect_offset==index*sizeof(VkDispatchIndirectCommand),
-                 "M4 and M8 must use separate indirect job counts");
+                 "M2, M4 and M8 must use separate indirect job counts");
   }
   std::vector<uint32_t> component_buffers;
   for (const auto& d : graph->dispatches)
@@ -439,7 +445,8 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false) {
       "expert layers allocated separate FP32 intermediates");
   for (const auto* shader : {(q8 ? "inkling_moe_prefill8_gate_q8_pack" : "inkling_moe_prefill8_gate_pack"), (q8 ? "inkling_moe_prefill8_down_q8_pack" : "inkling_moe_prefill8_down_pack"),
                              (q8 ? "inkling_moe_prefill4_gate_q8_pack" : "inkling_moe_prefill4_gate_pack"), (q8 ? "inkling_moe_prefill4_down_q8_pack" : "inkling_moe_prefill4_down_pack"),
-                             "inkling_moe_gate_pack",
+                             (q8 ? "inkling_moe_prefill2_gate_q8_pack" : "inkling_moe_prefill2_gate_pack"),
+                             (q8 ? "inkling_moe_prefill2_down_q8_pack" : "inkling_moe_prefill2_down_pack"),
                              "inkling_moe_gather_pack"})
     test_require(std::ranges::any_of(graph->dispatches,[&](const auto& d) { return d.shader == shader; }),
                  "expert prefill bypassed the full eight-token gathered path");
@@ -502,6 +509,8 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
   bool valid = true;
   for (const auto* shader : {"inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
                             "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down",
+                            "inkling_moe_prefill2_gate_pack", "inkling_moe_prefill2_down_pack",
+                            "inkling_moe_prefill2_gate_q8_pack", "inkling_moe_prefill2_down_q8_pack",
                             "inkling_moe_prefill8_gate_pack", "inkling_moe_prefill4_gate_pack",
                             "inkling_moe_prefill8_down_pack", "inkling_moe_prefill4_down_pack",
                             "inkling_moe_prefill8_gate_q8_pack", "inkling_moe_prefill4_gate_q8_pack",

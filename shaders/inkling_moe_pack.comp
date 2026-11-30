@@ -13,7 +13,7 @@ layout(std430, binding = 2) writeonly buffer Flags { uint invalid[]; };
 layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 #ifdef INKLING_MOE_GATHER_PACK
 // Uses the shared host SpecIds from specialization_ids.hpp via vk_pipeline.cpp.
-layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint INPUT_BY_TOKEN = 0u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint PACK_MODE = 0u;
 layout(std430, binding = 7) readonly buffer Compact { uint count; uint jobs[]; } compact;
 #endif
 // Reserve partials for the minimum supported width; reduce only active subgroups.
@@ -40,6 +40,9 @@ void main() {
     uint base = job * (2u + INKLING_PREFILL_BATCH);
     bool present = within < compact.jobs[base + 1u];
     if (!present) {
+        // Short fused projections synthesize their unused A rows in registers.
+        // These canonical padding rows are never read, even after graph replay.
+        if ((PACK_MODE & INKLING_MOE_PACK_TIGHT_ROWS)!=0u && compact.jobs[base+1u]<=4u) return;
         // Matrix loads need finite padding, without FP16 splitting or a
         // flag reduction for these rows.
         for (uint i = gl_LocalInvocationID.x; i < WIDTH / 2u; i += gl_WorkGroupSize.x) {
@@ -51,7 +54,7 @@ void main() {
         return;
     }
     uint slot = present ? compact.jobs[base + 2u + within] : 0u;
-    uint input_row = INPUT_BY_TOKEN != 0u ? slot >> 16u : slot & 65535u;
+    uint input_row = (PACK_MODE & INKLING_MOE_PACK_BY_TOKEN) != 0u ? slot >> 16u : slot & 65535u;
 #else
     uint rows_per_token = plane / ((WIDTH / 2u) * BATCH_M);
     if (row >= rows_per_token * min(step.y, BATCH_M)) return;
