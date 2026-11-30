@@ -26,7 +26,10 @@ std::string chat_footer(const ChatReply& reply, bool dim) {
   text << std::fixed << std::setprecision(1)
        << "[prefill: " << rate(reply.stats.prefill_tokens, reply.stats.prefill_seconds)
        << " tok/s | decode: " << rate(reply.stats.decode_tokens, reply.stats.decode_seconds)
-       << " tok/s | ctx: " << reply.position << '/' << reply.context << ']';
+       << " tok/s | ctx: " << reply.position << '/' << reply.context;
+  if (reply.accepted_per_round)
+    text << std::setprecision(2) << " | mtp: " << *reply.accepted_per_round << " accepted/round";
+  text << ']';
   return dim ? "\x1b[2m" + text.str() + "\x1b[0m" : text.str();
 }
 

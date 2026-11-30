@@ -1,4 +1,5 @@
 #include "model_chat.hpp"
+#include "mtp_bench.hpp"
 #include "model_hotspots.hpp"
 #include "model_cli.hpp"
 #include "non_moe_gpu.hpp"
@@ -118,6 +119,10 @@ Result<int> run_impl(int argc, char** argv) {
           return std::string_view(arg) == "--profile-hotspots";
         }))
       return zero::run_model_hotspots_cli(argc, argv);
+    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
+          return std::string_view(arg) == "--bench-mtp";
+        }))
+      return zero::run_mtp_bench_cli(argc, argv);
     if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
           return std::string_view(arg) == "--chat";
         }))

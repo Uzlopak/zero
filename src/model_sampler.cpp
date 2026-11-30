@@ -33,14 +33,23 @@ Result<GpuSampler> GpuSampler::create(VkDeviceContext& ctx, uint32_t vocab) {
 }
 
 Status GpuSampler::record(KernelBatch& batch, const Buffer& logits, const Buffer& params,
-                          const Buffer& output) const {
-  if (logits.size() < size_t(vocab_) * sizeof(float) || params.size() < sizeof(SampleParams) ||
-      output.size() < sizeof(int32_t))
+                          const Buffer& output, GpuSampleRow where) const {
+  const uint64_t row = where.row, stride = where.stride ? where.stride : vocab_;
+  if (row >= INKLING_EXPERT_PREFILL_BATCH || (row && stride < vocab_) ||
+      logits.size() < (row * stride + vocab_) * sizeof(float) ||
+      params.size() < (row + 1) * sizeof(SampleParams) || output.size() < (row + 1) * sizeof(int32_t) ||
+      (where.argmax && where.argmax->size() < (row + 1) * sizeof(int32_t)))
     return failure("invalid sampling buffers");
-  const auto spec = [&](Pass pass) { return PipelineSpec{1, vocab_, 1, 1, uint32_t(pass)}; };
+  const auto spec = [&](Pass pass) {
+    return PipelineSpec{where.row + 1, vocab_, uint32_t(stride), where.argmax ? 2u : 1u, uint32_t(pass)};
+  };
   const std::array<uint32_t, 3> each{chunks(vocab_), 1, 1}, once{1, 1, 1};
-  ZERO_CHECK(batch.add("sample init", "inkling_sample", spec(Pass::initialize), once,
-      {{0, logits}, {1, state_, true}, {3, params}}));
+  if (where.argmax)
+    ZERO_CHECK(batch.add("sample init", "inkling_sample", spec(Pass::initialize), once,
+        {{0, logits}, {1, state_, true}, {3, params}, {5, *where.argmax}}));
+  else
+    ZERO_CHECK(batch.add("sample init", "inkling_sample", spec(Pass::initialize), once,
+        {{0, logits}, {1, state_, true}, {3, params}}));
   for (uint32_t pass = 0; pass < kNarrowPasses; ++pass) {
     ZERO_CHECK(batch.add("sample histogram", "inkling_sample", spec(Pass::histogram), each,
         {{0, logits}, {1, state_}, {2, partials_, true}, {3, params}}));

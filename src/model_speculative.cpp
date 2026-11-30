@@ -98,6 +98,29 @@ Result<SpeculativeRound> speculate(ModelRunner& runner, uint32_t pending, uint32
   return result;
 }
 
+Result<std::vector<int32_t>> verify_selected(ModelRunner& runner, uint32_t pending,
+    std::span<const uint32_t> proposals, size_t vocab) {
+  if (proposals.size() >= INKLING_PREFILL_BATCH) return failure("Too many speculative candidates");
+  std::array<uint32_t, INKLING_PREFILL_BATCH> inputs{pending};
+  std::ranges::copy(proposals, inputs.begin() + 1);
+  const auto count = proposals.size() + 1;
+  if (count == 1) {
+    ZERO_CHECK(runner.forward(pending));
+  } else {
+    ZERO_CHECK(runner.verify(std::span(inputs).first(count)));
+  }
+  const auto rows = runner.greedy_tokens(vocab);
+  if (rows.size() != count) return failure("the GPU selected no token", ErrorCode::validation);
+  std::vector<int32_t> selected;
+  selected.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    if (rows[i] < 0) return failure("Invalid or empty model logits", ErrorCode::validation);
+    selected.push_back(rows[i]);
+    if (i + 1 == count || uint32_t(rows[i]) != inputs[i + 1]) break;
+  }
+  return selected;
+}
+
 Result<SpeculativeRound> verify_ngram(ModelRunner& runner, uint32_t pending, std::span<const uint32_t> proposals,
                               size_t vocab, std::optional<double> top_p, std::mt19937_64& rng) {
   if (proposals.size() >= INKLING_PREFILL_BATCH) return failure("Too many speculative candidates");

@@ -26,6 +26,10 @@ struct ChatControls {
   uint32_t end_message, end_sampling;  // close an answer inside the history
   std::function<bool(int32_t)> is_stop;
   std::function<Result<int32_t>(std::span<const float>)> sample;
+  // Optional multi-token step: feeds `token`, which belongs at the runner's
+  // position, with up to limit - 1 drafted tokens, and returns the selection
+  // after every accepted input. The turn rewinds to the tokens it keeps.
+  std::function<Result<std::vector<int32_t>>(uint32_t token, uint32_t limit)> advance;
 };
 
 // Token-level turns on one runner. Its caches hold every token fed so far. The
@@ -45,6 +49,10 @@ class ChatTurns {
  private:
   [[nodiscard]] Status generate(std::span<const float> logits, uint32_t previous, uint32_t max_tokens,
                                const std::function<Status(int32_t)>& emit, ChatTurnStats& stats);
+  // The selections that follow `token`: one, or more with controls_.advance.
+  [[nodiscard]] Result<std::vector<int32_t>> step(uint32_t token, uint32_t limit);
+  // Drops rows the runner fed beyond `position`.
+  [[nodiscard]] Status keep(uint32_t position);
   ModelRunner& runner_;
   const uint32_t context_;
   ChatControls controls_;
@@ -57,12 +65,14 @@ struct ChatOptions {
   std::optional<std::string> system;
   double temperature = 0.7, top_p = 0.9;
   uint32_t seed = 0, max_tokens = 256;
+  std::optional<std::string> mtp;  // DSpark speculator weights
 };
 [[nodiscard]] Result<ChatOptions> parse_chat_options(int argc, const char* const* argv);
 
 struct ChatReply {
   ChatTurnStats stats;
   uint32_t position = 0, context = 0;
+  std::optional<double> accepted_per_round;  // accepted drafts, when speculating
 };
 using ChatStream = std::function<Status(std::string_view)>;
 struct ChatBackend {

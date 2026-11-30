@@ -1,0 +1,123 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+
+#include "specialization_ids.hpp"
+#include "greedy_reduce.glsl"
+
+// One greedy step of the recurrent (rnn_hidden) Markov head. RECUR advances the
+// state from the previous token; SCORE adds the folded head F * latent to the
+// step's base logits and takes partial maxima; PICK merges them.
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint STEP = 1u;               // block row 1..7
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint RANK = 256u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint STRIDE = 201024u; // logits per row
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint VISIBLE = 201024u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
+// Matches MtpMarkov in mtp_gpu.hpp.
+const uint RECUR = 0u, SCORE = 1u, PICK = 2u;
+const uint CHUNK = 1024u;
+const uint GROUPS = (VISIBLE + CHUNK - 1u) / CHUNK;
+const uint SPARSE = 2u * RANK;                       // [state, previous embedding]
+
+layout(std430, binding = 0) readonly buffer Context { float context[]; };  // [row][3 RANK]
+layout(std430, binding = 1) readonly buffer Sparse { vec4 sparse_weight[]; }; // [3 RANK][2 RANK]
+layout(std430, binding = 2) readonly buffer Bias { float bias[]; };
+// [vocab][RANK] FP16 values times INKLING_MTP_WEIGHT_SCALE (mtp_scaled_half).
+layout(std430, binding = 3) readonly buffer Embedding { f16vec4 previous[]; };
+layout(std430, binding = 4) readonly buffer StateIn { float state_in[]; };
+layout(std430, binding = 5) writeonly buffer StateOut { float state_out[]; };
+layout(std430, binding = 6) buffer Latent { float latent[]; };
+// Drafted tokens of this block; step i writes drafts[i - 1].
+layout(std430, binding = 7) buffer Drafts { int drafts[]; };
+layout(std430, binding = 8) readonly buffer Base { float base_logits[]; };  // [row][STRIDE]
+layout(std430, binding = 9) readonly buffer Folded { f16vec4 folded[]; };   // [STRIDE][RANK]
+layout(std430, binding = 11) buffer Partials { uvec2 partials[]; };
+// Mirrors MtpParams in mtp_gpu.hpp.
+layout(std430, binding = 10) readonly buffer Params { uint past, count, f_row, anchor; } params;
+
+shared vec4 recurrent_input[MODE == RECUR ? SPARSE / 4u : 1u];
+shared vec4 latent_quads[MODE == SCORE ? RANK / 4u : 1u];
+shared uvec2 subgroup_best[8];
+
+void recur() {
+    uint lane = gl_LocalInvocationIndex;
+    uint token = STEP == 1u ? params.anchor : uint(drafts[STEP - 2u]);
+    // A rejected previous step leaves -1; read row 0 and stay in bounds.
+    if (token >= STRIDE) token = 0u;
+    for (uint i = lane; i < SPARSE / 4u; i += gl_WorkGroupSize.x) {
+        vec4 v;
+        if (i < RANK / 4u) {
+            uint at = i * 4u;
+            v = STEP == 1u ? vec4(0.0) : vec4(state_in[at], state_in[at + 1u], state_in[at + 2u], state_in[at + 3u]);
+        } else {
+            v = vec4(previous[token * (RANK / 4u) + i - RANK / 4u]) * (1.0 / float(INKLING_MTP_WEIGHT_SCALE));
+        }
+        recurrent_input[i] = v;
+    }
+    barrier();
+    uint r = gl_GlobalInvocationID.x;
+    if (r >= RANK) return;
+    float raw[3];
+    for (uint part = 0u; part < 3u; ++part) {
+        uint row = part * RANK + r;
+        float sum = context[STEP * 3u * RANK + row] + bias[row];
+        [[dont_unroll]] for (uint i = 0u; i < SPARSE / 4u; ++i)
+            sum += dot(sparse_weight[row * (SPARSE / 4u) + i], recurrent_input[i]);
+        raw[part] = sum;
+    }
+    float gate = 1.0 / (1.0 + exp(-raw[0]));
+    float old = STEP == 1u ? 0.0 : state_in[r];
+    state_out[r] = gate * old + (1.0 - gate) * tanh(raw[1]);
+    latent[r] = tanh(raw[2]);
+}
+
+void score() {
+    uint lane = gl_LocalInvocationIndex;
+    for (uint i = lane; i < RANK / 4u; i += gl_WorkGroupSize.x)
+        latent_quads[i] = vec4(latent[i * 4u], latent[i * 4u + 1u], latent[i * 4u + 2u], latent[i * 4u + 3u]);
+    barrier();
+    uint first = gl_WorkGroupID.x * CHUNK, end = min(first + CHUNK, VISIBLE);
+    uvec2 best = EMPTY;
+    uint best_key = score_key(EMPTY.y);
+    [[dont_unroll]] for (uint id = first + lane; id < end; id += gl_WorkGroupSize.x) {
+        float sum = base_logits[STEP * STRIDE + id];
+        [[dont_unroll]] for (uint i = 0u; i < RANK / 4u; ++i)
+            sum += dot(vec4(folded[id * (RANK / 4u) + i]), latent_quads[i]);
+        consider(best, best_key, logit_candidate(id, floatBitsToUint(sum)));
+    }
+    best = reduce_subgroup(best);
+    if (subgroupElect()) subgroup_best[gl_SubgroupID] = best;
+    barrier();
+    if (lane != 0u) return;
+    best = EMPTY;
+    best_key = score_key(EMPTY.y);
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) consider(best, best_key, subgroup_best[s]);
+    partials[gl_WorkGroupID.x] = best;
+}
+
+void pick() {
+    uint lane = gl_LocalInvocationIndex;
+    uvec2 best = EMPTY;
+    uint best_key = score_key(EMPTY.y);
+    [[dont_unroll]] for (uint i = lane; i < GROUPS; i += gl_WorkGroupSize.x)
+        consider(best, best_key, partials[i]);
+    best = reduce_subgroup(best);
+    if (subgroupElect()) subgroup_best[gl_SubgroupID] = best;
+    barrier();
+    if (lane != 0u) return;
+    best = EMPTY;
+    best_key = score_key(EMPTY.y);
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) consider(best, best_key, subgroup_best[s]);
+    drafts[STEP - 1u] = best.x == NO_TOKEN ? -1 : int(best.x);
+}
+
+void main() {
+    if (MODE == RECUR) recur();
+    else if (MODE == SCORE) score();
+    else pick();
+}

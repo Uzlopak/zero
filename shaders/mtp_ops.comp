@@ -1,0 +1,129 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+
+#include "specialization_ids.hpp"
+
+// Row-wise vector work of the DSpark drafter. Normalizing modes use one
+// workgroup per row; SwiGLU uses a (columns, rows) grid.
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint H = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 9216u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint BLOCK = 8u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
+// Matches MtpOp in mtp_gpu.hpp.
+const uint MIX = 0u, INPUT = 1u, ADD_NORM = 2u, FINAL = 3u, SWIGLU = 4u, FOLD = 5u, SPLIT = 6u;
+const float HALF_MAX = 65504.0;
+// FP16 activations are stored as a row of high halves followed by a row of low
+// halves scaled by INKLING_MTP_LOW_SCALE; mtp_dense.comp adds them back.
+
+// MIX reads four target taps; the other modes reuse the slots.
+layout(std430, binding = 0) readonly buffer Tap0 { float a0[]; };  // taps, embedding, addend or gate/up
+layout(std430, binding = 1) readonly buffer Tap1 { float a1[]; };  // taps, mask or head bias
+layout(std430, binding = 2) readonly buffer Tap2 { float a2[]; };
+layout(std430, binding = 3) readonly buffer Tap3 { float a3[]; };
+layout(std430, binding = 4) readonly buffer Alpha { float alpha[]; };
+// H norm weights followed by the RMS epsilon.
+layout(std430, binding = 5) readonly buffer Norm { float weight[]; };
+layout(std430, binding = 6) buffer Residual { float residual[]; };
+layout(std430, binding = 7) writeonly buffer Half { float16_t out16[]; };
+layout(std430, binding = 8) writeonly buffer Hidden { float hidden_out[]; };
+layout(std430, binding = 9) writeonly buffer HeadInput { float head_input[]; };
+// The Markov head's context: the mixed features of the last committed position.
+layout(std430, binding = 11) readonly buffer MarkovContext { float16_t f_rows[]; };
+// Mirrors MtpParams in mtp_gpu.hpp.
+layout(std430, binding = 10) readonly buffer Params { uint past, count, f_row, anchor; } params;
+
+shared float values[MODE == SWIGLU || MODE == SPLIT ? 1u : H];
+shared float subgroup_squares[8];
+
+void split(uint at, uint low_offset, float v) {
+    float bounded = clamp(v, -HALF_MAX, HALF_MAX);
+    // Round to FP16's ten mantissa bits (ties to even) with integer operations.
+    // The compiler folds a float16 round trip, even a precise one, which would
+    // leave the low half empty.
+    uint bits = floatBitsToUint(bounded);
+    float high = uintBitsToFloat((bits + 0x0fffu + ((bits >> 13u) & 1u)) & 0xffffe000u);
+    out16[at] = float16_t(high);
+    out16[at + low_offset] = float16_t((bounded - high) * float(INKLING_MTP_LOW_SCALE));
+}
+
+float produce(uint row, uint i) {
+    uint at = row * H + i;
+    if (MODE == MIX)
+        return alpha[0] * a0[at] + alpha[1] * a1[at] + alpha[2] * a2[at] + alpha[3] * a3[at];
+    if (MODE == INPUT) {
+        // Row 0 is the anchor's target embedding; every other row is the mask.
+        float v = row == 0u ? a0[i] : a1[i];
+        residual[at] = v;
+        return v;
+    }
+    float v = residual[at] + a0[at];
+    residual[at] = v;
+    return v;
+}
+
+void normalize_row() {
+    uint row = gl_WorkGroupID.x, lane = gl_LocalInvocationIndex;
+    float squares = 0.0;
+    [[dont_unroll]] for (uint i = lane; i < H; i += gl_WorkGroupSize.x) {
+        float v = produce(row, i);
+        values[i] = v;
+        squares += v * v;
+    }
+    subgroup_squares[gl_SubgroupID] = subgroupAdd(squares);
+    barrier();
+    float total = 0.0;
+    [[dont_unroll]] for (uint s = 0u; s < gl_NumSubgroups; ++s) total += subgroup_squares[s];
+    float inverse = inversesqrt(total / float(H) + weight[H]);
+    [[dont_unroll]] for (uint i = lane; i < H; i += gl_WorkGroupSize.x) {
+        float v = values[i] * inverse * weight[i];
+        if (MODE == FINAL) {
+            hidden_out[row * H + i] = v;
+            head_input[row * H + i] = v + a1[i];
+            // The Markov context row [hidden; f_rnn] feeds the next projection.
+            uint at = row * 4u * H + i, source = params.f_row * 2u * H + i;
+            split(at, 2u * H, v);
+            out16[at + H] = f_rows[source];
+            out16[at + 3u * H] = f_rows[source + H];
+        } else {
+            split(row * 2u * H + i, H, v);
+        }
+    }
+}
+
+void swiglu() {
+    uint row = gl_WorkGroupID.y;
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= INTERMEDIATE) return;
+    uint base = row * 2u * INTERMEDIATE;
+    float gate = a0[base + i], up = a0[base + INTERMEDIATE + i];
+    split(row * 2u * INTERMEDIATE + i, INTERMEDIATE, gate / (1.0 + exp(-gate)) * up);
+}
+
+// Stores FP32 rows of INTERMEDIATE values as split FP16 rows.
+void split_rows() {
+    uint row = gl_WorkGroupID.y;
+    uint i = gl_GlobalInvocationID.x;
+    if (i < INTERMEDIATE) split(row * 2u * INTERMEDIATE + i, INTERMEDIATE, a0[row * INTERMEDIATE + i]);
+}
+
+// Transposes eight rows of head scores into columns params.past.. of the folded
+// [vocab][rank] matrix. INTERMEDIATE is the vocabulary, H the rank.
+void fold_columns() {
+    uint token = gl_GlobalInvocationID.x;
+    if (token >= INTERMEDIATE) return;
+    for (uint row = 0u; row < 8u; ++row)
+        out16[token * H + params.past + row] = float16_t(clamp(a0[row * INTERMEDIATE + token], -HALF_MAX, HALF_MAX));
+}
+
+void main() {
+    if (MODE == SWIGLU) swiglu();
+    else if (MODE == FOLD) fold_columns();
+    else if (MODE == SPLIT) split_rows();
+    else normalize_row();
+}

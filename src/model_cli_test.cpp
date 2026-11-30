@@ -216,7 +216,32 @@ void test_kernel_totals() {
 }
 }
 
+// Option errors exit 2 before any model file is opened.
+void test_speculator_options() {
+  const auto run = [](std::vector<std::string> arguments) {
+    arguments.insert(arguments.begin(), "megakernel_bench");
+    std::vector<char*> argv;
+    for (auto& argument : arguments) argv.push_back(argument.data());
+    return run_model_cli(int(argv.size()), argv.data());
+  };
+  const std::vector<std::string> base{"--gguf", "/zero-absent.gguf", "--prompt", "x", "--max-tokens", "4"};
+  for (const std::vector<std::string>& extra : std::vector<std::vector<std::string>>{
+           {"--mtp"}, {"--mtp", ""}, {"--mtp", "w", "--mtp", "w"}, {"--mtp", "w", "--ngram-draft"},
+           {"--no-speculative", "--mtp", "w"}, {"--mtp", "w", "--top-p", "0.5"},
+           {"--mtp", "w", "--expert-prefill"}, {"--mtp", "w", "--draft-tokens", "8"},
+           {"--mtp", "w", "--draft-tokens", "0"}}) {
+    auto arguments = base;
+    arguments.insert(arguments.end(), extra.begin(), extra.end());
+    test_require(run(arguments) == 2, "invalid speculator options accepted: " + extra.back());
+  }
+  // A valid combination gets as far as opening the absent model.
+  auto valid = base;
+  valid.insert(valid.end(), {"--mtp", "/zero-absent.safetensors", "--draft-tokens", "7"});
+  test_require(run(valid) == 1, "valid speculator options rejected");
+}
+
 bool run_model_cli_tests() {
+  test_speculator_options();
   test_kernel_totals();
   test_chat();
   test_stream();

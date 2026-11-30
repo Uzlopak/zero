@@ -1,0 +1,67 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+#include "specialization_ids.hpp"
+
+// One head of one row per workgroup. Input rows hold Q heads (block mode only),
+// then K heads, then V heads. Q and K are RMS-normed and rotated for their
+// target position; K and V land in that position's slot of the draft cache.
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint Q_HEADS = 24u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint KV_HEADS = 8u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint CAPACITY = 1032u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint CONTEXT = 0u;
+const uint D = 128u, HALF = D / 2u;
+const uint QUERIES = CONTEXT != 0u ? 0u : Q_HEADS;
+const uint WIDTH = (QUERIES + 2u * KV_HEADS) * D;
+const uint KV_WIDTH = KV_HEADS * D;
+
+layout(std430, binding = 0) readonly buffer Input { float x[]; };
+// D norm weights followed by the RMS epsilon.
+layout(std430, binding = 1) readonly buffer QueryNorm { float q_weight[]; };
+layout(std430, binding = 2) readonly buffer KeyNorm { float k_weight[]; };
+// [position][cos 0..63 | sin 0..63].
+layout(std430, binding = 3) readonly buffer Rope { float rope[]; };
+layout(std430, binding = 4) writeonly buffer Queries { float queries[]; };
+layout(std430, binding = 5) writeonly buffer Keys { float keys[]; };
+layout(std430, binding = 6) writeonly buffer Values { float values[]; };
+// The first two words of ModelStep and of MtpParams.
+layout(std430, binding = 10) readonly buffer Params { uint past, count; } params;
+
+shared float subgroup_squares[8];
+
+void main() {
+    uint head = gl_WorkGroupID.x, row = gl_WorkGroupID.y, lane = gl_LocalInvocationIndex;
+    if (row >= params.count) return;
+    uint position = params.past + row, base = row * WIDTH + head * D;
+    uint slot = (position % CAPACITY) * KV_WIDTH;
+    if (head >= QUERIES + KV_HEADS) {
+        values[slot + (head - QUERIES - KV_HEADS) * D + lane] = x[base + lane];
+        return;
+    }
+    bool query = head < QUERIES;
+    float v = x[base + lane];
+    subgroup_squares[gl_SubgroupID] = subgroupAdd(v * v);
+    barrier();
+    if (lane >= HALF) return;
+    float total = 0.0;
+    for (uint s = 0u; s < 8u; ++s) total += subgroup_squares[s];
+    float epsilon = query ? q_weight[D] : k_weight[D];
+    float inverse = inversesqrt(total / float(D) + epsilon);
+    float w0 = query ? q_weight[lane] : k_weight[lane];
+    float w1 = query ? q_weight[lane + HALF] : k_weight[lane + HALF];
+    float a = v * inverse * w0, b = x[base + lane + HALF] * inverse * w1;
+    float cosine = rope[position * D + lane], sine = rope[position * D + HALF + lane];
+    float first = a * cosine - b * sine, second = b * cosine + a * sine;
+    if (query) {
+        uint out_base = row * QUERIES * D + head * D;
+        queries[out_base + lane] = first;
+        queries[out_base + HALF + lane] = second;
+    } else {
+        uint out_base = slot + (head - QUERIES) * D;
+        keys[out_base + lane] = first;
+        keys[out_base + HALF + lane] = second;
+    }
+}

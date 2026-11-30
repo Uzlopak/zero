@@ -2,6 +2,7 @@
 
 #include "gguf.hpp"
 #include "model_ngram.hpp"
+#include "mtp_model.hpp"
 #include "model_runner.hpp"
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
@@ -235,7 +236,7 @@ using Clock = std::chrono::steady_clock;
 using Seconds = std::chrono::duration<double>;
 using Milliseconds = std::chrono::duration<double, std::milli>;
 
-enum class Drafter { none, model, ngram, early_exit };
+enum class Drafter { none, model, ngram, early_exit, mtp };
 
 struct Options {
   std::string gguf;
@@ -248,6 +249,7 @@ struct Options {
   bool trace_ids = false;
   bool profile_e2e = false;
   bool expert_prefill = false;
+  std::string mtp;  // DSpark speculator weights
 };
 
 Result<Options> parse_options(int argc, char** argv) {
@@ -256,6 +258,7 @@ Result<Options> parse_options(int argc, char** argv) {
   bool trace_ids = false;
   bool profile_e2e = false;
   bool expert_prefill = false;
+  std::string_view speculator;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--trace-token-ids") {
@@ -271,6 +274,13 @@ Result<Options> parse_options(int argc, char** argv) {
     if (flag == "--expert-prefill") {
       if (expert_prefill) return failure("duplicate --expert-prefill");
       expert_prefill = true;
+      continue;
+    }
+    if (flag == "--mtp") {
+      if (drafter) return failure("select only one decoding mode");
+      if (i == argc - 1 || !*argv[i + 1]) return failure("--mtp needs a SafeTensors file");
+      speculator = argv[++i];
+      drafter = Drafter::mtp;
       continue;
     }
     if (flag == "--speculative" || flag == "--ngram-draft" ||
@@ -309,10 +319,16 @@ Result<Options> parse_options(int argc, char** argv) {
   options.trace_ids = trace_ids;
   options.profile_e2e = profile_e2e;
   options.expert_prefill = expert_prefill;
+  options.mtp = speculator;
+  if (options.drafter == Drafter::mtp && options.top_p)
+    return failure("--mtp with --prompt decodes greedily; sample with --chat");
+  if (options.drafter == Drafter::mtp && options.expert_prefill)
+    return failure("--mtp does not combine with --expert-prefill");
   if (draft && options.drafter == Drafter::none)
     return failure("--draft-tokens requires a draft mode");
   if (options.drafter != Drafter::none) {
-    const auto default_count = options.drafter == Drafter::model ? 5u : 3u;
+    const auto default_count = options.drafter == Drafter::model ? 5u
+                             : options.drafter == Drafter::mtp ? INKLING_PREFILL_BATCH - 1u : 3u;
     options.draft_tokens = default_count;
     if (draft) {
       ZERO_ASSIGN(count, parse_number<uint32_t>(*draft, "--draft-tokens"));
@@ -401,14 +417,24 @@ Result<int> generate(const Options& options) {
   const bool ngram = options.drafter == Drafter::ngram;
   const bool early_exit = options.drafter == Drafter::early_exit;
   const bool model_draft = options.drafter == Drafter::model || early_exit;
-  const auto speculation = ngram && !options.top_p ? Speculation::ngram
+  const bool mtp = options.drafter == Drafter::mtp;
+  std::optional<MtpModel> speculator;
+  if (mtp) {
+    ZERO_ASSIGN(weights, MtpModel::open(options.mtp));
+    if (!weights.has_config_file())
+      std::cerr << "mtp: no config.json beside the weights; using the released mtp_config\n";
+    speculator.emplace(std::move(weights));
+  }
+  const auto speculation = mtp ? Speculation::mtp
+                         : ngram && !options.top_p ? Speculation::ngram
                          : !model_draft ? Speculation::disabled
                          : options.top_p ? Speculation::scalar : Speculation::batched;
-  const auto width = options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
+  const auto width = !mtp && options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
                    ? INKLING_SMALL_VERIFY_BATCH : INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner, ModelRunner::create(file, static_cast<uint32_t>(positions), speculation, width,
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
-                     options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill));
+                     options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill,
+                     std::nullopt, speculator ? &*speculator : nullptr));
   runner.enable_profile(options.profile_e2e);
   if (options.draft_tokens) ZERO_CHECK(runner.warmup(prompt_ids.front()));
   const auto prefill_start = Clock::now();
@@ -446,6 +472,7 @@ Result<int> generate(const Options& options) {
   uint32_t generated = 0;
   size_t decode_steps = 0, rounds = 0, proposed = 0, accepted = 0, matches = 0;
   std::array<size_t, 4> accepted_hist{};
+  std::array<size_t, INKLING_PREFILL_BATCH> draft_hist{};
   double draft_ms = 0, verify_ms = 0, matched_verify_ms = 0;
   Seconds decode_time{};
   std::vector<double> decode_gpu_ms;
@@ -478,6 +505,17 @@ Result<int> generate(const Options& options) {
     if (options.draft_tokens) {
       const auto k = std::min(options.draft_tokens, options.max_tokens - generated - 1);
       ZERO_ASSIGN(round, ([&]() -> Result<SpeculativeRound> {
+        if (mtp) {
+          std::vector<uint32_t> proposals;
+          if (k) {
+            ZERO_ASSIGN(drafted, runner.mtp_draft(token));
+            proposals.assign(drafted.begin(), drafted.begin() + k);
+          }
+          const double drafting = Milliseconds(Clock::now() - start).count();
+          ZERO_ASSIGN(verified, verify_ngram(runner, token, proposals, tokenizer.size(), std::nullopt, rng));
+          verified.draft_ms = drafting;
+          return verified;
+        }
         if (!ngram) return speculate(runner, token, k, tokenizer.size(), options.top_p, rng);
         const auto proposals = history.propose(k);
         draft_ms += Milliseconds(Clock::now() - start).count();
@@ -489,6 +527,7 @@ Result<int> generate(const Options& options) {
       proposed += round.proposed;
       accepted += round.accepted;
       ++accepted_hist[std::min<size_t>(round.accepted, accepted_hist.size() - 1)];
+      ++draft_hist[std::min<size_t>(round.accepted, draft_hist.size() - 1)];
       draft_ms += round.draft_ms;
       verify_ms += round.verify_ms;
       if (round.proposed) matched_verify_ms += round.verify_ms;
@@ -522,16 +561,21 @@ Result<int> generate(const Options& options) {
             << " decode_steps=" << decode_steps << " stop=" << (chat.is_stop(token) ? "eos" : "limit")
             << " U=" << runner.mean_active_experts() << " state_slots=" << runner.state_slots();
   if (options.draft_tokens) {
-    std::cerr << " drafter=" << (ngram ? "ngram" : early_exit ? "early-exit" : "model")
+    std::cerr << " drafter=" << (mtp ? "mtp" : ngram ? "ngram" : early_exit ? "early-exit" : "model")
               << " draft_tokens=" << options.draft_tokens << " rounds=" << rounds
               << " verification_width=" << runner.verification_width()
               << " draft_top_k=" << runner.draft_top_k()
               << " matched_rounds=" << matches
               << " proposed=" << proposed << " accepted=" << accepted
               << " mean_acceptance_rate=" << (proposed ? double(accepted) / proposed : 0.0)
+              << " mean_accepted_draft_tokens=" << (rounds ? double(accepted) / rounds : 0.0)
               << " draft_ms=" << (rounds ? draft_ms / rounds : 0.0)
               << " verify_ms=" << (rounds ? verify_ms / rounds : 0.0)
               << " matched_verify_ms=" << (matches ? matched_verify_ms / matches : 0.0);
+    if (mtp) {
+      std::cerr << " accepted_histogram=";
+      for (size_t i = 0; i < draft_hist.size(); ++i) std::cerr << (i ? "," : "") << draft_hist[i];
+    }
   } else if (decode_steps) {
     std::cerr << " verify_ms=" << Milliseconds(decode_time).count() / decode_steps;
   }

@@ -1,0 +1,107 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_control_flow_attributes : require
+
+#include "specialization_ids.hpp"
+
+// Bidirectional block attention. One workgroup owns a K/V head and the query
+// heads that share it; subgroups split those (row, head) queries. Keys are the
+// positions [first, past + BLOCK): a local layer starts WINDOW positions before
+// the block, every query sees the whole block, and slot = position % CAPACITY.
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BLOCK = 8u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint RATIO = 3u;          // query heads per K/V head
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint KV_HEADS = 8u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint CAPACITY = 1032u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint WINDOW = 0u;      // 0: every earlier position
+const uint D = 128u, QUADS = D / 4u, LANES = 16u;
+const uint QUERIES = BLOCK * RATIO;
+const uint KV_QUADS = KV_HEADS * QUADS;
+const float SCALE = 0.08838834764831845;                                 // 128^-0.5
+
+layout(std430, binding = 0) readonly buffer Query { vec4 q[]; };          // [BLOCK][heads][D]
+layout(std430, binding = 1) readonly buffer Keys { vec4 keys[]; };
+layout(std430, binding = 2) readonly buffer Values { vec4 values[]; };
+layout(std430, binding = 3) writeonly buffer Output { vec4 result[]; };    // [BLOCK][heads][D]
+layout(std430, binding = 10) readonly buffer Params { uint past; } params;
+
+// One chunk of sixteen keys, indexed [key][quad], and the running softmax.
+shared vec4 chunk_keys[LANES * QUADS];
+shared vec4 chunk_values[LANES * QUADS];
+shared vec4 query[QUERIES * QUADS];
+shared vec4 accumulated[QUERIES * QUADS];
+shared float peak[QUERIES];
+shared float total[QUERIES];
+
+// Query j of this K/V head: row j / RATIO, head g * RATIO + j % RATIO.
+uint query_base(uint j) {
+    uint heads = KV_HEADS * RATIO;
+    return ((j / RATIO) * heads + gl_WorkGroupID.x * RATIO + j % RATIO) * QUADS;
+}
+
+void accumulate(uint j, uint first, uint end) {
+    uint lane = gl_SubgroupInvocationID;
+    float score = 0.0;
+    [[dont_unroll]] for (uint part = 0u; part < QUADS; ++part)
+        score += dot(query[j * QUADS + part], chunk_keys[lane * QUADS + part]);
+    // An infinite negative score gives a key past the end zero weight.
+    score = first + lane < end ? score * SCALE : uintBitsToFloat(0xff800000u);
+    float highest = max(peak[j], subgroupMax(score));
+    float decay = exp(peak[j] - highest);
+    float amount = exp(score - highest);
+    float sum = total[j] * decay + subgroupAdd(amount);
+    uint at = j * QUADS + lane * 2u;
+    vec4 low = accumulated[at] * decay, high = accumulated[at + 1u] * decay;
+    [[dont_unroll]] for (uint key = 0u; key < LANES; ++key) {
+        float w = subgroupShuffle(amount, key);
+        low += w * chunk_values[key * QUADS + lane * 2u];
+        high += w * chunk_values[key * QUADS + lane * 2u + 1u];
+    }
+    accumulated[at] = low;
+    accumulated[at + 1u] = high;
+    subgroupBarrier();
+    if (subgroupElect()) {
+        peak[j] = highest;
+        total[j] = sum;
+    }
+    subgroupMemoryBarrierShared();
+    subgroupBarrier();
+}
+
+void main() {
+    uint lane = gl_LocalInvocationIndex, group = gl_WorkGroupID.x;
+    for (uint i = lane; i < QUERIES * QUADS; i += gl_WorkGroupSize.x) {
+        query[i] = q[query_base(i / QUADS) + i % QUADS];
+        accumulated[i] = vec4(0.0);
+    }
+    if (lane < QUERIES) {
+        peak[lane] = uintBitsToFloat(0xff800000u);
+        total[lane] = 0.0;
+    }
+    uint past = params.past;
+    uint begin = WINDOW != 0u && past > WINDOW ? past - WINDOW : 0u;
+    uint end = past + BLOCK;
+    [[dont_unroll]] for (uint first = begin; first < end; first += LANES) {
+        barrier();
+        for (uint i = lane; i < LANES * QUADS; i += gl_WorkGroupSize.x) {
+            uint position = first + i / QUADS;
+            uint at = (position % CAPACITY) * KV_QUADS + group * QUADS + i % QUADS;
+            chunk_keys[i] = position < end ? keys[at] : vec4(0.0);
+            chunk_values[i] = position < end ? values[at] : vec4(0.0);
+        }
+        barrier();
+        [[dont_unroll]] for (uint j = gl_SubgroupID; j < QUERIES; j += gl_NumSubgroups)
+            accumulate(j, first, end);
+    }
+    barrier();
+    [[dont_unroll]] for (uint j = gl_SubgroupID; j < QUERIES; j += gl_NumSubgroups) {
+        uint at = j * QUADS + gl_SubgroupInvocationID * 2u;
+        float inverse = 1.0 / total[j];
+        uint base = query_base(j) + gl_SubgroupInvocationID * 2u;
+        result[base] = accumulated[at] * inverse;
+        result[base + 1u] = accumulated[at + 1u] * inverse;
+    }
+}

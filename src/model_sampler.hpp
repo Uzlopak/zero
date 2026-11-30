@@ -10,6 +10,14 @@ struct SampleParams {
 // Temperature must be positive: zero is the greedy argmax, which needs no draw.
 [[nodiscard]] Result<SampleParams> sample_params(double temperature, double top_p, double uniform);
 
+// One row of a batched logits buffer: row r starts at r * stride, reads params
+// entry r and writes result entry r. With `argmax`, entry r of that buffer is
+// the row's greedy token; otherwise a greedy merge writes the sampler's state.
+struct GpuSampleRow {
+  uint32_t row = 0, stride = 0;
+  const Buffer* argmax = nullptr;
+};
+
 // Temperature and top-p token selection on the GPU. An argmax pass over the same
 // visible logits writes argmax() first. The draw keeps the nucleus of the CPU
 // reference (ties by lowest ID) and maps the uniform number through it in
@@ -17,8 +25,9 @@ struct SampleParams {
 class GpuSampler {
  public:
   [[nodiscard]] static Result<GpuSampler> create(VkDeviceContext&, uint32_t vocab);
+  // Parallel rows need one sampler each; params holds SampleParams entries.
   [[nodiscard]] Status record(KernelBatch&, const Buffer& logits, const Buffer& params,
-                             const Buffer& output) const;
+                             const Buffer& output, GpuSampleRow = {}) const;
   const Buffer& argmax() const { return state_; }
 
  private:

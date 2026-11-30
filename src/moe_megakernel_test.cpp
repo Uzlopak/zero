@@ -4,6 +4,9 @@
 #include "model_hotspots.hpp"
 #include "model_sampler.hpp"
 #include "model_ngram.hpp"
+#include "safetensors.hpp"
+#include "mtp_reference.hpp"
+#include "mtp_gpu.hpp"
 #include "model_sampling.hpp"
 #include "non_moe_gpu.hpp"
 #include "moe_reference.hpp"
@@ -298,7 +301,17 @@ Result<int> run_impl(int argc, char** argv) {
     if (gate == "model_chat") return zero::run_model_chat_tests() ? 0 : 1;
     if (gate == "model_hotspots") return zero::run_model_hotspots_tests() ? 0 : 1;
     if (gate == "gpu_sampler") return zero::run_gpu_sampler_tests() ? 0 : 1;
+    if (gate == "safetensors") return zero::run_safetensors_tests() ? 0 : 1;
+    if (gate == "mtp_model") return zero::run_mtp_model_tests() ? 0 : 1;
+    if (gate == "mtp_reference") return zero::run_mtp_reference_tests() ? 0 : 1;
+    if (gate == "mtp_gpu") return zero::run_mtp_gpu_tests() ? 0 : 1;
+    if (gate == "mtp_dense") return zero::run_mtp_dense_tests() ? 0 : 1;
+    if (gate == "mtp_ops") return zero::run_mtp_ops_tests() ? 0 : 1;
+    if (gate == "mtp_qk") return zero::run_mtp_qk_tests() ? 0 : 1;
+    if (gate == "mtp_attention") return zero::run_mtp_attention_tests() ? 0 : 1;
+    if (gate == "mtp_markov") return zero::run_mtp_markov_tests() ? 0 : 1;
     if (gate == "model_multi_turn") return zero::run_model_multi_turn_tests() ? 0 : 1;
+    if (gate == "model_mtp") return zero::run_model_mtp_tests() ? 0 : 1;
     if (gate == "non_moe") return zero::run_non_moe_tests() ? 0 : 1;
     if (gate == "q4k_decode") return zero::q4k_codec_tests() ? 0 : 1;
     if (gate == "nvfp4_decode") return zero::nvfp4_codec_tests() && zero::nvfp4_gpu_tests() ? 0 : 1;

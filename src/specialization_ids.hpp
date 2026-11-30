@@ -36,6 +36,12 @@
 #define INKLING_MOE_FALLBACK 0x20000000
 // Gate/Up only: single-token expert jobs run on the direct kernel, not XMX.
 #define INKLING_MOE_DIRECT_SINGLES 1
+// DSpark split activations: x = high + low / this, both FP16. The scale keeps
+// low halves normal, because XMX flushes subnormal FP16 inputs to zero.
+#define INKLING_MTP_LOW_SCALE 4096
+// DSpark FP16 weights are stored times this, for the same reason: 0.1% to 0.9%
+// of each released matrix is subnormal in unscaled FP16, about 0.002% after.
+#define INKLING_MTP_WEIGHT_SCALE 256
 // Token sampler: vocabulary tokens per workgroup and histogram bins per pass.
 #define INKLING_SAMPLE_CHUNK 4096
 #define INKLING_SAMPLE_BINS 64

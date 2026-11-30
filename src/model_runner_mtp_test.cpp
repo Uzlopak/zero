@@ -1,0 +1,248 @@
+#include "model_chat.hpp"
+#include "model_cli.hpp"
+#include "model_runner.hpp"
+#include "model_runner_test_fixture.hpp"
+#include "model_sampling.hpp"
+#include "model_speculative.hpp"
+#include "mtp_test_fixture.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace zero {
+namespace {
+using namespace model_runner_test;
+using Speculation = ModelRunner::Speculation;
+constexpr uint32_t kContext = 96;
+const std::vector<uint32_t> kPrompt{7, 13, 4, 19, 2};
+
+ModelRunner create(const GgufFile& file, const MtpModel* speculator,
+                   std::optional<ModelSampling> sampling = {}) {
+  return test_value(ModelRunner::create(file, kContext,
+      speculator ? Speculation::mtp : Speculation::disabled, INKLING_PREFILL_BATCH,
+      ModelRunner::DraftRouting::top_two, unpadded_vocab, false, sampling, speculator));
+}
+
+uint32_t last_selected(const ModelRunner& runner) {
+  const auto rows = runner.greedy_tokens(unpadded_vocab);
+  test_require(!rows.empty() && rows.back() >= 0, "no selected token");
+  return uint32_t(rows.back());
+}
+
+// The prompt followed by greedy continuation tokens, decoded one at a time.
+std::vector<uint32_t> greedy_history(const GgufFile& file, size_t generated) {
+  auto runner = create(file, nullptr);
+  auto history = kPrompt;
+  test_value(runner.prefill(history));
+  history.push_back(last_selected(runner));
+  while (history.size() < kPrompt.size() + generated) {
+    test_value(runner.forward(history.back()));
+    history.push_back(last_selected(runner));
+  }
+  return history;
+}
+
+// The draft behind history[position] after exactly history[0..position) entered
+// a fresh cache one token at a time.
+std::pair<std::vector<int32_t>, std::vector<float>> fresh_draft(ModelRunner& runner,
+    const std::vector<uint32_t>& history, size_t position) {
+  while (runner.position() < position)
+    test_value(runner.prefill(std::span(history).subspan(runner.position(), 1), false));
+  const auto drafted = test_value(runner.mtp_draft(history[position]));
+  const auto hidden = runner.mtp_hidden();
+  return {{drafted.begin(), drafted.end()}, {hidden.begin(), hidden.end()}};
+}
+
+// Rounds that accept a chosen number of proposals, through rejected rows and
+// rewinds, must keep the greedy sequence and leave the draft context equal to
+// one that only ever saw the committed tokens.
+void check_lossless_rounds(const GgufFile& file, const MtpModel& speculator) {
+  const auto history = greedy_history(file, 80);
+  auto runner = create(file, &speculator);
+  auto serial = create(file, &speculator);
+  test_require(!runner.mtp_draft(1), "draft before any context");
+  test_value(runner.prefill(kPrompt));
+  size_t position = kPrompt.size(), rounds = 0, accepted_total = 0;
+  const std::vector<size_t> wanted{0, 7, 3, 1, 7, 5, 0, 2, 6, 4, 7, 7};
+  while (position + 8 < history.size() && rounds < wanted.size()) {
+    const auto pending = history[position];
+    const auto drafted = test_value(runner.mtp_draft(pending));
+    test_require(drafted.size() == 7 && std::ranges::all_of(drafted,
+                 [](int32_t t) { return t >= 0 && uint32_t(t) < unpadded_vocab; }), "draft tokens");
+    const std::vector<int32_t> tokens(drafted.begin(), drafted.end());
+    const std::vector<float> hidden(runner.mtp_hidden().begin(), runner.mtp_hidden().end());
+    const auto [expected_tokens, expected_hidden] = fresh_draft(serial, history, position);
+    float worst = 0, peak = 0;
+    for (size_t i = 0; i < hidden.size(); ++i) {
+      worst = std::max(worst, std::abs(hidden[i] - expected_hidden[i]));
+      peak = std::max(peak, std::abs(expected_hidden[i]));
+    }
+    test_require(worst < 1e-3f * std::max(1.0f, peak), "draft context diverged at position " +
+                 std::to_string(position) + " error=" + std::to_string(worst));
+    test_require(tokens == expected_tokens, "draft tokens depend on rejected rows");
+    // Proposals follow the greedy history for `wanted` tokens, then differ.
+    const auto correct = wanted[rounds];
+    std::vector<uint32_t> proposals(history.begin() + ptrdiff_t(position + 1),
+                                    history.begin() + ptrdiff_t(position + 8));
+    if (correct < proposals.size()) proposals[correct] = (proposals[correct] + 1) % unpadded_vocab;
+    if (rounds % 2) {
+      std::mt19937_64 rng(1);
+      const auto round = test_value(verify_ngram(runner, pending, proposals, unpadded_vocab, std::nullopt, rng));
+      test_require(round.accepted == correct && round.tokens.size() == correct + 1 &&
+                   std::ranges::equal(round.tokens, std::span(history).subspan(position + 1, correct + 1),
+                                      {}, {}, [](uint32_t id) { return int32_t(id); }), "lossless round");
+    } else {
+      const auto selected = test_value(verify_selected(runner, pending, proposals, unpadded_vocab));
+      test_require(selected.size() == correct + 1 &&
+                   std::ranges::equal(selected, std::span(history).subspan(position + 1, correct + 1),
+                                      {}, {}, [](uint32_t id) { return int32_t(id); }), "selected tokens");
+      test_ok(runner.rewind(uint32_t(position + selected.size())));
+    }
+    position += correct + 1;
+    test_require(runner.position() == position, "cursor after the round");
+    accepted_total += correct;
+    ++rounds;
+  }
+  test_require(rounds >= 8 && accepted_total > 20, "too few speculative rounds exercised");
+  // A single token step keeps drafting possible.
+  test_value(verify_selected(runner, history[position], {}, unpadded_vocab));
+  test_value(runner.mtp_draft(history[position + 1]));
+  test_ok(runner.reset());
+  test_require(runner.state_clear() && !runner.mtp_draft(1), "reset kept draft context");
+  test_value(runner.prefill(kPrompt));
+  const auto again = test_value(runner.mtp_draft(history[kPrompt.size()]));
+  auto other = create(file, &speculator);
+  test_require(std::ranges::equal(again, fresh_draft(other, history, kPrompt.size()).first),
+               "reset did not restore the first draft");
+}
+
+struct Turns {
+  std::vector<int32_t> tokens;
+  std::vector<uint32_t> positions;
+  std::vector<ChatFinish> finishes;
+  bool operator==(const Turns&) const = default;
+};
+using Advance = std::function<Result<std::vector<int32_t>>(uint32_t token, uint32_t limit)>;
+
+// Two chat turns over a 40-token context: the first ends at its budget, the
+// second at the context unless `stop` ends them earlier.
+Turns converse(ModelRunner& runner, uint32_t stop, Advance advance) {
+  Turns result;
+  ChatTurns turns(runner, 40, {26, 27, [stop](int32_t id) { return id == int32_t(stop); },
+      [&runner](std::span<const float>) -> Result<int32_t> { return int32_t(last_selected(runner)); },
+      std::move(advance)});
+  for (const uint32_t budget : {9u, 40u}) {
+    const auto stats = test_value(turns.run(kPrompt, budget, [&](int32_t id) -> Status {
+      result.tokens.push_back(id);
+      return {};
+    }));
+    result.positions.push_back(runner.position());
+    result.finishes.push_back(stats.finish);
+    result.tokens.insert(result.tokens.end(), turns.pending().begin(), turns.pending().end());
+    result.tokens.push_back(int32_t(stats.decode_tokens));
+  }
+  return result;
+}
+
+// Budget, stop and context limits that fall inside accepted rounds must leave
+// the same tokens, cursor, pending tail and counts as one token at a time.
+void check_chat_rounds(const GgufFile& file, const MtpModel& speculator) {
+  auto serial = create(file, nullptr);
+  const auto probe = converse(serial, UINT32_MAX, nullptr);
+  test_require(probe.finishes[0] == ChatFinish::limit && probe.finishes[1] == ChatFinish::context,
+               "the fixture should reach both limits");
+  for (const uint32_t stop : {UINT32_MAX, uint32_t(probe.tokens[3]), uint32_t(probe.tokens[6])}) {
+    // The serial run records the token at every position it decodes.
+    std::map<uint32_t, uint32_t> decoded;
+    test_ok(serial.reset());
+    const auto expected = converse(serial, stop, [&](uint32_t token, uint32_t) {
+      decoded[serial.position()] = token;
+      auto selected = verify_selected(serial, token, {}, unpadded_vocab);
+      if (selected) decoded[serial.position()] = uint32_t(selected->front());
+      return selected;
+    });
+    test_require(stop == UINT32_MAX || expected.finishes != probe.finishes, "the stop never fired");
+    for (const size_t accept : {size_t(7), size_t(3), size_t(1), size_t(0)}) {
+      auto runner = create(file, &speculator);
+      size_t longest = 0;
+      // The oracle proposes `accept` true continuations, then a wrong one.
+      const auto actual = converse(runner, stop, [&](uint32_t token, uint32_t limit) {
+        test_value(runner.mtp_draft(token));
+        std::vector<uint32_t> drafts;
+        for (uint32_t i = 0; drafts.size() < accept && i + 1 < limit; ++i) {
+          const auto found = decoded.find(runner.position() + 1 + i);
+          if (found == decoded.end()) break;
+          drafts.push_back(found->second);
+        }
+        if (drafts.size() + 1 < limit && drafts.size() < 7) drafts.push_back(28);
+        auto selected = verify_selected(runner, token, drafts, unpadded_vocab);
+        if (selected) longest = std::max(longest, selected->size());
+        return selected;
+      });
+      test_require(actual == expected, "speculative chat diverged, accept=" + std::to_string(accept) +
+                   " stop=" + std::to_string(stop));
+      test_require(accept < 3 || longest > 2, "the oracle rounds never accepted tokens");
+    }
+  }
+}
+
+void check_sampling(const GgufFile& file, const MtpModel& speculator) {
+  const ModelSampling sampling{1.5, 0.95, 11};
+  const auto sampled = [&](ModelRunner& runner) {
+    return converse(runner, UINT32_MAX, [&](uint32_t token, uint32_t limit) {
+      const auto drafted = test_value(runner.mtp_draft(token));
+      const std::vector<uint32_t> drafts(drafted.begin(),
+          drafted.begin() + ptrdiff_t(std::min<size_t>(drafted.size(), limit - 1)));
+      return verify_selected(runner, token, drafts, unpadded_vocab);
+    });
+  };
+  auto first = create(file, &speculator, sampling);
+  auto second = create(file, &speculator, sampling);
+  const auto a = sampled(first);
+  test_require(a == sampled(second), "sampled speculation is not reproducible");
+  test_ok(first.reset());
+  test_require(a == sampled(first), "reset did not restart sampled speculation");
+  // A verification batch draws every row: all selections are drawable tokens.
+  test_ok(second.reset());
+  test_value(second.prefill(kPrompt));
+  const std::vector<uint32_t> inputs{7, 1, 2, 3, 4, 5, 6, 7};
+  test_value(second.verify(inputs));
+  const auto rows = second.greedy_tokens(unpadded_vocab);
+  test_require(rows.size() == 8 && std::ranges::all_of(rows,
+               [](int32_t t) { return t >= 0 && uint32_t(t) < unpadded_vocab; }), "sampled rows");
+}
+
+void check_rejections(const GgufFile& file, const MtpModel& speculator) {
+  const auto make = [&](Speculation mode, uint32_t width, uint32_t vocab, bool expert,
+                        const MtpModel* weights) {
+    return ModelRunner::create(file, kContext, mode, width, ModelRunner::DraftRouting::top_two, vocab,
+                               expert, {}, weights).has_value();
+  };
+  test_require(!make(Speculation::mtp, 8, unpadded_vocab, false, nullptr) &&
+               !make(Speculation::ngram, 8, unpadded_vocab, false, &speculator) &&
+               !make(Speculation::mtp, 4, unpadded_vocab, false, &speculator) &&
+               !make(Speculation::mtp, 8, 0, false, &speculator) &&
+               !make(Speculation::mtp, 8, unpadded_vocab, true, &speculator),
+               "invalid speculator settings accepted");
+}
+}
+
+bool run_model_mtp_tests() {
+  const auto file = open_fixture(kContext);
+  const mtp_test::SyntheticSpeculator weights({hidden, vocab});
+  const auto speculator = test_value(MtpModel::open(weights.path()));
+  check_rejections(file, speculator);
+  check_lossless_rounds(file, speculator);
+  check_chat_rounds(file, speculator);
+  check_sampling(file, speculator);
+  // A window longer than the context, as with the released weights and a
+  // short prompt: the local caches never wrap.
+  mtp_test::SyntheticSpeculator::Shape shape{hidden, vocab};
+  shape.window = 1024;
+  const mtp_test::SyntheticSpeculator wide(shape);
+  check_lossless_rounds(file, test_value(MtpModel::open(wide.path())));
+  std::cout << "PASS model_mtp lossless rounds, rewinds, chat limits and sampled rows\n";
+  return true;
+}
+}

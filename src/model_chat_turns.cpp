@@ -1,6 +1,7 @@
 #include "model_chat.hpp"
 #include "model_runner.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 namespace zero {
@@ -14,36 +15,59 @@ double seconds_since(Clock::time_point start) {
 ChatTurns::ChatTurns(ModelRunner& runner, uint32_t context, ChatControls controls)
     : runner_(runner), context_(context), controls_(std::move(controls)) {}
 
+Result<std::vector<int32_t>> ChatTurns::step(uint32_t token, uint32_t limit) {
+  if (controls_.advance) return controls_.advance(token, limit);
+  ZERO_ASSIGN(logits, runner_.forward(token));
+  ZERO_ASSIGN(next, controls_.sample(logits));
+  return std::vector<int32_t>{next};
+}
+
+Status ChatTurns::keep(uint32_t position) {
+  if (runner_.position() > position) return runner_.rewind(position);
+  return {};
+}
+
 Status ChatTurns::generate(std::span<const float> logits, uint32_t previous, uint32_t max_tokens,
     const std::function<Status(int32_t)>& emit, ChatTurnStats& stats) {
   auto start = Clock::now();
   ZERO_ASSIGN(token, controls_.sample(logits));
   stats.prefill_seconds += seconds_since(start);
+  // Where `token` belongs; the runner may hold rejected rows beyond it.
+  uint32_t position = runner_.position();
+  std::vector<int32_t> selected;
+  size_t next = 0;
   while (!controls_.is_stop(token)) {
     ZERO_CHECK(emit(token));
     ++stats.generated;
     const bool budget = stats.generated == max_tokens;
-    if (budget || runner_.position() >= context_) {
+    if (budget || position >= context_) {
       // This token never reached the caches. Close the answer the way the
       // template renders it and feed all of it with the next message.
       stats.finish = budget ? ChatFinish::limit : ChatFinish::context;
       pending_.push_back(uint32_t(token));
       if (uint32_t(token) != controls_.end_message) pending_.push_back(controls_.end_message);
       pending_.push_back(controls_.end_sampling);
-      return {};
+      return keep(position);
     }
     start = Clock::now();
-    ZERO_ASSIGN(next_logits, runner_.forward(uint32_t(token)));
-    ZERO_ASSIGN(next, controls_.sample(next_logits));
+    if (next == selected.size()) {
+      ZERO_CHECK(keep(position));
+      const auto limit = std::min<uint64_t>(max_tokens - stats.generated, context_ - position);
+      ZERO_ASSIGN(following, step(uint32_t(token), uint32_t(limit)));
+      if (following.empty()) return failure("a chat step selected no token", ErrorCode::internal);
+      selected = std::move(following);
+      next = 0;
+    }
     stats.decode_seconds += seconds_since(start);
     ++stats.decode_tokens;
+    ++position;
     previous = uint32_t(token);
-    token = next;
+    token = selected[next++];
   }
   stats.finish = ChatFinish::stop;
   if (previous != controls_.end_message) pending_.push_back(controls_.end_message);
   pending_.push_back(uint32_t(token));
-  return {};
+  return keep(position);
 }
 
 Result<ChatTurnStats> ChatTurns::run(std::span<const uint32_t> message, uint32_t max_tokens,

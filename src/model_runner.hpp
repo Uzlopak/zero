@@ -14,6 +14,7 @@
 
 namespace zero {
 class GgufFile;
+class MtpModel;
 struct DispatchGraph;
 
 struct ModelProfileEntry {
@@ -51,12 +52,18 @@ struct ModelSampling {
 // recreate it before inference/rewind because rolling GPU history may be changed.
 class ModelRunner {
  public:
-  enum class Speculation { disabled, batched, scalar, ngram };
+  // mtp drafts with a DSpark speculator and verifies on the eight-row graph.
+  enum class Speculation { disabled, batched, scalar, ngram, mtp };
   enum class DraftRouting { top_two, full };
   [[nodiscard]] static Result<ModelRunner> create(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled,
               uint32_t verification_width = INKLING_PREFILL_BATCH, DraftRouting = DraftRouting::top_two,
               uint32_t greedy_vocab = 0, bool expert_prefill = false,
-              std::optional<ModelSampling> = {});
+              std::optional<ModelSampling> = {}, const MtpModel* speculator = nullptr);
+  // Speculation::mtp only: tokens drafted behind the pending token, from the
+  // context that the target submissions recorded. The span borrows the runner.
+  [[nodiscard]] Result<std::span<const int32_t>> mtp_draft(uint32_t pending);
+  // The draft's mapped output hidden states (block x hidden) after mtp_draft.
+  std::span<const float> mtp_hidden() const;
   ~ModelRunner();
   ModelRunner(ModelRunner&&) noexcept;
   ModelRunner& operator=(ModelRunner&&) noexcept;
@@ -81,7 +88,7 @@ class ModelRunner {
   uint32_t verification_width() const;
   uint32_t draft_top_k() const;
   // Returns the active selection rows when this vocabulary was recorded: the
-  // argmax tokens, or the drawn token when sampling.
+  // argmax tokens, or the drawn tokens when sampling.
   std::span<const int32_t> greedy_tokens(size_t vocab) const;
   // Runs after submission and before the fence wait. The callback must not
   // access runner buffers or submit work to the queue.
@@ -107,4 +114,5 @@ class ModelRunner {
 bool run_model_runner_tests();
 bool run_model_speculative_tests();
 bool run_model_multi_turn_tests();
+bool run_model_mtp_tests();
 }

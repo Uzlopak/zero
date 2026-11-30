@@ -14,6 +14,31 @@ if(NOT GLSLC)
   find_program(GLSLC glslangValidator)
 endif()
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src)
+# simdjson's single-header release, pinned by hash. Set ZERO_SIMDJSON_DIR to a
+# directory holding both files to configure without network access.
+set(ZERO_SIMDJSON_VERSION 5.3.0)
+set(ZERO_SIMDJSON_DIR ${CMAKE_BINARY_DIR}/third_party/simdjson-${ZERO_SIMDJSON_VERSION}
+    CACHE PATH "Directory with simdjson.h and simdjson.cpp")
+set(simdjson_simdjson.h_sha256 d2a524c7614cb841b7d4d64576990c7adebc7075fa2ca46b7da2e3390e32f48d)
+set(simdjson_simdjson.cpp_sha256 dc1fbb68da44d1886e2c44451650f2082e7afca2f504f1bdffbef3d0634c71bf)
+foreach(file IN ITEMS simdjson.h simdjson.cpp)
+  if(NOT EXISTS ${ZERO_SIMDJSON_DIR}/${file})
+    file(DOWNLOAD
+      https://github.com/simdjson/simdjson/releases/download/v${ZERO_SIMDJSON_VERSION}/${file}
+      ${ZERO_SIMDJSON_DIR}/${file}.part STATUS status TLS_VERIFY ON)
+    list(GET status 0 code)
+    if(NOT code EQUAL 0)
+      message(FATAL_ERROR "Downloading ${file} failed: ${status}. Set ZERO_SIMDJSON_DIR.")
+    endif()
+    file(RENAME ${ZERO_SIMDJSON_DIR}/${file}.part ${ZERO_SIMDJSON_DIR}/${file})
+  endif()
+  file(SHA256 ${ZERO_SIMDJSON_DIR}/${file} actual)
+  if(NOT actual STREQUAL simdjson_${file}_sha256)
+    message(FATAL_ERROR "${ZERO_SIMDJSON_DIR}/${file} does not match the pinned simdjson hash")
+  endif()
+endforeach()
+add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
+target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
@@ -30,8 +55,11 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_moe.cpp src/model_moe_routing.cpp src/model_cli.cpp src/model_graph_cli.cpp
   src/model_chat_turns.cpp src/model_chat_loop.cpp src/model_chat_cli.cpp src/model_sampler.cpp
   src/model_hotspots.cpp src/model_hotspots_report.cpp src/model_hotspots_cli.cpp
-  src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
-target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
+  src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp
+  src/safetensors.cpp src/mtp_model.cpp src/mtp_reference.cpp
+  src/mtp_kernels.cpp src/mtp_gpu.cpp src/mtp_gpu_record.cpp src/mtp_gpu_weights.cpp
+  src/mtp_bench.cpp)
+target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson)
 if(GLSLC)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
@@ -89,7 +117,7 @@ if(GLSLC)
                           fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj loop_down_qkv
                           inkling_moe_down_output embedding_norm fused_gqa_decode
                           fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair
-                          inkling_sample)
+                          inkling_sample mtp_dense mtp_ops mtp_qk mtp_attention mtp_markov)
     unset(kernel_includes)
     if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill" OR kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_proj" OR kernel STREQUAL "embedding_norm")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
@@ -101,7 +129,7 @@ if(GLSLC)
     if(kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_boundary" OR kernel STREQUAL "fused_depth_pair")
       list(APPEND kernel_includes shaders/fused_source_rms.glsl)
     endif()
-    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "inkling_greedy")
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "inkling_greedy" OR kernel STREQUAL "mtp_markov")
       list(APPEND kernel_includes shaders/greedy_reduce.glsl)
     endif()
     if(kernel STREQUAL "inkling_moe_down" OR kernel STREQUAL "inkling_moe_down_output")
@@ -187,7 +215,10 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/non_moe_test.cpp src/non_moe_gpu_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
   src/model_runner_test.cpp src/model_runner_test_fixture.cpp src/model_moe_test.cpp src/model_cli_test.cpp
   src/model_ngram_test.cpp src/model_sampling_test.cpp src/model_chat_test.cpp
-  src/model_sampler_test.cpp src/model_hotspots_test.cpp)
+  src/model_sampler_test.cpp src/model_hotspots_test.cpp src/safetensors_test.cpp
+  src/mtp_model_test.cpp src/mtp_reference_test.cpp src/mtp_gpu_test.cpp
+  src/mtp_dense_test.cpp src/mtp_ops_test.cpp src/mtp_qk_test.cpp src/mtp_attention_test.cpp
+  src/mtp_markov_test.cpp src/mtp_test_fixture.cpp src/model_runner_mtp_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
@@ -219,6 +250,8 @@ add_test(NAME inkling_moe COMMAND engine_tests inkling_moe)
 add_test(NAME model_cli COMMAND engine_tests model_cli)
 add_test(NAME model_chat COMMAND engine_tests model_chat)
 add_test(NAME model_multi_turn COMMAND engine_tests model_multi_turn)
+add_test(NAME model_mtp COMMAND engine_tests model_mtp)
+set_tests_properties(model_mtp PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(model_multi_turn PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_sampling COMMAND engine_tests model_sampling)
 add_test(NAME model_hotspots COMMAND engine_tests model_hotspots)
@@ -228,6 +261,15 @@ set_tests_properties(gpu_sampler PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR
 add_test(NAME model_ngram COMMAND engine_tests model_ngram)
 add_test(NAME model_speculative COMMAND engine_tests model_speculative)
 add_test(NAME dispatch_graph COMMAND engine_tests dispatch_graph)
+add_test(NAME safetensors COMMAND engine_tests safetensors)
+add_test(NAME mtp_reference COMMAND engine_tests mtp_reference)
+add_test(NAME mtp_model COMMAND engine_tests mtp_model)
+set_tests_properties(mtp_model PROPERTIES SKIP_RETURN_CODE 77)
+foreach(kernel dense ops qk attention markov gpu)
+  add_test(NAME mtp_${kernel} COMMAND engine_tests mtp_${kernel})
+  set_tests_properties(mtp_${kernel} PROPERTIES SKIP_RETURN_CODE 77
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+endforeach()
 foreach(fusion depth qkv output loop boundary router head projections)
   add_test(NAME fused_${fusion} COMMAND engine_tests fused_${fusion})
   set_tests_properties(fused_${fusion} PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
@@ -248,6 +290,8 @@ add_test(NAME depth_loop COMMAND engine_tests depth_loop)
 set_tests_properties(depth_loop PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME mermaid_cli_missing_model COMMAND megakernel_bench --dump-mermaid missing.mmd)
 add_test(NAME mermaid_cli_missing_path COMMAND megakernel_bench --gguf missing.gguf --dump-mermaid)
+add_test(NAME mtp_bench_cli_missing_weights COMMAND megakernel_bench --bench-mtp --gguf missing.gguf)
+set_tests_properties(mtp_bench_cli_missing_weights PROPERTIES WILL_FAIL TRUE)
 set_tests_properties(mermaid_cli_missing_model mermaid_cli_missing_path PROPERTIES WILL_FAIL TRUE)
 set_tests_properties(dispatch_graph PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(model_runner model_speculative inkling_moe non_moe_kernels engine_tests nvfp4_xmx_megakernel xmx_int8_tile nvfp4_xmx_phases PROPERTIES

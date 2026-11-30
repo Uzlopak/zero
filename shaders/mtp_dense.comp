@@ -1,0 +1,53 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_control_flow_attributes : require
+#pragma use_vulkan_memory_model
+
+#include "specialization_ids.hpp"
+
+// Y = X W^T on XMX: eight activation rows per workgroup row, FP16 weights and
+// FP32 accumulation. An activation is high + low / INKLING_MTP_LOW_SCALE in
+// FP16, so it keeps FP32 accuracy through two matrix steps per weight tile.
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint K = 2304u;               // multiple of 16
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N = 2304u;     // multiple of 8
+
+// [rows][2 K]: each row holds its K high halves, then its K scaled low halves.
+layout(std430, binding = 0) readonly buffer Input { float16_t x[]; };
+// [N / 8][K][8]: element (k, n) of tile t holds W[8t + n][k] times
+// INKLING_MTP_WEIGHT_SCALE (mtp_pack_weights in mtp_kernels.cpp).
+layout(std430, binding = 1) readonly buffer Weights { float16_t w[]; };
+layout(std430, binding = 2) writeonly buffer Output { float y[]; };         // [rows][N]
+
+#define MatA coopmat<float16_t, gl_ScopeSubgroup, 8, 16, gl_MatrixUseA>
+#define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
+#define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
+
+void main() {
+    uint tile = gl_WorkGroupID.x * gl_NumSubgroups + gl_SubgroupID;
+    if (tile >= N / 8u) return;
+    uint row = gl_WorkGroupID.y * 8u;
+    uint weights = tile * K * 8u;
+    const float scale = float(INKLING_MTP_LOW_SCALE);
+    Acc sum = Acc(0.0);
+    [[dont_unroll]] for (uint k = 0u; k < K; k += 16u) {
+        MatB b;
+        coopMatLoad(b, w, weights + k * 8u, 8u, gl_CooperativeMatrixLayoutRowMajor);
+        MatA a;
+        coopMatLoad(a, x, row * 2u * K + k, 2u * K, gl_CooperativeMatrixLayoutRowMajor);
+        sum = coopMatMulAdd(a, b, sum);
+        // The low step runs with the sum scaled by the same power of two, which
+        // is exact and needs no second accumulator.
+        sum *= scale;
+        coopMatLoad(a, x, row * 2u * K + K + k, 2u * K, gl_CooperativeMatrixLayoutRowMajor);
+        sum = coopMatMulAdd(a, b, sum);
+        sum *= 1.0 / scale;
+    }
+    sum *= 1.0 / float(INKLING_MTP_WEIGHT_SCALE);
+    coopMatStore(sum, y, row * N + tile * 8u, N, gl_CooperativeMatrixLayoutRowMajor);
+}

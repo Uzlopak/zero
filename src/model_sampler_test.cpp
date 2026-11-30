@@ -87,6 +87,60 @@ std::vector<float> scores(uint32_t vocab, uint32_t seed) {
     values[(uint64_t(i) * 7919 + 3) % vocab] = 6.0f - float(i) * 0.31f;
   return values;
 }
+
+// Eight samplers over one batched logits buffer, each with its own row, params,
+// greedy token and result, as the verification graph records them.
+void check_rows(VkDeviceContext& ctx) {
+  constexpr uint32_t rows = 8, vocab = 9000, stride = vocab + 5;
+  std::vector<float> logits(size_t(rows) * stride, 1000.0f);  // padding must never be drawn
+  std::vector<int32_t> peaks;
+  for (uint32_t row = 0; row < rows; ++row) {
+    const auto visible = scores(vocab, 100 + row);
+    std::ranges::copy(visible, logits.begin() + ptrdiff_t(size_t(row) * stride));
+    peaks.push_back(int32_t(std::ranges::max_element(visible) - visible.begin()));
+  }
+  auto bank = test_value(kernel_upload<int32_t>(ctx, peaks));
+  auto buffer = test_value(kernel_upload<float>(ctx, logits));
+  auto params = test_value(kernel_buffer(ctx, rows * sizeof(SampleParams)));
+  auto output = test_value(kernel_buffer(ctx, rows * 4));
+  auto batch = test_value(KernelBatch::create(ctx, 256));
+  std::vector<GpuSampler> samplers;
+  for (uint32_t row = 0; row < rows; ++row)
+    samplers.push_back(test_value(GpuSampler::create(ctx, vocab)));
+  for (uint32_t row = 0; row < rows; ++row)
+    test_ok(samplers[row].record(batch, buffer, params, output, {row, stride, &bank}));
+  test_require(!samplers[0].record(batch, buffer, params, output, {rows, stride, &bank}) &&
+               !samplers[0].record(batch, buffer, params, output, {1, vocab - 1, &bank}),
+               "invalid sampling row accepted");
+  test_ok(batch.prepare());
+  for (const auto& m : batch.measurements())
+    test_require(m.diagnostics.registers <= 64 && !m.diagnostics.spills && !m.diagnostics.fills,
+                 "row sampler exceeded 64 GRFs or spilled");
+  for (int round = 0; round < 3; ++round) {
+    std::array<int32_t, rows> expected{};
+    for (uint32_t row = 0; row < rows; ++row) {
+      const double temperature = 0.3 + 0.2 * row, top_p = row % 2 ? 0.6 : 0.95;
+      const std::span visible{logits.data() + size_t(row) * stride, size_t(vocab)};
+      const auto probabilities = reference_probabilities(visible, temperature, top_p);
+      // The midpoint of the (round + row)th kept token's interval.
+      std::vector<std::pair<double, int32_t>> intervals;
+      double before = 0;
+      for (size_t i = 0; i < probabilities.size(); ++i) {
+        if (probabilities[i] > 2e-5) intervals.push_back({before + probabilities[i] / 2, int32_t(i)});
+        before += probabilities[i];
+      }
+      const auto [uniform, token] = intervals[(round * 5 + row) % intervals.size()];
+      params.data<SampleParams>()[row] = test_value(sample_params(temperature, top_p, uniform));
+      expected[row] = token;
+    }
+    test_ok(batch.run());
+    for (uint32_t row = 0; row < rows; ++row)
+      test_require(output.data<int32_t>()[row] == expected[row], "row " + std::to_string(row) +
+          " sampled " + std::to_string(output.data<int32_t>()[row]) + " expected " +
+          std::to_string(expected[row]));
+  }
+  test_require(std::ranges::equal(std::span(bank.data<int32_t>(), rows), peaks), "greedy bank changed");
+}
 }
 
 bool run_gpu_sampler_tests() {
@@ -127,6 +181,7 @@ bool run_gpu_sampler_tests() {
     std::fill_n(h.logits.data<float>(), 9000, masked);
     test_require(h.draw(0.7, 0.9, 0.5) == -1, "sampler drew from fully masked logits");
   }
+  check_rows(ctx);
   std::cout << "PASS gpu_sampler matches the CPU nucleus; max GRFs=" << registers
             << ", zero spills/fills\n";
   return true;
