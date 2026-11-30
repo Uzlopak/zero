@@ -117,7 +117,8 @@ void check_final_norm(VkDeviceContext& ctx, uint32_t width) {
 
 void check_activations(VkDeviceContext& ctx, uint32_t rows, uint32_t width) {
   auto values = normal_values(size_t(rows) * 2 * width, 3.0f, 50);
-  // Extremes: a closed gate, an overflowing product and the FP16 range edge.
+  // Extremes: a closed gate, and products and values beyond the FP16 range,
+  // which BF16 planes carry unclamped.
   values[0] = -200.0f; values[1] = 400.0f; values[width + 1] = 400.0f; values[2] = 70000.0f;
   const auto gate_up = upload(ctx, values);
   const auto activated = filled(ctx, size_t(rows) * width);
@@ -127,16 +128,15 @@ void check_activations(VkDeviceContext& ctx, uint32_t rows, uint32_t width) {
   test_ok(mtp_swiglu(batch, gate_up, activated, rows, width));
   test_ok(mtp_split(batch, flat, halves, rows, 2 * width));
   run(batch);
-  const auto bounded = [](double v) { return float(std::clamp(v, -65504.0, 65504.0)); };
-  std::vector<float> expected, copied;
+  std::vector<float> expected;
   for (uint32_t row = 0; row < rows; ++row)
     for (uint32_t i = 0; i < width; ++i) {
       const double gate = values[size_t(row) * 2 * width + i], up = values[size_t(row) * 2 * width + width + i];
-      expected.push_back(bounded(gate / (1.0 + std::exp(-gate)) * up));
+      expected.push_back(float(gate / (1.0 + std::exp(-gate)) * up));
     }
-  for (const float v : values) copied.push_back(bounded(v));
   require_near("swiglu", join_rows(activated, rows, width), expected, 1e-5f);
-  require_near("split", join_rows(halves, rows, size_t(2) * width), copied, 1e-6f);
+  // Two BF16 planes keep 16 significant bits: at most 2^-16 relative error.
+  require_near("split", join_rows(halves, rows, size_t(2) * width), values, 1.6e-5f);
 }
 
 void check_fold(VkDeviceContext& ctx) {
@@ -151,7 +151,7 @@ void check_fold(VkDeviceContext& ctx) {
   for (uint32_t token = 0; token < vocab; ++token)
     for (uint32_t r = 0; r < rank; ++r) {
       const bool written = r >= first && r < first + 8;
-      const float expected = written ? narrowed(scores[size_t(r - first) * vocab + token]) : -7.0f;
+      const float expected = written ? half_value(half_bits(scores[size_t(r - first) * vocab + token])) : -7.0f;
       test_require(half_value(folded.data<uint16_t>()[size_t(token) * rank + r]) == expected,
                    "fold transpose");
     }

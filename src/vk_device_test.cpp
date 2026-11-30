@@ -1,5 +1,6 @@
 #include "vk_device.hpp"
 #include "test_support.hpp"
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -52,7 +53,16 @@ void run_vk_device_tests() {
         for (uint32_t i = 0; i < size; ++i)
           test_require(properties[i].MSize && properties[i].NSize && properties[i].KSize,"invalid matrix shape");
       }
-      std::cout << "cooperative_matrix_test: properties=" << size << " PASS\n";
+      // The DSpark drafter multiplies native BF16 weights on XMX: an 8x8x16
+      // tile of BF16 operands accumulating in FP32 at subgroup scope.
+      const bool bf16_tile = std::ranges::any_of(properties, [](const VkCooperativeMatrixPropertiesKHR& m) {
+        return m.MSize == 8 && m.NSize == 8 && m.KSize == 16 && m.scope == VK_SCOPE_SUBGROUP_KHR &&
+               m.AType == VK_COMPONENT_TYPE_BFLOAT16_KHR && m.BType == VK_COMPONENT_TYPE_BFLOAT16_KHR &&
+               m.CType == VK_COMPONENT_TYPE_FLOAT32_KHR && m.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR;
+      });
+      test_require(bf16_tile, "Arc 140T should list a BF16 8x8x16 cooperative matrix");
+      test_require(ctx.xmx_bfloat16_supported(), "BF16 cooperative matrix not enabled");
+      std::cout << "cooperative_matrix_test: properties=" << size << " bf16_8x8x16=yes PASS\n";
     }
   }
   VkCommandPool pool{};

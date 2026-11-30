@@ -21,7 +21,7 @@ struct MtpGpuWeights {
   std::vector<Buffer> alpha;  // softmax rows of fuse_weight: layers, then the Markov head
   Buffer mask, final_norm, markov_norm;
   Buffer recurrent_context, recurrent_sparse, recurrent_bias, embedding, head_bias;
-  Buffer folded;  // FP16 [vocab][rank] = output head * hidden_out
+  Buffer folded;  // FP16 [vocab][rank] = output head * hidden_out, derived at load
   Buffer rope;    // [position][cos | sin]
   [[nodiscard]] static Result<std::unique_ptr<MtpGpuWeights>> create(VkDeviceContext&,
       const MtpModel&, const ModelConfig&, ModelMatrix head, uint32_t rope_positions);

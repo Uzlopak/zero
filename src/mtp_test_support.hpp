@@ -1,6 +1,5 @@
 #pragma once
 #include "mtp_kernels.hpp"
-#include "specialization_ids.hpp"
 #include "test_support.hpp"
 
 #include <algorithm>
@@ -22,20 +21,24 @@ inline std::vector<float> normal_values(size_t count, float scale, uint32_t seed
   return values;
 }
 
-inline float narrowed(float value) { return float(static_cast<std::float16_t>(value)); }
 inline uint16_t half_bits(float value) {
   return std::bit_cast<uint16_t>(static_cast<std::float16_t>(value));
 }
 inline float half_value(uint16_t bits) { return float(std::bit_cast<std::float16_t>(bits)); }
+// Nearest BF16 bits, ties to even.
+inline uint16_t bf16_bits(float value) {
+  const auto bits = std::bit_cast<uint32_t>(value);
+  return uint16_t((bits + 0x7fffu + ((bits >> 16) & 1u)) >> 16);
+}
+inline float bf16_value(uint16_t bits) { return std::bit_cast<float>(uint32_t(bits) << 16); }
 
-// Rows of `width` FP32 values as FP16 high halves followed by scaled low halves.
+// Rows of `width` FP32 values as BF16 high values followed by BF16 low values.
 inline std::vector<uint16_t> split_rows(std::span<const float> values, size_t width) {
   std::vector<uint16_t> out(values.size() * 2);
   for (size_t i = 0; i < values.size(); ++i) {
     const size_t at = i + i / width * width;
-    const float high = narrowed(values[i]);
-    out[at] = half_bits(high);
-    out[at + width] = half_bits((values[i] - high) * float(INKLING_MTP_LOW_SCALE));
+    out[at] = bf16_bits(values[i]);
+    out[at + width] = bf16_bits(values[i] - bf16_value(out[at]));
   }
   return out;
 }
@@ -45,8 +48,8 @@ inline std::vector<float> join_rows(const Buffer& buffer, size_t rows, size_t wi
   const auto* data = buffer.data<uint16_t>();
   for (size_t row = 0; row < rows; ++row)
     for (size_t i = 0; i < width; ++i)
-      out[row * width + i] = half_value(data[row * 2 * width + i]) +
-          half_value(data[row * 2 * width + width + i]) / float(INKLING_MTP_LOW_SCALE);
+      out[row * width + i] = bf16_value(data[row * 2 * width + i]) +
+                             bf16_value(data[row * 2 * width + width + i]);
   return out;
 }
 

@@ -3,6 +3,7 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
 #extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_control_flow_attributes : require
 
@@ -17,9 +18,9 @@ layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint BLOCK = 8u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
 // Matches MtpOp in mtp_gpu.hpp.
 const uint MIX = 0u, INPUT = 1u, ADD_NORM = 2u, FINAL = 3u, SWIGLU = 4u, FOLD = 5u, SPLIT = 6u;
-const float HALF_MAX = 65504.0;
-// FP16 activations are stored as a row of high halves followed by a row of low
-// halves scaled by INKLING_MTP_LOW_SCALE; mtp_dense.comp adds them back.
+const float HALF_MAX = 65504.0;  // bounds the FP16 folded head
+// XMX activations are BF16 bits: a row of high values followed by a row of low
+// values, which mtp_dense.comp adds back.
 
 // MIX reads four target taps; the other modes reuse the slots.
 layout(std430, binding = 0) readonly buffer Tap0 { float a0[]; };  // taps, embedding, addend or gate/up
@@ -30,26 +31,30 @@ layout(std430, binding = 4) readonly buffer Alpha { float alpha[]; };
 // H norm weights followed by the RMS epsilon.
 layout(std430, binding = 5) readonly buffer Norm { float weight[]; };
 layout(std430, binding = 6) buffer Residual { float residual[]; };
-layout(std430, binding = 7) writeonly buffer Half { float16_t out16[]; };
+layout(std430, binding = 7) writeonly buffer Split { uint16_t split_out[]; };
+// FOLD writes the FP16 folded head instead.
+layout(std430, binding = 7) writeonly buffer Folded { float16_t folded[]; };
 layout(std430, binding = 8) writeonly buffer Hidden { float hidden_out[]; };
 layout(std430, binding = 9) writeonly buffer HeadInput { float head_input[]; };
 // The Markov head's context: the mixed features of the last committed position.
-layout(std430, binding = 11) readonly buffer MarkovContext { float16_t f_rows[]; };
+layout(std430, binding = 11) readonly buffer MarkovContext { uint16_t f_rows[]; };
 // Mirrors MtpParams in mtp_gpu.hpp.
 layout(std430, binding = 10) readonly buffer Params { uint past, count, f_row, anchor; } params;
 
 shared float values[MODE == SWIGLU || MODE == SPLIT ? 1u : H];
 shared float subgroup_squares[8];
 
+// Nearest BF16 value, ties to even, computed on the bits: compilers fold a
+// conversion round trip, which would empty the low plane.
+uint to_bf16(float v) {
+    uint bits = floatBitsToUint(v);
+    return (bits + 0x7fffu + ((bits >> 16u) & 1u)) & 0xffff0000u;
+}
+
 void split(uint at, uint low_offset, float v) {
-    float bounded = clamp(v, -HALF_MAX, HALF_MAX);
-    // Round to FP16's ten mantissa bits (ties to even) with integer operations.
-    // The compiler folds a float16 round trip, even a precise one, which would
-    // leave the low half empty.
-    uint bits = floatBitsToUint(bounded);
-    float high = uintBitsToFloat((bits + 0x0fffu + ((bits >> 13u) & 1u)) & 0xffffe000u);
-    out16[at] = float16_t(high);
-    out16[at + low_offset] = float16_t((bounded - high) * float(INKLING_MTP_LOW_SCALE));
+    uint high = to_bf16(v);
+    split_out[at] = uint16_t(high >> 16u);
+    split_out[at + low_offset] = uint16_t(to_bf16(v - uintBitsToFloat(high)) >> 16u);
 }
 
 float produce(uint row, uint i) {
@@ -88,8 +93,8 @@ void normalize_row() {
             // The Markov context row [hidden; f_rnn] feeds the next projection.
             uint at = row * 4u * H + i, source = params.f_row * 2u * H + i;
             split(at, 2u * H, v);
-            out16[at + H] = f_rows[source];
-            out16[at + 3u * H] = f_rows[source + H];
+            split_out[at + H] = f_rows[source];
+            split_out[at + 3u * H] = f_rows[source + H];
         } else {
             split(row * 2u * H + i, H, v);
         }
@@ -118,7 +123,7 @@ void fold_columns() {
     uint token = gl_GlobalInvocationID.x;
     if (token >= INTERMEDIATE) return;
     for (uint row = 0u; row < 8u; ++row)
-        out16[token * H + params.past + row] = float16_t(clamp(a0[row * INTERMEDIATE + token], -HALF_MAX, HALF_MAX));
+        folded[token * H + params.past + row] = float16_t(clamp(a0[row * INTERMEDIATE + token], -HALF_MAX, HALF_MAX));
 }
 
 void main() {

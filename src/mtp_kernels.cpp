@@ -1,11 +1,7 @@
 #include "mtp_kernels.hpp"
-#include "specialization_ids.hpp"
 
 #include <algorithm>
-#include <bit>
-#include <cmath>
 #include <cstring>
-#include <stdfloat>
 #include <vector>
 
 namespace zero {
@@ -27,13 +23,6 @@ bool norm_shapes(const Buffer& norm, uint32_t rows, uint32_t width) {
 uint32_t groups(uint32_t n, uint32_t size) { return (n + size - 1) / size; }
 }
 
-Result<uint16_t> mtp_scaled_half(uint16_t bf16) {
-  const float value = std::bit_cast<float>(uint32_t(bf16) << 16) * INKLING_MTP_WEIGHT_SCALE;
-  if (!(std::abs(value) <= 65504.0f))
-    return failure("draft weight outside the scaled FP16 range", ErrorCode::validation);
-  return std::bit_cast<uint16_t>(static_cast<std::float16_t>(value));
-}
-
 Result<Buffer> mtp_pack_weights(VkDeviceContext& ctx, std::span<const MtpRows> parts, uint32_t k) {
   uint64_t n = 0;
   for (const auto& part : parts) n += part.rows;
@@ -45,10 +34,7 @@ Result<Buffer> mtp_pack_weights(VkDeviceContext& ctx, std::span<const MtpRows> p
   for (const auto& part : parts) {
     for (uint64_t r = 0; r < part.rows; ++r, ++row) {
       const uint16_t* source = part.data + r * part.stride;
-      for (uint32_t i = 0; i < k; ++i) {
-        ZERO_ASSIGN(scaled, mtp_scaled_half(source[i]));
-        tile[size_t(i) * 8 + row % 8] = scaled;
-      }
+      for (uint32_t i = 0; i < k; ++i) tile[size_t(i) * 8 + row % 8] = source[i];
       // One sequential copy per tile suits write-combined device memory.
       if (row % 8 == 7) std::memcpy(out + (row - 7) * k, tile.data(), tile.size() * sizeof(uint16_t));
     }

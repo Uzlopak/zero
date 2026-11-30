@@ -42,7 +42,7 @@ const char* scope_name(VkScopeKHR scope) {
 
 Result<bool> report_cooperative_matrix(VkInstance instance, VkPhysicalDevice physical,
                                bool extension_available, bool feature_supported,
-                               bool& signed_int8_shape, bool report) {
+                               bool& signed_int8_shape, bool& bfloat16_shape, bool report) {
   if (report) std::cout << "cooperative_matrix extension="
             << (extension_available ? "available" : "unavailable") << '\n';
   if (report) std::cout << "cooperative_matrix feature="
@@ -92,6 +92,12 @@ Result<bool> report_cooperative_matrix(VkInstance instance, VkPhysicalDevice phy
                       p.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
                       p.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
                       p.scope == VK_SCOPE_SUBGROUP_KHR;
+    bfloat16_shape |= p.MSize == 8 && p.NSize == 8 && p.KSize == 16 &&
+                      p.AType == VK_COMPONENT_TYPE_BFLOAT16_KHR &&
+                      p.BType == VK_COMPONENT_TYPE_BFLOAT16_KHR &&
+                      p.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                      p.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
+                      p.scope == VK_SCOPE_SUBGROUP_KHR;
     signed_int8_shape |= p.MSize == 8 && p.NSize == 8 && p.KSize == 32 &&
                          p.AType == VK_COMPONENT_TYPE_SINT8_KHR &&
                          p.BType == VK_COMPONENT_TYPE_SINT8_KHR &&
@@ -101,6 +107,7 @@ Result<bool> report_cooperative_matrix(VkInstance instance, VkPhysicalDevice phy
   }
   required_shape &= (supported_stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
   signed_int8_shape &= (supported_stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+  bfloat16_shape &= (supported_stages.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
   if (report) std::cout << "cooperative_matrix nvfp4_xmx_shape="
             << (required_shape ? "supported" : "unavailable") << '\n';
   return required_shape;
@@ -142,6 +149,7 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   bool external_memory_host = false;
   bool cooperative_matrix_extension = false;
   bool shader_atomic_float_extension = false;
+  bool shader_bfloat16_extension = false;
   uint32_t extension_count = 0;
   ZERO_CHECK(check(vkEnumerateDeviceExtensionProperties(physical_, nullptr, &extension_count, nullptr),"enumerate device extensions"));
   std::vector<VkExtensionProperties> extensions(extension_count);
@@ -155,6 +163,8 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
       cooperative_matrix_extension = true;
     if (std::string(extension.extensionName) == VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME)
       shader_atomic_float_extension = true;
+    if (std::string(extension.extensionName) == VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME)
+      shader_bfloat16_extension = true;
   }
 
   VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR supported_executable{
@@ -174,6 +184,9 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   supported_vulkan12.pNext = &supported_vulkan13;
   supported_vulkan13.pNext = &supported_executable;
   supported_executable.pNext = &supported_storage16;
+  VkPhysicalDeviceShaderBfloat16FeaturesKHR supported_bfloat16{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR};
+  if (shader_bfloat16_extension) supported_storage16.pNext = &supported_bfloat16;
   VkPhysicalDeviceFeatures2 available{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
   available.pNext = &supported_cooperative;
   vkGetPhysicalDeviceFeatures2(physical_, &available);
@@ -218,9 +231,19 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   vulkan13_features.subgroupSizeControl = subgroup_size_control ? VK_TRUE : VK_FALSE;
   vulkan13_features.computeFullSubgroups = full_subgroups ? VK_TRUE : VK_FALSE;
   vulkan13_features.synchronization2 = supported_vulkan13.synchronization2;
-  bool signed_int8_shape = false;
+  bool signed_int8_shape = false, bfloat16_shape = false;
   ZERO_ASSIGN(matching_matrix, report_cooperative_matrix(
-      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape, report_capabilities));
+      instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape,
+      bfloat16_shape, report_capabilities));
+  const bool matrix_bfloat16 = bfloat16_shape && shader_bfloat16_extension &&
+      supported_bfloat16.shaderBFloat16Type && supported_bfloat16.shaderBFloat16CooperativeMatrix;
+  VkPhysicalDeviceShaderBfloat16FeaturesKHR bfloat16_features{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_BFLOAT16_FEATURES_KHR};
+  if (matrix_bfloat16) {
+    bfloat16_features.shaderBFloat16Type = VK_TRUE;
+    bfloat16_features.shaderBFloat16CooperativeMatrix = VK_TRUE;
+    storage16.pNext = &bfloat16_features;
+  }
   VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
   VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
   subgroup.pNext = &driver;
@@ -244,6 +267,7 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   if (external_memory_host) enabled_extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
   if (cooperative_matrix_feature) enabled_extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
   if (atomic_float_feature) enabled_extensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
+  if (matrix_bfloat16) enabled_extensions.push_back(VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME);
   if (!enabled_extensions.empty()) { di.enabledExtensionCount = static_cast<uint32_t>(enabled_extensions.size()); di.ppEnabledExtensionNames = enabled_extensions.data(); }
   ZERO_CHECK(check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice"));
   external_memory_host_ = external_memory_host;
@@ -253,6 +277,8 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
                         storage_buffer_16 && memory_model_supported && memory_model_device_scope &&
                         memory_model_availability_chains;
   xmx_int8_supported_ = matrix_int8 && subgroup_size_control && full_subgroups && memory_model_supported;
+  xmx_bfloat16_supported_ = matrix_bfloat16 && subgroup_size_control && full_subgroups &&
+                            memory_model_supported;
   xmx_anv_accumulator_layout_ = driver.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA &&
                                 properties_.deviceID == 0x7d51u;
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_); vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
@@ -307,6 +333,7 @@ void VkDeviceContext::swap(VkDeviceContext& other) noexcept {
   swap(external_memory_host_,other.external_memory_host_); swap(xmx_moe_supported_,other.xmx_moe_supported_);
   swap(xmx_int8_supported_,other.xmx_int8_supported_); swap(xmx_anv_accumulator_layout_,other.xmx_anv_accumulator_layout_);
   swap(synchronization2_supported_,other.synchronization2_supported_); swap(submit_fence_,other.submit_fence_);
+  swap(xmx_bfloat16_supported_,other.xmx_bfloat16_supported_);
 }
 VkDeviceContext::VkDeviceContext(VkDeviceContext&& other) noexcept { swap(other); }
 VkDeviceContext& VkDeviceContext::operator=(VkDeviceContext&& other) noexcept {

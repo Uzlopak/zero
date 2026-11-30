@@ -6,10 +6,9 @@
 
 namespace zero {
 // Dispatch recording of the DSpark drafter shaders, shared by the drafter, the
-// kernel tests and the benchmark. A "split" buffer stores activations as FP16
-// rows of high halves followed by low halves, x = high + low /
-// INKLING_MTP_LOW_SCALE. Every function validates shapes against buffer sizes
-// before it records anything.
+// kernel tests and the benchmark. A "split" buffer stores activations as BF16
+// rows of high values followed by low values, x = high + low. Every function
+// validates shapes against buffer sizes before it records anything.
 
 // MODE values of mtp_ops.comp and mtp_markov.comp.
 enum class MtpOp : uint32_t {
@@ -39,10 +38,8 @@ struct MtpRows {
   const uint16_t* data;
   uint64_t rows, stride;
 };
-// A BF16 value as the FP16 weight times INKLING_MTP_WEIGHT_SCALE. Values that
-// leave the FP16 range after scaling are rejected.
-[[nodiscard]] Result<uint16_t> mtp_scaled_half(uint16_t bf16);
-// Stacks the parts into W[n][k] and stores it as [n / 8][k][8] scaled FP16.
+// Stacks the parts into W[n][k] and stores the BF16 bits, unchanged, as
+// [n / 8][k][8].
 [[nodiscard]] Result<Buffer> mtp_pack_weights(VkDeviceContext&, std::span<const MtpRows> parts,
                                              uint32_t k);
 

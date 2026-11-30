@@ -27,8 +27,8 @@ const uint SPARSE = 2u * RANK;                       // [state, previous embeddi
 layout(std430, binding = 0) readonly buffer Context { float context[]; };  // [row][3 RANK]
 layout(std430, binding = 1) readonly buffer Sparse { vec4 sparse_weight[]; }; // [3 RANK][2 RANK]
 layout(std430, binding = 2) readonly buffer Bias { float bias[]; };
-// [vocab][RANK] FP16 values times INKLING_MTP_WEIGHT_SCALE (mtp_scaled_half).
-layout(std430, binding = 3) readonly buffer Embedding { f16vec4 previous[]; };
+// [vocab][RANK] BF16 values of markov_w1, four per uvec2.
+layout(std430, binding = 3) readonly buffer Embedding { uvec2 previous[]; };
 layout(std430, binding = 4) readonly buffer StateIn { float state_in[]; };
 layout(std430, binding = 5) writeonly buffer StateOut { float state_out[]; };
 layout(std430, binding = 6) buffer Latent { float latent[]; };
@@ -55,7 +55,9 @@ void recur() {
             uint at = i * 4u;
             v = STEP == 1u ? vec4(0.0) : vec4(state_in[at], state_in[at + 1u], state_in[at + 2u], state_in[at + 3u]);
         } else {
-            v = vec4(previous[token * (RANK / 4u) + i - RANK / 4u]) * (1.0 / float(INKLING_MTP_WEIGHT_SCALE));
+            uvec2 packed = previous[token * (RANK / 4u) + i - RANK / 4u];
+            v = uintBitsToFloat(uvec4(packed.x << 16u, packed.x & 0xffff0000u,
+                                      packed.y << 16u, packed.y & 0xffff0000u));
         }
         recurrent_input[i] = v;
     }

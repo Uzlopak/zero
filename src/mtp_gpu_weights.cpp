@@ -44,6 +44,8 @@ Result<std::unique_ptr<MtpGpuWeights>> MtpGpuWeights::create(VkDeviceContext& ct
   const auto& c = model.config();
   const uint32_t h = c.hidden, d = c.head_dim, r = c.rank, i = c.intermediate;
   const uint64_t q = uint64_t(c.q_heads) * d, kv = uint64_t(c.kv_heads) * d;
+  if (!ctx.xmx_bfloat16_supported())
+    return failure("the DSpark speculator needs BF16 cooperative matrices", ErrorCode::unsupported);
   if (head.type != GgufType::Q8_0 || head.k != h || head.n != c.vocab || config.hidden != h ||
       !rope_positions || h % 32 || r % 8 || d != 128)
     return failure("DSpark speculator does not match the target model", ErrorCode::unsupported);
@@ -111,10 +113,7 @@ Result<std::unique_ptr<MtpGpuWeights>> MtpGpuWeights::create(VkDeviceContext& ct
   ZERO_ASSIGN(bias, kernel_upload<float>(ctx, bias_values)); out->recurrent_bias = std::move(bias);
   ZERO_ASSIGN(w1, model.bf16("markov_head.markov_w1.weight", {c.vocab, r}));
   ZERO_ASSIGN(embedding, kernel_buffer(ctx, size_t(c.vocab) * r * sizeof(uint16_t)));
-  for (size_t at = 0; at < size_t(c.vocab) * r; ++at) {
-    ZERO_ASSIGN(scaled, mtp_scaled_half(w1[at]));
-    embedding.data<uint16_t>()[at] = scaled;
-  }
+  std::copy_n(w1, size_t(c.vocab) * r, embedding.data<uint16_t>());
   out->embedding = std::move(embedding);
   ZERO_ASSIGN(head_bias_values, model.floats("markov_head.hidden_out.bias", {h}));
   ZERO_ASSIGN(head_bias, kernel_upload<float>(ctx, head_bias_values)); out->head_bias = std::move(head_bias);

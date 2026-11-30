@@ -19,7 +19,7 @@ void check_rollout(VkDeviceContext& ctx, uint32_t rank, uint32_t vocab, uint32_t
     for (uint32_t token = visible; token < vocab; ++token) base[size_t(row) * vocab + token] = 500.0f;
   // Step 3 ties two tokens exactly: equal rows of F and equal base logits.
   std::vector<uint16_t> e16, f16;
-  for (const float v : embedding) e16.push_back(half_bits(v * INKLING_MTP_WEIGHT_SCALE));
+  for (const float v : embedding) e16.push_back(bf16_bits(v));
   for (const float v : folded) f16.push_back(half_bits(v));
   const uint32_t low = visible / 3, high = visible - 2;
   std::copy_n(f16.begin() + ptrdiff_t(size_t(low) * rank), rank, f16.begin() + ptrdiff_t(size_t(high) * rank));
@@ -50,8 +50,7 @@ void check_rollout(VkDeviceContext& ctx, uint32_t rank, uint32_t vocab, uint32_t
       double sum = context[step * size_t(3) * rank + row] + double(bias[row]);
       for (uint32_t i = 0; i < rank; ++i)
         sum += double(sparse[row * 2 * rank + i]) * state[i] +
-               double(sparse[row * 2 * rank + rank + i]) * half_value(e16[size_t(previous) * rank + i]) /
-                   INKLING_MTP_WEIGHT_SCALE;
+               double(sparse[row * 2 * rank + rank + i]) * bf16_value(e16[size_t(previous) * rank + i]);
       raw[row] = float(sum);
     }
     for (uint32_t r = 0; r < rank; ++r) {

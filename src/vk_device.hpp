@@ -28,6 +28,8 @@ class VkDeviceContext {
   bool xmx_moe_supported() const { return xmx_moe_supported_; }
   bool xmx_int8_supported() const { return xmx_int8_supported_; }
   bool xmx_anv_accumulator_layout() const { return xmx_anv_accumulator_layout_; }
+  // VK_KHR_shader_bfloat16 with cooperative matrices and an 8x8x16 BF16 tile.
+  bool xmx_bfloat16_supported() const { return xmx_bfloat16_supported_; }
   bool synchronization2_supported() const { return synchronization2_supported_; }
   [[nodiscard]] Status submit_and_wait(VkCommandBuffer cmd, const std::function<Status()>& on_submitted = {});
  private:
@@ -41,6 +43,7 @@ class VkDeviceContext {
   bool xmx_moe_supported_{};
   bool xmx_int8_supported_{};
   bool xmx_anv_accumulator_layout_{};
+  bool xmx_bfloat16_supported_{};
   bool synchronization2_supported_{};
   VkFence submit_fence_{};
 };
