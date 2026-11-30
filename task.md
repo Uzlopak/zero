@@ -1297,3 +1297,67 @@ bit-for-bit against b8d173b. XMX projection max live registers remain63.
 Logs are build/subgroup-audit/logs/{red.log,green.log,ctest.log,probe16.log,
 probe8.log,shader-parity.log,parity-qa200.log}. No throughput claim is made
 for SIMD8; it remains outside the supported production shader ABI.
+
+## Runtime SIMD8 and paired M16 follow-up
+
+The user requests actual SIMD8 tests, then reuse across more tokens. Freeze
+d1a0826 as the SIMD16/M8 control. Unlike the earlier compile-only audit, these
+private candidates execute on Arc 140T. Production subgroup guards and shader
+sources remain unchanged; other engine kernels still run SIMD16.
+
+A raw SIMD8 dense projection gives 40/40 wrong outputs. Correcting lane strides
+and launch geometry yields 30 registers for two tokens and 31 for four, with
+zero spills/fills and passing CPU tolerance. Both differ from SIMD16 in 21/40
+values (max 4.7683716e-7), so neither satisfies exact production parity.
+
+Measure the ANV SIMD8 matrix mapping before porting XMX: B fragment lane is
+the output column and element is the K row; C element is the token row.
+Retain eight subgroups with 64 invocations. Correct SIMD8 M8 uses 53 Gate/Up
+and 51 Down registers; M4 uses 49/47. Pair two adjacent eight-token jobs for
+one expert while decoding a weight tile once: M16 uses 64/61 registers.
+All these projection variants have zero spills, fills and SLM. The paired
+layout adds 33,792 bytes of job metadata per 48-layer graph and retains the
+36,274,176-byte shared MoE workspace.
+
+Both XMX candidates pass the existing independent MoE, replay, tail and
+fallback tests in their private builds. Each preserves all three full
+200,058-float visible vectors and greedy IDs against b8d173b on both QA200
+and stress570. These are 12 exact vectors, not a full global SIMD8 CTest run.
+The unchanged production checkpoint previously passed 53/53 CTest gates.
+
+Fresh native Xe-Forge 0.4.0/0c0dfd7 pairs, same existing comparison harness,
+--expert-prefill --measure-prefill, max-tokens 1, model upload excluded:
+
+| Candidate / prompt / order | SIMD16 M8 prefill tok/s | Candidate prefill tok/s | Verdict |
+| --- | ---: | ---: | --- |
+| SIMD8 M8 / QA200 / baseline first | 45.379 | 45.006 | INDISTINGUISHABLE (-0.82%) |
+| SIMD8 M8 / stress570 / trial first | 46.490 | 46.493 | INDISTINGUISHABLE (+0.006%) |
+| SIMD8 M16 / QA200 / trial first | 44.812 | 43.648 | SLOWER (-2.60%) |
+| SIMD8 M16 / stress570 / baseline first | 46.192 | 44.500 | SLOWER (-3.66%) |
+
+Each row is one matched pair, without confidence intervals. All preserve
+output bytes and IDs. No candidate earns promotion. Keep production SIMD16
+and M8; no failed experiment is integrated. Frozen sources, binaries, SPIR-V,
+parity outputs, raw samples and report.{json,md} are in build/simd8-run/.
+
+A separate QA200 diagnostic exposes a pre-existing profiling gap: the CLI
+profile includes warmup and the final logits chunk but excludes intermediate
+run_prefix chunks. Its wall prefill timer still measures the complete prompt.
+Do not mistake the partial GPU sum for a measurement of host overhead.
+The diagnostic excludes warmup and requests logits for every 64-token chunk,
+using the existing ModelRunner and Vulkan timestamps. The three extra logits
+heads make this profiling-only, not a throughput acceptance run. Both arms
+retain exact prompt+decode parity. XMX projection timestamps sum to 1381.738 ms
+for SIMD16/M8 and 1581.939 ms for SIMD8/M16; the paired candidate also adds 352
+dispatches over the four chunks. This localizes the regression to the
+projection path but does not establish its hardware cause.
+
+Identical route readbacks over the three full 64-token chunks show 73,728
+token-expert routes in 10,631 nonempty buckets. Only 23.24% of buckets exceed
+eight tokens, carrying 64.71% of routes; 61.04% of routes enter paired jobs,
+including partially occupied pairs. The final eight-token chunk cannot pair.
+Larger queues can expose reuse, but larger kernel tiles must still demonstrate
+a gain. No DRAM/cache counters were collected, so do not claim proven memory
+bandwidth saturation or cache behavior. Saved production ISA contains native
+add(16), mul(16), and dpas.8x8(8); DPAS execution width does not imply that the
+logical SIMD16 subgroup is software emulation.
