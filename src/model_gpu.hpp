@@ -10,6 +10,10 @@ struct ModelState {
   [[nodiscard]] static Result<ModelState> create(VkDeviceContext&, const ModelConfig&, uint32_t physical, uint32_t positions);
 };
 
+struct ModelDepthPair {
+  const Buffer* attention;
+  const Buffer* messages;
+};
 struct ModelHeadResult {
   const Buffer* logits;
   const Buffer* partials;
@@ -45,6 +49,11 @@ class ModelGpu {
   [[nodiscard]] Result<const Buffer*> select_row(const Buffer&, uint32_t width, uint32_t row);
   [[nodiscard]] Result<const Buffer*> mix(std::span<const Buffer* const> earlier, const Buffer& current, ModelMatrix queries,
                    const ModelMatrix* norm = nullptr, uint32_t selected_query = UINT32_MAX);
+  // One launch for an unweighted attention mix and a four-query message mix.
+  [[nodiscard]] Result<ModelDepthPair> mix_pair(std::span<const Buffer* const> attention_earlier,
+      const Buffer& attention_current, ModelMatrix attention_queries,
+      std::span<const Buffer* const> message_earlier, const Buffer& message_current,
+      ModelMatrix message_queries, uint32_t attention_selected = UINT32_MAX);
   [[nodiscard]] Result<const Buffer*> control(const Buffer&, const Buffer& messages, uint32_t branch,
                          ModelMatrix down, ModelMatrix gain, ModelMatrix forget);
   [[nodiscard]] Result<const Buffer*> control_norm(const Buffer&, const Buffer& messages, uint32_t branch,

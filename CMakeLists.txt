@@ -26,6 +26,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_gpu_boundary.cpp src/model_gpu_head.cpp src/model_gpu_projections.cpp src/model_gpu_embedding.cpp
   src/model_gpu_gqa.cpp
   src/model_gpu_boundary_route.cpp src/model_gpu_boundary_loop.cpp src/model_gpu_mix_loop.cpp
+  src/model_gpu_mix_pair.cpp
   src/model_moe.cpp src/model_moe_routing.cpp src/model_cli.cpp src/model_graph_cli.cpp src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
 if(GLSLC)
@@ -84,7 +85,7 @@ if(GLSLC)
                           fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm
                           fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj loop_down_qkv
                           inkling_moe_down_output embedding_norm fused_gqa_decode
-                          fused_boundary_route boundary_loop_down depth_loop_down)
+                          fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair)
     unset(kernel_includes)
     if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill" OR kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_proj" OR kernel STREQUAL "embedding_norm")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
@@ -93,7 +94,7 @@ if(GLSLC)
     elseif(kernel MATCHES "^inkling_moe_" OR kernel STREQUAL "fused_moe_route" OR kernel STREQUAL "fused_moe_route_parallel")
       list(APPEND kernel_includes shaders/inkling_moe.glsl shaders/q8_dequant.glsl)
     endif()
-    if(kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_boundary")
+    if(kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_boundary" OR kernel STREQUAL "fused_depth_pair")
       list(APPEND kernel_includes shaders/fused_source_rms.glsl)
     endif()
     if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "inkling_greedy")

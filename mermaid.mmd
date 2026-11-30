@@ -1,6 +1,6 @@
 flowchart TD
   %% M=1 decode; context_limit=1024; state_slots=48; export submits no GPU work.
-  %% Actual normal command buffer: 588 dispatches, 533 vkCmdPipelineBarrier2 calls.
+  %% Actual normal command buffer: 564 dispatches, 533 vkCmdPipelineBarrier2 calls.
   %% D ids are registration ids; cmd numbers are actual recording positions.
   %% Solid edges: declared SSBO RAW flow. Dotted edges: recorded order; other scopes omitted.
   %% B ids are stable VkBuffer identities; @b gives the bound descriptor index.
@@ -46,53 +46,53 @@ flowchart TD
     s17 --> s18
     s19["Block 17 / logical 17 / core pass 1/3<br/>13 dispatches; max GRF=62"]
     s18 --> s19
-    s20["Block 6 / logical 18 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s20["Block 6 / logical 18 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s19 --> s20
-    s21["Block 7 / logical 19 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s21["Block 7 / logical 19 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s20 --> s21
-    s22["Block 8 / logical 20 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s22["Block 8 / logical 20 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s21 --> s22
-    s23["Block 9 / logical 21 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s23["Block 9 / logical 21 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s22 --> s23
-    s24["Block 10 / logical 22 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s24["Block 10 / logical 22 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s23 --> s24
-    s25["Block 11 / logical 23 / core pass 2/3 / rank-64 gates<br/>18 dispatches; max GRF=62"]
+    s25["Block 11 / logical 23 / core pass 2/3 / rank-64 gates<br/>17 dispatches; max GRF=62"]
     s24 --> s25
-    s26["Block 12 / logical 24 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s26["Block 12 / logical 24 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s25 --> s26
-    s27["Block 13 / logical 25 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s27["Block 13 / logical 25 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s26 --> s27
-    s28["Block 14 / logical 26 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s28["Block 14 / logical 26 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s27 --> s28
-    s29["Block 15 / logical 27 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s29["Block 15 / logical 27 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s28 --> s29
-    s30["Block 16 / logical 28 / core pass 2/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s30["Block 16 / logical 28 / core pass 2/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s29 --> s30
-    s31["Block 17 / logical 29 / core pass 2/3 / rank-64 gates<br/>18 dispatches; max GRF=62"]
+    s31["Block 17 / logical 29 / core pass 2/3 / rank-64 gates<br/>17 dispatches; max GRF=62"]
     s30 --> s31
-    s32["Block 6 / logical 30 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s32["Block 6 / logical 30 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s31 --> s32
-    s33["Block 7 / logical 31 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s33["Block 7 / logical 31 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s32 --> s33
-    s34["Block 8 / logical 32 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s34["Block 8 / logical 32 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s33 --> s34
-    s35["Block 9 / logical 33 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s35["Block 9 / logical 33 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s34 --> s35
-    s36["Block 10 / logical 34 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s36["Block 10 / logical 34 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s35 --> s36
-    s37["Block 11 / logical 35 / core pass 3/3 / rank-64 gates<br/>18 dispatches; max GRF=62"]
+    s37["Block 11 / logical 35 / core pass 3/3 / rank-64 gates<br/>17 dispatches; max GRF=62"]
     s36 --> s37
-    s38["Block 12 / logical 36 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s38["Block 12 / logical 36 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s37 --> s38
-    s39["Block 13 / logical 37 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s39["Block 13 / logical 37 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s38 --> s39
-    s40["Block 14 / logical 38 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s40["Block 14 / logical 38 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s39 --> s40
-    s41["Block 15 / logical 39 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s41["Block 15 / logical 39 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s40 --> s41
-    s42["Block 16 / logical 40 / core pass 3/3 / rank-64 gates<br/>14 dispatches; max GRF=62"]
+    s42["Block 16 / logical 40 / core pass 3/3 / rank-64 gates<br/>13 dispatches; max GRF=62"]
     s41 --> s42
-    s43["Block 17 / logical 41 / core pass 3/3 / rank-64 gates<br/>18 dispatches; max GRF=62"]
+    s43["Block 17 / logical 41 / core pass 3/3 / rank-64 gates<br/>17 dispatches; max GRF=62"]
     s42 --> s43
     s44["Block 18 / logical 42<br/>9 dispatches; max GRF=62"]
     s43 --> s44
@@ -106,19 +106,20 @@ flowchart TD
     s47 --> s48
     s49["Block 23 / logical 47<br/>13 dispatches; max GRF=62"]
     s48 --> s49
-    s50["OutputNorm + depth mix<br/>1 dispatches; max GRF=37"]
+    s50["OutputNorm + depth mix<br/>1 dispatches; max GRF=38"]
     s49 --> s50
     s51["Q8_0 LM Head + softcap / greedy<br/>2 dispatches; max GRF=57"]
     s50 --> s51
     entry{{"cmd 0 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>previous submission / recurrent state"}}:::sync
     entry --> s1
-    exit{{"cmd 1120 vkCmdPipelineBarrier2<br/>CS:write -> HOST:host-read<br/>host readback"}}:::sync
+    exit{{"cmd 1096 vkCmdPipelineBarrier2<br/>CS:write -> HOST:host-read<br/>host readback"}}:::sync
     s51 --> exit
   end
   subgraph proposals["Potential fusion pairs - adjacent RAW, both GRF <= 45"]
-    f0["Block 6 / logical 18 / core pass 2/3 / rank-64 gates<br/>D183 attention_boundary -> D184 loop_down<br/>GRF 38 + 37; barrier cmd 367"]:::fusion
-    f1["Block 7 / logical 19 / core pass 2/3 / rank-64 gates<br/>D190 depth_mix -> D191 loop_down_qkv<br/>GRF 36 + 44; barrier cmd 379"]:::fusion
-    f2["Block 0 / logical 0<br/>D6 attention_boundary -> D7 moe router+route<br/>GRF 39 + 44; barrier cmd 14"]:::fusion
+    f0["Block 6 / logical 18 / core pass 2/3 / rank-64 gates<br/>D182 attention_boundary -> D183 loop_down<br/>GRF 38 + 37; barrier cmd 354"]:::fusion
+    f1["Block 11 / logical 23 / core pass 2/3 / rank-64 gates<br/>D242 depth_mix -> D243 loop_down_qkv<br/>GRF 35 + 44; barrier cmd 472"]:::fusion
+    f2["Block 0 / logical 0<br/>D6 attention_boundary -> D7 moe router+route<br/>GRF 41 + 40; barrier cmd 14"]:::fusion
+    f3["Block 6 / logical 18 / core pass 2/3 / rank-64 gates<br/>D175 depth_mix_pair -> D176 loop_down_qkv<br/>GRF 42 + 44; barrier cmd 340"]:::fusion
   end
   subgraph v0_detail["Block 0 / logical 0 - recorded detail"]
     v0_b2{{"cmd 2 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
@@ -142,19 +143,19 @@ flowchart TD
     v0_b10 -.-> v0_d5
     v0_b12{{"cmd 12 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
     v0_d5 -.-> v0_b12
-    v0_d6["cmd 13 D6 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1) GRF=39<br/>SSBO writes: B40@b7 B43@b13 B37@b14"]:::fusion
+    v0_d6["cmd 13 D6 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1) GRF=41<br/>SSBO writes: B40@b7 B43@b13 B37@b14"]:::fusion
     v0_b12 -.-> v0_d6
     v0_b14{{"cmd 14 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
     v0_d6 -.-> v0_b14
-    v0_d7["cmd 15 D7 moe router+route<br/>fused_moe_route<br/>vkCmdDispatch grid=(1,1,1) GRF=44<br/>SSBO writes: B46@b3 B47@b7 B49@b9"]:::fusion
+    v0_d7["cmd 15 D7 moe router+route<br/>fused_moe_route_parallel<br/>vkCmdDispatch grid=(16,1,1) GRF=40<br/>SSBO writes: B46@b3 B47@b7 B49@b9 B50@b11"]:::fusion
     v0_b14 -.-> v0_d7
     v0_b16{{"cmd 16 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
     v0_d7 -.-> v0_b16
-    v0_d8["cmd 17 D8 moe_gate_up<br/>inkling_moe_gate<br/>vkCmdDispatch grid=(144,8,1) GRF=55<br/>SSBO writes: B51@b6"]
+    v0_d8["cmd 17 D8 moe_gate_up<br/>inkling_moe_gate<br/>vkCmdDispatch grid=(144,8,1) GRF=55<br/>SSBO writes: B52@b6"]
     v0_b16 -.-> v0_d8
     v0_b18{{"cmd 18 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
     v0_d8 -.-> v0_b18
-    v0_d9["cmd 19 D9 moe_down_reduce_post_residual<br/>inkling_moe_down_output<br/>vkCmdDispatch grid=(288,1,1) GRF=60<br/>SSBO writes: B54@b5 B56@b12"]
+    v0_d9["cmd 19 D9 moe_down_reduce_post_residual<br/>inkling_moe_down_output<br/>vkCmdDispatch grid=(288,1,1) GRF=60<br/>SSBO writes: B55@b5 B57@b12"]
     v0_b18 -.-> v0_d9
     v0_b20{{"cmd 20 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
     v0_d9 -.-> v0_b20
@@ -163,7 +164,7 @@ flowchart TD
     v0_b12 -->|"SSBO B4,B36"| v0_d6
     v0_b14 -->|"SSBO B40"| v0_d7
     v0_b16 -->|"SSBO B40,B49"| v0_d8
-    v0_b18 -->|"SSBO B37,B49,B51"| v0_d9
+    v0_b18 -->|"SSBO B37,B49,B52"| v0_d9
     v0_b2 -->|"SSBO B4"| v0_d1
     v0_b4 -->|"SSBO B9"| v0_d2
     v0_b6 -->|"SSBO B14,B15,B16,B19"| v0_d3
@@ -179,112 +180,105 @@ flowchart TD
     v0_d6 -->|"SSBO B37"| v0_b18
     v0_d7 -->|"SSBO B49"| v0_b16
     v0_d7 -->|"SSBO B49"| v0_b18
-    v0_d8 -->|"SSBO B51"| v0_b18
+    v0_d8 -->|"SSBO B52"| v0_b18
     v0_in4d0 -->|"SSBO B4"| v0_b12
     v0_in4d0 -->|"SSBO B4"| v0_b2
   end
   subgraph v1_detail["Block 6 / logical 18 / core pass 2/3 / rank-64 gates - recorded detail"]
-    v1_b114{{"cmd 114 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d176["cmd 116 D176 depth_mix<br/>fused_depth<br/>vkCmdDispatch grid=(1,1,1) GRF=36<br/>SSBO writes: B958@b7"]
-    v1_b114 -.-> v1_d176
+    v1_b338{{"cmd 338 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d175["cmd 339 D175 depth_mix_pair<br/>fused_depth_pair<br/>vkCmdDispatch grid=(1,5,1) GRF=42<br/>SSBO writes: B974@b12 B975@b13"]:::fusion
+    v1_b338 -.-> v1_d175
     v1_b340{{"cmd 340 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d176 -.-> v1_b340
-    v1_d175["cmd 341 D175 depth_mix<br/>fused_depth<br/>vkCmdDispatch grid=(1,4,1) GRF=36<br/>SSBO writes: B956@b7"]
-    v1_b340 -.-> v1_d175
-    v1_b353{{"cmd 353 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d175 -.-> v1_b353
-    v1_d177["cmd 354 D177 loop_down_qkv<br/>loop_down_qkv<br/>vkCmdDispatch grid=(192,1,1) GRF=44<br/>SSBO writes: B961@b3 B964@b8 B965@b9"]
-    v1_b353 -.-> v1_d177
-    v1_b355{{"cmd 355 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d177 -.-> v1_b355
-    v1_d178["cmd 356 D178 loop_qkv_gate_norm<br/>fused_loop_norm<br/>vkCmdDispatch grid=(1,3,1) GRF=49<br/>SSBO writes: B968@b5 B970@b12 B971@b13"]
-    v1_b355 -.-> v1_d178
-    v1_b357{{"cmd 357 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d178 -.-> v1_b357
-    v1_d179["cmd 358 D179 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1) GRF=60<br/>SSBO writes: B974@b7 B975@b8 B976@b9 B977@b11 B978@b12 B979@b13"]
-    v1_b357 -.-> v1_d179
-    v1_b359{{"cmd 359 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d179 -.-> v1_b359
-    v1_d180["cmd 360 D180 qkv_post<br/>fused_qkv_post<br/>vkCmdDispatch grid=(64,1,1) GRF=55<br/>SSBO writes: B981@b4 B982@b5 B983@b6 B984@b7 B985@b8 B986@b9"]
-    v1_b359 -.-> v1_d180
-    v1_b361{{"cmd 361 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d180 -.-> v1_b361
-    v1_d181["cmd 362 D181 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1) GRF=62<br/>SSBO writes: B988@b3 B989@b4 B990@b5 B991@b9"]
-    v1_b361 -.-> v1_d181
-    v1_b363{{"cmd 363 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d181 -.-> v1_b363
-    v1_d182["cmd 364 D182 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1) GRF=55<br/>SSBO writes: B993@b3"]
-    v1_b363 -.-> v1_d182
-    v1_b365{{"cmd 365 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d182 -.-> v1_b365
-    v1_d183["cmd 366 D183 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1) GRF=38<br/>SSBO writes: B995@b7 B997@b13 B994@b14"]:::fusion
-    v1_b365 -.-> v1_d183
-    v1_b367{{"cmd 367 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d183 -.-> v1_b367
-    v1_d184["cmd 368 D184 loop_down<br/>loop_down<br/>vkCmdDispatch grid=(64,1,1) GRF=37<br/>SSBO writes: B999@b3"]:::fusion
-    v1_b367 -.-> v1_d184
-    v1_b369{{"cmd 369 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d184 -.-> v1_b369
-    v1_d185["cmd 370 D185 loop_gate_norm<br/>fused_loop_norm<br/>vkCmdDispatch grid=(1,1,1) GRF=47<br/>SSBO writes: B1002@b5"]
-    v1_b369 -.-> v1_d185
-    v1_b371{{"cmd 371 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d185 -.-> v1_b371
-    v1_d186["cmd 372 D186 moe router+route<br/>fused_moe_route<br/>vkCmdDispatch grid=(1,1,1) GRF=44<br/>SSBO writes: B46@b3 B1003@b7 B1004@b9"]
-    v1_b371 -.-> v1_d186
-    v1_b373{{"cmd 373 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d186 -.-> v1_b373
-    v1_d187["cmd 374 D187 moe_gate_up<br/>inkling_moe_gate<br/>vkCmdDispatch grid=(144,8,1) GRF=55<br/>SSBO writes: B1005@b6"]
-    v1_b373 -.-> v1_d187
-    v1_b375{{"cmd 375 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d187 -.-> v1_b375
-    v1_d188["cmd 376 D188 moe_down_reduce_post_residual<br/>inkling_moe_down_output<br/>vkCmdDispatch grid=(288,1,1) GRF=60<br/>SSBO writes: B1006@b5 B1007@b12"]
-    v1_b375 -.-> v1_d188
-    v1_b377{{"cmd 377 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
-    v1_d188 -.-> v1_b377
+    v1_d175 -.-> v1_b340
+    v1_d176["cmd 341 D176 loop_down_qkv<br/>loop_down_qkv<br/>vkCmdDispatch grid=(192,1,1) GRF=44<br/>SSBO writes: B978@b3 B981@b8 B982@b9"]:::fusion
+    v1_b340 -.-> v1_d176
+    v1_b342{{"cmd 342 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d176 -.-> v1_b342
+    v1_d177["cmd 343 D177 loop_qkv_gate_norm<br/>fused_loop_norm<br/>vkCmdDispatch grid=(1,3,1) GRF=49<br/>SSBO writes: B985@b5 B987@b12 B988@b13"]
+    v1_b342 -.-> v1_d177
+    v1_b344{{"cmd 344 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d177 -.-> v1_b344
+    v1_d178["cmd 345 D178 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1) GRF=60<br/>SSBO writes: B991@b7 B992@b8 B993@b9 B994@b11 B995@b12 B996@b13"]
+    v1_b344 -.-> v1_d178
+    v1_b346{{"cmd 346 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d178 -.-> v1_b346
+    v1_d179["cmd 347 D179 qkv_post<br/>fused_qkv_post<br/>vkCmdDispatch grid=(64,1,1) GRF=55<br/>SSBO writes: B998@b4 B999@b5 B1000@b6 B1001@b7 B1002@b8 B1003@b9"]
+    v1_b346 -.-> v1_d179
+    v1_b348{{"cmd 348 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d179 -.-> v1_b348
+    v1_d180["cmd 349 D180 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1) GRF=62<br/>SSBO writes: B1005@b3 B1006@b4 B1007@b5 B1008@b9"]
+    v1_b348 -.-> v1_d180
+    v1_b350{{"cmd 350 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d180 -.-> v1_b350
+    v1_d181["cmd 351 D181 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1) GRF=55<br/>SSBO writes: B1010@b3"]
+    v1_b350 -.-> v1_d181
+    v1_b352{{"cmd 352 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d181 -.-> v1_b352
+    v1_d182["cmd 353 D182 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1) GRF=38<br/>SSBO writes: B1012@b7 B1014@b13 B1011@b14"]:::fusion
+    v1_b352 -.-> v1_d182
+    v1_b354{{"cmd 354 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d182 -.-> v1_b354
+    v1_d183["cmd 355 D183 loop_down<br/>loop_down<br/>vkCmdDispatch grid=(64,1,1) GRF=37<br/>SSBO writes: B1016@b3"]:::fusion
+    v1_b354 -.-> v1_d183
+    v1_b356{{"cmd 356 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d183 -.-> v1_b356
+    v1_d184["cmd 357 D184 loop_gate_norm<br/>fused_loop_norm<br/>vkCmdDispatch grid=(1,1,1) GRF=47<br/>SSBO writes: B1019@b5"]
+    v1_b356 -.-> v1_d184
+    v1_b358{{"cmd 358 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d184 -.-> v1_b358
+    v1_d185["cmd 359 D185 moe router+route<br/>fused_moe_route_parallel<br/>vkCmdDispatch grid=(16,1,1) GRF=40<br/>SSBO writes: B46@b3 B1020@b7 B1021@b9 B1022@b11"]
+    v1_b358 -.-> v1_d185
+    v1_b360{{"cmd 360 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d185 -.-> v1_b360
+    v1_d186["cmd 361 D186 moe_gate_up<br/>inkling_moe_gate<br/>vkCmdDispatch grid=(144,8,1) GRF=55<br/>SSBO writes: B1023@b6"]
+    v1_b360 -.-> v1_d186
+    v1_b362{{"cmd 362 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d186 -.-> v1_b362
+    v1_d187["cmd 363 D187 moe_down_reduce_post_residual<br/>inkling_moe_down_output<br/>vkCmdDispatch grid=(288,1,1) GRF=60<br/>SSBO writes: B1024@b5 B1025@b12"]
+    v1_b362 -.-> v1_d187
+    v1_b364{{"cmd 364 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency"}}:::sync
+    v1_d187 -.-> v1_b364
     v1_in4d0["B4 from D0<br/>Q8_0 Embedding + RMSNorm"]:::external
-    v1_in319d58["B319 from D58<br/>Block 5 / logical 5"]:::external
-    v1_in635d116["B635 from D116<br/>Block 11 / logical 11 / core pass 1/3"]:::external
-    v1_in951d174["B951 from D174<br/>Block 17 / logical 17 / core pass 1/3"]:::external
-    v1_b114 -->|"SSBO B4,B319"| v1_d176
-    v1_b340 -->|"SSBO B635,B951"| v1_d175
-    v1_b353 -->|"SSBO B956,B958"| v1_d177
-    v1_b355 -->|"SSBO B956,B958,B961,B964,B965"| v1_d178
-    v1_b357 -->|"SSBO B968,B970,B971"| v1_d179
-    v1_b359 -->|"SSBO B974,B975,B976,B979"| v1_d180
-    v1_b361 -->|"SSBO B977,B978,B983,B984,B985,B986"| v1_d181
-    v1_b363 -->|"SSBO B988"| v1_d182
-    v1_b365 -->|"SSBO B4,B319,B993"| v1_d183
-    v1_b367 -->|"SSBO B956,B995"| v1_d184
-    v1_b369 -->|"SSBO B956,B995,B999"| v1_d185
-    v1_b371 -->|"SSBO B1002"| v1_d186
-    v1_b373 -->|"SSBO B1002,B1004"| v1_d187
-    v1_b375 -->|"SSBO B994,B1004,B1005"| v1_d188
-    v1_d175 -->|"SSBO B956"| v1_b353
-    v1_d175 -->|"SSBO B956"| v1_b355
-    v1_d175 -->|"SSBO B956"| v1_b367
-    v1_d175 -->|"SSBO B956"| v1_b369
-    v1_d176 -->|"SSBO B958"| v1_b353
-    v1_d176 -->|"SSBO B958"| v1_b355
-    v1_d177 -->|"SSBO B961,B964,B965"| v1_b355
-    v1_d178 -->|"SSBO B968,B970,B971"| v1_b357
-    v1_d179 -->|"SSBO B974,B975,B976,B979"| v1_b359
-    v1_d179 -->|"SSBO B977,B978"| v1_b361
-    v1_d180 -->|"SSBO B983,B984,B985,B986"| v1_b361
-    v1_d181 -->|"SSBO B988"| v1_b363
-    v1_d182 -->|"SSBO B993"| v1_b365
-    v1_d183 -->|"SSBO B995"| v1_b367
-    v1_d183 -->|"SSBO B995"| v1_b369
-    v1_d183 -->|"SSBO B994"| v1_b375
-    v1_d184 -->|"SSBO B999"| v1_b369
-    v1_d185 -->|"SSBO B1002"| v1_b371
-    v1_d185 -->|"SSBO B1002"| v1_b373
-    v1_d186 -->|"SSBO B1004"| v1_b373
-    v1_d186 -->|"SSBO B1004"| v1_b375
-    v1_d187 -->|"SSBO B1005"| v1_b375
-    v1_in319d58 -->|"SSBO B319"| v1_b114
-    v1_in319d58 -->|"SSBO B319"| v1_b365
-    v1_in4d0 -->|"SSBO B4"| v1_b114
-    v1_in4d0 -->|"SSBO B4"| v1_b365
-    v1_in635d116 -->|"SSBO B635"| v1_b340
-    v1_in951d174 -->|"SSBO B951"| v1_b340
+    v1_in325d58["B325 from D58<br/>Block 5 / logical 5"]:::external
+    v1_in647d116["B647 from D116<br/>Block 11 / logical 11 / core pass 1/3"]:::external
+    v1_in969d174["B969 from D174<br/>Block 17 / logical 17 / core pass 1/3"]:::external
+    v1_b338 -->|"SSBO B4,B325,B647,B969"| v1_d175
+    v1_b340 -->|"SSBO B974,B975"| v1_d176
+    v1_b342 -->|"SSBO B974,B975,B978,B981,B982"| v1_d177
+    v1_b344 -->|"SSBO B985,B987,B988"| v1_d178
+    v1_b346 -->|"SSBO B991,B992,B993,B996"| v1_d179
+    v1_b348 -->|"SSBO B994,B995,B1000,B1001,B1002,B1003"| v1_d180
+    v1_b350 -->|"SSBO B1005"| v1_d181
+    v1_b352 -->|"SSBO B4,B325,B1010"| v1_d182
+    v1_b354 -->|"SSBO B975,B1012"| v1_d183
+    v1_b356 -->|"SSBO B975,B1012,B1016"| v1_d184
+    v1_b358 -->|"SSBO B1019"| v1_d185
+    v1_b360 -->|"SSBO B1019,B1021"| v1_d186
+    v1_b362 -->|"SSBO B1011,B1021,B1023"| v1_d187
+    v1_d175 -->|"SSBO B974,B975"| v1_b340
+    v1_d175 -->|"SSBO B974,B975"| v1_b342
+    v1_d175 -->|"SSBO B975"| v1_b354
+    v1_d175 -->|"SSBO B975"| v1_b356
+    v1_d176 -->|"SSBO B978,B981,B982"| v1_b342
+    v1_d177 -->|"SSBO B985,B987,B988"| v1_b344
+    v1_d178 -->|"SSBO B991,B992,B993,B996"| v1_b346
+    v1_d178 -->|"SSBO B994,B995"| v1_b348
+    v1_d179 -->|"SSBO B1000,B1001,B1002,B1003"| v1_b348
+    v1_d180 -->|"SSBO B1005"| v1_b350
+    v1_d181 -->|"SSBO B1010"| v1_b352
+    v1_d182 -->|"SSBO B1012"| v1_b354
+    v1_d182 -->|"SSBO B1012"| v1_b356
+    v1_d182 -->|"SSBO B1011"| v1_b362
+    v1_d183 -->|"SSBO B1016"| v1_b356
+    v1_d184 -->|"SSBO B1019"| v1_b358
+    v1_d184 -->|"SSBO B1019"| v1_b360
+    v1_d185 -->|"SSBO B1021"| v1_b360
+    v1_d185 -->|"SSBO B1021"| v1_b362
+    v1_d186 -->|"SSBO B1023"| v1_b362
+    v1_in325d58 -->|"SSBO B325"| v1_b338
+    v1_in325d58 -->|"SSBO B325"| v1_b352
+    v1_in4d0 -->|"SSBO B4"| v1_b338
+    v1_in4d0 -->|"SSBO B4"| v1_b352
+    v1_in647d116 -->|"SSBO B647"| v1_b338
+    v1_in969d174 -->|"SSBO B969"| v1_b338
   end

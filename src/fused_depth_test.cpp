@@ -173,6 +173,91 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
   }
   return batch.measurements().back().diagnostics.registers;
 }
+
+// ModelGpu::mix_pair must record one dispatch whose outputs equal, bit for bit,
+// the two ModelGpu::mix launches it replaces. The banks may differ in depth.
+uint32_t check_pair(VkDeviceContext& ctx, uint32_t m, uint32_t h, uint32_t attention_sources,
+                    uint32_t message_sources, uint32_t selected, bool reject) {
+  ModelConfig config{};
+  config.hidden = h;
+  config.epsilon = 3e-5f;
+  const uint32_t attention_rows = selected == UINT32_MAX ? 1u : 3u;
+  std::deque<Buffer> input;
+  for (uint32_t s = 0; s < 10; ++s) {
+    std::vector<float> values(size_t(m)*h);
+    for (size_t i = 0; i < values.size(); ++i) {
+      const float v = float(int((i*(s+3)+s)%31)-15)*0.0625f;
+      // Wide magnitudes expose any change in FP32 reduction order.
+      values[i] = std::ldexp(v,int(((i%h)/16)%8)-3);
+    }
+    input.push_back(test_value(kernel_upload<float>(ctx,values)));
+  }
+  std::vector<float> weights(size_t(h)*4);
+  for (size_t i = 0; i < weights.size(); ++i) weights[i] = float(int((i*7)%17)-8)*0.125f;
+  auto message_query = test_value(kernel_upload<float>(ctx,weights));
+  auto attention_query = test_value(kernel_upload<float>(ctx,
+      std::span<const float>(weights).subspan(h,size_t(h)*attention_rows)));
+  const ModelMatrix mq{&message_query,&message_query,h,4,GgufType::F32};
+  const ModelMatrix aq{&attention_query,&attention_query,h,attention_rows,GgufType::F32};
+  std::vector<const Buffer*> attention_earlier, message_earlier;
+  for (uint32_t s = 0; s+1 < attention_sources; ++s) attention_earlier.push_back(&input[s]);
+  for (uint32_t s = 0; s+1 < message_sources; ++s) message_earlier.push_back(&input[5+s]);
+  const Buffer& attention_current = input[4];
+  const Buffer& message_current = input[9];
+  // Row 2 is inactive when M > 2: both paths must leave it untouched.
+  const uint32_t active = m > 2 ? m-1 : m;
+  auto step = test_value(kernel_upload<uint32_t>(ctx,std::array{0u,active,0u,0u}));
+  auto split_batch = test_value(KernelBatch::create(ctx));
+  auto pair_batch = test_value(KernelBatch::create(ctx));
+  auto split = test_value(ModelGpu::create(ctx,split_batch,config,step,m));
+  auto paired = test_value(ModelGpu::create(ctx,pair_batch,config,step,m));
+  if (reject) {
+    const auto refused = [&](const Result<ModelDepthPair>& result, std::string_view what) {
+      test_require(!result && result.error().code == ErrorCode::invalid_argument,
+                   "mix_pair accepted " + std::string(what));
+      test_require(pair_batch.measurements().empty(), "rejected mix_pair recorded work");
+    };
+    const std::vector<const Buffer*> many(5,&input[0]), hole{nullptr};
+    auto tiny = test_value(kernel_buffer(ctx,4));
+    refused(paired.mix_pair(many,attention_current,aq,message_earlier,message_current,mq,selected),"six sources");
+    refused(paired.mix_pair(attention_earlier,attention_current,aq,many,message_current,mq,selected),"six messages");
+    refused(paired.mix_pair(hole,attention_current,aq,message_earlier,message_current,mq,selected),"a null source");
+    refused(paired.mix_pair(attention_earlier,tiny,aq,message_earlier,message_current,mq,selected),"a short source");
+    refused(paired.mix_pair(attention_earlier,attention_current,aq,message_earlier,tiny,mq,selected),"a short message");
+    refused(paired.mix_pair(attention_earlier,attention_current,aq,message_earlier,message_current,aq,selected),
+            "a short message query");
+    refused(paired.mix_pair(attention_earlier,attention_current,aq,message_earlier,message_current,mq,3),
+            "an out-of-range selection");
+    refused(paired.mix_pair(attention_earlier,attention_current,mq,message_earlier,message_current,mq,UINT32_MAX),
+            "an unselected multi-row attention query");
+    auto half = mq;
+    half.type = GgufType::F16;
+    refused(paired.mix_pair(attention_earlier,attention_current,aq,message_earlier,message_current,half,selected),
+            "a half-precision query");
+  }
+  const auto* attention = test_value(split.mix(attention_earlier,attention_current,aq,nullptr,selected));
+  const auto* messages = test_value(split.mix(message_earlier,message_current,mq));
+  const auto result = test_value(paired.mix_pair(attention_earlier,attention_current,aq,
+      message_earlier,message_current,mq,selected));
+  test_require(pair_batch.measurements().size() == 1, "mix_pair must record one dispatch");
+  for (const Buffer* b : {attention,result.attention,messages,result.messages})
+    std::fill_n(b->data<float>(),b->size()/4,-12345.f);
+  test_ok(split_batch.run());
+  test_ok(pair_batch.run());
+  const auto label = "paired depth M=" + std::to_string(m) + " K=" + std::to_string(h) + " sources=" +
+      std::to_string(attention_sources) + "/" + std::to_string(message_sources) +
+      " selected=" + std::to_string(selected);
+  test_require(std::memcmp(attention->mapped(),result.attention->mapped(),size_t(m)*h*4) == 0,
+               label + " changed attention bits");
+  test_require(std::memcmp(messages->mapped(),result.messages->mapped(),size_t(m)*4*h*4) == 0,
+               label + " changed message bits");
+  test_require(active == m || result.messages->data<float>()[size_t(active)*4*h] == -12345.f,
+               label + " wrote an inactive row");
+  const auto& d = pair_batch.measurements().front().diagnostics;
+  test_require(d.register_spill_stats && d.registers <= 64 && !d.spills && !d.fills,
+               label + " exceeded 64 GRFs or spilled");
+  return d.registers;
+}
 }
 
 bool run_fused_depth_tests() {
@@ -202,6 +287,18 @@ bool run_fused_depth_tests() {
   }
   std::cout << "Fused depth baseline/CPU, query formats, selected RMS, active tails and rewind passed; max GRFs="
             << max_registers << ", zero spills/fills\n";
+  uint32_t pair_registers = 0;
+  // Every depth combination the loop graph can produce, at both query layouts.
+  for (uint32_t attention = 1; attention <= 5; ++attention)
+    for (uint32_t message = 1; message <= 5; ++message)
+      for (const uint32_t selected : {UINT32_MAX,0u})
+        pair_registers = std::max(pair_registers,
+            check_pair(ctx,1,2304,attention,message,selected,attention == 2 && message == 3));
+  for (const uint32_t m : {4u,8u,64u})
+    pair_registers = std::max(pair_registers,check_pair(ctx,m,160,3,5,2,false));
+  pair_registers = std::max(pair_registers,check_pair(ctx,1,17,4,2,1,false));
+  std::cout << "Paired depth mix matched both single mixes bit for bit; max GRFs="
+            << pair_registers << ", zero spills/fills\n";
   return true;
 }
 }

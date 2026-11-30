@@ -78,8 +78,9 @@ struct ModelRunner::Impl {
                 config.situ_beta,config.situ_linear_beta,config.route_scale},
        greedy_vocab(vocab),expert_prefill(expert),max_positions(positions) {}
   Status initialize(Speculation,uint32_t,DraftRouting);
+  // paired_mix holds this block's first attention mix when the message mix launch made it.
   Result<const Buffer*> record_block(Graph&, uint32_t physical, uint32_t slot, const Buffer& input,
-                             Bank& blocks, const Buffer* message);
+                             Bank& blocks, const Buffer* message, const Buffer* paired_mix = nullptr);
   Result<const Buffer*> record_control(ModelGpu&, std::string_view prefix, const Buffer& input,
                                const Buffer& message, uint32_t branch, ModelMatrix norm);
   Status record(Graph&);
@@ -186,7 +187,7 @@ Result<const Buffer*> ModelRunner::Impl::record_control(ModelGpu& gpu, std::stri
 
 Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t slot,
                                               const Buffer& input, Bank& blocks,
-                                              const Buffer* messages) {
+                                              const Buffer* messages, const Buffer* paired_mix) {
   auto& gpu=*graph.gpu;
   if (p>=config.attention.size() || p>=experts.size() || slot>=graph.states.size() || slot>=graph.scratch.size())
     return failure("Model block or logical state outside configured bounds",ErrorCode::internal);
@@ -200,8 +201,11 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
   auto& state = graph.states[slot];
   std::array<const Buffer*,3> normalized{&input,&input,&input};
   const bool has_mix = weights.has(prefix+"attn_res_query.weight");
-  const Buffer* shared_mix = nullptr;
-  if (has_mix && messages && a.sliding) {
+  if (paired_mix && (!messages || !has_mix))
+    return failure("unexpected paired depth mix",ErrorCode::internal);
+  // Sliding blocks share one mix across Q/K/V; the others pair only the Q mix.
+  const Buffer* shared_mix = a.sliding ? paired_mix : nullptr;
+  if (has_mix && messages && a.sliding && !shared_mix) {
     ZERO_ASSIGN(query,matrix("attn_res_query",h,1));
     ZERO_ASSIGN(mixed,gpu.mix(blocks,input,query)); shared_mix=mixed;
   }
@@ -212,6 +216,7 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
     for (uint32_t j = 0; j < 3; ++j) {
       if (has_mix) {
         if (a.sliding) normalized[j]=shared_mix;
+        else if (j == 0 && paired_mix) normalized[j]=paired_mix;
         else {
           ZERO_ASSIGN(query,matrix("attn_res_query",h,3));
           ZERO_ASSIGN(mixed,gpu.mix(blocks,input,query,nullptr,j)); normalized[j]=mixed;
@@ -323,13 +328,25 @@ Status ModelRunner::Impl::record(Graph& graph) {
     for (uint32_t p = config.loop_start; p < config.loop_end; ++p) {
       ZERO_CHECK(begin_block(p,int32_t(pass)));
       const Buffer* messages = nullptr;
+      const Buffer* paired_mix = nullptr;
       if (pass) {
-        const auto name = "blk."+std::to_string(p)+".loop_msg_query.weight";
-        ZERO_ASSIGN(query,weights.matrix(name,h,4));
-        ZERO_ASSIGN(value,gpu.mix(previous_blocks,*previous_out,query)); messages=value;
+        const auto prefix = "blk."+std::to_string(p)+".";
+        ZERO_ASSIGN(query,weights.matrix(prefix+"loop_msg_query.weight",h,4));
+        // This block's message mix and first attention mix read disjoint banks.
+        const auto attention_name = prefix+"attn_res_query.weight";
+        if (weights.has(attention_name) && query.type==GgufType::F32) {
+          const bool sliding = config.attention[p].sliding;
+          ZERO_ASSIGN(attention,weights.matrix(attention_name,h,sliding?1u:3u));
+          if (attention.type==GgufType::F32) {
+            ZERO_ASSIGN(pair,gpu.mix_pair(blocks,*x,attention,previous_blocks,*previous_out,query,
+                                          sliding?UINT32_MAX:0u));
+            messages=pair.messages; paired_mix=pair.attention;
+          }
+        }
+        if (!messages) { ZERO_ASSIGN(value,gpu.mix(previous_blocks,*previous_out,query)); messages=value; }
       }
       const auto slot = pass ? config.blocks+(pass-1)*(config.loop_end-config.loop_start)+p-config.loop_start : p;
-      ZERO_ASSIGN(result,record_block(graph,p,slot,*x,blocks,messages)); x=result;
+      ZERO_ASSIGN(result,record_block(graph,p,slot,*x,blocks,messages,paired_mix)); x=result;
     }
   }
   for (uint32_t p = config.loop_end; p < config.blocks; ++p) {

@@ -647,6 +647,14 @@ bool run_model_runner_tests() {
         return d.shader == "embedding_norm";
       }) != 1)
     test_require(false, "Decode graph bypassed output-owner or embedding fusion");
+  // Each looped block after the first pass launches its attention and message
+  // mixes together, so no separate four-query message mix remains.
+  constexpr auto looped = (passes - 1) * (loop_end - loop_start);
+  if (std::ranges::count_if(recorded.dispatches,[](const auto& d) {
+        return d.shader == "fused_depth_pair";
+      }) != looped || std::ranges::any_of(recorded.dispatches,[](const auto& d) {
+        return d.shader == "fused_depth" && d.grid[1] == 4;
+      })) test_require(false, "Loop passes must pair every message mix with its attention mix");
   const auto barrier_count = std::ranges::count_if(recorded.commands,[](const auto& c) { return c.is_barrier; });
   // This mini-model uses the arbitrary-head-width GQA reference fallback.
   // The real 128-wide grouped-head model removes 48 additional boundaries.

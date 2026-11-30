@@ -1,0 +1,161 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+
+// Two independent depth mixes share one launch, with no repeated work.
+// Workgroup y==0 mixes the attention residual bank; y==1..4 mix the loop
+// message bank, one query each. The banks may hold different source counts.
+// Per bank, the FP32 operation and reduction order is fused_depth.comp's.
+layout(local_size_x = 1024) in;
+// The five IDs are shared with the host (src/specialization_ids.hpp).
+layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint ATTENTION_SOURCES = 1u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint MESSAGE_SOURCES = 1u;
+// Selected attention query row, plus one.
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint ATTENTION_ROW_PLUS_ONE = 1u;
+const uint MESSAGE_QUERIES = 4u;
+const uint SOURCES = ATTENTION_SOURCES > MESSAGE_SOURCES ? ATTENTION_SOURCES : MESSAGE_SOURCES;
+
+layout(std430,binding=0) readonly buffer Attention0 { float a0[]; };
+layout(std430,binding=1) readonly buffer Attention1 { float a1[]; };
+layout(std430,binding=2) readonly buffer Attention2 { float a2[]; };
+layout(std430,binding=3) readonly buffer Attention3 { float a3[]; };
+layout(std430,binding=4) readonly buffer Attention4 { float a4[]; };
+layout(std430,binding=5) readonly buffer Message0 { float m0[]; };
+layout(std430,binding=6) readonly buffer Message1 { float m1[]; };
+layout(std430,binding=7) readonly buffer Message2 { float m2[]; };
+layout(std430,binding=8) readonly buffer Message3 { float m3[]; };
+layout(std430,binding=9) readonly buffer Message4 { float m4[]; };
+// Aligned views retain one source selection and one vector SSBO load per quad.
+layout(std430,binding=0) readonly buffer AttentionQuads0 { vec4 aq0[]; };
+layout(std430,binding=1) readonly buffer AttentionQuads1 { vec4 aq1[]; };
+layout(std430,binding=2) readonly buffer AttentionQuads2 { vec4 aq2[]; };
+layout(std430,binding=3) readonly buffer AttentionQuads3 { vec4 aq3[]; };
+layout(std430,binding=4) readonly buffer AttentionQuads4 { vec4 aq4[]; };
+layout(std430,binding=5) readonly buffer MessageQuads0 { vec4 mq0[]; };
+layout(std430,binding=6) readonly buffer MessageQuads1 { vec4 mq1[]; };
+layout(std430,binding=7) readonly buffer MessageQuads2 { vec4 mq2[]; };
+layout(std430,binding=8) readonly buffer MessageQuads3 { vec4 mq3[]; };
+layout(std430,binding=9) readonly buffer MessageQuads4 { vec4 mq4[]; };
+layout(std430,binding=10) readonly buffer AttentionQuery { float attention_query[]; };
+layout(std430,binding=10) readonly buffer AttentionQueryQuads { vec4 attention_query4[]; };
+layout(std430,binding=11) readonly buffer MessageQuery { float message_query[]; };
+layout(std430,binding=11) readonly buffer MessageQueryQuads { vec4 message_query4[]; };
+layout(std430,binding=12) writeonly buffer AttentionOutput { float attention_out[]; };
+layout(std430,binding=13) writeonly buffer MessageOutput { float message_out[]; };
+layout(std430,binding=14) readonly buffer Parameters { float p[]; };
+layout(std430,binding=15) readonly buffer Step { uvec4 step; };
+
+shared float inverse[SOURCES], score[SOURCES], probability[SOURCES];
+
+// Uniform across a workgroup: the whole group works on one bank.
+bool message_group() { return gl_WorkGroupID.y != 0u; }
+uint source_count() { return message_group() ? MESSAGE_SOURCES : ATTENTION_SOURCES; }
+
+float source(uint s, uint i) {
+    uint offset = gl_WorkGroupID.x * WIDTH + i;
+    if (message_group()) {
+        if (s == 0u) return m0[offset];
+        if (s == 1u) return m1[offset];
+        if (s == 2u) return m2[offset];
+        if (s == 3u) return m3[offset];
+        return m4[offset];
+    }
+    if (s == 0u) return a0[offset];
+    if (s == 1u) return a1[offset];
+    if (s == 2u) return a2[offset];
+    if (s == 3u) return a3[offset];
+    return a4[offset];
+}
+// Prepared source partials retain fused_depth's 128-lane RMS tree.
+#define SOURCE_COUNT source_count()
+#include "fused_source_rms.glsl"
+
+vec4 normalized_source_quad(uint s, uint q, float inv) {
+    uint i = gl_WorkGroupID.x*(WIDTH/4u)+q;
+    vec4 value;
+    if (message_group()) {
+        if (s == 0u) value = mq0[i];
+        else if (s == 1u) value = mq1[i];
+        else if (s == 2u) value = mq2[i];
+        else if (s == 3u) value = mq3[i];
+        else value = mq4[i];
+    } else {
+        if (s == 0u) value = aq0[i];
+        else if (s == 1u) value = aq1[i];
+        else if (s == 2u) value = aq2[i];
+        else if (s == 3u) value = aq3[i];
+        else value = aq4[i];
+    }
+    // Materialize the FP32 normalized-storage edge before the projection dot.
+    precise vec4 normalized = value*inv;
+    return normalized;
+}
+float source_projection(uint s, uint row, float inv) {
+    float sum = 0.0;
+    uint lane = gl_SubgroupInvocationID;
+    if (WIDTH%4u == 0u) {
+        [[dont_unroll]] for (uint q = lane; q < WIDTH/4u; q += 16u) {
+            vec4 normalized = normalized_source_quad(s,q,inv);
+            uint wi = row*(WIDTH/4u)+q;
+            vec4 weight = message_group() ? message_query4[wi] : attention_query4[wi];
+            sum += dot(normalized,weight);
+        }
+    } else {
+        [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 16u) {
+            precise float normalized = source(s,i)*inv;
+            uint wi = row*WIDTH+i;
+            sum = fma(normalized,message_group() ? message_query[wi] : attention_query[wi],sum);
+        }
+    }
+    return subgroupAdd(sum);
+}
+
+void main() {
+    uint token = gl_WorkGroupID.x, group = gl_WorkGroupID.y;
+    // Uniform before any WG barrier; this kernel has no ring/cursor side effects.
+    if (token >= M || token >= step.y || group > MESSAGE_QUERIES) return;
+    uint lane = gl_LocalInvocationID.x;
+    uint query = message_group() ? group - 1u : ATTENTION_ROW_PLUS_ONE - 1u;
+    uint count = source_count();
+    source_rms_prepare();
+    uint s = gl_SubgroupID;
+    if (s < count) {
+        float inv = source_rms_finish(s,p[0]);
+        float value = source_projection(s,query,inv);
+        if (subgroupElect()) {
+            inverse[s] = inv;
+            score[s] = value;
+        }
+    }
+    // Publish every subgroup's inverse and score once for the WG softmax.
+    barrier();
+    if (lane == 0u) {
+        float peak = score[0];
+        for (uint i = 1u; i < count; ++i) peak = max(peak,score[i]);
+        float sum = 0.0;
+        const float scale = inversesqrt(float(WIDTH));
+        [[dont_unroll]] for (uint i = 0u; i < count; ++i) {
+            probability[i] = exp((score[i]-peak)*scale);
+            sum += probability[i];
+        }
+        for (uint i = 0u; i < count; ++i) probability[i] /= sum;
+    }
+    barrier();
+    uint base = (message_group() ? token*MESSAGE_QUERIES+query : token)*WIDTH;
+    // Each channel's source-ordered FP32 mix stays in a register, then stores once.
+    [[dont_unroll]] for (uint i = lane; i < WIDTH; i += gl_WorkGroupSize.x) {
+        float mixed = 0.0;
+        [[dont_unroll]] for (uint k = 0u; k < count; ++k) {
+            // Preserve normalization rounding before the source-ordered FMA.
+            precise float normalized = source(k,i)*inverse[k];
+            mixed = fma(normalized,probability[k],mixed);
+        }
+        if (message_group()) message_out[base+i] = mixed;
+        else attention_out[base+i] = mixed;
+    }
+}
