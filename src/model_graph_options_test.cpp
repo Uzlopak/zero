@@ -1,0 +1,21 @@
+#include "model_graph_options.hpp"
+#include "test_support.hpp"
+#include <vector>
+
+int main() {
+  using namespace zero;
+  const auto parse = [](std::initializer_list<const char*> args) {
+    std::vector<char*> argv;
+    for (auto arg : args) argv.push_back(const_cast<char*>(arg));
+    return parse_model_graph_options(int(argv.size()),argv.data());
+  };
+  test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph"})),"static export requires inference");
+  test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","prefill",
+                           "--expert-prefill","--prompt","fixed","--mermaid-samples","3"})),"valid profile rejected");
+  for (const char* count : {"0","1","-1","NaN","101","2tail"})
+    test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","decode",
+                         "--prompt","fixed","--mermaid-samples",count}),"invalid sample count accepted");
+  test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--expert-prefill"}),"static prefill fabricated");
+  test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-hot-pct","NaN"}),"NaN threshold accepted");
+  test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","decode"}),"missing workload accepted");
+}

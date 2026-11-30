@@ -1,5 +1,6 @@
 #include "vk_pipeline.hpp"
 #include "specialization_ids.hpp"
+#include "spirv_geometry.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -113,19 +114,14 @@ Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout lay
   const auto module_result = vkCreateShaderModule(device, &module_info, nullptr, &shader);
   if (module_result != VK_SUCCESS) return fail("vkCreateShaderModule failed", module_result);
 
-  struct SpecializationData {
-    PipelineSpec spec;
-    uint32_t phase;
-  };
-  const SpecializationData data{spec, phase.value_or(0)};
+  const std::array<uint32_t,5> data{spec.batch_m,spec.hidden,spec.intermediate,spec.experts,phase.value_or(spec.weight_format)};
   // specialization_ids.hpp defines the SpecIds shared with the GLSL declarations.
   const VkSpecializationMapEntry entries[] = {
-      {SPEC_ID_BATCH_M, offsetof(PipelineSpec, batch_m), sizeof(spec.batch_m)},
-      {SPEC_ID_HIDDEN_DIM, offsetof(PipelineSpec, hidden), sizeof(spec.hidden)},
-      {SPEC_ID_MOE_INTERMEDIATE_DIM, offsetof(PipelineSpec, intermediate), sizeof(spec.intermediate)},
-      {SPEC_ID_NUM_EXPERTS, offsetof(PipelineSpec, experts), sizeof(spec.experts)},
-      phase ? VkSpecializationMapEntry{SPEC_ID_PHASE, offsetof(SpecializationData, phase), sizeof(data.phase)}
-            : VkSpecializationMapEntry{SPEC_ID_WEIGHT_FORMAT, offsetof(PipelineSpec, weight_format), sizeof(spec.weight_format)},
+      {SPEC_ID_BATCH_M, 0, sizeof(uint32_t)},
+      {SPEC_ID_HIDDEN_DIM, 4, sizeof(uint32_t)},
+      {SPEC_ID_MOE_INTERMEDIATE_DIM, 8, sizeof(uint32_t)},
+      {SPEC_ID_NUM_EXPERTS, 12, sizeof(uint32_t)},
+      {phase ? SPEC_ID_PHASE : SPEC_ID_WEIGHT_FORMAT, 16, sizeof(uint32_t)},
   };
   const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(data), &data};
 
@@ -191,6 +187,7 @@ Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeli
   result.available = true;
   result.register_spill_stats = true;
   result.workgroup_memory_stats = true;
+  result.live_register_stats = result.spill_stats = result.fill_stats = true;
   result.subgroup_size = executables.front().subgroupSize;
   for (uint32_t i = 0; i < executables.size(); ++i) {
     VkPipelineExecutableInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
@@ -230,6 +227,9 @@ Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeli
       }
     }
     result.register_spill_stats &= has_registers && has_spills && has_fills;
+    result.live_register_stats &= has_registers;
+    result.spill_stats &= has_spills;
+    result.fill_stats &= has_fills;
     result.workgroup_memory_stats &= has_slm;
   }
   return result;
@@ -249,6 +249,16 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
       spec.storage_bindings>limits.maxDescriptorSetStorageBuffers)
     return failure("pipeline storage bindings exceed device limits",ErrorCode::unsupported);
   ComputePipeline owner;
+  // specialization_ids.hpp is the common host/shader ABI, also used to resolve LocalSizeId.
+  const std::array<std::pair<uint32_t,uint32_t>,5> geometry_spec{std::pair{SPEC_ID_BATCH_M,spec.batch_m},
+      std::pair{SPEC_ID_HIDDEN_DIM,spec.hidden},std::pair{SPEC_ID_MOE_INTERMEDIATE_DIM,spec.intermediate},
+      std::pair{SPEC_ID_NUM_EXPERTS,spec.experts},std::pair{SPEC_ID_WEIGHT_FORMAT,spec.weight_format}};
+  ZERO_ASSIGN(workgroup,spirv_workgroup_size(code,geometry_spec));
+  if (workgroup) owner.workgroup_size_ = *workgroup;
+  owner.shader_hash_ = 14695981039346656037ull;
+  for (auto word : code) for (unsigned i = 0; i < 4; ++i) {
+    owner.shader_hash_ ^= (word >> (8*i)) & 255; owner.shader_hash_ *= 1099511628211ull;
+  }
   owner.device_=ctx.device();
   std::copy_n(limits.maxComputeWorkGroupCount,3,owner.max_groups_.begin());
   ZERO_ASSIGN(set_layout,create_descriptor_layout(owner.device_,spec.storage_bindings));
@@ -284,6 +294,7 @@ void ComputePipeline::swap(ComputePipeline& other) noexcept {
   swap(device_,other.device_); swap(pipeline_,other.pipeline_); swap(layout_,other.layout_);
   swap(descriptor_set_layout_,other.descriptor_set_layout_); swap(subgroup_size_,other.subgroup_size_);
   swap(max_groups_,other.max_groups_);
+  swap(workgroup_size_,other.workgroup_size_); swap(shader_hash_,other.shader_hash_);
 }
 ComputePipeline::ComputePipeline(ComputePipeline&& other) noexcept { swap(other); }
 ComputePipeline& ComputePipeline::operator=(ComputePipeline&& other) noexcept {

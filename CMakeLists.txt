@@ -41,8 +41,17 @@ add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/vk_subgroup.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 add_dependencies(zero_core no_exceptions_policy)
+add_custom_target(source_identity
+  COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_SOURCE_DIR}
+    -DDESTINATION=${CMAKE_BINARY_DIR}/source_identity.hpp -P ${CMAKE_SOURCE_DIR}/cmake/SourceIdentity.cmake
+  BYPRODUCTS ${CMAKE_BINARY_DIR}/source_identity.hpp)
+add_dependencies(zero_core source_identity)
+target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
-  src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp
+  src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp src/dispatch_identity.cpp src/dispatch_analytics.cpp
+  src/dispatch_analytics_mermaid.cpp src/spirv_geometry.cpp
+  src/model_graph_capture.cpp src/model_graph_options.cpp src/model_graph_measure.cpp
+  src/dispatch_traffic.cpp
   src/tokenizer.cpp src/tokenizer_pretokenize.cpp
   src/non_moe_gpu.cpp src/kernel_alias.cpp src/q8_codec.cpp src/block_reference.cpp
   src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp
@@ -303,6 +312,18 @@ if(TARGET shaders)
   add_dependencies(model_fusion_bench shaders)
 endif()
 enable_testing()
+add_executable(dispatch_analytics_test src/dispatch_analytics_test.cpp)
+target_link_libraries(dispatch_analytics_test PRIVATE zero_core)
+add_test(NAME dispatch_analytics COMMAND dispatch_analytics_test)
+add_executable(spirv_geometry_test src/spirv_geometry_test.cpp)
+target_link_libraries(spirv_geometry_test PRIVATE zero_core)
+add_test(NAME spirv_geometry COMMAND spirv_geometry_test)
+add_executable(model_graph_options_test src/model_graph_options_test.cpp)
+target_link_libraries(model_graph_options_test PRIVATE zero_core)
+add_test(NAME model_graph_options COMMAND model_graph_options_test)
+add_executable(dispatch_traffic_test src/dispatch_traffic_test.cpp)
+target_link_libraries(dispatch_traffic_test PRIVATE zero_core)
+add_test(NAME dispatch_traffic COMMAND dispatch_traffic_test)
 add_executable(nvfp4_phase_pack_test src/nvfp4_phase_pack_test.cpp)
 target_link_libraries(nvfp4_phase_pack_test PRIVATE zero_core)
 add_test(NAME nvfp4_phase_pack_parity COMMAND nvfp4_phase_pack_test)

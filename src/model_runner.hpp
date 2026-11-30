@@ -2,6 +2,7 @@
 #include "status.hpp"
 
 #include <cstdint>
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -16,6 +17,7 @@ namespace zero {
 class GgufFile;
 class MtpModel;
 struct DispatchGraph;
+struct AnalyticsOptions;
 
 struct ModelProfileEntry {
   std::string name;
@@ -23,11 +25,20 @@ struct ModelProfileEntry {
   uint64_t modeled_bytes{};
   double start_ms{};    // from its submission's first timestamp
   uint32_t dispatch{};  // index into that submission's recorded graph
+  std::optional<std::array<uint32_t,3>> runtime_grid;
 };
 
+struct ModelProfileSubmission {
+  std::shared_ptr<const DispatchGraph> graph;
+  size_t first_entry = 0, entry_count = 0;
+  double gpu_ms = 0, timestamp_resolution_us = 0;
+  uint32_t active_tokens = 0, context_begin = 0;
+  bool need_logits = false, draft = false;
+};
 struct ModelProfile {
   std::vector<ModelProfileEntry> entries;
   double total_ms{};
+  std::vector<ModelProfileSubmission> submissions;
 };
 
 bool profile_timestamps_sane(const ModelProfile&);
@@ -106,7 +117,8 @@ class ModelRunner {
   [[nodiscard]] Result<const DispatchGraph*> verification_graph() const;
   // Zero before any submission. Tokens of one batch share an expert's weights.
   ModelExpertUse last_expert_use() const;
-  [[nodiscard]] Result<std::string> mermaid() const;
+  [[nodiscard]] Result<std::string> mermaid(const AnalyticsOptions* options = nullptr) const;
+  std::string device_description() const;
  private:
   struct Impl;
   explicit ModelRunner(std::unique_ptr<Impl>);

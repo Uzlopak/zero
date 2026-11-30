@@ -1,6 +1,7 @@
 #include "model_cli.hpp"
 #include "model_runner.hpp"
 #include "model_weights.hpp"
+#include "model_graph_options.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -9,18 +10,8 @@
 namespace zero {
 namespace {
 Result<int> run_impl(int argc, char** argv) {
-  std::string model, destination;
-  for (int i = 1; i < argc; ++i) {
-    const std::string_view arg = argv[i];
-    if ((arg != "--gguf" && arg != "--dump-mermaid") || i+1 == argc)
-      return failure("usage: megakernel_bench --gguf FILE --dump-mermaid PATH.mmd");
-    auto& target = arg == "--gguf" ? model : destination;
-    if (!target.empty()) return failure("duplicate " + std::string(arg));
-    target = argv[++i];
-    if (target.empty() || target.starts_with("--")) return failure("missing value for " + std::string(arg));
-  }
-  if (model.empty() || destination.empty())
-    return failure("--dump-mermaid requires --gguf FILE and an output path");
+  ZERO_ASSIGN(options,parse_model_graph_options(argc,argv));
+  const auto& model = options.model; const auto& destination = options.destination;
   namespace fs = std::filesystem;
   std::error_code error;
   const auto model_path = fs::weakly_canonical(model, error);
@@ -29,13 +20,16 @@ Result<int> run_impl(int argc, char** argv) {
   if (error) return failure("cannot resolve Mermaid destination: " + error.message(), ErrorCode::io);
   if (model_path == destination_path)
     return failure("Mermaid destination must differ from the model file");
-  ZERO_ASSIGN(file, GgufFile::open(model));
-  ZERO_ASSIGN(config, ModelConfig::create(file));
-  // Record the ordinary decode graph at one sliding-window context capacity.
-  // Pipeline creation provides ANV statistics; graph export submits no GPU work.
-  ZERO_ASSIGN(runner, ModelRunner::create(file, std::min(config.context,config.window), ModelRunner::Speculation::disabled,
-                     INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two,config.vocab));
-  ZERO_ASSIGN(graph, runner.mermaid());
+  const auto render = [&]() -> Result<std::string> {
+    if (!options.mode.empty()) return capture_mermaid(options);
+    ZERO_ASSIGN(file, GgufFile::open(model));
+    ZERO_ASSIGN(config, ModelConfig::create(file));
+    // Static export creates pipelines and records commands without inference.
+    ZERO_ASSIGN(runner, ModelRunner::create(file, std::min(config.context,config.window), ModelRunner::Speculation::disabled,
+                       INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two,config.vocab));
+    return runner.mermaid(&options.analytics);
+  };
+  ZERO_ASSIGN(graph,render());
   const fs::path path(destination);
   if (!path.parent_path().empty()) {
     fs::create_directories(path.parent_path(), error);

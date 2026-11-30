@@ -1,4 +1,6 @@
 #include "model_runner.hpp"
+#include "dispatch_analytics.hpp"
+#include "source_identity.hpp"
 #include "model_gpu.hpp"
 #include "model_moe.hpp"
 #include "model_sampler.hpp"
@@ -111,7 +113,7 @@ struct ModelRunner::Impl {
   Status check_execution(Status);
   void rewind_target(uint32_t);
   Graph* verifier() const;
-  Status append_profile(const Graph&);
+  Status append_profile(const Graph&, uint32_t count, uint32_t context, bool need_logits);
 };
 
 Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verification_width,DraftRouting draft_routing) {
@@ -205,12 +207,14 @@ ModelRunner::Impl::Graph* ModelRunner::Impl::verifier() const {
   return prompt && prompt->all_logits ? prompt.get() : nullptr;
 }
 
-Status ModelRunner::Impl::append_profile(const Graph& graph) {
+Status ModelRunner::Impl::append_profile(const Graph& graph, uint32_t count, uint32_t context, bool need_logits) {
   ZERO_ASSIGN(measured,graph.batch.profile());
+  profile_data.submissions.push_back({measured.graph,profile_data.entries.size(),measured.entries.size(),
+      measured.total_ms,measured.timestamp_resolution_us,count,context,need_logits,graph.draft});
   profile_data.total_ms += measured.total_ms;
   for (const auto& entry : measured.entries)
     profile_data.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes,
-                                  entry.start_ms, entry.dispatch});
+                                  entry.start_ms, entry.dispatch, entry.runtime_grid});
   return {};
 }
 
@@ -513,10 +517,10 @@ Result<std::span<const float>> ModelRunner::Impl::advance(Graph& graph, std::spa
 
   if (need_logits) {
     ZERO_CHECK(check_execution(graph.batch.run(profile_enabled,submit_callback)));
-    if (profile_enabled) ZERO_CHECK(check_execution(append_profile(graph)));
   } else {
-    ZERO_CHECK(check_execution(graph.batch.run_prefix(submit_callback)));
+    ZERO_CHECK(check_execution(graph.batch.run_prefix(submit_callback,profile_enabled)));
   }
+  if (profile_enabled) ZERO_CHECK(check_execution(append_profile(graph,s.count,position,need_logits)));
   submitted = &graph;
   greedy_count = need_logits && greedy_vocab ? (graph.all_logits ? tokens.size() : 1) : 0;
   next_row = uint32_t(greedy_count);
@@ -634,7 +638,7 @@ ModelExpertUse ModelRunner::last_expert_use() const {
   return use;
 }
 
-Result<std::string> ModelRunner::mermaid() const {
+Result<std::string> ModelRunner::mermaid(const AnalyticsOptions* options) const {
   ZERO_ASSIGN(view,recorded_graph());
   const auto& graph=*view;
   std::vector<uint32_t> details;
@@ -642,10 +646,20 @@ Result<std::string> ModelRunner::mermaid() const {
     if (graph.scopes[i].block == 0 ||
         (graph.scopes[i].block == int32_t(impl_->config.loop_start) && graph.scopes[i].pass == 1))
       details.push_back(i);
-  ZERO_ASSIGN(result,graph.mermaid(details));
+  CaptureMetadata metadata;
+  metadata.revision = ZERO_SOURCE_REVISION; metadata.working_tree = ZERO_SOURCE_TREE;
+  metadata.device = device_description(); metadata.mode = "decode (static)"; metadata.active_batches = {1};
+  metadata.timing_scope = "recorded decode graph; no measurements";
+  ZERO_ASSIGN(analytics,analyze_dispatches(graph,metadata,{},options ? *options : AnalyticsOptions{}));
+  ZERO_ASSIGN(result,graph.mermaid(details,&analytics));
   result.insert(result.find('\n')+1, "  %% M=1 decode; context_limit=" + std::to_string(impl_->max_positions) +
       "; state_slots=" + std::to_string(impl_->states.size()) + "; export submits no GPU work.\n");
   return result;
+}
+std::string ModelRunner::device_description() const {
+  const auto p = impl_->context.properties();
+  return std::string(p.deviceName)+" vendorID="+std::to_string(p.vendorID)+" deviceID="+std::to_string(p.deviceID)+
+      " driverVersion="+std::to_string(p.driverVersion)+" apiVersion="+std::to_string(p.apiVersion);
 }
 Result<std::span<const float>> ModelRunner::forward(uint32_t token, bool logits) {
   const std::span<const uint32_t> ids(&token,1);
@@ -661,7 +675,10 @@ Status ModelRunner::warmup(uint32_t token) {
   if (impl_->past || impl_->draft_past) return failure("Warmup requires an empty sequence");
   const std::span<const uint32_t> ids(&token,1);
   ZERO_CHECK(impl_->validate(ids,0));
-  ZERO_CHECK(impl_->advance(impl_->prompt?*impl_->prompt:*impl_->decode,ids,true));
+  const bool profiling = std::exchange(impl_->profile_enabled,false);
+  auto warmed = impl_->advance(impl_->prompt?*impl_->prompt:*impl_->decode,ids,true);
+  impl_->profile_enabled = profiling;
+  ZERO_CHECK(warmed);
   // At position zero, attention and ShortConv ignore the tentative cache row.
   impl_->rewind_target(0);
   return {};
@@ -717,10 +734,12 @@ Result<std::span<const int32_t>> ModelRunner::mtp_draft(uint32_t pending) {
   if (impl_->profile_enabled) {
     ZERO_ASSIGN(measured,impl_->drafter->batch().profile());
     auto& profile = impl_->profile_data;
+    profile.submissions.push_back({measured.graph,profile.entries.size(),measured.entries.size(),
+        measured.total_ms,measured.timestamp_resolution_us,uint32_t(drafted->size()),past,true,true});
     profile.total_ms += measured.total_ms;
     for (const auto& entry : measured.entries)
       profile.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes, entry.start_ms,
-                                 entry.dispatch});
+                                 entry.dispatch, entry.runtime_grid});
   }
   return drafted;
 }
@@ -800,13 +819,24 @@ void ModelRunner::enable_profile(bool enabled) { impl_->profile_enabled = enable
 ModelProfile ModelRunner::profile() const { return impl_->profile_data; }
 void ModelRunner::clear_profile() { impl_->profile_data = {}; }
 bool profile_timestamps_sane(const ModelProfile& profile) {
-  if (!(profile.total_ms >= 0.0)) return false;
-  double sum = 0.0;
+  if (!(profile.total_ms >= 0.0) || !std::isfinite(profile.total_ms)) return false;
   for (const auto& entry : profile.entries) {
-    if (!(entry.gpu_ms >= 0.0) || !std::isfinite(entry.gpu_ms)) return false;
-    sum += entry.gpu_ms;
+    if (!(entry.gpu_ms >= 0.0) || !std::isfinite(entry.gpu_ms) ||
+        !(entry.start_ms >= 0.0) || !std::isfinite(entry.start_ms) ||
+        entry.start_ms+entry.gpu_ms > profile.total_ms+1e-3) return false;
   }
-  return sum <= profile.total_ms + 1e-3 && std::isfinite(sum);
+  size_t covered = 0; double elapsed = 0;
+  for (const auto& s : profile.submissions) {
+    if (s.first_entry != covered || covered > profile.entries.size() || s.entry_count > profile.entries.size()-covered ||
+        !std::isfinite(s.gpu_ms) || s.gpu_ms < 0) return false;
+    for (const auto& e : std::span(profile.entries).subspan(covered,s.entry_count))
+      if (e.start_ms+e.gpu_ms > s.gpu_ms+1e-3) return false;
+    covered += s.entry_count; elapsed += s.gpu_ms;
+  }
+  if (!profile.submissions.empty() && (covered != profile.entries.size() || !std::isfinite(elapsed) ||
+                                      std::abs(elapsed-profile.total_ms) > 1e-3)) return false;
+  // Independent intervals may overlap; their sum need not fit the pass.
+  return true;
 }
 uint32_t ModelRunner::state_slots() const { return impl_->config.state_slots(); }
 uint32_t ModelRunner::position() const { return impl_->past; }

@@ -21,7 +21,7 @@ bool run_kernel_profile_tests() {
   add("producer",a,b,temporary);
   add("dependent",temporary,a,dependent);
   add("independent",b,b,independent);
-  test_ok(batch.prepare());
+  test_ok(batch.prepare(1));
   std::vector<uint32_t> order;
   for (const auto& command : (*test_value(batch.recorded_graph())).commands)
     if (!command.is_barrier) order.push_back(command.dispatch);
@@ -58,6 +58,14 @@ bool run_kernel_profile_tests() {
   const double sum = std::accumulate(times.dispatch_ms.begin(),times.dispatch_ms.end(),0.0);
   if (!std::isfinite(times.total_ms) || sum > times.total_ms+1e-3)
     test_require(false, "Profiler sub-stage intervals exceed the whole pass");
+  test_ok(batch.run_prefix({},true));
+  const auto prefix = test_value(batch.profile());
+  test_require(prefix.entries.size() == 2 && prefix.graph && prefix.graph->dispatches.size() == 3,
+               "prefix profiling lost its graph or included the tail");
+  test_require(prefix.entries[0].dispatch == 0 && prefix.entries[1].dispatch == 1,
+               "prefix timestamps used the full graph replay order");
+  test_ok(batch.run(true));
+  test_require(test_value(batch.profile()).entries[1].dispatch == 2,"cached full profile lost its ID map");
   std::cout << "PASS kernel profiler: actual replay order, timestamp labels, updated inputs and totals\n";
   return true;
 }

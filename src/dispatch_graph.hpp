@@ -5,10 +5,12 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace zero {
+struct GraphAnalytics;
 struct DispatchScope {
   std::string label;
   int32_t block = -1, pass = -1, logical = -1;
@@ -25,6 +27,12 @@ struct RecordedDispatch {
   std::vector<DispatchBufferUse> buffers;
   uint32_t indirect_buffer = 0;
   uint64_t indirect_offset = 0;
+  std::array<uint32_t,3> workgroup{};
+  std::array<uint32_t,5> specialization{};
+  uint64_t shader_hash = 0;
+  uint32_t submission = 0;
+  std::optional<uint32_t> source_registration;
+  std::optional<uint32_t> subgroup, requested_subgroup, grfs, slm_bytes, spills, fills;
 };
 struct RecordedCommand {
   // A barrier is copied at the vkCmdPipelineBarrier2 call. Dispatch indices
@@ -49,8 +57,9 @@ struct DispatchGraph {
   std::vector<RecordedCommand> commands;
   uint64_t released_transient_bytes = 0;
   [[nodiscard]] Result<std::vector<DispatchDependency>> dependencies() const;
-  [[nodiscard]] Result<std::vector<FusionCandidate>> fusion_candidates() const;
-  [[nodiscard]] Result<std::string> mermaid(std::span<const uint32_t> detail_scopes) const;
+  [[nodiscard]] Result<std::vector<FusionCandidate>> fusion_candidates(uint32_t register_limit = 45) const;
+  [[nodiscard]] Result<std::string> mermaid(std::span<const uint32_t> detail_scopes,
+                                           const GraphAnalytics* analytics = nullptr) const;
 };
 
 bool run_dispatch_graph_tests();

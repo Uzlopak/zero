@@ -362,6 +362,12 @@ Baseline check_forward(const GgufFile& file) {
   check_rejected(runner, [&] { return runner.forward(tokens.back()); }, "forward token beyond full context");
   const auto active = check_routes(runner, "forward");
   const auto profile = runner.profile();
+  test_require(profile.submissions.size() == tokens.size(),"profile omitted a prefix submission");
+  for (const auto& submission : profile.submissions) {
+    test_require(submission.graph && submission.active_tokens == 1,"profile lost submission identity");
+    const auto count = std::ranges::count_if(submission.graph->commands,[](const auto& c){return !c.is_barrier;});
+    test_require(submission.entry_count == size_t(count),"profile does not cover its exact graph");
+  }
   if (profile.entries.empty() || !profile_timestamps_sane(profile))
     test_require(false, "GPU profile timestamps are not monotonic or do not fit the total pass");
   std::cout << "PASS model_runner timestamp sanity entries=" << profile.entries.size()

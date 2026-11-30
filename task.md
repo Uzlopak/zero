@@ -1452,3 +1452,80 @@ parity. The user defers optimization until after the correctness migration;
 the final 26-variant binary is correctness/resource verified without another
 timing sweep. Retain this selective SIMD8 checkpoint with that limitation,
 preserving the original reduction trees and exact outputs.
+
+## Mermaid performance analytics
+
+Implement [mermaid-analytics.md](mermaid-analytics.md) with separate static and
+instrumented exports. Static export still records the ordinary decode graph
+without submitting inference. Capture examples (paths are relative to the
+caller when using the script):
+
+```sh
+scripts/export_mermaid.sh --output build/static.mmd
+scripts/export_mermaid.sh --output build/decode.mmd --mermaid-profile decode \
+  --prompt-file build/step31/prompts/qa200.txt --mermaid-samples 5
+scripts/export_mermaid.sh --output build/prefill.mmd --mermaid-profile prefill \
+  --expert-prefill --prompt-file build/step31/prompts/qa200.txt --mermaid-samples 5
+```
+
+Captures replay the same chat-formatted prompt, reset the sequence between
+samples, and discard warmup profiles (default one, `--mermaid-warmup N`). Decode
+prepares context outside the measured scope, then consumes the same pending
+token for each sample. Prefill includes every chunk, including prefix-only
+submissions. Its diagram contains the actual per-chunk recorded commands;
+later chunks retain their original registration IDs in `source D` labels.
+Buffer IDs are namespaced by chunk, so no cross-submission RAW flow is inferred.
+Each submission uses its own timestamp epoch; no inter-submission GPU gap is
+fabricated. Capture metadata records build revision/tree state, actual device,
+prompt/context lengths, active chunk sizes, sample count and timing scope.
+
+Per-dispatch intervals, shader totals, logical-block totals and overview scopes
+report mean, median, nearest-rank p95 and sample count. Aggregates are computed
+within each complete sample before statistics. `pct_gpu` divides summed
+dispatch intervals by the matching sum of GPU pass intervals. Whole-pass
+timestamps span ALL_COMMANDS around the recorded workload, while dispatch
+timestamps use COMPUTE_SHADER. Wall time includes instrumented submission and
+profile readback; decode context preparation, resets and model upload are
+excluded. `wall_tok/s` counts the matching completed tokens. Summed intervals,
+positive successive gaps and overlapping intervals remain separate metrics.
+Gaps are attributed once to the last barrier of each intervening boundary,
+with top-gap entries referencing that same boundary, rather than measuring
+barrier cost. Instrumented captures are separate from throughput acceptance.
+
+Time colors use configurable display thresholds (`--mermaid-hot-pct`, default
+10; `--mermaid-warm-pct`, default 2). `--mermaid-hot-blocks` adds the hottest
+scopes to the existing detail views (default two). Fusion outlines retain a
+separate, configurable GRF candidate policy (`--mermaid-fusion-grf-limit`,
+default 45); the project register budget remains 64. Neither policy diagnoses
+occupancy, launch overhead or a hardware bottleneck.
+
+Geometry is resolved from SPIR-V literals/LocalSizeId and specialization
+constants. Compiler subgroup width (including SIMD8), live GRFs, SLM bytes and
+spill/fill counts preserve individual availability. Retained indirect arguments
+are read back only when no later dispatch overwrites their storage. Unknown
+runtime grids remain unavailable. Tensor traffic models currently cover simple
+`block_ops` RMSNorm, binary elementwise and row-copy paths, including repeated
+RMS input and learned-weight reads. They explicitly exclude tiny scalar control
+descriptors. Other shader traffic and hardware counters are omitted. Descriptor
+capacity and aliasing never establish transferred bytes or cache behavior.
+Modeled effective bandwidth requires positive intervals above the timestamp
+tick and a model for every sample. No DRAM or occupancy counters are collected.
+
+Incomplete, invalid or mismatched graph/workload samples fail the capture with
+a checked error; disabled profiling retains static geometry/resources without
+timing percentages or derived bandwidth. Deterministic CPU tests cover these
+cases, aggregate statistics, overlap, gap boundaries, resources, geometry and
+stable Mermaid IDs/edge types. GPU regressions cover prefix/full replay maps
+and complete model-profile submission coverage.
+
+Validation: final Release configure/build and all 57 CTest gates pass
+(227.38 seconds). Separate final-binary QA200 captures retain two samples after
+one discarded warmup: decode has one submission / 564 dispatches per sample;
+expert-prefill has four submissions / 4,040 dispatches, with active chunks
+64/64/64/8. Both captures verify repeated fixed-workload logits equality. The
+static export retains geometry/resources and omits timing fields. Output checks
+cover metadata, stable detail IDs/edge types, both available compiler widths,
+time colors, runtime indirect grids and clean static behavior. Evidence is in
+build/mermaid-{static,decode,prefill}.mmd, build/mermaid-analytics-report.json,
+build/mermaid-binary.sha256 and build/mermaid-{build,ctest}-final.log. These are
+instrumented analytics checks, not an uninstrumented throughput comparison.

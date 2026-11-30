@@ -33,11 +33,14 @@ struct KernelProfileEntry {
   uint64_t modeled_bytes{};
   double start_ms{};    // from the submission's first timestamp
   uint32_t dispatch{};  // registration index in the recorded graph
+  std::optional<std::array<uint32_t,3>> runtime_grid;
 };
 
 struct KernelProfile {
   std::vector<KernelProfileEntry> entries;
   double total_ms{};
+  double timestamp_resolution_us{};
+  std::shared_ptr<const DispatchGraph> graph;
 };
 
 // Records all dependent dispatches once. Inputs and intermediate buffers must
@@ -63,7 +66,7 @@ class KernelBatch {
   const AliasSummary& aliases() const { return aliases_; }
   [[nodiscard]] Status prepare(size_t tail_dispatches = 0, bool carries_state = false);
   [[nodiscard]] Status run(bool profile_dispatches = false, const std::function<Status()>& on_submitted = {});
-  [[nodiscard]] Status run_prefix(const std::function<Status()>& on_submitted = {});
+  [[nodiscard]] Status run_prefix(const std::function<Status()>& on_submitted = {}, bool profile_dispatches = false);
   size_t compute_barriers() const { return compute_barriers_; }
   struct Times {
     // Per-dispatch arrays use registration IDs, even when replay is reordered.
@@ -90,20 +93,22 @@ class KernelBatch {
   VkCommandPool command_pool_{};
   VkDescriptorPool descriptors_{};
   VkQueryPool queries_{};
-  std::array<VkCommandBuffer, 3> commands_{};
+  std::array<VkCommandBuffer, 4> commands_{};
   std::vector<std::unique_ptr<Program>> programs_;
   std::vector<Dispatch> dispatches_;
   std::vector<KernelMeasurement> measurements_;
-  std::vector<uint32_t> profile_order_;
-  std::array<bool, 3> recorded_{};
+  std::array<std::vector<uint32_t>,4> replay_orders_;
+  std::array<bool, 4> recorded_{};
   size_t prefix_count_ = 0;
   bool carries_state_ = false;
-  std::optional<bool> last_profiled_;
+  std::optional<uint32_t> last_command_;
   size_t compute_barriers_ = 0;
   DispatchGraph graph_{{{"Unscoped"}}};
   uint32_t graph_scope_ = 0;
   std::unordered_map<VkBuffer, uint32_t> graph_buffers_;
   AliasSummary aliases_;
+  DispatchGraph prefix_graph_;
+  mutable std::array<std::shared_ptr<const DispatchGraph>,2> profile_graphs_;
 };
 
 [[nodiscard]] Result<Buffer> kernel_buffer(VkDeviceContext&, size_t bytes);

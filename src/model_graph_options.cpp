@@ -1,0 +1,46 @@
+#include "model_graph_options.hpp"
+#include <cmath>
+#include <set>
+
+namespace zero {
+Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
+  ModelGraphOptions o;
+  std::set<std::string_view> seen;
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view flag = argv[i];
+    if (!seen.insert(flag).second) return failure("duplicate "+std::string(flag));
+    if (flag == "--expert-prefill") { o.expert_prefill = true; continue; }
+    if (i+1 == argc || std::string_view(argv[i+1]).starts_with("--")) return failure("missing value for "+std::string(flag));
+    const std::string_view value = argv[++i];
+    if (value.empty()) return failure("empty value for "+std::string(flag));
+    if (flag == "--gguf") o.model = value;
+    else if (flag == "--dump-mermaid") o.destination = value;
+    else if (flag == "--mermaid-profile") o.mode = value;
+    else if (flag == "--prompt") o.prompt = value;
+    else if (flag == "--prompt-file") o.prompt_file = value;
+    else if (flag == "--mermaid-samples" || flag == "--mermaid-warmup" || flag == "--mermaid-hot-blocks" ||
+             flag == "--mermaid-fusion-grf-limit") {
+      ZERO_ASSIGN(n,parse_number<uint32_t>(value,flag));
+      if (flag == "--mermaid-samples") { if (n < 2 || n > 100) return failure("samples must be 2..100"); o.samples = n; }
+      else if (flag == "--mermaid-warmup") { if (!n || n > 100) return failure("warmup must be 1..100"); o.warmup = n; }
+      else if (flag == "--mermaid-hot-blocks") { if (n > 10) return failure("hot blocks must be 0..10"); o.analytics.hot_blocks = n; }
+      else { if (!n || n > 64) return failure("fusion GRF limit must be 1..64"); o.analytics.fusion_register_limit = n;
+        o.analytics.threshold_provenance = "user-configured display/fusion policy; register budget from task.md"; }
+    } else if (flag == "--mermaid-hot-pct" || flag == "--mermaid-warm-pct") {
+      ZERO_ASSIGN(n,parse_number<double>(value,flag));
+      if (!std::isfinite(n) || n < 0) return failure("heat thresholds must be finite and nonnegative");
+      (flag == "--mermaid-hot-pct" ? o.analytics.hot_pct : o.analytics.warm_pct) = n;
+      o.analytics.threshold_provenance = "user-configured display/fusion policy; register budget from task.md";
+    } else return failure("unknown graph option: "+std::string(flag));
+  }
+  if (o.model.empty() || o.destination.empty()) return failure("--dump-mermaid requires --gguf FILE and an output path");
+  if (!o.mode.empty() && o.mode != "decode" && o.mode != "prefill") return failure("--mermaid-profile must be decode or prefill");
+  if (!o.prompt.empty() && !o.prompt_file.empty()) return failure("choose --prompt or --prompt-file");
+  if (o.mode.empty() && (o.expert_prefill || !o.prompt.empty() || !o.prompt_file.empty() || seen.contains("--mermaid-samples") || seen.contains("--mermaid-warmup")))
+    return failure("capture options require --mermaid-profile decode|prefill");
+  if (o.expert_prefill && o.mode != "prefill") return failure("--expert-prefill requires --mermaid-profile prefill");
+  if (!o.mode.empty() && o.prompt.empty() && o.prompt_file.empty()) return failure("profiling requires --prompt TEXT or --prompt-file FILE");
+  if (o.analytics.hot_pct < o.analytics.warm_pct) return failure("hot threshold must be at least warm threshold");
+  return o;
+}
+}

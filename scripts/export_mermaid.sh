@@ -1,21 +1,34 @@
 #!/usr/bin/env bash
-# Build the engine, then export the single-token decode graph as Mermaid.
+# Build, then export a static graph or an explicitly requested profiling capture.
 set -euo pipefail
 usage() {
-  echo 'usage: export_mermaid.sh [--gguf FILE] [--output PATH.mmd]' >&2
+  echo 'usage: export_mermaid.sh [--gguf FILE] [--output PATH.mmd] [capture options]' >&2
   echo '  --gguf    model file (default: $ZERO_GGUF, else ~/models/Inkling-2-Mini-UD-Q4_K_XL.gguf)' >&2
   echo '  --output  destination (default: mermaid.mmd in the repository root)' >&2
+  echo '  --mermaid-profile decode|prefill --prompt TEXT|--prompt-file FILE' >&2
+  echo '  --expert-prefill --mermaid-samples N --mermaid-warmup N' >&2
+  echo '  --mermaid-hot-pct N --mermaid-warm-pct N --mermaid-hot-blocks N --mermaid-fusion-grf-limit N' >&2
   exit "${1:-2}"
 }
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 model=${ZERO_GGUF:-$HOME/models/Inkling-2-Mini-UD-Q4_K_XL.gguf}
 output=$repo/mermaid.mmd
+capture=()
 while (($#)); do
   case $1 in
     --help|-h) usage 0 ;;
     --gguf|--output)
       (($# >= 2)) && [[ -n $2 ]] || usage
       if [[ $1 == --gguf ]]; then model=$2; else output=$2; fi
+      shift 2 ;;
+    --expert-prefill) capture+=("$1"); shift ;;
+    --mermaid-profile|--prompt|--prompt-file|--mermaid-samples|--mermaid-warmup|--mermaid-hot-pct|--mermaid-warm-pct|--mermaid-hot-blocks|--mermaid-fusion-grf-limit)
+      (($# >= 2)) && [[ -n $2 ]] || usage
+      if [[ $1 == --prompt-file ]]; then
+        capture+=("$1" "$(realpath -- "$2")")
+      else
+        capture+=("$1" "$2")
+      fi
       shift 2 ;;
     *) echo "Unknown option: $1" >&2; usage ;;
   esac
@@ -40,7 +53,7 @@ cmake --build "$repo/build" --parallel --target megakernel_bench
 
 # Shader paths are relative to the repository root. The binary also prints the
 # graph to stdout, which the file already holds.
-(cd -- "$repo" && ./build/megakernel_bench --gguf "$model" --dump-mermaid "$output" > /dev/null)
+(cd -- "$repo" && ./build/megakernel_bench --gguf "$model" --dump-mermaid "$output" "${capture[@]}" > /dev/null)
 
 grep -m1 -o '[0-9]* dispatches, [0-9]* vkCmdPipelineBarrier2 calls' "$output"
 printf 'max GRF=%s\n' "$(grep -o 'GRF=[0-9]*' "$output" | cut -d= -f2 | sort -n | tail -1)"

@@ -1,0 +1,192 @@
+# Mermaid performance analytics
+
+Add measured GPU time first. The current diagram describes the recorded graph
+without executing GPU work; it identifies profiling targets rather than
+measured bottlenecks.
+
+## Proposed additions
+
+| Priority | Addition | What it helps detect |
+| --- | --- | --- |
+| 1 | Median GPU duration, p95, and share of total GPU time | Kernels that dominate runtime |
+| 2 | Total GPU time grouped by shader and logical block, with invocation counts | Small costs that become expensive through repetition |
+| 3 | SIMD width, threads per workgroup, grid, and active work | Limited parallelism, padding, and mostly inactive launches |
+| 4 | Live GRFs, spills, fills, and SLM bytes | Resource pressure worth investigating |
+| 5 | Estimated bytes read and written, including weights | Potentially expensive memory traffic; clearly label estimates |
+| 6 | Start/end times and gaps between dependent kernels | Scheduling gaps and synchronization candidates |
+
+For indirect dispatches, capture the actual runtime grid when available. For
+expert-prefill, active token counts, bucket sizes, padding, and fallback counts
+help distinguish useful work from masked or idle launches.
+
+## Presentation
+
+- Color node fills by measured GPU time contribution.
+- Use a separate border or icon for fusion candidates; fusion eligibility is
+  independent of measured cost.
+- Show totals per logical block and a ranking of the most expensive shaders.
+- Automatically expand the hottest blocks alongside `v0_detail` and
+  `v1_detail`.
+- Show whole-pass GPU elapsed time alongside wall time for the same workload.
+
+Each diagram should identify the source revision and working-tree state,
+decode versus prefill, prompt and context lengths, active batch size, sample
+count, and timing scope. Measurements must come from the same graph and
+workload displayed in the diagram. Decode and expert-prefill need separate
+captures.
+
+## Measurement safeguards
+
+Vulkan timestamp queries provide GPU timings, although instrumentation can
+affect execution. Collect profiles separately from uninstrumented throughput
+benchmarks. See the [Khronos timestamp-query documentation](https://docs.vulkan.org/samples/latest/samples/api/timestamp_queries/README.html).
+
+- Label inter-kernel gaps as **gaps**. They cannot automatically be attributed
+  entirely to a barrier.
+- Distinguish modeled traffic from measured DRAM bandwidth or cache counters.
+  Bound buffer capacity is not the amount of traffic transferred by a kernel.
+- Reused buffer IDs demonstrate aliasing, not cache hits or reduced DRAM
+  traffic. Read-only weights are omitted from the current focused dataflow.
+- Keep measured and estimated resource information distinct. Register counts
+  and workgroup counts alone do not establish occupancy or a bottleneck.
+- Account for overlapping intervals when reporting totals and percentages;
+  summed kernel durations and whole-pass elapsed time have different meanings.
+- Exclude warmup and report missing or unavailable measurements explicitly.
+
+Before displaying expert-prefill percentages, fix profiling coverage in
+`src/model_runner.cpp`: the `need_logits` path appends profiling entries, while
+intermediate chunks submitted through `run_prefix` currently do not. The
+profile must cover every chunk in the reported timing scope.
+
+## First implementation
+
+Start with **timing colors, per-shader totals, and explicit launch geometry**.
+Combine these with complete profiling coverage and capture metadata before
+adding more advanced bottleneck classifications.
+
+## Integrated feedback: metric definitions
+
+Adopt the proposed overview totals, richer dispatch labels, top-consumer list,
+stable node IDs, and clean behavior when profiling is disabled. Correct the
+following definitions before implementation so the graph does not present
+estimates or timing gaps as proven bottlenecks.
+
+### Timing and percentages
+
+- Record `dispatch_us` as the GPU timestamp interval around a dispatch, rather
+  than claiming it is pure, unperturbed execution time. Timestamp writes impose
+  execution dependencies and the implementation can sample a later pipeline
+  stage. See [vkCmdWriteTimestamp2](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdWriteTimestamp2.html).
+- Collect multiple samples after warmup and report mean, median, p95, and sample
+  count. Keep context lengths and active shapes fixed where possible; otherwise
+  report the sampled range or separate results by shape.
+- Define `pct_gpu` as `100 * sum(dispatch_us) / sum(gpu_pass_us)` over the same
+  samples. If a percentage of wall time is also useful, give it a separate name
+  and explicit denominator. Do not mix profiled GPU time with an unrelated
+  uninstrumented decode measurement.
+- Compute block and shader aggregates from each complete sample before deriving
+  statistics. Summing node medians does not give a block's median duration.
+- Record `inter_dispatch_gap_us` between successive intervals in actual replay
+  order. Treat it as an observed gap that can include synchronization,
+  scheduling, and measurement effects. It is not an isolated barrier duration.
+- Do not duplicate a gap onto every barrier when several barriers separate two
+  dispatches. Associate it with the intervening boundary, or render it once on
+  a designated barrier with that attribution stated.
+- Report summed dispatch intervals, observed positive gaps, and whole-pass
+  elapsed time separately. Their ratio is not a measured compute-efficiency or
+  occupancy percentage. Handle overlapping intervals explicitly rather than
+  forcing their sums to equal the pass duration.
+
+The header should distinguish `gpu_pass_ms` from `decode_wall_ms`. Derive
+wall-clock `tok/s` from the actual number of completed tokens and the matching
+wall-time interval. Any rate derived from GPU time must be labeled separately.
+
+### Traffic and bandwidth
+
+Use `modeled_bytes_read` and `modeled_bytes_written` for estimates based on
+known tensor accesses and active shapes, including weights. Descriptor ranges
+and buffer sizes are capacities: they do not establish how often, or how much
+of, a buffer a shader accesses. Account for masks, quantized storage, repeated
+reads, and shared buffers without counting capacity as traffic.
+
+When both a traffic model and a positive timestamp interval are available:
+
+```text
+modeled_effective_gbs =
+    (modeled_bytes_read + modeled_bytes_written) / (dispatch_us * 1000)
+```
+
+The proposed units conversion is correct. This value is modeled effective
+bandwidth, not measured DRAM bandwidth; cache reuse can make it exceed the
+configured DRAM peak. Display measured DRAM traffic or bandwidth under distinct
+names only when supported counters were actually collected. Do not classify a
+kernel as memory-bound solely from the modeled value.
+
+### Shader resources and occupancy
+
+- Show the resolved workgroup size `wg=(x,y,z)` separately from the dispatch
+  grid and total workgroup count. Resolve SPIR-V specialization constants when
+  necessary.
+- Show the actual compiler-reported subgroup size, including SIMD8. If only
+  the requested width is known, identify it as requested rather than verified.
+- Preserve live GRFs, SLM bytes, and compiler spill/fill counts as separate
+  fields with their availability and units.
+- Add scratch or spill-allocation bytes only if a diagnostic explicitly
+  supplies bytes and their scope, such as bytes per thread. Existing spill and
+  fill counts must not be converted into `spill_bytes`.
+- Pipeline executable statistics describe compiler resources, not measured
+  runtime occupancy. Occupancy requires supported runtime counters, or an
+  explicitly labeled estimate using a validated device resource model. See
+  [pipeline executable statistics](https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineExecutableStatisticKHR.html)
+  and [executable subgroup size](https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineExecutablePropertiesKHR.html).
+
+Use the actual device identity and the configured hardware reference in
+[task.md](task.md#target-hardware-and-linux-stack). This repository identifies
+Arc 140T as Xe-LPG+ with dual-channel DDR5-5600 and a theoretical 89.6 GB/s
+peak. Do not hardcode Xe2, LPDDR5X, or an 85 GB/s reference for this system.
+Theoretical peak and measured sustainable bandwidth must remain distinct.
+
+## Output and highlighting contract
+
+- Preserve `s*`, `v0_d*`, `v0_b*`, and `f*` IDs, SSBO RAW arrows (`-->`), and
+  recorded-order arrows (`-.->`). Join profiling entries by dispatch registration
+  ID; profiling-vector order need not equal registration order.
+- Append aggregate time and a clearly named percentage to overview nodes.
+- Detail labels should show grid, resolved workgroup size, subgroup size, GRFs,
+  and SLM. Add available timing and modeled traffic/bandwidth on separate lines.
+  Include explicit spill/fill warnings when their measured counts are nonzero.
+- Add a top-consumer subgraph containing the five largest dispatch time
+  contributors and the three largest observed inter-dispatch gaps. Also retain
+  totals grouped by shader so repeated small dispatches remain visible.
+- Keep fusion candidates visible using a distinct marker or outline while
+  reserving fill colors for measured time contribution.
+- Replace automatic `memBound` and `latencyBound` diagnoses with descriptive
+  candidate labels. A short interval is a short dispatch, not proof of launch
+  overhead. High modeled bandwidth is not proof of DRAM saturation.
+- Make thresholds configurable and state their provenance. Do not treat
+  55 GB/s, 15 GB/s, or 10 microseconds as universal hardware limits.
+- Use resource warnings for actual spills/fills or violation of the project's
+  register budget. `GRF > 64` is a budget violation, not proof of spilling.
+
+When timestamps are unavailable, omit timing, percentages, gap annotations, and
+derived bandwidth cleanly. Retain independently available static geometry and
+resource diagnostics. When a traffic model or counter is unavailable, omit its
+fields even if timing exists. Unknown values must not become zero-valued facts,
+`NaN`, or fabricated `0.0 GB/s`. Avoid division when an interval is zero or
+below useful timestamp resolution.
+
+## Implementation order and validation
+
+1. Fix profiling coverage, exclude warmup, and validate graph/sample identity.
+2. Join existing per-dispatch timestamps to stable graph IDs. Add timing totals,
+   metadata, measured-time colors, and top-consumer/gap lists.
+3. Propagate resolved geometry and available compiler resource diagnostics.
+4. Add validated traffic models and separately sourced hardware counters.
+5. Add bottleneck-candidate labels only where their evidence is available.
+
+Keep the existing static export usable without submitting inference work.
+Add deterministic tests for disabled/partial profiling, missing statistics,
+zero or invalid durations, reordered dispatches, aggregate calculations, gap
+attribution across multiple barriers, and preservation of IDs and edge types.
+Normal tests should not add benchmark timing loops. Keep C++23,
+`-fno-exceptions`, and checked `Result`/`Status` error propagation throughout.

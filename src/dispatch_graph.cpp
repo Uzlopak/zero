@@ -41,7 +41,7 @@ Result<std::vector<DispatchDependency>> DispatchGraph::dependencies() const {
   return result;
 }
 
-Result<std::vector<FusionCandidate>> DispatchGraph::fusion_candidates() const {
+Result<std::vector<FusionCandidate>> DispatchGraph::fusion_candidates(uint32_t register_limit) const {
   std::vector<FusionCandidate> result;
   ZERO_ASSIGN(deps, dependencies());
   for (uint32_t i = 1; i+1 < commands.size(); ++i) {
@@ -49,7 +49,7 @@ Result<std::vector<FusionCandidate>> DispatchGraph::fusion_candidates() const {
     const auto from = commands[i-1].dispatch, to = commands[i+1].dispatch;
     const auto& a = dispatches[from];
     const auto& b = dispatches[to];
-    if (!a.registers || !b.registers || a.registers > 45 || b.registers > 45 ||
+    if (!a.registers || !b.registers || a.registers > register_limit || b.registers > register_limit ||
         a.indirect_buffer || b.indirect_buffer || a.scope != b.scope) continue;
     if (std::ranges::any_of(deps,[&](const auto& d) {
       return d.producer == from && d.consumer == to && d.barrier_command == i &&

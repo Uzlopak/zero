@@ -20,6 +20,7 @@ struct PipelineDiagnostics {
   bool available=false, register_spill_stats=false;
   bool workgroup_memory_stats=false;
   uint64_t send_count=0, cycle_count=0, instruction_count=0;
+  bool live_register_stats=false, spill_stats=false, fill_stats=false;
 };
 class ComputePipeline {
  public:
@@ -34,6 +35,8 @@ class ComputePipeline {
   VkPipelineLayout layout() const { return layout_; }
   VkDescriptorSetLayout descriptor_set_layout() const { return descriptor_set_layout_; }
   uint32_t subgroup_size() const { return subgroup_size_; }
+  std::array<uint32_t,3> workgroup_size() const { return workgroup_size_; }
+  uint64_t shader_hash() const { return shader_hash_; }
   [[nodiscard]] Result<PipelineDiagnostics> diagnostics(bool log_statistics = true) const;
   [[nodiscard]] Status dispatch(VkCommandBuffer, uint32_t x=1, uint32_t y=1, uint32_t z=1) const;
   [[nodiscard]] Status dispatch_indirect(VkCommandBuffer, VkBuffer, VkDeviceSize offset) const;
@@ -42,6 +45,8 @@ class ComputePipeline {
   VkDevice device_{}; VkPipeline pipeline_{}; VkPipelineLayout layout_{};
   VkDescriptorSetLayout descriptor_set_layout_{}; uint32_t subgroup_size_{};
   std::array<uint32_t,3> max_groups_{};
+  std::array<uint32_t,3> workgroup_size_{};
+  uint64_t shader_hash_{};
 };
 
 class PhasePipelines {
