@@ -18,4 +18,9 @@ int main() {
   test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--expert-prefill"}),"static prefill fabricated");
   test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-hot-pct","NaN"}),"NaN threshold accepted");
   test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","decode"}),"missing workload accepted");
+  test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","decode",
+      "--prompt","fixed","--mermaid-block-hot-pct","2.5","--mermaid-block-warm-pct","1.5"})),
+      "mode-aware block heat options rejected");
+  test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","decode",
+      "--prompt","fixed","--mermaid-hot-pct","0.1"}),"decode defaults not validated after overrides");
 }

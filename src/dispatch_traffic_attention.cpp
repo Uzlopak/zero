@@ -1,0 +1,46 @@
+#include "dispatch_traffic_internal.hpp"
+#include "specialization_ids.hpp"
+
+namespace zero::traffic_detail {
+Result<std::optional<ModeledTraffic>> attention(const RecordedDispatch& d,TrafficContext context) {
+  const auto [m,k,q,kv,format]=d.specialization;
+  const auto& aux=d.tensor_shape.auxiliary_rows;
+  if(!m || !k || !q || !kv || !aux[0] || !aux[1] || !aux[2]) return std::optional<ModeledTraffic>{};
+  const std::array<uint32_t,6> rows{q,kv,kv,aux[0],aux[1],aux[2]};
+  const std::array<uint32_t,6> type{format&31u,format&31u,format&31u,
+      (format>>5)&31u,(format>>10)&31u,(format>>15)&31u};
+  Model model{d,{0,0,"algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and QKV SLM reuse; excludes scalar metadata"}};
+  uint64_t grid=0,aux_payload=0,aux_scales=0;
+  const uint64_t active=std::min(m,context.active_tokens.value_or(m));
+  for(uint32_t role=0;role<6;++role) {
+    if(!matrix_type(type[role])) return std::optional<ModeledTraffic>{};
+    if(type[role]==8 && k%32) return failure("Q8 attention K is not block aligned");
+    const uint32_t range=role<3?0:role-2;
+    const bool staged=type[role]==8 && (format&(1u<<(20+range)));
+    if(staged && m>8) return std::optional<ModeledTraffic>{};
+    const uint64_t tile=staged?m:type[role]==8 && m>1?(m==64?4u:INKLING_DENSE_PREFILL_TILE):1;
+    const uint64_t copies=groups(active,tile),computed=type[role]==8 && m>1 && !staged?copies*tile:active;
+    if(computed>m) return failure("attention token tile exceeds padded input shape");
+    grid+=groups(rows[role],staged?INKLING_Q8_STAGED_ROWS:8)*groups(m,tile);
+    ZERO_CHECK(model.projection(k,rows[role],type[role],copies,computed,active,
+        staged?4:role<3 && type[role]==8 && m==1?8:1));
+    ZERO_CHECK(model.require(role==1?1u:role==2?2u:0u,{m,k,4}));
+    ZERO_CHECK(model.require(role<3?7+role:8+role,{m,rows[role],4}));
+    if(role>=3) {
+      ZERO_ASSIGN(bytes,product({k,rows[role],type[role]==8?1u:type[role]==0?4u:2u}));
+      ZERO_ASSIGN(aligned,product({groups(aux_payload,16),16}));
+      ZERO_ASSIGN(total,add(aligned,bytes));aux_payload=total;
+      if(type[role]==8) {
+        ZERO_ASSIGN(blocks,product({k/32,rows[role]}));
+        ZERO_ASSIGN(scale,product({groups(blocks,2),4}));
+        ZERO_ASSIGN(scales,add(aux_scales,scale));aux_scales=scales;
+      }
+    }
+  }
+  if(grid>UINT32_MAX || d.grid!=std::array{uint32_t(grid),1u,1u}) return std::optional<ModeledTraffic>{};
+  ZERO_CHECK(model.weights(3,4,k,uint64_t(q)+2ull*kv,type[0]));
+  ZERO_ASSIGN(payload,product({groups(aux_payload,16),16}));
+  ZERO_CHECK(model.require(5,{payload}));ZERO_CHECK(model.require(6,{aux_scales}));
+  return std::optional{std::move(model.value)};
+}
+}

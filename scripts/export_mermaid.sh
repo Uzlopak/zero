@@ -8,6 +8,7 @@ usage() {
   echo '  --mermaid-profile decode|prefill --prompt TEXT|--prompt-file FILE' >&2
   echo '  --expert-prefill --mermaid-samples N --mermaid-warmup N' >&2
   echo '  --mermaid-hot-pct N --mermaid-warm-pct N --mermaid-hot-blocks N --mermaid-fusion-grf-limit N' >&2
+  echo '  --mermaid-block-hot-pct N --mermaid-block-warm-pct N' >&2
   exit "${1:-2}"
 }
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -22,7 +23,7 @@ while (($#)); do
       if [[ $1 == --gguf ]]; then model=$2; else output=$2; fi
       shift 2 ;;
     --expert-prefill) capture+=("$1"); shift ;;
-    --mermaid-profile|--prompt|--prompt-file|--mermaid-samples|--mermaid-warmup|--mermaid-hot-pct|--mermaid-warm-pct|--mermaid-hot-blocks|--mermaid-fusion-grf-limit)
+    --mermaid-profile|--prompt|--prompt-file|--mermaid-samples|--mermaid-warmup|--mermaid-hot-pct|--mermaid-warm-pct|--mermaid-block-hot-pct|--mermaid-block-warm-pct|--mermaid-hot-blocks|--mermaid-fusion-grf-limit)
       (($# >= 2)) && [[ -n $2 ]] || usage
       if [[ $1 == --prompt-file ]]; then
         capture+=("$1" "$(realpath -- "$2")")

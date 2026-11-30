@@ -18,6 +18,9 @@ Result<uint64_t> graph_identity(const DispatchGraph& g) {
     for (auto n : d.grid) number(n);
     for (auto n : d.workgroup) number(n);
     for (auto n : d.specialization) number(n);
+    for (auto n : d.tensor_shape.auxiliary_rows) number(n);
+    number(d.tensor_shape.moe_top_k); number(d.tensor_shape.moe_experts);
+    number(d.tensor_shape.head_visible_vocab);
     number(d.shader_hash); number(d.submission);
     number(d.subgroup.has_value()); number(d.subgroup.value_or(0));
     number(d.requested_subgroup.has_value()); number(d.requested_subgroup.value_or(0));

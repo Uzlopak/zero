@@ -34,7 +34,8 @@ Result<ModelHeadResult> ModelGpu::lm_head(const Buffer& input, ModelMatrix matri
   const std::array grid{(matrix.n-1)/tile+1,staged?1u:paired?(rows+1)/2:rows,1u};
   const auto record=[&](std::initializer_list<KernelBinding> bindings) -> Status {
     return batch_.add(visible_vocab?"lm_head_softcap_argmax":"lm_head_softcap",shader,spec,grid,bindings,
-               matrix.payload->size()+matrix.scales->size()+input.size());
+               matrix.payload->size()+matrix.scales->size()+input.size(),nullptr,0,
+               {.head_visible_vocab=visible_vocab});
   };
   if (partials) ZERO_CHECK(record({{0,input},{1,*matrix.payload},{2,*matrix.scales},{3,logits,true},
                         {4,parameters},{5,*partials,true},{10,step_}}));

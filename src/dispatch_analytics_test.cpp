@@ -1,4 +1,5 @@
 #include "dispatch_analytics.hpp"
+#include "dispatch_analytics_mermaid.hpp"
 #include "test_support.hpp"
 #include "model_graph_capture.hpp"
 #include "specialization_ids.hpp"
@@ -29,6 +30,31 @@ GraphTimingSample sample(const DispatchGraph& g, double a, double b, double c) {
 void require_near(double actual, double expected) {
   test_require(std::abs(actual-expected) < 1e-8,"incorrect analytic aggregate");
 }
+void heat() {
+  auto g=graph(); CaptureMetadata m; m.mode="decode";m.workload_id="fixed";
+  auto s=sample(g,35,145,230);s.gpu_pass_us={10000};
+  s.entries[0].start_us=250;s.entries[2].start_us=100;
+  auto a=test_value(analyze_dispatches(g,m,std::span(&s,1)));
+  const auto text=test_value(g.mermaid(std::array{0u,1u},&a));
+  for(auto expected:{"dispatch hot=0.850 warm=0.350","block hot=2.300 warm=1.800",
+                     "class v0_d0 timeWarm","class s0 timeWarm","class s1 timeHot",
+                     "class logical0 timeWarm","class logical1 timeHot"})
+    test_require(text.find(expected)!=text.npos,std::string("decode heat policy missing: ")+expected);
+  std::ostringstream cool;
+  TimingRow r; r.pct_gpu=0.349;
+  timing_color(cool,"tail",r,a.heat.dispatch);
+  test_require(cool.str().find("timeCool")!=std::string::npos,"decode cool threshold lost");
+  m.mode="prefill";
+  auto p=test_value(analyze_dispatches(g,m,std::span(&s,1)));
+  const auto prefill=test_value(g.mermaid(std::array{0u},&p));
+  test_require(prefill.find("dispatch hot=10.000 warm=2.000")!=prefill.npos &&
+      prefill.find("class v0_d0 timeCool")!=prefill.npos,"prefill threshold policy changed");
+  AnalyticsOptions o;o.hot_pct=4;o.warm_pct=1;o.block_hot_pct=5;o.block_warm_pct=2;
+  auto override=test_value(analyze_dispatches(g,m,std::span(&s,1),o));
+  require_near(override.heat.dispatch.hot_pct,4);require_near(override.heat.block.hot_pct,5);
+  o.block_hot_pct=1;
+  test_require(!analyze_dispatches(g,m,std::span(&s,1),o),"invalid block thresholds accepted");
+}
 void check() {
   auto g = graph(); CaptureMetadata metadata; metadata.workload_id = "fixed";
   const std::array details{0u,1u};
@@ -51,6 +77,13 @@ void check() {
   test_require(a.shaders.find("repeated")->second.invocations == 6,"lost repeated invocations");
   test_require(a.gaps.size() == 2 && a.gaps[0].barrier_command == 2,"gap duplicated across barriers");
   const auto text = test_value(g.mermaid(details,&a));
+  const auto first_top=text.find("top0[");
+  test_require(first_top!=text.npos,"top consumer missing");
+  const auto end_top=text.find("]",first_top);
+  test_require(end_top!=text.npos,"top consumer label is unterminated");
+  const auto top=text.substr(first_top,end_top-first_top);
+  test_require(top.find("modeled_bytes_read=10000")!=top.npos &&
+      top.find("not DRAM counter")!=top.npos,"top consumers hide available traffic models");
   for (const auto* field : {"s0[", "v0_d0[", "v0_b2", "no_fusion[", " -->|", " -.-> ",
                            "top_consumers", "shader_totals", "dispatch_us", "pct_gpu", "modeled_effective_gbs"})
     test_require(text.find(field) != text.npos,std::string("analytics lost output contract: ")+field);
@@ -123,4 +156,4 @@ void check() {
 }
 }
 }
-int main() { zero::check(); }
+int main() { zero::check(); zero::heat(); }

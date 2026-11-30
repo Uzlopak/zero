@@ -111,7 +111,8 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
       {uint32_t(grid),1,1},{{0,*input[0]},{1,*input[1]},{2,*input[2]},
        {3,*qkv.payload},{4,qkv.scales ? *qkv.scales : *qkv.payload},{5,packed},{6,scales},
        {7,*output[0],true},{8,*output[1],true},{9,*output[2],true},{10,step_},
-       {11,*output[3],true},{12,*output[4],true},{13,*output[5],true},{14,storage_.back()}}));
+       {11,*output[3],true},{12,*output[4],true},{13,*output[5],true},{14,storage_.back()}},
+      0,nullptr,0,{.auxiliary_rows={gate.n,sink.n,relative.n}}));
   return output;
 }
 }

@@ -384,7 +384,8 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
             {{0,input},{1,gate_up_.binding(0)},{2,gate_up_.binding(1)},
              {3,gate_up_.binding(2)},{4,gate_up_.binding(3)},{6,scratch.workspace_->gate_output,true},
              {7,gate_fallback},{8,params_},{9,scratch.routes_},{10,gate_scale_},{11,active}},
-            gate_up_.expert_bytes * routes, xmx ? &gate_fallback : nullptr));
+            gate_up_.expert_bytes * routes, xmx ? &gate_fallback : nullptr,0,
+            {.moe_top_k=s.top,.moe_experts=s.experts}));
 
   // KernelBatch's compute dependency publishes SituHandoff and its packed tail
   // after all Gate producers. Down lanes acquire both data and route flags at
@@ -422,20 +423,21 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
           {{1,down_.binding(0)},{2,down_.binding(1)},{3,down_.binding(2)},{4,down_.binding(3)},
            {5,output,true},{6,scratch.workspace_->gate_output},{9,scratch.routes_},{10,*step},{11,down_scale_},
            {12,*epilogue->state,true},{13,*epilogue->residual},{14,*epilogue->taps}},
-          down_.expert_bytes * routes));
+          down_.expert_bytes * routes,nullptr,0,{.moe_top_k=s.top,.moe_experts=s.experts}));
     else
       ZERO_CHECK(batch.add("moe_down_reduce", "inkling_moe_down_output", pipeline,
           {groups(s.hidden,kProjectionRows),1,1},
           {{1,down_.binding(0)},{2,down_.binding(1)},{3,down_.binding(2)},{4,down_.binding(3)},
            {5,output,true},{6,scratch.workspace_->gate_output},{9,scratch.routes_},{10,active},{11,down_scale_}},
-          down_.expert_bytes * routes));
+          down_.expert_bytes * routes,nullptr,0,{.moe_top_k=s.top,.moe_experts=s.experts}));
     return {};
   }
   ZERO_CHECK(batch.add("moe_down", "inkling_moe_down", pipeline, {groups(s.hidden,kProjectionRows),routes,1},
             {{1,down_.binding(0)},{2,down_.binding(1)},{3,down_.binding(2)},{4,down_.binding(3)},
              {5,scratch.workspace_->partials,true},{6,scratch.workspace_->gate_output},{7,down_fallback},
              {9,scratch.routes_},{10,active},{11,down_scale_}},
-            down_.expert_bytes * routes, xmx ? &down_fallback : nullptr));
+            down_.expert_bytes * routes, xmx ? &down_fallback : nullptr,0,
+            {.moe_top_k=s.top,.moe_experts=s.experts}));
 
   if (epilogue) {
     ZERO_CHECK(batch.add("moe_reduce_post_residual", "fused_moe_output",

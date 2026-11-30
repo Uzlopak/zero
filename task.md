@@ -1616,3 +1616,60 @@ pair-*, ids32-* and the frozen baseline/split/q8/candidate snapshots. The final
 candidate executable SHA256 is
 cad0540dec56e430f02f07aa45f2195ada80ab1e35c76856adcf624d98423941.
 The repository-root mermaid.mmd retains this final QA200 expert-prefill capture.
+
+## Mermaid traffic models and mode-aware heat policy
+
+Extend the exporter on top of a0b9ab9 without changing GPU kernels or their
+dispatch/synchronization schedule. Keep the parked workgroup and decode-gap
+experiments in their existing stashes. Use the same Arc 140T Xe-LPG+/ANV
+stack and QA200 workload for instrumented decode and expert-prefill checks.
+
+Record explicit logical dimensions for fused-attention auxiliaries, MoE
+expert/top-k counts and LM-head visible vocabulary. Include them in graph
+identity. Feed each submission's active tokens and starting context into
+checked traffic formulas, independently of descriptor capacity. Model direct
+MoE Gate/Up and Down/reduce, dense projections, batched Q8 prefill, all six
+fused-attention ranges and scalar/paired/staged LM heads. Count quantized
+payload/scales, actual reuse scopes, padded tile input reads, masked output
+tails, head partials and valid fused Down history/taps/residual accesses.
+Unknown formats or indirect expert routing omit the model. Preserve the
+algorithmic-estimate/not-DRAM-counter disclaimer in detail and top-consumer
+labels. Full equations and exclusions are in mermaid-analytics.md.
+
+Use decode dispatch warm/hot thresholds of 0.35/0.85 percent and block
+thresholds of 1.8/2.3 percent, retaining 2/10 percent for shader aggregates
+and all prefill levels. Display the resolved policy in the capture node.
+Existing heat overrides apply to all levels; new block-specific overrides
+control overview and logical-block nodes. Resolve and validate overrides
+against the active mode's defaults, including partial overrides. Static
+exports retain geometry/resources and omit timing heat and derived rates.
+
+Tests precede implementation: cover explicit quantized byte arithmetic,
+mixed weight formats, per-token/tile and SLM operand reuse, MoE top-k,
+active/padded rows, output tails, epilogue history at startup/full context,
+head partials, buffer validation, overflow, unknown inputs, capture-to-rate
+propagation, graph identity, color boundaries and CLI override validation.
+Run the Release configure/build and full CTest suite, then serialize fresh
+QA200 captures with one excluded warmup and two retained fixed-context samples
+for decode and expert-prefill. Retain the capture source/binary identity,
+separate logs and diagrams in build/mermaid-refinement. These instrumented
+checks validate the exporter; they are not throughput benchmarks.
+
+Final Release configure/build and all 59 CTest gates pass (228.95 seconds).
+Fresh final-binary captures retain two samples after one excluded warmup and
+enforce equal fixed-workload logits. Decode covers one submission, 564
+dispatches and 533 barriers; expert-prefill covers four submissions,
+64/64/64/8 active tokens, 4,168 dispatches and 3,852 barriers. Dispatch/barrier
+counts and 196 common SPIR-V hashes match the frozen a0b9ab9 baseline.
+The final decode diagram has 13 hot and 72 warm rendered nodes across the
+overview, aggregates, details and top cards; its LM-head top card includes
+modeled reads/writes. Static export has no heat assignments, timing,
+percentages or modeled rates, and retains geometry/resources and dataflow IDs.
+
+The root mermaid.mmd is refreshed from the final expert-prefill capture.
+Final decode/prefill/static diagrams, report.json, shader-identity.json,
+capture-binary.sha256 and logs/{configure-final,build-final,ctest-final,
+decode,prefill,static}.log are in build/mermaid-refinement. Capture source and
+binary identity are frozen there before publishing generated diagrams and
+these validation notes; capture-source.tar, capture.patch and source_identity.hpp
+retain the checkpoint identified by dirty:fea9190413ac.

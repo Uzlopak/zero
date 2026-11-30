@@ -30,10 +30,13 @@ struct CaptureMetadata {
   std::vector<uint32_t> active_batches;
 };
 struct AnalyticsOptions {
-  double hot_pct = 10, warm_pct = 2;
+  std::optional<double> hot_pct, warm_pct, block_hot_pct, block_warm_pct;
   uint32_t hot_blocks = 2, register_budget = 64, fusion_register_limit = 45;
   std::string threshold_provenance = "display policy; register/fusion budgets from task.md";
 };
+struct HeatThresholds { double hot_pct = 10, warm_pct = 2; };
+struct HeatPolicy { HeatThresholds dispatch, block, shader; };
+[[nodiscard]] Result<HeatPolicy> resolve_heat_policy(const AnalyticsOptions&, std::string_view mode);
 struct TimingStats {
   double mean = 0, median = 0, p95 = 0, sum = 0;
   size_t samples = 0;
@@ -58,6 +61,7 @@ struct DispatchAnalytics {
 struct GraphAnalytics {
   CaptureMetadata metadata;
   AnalyticsOptions options;
+  HeatPolicy heat;
   uint64_t graph_id = 0;
   bool available = false;
   TimingStats gpu_pass_us, wall_ms, dispatch_sum_us, positive_gaps_us, overlap_us;

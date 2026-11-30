@@ -113,7 +113,8 @@ void KernelBatch::destroy() {
 
 Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec spec,
                       std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding> bindings,
-                      uint64_t modeled_bytes, const Buffer* indirect, VkDeviceSize indirect_offset) {
+                      uint64_t modeled_bytes, const Buffer* indirect, VkDeviceSize indirect_offset,
+                      DispatchTensorShape tensor_shape) {
   if (!command_pool_ || !descriptors_ || !queries_) return failure("uninitialized kernel batch");
   if (recorded_[0] || recorded_[1] || recorded_[2] || dispatches_.size() == capacity_)
     return failure("Kernel batch is sealed or full");
@@ -176,6 +177,7 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
   trace.workgroup = program.pipeline.workgroup_size();
   trace.shader_hash = program.pipeline.shader_hash();
   trace.specialization = {spec.batch_m,spec.hidden,spec.intermediate,spec.experts,spec.weight_format};
+  trace.tensor_shape = tensor_shape;
   trace.requested_subgroup = program.pipeline.subgroup_size();
   const auto& diagnostic = program.diagnostic;
   if (diagnostic.available) trace.subgroup = diagnostic.subgroup_size;

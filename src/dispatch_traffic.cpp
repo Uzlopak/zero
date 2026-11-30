@@ -1,9 +1,16 @@
 #include "dispatch_traffic.hpp"
+#include "dispatch_traffic_internal.hpp"
 #include <algorithm>
 #include <limits>
 
 namespace zero {
-Result<std::optional<ModeledTraffic>> modeled_tensor_traffic(const RecordedDispatch& d) {
+Result<std::optional<ModeledTraffic>> modeled_tensor_traffic(const RecordedDispatch& d,TrafficContext context) {
+  if(d.indirect_buffer || d.workgroup[1]!=1 || d.workgroup[2]!=1) return std::optional<ModeledTraffic>{};
+  if(d.shader=="dense_proj" || d.shader=="dense_prefill" || d.shader=="dense_prefill_xmx" ||
+      d.shader=="lm_head_q8" || d.shader=="lm_head_q8_staged") return traffic_detail::dense(d,context);
+  if(d.shader=="fused_attention_proj") return traffic_detail::attention(d,context);
+  if(d.shader=="inkling_moe_gate" || d.shader=="inkling_moe_down" || d.shader=="inkling_moe_down_output")
+    return traffic_detail::moe(d,context);
   if (d.shader != "block_ops" || d.indirect_buffer || d.workgroup[1] != 1 || d.workgroup[2] != 1)
     return std::optional<ModeledTraffic>{};
   const uint32_t width = d.specialization[1], op = d.specialization[4];

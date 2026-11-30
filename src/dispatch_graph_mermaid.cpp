@@ -74,7 +74,7 @@ Result<std::string> DispatchGraph::mermaid(std::span<const uint32_t> requested_d
     out << "    s" << s << "[\"" << mermaid_escape(scopes[s].label) << "<br/>" << counts[s]
         << " dispatches; max GRF=" << (registers[s] ? std::to_string(registers[s]) : "unavailable")
         << (analytics && analytics->available ? timing_label(analytics->scopes[s]) : "") << "\"]\n";
-    if (analytics && analytics->available) timing_color(out,"s"+std::to_string(s),analytics->scopes[s],options);
+    if (analytics && analytics->available) timing_color(out,"s"+std::to_string(s),analytics->scopes[s],analytics->heat.block);
     if (previous != UINT32_MAX) out << "    s" << previous << " -.-> s" << s << '\n';
     previous = s;
   }
@@ -136,7 +136,7 @@ Result<std::string> DispatchGraph::mermaid(std::span<const uint32_t> requested_d
         out << "\"]" << (highlighted.contains(c.dispatch) ? ":::fusion" : "") << '\n';
       }
       if (!c.is_barrier && analytics && analytics->available)
-        timing_color(out,id,analytics->dispatches[c.dispatch].timing,options);
+        timing_color(out,id,analytics->dispatches[c.dispatch].timing,analytics->heat.dispatch);
       if (!prev.empty()) out << "    " << prev << " -.-> " << id << '\n';
       prev = id;
     }

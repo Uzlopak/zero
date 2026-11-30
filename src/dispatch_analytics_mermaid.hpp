@@ -9,5 +9,5 @@ std::string geometry_label(const RecordedDispatch&, const DispatchAnalytics*, co
 std::string gap_label(const GraphAnalytics*, uint32_t command);
 void analytics_header(std::ostream&, const GraphAnalytics&);
 void analytics_extras(std::ostream&, const DispatchGraph&, const GraphAnalytics&);
-void timing_color(std::ostream&, std::string_view id, const TimingRow&, const AnalyticsOptions&);
+void timing_color(std::ostream&, std::string_view id, const TimingRow&, const HeatThresholds&);
 }

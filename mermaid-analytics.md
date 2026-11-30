@@ -1,5 +1,85 @@
 # Mermaid performance analytics
 
+## Traffic and heat refinements after the first captures
+
+Traffic models cover `block_ops`, direct `inkling_moe_gate`, `inkling_moe_down`,
+`inkling_moe_down_output`, `fused_attention_proj`, `dense_proj`,
+`dense_prefill` / `dense_prefill_xmx`, and `lm_head_q8` / `lm_head_q8_staged`.
+Top-consumer cards expose available traffic even when their scope is not
+expanded. Embedding modes, unknown formats and indirect expert bucket/fallback
+kernels remain unmodeled. Missing information omits the metric.
+
+These are algorithmic global-tensor accesses, including quantization scales,
+repeated matrix projections and operand reuse within a token/output tile.
+They exclude SLM traffic, scalar routing/control/global-scale operands,
+compiler-generated duplicate word loads, allocation padding and hardware
+cache/transaction effects. Descriptor sizes validate accesses; they do not
+supply tensor dimensions or traffic. The builder records auxiliary matrix
+rows, expert/top-k counts and visible vocabulary explicitly. Capture supplies
+each submission's active tokens and starting context.
+
+Let `M` be the padded batch, `A=min(M, active_tokens)`, `K` the input width,
+`N` the matrix's output rows, `H` the hidden width, `I` the expert width and
+`T` the routing top-k. Packed bytes per weight row are `4K` for F32, `2K`
+for F16/BF16, `34K/32` for Q8_0 and `36K/64` for NVFP4. Reordering Q8 or
+NVFP4 does not change this logical storage count.
+
+| Projection | Modeled global reads | Modeled global writes |
+| --- | --- | --- |
+| Matrix primitive | `C*N*packed_row_bytes + P*ceil(N/R)*K*4` | `A*N*4` |
+| Expert Gate/Up | `A*T*(2*I*packed_row_bytes(H) + I*H*4)` | `A*T*I*4` |
+| Expert Down | `A*T*(H*packed_row_bytes(I) + H*I*4)` | `A*T*H*4` |
+| Fused M1 Down/reduce | Same expert Down reads | `H*4`, plus history publication below |
+
+For `dense_proj`, `C=P=A=M`: the shader processes padded token rows even if
+the submission's active count is smaller. Its QKV mode sums three matrix
+primitives and uses `R=8` for workgroup-shared input. Other ordinary matrix
+paths use `R=1`. For Q8 prefill, a weight tile serves two tokens, or four in
+`dense_prefill_xmx`: `C=ceil(A/tile)`, `P=C*tile`. Padded input rows computed
+inside a partial tile count as reads; masked output rows do not count as writes.
+
+The paired LM head uses `C=ceil(A/2)`, `P=A`, without reading a padded partner
+for a singleton tail. A staged head uses `C=1` for nonempty input, `P=A` and
+`R=4`, sharing both weight tiles and activation values across four output rows.
+Scalar unfused head mode retains all `M` rows; fused modes obey their shader's
+active-row guard. The complete padded vocabulary matrix/output is counted;
+visible-vocabulary argmax partials add `A*ceil(visible_vocab/row_tile)*8` bytes
+of writes. Softcap introduces no extra global-tensor pass.
+
+Fused attention sums six primitives: Q, K, V, gate, sink and relative position.
+Each uses its own format, row count and mode: ordinary matrix, M1 QKV input
+SLM (`R=8`), Q8 prefill token sharing, or staged four-row reuse (`R=4`). This
+includes mixed F32/F16/BF16/Q8 matrices and partial token/output tiles.
+
+Fused M1 Down with ShortConv adds
+`H*4*(min(context_begin,taps-1)+taps+1)` read bytes for valid past frames,
+convolution taps and residual, plus `H*4` written history bytes. Without known
+context its complete model is omitted. MoE models count each active
+token/expert matrix access separately; they make no distinct-expert or
+cross-route cache-hit assumption.
+
+`modeled_effective_gbs = (reads+writes)/(dispatch_us*1000)` remains an
+**algorithmic traffic estimate, not a hardware DRAM counter**. Its units are
+decimal GB/s, it can exceed theoretical DRAM bandwidth through operand reuse,
+and it is omitted for unresolved/zero intervals or incomplete models.
+
+Heat thresholds are inclusive (`>=`) and apply to the existing `pct_gpu`
+denominator, not to a percentage of only the displayed nodes:
+
+| Capture mode / level | Warm pct_gpu | Hot pct_gpu |
+| --- | ---: | ---: |
+| Decode dispatch/detail/top consumer | 0.35 | 0.85 |
+| Decode overview scope / logical block | 1.8 | 2.3 |
+| Decode shader aggregate | 2.0 | 10.0 |
+| Prefill, all levels | 2.0 | 10.0 |
+
+The `capture` node lists the resolved dispatch, block and shader thresholds.
+Existing `--mermaid-hot-pct` / `--mermaid-warm-pct` explicitly override all
+levels. New `--mermaid-block-hot-pct` / `--mermaid-block-warm-pct` override
+only block/overview colors. Validate finite, nonnegative values and hot >=
+warm after resolving defaults and overrides at every level. Static exports
+retain geometry/resources and omit timing heat assignments and rates.
+
 Add measured GPU time first. The current diagram describes the recorded graph
 without executing GPU work; it identifies profiling targets rather than
 measured bottlenecks.

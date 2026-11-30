@@ -20,6 +20,11 @@ struct DispatchBufferUse {
   uint64_t bytes;
   bool writes;
 };
+struct DispatchTensorShape {
+  // Logical dimensions supplied by the builder, independent of buffer capacity.
+  std::array<uint32_t,3> auxiliary_rows{};
+  uint32_t moe_top_k = 0, moe_experts = 0, head_visible_vocab = 0;
+};
 struct RecordedDispatch {
   std::string name, shader;
   uint32_t scope, registers;
@@ -33,6 +38,7 @@ struct RecordedDispatch {
   uint32_t submission = 0;
   std::optional<uint32_t> source_registration;
   std::optional<uint32_t> subgroup, requested_subgroup, grfs, slm_bytes, spills, fills;
+  DispatchTensorShape tensor_shape;
 };
 struct RecordedCommand {
   // A barrier is copied at the vkCmdPipelineBarrier2 call. Dispatch indices

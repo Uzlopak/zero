@@ -53,7 +53,8 @@ Result<CapturedGraph> capture_model_profile(const ModelProfile& profile, std::st
     for (const auto& entry : std::span(profile.entries).subspan(covered,submission.entry_count)) {
       if (entry.dispatch >= source.dispatches.size() || entry.name != source.dispatches[entry.dispatch].name)
         return failure("profile entry does not match its registration");
-      ZERO_ASSIGN(traffic,modeled_tensor_traffic(source.dispatches[entry.dispatch]));
+      ZERO_ASSIGN(traffic,modeled_tensor_traffic(source.dispatches[entry.dispatch],
+          {submission.active_tokens,submission.context_begin}));
       sample.entries.push_back({entry.dispatch+dispatch_base,index,entry.start_ms*1000,entry.gpu_ms*1000,
                                 entry.runtime_grid,std::move(traffic)});
     }

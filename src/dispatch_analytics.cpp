@@ -21,14 +21,30 @@ TimingRow row(const std::vector<double>& values, double gpu_sum, size_t invocati
 bool nonnegative(double x) { return std::isfinite(x) && x >= 0; }
 }
 
+Result<HeatPolicy> resolve_heat_policy(const AnalyticsOptions& o, std::string_view mode) {
+  HeatPolicy p;
+  if (mode == "decode") { p.dispatch={0.85,0.35}; p.block={2.3,1.8}; }
+  for (auto* level : {&p.dispatch,&p.block,&p.shader}) {
+    if (o.hot_pct) level->hot_pct=*o.hot_pct;
+    if (o.warm_pct) level->warm_pct=*o.warm_pct;
+  }
+  if (o.block_hot_pct) p.block.hot_pct=*o.block_hot_pct;
+  if (o.block_warm_pct) p.block.warm_pct=*o.block_warm_pct;
+  for (auto level : {p.dispatch,p.block,p.shader})
+    if (!nonnegative(level.hot_pct) || !nonnegative(level.warm_pct) || level.hot_pct < level.warm_pct)
+      return failure("heat thresholds must be finite, nonnegative and hot >= warm at every level");
+  return p;
+}
+
 Result<GraphAnalytics> analyze_dispatches(const DispatchGraph& g, const CaptureMetadata& metadata,
     std::span<const GraphTimingSample> samples, const AnalyticsOptions& options) {
-  if (!nonnegative(options.hot_pct) || !nonnegative(options.warm_pct) || options.hot_pct < options.warm_pct ||
-      !options.register_budget || !options.fusion_register_limit)
+  ZERO_ASSIGN(heat,resolve_heat_policy(options,metadata.mode));
+  if (!options.register_budget || !options.fusion_register_limit)
     return failure("invalid analytics thresholds");
   ZERO_ASSIGN(identity,graph_identity(g));
   GraphAnalytics result;
   result.metadata = metadata; result.options = options; result.graph_id = identity;
+  result.heat = heat;
   result.dispatches.resize(g.dispatches.size()); result.scopes.resize(g.scopes.size());
   if (samples.empty()) return result;
   if (metadata.workload_id.empty()) return failure("profile requires a workload identity");
