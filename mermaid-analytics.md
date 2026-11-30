@@ -277,11 +277,15 @@ Use the separate entry points to build the engine and export each mode. Supply
 the same prompt and sample settings when comparing captures:
 
 ```bash
-./scripts/export_mermaid_decode.sh --prompt-file /path/to/prompt.txt --mermaid-samples 5 --mermaid-warmup 1
-./scripts/export_mermaid_prefill.sh --prompt-file /path/to/prompt.txt --mermaid-samples 5 --mermaid-warmup 1
-./scripts/export_mermaid_expert_prefill.sh --prompt-file /path/to/prompt.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_decode.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_prefill.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
 ./scripts/export_mermaid_static.sh
 ```
+
+Tracked workloads live in [prompts/](prompts/README.md): QA200, the longer
+`prefill570.txt` stress workload and the shorter `german97.txt` prompt. They
+preserve the existing benchmark inputs without depending on files in `build/`.
 
 Run captures sequentially, with no other GPU benchmarks or profiling jobs.
 The three profile scripts require `--prompt TEXT` or `--prompt-file FILE`.

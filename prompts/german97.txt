@@ -1,0 +1,1 @@
+Erkläre in drei kurzen Sätzen, wie ein Mixture-of-Experts Sprachmodell funktioniert.

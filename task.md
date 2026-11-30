@@ -1463,9 +1463,9 @@ caller when using the script):
 ```sh
 scripts/export_mermaid.sh --output build/static.mmd
 scripts/export_mermaid.sh --output build/decode.mmd --mermaid-profile decode \
-  --prompt-file build/step31/prompts/qa200.txt --mermaid-samples 5
+  --prompt-file prompts/qa200.txt --mermaid-samples 5
 scripts/export_mermaid.sh --output build/prefill.mmd --mermaid-profile prefill \
-  --expert-prefill --prompt-file build/step31/prompts/qa200.txt --mermaid-samples 5
+  --expert-prefill --prompt-file prompts/qa200.txt --mermaid-samples 5
 ```
 
 Captures replay the same chat-formatted prompt, reset the sequence between
@@ -1761,6 +1761,16 @@ All four scripts pass Bash syntax, help, missing-model failure propagation
 and argument-forwarding checks, including prompts and paths containing
 spaces. These checks use a temporary CPU-only backend; no GPU benchmarks
 or profiling captures were launched for this script-only change.
+
+Track the existing QA200, prefill570/stress570 and german97 input bytes in
+prompts/ so export commands work without historical build artifacts. Preserve
+UTF-8 contents and trailing-newline state exactly, document the workloads and
+update the current capture examples. Verify byte equality against the original
+fixtures without launching inference or profiling.
+
+All three tracked prompt files match their original fixtures byte for byte
+and decode as UTF-8. Their sizes remain 740, 2,222 and 86 bytes respectively;
+no GPU work was needed for validation.
 
 ## Sparse expert-prefill optimization
 
