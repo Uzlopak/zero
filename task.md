@@ -1673,3 +1673,74 @@ decode,prefill,static}.log are in build/mermaid-refinement. Capture source and
 binary identity are frozen there before publishing generated diagrams and
 these validation notes; capture-source.tar, capture.patch and source_identity.hpp
 retain the checkpoint identified by dirty:fea9190413ac.
+
+## Rank-64 decode loop tuning
+
+Target Inkling-2 Mini on the same Arc 140T Xe-LPG+/ANV stack, with SIMD16
+and exact FP32 results. Investigate the parked WG128/SIMD8 experiment in an
+isolated worktree; preserve the original stash. Compare WG64/WG128 SIMD16
+FFN and QKV projections and an attention-boundary/FFN-rank fusion, using
+independent scalar FP64 checks, exact old-kernel comparisons, changed-input
+replay, rank/token/K tails and output guards before timing.
+
+The candidate to accept is limited to the M=1, rank=64 FFN projection:
+four independent SIMD16 rank rows per WG64 and four sequential K steps per
+loop iteration. Preserve both FP32 accumulation chains and their reduction
+tree. The host/shader launch constants live in specialization_ids.hpp.
+Keep the existing QKV projection and separate attention boundary: grouping
+QKV has not produced a repeatable gain, and the fused alternatives regress
+in isolated whole-operator measurements despite removing 24 dispatches and
+24 barriers. Failed variants and their data remain in
+build/rank64-decode-audit; do not enable them in ordinary inference.
+
+The FFN candidate's SPIR-V matches the repeated native unroll-4/WG64 trials.
+Its 43 live GRFs still use the Xe-LPG+ minimum allocation of 64 GRFs;
+zero spills/fills and zero SLM are resource gates, not an occupancy claim.
+Initial isolated medians improve by approximately 5–7%, while a 64-pair
+model comparison is indistinguishable. Do not claim a decode throughput win
+from an isolated kernel measurement or from instrumented Mermaid timings.
+
+Before enabling this candidate, require the normal configure/build/full
+CTest gates and the predeclared regression check in
+build/rank64-decode-audit/nonregression-plan.json. Run 512 alternating A/B
+and B/A model pairs after four excluded warmup pairs, QA200, normal M=1
+execution, profiling disabled, one device and one shared set of weights.
+Replay each input at the same context in both recorded graphs; current
+KV/ShortConv slots are overwritten and live lag slots remain disjoint.
+Require all 516 complete logits vectors and greedy IDs to match exactly.
+For GPU and host-forward wall time, require the one-sided 95% upper bound
+on candidate/baseline total latency to be below 1.01, using 10,000 circular
+moving-block bootstrap resamples at block lengths 8 and 16, seed 23.
+Otherwise leave the optimization disabled. This bounds detectable
+regression for the measured workload; it cannot prove zero slowdown in
+every execution. Collect the final instrumented Mermaid separately.
+
+The selected FFN kernel passes that regression gate: 512 pairs give mean
+GPU latency 106.260 -> 106.094 ms and host-forward wall latency
+107.588 -> 107.395 ms. The worst one-sided 95% upper slowdown bounds across
+both block lengths are +0.436% GPU and +0.407% wall, below the predeclared
+1% limit. These measurements support no material regression in this
+workload, not a statistically established whole-model speedup. All 516
+complete logits vectors and greedy IDs match exactly; the two 412,919,712-byte
+files share SHA256
+78d955b8969edeef15d830ae273f202f12fdab66a092ccd8bdf3c1eb131a82a3.
+
+Final configure/build and all 60 CTest gates pass (230.38 seconds). The new
+production-launch assertion failed on the old WG16 path before the host
+change, then passed with WG64. All 200 common SPIR-V files match the frozen
+f7deee0 baseline; the only newly selected module is loop_down_grouped.spv.
+The normal inference sources contain no benchmark selection or replay hooks.
+Frozen private harness sources, binary/shader identities, raw measurements,
+the acceptance plan/results and report.md are in build/rank64-decode-audit.
+The original stashes remain intact.
+
+The separate final capture, build/rank64-decode-audit/ffn-decode.mmd,
+retains 564 dispatches and 533 barriers, one excluded warmup and two
+fixed-context QA200 samples. It confirms 24 FFN calls using grid=(16,1,1),
+WG64/SIMD16, 43 live GRFs and zero SLM/spills/fills. QKV remains
+grid=(192,1,1), WG16/SIMD16, 44 live GRFs and zero spills/fills. Its
+instrumented timings are not the performance acceptance run.
+ffn-comparison.mmd summarizes the selected change; candidate-decode.mmd
+and comparison.mmd retain the rejected fusion experiment. The repository-root
+prefill diagram is unchanged. Source identity dirty:c49946965a8f and its
+snapshot precede these appended validation notes.

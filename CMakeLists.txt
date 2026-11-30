@@ -120,7 +120,7 @@ if(GLSLC)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
-  foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down shortconv_gqa block_ops inkling_greedy
+  foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down loop_down_grouped shortconv_gqa block_ops inkling_greedy
                           inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
                           fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm
@@ -306,7 +306,7 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/dispatch_graph_test.cpp
   src/fused_depth_test.cpp src/fused_qkv_test.cpp src/fused_output_test.cpp src/fused_loop_test.cpp
   src/fused_boundary_test.cpp src/fused_router_test.cpp src/fused_head_test.cpp
-  src/model_gpu_projections_test.cpp src/loop_down_test.cpp src/fused_moe_down_test.cpp src/embedding_norm_test.cpp
+  src/model_gpu_projections_test.cpp src/loop_down_test.cpp src/loop_decode_test.cpp src/fused_moe_down_test.cpp src/embedding_norm_test.cpp
   src/fused_gqa_decode_test.cpp
   src/boundary_route_test.cpp src/boundary_loop_test.cpp src/depth_loop_test.cpp
   src/non_moe_test.cpp src/non_moe_gpu_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
@@ -404,6 +404,8 @@ foreach(fusion depth qkv output loop boundary router head projections)
 endforeach()
 add_test(NAME loop_down_qkv COMMAND engine_tests loop_down_qkv)
 set_tests_properties(loop_down_qkv PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+add_test(NAME loop_decode COMMAND engine_tests loop_decode)
+set_tests_properties(loop_decode PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME fused_moe_down COMMAND engine_tests fused_moe_down)
 set_tests_properties(fused_moe_down PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME embedding_norm COMMAND engine_tests embedding_norm)

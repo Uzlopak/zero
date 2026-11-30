@@ -87,6 +87,13 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
     const auto& result = (*test_value(gpu.control_norm(xb,mb,branch,dm,gm,fm,wm)));
     if (production.measurements().size() != 2)
       test_require(false, "control_norm must record exactly two dispatches");
+    test_ok(production.prepare());
+    const auto& launch=test_value(production.recorded_graph())->dispatches.front();
+    const bool grouped=m==1 && r==64;
+    test_require(launch.shader==(grouped?"loop_down_grouped":"loop_down") &&
+        launch.workgroup==std::array{grouped?64u:16u,1u,1u} &&
+        launch.grid==std::array{grouped?r/4:r,m,1u},
+        "rank64 decode must use WG64; other batch/rank paths must retain their launch");
     const auto cpu = reference(m,h,r,branch,cfg.epsilon,x,messages,down,gain,forget,weight);
     // Cursor rewind and partial active counts must not mask padded loop rows.
     // Ring storage is owned by the runner; this kernel must remain state independent.

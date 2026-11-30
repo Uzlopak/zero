@@ -13,10 +13,15 @@ Result<const Buffer*> ModelGpu::control_norm(const Buffer& input, const Buffer& 
     ZERO_ASSIGN(buffer, allocate(size_t(m_)*c_.rank)); rank_buffer = buffer;
   }
   const auto& rank = *rank_buffer;
-  // Keep the existing projection: its rank rows span independent workgroups.
-  if (!supplied_rank)
-    ZERO_CHECK(batch_.add("loop_down", "loop_down", {m_,c_.hidden,c_.rank,branch+1,0}, {c_.rank,m_,1},
+  if (!supplied_rank) {
+    // Only rank64 decode uses the measured WG64 mapping. Keep other shapes
+    // on their existing projection; each SIMD16 subgroup still owns one row.
+    const bool grouped=m_==1 && c_.rank==64;
+    const uint32_t rows=grouped?INKLING_LOOP_DECODE_ROWS:1;
+    ZERO_CHECK(batch_.add("loop_down", grouped?"loop_down_grouped":"loop_down",
+               {m_,c_.hidden,c_.rank,branch+1,0}, {c_.rank/rows,m_,1},
                {{0,input},{1,messages},{2,*down.payload},{3,rank,true}}));
+  }
   ZERO_ASSIGN(y_buffer, allocate(size_t(m_) * c_.hidden));
   const auto& y = *y_buffer;
   // KernelBatch orders the rank SSBO producer before the fused gate/RMS consumer.
