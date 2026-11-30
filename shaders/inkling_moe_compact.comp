@@ -76,9 +76,8 @@ void main() {
     barrier();
     if (lane == 0u) {
         compact.count = job_count;
-        // (SLICES of inkling_moe_xmx.comp, folded into x for expert-major order.)
         const uint slices = JOB_ROWS == INKLING_PREFILL_BATCH ? (JOB_ROWS + 3u) / 4u : (rows + 3u) / 4u;
-        dispatches.gate = uint[3](INTERMEDIATE / 32u * slices, job_count, 1u);
-        dispatches.down = uint[3](HIDDEN / 64u * slices, job_count, 1u);
+        dispatches.gate = uint[3](INTERMEDIATE / 32u, job_count, slices);
+        dispatches.down = uint[3](HIDDEN / 64u, job_count, slices);
     }
 }
