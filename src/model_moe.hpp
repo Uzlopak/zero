@@ -44,10 +44,10 @@ struct ModelMoeRouting {
 };
 
 struct ModelMoeScratch {
-  // Packed components are temporary until Down completes. Passing a compatible
-  // scratch shares their ownership; KernelBatch orders reuse across layers.
+  // Projection intermediates are temporary within a KernelBatch. A compatible
+  // scratch shares their ownership; buffer hazards order producers and consumers.
   [[nodiscard]] static Result<ModelMoeScratch> create(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1,
-                                                    const ModelMoeScratch* share_packed = nullptr);
+                                                    const ModelMoeScratch* share_workspace = nullptr);
   uint32_t active_experts() const { return spec_.top; }
   // Mapped [batch][top] routes are readable after completion. Inactive rows
   // have expert UINT32_MAX and zero weight.
@@ -55,6 +55,7 @@ struct ModelMoeScratch {
   // Route slots the last batched XMX submission sent to the direct Gate/Up
   // kernel: single-token experts and inexact rows. Empty without that path.
   std::span<const uint32_t> gate_direct_slots() const;
+  std::span<const uint32_t> down_direct_slots() const;
 
  private:
   ModelMoeScratch() = default;
@@ -62,10 +63,10 @@ struct ModelMoeScratch {
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
-  bool gathered_ = false;
-  Buffer routes_, handoff_, partials_, full_step_, logits_, routing_arrivals_;
-  struct PackedWorkspace { VkDevice device{}; Buffer input, handoff; };
-  std::shared_ptr<PackedWorkspace> packed_;
+  bool gathered_ = false, fused_packing_ = false;
+  Buffer routes_, full_step_, logits_, routing_arrivals_;
+  struct Workspace { VkDevice device{}; Buffer input, handoff, gate_output, partials; };
+  std::shared_ptr<Workspace> workspace_;
   Buffer jobs_, invalid_input_, invalid_handoff_;
   Buffer xmx_launch_, gate_fallback_, down_fallback_;
 };

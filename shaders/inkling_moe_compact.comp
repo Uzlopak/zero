@@ -28,6 +28,10 @@ const uint MOE_JOB_WORDS = 2u + JOB_ROWS;
 layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
+#ifdef INKLING_MOE_EPILOGUE_PACK
+// One buffer: input flags, Down flags, then route -> packed-row indices.
+layout(std430, binding = 13) writeonly buffer DownState { uint down_state[]; };
+#endif
 
 const uint NO_SLOT = 0xffffffffu;
 shared uint token_slots[COMPACT_ROWS * EXPERTS];
@@ -71,7 +75,13 @@ void main() {
                     bool high = present_lo == 0u;
                     uint bit = uint(findLSB(high ? present_hi : present_lo));
                     uint token = high ? bit + 32u : bit;
-                    compact.jobs[offset++] = (token << 16u) | token_slots[token * EXPERTS + expert];
+                    uint slot = token_slots[token * EXPERTS + expert];
+                    compact.jobs[offset++] = (token << 16u) | slot;
+#ifdef INKLING_MOE_EPILOGUE_PACK
+                    uint capacity = uint(routes.length());
+                    down_state[capacity + slot] = 0u;
+                    down_state[2u * capacity + slot] = (base / MOE_JOB_WORDS) * JOB_ROWS + n;
+#endif
                     if (high) present_hi &= present_hi - 1u;
                     else present_lo &= present_lo - 1u;
                 }

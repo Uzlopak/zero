@@ -3,6 +3,10 @@
 #extension GL_EXT_control_flow_attributes : require
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
+#ifdef INKLING_MOE_EPILOGUE_PACK
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#endif
 
 // SpecIds are shared with the host map in vk_pipeline.cpp.
 #include "specialization_ids.hpp"
@@ -20,6 +24,27 @@ layout(std430, binding = 6) writeonly buffer SituHandoff { float handoff[]; };
 layout(std430, binding = 8) readonly buffer Params { float beta, linear_beta, route_scale; };
 layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
 layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
+#ifdef INKLING_MOE_EPILOGUE_PACK
+layout(std430, binding = 6) writeonly buffer PackedSitu { float16_t down_parts[]; };
+layout(std430, binding = 13) restrict buffer DownState { uint down_state[]; };
+#include "inkling_fp16_parts.glsl"
+
+void pack_direct_value(uint slot, uint row, float value) {
+    bool bad;
+    uvec3 bits = inkling_split_parts(vec2(value,0.0),bad);
+    uint raw_halves = uint(routes.length()) * INTERMEDIATE * 2u;
+    uint plane = (uint(down_parts.length()) - raw_halves) / 3u;
+    uint capacity = uint(routes.length());
+    uint packed_row = down_state[2u * capacity + slot];
+    uint id = raw_halves + packed_row * INTERMEDIATE + row;
+    // Independent 16-bit elements let neighbouring subgroups own one channel
+    // each without a read/modify/write race on a packed 32-bit word.
+    down_parts[id] = unpackFloat2x16(bits.x).x;
+    down_parts[plane + id] = unpackFloat2x16(bits.y).x;
+    down_parts[2u * plane + id] = unpackFloat2x16(bits.z).x;
+    if (bad) atomicOr(down_state[capacity+slot],1u);
+}
+#endif
 
 layout(std430, binding = 7) readonly buffer FallbackRows { uint grid[3]; uint slots[]; } fallback;
 
@@ -93,6 +118,12 @@ void main() {
         float gate = beta * tanh(scaled.x / beta) * moe_sigmoid(scaled.x);
         float up = linear_beta * tanh(scaled.y / linear_beta);
         // KernelBatch publishes SituHandoff with a compute-to-compute barrier.
+#ifdef INKLING_MOE_EPILOGUE_PACK
+        precise float value = gate * up;
+        handoff[slot * INTERMEDIATE + row] = value;
+        pack_direct_value(slot,row,value);
+#else
         handoff[slot * INTERMEDIATE + row] = gate * up;
+#endif
     }
 }

@@ -223,6 +223,47 @@ if(GLSLC)
               shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
     list(APPEND non_moe_shader_outputs ${short_output})
   endforeach()
+  foreach(rows IN ITEMS 8 4)
+    set(pack_define)
+    if(rows EQUAL 4)
+      set(pack_define -DSHORT_JOBS)
+    endif()
+    set(pack_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill${rows}_gate_pack.spv)
+    add_custom_command(OUTPUT ${pack_output}
+      COMMAND ${GLSLC} --target-env=vulkan1.3 -DXMX_GATE -DINKLING_MOE_EPILOGUE_PACK ${pack_define}
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${pack_output}
+      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_fp16_parts.glsl
+        shaders/inkling_moe.glsl shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
+    list(APPEND non_moe_shader_outputs ${pack_output})
+    set(down_pack_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill${rows}_down_pack.spv)
+    add_custom_command(OUTPUT ${down_pack_output}
+      COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_EPILOGUE_PACK ${pack_define}
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${down_pack_output}
+      DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_fp16_parts.glsl
+        shaders/inkling_moe.glsl shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
+    list(APPEND non_moe_shader_outputs ${down_pack_output})
+  endforeach()
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_gate_pack.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_EPILOGUE_PACK
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_gate.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_gate_pack.spv
+    DEPENDS shaders/inkling_moe_gate.comp shaders/inkling_moe.glsl shaders/inkling_fp16_parts.glsl
+      shaders/q8_dequant.glsl src/specialization_ids.hpp VERBATIM)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_gate_pack.spv)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_epilogue.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_BUCKET_COMPACT -DINKLING_MOE_GATHER_PACK -DINKLING_MOE_EPILOGUE_PACK
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_compact.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_epilogue.spv
+    DEPENDS shaders/inkling_moe_compact.comp shaders/inkling_moe.glsl src/specialization_ids.hpp VERBATIM)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_epilogue.spv)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_fallback_down_pack.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_DOWN_PACK_FLAGS
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_fallback.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_fallback_down_pack.spv
+    DEPENDS shaders/inkling_moe_fallback.comp shaders/inkling_moe.glsl src/specialization_ids.hpp VERBATIM)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_fallback_down_pack.spv)
   set(staged_q8 ${CMAKE_CURRENT_BINARY_DIR}/lm_head_q8_staged.spv)
   add_custom_command(OUTPUT ${staged_q8}
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_BUILD_STAGED_Q8

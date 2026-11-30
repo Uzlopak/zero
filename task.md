@@ -1065,3 +1065,103 @@ binary snapshot retain final evidence. Xe-Forge trial t2 records the limiting
 stress pair in microseconds per prompt token, with full memory/parity results
 in this report. The final shared-workspace candidate satisfies the resource,
 correctness, memory and measured-throughput gates and is the commit checkpoint.
+
+## InferZero ideas: shared FP32 workspace and SiTU packing epilogue
+
+The user explicitly requests both changes identified in the local InferZero
+review. Reference sources are zero/engine_alloc.h:46 (reuse allocations by
+lifetime), zero/kernels/gemm_xw8.cl:375 (shorten operand lifetimes/unroll stages),
+and its producer/consumer layout and activation epilogue. The local source is
+/home/aras/Downloads/inferzero-2026.11.25.01-b231cd3-linux-x64; it is read-only.
+Port the memory/scheduling ideas while preserving our exact FP32/FP16 math;
+do not adopt its INT8 activation approximation or relax the64-GRF gate.
+
+Freeze a0569a9 in build/inferzero-apply/baseline and use its binary/SPIR-V as
+the performance control. Share the FP32 Gate output and routing-order Down
+partials inside the existing checked workspace factory. Keep per-layer routes,
+flags and indirect arguments, since mapped diagnostics need those after replay.
+The FP32 buffers total7,077,888 bytes for H2304/I1152/Top8/batch64;48 separate
+pairs used339,738,624 bytes. Sharing saves332,660,736 bytes (317.25MiB) of
+buffer capacity without changing shader math.
+
+Fuse three-component FP16 conversion into the SiTU output epilogue in both
+XMX Gate/Up and direct Gate fallback. Keep the FP32 output for exact Down
+fallback. Its raw prefix and packed component tail share one allocation and
+binding6 with disjoint ranges. Input packed storage stays separate. This is
+consumer-ready output packing; it is not an inner-loop FP32 conversion or a
+scratch-free whole FFN. There is no cross-workgroup spin or projection SLM.
+KernelBatch publishes the complete raw/packed output and route flags before
+Down consumes them through its existing compute dependency.
+
+The compact kernel resets Down flags and emits route-to-packed-row indices.
+One per-layer uint buffer contains input flags, Down flags and that inverse
+map, each with batch*Top entries. Input packing writes only the first section;
+Gate producers atomically set the second section on inexact conversion. The
+direct Gate fallback uses the third section. Padded rows are zeroed by XMX
+Gate, including the short tile's upper four rows. Active Top and expert count
+use shared specialization_ids.hpp macros; the host and shader share the
+checked packed-row capacity formula. First-owner pipeline diagnostics select
+the epilogue only when all full/short and direct variants fit64 registers,
+zero spills/fills and zero SLM; other shapes retain standalone packing.
+
+The first epilogue compiled at66 registers. Unrolling the three-component
+matrix loop produces63 GRFs for full Gate/Up,59 for short Gate/Up,58 for full
+Down and54 for short Down; direct Gate fallback uses57. All have zero spills,
+fills and SLM on the real target. Keep the failed source/compile diagnostics
+in build/inferzero-apply/variants and logs rather than accepting66 GRFs.
+
+Colocated tests first reproduce distinct FP32 allocations, then verify shared
+buffer IDs and independent outputs for consecutive layers/replays. Fusion
+tests cover partial buckets, zero active rows, normal and inexact inputs,
+direct Gate packing, small SiTU outputs requiring Down fallback, relative
+accuracy on that small output, inactive guards and mixed Q8/NVFP4 graphs.
+An integration test caught fusion being selected for non-XMX Q8 layers, whose
+compaction was absent; a device job timed out. Preserve kernel diagnostics in
+logs/device-error-kernel.log. Fusion now requires the actual XMX weight path.
+Controlled tests pass after this correction; subsequent real-model runs are
+healthy. Subgroup exchanges execute before short-circuit boolean expressions.
+
+The real QA200 correctness capture confirms44 input pack dispatches and no
+standalone handoff pack, with3 distinct workspace buffers totaling36,274,176
+bytes and max63 projection GRFs. All three visible200,058-element logit vectors
+and greedy IDs match b8d173b bit-for-bit. Packed plus raw workspace capacity
+was368,934,912 bytes before this change. Additional flag metadata is96KiB
+across48 layers, separate from that workspace accounting.
+
+First fresh, uninstrumented Xe-Forge pairs versus a0569a9, model upload
+excluded, one generated token, unchanged --expert-prefill --measure-prefill:
+
+| Prompt/order | Baseline prefill tok/s | Shared + fused prefill tok/s | Gain |
+| --- | ---: | ---: | ---: |
+| QA200 / trial-first | 41.850 | 44.190 | +5.59% |
+| Stress570 / baseline-first | 43.129 | 44.877 | +4.05% |
+
+Both verdicts are FASTER and generated IDs/output bytes match. These first
+pairs are screening observations, not confidence intervals. Keep subsequent
+confirmation pairs and final correctness/test results below. Frozen candidate,
+manifests, raw logs and exact-logit captures are in build/inferzero-apply/.
+
+Final correctness and memory verification passes on both real prompts: each
+capture reports44 input packing dispatches, zero handoff packing dispatches,
+3 workspace buffers totaling36,274,176 bytes, and max63 XMX projection GRFs.
+All six full logits vectors and six greedy IDs match b8d173b bit-for-bit.
+Release CMake build and all51 CTest gates pass (231.49s), including the shared
+workspace, mixed quantization and both fallback producers. A separate native
+ISA/resource capture is logs/isa-resources.log, outside the timing runs.
+
+Reversed-order confirmation pairs, same frozen candidate and harness:
+
+| Prompt/order | Baseline prefill tok/s | Shared + fused prefill tok/s | Gain / verdict |
+| --- | ---: | ---: | --- |
+| Stress570 / trial-first | 43.742 | 44.002 | +0.59%, INDISTINGUISHABLE |
+| QA200 / baseline-first | 42.336 | 42.803 | +1.10%, INDISTINGUISHABLE |
+
+Both workloads have one FASTER pair and one INDISTINGUISHABLE pair, all four
+directions positive. Independent throughput medians are42.093->43.497 QA
+and43.436->44.440 stress tok/s. Median paired gains are3.35% and2.32%; the
+observed paired ranges are1.10--5.59% and0.59--4.05%. These are two-pair
+observations, not confidence intervals or evidence of a universal5--6% gain.
+Retain the ties explicitly. The large allocation reduction and removed handoff
+pass are established; the measured timing gain is modest. report.json records
+every sample, scope, resource gate and workspace accounting. Commit this
+verified memory/fusion checkpoint without further tuning or timing sweeps.

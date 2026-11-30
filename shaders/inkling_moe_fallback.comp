@@ -28,7 +28,11 @@ void main() {
     if (tid == 0u) count = 0u;
     barrier();
     for (uint slot = tid; slot < active_slots; slot += gl_WorkGroupSize.x) {
+#ifdef INKLING_MOE_DOWN_PACK_FLAGS
+        bool listed = invalid[uint(invalid.length()) / 3u + slot] != 0u;
+#else
         bool listed = invalid[by_token ? slot / top : slot] != 0u;
+#endif
         if (DIRECT_SINGLES != 0u && !listed) {
             // The router picks an expert once per token, so any other active
             // slot with this expert belongs to another token and shares its job.

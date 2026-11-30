@@ -334,6 +334,10 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
     auto row = std::span(input).subspan(size_t(token) * spec.hidden, spec.hidden);
     row[token] = 1.0f;
     row[64u + token] = 0.013f * std::sin(float(token) * 0.37f);
+    if (token == tokens-2u) {
+      for (float& value : row) value *= 1e-2f;
+      row[128u+token] = std::ldexp(1.0f,-80);
+    }
     if (token == tokens - 1u) row[128u + token] = std::ldexp(1.0f,-80);
     for (uint32_t slot = 0; slot < spec.top; ++slot) {
       const uint32_t expert = (token + slot) % spec.experts;
@@ -378,11 +382,21 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
     if (d.shader=="inkling_moe_gather_pack")
       for (const auto& use : d.buffers)
         if (use.binding==1u) component_buffers.push_back(use.buffer);
-  test_require(component_buffers.size()==4 && component_buffers[0]==component_buffers[2] &&
-      component_buffers[1]==component_buffers[3] && component_buffers[0]!=component_buffers[1],
+  test_require(component_buffers.size()==2 && component_buffers[0]==component_buffers[1] &&
+      std::ranges::none_of(graph->dispatches,[](const auto& d) { return d.name=="split expert handoff"; }),
       "expert layers allocated separate packed workspaces");
-  for (const auto* shader : {"inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
-                             "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down",
+  std::vector<uint32_t> handoff_buffers, partial_buffers;
+  for (const auto& d : graph->dispatches)
+    for (const auto& use : d.buffers) {
+      if (d.name=="xmx gate and up" && use.binding==6u) handoff_buffers.push_back(use.buffer);
+      if (d.name=="xmx down" && use.binding==5u) partial_buffers.push_back(use.buffer);
+    }
+  test_require(handoff_buffers.size()==2 && handoff_buffers[0]==handoff_buffers[1] &&
+      partial_buffers.size()==2 && partial_buffers[0]==partial_buffers[1],
+      "expert layers allocated separate FP32 intermediates");
+  for (const auto* shader : {"inkling_moe_prefill8_gate_pack", "inkling_moe_prefill8_down_pack",
+                             "inkling_moe_prefill4_gate_pack", "inkling_moe_prefill4_down_pack",
+                             "inkling_moe_gate_pack",
                              "inkling_moe_gather_pack"})
     test_require(std::ranges::any_of(graph->dispatches,[&](const auto& d) { return d.shader == shader; }),
                  "expert prefill bypassed the full eight-token gathered path");
@@ -404,17 +418,37 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
         [](float value) { return value == 1234.0f; }),"expert bucket prefill wrote inactive rows");
     test_require(std::all_of(peer_output.data<float>()+size,peer_output.data<float>()+expected.size()+1,
         [](float value) { return value == 1234.0f; }),"shared workspace peer wrote inactive rows");
-    test_require(peer.gate_direct_slots().size() == (active ? spec.top : 0u),
+    test_require(peer.gate_direct_slots().size() == std::min(active,2u)*spec.top,
                  "shared workspace peer fallback count mismatch");
     for (size_t i = 0; i < size_t(active)*spec.top; ++i)
       if (scratch.routes()[i].expert != routes[i].expert ||
           std::abs(scratch.routes()[i].weight-routes[i].weight)>1e-5f)
         test_require(false,"expert bucket prefill route mismatch");
     const auto fallback = scratch.gate_direct_slots();
-    test_require(fallback.size() == (active == tokens ? spec.top : 0u),
+    test_require(fallback.size() == (active>=tokens-1u ? (active-tokens+2u)*spec.top : 0u),
                  "gathered gate fallback count mismatch");
     for (uint32_t slot : fallback)
-      test_require(slot/spec.top == tokens-1u,"gathered gate fallback used the wrong route");
+      test_require(slot/spec.top >= tokens-2u,"gathered gate fallback used the wrong route");
+    uint32_t tiny_routes=0, peer_tiny_routes=0;
+    for (uint32_t slot : scratch.down_direct_slots()) {
+      test_require(slot<active*spec.top,"fused Down fallback used an inactive route");
+      tiny_routes += slot/spec.top==tokens-2u;
+    }
+    for (uint32_t slot : peer.down_direct_slots()) {
+      test_require(slot<active*spec.top,"fused peer Down fallback used an inactive route");
+      peer_tiny_routes += slot/spec.top==1u;
+    }
+    test_require(tiny_routes==(active>=tokens-1u ? spec.top : 0u) &&
+        peer_tiny_routes==(active>=2u ? spec.top : 0u),"fused Down fallback missed a small SiTU row: active="+
+        std::to_string(active)+" routes="+std::to_string(tiny_routes)+" peer="+std::to_string(peer_tiny_routes));
+    if (active>=tokens-1u) {
+      const auto tiny_expected = std::span(expected).subspan(size_t(tokens-2u)*spec.hidden,spec.hidden);
+      const auto tiny_actual = std::span(output.data<float>(),expected.size()).subspan(size_t(tokens-2u)*spec.hidden,spec.hidden);
+      float scale=0.0f;
+      for (float value : tiny_expected) scale=std::max(scale,std::abs(value));
+      test_require(scale>0.0f && test_value(kernel_max_error(tiny_actual,tiny_expected))/scale<1e-2f,
+                   "tiny SiTU Down fallback lost relative accuracy");
+    }
   }
   std::cout << "PASS expert-prefill gathered eight-row parity, tails and fallback barriers="
             << batch.compute_barriers() << '\n';
@@ -424,9 +458,18 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
   if (!ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout()) return;
   bool valid = true;
   for (const auto* shader : {"inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
-                            "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down"}) {
+                            "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down",
+                            "inkling_moe_prefill8_gate_pack", "inkling_moe_prefill4_gate_pack",
+                            "inkling_moe_prefill8_down_pack", "inkling_moe_prefill4_down_pack",
+                            "inkling_moe_gate_pack"}) {
+    PipelineSpec spec{8,2304,1152,128,0,true,16};
+    if (std::string_view(shader).ends_with("_pack")) spec.weight_format=8;
+    if (std::string_view(shader)=="inkling_moe_gate_pack") {
+      spec.batch_m=64;
+      spec.weight_format=INKLING_MOE_PACKED|INKLING_MOE_FALLBACK;
+    }
     const auto pipeline = test_value(ComputePipeline::create(ctx,
-        "build/" + std::string(shader) + ".spv", {8,2304,1152,128,0,true,16}));
+        "build/" + std::string(shader) + ".spv", spec));
     const auto d = test_value(pipeline.diagnostics(false));
     std::cout << "full_eight shader=" << shader << " registers=" << d.registers
               << " spills=" << d.spills << " fills=" << d.fills << " slm=" << d.slm_bytes << '\n';

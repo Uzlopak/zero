@@ -57,9 +57,9 @@ struct ModelRunner::Impl {
       graph->gpu.emplace(std::move(gpu));
       graph->scratch.reserve(states.size());
       for (size_t i=0;i<states.size();++i) {
-        // Packed FP16 components die after each layer's Down projection. One
-        // workspace per graph keeps all 48 layers from reserving padded copies;
-        // shared buffer hazards order the next producer after previous readers.
+        // Packed and FP32 projection intermediates have no cross-layer state.
+        // One workspace per graph owns them; shared buffer hazards order each
+        // producer after prior readers, including the routing-order reduction.
         const auto* share = width==INKLING_EXPERT_PREFILL_BATCH && !graph->scratch.empty()
             ? &graph->scratch.front() : nullptr;
         ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width,share));

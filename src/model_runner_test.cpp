@@ -890,8 +890,21 @@ bool run_model_runner_tests() {
       for (const auto& use : d.buffers)
         if (use.binding==1u) packed_buffers.emplace(use.buffer,use.bytes);
     }
-  test_require(pack_dispatches>2 && packed_buffers.size()==2,
+  const bool fused_pack = std::ranges::any_of(prompt_graph->dispatches,[](const auto& d) {
+    return d.shader=="inkling_moe_prefill8_gate_pack";
+  });
+  test_require(pack_dispatches>2 && packed_buffers.size()==(fused_pack ? 1u : 2u),
                "expert-prefill graph must share one packed workspace across layers");
+  std::unordered_map<uint32_t,uint64_t> handoffs, partials;
+  for (const auto& d : prompt_graph->dispatches)
+    for (const auto& use : d.buffers) {
+      if (use.writes && use.binding==6u &&
+          (d.name=="moe_gate_up" || d.name=="xmx gate and up")) handoffs.emplace(use.buffer,use.bytes);
+      if (use.writes && use.binding==5u &&
+          (d.name=="moe_down" || d.name=="xmx down")) partials.emplace(use.buffer,use.bytes);
+    }
+  test_require(handoffs.size()==1 && partials.size()==1,
+               "expert-prefill graph must share FP32 intermediates across layers");
   const auto& recorded = (*test_value(expert_prefill.recorded_graph()));
   for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "inkling_moe_down_output",
                              "fused_attention_proj", "loop_down_qkv"})
