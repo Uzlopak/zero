@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Build the engine, then export the single-token decode graph as Mermaid.
+set -euo pipefail
+usage() {
+  echo 'usage: export_mermaid.sh [--gguf FILE] [--output PATH.mmd]' >&2
+  echo '  --gguf    model file (default: $ZERO_GGUF, else ~/models/Inkling-2-Mini-UD-Q4_K_XL.gguf)' >&2
+  echo '  --output  destination (default: mermaid.mmd in the repository root)' >&2
+  exit "${1:-2}"
+}
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+model=${ZERO_GGUF:-$HOME/models/Inkling-2-Mini-UD-Q4_K_XL.gguf}
+output=$repo/mermaid.mmd
+while (($#)); do
+  case $1 in
+    --help|-h) usage 0 ;;
+    --gguf|--output)
+      (($# >= 2)) && [[ -n $2 ]] || usage
+      if [[ $1 == --gguf ]]; then model=$2; else output=$2; fi
+      shift 2 ;;
+    *) echo "Unknown option: $1" >&2; usage ;;
+  esac
+done
+[[ -f $model ]] || { echo "Model not found: $model" >&2; exit 1; }
+# Relative paths refer to the caller's directory; the export runs in the repository.
+model=$(realpath -- "$model")
+output=$(realpath -m -- "$output")
+
+configure=(-S "$repo" -B "$repo/build")
+if [[ ! -f $repo/build/CMakeCache.txt ]]; then
+  configure+=(-DCMAKE_BUILD_TYPE=Release)
+  # A local Vulkan toolchain outside the system paths needs explicit hints once.
+  deps=${ZERO_VULKAN_DEPS:-$HOME/opt/vulkan-build-deps}
+  loader=/usr/lib/x86_64-linux-gnu/libvulkan.so.1
+  [[ -x $deps/bin/glslc ]] && configure+=("-DGLSLC=$deps/bin/glslc")
+  [[ -d $deps/root/usr/include/vulkan ]] && configure+=("-DVulkan_INCLUDE_DIR=$deps/root/usr/include")
+  [[ -e $loader ]] && configure+=("-DVulkan_LIBRARY=$loader")
+fi
+cmake "${configure[@]}"
+cmake --build "$repo/build" --parallel --target megakernel_bench
+
+# Shader paths are relative to the repository root. The binary also prints the
+# graph to stdout, which the file already holds.
+(cd -- "$repo" && ./build/megakernel_bench --gguf "$model" --dump-mermaid "$output" > /dev/null)
+
+grep -m1 -o '[0-9]* dispatches, [0-9]* vkCmdPipelineBarrier2 calls' "$output"
+printf 'max GRF=%s\n' "$(grep -o 'GRF=[0-9]*' "$output" | cut -d= -f2 | sort -n | tail -1)"
+printf 'Graph: %s\n' "$output"
