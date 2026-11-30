@@ -71,7 +71,7 @@ struct ChatOptions {
   uint32_t seed = 0, max_tokens = 256;
   std::optional<std::string> mtp;  // DSpark speculator weights
   uint32_t mtp_drafts = 7;
-  bool speculate = true;  // history n-grams unless a speculator drafts
+  bool ngram = false;  // draft history n-grams (--ngram-draft)
 };
 [[nodiscard]] Result<ChatOptions> parse_chat_options(int argc, const char* const* argv);
 

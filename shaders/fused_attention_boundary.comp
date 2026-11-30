@@ -5,8 +5,10 @@
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #include "specialization_ids.hpp"
 
-// Channel-independent loops (convolution, mix, publication) spread over every
-// lane. RMS reductions stay on the first 128 so their FP32 order is unchanged.
+// Channel-independent loops (staging, convolution, mix, publication) spread over
+// every lane. RMS reductions stay on the first 128 so their FP32 order is
+// unchanged; they read staged shared memory instead of waiting on the sources
+// one value at a time.
 layout(local_size_x = 1024) in;
 // Same five specialization macros as the host map in src/vk_pipeline.cpp.
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
@@ -33,7 +35,16 @@ layout(std430,binding=13) buffer State { float state[]; };
 layout(std430,binding=14) writeonly buffer ResidualOutput { float residual_out[]; };
 layout(std430,binding=15) readonly buffer InputResidual { float input_residual[]; };
 
-shared float current[WIDTH], scratch[WIDTH], partial[8];
+// The earlier sources are staged in bank[s * WIDTH + c]. Its first slot then
+// receives the mixed vector: the lane that mixes channel c overwrites bank[c]
+// only after reading every source at c. With one source the slot is scratch only.
+// Five sources need (5 * 2304 + 8) floats, under the 48 KiB shared limit. With
+// up to four sources the query is staged too: each projection reads it in order.
+const uint EXTERNAL = SOURCES - 1u;
+shared float current[WIDTH], bank[(SOURCES > 1u ? SOURCES - 1u : 1u) * WIDTH], partial[8];
+const bool QUERY_STAGED = SOURCES <= 4u && WIDTH % 4u == 0u;
+const uint QUERY_QUADS = SOURCES <= 4u ? WIDTH / 4u : 1u;
+shared vec4 staged_query[QUERY_QUADS];
 shared float inverse[SOURCES], score[SOURCES], probability[SOURCES];
 
 void convolve(uint token, uint lane) {
@@ -60,14 +71,22 @@ void convolve(uint token, uint lane) {
     }
     barrier();
 }
+// Every lane loads its channels of each earlier source. convolve's barrier
+// publishes them together with the current source.
+void stage_sources(uint token, uint lane) {
+    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += gl_WorkGroupSize.x) {
+        uint i = token*WIDTH+c;
+        if (EXTERNAL > 0u) bank[c] = x0[i];
+        if (EXTERNAL > 1u) bank[WIDTH+c] = x1[i];
+        if (EXTERNAL > 2u) bank[2u*WIDTH+c] = x2[i];
+        if (EXTERNAL > 3u) bank[3u*WIDTH+c] = x3[i];
+    }
+    if (QUERY_STAGED)
+        [[dont_unroll]] for (uint q = lane; q < WIDTH/4u; q += gl_WorkGroupSize.x) staged_query[q] = query4[q];
+}
 float source(uint s, uint c) {
     if (s+1u == SOURCES) return current[c];
-    uint i = gl_WorkGroupID.x*WIDTH+c;
-    if (s == 0u) return x0[i];
-    if (s == 1u) return x1[i];
-    if (s == 2u) return x2[i];
-    if (s == 3u) return x3[i];
-    return x4[i];
+    return bank[s*WIDTH+c];
 }
 #include "fused_source_rms.glsl"
 
@@ -90,7 +109,10 @@ float projection(uint s, float inv) {
             // only the source multiplication is precise, not the dot's tree.
             precise vec4 x = vec4(source(s,4u*q),source(s,4u*q+1u),
                                  source(s,4u*q+2u),source(s,4u*q+3u))*inv;
-            sum += dot(x,query4[q]);
+            vec4 weights_q;
+            if (QUERY_STAGED) weights_q = staged_query[q];
+            else weights_q = query4[q];
+            sum += dot(x,weights_q);
         }
     } else {
         [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 16u) {
@@ -138,7 +160,7 @@ void depth(uint lane) {
             precise float normalized = source(s,c)*inverse[s];
             value = fma(normalized,probability[s],value);
         }
-        scratch[c] = value;
+        bank[c] = value;
     }
 }
 // block_ops order: each of the 128 logical lanes chains its strided channels.
@@ -147,7 +169,7 @@ float mixed_squares(uint lane) {
     barrier();
     float squares = 0.0;
     if (lane < 128u) [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 128u) {
-        float value = scratch[c];
+        float value = bank[c];
         squares = fma(value,value,squares);
     }
     return squares;
@@ -156,6 +178,7 @@ void main() {
     uint token = gl_WorkGroupID.x, lane = gl_LocalInvocationID.x;
     // Uniform abort before any barrier; inactive rows leave outputs/ring intact.
     if (token >= M || token >= step.y) return;
+    stage_sources(token,lane);
     convolve(token,lane);
     depth(lane);
     float inv = 1.0;
@@ -166,7 +189,7 @@ void main() {
     uint slot = (step.x+token)%uint(p[3]);
     [[dont_unroll]] for (uint c = lane; c < WIDTH; c += gl_WorkGroupSize.x) {
         uint i = token*WIDTH+c;
-        float v = scratch[c];
+        float v = bank[c];
         if (RMS) v *= norm[c];
         mixed[i] = v*inv;
         residual_out[i] = current[c];

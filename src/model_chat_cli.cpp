@@ -15,7 +15,7 @@
 
 namespace zero {
 Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
-  bool chat = false, plain = false;
+  bool chat = false, plain = false, ngram = false;
   std::optional<std::string_view> file, system, temperature, top_p, seed, limit, speculator, drafts;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
@@ -24,9 +24,10 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
       chat = true;
       continue;
     }
-    if (flag == "--no-speculative") {
-      if (plain) return failure("duplicate --no-speculative");
-      plain = true;
+    if (flag == "--no-speculative" || flag == "--ngram-draft") {
+      auto& mode = flag == "--ngram-draft" ? ngram : plain;
+      if (mode) return failure("duplicate " + std::string(flag));
+      mode = true;
       continue;
     }
     auto* value = flag == "--gguf" ? &file : flag == "--system" ? &system :
@@ -40,16 +41,17 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
   }
   if (!chat || !file || file->empty())
     return failure("usage: megakernel_bench --chat --gguf FILE [--system TEXT] [--temp T] "
-                   "[--top-p P] [--seed N] [--max-tokens N] [--no-speculative] "
-                   "[--mtp FILE [--mtp-drafts K]]");
+                   "[--top-p P] [--seed N] [--max-tokens N] "
+                   "[--no-speculative | --ngram-draft | --mtp FILE [--mtp-drafts K]]");
   if (speculator && speculator->empty()) return failure("--mtp needs a SafeTensors file");
-  if (speculator && plain) return failure("--mtp does not combine with --no-speculative");
+  if (int(plain) + int(ngram) + int(speculator.has_value()) > 1)
+    return failure("select only one chat decoding mode");
   if (drafts && !speculator) return failure("--mtp-drafts needs --mtp");
   ChatOptions options;
   options.gguf = *file;
   if (system) options.system = *system;
   if (speculator) options.mtp = *speculator;
-  options.speculate = !plain;
+  options.ngram = ngram;
   if (drafts) {
     ZERO_ASSIGN(count, parse_number<uint32_t>(*drafts, "--mtp-drafts"));
     if (!count || count >= INKLING_PREFILL_BATCH) return failure("--mtp-drafts must be between 1 and 7");
@@ -97,12 +99,12 @@ Status chat(const ChatOptions& options) {
   std::optional<ModelSampling> sampling;
   if (options.temperature > 0)
     sampling = ModelSampling{options.temperature, options.top_p, options.seed};
-  // Without a speculator, history n-grams draft three tokens for the four-row
-  // verifier; steps without a repeated phrase decode one token.
+  // Chat decodes one token per step unless asked to draft. History n-grams
+  // propose three tokens for the four-row verifier.
   constexpr uint32_t ngram_drafts = INKLING_SMALL_VERIFY_BATCH - 1;
   using Speculation = ModelRunner::Speculation;
   const auto speculation = speculator ? Speculation::mtp
-                           : options.speculate ? Speculation::ngram : Speculation::disabled;
+                           : options.ngram ? Speculation::ngram : Speculation::disabled;
   const uint32_t width = speculation == Speculation::ngram ? INKLING_SMALL_VERIFY_BATCH
                                                            : INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner, ModelRunner::create(file, context, speculation, width,

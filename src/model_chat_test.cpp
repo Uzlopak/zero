@@ -23,9 +23,9 @@ void test_options() {
       "--top-p", "1", "--seed", "4294967295", "--max-tokens", "12", "--chat"}));
   check(all.system == "Antworte kurz." && all.temperature == 0 && all.top_p == 1 &&
         all.seed == 4294967295u && all.max_tokens == 12, "chat flags");
-  check(!defaults.mtp && !all.mtp && defaults.speculate && all.speculate,
-        "chat drafts n-grams by default");
-  check(!test_value(parse({"--chat", "--gguf", "m", "--no-speculative"})).speculate, "chat opt-out");
+  check(!defaults.mtp && !all.mtp && !defaults.ngram && !all.ngram, "chat decodes one token by default");
+  check(!test_value(parse({"--chat", "--gguf", "m", "--no-speculative"})).ngram, "explicit plain chat");
+  check(test_value(parse({"--chat", "--gguf", "m", "--ngram-draft"})).ngram, "opt-in n-gram chat");
   const auto drafted = test_value(parse({"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "3"}));
   check(drafted.mtp == "w" && drafted.mtp_drafts == 3, "speculator draft count");
   check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w"})).mtp_drafts == 7, "default draft count");
@@ -39,6 +39,9 @@ void test_options() {
       {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "8"},
       {"--chat", "--gguf", "m", "--mtp", "w", "--no-speculative"},
       {"--chat", "--gguf", "m", "--no-speculative", "--no-speculative"},
+      {"--chat", "--gguf", "m", "--ngram-draft", "--ngram-draft"},
+      {"--chat", "--gguf", "m", "--ngram-draft", "--no-speculative"},
+      {"--chat", "--gguf", "m", "--ngram-draft", "--mtp", "w"},
       {"--chat"}, {"--gguf", "m"}, {"--chat", "--gguf", ""}, {"--chat", "--chat", "--gguf", "m"},
       {"--chat", "--gguf", "m", "--temp"}, {"--chat", "--gguf", "m", "--temp", "-0.1"},
       {"--chat", "--gguf", "m", "--temp", "nan"}, {"--chat", "--gguf", "m", "--temp", "inf"},

@@ -23,6 +23,12 @@ layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 115
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint DIRECT_SINGLES = 0u;
 #endif
 
+// x folds the four-token slices into the row-tile groups: x = tile_group * SLICES
+// + slice. Workgroups launch x first, so every slice of a weight tile runs back
+// to back and one expert's weights stream through L2 before the next expert's.
+// inkling_moe_compact.comp writes the matching indirect grid.
+const uint SLICES = (BATCH_M + 3u) / 4u;
+
 // A compact job stores its route in bits 0..15 and the token in bits 16..30.
 layout(std430, binding = 7) readonly buffer Compact { uint count; uint jobs[]; } compact;
 #ifdef XMX_GATE
@@ -87,6 +93,8 @@ vec2 dot_tile(MatB b, uvec2 indices) {
 
 void main() {
     uint job = gl_WorkGroupID.y;
+    uint slice = gl_WorkGroupID.x % SLICES;
+    uint tile_group = gl_WorkGroupID.x / SLICES;
     if (job >= compact.count) return;
     uint base = job * (2u + BATCH_M);
     uint expert = compact.jobs[base];
@@ -99,10 +107,10 @@ void main() {
     // ANV SIMD16 FP16 8x8x16 fragment mapping, as in moe_gate_up.comp.
     uint lane = gl_SubgroupInvocationID;
     uint column = lane & 7u, parity = lane / 8u;
-    uint r_tile = gl_WorkGroupID.x * 8u + gl_SubgroupID;
+    uint r_tile = tile_group * 8u + gl_SubgroupID;
     uint row = r_tile * ROWS_PER_SUBGROUP + (column % ROWS_PER_SUBGROUP);
-    uvec2 token_rows = uvec2(parity + 4u * gl_WorkGroupID.z) + uvec2(0,2);
-    if (4u * gl_WorkGroupID.z >= count) return;
+    uvec2 token_rows = uvec2(parity + 4u * slice) + uvec2(0,2);
+    if (4u * slice >= count) return;
     uvec2 slots;
     [[unroll]] for (uint i = 0u; i < 2u; ++i) {
         uint slot = compact.jobs[base + 2u + min(token_rows[i], count - 1u)];
