@@ -122,7 +122,11 @@ Result<Report> measure(ModelRunner& runner, const ModelConfig& config, uint32_t 
       report.gpu_ms += gpu;
       host.push_back(wall.count() - gpu);
     } else {
-      traffic.unique_experts_per_layer = double(runner.last_unique_experts()) / runner.state_slots();
+      const auto use = runner.last_expert_use();
+      const double layers = runner.state_slots();
+      traffic.unique_experts_per_layer = double(use.unique) / layers;
+      traffic.shared_experts_per_layer = double(use.shared) / layers;
+      traffic.direct_rows_per_layer = double(use.gate_direct) / layers;
       ZERO_CHECK(add_profile(*graph, runner.profile(), traffic, rows, report));
     }
   }

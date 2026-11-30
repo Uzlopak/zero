@@ -31,8 +31,8 @@ struct Attribution {
 // Reporting family of a recorded dispatch name; "Other" when unrecognized.
 std::string_view family(std::string_view dispatch);
 
-// Row label of a dispatch: indirect expert launches that only cover the XMX
-// path's rejected rows are reported apart from the direct launches.
+// Row label of a dispatch: indirect expert launches that cover only the rows
+// the XMX path leaves to them are reported apart from the direct launches.
 std::string row_label(const RecordedDispatch&);
 
 // The state of one profiled submission, for the traffic model below.
@@ -40,7 +40,9 @@ struct Traffic {
   uint32_t batch = 1, position = 0, hidden = 0, window = 0, taps = 0, routes_per_token = 0;
   std::vector<bool> sliding;        // per physical block
   std::vector<uint32_t> kv_values;  // cached K (or V) values per position, per block
-  double unique_experts_per_layer = 0;
+  // Means over the logical layers: all selected experts, those serving at least
+  // two tokens, and rows handed to the direct Gate/Up kernel.
+  double unique_experts_per_layer = 0, shared_experts_per_layer = 0, direct_rows_per_layer = 0;
 };
 // Modeled bytes a dispatch must touch: each bound tensor once, narrowed to the
 // live part of embedding tables, KV caches, ShortConv rings and expert banks.

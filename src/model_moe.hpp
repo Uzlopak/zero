@@ -48,6 +48,9 @@ struct ModelMoeScratch {
   // Mapped [batch][top] routes are readable after completion. Inactive rows
   // have expert UINT32_MAX and zero weight.
   std::span<const ModelMoeRoute> routes() const;
+  // Route slots the last batched XMX submission sent to the direct Gate/Up
+  // kernel: single-token experts and inexact rows. Empty without that path.
+  std::span<const uint32_t> gate_direct_slots() const;
 
  private:
   ModelMoeScratch() = default;

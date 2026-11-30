@@ -31,6 +31,13 @@ struct ModelProfile {
 
 bool profile_timestamps_sane(const ModelProfile&);
 
+// Expert use of one submission, summed over the logical layers.
+struct ModelExpertUse {
+  uint64_t unique = 0;       // distinct selected experts
+  uint64_t shared = 0;       // of those, serving at least two active tokens
+  uint64_t gate_direct = 0;  // rows a batched XMX graph sent to direct Gate/Up
+};
+
 // Draws each requested token on the GPU from the temperature-scaled nucleus.
 // The seed fixes the sequence of draws, and reset() restarts it.
 struct ModelSampling {
@@ -88,9 +95,8 @@ class ModelRunner {
   uint32_t position() const;
   [[nodiscard]] Result<const DispatchGraph*> recorded_graph() const;
   [[nodiscard]] Result<const DispatchGraph*> verification_graph() const;
-  // Distinct experts selected by the last completed submission, summed over the
-  // logical layers; tokens of one batch share an expert's weights.
-  uint64_t last_unique_experts() const;
+  // Zero before any submission. Tokens of one batch share an expert's weights.
+  ModelExpertUse last_expert_use() const;
   [[nodiscard]] Result<std::string> mermaid() const;
  private:
   struct Impl;

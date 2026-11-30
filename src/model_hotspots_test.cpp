@@ -83,17 +83,24 @@ void test_traffic() {
   check(bytes(4) == 2 * 1 * 32 * 4, "merge writes one new position");
   check(bytes(5) == 4 * 128, "live ShortConv frames");
   check(bytes(6, 800) == 800 + 256, "selected expert weights replace the banks");
-  // Batched XMX: unique experts, and idle indirect fallbacks touch nothing.
+  // Batched XMX: Gate/Up loads shared experts on XMX and one per direct row;
+  // Down loads every selected expert, and its idle row fallback nothing.
   t.batch = 4;
+  t.shared_experts_per_layer = 7;
+  t.direct_rows_per_layer = 5;
   add("xmx gate and up", "inkling_moe_xmx_gate", 0, {{9, 1, 5000, false}, {11, 0, 1024, false}}, 12);
   add("moe_gate_up", "inkling_moe_gate", 0, {{9, 1, 5000, false}, {11, 0, 1024, false}}, 13);
+  add("xmx down", "inkling_moe_xmx_down", 0, {{9, 1, 5000, false}, {11, 0, 1024, false}}, 12);
+  add("moe_down", "inkling_moe_down", 0, {{9, 1, 5000, false}, {11, 0, 1024, false}}, 13);
   check(bytes(7, 0) == 1024, "XMX weights come from the fallback's per-expert size");
-  check(bytes(8, 100 * 32) == 0, "an idle fallback has no traffic");
-  check(test_value(traffic_bytes(graph, 7, 100 * 32, t)) == 1024 + 12 * 100, "unique XMX expert weights");
+  check(bytes(8, 100 * 32) == 1024 + 5 * 100, "direct Gate/Up rows load one expert each");
+  check(bytes(7, 100 * 32) == 1024 + 7 * 100, "XMX Gate/Up loads the shared experts");
+  check(bytes(9, 100 * 32) == 1024 + 12 * 100, "XMX Down loads every selected expert");
+  check(bytes(10, 100 * 32) == 0, "an idle Down fallback has no traffic");
   check(!traffic_bytes(graph, 99, 0, t), "unknown dispatch rejected");
-  check(row_label(graph.dispatches[8]) == "moe_gate_up [row fallback]" &&
+  check(row_label(graph.dispatches[8]) == "moe_gate_up [indirect rows]" &&
         row_label(graph.dispatches[6]) == "moe_gate_up" && row_label(graph.dispatches[7]) == "xmx gate and up" &&
-        family("moe_gate_up [row fallback]") == "MoE Gate/Up", "fallback launches are labelled apart");
+        family("moe_gate_up [indirect rows]") == "MoE Gate/Up", "indirect row launches are labelled apart");
 }
 
 // A real graph must be fully classified and add up to the profiled total.

@@ -96,6 +96,8 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
     xmx_launch_ = std::move(launch);
     const size_t fallback_bytes = sizeof(VkDispatchIndirectCommand) + routes * sizeof(uint32_t);
     ZERO_ASSIGN(gate_fallback, Buffer::create(ctx,fallback_bytes,kIndirectUsage));
+    // Layers without XMX weights never write the list: it must read as empty.
+    std::memset(gate_fallback.mapped(),0,gate_fallback.size());
     gate_fallback_ = std::move(gate_fallback);
     ZERO_ASSIGN(down_fallback, Buffer::create(ctx,fallback_bytes,kIndirectUsage));
     down_fallback_ = std::move(down_fallback);
@@ -105,6 +107,14 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
 
 std::span<const ModelMoeRoute> ModelMoeScratch::routes() const {
   return {routes_.data<ModelMoeRoute>(), size_t(batch_) * spec_.top};
+}
+
+std::span<const uint32_t> ModelMoeScratch::gate_direct_slots() const {
+  if (!gate_fallback_.handle()) return {};
+  // Indirect arguments {row groups, slot count, 1} precede the slot list.
+  const auto* words = gate_fallback_.data<uint32_t>();
+  const size_t capacity = gate_fallback_.size() / sizeof(uint32_t) - 3;
+  return {words + 3, std::min<size_t>(words[1], capacity)};
 }
 
 Status ModelMoeWeights::Projection::upload(VkDeviceContext& ctx, std::span<const uint8_t> raw,
@@ -234,9 +244,13 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
               {{7, scratch.jobs_, true}, {8, scratch.xmx_launch_, true}, {9, scratch.routes_}, {10, active}}));
     ZERO_CHECK(batch.add("split expert input", "inkling_moe_pack", {rows, s.hidden, 1, 1}, {rows, 1, 1},
               {{0, input}, {1, scratch.packed_input_, true}, {2, scratch.invalid_input_, true}, {10, active}}));
-    ZERO_CHECK(batch.add("compact gate fallback", "inkling_moe_fallback", {rows, s.intermediate, 1, 1}, {1, 1, 1},
-              {{2, scratch.invalid_input_}, {7, gate_fallback, true}, {10, active}}));
-    ZERO_CHECK(batch.add("xmx gate and up", gate_xmx_shader, expert_prefill ? xmx_pipeline : pipeline, {},
+    // Expert-bucketed prefill jobs are dense and keep every row on XMX.
+    const uint32_t singles = expert_prefill ? 0u : uint32_t(INKLING_MOE_DIRECT_SINGLES);
+    ZERO_CHECK(batch.add("compact gate fallback", "inkling_moe_fallback", {rows, s.intermediate, 1, 1, singles},
+              {1, 1, 1}, {{2, scratch.invalid_input_}, {7, gate_fallback, true}, {9, scratch.routes_}, {10, active}}));
+    PipelineSpec gate_xmx = expert_prefill ? xmx_pipeline : pipeline;
+    gate_xmx.weight_format = singles;
+    ZERO_CHECK(batch.add("xmx gate and up", gate_xmx_shader, gate_xmx, {},
               {{0, scratch.packed_input_}, {1, gate_up_.binding(0)}, {6, scratch.handoff_, true},
                {7, scratch.jobs_}, {8, params_}, {10, gate_scale_}, {11, scratch.invalid_input_}},
               0, &scratch.xmx_launch_));

@@ -24,9 +24,10 @@ layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
 layout(std430, binding = 7) readonly buffer FallbackRows { uint grid[3]; uint slots[]; } fallback;
 
 layout(std430, binding = 1) readonly buffer WeightPairs { uvec2 pairs[]; };
-const bool VECTOR_GATE = BATCH_M == 1u && PACKED && EXPERTS_PER_SHARD == 0u && !FALLBACK;
+// One token per dispatched slot: the M=1 graph, or a batch's direct rows.
+const bool VECTOR_GATE = PACKED && EXPERTS_PER_SHARD == 0u && (BATCH_M == 1u ? !FALLBACK : FALLBACK);
 
-vec2 packed_vector_gate(uint tile, uint col, uint lane) {
+vec2 packed_vector_gate(uint token, uint tile, uint col, uint lane) {
     uint header = (tile + lane / 8u) * 72u + col;
     uint sub = lane & 7u;
     uint payload_offset = 4u + (sub >> 1u) * 8u;
@@ -34,7 +35,7 @@ vec2 packed_vector_gate(uint tile, uint col, uint lane) {
     uint scale_shift = (sub >> 1u) * 8u;
     vec2 partial = vec2(0.0);
     [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
-        uint quad = moe_input_quad(panel);
+        uint quad = token * (HIDDEN / 4u) + moe_input_quad(panel);
         vec4 front = x[quad], back = x[quad + 2u];
         // A K64 tile starts at a multiple of 72 words. Its low three
         // address bits carry the output column into the aligned pair index.
@@ -74,7 +75,7 @@ void main() {
     uint lane = gl_SubgroupInvocationID;
     vec2 partial = vec2(0.0);
     if (VECTOR_GATE) {
-        partial = packed_vector_gate(tile, col, lane);
+        partial = packed_vector_gate(token, tile, col, lane);
     } else {
         [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
             uint quad = token * (HIDDEN / 4u) + moe_input_quad(panel);

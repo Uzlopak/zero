@@ -18,6 +18,10 @@ layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+#ifdef XMX_GATE
+// Shared with the host and inkling_moe_fallback.comp (specialization_ids.hpp).
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint DIRECT_SINGLES = 0u;
+#endif
 
 // A compact job stores its route in bits 0..15 and the token in bits 16..30.
 layout(std430, binding = 7) readonly buffer Compact { uint count; uint jobs[]; } compact;
@@ -87,6 +91,11 @@ void main() {
     uint base = job * (2u + BATCH_M);
     uint expert = compact.jobs[base];
     uint count = compact.jobs[base + 1u];
+#ifdef XMX_GATE
+    // A job costs the same for one token as for four, so the row fallback hands
+    // one-token jobs to the direct kernel. Uniform across the workgroup.
+    if (DIRECT_SINGLES != 0u && count == 1u) return;
+#endif
     // ANV SIMD16 FP16 8x8x16 fragment mapping, as in moe_gate_up.comp.
     uint lane = gl_SubgroupInvocationID;
     uint column = lane & 7u, parity = lane / 8u;

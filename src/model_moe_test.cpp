@@ -284,6 +284,26 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
       if (prefill.routes()[i].expert != routes[i].expert || prefill.routes()[i].weight != routes[i].weight)
         test_require(false, "Inkling batch MoE routing differs from scalar");
     }
+    // XMX Gate/Up leaves to the direct kernel every row whose expert serves one
+    // active token (no matrix work to share), plus the inexact token 7.
+    std::vector<uint32_t> direct;
+    for (uint32_t slot = 0; xmx && slot < count * spec.top; ++slot) {
+      const auto users = std::ranges::count_if(std::span(routes).first(count * spec.top),
+          [&](const ModelMoeRoute& r) { return r.expert == routes[slot].expert; });
+      if (users == 1 || slot / spec.top == tokens - 1) direct.push_back(slot);
+    }
+    const auto listed = prefill.gate_direct_slots();
+    std::vector<uint32_t> actual(listed.begin(), listed.end());
+    std::ranges::sort(actual);
+    if (actual != direct) {
+      std::string text = "XMX gate direct rows differ at count=" + std::to_string(count) + " actual:";
+      for (auto v : actual) text += ' ' + std::to_string(v);
+      text += " expected:";
+      for (auto v : direct) text += ' ' + std::to_string(v);
+      test_require(false, text);
+    }
+    if (xmx && (direct.empty() || direct.size() == count * spec.top) && count == tokens)
+      test_require(false, "batch fixture must mix shared and single-token experts");
   };
   for (uint32_t count : {8u, 3u, 1u, 8u}) check(batched, count);
   check(all_rows, tokens);

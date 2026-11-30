@@ -530,9 +530,9 @@ Result<const DispatchGraph*> ModelRunner::verification_graph() const {
   if (!graph) return failure("Verification graph was not requested");
   return graph->batch.recorded_graph();
 }
-uint64_t ModelRunner::last_unique_experts() const {
-  if (!impl_->submitted) return 0;
-  uint64_t total = 0;
+ModelExpertUse ModelRunner::last_expert_use() const {
+  ModelExpertUse use;
+  if (!impl_->submitted) return use;
   std::vector<uint32_t> selected;
   for (const auto& scratch : impl_->submitted->scratch) {
     selected.clear();
@@ -540,9 +540,16 @@ uint64_t ModelRunner::last_unique_experts() const {
     for (const auto& route : scratch.routes())
       if (route.expert < impl_->config.experts) selected.push_back(route.expert);
     std::ranges::sort(selected);
-    total += uint64_t(std::ranges::unique(selected).begin() - selected.begin());
+    for (size_t first = 0; first < selected.size();) {
+      size_t next = first + 1;
+      while (next < selected.size() && selected[next] == selected[first]) ++next;
+      ++use.unique;
+      use.shared += next - first > 1;
+      first = next;
+    }
+    use.gate_direct += scratch.gate_direct_slots().size();
   }
-  return total;
+  return use;
 }
 
 Result<std::string> ModelRunner::mermaid() const {

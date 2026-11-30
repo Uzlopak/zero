@@ -39,7 +39,7 @@ Result<Attribution> attribute(std::span<const Interval> spans, double total_ms) 
 
 std::string row_label(const RecordedDispatch& d) {
   const bool bank = d.shader == "inkling_moe_gate" || d.shader == "inkling_moe_down";
-  return bank && d.indirect_buffer ? d.name + " [row fallback]" : d.name;
+  return bank && d.indirect_buffer ? d.name + " [indirect rows]" : d.name;
 }
 
 std::string_view family(std::string_view name) {
@@ -78,8 +78,10 @@ Result<uint64_t> traffic_bytes(const DispatchGraph& graph, uint32_t index, uint6
   const bool xmx = d.name == "xmx gate and up" || d.name == "xmx down";
   const bool bank = d.shader == "inkling_moe_gate" || d.shader == "inkling_moe_down" ||
                     d.shader == "inkling_moe_down_output";
-  // Indirect row fallbacks of a batched XMX graph launch no groups in normal use.
-  if (bank && d.indirect_buffer) return uint64_t{0};
+  // Indirect row launches of a batched XMX graph: Gate/Up computes its listed
+  // rows, while the Down fallback launches no groups in normal use.
+  const bool indirect_rows = bank && d.indirect_buffer;
+  if (indirect_rows && d.shader != "inkling_moe_gate") return uint64_t{0};
   const auto block = graph.scopes[d.scope].block;
   const uint64_t m = t.batch, frames = uint64_t(t.taps) + INKLING_EXPERT_PREFILL_BATCH - 1;
   uint64_t embedding_rows = 0;
@@ -121,9 +123,11 @@ Result<uint64_t> traffic_bytes(const DispatchGraph& graph, uint32_t index, uint6
   uint64_t total = 0;
   for (const auto& [buffer, entry] : buffers)
     if (!weights.contains(buffer)) total += entry.first;
-  if (bank) total += recorded;
-  if (xmx && t.batch && t.routes_per_token)
-    total += uint64_t(t.unique_experts_per_layer * double(recorded / (m * t.routes_per_token)));
+  // recorded counts one expert's weights per routed row.
+  const uint64_t expert = m && t.routes_per_token ? recorded / (m * t.routes_per_token) : 0;
+  if (bank) total += indirect_rows ? uint64_t(t.direct_rows_per_layer * double(expert)) : recorded;
+  if (d.name == "xmx gate and up") total += uint64_t(t.shared_experts_per_layer * double(expert));
+  if (d.name == "xmx down") total += uint64_t(t.unique_experts_per_layer * double(expert));
   return total;
 }
 }
