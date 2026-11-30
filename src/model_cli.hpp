@@ -31,6 +31,12 @@ class InklingChat {
   [[nodiscard]] static Result<InklingChat> create(const GgufFile& file, const Tokenizer& tokenizer);
   [[nodiscard]] Result<std::vector<int32_t>> prompt(std::string_view user_text, double effort = 0) const;
   [[nodiscard]] Result<std::vector<int32_t>> begin_answer(std::string_view user_text);
+  // One message of a conversation, ending in the open answer segment. Only the
+  // first renders the optional system message and the effort preamble.
+  [[nodiscard]] Result<std::vector<int32_t>> turn(std::string_view user_text,
+                                                 std::optional<std::string_view> system, bool first);
+  int32_t end_id() const { return end_; }
+  int32_t stop_id() const { return stop_; }
   bool is_stop(int32_t token) const;
   [[nodiscard]] Result<std::string> push(int32_t token);
   [[nodiscard]] Result<std::string> finish();

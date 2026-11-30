@@ -1,0 +1,108 @@
+#include "model_chat.hpp"
+#include "test_support.hpp"
+
+#include <array>
+#include <iostream>
+#include <sstream>
+#include <vector>
+
+namespace zero {
+namespace {
+void check(bool passed, std::string_view description) { test_require(passed, description); }
+
+Result<ChatOptions> parse(std::vector<const char*> arguments) {
+  arguments.insert(arguments.begin(), "megakernel_bench");
+  return parse_chat_options(int(arguments.size()), arguments.data());
+}
+
+void test_options() {
+  const auto defaults = test_value(parse({"--chat", "--gguf", "m.gguf"}));
+  check(defaults.gguf == "m.gguf" && !defaults.system && defaults.temperature == 0.7 &&
+        defaults.top_p == 0.9 && defaults.seed == 0 && defaults.max_tokens == 256, "chat defaults");
+  const auto all = test_value(parse({"--gguf", "m.gguf", "--system", "Antworte kurz.", "--temp", "0",
+      "--top-p", "1", "--seed", "4294967295", "--max-tokens", "12", "--chat"}));
+  check(all.system == "Antworte kurz." && all.temperature == 0 && all.top_p == 1 &&
+        all.seed == 4294967295u && all.max_tokens == 12, "chat flags");
+  const std::vector<std::vector<const char*>> invalid{
+      {"--chat"}, {"--gguf", "m"}, {"--chat", "--gguf", ""}, {"--chat", "--chat", "--gguf", "m"},
+      {"--chat", "--gguf", "m", "--temp"}, {"--chat", "--gguf", "m", "--temp", "-0.1"},
+      {"--chat", "--gguf", "m", "--temp", "nan"}, {"--chat", "--gguf", "m", "--temp", "inf"},
+      {"--chat", "--gguf", "m", "--temp", "warm"}, {"--chat", "--gguf", "m", "--top-p", "0"},
+      {"--chat", "--gguf", "m", "--top-p", "1.5"}, {"--chat", "--gguf", "m", "--seed", "4294967296"},
+      {"--chat", "--gguf", "m", "--seed", "-1"}, {"--chat", "--gguf", "m", "--max-tokens", "0"},
+      {"--chat", "--gguf", "m", "--max-tokens", "2", "--max-tokens", "3"},
+      {"--chat", "--gguf", "m", "--prompt", "x"}};
+  for (const auto& arguments : invalid) {
+    const auto result = parse(arguments);
+    check(!result && result.error().code == ErrorCode::invalid_argument, "invalid chat flags accepted");
+  }
+}
+
+void test_footer() {
+  const ChatReply reply{{25, 6, 7, 2.0, 2.0, ChatFinish::stop}, 40, 1024};
+  const std::string plain = "[prefill: 12.5 tok/s | decode: 3.0 tok/s | ctx: 40/1024]";
+  check(chat_footer(reply, false) == plain, "chat footer format");
+  check(chat_footer(reply, true) == "\x1b[2m" + plain + "\x1b[0m", "dim chat footer");
+  check(chat_footer({{}, 0, 8}, false) == "[prefill: 0.0 tok/s | decode: 0.0 tok/s | ctx: 0/8]",
+        "footer without timed work");
+}
+
+struct Fake {
+  std::vector<std::string> said;
+  int resets = 0;
+  ChatBackend backend() {
+    return {[this](std::string_view line, const ChatStream& stream) -> Result<ChatReply> {
+              said.emplace_back(line);
+              if (line == "lang") return failure("message does not fit");
+              if (line == "defekt") return failure("device lost", ErrorCode::vulkan);
+              ZERO_CHECK(stream("Gr\xc3\xbc"));
+              ZERO_CHECK(stream("\xc3\x9f" "e"));
+              return ChatReply{{4, 2, 3, 1.0, 1.0,
+                  line == "kurz" ? ChatFinish::limit : ChatFinish::stop}, 9, 1024};
+            },
+            [this]() -> Status { ++resets; return {}; }};
+  }
+};
+
+void test_loop() {
+  for (const std::string leave : {"/exit", "/quit"}) {
+    Fake fake;
+    std::istringstream in("Hallo\r\n\n   \n /reset \n/rest\n/etc/hosts lesen\nkurz\n" + leave + "\nnie\n");
+    std::ostringstream out, info;
+    test_ok(run_chat_loop(in, out, info, {}, fake.backend()));
+    check(fake.said == std::vector<std::string>{"Hallo", "/etc/hosts lesen", "kurz"} && fake.resets == 1,
+          "chat commands, blank lines and exit");
+    check(out.str() == "Gr\xc3\xbc\xc3\x9f" "e\nGr\xc3\xbc\xc3\x9f" "e\nGr\xc3\xbc\xc3\x9f" "e\n",
+          "replies stream to the output only");
+    check(info.str().find("ctx: 9/1024]") != std::string::npos &&
+          info.str().find("unknown command /rest") != std::string::npos &&
+          info.str().find("conversation reset") != std::string::npos &&
+          info.str().find("--max-tokens") != std::string::npos, "chat notices and footer");
+  }
+  Fake fake;
+  std::istringstream end_of_input("lang\nHallo");
+  std::ostringstream out, info;
+  test_ok(run_chat_loop(end_of_input, out, info, {true, false}, fake.backend()));
+  check(fake.said == std::vector<std::string>{"lang", "Hallo"} &&
+        info.str().find("message does not fit") != std::string::npos && info.str().starts_with("> "),
+        "a rejected message keeps the chat open until end of input");
+  std::istringstream broken("defekt\nHallo\n");
+  const auto failed = run_chat_loop(broken, out, info, {}, fake.backend());
+  check(!failed && failed.error().code == ErrorCode::vulkan && fake.said.back() == "defekt",
+        "an execution failure ends the chat");
+  std::ostringstream closed;
+  closed.setstate(std::ios::badbit);
+  std::istringstream line("Hallo\n");
+  const auto unwritable = run_chat_loop(line, closed, info, {}, fake.backend());
+  check(!unwritable && unwritable.error().code == ErrorCode::io, "output failure is reported");
+}
+}
+
+bool run_model_chat_tests() {
+  test_options();
+  test_footer();
+  test_loop();
+  std::cout << "PASS model_chat options, footer and command loop\n";
+  return true;
+}
+}

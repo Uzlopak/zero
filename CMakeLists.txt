@@ -27,7 +27,9 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_gpu_gqa.cpp
   src/model_gpu_boundary_route.cpp src/model_gpu_boundary_loop.cpp src/model_gpu_mix_loop.cpp
   src/model_gpu_mix_pair.cpp
-  src/model_moe.cpp src/model_moe_routing.cpp src/model_cli.cpp src/model_graph_cli.cpp src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
+  src/model_moe.cpp src/model_moe_routing.cpp src/model_cli.cpp src/model_graph_cli.cpp
+  src/model_chat_turns.cpp src/model_chat_loop.cpp src/model_chat_cli.cpp src/model_sampler.cpp
+  src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
 if(GLSLC)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
@@ -85,7 +87,8 @@ if(GLSLC)
                           fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm
                           fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj loop_down_qkv
                           inkling_moe_down_output embedding_norm fused_gqa_decode
-                          fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair)
+                          fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair
+                          inkling_sample)
     unset(kernel_includes)
     if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill" OR kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_proj" OR kernel STREQUAL "embedding_norm")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
@@ -182,7 +185,8 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/boundary_route_test.cpp src/boundary_loop_test.cpp src/depth_loop_test.cpp
   src/non_moe_test.cpp src/non_moe_gpu_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
   src/model_runner_test.cpp src/model_runner_test_fixture.cpp src/model_moe_test.cpp src/model_cli_test.cpp
-  src/model_ngram_test.cpp src/model_sampling_test.cpp)
+  src/model_ngram_test.cpp src/model_sampling_test.cpp src/model_chat_test.cpp
+  src/model_sampler_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
@@ -212,7 +216,12 @@ set_tests_properties(kernel_profile_schedule PROPERTIES WORKING_DIRECTORY ${CMAK
 add_test(NAME model_runner COMMAND engine_tests model_runner)
 add_test(NAME inkling_moe COMMAND engine_tests inkling_moe)
 add_test(NAME model_cli COMMAND engine_tests model_cli)
+add_test(NAME model_chat COMMAND engine_tests model_chat)
+add_test(NAME model_multi_turn COMMAND engine_tests model_multi_turn)
+set_tests_properties(model_multi_turn PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_sampling COMMAND engine_tests model_sampling)
+add_test(NAME gpu_sampler COMMAND engine_tests gpu_sampler)
+set_tests_properties(gpu_sampler PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_ngram COMMAND engine_tests model_ngram)
 add_test(NAME model_speculative COMMAND engine_tests model_speculative)
 add_test(NAME dispatch_graph COMMAND engine_tests dispatch_graph)

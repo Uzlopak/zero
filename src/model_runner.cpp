@@ -1,10 +1,13 @@
 #include "model_runner.hpp"
 #include "model_gpu.hpp"
 #include "model_moe.hpp"
+#include "model_sampler.hpp"
 #include "specialization_ids.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <optional>
+#include <random>
 
 namespace zero {
 namespace {
@@ -35,6 +38,7 @@ struct ModelRunner::Impl {
     KernelBatch batch;
     std::optional<ModelGpu> gpu;
     const Buffer* logits = nullptr;
+    std::optional<GpuSampler> sampler;
     Graph(KernelBatch value,const ModelConfig& config,ModelMoeSpec moe,uint32_t batch_width,
           std::vector<ModelState>& graph_states,bool is_draft,bool row_logits)
         : width(batch_width),passes(is_draft?1:config.passes),top(moe.top),draft(is_draft),
@@ -55,7 +59,9 @@ struct ModelRunner::Impl {
       return graph;
     }
   };
-  Buffer step, route_error, target_ids, draft_ids;
+  Buffer step, route_error, target_ids, draft_ids, sample_buffer;
+  std::optional<ModelSampling> sampling;
+  std::mt19937_64 sample_rng;
   std::unique_ptr<Graph> decode, prompt, small_verifier, draft_decode, draft_prompt;
   const Graph* submitted = nullptr;
   size_t greedy_count = 0;
@@ -99,6 +105,10 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   ZERO_ASSIGN(error,kernel_buffer(context,sizeof(uint32_t))); route_error=std::move(error);
   ZERO_ASSIGN(ids,kernel_buffer(context,INKLING_EXPERT_PREFILL_BATCH*sizeof(int32_t))); target_ids=std::move(ids);
   ZERO_ASSIGN(dids,kernel_buffer(context,sizeof(int32_t))); draft_ids=std::move(dids);
+  if (sampling) {
+    ZERO_ASSIGN(params,kernel_buffer(context,sizeof(SampleParams))); sample_buffer=std::move(params);
+    sample_rng.seed(sampling->seed);
+  }
   const auto [h,i,e] = std::array{config.hidden,config.intermediate,config.experts};
   const std::vector<float> unit_scale(e,1.0f);
   experts.reserve(config.blocks);
@@ -367,10 +377,19 @@ Status ModelRunner::Impl::record(Graph& graph) {
   const auto head_rows = graph.all_logits ? graph.width : 1;
   ZERO_ASSIGN(head,gpu.lm_head(*head_input,w,head_rows,greedy_vocab));
   graph.logits = head.logits;
+  const auto& token_bank = graph.draft ? draft_ids : target_ids;
+  if (sampling) {
+    ZERO_ASSIGN(sampler,GpuSampler::create(context,greedy_vocab));
+    graph.sampler.emplace(std::move(sampler));
+  }
   if (greedy_vocab)
     ZERO_CHECK(batch.add("greedy merge", "inkling_greedy",
               {head_rows,logit_stride,greedy_vocab,head.partial_count,INKLING_GREEDY_HEAD_MERGE},
-              {1,head_rows,1},{{1,*head.partials},{2,graph.draft ? draft_ids : target_ids,true},{10,step}}));
+              {1,head_rows,1},{{1,*head.partials},
+               {2,graph.sampler ? graph.sampler->argmax() : token_bank,true},{10,step}}));
+  // The draw overwrites the token bank, which the next embedding may reuse.
+  if (graph.sampler)
+    ZERO_CHECK(graph.sampler->record(batch,*graph.logits,sample_buffer,token_bank));
   return batch.prepare(batch.measurements().size()-prefill_count,true);
 }
 
@@ -420,6 +439,12 @@ Result<std::span<const float>> ModelRunner::Impl::advance(Graph& graph, std::spa
         std::log(std::max(1.0f,float(position+t+1)/float(config.log_floor)));
   *step.data<ModelStep>() = s;
   *route_error.data<uint32_t>() = 0u;
+  if (sampling && need_logits) {
+    // One draw per requested token, from the same stream a CPU sampler uses.
+    const double uniform = double(sample_rng() >> 11) * 0x1.0p-53;
+    ZERO_ASSIGN(params,sample_params(sampling->temperature,sampling->top_p,uniform));
+    *sample_buffer.data<SampleParams>() = params;
+  }
 
   if (need_logits) {
     ZERO_CHECK(check_execution(graph.batch.run(profile_enabled,submit_callback)));
@@ -468,18 +493,26 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
 
 Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positions,Speculation speculation,
                          uint32_t verification_width, DraftRouting draft_routing, uint32_t greedy_vocab,
-                         bool expert_prefill)
+                         bool expert_prefill, std::optional<ModelSampling> sampling)
 {
   ZERO_ASSIGN(config,ModelConfig::create(file));
   if (!max_positions || max_positions>config.context) return failure("Invalid model context length");
   if (verification_width!=INKLING_SMALL_VERIFY_BATCH && verification_width!=INKLING_PREFILL_BATCH)
     return failure("Inkling verification width must be four or eight");
   if (greedy_vocab>config.vocab) return failure("Greedy vocabulary exceeds model vocabulary");
+  if (sampling) {
+    if (!greedy_vocab || speculation!=Speculation::disabled)
+      return failure("GPU sampling needs a visible vocabulary and no speculation");
+    // Reject bad settings before loading any weights.
+    const auto checked=sample_params(sampling->temperature,sampling->top_p,0.0);
+    if (!checked) return std::unexpected(checked.error());
+  }
   ZERO_ASSIGN(device,VkDeviceContext::create(false));
   auto context=std::make_unique<VkDeviceContext>(std::move(device));
   ZERO_ASSIGN(weights,ModelWeights::create(*context,file));
   auto impl=std::make_unique<Impl>(std::move(context),std::move(config),std::move(weights),
                                  max_positions,greedy_vocab,expert_prefill);
+  impl->sampling=sampling;
   ZERO_CHECK(impl->initialize(speculation,verification_width,draft_routing));
   return ModelRunner(std::move(impl));
 }
@@ -559,6 +592,36 @@ Status ModelRunner::rewind(uint32_t position) {
     return failure("Target rewind is outside the tentative batch");
   impl_->rewind_target(position);
   return {};
+}
+
+Status ModelRunner::reset() {
+  ZERO_CHECK(impl_->healthy());
+  // Submissions are synchronous, so no GPU work reads these mapped rings now.
+  // ModelState::position holds fixed attention parameters and stays.
+  for (auto* bank : {&impl_->states, &impl_->draft_states})
+    for (auto& state : *bank)
+      for (const Buffer* ring : {&state.keys, &state.values, &state.convolution[0], &state.convolution[1],
+                                 &state.convolution[2], &state.convolution[3]})
+        std::memset(ring->mapped(), 0, ring->size());
+  impl_->past = impl_->draft_past = impl_->draft_rewind_floor = 0;
+  impl_->target_greedy_row = impl_->draft_greedy_row = 0;
+  impl_->target_rewind_floor.reset();
+  impl_->greedy_count = 0;
+  impl_->submitted = nullptr;
+  impl_->routed = 0;
+  if (impl_->sampling) impl_->sample_rng.seed(impl_->sampling->seed);
+  return {};
+}
+
+bool ModelRunner::state_clear() const {
+  for (const auto* bank : {&impl_->states, &impl_->draft_states})
+    for (const auto& state : *bank)
+      for (const Buffer* ring : {&state.keys, &state.values, &state.convolution[0], &state.convolution[1],
+                                 &state.convolution[2], &state.convolution[3]}) {
+        const std::span words(ring->data<uint32_t>(), ring->size() / sizeof(uint32_t));
+        if (std::ranges::any_of(words, [](uint32_t word) { return word != 0; })) return false;
+      }
+  return true;
 }
 
 Status ModelRunner::rewind_draft(uint32_t position) {

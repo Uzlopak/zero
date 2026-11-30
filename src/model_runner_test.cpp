@@ -3,6 +3,8 @@
 #include "model_runner_test_fixture.hpp"
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
+#include "model_chat.hpp"
+#include "model_sampler_reference.hpp"
 #include "dispatch_graph.hpp"
 
 #include "block_reference.hpp"
@@ -10,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <numeric>
 #include <unordered_map>
@@ -617,7 +620,258 @@ void check_four_row_verifier_and_full_draft() {
   check_position(runner, serial.position(), "M=4 early-exit target position");
 }
 
+// Positions run past the fixture's sliding KV ring (window 3 + 63 rows).
+constexpr uint32_t chat_context = 96;
+constexpr uint32_t chat_end = 26, chat_stop = 27;
+
+bool same_bits(Floats a, Floats b) {
+  return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size_bytes()) == 0;
+}
+
+// Greedy over ordinary IDs, with scripted stops. Each draw keeps its logits and
+// the number of tokens the runner had consumed when producing them.
+struct Script {
+  const ModelRunner* runner = nullptr;
+  size_t draws = 0, stop_at = SIZE_MAX;
+  std::vector<uint32_t> positions, sampled, emitted;
+  std::vector<Vector> logits;
+  ChatControls controls() {
+    return {chat_end, chat_stop, [](int32_t id) { return id == int32_t(chat_stop); },
+            [this](Floats row) -> Result<int32_t> {
+              positions.push_back(runner->position());
+              logits.emplace_back(row.begin(), row.begin() + unpadded_vocab);
+              const auto token = draws++ == stop_at ? chat_stop
+                  : uint32_t(greedy_token(row.first(chat_end)));
+              sampled.push_back(token);
+              return int32_t(token);
+            }};
+  }
+  std::function<Status(int32_t)> emit() {
+    return [this](int32_t id) -> Status { emitted.push_back(uint32_t(id)); return {}; };
+  }
+};
+
+struct Conversation {
+  Script script;
+  std::vector<uint32_t> fed;  // every token the caches consumed, in order
+  size_t second_turn_draw = 0;
+};
+
+Conversation converse(ModelRunner& runner) {
+  Conversation result;
+  auto& script = result.script;
+  script.runner = &runner;
+  ChatTurns turns(runner, chat_context, script.controls());
+  const std::vector<uint32_t> first{7, 13, 4, 19, 2, 23, 7, 28, 16, 9, 25};
+  std::vector<uint32_t> second(60);
+  for (size_t i = 0; i < second.size(); ++i) second[i] = uint32_t((i * 7 + 3) % 26);
+  auto& fed = result.fed;
+  const auto feed = [&](std::span<const uint32_t> ids) { fed.insert(fed.end(), ids.begin(), ids.end()); };
+
+  check_rejected(runner, [&] { return turns.run({}, 4, script.emit()); }, "empty chat message");
+  check_rejected(runner, [&] { return turns.run(first, 0, script.emit()); }, "zero token budget");
+  test_require(turns.empty(), "rejected turns started a conversation");
+  // The budget ends turn one inside its answer: four tokens, the last one unfed.
+  const auto one = test_value(turns.run(first, 4, script.emit()));
+  test_require(one.finish == ChatFinish::limit && one.prefill_tokens == first.size() &&
+               one.decode_tokens == 3 && one.generated == 4 && !turns.empty(), "first turn accounting");
+  check_position(runner, 14, "first turn");
+  const std::vector<uint32_t> closing{script.sampled[3], chat_end, chat_stop};
+  test_require(std::ranges::equal(turns.pending(), closing), "a cut answer must close before the next turn");
+  feed(first);
+  feed(std::span(script.sampled).first(3));
+  feed(closing);
+
+  result.second_turn_draw = script.draws;
+  script.stop_at = script.draws + 2;
+  const auto two = test_value(turns.run(second, 8, script.emit()));
+  // Only the three closing tokens and the new message are prefilled.
+  test_require(two.finish == ChatFinish::stop && two.prefill_tokens == closing.size() + second.size() &&
+               two.decode_tokens == 2 && two.generated == 2, "follow-up turn accounting");
+  check_position(runner, 14 + 63 + 2, "follow-up turn");
+  feed(second);
+  feed(std::span(script.sampled).subspan(result.second_turn_draw, 2));
+  test_require(std::ranges::equal(turns.pending(), std::array{chat_end, chat_stop}),
+               "a stopped answer keeps its stop token pending");
+  test_require(script.emitted.size() == 6 && std::ranges::none_of(script.emitted,
+               [](uint32_t id) { return id == chat_stop; }), "stop token reached the output");
+  test_require(fed.size() == runner.position(), "fed history does not match the cursor");
+  return result;
+}
+
+void check_multi_turn_state() {
+  const auto file = open_fixture(chat_context);
+  auto runner = test_value(ModelRunner::create(file, chat_context));
+  test_require(runner.state_clear(), "a new runner holds history");
+  const auto live = converse(runner);
+  test_require(!runner.state_clear(), "conversation left no retained history");
+
+  // From scratch, token by token, against both references.
+  Oracle oracle(file, chat_context);
+  auto serial = test_value(ModelRunner::create(file, chat_context));
+  std::vector<StepLogits> baseline;
+  for (uint32_t position = 0; position < live.fed.size(); ++position) {
+    auto cpu = oracle.forward(live.fed[position], position);
+    const auto m1 = test_value(serial.forward(live.fed[position]));
+    baseline.push_back({std::move(cpu), Vector(m1.begin(), m1.begin() + unpadded_vocab)});
+  }
+  float worst = 0;
+  for (size_t i = 0; i < live.script.logits.size(); ++i) {
+    const auto& step = baseline[live.script.positions[i] - 1];
+    const Floats actual(live.script.logits[i]);
+    const auto label = "incremental chat draw " + std::to_string(i);
+    worst = std::max(worst, check_logits(actual, step.cpu, label + " vs CPU"));
+    worst = std::max(worst, check_logits(actual, step.m1, label + " vs serial"));
+    test_require(greedy_token(actual.first(chat_end)) == greedy_token(Floats(step.m1).first(chat_end)) &&
+                 greedy_token(actual.first(chat_end)) == greedy_token(Floats(step.cpu).first(chat_end)),
+                 label + " chose another token than the from-scratch run");
+  }
+
+  // From scratch as one concatenated two-turn prefill.
+  const auto draw = live.second_turn_draw;
+  const auto length = live.script.positions[draw];
+  auto scratch = test_value(ModelRunner::create(file, chat_context));
+  const auto joined = test_value(scratch.prefill(std::span(live.fed).first(length)));
+  worst = std::max(worst, check_logits(joined.first(unpadded_vocab), live.script.logits[draw],
+                                       "concatenated two-turn prefill"));
+  test_require(greedy_token(joined.first(chat_end)) == live.script.sampled[draw],
+               "concatenated prefill chose another token");
+
+  // With equal chunk boundaries the split history is bit-identical.
+  constexpr size_t split = 2 * INKLING_PREFILL_BATCH, total = 3 * INKLING_PREFILL_BATCH + 3;
+  const std::span history(live.fed);
+  auto whole = test_value(ModelRunner::create(file, chat_context));
+  const auto once = test_value(whole.prefill(history.first(total)));
+  const Vector expected(once.begin(), once.end());
+  auto parts = test_value(ModelRunner::create(file, chat_context));
+  test_value(parts.prefill(history.first(split), false));
+  test_require(same_bits(test_value(parts.prefill(history.subspan(split, total - split))), expected),
+               "split prefill changed logit bits");
+
+  // reset() reuses the same slots and reproduces the whole conversation exactly.
+  test_ok(runner.reset());
+  test_require(runner.state_clear() && runner.position() == 0 && runner.mean_active_experts() == 0 &&
+               runner.state_slots() == slots, "reset left history behind");
+  const auto again = converse(runner);
+  test_require(again.fed == live.fed && again.script.sampled == live.script.sampled &&
+               again.script.logits.size() == live.script.logits.size(), "replay after reset changed tokens");
+  for (size_t i = 0; i < live.script.logits.size(); ++i)
+    test_require(same_bits(again.script.logits[i], live.script.logits[i]), "replay after reset changed logit bits");
+  std::cout << "PASS model_runner multi-turn incremental state fed=" << live.fed.size()
+            << " draws=" << live.script.logits.size() << " max_abs_err=" << worst
+            << ", split prefill and reset replay bit-identical\n";
+}
+
+void check_chat_limits() {
+  const auto file = open_fixture(chat_context);
+  auto runner = test_value(ModelRunner::create(file, chat_context));
+  Script script;
+  script.runner = &runner;
+  constexpr uint32_t limit = 14;
+  ChatTurns turns(runner, limit, script.controls());
+  const std::vector<uint32_t> message{7, 13, 4, 19, 2, 23, 7, 28, 16, 9, 25};
+  const std::vector<uint32_t> oversized(limit + 1, 3);
+  check_rejected(runner, [&] { return turns.run(oversized, 4, script.emit()); }, "oversized chat message");
+  const auto full = test_value(turns.run(message, 50, script.emit()));
+  test_require(full.finish == ChatFinish::context && full.generated == 4 && runner.position() == limit,
+               "generation must stop at the context limit");
+  const std::vector<uint32_t> pending(turns.pending().begin(), turns.pending().end());
+  check_rejected(runner, [&] { return turns.run(message, 4, script.emit()); }, "turn in a full context");
+  test_require(std::ranges::equal(turns.pending(), pending), "rejected turn changed pending history");
+  test_ok(turns.reset());
+  test_require(turns.empty() && turns.pending().empty() && runner.position() == 0 && runner.state_clear(),
+               "chat reset kept history");
+  // An answer that already emitted end_message does not close it twice.
+  auto controls = script.controls();
+  controls.sample = [n = 0](Floats) mutable -> Result<int32_t> { return int32_t(n++ ? chat_stop : chat_end); };
+  ChatTurns closed(runner, limit, controls);
+  test_value(closed.run(std::span(message).first(3), 8, script.emit()));
+  test_require(std::ranges::equal(closed.pending(), std::array{chat_stop}), "end_message was duplicated");
+  test_ok(closed.reset());
+  // Failures after the prompt was consumed are never reported as rejections.
+  controls.sample = [](Floats) -> Result<int32_t> { return failure("sampler failed"); };
+  ChatTurns broken(runner, limit, controls);
+  const auto failed = broken.run(message, 4, script.emit());
+  test_require(!failed && failed.error().code == ErrorCode::internal, "late failure looked recoverable");
+}
+
+void check_reset_clears_speculation() {
+  const auto file = open_fixture(32);
+  auto runner = test_value(ModelRunner::create(file, 32, ModelRunner::Speculation::batched));
+  auto fresh = test_value(ModelRunner::create(file, 32, ModelRunner::Speculation::batched));
+  test_value(runner.verify(tokens));
+  test_ok(runner.draft_prefill(tokens));
+  test_ok(runner.reset());
+  test_require(runner.state_clear() && !runner.rewind(0), "reset kept speculative history");
+  const auto draft = test_value(runner.draft_forward(tokens[0]));
+  test_require(same_bits(draft, test_value(fresh.draft_forward(tokens[0]))), "reset draft differs from fresh");
+  test_require(same_bits(test_value(runner.forward(tokens[0])), test_value(fresh.forward(tokens[0]))),
+               "reset target differs from fresh");
+  runner.on_submit([]() -> Status { return failure("injected failure", ErrorCode::validation); });
+  test_require(!runner.forward(tokens[1]), "callback failure was not returned");
+  runner.on_submit({});
+  test_require(!runner.reset(), "reset revived a faulted runner");
+}
+
+// The runner's GPU draw must equal the CPU reference on its own logits, feed the
+// next embedding, and restart its random sequence on reset().
+void check_gpu_sampling() {
+  const auto file = open_fixture(32);
+  using Runner = ModelRunner;
+  constexpr ModelSampling settings{0.8, 0.9, 5};
+  const auto make = [&](std::optional<ModelSampling> sampling, uint32_t greedy) {
+    return Runner::create(file, 32, Runner::Speculation::disabled, INKLING_PREFILL_BATCH,
+                          Runner::DraftRouting::top_two, greedy, false, sampling);
+  };
+  test_require(!make(settings, 0) && !make(ModelSampling{0, 0.9, 1}, unpadded_vocab) &&
+               !make(ModelSampling{0.7, 0, 1}, unpadded_vocab), "invalid runner sampling accepted");
+  auto runner = test_value(make(settings, unpadded_vocab));
+  auto plain = test_value(make({}, 0));
+  const auto converse_sampled = [&] {
+    std::mt19937_64 rng(settings.seed);
+    std::vector<uint32_t> drawn;
+    const auto check = [&](Floats logits, Floats unsampled) {
+      test_require(same_bits(logits, unsampled), "sampling changed the logits");
+      const double uniform = double(rng() >> 11) * 0x1.0p-53;
+      const auto expected = reference_draw(reference_probabilities(
+          logits.first(unpadded_vocab), settings.temperature, settings.top_p), uniform);
+      const auto selected = runner.greedy_tokens(unpadded_vocab);
+      test_require(selected.size() == 1 && selected[0] == expected,
+                   "GPU draw " + std::to_string(drawn.size()) + " differs from the CPU reference");
+      drawn.push_back(uint32_t(selected[0]));
+    };
+    // A full chunk plus a remainder covers the prompt and decode graphs.
+    const std::array<uint32_t, 11> prompt{7, 13, 4, 19, 2, 23, 7, 28, 16, 9, 25};
+    const auto first = test_value(runner.prefill(std::span(prompt).first(10)));
+    check(first, test_value(plain.prefill(std::span(prompt).first(10))));
+    const auto second = test_value(runner.prefill(std::span(prompt).last(1)));
+    check(second, test_value(plain.forward(prompt.back())));
+    for (int i = 0; i < 10; ++i) {
+      const auto token = drawn.back();
+      const auto logits = test_value(runner.forward(token));
+      check(logits, test_value(plain.forward(token)));
+    }
+    return drawn;
+  };
+  const auto drawn = converse_sampled();
+  test_require(std::ranges::adjacent_find(drawn, std::ranges::not_equal_to{}) != drawn.end(),
+               "sampled sequence never varied");
+  test_ok(runner.reset());
+  test_ok(plain.reset());
+  test_require(converse_sampled() == drawn, "reset did not restart the draw sequence");
+  std::cout << "PASS model_runner GPU sampling matches the CPU reference draws=" << drawn.size() << '\n';
+}
+
 }  // namespace
+
+bool run_model_multi_turn_tests() {
+  check_gpu_sampling();
+  check_multi_turn_state();
+  check_chat_limits();
+  check_reset_clears_speculation();
+  std::cout << "PASS model_runner chat limits, closing controls and reset\n";
+  return true;
+}
 
 bool run_model_runner_tests() {
   check_failed_submission();
