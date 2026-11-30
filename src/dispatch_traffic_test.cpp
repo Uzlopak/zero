@@ -32,17 +32,20 @@ void matrices() {
   expect(d,3*9*68+6*9*256,5*9*4,{5,20});
   d=projection("dense_proj",{1,64,9,3,INKLING_DENSE_Q8_QKV},{4,1,1});
   expect(d,15*68+4*256,15*4);
-  d=projection("fused_attention_proj",{64,64,9,3,8u|(1u<<5)|(8u<<10)|(30u<<15)},{208,1,1});
+  d=projection("fused_attention_proj",{64,64,9,3,8u|(1u<<5)|(8u<<10)|(30u<<15)},{148,1,1});
   d.tensor_shape.auxiliary_rows={2,1,3};
-  // Q8 ranges share weights across four tokens; float ranges use active rows.
-  const uint64_t weights=2*(15+1)*68+5*(2+3)*128;
-  expect(d,weights+(8*(15+1)+5*(2+3))*256,5*21*4,{5,20});
+  // Q8 ranges share weights across sixteen tokens; float ranges use active rows.
+  const uint64_t weights=(15+1)*68+5*(2+3)*128;
+  expect(d,weights+5*((15+1)+(2+3))*256,5*21*4,{5,20});
   d.tensor_shape.auxiliary_rows={};
   test_require(!test_value(modeled_tensor_traffic(d,{5,20})),"guessed auxiliary shapes from capacities");
   const uint32_t all_q8=8u|(8u<<5)|(8u<<10)|(8u<<15);
   d=projection("fused_attention_proj",{1,64,9,3,all_q8},{7,1,1});
   d.tensor_shape.auxiliary_rows={2,1,3};
   expect(d,21*68+(4+6)*256,21*4);
+  d=projection("fused_attention_proj",{8,64,9,3,all_q8},{7,1,1});
+  d.tensor_shape.auxiliary_rows={2,1,3};
+  expect(d,21*68+5*21*256,5*21*4,{5,20});
   d=projection("fused_attention_proj",{8,64,10,4,all_q8|0x00f00000u},{8,1,1});
   d.tensor_shape.auxiliary_rows={2,1,3};
   expect(d,24*68+5*8*256,5*24*4,{5,20});

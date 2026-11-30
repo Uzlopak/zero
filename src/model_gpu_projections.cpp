@@ -85,6 +85,7 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
   uint64_t grid = 0;
   uint32_t format = uint32_t(qkv.type) | (uint32_t(gate.type)<<5) |
       (uint32_t(sink.type)<<10) | (uint32_t(relative.type)<<15);
+  if (m_ >= 8) format |= INKLING_ATTENTION_SIMD8;
   for (uint32_t role = 0; role < 6; ++role) {
     const auto w = role < 3 ? qkv : auxiliary[role-3];
     const bool stage = w.type == GgufType::Q8_0 && staged_projections_ &&
@@ -93,7 +94,9 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
     const uint32_t mode = w.type != GgufType::Q8_0 ? 0u : stage ? 3u :
         m_ > 1 ? 2u : role < 3 ? 1u : 0u;
     if (stage) format |= 1u<<(20u+(role < 3 ? 0u : role-2));
-    const uint32_t token_tile = mode == 3 ? m_ : mode == 2 ? (m_ == 64 ? 4u : INKLING_DENSE_PREFILL_TILE) : 1u;
+    const uint32_t token_tile = mode == 3 ? m_ : mode == 2 ?
+        (m_ == 64 ? INKLING_ATTENTION_PREFILL_TILE : m_ == 8 ?
+            INKLING_ATTENTION_SMALL_PREFILL_TILE : INKLING_DENSE_PREFILL_TILE) : 1u;
     const auto row_groups = groups(rows[role],stage ? INKLING_Q8_STAGED_ROWS : 8u);
     grid += uint64_t(row_groups)*groups(m_,token_tile);
     if (grid > ctx_.properties().limits.maxComputeWorkGroupCount[0])

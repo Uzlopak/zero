@@ -1,4 +1,5 @@
 #include "vk_subgroup.hpp"
+#include "specialization_ids.hpp"
 #include "test_support.hpp"
 #include <array>
 #include <iostream>
@@ -10,6 +11,10 @@ bool run_vk_subgroup_tests() {
   test_ok(require_kernel_subgroup(supported,16,true));
   test_ok(require_kernel_subgroup(supported,8,true));
   test_ok(require_kernel_subgroup(supported,32,true));
+  test_require(kernel_subgroup_size("fused_attention_proj",INKLING_ATTENTION_SIMD8)==8,
+      "ported prefill projection must request SIMD8");
+  test_require(kernel_subgroup_size("fused_attention_proj",0)==16 &&
+      kernel_subgroup_size("fused_attention_proj")==16,"legacy projection width changed");
   for (auto module : {"inkling_moe_pack", "build/inkling_greedy.spv",
                       "/tmp/build/inkling_moe_prefill8_gate_pack.spv", "mtp_dense",
                       "inkling_moe_prefill2_gate_pack", "inkling_moe_prefill2_down_q8_pack",

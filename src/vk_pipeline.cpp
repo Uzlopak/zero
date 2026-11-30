@@ -106,7 +106,8 @@ Result<VkPipelineLayout> create_pipeline_layout(VkDevice device, VkDescriptorSet
 Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout layout,
                                    const std::vector<uint32_t>& code, const PipelineSpec& spec,
                                    std::optional<uint32_t> phase = std::nullopt,
-                                   uint32_t requested = kLegacySubgroupSize) {
+                                   uint32_t requested = kLegacySubgroupSize,
+                                   uint32_t local_size_x = 128u) {
   VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
   module_info.codeSize = code.size() * sizeof(uint32_t);
   module_info.pCode = code.data();
@@ -114,7 +115,8 @@ Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout lay
   const auto module_result = vkCreateShaderModule(device, &module_info, nullptr, &shader);
   if (module_result != VK_SUCCESS) return fail("vkCreateShaderModule failed", module_result);
 
-  const std::array<uint32_t,5> data{spec.batch_m,spec.hidden,spec.intermediate,spec.experts,phase.value_or(spec.weight_format)};
+  const std::array<uint32_t,6> data{spec.batch_m,spec.hidden,spec.intermediate,spec.experts,
+      phase.value_or(spec.weight_format),local_size_x};
   // specialization_ids.hpp defines the SpecIds shared with the GLSL declarations.
   const VkSpecializationMapEntry entries[] = {
       {SPEC_ID_BATCH_M, 0, sizeof(uint32_t)},
@@ -122,6 +124,7 @@ Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout lay
       {SPEC_ID_MOE_INTERMEDIATE_DIM, 8, sizeof(uint32_t)},
       {SPEC_ID_NUM_EXPERTS, 12, sizeof(uint32_t)},
       {phase ? SPEC_ID_PHASE : SPEC_ID_WEIGHT_FORMAT, 16, sizeof(uint32_t)},
+      {SPEC_ID_LOCAL_SIZE_X, 20, sizeof(uint32_t)},
   };
   const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(data), &data};
 
@@ -250,9 +253,15 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
     return failure("pipeline storage bindings exceed device limits",ErrorCode::unsupported);
   ComputePipeline owner;
   // specialization_ids.hpp is the common host/shader ABI, also used to resolve LocalSizeId.
-  const std::array<std::pair<uint32_t,uint32_t>,5> geometry_spec{std::pair{SPEC_ID_BATCH_M,spec.batch_m},
+  // SIMD8 prefill keeps eight output-row subgroups and reuses each Q8
+  // panel across token accumulators in registers.
+  const bool narrow_attention = module.ends_with("fused_attention_proj.spv") &&
+      (spec.weight_format&INKLING_ATTENTION_SIMD8);
+  const uint32_t local_size_x = narrow_attention ? INKLING_ATTENTION_PREFILL_WORKGROUP : 128u;
+  const std::array<std::pair<uint32_t,uint32_t>,6> geometry_spec{std::pair{SPEC_ID_BATCH_M,spec.batch_m},
       std::pair{SPEC_ID_HIDDEN_DIM,spec.hidden},std::pair{SPEC_ID_MOE_INTERMEDIATE_DIM,spec.intermediate},
-      std::pair{SPEC_ID_NUM_EXPERTS,spec.experts},std::pair{SPEC_ID_WEIGHT_FORMAT,spec.weight_format}};
+      std::pair{SPEC_ID_NUM_EXPERTS,spec.experts},std::pair{SPEC_ID_WEIGHT_FORMAT,spec.weight_format},
+      std::pair{SPEC_ID_LOCAL_SIZE_X,local_size_x}};
   ZERO_ASSIGN(workgroup,spirv_workgroup_size(code,geometry_spec));
   if (workgroup) owner.workgroup_size_ = *workgroup;
   owner.shader_hash_ = 14695981039346656037ull;
@@ -265,7 +274,7 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   owner.descriptor_set_layout_=set_layout;
   ZERO_ASSIGN(layout,create_pipeline_layout(owner.device_,set_layout));
   owner.layout_=layout;
-  ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec,{},requested));
+  ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec,{},requested,local_size_x));
   owner.pipeline_=pipeline;
   owner.subgroup_size_=requested;
   // Validate reported executable widths before any caller can dispatch. An

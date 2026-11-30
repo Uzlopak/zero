@@ -1851,3 +1851,86 @@ spills/fills. The final focused MoE checks also pass in approximately 0.5 s.
 Discard the earlier empty-executable CTest invocation; `logs/ctest-clean.log`
 is the full valid run. The user requests local integration with the single
 cold E2E observation retained and the broader performance/capture work deferred.
+
+## Fused attention prefill token reuse
+
+Work in the clean `perf/attention-prefill` worktree, based on `f7deee0`, without
+copying the original workspace's unstaged changes. Target Arc 140T Xe-LPG+,
+at most 64 GRFs, zero spills/fills, and at most 16 KiB SLM per workgroup.
+The user subsequently authorizes a SIMD8 port, superseding the original
+SIMD16-only requirement for this prefill projection. The user first limited acceptance to short kernel checks, then requested one
+end-to-end comparison and finally the full regression suite with conditional
+merge. Complete real-model logit vectors and an instrumented Mermaid capture
+remain deferred.
+
+M8/M64 attention projections set `INKLING_ATTENTION_SIMD8` in the format
+specialization and request eight 8-lane subgroups in a 64-thread workgroup.
+M1/M4 retain SIMD16 and 128 invocations. `SPEC_ID_LOCAL_SIZE_X` is shared by the
+GLSL layout and both host specialization/geometry maps. No other module's
+subgroup policy changes. Fix every K stride and producer stride for the
+selected lane/workgroup size; selecting SIMD8 alone loses matrix terms.
+
+Each subgroup owns one output row. The register-tiled Q8 path loads and
+decodes each packed word once, reusing its FP32 coefficients across sixteen
+prompt tokens (M64) or eight (M8). A separate eight-accumulator body handles
+runtime tails of at most eight tokens, avoiding unused accumulator work.
+No prefill SLM tile or workgroup barriers are required. Staged Q8 ranges keep
+their shared allocation; M8 producer loops use the actual workgroup size.
+
+The M64 grid is 4,480 WGs instead of 17,344: 4,288 Q8 tiles plus 192 unchanged
+BF16 sink WGs. The final eight-token chunk keeps this recorded grid and skips
+inactive tiles. Shared tile constants and modeled traffic agree. Wide ranges
+mask inactive input rows; legacy two-token ranges retain their padded reads.
+
+Focused acceptance passes the explicit subgroup-policy red/green test and
+colocated projection tests: independent CPU error at most 2e-5, mixed formats,
+odd scale parity, output/tile tails, inactive-output canaries, rewind/replay,
+and production grid/resource checks. SIMD8 changes the FP32 reduction tree;
+M8/M64 GPU differential checks use the same 2e-5 bound as the independent CPU
+check. M1/M4 retain bit-exact differential checks. The short production-shape
+benchmark fixture is nevertheless bit-exact against the original baseline
+for every output float, including inactive slots, in both arm orders.
+
+Short timing screen: deterministic K2304 fixture, Q3072/KV1024, auxiliary
+rows 3072/24/384 with Q8/BF16/Q8 weights; M64 graph, active rows 64 and 8.
+Five warmups and fifteen instrumented timestamp samples per shape, with
+baseline/candidate then candidate/baseline. No real-model upload or throughput
+claim is included in this scope. Median dispatch times in microseconds:
+
+| Order | Active | Baseline | SIMD8 register tile | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline first | 64 | 8216.51 | 7227.97 | 1.1368x |
+| Candidate first | 64 | 8187.29 | 7739.32 | 1.0579x |
+| Baseline first | 8 | 1185.57 | 1086.51 | 1.0912x |
+| Candidate first | 8 | 1142.45 | 1102.24 | 1.0365x |
+
+Both shapes pass the short 2% timing screen in both observed orders. These
+are two paired observations, not confidence intervals. The real production
+projection specialization reports SIMD8, 60 GRFs, zero spills/fills and 20
+bytes SLM. Raw evidence is in the original repository's
+`build/attention-prefill/simd8/{report.json,register-tail-eight.log,
+final-projections.log,red.log,green.log}`. One matched, uninstrumented QA200
+end-to-end prefill comparison measures 53.248 -> 56.580 prompt tok/s (+6.26%),
+with the same generated token 74855 and output bytes; model loading is excluded.
+That pair isolates this attention change against f7deee0, before integration
+with the newer loop and MoE commits on master.
+
+The candidate was rebased onto master 57633b9 before final integration testing.
+A clean Release configure/build and all 61 CTest gates pass (239.26 seconds)
+on the combined source, tested at 2932293. Final acceptance-note edits change
+only this documentation. Logs are `simd8/{recovery-build.log,final-ctest.log}`.
+A PC freeze interrupted an earlier attempt, and the reboot left newly linked
+executables empty; discard that attempt and the resulting zero-duration test
+results. After a clean rebuild, the isolated boundary gate passes 144 cases
+and 864 submission pairs, then the complete 61-test suite passes. The freeze
+cause remains unknown; its logs are in `simd8/freeze-incident.json`.
+Complete visible real-model logit-vector comparison and refreshed instrumented
+Mermaid remain deferred. The old exact model vectors belong to the initial
+SIMD16 snapshot and are not validation of the SIMD8 reduction tree.
+
+Retain rejected trials: `logs/slm-q8-pair-1.log` records the original SLM
+candidate's 54.323 -> 49.743 prompt tok/s regression. The SIMD16 512-thread
+draft failed at 80 GRFs before dispatch (`fastscreen/report.json`). SIMD8 SLM
+and register layouts, including tail regressions, remain in `simd8/*report.json`
+and raw logs. Do not discard regressions or claim unmeasured model-logit or
+profiling evidence. Merge acceptance follows the user's full-suite condition.

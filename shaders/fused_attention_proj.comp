@@ -7,7 +7,8 @@
 #include "specialization_ids.hpp"
 #include "q8_dequant.glsl"
 
-layout(local_size_x = 128) in;
+// src/specialization_ids.hpp also defines the host's LocalSizeId entry.
+layout(local_size_x_id = SPEC_ID_LOCAL_SIZE_X) in;
 // These five IDs match src/specialization_ids.hpp and the host pipeline map.
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint K = 2304u;
@@ -46,7 +47,9 @@ layout(std430,binding=13) writeonly buffer OutRelative { float yr[]; };
 // count, cumulative flattened grid end, mode (dense/QKV/prefill/staged), zero.
 layout(std430,binding=14) readonly buffer Metadata { uint meta[]; };
 const uint PANELS = K/16u, BLOCKS = K/32u;
-const uint TOKENS = M == 64u ? 4u : INKLING_DENSE_PREFILL_TILE;
+const uint LANES = (FORMAT & INKLING_ATTENTION_SIMD8) != 0u ? 8u : 16u;
+const uint TOKENS = M == 64u ? INKLING_ATTENTION_PREFILL_TILE : M == 8u ?
+    INKLING_ATTENTION_SMALL_PREFILL_TILE : INKLING_DENSE_PREFILL_TILE;
 const uint QKV_TYPE = FORMAT & 31u, GATE_TYPE = (FORMAT>>5u) & 31u;
 const uint SINK_TYPE = (FORMAT>>10u) & 31u, REL_TYPE = (FORMAT>>15u) & 31u;
 const uint QKV_MODE = QKV_TYPE != 8u ? 0u : (FORMAT & (1u<<20u)) != 0u ? 3u : M > 1u ? 2u : 1u;
@@ -62,12 +65,14 @@ const uint PREFILL_RANGES =
     (((FORMAT>>10u) & 31u) == 8u ? ((FORMAT & (1u<<22u)) == 0u ? 1u : 0u) : 0u) +
     (((FORMAT>>15u) & 31u) == 8u ? ((FORMAT & (1u<<23u)) == 0u ? 1u : 0u) : 0u);
 const bool PREFILL = M > 1u ? PREFILL_RANGES != 0u : false;
+const bool WIDE_PREFILL = M >= 8u ? PREFILL : false;
 // Avoid short-circuit expressions directly in specialized array lengths:
 // this glslc otherwise emits a function-local OpPhi into OpTypeArray's length.
 const bool QKV_CACHE = M == 1u ? (FORMAT & 31u) == 8u : false;
 shared vec4 qkv_input[QKV_CACHE ? K/4u : 1u];
-shared uvec4 staged_payload[STAGED ? 4u*PANELS : 1u];
-shared uint staged_scales[STAGED ? 4u*BLOCKS/2u : 1u];
+// Each range owns its workgroup. Legacy staged weights share this allocation;
+// register-tiled prefill needs no SLM tile or workgroup barrier.
+shared uint projection_slm[STAGED ? 16u*PANELS+2u*BLOCKS : 1u];
 
 uint matrix_rows(uint role) {
     if (role == 0u) return Q_ROWS;
@@ -126,12 +131,13 @@ float float_scalar(uint role, uint type, uint index) {
 }
 
 void project_dense(uint role, uint type, uint group, uint token) {
+    if (gl_SubgroupID >= 8u) return;
     uint row = group*8u+gl_SubgroupID;
     if (row >= matrix_rows(role) || token >= min(M,step.y)) return;
     uint weight_row = weight_row_base(role)+row, lane = gl_SubgroupInvocationID;
     float sum = 0.0;
     if (M == 1u && type == 8u) {
-        [[dont_unroll]] for (uint p = lane; p < PANELS; p += 16u) {
+        [[dont_unroll]] for (uint p = lane; p < PANELS; p += LANES) {
             uint index = weight_row*PANELS+p, block = index/2u;
             uint x = token*(K/4u)+p*4u;
             // M1 Q8 dense ranges are auxiliaries: QKV uses project_qkv.
@@ -143,10 +149,10 @@ void project_dense(uint role, uint type, uint group, uint token) {
             sum = fma(product,q8_block_scale(scale_bits,block),sum);
         }
     } else if (K%4u == 0u) {
-        [[dont_unroll]] for (uint q = lane; q < K/4u; q += 16u)
+        [[dont_unroll]] for (uint q = lane; q < K/4u; q += LANES)
             sum += dot(activation(role,token*(K/4u)+q),float_quad(role,type,weight_row*(K/4u)+q));
     } else {
-        [[dont_unroll]] for (uint c = lane; c < K; c += 16u)
+        [[dont_unroll]] for (uint c = lane; c < K; c += LANES)
             sum = fma(scalar_activation(role,token*K+c),float_scalar(role,type,weight_row*K+c),sum);
     }
     sum = subgroupAdd(sum);
@@ -155,14 +161,14 @@ void project_dense(uint role, uint type, uint group, uint token) {
 
 void project_qkv(uint role, uint group, uint token) {
     if (token >= min(M,step.y)) return; // Uniform before the workgroup barrier.
-    for (uint i = gl_LocalInvocationID.x; i < K/4u; i += 128u)
+    for (uint i = gl_LocalInvocationID.x; i < K/4u; i += gl_WorkGroupSize.x)
         qkv_input[i] = activation(role,token*(K/4u)+i);
     barrier();
     uint row = group*8u+gl_SubgroupID;
     if (row >= matrix_rows(role)) return;
     uint weight_row = weight_row_base(role)+row, lane = gl_SubgroupInvocationID;
     float sum = 0.0;
-    [[dont_unroll]] for (uint p = lane; p < PANELS; p += 16u) {
+    [[dont_unroll]] for (uint p = lane; p < PANELS; p += LANES) {
         uint index = weight_row*PANELS+p, block = index/2u;
         uvec4 packed = qkv8[index];
         float product = 0.0;
@@ -176,35 +182,44 @@ void project_qkv(uint role, uint group, uint token) {
 vec4 q8_values(uint word) {
     return vec4(q8_word_value(word,0u),q8_word_value(word,1u),q8_word_value(word,2u),q8_word_value(word,3u));
 }
+#define ATTENTION_PREFILL_TOKENS 8u
+#define ATTENTION_PREFILL_FUNCTION project_prefill_register8
+#include "fused_attention_prefill.glsl"
+#undef ATTENTION_PREFILL_TOKENS
+#undef ATTENTION_PREFILL_FUNCTION
+#define ATTENTION_PREFILL_TOKENS 16u
+#define ATTENTION_PREFILL_FUNCTION project_prefill_register16
+#include "fused_attention_prefill.glsl"
+#undef ATTENTION_PREFILL_TOKENS
+#undef ATTENTION_PREFILL_FUNCTION
 void project_prefill(uint role, uint group, uint token) {
+    if (M >= 8u) {
+        // The last M64 chunk uses eight accumulators, avoiding inactive
+        // accumulator FMAs and loop guards while keeping the recorded grid.
+        if (M == 64u && min(M,step.y) > token+8u)
+            project_prefill_register16(role,group,token);
+        else project_prefill_register8(role,group,token);
+        return;
+    }
     uint row = group*8u+gl_SubgroupID;
     if (row >= matrix_rows(role) || token >= min(M,step.y)) return;
     uint count = min(TOKENS,min(M,step.y)-token), lane = gl_SubgroupInvocationID;
     uint weight_row = weight_row_base(role)+row;
     float sum[TOKENS];
     [[unroll]] for (uint t = 0u; t < TOKENS; ++t) sum[t] = 0.0;
-    [[dont_unroll]] for (uint p = lane; p < PANELS; p += 16u) {
+    [[dont_unroll]] for (uint p = lane; p < PANELS; p += LANES) {
         uint index = weight_row*PANELS+p, block = index/2u;
         float scale = q8_block_scale(scale_word(role,block/2u),block);
-        if (M == 64u) {
-            [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
-                float product = 0.0;
-                [[dont_unroll]] for (uint w = 0u; w < 4u; ++w)
-                    product += dot(q8_values(panel_word(role,index,w)),activation(role,(token+t)*(K/4u)+p*4u+w));
-                sum[t] = fma(product,scale,sum[t]);
-            }
-        } else {
-            float partial[TOKENS];
-            [[unroll]] for (uint t = 0u; t < TOKENS; ++t) partial[t] = 0.0;
-            [[dont_unroll]] for (uint w = 0u; w < 4u; ++w) {
-                // Load one packed word at its legacy position in the word loop;
-                // keep the other three words out of the token-accumulator lifetime.
-                vec4 q = q8_values(panel_word(role,index,w));
-                [[unroll]] for (uint t = 0u; t < TOKENS; ++t)
-                    partial[t] += dot(q,activation(role,(token+t)*(K/4u)+p*4u+w));
-            }
-            [[unroll]] for (uint t = 0u; t < TOKENS; ++t) sum[t] = fma(partial[t],scale,sum[t]);
+        float partial[TOKENS];
+        [[unroll]] for (uint t = 0u; t < TOKENS; ++t) partial[t] = 0.0;
+        [[dont_unroll]] for (uint w = 0u; w < 4u; ++w) {
+            // Load one packed word at its legacy position in the word loop;
+            // keep the other three words out of the token-accumulator lifetime.
+            vec4 q = q8_values(panel_word(role,index,w));
+            [[unroll]] for (uint t = 0u; t < TOKENS; ++t)
+                partial[t] += dot(q,activation(role,(token+t)*(K/4u)+p*4u+w));
         }
+        [[unroll]] for (uint t = 0u; t < TOKENS; ++t) sum[t] = fma(partial[t],scale,sum[t]);
     }
     [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
         float v = subgroupAdd(sum[t]);
@@ -216,30 +231,32 @@ void project_staged(uint role, uint group) {
     uint first = group*4u, count = min(min(M,step.y),8u);
     if (first >= matrix_rows(role) || count == 0u) return;
     uint rows = min(4u,matrix_rows(role)-first), weight_row = weight_row_base(role)+first;
-    for (uint i = gl_LocalInvocationIndex; i < 4u*PANELS; i += 128u)
-        staged_payload[i] = i < rows*PANELS ? panel_value(role,weight_row*PANELS+i) : uvec4(0);
-    for (uint i = gl_LocalInvocationIndex; i < 4u*BLOCKS/2u; i += 128u)
-        staged_scales[i] = i < (rows*BLOCKS+1u)/2u ? scale_word(role,weight_row*BLOCKS/2u+i) : 0u;
+    for (uint i = gl_LocalInvocationIndex; i < 4u*PANELS; i += gl_WorkGroupSize.x) {
+        uvec4 packed = i < rows*PANELS ? panel_value(role,weight_row*PANELS+i) : uvec4(0);
+        for (uint w = 0u; w < 4u; ++w) projection_slm[4u*i+w] = packed[w];
+    }
+    for (uint i = gl_LocalInvocationIndex; i < 4u*BLOCKS/2u; i += gl_WorkGroupSize.x)
+        projection_slm[16u*PANELS+i] = i < (rows*BLOCKS+1u)/2u ? scale_word(role,weight_row*BLOCKS/2u+i) : 0u;
     barrier();
     uint token = gl_SubgroupID, lane = gl_SubgroupInvocationID;
     if (token >= count) return;
     float sum[4];
     [[unroll]] for (uint r = 0u; r < 4u; ++r) sum[r] = 0.0;
-    [[dont_unroll]] for (uint p = lane; p < PANELS; p += 16u) {
+    [[dont_unroll]] for (uint p = lane; p < PANELS; p += LANES) {
         uint x = token*(K/4u)+p*4u;
         float partial[4];
         // Lane l reads panel l+16*j; packed-word address is
         // 4*(r*PANELS+l+16*j)+w, identical to lm_head_q8_staged's SLM layout.
         [[unroll]] for (uint r = 0u; r < 4u; ++r)
-            partial[r] = q8_dot_word(staged_payload[r*PANELS+p].x,activation(role,x));
+            partial[r] = q8_dot_word(projection_slm[4u*(r*PANELS+p)],activation(role,x));
         [[dont_unroll]] for (uint w = 1u; w < 4u; ++w) {
             vec4 input_quad = activation(role,x+w);
             [[unroll]] for (uint r = 0u; r < 4u; ++r)
-                partial[r] += q8_dot_word(staged_payload[r*PANELS+p][w],input_quad);
+                partial[r] += q8_dot_word(projection_slm[4u*(r*PANELS+p)+w],input_quad);
         }
         [[unroll]] for (uint r = 0u; r < 4u; ++r) {
             uint block = r*BLOCKS+p/2u;
-            float scale = q8_block_scale(staged_scales[block/2u],block);
+            float scale = q8_block_scale(projection_slm[16u*PANELS+block/2u],block);
             sum[r] = fma(scale,partial[r],sum[r]);
         }
     }

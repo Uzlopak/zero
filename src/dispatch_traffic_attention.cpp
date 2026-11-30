@@ -18,8 +18,10 @@ Result<std::optional<ModeledTraffic>> attention(const RecordedDispatch& d,Traffi
     const uint32_t range=role<3?0:role-2;
     const bool staged=type[role]==8 && (format&(1u<<(20+range)));
     if(staged && m>8) return std::optional<ModeledTraffic>{};
-    const uint64_t tile=staged?m:type[role]==8 && m>1?(m==64?4u:INKLING_DENSE_PREFILL_TILE):1;
-    const uint64_t copies=groups(active,tile),computed=type[role]==8 && m>1 && !staged?copies*tile:active;
+    const uint64_t tile=staged?m:type[role]==8 && m>1?(m==64?INKLING_ATTENTION_PREFILL_TILE:
+        m==8?INKLING_ATTENTION_SMALL_PREFILL_TILE:INKLING_DENSE_PREFILL_TILE):1;
+    const uint64_t copies=groups(active,tile);
+    const uint64_t computed=type[role]==8 && m>1 && m<8 && !staged?copies*tile:active;
     if(computed>m) return failure("attention token tile exceeds padded input shape");
     grid+=groups(rows[role],staged?INKLING_Q8_STAGED_ROWS:8)*groups(m,tile);
     ZERO_CHECK(model.projection(k,rows[role],type[role],copies,computed,active,

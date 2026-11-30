@@ -1,4 +1,5 @@
 #include "vk_subgroup.hpp"
+#include "specialization_ids.hpp"
 #include <bit>
 #include <algorithm>
 #include <string>
@@ -7,6 +8,8 @@ namespace zero {
 uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
   module.remove_prefix(module.find_last_of("/\\")+1);
   if (module.ends_with(".spv")) module.remove_suffix(4);
+  if (module=="fused_attention_proj" && operation!=UINT32_MAX &&
+      (operation&INKLING_ATTENTION_SIMD8)) return 8;
   // These block/DSpark modes have no cross-lane floating-point reduction.
   if (module=="block_ops")
     return operation==2 || operation==3 || operation==4 || operation==6 ||

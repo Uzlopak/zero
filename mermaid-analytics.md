@@ -50,6 +50,17 @@ Fused attention sums six primitives: Q, K, V, gate, sink and relative position.
 Each uses its own format, row count and mode: ordinary matrix, M1 QKV input
 SLM (`R=8`), Q8 prefill token sharing, or staged four-row reuse (`R=4`). This
 includes mixed F32/F16/BF16/Q8 matrices and partial token/output tiles.
+The fused Q8 path uses sixteen-token tiles for `M=64` and eight-token tiles
+for unstaged `M=8`, with the shared constants in `specialization_ids.hpp`.
+Prefill M8/M64 uses SIMD8 with eight subgroups per 64-thread workgroup.
+Each subgroup owns one output row and reuses a decoded Q8 word across all
+8/16 token accumulators in registers. Runtime tails of at most eight tokens
+use the eight-accumulator variant, including the final M64 graph submission.
+The traffic model counts one global weight copy per token tile and only active
+input rows. Legacy two-token ranges retain their padded reads. Legacy M1 QKV
+input SLM and staged four-row ranges keep their existing reuse models. SLM
+traffic is excluded. F32/F16/BF16 ranges retain per-token dispatch geometry.
+
 
 Fused M1 Down with ShortConv adds
 `H*4*(min(context_begin,taps-1)+taps+1)` read bytes for valid past frames,

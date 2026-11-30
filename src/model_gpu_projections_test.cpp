@@ -101,25 +101,43 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     const auto type = role < 3 ? qkv_type : role == 3 ? gate.matrix.type : role == 4 ? sink.matrix.type : relative.matrix.type;
     const bool staged_role = staged && (m == 4 || m == 8) && type == GgufType::Q8_0 &&
         (role >= 3 || ((q|kv)&1u) == 0);
-    const uint32_t tokens = type == GgufType::Q8_0 && m > 1 ? (m == 64 ? 4 : 2) : 1;
+    const uint32_t tokens = type == GgufType::Q8_0 && m > 1 ? (m == 64 ? 16 : m == 8 ? 8 : 2) : 1;
     expected_groups += groups(rows[role],staged_role ? 4 : 8)*(staged_role ? 1 : groups(m,tokens));
   }
   if (graph.dispatches.size() != 1 || graph.dispatches[0].grid != std::array{expected_groups,1u,1u})
-    test_require(false, "attention projection grid lost legacy tiles");
-  if (real_shape && expected_groups != 1075) test_require(false, "M1 production grid must contain 1075 WGs");
+    test_require(false, "attention projection grid must reuse Q8 weights across prefill tokens");
+  test_require(graph.dispatches[0].workgroup == std::array{m >= 8 ? 64u : 128u,1u,1u},
+      "attention prefill must distribute token slices across SIMD8 subgroups");
+  if (real_shape && m == 1 && expected_groups != 1075)
+    test_require(false, "M1 production grid must contain 1075 WGs");
+  if (real_shape && m == 64 && expected_groups != 4480)
+    test_require(false, "M64 production grid must contain 4480 WGs");
+  const auto& resources = fused.measurements()[0].diagnostics;
+  test_require(resources.subgroup_size == (m >= 8 ? 8u : 16u) && resources.registers <= 64 &&
+      resources.spills == 0 && resources.fills == 0 && resources.workgroup_memory_stats &&
+      resources.slm_bytes <= 16384, "attention projection executable exceeds Xe-LPG+ resources");
   const std::array<const std::vector<float>*,6> matrices{&weights.decoded,&weights.decoded,&weights.decoded,
       &gate.decoded,&sink.decoded,&relative.decoded};
   const std::array weight_rows{0u,q,q+kv,0u,0u,0u};
   // The same recorded graph is replayed after a cursor-only rewind. Outputs
   // have inactive-tail canaries, and all six distinct buffers are checked.
-  for (uint32_t active : {m,m > 1 ? m-1 : 0u,0u,m}) {
+  std::vector<uint32_t> active_rows{m,m > 1 ? m-1 : 0u,0u,m};
+  if (m >= 8) for (uint32_t tail : {1u,7u,8u,9u,15u,16u,17u})
+    if (tail < m) active_rows.push_back(tail);
+  for (uint32_t active : active_rows) {
     step.data<uint32_t>()[0] = active == 0 ? 2 : 9;
     step.data<uint32_t>()[1] = active;
     for (const auto* out : actual) std::fill_n(out->data<float>(),out->size()/4,canary);
     test_ok(old.run()); test_ok(fused.run()); // Orchestrator serializes all GPU submissions.
     for (uint32_t role = 0; role < 6; ++role) {
       const size_t count = size_t(active)*rows[role];
-      if (std::memcmp(actual[role]->mapped(),expected[role]->mapped(),count*4))
+      // SIMD8 changes the reduction tree; use the unchanged CPU bound for
+      // its differential check. Legacy SIMD16 remains bit-exact.
+      if (m >= 8) {
+        const auto error = test_value(kernel_max_error({actual[role]->data<float>(),count},
+            {expected[role]->data<float>(),count}));
+        test_require(error <= 2e-5f,"SIMD8 projection exceeds the existing CPU accuracy limit");
+      } else if (std::memcmp(actual[role]->mapped(),expected[role]->mapped(),count*4))
         test_require(false, "attention projection bit parity M="+std::to_string(m)+
             " role="+std::to_string(role)+" staged="+std::to_string(staged));
       for (size_t i = count; i < actual[role]->size()/4; ++i)
@@ -149,10 +167,12 @@ bool run_attention_projection_tests() {
   for (uint32_t m : {1u,4u,8u,64u})
     for (auto type : {GgufType::F32,GgufType::F16,GgufType::BF16})
       maximum = std::max(maximum,check_case(ctx,cfg,m,true,false,1,false,type));
+  maximum = std::max(maximum,check_case(ctx,cfg,64,false,true,4,true));
   cfg.hidden = 2304;
   maximum = std::max(maximum,check_case(ctx,cfg,1,false,true,0,true));
   maximum = std::max(maximum,check_case(ctx,cfg,4,true,true,0));
   maximum = std::max(maximum,check_case(ctx,cfg,8,true,true,1));
+  maximum = std::max(maximum,check_case(ctx,cfg,8,true,false,4));
   maximum = std::max(maximum,check_case(ctx,cfg,64,false,true,0));
   for (uint32_t m : {1u,4u,8u,64u}) for (bool staged : {false,true})
     maximum = std::max(maximum,check_case(ctx,cfg,m,staged,true,4,m == 1));
