@@ -1,4 +1,5 @@
 #include "model_runner.hpp"
+#include "startup_trace.hpp"
 #include "dispatch_analytics.hpp"
 #include "source_identity.hpp"
 #include "model_gpu.hpp"
@@ -52,6 +53,7 @@ struct ModelRunner::Impl {
     static Result<std::unique_ptr<Graph>> create(VkDeviceContext& ctx,const ModelConfig& config,
         ModelMoeSpec moe,const Buffer& step,uint32_t width,std::vector<ModelState>& states,
         bool draft=false,bool all_logits=false) {
+      StartupScope startup("Allocate graph M="+std::to_string(width));
       ZERO_ASSIGN(batch,KernelBatch::create(ctx,64*states.size()+16));
       auto graph=std::make_unique<Graph>(std::move(batch),config,moe,width,states,draft,all_logits);
       // Place the graph before creating objects that borrow its batch address.
@@ -117,6 +119,7 @@ struct ModelRunner::Impl {
 };
 
 Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verification_width,DraftRouting draft_routing) {
+  StartupScope startup("Initialize model weights, state and graphs");
   ZERO_ASSIGN(s,kernel_buffer(context,sizeof(ModelStep))); step=std::move(s);
   ZERO_ASSIGN(error,kernel_buffer(context,sizeof(uint32_t))); route_error=std::move(error);
   ZERO_ASSIGN(ids,kernel_buffer(context,INKLING_EXPERT_PREFILL_BATCH*sizeof(int32_t))); target_ids=std::move(ids);
@@ -333,6 +336,7 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
 }
 
 Status ModelRunner::Impl::record(Graph& graph) {
+  StartupScope startup("Record graph M="+std::to_string(graph.width));
   auto& gpu=*graph.gpu;
   auto& batch = graph.batch;
   const auto h = config.hidden;
@@ -569,6 +573,7 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
                          bool expert_prefill, std::optional<ModelSampling> sampling,
                          const MtpModel* speculator, uint32_t mtp_drafts)
 {
+  StartupScope startup("Create model runner");
   ZERO_ASSIGN(config,ModelConfig::create(file));
   if (!max_positions || max_positions>config.context) return failure("Invalid model context length");
   if (verification_width!=INKLING_SMALL_VERIFY_BATCH && verification_width!=INKLING_PREFILL_BATCH)

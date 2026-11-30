@@ -4,8 +4,9 @@ set -euo pipefail
 usage() {
   echo 'usage: export_mermaid.sh [--gguf FILE] [--output PATH.mmd] [capture options]' >&2
   echo '  --gguf    model file (default: $ZERO_GGUF, else ~/models/Inkling-2-Mini-UD-Q4_K_XL.gguf)' >&2
-  echo '  --output  destination (default: mermaid.mmd in the repository root)' >&2
+  echo '  --output  destination (default: mermaid/<mode>.mmd in the repository root)' >&2
   echo '  --mermaid-profile decode|prefill --prompt TEXT|--prompt-file FILE' >&2
+  echo '  --mermaid-profile startup  one measured initialization; no prompt, warmup or inference' >&2
   echo '  --expert-prefill --mermaid-samples N --mermaid-warmup N' >&2
   echo '  --mermaid-hot-pct N --mermaid-warm-pct N --mermaid-hot-blocks N --mermaid-fusion-grf-limit N' >&2
   echo '  --mermaid-block-hot-pct N --mermaid-block-warm-pct N' >&2
@@ -13,8 +14,9 @@ usage() {
 }
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 model=${ZERO_GGUF:-$HOME/models/Inkling-2-Mini-UD-Q4_K_XL.gguf}
-output=$repo/mermaid.mmd
+output=
 capture=()
+profile_mode=
 while (($#)); do
   case $1 in
     --help|-h) usage 0 ;;
@@ -25,6 +27,7 @@ while (($#)); do
     --expert-prefill) capture+=("$1"); shift ;;
     --mermaid-profile|--prompt|--prompt-file|--mermaid-samples|--mermaid-warmup|--mermaid-hot-pct|--mermaid-warm-pct|--mermaid-block-hot-pct|--mermaid-block-warm-pct|--mermaid-hot-blocks|--mermaid-fusion-grf-limit)
       (($# >= 2)) && [[ -n $2 ]] || usage
+      [[ $1 != --mermaid-profile ]] || profile_mode=$2
       if [[ $1 == --prompt-file ]]; then
         capture+=("$1" "$(realpath -- "$2")")
       else
@@ -34,6 +37,11 @@ while (($#)); do
     *) echo "Unknown option: $1" >&2; usage ;;
   esac
 done
+if [[ -z $output ]]; then
+  name=${profile_mode:-static}
+  if [[ $profile_mode == prefill && " ${capture[*]} " == *' --expert-prefill '* ]]; then name=expert_prefill; fi
+  output=$repo/mermaid/$name.mmd
+fi
 [[ -f $model ]] || { echo "Model not found: $model" >&2; exit 1; }
 # Relative paths refer to the caller's directory; the export runs in the repository.
 model=$(realpath -- "$model")
@@ -56,6 +64,11 @@ cmake --build "$repo/build" --parallel --target megakernel_bench
 # graph to stdout, which the file already holds.
 (cd -- "$repo" && ./build/megakernel_bench --gguf "$model" --dump-mermaid "$output" "${capture[@]}" > /dev/null)
 
-grep -m1 -o '[0-9]* dispatches, [0-9]* vkCmdPipelineBarrier2 calls' "$output"
-printf 'max GRF=%s\n' "$(grep -o 'GRF=[0-9]*' "$output" | cut -d= -f2 | sort -n | tail -1)"
+if [[ $profile_mode == startup ]]; then
+  grep -m1 -o 'startup_wall_ms=[0-9.]*' "$output"
+  grep -m1 -o 'cumulative_allocated_bytes=[0-9]*' "$output"
+else
+  grep -m1 -o '[0-9]* dispatches, [0-9]* vkCmdPipelineBarrier2 calls' "$output"
+  printf 'max GRF=%s\n' "$(grep -o 'GRF=[0-9]*' "$output" | cut -d= -f2 | sort -n | tail -1)"
+fi
 printf 'Graph: %s\n' "$output"

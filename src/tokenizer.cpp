@@ -1,4 +1,5 @@
 #include "tokenizer.hpp"
+#include "startup_trace.hpp"
 
 #include "gguf.hpp"
 #include "tokenizer_pretokenize.hpp"
@@ -145,6 +146,7 @@ void merge_symbols(std::vector<Symbol>& symbols, FindRule find_rule) {
 } // namespace
 
 Result<Tokenizer> Tokenizer::create(const GgufFile& file) {
+  StartupScope startup("Build tokenizer and vocabulary");
   Tokenizer tokenizer;
   ZERO_CHECK(tokenizer.initialize(file));
   return tokenizer;

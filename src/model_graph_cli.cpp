@@ -21,6 +21,7 @@ Result<int> run_impl(int argc, char** argv) {
   if (model_path == destination_path)
     return failure("Mermaid destination must differ from the model file");
   const auto render = [&]() -> Result<std::string> {
+    if (options.mode == "startup") return capture_startup_mermaid(options);
     if (!options.mode.empty()) return capture_mermaid(options);
     ZERO_ASSIGN(file, GgufFile::open(model));
     ZERO_ASSIGN(config, ModelConfig::create(file));

@@ -1,4 +1,5 @@
 #include "model_gpu.hpp"
+#include "startup_trace.hpp"
 #include "specialization_ids.hpp"
 
 #include <cstring>
@@ -34,6 +35,7 @@ auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t posi
 
 Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c,
                                       uint32_t physical, uint32_t positions) {
+  StartupScope startup("Allocate KV and ShortConv state");
   if (physical >= c.attention.size() || !positions || c.taps < 2 || !c.hidden)
     return failure("invalid model state dimensions or physical layer");
   const auto& a = c.attention[physical];

@@ -1,4 +1,5 @@
 #include "vk_device.hpp"
+#include "startup_trace.hpp"
 #include <algorithm>
 #include <iostream>
 #include <string>
@@ -115,6 +116,7 @@ Result<bool> report_cooperative_matrix(VkInstance instance, VkPhysicalDevice phy
 }
 
 Result<VkDeviceContext> VkDeviceContext::create(bool report_capabilities) {
+  StartupScope startup("Initialize Vulkan instance, device and queue");
   VkDeviceContext context;
   ZERO_CHECK(context.initialize(report_capabilities));
   return context;

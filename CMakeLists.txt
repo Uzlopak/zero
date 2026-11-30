@@ -51,6 +51,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp src/dispatch_identity.cpp src/dispatch_analytics.cpp
   src/dispatch_analytics_mermaid.cpp src/spirv_geometry.cpp
   src/model_graph_capture.cpp src/model_graph_options.cpp src/model_graph_measure.cpp
+  src/startup_trace.cpp src/startup_trace_mermaid.cpp src/model_startup_capture.cpp
   src/dispatch_traffic.cpp src/dispatch_traffic_dense.cpp src/dispatch_traffic_attention.cpp src/dispatch_traffic_moe.cpp
   src/tokenizer.cpp src/tokenizer_pretokenize.cpp
   src/non_moe_gpu.cpp src/kernel_alias.cpp src/q8_codec.cpp src/block_reference.cpp
@@ -343,6 +344,9 @@ if(TARGET shaders)
   add_dependencies(model_fusion_bench shaders)
 endif()
 enable_testing()
+add_executable(startup_trace_test src/startup_trace_test.cpp)
+target_link_libraries(startup_trace_test PRIVATE zero_core)
+add_test(NAME startup_trace COMMAND startup_trace_test)
 add_executable(dispatch_analytics_test src/dispatch_analytics_test.cpp)
 target_link_libraries(dispatch_analytics_test PRIVATE zero_core)
 add_test(NAME dispatch_analytics COMMAND dispatch_analytics_test)

@@ -1,4 +1,5 @@
 #include "model_moe.hpp"
+#include "startup_trace.hpp"
 #include "model_moe_pack.hpp"
 #include "non_moe_gpu.hpp"
 #include "specialization_ids.hpp"
@@ -221,6 +222,9 @@ std::span<const uint32_t> ModelMoeScratch::down_direct_slots() const {
 Status ModelMoeWeights::Projection::upload(VkDeviceContext& ctx, std::span<const uint8_t> raw,
                                          uint32_t columns, size_t rows, uint32_t experts,
                                          bool q8, bool packed, bool gate) {
+  StartupScope startup(q8?(packed?"Repack Q8_0 experts to XMX":"Reorder Q8_0 expert scale pairs"):
+      (packed?"Repack NVFP4 experts to XMX":"Copy NVFP4 expert tensors"));
+  startup.add({.source_bytes=raw.size(),.prepared_bytes=raw.size()});
   const size_t row_bytes = size_t(columns / 64) * (q8 ? 68 : 36);
   const size_t range = ctx.properties().limits.maxStorageBufferRange;
   if (rows > range / row_bytes)
@@ -259,6 +263,7 @@ const Buffer& ModelMoeWeights::Projection::binding(size_t index) const {
 }
 
 Result<ModelMoeWeights> ModelMoeWeights::create(VkDeviceContext& ctx, ModelMoeSpec s, ModelMoeInputs inputs) {
+  StartupScope startup("Load MoE expert and router weights");
   ModelMoeWeights weights;
   ZERO_CHECK(weights.initialize(ctx,s,inputs));
   return weights;

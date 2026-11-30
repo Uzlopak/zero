@@ -3,5 +3,5 @@
 set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 exec "$script_dir/export_mermaid.sh" \
-  --output "$script_dir/../build/mermaid_prefill.mmd" \
+  --output "$script_dir/../mermaid/prefill.mmd" \
   --mermaid-profile prefill "$@"

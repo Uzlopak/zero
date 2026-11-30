@@ -1,4 +1,5 @@
 #include "gguf.hpp"
+#include "startup_trace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -296,6 +297,7 @@ GgufFile& GgufFile::operator=(GgufFile&& other) noexcept {
 size_t GgufFile::mapped_length() const { return map_length_; }
 
 Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
+  StartupScope loading("Open and index GGUF");
   GgufFile f;
   f.fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (f.fd_ < 0) return failure("cannot open GGUF: "+path,ErrorCode::io);
@@ -308,13 +310,18 @@ Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
   if (mapped > std::numeric_limits<size_t>::max())
     return failure("GGUF mapping exceeds addressable size",ErrorCode::unsupported);
   f.size_ = static_cast<size_t>(file_size);
+  loading.add({.files=1});
   f.map_length_ = static_cast<size_t>(mapped);
   const int flags = MAP_PRIVATE | (populate ? MAP_POPULATE : 0);
+  StartupScope mapping_phase(populate?"mmap GGUF / MAP_POPULATE":"mmap GGUF / lazy page faults");
   void* mapping = mmap(nullptr, f.map_length_, PROT_READ, flags, f.fd_, 0);
   if (mapping == MAP_FAILED) return failure("mmap GGUF failed",ErrorCode::io);
   f.mapping_ = mapping;
   madvise(mapping, f.map_length_, MADV_HUGEPAGE);
+  mapping_phase.add({.mapped_bytes=f.map_length_});
+  mapping_phase.finish();
 
+  StartupScope directory("Parse GGUF metadata and tensor directory");
   Reader r{{f.data(), f.size_}};
   ZERO_ASSIGN(magic,r.get<uint32_t>());
   if (magic != 0x46554747u) return failure("bad GGUF magic",ErrorCode::validation);

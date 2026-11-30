@@ -288,6 +288,7 @@ Use the separate entry points to build the engine and export each mode. Supply
 the same prompt and sample settings when comparing captures:
 
 ```bash
+./scripts/export_mermaid_startup.sh
 ./scripts/export_mermaid_decode.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
 ./scripts/export_mermaid_prefill.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
 ./scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
@@ -304,13 +305,26 @@ Decode measures one token after the prompt; prefill measures the complete
 prompt with the ordinary graph; expert prefill selects the packed expert path.
 Static export records decode geometry and compiler resources without submitting
 inference work and needs no prompt.
+Startup export measures one initialization: file mapping and page faults,
+tokenizer construction, expert repacking, coherent allocations, and pipeline/
+graph setup. It requires no prompt and runs no inference. Inclusive and self
+wall times are separate; virtual mapping bytes, cumulative Vulkan allocation
+bytes, and process peak RSS describe different memory quantities.
 
 | Script | Default output |
 | --- | --- |
-| `export_mermaid_decode.sh` | `build/mermaid_decode.mmd` |
-| `export_mermaid_prefill.sh` | `build/mermaid_prefill.mmd` |
-| `export_mermaid_expert_prefill.sh` | `build/mermaid_expert_prefill.mmd` |
-| `export_mermaid_static.sh` | `build/mermaid_static.mmd` |
+| `export_mermaid_startup.sh` | `mermaid/startup.mmd` |
+| `export_mermaid_decode.sh` | `mermaid/decode.mmd` |
+| `export_mermaid_prefill.sh` | `mermaid/prefill.mmd` |
+| `export_mermaid_expert_prefill.sh` | `mermaid/expert_prefill.mmd` |
+| `export_mermaid_static.sh` | `mermaid/static.mmd` |
+
+`./scripts/export_mermaid_all.sh` creates all five files sequentially using
+`prompts/qa200.txt` for inference captures. `--dry-run` prints its commands
+without loading the model; `--gguf`, `--prompt-file`, and `--output-dir` override
+the defaults. The destination directory is created automatically. Generation
+runs when explicitly invoked, keeping model loading and inference out of
+ordinary builds. Startup records one run and rejects prompt/sample/warmup flags.
 
 All paths above are relative to the repository root. Each script delegates to
 `scripts/export_mermaid.sh`, supplying the profile mode and expert flag where

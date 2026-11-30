@@ -10,6 +10,13 @@ int main() {
     return parse_model_graph_options(int(argv.size()),argv.data());
   };
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph"})),"static export requires inference");
+  test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","startup"})),
+      "startup export must not require a prompt or inference");
+  test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","startup",
+      "--expert-prefill"})),"expert-prefill startup topology rejected");
+  for (const char* flag : {"--prompt","--mermaid-samples","--mermaid-warmup"})
+    test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","startup",flag,"2"}),
+        "startup export accepted inference/replay options");
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","prefill",
                            "--expert-prefill","--prompt","fixed","--mermaid-samples","3"})),"valid profile rejected");
   for (const char* count : {"0","1","-1","NaN","101","2tail"})

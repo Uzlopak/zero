@@ -1,4 +1,5 @@
 #include "vk_buffer.hpp"
+#include "startup_trace.hpp"
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -14,6 +15,7 @@ constexpr auto kHostMemory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PRO
 }
 
 Result<Buffer> Buffer::create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage) {
+  StartupScope startup("Allocate coherent Vulkan buffer memory");
   if (!ctx.device() || !size || !usage) return failure("buffer requires an initialized device, nonzero size and usage");
   Buffer buffer;
   buffer.device_=ctx.device(); buffer.size_=size;
@@ -28,6 +30,7 @@ Result<Buffer> Buffer::create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferU
   ZERO_CHECK(check(vkAllocateMemory(buffer.device_,&allocation,nullptr,&buffer.memory_),"vkAllocateMemory"));
   ZERO_CHECK(check(vkBindBufferMemory(buffer.device_,buffer.buffer_,buffer.memory_,0),"vkBindBufferMemory"));
   ZERO_CHECK(check(vkMapMemory(buffer.device_,buffer.memory_,0,size,0,&buffer.mapped_),"vkMapMemory"));
+  startup.add({.buffer_bytes=size,.allocated_bytes=requirements.size,.allocations=1});
   return buffer;
 }
 Buffer::~Buffer() {

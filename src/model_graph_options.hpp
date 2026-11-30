@@ -10,4 +10,5 @@ struct ModelGraphOptions {
 };
 [[nodiscard]] Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv);
 [[nodiscard]] Result<std::string> capture_mermaid(const ModelGraphOptions&);
+[[nodiscard]] Result<std::string> capture_startup_mermaid(const ModelGraphOptions&);
 }

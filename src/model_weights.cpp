@@ -1,4 +1,5 @@
 #include "model_weights.hpp"
+#include "startup_trace.hpp"
 #include "q8_codec.hpp"
 
 #include <cmath>
@@ -30,6 +31,7 @@ Result<uint32_t> layer_value(const GgufMetadata& m, size_t i) {
 }
 
 Result<ModelConfig> ModelConfig::create(const GgufFile& file) {
+  StartupScope startup("Validate model configuration");
   ModelConfig config{};
   ZERO_CHECK(config.initialize(file));
   return config;
@@ -116,6 +118,7 @@ uint32_t ModelConfig::state_slots() const {
 }
 
 Result<ModelWeights> ModelWeights::create(VkDeviceContext& ctx, const GgufFile& file) {
+  StartupScope startup("Index borrowed model tensor views");
   ModelWeights weights(ctx,file);
   for (const auto& t : file.tensors()) {
     if (!weights.tensors_.emplace(t.name,&t).second)
@@ -153,6 +156,7 @@ Result<std::span<const float>> ModelWeights::f32(const std::string& name,
 
 Result<ModelMatrix> ModelWeights::upload_q8(std::span<const std::span<const uint8_t>> matrices,
                                     uint32_t k, uint32_t n) {
+  StartupScope startup("Split Q8_0 payload and FP16 scales");
   ZERO_ASSIGN(row_bytes, q8_row_bytes(k));
   ZERO_CHECK(require(n && row_bytes <= SIZE_MAX/n, "invalid Q8_0 matrix size"));
   size_t total = 0;
@@ -162,6 +166,7 @@ Result<ModelMatrix> ModelWeights::upload_q8(std::span<const std::span<const uint
     total += matrix.size();
   }
   ZERO_CHECK(require(total == row_bytes*n, "incomplete Q8_0 matrix payload"));
+  startup.add({.source_bytes=total,.prepared_bytes=uint64_t(k)*n+((uint64_t(k)*n/32+1)/2)*4});
   const size_t blocks = size_t(n) * (k / 32);
   // Keep both allocations local until success so an error releases them together.
   ZERO_ASSIGN(payload_buffer, kernel_buffer(ctx_,blocks * 32));
@@ -182,10 +187,12 @@ Result<ModelMatrix> ModelWeights::upload_q8(std::span<const std::span<const uint
 
 Result<ModelMatrix> ModelWeights::matrix(const std::string& name, uint32_t k, uint32_t n) {
   if (const auto it = loaded_.find(name); it != loaded_.end()) {
+    StartupScope cached("Reuse cached dense matrices"); cached.add({.cache_hits=1});
     ZERO_CHECK(require(it->second.k == k && it->second.n == n, "inconsistent tensor use " + name));
     return it->second;
   }
   ZERO_ASSIGN(t, tensor(name));
+  StartupScope startup(std::string("Prepare dense ")+gguf_type_name(t->type)+" matrices");
   ZERO_CHECK(require(k && n && ((t->shape.size() == 1 && t->shape[0] == k && n == 1) ||
           (t->shape.size() == 2 && t->shape[0] == k && t->shape[1] == n)), "invalid matrix " + name));
   const std::span<const uint8_t> bytes{file_.data() + t->byte_offset,t->byte_size};
@@ -203,6 +210,7 @@ Result<ModelMatrix> ModelWeights::matrix(const std::string& name, uint32_t k, ui
     ZERO_ASSIGN(buffer, kernel_buffer(ctx_,(bytes.size() + 3) & ~size_t(3)));
     std::memcpy(buffer.mapped(),bytes.data(),bytes.size());
     std::memset(buffer.data<uint8_t>() + bytes.size(),0,buffer.size() - bytes.size());
+    startup.add({.source_bytes=bytes.size(),.prepared_bytes=buffer.size()});
     buffers_.push_back(std::move(buffer));
     const auto& out = buffers_.back();
     w = {&out,&out,k,n,t->type};
@@ -213,6 +221,7 @@ Result<ModelMatrix> ModelWeights::matrix(const std::string& name, uint32_t k, ui
 Result<ModelMatrix> ModelWeights::qkv(const std::string& prefix, uint32_t k, uint32_t q, uint32_t kv) {
   ZERO_CHECK(require(k && q && kv && uint64_t(q)+2ull*kv <= UINT32_MAX, "invalid QKV dimensions"));
   if (const auto cached = loaded_.find(prefix + "qkv"); cached != loaded_.end()) {
+    StartupScope reused("Reuse cached QKV matrices"); reused.add({.cache_hits=1});
     ZERO_CHECK(require(cached->second.k == k && cached->second.n == q+2*kv,
                        "inconsistent QKV tensor use " + prefix));
     return cached->second;

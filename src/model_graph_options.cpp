@@ -38,12 +38,18 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
     } else return failure("unknown graph option: "+std::string(flag));
   }
   if (o.model.empty() || o.destination.empty()) return failure("--dump-mermaid requires --gguf FILE and an output path");
-  if (!o.mode.empty() && o.mode != "decode" && o.mode != "prefill") return failure("--mermaid-profile must be decode or prefill");
+  if (!o.mode.empty() && o.mode != "decode" && o.mode != "prefill" && o.mode != "startup")
+    return failure("--mermaid-profile must be decode, prefill or startup");
   if (!o.prompt.empty() && !o.prompt_file.empty()) return failure("choose --prompt or --prompt-file");
   if (o.mode.empty() && (o.expert_prefill || !o.prompt.empty() || !o.prompt_file.empty() || seen.contains("--mermaid-samples") || seen.contains("--mermaid-warmup")))
     return failure("capture options require --mermaid-profile decode|prefill");
-  if (o.expert_prefill && o.mode != "prefill") return failure("--expert-prefill requires --mermaid-profile prefill");
-  if (!o.mode.empty() && o.prompt.empty() && o.prompt_file.empty()) return failure("profiling requires --prompt TEXT or --prompt-file FILE");
+  if (o.expert_prefill && o.mode != "prefill" && o.mode != "startup")
+    return failure("--expert-prefill requires --mermaid-profile prefill or startup");
+  if (o.mode == "startup" && (!o.prompt.empty() || !o.prompt_file.empty() ||
+      seen.contains("--mermaid-samples") || seen.contains("--mermaid-warmup")))
+    return failure("startup captures one initialization without prompt, samples or warmup");
+  if (!o.mode.empty() && o.mode != "startup" && o.prompt.empty() && o.prompt_file.empty())
+    return failure("profiling requires --prompt TEXT or --prompt-file FILE");
   ZERO_CHECK(resolve_heat_policy(o.analytics,o.mode));
   return o;
 }

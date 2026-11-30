@@ -1,4 +1,5 @@
 #include "vk_pipeline.hpp"
+#include "startup_trace.hpp"
 #include "specialization_ids.hpp"
 #include "spirv_geometry.hpp"
 
@@ -33,6 +34,7 @@ std::unexpected<Error> fail(const char* what, VkResult result) {
 }
 
 Result<std::vector<uint32_t>> read_spirv(const std::string& path) {
+  StartupScope startup("Read SPIR-V files");
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file) return failure("cannot open SPIR-V module: " + path,ErrorCode::io);
   const std::streamoff bytes = file.tellg();
@@ -48,6 +50,7 @@ Result<std::vector<uint32_t>> read_spirv(const std::string& path) {
   if (!file) return failure("cannot read SPIR-V module: " + path,ErrorCode::io);
   if (code.front() != 0x07230203u)
     return failure("invalid SPIR-V module: " + path,ErrorCode::validation);
+  startup.add({.source_bytes=uint64_t(bytes),.files=1});
   return code;
 }
 
@@ -108,6 +111,7 @@ Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout lay
                                    std::optional<uint32_t> phase = std::nullopt,
                                    uint32_t requested = kLegacySubgroupSize,
                                    uint32_t local_size_x = 128u) {
+  StartupScope startup("Driver shader/pipeline creation");
   VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
   module_info.codeSize = code.size() * sizeof(uint32_t);
   module_info.pCode = code.data();
@@ -242,6 +246,7 @@ Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeli
 
 Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std::string& module,
                                                const PipelineSpec& spec) {
+  StartupScope startup("Create pipeline "+module);
   if (!spec.batch_m || !spec.hidden || !spec.intermediate || !spec.experts || !spec.storage_bindings)
     return failure("pipeline specialization dimensions and binding count must be nonzero");
   ZERO_ASSIGN(code,read_spirv(module));
@@ -276,6 +281,7 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   owner.layout_=layout;
   ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec,{},requested,local_size_x));
   owner.pipeline_=pipeline;
+  startup.add({.pipelines=1});
   owner.subgroup_size_=requested;
   // Validate reported executable widths before any caller can dispatch. An
   // unavailable query remains explicitly unavailable to the resource gates.
