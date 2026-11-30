@@ -38,10 +38,6 @@ class SamplingDistribution {
 [[nodiscard]] Result<int32_t> greedy_token(std::span<const float> logits, const ModelRunner&, size_t row = std::dynamic_extent);
 [[nodiscard]] Result<SamplingDistribution> nucleus(std::span<const float> logits, double top_p);
 [[nodiscard]] Result<int32_t> sample(std::span<const float> logits, std::optional<double> top_p, std::mt19937_64& rng);
-// Temperature divides logit differences before the nucleus. Zero is greedy.
-[[nodiscard]] Result<int32_t> sample_temperature(std::span<const float> logits, double temperature,
-                                                double top_p, std::mt19937_64& rng);
-
 // A proposal must be in the draft support. Acceptance returns nullopt.
 [[nodiscard]] Result<std::optional<int32_t>> reject_draft(int32_t proposal, const SamplingDistribution& target,
                                     const SamplingDistribution& draft, std::mt19937_64& rng);

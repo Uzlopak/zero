@@ -115,23 +115,6 @@ Result<int32_t> sample(std::span<const float> logits, std::optional<double> top_
   return distribution.draw(rng);
 }
 
-Result<int32_t> sample_temperature(std::span<const float> logits, double temperature,
-                                   double top_p, std::mt19937_64& rng) {
-  if (!std::isfinite(temperature) || temperature < 0)
-    return failure("temperature must be finite and non-negative");
-  if (!(top_p > 0 && top_p <= 1)) return failure("top-p must be in (0, 1]");
-  if (temperature == 0) return greedy_token(logits);
-  if (temperature == 1) return sample(logits, top_p, rng);
-  ZERO_ASSIGN(best, greedy_token(logits));
-  const double maximum = logits[best];
-  // Shifted scores are never positive, so a small temperature underflows to a
-  // masked score instead of overflowing.
-  std::vector<float> scaled(logits.size());
-  std::ranges::transform(logits, scaled.begin(),
-      [&](float score) { return float((double(score) - maximum) / temperature); });
-  return sample(scaled, top_p, rng);
-}
-
 Result<std::optional<int32_t>> reject_draft(int32_t proposal, const SamplingDistribution& target,
                                     const SamplingDistribution& draft, std::mt19937_64& rng) {
   const long double q = draft.mass(proposal);

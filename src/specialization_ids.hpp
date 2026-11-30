@@ -34,5 +34,8 @@
 #define INKLING_DOWN_EPILOGUE_MASK 65535
 #define INKLING_MOE_PACKED 0x40000000
 #define INKLING_MOE_FALLBACK 0x20000000
+// Token sampler: vocabulary tokens per workgroup and histogram bins per pass.
+#define INKLING_SAMPLE_CHUNK 4096
+#define INKLING_SAMPLE_BINS 64
 #endif
 

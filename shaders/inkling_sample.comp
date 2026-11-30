@@ -1,0 +1,219 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// These specialization IDs are shared with the host entries in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+
+// Temperature and top-p sampling over d = peak - logit, so every d >= 0 and
+// its FP32 bit pattern orders like its value. Mass is exp(-d / temperature).
+// Six histogram passes narrow the bit pattern of the largest kept d, 6 bits at a
+// time: the nucleus is every d below it plus enough of the lowest IDs at it.
+// The draw then walks that set in ID order. All sums use a fixed order.
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint VOCAB = 201024u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
+const uint INIT = 0u, HISTOGRAM = 1u, NARROW = 2u, MASS = 3u, CHOOSE = 4u, PICK = 5u;
+const uint CHUNK = INKLING_SAMPLE_CHUNK, BINS = INKLING_SAMPLE_BINS;
+const uint GROUPS = (VOCAB + CHUNK - 1u) / CHUNK;
+const uint INF_BITS = 0x7f800000u, FIRST_SHIFT = 25u;
+
+layout(std430, binding = 0) readonly buffer Logits { float logits[]; };
+// argmax is written by the preceding greedy merge. lo ends as the boundary d.
+layout(std430, binding = 1) buffer State {
+    int argmax;
+    float peak;
+    uint lo, shift;
+    float below, cutoff;
+    uint chosen, quota;
+    float residual;
+} state;
+// Histogram: GROUPS x BINS masses. Mass: (inside mass, tie count) per group.
+layout(std430, binding = 2) buffer Partials { float partial[]; };
+// Mirrors SampleParams in model_sampler.hpp.
+layout(std430, binding = 3) readonly buffer Params {
+    float inverse_temperature, top_p, draw;
+};
+layout(std430, binding = 4) writeonly buffer Result { int result[]; };
+
+shared float bins[MODE == HISTOGRAM ? 128u * BINS : 1u];
+shared float bin_total[BINS];
+shared float group_inside[8];
+shared uint group_ties[8];
+shared uint distances[MODE == PICK ? CHUNK : 1u];
+
+uint distance_bits(uint id) {
+    // A masked logit (-Inf) gives d = +Inf, which no pass counts.
+    return floatBitsToUint(state.peak - logits[id]);
+}
+float mass(uint bits) { return exp(-uintBitsToFloat(bits) * inverse_temperature); }
+bool keep_all() { return top_p >= 1.0; }
+
+void initialize() {
+    if (gl_LocalInvocationIndex != 0u) return;
+    state.peak = state.argmax < 0 ? 0.0 : logits[state.argmax];
+    state.lo = 0u;
+    state.shift = FIRST_SHIFT;
+    state.below = 0.0;
+    state.cutoff = 0.0;
+}
+
+void histogram() {
+    uint lane = gl_LocalInvocationIndex, group = gl_WorkGroupID.x;
+    [[dont_unroll]] for (uint b = 0u; b < BINS; ++b) bins[lane * BINS + b] = 0.0;
+    uint first = group * CHUNK, end = min(first + CHUNK, VOCAB);
+    uint lo = state.lo, shift = state.shift;
+    // Each lane owns one private histogram row, so no addition races.
+    [[dont_unroll]] for (uint id = first + lane; id < end; id += gl_WorkGroupSize.x) {
+        uint bits = distance_bits(id);
+        if (bits >= INF_BITS || bits < lo) continue;
+        uint bin = (bits - lo) >> shift;
+        if (bin < BINS) bins[lane * BINS + bin] += mass(bits);
+    }
+    barrier();
+    if (lane >= BINS) return;
+    float sum = 0.0;
+    [[dont_unroll]] for (uint row = 0u; row < gl_WorkGroupSize.x; ++row) sum += bins[row * BINS + lane];
+    partial[group * BINS + lane] = sum;
+}
+
+void narrow() {
+    uint lane = gl_LocalInvocationIndex;
+    if (lane < BINS) {
+        float sum = 0.0;
+        [[dont_unroll]] for (uint g = 0u; g < GROUPS; ++g) sum += partial[g * BINS + lane];
+        bin_total[lane] = sum;
+    }
+    barrier();
+    if (lane != 0u) return;
+    uint shift = state.shift;
+    if (shift == FIRST_SHIFT) {
+        float total = 0.0;
+        for (uint b = 0u; b < BINS; ++b) total += bin_total[b];
+        state.cutoff = top_p * total;
+    }
+    // First bin whose cumulative mass reaches the cutoff. Rounding between
+    // passes may leave it just short: then the last occupied bin holds it.
+    float cumulative = state.below, before_last = state.below;
+    uint chosen = 0u, last = 0u;
+    bool found = false;
+    for (uint b = 0u; b < BINS && !found; ++b) {
+        if (!(bin_total[b] > 0.0)) continue;
+        last = b;
+        before_last = cumulative;
+        if (cumulative + bin_total[b] >= state.cutoff) {
+            chosen = b;
+            found = true;
+        }
+        cumulative += bin_total[b];
+    }
+    state.below = before_last;
+    state.lo += (found ? chosen : last) << shift;
+    state.shift = shift >= 6u ? shift - 6u : 0u;
+}
+
+// Tokens strictly inside the nucleus and tokens tied at its boundary.
+void kept_mass() {
+    uint lane = gl_LocalInvocationIndex, group = gl_WorkGroupID.x;
+    uint first = group * CHUNK, end = min(first + CHUNK, VOCAB);
+    uint boundary = keep_all() ? INF_BITS : state.lo;
+    float inside = 0.0;
+    uint ties = 0u;
+    [[dont_unroll]] for (uint id = first + lane; id < end; id += gl_WorkGroupSize.x) {
+        uint bits = distance_bits(id);
+        if (bits < boundary) inside += mass(bits);
+        else if (bits == boundary && bits < INF_BITS) ++ties;
+    }
+    inside = subgroupAdd(inside);
+    ties = subgroupAdd(ties);
+    if (subgroupElect()) {
+        group_inside[gl_SubgroupID] = inside;
+        group_ties[gl_SubgroupID] = ties;
+    }
+    barrier();
+    if (lane != 0u) return;
+    inside = 0.0;
+    ties = 0u;
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) {
+        inside += group_inside[s];
+        ties += group_ties[s];
+    }
+    partial[2u * group] = inside;
+    partial[2u * group + 1u] = uintBitsToFloat(ties);
+}
+
+void choose_group() {
+    if (gl_LocalInvocationIndex != 0u) return;
+    uint ties = 0u;
+    for (uint g = 0u; g < GROUPS; ++g) ties += floatBitsToUint(partial[2u * g + 1u]);
+    // Like the CPU nucleus, keep boundary ties only until the cutoff is reached.
+    float tie_mass = ties == 0u ? 0.0 : mass(state.lo);
+    uint quota = 0u;
+    if (tie_mass > 0.0)
+        quota = uint(clamp(ceil((state.cutoff - state.below) / tie_mass), 1.0, float(ties)));
+    float total = 0.0;
+    uint remaining = quota;
+    for (uint g = 0u; g < GROUPS; ++g) {
+        uint take = min(floatBitsToUint(partial[2u * g + 1u]), remaining);
+        total += partial[2u * g] + float(take) * tie_mass;
+        remaining -= take;
+    }
+    float target = draw * total, cumulative = 0.0, before = 0.0;
+    remaining = quota;
+    uint chosen = 0u, chosen_quota = quota;
+    for (uint g = 0u; g < GROUPS; ++g) {
+        uint take = min(floatBitsToUint(partial[2u * g + 1u]), remaining);
+        float amount = partial[2u * g] + float(take) * tie_mass;
+        if (amount > 0.0) {
+            chosen = g;
+            chosen_quota = remaining;
+            before = cumulative;
+            if (target < cumulative + amount) break;
+            cumulative += amount;
+        }
+        remaining -= take;
+    }
+    state.chosen = chosen;
+    state.quota = chosen_quota;
+    state.residual = target - before;
+}
+
+void pick_token() {
+    uint lane = gl_LocalInvocationIndex;
+    if (state.argmax < 0) {
+        if (lane == 0u) result[0] = -1;
+        return;
+    }
+    uint first = state.chosen * CHUNK;
+    [[dont_unroll]] for (uint i = lane; i < CHUNK; i += gl_WorkGroupSize.x)
+        distances[i] = first + i < VOCAB ? distance_bits(first + i) : INF_BITS;
+    barrier();
+    if (lane != 0u) return;
+    uint boundary = keep_all() ? INF_BITS : state.lo, quota = state.quota;
+    float residual = state.residual;
+    int token = state.argmax;
+    for (uint i = 0u; i < CHUNK; ++i) {
+        uint bits = distances[i];
+        bool tie = bits == boundary && bits < INF_BITS && quota != 0u;
+        if (tie) --quota;
+        else if (bits >= boundary) continue;
+        float amount = mass(bits);
+        if (!(amount > 0.0)) continue;
+        // A draw rounded past the total ends on the last kept token.
+        token = int(first + i);
+        if (residual < amount) break;
+        residual -= amount;
+    }
+    result[0] = token;
+}
+
+void main() {
+    if (MODE == INIT) initialize();
+    else if (MODE == HISTOGRAM) histogram();
+    else if (MODE == NARROW) narrow();
+    else if (MODE == MASS) kept_mass();
+    else if (MODE == CHOOSE) choose_group();
+    else if (MODE == PICK) pick_token();
+}

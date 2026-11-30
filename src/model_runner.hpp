@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -28,6 +29,13 @@ struct ModelProfile {
 
 bool profile_timestamps_sane(const ModelProfile&);
 
+// Draws each requested token on the GPU from the temperature-scaled nucleus.
+// The seed fixes the sequence of draws, and reset() restarts it.
+struct ModelSampling {
+  double temperature, top_p;
+  uint32_t seed;
+};
+
 // One autoregressive sequence. Returned logits borrow the runner until the
 // next forward call. A prefill call can update state without evaluating logits.
 // Invalid inputs leave cursors intact. A failed execution faults this runner:
@@ -38,7 +46,8 @@ class ModelRunner {
   enum class DraftRouting { top_two, full };
   [[nodiscard]] static Result<ModelRunner> create(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled,
               uint32_t verification_width = INKLING_PREFILL_BATCH, DraftRouting = DraftRouting::top_two,
-              uint32_t greedy_vocab = 0, bool expert_prefill = false);
+              uint32_t greedy_vocab = 0, bool expert_prefill = false,
+              std::optional<ModelSampling> = {});
   ~ModelRunner();
   ModelRunner(ModelRunner&&) noexcept;
   ModelRunner& operator=(ModelRunner&&) noexcept;
@@ -62,7 +71,8 @@ class ModelRunner {
   size_t logits_stride() const;
   uint32_t verification_width() const;
   uint32_t draft_top_k() const;
-  // Returns the active selection rows when this vocabulary was recorded.
+  // Returns the active selection rows when this vocabulary was recorded: the
+  // argmax tokens, or the drawn token when sampling.
   std::span<const int32_t> greedy_tokens(size_t vocab) const;
   // Runs after submission and before the fence wait. The callback must not
   // access runner buffers or submit work to the queue.

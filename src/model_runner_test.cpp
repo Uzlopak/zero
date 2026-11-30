@@ -4,6 +4,7 @@
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
 #include "model_chat.hpp"
+#include "model_sampler_reference.hpp"
 #include "dispatch_graph.hpp"
 
 #include "block_reference.hpp"
@@ -812,9 +813,59 @@ void check_reset_clears_speculation() {
   test_require(!runner.reset(), "reset revived a faulted runner");
 }
 
+// The runner's GPU draw must equal the CPU reference on its own logits, feed the
+// next embedding, and restart its random sequence on reset().
+void check_gpu_sampling() {
+  const auto file = open_fixture(32);
+  using Runner = ModelRunner;
+  constexpr ModelSampling settings{0.8, 0.9, 5};
+  const auto make = [&](std::optional<ModelSampling> sampling, uint32_t greedy) {
+    return Runner::create(file, 32, Runner::Speculation::disabled, INKLING_PREFILL_BATCH,
+                          Runner::DraftRouting::top_two, greedy, false, sampling);
+  };
+  test_require(!make(settings, 0) && !make(ModelSampling{0, 0.9, 1}, unpadded_vocab) &&
+               !make(ModelSampling{0.7, 0, 1}, unpadded_vocab), "invalid runner sampling accepted");
+  auto runner = test_value(make(settings, unpadded_vocab));
+  auto plain = test_value(make({}, 0));
+  const auto converse_sampled = [&] {
+    std::mt19937_64 rng(settings.seed);
+    std::vector<uint32_t> drawn;
+    const auto check = [&](Floats logits, Floats unsampled) {
+      test_require(same_bits(logits, unsampled), "sampling changed the logits");
+      const double uniform = double(rng() >> 11) * 0x1.0p-53;
+      const auto expected = reference_draw(reference_probabilities(
+          logits.first(unpadded_vocab), settings.temperature, settings.top_p), uniform);
+      const auto selected = runner.greedy_tokens(unpadded_vocab);
+      test_require(selected.size() == 1 && selected[0] == expected,
+                   "GPU draw " + std::to_string(drawn.size()) + " differs from the CPU reference");
+      drawn.push_back(uint32_t(selected[0]));
+    };
+    // A full chunk plus a remainder covers the prompt and decode graphs.
+    const std::array<uint32_t, 11> prompt{7, 13, 4, 19, 2, 23, 7, 28, 16, 9, 25};
+    const auto first = test_value(runner.prefill(std::span(prompt).first(10)));
+    check(first, test_value(plain.prefill(std::span(prompt).first(10))));
+    const auto second = test_value(runner.prefill(std::span(prompt).last(1)));
+    check(second, test_value(plain.forward(prompt.back())));
+    for (int i = 0; i < 10; ++i) {
+      const auto token = drawn.back();
+      const auto logits = test_value(runner.forward(token));
+      check(logits, test_value(plain.forward(token)));
+    }
+    return drawn;
+  };
+  const auto drawn = converse_sampled();
+  test_require(std::ranges::adjacent_find(drawn, std::ranges::not_equal_to{}) != drawn.end(),
+               "sampled sequence never varied");
+  test_ok(runner.reset());
+  test_ok(plain.reset());
+  test_require(converse_sampled() == drawn, "reset did not restart the draw sequence");
+  std::cout << "PASS model_runner GPU sampling matches the CPU reference draws=" << drawn.size() << '\n';
+}
+
 }  // namespace
 
 bool run_model_multi_turn_tests() {
+  check_gpu_sampling();
   check_multi_turn_state();
   check_chat_limits();
   check_reset_clears_speculation();

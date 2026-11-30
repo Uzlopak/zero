@@ -3,14 +3,12 @@
 #include "gguf.hpp"
 #include "model_cli.hpp"
 #include "model_runner.hpp"
-#include "model_sampling.hpp"
 #include "model_weights.hpp"
 #include "tokenizer.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <random>
 #include <unistd.h>
 
 namespace zero {
@@ -70,16 +68,21 @@ Status chat(const ChatOptions& options) {
   // The conversation fits one sliding attention window.
   const auto context = std::min(config.window, config.context);
   std::cerr << "loading " << options.gguf << std::endl;
-  ZERO_ASSIGN(runner, ModelRunner::create(file, context));
-  std::mt19937_64 rng(options.seed);
+  // The GPU selects every token: argmax at zero temperature, a draw otherwise.
+  const auto vocab = uint32_t(tokenizer.size());
+  std::optional<ModelSampling> sampling;
+  if (options.temperature > 0)
+    sampling = ModelSampling{options.temperature, options.top_p, options.seed};
+  ZERO_ASSIGN(runner, ModelRunner::create(file, context, ModelRunner::Speculation::disabled,
+      INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, vocab, false, sampling));
   ChatTurns turns(runner, context, {uint32_t(format.end_id()), uint32_t(format.stop_id()),
       [&](int32_t id) { return format.is_stop(id); },
-      [&](std::span<const float> logits) -> Result<int32_t> {
-        // The checkpoint pads the LM head beyond the tokenizer's vocabulary.
-        if (logits.size() < tokenizer.size())
-          return failure("LM head is smaller than the vocabulary", ErrorCode::validation);
-        return model_cli_detail::sample_temperature(logits.first(tokenizer.size()),
-                                                    options.temperature, options.top_p, rng);
+      [&](std::span<const float>) -> Result<int32_t> {
+        // Read back one token ID; the logits stay on the GPU.
+        const auto selected = runner.greedy_tokens(vocab);
+        if (selected.empty() || selected.back() < 0)
+          return failure("the GPU selected no token", ErrorCode::validation);
+        return selected.back();
       }});
   const ChatBackend backend{
       [&](std::string_view user, const ChatStream& stream) -> Result<ChatReply> {
@@ -93,11 +96,7 @@ Status chat(const ChatOptions& options) {
         ZERO_CHECK(stream(rest));
         return ChatReply{stats, runner.position(), context};
       },
-      [&]() -> Status {
-        ZERO_CHECK(turns.reset());
-        rng.seed(options.seed);
-        return {};
-      }};
+      [&]() { return turns.reset(); }};
   std::cerr << "chat ready (context " << context << "). /reset clears the history; "
                "/exit, /quit or Ctrl+D leave." << std::endl;
   return run_chat_loop(std::cin, std::cout, std::cerr,
