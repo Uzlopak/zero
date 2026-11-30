@@ -152,6 +152,31 @@ Result<std::vector<int32_t>> InklingChat::begin_answer(std::string_view user_tex
   return ids;
 }
 
+Result<std::vector<int32_t>> InklingChat::turn(std::string_view user_text,
+    std::optional<std::string_view> system, bool first) {
+  std::vector<int32_t> ids;
+  if (first) {
+    // The template renders system messages ahead of the effort preamble.
+    if (system) {
+      ZERO_ASSIGN(system_tokens, tokenizer_.encode(*system));
+      ids = {system_, text_};
+      ids.insert(ids.end(), system_tokens.begin(), system_tokens.end());
+      ids.push_back(end_);
+    }
+    ZERO_ASSIGN(opening, prompt(user_text));
+    ids.insert(ids.end(), opening.begin(), opening.end());
+  } else {
+    ZERO_ASSIGN(user_tokens, tokenizer_.encode(user_text));
+    ids = {user_, text_};
+    ids.insert(ids.end(), user_tokens.begin(), user_tokens.end());
+    ids.push_back(end_);
+  }
+  ids.insert(ids.end(), {model_, text_});
+  content_ = Content::text;
+  pending_utf8_.clear();
+  return ids;
+}
+
 bool InklingChat::is_stop(int32_t token) const {
   return token == stop_ || token == tokenizer_.eos_id() || token == tokenizer_.eot_id();
 }

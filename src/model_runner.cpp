@@ -4,6 +4,7 @@
 #include "specialization_ids.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <optional>
 
 namespace zero {
@@ -542,6 +543,35 @@ Status ModelRunner::rewind(uint32_t position) {
     return failure("Target rewind is outside the tentative batch");
   impl_->rewind_target(position);
   return {};
+}
+
+Status ModelRunner::reset() {
+  ZERO_CHECK(impl_->healthy());
+  // Submissions are synchronous, so no GPU work reads these mapped rings now.
+  // ModelState::position holds fixed attention parameters and stays.
+  for (auto* bank : {&impl_->states, &impl_->draft_states})
+    for (auto& state : *bank)
+      for (const Buffer* ring : {&state.keys, &state.values, &state.convolution[0], &state.convolution[1],
+                                 &state.convolution[2], &state.convolution[3]})
+        std::memset(ring->mapped(), 0, ring->size());
+  impl_->past = impl_->draft_past = impl_->draft_rewind_floor = 0;
+  impl_->target_greedy_row = impl_->draft_greedy_row = 0;
+  impl_->target_rewind_floor.reset();
+  impl_->greedy_count = 0;
+  impl_->submitted = nullptr;
+  impl_->routed = 0;
+  return {};
+}
+
+bool ModelRunner::state_clear() const {
+  for (const auto* bank : {&impl_->states, &impl_->draft_states})
+    for (const auto& state : *bank)
+      for (const Buffer* ring : {&state.keys, &state.values, &state.convolution[0], &state.convolution[1],
+                                 &state.convolution[2], &state.convolution[3]}) {
+        const std::span words(ring->data<uint32_t>(), ring->size() / sizeof(uint32_t));
+        if (std::ranges::any_of(words, [](uint32_t word) { return word != 0; })) return false;
+      }
+  return true;
 }
 
 Status ModelRunner::rewind_draft(uint32_t position) {

@@ -131,6 +131,34 @@ void test_chat() {
   check(!InklingChat::create(unsupported, unsupported_tokenizer), "unsupported template was accepted");
 }
 
+void test_turns() {
+  const auto file = fixture();
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  auto chat = test_value(InklingChat::create(file, tokenizer));
+  check(chat.end_id() == end && chat.stop_id() == stop, "chat exposes its closing controls");
+  auto history = test_value(chat.turn("Hallo", "Sei kurz.", true));
+  check(test_value(chat.push('H')) == "H", "a new turn streams its answer text");
+  history.insert(history.end(), {'H', 'i', end, stop});
+  check(test_value(chat.push(0xc3)).empty(), "split scalar is held");
+  // A follow-up repeats neither the system text nor the effort preamble.
+  const auto next = test_value(chat.turn("Und <|end_message|>?", "Sei kurz.", false));
+  check(test_value(chat.push('J')) == "J", "a new turn drops an unfinished scalar");
+  history.insert(history.end(), next.begin(), next.end());
+  Ids expected{system, text};
+  const auto bytes = [&](std::string_view value) {
+    for (unsigned char byte : value) expected.push_back(byte);
+  };
+  const auto controls = [&](std::initializer_list<int32_t> ids) { expected.insert(expected.end(), ids); };
+  bytes("Sei kurz."); controls({end, system, text}); bytes("Thinking effort level: 0");
+  controls({end, user, text}); bytes("Hallo"); controls({end, model, text}); bytes("Hi");
+  controls({end, stop, user, text}); bytes("Und <|end_message|>?"); controls({end, model, text});
+  check(history == expected, "multi-turn history follows the template with literal user controls");
+  const auto bare = test_value(chat.turn("Hallo", std::nullopt, true));
+  auto single = test_value(chat.prompt("Hallo"));
+  single.insert(single.end(), {model, text});
+  check(bare == single, "a first turn without system text matches the single-shot answer prompt");
+}
+
 void test_stream() {
   const auto file = fixture();
   const auto tokenizer = test_value(Tokenizer::create(file));
@@ -177,6 +205,7 @@ void test_sampling() {
 bool run_model_cli_tests() {
   test_chat();
   test_stream();
+  test_turns();
   test_sampling();
   return true;
 }

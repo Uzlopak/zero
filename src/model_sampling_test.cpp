@@ -103,9 +103,35 @@ void test_rejection_distribution() {
           "speculative output frequencies differ from the target distribution");
   }
 }
+void test_temperature() {
+  const std::array logits{2.0f, 1.0f, masked, 0.0f};
+  std::mt19937_64 rng(11), untouched(11);
+  check(test_value(sample_temperature(logits, 0.0, 0.9, rng)) == 0 && rng == untouched,
+        "zero temperature is greedy and draws nothing");
+  std::mt19937_64 unit(11), direct(11), cold(11);
+  std::array<size_t, 4> warm{}, hot{};
+  for (int i = 0; i < 4000; ++i) {
+    check(test_value(sample_temperature(logits, 1.0, 0.9, unit)) == test_value(sample(logits, 0.9, direct)),
+          "unit temperature keeps the nucleus draws");
+    check(test_value(sample_temperature(logits, 1e-30, 1.0, cold)) == 0, "a tiny temperature keeps the top token");
+    ++warm[test_value(sample_temperature(logits, 0.5, 1.0, rng))];
+    ++hot[test_value(sample_temperature(logits, 4.0, 1.0, rng))];
+  }
+  // exp(-2) : exp(-4) at T=0.5 and exp(-0.25) : exp(-0.5) at T=4.
+  check(std::abs(double(warm[0]) / 4000 - 0.867) < 0.02 && std::abs(double(hot[0]) / 4000 - 0.420) < 0.025 &&
+        warm[2] == 0 && hot[2] == 0, "temperature reshapes the distribution and keeps masked tokens out");
+  for (const auto& [temperature, top_p] : {std::pair{-1.0, 0.9}, std::pair{double(masked), 0.9},
+       std::pair{std::numeric_limits<double>::quiet_NaN(), 0.9}, std::pair{0.7, 0.0}, std::pair{0.0, 1.5}}) {
+    const auto result = sample_temperature(logits, temperature, top_p, rng);
+    check(!result && result.error().code == ErrorCode::invalid_argument, "invalid sampling settings accepted");
+  }
+  const auto bad = sample_temperature(std::array{0.0f, std::numeric_limits<float>::quiet_NaN()}, 0.7, 0.9, rng);
+  check(!bad && bad.error().code == ErrorCode::validation, "invalid logits accepted");
+}
 } // namespace
 
 bool run_model_sampling_tests() {
+  test_temperature();
   test_baseline_sampling();
   test_nucleus_support();
   test_acceptance_and_rejection();

@@ -1,0 +1,119 @@
+#include "model_chat.hpp"
+
+#include "gguf.hpp"
+#include "model_cli.hpp"
+#include "model_runner.hpp"
+#include "model_sampling.hpp"
+#include "model_weights.hpp"
+#include "tokenizer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <random>
+#include <unistd.h>
+
+namespace zero {
+Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
+  bool chat = false;
+  std::optional<std::string_view> file, system, temperature, top_p, seed, limit;
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view flag = argv[i];
+    if (flag == "--chat") {
+      if (chat) return failure("duplicate --chat");
+      chat = true;
+      continue;
+    }
+    auto* value = flag == "--gguf" ? &file : flag == "--system" ? &system :
+                  flag == "--temp" ? &temperature : flag == "--top-p" ? &top_p :
+                  flag == "--seed" ? &seed : flag == "--max-tokens" ? &limit : nullptr;
+    if (!value) return failure("unknown chat option " + std::string(flag));
+    if (value->has_value() || i == argc - 1)
+      return failure("duplicate option or missing value for " + std::string(flag));
+    *value = argv[++i];
+  }
+  if (!chat || !file || file->empty())
+    return failure("usage: megakernel_bench --chat --gguf FILE [--system TEXT] [--temp T] "
+                   "[--top-p P] [--seed N] [--max-tokens N]");
+  ChatOptions options;
+  options.gguf = *file;
+  if (system) options.system = *system;
+  if (temperature) {
+    ZERO_ASSIGN(parsed, parse_number<double>(*temperature, "--temp"));
+    options.temperature = parsed;
+  }
+  if (!std::isfinite(options.temperature) || options.temperature < 0)
+    return failure("--temp must be finite and non-negative");
+  if (top_p) {
+    ZERO_ASSIGN(parsed, parse_number<double>(*top_p, "--top-p"));
+    options.top_p = parsed;
+  }
+  if (!(options.top_p > 0 && options.top_p <= 1)) return failure("--top-p must be in (0, 1]");
+  if (seed) {
+    ZERO_ASSIGN(parsed, parse_number<uint32_t>(*seed, "--seed"));
+    options.seed = parsed;
+  }
+  if (limit) {
+    ZERO_ASSIGN(parsed, parse_number<uint32_t>(*limit, "--max-tokens"));
+    options.max_tokens = parsed;
+  }
+  if (!options.max_tokens) return failure("--max-tokens must be positive");
+  return options;
+}
+
+namespace {
+Status chat(const ChatOptions& options) {
+  ZERO_ASSIGN(file, GgufFile::open(options.gguf));
+  ZERO_ASSIGN(tokenizer, Tokenizer::create(file));
+  ZERO_ASSIGN(format, model_cli_detail::InklingChat::create(file, tokenizer));
+  ZERO_ASSIGN(config, ModelConfig::create(file));
+  // The conversation fits one sliding attention window.
+  const auto context = std::min(config.window, config.context);
+  std::cerr << "loading " << options.gguf << std::endl;
+  ZERO_ASSIGN(runner, ModelRunner::create(file, context));
+  std::mt19937_64 rng(options.seed);
+  ChatTurns turns(runner, context, {uint32_t(format.end_id()), uint32_t(format.stop_id()),
+      [&](int32_t id) { return format.is_stop(id); },
+      [&](std::span<const float> logits) -> Result<int32_t> {
+        // The checkpoint pads the LM head beyond the tokenizer's vocabulary.
+        if (logits.size() < tokenizer.size())
+          return failure("LM head is smaller than the vocabulary", ErrorCode::validation);
+        return model_cli_detail::sample_temperature(logits.first(tokenizer.size()),
+                                                    options.temperature, options.top_p, rng);
+      }});
+  const ChatBackend backend{
+      [&](std::string_view user, const ChatStream& stream) -> Result<ChatReply> {
+        ZERO_ASSIGN(ids, format.turn(user, options.system, turns.empty()));
+        const std::vector<uint32_t> message(ids.begin(), ids.end());
+        ZERO_ASSIGN(stats, turns.run(message, options.max_tokens, [&](int32_t token) -> Status {
+          ZERO_ASSIGN(piece, format.push(token));
+          return stream(piece);
+        }));
+        ZERO_ASSIGN(rest, format.finish());
+        ZERO_CHECK(stream(rest));
+        return ChatReply{stats, runner.position(), context};
+      },
+      [&]() -> Status {
+        ZERO_CHECK(turns.reset());
+        rng.seed(options.seed);
+        return {};
+      }};
+  std::cerr << "chat ready (context " << context << "). /reset clears the history; "
+               "/exit, /quit or Ctrl+D leave." << std::endl;
+  return run_chat_loop(std::cin, std::cout, std::cerr,
+                       {isatty(STDIN_FILENO) != 0, isatty(STDERR_FILENO) != 0}, backend);
+}
+}
+
+int run_model_chat_cli(int argc, char** argv) {
+  const auto options = parse_chat_options(argc, argv);
+  if (!options) {
+    std::cerr << "chat: " << options.error().message << '\n';
+    return 2;
+  }
+  const auto status = chat(*options);
+  if (status) return 0;
+  std::cerr << "chat: " << status.error().message << '\n';
+  return 1;
+}
+}

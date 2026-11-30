@@ -54,6 +54,11 @@ class ModelRunner {
   [[nodiscard]] Result<std::span<const float>> verify(std::span<const uint32_t> tokens);
   [[nodiscard]] Status rewind(uint32_t position);
   [[nodiscard]] Status rewind_draft(uint32_t position);
+  // Starts a new sequence on the loaded weights: zeroes every retained KV and
+  // ShortConv ring and clears all cursors. A faulted runner stays faulted.
+  [[nodiscard]] Status reset();
+  // True while every retained KV and ShortConv ring holds only zero bits.
+  bool state_clear() const;
   size_t logits_stride() const;
   uint32_t verification_width() const;
   uint32_t draft_top_k() const;
@@ -79,4 +84,5 @@ class ModelRunner {
 
 bool run_model_runner_tests();
 bool run_model_speculative_tests();
+bool run_model_multi_turn_tests();
 }

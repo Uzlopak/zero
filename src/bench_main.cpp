@@ -1,3 +1,4 @@
+#include "model_chat.hpp"
 #include "model_cli.hpp"
 #include "non_moe_gpu.hpp"
 #include "gguf.hpp"
@@ -112,6 +113,10 @@ Result<int> run_impl(int argc, char** argv) {
           return std::string_view(arg) == "--dump-mermaid";
         }))
       return zero::run_model_graph_cli(argc, argv);
+    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
+          return std::string_view(arg) == "--chat";
+        }))
+      return zero::run_model_chat_cli(argc, argv);
     if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
           return std::string_view(arg) == "--prompt";
         }))

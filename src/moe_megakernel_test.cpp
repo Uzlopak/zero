@@ -1,5 +1,6 @@
 #include "model_runner.hpp"
 #include "model_cli.hpp"
+#include "model_chat.hpp"
 #include "model_ngram.hpp"
 #include "model_sampling.hpp"
 #include "non_moe_gpu.hpp"
@@ -292,6 +293,8 @@ Result<int> run_impl(int argc, char** argv) {
     if (gate == "model_ngram") return zero::run_model_ngram_tests() ? 0 : 1;
     if (gate == "inkling_moe") return zero::run_model_moe_tests() ? 0 : 1;
     if (gate == "model_cli") return zero::run_model_cli_tests() ? 0 : 1;
+    if (gate == "model_chat") return zero::run_model_chat_tests() ? 0 : 1;
+    if (gate == "model_multi_turn") return zero::run_model_multi_turn_tests() ? 0 : 1;
     if (gate == "non_moe") return zero::run_non_moe_tests() ? 0 : 1;
     if (gate == "q4k_decode") return zero::q4k_codec_tests() ? 0 : 1;
     if (gate == "nvfp4_decode") return zero::nvfp4_codec_tests() && zero::nvfp4_gpu_tests() ? 0 : 1;
