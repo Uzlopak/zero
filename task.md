@@ -1744,3 +1744,20 @@ ffn-comparison.mmd summarizes the selected change; candidate-decode.mmd
 and comparison.mmd retain the rejected fusion experiment. The repository-root
 prefill diagram is unchanged. Source identity dirty:c49946965a8f and its
 snapshot precede these appended validation notes.
+
+## Mermaid export entry points
+
+Provide separate Bash entry points for decode, ordinary prefill, packed expert
+prefill and static decode export. Delegate to scripts/export_mermaid.sh so
+model loading, build setup, validation and capture semantics stay shared.
+Give each mode its own default output under build/ and forward explicit
+model/prompt/output/sample/heat options. Document commands, output paths,
+fixed-context decode versus full-prompt prefill, and sequential GPU use in
+mermaid-analytics.md. These exports retain instrumented timing semantics;
+normal throughput/regression benchmarks remain separate. Verify Bash syntax,
+help and preflight failure propagation without starting GPU captures.
+
+All four scripts pass Bash syntax, help, missing-model failure propagation
+and argument-forwarding checks, including prompts and paths containing
+spaces. These checks use a temporary CPU-only backend; no GPU benchmarks
+or profiling captures were launched for this script-only change.

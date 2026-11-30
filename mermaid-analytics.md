@@ -270,3 +270,43 @@ zero or invalid durations, reordered dispatches, aggregate calculations, gap
 attribution across multiple barriers, and preservation of IDs and edge types.
 Normal tests should not add benchmark timing loops. Keep C++23,
 `-fno-exceptions`, and checked `Result`/`Status` error propagation throughout.
+
+## Export commands
+
+Use the separate entry points to build the engine and export each mode. Supply
+the same prompt and sample settings when comparing captures:
+
+```bash
+./scripts/export_mermaid_decode.sh --prompt-file /path/to/prompt.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_prefill.sh --prompt-file /path/to/prompt.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_expert_prefill.sh --prompt-file /path/to/prompt.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_static.sh
+```
+
+Run captures sequentially, with no other GPU benchmarks or profiling jobs.
+The three profile scripts require `--prompt TEXT` or `--prompt-file FILE`.
+Decode measures one token after the prompt; prefill measures the complete
+prompt with the ordinary graph; expert prefill selects the packed expert path.
+Static export records decode geometry and compiler resources without submitting
+inference work and needs no prompt.
+
+| Script | Default output |
+| --- | --- |
+| `export_mermaid_decode.sh` | `build/mermaid_decode.mmd` |
+| `export_mermaid_prefill.sh` | `build/mermaid_prefill.mmd` |
+| `export_mermaid_expert_prefill.sh` | `build/mermaid_expert_prefill.mmd` |
+| `export_mermaid_static.sh` | `build/mermaid_static.mmd` |
+
+All paths above are relative to the repository root. Each script delegates to
+`scripts/export_mermaid.sh`, supplying the profile mode and expert flag where
+needed. Model/output options (`--gguf FILE`, `--output FILE`), heat thresholds
+and, for profiling, prompt/sample/warmup options pass through unchanged.
+`--output` overrides that script's default; create its parent directory when
+using a custom location. Relative input and output arguments resolve from the
+caller's working directory. The model defaults to `$ZERO_GGUF`, or otherwise
+`~/models/Inkling-2-Mini-UD-Q4_K_XL.gguf`. Profile defaults are five retained
+samples after one excluded warmup.
+
+The timed diagrams are instrumented performance captures. Use separate normal
+benchmark runs for throughput or regression acceptance. Open the generated
+`.mmd` files with `scripts/mermaid_viewer.html`.
