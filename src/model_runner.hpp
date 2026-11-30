@@ -58,7 +58,8 @@ class ModelRunner {
   [[nodiscard]] static Result<ModelRunner> create(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled,
               uint32_t verification_width = INKLING_PREFILL_BATCH, DraftRouting = DraftRouting::top_two,
               uint32_t greedy_vocab = 0, bool expert_prefill = false,
-              std::optional<ModelSampling> = {}, const MtpModel* speculator = nullptr);
+              std::optional<ModelSampling> = {}, const MtpModel* speculator = nullptr,
+              uint32_t mtp_drafts = INKLING_PREFILL_BATCH - 1);
   // Speculation::mtp only: tokens drafted behind the pending token, from the
   // context that the target submissions recorded. The span borrows the runner.
   [[nodiscard]] Result<std::span<const int32_t>> mtp_draft(uint32_t pending);

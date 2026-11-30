@@ -44,7 +44,7 @@ add_dependencies(zero_core no_exceptions_policy)
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp
   src/tokenizer.cpp src/tokenizer_pretokenize.cpp
-  src/non_moe_gpu.cpp src/q8_codec.cpp src/block_reference.cpp
+  src/non_moe_gpu.cpp src/kernel_alias.cpp src/q8_codec.cpp src/block_reference.cpp
   src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp
   src/model_runner.cpp src/model_weights.cpp src/model_gpu.cpp src/model_gpu_block.cpp
   src/model_gpu_depth.cpp src/model_gpu_qkv.cpp src/model_gpu_attention.cpp src/model_gpu_loop.cpp
@@ -53,7 +53,8 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_gpu_boundary_route.cpp src/model_gpu_boundary_loop.cpp src/model_gpu_mix_loop.cpp
   src/model_gpu_mix_pair.cpp
   src/model_moe.cpp src/model_moe_routing.cpp src/model_cli.cpp src/model_graph_cli.cpp
-  src/model_chat_turns.cpp src/model_chat_loop.cpp src/model_chat_cli.cpp src/model_sampler.cpp
+  src/model_chat_turns.cpp src/model_chat_loop.cpp src/model_chat_cli.cpp src/model_chat_draft.cpp
+  src/model_sampler.cpp
   src/model_hotspots.cpp src/model_hotspots_report.cpp src/model_hotspots_cli.cpp
   src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp
   src/safetensors.cpp src/mtp_model.cpp src/mtp_reference.cpp
@@ -218,7 +219,8 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/model_sampler_test.cpp src/model_hotspots_test.cpp src/safetensors_test.cpp
   src/mtp_model_test.cpp src/mtp_reference_test.cpp src/mtp_gpu_test.cpp
   src/mtp_dense_test.cpp src/mtp_ops_test.cpp src/mtp_qk_test.cpp src/mtp_attention_test.cpp
-  src/mtp_markov_test.cpp src/mtp_test_fixture.cpp src/model_runner_mtp_test.cpp)
+  src/mtp_markov_test.cpp src/mtp_test_fixture.cpp src/model_runner_mtp_test.cpp
+  src/model_chat_draft_test.cpp src/kernel_alias_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
@@ -244,6 +246,8 @@ add_test(NAME q8_codec COMMAND engine_tests q8_codec)
 add_test(NAME block_reference COMMAND engine_tests block_reference)
 add_test(NAME non_moe_kernels COMMAND engine_tests non_moe)
 add_test(NAME kernel_profile_schedule COMMAND engine_tests profile_schedule)
+add_test(NAME kernel_alias COMMAND engine_tests kernel_alias)
+set_tests_properties(kernel_alias PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(kernel_profile_schedule PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_runner COMMAND engine_tests model_runner)
 add_test(NAME inkling_moe COMMAND engine_tests inkling_moe)
@@ -251,6 +255,8 @@ add_test(NAME model_cli COMMAND engine_tests model_cli)
 add_test(NAME model_chat COMMAND engine_tests model_chat)
 add_test(NAME model_multi_turn COMMAND engine_tests model_multi_turn)
 add_test(NAME model_mtp COMMAND engine_tests model_mtp)
+add_test(NAME model_chat_draft COMMAND engine_tests model_chat_draft)
+set_tests_properties(model_chat_draft PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(model_mtp PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(model_multi_turn PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_sampling COMMAND engine_tests model_sampling)

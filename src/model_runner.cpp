@@ -67,6 +67,7 @@ struct ModelRunner::Impl {
   std::optional<ModelSampling> sampling;
   std::mt19937_64 sample_rng;
   const MtpModel* speculator = nullptr;  // borrowed during initialization only
+  uint32_t mtp_drafts = 0;
   std::unique_ptr<MtpDrafter> drafter;
   // Positions whose features the latest target submission gave the drafter.
   uint32_t context_start = 0, context_rows = 0;
@@ -159,7 +160,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     ZERO_ASSIGN(embedding_norm,weights.matrix("token_embd_norm.weight",config.hidden,1));
     ZERO_ASSIGN(head,weights.matrix("output.weight",config.hidden,draft.vocab));
     ZERO_ASSIGN(value,MtpDrafter::create(context,*speculator,config,embedding,embedding_norm,head,
-                                         max_positions,greedy_vocab));
+                                         max_positions,greedy_vocab,mtp_drafts));
     drafter=std::move(value);
     speculator=nullptr;
   }
@@ -443,6 +444,9 @@ Status ModelRunner::Impl::record(Graph& graph) {
   for (uint32_t row = 0; row < graph.row_samplers.size(); ++row)
     ZERO_CHECK(graph.row_samplers[row].record(batch,*graph.logits,sample_buffer,graph.sampled,
                                               {row,logit_stride,&token_bank}));
+  // Activations die with the submission; only the logits are read by the host.
+  const std::array<const Buffer*,1> host_read{graph.logits};
+  ZERO_CHECK(batch.alias_transient(gpu.transient(host_read)));
   return batch.prepare(batch.measurements().size()-head_start,true);
 }
 
@@ -554,7 +558,7 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
 Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positions,Speculation speculation,
                          uint32_t verification_width, DraftRouting draft_routing, uint32_t greedy_vocab,
                          bool expert_prefill, std::optional<ModelSampling> sampling,
-                         const MtpModel* speculator)
+                         const MtpModel* speculator, uint32_t mtp_drafts)
 {
   ZERO_ASSIGN(config,ModelConfig::create(file));
   if (!max_positions || max_positions>config.context) return failure("Invalid model context length");
@@ -563,12 +567,13 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
   if (greedy_vocab>config.vocab) return failure("Greedy vocabulary exceeds model vocabulary");
   const bool mtp = speculation==Speculation::mtp;
   if (mtp != (speculator!=nullptr) ||
-      (mtp && (verification_width!=INKLING_PREFILL_BATCH || !greedy_vocab || expert_prefill)))
-    return failure("DSpark speculation needs its weights, eight verifier rows, a visible "
-                   "vocabulary and ordinary prefill");
+      (mtp && (verification_width!=INKLING_PREFILL_BATCH || !greedy_vocab || expert_prefill ||
+               !mtp_drafts || mtp_drafts>=verification_width)))
+    return failure("DSpark speculation needs its weights, one to seven drafts, eight verifier "
+                   "rows, a visible vocabulary and ordinary prefill");
   if (sampling) {
-    if (!greedy_vocab || (speculation!=Speculation::disabled && !mtp))
-      return failure("GPU sampling needs a visible vocabulary and no other speculation");
+    if (!greedy_vocab || (speculation!=Speculation::disabled && speculation!=Speculation::ngram && !mtp))
+      return failure("GPU sampling needs a visible vocabulary and a GPU verifier or no speculation");
     // Reject bad settings before loading any weights.
     const auto checked=sample_params(sampling->temperature,sampling->top_p,0.0);
     if (!checked) return std::unexpected(checked.error());
@@ -580,6 +585,7 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
                                  max_positions,greedy_vocab,expert_prefill);
   impl->sampling=sampling;
   impl->speculator=speculator;
+  impl->mtp_drafts=mtp_drafts;
   ZERO_CHECK(impl->initialize(speculation,verification_width,draft_routing));
   return ModelRunner(std::move(impl));
 }

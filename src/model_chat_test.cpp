@@ -23,12 +23,22 @@ void test_options() {
       "--top-p", "1", "--seed", "4294967295", "--max-tokens", "12", "--chat"}));
   check(all.system == "Antworte kurz." && all.temperature == 0 && all.top_p == 1 &&
         all.seed == 4294967295u && all.max_tokens == 12, "chat flags");
-  check(!defaults.mtp && !all.mtp, "chat drafts without a speculator by default");
+  check(!defaults.mtp && !all.mtp && defaults.speculate && all.speculate,
+        "chat drafts n-grams by default");
+  check(!test_value(parse({"--chat", "--gguf", "m", "--no-speculative"})).speculate, "chat opt-out");
+  const auto drafted = test_value(parse({"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "3"}));
+  check(drafted.mtp == "w" && drafted.mtp_drafts == 3, "speculator draft count");
+  check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w"})).mtp_drafts == 7, "default draft count");
   check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w.safetensors"})).mtp == "w.safetensors",
         "chat speculator path");
   const std::vector<std::vector<const char*>> invalid{
       {"--chat", "--gguf", "m", "--mtp"}, {"--chat", "--gguf", "m", "--mtp", ""},
       {"--chat", "--gguf", "m", "--mtp", "a", "--mtp", "b"},
+      {"--chat", "--gguf", "m", "--mtp-drafts", "3"},
+      {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "0"},
+      {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "8"},
+      {"--chat", "--gguf", "m", "--mtp", "w", "--no-speculative"},
+      {"--chat", "--gguf", "m", "--no-speculative", "--no-speculative"},
       {"--chat"}, {"--gguf", "m"}, {"--chat", "--gguf", ""}, {"--chat", "--chat", "--gguf", "m"},
       {"--chat", "--gguf", "m", "--temp"}, {"--chat", "--gguf", "m", "--temp", "-0.1"},
       {"--chat", "--gguf", "m", "--temp", "nan"}, {"--chat", "--gguf", "m", "--temp", "inf"},
@@ -55,6 +65,8 @@ void test_footer() {
   check(chat_footer(drafted, false) ==
         "[prefill: 12.5 tok/s | decode: 3.0 tok/s | ctx: 40/1024 | mtp: 2.25 accepted/round]",
         "speculative chat footer");
+  drafted.drafter = "ngram";
+  check(chat_footer(drafted, false).ends_with("| ngram: 2.25 accepted/round]"), "n-gram footer");
 }
 
 struct Fake {

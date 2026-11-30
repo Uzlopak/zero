@@ -27,14 +27,15 @@ struct MtpGpuWeights {
       const MtpModel&, const ModelConfig&, ModelMatrix head, uint32_t rope_positions);
 };
 
-// Drafts block - 1 tokens behind a pending anchor token. The target graphs feed
-// it their tapped features through record_context().
+// Drafts up to block - 1 tokens behind a pending anchor token. The target
+// graphs feed it their tapped features through record_context().
 class MtpDrafter {
  public:
-  // vocab bounds the greedy draft; positions is the target context length.
+  // vocab bounds the greedy draft; positions is the target context length. The
+  // Markov rollout stops after `drafts` tokens (at most block - 1).
   [[nodiscard]] static Result<std::unique_ptr<MtpDrafter>> create(VkDeviceContext&, const MtpModel&,
       const ModelConfig&, ModelMatrix embedding, ModelMatrix embedding_norm, ModelMatrix head,
-      uint32_t positions, uint32_t vocab);
+      uint32_t positions, uint32_t vocab, uint32_t drafts);
   // Appends the context update to a target graph. taps are width x hidden FP32
   // features in target_layers order; step begins with past and count, and rows
   // below count enter the draft cache at positions past..past + count - 1.
@@ -58,7 +59,8 @@ class MtpDrafter {
   const Buffer& folded() const { return weights_->folded; }
 
  private:
-  MtpDrafter(VkDeviceContext&, MtpConfig, KernelBatch, uint32_t positions, uint32_t vocab);
+  MtpDrafter(VkDeviceContext&, MtpConfig, KernelBatch, uint32_t positions, uint32_t vocab,
+             uint32_t drafts);
   [[nodiscard]] Status allocate_state();
   [[nodiscard]] Status record_draft(const ModelConfig&, ModelMatrix embedding,
                                    ModelMatrix embedding_norm, ModelMatrix head);
@@ -69,7 +71,7 @@ class MtpDrafter {
   VkDeviceContext& ctx_;
   MtpConfig config_;
   KernelBatch batch_;
-  uint32_t positions_, vocab_;
+  uint32_t positions_, vocab_, drafts_;
   std::unique_ptr<MtpGpuWeights> weights_;
   std::optional<ModelGpu> gpu_;
   std::deque<Buffer> storage_;
@@ -79,7 +81,7 @@ class MtpDrafter {
   };
   std::vector<Cache> caches_;
   Buffer markov_context_;  // split FP16 [target rows][2 * hidden]
-  Buffer params_, step_, drafts_, bank_;
+  Buffer params_, step_, draft_tokens_, bank_;
   // Draft graph intermediates.
   const Buffer *residual_ = nullptr, *input_ = nullptr, *qkv_ = nullptr, *queries_ = nullptr,
       *attended_ = nullptr, *attended_split_ = nullptr, *projected_ = nullptr, *inner_ = nullptr, *expanded_ = nullptr,

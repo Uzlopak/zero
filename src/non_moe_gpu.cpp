@@ -1,4 +1,5 @@
 #include "non_moe_gpu.hpp"
+#include "kernel_alias.hpp"
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -191,6 +192,54 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
   graph_.dispatches.push_back(std::move(trace));
   measurements_.push_back({std::move(name), program.diagnostic, modeled_bytes});
   return {};
+}
+
+Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<const Buffer* const> transient) {
+  if (recorded_[0] || recorded_[1] || recorded_[2]) return failure("Kernel batch is sealed");
+  const auto id_of = [&](VkBuffer handle) {
+    const auto found = graph_buffers_.find(handle);
+    return found == graph_buffers_.end() ? 0u : found->second;
+  };
+  std::unordered_map<uint32_t, uint64_t> candidates;
+  std::unordered_map<uint32_t, VkBuffer> handles;
+  for (const auto* buffer : transient) {
+    if (!buffer || !buffer->handle()) return failure("invalid transient buffer");
+    if (const auto id = id_of(buffer->handle()); id) {
+      candidates.emplace(id, buffer->size());
+      handles.emplace(id, buffer->handle());
+    }
+  }
+  // Indirect arguments keep their own memory.
+  for (const auto& dispatch : dispatches_)
+    if (dispatch.indirect) candidates.erase(id_of(dispatch.indirect));
+  std::vector<std::vector<AliasUse>> uses(dispatches_.size());
+  for (size_t i = 0; i < dispatches_.size(); ++i)
+    for (const auto& [handle, writes] : dispatches_[i].uses) uses[i].push_back({id_of(handle), writes});
+  const auto plan = plan_aliases(uses, candidates);
+  const auto owner = [&](uint32_t id) {
+    const auto found = plan.find(id);
+    return found == plan.end() ? id : found->second;
+  };
+  for (size_t i = 0; i < dispatches_.size(); ++i) {
+    auto& dispatch = dispatches_[i];
+    for (auto& use : graph_.dispatches[i].buffers) {
+      const auto shared = owner(use.buffer);
+      if (shared == use.buffer) continue;
+      // The range keeps the original size: shaders read buffer lengths.
+      const VkDescriptorBufferInfo info{handles.find(shared)->second, 0, use.bytes};
+      const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dispatch.set,
+          use.binding, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info, nullptr};
+      vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
+      use.buffer = shared;
+    }
+    for (auto& [handle, writes] : dispatch.uses) {
+      const auto id = id_of(handle);
+      if (const auto shared = owner(id); shared != id) handle = handles.find(shared)->second;
+    }
+  }
+  AliasSummary summary{plan.size(), 0};
+  for (const auto& [id, shared] : plan) summary.slots += id == shared;
+  return summary;
 }
 
 Status KernelBatch::record(uint32_t command_index, size_t count) {

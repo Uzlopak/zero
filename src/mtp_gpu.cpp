@@ -19,19 +19,19 @@ Result<Buffer> zeroed(VkDeviceContext& ctx, size_t bytes) {
 }
 
 MtpDrafter::MtpDrafter(VkDeviceContext& ctx, MtpConfig config, KernelBatch batch,
-                       uint32_t positions, uint32_t vocab)
+                       uint32_t positions, uint32_t vocab, uint32_t drafts)
     : ctx_(ctx), config_(std::move(config)), batch_(std::move(batch)), positions_(positions),
-      vocab_(vocab) {}
+      vocab_(vocab), drafts_(drafts) {}
 
 Result<std::unique_ptr<MtpDrafter>> MtpDrafter::create(VkDeviceContext& ctx, const MtpModel& model,
     const ModelConfig& target, ModelMatrix embedding, ModelMatrix embedding_norm, ModelMatrix head,
-    uint32_t positions, uint32_t vocab) {
+    uint32_t positions, uint32_t vocab, uint32_t drafts) {
   const auto& c = model.config();
   if (c.block != INKLING_PREFILL_BATCH || !positions || positions > target.context ||
-      !vocab || vocab > c.vocab || c.q_heads % c.kv_heads)
+      !vocab || vocab > c.vocab || c.q_heads % c.kv_heads || !drafts || drafts >= c.block)
     return failure("unsupported DSpark block size, context or vocabulary", ErrorCode::unsupported);
   ZERO_ASSIGN(batch, KernelBatch::create(ctx, 96));
-  std::unique_ptr<MtpDrafter> out(new MtpDrafter(ctx, c, std::move(batch), positions, vocab));
+  std::unique_ptr<MtpDrafter> out(new MtpDrafter(ctx, c, std::move(batch), positions, vocab, drafts));
   ZERO_ASSIGN(weights, MtpGpuWeights::create(ctx, model, target, head, positions + c.block));
   out->weights_ = std::move(weights);
   ZERO_CHECK(out->allocate_state());
@@ -64,7 +64,7 @@ Status MtpDrafter::allocate_state() {
   markov_context_ = std::move(context);
   ZERO_ASSIGN(params, zeroed(ctx_, sizeof(MtpParams))); params_ = std::move(params);
   ZERO_ASSIGN(step, zeroed(ctx_, kStepWords * sizeof(uint32_t))); step_ = std::move(step);
-  ZERO_ASSIGN(drafts, zeroed(ctx_, size_t(c.block) * sizeof(int32_t))); drafts_ = std::move(drafts);
+  ZERO_ASSIGN(tokens, zeroed(ctx_, size_t(c.block) * sizeof(int32_t))); draft_tokens_ = std::move(tokens);
   ZERO_ASSIGN(bank, zeroed(ctx_, sizeof(int32_t))); bank_ = std::move(bank);
   return {};
 }
@@ -106,7 +106,7 @@ Result<std::span<const int32_t>> MtpDrafter::draft(uint32_t anchor, uint32_t pas
   step[2] = 0;
   std::fill_n(step + 4, INKLING_EXPERT_PREFILL_BATCH, anchor);
   ZERO_CHECK(batch_.run(profile));
-  const std::span<const int32_t> tokens{drafts_.data<int32_t>(), config_.block - 1};
+  const std::span<const int32_t> tokens{draft_tokens_.data<int32_t>(), drafts_};
   if (std::ranges::any_of(tokens, [&](int32_t t) { return t < 0 || uint32_t(t) >= vocab_; }))
     return failure("GPU drafted an invalid token", ErrorCode::validation);
   return tokens;

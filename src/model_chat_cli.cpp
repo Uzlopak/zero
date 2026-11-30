@@ -1,9 +1,9 @@
 #include "model_chat.hpp"
 
 #include "gguf.hpp"
+#include "model_chat_draft.hpp"
 #include "model_cli.hpp"
 #include "model_runner.hpp"
-#include "model_speculative.hpp"
 #include "model_weights.hpp"
 #include "mtp_model.hpp"
 #include "tokenizer.hpp"
@@ -15,8 +15,8 @@
 
 namespace zero {
 Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
-  bool chat = false;
-  std::optional<std::string_view> file, system, temperature, top_p, seed, limit, speculator;
+  bool chat = false, plain = false;
+  std::optional<std::string_view> file, system, temperature, top_p, seed, limit, speculator, drafts;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--chat") {
@@ -24,10 +24,15 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
       chat = true;
       continue;
     }
+    if (flag == "--no-speculative") {
+      if (plain) return failure("duplicate --no-speculative");
+      plain = true;
+      continue;
+    }
     auto* value = flag == "--gguf" ? &file : flag == "--system" ? &system :
                   flag == "--temp" ? &temperature : flag == "--top-p" ? &top_p :
                   flag == "--seed" ? &seed : flag == "--max-tokens" ? &limit :
-                  flag == "--mtp" ? &speculator : nullptr;
+                  flag == "--mtp" ? &speculator : flag == "--mtp-drafts" ? &drafts : nullptr;
     if (!value) return failure("unknown chat option " + std::string(flag));
     if (value->has_value() || i == argc - 1)
       return failure("duplicate option or missing value for " + std::string(flag));
@@ -35,12 +40,21 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
   }
   if (!chat || !file || file->empty())
     return failure("usage: megakernel_bench --chat --gguf FILE [--system TEXT] [--temp T] "
-                   "[--top-p P] [--seed N] [--max-tokens N] [--mtp FILE]");
+                   "[--top-p P] [--seed N] [--max-tokens N] [--no-speculative] "
+                   "[--mtp FILE [--mtp-drafts K]]");
   if (speculator && speculator->empty()) return failure("--mtp needs a SafeTensors file");
+  if (speculator && plain) return failure("--mtp does not combine with --no-speculative");
+  if (drafts && !speculator) return failure("--mtp-drafts needs --mtp");
   ChatOptions options;
   options.gguf = *file;
   if (system) options.system = *system;
   if (speculator) options.mtp = *speculator;
+  options.speculate = !plain;
+  if (drafts) {
+    ZERO_ASSIGN(count, parse_number<uint32_t>(*drafts, "--mtp-drafts"));
+    if (!count || count >= INKLING_PREFILL_BATCH) return failure("--mtp-drafts must be between 1 and 7");
+    options.mtp_drafts = count;
+  }
   if (temperature) {
     ZERO_ASSIGN(parsed, parse_number<double>(*temperature, "--temp"));
     options.temperature = parsed;
@@ -83,10 +97,17 @@ Status chat(const ChatOptions& options) {
   std::optional<ModelSampling> sampling;
   if (options.temperature > 0)
     sampling = ModelSampling{options.temperature, options.top_p, options.seed};
-  ZERO_ASSIGN(runner, ModelRunner::create(file, context,
-      speculator ? ModelRunner::Speculation::mtp : ModelRunner::Speculation::disabled,
-      INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, vocab, false, sampling,
-      speculator ? &*speculator : nullptr));
+  // Without a speculator, history n-grams draft three tokens for the four-row
+  // verifier; steps without a repeated phrase decode one token.
+  constexpr uint32_t ngram_drafts = INKLING_SMALL_VERIFY_BATCH - 1;
+  using Speculation = ModelRunner::Speculation;
+  const auto speculation = speculator ? Speculation::mtp
+                           : options.speculate ? Speculation::ngram : Speculation::disabled;
+  const uint32_t width = speculation == Speculation::ngram ? INKLING_SMALL_VERIFY_BATCH
+                                                           : INKLING_PREFILL_BATCH;
+  ZERO_ASSIGN(runner, ModelRunner::create(file, context, speculation, width,
+      ModelRunner::DraftRouting::top_two, vocab, false, sampling,
+      speculator ? &*speculator : nullptr, options.mtp_drafts));
   ChatControls controls{uint32_t(format.end_id()), uint32_t(format.stop_id()),
       [&](int32_t id) { return format.is_stop(id); },
       [&](std::span<const float>) -> Result<int32_t> {
@@ -95,27 +116,17 @@ Status chat(const ChatOptions& options) {
         if (selected.empty() || selected.back() < 0)
           return failure("the GPU selected no token", ErrorCode::validation);
         return selected.back();
-      }, {}};
-  size_t rounds = 0, accepted = 0;
-  if (speculator)
-    controls.advance = [&](uint32_t token, uint32_t limit) -> Result<std::vector<int32_t>> {
-      std::vector<uint32_t> proposals;
-      if (limit > 1) {
-        ZERO_ASSIGN(drafted, runner.mtp_draft(token));
-        proposals.assign(drafted.begin(),
-                         drafted.begin() + ptrdiff_t(std::min<size_t>(drafted.size(), limit - 1)));
-      }
-      ZERO_ASSIGN(selected, verify_selected(runner, token, proposals, vocab));
-      if (!proposals.empty()) {
-        ++rounds;
-        accepted += selected.size() - 1;
-      }
-      return selected;
-    };
+      }, {}, {}, {}};
+  std::optional<ChatDrafting> drafting;
+  if (speculation != Speculation::disabled) {
+    drafting.emplace(runner, vocab, speculator ? ChatDrafting::Source::mtp : ChatDrafting::Source::ngram,
+                     speculator ? options.mtp_drafts : ngram_drafts);
+    controls = drafting->attach(std::move(controls));
+  }
   ChatTurns turns(runner, context, std::move(controls));
   const ChatBackend backend{
       [&](std::string_view user, const ChatStream& stream) -> Result<ChatReply> {
-        rounds = accepted = 0;
+        if (drafting) drafting->start_reply();
         ZERO_ASSIGN(ids, format.turn(user, options.system, turns.empty()));
         const std::vector<uint32_t> message(ids.begin(), ids.end());
         ZERO_ASSIGN(stats, turns.run(message, options.max_tokens, [&](int32_t token) -> Status {
@@ -124,8 +135,11 @@ Status chat(const ChatOptions& options) {
         }));
         ZERO_ASSIGN(rest, format.finish());
         ZERO_CHECK(stream(rest));
-        ChatReply reply{stats, runner.position(), context, {}};
-        if (rounds) reply.accepted_per_round = double(accepted) / double(rounds);
+        ChatReply reply{stats, runner.position(), context, {}, "mtp"};
+        if (drafting) {
+          reply.accepted_per_round = drafting->accepted_per_round();
+          reply.drafter = drafting->name();
+        }
         return reply;
       },
       [&]() { return turns.reset(); }};

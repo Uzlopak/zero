@@ -229,7 +229,9 @@ void test_speculator_options() {
            {"--mtp"}, {"--mtp", ""}, {"--mtp", "w", "--mtp", "w"}, {"--mtp", "w", "--ngram-draft"},
            {"--no-speculative", "--mtp", "w"}, {"--mtp", "w", "--top-p", "0.5"},
            {"--mtp", "w", "--expert-prefill"}, {"--mtp", "w", "--draft-tokens", "8"},
-           {"--mtp", "w", "--draft-tokens", "0"}}) {
+           {"--mtp", "w", "--draft-tokens", "0"}, {"--mtp-drafts", "3"},
+           {"--mtp", "w", "--mtp-drafts", "0"}, {"--mtp", "w", "--mtp-drafts", "8"},
+           {"--mtp", "w", "--mtp-drafts", "3", "--draft-tokens", "3"}}) {
     auto arguments = base;
     arguments.insert(arguments.end(), extra.begin(), extra.end());
     test_require(run(arguments) == 2, "invalid speculator options accepted: " + extra.back());
@@ -238,6 +240,9 @@ void test_speculator_options() {
   auto valid = base;
   valid.insert(valid.end(), {"--mtp", "/zero-absent.safetensors", "--draft-tokens", "7"});
   test_require(run(valid) == 1, "valid speculator options rejected");
+  auto short_draft = base;
+  short_draft.insert(short_draft.end(), {"--mtp", "/zero-absent.safetensors", "--mtp-drafts", "3"});
+  test_require(run(short_draft) == 1, "--mtp-drafts rejected");
 }
 
 bool run_model_cli_tests() {

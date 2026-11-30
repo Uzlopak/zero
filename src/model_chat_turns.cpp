@@ -49,6 +49,8 @@ Status ChatTurns::generate(std::span<const float> logits, uint32_t previous, uin
       pending_.push_back(controls_.end_sampling);
       return keep(position);
     }
+    // The caches consume this token: the last round fed it, or the next step will.
+    if (controls_.observe) controls_.observe(uint32_t(token));
     start = Clock::now();
     if (next == selected.size()) {
       ZERO_CHECK(keep(position));
@@ -87,6 +89,8 @@ Result<ChatTurnStats> ChatTurns::run(std::span<const uint32_t> message, uint32_t
   stats.prefill_seconds = seconds_since(start);
   started_ = true;
   pending_.clear();
+  if (controls_.observe)
+    for (const uint32_t token : input) controls_.observe(token);
   auto status = generate(logits, input.back(), max_tokens, emit, stats);
   if (!status) {
     if (status.error().code == ErrorCode::invalid_argument) status.error().code = ErrorCode::internal;
@@ -97,6 +101,7 @@ Result<ChatTurnStats> ChatTurns::run(std::span<const uint32_t> message, uint32_t
 
 Status ChatTurns::reset() {
   ZERO_CHECK(runner_.reset());
+  if (controls_.forget) controls_.forget();
   pending_.clear();
   started_ = false;
   return {};

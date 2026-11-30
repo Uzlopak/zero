@@ -213,6 +213,37 @@ void check_sampling(const GgufFile& file, const MtpModel& speculator) {
                [](int32_t t) { return t >= 0 && uint32_t(t) < unpadded_vocab; }), "sampled rows");
 }
 
+// A runner asked for fewer drafts records only those Markov steps, and they
+// equal the first tokens of the full rollout.
+void check_short_rollout(const GgufFile& file, const MtpModel& speculator) {
+  const auto history = greedy_history(file, 24);
+  auto full = create(file, &speculator);
+  auto brief = test_value(ModelRunner::create(file, kContext, Speculation::mtp, INKLING_PREFILL_BATCH,
+      ModelRunner::DraftRouting::top_two, unpadded_vocab, false, {}, &speculator, 3));
+  for (auto* runner : {&full, &brief}) test_value(runner->prefill(kPrompt));
+  brief.enable_profile();
+  size_t position = kPrompt.size();
+  for (uint32_t round = 0; round < 4; ++round) {
+    const auto pending = history[position];
+    const auto long_draft = test_value(full.mtp_draft(pending));
+    const std::vector<int32_t> expected(long_draft.begin(), long_draft.begin() + 3);
+    brief.clear_profile();
+    const auto drafted = test_value(brief.mtp_draft(pending));
+    test_require(std::ranges::equal(drafted, expected), "short rollout differs from the full one");
+    const auto profile = brief.profile();
+    test_require(std::ranges::count_if(profile.entries, [](const ModelProfileEntry& e) {
+                   return e.name == "mtp markov score";
+                 }) == 3, "the Markov head ran past the requested drafts");
+    const std::vector<uint32_t> proposals(drafted.begin(), drafted.end());
+    for (auto* runner : {&full, &brief}) {
+      const auto selected = test_value(verify_selected(*runner, pending, proposals, unpadded_vocab));
+      test_ok(runner->rewind(uint32_t(position + selected.size())));
+    }
+    position = full.position();
+    test_require(brief.position() == position, "runners diverged");
+  }
+}
+
 void check_rejections(const GgufFile& file, const MtpModel& speculator) {
   const auto make = [&](Speculation mode, uint32_t width, uint32_t vocab, bool expert,
                         const MtpModel* weights) {
@@ -225,6 +256,10 @@ void check_rejections(const GgufFile& file, const MtpModel& speculator) {
                !make(Speculation::mtp, 8, 0, false, &speculator) &&
                !make(Speculation::mtp, 8, unpadded_vocab, true, &speculator),
                "invalid speculator settings accepted");
+  for (const uint32_t drafts : {0u, 8u})
+    test_require(!ModelRunner::create(file, kContext, Speculation::mtp, INKLING_PREFILL_BATCH,
+                 ModelRunner::DraftRouting::top_two, unpadded_vocab, false, {}, &speculator, drafts),
+                 "invalid draft count accepted");
 }
 }
 
@@ -236,6 +271,7 @@ bool run_model_mtp_tests() {
   check_lossless_rounds(file, speculator);
   check_chat_rounds(file, speculator);
   check_sampling(file, speculator);
+  check_short_rollout(file, speculator);
   // A window longer than the context, as with the released weights and a
   // short prompt: the local caches never wrap.
   mtp_test::SyntheticSpeculator::Shape shape{hidden, vocab};

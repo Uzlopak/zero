@@ -172,7 +172,8 @@ void check_drafter(VkDeviceContext& ctx, const std::string& gguf, const std::str
   const auto embedding = test_value(matrices.matrix("token_embd.weight", c.hidden, c.vocab));
   const auto norm = test_value(matrices.matrix("token_embd_norm.weight", c.hidden, 1));
   const auto head = test_value(matrices.matrix("output.weight", c.hidden, c.vocab));
-  auto gpu = test_value(MtpDrafter::create(ctx, model, target, embedding, norm, head, kPositions, c.vocab));
+  auto gpu = test_value(MtpDrafter::create(ctx, model, target, embedding, norm, head, kPositions, c.vocab,
+                                           c.block - 1));
   auto cpu = test_value(MtpReference::create(test_value(model.weights()), kPositions));
   Harness h{ctx, file, target, *gpu, cpu, test_value(KernelBatch::create(ctx)), {},
             test_value(kernel_buffer(ctx, 16))};

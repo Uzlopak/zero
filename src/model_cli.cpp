@@ -253,7 +253,7 @@ struct Options {
 };
 
 Result<Options> parse_options(int argc, char** argv) {
-  std::optional<std::string_view> file, prompt, limit, p, seed, draft;
+  std::optional<std::string_view> file, prompt, limit, p, seed, draft, mtp_drafts;
   std::optional<Drafter> drafter;
   bool trace_ids = false;
   bool profile_e2e = false;
@@ -293,7 +293,8 @@ Result<Options> parse_options(int argc, char** argv) {
     }
     auto* value = flag == "--gguf" ? &file : flag == "--prompt" ? &prompt :
                   flag == "--max-tokens" ? &limit : flag == "--top-p" ? &p :
-                  flag == "--seed" ? &seed : flag == "--draft-tokens" ? &draft : nullptr;
+                  flag == "--seed" ? &seed : flag == "--draft-tokens" ? &draft :
+                  flag == "--mtp-drafts" ? &mtp_drafts : nullptr;
     if (!value) return failure("unknown option " + std::string(flag));
     if (value->has_value() || i == argc - 1)
       return failure("duplicate option or missing value for " + std::string(flag));
@@ -324,6 +325,12 @@ Result<Options> parse_options(int argc, char** argv) {
     return failure("--mtp with --prompt decodes greedily; sample with --chat");
   if (options.drafter == Drafter::mtp && options.expert_prefill)
     return failure("--mtp does not combine with --expert-prefill");
+  if (mtp_drafts) {
+    // The speculator's spelling of --draft-tokens.
+    if (options.drafter != Drafter::mtp || draft)
+      return failure("--mtp-drafts needs --mtp and replaces --draft-tokens");
+    draft = mtp_drafts;
+  }
   if (draft && options.drafter == Drafter::none)
     return failure("--draft-tokens requires a draft mode");
   if (options.drafter != Drafter::none) {
@@ -434,7 +441,8 @@ Result<int> generate(const Options& options) {
   ZERO_ASSIGN(runner, ModelRunner::create(file, static_cast<uint32_t>(positions), speculation, width,
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
                      options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill,
-                     std::nullopt, speculator ? &*speculator : nullptr));
+                     std::nullopt, speculator ? &*speculator : nullptr,
+                     mtp ? options.draft_tokens : INKLING_PREFILL_BATCH - 1));
   runner.enable_profile(options.profile_e2e);
   if (options.draft_tokens) ZERO_CHECK(runner.warmup(prompt_ids.front()));
   const auto prefill_start = Clock::now();

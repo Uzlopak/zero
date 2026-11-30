@@ -2,7 +2,7 @@
 
 namespace zero {
 // The draft graph: [anchor, mask x 7] through the draft layers, the shared
-// output head, then seven recurrent Markov steps. Each layer's attention reads
+// output head, then one recurrent Markov step per drafted token. Each layer's attention reads
 // the cache that holds the committed context followed by this block.
 Status MtpDrafter::record_draft(const ModelConfig& target, ModelMatrix embedding,
                                 ModelMatrix embedding_norm, ModelMatrix head) {
@@ -84,9 +84,9 @@ Status MtpDrafter::record_markov() {
     states_[step] = state;
     latents_[step] = latent;
   }
-  for (uint32_t step = 1; step < c.block; ++step)
+  for (uint32_t step = 1; step <= drafts_; ++step)
     ZERO_CHECK(mtp_markov(batch_, {*context_, weights_->recurrent_sparse, weights_->recurrent_bias,
-        weights_->embedding, *states_[step - 1], *states_[step], *latents_[step], drafts_, *base_,
+        weights_->embedding, *states_[step - 1], *states_[step], *latents_[step], draft_tokens_, *base_,
         weights_->folded, params_, *partials}, {c.rank, c.vocab, vocab_}, step));
   return {};
 }

@@ -86,7 +86,15 @@ Result<const Buffer*> ModelGpu::allocate(size_t values) {
     return failure("invalid model GPU allocation size");
   ZERO_ASSIGN(uploaded_buffer_2, kernel_buffer(ctx_,values * sizeof(float)));
   storage_.push_back(std::move(uploaded_buffer_2));
+  activations_.push_back(&storage_.back());
   return &storage_.back();
+}
+
+std::vector<const Buffer*> ModelGpu::transient(std::span<const Buffer* const> keep) const {
+  std::vector<const Buffer*> out;
+  for (const auto* buffer : activations_)
+    if (std::ranges::find(keep, buffer) == keep.end()) out.push_back(buffer);
+  return out;
 }
 
 bool ModelGpu::can_stage_q8(uint32_t k, uint32_t n) const {

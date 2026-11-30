@@ -1,6 +1,8 @@
 #include "model_runner.hpp"
 #include "model_cli.hpp"
 #include "model_chat.hpp"
+#include "model_chat_draft.hpp"
+#include "kernel_alias.hpp"
 #include "model_hotspots.hpp"
 #include "model_sampler.hpp"
 #include "model_ngram.hpp"
@@ -312,6 +314,8 @@ Result<int> run_impl(int argc, char** argv) {
     if (gate == "mtp_markov") return zero::run_mtp_markov_tests() ? 0 : 1;
     if (gate == "model_multi_turn") return zero::run_model_multi_turn_tests() ? 0 : 1;
     if (gate == "model_mtp") return zero::run_model_mtp_tests() ? 0 : 1;
+    if (gate == "model_chat_draft") return zero::run_model_chat_draft_tests() ? 0 : 1;
+    if (gate == "kernel_alias") return zero::run_kernel_alias_tests() ? 0 : 1;
     if (gate == "non_moe") return zero::run_non_moe_tests() ? 0 : 1;
     if (gate == "q4k_decode") return zero::q4k_codec_tests() ? 0 : 1;
     if (gate == "nvfp4_decode") return zero::nvfp4_codec_tests() && zero::nvfp4_gpu_tests() ? 0 : 1;

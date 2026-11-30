@@ -54,6 +54,11 @@ class KernelBatch {
            std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding>,
            uint64_t modeled_bytes = 0, const Buffer* indirect = nullptr,
            VkDeviceSize indirect_offset = 0);
+  struct AliasSummary { size_t buffers = 0, slots = 0; };
+  // Before prepare(): rebinds buffers whose contents live only within one
+  // submission onto shared memory (see kernel_alias.hpp for the rules). The
+  // listed buffers stay owned by the caller; shared-away ones are never used.
+  [[nodiscard]] Result<AliasSummary> alias_transient(std::span<const Buffer* const> transient);
   [[nodiscard]] Status prepare(size_t tail_dispatches = 0, bool carries_state = false);
   [[nodiscard]] Status run(bool profile_dispatches = false, const std::function<Status()>& on_submitted = {});
   [[nodiscard]] Status run_prefix(const std::function<Status()>& on_submitted = {});
