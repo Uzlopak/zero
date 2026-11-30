@@ -6,7 +6,9 @@ shared float source_partials[SOURCES][8];
 // slots remove the per-source barriers: publish once after every partial is
 // written, then let one subgroup finish each source and its query projection.
 void source_rms_prepare() {
-    [[dont_unroll]] for (uint s = 0u; s < SOURCES; ++s) {
+    // Only the first eight subgroups own the 128 logical reduction lanes. Wider
+    // workgroups keep that tree; their other subgroups just join the barrier.
+    if (gl_SubgroupID < 8u) [[dont_unroll]] for (uint s = 0u; s < SOURCES; ++s) {
         float squares = 0.0;
         [[dont_unroll]] for (uint i = gl_LocalInvocationIndex; i < WIDTH; i += 128u) {
             float v = source(s,i);

@@ -190,7 +190,7 @@ void check_model_moe(VkDeviceContext& ctx, bool q8) {
     // The output owner fuses Down with routing-order reduction after Gate/Up.
     if (*route_error.data<uint32_t>() != 0 || batch.compute_barriers() != 2 ||
         batch.measurements().size() != 3 ||
-        (*test_value(batch.recorded_graph())).dispatches.front().shader != "fused_moe_route" ||
+        (*test_value(batch.recorded_graph())).dispatches.front().shader != "fused_moe_route_parallel" ||
         scratch.active_experts() != spec.top ||
         output.data<float>()[x.size()] != 1234.0f)
       test_require(false, "Inkling MoE dispatch barriers, route count, or output extent mismatch");

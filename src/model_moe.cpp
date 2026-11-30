@@ -69,6 +69,11 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
   partials_ = std::move(partials);
   ZERO_ASSIGN(logits, kernel_buffer(ctx,size_t(batch)*s.experts*sizeof(float)));
   logits_ = std::move(logits);
+  // Monotonic last-arrival counters: one per token, zeroed once at creation so
+  // replay never needs a reset dispatch. The parallel router advances them by
+  // its grid width and identifies the last arrival modulo that width.
+  ZERO_ASSIGN(arrivals, kernel_upload<uint32_t>(ctx,std::vector<uint32_t>(batch, 0u)));
+  routing_arrivals_ = std::move(arrivals);
   if (batch == 1) return {};
   std::array<uint32_t, kStepWords> full_step{};
   full_step[1] = batch;
@@ -197,11 +202,18 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   PipelineSpec pipeline{rows, s.hidden, s.intermediate, s.experts};
   PipelineSpec route_pipeline = pipeline;
   route_pipeline.weight_format = route_error ? 1u : 0u;
-  if (!routing_ready) ZERO_CHECK(batch.add("moe router+route", "fused_moe_route", route_pipeline, {rows, 1, 1},
-            {{0,input},{1,bias_},{2,router_},
-             {3,route_error ? *route_error : bias_,route_error != nullptr},
-             {7,scratch.logits_,true},{8,params_},{9,scratch.routes_,true},{10,active}},
-            input_bytes + uint64_t(rows) * router_.size() + bias_.size()));
+  if (!routing_ready) {
+    // One SIMD16 subgroup per expert. The grid covers every expert exactly
+    // once, and the last arriving workgroup runs the single Top-8 pass.
+    const uint32_t route_groups = groups(s.experts, 8u);
+    ZERO_CHECK(batch.add("moe router+route", "fused_moe_route_parallel", route_pipeline,
+              {route_groups, rows, 1},
+              {{0,input},{1,bias_},{2,router_},
+               {3,route_error ? *route_error : bias_,route_error != nullptr},
+               {7,scratch.logits_,true},{8,params_},{9,scratch.routes_,true},{10,active},
+               {11,scratch.routing_arrivals_,true}},
+              input_bytes + uint64_t(rows) * router_.size() + bias_.size()));
+  }
 
   const bool xmx = rows > 1 && xmx_layout_;
   const bool expert_prefill = rows == INKLING_EXPERT_PREFILL_BATCH;

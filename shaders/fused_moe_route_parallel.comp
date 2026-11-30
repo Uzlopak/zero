@@ -1,0 +1,130 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_memory_scope_semantics : require
+
+// Specialization IDs are shared with the host entries in src/vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#include "inkling_moe.glsl"
+// One SIMD16 subgroup owns one complete expert dot product. A workgroup covers
+// eight experts, so a 16-workgroup grid spreads all 128 experts over the eight
+// Xe Cores instead of serializing them inside one (1,1,1) workgroup.
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 1u;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint CHECK_ROUTE_WEIGHTS = 0u;
+layout(std430, binding = 0) readonly buffer Input { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer Bias { float bias[]; };
+layout(std430, binding = 2) readonly buffer Router { vec4 router[]; };
+layout(std430, binding = 3) buffer RouteError { uint route_error; };
+layout(std430, binding = 7) coherent buffer Logits { float logits[]; };
+layout(std430, binding = 8) readonly buffer Params { float beta, linear_beta, route_scale; };
+layout(std430, binding = 9) writeonly buffer Routing { MoeRoute routes[]; };
+layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
+// Monotonic arrival counters replace a reset dispatch. Each replay adds one
+// per participating workgroup, so modulo the grid width identifies the last
+// arrival without a spin loop or an extra command.
+layout(std430, binding = 11) coherent buffer Arrivals { uint arrivals[]; };
+
+shared float probabilities[EXPERTS];
+shared float scores[EXPERTS];
+shared uint selected[EXPERTS];
+shared uint is_last;
+
+void main() {
+    const uint token = gl_WorkGroupID.y;
+    const uint groups = gl_NumWorkGroups.x;
+    const uint top = uint(routes.length()) / BATCH_M;
+    const uint route_base = token * top;
+    // Match both old shaders: M=1 ignores the optional step descriptor.
+    if (BATCH_M > 1u && token >= step.y) {
+        if (gl_WorkGroupID.x == 0u) {
+            for (uint slot = gl_LocalInvocationIndex; slot < top; slot += gl_WorkGroupSize.x)
+                routes[route_base + slot] = MoeRoute(0xffffffffu, 0.0);
+        }
+        return;
+    }
+    const uint lane = gl_SubgroupInvocationID;
+    const uint quads = HIDDEN / 4u;
+    // Distinct expert per subgroup; the grid width is ceil(EXPERTS / 8) so
+    // every expert is covered exactly once with no repeated routing work.
+    const uint expert = gl_WorkGroupID.x * (gl_WorkGroupSize.x / MOE_LANES) + gl_SubgroupID;
+    if (expert < EXPERTS) {
+        float sum = 0.0;
+        // Keep the original SIMD16 lane-to-quad stride and subgroupAdd order.
+        [[dont_unroll]] for (uint q = lane; q < quads; q += MOE_LANES) {
+            sum += dot(x[token * quads + q], router[expert * quads + q]);
+        }
+        sum = subgroupAdd(sum);
+        if (lane == 0u) logits[token * EXPERTS + expert] = sum;
+    }
+    // Cross-workgroup handoff through the coherent Logits SSBO. The first
+    // control barrier orders every lane's logit write and releases it at device
+    // scope before lane 0's acq_rel arrival, so the last arrival acquires all
+    // earlier groups' logits. The second barrier propagates that acquire to the
+    // consumer lanes. No workgroup polls; the Top-8 pass runs once per token.
+    controlBarrier(gl_ScopeWorkgroup, gl_ScopeDevice, gl_StorageSemanticsBuffer,
+                   gl_SemanticsAcquireRelease);
+    if (gl_LocalInvocationIndex == 0u) {
+        const uint previous = atomicAdd(arrivals[token], 1u, gl_ScopeDevice,
+            gl_StorageSemanticsBuffer, gl_SemanticsAcquireRelease);
+        is_last = previous % groups == groups - 1u ? 1u : 0u;
+    }
+    controlBarrier(gl_ScopeWorkgroup, gl_ScopeDevice,
+                   gl_StorageSemanticsBuffer | gl_StorageSemanticsShared,
+                   gl_SemanticsAcquireRelease);
+    // Uniform across the workgroup: only the last-arriving group continues.
+    if (is_last == 0u) return;
+    // Rebuild the score arrays from published logits. This is one sigmoid per
+    // expert, not a repeated projection or a repeated Top-8 selection.
+    for (uint e = gl_LocalInvocationIndex; e < EXPERTS; e += gl_WorkGroupSize.x) {
+        const float logit = logits[token * EXPERTS + e];
+        const float probability = moe_sigmoid(logit);
+        probabilities[e] = probability;
+        scores[e] = probability + bias[e];
+    }
+    barrier();
+    if (gl_SubgroupID != 0u) return;
+
+    // Preserve inkling_moe_route.comp's per-lane scan, stable ID tie break,
+    // selected-probability sum and final divide-then-scale operation order.
+    const uint no_expert = 0xffffffffu;
+    const float lowest = uintBitsToFloat(0xff800000u);
+    uint used = 0u;
+    float sum = 0.0;
+    for (uint slot = 0u; slot < top; ++slot) {
+        float best = lowest;
+        uint candidate = no_expert;
+        [[dont_unroll]] for (uint e = lane; e < EXPERTS; e += MOE_LANES) {
+            if ((used & (1u << (e / MOE_LANES))) != 0u) continue;
+            float score = isnan(scores[e]) ? lowest : scores[e];
+            if (candidate == no_expert || score > best) {
+                best = score;
+                candidate = e;
+            }
+        }
+        float peak = subgroupMax(best);
+        uint expert = subgroupMin(best == peak ? candidate : no_expert);
+        if (expert % MOE_LANES == lane) used |= 1u << (expert / MOE_LANES);
+        if (lane == 0u) {
+            selected[slot] = expert;
+            sum += probabilities[expert];
+        }
+    }
+    if (lane == 0u) {
+        float denominator = max(sum, 6.103515625e-5);
+        bool invalid = false;
+        for (uint slot = 0u; slot < top; ++slot) {
+            uint expert = selected[slot];
+            float weight = (probabilities[expert] / denominator) * route_scale;
+            invalid = invalid || isnan(weight) || isinf(weight);
+            routes[route_base + slot] = MoeRoute(expert, weight);
+        }
+        // Binding 3 aliases read-only bias when disabled; the specialization
+        // must eliminate every error-word access in that mode.
+        if (CHECK_ROUTE_WEIGHTS != 0u && invalid) atomicOr(route_error, 1u);
+    }
+}

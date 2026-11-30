@@ -80,7 +80,8 @@ void cpu_check(const Buffer& input, const Buffer& router, const Buffer& bias,
   }
 }
 
-void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden, Case kind, bool checked) {
+void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden, Case kind, bool checked,
+             bool parallel, uint32_t replays = 1) {
   auto input = guarded(ctx,size_t(m)*hidden*sizeof(float));
   auto router = guarded(ctx,size_t(experts)*hidden*sizeof(float));
   auto bias = guarded(ctx,experts*sizeof(float));
@@ -121,16 +122,36 @@ void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden
   test_ok(old.add("reference route","inkling_moe_route",{m,hidden,64,experts,checked ? 1u : 0u},{m,1,1},
     {{0,checked ? old_error : bias,checked},{1,bias},{7,old_logits},{8,params},
      {9,old_routes,true},{10,step}}));
-  test_ok(fused.add("fused router","fused_moe_route",{m,hidden,64,experts,checked ? 1u : 0u},{m,1,1},
-    {{0,input},{1,bias},{2,router},{3,checked ? error : bias,checked},{7,logits,true},
-     {8,params},{9,routes,true},{10,step}}));
-  for (uint32_t active : {m,m>1 ? m-1 : 0u,0u}) {
+  // The parallel router spreads experts over ceil(experts/8) groups per token
+  // and its monotonic arrival counters survive every replay without a reset.
+  const uint32_t groups = parallel ? (experts+7)/8 : 1u;
+  auto arrivals = guarded(ctx,m*sizeof(uint32_t));
+  std::fill_n(arrivals.data<uint32_t>(),m,0u);
+  std::vector<uint32_t> expected_arrivals(m,0u);
+  if (parallel)
+    test_ok(fused.add("parallel router","fused_moe_route_parallel",
+      {m,hidden,64,experts,checked ? 1u : 0u},{groups,m,1},
+      {{0,input},{1,bias},{2,router},{3,checked ? error : bias,checked},{7,logits,true},
+       {8,params},{9,routes,true},{10,step},{11,arrivals,true}}));
+  else
+    test_ok(fused.add("fused router","fused_moe_route",{m,hidden,64,experts,checked ? 1u : 0u},{m,1,1},
+      {{0,input},{1,bias},{2,router},{3,checked ? error : bias,checked},{7,logits,true},
+       {8,params},{9,routes,true},{10,step}}));
+  for (uint32_t active : {m,m>1 ? m-1 : 0u,0u}) for (uint32_t replay = 0; replay < replays; ++replay) {
     step.data<uint32_t>()[1] = active;
     for (const Buffer* b : {&old_logits,&logits,&old_routes,&routes})
       std::fill_n(b->data<uint32_t>(),b->size()/4,canary);
     old_error.data<uint32_t>()[0] = error.data<uint32_t>()[0] = 0x80u;
     test_ok(old.run());
     test_ok(fused.run());
+    if (parallel) {
+      for (uint32_t t = 0; t < m; ++t) {
+        if (m == 1 || t < active) expected_arrivals[t] += groups;
+        check(arrivals.data<uint32_t>()[t] == expected_arrivals[t],
+              "parallel router arrival count mismatch");
+      }
+      intact(arrivals);
+    }
     check(std::memcmp(logits.mapped(),old_logits.mapped(),logits.size()) == 0,
           "fused router differs from old logits (including canaries)");
     check(std::memcmp(routes.mapped(),old_routes.mapped(),routes.size()) == 0,
@@ -150,17 +171,22 @@ void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden
 
 bool run_fused_router_tests() {
   auto ctx = test_value(VkDeviceContext::create());
-  for (uint32_t m : {1u,4u,8u,64u}) {
-    for (uint32_t experts : {8u,17u,128u,257u,512u})
-      routing(ctx,m,experts,192,Case::dot,true);
-    for (Case kind : {Case::ties,Case::bias,Case::nan_bias,Case::nan_input,Case::nan_scale,Case::infinity})
-      for (bool checked : {false,true}) routing(ctx,m,128,64,kind,checked);
+  for (bool parallel : {false,true}) {
+    for (uint32_t m : {1u,4u,8u,64u}) {
+      for (uint32_t experts : {8u,17u,128u,257u,512u})
+        routing(ctx,m,experts,192,Case::dot,true,parallel);
+      for (Case kind : {Case::ties,Case::bias,Case::nan_bias,Case::nan_input,Case::nan_scale,Case::infinity})
+        for (bool checked : {false,true}) routing(ctx,m,128,64,kind,checked,parallel);
+    }
+    routing(ctx,1,128,2304,Case::dot,true,parallel);
+    // Real K and token widths detect shared-activation indexing and a paired
+    // expert tail that the small arithmetic fixtures cannot exercise together.
+    routing(ctx,4,128,2304,Case::dot,true,parallel);
+    routing(ctx,8,129,2304,Case::dot,true,parallel);
   }
-  routing(ctx,1,128,2304,Case::dot,true);
-  // Real K and token widths detect shared-activation indexing and a paired
-  // expert tail that the small arithmetic fixtures cannot exercise together.
-  routing(ctx,4,128,2304,Case::dot,true);
-  routing(ctx,8,129,2304,Case::dot,true);
+  // Repeated replays exercise the cross-workgroup logit publication.
+  routing(ctx,1,128,2304,Case::dot,true,true,100);
+  routing(ctx,8,128,2304,Case::dot,true,true,25);
   std::cout << "PASS fused router: exact old logits/routes, CPU reference, M=1/4/8/64, inactive rows, ties, NaNs and canaries\n";
   return true;
 }

@@ -55,7 +55,7 @@ struct ModelMoeScratch {
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
-  Buffer routes_, handoff_, partials_, full_step_, logits_;
+  Buffer routes_, handoff_, partials_, full_step_, logits_, routing_arrivals_;
   Buffer jobs_, packed_input_, packed_handoff_, invalid_input_, invalid_handoff_;
   Buffer xmx_launch_, gate_fallback_, down_fallback_;
 };

@@ -7,7 +7,9 @@
 #include "specialization_ids.hpp"
 #include "q8_dequant.glsl"
 
-layout(local_size_x = 128) in;
+// Channel-independent loops (normalize, mix, store) spread over every lane.
+// RMS reductions stay on the first 128 so their FP32 order is unchanged.
+layout(local_size_x = 1024) in;
 // The same five IDs are used by the host (src/specialization_ids.hpp).
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
@@ -84,7 +86,7 @@ float source_projection(uint s, uint row, float inv) {
 }
 float rms_scale(float sum, float epsilon) {
     sum = subgroupAdd(sum);
-    if (subgroupElect()) partial[gl_SubgroupID] = sum;
+    if (subgroupElect() && gl_SubgroupID < 8u) partial[gl_SubgroupID] = sum;
     barrier();
     // block_ops.comp: 128 strided FMAs, SIMD16 add, eight sequential partials.
     float total = 0.0;
@@ -162,13 +164,13 @@ void main() {
     } else {
         [[dont_unroll]] for (uint s = 0u; s < SOURCES; ++s) {
             float sum = 0.0;
-            [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) {
+            if (lane < 128u) [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) {
                 float v = source(s,i);
                 sum = fma(v,v,sum);
             }
             float inv = rms_scale(sum,p[0]);
             if (lane == 0u) inverse[s] = inv;
-            [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) scratch[i] = source(s,i)*inv;
+            [[dont_unroll]] for (uint i = lane; i < WIDTH; i += gl_WorkGroupSize.x) scratch[i] = source(s,i)*inv;
             barrier();
             if (gl_SubgroupID == 0u) {
                 float value = projection(query);
@@ -191,10 +193,8 @@ void main() {
     }
     barrier();
     // Keep each channel's source-ordered FP32 mix in a register, then store
-    // once. A bounded source loop limits live SSBO addresses. RMS follows the
-    // same strided-128 channel order without rereading the mixed SLM values.
-    float squares = 0.0;
-    [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) {
+    // once. A bounded source loop limits live SSBO addresses.
+    [[dont_unroll]] for (uint i = lane; i < WIDTH; i += gl_WorkGroupSize.x) {
         float mixed = 0.0;
         [[dont_unroll]] for (uint s = 0u; s < SOURCES; ++s) {
             // Preserve normalization rounding before the source-ordered FMA.
@@ -202,12 +202,20 @@ void main() {
             mixed = fma(normalized,probability[s],mixed);
         }
         scratch[i] = mixed;
-        if (RMS) squares = fma(mixed,mixed,squares);
     }
     float inv = 1.0;
-    if (RMS) inv = rms_scale(squares,p[1]);
+    if (RMS) {
+        // RMS follows block_ops' strided-128 channel order on the logical lanes.
+        barrier();
+        float squares = 0.0;
+        if (lane < 128u) [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) {
+            float mixed = scratch[i];
+            squares = fma(mixed,mixed,squares);
+        }
+        inv = rms_scale(squares,p[1]);
+    }
     uint base = (token*(SELECT ? 1u : QUERIES)+output_query)*WIDTH;
-    [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) {
+    [[dont_unroll]] for (uint i = lane; i < WIDTH; i += gl_WorkGroupSize.x) {
         float value = scratch[i];
         if (RMS) value *= norm[i];
         y[base+i] = value*inv;

@@ -5,7 +5,9 @@
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #include "specialization_ids.hpp"
 
-layout(local_size_x = 128) in;
+// Channel-independent loops (convolution, mix, publication) spread over every
+// lane. RMS reductions stay on the first 128 so their FP32 order is unchanged.
+layout(local_size_x = 1024) in;
 // Same five specialization macros as the host map in src/vk_pipeline.cpp.
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
@@ -37,7 +39,7 @@ shared float inverse[SOURCES], score[SOURCES], probability[SOURCES];
 void convolve(uint token, uint lane) {
     const uint frames = uint(p[3]);
     const float scale = inversesqrt(float(TAPS + 1u));
-    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 128u) {
+    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += gl_WorkGroupSize.x) {
         float sum = 0.0;
         [[dont_unroll]] for (uint tap = 0u; tap < TAPS; ++tap) {
             uint frame = token + tap;
@@ -71,7 +73,7 @@ float source(uint s, uint c) {
 
 float rms_scale(float sum, float epsilon) {
     sum = subgroupAdd(sum);
-    if (subgroupElect()) partial[gl_SubgroupID] = sum;
+    if (subgroupElect() && gl_SubgroupID < 8u) partial[gl_SubgroupID] = sum;
     barrier();
     // block_ops: 128 strided FMAs, SIMD16 add, eight sequential WG partials.
     float total = 0.0;
@@ -98,7 +100,7 @@ float projection(uint s, float inv) {
     }
     return subgroupAdd(sum);
 }
-float depth(uint lane) {
+void depth(uint lane) {
     // All 128 lanes prepare every source after convolve publishes current.
     // The helper writes distinct source_partials[s][subgroup] slots and has
     // one WG barrier after all sources, preserving the old strided FMA chains.
@@ -128,18 +130,25 @@ float depth(uint lane) {
         for (uint s = 0u; s < SOURCES; ++s) probability[s] /= sum;
     }
     barrier();
-    float squares = 0.0;
     // Keep each channel's source-ordered FMAs in a register, rounding each
-    // normalized source before mixing. The square chain retains the old
-    // strided-128 channel order without rereading the stored mixed values.
-    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 128u) {
+    // normalized source before mixing.
+    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += gl_WorkGroupSize.x) {
         float value = 0.0;
         [[dont_unroll]] for (uint s = 0u; s < SOURCES; ++s) {
             precise float normalized = source(s,c)*inverse[s];
             value = fma(normalized,probability[s],value);
         }
         scratch[c] = value;
-        if (RMS) squares = fma(value,value,squares);
+    }
+}
+// block_ops order: each of the 128 logical lanes chains its strided channels.
+float mixed_squares(uint lane) {
+    // Publish every lane's mixed channel before the logical lanes reread them.
+    barrier();
+    float squares = 0.0;
+    if (lane < 128u) [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 128u) {
+        float value = scratch[c];
+        squares = fma(value,value,squares);
     }
     return squares;
 }
@@ -148,14 +157,14 @@ void main() {
     // Uniform abort before any barrier; inactive rows leave outputs/ring intact.
     if (token >= M || token >= step.y) return;
     convolve(token,lane);
-    float squares = depth(lane);
+    depth(lane);
     float inv = 1.0;
-    if (RMS) inv = rms_scale(squares,p[1]);
+    if (RMS) inv = rms_scale(mixed_squares(lane),p[1]);
     // All external writes occur here. With frames >= M+TAPS-1, current-batch
     // slots are disjoint from every WG's old-history reads, even across wrap.
     // Current-batch taps read Projected, never State: no inter-WG synchronization.
     uint slot = (step.x+token)%uint(p[3]);
-    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 128u) {
+    [[dont_unroll]] for (uint c = lane; c < WIDTH; c += gl_WorkGroupSize.x) {
         uint i = token*WIDTH+c;
         float v = scratch[c];
         if (RMS) v *= norm[c];
