@@ -1,5 +1,6 @@
 #pragma once
 #include "status.hpp"
+#include "vk_subgroup.hpp"
 #include <vulkan/vulkan.h>
 #include <cstdint>
 #include <functional>
@@ -24,6 +25,7 @@ class VkDeviceContext {
   [[nodiscard]] Result<uint32_t> memory_type(uint32_t bits, VkMemoryPropertyFlags required) const;
   VkPhysicalDeviceMemoryProperties memory_properties() const { return memory_props_; }
   VkPhysicalDeviceProperties properties() const { return properties_; }
+  const ComputeSubgroupSupport& subgroup_support() const { return subgroup_support_; }
   bool external_memory_host() const { return external_memory_host_; }
   bool xmx_moe_supported() const { return xmx_moe_supported_; }
   bool xmx_int8_supported() const { return xmx_int8_supported_; }
@@ -39,6 +41,7 @@ class VkDeviceContext {
   uint32_t queue_family_{}; VkPhysicalDeviceMemoryProperties memory_props_{};
   uint32_t timestamp_valid_bits_{};
   VkPhysicalDeviceProperties properties_{};
+  ComputeSubgroupSupport subgroup_support_{};
   bool external_memory_host_{};
   bool xmx_moe_supported_{};
   bool xmx_int8_supported_{};

@@ -245,11 +245,21 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
     storage16.pNext = &bfloat16_features;
   }
   VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+  VkPhysicalDeviceSubgroupSizeControlProperties subgroup_control{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
   VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
-  subgroup.pNext = &driver;
+  subgroup.pNext = &subgroup_control;
+  subgroup_control.pNext = &driver;
   VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
   properties.pNext = &subgroup;
   vkGetPhysicalDeviceProperties2(physical_, &properties);
+  // These feature bits are exactly those enabled in vulkan13_features above.
+  // The default subgroup size does not determine which explicit sizes work.
+  subgroup_support_={subgroup.subgroupSize,subgroup_control.minSubgroupSize,
+      subgroup_control.maxSubgroupSize,subgroup_control.maxComputeWorkgroupSubgroups,
+      subgroup.supportedStages,subgroup_control.requiredSubgroupSizeStages,
+      subgroup_size_control,full_subgroups};
+  ZERO_CHECK(require_kernel_subgroup(subgroup_support_,kKernelSubgroupSize,false));
   constexpr auto required_shuffle = VK_SUBGROUP_FEATURE_SHUFFLE_BIT |
                                     VK_SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT;
   const bool matrix_int8 = signed_int8_shape && supported_vulkan12.shaderInt8 &&
@@ -272,15 +282,16 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   ZERO_CHECK(check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice"));
   external_memory_host_ = external_memory_host;
   synchronization2_supported_ = vulkan13_features.synchronization2;
+  const bool full_kernel_subgroups=bool(require_kernel_subgroup(subgroup_support_,kKernelSubgroupSize,true));
   xmx_moe_supported_ = cooperative_matrix_feature && matching_matrix && atomic_float_feature &&
-                        shader_float16 && subgroup_size_control && full_subgroups &&
+                        shader_float16 && full_kernel_subgroups &&
                         storage_buffer_16 && memory_model_supported && memory_model_device_scope &&
                         memory_model_availability_chains;
-  xmx_int8_supported_ = matrix_int8 && subgroup_size_control && full_subgroups && memory_model_supported;
-  xmx_bfloat16_supported_ = matrix_bfloat16 && subgroup_size_control && full_subgroups &&
+  xmx_int8_supported_ = matrix_int8 && full_kernel_subgroups && memory_model_supported;
+  xmx_bfloat16_supported_ = matrix_bfloat16 && full_kernel_subgroups &&
                             memory_model_supported;
   xmx_anv_accumulator_layout_ = driver.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA &&
-                                properties_.deviceID == 0x7d51u;
+                                properties_.deviceID == 0x7d51u && full_kernel_subgroups;
   vkGetDeviceQueue(device_, queue_family_, 0, &queue_); vkGetPhysicalDeviceMemoryProperties(physical_, &memory_props_);
   if (!queue_) return failure("vkGetDeviceQueue returned no queue",ErrorCode::vulkan);
   return {};
@@ -330,6 +341,7 @@ void VkDeviceContext::swap(VkDeviceContext& other) noexcept {
   swap(instance_,other.instance_); swap(physical_,other.physical_); swap(device_,other.device_);
   swap(queue_,other.queue_); swap(queue_family_,other.queue_family_); swap(memory_props_,other.memory_props_);
   swap(timestamp_valid_bits_,other.timestamp_valid_bits_); swap(properties_,other.properties_);
+  swap(subgroup_support_,other.subgroup_support_);
   swap(external_memory_host_,other.external_memory_host_); swap(xmx_moe_supported_,other.xmx_moe_supported_);
   swap(xmx_int8_supported_,other.xmx_int8_supported_); swap(xmx_anv_accumulator_layout_,other.xmx_anv_accumulator_layout_);
   swap(synchronization2_supported_,other.synchronization2_supported_); swap(submit_fence_,other.submit_fence_);

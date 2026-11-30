@@ -146,7 +146,7 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
     auto& d = program->diagnostic;
     ZERO_ASSIGN(diagnostic, program->pipeline.diagnostics(false));
     d = diagnostic;
-    if (!d.available || !d.register_spill_stats || d.subgroup_size != 16 ||
+    if (!d.available || !d.register_spill_stats || d.subgroup_size != kKernelSubgroupSize ||
         d.registers == 0 || d.registers > 64 || d.spills || d.fills)
       return failure(name + " executable gate failed (SIMD=" +
           std::to_string(d.subgroup_size) + ", registers=" + std::to_string(d.registers) +

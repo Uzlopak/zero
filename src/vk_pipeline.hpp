@@ -40,7 +40,7 @@ class ComputePipeline {
  private:
   void swap(ComputePipeline&) noexcept;
   VkDevice device_{}; VkPipeline pipeline_{}; VkPipelineLayout layout_{};
-  VkDescriptorSetLayout descriptor_set_layout_{}; uint32_t subgroup_size_{16};
+  VkDescriptorSetLayout descriptor_set_layout_{}; uint32_t subgroup_size_{};
   std::array<uint32_t,3> max_groups_{};
 };
 

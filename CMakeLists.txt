@@ -39,7 +39,7 @@ foreach(file IN ITEMS simdjson.h simdjson.cpp)
 endforeach()
 add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
-add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
+add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/vk_subgroup.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp
@@ -289,7 +289,7 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/mtp_model_test.cpp src/mtp_reference_test.cpp src/mtp_gpu_test.cpp
   src/mtp_dense_test.cpp src/mtp_ops_test.cpp src/mtp_qk_test.cpp src/mtp_attention_test.cpp
   src/mtp_markov_test.cpp src/mtp_test_fixture.cpp src/model_runner_mtp_test.cpp
-  src/model_chat_draft_test.cpp src/kernel_alias_test.cpp src/model_moe_compact_test.cpp)
+  src/model_chat_draft_test.cpp src/kernel_alias_test.cpp src/model_moe_compact_test.cpp src/vk_subgroup_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
@@ -317,6 +317,8 @@ add_test(NAME non_moe_kernels COMMAND engine_tests non_moe)
 add_test(NAME kernel_profile_schedule COMMAND engine_tests profile_schedule)
 add_test(NAME kernel_alias COMMAND engine_tests kernel_alias)
 add_test(NAME moe_compact COMMAND engine_tests moe_compact)
+add_test(NAME vk_subgroup COMMAND engine_tests vk_subgroup)
+set_tests_properties(vk_subgroup PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(moe_compact PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(kernel_alias PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(kernel_profile_schedule PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)

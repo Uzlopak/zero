@@ -21,6 +21,11 @@ void run_vk_device_tests() {
   auto p = ctx.properties();
   test_require(p.vendorID == 0x8086 && p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,"wrong Vulkan device");
   test_require(ctx.queue() != VK_NULL_HANDLE,"missing compute queue");
+  test_ok(require_kernel_subgroup(ctx.subgroup_support(),kKernelSubgroupSize,true));
+  test_require(!created.subgroup_support().size_control,"moved device retained subgroup capabilities");
+  std::cout << "compute_subgroups default=" << ctx.subgroup_support().default_size
+      << " min=" << ctx.subgroup_support().min_size << " max=" << ctx.subgroup_support().max_size
+      << " requested=" << kKernelSubgroupSize << '\n';
   (void)test_value(ctx.memory_type(~0u,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
   auto impossible = ctx.memory_type(0,0);

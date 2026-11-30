@@ -70,16 +70,9 @@ std::string lowercase_name(const char* name) {
   return value;
 }
 
-Status check_subgroup_size(const VkDeviceContext& ctx) {
+Status check_subgroup_size(const VkDeviceContext& ctx, bool full_subgroups) {
   if (!ctx.device() || !ctx.physical_device()) return failure("pipeline requires an initialized device");
-  VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
-  VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
-  properties.pNext = &subgroup;
-  vkGetPhysicalDeviceProperties2(ctx.physical_device(), &properties);
-  if ((subgroup.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) == 0 ||
-      subgroup.subgroupSize < 16 || (subgroup.subgroupSize % 16) != 0)
-    return failure("compute subgroup size 16 is unavailable",ErrorCode::unsupported);
-  return {};
+  return require_kernel_subgroup(ctx.subgroup_support(),kKernelSubgroupSize,full_subgroups);
 }
 
 Result<VkDescriptorSetLayout> create_descriptor_layout(VkDevice device, uint32_t count = kDownScale + 1) {
@@ -137,7 +130,7 @@ Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout lay
 
   VkPipelineShaderStageRequiredSubgroupSizeCreateInfo required{
       VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
-  required.requiredSubgroupSize = 16;
+  required.requiredSubgroupSize = kKernelSubgroupSize;
   VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
   stage.pNext = &required;
   if (spec.full_subgroups) stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
@@ -192,12 +185,12 @@ Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeli
         return properties(device,&pipeline_info,count,values);
       },VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR,"vkGetPipelineExecutablePropertiesKHR"));
   if (executables.empty()) return result;
+  ZERO_CHECK(require_subgroup_executables(executables,kKernelSubgroupSize));
   result.available = true;
   result.register_spill_stats = true;
   result.workgroup_memory_stats = true;
   result.subgroup_size = executables.front().subgroupSize;
   for (uint32_t i = 0; i < executables.size(); ++i) {
-    if (executables[i].subgroupSize != result.subgroup_size) result.subgroup_size = 0;
     VkPipelineExecutableInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
     info.pipeline = pipeline;
     info.executableIndex = i;
@@ -247,7 +240,7 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   if (!spec.batch_m || !spec.hidden || !spec.intermediate || !spec.experts || !spec.storage_bindings)
     return failure("pipeline specialization dimensions and binding count must be nonzero");
   ZERO_ASSIGN(code,read_spirv(module));
-  ZERO_CHECK(check_subgroup_size(ctx));
+  ZERO_CHECK(check_subgroup_size(ctx,spec.full_subgroups));
   const auto& limits=ctx.properties().limits;
   if (spec.storage_bindings>limits.maxPerStageDescriptorStorageBuffers ||
       spec.storage_bindings>limits.maxDescriptorSetStorageBuffers)
@@ -261,13 +254,17 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   owner.layout_=layout;
   ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec));
   owner.pipeline_=pipeline;
+  owner.subgroup_size_=kKernelSubgroupSize;
+  // Validate reported executable widths before any caller can dispatch. An
+  // unavailable query remains explicitly unavailable to the resource gates.
+  ZERO_CHECK(owner.diagnostics(false));
   return owner;
 }
 
 Result<PipelineDiagnostics> ComputePipeline::diagnostics(bool log_statistics) const {
   if (!device_ || !pipeline_) return failure("diagnostics require an initialized pipeline");
   ZERO_ASSIGN(result,query_diagnostics(device_,pipeline_,log_statistics));
-  if (!result.subgroup_size) result.subgroup_size = subgroup_size_;
+  if (!result.available) result.subgroup_size = subgroup_size_;
   result.register_spill_stats &= result.workgroup_memory_stats;
   return result;
 }
@@ -315,7 +312,7 @@ Result<PhasePipelines> PhasePipelines::create(VkDeviceContext& ctx, PipelineSpec
       !spec.hidden || spec.hidden % 64 ||
       !spec.intermediate || spec.intermediate % 64 || spec.experts < 8 || spec.experts > 128)
     return failure("unsupported phase-split NVFP4 shape");
-  ZERO_CHECK(check_subgroup_size(ctx));
+  ZERO_CHECK(check_subgroup_size(ctx,true));
   if (!ctx.synchronization2_supported())
     return failure("phase-split NVFP4 requires Vulkan synchronization2",ErrorCode::unsupported);
   const auto& limits=ctx.properties().limits;

@@ -1192,7 +1192,7 @@ and decode use different ShortConv ring moduli; increasing prompt capacity
 changes the state seen by decode. Do not promote this candidate or claim a
 timing win. Preserve its source/binary/SPIR-V and failed vectors in
 build/inferzero-next/failed256. Production retains64-token prompt chunks.
-The generalized step offsets use the shared capacity macro.
+The rejected candidate generalized step offsets; production keeps the original64-token ABI.
 
 An initial64-token producer-packing screen against f66b5b5 is SLOWER:
 44.530 ->41.294 tok/s on QA200 (trial first). Retain the failed result in
@@ -1251,3 +1251,49 @@ evidence is build/inferzero-next/{report.json,candidate.sha256,final-*.f32,
 final-*.ids,pair-final-qa200,pair-final-stress570,logs/final-*.log,logs/xe-final-*.log}.
 The frozen candidate executable SHA256 is
 cc19594af87f1d3892ce9910f4391995042bdd044659ba097da7e641e2dd3156.
+
+## SIMD16 contract and SIMD8 findings audit
+
+The user requests validation of the supplied source audit and fixes for valid
+findings. The SIMD16 production request, two Q4_K SIMD16 decode helpers and
+hardcoded reduction/fragment assumptions are confirmed. Source counts are68
+subgroupAdd,20 shuffle and25 cooperative-matrix calls; the quoted latter two
+counts are off by one. loop_down at width8 would have two subgroup writers to
+one output, a data race rather than just duplicated safe work.
+
+The live Arc query reports default32, explicit range8..32 and128 subgroups
+per workgroup. A default width is not proof that request16 is supported.
+The old check is reproduced by a synthetic default32/min32/max32 regression;
+it also incorrectly rejected a supported16 request when the default was8.
+The checked subgroup module validates enabled size-control/full-subgroup
+features, compute stages and the explicit size range, and enforces the fixed
+SIMD16 shader ABI. VkDeviceContext carries these capabilities through moves;
+the ANV accumulator-layout flag also requires valid full SIMD16 support.
+
+Pipeline creation validates actual executable widths before returning a
+dispatchable owner. Unknown/mixed widths can no longer be aggregated to0 and
+silently overwritten with16. Unavailable statistics remain marked unavailable.
+All new failures use checked Status/Result returns and preserve RAII cleanup.
+
+Compile-only baseline copies of vk_pipeline.cpp request16 and8. All five
+representative shaders compile at both widths with zero spills/fills. Reported
+GRFs16->8 are Gate/Up63->50, Down58->47, dense_prefill_xmx58->31,
+loop_down37->21 and fused_loop_norm49->26. No SIMD8 shader is dispatched;
+these unported mappings do not establish correctness or throughput. DPAS
+instruction width8 is distinct from logical subgroup size16. Production
+shaders and their arithmetic/launch geometry remain unchanged.
+
+Evidence and primary Vulkan references are in build/subgroup-audit/report.md;
+the frozen probe sources/headers/library, native binaries, raw compiler logs,
+source_calls.json and shader-parity.log remain under build/subgroup-audit/.
+Final build, regression and model-parity gates follow below.
+
+Final audit verification: Release configure/build passes;53/53 CTest gates
+pass (230.26s), including the new synthetic subgroup regression and live-device
+capability/move checks. All192 existing SPIR-V artifact hashes match the
+f3dc3cb checkpoint. A real QA200 expert-prefill capture and two following
+decode steps preserve all three200,058-float visible vectors and greedy IDs
+bit-for-bit against b8d173b. XMX projection max live registers remain63.
+Logs are build/subgroup-audit/logs/{red.log,green.log,ctest.log,probe16.log,
+probe8.log,shader-parity.log,parity-qa200.log}. No throughput claim is made
+for SIMD8; it remains outside the supported production shader ABI.
