@@ -333,6 +333,8 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
   for (uint32_t token = 0; token < tokens; ++token) {
     auto row = std::span(input).subspan(size_t(token) * spec.hidden, spec.hidden);
     row[token] = 1.0f;
+    row[64u + token] = 0.013f * std::sin(float(token) * 0.37f);
+    if (token == tokens - 1u) row[128u + token] = std::ldexp(1.0f,-80);
     for (uint32_t slot = 0; slot < spec.top; ++slot) {
       const uint32_t expert = (token + slot) % spec.experts;
       router[size_t(expert) * spec.hidden + token] = 8.0f - float(slot);
@@ -345,6 +347,22 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
   const ModelMoeInputs inputs{gate, down, router, bias, scale, scale, false};
   const auto weights = test_value(ModelMoeWeights::create(ctx, spec, inputs));
   auto scratch = test_value(ModelMoeScratch::create(ctx, spec, tokens));
+  // A borrower must keep the workspace alive after an intermediate owner dies.
+  auto peer = [&] {
+    auto temporary = test_value(ModelMoeScratch::create(ctx,spec,tokens,&scratch));
+    return test_value(ModelMoeScratch::create(ctx,spec,tokens,&temporary));
+  }();
+  test_require(!ModelMoeScratch::create(ctx,{256,192,12,3,0.7f,1.25f,1.75f},tokens,&scratch),
+               "shared packed workspace accepted incompatible dimensions");
+  std::vector<float> reversed(input.size()), reversed_expected(expected.size());
+  for (uint32_t token=0; token<tokens; ++token) {
+    std::ranges::copy(std::span(input).subspan(size_t(tokens-1-token)*spec.hidden,spec.hidden),
+                      reversed.begin()+size_t(token)*spec.hidden);
+    std::ranges::copy(std::span(expected).subspan(size_t(tokens-1-token)*spec.hidden,spec.hidden),
+                      reversed_expected.begin()+size_t(token)*spec.hidden);
+  }
+  const auto peer_input = test_value(kernel_upload<float>(ctx,reversed));
+  const auto peer_output = test_value(kernel_buffer(ctx,(expected.size()+1)*sizeof(float)));
   const auto input_buffer = test_value(kernel_upload<float>(ctx, input));
   const auto output = test_value(kernel_buffer(ctx, (expected.size() + 1) * sizeof(float)));
   const auto step = test_value(kernel_buffer(ctx, 20 * sizeof(uint32_t)));
@@ -352,23 +370,77 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
   std::fill_n(output.data<float>(), expected.size() + 1, 1234.0f);
   auto batch = test_value(KernelBatch::create(ctx));
   test_ok(weights.record(batch, input_buffer, output, scratch, &step));
+  test_ok(weights.record(batch, peer_input, peer_output, peer, &step));
   test_ok(batch.run());
+  const auto* graph = test_value(batch.recorded_graph());
+  std::vector<uint32_t> component_buffers;
+  for (const auto& d : graph->dispatches)
+    if (d.shader=="inkling_moe_gather_pack")
+      for (const auto& use : d.buffers)
+        if (use.binding==1u) component_buffers.push_back(use.buffer);
+  test_require(component_buffers.size()==4 && component_buffers[0]==component_buffers[2] &&
+      component_buffers[1]==component_buffers[3] && component_buffers[0]!=component_buffers[1],
+      "expert layers allocated separate packed workspaces");
+  for (const auto* shader : {"inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
+                             "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down",
+                             "inkling_moe_gather_pack"})
+    test_require(std::ranges::any_of(graph->dispatches,[&](const auto& d) { return d.shader == shader; }),
+                 "expert prefill bypassed the full eight-token gathered path");
   if (batch.compute_barriers() < 3)
     test_require(false, "expert bucket prefill did not record compute dependencies");
-  test_ok(require_kernel_accuracy("expert bucket prefill output",
-      test_value(kernel_max_error({output.data<float>(), expected.size()}, expected)), 1e-3f));
-  if (output.data<float>()[expected.size()] != 1234.0f)
-    test_require(false, "expert bucket prefill wrote past its output extent");
-  for (size_t i = 0; i < routes.size(); ++i)
-    if (scratch.routes()[i].expert != routes[i].expert ||
-        std::abs(scratch.routes()[i].weight - routes[i].weight) > 1e-5f)
-      test_require(false, "expert bucket prefill route mismatch");
-  std::cout << "PASS expert-prefill 64-row MoE parity barriers=" << batch.compute_barriers() << '\n';
+  for (uint32_t active : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,17u,63u,64u,4u,1u,0u}) {
+    step.data<uint32_t>()[1] = active;
+    std::fill_n(output.data<float>(),expected.size()+1,1234.0f);
+    std::fill_n(peer_output.data<float>(),expected.size()+1,1234.0f);
+    test_ok(batch.run());
+    const size_t size = size_t(active) * spec.hidden;
+    if (size)
+      test_ok(require_kernel_accuracy("expert bucket prefill output",
+          test_value(kernel_max_error({output.data<float>(),size},std::span(expected).first(size))),1e-3f));
+    if (size)
+      test_ok(require_kernel_accuracy("shared workspace peer output",
+          test_value(kernel_max_error({peer_output.data<float>(),size},std::span(reversed_expected).first(size))),1e-3f));
+    test_require(std::all_of(output.data<float>()+size,output.data<float>()+expected.size()+1,
+        [](float value) { return value == 1234.0f; }),"expert bucket prefill wrote inactive rows");
+    test_require(std::all_of(peer_output.data<float>()+size,peer_output.data<float>()+expected.size()+1,
+        [](float value) { return value == 1234.0f; }),"shared workspace peer wrote inactive rows");
+    test_require(peer.gate_direct_slots().size() == (active ? spec.top : 0u),
+                 "shared workspace peer fallback count mismatch");
+    for (size_t i = 0; i < size_t(active)*spec.top; ++i)
+      if (scratch.routes()[i].expert != routes[i].expert ||
+          std::abs(scratch.routes()[i].weight-routes[i].weight)>1e-5f)
+        test_require(false,"expert bucket prefill route mismatch");
+    const auto fallback = scratch.gate_direct_slots();
+    test_require(fallback.size() == (active == tokens ? spec.top : 0u),
+                 "gathered gate fallback count mismatch");
+    for (uint32_t slot : fallback)
+      test_require(slot/spec.top == tokens-1u,"gathered gate fallback used the wrong route");
+  }
+  std::cout << "PASS expert-prefill gathered eight-row parity, tails and fallback barriers="
+            << batch.compute_barriers() << '\n';
+}
+
+void check_full_eight_budget(VkDeviceContext& ctx) {
+  if (!ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout()) return;
+  bool valid = true;
+  for (const auto* shader : {"inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
+                            "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down"}) {
+    const auto pipeline = test_value(ComputePipeline::create(ctx,
+        "build/" + std::string(shader) + ".spv", {8,2304,1152,128,0,true,16}));
+    const auto d = test_value(pipeline.diagnostics(false));
+    std::cout << "full_eight shader=" << shader << " registers=" << d.registers
+              << " spills=" << d.spills << " fills=" << d.fills << " slm=" << d.slm_bytes << '\n';
+    valid &= d.available && d.register_spill_stats && d.workgroup_memory_stats &&
+        d.subgroup_size == 16 && d.registers > 0 && d.registers <= 64 &&
+        !d.spills && !d.fills && !d.slm_bytes;
+  }
+  test_require(valid, "full eight-token projection resource budget exceeded");
 }
 }
 
 bool run_model_moe_tests() {
   auto context = test_value(VkDeviceContext::create());
+  check_full_eight_budget(context);
   check_activation_components(context);
   check_model_moe(context, false);
   check_model_moe(context, true);

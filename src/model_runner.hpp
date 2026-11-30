@@ -102,6 +102,7 @@ class ModelRunner {
   uint32_t state_slots() const;
   uint32_t position() const;
   [[nodiscard]] Result<const DispatchGraph*> recorded_graph() const;
+  [[nodiscard]] Result<const DispatchGraph*> prefill_graph() const;
   [[nodiscard]] Result<const DispatchGraph*> verification_graph() const;
   // Zero before any submission. Tokens of one batch share an expert's weights.
   ModelExpertUse last_expert_use() const;

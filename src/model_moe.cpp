@@ -22,6 +22,21 @@ uint32_t groups(uint32_t count, uint32_t width) {
   return count / width + uint32_t(count % width != 0);
 }
 
+[[nodiscard]] Result<bool> full_eight_supported(VkDeviceContext& ctx, ModelMoeSpec s) {
+  // ANV's register allocation varies by specialization. Keep the legacy layout
+  // for shapes whose gathered projection would exceed the graph's resource gate.
+  for (const auto* shader : {"inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
+                            "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down"}) {
+    ZERO_ASSIGN(pipeline,ComputePipeline::create(ctx,"build/"+std::string(shader)+".spv",
+        (PipelineSpec{8,s.hidden,s.intermediate,s.experts,0,true,16})));
+    ZERO_ASSIGN(d,pipeline.diagnostics(false));
+    if (!d.available || !d.register_spill_stats || !d.workgroup_memory_stats ||
+        d.subgroup_size!=16 || !d.registers || d.registers>64 || d.spills || d.fills || d.slm_bytes)
+      return false;
+  }
+  return true;
+}
+
 Result<ModelMoeSpec> validate(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch = 1) {
   const auto& limits = ctx.properties().limits;
   if (!s.hidden || s.hidden % 64 || !s.intermediate || s.intermediate % 64 ||
@@ -53,14 +68,21 @@ void upload_q8_pairs(std::span<const uint8_t> raw, uint8_t* destination) {
 }
 }
 
-Result<ModelMoeScratch> ModelMoeScratch::create(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch) {
+Result<ModelMoeScratch> ModelMoeScratch::create(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch,
+                                             const ModelMoeScratch* share_packed) {
   ModelMoeScratch scratch;
-  ZERO_CHECK(scratch.initialize(ctx,s,batch));
+  ZERO_CHECK(scratch.initialize(ctx,s,batch,share_packed));
   return scratch;
 }
 
-Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch) {
+Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch,
+                                  const ModelMoeScratch* share_packed) {
   ZERO_ASSIGN(spec, validate(ctx,s,batch)); spec_ = spec; batch_ = batch;
+  if (share_packed && (share_packed->batch_!=batch || share_packed->spec_.hidden!=s.hidden ||
+      share_packed->spec_.intermediate!=s.intermediate || share_packed->spec_.experts!=s.experts ||
+      share_packed->spec_.top!=s.top ||
+      (share_packed->packed_ && share_packed->packed_->device!=ctx.device())))
+    return failure("incompatible shared MoE packed workspace");
   ZERO_ASSIGN(routes, kernel_buffer(ctx,size_t(batch)*s.top*sizeof(ModelMoeRoute)));
   routes_ = std::move(routes);
   ZERO_ASSIGN(handoff, kernel_buffer(ctx,size_t(batch)*s.top*s.intermediate*sizeof(float)));
@@ -81,18 +103,38 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
   if (ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout()) {
     const auto routes = batch * s.top;
     const uint32_t job_rows = batch == INKLING_EXPERT_PREFILL_BATCH ? INKLING_PREFILL_BATCH : batch;
-    const uint32_t max_jobs = batch == INKLING_EXPERT_PREFILL_BATCH ? routes : std::min(s.experts, routes);
+    // Each expert contributes at most seven padding rows across its eight-row jobs.
+    const uint32_t bounded_jobs = (routes + 7u * std::min(s.experts,routes)) / 8u;
+    const size_t gathered_rows = size_t(bounded_jobs) * INKLING_PREFILL_BATCH;
+    gathered_ = batch == INKLING_EXPERT_PREFILL_BATCH &&
+        gathered_rows * std::max(s.hidden,s.intermediate) * 3u * sizeof(uint16_t) <=
+            ctx.properties().limits.maxStorageBufferRange;
+    if (share_packed) {
+      if (!share_packed->packed_) return failure("missing shared MoE packed workspace");
+      gathered_ = share_packed->gathered_;
+    } else if (gathered_) {
+      ZERO_ASSIGN(supported,full_eight_supported(ctx,s));
+      gathered_ = supported;
+    }
+    const uint32_t max_jobs = batch == INKLING_EXPERT_PREFILL_BATCH
+        ? (gathered_ ? bounded_jobs : routes) : std::min(s.experts, routes);
     ZERO_ASSIGN(jobs, kernel_buffer(ctx,(1+size_t(max_jobs)*(2+job_rows))*sizeof(uint32_t)));
     jobs_ = std::move(jobs);
-    ZERO_ASSIGN(packed_input, kernel_buffer(ctx,size_t(batch)*s.hidden*3*sizeof(uint16_t)));
-    packed_input_ = std::move(packed_input);
-    ZERO_ASSIGN(packed_handoff, kernel_buffer(ctx,size_t(routes)*s.intermediate*3*sizeof(uint16_t)));
-    packed_handoff_ = std::move(packed_handoff);
-    ZERO_ASSIGN(invalid_input, kernel_buffer(ctx,batch*sizeof(uint32_t)));
+    if (share_packed) {
+      packed_ = share_packed->packed_;
+    } else {
+      packed_ = std::make_shared<PackedWorkspace>();
+      packed_->device = ctx.device();
+      ZERO_ASSIGN(packed_input, kernel_buffer(ctx,(gathered_ ? gathered_rows : batch)*s.hidden*3*sizeof(uint16_t)));
+      packed_->input = std::move(packed_input);
+      ZERO_ASSIGN(packed_handoff, kernel_buffer(ctx,(gathered_ ? gathered_rows : routes)*s.intermediate*3*sizeof(uint16_t)));
+      packed_->handoff = std::move(packed_handoff);
+    }
+    ZERO_ASSIGN(invalid_input, kernel_buffer(ctx,(gathered_ ? routes : batch)*sizeof(uint32_t)));
     invalid_input_ = std::move(invalid_input);
     ZERO_ASSIGN(invalid_handoff, kernel_buffer(ctx,routes*sizeof(uint32_t)));
     invalid_handoff_ = std::move(invalid_handoff);
-    ZERO_ASSIGN(launch, Buffer::create(ctx,2*sizeof(VkDispatchIndirectCommand),kIndirectUsage));
+    ZERO_ASSIGN(launch, Buffer::create(ctx,(gathered_ ? 3u : 2u)*sizeof(VkDispatchIndirectCommand),kIndirectUsage));
     xmx_launch_ = std::move(launch);
     const size_t fallback_bytes = sizeof(VkDispatchIndirectCommand) + routes * sizeof(uint32_t);
     ZERO_ASSIGN(gate_fallback, Buffer::create(ctx,fallback_bytes,kIndirectUsage));
@@ -227,23 +269,34 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
 
   const bool xmx = rows > 1 && xmx_layout_;
   const bool expert_prefill = rows == INKLING_EXPERT_PREFILL_BATCH;
-  const auto gate_xmx_shader = expert_prefill ? "inkling_moe_prefill_bucket_gate"
+  const bool gathered = expert_prefill && scratch.gathered_;
+  const auto gate_xmx_shader = gathered ? "inkling_moe_prefill8_gate"
+      : expert_prefill ? "inkling_moe_prefill_bucket_gate"
                                                : "inkling_moe_xmx_gate";
-  const auto down_xmx_shader = expert_prefill ? "inkling_moe_prefill_bucket_down"
+  const auto down_xmx_shader = gathered ? "inkling_moe_prefill8_down"
+      : expert_prefill ? "inkling_moe_prefill_bucket_down"
                                                : "inkling_moe_xmx_down";
   PipelineSpec xmx_pipeline = pipeline;
   std::string compact_shader = "inkling_moe_compact";
   if (expert_prefill) {
     xmx_pipeline.batch_m = INKLING_PREFILL_BATCH;
-    compact_shader = "inkling_moe_compact_prefill";
+    compact_shader = gathered ? "inkling_moe_compact_gather" : "inkling_moe_compact_prefill";
   }
   const auto& gate_fallback = xmx ? scratch.gate_fallback_ : bias_;
   const auto& down_fallback = xmx ? scratch.down_fallback_ : bias_;
+  const auto pack = [&](const char* name, const Buffer& source, const Buffer& parts,
+                        const Buffer& flags, uint32_t width, uint32_t count, bool by_token) -> Status {
+    if (gathered)
+      return batch.add(name,"inkling_moe_gather_pack",{rows,width,1,1,uint32_t(by_token)}, {},
+          {{0,source},{1,parts,true},{2,flags,true},{7,scratch.jobs_},{10,active}},0,
+          &scratch.xmx_launch_,2u*sizeof(VkDispatchIndirectCommand));
+    return batch.add(name,"inkling_moe_pack",{rows,width,1,1},{count,1,1},
+        {{0,source},{1,parts,true},{2,flags,true},{10,active}});
+  };
   if (xmx) {
     ZERO_CHECK(batch.add("moe compact", compact_shader, xmx_pipeline, {1, 1, 1},
               {{7, scratch.jobs_, true}, {8, scratch.xmx_launch_, true}, {9, scratch.routes_}, {10, active}}));
-    ZERO_CHECK(batch.add("split expert input", "inkling_moe_pack", {rows, s.hidden, 1, 1}, {rows, 1, 1},
-              {{0, input}, {1, scratch.packed_input_, true}, {2, scratch.invalid_input_, true}, {10, active}}));
+    ZERO_CHECK(pack("split expert input",input,scratch.packed_->input,scratch.invalid_input_,s.hidden,rows,true));
     // Expert-bucketed prefill jobs are dense and keep every row on XMX.
     const uint32_t singles = expert_prefill ? 0u : uint32_t(INKLING_MOE_DIRECT_SINGLES);
     ZERO_CHECK(batch.add("compact gate fallback", "inkling_moe_fallback", {rows, s.intermediate, 1, 1, singles},
@@ -251,9 +304,14 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
     PipelineSpec gate_xmx = expert_prefill ? xmx_pipeline : pipeline;
     gate_xmx.weight_format = singles;
     ZERO_CHECK(batch.add("xmx gate and up", gate_xmx_shader, gate_xmx, {},
-              {{0, scratch.packed_input_}, {1, gate_up_.binding(0)}, {6, scratch.handoff_, true},
+              {{0, scratch.packed_->input}, {1, gate_up_.binding(0)}, {6, scratch.handoff_, true},
                {7, scratch.jobs_}, {8, params_}, {10, gate_scale_}, {11, scratch.invalid_input_}},
               0, &scratch.xmx_launch_));
+    if (gathered)
+      ZERO_CHECK(batch.add("xmx short gate and up", "inkling_moe_prefill4_gate", gate_xmx, {},
+                {{0, scratch.packed_->input}, {1, gate_up_.binding(0)}, {6, scratch.handoff_, true},
+                 {7, scratch.jobs_}, {8, params_}, {10, gate_scale_}, {11, scratch.invalid_input_}},
+                0, &scratch.xmx_launch_));
   }
 
   // Direct projection also handles rows whose values do not split exactly.
@@ -267,15 +325,19 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
 
   // The compute dependency publishes the complete FP32 SiTU handoff.
   if (xmx) {
-    ZERO_CHECK(batch.add("split expert handoff", "inkling_moe_pack", {rows, s.intermediate, 1, 1}, {routes, 1, 1},
-              {{0, scratch.handoff_}, {1, scratch.packed_handoff_, true},
-               {2, scratch.invalid_handoff_, true}, {10, active}}));
+    ZERO_CHECK(pack("split expert handoff",scratch.handoff_,scratch.packed_->handoff,scratch.invalid_handoff_,
+                    s.intermediate,routes,false));
     ZERO_CHECK(batch.add("compact down fallback", "inkling_moe_fallback", {rows, s.hidden, 1, 1}, {1, 1, 1},
               {{2, scratch.invalid_handoff_}, {7, down_fallback, true}, {10, active}}));
     ZERO_CHECK(batch.add("xmx down", down_xmx_shader, expert_prefill ? xmx_pipeline : pipeline, {},
-              {{1, down_.binding(0)}, {5, scratch.partials_, true}, {6, scratch.packed_handoff_},
+              {{1, down_.binding(0)}, {5, scratch.partials_, true}, {6, scratch.packed_->handoff},
                {7, scratch.jobs_}, {9, scratch.routes_}, {10, scratch.invalid_handoff_}, {11, down_scale_}},
               0, &scratch.xmx_launch_, sizeof(VkDispatchIndirectCommand)));
+    if (gathered)
+      ZERO_CHECK(batch.add("xmx short down", "inkling_moe_prefill4_down", xmx_pipeline, {},
+                {{1, down_.binding(0)}, {5, scratch.partials_, true}, {6, scratch.packed_->handoff},
+                 {7, scratch.jobs_}, {9, scratch.routes_}, {10, scratch.invalid_handoff_}, {11, down_scale_}},
+                0, &scratch.xmx_launch_, sizeof(VkDispatchIndirectCommand)));
   }
   pipeline.weight_format = down_.specialization | fallback;
   if (rows == 1 && (!epilogue || (epilogue->tap_count <= INKLING_DOWN_EPILOGUE_MASK &&

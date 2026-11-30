@@ -57,7 +57,12 @@ struct ModelRunner::Impl {
       graph->gpu.emplace(std::move(gpu));
       graph->scratch.reserve(states.size());
       for (size_t i=0;i<states.size();++i) {
-        ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width));
+        // Packed FP16 components die after each layer's Down projection. One
+        // workspace per graph keeps all 48 layers from reserving padded copies;
+        // shared buffer hazards order the next producer after previous readers.
+        const auto* share = width==INKLING_EXPERT_PREFILL_BATCH && !graph->scratch.empty()
+            ? &graph->scratch.front() : nullptr;
+        ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width,share));
         graph->scratch.push_back(std::move(scratch));
       }
       return graph;
@@ -595,6 +600,11 @@ ModelRunner::ModelRunner(ModelRunner&&) noexcept=default;
 ModelRunner& ModelRunner::operator=(ModelRunner&&) noexcept=default;
 Result<const DispatchGraph*> ModelRunner::recorded_graph() const {
   return impl_->decode->batch.recorded_graph();
+}
+
+Result<const DispatchGraph*> ModelRunner::prefill_graph() const {
+  if (!impl_->prompt) return failure("Prefill graph was not requested");
+  return impl_->prompt->batch.recorded_graph();
 }
 
 Result<const DispatchGraph*> ModelRunner::verification_graph() const {

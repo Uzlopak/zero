@@ -881,6 +881,17 @@ bool run_model_runner_tests() {
                   INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, 0, true));
   const auto expert_logits = test_value(expert_prefill.prefill(tokens));
   check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
+  const auto* prompt_graph = test_value(expert_prefill.prefill_graph());
+  std::unordered_map<uint32_t,uint64_t> packed_buffers;
+  size_t pack_dispatches=0;
+  for (const auto& d : prompt_graph->dispatches)
+    if (d.shader=="inkling_moe_gather_pack" || d.shader=="inkling_moe_pack") {
+      ++pack_dispatches;
+      for (const auto& use : d.buffers)
+        if (use.binding==1u) packed_buffers.emplace(use.buffer,use.bytes);
+    }
+  test_require(pack_dispatches>2 && packed_buffers.size()==2,
+               "expert-prefill graph must share one packed workspace across layers");
   const auto& recorded = (*test_value(expert_prefill.recorded_graph()));
   for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "inkling_moe_down_output",
                              "fused_attention_proj", "loop_down_qkv"})

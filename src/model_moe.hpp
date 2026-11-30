@@ -3,6 +3,7 @@
 #include "vk_buffer.hpp"
 #include "status.hpp"
 #include <array>
+#include <memory>
 #include <span>
 
 namespace zero {
@@ -43,7 +44,10 @@ struct ModelMoeRouting {
 };
 
 struct ModelMoeScratch {
-  [[nodiscard]] static Result<ModelMoeScratch> create(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1);
+  // Packed components are temporary until Down completes. Passing a compatible
+  // scratch shares their ownership; KernelBatch orders reuse across layers.
+  [[nodiscard]] static Result<ModelMoeScratch> create(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1,
+                                                    const ModelMoeScratch* share_packed = nullptr);
   uint32_t active_experts() const { return spec_.top; }
   // Mapped [batch][top] routes are readable after completion. Inactive rows
   // have expert UINT32_MAX and zero weight.
@@ -54,12 +58,15 @@ struct ModelMoeScratch {
 
  private:
   ModelMoeScratch() = default;
-  [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, uint32_t);
+  [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, uint32_t, const ModelMoeScratch*);
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
+  bool gathered_ = false;
   Buffer routes_, handoff_, partials_, full_step_, logits_, routing_arrivals_;
-  Buffer jobs_, packed_input_, packed_handoff_, invalid_input_, invalid_handoff_;
+  struct PackedWorkspace { VkDevice device{}; Buffer input, handoff; };
+  std::shared_ptr<PackedWorkspace> packed_;
+  Buffer jobs_, invalid_input_, invalid_handoff_;
   Buffer xmx_launch_, gate_fallback_, down_fallback_;
 };
 

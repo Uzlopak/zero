@@ -909,3 +909,159 @@ is the final revision. Extra fixed QA repeats were stopped at the user's
 explicit request to finish before consuming their weekly limit; incomplete
 pair2 is excluded and no three-pair median is claimed. Keep all raw manifests,
 completed comparison logs and canceled-repeat note in build/no-exceptions/.
+
+## Eight-token expert-prefill with gathered FP16 components
+
+Continue the user's register-pressure experiment on the Arc 140T with native
+Vulkan/ANV and Xe-Forge's external benchmark adapter. The original nominal
+M8 projection consumes four token rows per dispatch slice. Full M32 and M24
+register tiles failed the 64-GRF gate; keep their diagnostics under
+build/prefill32/ and build/prefill24/. The selected follow-up fills all eight
+rows of the existing 8x8x16 cooperative matrix for expert buckets of 5--8
+tokens, with a separate short projection for buckets of 1--4 tokens.
+
+Fuse expert gathering into the existing exact three-component FP16 packing
+passes. Job-major contiguous rows let coopMatLoad replace persistent indirect
+row addresses inside the projection. Keep the FP32 correction/addition order,
+SiTU handoff, per-route fallback flags, direct FP32 fallback and routing-order
+output reduction. Padding is zeroed by a uniform packer path; inactive rows
+and reused graph tails must remain correct. Prompt chunks remain64 tokens.
+The compact list also supplies the gather dispatch, using the existing
+route-low16/token-high16 job ABI. Full and short projections share the job
+grid and use disjoint uniform count guards. This adds two projection
+dispatches per MoE layer; the leaf fixture measures10 barriers versus7 in
+the original layout.
+
+Resource acceptance is SIMD16, max64 live GRFs, no spills/fills and no
+projection SLM. Actual Gate/Up and Down resource queries report64 GRFs for
+full buckets and56 for short buckets. Select this layout only when both
+projection variants pass executable diagnostics and the gathered buffers fit
+the device range; otherwise retain the original layout for that shape.
+
+The rejected, unshared layout traded activation scratch capacity for lower
+projection register pressure. For H2304/I1152/E128/Top8 and64 tokens,176 compact jobs need
+1408 padded rows. The two packed buffers total29,196,288 bytes per logical
+block, versus4,423,680 before (24,772,608 extra). Forty-eight such blocks add
+1,189,085,184 bytes of reserved scratch; it is not transient-buffer aliased.
+Model upload/setup is excluded from prefill throughput and must be reported
+separately when assessing this tradeoff.
+
+Before committing, require Release configure/build and all51 CTest gates,
+bit-identical complete next-token logits and three greedy IDs on both
+QA200 and stress570 against frozen b8d173b, and a repeatable measured
+prefill gain on both prompts. The harness labels individual gains within2%
+INDISTINGUISHABLE. Use alternating arm order,
+the same --expert-prefill --measure-prefill harness, one generated token,
+unchanged prompts and no profiler in acceptance runs. Keep a tie visible.
+The earlier full-bucket-only candidate wins stress but ties QA in two of
+three pairs, so it is not accepted. Preserve its six pairs separately.
+
+Final uninstrumented short/full comparisons use two complete paired rounds,
+trial-first then baseline-first. All four pairs match next-token ID74855
+and output bytes. Every observed rate is higher than its matched control;
+retain the first stress pair's INDISTINGUISHABLE verdict.
+
+| Prompt | Round/order | b8d173b prefill tok/s | Short/full prefill tok/s | Paired gain |
+| --- | --- | ---: | ---: | ---: |
+| QA200 | 1 / trial-first | 40.247 | 42.498 | +5.59% |
+| QA200 | 2 / baseline-first | 38.217 | 42.033 | +9.99% |
+| Stress570 | 1 / trial-first | 41.165 | 41.642 | +1.16% (tie) |
+| Stress570 | 2 / baseline-first | 40.811 | 42.566 | +4.30% |
+
+Independent throughput medians are39.232->42.266 QA and40.988->42.104 stress
+tok/s; medians of paired gains are7.79% and2.73%, respectively. The observed
+paired ranges are5.59--9.99% and1.16--4.30%; these are two-pair observations,
+not confidence intervals. The modest stress gain has one tie, so do not
+describe this revision as a demonstrated7--10% win on both prompts.
+Model upload/setup is excluded from these wall-prefill timers. Setup times
+vary29.3--78.2 seconds across these arms; system memory was under pressure
+during the final pair. Do not attribute setup variation to kernel throughput.
+
+The earlier full-only revision has three stress wins of10.92%,7.10%,7.20%
+(42.313--43.809 tok/s), but QA gains6.72%,0.75%,1.29%. Preserve that evidence
+as a distinct source revision; the two candidates were not directly paired.
+The unshared short/full revision is not accepted: the user rejected its
+large scratch cost. Its timing table remains historical evidence only.
+
+Artifacts live in build/prefill8/: candidate/ is the full-only snapshot,
+split-candidate/ is the frozen short/full snapshot. paired-summary.json
+retains all rates, ratios and upload times. pair*-*/ and split-pair*-*/
+retain source/binary/SPIR-V manifests, raw CLI logs and output-byte/ID checks;
+logs/xe-* retain Xe-Forge verdicts. Xe-Forge0.4.0 at0c0dfd7 uses --dsl sycl
+as adapter bookkeeping; the actual executable and backend are C++/Vulkan/ANV.
+Target reports Intel(R) Graphics (ARL), Arc140T; Mesa26.0.8-1ubuntu0.3,
+shaderc2026.1-1, glslang16.1.0-1, Release C++23 -fno-exceptions.
+
+Separate cache-disabled native ISA capture logs/split-resources-isa.log
+confirms dpas.8x8(8), SIMD16,64/56 GRFs and zero spills/fills/SLM for full/
+short Gate/Up and Down. It is outside every performance comparison. Routine
+tests include active counts0--9,17,63,64, then4,1,0 after a full replay,
+nonzero FP16 residual components, an unrepresentable input triggering only
+the correct token's fallback routes, CPU-reference output and inactive guards.
+
+The unshared short/full revision passed51/51 CTest (232.15s), and both
+prompts' three complete200,058-element FP32 logit vectors and three greedy
+IDs matched b8d173b bit-for-bit. That correctness does not justify its memory
+cost. The prior native trial score is historical, not an acceptance verdict.
+The pre-existing untracked prefill32 shader is outside this change.
+
+### Shared packed workspace: remove the duplicate allocations
+
+The user explicitly requires fixing the1.19GB scratch increase. Packed FP16
+input/handoff components have no persistent contents after their projection
+consumers finish. Allocate one pair per64-token graph, shared by all its
+ModelMoeScratch objects through checked factory reuse and shared ownership.
+Keep routing, FP32 handoff/partials, flags and indirect commands per layer.
+The existing KernelBatch buffer-hazard scheduler orders later producers after
+earlier readers. This removes physical duplicate allocations; descriptor-only
+aliasing would still reserve all the original allocations.
+
+Packed capacity for the48-block real graph becomes29,196,288 bytes total
+(27.84MiB), versus1,401,421,824 in the unshared candidate:1,372,225,536 bytes
+less, a97.92% reduction. It is also183,140,352 bytes below the original
+b8d173b graph's212,336,640 packed bytes. These figures describe the packed
+workspace, not all model state or scratch. Shader sources/SPIR-V and the
+64/56-GRF register/spill/SLM gates are unchanged.
+
+The factory checks device, batch, H/I/E/Top compatibility before sharing.
+Shared ownership survives owner moves/destruction. Graph construction shares
+only expert-prefill workspaces; ordinary decode/verification allocation is
+unchanged. A read-only prefill_graph() diagnostic lets tests and correctness
+captures inspect the actual prompt graph rather than the decode graph.
+
+Tests first fail compilation against the missing reuse API, then pass with
+the implementation. Two differently ordered input batches execute consecutive
+MoE layers using the same two packed VkBuffers, including different fallback
+routes, active/inactive tails and replay. An intermediate owner is destroyed
+before use, and incompatible dimensions fail explicitly. The model fixture
+also checks exactly two distinct packed output buffers across its whole
+expert-prefill graph. Focused model_runner and inkling_moe gates pass2/2.
+
+Current evidence is under build/prefill8/shared-workspace/; the frozen native
+candidate lives in candidate/. The real-model correctness capture checks
+actual distinct packed buffer IDs, their byte total and max projection registers.
+Both QA200 and stress570 report88 pack dispatches, exactly2 distinct packed
+buffers totaling29,196,288 bytes, and max64 projection GRFs. Both three-vector
+FP32 dumps and greedy traces match frozen b8d173b bit-for-bit. The IDs are
+74855,150579,154841; each vector contains200,058 visible vocabulary logits.
+Current executable/SPIR-V hashes and parity hashes are retained beside the
+logs. Final Release configure/build and51/51 CTest pass (231.34s).
+
+Fresh uninstrumented matched pairs versus b8d173b after the memory fix:
+
+| Prompt / arm order | Baseline prefill tok/s | Shared-workspace prefill tok/s | Gain |
+| --- | ---: | ---: | ---: |
+| QA200 / trial-first | 40.372 | 43.349 | +7.37% |
+| Stress570 / baseline-first | 41.192 | 43.183 | +4.83% |
+
+Both Xe-Forge verdicts are FASTER; all output bytes and IDs match. These are
+one fresh pair per prompt for this ownership revision, not repeated-pair
+confidence estimates. Keep the earlier shader revisions' samples separate.
+The unchanged projection shaders retain their proven register limits; do not
+claim the earlier full-only7--10% stress range for this exact host revision.
+Setup measures28.0--29.1s in these four arms and is excluded from throughput.
+report.json, pair-{qa200,prefill570}/, logs/xe-*.log and the frozen source/
+binary snapshot retain final evidence. Xe-Forge trial t2 records the limiting
+stress pair in microseconds per prompt token, with full memory/parity results
+in this report. The final shared-workspace candidate satisfies the resource,
+correctness, memory and measured-throughput gates and is the commit checkpoint.

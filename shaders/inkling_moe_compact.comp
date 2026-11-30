@@ -9,7 +9,12 @@ layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
 layout(std430, binding = 7) writeonly buffer Compact { uint count; uint jobs[]; } compact;
-layout(std430, binding = 8) writeonly buffer Dispatch { uint gate[3]; uint down[3]; } dispatches;
+layout(std430, binding = 8) writeonly buffer Dispatch {
+    uint gate[3]; uint down[3];
+#ifdef INKLING_MOE_GATHER_PACK
+    uint gather[3];
+#endif
+} dispatches;
 layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 #ifdef INKLING_MOE_BUCKET_COMPACT
 const uint COMPACT_ROWS = INKLING_EXPERT_PREFILL_BATCH;
@@ -76,8 +81,14 @@ void main() {
     barrier();
     if (lane == 0u) {
         compact.count = job_count;
+#ifdef INKLING_MOE_GATHER_PACK
+        dispatches.gate = uint[3](INTERMEDIATE / 32u,job_count,1u);
+        dispatches.down = uint[3](HIDDEN / 64u,job_count,1u);
+        dispatches.gather = uint[3](job_count * INKLING_PREFILL_BATCH,1u,1u);
+#else
         const uint slices = JOB_ROWS == INKLING_PREFILL_BATCH ? (JOB_ROWS + 3u) / 4u : (rows + 3u) / 4u;
         dispatches.gate = uint[3](INTERMEDIATE / 32u, job_count, slices);
         dispatches.down = uint[3](HIDDEN / 64u, job_count, slices);
+#endif
     }
 }
