@@ -356,11 +356,11 @@ void check_decode_projection_budget(VkDeviceContext& ctx) {
   }
 }
 
-void check_expert_bucket_prefill(VkDeviceContext& ctx) {
+void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false) {
   constexpr uint32_t tokens = INKLING_EXPERT_PREFILL_BATCH;
   const ModelMoeSpec spec{192, 192, 12, 3, 0.7f, 1.25f, 1.75f};
-  const auto gate = fixture(2 * spec.intermediate * spec.experts * (spec.hidden / 64), 19);
-  const auto down = fixture(spec.hidden * spec.experts * (spec.intermediate / 64), 23);
+  const auto gate = (q8 ? q8_fixture : fixture)(2 * spec.intermediate * spec.experts * (spec.hidden / 64), 19);
+  const auto down = (q8 ? q8_fixture : fixture)(spec.hidden * spec.experts * (spec.intermediate / 64), 23);
   std::vector<float> router(spec.experts * spec.hidden), bias(spec.experts), scale(spec.experts, 1.0f);
   std::vector<float> input(size_t(tokens) * spec.hidden), expected(input.size());
   std::vector<ModelMoeRoute> routes;
@@ -377,12 +377,12 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
       const uint32_t expert = (token + slot) % spec.experts;
       router[size_t(expert) * spec.hidden + token] = 8.0f - float(slot);
     }
-    const auto result = reference(spec, {gate, down, router, bias, scale, scale, false}, row);
+    const auto result = reference(spec, {gate, down, router, bias, scale, scale, q8}, row);
     std::ranges::copy(result.output, expected.begin() + size_t(token) * spec.hidden);
     routes.insert(routes.end(), result.routes.begin(), result.routes.end());
   }
 
-  const ModelMoeInputs inputs{gate, down, router, bias, scale, scale, false};
+  const ModelMoeInputs inputs{gate, down, router, bias, scale, scale, q8};
   const auto weights = test_value(ModelMoeWeights::create(ctx, spec, inputs));
   auto scratch = test_value(ModelMoeScratch::create(ctx, spec, tokens));
   // A borrower must keep the workspace alive after an intermediate owner dies.
@@ -411,6 +411,15 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
   test_ok(weights.record(batch, peer_input, peer_output, peer, &step));
   test_ok(batch.run());
   const auto* graph = test_value(batch.recorded_graph());
+  for (const auto& d : graph->dispatches) {
+    if (!d.shader.starts_with("inkling_moe_prefill8_") && !d.shader.starts_with("inkling_moe_prefill4_")) continue;
+    const bool short_jobs=d.shader.starts_with("inkling_moe_prefill4_");
+    const bool gate_job=d.shader.find("gate")!=std::string::npos;
+    const uint32_t index=gate_job ? (short_jobs ? INKLING_MOE_LAUNCH_GATE4 : INKLING_MOE_LAUNCH_GATE8)
+        : (short_jobs ? INKLING_MOE_LAUNCH_DOWN4 : INKLING_MOE_LAUNCH_DOWN8);
+    test_require(d.indirect_buffer && d.indirect_offset==index*sizeof(VkDispatchIndirectCommand),
+                 "M4 and M8 must use separate indirect job counts");
+  }
   std::vector<uint32_t> component_buffers;
   for (const auto& d : graph->dispatches)
     if (d.shader=="inkling_moe_gather_pack")
@@ -428,8 +437,8 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
   test_require(handoff_buffers.size()==2 && handoff_buffers[0]==handoff_buffers[1] &&
       partial_buffers.size()==2 && partial_buffers[0]==partial_buffers[1],
       "expert layers allocated separate FP32 intermediates");
-  for (const auto* shader : {"inkling_moe_prefill8_gate_pack", "inkling_moe_prefill8_down_pack",
-                             "inkling_moe_prefill4_gate_pack", "inkling_moe_prefill4_down_pack",
+  for (const auto* shader : {(q8 ? "inkling_moe_prefill8_gate_q8_pack" : "inkling_moe_prefill8_gate_pack"), (q8 ? "inkling_moe_prefill8_down_q8_pack" : "inkling_moe_prefill8_down_pack"),
+                             (q8 ? "inkling_moe_prefill4_gate_q8_pack" : "inkling_moe_prefill4_gate_pack"), (q8 ? "inkling_moe_prefill4_down_q8_pack" : "inkling_moe_prefill4_down_pack"),
                              "inkling_moe_gate_pack",
                              "inkling_moe_gather_pack"})
     test_require(std::ranges::any_of(graph->dispatches,[&](const auto& d) { return d.shader == shader; }),
@@ -444,10 +453,10 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx) {
     const size_t size = size_t(active) * spec.hidden;
     if (size)
       test_ok(require_kernel_accuracy("expert bucket prefill output",
-          test_value(kernel_max_error({output.data<float>(),size},std::span(expected).first(size))),1e-3f));
+          test_value(kernel_max_error({output.data<float>(),size},std::span(expected).first(size))),q8 ? 2e-4f : 1e-3f));
     if (size)
       test_ok(require_kernel_accuracy("shared workspace peer output",
-          test_value(kernel_max_error({peer_output.data<float>(),size},std::span(reversed_expected).first(size))),1e-3f));
+          test_value(kernel_max_error({peer_output.data<float>(),size},std::span(reversed_expected).first(size))),q8 ? 2e-4f : 1e-3f));
     test_require(std::all_of(output.data<float>()+size,output.data<float>()+expected.size()+1,
         [](float value) { return value == 1234.0f; }),"expert bucket prefill wrote inactive rows");
     test_require(std::all_of(peer_output.data<float>()+size,peer_output.data<float>()+expected.size()+1,
@@ -495,6 +504,8 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
                             "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down",
                             "inkling_moe_prefill8_gate_pack", "inkling_moe_prefill4_gate_pack",
                             "inkling_moe_prefill8_down_pack", "inkling_moe_prefill4_down_pack",
+                            "inkling_moe_prefill8_gate_q8_pack", "inkling_moe_prefill4_gate_q8_pack",
+                            "inkling_moe_prefill8_down_q8_pack", "inkling_moe_prefill4_down_q8_pack",
                             "inkling_moe_gate_pack"}) {
     PipelineSpec spec{8,2304,1152,128,0,true,16};
     if (std::string_view(shader).ends_with("_pack")) spec.weight_format=8;
@@ -526,6 +537,7 @@ bool run_model_moe_tests() {
   check_prefill_moe(context, false);
   check_prefill_moe(context, true);
   check_expert_bucket_prefill(context);
+  check_expert_bucket_prefill(context,true);
   check_decode_projection_budget(context);
   return true;
 }

@@ -97,7 +97,7 @@ class ModelMoeWeights {
   };
 
   ModelMoeSpec spec_;
-  bool xmx_layout_ = false;
+  bool xmx_layout_ = false, q8_ = false;
   Projection gate_up_, down_;
   Buffer router_, bias_, gate_scale_, down_scale_, params_;
 

@@ -1529,3 +1529,90 @@ time colors, runtime indirect grids and clean static behavior. Evidence is in
 build/mermaid-{static,decode,prefill}.mmd, build/mermaid-analytics-report.json,
 build/mermaid-binary.sha256 and build/mermaid-{build,ctest}-final.log. These are
 instrumented analytics checks, not an uninstrumented throughput comparison.
+
+## Expert-prefill dispatch partition and Q8 XMX
+
+Investigate the Mermaid M8/M4 overlap and final four direct MoE blocks against
+frozen e6ff02b in build/moe-prefill-audit/baseline. Existing M8 and M4 guards
+already assign disjoint jobs (5..8 versus 1..4 rows); identical grids did not
+mean duplicate matrix products. Remove the inactive workgroups by appending
+partitioned canonical job indices after the compact jobs and emitting distinct
+M8/M4 indirect counts. Canonical jobs, gathered rows and inverse maps stay
+unchanged. The shared launch ABI is Gate8/Down8/Gather/Gate4/Down4 at byte offsets
+0/12/24/36/48. Compaction uses 2,048 bytes of SLM for 128 experts.
+
+The real GGUF uses NVFP4 experts in Blocks 0..19 and Q8_0 in Blocks 20..23;
+the Q8 dimensions/routing match the other blocks. The previous exclusion was
+intentional format eligibility, not missing rank or dispatch wiring. Existing
+NVFP4 XMX decoders cannot read Q8, and naive FP16 weight dequantization is not
+lossless. Reorder Q8 bytes into eight-column K64 tiles, retaining both original
+FP16 scales and all signed INT8 coefficients. The dedicated Q8 M8/M4 variants
+use exact FP16 integer operands and apply the original K32 scales in FP32 after
+DPAS. Three-component activation reconstruction and the fused packed handoff
+are retained. M1 and ordinary prompt graphs keep SIMD16 arithmetic over the
+same losslessly reordered bytes; a differential regression requires bit-exact
+Gate/Up and Down outputs for original versus tiled Q8 storage.
+
+The user explicitly prefers XMX and authorizes bounded FP32 differences when
+independent tests and greedy IDs match, superseding the earlier bit-for-bit
+requirement for this Q8 XMX prefill change. Fix the model-logit bound before
+validation at abs(error) <= 2e-4 + 2e-5 * abs(reference), require finite values,
+and compare every visible logit on both QA200 and stress570 plus matching
+greedy IDs. Keep the split-only implementation bit-exact. Cover M4/M8 tails,
+empty and full lists, changed-input replay, shared workspaces, tiny/nonexact
+fallback rows, coefficient/scale preservation and resource limits. Compare
+longer generated token-ID sequences as well as the three complete vectors.
+
+Use the existing scripts/compare_model_fusion.sh native Xe-Forge adapter for
+matched uninstrumented prefill comparisons, with identical prompts, model,
+max-tokens 1 and --expert-prefill --measure-prefill. Reverse run order for
+confirmation and retain all ties/regressions. Keep final captures and ISA/resource
+checks separate from throughput runs. Final results and evidence follow below.
+
+Final Release configure/build and all 59 CTest gates pass (230.46 seconds).
+Six complete 200,058-float vectors (prefill plus two following decode steps on
+both real prompts) satisfy the fixed bound; maximum prefill errors are
+8.8692e-5 for QA200 and 7.9155e-5 for stress570. Both 32-token traces and output
+bytes match e6ff02b. The split-only QA200 checkpoint remains bit-identical.
+The differential Q8 storage test also requires exact SIMD16 Gate/Down bits.
+
+All four Q8 variants compile at SIMD8 with native dpas.8x8(8) instructions,
+zero spills/fills and zero projection SLM. M8 Gate/Down use 56/52 GRFs and M4
+52/48; compaction uses 21 GRFs and 2,048 bytes SLM. The shared three-buffer
+workspace remains 36,274,176 bytes. Q8 weights retain their original capacity;
+the added job maps and indirect arguments total 35,136 bytes per 48-layer
+expert-prefill graph. These are buffer capacities, not physical RAM/RSS deltas.
+
+Fresh native Xe-Forge 0.4.0/0c0dfd7 comparisons, same existing harness,
+--expert-prefill --measure-prefill, max-tokens 1 and upload excluded:
+
+| Prompt / order | e6ff02b prefill tok/s | Candidate prefill tok/s | Gain / verdict |
+| --- | ---: | ---: | --- |
+| QA200 / trial first | 46.122 | 54.996 | +19.24%, FASTER |
+| Stress570 / baseline first | 47.321 | 57.362 | +21.22%, FASTER |
+| QA200 / baseline first | 46.383 | 55.979 | +20.69%, FASTER |
+| Stress570 / trial first | 47.283 | 57.253 | +21.09%, FASTER |
+
+Median paired gains are 19.96% and 21.15%, from two paired observations per
+prompt, not confidence intervals or decode-throughput measurements. Retain the
+separate split-only QA200 screen: 46.220 -> 46.049 tok/s (-0.37%),
+INDISTINGUISHABLE. Do not claim that M8/M4 duplicated matrix products or that
+partitioning alone recovers their original GPU time share.
+
+Separate before/after QA200 timestamp captures cover every chunk, with two
+samples after one excluded warmup. The first Gate pair now launches
+grid=(36,50,1) at offset 0 and grid=(36,67,1) at offset 36; Down uses offsets 12
+and 48 with the same class counts. Each pair totals 4,212 workgroups instead of
+8,424. Logical blocks 44..47 sum to 1,059.77 -> 330.57 ms of mean dispatch
+intervals across the complete 200-token prompt. Full captures contain 4,040 ->
+4,168 dispatches, reflecting the added Q8 XMX stages. These instrumented
+intervals are separate from the throughput comparisons; no DRAM counters or
+runtime occupancy measurements were collected.
+
+Evidence is build/moe-prefill-audit/{report.json,logit-validation.json,
+timing-pairs.json,candidate.sha256,prefill-before.mmd,prefill-after.mmd},
+logs/{final-ctest.log,parity-final-*.log,isa-resources.log,xe-*.log},
+pair-*, ids32-* and the frozen baseline/split/q8/candidate snapshots. The final
+candidate executable SHA256 is
+cad0540dec56e430f02f07aa45f2195ada80ab1e35c76856adcf624d98423941.
+The repository-root mermaid.mmd retains this final QA200 expert-prefill capture.

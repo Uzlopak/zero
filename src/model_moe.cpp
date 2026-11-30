@@ -13,7 +13,7 @@ constexpr uint32_t kProjectionRows = 8;
 constexpr uint32_t kReduceWidth = 128;
 constexpr uint32_t kMaxBatch = INKLING_EXPERT_PREFILL_BATCH;
 constexpr uint32_t kStepWords = 4 + 2 * INKLING_EXPERT_PREFILL_BATCH;
-constexpr uint32_t kQ8Format = 1u << 31;  // Matches inkling_moe.glsl.
+constexpr uint32_t kQ8Format = INKLING_MOE_Q8_FORMAT;  // Matches inkling_moe.glsl.
 constexpr auto kIndirectUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 static_assert(sizeof(ModelMoeRoute) == 8 && offsetof(ModelMoeRoute, weight) == 4);
 static_assert(sizeof(VkDispatchIndirectCommand) == 3 * sizeof(uint32_t));
@@ -145,7 +145,9 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
     }
     const uint32_t max_jobs = batch == INKLING_EXPERT_PREFILL_BATCH
         ? (gathered_ ? bounded_jobs : routes) : std::min(s.experts, routes);
-    ZERO_ASSIGN(jobs, kernel_buffer(ctx,(1+size_t(max_jobs)*(2+job_rows))*sizeof(uint32_t)));
+    // Canonical jobs are followed by [M8 count, partitioned canonical job IDs].
+    const size_t job_words=1+size_t(max_jobs)*(2+job_rows)+(gathered_ ? 1+max_jobs : 0);
+    ZERO_ASSIGN(jobs, kernel_buffer(ctx,job_words*sizeof(uint32_t)));
     jobs_ = std::move(jobs);
     if (share_workspace) {
       workspace_ = share_workspace->workspace_;
@@ -167,7 +169,7 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
       ZERO_ASSIGN(invalid_handoff,kernel_buffer(ctx,routes*sizeof(uint32_t)));
       invalid_handoff_ = std::move(invalid_handoff);
     }
-    ZERO_ASSIGN(launch, Buffer::create(ctx,(gathered_ ? 3u : 2u)*sizeof(VkDispatchIndirectCommand),kIndirectUsage));
+    ZERO_ASSIGN(launch, Buffer::create(ctx,(gathered_ ? INKLING_MOE_PREFILL_LAUNCHES : 2u)*sizeof(VkDispatchIndirectCommand),kIndirectUsage));
     xmx_launch_ = std::move(launch);
     const size_t fallback_bytes = sizeof(VkDispatchIndirectCommand) + routes * sizeof(uint32_t);
     ZERO_ASSIGN(gate_fallback, Buffer::create(ctx,fallback_bytes,kIndirectUsage));
@@ -215,13 +217,15 @@ Status ModelMoeWeights::Projection::upload(VkDeviceContext& ctx, std::span<const
   if (groups(experts, per_buffer) > buffers.size())
     return failure("Inkling MoE projection exceeds four storage descriptors");
   const uint32_t shard_size = per_buffer == experts ? 0u : per_buffer;
-  specialization = shard_size | (q8 ? kQ8Format : packed ? uint32_t(INKLING_MOE_PACKED) : 0u);
+  specialization = shard_size | (q8 ? kQ8Format : 0u) | (packed ? uint32_t(INKLING_MOE_PACKED) : 0u);
   for (uint32_t first = 0, part = 0; first < experts; first += per_buffer, ++part) {
     const size_t bytes = std::min(per_buffer, experts - first) * expert_bytes;
     const auto source = raw.subspan(first * expert_bytes, bytes);
     if (q8) {
       ZERO_ASSIGN(buffer, kernel_buffer(ctx,bytes)); buffers[part] = std::move(buffer);
-      upload_q8_pairs(source, buffers[part].data<uint8_t>());
+      if (packed) pack_xmx_q8(source,buffers[part].data<uint8_t>(),uint32_t(gate?rows/2:rows),
+                              columns/64,uint32_t(bytes/expert_bytes),gate);
+      else upload_q8_pairs(source, buffers[part].data<uint8_t>());
     } else if (packed) {
       ZERO_ASSIGN(buffer, kernel_buffer(ctx,bytes)); buffers[part] = std::move(buffer);
       pack_xmx_nvfp4(source, buffers[part].data<uint8_t>(), uint32_t(gate ? rows / 2 : rows),
@@ -249,7 +253,8 @@ Status ModelMoeWeights::initialize(VkDeviceContext& ctx, ModelMoeSpec s, ModelMo
       inputs.gate_scale.size() != s.experts || inputs.down_scale.size() != s.experts)
     return failure("invalid Inkling MoE router, bias or expert scale size");
   const auto max_range = ctx.properties().limits.maxStorageBufferRange;
-  xmx_layout_ = !inputs.q8 && ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout() &&
+  q8_=inputs.q8;
+  xmx_layout_ = ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout() &&
                 inputs.gate_up.size() <= max_range && inputs.down.size() <= max_range;
   ZERO_CHECK(gate_up_.upload(ctx, inputs.gate_up, s.hidden, size_t(s.intermediate) * 2, s.experts,
                   inputs.q8, xmx_layout_, true));
@@ -307,15 +312,17 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
               input_bytes + uint64_t(rows) * router_.size() + bias_.size()));
   }
 
-  const bool xmx = rows > 1 && xmx_layout_;
   const bool expert_prefill = rows == INKLING_EXPERT_PREFILL_BATCH;
+  // Q8 XMX has the gathered M8/M4 ABI. M1 and ordinary prompt batches keep
+  // the exact scalar arithmetic over the same losslessly reordered weights.
+  const bool xmx = rows > 1 && xmx_layout_ && (!q8_ || (expert_prefill && scratch.gathered_ && scratch.fused_packing_));
   const bool gathered = expert_prefill && scratch.gathered_;
   const bool fused = xmx && gathered && scratch.fused_packing_;
-  const auto gate_xmx_shader = fused ? "inkling_moe_prefill8_gate_pack"
+  const auto gate_xmx_shader = fused ? (q8_ ? "inkling_moe_prefill8_gate_q8_pack" : "inkling_moe_prefill8_gate_pack")
       : gathered ? "inkling_moe_prefill8_gate"
       : expert_prefill ? "inkling_moe_prefill_bucket_gate"
                                                : "inkling_moe_xmx_gate";
-  const auto down_xmx_shader = fused ? "inkling_moe_prefill8_down_pack"
+  const auto down_xmx_shader = fused ? (q8_ ? "inkling_moe_prefill8_down_q8_pack" : "inkling_moe_prefill8_down_pack")
       : gathered ? "inkling_moe_prefill8_down"
       : expert_prefill ? "inkling_moe_prefill_bucket_down"
                                                : "inkling_moe_xmx_down";
@@ -333,7 +340,7 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
     if (gathered)
       return batch.add(name,"inkling_moe_gather_pack",{rows,width,1,1,uint32_t(by_token)}, {},
           {{0,source},{1,parts,true},{2,flags,true},{7,scratch.jobs_},{10,active}},0,
-          &scratch.xmx_launch_,2u*sizeof(VkDispatchIndirectCommand));
+          &scratch.xmx_launch_,INKLING_MOE_LAUNCH_GATHER*sizeof(VkDispatchIndirectCommand));
     return batch.add(name,"inkling_moe_pack",{rows,width,1,1},{count,1,1},
         {{0,source},{1,parts,true},{2,flags,true},{10,active}});
   };
@@ -357,10 +364,10 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
                {7, scratch.jobs_}, {8, params_}, {10, gate_scale_}, {11, scratch.invalid_input_,fused}},
               0, &scratch.xmx_launch_));
     if (gathered)
-      ZERO_CHECK(batch.add("xmx short gate and up",fused ? "inkling_moe_prefill4_gate_pack" : "inkling_moe_prefill4_gate", gate_xmx, {},
+      ZERO_CHECK(batch.add("xmx short gate and up",fused ? (q8_ ? "inkling_moe_prefill4_gate_q8_pack" : "inkling_moe_prefill4_gate_pack") : "inkling_moe_prefill4_gate", gate_xmx, {},
                 {{0, scratch.workspace_->input}, {1, gate_up_.binding(0)}, {6, scratch.workspace_->gate_output, true},
                  {7, scratch.jobs_}, {8, params_}, {10, gate_scale_}, {11, scratch.invalid_input_,fused}},
-                0, &scratch.xmx_launch_));
+                0, &scratch.xmx_launch_,INKLING_MOE_LAUNCH_GATE4*sizeof(VkDispatchIndirectCommand)));
   }
 
   // Direct projection also handles rows whose values do not split exactly.
@@ -396,10 +403,10 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
                {7, scratch.jobs_}, {9, scratch.routes_}, {10,down_flags}, {11, down_scale_}},
               0, &scratch.xmx_launch_, sizeof(VkDispatchIndirectCommand)));
     if (gathered)
-      ZERO_CHECK(batch.add("xmx short down",fused ? "inkling_moe_prefill4_down_pack" : "inkling_moe_prefill4_down",down_xmx, {},
+      ZERO_CHECK(batch.add("xmx short down",fused ? (q8_ ? "inkling_moe_prefill4_down_q8_pack" : "inkling_moe_prefill4_down_pack") : "inkling_moe_prefill4_down",down_xmx, {},
                 {{1, down_.binding(0)}, {5, scratch.workspace_->partials, true}, {6,down_parts},
                  {7, scratch.jobs_}, {9, scratch.routes_}, {10,down_flags}, {11, down_scale_}},
-                0, &scratch.xmx_launch_, sizeof(VkDispatchIndirectCommand)));
+                0, &scratch.xmx_launch_, INKLING_MOE_LAUNCH_DOWN4*sizeof(VkDispatchIndirectCommand)));
   }
   pipeline.weight_format = down_.specialization | fallback;
   if (rows == 1 && (!epilogue || (epilogue->tap_count <= INKLING_DOWN_EPILOGUE_MASK &&

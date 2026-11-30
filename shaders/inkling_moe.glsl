@@ -18,7 +18,7 @@ float moe_sigmoid(float x) {
 
 // The host places the Q8_0 flag above the descriptor's experts-per-shard count.
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint PROJECTION_FORMAT = 0u;
-const bool Q8 = (PROJECTION_FORMAT & 0x80000000u) != 0u;
+const bool Q8 = (PROJECTION_FORMAT & INKLING_MOE_Q8_FORMAT) != 0u;
 const bool PACKED = (PROJECTION_FORMAT & INKLING_MOE_PACKED) != 0u;
 const bool FALLBACK = (PROJECTION_FORMAT & INKLING_MOE_FALLBACK) != 0u;
 const uint EXPERTS_PER_SHARD = PROJECTION_FORMAT & 0x1fffffffu;
@@ -78,6 +78,15 @@ vec2 q8_dot_pair(uint shard, uint row, uint panel, vec4 front, vec4 back) {
 }
 
 vec2 packed_dot(uint shard, uint row_tile, uint col, uint panel, vec4 front, vec4 back) {
+    if (Q8) {
+        // The shared Q8 tile ABI stores eight scale pairs before four K16
+        // panels. Indices are uint words; a SIMD16 lane consumes two INT8
+        // words from its original K8 panel, retaining the direct FMA order.
+        uint block=(row_tile+panel/8u)*INKLING_MOE_Q8_TILE_WORDS;
+        uint word=block+8u+((panel&7u)/2u)*32u+col*4u+(panel&1u)*2u;
+        float value=q8_dot_word(moe_word(shard,word),front)+q8_dot_word(moe_word(shard,word+1u),back);
+        return vec2(value,q8_block_scale(moe_word(shard,block+col),panel/4u));
+    }
     const uint block = (row_tile + panel / 8u) * 72u;
     const uint sub = panel & 7u;
     const uint offset = block + 8u + (sub >> 1u) * 16u + col * 2u;

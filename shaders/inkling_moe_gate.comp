@@ -50,7 +50,7 @@ layout(std430, binding = 7) readonly buffer FallbackRows { uint grid[3]; uint sl
 
 layout(std430, binding = 1) readonly buffer WeightPairs { uvec2 pairs[]; };
 // One token per dispatched slot: the M=1 graph, or a batch's direct rows.
-const bool VECTOR_GATE = PACKED && EXPERTS_PER_SHARD == 0u && (BATCH_M == 1u ? !FALLBACK : FALLBACK);
+const bool VECTOR_GATE = !Q8 && PACKED && EXPERTS_PER_SHARD == 0u && (BATCH_M == 1u ? !FALLBACK : FALLBACK);
 
 vec2 packed_vector_gate(uint token, uint tile, uint col, uint lane) {
     uint header = (tile + lane / 8u) * 72u + col;

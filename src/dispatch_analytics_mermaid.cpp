@@ -1,4 +1,5 @@
 #include "dispatch_analytics_mermaid.hpp"
+#include "specialization_ids.hpp"
 #include <algorithm>
 #include <iomanip>
 #include <numeric>
@@ -33,14 +34,19 @@ std::string timing_label(const TimingRow& r) {
 }
 std::string geometry_label(const RecordedDispatch& d, const DispatchAnalytics* a, const AnalyticsOptions& options) {
   std::string s;
+  if (d.shader.ends_with("_q8_pack") ||
+      ((d.shader=="inkling_moe_gate" || d.shader=="inkling_moe_gate_pack" ||
+        d.shader=="inkling_moe_down" || d.shader=="inkling_moe_down_output") &&
+       (d.specialization[4]&uint32_t(INKLING_MOE_Q8_FORMAT))))
+    s += "expert_weights=Q8_0; INT8 payload and FP16 scales retained<br/>";
   if (d.indirect_buffer) {
-    s = "vkCmdDispatchIndirect: indirect B"+std::to_string(d.indirect_buffer)+"+"+std::to_string(d.indirect_offset);
+    s += "vkCmdDispatchIndirect: indirect B"+std::to_string(d.indirect_buffer)+"+"+std::to_string(d.indirect_offset);
     if (a && !a->runtime_grids.empty()) {
       s += "<br/>runtime grid=";
       for (auto grid : a->runtime_grids) s += xyz(grid)+" ";
       s += " available_samples="+std::to_string(a->runtime_grid_samples)+"/"+std::to_string(a->timing.us.samples);
     } else s += "<br/>runtime grid=unavailable";
-  } else s = "vkCmdDispatch grid="+xyz(d.grid);
+  } else s += "vkCmdDispatch grid="+xyz(d.grid);
   const auto grids = d.indirect_buffer && a ? a->runtime_grids : std::vector<std::array<uint32_t,3>>{d.grid};
   if (!d.indirect_buffer || (a && !a->runtime_grids.empty())) {
     s += "<br/>workgroups=";

@@ -34,6 +34,18 @@
 #define INKLING_DOWN_EPILOGUE_MASK 65535
 #define INKLING_MOE_PACKED 0x40000000
 #define INKLING_MOE_FALLBACK 0x20000000
+#define INKLING_MOE_Q8_FORMAT 0x80000000
+// Eight output columns: two FP16 scales per column, then four K16 panels.
+#define INKLING_MOE_Q8_TILE_BYTES 544
+#define INKLING_MOE_Q8_TILE_WORDS (INKLING_MOE_Q8_TILE_BYTES / 4)
+#define INKLING_MOE_Q8_TILE_PAIRS (INKLING_MOE_Q8_TILE_BYTES / 8)
+// Gathered prefill indirect ABI, in VkDispatchIndirectCommand units.
+#define INKLING_MOE_LAUNCH_GATE8 0
+#define INKLING_MOE_LAUNCH_DOWN8 1
+#define INKLING_MOE_LAUNCH_GATHER 2
+#define INKLING_MOE_LAUNCH_GATE4 3
+#define INKLING_MOE_LAUNCH_DOWN4 4
+#define INKLING_MOE_PREFILL_LAUNCHES 5
 // Gate/Up only: single-token expert jobs run on the direct kernel, not XMX.
 #define INKLING_MOE_DIRECT_SINGLES 1
 // Token sampler: vocabulary tokens per workgroup and histogram bins per pass.

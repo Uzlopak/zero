@@ -73,7 +73,23 @@ const uint ROWS_PER_SUBGROUP = 8u;
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
 
-MatB weight_tile(uint tile, uint panel, uint column) {
+MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
+    weight_scale=1.0;
+#ifdef INKLING_MOE_Q8
+    // Q8 coefficients are exact FP16 integers. Apply the original K32 scale
+    // in FP32 after DPAS; combining it into FP16 weights would lose bits.
+    // Each SIMD8 lane owns one B column and its sixteen contiguous K values.
+    uint block=(tile*(K/64u)+panel/4u)*INKLING_MOE_Q8_TILE_PAIRS;
+    uint subpanel=panel&3u;
+    uint header=weight_pairs[block+column/2u][column&1u];
+    weight_scale=unpackHalf2x16(header>>((subpanel/2u)*16u)).x;
+    uvec4 values=uvec4(weight_pairs[block+4u+subpanel*16u+column*2u],
+                       weight_pairs[block+5u+subpanel*16u+column*2u]);
+    MatB b;
+    [[unroll]] for (uint i=0u;i<16u;++i)
+        b[i]=float16_t(bitfieldExtract(int(values[i/4u]),int((i%4u)*8u),8));
+    return b;
+#else
     uint block = (tile * (K / 64u) + panel / 4u) * 36u;
     uint subpanel = panel & 3u;
     uint header = weight_pairs[block + column / 2u][column & 1u];
@@ -104,6 +120,7 @@ MatB weight_tile(uint tile, uint panel, uint column) {
         b[10]=w.x; b[11]=w.y; b[14]=w.z; b[15]=w.w;
     }
     return b;
+#endif
 }
 
 #ifdef SHORT_JOBS
@@ -145,7 +162,15 @@ ResultTile dot_tile(MatB b, uint job, uint panel) {
 }
 
 void main() {
-    uint job = gl_WorkGroupID.y;
+    uint list = compact.count * (2u + BATCH_M);
+    uint full = compact.jobs[list];
+#ifdef SHORT_JOBS
+    if (gl_WorkGroupID.y >= compact.count-full) return;
+    uint job = compact.jobs[list+1u+full+gl_WorkGroupID.y];
+#else
+    if (gl_WorkGroupID.y >= full) return;
+    uint job = compact.jobs[list+1u+gl_WorkGroupID.y];
+#endif
     if (job >= compact.count) return;
     uint base = job * (2u + BATCH_M);
     uint expert = compact.jobs[base];
@@ -158,8 +183,8 @@ void main() {
     uint lane = gl_SubgroupInvocationID;
     uint column = lane;
     uint r_tile = gl_WorkGroupID.x * 8u + gl_SubgroupID;
-    // Both indirect grids share compact jobs. Exactly one projection variant
-    // owns each job; the workgroup-uniform guard keeps the other variant idle.
+    // Separate indirect grids index disjoint canonical job lists. Keep the
+    // uniform count guard as a defensive check before any matrix operations.
 #ifdef SHORT_JOBS
     if (count == 0u || count > 4u) return;
 #else
@@ -172,8 +197,9 @@ void main() {
 #endif
     ResultTile sum = ResultTile(0.0);
     [[dont_unroll]] for (uint panel = 0u; panel < K / 16u; ++panel) {
-        MatB b = weight_tile(tile, panel, column);
-        sum += dot_tile(b, job, panel);
+        float weight_scale;
+        MatB b = weight_tile(tile, panel, column,weight_scale);
+        sum += dot_tile(b, job, panel)*weight_scale;
     }
 
     uint row = r_tile * ROWS_PER_SUBGROUP + (column % ROWS_PER_SUBGROUP);

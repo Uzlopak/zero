@@ -1,6 +1,7 @@
 #include "dispatch_analytics.hpp"
 #include "test_support.hpp"
 #include "model_graph_capture.hpp"
+#include "specialization_ids.hpp"
 #include <cmath>
 #include <limits>
 
@@ -64,6 +65,10 @@ void check() {
   const auto resource_text = test_value(resources.mermaid(details));
   for (const auto* expected : {"wg=(128,1,1)","subgroup=8 (compiler)","SLM_bytes=0", "spills=1", "budget exceeded"})
     test_require(resource_text.find(expected) != text.npos,"resource diagnostics missing");
+  resources.dispatches[0].shader="inkling_moe_gate";
+  resources.dispatches[0].specialization={64,2304,1152,128,uint32_t(INKLING_MOE_Q8_FORMAT)};
+  test_require(test_value(resources.mermaid(details)).find("expert_weights=Q8_0")!=std::string::npos,
+               "profile hides Q8 experts behind a generic direct shader name");
   test_require(text.find("memBound") == text.npos && text.find("latencyBound") == text.npos,
                "unsupported bottleneck diagnosis");
   auto bad = samples;

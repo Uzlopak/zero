@@ -888,6 +888,21 @@ bool run_model_runner_tests() {
   const auto expert_logits = test_value(expert_prefill.prefill(tokens));
   check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
   const auto* prompt_graph = test_value(expert_prefill.prefill_graph());
+  size_t q8_projections=0;
+  for (const auto& d : prompt_graph->dispatches) {
+    const auto block=prompt_graph->scopes[d.scope].block;
+    if (block<20) continue;
+    if (d.name=="xmx gate and up" || d.name=="xmx down" ||
+        d.name=="xmx short gate and up" || d.name=="xmx short down") {
+      test_require(d.shader.ends_with("_q8_pack") && d.indirect_buffer && d.subgroup==8u,
+                   "final four blocks bypassed Q8-aware XMX projections");
+      ++q8_projections;
+    }
+    if (d.name=="moe_gate_up" || d.name=="moe_down")
+      test_require((d.specialization[4]&uint32_t(INKLING_MOE_Q8_FORMAT)) && d.indirect_buffer,
+                   "Q8 fallback must retain lossless weights and dispatch only listed rows");
+  }
+  test_require(q8_projections==16,"final four blocks lost their M8/M4 Q8 projections");
   std::unordered_map<uint32_t,uint64_t> packed_buffers;
   size_t pack_dispatches=0;
   for (const auto& d : prompt_graph->dispatches)
