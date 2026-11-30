@@ -1,6 +1,7 @@
 #include "model_cli.hpp"
 
 #include "gguf.hpp"
+#include "model_runner.hpp"
 #include "tokenizer.hpp"
 
 #include <algorithm>
@@ -172,9 +173,23 @@ void test_sampling() {
   check(test_value(sample(std::array{-std::numeric_limits<float>::infinity(), -1000.0f}, 1.0, first)) == 1,
         "full-distribution sampling skips masked logits");
 }
+
+void test_kernel_totals() {
+  using model_cli_detail::kernel_totals;
+  check(kernel_totals(ModelProfile{}).empty(), "empty profile has no kernel totals");
+  const ModelProfile profile{{{"qkv", 1.0, 0}, {"depth_mix", 2.5, 0}, {"qkv", 2.0, 0},
+                              {"clip", 2.5, 0}}, 8.0};
+  const auto totals = kernel_totals(profile);
+  check(totals.size() == 3, "kernel totals merge repeated names");
+  check(totals[0].name == "qkv" && totals[0].gpu_ms == 3.0 && totals[0].dispatches == 2,
+        "slowest kernel sums time and dispatch count");
+  check(totals[1].name == "clip" && totals[2].name == "depth_mix",
+        "equal kernel times order by name");
+}
 }
 
 bool run_model_cli_tests() {
+  test_kernel_totals();
   test_chat();
   test_stream();
   test_sampling();

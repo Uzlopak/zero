@@ -13,11 +13,19 @@ namespace zero {
 int run_model_graph_cli(int argc, char** argv);
 class GgufFile;
 class Tokenizer;
+struct ModelProfile;
 
 int run_model_cli(int argc, char** argv);
 bool run_model_cli_tests();
 
 namespace model_cli_detail {
+struct KernelTotal {
+  std::string name;
+  double gpu_ms{};
+  uint32_t dispatches{};
+};
+// Per-kernel GPU time, slowest first; equal times order by name.
+std::vector<KernelTotal> kernel_totals(const ModelProfile& profile);
 class InklingChat {
  public:
   [[nodiscard]] static Result<InklingChat> create(const GgufFile& file, const Tokenizer& tokenizer);

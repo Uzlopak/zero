@@ -187,6 +187,22 @@ Result<std::string> InklingChat::finish() {
   return std::string(replacement);
 }
 
+
+std::vector<KernelTotal> kernel_totals(const ModelProfile& profile) {
+  std::map<std::string, KernelTotal> by_name;
+  for (const auto& entry : profile.entries) {
+    auto& total = by_name[entry.name];
+    total.name = entry.name;
+    total.gpu_ms += entry.gpu_ms;
+    ++total.dispatches;
+  }
+  std::vector<KernelTotal> totals;
+  totals.reserve(by_name.size());
+  for (auto& item : by_name) totals.push_back(std::move(item.second));
+  // The map yields name order, which a stable sort keeps for equal times.
+  std::ranges::stable_sort(totals, std::ranges::greater{}, &KernelTotal::gpu_ms);
+  return totals;
+}
 } // namespace model_cli_detail
 
 namespace {
@@ -336,6 +352,9 @@ Status print_profile(std::string_view label, const ModelProfile& profile) {
                                                  totals["Route"].ms + totals["Gate/Up"].ms + totals["Down"].ms +
                                                  totals["MoE other"].ms + totals["Final RMSNorm + Q8_0 LM-Head"].ms +
                                                  totals["GPU route/token verification"].ms)) << '\n';
+  for (const auto& kernel : model_cli_detail::kernel_totals(profile))
+    std::cerr << "profile=" << label << " kernel=\"" << kernel.name << "\" ms=" << kernel.gpu_ms
+              << " dispatches=" << kernel.dispatches << '\n';
   if (!std::cerr) return failure("writing model profile failed", ErrorCode::io);
   return {};
 }
