@@ -1361,3 +1361,94 @@ a gain. No DRAM/cache counters were collected, so do not claim proven memory
 bandwidth saturation or cache behavior. Saved production ISA contains native
 add(16), mul(16), and dpas.8x8(8); DPAS execution width does not imply that the
 logical SIMD16 subgroup is software emulation.
+
+## Mixed SIMD8/SIMD16 kernel policy
+
+The user requests reducing SIMD16 use throughout the engine and explicitly
+accepts performance parity: a speedup is unnecessary, while a repeatable
+slowdown requires investigation. Freeze 55294cd in
+build/subgroup-mixed/baseline as the production control. Its engine code is
+identical to d1a0826; the intervening commit only records experiment results.
+
+Separate hardware subgroup capability checks from the shader width contract.
+ComputePipeline and KernelBatch select and validate the explicit width for
+each module and operation. Unknown modules retain SIMD16. Legacy phases,
+floating-point reductions and unported fragment mappings retain their fixed
+width; no SIMD32 production request or automatic blanket width change is added.
+
+Port 23 shader variants to SIMD8: expert compaction, fallback selection,
+activation packing/gathering, routing selection, greedy selection, fused GQA
+and MoE output, ordered expert accumulation, DSpark dense/Markov, and the
+M8/M4 expert-prefill XMX variants. Seven elementwise block_ops modes and three
+non-normalizing mtp_ops modes also use SIMD8. Keep eight XMX subgroups per
+workgroup with 64 invocations. Preserve the independently tested SIMD8 matrix
+fragment mapping and exact three-component activation reconstruction.
+
+Packing and greedy shared arrays cover sixteen SIMD8 subgroups; their final
+merges consume every active subgroup. Routing keeps a two-word selected mask
+per lane so the 512-expert limit survives the narrower width. New regressions
+cover high expert IDs across both mask words, ties and inactive rows, an
+unrepresentable activation seen only by the sixteenth subgroup, and greedy
+winners/NaNs in the upper subgroup partials. The initial subgroup test fails
+the original global SIMD16 restriction before implementation.
+
+Release configure/build and 53/53 CTest gates pass (231.11s). Both QA200 and
+stress570 preserve all three 200,058-float visible vectors and greedy IDs
+bit-for-bit against b8d173b. A separate diagnostic verifies all 23 selected
+modules actually compile at SIMD8 with at most 54 live registers and zero
+spills/fills at representative specializations. The fused M8 Gate/Up uses 53
+registers and Down 51, versus 63/58 in the control; M4 uses 49/47. Projection SLM
+remains zero. Both real prefill graphs have 449 known SIMD8 registrations,
+562 SIMD16 registrations and two operation-specific registrations out of 1013;
+these are recorded dispatch counts, including masked/idle dispatches, not GPU
+time shares. The MoE workspace and released activation capacities are unchanged.
+
+The frozen candidate is build/subgroup-mixed/candidate. Native Xe-Forge
+comparisons use the existing harness and fixed prompts, with reversed run order
+for confirmation. Keep ties visible and report every paired observation.
+Final timing results and the acceptance decision follow below.
+
+The user subsequently requests conversion before performance optimization,
+then narrows the scope to unproblematic conversions with bit-for-bit logits
+as a hard requirement and asks for tests to be rewritten accordingly. Keep
+the floating-point reductions and unported fragments at SIMD16. Three more
+safe diagnostic paths use SIMD8: Q4_K block decode, NVFP4 block decode and the
+portable FP16 matrix tile. Each decoder covers every original value with
+eight lanes. Rename the Q4_K helper around logical group-pair indexing; its
+unchanged mathematical decoder remains usable by the legacy SIMD16 caller.
+The final total is 26 compiled variants plus 10 operation modes. Of 51 compute
+sources, 14 are fully SIMD8, two are mixed and 35 remain SIMD16-only, including
+one diagnostic. Thus 37 shader files still contain SIMD16 paths.
+
+The final full CTest run passes 52/53 gates (222.23s). Its one failure is a
+shared test helper that still requires every pipeline to be SIMD16. Update
+that helper to accept its caller's expected width; the Q4_K caller explicitly
+requires eight. The failed engine_tests gate then passes on rerun (7.62s).
+All 53 gates are green; the other 52 gates are unchanged. Preserve both logs
+rather than claiming a fresh full 53-test rerun after the helper correction.
+
+Final QA200 and stress570 captures preserve all six complete visible logit
+vectors and greedy IDs against b8d173b. A separate differential capture of
+the existing BF16 dense reference/tail/tiny-weight tests matches SIMD16 in
+all 13,408 output floats. Its initial baseline run used the wrong SPIR-V cwd;
+discard that capture and retain the corrected baseline run and comparison.
+All 26 selected modules report SIMD8, at most 54 live registers, and zero
+spills/fills. Fused M8 Gate/Up and Down remain 53/51 registers. Final source,
+SPIR-V and native executables are frozen in build/subgroup-mixed/final/;
+report.{json,md}, final.sha256 and logs/final-* record the evidence.
+
+Retain every timing observation from the earlier 23-variant candidate:
+
+| Prompt / order | SIMD16 prefill tok/s | Mixed-width prefill tok/s | Verdict |
+| --- | ---: | ---: | --- |
+| QA200 / trial first | 45.427 | 44.845 | INDISTINGUISHABLE (-1.28%) |
+| Stress570 / baseline first | 45.780 | 46.609 | INDISTINGUISHABLE (+1.81%) |
+| QA200 / baseline first | 46.251 | 43.190 | SLOWER (-6.62%) |
+
+These are individual matched pairs using the existing native harness and
+Xe-Forge 0.4.0/0c0dfd7, not confidence intervals. The slower QA confirmation
+remains unresolved. Do not relabel it as noise or claim established performance
+parity. The user defers optimization until after the correctness migration;
+the final 26-variant binary is correctness/resource verified without another
+timing sweep. Retain this selective SIMD8 checkpoint with that limitation,
+preserving the original reduction trees and exact outputs.

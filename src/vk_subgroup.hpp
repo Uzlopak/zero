@@ -3,10 +3,13 @@
 #include <vulkan/vulkan.h>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace zero {
-// Reduction trees, subgroup scratch and XMX lane mappings are a SIMD16 ABI.
-inline constexpr uint32_t kKernelSubgroupSize = 16;
+// Unported reduction trees and fragment mappings retain their SIMD16 ABI.
+inline constexpr uint32_t kLegacySubgroupSize = 16;
+// Only explicitly ported shaders/modes use SIMD8. Unknown modules retain 16.
+uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation=UINT32_MAX);
 struct ComputeSubgroupSupport {
   uint32_t default_size=0, min_size=0, max_size=0, max_workgroup_subgroups=0;
   VkShaderStageFlags supported_stages=0, required_size_stages=0;

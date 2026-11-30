@@ -64,6 +64,7 @@ void run_tile(VkDeviceContext& ctx, const ComputePipeline& pipeline,
 bool xmx_nvfp4_tests() {
   auto ctx = test_value(VkDeviceContext::create());
   auto pipeline = test_value(ComputePipeline::create(ctx, "build/xmx_nvfp4_test.spv", PipelineSpec{}));
+  test_require(pipeline.subgroup_size()==8,"FP16 matrix tile must use SIMD8");
   constexpr auto storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
   auto a = test_value(Buffer::create(ctx, 8u * 16u * sizeof(uint16_t), storage));
   auto b = test_value(Buffer::create(ctx, 16u * 8u * sizeof(uint16_t), storage));

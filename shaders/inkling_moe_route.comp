@@ -44,14 +44,16 @@ void main() {
 
     const uint no_expert = 0xffffffffu;
     const float lowest = uintBitsToFloat(0xff800000u);
-    uint used = 0u;
+    // Eight lanes cover up to 512 experts with two 32-bit masks per lane.
+    uvec2 used = uvec2(0u);
     float sum = 0.0;
     for (uint slot = 0u; slot < top; ++slot) {
         float best = lowest;
         uint candidate = no_expert;
-        // Each lane owns every 16th expert. A bit per candidate tracks picks.
-        [[dont_unroll]] for (uint e = lane; e < EXPERTS; e += MOE_LANES) {
-            if ((used & (1u << (e / MOE_LANES))) != 0u) continue;
+        // Each lane owns every subgroup-width expert. The comparison and
+        // selection-order probability sum are independent of that width.
+        [[dont_unroll]] for (uint e = lane; e < EXPERTS; e += gl_SubgroupSize) {
+            if ((used[(e / gl_SubgroupSize) / 32u] & (1u << ((e / gl_SubgroupSize) & 31u))) != 0u) continue;
             float score = isnan(scores[e]) ? lowest : scores[e];
             if (candidate == no_expert || score > best) {
                 best = score;
@@ -60,7 +62,8 @@ void main() {
         }
         float peak = subgroupMax(best);
         uint expert = subgroupMin(best == peak ? candidate : no_expert);
-        if (expert % MOE_LANES == lane) used |= 1u << (expert / MOE_LANES);
+        if (expert % gl_SubgroupSize == lane)
+            used[(expert / gl_SubgroupSize) / 32u] |= 1u << ((expert / gl_SubgroupSize) & 31u);
         if (lane == 0u) {
             selected[slot] = expert;
             sum += probabilities[expert];

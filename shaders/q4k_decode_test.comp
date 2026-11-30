@@ -3,12 +3,12 @@
 #extension GL_KHR_shader_subgroup_basic : enable
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #include "q4k_dequant.glsl"
-layout(local_size_x=16, local_size_y=1, local_size_z=1) in;
+layout(local_size_x=8, local_size_y=1, local_size_z=1) in;
 layout(std430,binding=0) readonly buffer Input { uint v[]; } input_q4k;
 layout(std430,binding=1) writeonly buffer Output { float v[]; } output_values;
 
 void main() {
-    uint lane = gl_SubgroupInvocationID;
+    uint physical_lane = gl_SubgroupInvocationID;
     uint block = gl_WorkGroupID.x;
     uint base = block * 36u;
     for (uint group = 0u; group < 8u; ++group) {
@@ -17,11 +17,14 @@ void main() {
         uint w1 = input_q4k.v[base + 1u];
         uint w2 = input_q4k.v[base + 2u];
         uint w3 = input_q4k.v[base + 3u];
-        uint lo = input_q4k.v[pair_base + (lane >> 2u)];
-        uint hi = input_q4k.v[pair_base + 4u + (lane >> 2u)];
-        float a, b;
-        q4k_simd16_pair(w0, w1, w2, w3, lo, hi, group, lane, a, b);
-        output_values.v[block * 256u + group * 32u + lane] = a;
-        output_values.v[block * 256u + group * 32u + lane + 16u] = b;
+        // Each SIMD8 lane owns two logical pair indices, covering all 32 values.
+        for (uint lane=physical_lane; lane<16u; lane+=8u) {
+            uint lo = input_q4k.v[pair_base + (lane >> 2u)];
+            uint hi = input_q4k.v[pair_base + 4u + (lane >> 2u)];
+            float a, b;
+            q4k_group_pair(w0, w1, w2, w3, lo, hi, group, lane, a, b);
+            output_values.v[block * 256u + group * 32u + lane] = a;
+            output_values.v[block * 256u + group * 32u + lane + 16u] = b;
+        }
     }
 }

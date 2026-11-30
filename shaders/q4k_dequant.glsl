@@ -1,5 +1,5 @@
 // Q4_K is a 144-byte little-endian block: d/dmin, twelve packed scale/min
-// bytes, then 128 nibbles.  The helpers use byte offsets so callers can use
+// bytes, then 128 packed bytes. The helpers use byte offsets so callers can use
 // either a byte-addressed fixture or a uint SSBO without unaligned accesses.
 uint q4k_byte(const uint words[36], uint byte_offset) {
     uint word = words[byte_offset >> 2u];
@@ -42,10 +42,11 @@ uint q4k_minimum_packed(uint w1, uint w2, uint w3, uint group) {
                         (s >> 4u) | ((q4k_meta_byte(w1, w2, w3, group) >> 6u) << 4u);
 }
 
-// Zero-copy SIMD16 pair decode. The caller supplies only the four metadata
+// Zero-copy pair decode within a 32-value Q4_K group. The caller supplies four metadata
 // words and the two packed qs words addressed from its SSBO; no 36-word block
-// is copied into registers. lane selects i0=lane and i1=lane+16.
-void q4k_simd16_pair(uint w0, uint w1, uint w2, uint w3,
+// is copied into registers. The logical index selects i0=lane and i1=lane+16;
+// it is independent of the executing subgroup width.
+void q4k_group_pair(uint w0, uint w1, uint w2, uint w3,
                      uint qs_lo, uint qs_hi, uint group, uint lane,
                      out float value0, out float value1) {
     vec2 dm = unpackHalf2x16(w0);
@@ -60,10 +61,10 @@ void q4k_simd16_pair(uint w0, uint w1, uint w2, uint w3,
     value1 = fma(float(q1), eff_scale, eff_min);
 }
 
-void q4k_simd16_pair_uvec4(uint w0, uint w1, uint w2, uint w3,
+void q4k_group_pair_uvec4(uint w0, uint w1, uint w2, uint w3,
                            uvec4 qs_lo, uvec4 qs_hi, uint group, uint lane,
                            out float value0, out float value1) {
-    q4k_simd16_pair(w0, w1, w2, w3, qs_lo[lane >> 2u], qs_hi[lane >> 2u],
+    q4k_group_pair(w0, w1, w2, w3, qs_lo[lane >> 2u], qs_hi[lane >> 2u],
                     group, lane, value0, value1);
 }
 

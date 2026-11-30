@@ -28,6 +28,7 @@ bool run_model_moe_compact_tests() {
   test_ok(batch.add("count scan scatter","inkling_moe_compact_epilogue",{8,64,64,experts,top},{1,1,1},
       {{7,jobs,true},{8,launch,true},{9,routes},{10,step},{13,state,true}}));
   const auto& diagnostic=batch.measurements().front().diagnostics;
+  test_require(diagnostic.subgroup_size==8,"integer bucket compaction must use SIMD8");
   test_require(diagnostic.workgroup_memory_stats && diagnostic.slm_bytes<=2048,
       "bucket compaction must use expert-sized SLM, independent of prompt rows");
   test_require(diagnostic.register_spill_stats && diagnostic.registers<=64 &&

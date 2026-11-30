@@ -27,7 +27,7 @@ bool q4k_codec_tests() {
   }
   if (decode_q4k(b, 256).q != decode_q4k(b, 0).q) return false;
 
-  // Exercise the zero-copy SSBO-indexed SIMD16 helper against two blocks.
+  // Exercise the zero-copy SSBO-indexed pair helper against two blocks.
   BlockQ4K second = b;
   second.d = 0x251eu;
   second.dmin = 0x211eu;
@@ -36,6 +36,7 @@ bool q4k_codec_tests() {
   std::memcpy(words.data() + 36, &second, sizeof second);
   auto ctx = test_value(VkDeviceContext::create());
   auto pipeline = test_value(ComputePipeline::create(ctx, "build/q4k_decode_test.spv", PipelineSpec{}));
+  test_require(pipeline.subgroup_size()==8,"Q4_K decoder must use SIMD8");
   auto input = test_value(Buffer::create(ctx, words.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
   auto output = test_value(Buffer::create(ctx, 512 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
   std::memcpy(input.mapped(), words.data(), words.size() * sizeof(uint32_t));

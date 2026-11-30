@@ -19,6 +19,7 @@ bool nvfp4_gpu_tests() {
 
   auto ctx = test_value(VkDeviceContext::create());
   auto pipeline = test_value(ComputePipeline::create(ctx, "build/nvfp4_decode_test.spv", PipelineSpec{}));
+  test_require(pipeline.subgroup_size()==8,"NVFP4 decoder must use SIMD8");
   auto input = test_value(Buffer::create(ctx, sizeof(words), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
   auto output = test_value(Buffer::create(ctx, 64 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
   std::memcpy(input.mapped(), words, sizeof(words));

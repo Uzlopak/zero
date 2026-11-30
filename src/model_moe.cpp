@@ -8,7 +8,7 @@
 
 namespace zero {
 namespace {
-constexpr uint32_t kExpertLimit = 512;  // 16 lanes with a 32-bit selected mask per lane.
+constexpr uint32_t kExpertLimit = 512;  // Eight lanes with a 64-bit selected mask per lane.
 constexpr uint32_t kProjectionRows = 8;
 constexpr uint32_t kReduceWidth = 128;
 constexpr uint32_t kMaxBatch = INKLING_EXPERT_PREFILL_BATCH;
@@ -31,7 +31,7 @@ uint32_t groups(uint32_t count, uint32_t width) {
         (PipelineSpec{8,s.hidden,s.intermediate,s.experts,0,true,16})));
     ZERO_ASSIGN(d,pipeline.diagnostics(false));
     if (!d.available || !d.register_spill_stats || !d.workgroup_memory_stats ||
-        d.subgroup_size!=16 || !d.registers || d.registers>64 || d.spills || d.fills || d.slm_bytes)
+        d.subgroup_size!=kernel_subgroup_size(shader) || !d.registers || d.registers>64 || d.spills || d.fills || d.slm_bytes)
       return false;
   }
   return true;
@@ -47,7 +47,7 @@ uint32_t groups(uint32_t count, uint32_t width) {
     ZERO_ASSIGN(pipeline,ComputePipeline::create(ctx,"build/"+std::string(shader)+".spv",spec));
     ZERO_ASSIGN(d,pipeline.diagnostics(false));
     if (!d.available || !d.register_spill_stats || !d.workgroup_memory_stats ||
-        d.subgroup_size!=16 || !d.registers || d.registers>64 || d.spills || d.fills || d.slm_bytes)
+        d.subgroup_size!=kernel_subgroup_size(shader,spec.weight_format) || !d.registers || d.registers>64 || d.spills || d.fills || d.slm_bytes)
       return false;
   }
   return true;

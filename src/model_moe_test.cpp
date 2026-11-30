@@ -107,13 +107,45 @@ std::vector<uint8_t> q8_fixture(size_t rows, size_t seed) {
   return raw;
 }
 
+void check_narrow_route_selection(VkDeviceContext& ctx) {
+  constexpr uint32_t rows=3, experts=512, top=8;
+  auto logits=test_value(kernel_buffer(ctx,rows*experts*sizeof(float)));
+  auto bias=test_value(kernel_buffer(ctx,experts*sizeof(float)));
+  auto routes=test_value(kernel_buffer(ctx,rows*top*sizeof(ModelMoeRoute)));
+  auto error=test_value(kernel_buffer(ctx,sizeof(uint32_t)));
+  auto params=test_value(kernel_upload<float>(ctx,std::array{1.f,1.f,1.75f}));
+  auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,2u,0u,0u}));
+  std::fill_n(bias.data<float>(),experts,0.f);
+  auto batch=test_value(KernelBatch::create(ctx));
+  test_ok(batch.add("narrow route selection","inkling_moe_route",{rows,64,64,experts,1},{rows,1,1},
+      {{0,error,true},{1,bias},{7,logits},{8,params},{9,routes,true},{10,step}}));
+  test_require(batch.measurements().front().diagnostics.subgroup_size==8,"routing must use SIMD8");
+  for (uint32_t first : {504u,256u}) {
+    std::fill_n(logits.data<float>(),rows*experts,0.f);
+    // Every winner is in the second mask word; ties require ascending expert IDs.
+    std::fill_n(logits.data<float>()+first,top,1.f);
+    *error.data<uint32_t>()=0;
+    test_ok(batch.run());
+    for (uint32_t rank=0; rank<top; ++rank) {
+      const auto selected=routes.data<ModelMoeRoute>()[rank];
+      test_require(selected.expert==first+rank,"SIMD8 routing lost a high expert or repeated a pick");
+      test_require(std::abs(selected.weight-1.75f/top)<1e-6f,"SIMD8 routing changed normalization");
+      test_require(routes.data<ModelMoeRoute>()[top+rank].expert==rank,"SIMD8 routing changed tie order");
+      const auto inactive=routes.data<ModelMoeRoute>()[2*top+rank];
+      test_require(inactive.expert==UINT32_MAX && inactive.weight==0,"SIMD8 routing wrote inactive rows");
+    }
+    test_require(*error.data<uint32_t>()==0,"SIMD8 routing published a spurious error");
+  }
+}
+
 void check_activation_components(VkDeviceContext& ctx) {
-  constexpr uint32_t rows = 2, width = 64, values = rows * width;
+  constexpr uint32_t rows = 2, width = 512, values = rows * width;
   std::array<float, values> activations{};
   for (uint32_t i = 0; i < width; ++i)
     activations[i] = (float(i) - 31.0f) / 127.0f;
   activations[0] = std::ldexp(1.0f, -24);
-  activations[width] = std::ldexp(1.0f, -80);
+  // Only the sixteenth SIMD8 subgroup sees this unrepresentable value.
+  activations[width + 254] = std::ldexp(1.0f, -80);
   const auto input = test_value(kernel_upload<float>(ctx, activations));
   const auto components = test_value(kernel_buffer(ctx, 3 * values * sizeof(uint16_t)));
   const auto flags = test_value(kernel_buffer(ctx, rows * sizeof(uint32_t)));
@@ -121,6 +153,8 @@ void check_activation_components(VkDeviceContext& ctx) {
   auto batch = test_value(KernelBatch::create(ctx));
   test_ok(batch.add("activation components", "inkling_moe_pack", {rows, width, 1, 1}, {rows, 1, 1},
             {{0, input}, {1, components, true}, {2, flags, true}, {10, step}}));
+  test_require(batch.measurements().front().diagnostics.subgroup_size==8,
+               "activation packing must use SIMD8");
   test_ok(batch.run());
   if (flags.data<uint32_t>()[0] != 0 || flags.data<uint32_t>()[1] != 1)
     test_require(false, "Incorrect Inkling XMX activation fallback flags");
@@ -473,8 +507,9 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
     const auto d = test_value(pipeline.diagnostics(false));
     std::cout << "full_eight shader=" << shader << " registers=" << d.registers
               << " spills=" << d.spills << " fills=" << d.fills << " slm=" << d.slm_bytes << '\n';
+    const uint32_t expected_width=std::string_view(shader)=="inkling_moe_gate_pack" ? 16u : 8u;
     valid &= d.available && d.register_spill_stats && d.workgroup_memory_stats &&
-        d.subgroup_size == 16 && d.registers > 0 && d.registers <= 64 &&
+        d.subgroup_size == expected_width && d.registers > 0 && d.registers <= 64 &&
         !d.spills && !d.fills && !d.slm_bytes;
   }
   test_require(valid, "full eight-token projection resource budget exceeded");
@@ -484,6 +519,7 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
 bool run_model_moe_tests() {
   auto context = test_value(VkDeviceContext::create());
   check_full_eight_budget(context);
+  check_narrow_route_selection(context);
   check_activation_components(context);
   check_model_moe(context, false);
   check_model_moe(context, true);

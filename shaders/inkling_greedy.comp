@@ -25,7 +25,7 @@ layout(std430, binding = 10) readonly restrict buffer StepState { uvec4 step; };
 const uint TILE_SIZE = INKLING_GREEDY_CHUNK;
 const uint PARTIAL_COUNT = MODE == INKLING_GREEDY_HEAD_MERGE ? HEAD_PARTIAL_COUNT
     : (VOCAB + TILE_SIZE - 1u) / TILE_SIZE;
-const uint SUBGROUPS = gl_WorkGroupSize.x / 16u;
+const uint SUBGROUPS = gl_WorkGroupSize.x / 8u;
 shared uvec2 subgroup_best[SUBGROUPS];
 
 uvec2 scan_logits(uint row, uint tile, uint local_index) {
@@ -69,7 +69,12 @@ void main() {
     barrier();
 
     if (gl_SubgroupID != 0u) return;
-    best = reduce_subgroup(lane < SUBGROUPS ? subgroup_best[lane] : EMPTY);
+    // SIMD8 has sixteen partials: each lane merges both before the subgroup vote.
+    best = EMPTY;
+    uint best_key = score_key(EMPTY.y);
+    for (uint s=lane; s<gl_NumSubgroups; s+=gl_SubgroupSize)
+        consider(best,best_key,subgroup_best[s]);
+    best = reduce_subgroup(best);
     if (lane == 0u) {
         if (MODE == 0u)
             partial_out[row * PARTIAL_COUNT + tile] = best;

@@ -14,7 +14,7 @@
 #include "nvfp4_xmx_fp16.glsl"
 layout(std430, binding = 1) readonly buffer PackedWeights { uvec2 weight_pairs[]; };
 
-layout(local_size_x = 128) in;
+layout(local_size_x = 64) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
@@ -73,7 +73,7 @@ const uint ROWS_PER_SUBGROUP = 8u;
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
 
-MatB weight_tile(uint tile, uint panel, uint column, uint parity) {
+MatB weight_tile(uint tile, uint panel, uint column) {
     uint block = (tile * (K / 64u) + panel / 4u) * 36u;
     uint subpanel = panel & 3u;
     uint header = weight_pairs[block + column / 2u][column & 1u];
@@ -83,23 +83,37 @@ MatB weight_tile(uint tile, uint panel, uint column, uint parity) {
     float scale = exponent == 0u ? float(mantissa) * (1.0 / 512.0)
                  : uintBitsToFloat(((exponent + 120u) << 23u) | (mantissa << 20u));
     if (encoded == 0x7fu) scale = 0.0;
-    uvec2 packed = weight_pairs[block + 4u + subpanel * 8u + column] >> (8u * parity);
-    // UE4M3 times E2M1 fits exactly in binary16. Activation components are
-    // also exact when the packer's per-row flag permits XMX.
-    f16vec4 w0 = unpack_fp4_word(packed.x) * float16_t(scale);
-    f16vec4 w1 = unpack_fp4_word(packed.y) * float16_t(scale);
+    uvec2 packed = weight_pairs[block + 4u + subpanel * 8u + column];
+    // UE4M3 times E2M1 and the selected activation components fit exactly in FP16.
     MatB b;
-    b[0] = w0.x; b[1] = w0.y; b[2] = w0.z; b[3] = w0.w;
-    b[4] = w1.x; b[5] = w1.y; b[6] = w1.z; b[7] = w1.w;
+    // Measured ANV SIMD8 B mapping: lane=output column, element=K row.
+    {
+        f16vec4 w = unpack_fp4_word(packed.x) * float16_t(scale);
+        b[0]=w.x; b[1]=w.y; b[4]=w.z; b[5]=w.w;
+    }
+    {
+        f16vec4 w = unpack_fp4_word(packed.x >> 8u) * float16_t(scale);
+        b[2]=w.x; b[3]=w.y; b[6]=w.z; b[7]=w.w;
+    }
+    {
+        f16vec4 w = unpack_fp4_word(packed.y) * float16_t(scale);
+        b[8]=w.x; b[9]=w.y; b[12]=w.z; b[13]=w.w;
+    }
+    {
+        f16vec4 w = unpack_fp4_word(packed.y >> 8u) * float16_t(scale);
+        b[10]=w.x; b[11]=w.y; b[14]=w.z; b[15]=w.w;
+    }
     return b;
 }
 
 #ifdef SHORT_JOBS
-#define ResultTile vec2
-#define TOKEN_ELEMENTS 2u
-#else
 #define ResultTile vec4
 #define TOKEN_ELEMENTS 4u
+#define ITEM(v,i) v[i]
+#else
+#define ResultTile mat2x4
+#define TOKEN_ELEMENTS 8u
+#define ITEM(v,i) v[(i)/4u][(i)%4u]
 #endif
 
 ResultTile dot_tile(MatB b, uint job, uint panel) {
@@ -124,11 +138,8 @@ ResultTile dot_tile(MatB b, uint job, uint panel) {
                     K, gl_CooperativeMatrixLayoutRowMajor);
         Acc y = coopMatMulAdd(a,b,Acc(0.0));
         float scale = uintBitsToFloat((127u - 12u * part) << 23u);
-#ifdef SHORT_JOBS
-        sum = fma(vec2(y[0],y[1]),vec2(scale),sum);
-#else
-        sum = fma(vec4(y[0],y[1],y[2],y[3]),vec4(scale),sum);
-#endif
+        [[unroll]] for (uint i=0u;i<TOKEN_ELEMENTS;++i)
+            ITEM(sum,i)=fma(y[i],scale,ITEM(sum,i));
     }
     return sum;
 }
@@ -143,9 +154,9 @@ void main() {
     // The optional row fallback hands single-token jobs to the direct kernel.
     if (DIRECT_SINGLES != 0u && count == 1u) return;
 #endif
-    // ANV SIMD16 FP16 8x8x16 fragment mapping, as in moe_gate_up.comp.
+    // ANV SIMD8 maps lane to output column; each lane owns all eight token rows.
     uint lane = gl_SubgroupInvocationID;
-    uint column = lane & 7u, parity = lane / 8u;
+    uint column = lane;
     uint r_tile = gl_WorkGroupID.x * 8u + gl_SubgroupID;
     // Both indirect grids share compact jobs. Exactly one projection variant
     // owns each job; the workgroup-uniform guard keeps the other variant idle.
@@ -161,7 +172,7 @@ void main() {
 #endif
     ResultTile sum = ResultTile(0.0);
     [[dont_unroll]] for (uint panel = 0u; panel < K / 16u; ++panel) {
-        MatB b = weight_tile(tile, panel, column, parity);
+        MatB b = weight_tile(tile, panel, column);
         sum += dot_tile(b, job, panel);
     }
 
@@ -169,13 +180,10 @@ void main() {
 
 #ifdef XMX_GATE
     sum *= gate_scale[expert];
-#ifndef INKLING_MOE_EPILOGUE_PACK
-    ResultTile up = subgroupShuffleXor(sum, 4u);
-#endif
 #endif
     [[unroll]] for (uint i = 0u; i < TOKEN_ELEMENTS; ++i) {
-        // ANV SIMD16 C fragment element i owns token lane/8 + 2*i.
-        uint token_row = parity + 2u * i;
+        // ANV SIMD8 C fragment element i owns token row i.
+        uint token_row = i;
         if (token_row >= count) {
 #if defined(XMX_GATE) && defined(INKLING_MOE_EPILOGUE_PACK)
             if (column < 4u && (column & 1u)==0u)
@@ -186,13 +194,9 @@ void main() {
         uint slot = compact.jobs[base + 2u + token_row];
         uint route = slot & 0xffffu;
 #ifdef XMX_GATE
-#ifdef INKLING_MOE_EPILOGUE_PACK
-        float up_value = subgroupShuffleXor(sum[i],4u);
-#else
-        float up_value = up[i];
-#endif
+        float up_value = subgroupShuffleXor(ITEM(sum,i),4u);
         if (column < 4u && invalid[route] == 0u) {
-            float g = beta * tanh(sum[i] / beta) * moe_sigmoid(sum[i]);
+            float g = beta * tanh(ITEM(sum,i) / beta) * moe_sigmoid(ITEM(sum,i));
             float u = linear_beta * tanh(up_value / linear_beta);
 #ifdef INKLING_MOE_EPILOGUE_PACK
             precise float value = g * u;
@@ -216,14 +220,14 @@ void main() {
 #else
         if (invalid[route] == 0u)
 #endif
-            partials[route * HIDDEN + row] = (sum[i] * down_scale[expert]) * routes[route].weight;
+            partials[route * HIDDEN + row] = (ITEM(sum,i) * down_scale[expert]) * routes[route].weight;
 #endif
     }
 #if defined(XMX_GATE) && defined(SHORT_JOBS) && defined(INKLING_MOE_EPILOGUE_PACK)
     // The short Down matrix load may fetch the entire M8 operand. Its unused
     // rows must be finite on first execution and after differently sized jobs.
     if (column < 4u && (column & 1u)==0u)
-        [[unroll]] for (uint i=2u; i<4u; ++i)
-            store_down_parts(job*8u+parity+2u*i,row,uvec3(0u));
+        [[unroll]] for (uint i=4u; i<8u; ++i)
+            store_down_parts(job*8u+i,row,uvec3(0u));
 #endif
 }

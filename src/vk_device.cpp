@@ -259,7 +259,7 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
       subgroup_control.maxSubgroupSize,subgroup_control.maxComputeWorkgroupSubgroups,
       subgroup.supportedStages,subgroup_control.requiredSubgroupSizeStages,
       subgroup_size_control,full_subgroups};
-  ZERO_CHECK(require_kernel_subgroup(subgroup_support_,kKernelSubgroupSize,false));
+  ZERO_CHECK(require_kernel_subgroup(subgroup_support_,kLegacySubgroupSize,false));
   constexpr auto required_shuffle = VK_SUBGROUP_FEATURE_SHUFFLE_BIT |
                                     VK_SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT;
   const bool matrix_int8 = signed_int8_shape && supported_vulkan12.shaderInt8 &&
@@ -282,7 +282,7 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   ZERO_CHECK(check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice"));
   external_memory_host_ = external_memory_host;
   synchronization2_supported_ = vulkan13_features.synchronization2;
-  const bool full_kernel_subgroups=bool(require_kernel_subgroup(subgroup_support_,kKernelSubgroupSize,true));
+  const bool full_kernel_subgroups=bool(require_kernel_subgroup(subgroup_support_,kLegacySubgroupSize,true));
   xmx_moe_supported_ = cooperative_matrix_feature && matching_matrix && atomic_float_feature &&
                         shader_float16 && full_kernel_subgroups &&
                         storage_buffer_16 && memory_model_supported && memory_model_device_scope &&

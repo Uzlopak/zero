@@ -164,6 +164,8 @@ void greedy_argmax(VkDeviceContext& ctx) {
                {{0,input},{1,scratch,true},{10,step}}));
   test_ok(commands.add("Greedy merge", "inkling_greedy", {batch,stride,vocab,1,1}, {1,batch,1},
                {{1,scratch},{2,output,true},{10,step}}));
+  test_require(commands.measurements().front().diagnostics.subgroup_size==8,
+               "greedy selection must use SIMD8");
   const auto check = [&](const std::string& scenario, std::span<const int32_t> expected) {
     const auto active = uint32_t(expected.size());
     step.data<uint32_t>()[1] = active;
@@ -206,6 +208,12 @@ void greedy_argmax(VkDeviceContext& ctx) {
   row(3)[chunk] = +0.0f;
   row(3)[2 * chunk] = -0.0f;
   check("Greedy non-finite logits", std::array<int32_t, batch>{-1, -1, -1, chunk});
+
+  clear_visible();
+  row(0)[127] = 9.0f;
+  row(1)[72] = row(1)[120] = 9.0f;
+  row(2)[64] = std::numeric_limits<float>::quiet_NaN();
+  check("Greedy upper SIMD8 subgroup partials", std::array<int32_t,3>{127,72,-1});
 }
 
 void block_wave(VkDeviceContext& ctx) {

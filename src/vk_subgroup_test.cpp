@@ -8,6 +8,20 @@ bool run_vk_subgroup_tests() {
   const ComputeSubgroupSupport supported{32,8,32,128,VK_SHADER_STAGE_COMPUTE_BIT,
       VK_SHADER_STAGE_COMPUTE_BIT,true,true};
   test_ok(require_kernel_subgroup(supported,16,true));
+  test_ok(require_kernel_subgroup(supported,8,true));
+  test_ok(require_kernel_subgroup(supported,32,true));
+  for (auto module : {"inkling_moe_pack", "build/inkling_greedy.spv",
+                      "/tmp/build/inkling_moe_prefill8_gate_pack.spv", "mtp_dense",
+                      "q4k_decode_test", "nvfp4_decode_test", "xmx_nvfp4_test"})
+    test_require(kernel_subgroup_size(module)==8,"ported shader did not select SIMD8");
+  for (auto module : {"dense_prefill_xmx", "loop_gate", "unknown.spv", "moe_gate_up"})
+    test_require(kernel_subgroup_size(module)==16,"unported shader lost its width contract");
+  for (uint32_t mode : {2u,3u,4u,6u,7u,10u,11u})
+    test_require(kernel_subgroup_size("block_ops",mode)==8,"elementwise mode requires SIMD8");
+  for (uint32_t mode : {0u,1u,5u,8u,9u})
+    test_require(kernel_subgroup_size("block_ops",mode)==16,"normalization reduction order changed");
+  for (uint32_t mode : {0u,1u,2u,3u,4u,5u,6u})
+    test_require(kernel_subgroup_size("mtp_ops",mode)==(mode<4 ? 16u : 8u),"DSpark mode width mismatch");
   auto caps=supported;
   // A default of 32 does not imply that an explicit size 16 is supported.
   caps.min_size=32;
@@ -25,8 +39,8 @@ bool run_vk_subgroup_tests() {
   caps=supported; caps.full_subgroups=false;
   test_ok(require_kernel_subgroup(caps,16,false));
   test_require(!require_kernel_subgroup(caps,16,true),"disabled full subgroups accepted");
-  for (uint32_t width : {0u,8u,12u,32u})
-    test_require(!require_kernel_subgroup(supported,width,false),"unported shader width accepted");
+  for (uint32_t width : {0u,4u,12u,64u})
+    test_require(!require_kernel_subgroup(supported,width,false),"unsupported shader width accepted");
 
   std::array<VkPipelineExecutablePropertiesKHR,2> executables{};
   for (auto& e : executables) e.subgroupSize=16;
@@ -36,6 +50,7 @@ bool run_vk_subgroup_tests() {
   executables[1].subgroupSize=0;
   test_require(!require_subgroup_executables(executables,16),"unknown executable width accepted");
   for (auto& e : executables) e.subgroupSize=8;
+  test_ok(require_subgroup_executables(executables,8));
   test_require(!require_subgroup_executables(executables,16),"compiled SIMD8 accepted as SIMD16");
   test_require(!require_subgroup_executables({},16),"empty executable query accepted as proof");
   std::cout << "PASS explicit subgroup capability/ABI and executable-width validation\n";

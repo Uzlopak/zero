@@ -26,7 +26,7 @@
 #include <cstring>
 
 namespace zero { bool run_status_tests(); bool q4k_codec_tests(); bool nvfp4_codec_tests(); bool nvfp4_gpu_tests(); bool xmx_nvfp4_tests(); bool nvfp4_moe_reference_tests(); bool run_moe_reference_tests(); bool run_gguf_tests(); bool run_gguf_import_tests(); void run_vk_device_tests(); void run_vk_buffer_tests(); }
-namespace zero { void vk_pipeline_test(const ComputePipeline&); }
+namespace zero { void vk_pipeline_test(const ComputePipeline&, uint32_t expected_width); }
 namespace zero { bool run_fused_depth_tests(); bool run_fused_qkv_tests(); bool run_fused_output_tests(); bool run_fused_loop_tests(); }
 namespace zero { bool run_fused_boundary_tests(); bool run_fused_router_tests(); }
 namespace zero { bool run_model_moe_compact_tests(); }
@@ -45,7 +45,7 @@ Status check_hardware_errors() {
   run_vk_buffer_tests();
   ZERO_ASSIGN(ctx,VkDeviceContext::create(false));
   ZERO_ASSIGN(pipeline,ComputePipeline::create(ctx,"build/q4k_decode_test.spv",PipelineSpec{}));
-  vk_pipeline_test(pipeline);
+  vk_pipeline_test(pipeline,8);
   return {};
 }
 

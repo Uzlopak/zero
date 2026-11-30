@@ -70,9 +70,9 @@ std::string lowercase_name(const char* name) {
   return value;
 }
 
-Status check_subgroup_size(const VkDeviceContext& ctx, bool full_subgroups) {
+Status check_subgroup_size(const VkDeviceContext& ctx, bool full_subgroups, uint32_t requested=kLegacySubgroupSize) {
   if (!ctx.device() || !ctx.physical_device()) return failure("pipeline requires an initialized device");
-  return require_kernel_subgroup(ctx.subgroup_support(),kKernelSubgroupSize,full_subgroups);
+  return require_kernel_subgroup(ctx.subgroup_support(),requested,full_subgroups);
 }
 
 Result<VkDescriptorSetLayout> create_descriptor_layout(VkDevice device, uint32_t count = kDownScale + 1) {
@@ -104,7 +104,8 @@ Result<VkPipelineLayout> create_pipeline_layout(VkDevice device, VkDescriptorSet
 
 Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout layout,
                                    const std::vector<uint32_t>& code, const PipelineSpec& spec,
-                                   std::optional<uint32_t> phase = std::nullopt) {
+                                   std::optional<uint32_t> phase = std::nullopt,
+                                   uint32_t requested = kLegacySubgroupSize) {
   VkShaderModuleCreateInfo module_info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
   module_info.codeSize = code.size() * sizeof(uint32_t);
   module_info.pCode = code.data();
@@ -130,7 +131,7 @@ Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout lay
 
   VkPipelineShaderStageRequiredSubgroupSizeCreateInfo required{
       VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
-  required.requiredSubgroupSize = kKernelSubgroupSize;
+  required.requiredSubgroupSize = requested;
   VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
   stage.pNext = &required;
   if (spec.full_subgroups) stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
@@ -171,7 +172,8 @@ Result<std::vector<T>> enumerate_diagnostics(Query query, VkStructureType type, 
   return fail(operation,VK_INCOMPLETE);
 }
 
-Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeline, bool log_statistics) {
+Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeline, bool log_statistics,
+                                               uint32_t requested=kLegacySubgroupSize) {
   PipelineDiagnostics result;
   auto properties = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
       vkGetDeviceProcAddr(device, "vkGetPipelineExecutablePropertiesKHR"));
@@ -185,7 +187,7 @@ Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeli
         return properties(device,&pipeline_info,count,values);
       },VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR,"vkGetPipelineExecutablePropertiesKHR"));
   if (executables.empty()) return result;
-  ZERO_CHECK(require_subgroup_executables(executables,kKernelSubgroupSize));
+  ZERO_CHECK(require_subgroup_executables(executables,requested));
   result.available = true;
   result.register_spill_stats = true;
   result.workgroup_memory_stats = true;
@@ -240,7 +242,8 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   if (!spec.batch_m || !spec.hidden || !spec.intermediate || !spec.experts || !spec.storage_bindings)
     return failure("pipeline specialization dimensions and binding count must be nonzero");
   ZERO_ASSIGN(code,read_spirv(module));
-  ZERO_CHECK(check_subgroup_size(ctx,spec.full_subgroups));
+  const auto requested=kernel_subgroup_size(module,spec.weight_format);
+  ZERO_CHECK(check_subgroup_size(ctx,spec.full_subgroups,requested));
   const auto& limits=ctx.properties().limits;
   if (spec.storage_bindings>limits.maxPerStageDescriptorStorageBuffers ||
       spec.storage_bindings>limits.maxDescriptorSetStorageBuffers)
@@ -252,9 +255,9 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   owner.descriptor_set_layout_=set_layout;
   ZERO_ASSIGN(layout,create_pipeline_layout(owner.device_,set_layout));
   owner.layout_=layout;
-  ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec));
+  ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec,{},requested));
   owner.pipeline_=pipeline;
-  owner.subgroup_size_=kKernelSubgroupSize;
+  owner.subgroup_size_=requested;
   // Validate reported executable widths before any caller can dispatch. An
   // unavailable query remains explicitly unavailable to the resource gates.
   ZERO_CHECK(owner.diagnostics(false));
@@ -263,7 +266,7 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
 
 Result<PipelineDiagnostics> ComputePipeline::diagnostics(bool log_statistics) const {
   if (!device_ || !pipeline_) return failure("diagnostics require an initialized pipeline");
-  ZERO_ASSIGN(result,query_diagnostics(device_,pipeline_,log_statistics));
+  ZERO_ASSIGN(result,query_diagnostics(device_,pipeline_,log_statistics,subgroup_size_));
   if (!result.available) result.subgroup_size = subgroup_size_;
   result.register_spill_stats &= result.workgroup_memory_stats;
   return result;

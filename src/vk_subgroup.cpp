@@ -1,14 +1,32 @@
 #include "vk_subgroup.hpp"
 #include <bit>
+#include <algorithm>
 #include <string>
 
 namespace zero {
+uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
+  module.remove_prefix(module.find_last_of("/\\")+1);
+  if (module.ends_with(".spv")) module.remove_suffix(4);
+  // These block/DSpark modes have no cross-lane floating-point reduction.
+  if (module=="block_ops")
+    return operation==2 || operation==3 || operation==4 || operation==6 ||
+        operation==7 || operation==10 || operation==11 ? 8 : kLegacySubgroupSize;
+  if (module=="mtp_ops")
+    return operation>=4 && operation<=6 ? 8 : kLegacySubgroupSize;
+  constexpr std::string_view narrow[] = {
+      "fused_gqa_output", "fused_moe_output", "inkling_moe_reduce",
+      "inkling_moe_compact", "inkling_moe_compact_prefill", "inkling_moe_compact_gather",
+      "inkling_moe_compact_epilogue", "inkling_moe_fallback", "inkling_moe_fallback_down_pack",
+      "inkling_moe_pack", "inkling_moe_gather_pack", "inkling_moe_route", "inkling_greedy",
+      "mtp_markov", "mtp_dense", "q4k_decode_test", "nvfp4_decode_test", "xmx_nvfp4_test",
+      "inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
+      "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down",
+      "inkling_moe_prefill8_gate_pack", "inkling_moe_prefill8_down_pack",
+      "inkling_moe_prefill4_gate_pack", "inkling_moe_prefill4_down_pack"};
+  return std::ranges::find(narrow,module)!=std::end(narrow) ? 8 : kLegacySubgroupSize;
+}
 Status require_kernel_subgroup(const ComputeSubgroupSupport& support, uint32_t requested, bool full) {
   if (!std::has_single_bit(requested)) return failure("subgroup size must be a nonzero power of two");
-  // Changing the host request alone cannot port the reduction trees, scratch
-  // indexing or cooperative-matrix fragments to a different subgroup width.
-  if (requested!=16)
-    return failure("shader ABI requires subgroup size 16; requested "+std::to_string(requested),ErrorCode::unsupported);
   if (!support.size_control || !(support.supported_stages&VK_SHADER_STAGE_COMPUTE_BIT) ||
       !(support.required_size_stages&VK_SHADER_STAGE_COMPUTE_BIT) ||
       requested<support.min_size || requested>support.max_size || !support.max_workgroup_subgroups)

@@ -16,7 +16,8 @@ layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint INPUT_BY_TOKEN = 0u;
 layout(std430, binding = 7) readonly buffer Compact { uint count; uint jobs[]; } compact;
 #endif
-shared uint subgroup_flags[8];
+// Reserve partials for the minimum supported width; reduce only active subgroups.
+shared uint subgroup_flags[gl_WorkGroupSize.x / 8u];
 
 vec2 half_value(uint word) {
     uvec2 bits = uvec2(word & 0xffffu, word >> 16u);
@@ -83,7 +84,7 @@ void main() {
     if (gl_SubgroupInvocationID == 0u) subgroup_flags[gl_SubgroupID] = bad;
     barrier();
     if (gl_LocalInvocationID.x == 0u) {
-        for (uint g = 0u; g < 8u; ++g) bad |= subgroup_flags[g];
+        for (uint g = 0u; g < gl_NumSubgroups; ++g) bad |= subgroup_flags[g];
 #ifdef INKLING_MOE_GATHER_PACK
         // Every active route appears once in the compact list: one flag writer.
         if (present) invalid[slot & 65535u] = bad;

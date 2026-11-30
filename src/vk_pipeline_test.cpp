@@ -5,10 +5,11 @@
 #include <iostream>
 
 namespace zero {
-void vk_pipeline_test(const ComputePipeline& pipeline) {
-  test_require(pipeline.pipeline() && pipeline.layout() && pipeline.subgroup_size() == 16,"invalid pipeline handles");
+void vk_pipeline_test(const ComputePipeline& pipeline, uint32_t expected_width) {
+  test_require(pipeline.pipeline() && pipeline.layout() && pipeline.subgroup_size() == expected_width,
+               "invalid pipeline handles or requested width");
   const auto d = test_value(pipeline.diagnostics());
-  test_require(d.subgroup_size == 16,"pipeline requires SIMD16");
+  test_require(d.subgroup_size == expected_width,"pipeline executable width differs from its contract");
   if (d.available) {
     test_require(d.spills == 0 && d.fills == 0,"pipeline spilled");
     if (d.registers) test_require(d.registers <= kXmxInt8RegisterLimit,"pipeline register budget exceeded");

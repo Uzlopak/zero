@@ -14,7 +14,8 @@
 // accumulation. Weights are the checkpoint's BF16 values. An activation is the
 // sum of two BF16 planes, high + low, which keeps 16 significant bits through
 // two matrix steps per weight tile. BF16 shares FP32's exponent range.
-layout(local_size_x = 128) in;
+// Eight SIMD8 subgroups retain the host grid of eight output tiles per group.
+layout(local_size_x = 64) in;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint K = 2304u;               // multiple of 16
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N = 2304u;     // multiple of 8
 
