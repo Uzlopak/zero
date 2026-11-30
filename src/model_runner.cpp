@@ -179,7 +179,8 @@ Status ModelRunner::Impl::append_profile(const Graph& graph) {
   ZERO_ASSIGN(measured,graph.batch.profile());
   profile_data.total_ms += measured.total_ms;
   for (const auto& entry : measured.entries)
-    profile_data.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes});
+    profile_data.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes,
+                                  entry.start_ms, entry.dispatch});
   return {};
 }
 
@@ -522,6 +523,26 @@ ModelRunner::ModelRunner(ModelRunner&&) noexcept=default;
 ModelRunner& ModelRunner::operator=(ModelRunner&&) noexcept=default;
 Result<const DispatchGraph*> ModelRunner::recorded_graph() const {
   return impl_->decode->batch.recorded_graph();
+}
+
+Result<const DispatchGraph*> ModelRunner::verification_graph() const {
+  const auto* graph = impl_->verifier();
+  if (!graph) return failure("Verification graph was not requested");
+  return graph->batch.recorded_graph();
+}
+uint64_t ModelRunner::last_unique_experts() const {
+  if (!impl_->submitted) return 0;
+  uint64_t total = 0;
+  std::vector<uint32_t> selected;
+  for (const auto& scratch : impl_->submitted->scratch) {
+    selected.clear();
+    // Inactive rows carry the UINT32_MAX sentinel.
+    for (const auto& route : scratch.routes())
+      if (route.expert < impl_->config.experts) selected.push_back(route.expert);
+    std::ranges::sort(selected);
+    total += uint64_t(std::ranges::unique(selected).begin() - selected.begin());
+  }
+  return total;
 }
 
 Result<std::string> ModelRunner::mermaid() const {

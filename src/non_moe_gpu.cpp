@@ -361,7 +361,8 @@ Result<KernelProfile> KernelBatch::profile() const {
   result.entries.reserve(measurements_.size());
   for (uint32_t registration : profile_order_) {
     const auto& measurement = measurements_[registration];
-    result.entries.push_back({measurement.name, times.dispatch_ms[registration], measurement.modeled_bytes});
+    result.entries.push_back({measurement.name, times.dispatch_ms[registration], measurement.modeled_bytes,
+                             times.dispatch_start_ms[registration], registration});
   }
   return result;
 }

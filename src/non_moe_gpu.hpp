@@ -31,6 +31,8 @@ struct KernelProfileEntry {
   std::string name;
   double gpu_ms{};
   uint64_t modeled_bytes{};
+  double start_ms{};    // from the submission's first timestamp
+  uint32_t dispatch{};  // registration index in the recorded graph
 };
 
 struct KernelProfile {

@@ -20,6 +20,8 @@ struct ModelProfileEntry {
   std::string name;
   double gpu_ms{};
   uint64_t modeled_bytes{};
+  double start_ms{};    // from its submission's first timestamp
+  uint32_t dispatch{};  // index into that submission's recorded graph
 };
 
 struct ModelProfile {
@@ -85,6 +87,10 @@ class ModelRunner {
   uint32_t state_slots() const;
   uint32_t position() const;
   [[nodiscard]] Result<const DispatchGraph*> recorded_graph() const;
+  [[nodiscard]] Result<const DispatchGraph*> verification_graph() const;
+  // Distinct experts selected by the last completed submission, summed over the
+  // logical layers; tokens of one batch share an expert's weights.
+  uint64_t last_unique_experts() const;
   [[nodiscard]] Result<std::string> mermaid() const;
  private:
   struct Impl;

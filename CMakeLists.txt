@@ -29,6 +29,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_gpu_mix_pair.cpp
   src/model_moe.cpp src/model_moe_routing.cpp src/model_cli.cpp src/model_graph_cli.cpp
   src/model_chat_turns.cpp src/model_chat_loop.cpp src/model_chat_cli.cpp src/model_sampler.cpp
+  src/model_hotspots.cpp src/model_hotspots_report.cpp src/model_hotspots_cli.cpp
   src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan)
 if(GLSLC)
@@ -186,7 +187,7 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/non_moe_test.cpp src/non_moe_gpu_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
   src/model_runner_test.cpp src/model_runner_test_fixture.cpp src/model_moe_test.cpp src/model_cli_test.cpp
   src/model_ngram_test.cpp src/model_sampling_test.cpp src/model_chat_test.cpp
-  src/model_sampler_test.cpp)
+  src/model_sampler_test.cpp src/model_hotspots_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
@@ -220,6 +221,8 @@ add_test(NAME model_chat COMMAND engine_tests model_chat)
 add_test(NAME model_multi_turn COMMAND engine_tests model_multi_turn)
 set_tests_properties(model_multi_turn PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_sampling COMMAND engine_tests model_sampling)
+add_test(NAME model_hotspots COMMAND engine_tests model_hotspots)
+set_tests_properties(model_hotspots PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME gpu_sampler COMMAND engine_tests gpu_sampler)
 set_tests_properties(gpu_sampler PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_ngram COMMAND engine_tests model_ngram)
