@@ -90,9 +90,9 @@ Result<const Buffer*> ModelGpu::allocate(size_t values) {
   return &storage_.back();
 }
 
-std::vector<const Buffer*> ModelGpu::transient(std::span<const Buffer* const> keep) const {
-  std::vector<const Buffer*> out;
-  for (const auto* buffer : activations_)
+std::vector<Buffer*> ModelGpu::transient(std::span<const Buffer* const> keep) const {
+  std::vector<Buffer*> out;
+  for (auto* buffer : activations_)
     if (std::ranges::find(keep, buffer) == keep.end()) out.push_back(buffer);
   return out;
 }

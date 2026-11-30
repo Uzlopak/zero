@@ -66,20 +66,28 @@ void check_batch(VkDeviceContext& ctx) {
     previous = &t;
   }
   add(temporaries[3], temporaries[0], output);
-  std::vector<const Buffer*> transient;
-  for (const auto& t : temporaries) transient.push_back(&t);
+  std::vector<Buffer*> transient;
+  for (auto& t : temporaries) transient.push_back(&t);
   const auto summary = test_value(batch.alias_transient(transient));
   // t1 lives to the end; t4 can take t2's memory.
   test_require(summary.buffers == 4 && summary.slots == 3, "expected one shared buffer, got " +
                std::to_string(summary.slots) + " slots");
+  test_require(!temporaries[3].handle() && !temporaries[3].mapped() && !temporaries[3].size(),
+               "shared-away allocation must be released before recording");
+  test_require(summary.released_bytes == width * sizeof(float), "released byte accounting");
+  for (size_t i = 0; i < 3; ++i)
+    test_require(temporaries[i].handle() && temporaries[i].mapped(), "live allocation released");
   test_ok(batch.prepare());
   test_require(!batch.alias_transient(transient), "aliasing a sealed batch");
   for (int round = 0; round < 2; ++round) {
+    a[0] = float(round + 11);
+    input.data<float>()[0] = a[0];
     test_ok(batch.run());
     for (uint32_t i = 0; i < width; ++i)
       test_require(output.data<float>()[i] == a[i] + 4 * b[i] + a[i] + b[i], "aliased result differs");
   }
   const auto& graph = *test_value(batch.recorded_graph());
+  test_require(graph.released_transient_bytes == summary.released_bytes, "graph released byte accounting");
   test_require(graph.dispatches[3].buffers.back().buffer == graph.dispatches[1].buffers.back().buffer,
                "the recorded graph should show the shared buffer");
 }

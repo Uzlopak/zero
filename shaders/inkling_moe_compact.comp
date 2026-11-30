@@ -34,6 +34,9 @@ layout(std430, binding = 13) writeonly buffer DownState { uint down_state[]; };
 #endif
 
 const uint NO_SLOT = 0xffffffffu;
+#ifdef INKLING_MOE_BUCKET_COMPACT
+#include "inkling_moe_bucket_compact.glsl"
+#else
 shared uint token_slots[COMPACT_ROWS * EXPERTS];
 shared uint job_count;
 
@@ -102,3 +105,4 @@ void main() {
 #endif
     }
 }
+#endif

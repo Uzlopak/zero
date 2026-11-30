@@ -1165,3 +1165,89 @@ Retain the ties explicitly. The large allocation reduction and removed handoff
 pass are established; the measured timing gain is modest. report.json records
 every sample, scope, resource gate and workspace accounting. Commit this
 verified memory/fusion checkpoint without further tuning or timing sweeps.
+
+## Further InferZero transfers: activation ownership and input packing
+
+The user requests implementation of the follow-up source review. Freeze
+f66b5b5 in build/inferzero-next/baseline as the native Vulkan control. Release
+transient activation allocations after the existing alias pass rebinds every
+descriptor/dependency, preserving surviving owner ranges and host logits.
+Expose released capacity in the recorded graph for correctness-only accounting.
+Keep exact FP32 normalization for routing/fallback; optionally append exact
+three-component FP16 planes and row flags in its producer, then gather by copy.
+Compare both FFN producers against the original shader chain and standalone
+converter, including replay, inactive rows and fallback components.
+
+Replace the expert-prefill token-by-expert SLM table with one-workgroup
+count/scan/scatter routing. Preserve the packed token/route ABI, inverse map,
+padding, indirect launches and routing-order Down accumulation. The initial
+new regression test fails the old32KiB compaction allocation; the candidate
+uses1536 bytes and24 GRFs for128 experts, with zero spills/fills. No larger
+DPAS accumulator tile or cross-workgroup spin is introduced.
+
+A256-token integration candidate passes isolated compaction, expert MoE,
+QKV ring and mini-model gates, and preserves the real QA200 final prompt logits
+bit-for-bit. Its subsequent decode logits fail the b8d173b parity gate. Prefill
+and decode use different ShortConv ring moduli; increasing prompt capacity
+changes the state seen by decode. Do not promote this candidate or claim a
+timing win. Preserve its source/binary/SPIR-V and failed vectors in
+build/inferzero-next/failed256. Production retains64-token prompt chunks.
+The generalized step offsets use the shared capacity macro.
+
+An initial64-token producer-packing screen against f66b5b5 is SLOWER:
+44.530 ->41.294 tok/s on QA200 (trial first). Retain the failed result in
+pair-pack64-qa200. Before selecting packing, replace its64-step serial row-flag
+reduction with a first-subgroup reduction and compare packing on/off under
+the new routing layout. Final correctness, resources, memory and matched
+timing results follow below; do not treat implementation alone as acceptance.
+
+The revised packing+compaction screen gives43.603->45.479 QA200 (FASTER)
+and45.142->45.970 stress570 (INDISTINGUISHABLE) versus f66b5b5. Isolating
+packing with the allocation release and new compaction held constant rejects
+packing on both prompts:
+
+| Prompt / order | Packing off tok/s | Packing on tok/s | Verdict for packing |
+| --- | ---: | ---: | --- |
+| QA200 / on first | 44.602 | 41.684 | SLOWER (-6.54%) |
+| Stress570 / off first | 46.943 | 45.385 | SLOWER (-3.32%) |
+
+Both arms preserve output bytes and greedy IDs. Remove the producer-packing
+APIs, variants and tests from production; retain their frozen source/binaries
+and raw samples under build/inferzero-next/{pack64,pack64-v2,packoff64}.
+The final implementation contains only allocation release, expert-sized
+compaction, their colocated tests and graph allocation diagnostics. It keeps
+the64-token chunk and M8/M4 projection paths. The final exact binary is frozen
+in build/inferzero-next/candidate; final52-test, parity and timing gates use
+that retained implementation, rather than the rejected packing experiment.
+
+Final retained checkpoint: Release configure/build and52/52 CTest gates pass
+(230.17s). Both QA200 and stress570 preserve all three200,058-float visible
+logit vectors and all three greedy IDs bit-for-bit against frozen b8d173b.
+The final IDs are74855,150579,154841 for both prompts. Final resource capture
+reports63/59 GRFs for full/short XMX Gate and58/54 for Down, zero spills,
+fills and projection SLM. Compaction uses24 GRFs,1536 bytes SLM and zero
+spills/fills. Projection kernels and their M8/M4 tile geometry are unchanged.
+
+The alias pass actually releases614,586,752 bytes of redundant activation
+buffer capacity for QA200 and794,298,752 bytes for stress570, after all
+descriptors and dependencies have been rebound. These are buffer capacities,
+not measured physical-RAM/RSS deltas or peak setup-memory savings. Logits,
+read-first inputs, indirect arguments and surviving owners remain allocated;
+replay with changed inputs passes. The three-buffer MoE workspace remains
+36,274,176 bytes, with44 input packing passes and no handoff packing pass.
+
+Final fresh native Xe-Forge0.4.0/0c0dfd7 pairs versus frozen f66b5b5, same
+scripts/compare_model_fusion.sh harness, --expert-prefill --measure-prefill,
+max-tokens1, fixed prompts and model upload excluded:
+
+| Prompt / order | f66b5b5 prefill tok/s | Retained prefill tok/s | Gain / verdict |
+| --- | ---: | ---: | --- |
+| QA200 / trial first | 43.487 | 44.883 | +3.21%, FASTER |
+| Stress570 / baseline first | 45.140 | 46.229 | +2.41%, FASTER |
+
+These are one matched pair per prompt, not confidence intervals or decode
+throughput measurements. Keep earlier experiment samples separate. Final
+evidence is build/inferzero-next/{report.json,candidate.sha256,final-*.f32,
+final-*.ids,pair-final-qa200,pair-final-stress570,logs/final-*.log,logs/xe-final-*.log}.
+The frozen candidate executable SHA256 is
+cc19594af87f1d3892ce9910f4391995042bdd044659ba097da7e641e2dd3156.

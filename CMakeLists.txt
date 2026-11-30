@@ -167,13 +167,13 @@ if(GLSLC)
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_BUCKET_COMPACT
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_compact.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_prefill.spv
-    DEPENDS shaders/inkling_moe_compact.comp src/specialization_ids.hpp)
+    DEPENDS shaders/inkling_moe_compact.comp shaders/inkling_moe_bucket_compact.glsl src/specialization_ids.hpp)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_prefill.spv)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_gather.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_BUCKET_COMPACT -DINKLING_MOE_GATHER_PACK
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_compact.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_gather.spv
-    DEPENDS shaders/inkling_moe_compact.comp shaders/inkling_moe.glsl src/specialization_ids.hpp)
+    DEPENDS shaders/inkling_moe_compact.comp shaders/inkling_moe_bucket_compact.glsl shaders/inkling_moe.glsl src/specialization_ids.hpp)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_gather.spv)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_gather_pack.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_GATHER_PACK
@@ -256,7 +256,7 @@ if(GLSLC)
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_BUCKET_COMPACT -DINKLING_MOE_GATHER_PACK -DINKLING_MOE_EPILOGUE_PACK
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_compact.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_epilogue.spv
-    DEPENDS shaders/inkling_moe_compact.comp shaders/inkling_moe.glsl src/specialization_ids.hpp VERBATIM)
+    DEPENDS shaders/inkling_moe_compact.comp shaders/inkling_moe_bucket_compact.glsl shaders/inkling_moe.glsl src/specialization_ids.hpp VERBATIM)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_epilogue.spv)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_fallback_down_pack.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_DOWN_PACK_FLAGS
@@ -289,7 +289,7 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/mtp_model_test.cpp src/mtp_reference_test.cpp src/mtp_gpu_test.cpp
   src/mtp_dense_test.cpp src/mtp_ops_test.cpp src/mtp_qk_test.cpp src/mtp_attention_test.cpp
   src/mtp_markov_test.cpp src/mtp_test_fixture.cpp src/model_runner_mtp_test.cpp
-  src/model_chat_draft_test.cpp src/kernel_alias_test.cpp)
+  src/model_chat_draft_test.cpp src/kernel_alias_test.cpp src/model_moe_compact_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
 target_link_libraries(engine_tests PRIVATE zero_core)
@@ -316,6 +316,8 @@ add_test(NAME block_reference COMMAND engine_tests block_reference)
 add_test(NAME non_moe_kernels COMMAND engine_tests non_moe)
 add_test(NAME kernel_profile_schedule COMMAND engine_tests profile_schedule)
 add_test(NAME kernel_alias COMMAND engine_tests kernel_alias)
+add_test(NAME moe_compact COMMAND engine_tests moe_compact)
+set_tests_properties(moe_compact PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(kernel_alias PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(kernel_profile_schedule PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME model_runner COMMAND engine_tests model_runner)

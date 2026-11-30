@@ -61,7 +61,7 @@ KernelBatch::KernelBatch(KernelBatch&& other) noexcept
       prefix_count_(std::exchange(other.prefix_count_, 0)), carries_state_(other.carries_state_),
       last_profiled_(std::exchange(other.last_profiled_, {})),
       compute_barriers_(other.compute_barriers_), graph_(std::move(other.graph_)),
-      graph_scope_(other.graph_scope_), graph_buffers_(std::move(other.graph_buffers_)) {}
+      graph_scope_(other.graph_scope_), graph_buffers_(std::move(other.graph_buffers_)), aliases_(other.aliases_) {}
 
 Status KernelBatch::initialize() {
   if (!capacity_ || capacity_ > UINT32_MAX / kGraphBindings ||
@@ -194,7 +194,7 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
   return {};
 }
 
-Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<const Buffer* const> transient) {
+Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer* const> transient) {
   if (recorded_[0] || recorded_[1] || recorded_[2]) return failure("Kernel batch is sealed");
   const auto id_of = [&](VkBuffer handle) {
     const auto found = graph_buffers_.find(handle);
@@ -239,6 +239,18 @@ Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<const B
   }
   AliasSummary summary{plan.size(), 0};
   for (const auto& [id, shared] : plan) summary.slots += id == shared;
+  // No command buffer has been recorded yet. Every descriptor and dependency
+  // now names the surviving owner, so destroying an unused allocation is safe
+  // both for the first submission and subsequent graph replays.
+  for (auto* buffer : transient) {
+    if (const auto id = id_of(buffer->handle()); owner(id) != id) {
+      summary.released_bytes += buffer->size();
+      graph_buffers_.erase(buffer->handle());
+      *buffer = Buffer{};
+    }
+  }
+  aliases_ = summary;
+  graph_.released_transient_bytes += summary.released_bytes;
   return summary;
 }
 

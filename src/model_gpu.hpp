@@ -32,7 +32,7 @@ class ModelGpu {
   [[nodiscard]] Result<const Buffer*> allocate(size_t values);
   // Every activation buffer allocated so far except `keep`: their contents
   // live only within one submission.
-  std::vector<const Buffer*> transient(std::span<const Buffer* const> keep) const;
+  std::vector<Buffer*> transient(std::span<const Buffer* const> keep) const;
   [[nodiscard]] Result<const Buffer*> dense(std::string, const Buffer&, ModelMatrix, uint32_t m = 0, bool lm_head = false);
   [[nodiscard]] Result<ModelHeadResult> lm_head(const Buffer&, ModelMatrix, uint32_t rows, uint32_t visible_vocab = 0);
   // Q/K/V can have distinct normalized inputs; auxiliary projections use Q.
@@ -107,7 +107,7 @@ class ModelGpu {
   KernelBatch& batch_;
   const ModelConfig& c_;
   std::deque<Buffer> storage_;
-  std::vector<const Buffer*> activations_;
+  std::vector<Buffer*> activations_;
   const Buffer& step_;
   const uint32_t m_;
   const bool staged_projections_;

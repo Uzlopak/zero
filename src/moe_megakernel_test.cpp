@@ -29,6 +29,7 @@ namespace zero { bool run_status_tests(); bool q4k_codec_tests(); bool nvfp4_cod
 namespace zero { void vk_pipeline_test(const ComputePipeline&); }
 namespace zero { bool run_fused_depth_tests(); bool run_fused_qkv_tests(); bool run_fused_output_tests(); bool run_fused_loop_tests(); }
 namespace zero { bool run_fused_boundary_tests(); bool run_fused_router_tests(); }
+namespace zero { bool run_model_moe_compact_tests(); }
 namespace zero { bool run_fused_head_tests(); bool run_attention_projection_tests(); bool run_loop_down_tests(); }
 namespace zero { bool run_fused_moe_down_tests(); }
 namespace zero { bool run_embedding_norm_tests(); }
@@ -256,6 +257,7 @@ Result<int> run_impl(int argc, char** argv) {
     if (gate == "fused_qkv") return zero::run_fused_qkv_tests() ? 0 : 1;
     if (gate == "fused_output") return zero::run_fused_output_tests() ? 0 : 1;
     if (gate == "fused_loop") return zero::run_fused_loop_tests() ? 0 : 1;
+    if (gate == "moe_compact") return zero::run_model_moe_compact_tests() ? 0 : 1;
     if (gate == "fused_boundary") return zero::run_fused_boundary_tests() ? 0 : 1;
     if (gate == "fused_router") return zero::run_fused_router_tests() ? 0 : 1;
     if (gate == "fused_head") return zero::run_fused_head_tests() ? 0 : 1;

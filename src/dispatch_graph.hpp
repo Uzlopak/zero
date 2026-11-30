@@ -47,6 +47,7 @@ struct DispatchGraph {
   std::vector<DispatchScope> scopes;
   std::vector<RecordedDispatch> dispatches;
   std::vector<RecordedCommand> commands;
+  uint64_t released_transient_bytes = 0;
   [[nodiscard]] Result<std::vector<DispatchDependency>> dependencies() const;
   [[nodiscard]] Result<std::vector<FusionCandidate>> fusion_candidates() const;
   [[nodiscard]] Result<std::string> mermaid(std::span<const uint32_t> detail_scopes) const;
