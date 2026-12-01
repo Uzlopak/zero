@@ -69,9 +69,9 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
   const auto a = c.attention[0];
   const uint32_t qw = a.heads*dim, kw = a.kv_heads*dim, rw = a.heads*c.relative;
   const uint32_t frames = c.taps-1 + INKLING_EXPERT_PREFILL_BATCH;
-  std::vector<uint32_t> steps(132,0);
+  std::vector<uint32_t> steps(INKLING_STEP_WORDS,0);
   steps[0] = frames+2; steps[1] = active;
-  for (uint32_t t=0; t<m; ++t) steps[68+t] = std::bit_cast<uint32_t>(1.1f+0.01f*t);
+  for (uint32_t t=0; t<m; ++t) steps[INKLING_STEP_TAU_WORD+t] = std::bit_cast<uint32_t>(1.1f+0.01f*t);
   auto step = test_value(kernel_upload<uint32_t>(ctx,steps));
   auto q = test_value(kernel_upload<float>(ctx,signal(m*qw,0.2f)));
   auto k = test_value(kernel_upload<float>(ctx,signal(m*kw,0.6f)));

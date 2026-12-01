@@ -1,5 +1,6 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "model_prefill.hpp"
 #include <algorithm>
 
 namespace zero {
@@ -38,8 +39,7 @@ Result<std::array<const Buffer*,3>> ModelGpu::control_qkv_norm(std::array<const 
   const auto& limits = ctx_.properties().limits;
   const uint64_t h = c_.hidden, r = c_.rank, branches = INKLING_LOOP_QKV_BRANCHES;
   if (!h || h%4 || !r ||
-      (m_ != 1 && m_ != INKLING_SMALL_VERIFY_BATCH && m_ != INKLING_PREFILL_BATCH &&
-       m_ != INKLING_EXPERT_PREFILL_BATCH) ||
+      !model_batch_width(m_) ||
       branches*r > limits.maxComputeWorkGroupCount[0] ||
       m_ > limits.maxComputeWorkGroupCount[0] || m_ > limits.maxComputeWorkGroupCount[1] ||
       branches > limits.maxComputeWorkGroupCount[1] ||
@@ -75,7 +75,7 @@ Result<std::array<const Buffer*,3>> ModelGpu::control_qkv_norm(std::array<const 
     ZERO_CHECK(validate(norm[b],h,1,true));
   }
   const auto pack = [&](const std::array<ModelMatrix,3>& matrices, size_t count) -> Result<const Buffer*> {
-    ZERO_ASSIGN(packed_buffer, allocate(3 * count));
+    ZERO_ASSIGN(packed_buffer, allocate(3 * count,true));
     const auto& packed = *packed_buffer;
     // Static mapped F32 weights are concatenated once during graph recording;
     // no submitted work, GPU readback, or per-inference packing is needed.

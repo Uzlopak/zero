@@ -18,7 +18,12 @@ Result<ChatOptions> parse(std::vector<const char*> arguments) {
 void test_options() {
   const auto defaults = test_value(parse({"--chat", "--gguf", "m.gguf"}));
   check(defaults.gguf == "m.gguf" && !defaults.system && defaults.temperature == 0.7 &&
-        defaults.top_p == 0.9 && defaults.seed == 0 && defaults.max_tokens == 256, "chat defaults");
+        defaults.top_p == 0.9 && defaults.seed == 0 && defaults.max_tokens == 256 &&
+        defaults.prefill_batch==INKLING_DEFAULT_PREFILL_BATCH, "chat defaults");
+  for (const auto* width:{"64","128","256","512","768","1024"}) {
+    const auto selected=test_value(parse({"--chat","--gguf","m","--prefill-batch",width}));
+    check(selected.prefill_batch==test_value(parse_number<uint32_t>(width,"width")),"chat ignored prefill capacity");
+  }
   const auto all = test_value(parse({"--gguf", "m.gguf", "--system", "Antworte kurz.", "--temp", "0",
       "--top-p", "1", "--seed", "4294967295", "--max-tokens", "12", "--chat"}));
   check(all.system == "Antworte kurz." && all.temperature == 0 && all.top_p == 1 &&
@@ -32,6 +37,13 @@ void test_options() {
   check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w.safetensors"})).mtp == "w.safetensors",
         "chat speculator path");
   const std::vector<std::vector<const char*>> invalid{
+      {"--chat","--gguf","m","--prefill-batch"},
+      {"--chat","--gguf","m","--prefill-batch","0"},
+      {"--chat","--gguf","m","--prefill-batch","127"},
+      {"--chat","--gguf","m","--prefill-batch","2048"},
+      {"--chat","--gguf","m","--prefill-batch","NaN"},
+      {"--chat","--gguf","m","--prefill-batch","256","--prefill-batch","512"},
+      {"--chat","--gguf","m","--mtp","w","--prefill-batch","256"},
       {"--chat", "--gguf", "m", "--mtp"}, {"--chat", "--gguf", "m", "--mtp", ""},
       {"--chat", "--gguf", "m", "--mtp", "a", "--mtp", "b"},
       {"--chat", "--gguf", "m", "--mtp-drafts", "3"},

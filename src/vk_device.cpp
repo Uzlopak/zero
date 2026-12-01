@@ -1,6 +1,8 @@
 #include "vk_device.hpp"
 #include "startup_trace.hpp"
+#include "gpu_submission_diagnostics.hpp"
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <string>
 
@@ -325,15 +327,28 @@ Status VkDeviceContext::submit_and_wait(VkCommandBuffer cmd, const std::function
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1;
   si.pCommandBuffers = &cmd;
-  ZERO_CHECK(check(vkQueueSubmit(queue_, 1, &si, submit_fence_),"vkQueueSubmit"));
+  const auto started=std::chrono::steady_clock::now();
+  const auto elapsed_ms=[&] {
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now()-started).count());
+  };
+  const auto submitted=vkQueueSubmit(queue_,1,&si,submit_fence_);
+  ZERO_CHECK(submission_status("vkQueueSubmit",submitted,elapsed_ms()));
   Status callback_status{};
   if (on_submitted) callback_status = on_submitted();
   // Complete the submission even if its callback returns an error: callers
   // retain ordinary ownership and may release the command buffer on return.
   auto waited = vkWaitForFences(device_, 1, &submit_fence_, VK_TRUE, UINT64_MAX);
   if (waited != VK_SUCCESS) {
-    ZERO_CHECK(check(vkQueueWaitIdle(queue_),"vkQueueWaitIdle after fence wait failure"));
-    return failure("vkWaitForFences failed: "+std::to_string(waited),ErrorCode::vulkan);
+    auto status=submission_status("vkWaitForFences",waited,elapsed_ms());
+    // A lost device cannot be drained. Other failures retain the original
+    // result while still completing ownership-sensitive queue cleanup.
+    if (waited!=VK_ERROR_DEVICE_LOST) {
+      const auto drained=vkQueueWaitIdle(queue_);
+      if (drained!=VK_SUCCESS)
+        status.error().message+="; cleanup vkQueueWaitIdle returned "+std::to_string(drained);
+    }
+    return status;
   }
   return callback_status;
 }

@@ -12,7 +12,17 @@ int main() {
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph"})),"static export requires inference");
   const auto automatic=test_value(parse({"test","--gguf","model","--dump-mermaid","graph",
       "--mermaid-profile","prefill","--prompt","fixed"}));
-  test_require(automatic.expert_prefill,"prefill profiling must default to the 64-row XMX schedule");
+  test_require(automatic.expert_prefill && automatic.prefill_batch==INKLING_DEFAULT_PREFILL_BATCH,
+      "prefill profiling must default to the configured packed XMX schedule");
+  test_require(test_value(parse({"test","--gguf","model","--dump-mermaid","graph",
+      "--mermaid-profile","prefill","--prompt","fixed","--prefill-batch","256"})).prefill_batch==256,
+      "large prefill graph selection rejected");
+  for (const auto* width:{"512","768","1024"})
+    test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","prefill",
+        "--prompt","fixed","--prefill-batch",width})),"explicit wide experiment rejected");
+  for (auto value:{"0","63","127","2048","NaN"})
+    test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","prefill",
+        "--prompt","fixed","--prefill-batch",value}),"invalid prefill graph size accepted");
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","startup"})),
       "startup export must not require a prompt or inference");
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","startup",

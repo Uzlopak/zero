@@ -12,7 +12,9 @@
 namespace {
 zero::Status run(int argc,char** argv) {
   using namespace zero;
-  if (argc!=5) return failure("usage: model_prefill_check MODEL PROMPT PREFIX legacy|packed");
+  if (argc!=5 && argc!=6) return failure("usage: model_prefill_check MODEL PROMPT PREFIX legacy|packed [BATCH]");
+  uint32_t batch=INKLING_DEFAULT_PREFILL_BATCH;
+  if (argc==6) { ZERO_ASSIGN(value,parse_number<uint32_t>(argv[5],"prefill batch")); batch=value; }
   const std::string_view mode=argv[4];
   if (mode!="legacy" && mode!="packed") return failure("unknown prefill check mode");
   std::ifstream input(argv[2],std::ios::binary);
@@ -27,8 +29,10 @@ zero::Status run(int argc,char** argv) {
   if (encoded.empty() || encoded.size()>UINT32_MAX-3u) return failure("invalid parity prompt size");
   const std::vector<uint32_t> tokens(encoded.begin(),encoded.end());
   ZERO_ASSIGN(runner,ModelRunner::create(file,uint32_t(tokens.size()+3u),ModelRunner::Speculation::disabled,
-      INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),mode=="packed"));
+      INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),mode=="packed",
+      std::nullopt,nullptr,INKLING_PREFILL_BATCH-1,batch));
   runner.enable_profile();
+  std::cerr<<"model_ready=1 prefill_begin=1 batch="<<batch<<'\n'<<std::flush;
   ZERO_ASSIGN(logits,runner.prefill(tokens));
   const auto profile=runner.profile();
   runner.enable_profile(false);
@@ -44,7 +48,7 @@ zero::Status run(int argc,char** argv) {
         return failure("prefill projection violates SIMD8/GRF/spill limits",ErrorCode::validation);
     }
   }
-  std::cout<<'\n';
+  std::cout<<"gpu_pass_ms="<<profile.total_ms<<'\n'<<std::flush;
   std::ofstream output(std::string(argv[3])+".f32",std::ios::binary),ids(std::string(argv[3])+".ids");
   if (!output || !ids) return failure("cannot create parity outputs",ErrorCode::io);
   for (uint32_t step=0;step<3;++step) {

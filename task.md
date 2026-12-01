@@ -2337,3 +2337,145 @@ and `{baseline,candidate}-prefill.mmd`. The new diagram is
 `mermaid/prefill.mmd`; its captured candidate identity is `dirty:e3caaa349436`.
 The earlier freeze's cause remains unknown; the resumed SIMD8 resource,
 correctness, paired timing and profiling runs completed without recurrence.
+
+## SIMD8 XMX attention and configurable larger prefill batches
+
+Replace the Q8 attention projection's SIMD dot products with actual cooperative
+matrix DPAS. Each workgroup shares Q8 coefficients across 16 tokens (eight for
+M8). Three FP16 residual planes preserve the FP32 inputs; K32 quantization
+scales remain FP32. Inputs that cannot be reconstructed use the original SIMD8
+dot path inside the same projection dispatch. Mixed F32/F16/BF16 auxiliary
+matrices retain their typed path. This replaces one projection launch with an
+input-pack launch and the fused QKV/gate/sink/relative projection launch.
+
+Default packed prefill capacity is 256. QA200 uses one active-200 submission;
+stress570 uses active batches 256,256,58. Capacities are configurable in
+ordinary inference, chat and Mermaid capture with `--prefill-batch N`, a multiple
+of 64 from 64 through 1024. Verification widths remain 4/8. Explicit chat
+selection cannot be combined with DSpark MTP, whose existing prefill path is
+unchanged. For example:
+
+```sh
+./build/megakernel_bench --chat \
+  --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  --prefill-batch 256
+```
+
+State ring sizes use the selected capacity and every graph derives its modulus
+from the shared allocation. The step SSBO's ID/tau offsets share constants with
+GLSL. Expert count/scan/scatter accepts larger capacities while retaining eight
+token jobs, SIMD8 and the existing inverse routing map. Larger batches improve
+bucket occupancy; they do not imply reading every weight only once per chunk.
+
+Graph setup now creates activation handles before allocating backing memory.
+Lifetime planning discards aliased owners first; only surviving buffers are
+materialized. Descriptor writes occur afterward, preserving original descriptor
+ranges. This prevents the graph bump arena retaining backing for every logical
+temporary. Host-initialized static packs remain immediately mapped and are not
+transient candidates. Standalone module factories keep immediate allocation by
+default. Tests cover deferred backing counts, alias replay and static packing.
+
+Attention resource probes at production K2304 report SIMD8, 56 GRFs at M8 and
+64 GRFs at M64/128/256/512/768/1024, zero spills/fills and zero projection SLM.
+Every graph pipeline retains the <=64 GRF executable gate. Full QA200 and
+stress570 visible logits plus two subsequent M1 decode steps match the frozen
+ae192b0 baseline under the unchanged `2e-4 + 2e-5*abs(reference)` bound:
+600,174 values and three matching greedy IDs per case. Maximum absolute errors
+are 0.0000314713 and 0.0000554323 respectively. This includes all NVFP4 and Q8
+expert layers. Large-module tests also check non-power-of-two M768, partial
+tiles, replay, inactive output guards and nonrepresentable FP32 inputs.
+
+Uninstrumented comparisons use Xe-Forge 0.4.0's external C++/Vulkan adapter and
+`scripts/compare_model_fusion.sh --expert-prefill --measure-prefill
+--max-tokens 1 --trial-prefill-batch 256`. The baseline is frozen ae192b0 M64;
+model upload is excluded, both arms use the same prompts, ngram configuration
+and output-byte/token-ID checks. These are two observations, not confidence
+intervals; `--dsl sycl` is adapter metadata, not the execution backend.
+
+| Prompt | Order | Baseline tok/s | M256 tok/s | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| QA200 | baseline first | 49.843 | 87.062 | 1.747x |
+| QA200 | candidate first | 50.117 | 87.471 | 1.745x |
+| stress570 | baseline first | 46.775 | 85.229 | 1.822x |
+| stress570 | candidate first | 45.547 | 83.497 | 1.833x |
+
+M128's separate single pairs reach 73.472/76.560 tok/s on QA200/stress570.
+Separate instrumented captures use one discarded warmup and five retained
+samples. Their prompt/workload hashes match between arms; no CPU builds overlap
+the captures. Times below are means in milliseconds. MoE projection time sums
+the packed Gate/Up and Down shaders across both expert formats.
+
+| Metric | QA baseline | QA M256 | stress baseline | stress M256 |
+| --- | ---: | ---: | ---: | ---: |
+| GPU pass | 4146.150 | 2400.038 | 13347.266 | 6967.893 |
+| Attention projection | 1251.734 | 310.585 | 3686.469 | 865.158 |
+| Attention input packing | 0 | 24.719 | 0 | 74.983 |
+| MoE projections | 1885.213 | 1091.463 | 6344.308 | 3092.488 |
+| Dispatches | 3784 | 997 | 15124 | 2983 |
+| Barriers | 3660 | 966 | 14628 | 2890 |
+
+The M512 stress run initially hit the Xe driver's 5000 ms job timeout. Its saved
+dump shows 928 completed dispatches and 5047.428 ms of query progress, with the
+next dispatch starting within 0.738 ms of capture. Minimum MemAvailable was
+5.96 GB. This supports a whole-submission watchdog timeout, not a single shader
+stalled for five seconds. The earlier laptop freeze's cause remains unknown.
+The user raised the compute-engine timeout to 10000 ms and explicitly requested
+M512/M768/M1024 experiments. The program does not change driver settings;
+larger graphs can exceed the default watchdog. Submission splitting is deferred.
+
+All three wide configurations pass the full stress570 logit/ID check. The first
+M1024 benchmark with the unused ngram verifier was stopped by the 4 GiB memory
+guard. The repeated comparison disables drafting identically for both arms,
+avoiding that unused graph while retaining the same memory guard. Wide timing
+results and reversed-order repeats are retained separately from the M256 table.
+The no-draft runs below use the same stress570 fixture and 10000 ms watchdog.
+M256/M512 have one observation; M768/M1024 include a reversed-order repeat.
+
+| Batch | Candidate-first tok/s | Baseline-first repeat tok/s |
+| --- | ---: | ---: |
+| M256 | 83.239 | -- |
+| M512 | 85.549 | -- |
+| M768 | 94.068 | 86.093 |
+| M1024 | 91.653 | 90.006 |
+
+The observed ranges overlap: these data do not establish that M1024 beats M768.
+Earlier single observations with the unused verifier retained reached
+88.621/97.116 tok/s at M512/M768; keep those as a different configuration.
+Default capacity stays 256. Larger capacities remain explicit experiments;
+no driver timeout setting is changed automatically.
+
+An allocation interposer measures live `vkAllocateMemory` backing after model
+creation, with the same 1024-token context, tokenizer and greedy head, drafting
+disabled. Accounting returns to zero after each runner is destroyed. Decimal
+GB below exclude driver-private allocations and OS/file cache; host RSS partly
+overlaps mapped Vulkan allocations and must not simply be added to them.
+
+| Capacity | Live Vulkan GB |
+| --- | ---: |
+| M64 | 20.148 |
+| M128 | 20.306 |
+| M256 | 20.566 |
+| M512 | 21.108 |
+| M768 | 21.697 |
+
+Peak host RSS is 319--328 MB. Increasing M64 to M768 adds 1.549 GB of Vulkan
+backing at this context. Longer contexts and extra verifier graphs change the
+absolute memory use.
+
+Vulkan submission errors now include symbolic results and elapsed milliseconds;
+model Vulkan failures also include graph M, active tokens and context positions.
+`VK_TIMEOUT` means a host wait expired without cancelling work.
+`VK_ERROR_DEVICE_LOST` identifies loss/reset and lists a watchdog as a possible
+cause, directing diagnosis to the kernel journal and requiring a new context.
+Cleanup no longer masks the original fence failure. Non-Vulkan callback/input
+errors retain their original code and message. A CPU-only gate injects result
+codes; no GPU hang is induced to test diagnostics.
+
+Evidence is `build/prefill-attention-xmx/report.json`, `memory-results.json`,
+frozen `baseline/`, `candidate/` and `candidate-wide/`, `pair-*`, `xe-*.log`,
+`parity*.txt`, resource logs and the saved Xe dump/decoder outputs. The two new
+diagrams are `mermaid/prefill.mmd` (QA200) and `mermaid/prefill570.mmd`.
+The final Release build and all 71 serial CTest gates pass (40.26 s), including
+chat option parsing, callback-message preservation and synthetic Vulkan-error
+diagnostics. The current production binary repeats the QA200 logit/ID check
+successfully after the host-side diagnostics and chat configuration changes.

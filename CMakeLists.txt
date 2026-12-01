@@ -49,6 +49,7 @@ add_custom_target(source_identity
 add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
+  src/gpu_submission_diagnostics.cpp
   src/weight_repack_stream.cpp
   src/weight_repack_commands.cpp src/weight_repack_batch.cpp
   src/gguf_pages.cpp
@@ -83,6 +84,15 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/mtp_bench.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson Threads::Threads)
 if(GLSLC)
+  foreach(shader IN ITEMS attention_input_pack fused_attention_proj_xmx)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
+      COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
+      DEPENDS shaders/${shader}.comp shaders/attention_xmx_io.glsl shaders/attention_xmx_tiles.glsl
+        shaders/inkling_fp16_parts.glsl shaders/q8_dequant.glsl src/specialization_ids.hpp)
+    list(APPEND attention_xmx_shaders ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv)
+  endforeach()
+  add_custom_target(attention_xmx_shaders DEPENDS ${attention_xmx_shaders})
   foreach(shader IN ITEMS repack_nvfp4_xmx repack_q8_xmx split_q8_dense)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
       COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
@@ -109,6 +119,7 @@ if(GLSLC)
     DEPENDS shaders/xmx_nvfp4_test.comp)
   add_custom_target(shaders DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/nvfp4_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/xmx_nvfp4_test.spv)
   add_dependencies(shaders weight_repack_shaders)
+  add_dependencies(shaders attention_xmx_shaders)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xmx_int8_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv
@@ -377,6 +388,9 @@ if(TARGET shaders)
   add_dependencies(model_fusion_bench shaders)
 endif()
 enable_testing()
+add_executable(gpu_submission_diagnostics_test src/gpu_submission_diagnostics_test.cpp)
+target_link_libraries(gpu_submission_diagnostics_test PRIVATE zero_core)
+add_test(NAME gpu_submission_diagnostics COMMAND gpu_submission_diagnostics_test)
 add_executable(loading_progress_test src/loading_progress_test.cpp)
 target_link_libraries(loading_progress_test PRIVATE zero_core)
 add_test(NAME loading_progress COMMAND loading_progress_test)

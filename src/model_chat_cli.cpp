@@ -5,6 +5,7 @@
 #include "model_chat_draft.hpp"
 #include "model_cli.hpp"
 #include "model_runner.hpp"
+#include "model_prefill.hpp"
 #include "model_weights.hpp"
 #include "mtp_model.hpp"
 #include "tokenizer.hpp"
@@ -17,7 +18,7 @@
 namespace zero {
 Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
   bool chat = false, plain = false, ngram = false;
-  std::optional<std::string_view> file, system, temperature, top_p, seed, limit, speculator, drafts;
+  std::optional<std::string_view> file, system, temperature, top_p, seed, limit, speculator, drafts, prefill;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--chat") {
@@ -34,7 +35,8 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
     auto* value = flag == "--gguf" ? &file : flag == "--system" ? &system :
                   flag == "--temp" ? &temperature : flag == "--top-p" ? &top_p :
                   flag == "--seed" ? &seed : flag == "--max-tokens" ? &limit :
-                  flag == "--mtp" ? &speculator : flag == "--mtp-drafts" ? &drafts : nullptr;
+                  flag == "--mtp" ? &speculator : flag == "--mtp-drafts" ? &drafts :
+                  flag == "--prefill-batch" ? &prefill : nullptr;
     if (!value) return failure("unknown chat option " + std::string(flag));
     if (value->has_value() || i == argc - 1)
       return failure("duplicate option or missing value for " + std::string(flag));
@@ -42,17 +44,23 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
   }
   if (!chat || !file || file->empty())
     return failure("usage: megakernel_bench --chat --gguf FILE [--system TEXT] [--temp T] "
-                   "[--top-p P] [--seed N] [--max-tokens N] "
+                   "[--top-p P] [--seed N] [--max-tokens N] [--prefill-batch N] "
                    "[--no-speculative | --ngram-draft | --mtp FILE [--mtp-drafts K]]");
   if (speculator && speculator->empty()) return failure("--mtp needs a SafeTensors file");
   if (int(plain) + int(ngram) + int(speculator.has_value()) > 1)
     return failure("select only one chat decoding mode");
   if (drafts && !speculator) return failure("--mtp-drafts needs --mtp");
+  if (prefill && speculator) return failure("--prefill-batch cannot be combined with --mtp");
   ChatOptions options;
   options.gguf = *file;
   if (system) options.system = *system;
   if (speculator) options.mtp = *speculator;
   options.ngram = ngram;
+  if (prefill) {
+    ZERO_ASSIGN(width,parse_number<uint32_t>(*prefill,"--prefill-batch"));
+    if (!packed_prefill_width(width)) return failure("prefill batch must be a multiple of 64 from 64 through 1024");
+    options.prefill_batch=width;
+  }
   if (drafts) {
     ZERO_ASSIGN(count, parse_number<uint32_t>(*drafts, "--mtp-drafts"));
     if (!count || count >= INKLING_PREFILL_BATCH) return failure("--mtp-drafts must be between 1 and 7");
@@ -112,7 +120,7 @@ Status chat(const ChatOptions& options) {
                                                            : INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner, ModelRunner::create(file, context, speculation, width,
       ModelRunner::DraftRouting::top_two, vocab, !speculator, sampling,
-      speculator ? &*speculator : nullptr, options.mtp_drafts));
+      speculator ? &*speculator : nullptr, options.mtp_drafts,options.prefill_batch));
   ChatControls controls{uint32_t(format.end_id()), uint32_t(format.stop_id()),
       [&](int32_t id) { return format.is_stop(id); },
       [&](std::span<const float>) -> Result<int32_t> {

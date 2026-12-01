@@ -8,6 +8,7 @@
 #include "model_moe.hpp"
 #include "model_prefill.hpp"
 #include "model_ring.hpp"
+#include "gpu_submission_diagnostics.hpp"
 #include "model_sampler.hpp"
 #include "mtp_gpu.hpp"
 #include "specialization_ids.hpp"
@@ -21,11 +22,11 @@ namespace zero {
 namespace {
 struct alignas(16) ModelStep {
   uint32_t past, count, greedy_row, reserved;
-  std::array<uint32_t, INKLING_EXPERT_PREFILL_BATCH> ids;
-  std::array<float, INKLING_EXPERT_PREFILL_BATCH> tau;
+  std::array<uint32_t, INKLING_MAX_PREFILL_BATCH> ids;
+  std::array<float, INKLING_MAX_PREFILL_BATCH> tau;
 };
-static_assert(offsetof(ModelStep,ids) == 16 && offsetof(ModelStep,tau) == 272);
-static_assert(sizeof(ModelStep) == 16 + 2 * INKLING_EXPERT_PREFILL_BATCH * sizeof(uint32_t));
+static_assert(offsetof(ModelStep,ids) == 16 && offsetof(ModelStep,tau) == INKLING_STEP_TAU_WORD*4);
+static_assert(sizeof(ModelStep) == INKLING_STEP_WORDS*4);
 }
 struct ModelRunner::Impl {
   using Bank = std::vector<const Buffer*>;
@@ -63,14 +64,14 @@ struct ModelRunner::Impl {
       auto graph=std::make_unique<Graph>(ctx,std::move(batch),config,moe,width,states,draft,all_logits);
       BufferArena::Scope arena_scope(graph->arena);
       // Place the graph before creating objects that borrow its batch address.
-      ZERO_ASSIGN(gpu,ModelGpu::create(ctx,graph->batch,config,step,width,all_logits));
+      ZERO_ASSIGN(gpu,ModelGpu::create(ctx,graph->batch,config,step,width,all_logits,true));
       graph->gpu.emplace(std::move(gpu));
       graph->scratch.reserve(states.size());
       for (size_t i=0;i<states.size();++i) {
         // Packed and FP32 projection intermediates have no cross-layer state.
         // One workspace per graph owns them; shared buffer hazards order each
         // producer after prior readers, including the routing-order reduction.
-        const auto* share = (width==INKLING_EXPERT_PREFILL_BATCH || packed_prefill) && !graph->scratch.empty()
+        const auto* share = (width>=INKLING_EXPERT_PREFILL_BATCH || packed_prefill) && !graph->scratch.empty()
             ? &graph->scratch.front() : nullptr;
         ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width,share,packed_prefill));
         graph->scratch.push_back(std::move(scratch));
@@ -93,6 +94,7 @@ struct ModelRunner::Impl {
   uint32_t target_greedy_row = 0, draft_greedy_row = 0;
   std::function<Status()> submit_callback;
   bool expert_prefill = false;
+  uint32_t prefill_width=INKLING_DEFAULT_PREFILL_BATCH;
   bool profile_enabled = false;
   ModelProfile profile_data;
   uint32_t past = 0, max_positions;
@@ -128,7 +130,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   StartupScope startup("Initialize model weights, state and graphs");
   ZERO_ASSIGN(s,kernel_buffer(context,sizeof(ModelStep))); step=std::move(s);
   ZERO_ASSIGN(error,kernel_buffer(context,sizeof(uint32_t))); route_error=std::move(error);
-  ZERO_ASSIGN(ids,kernel_buffer(context,INKLING_EXPERT_PREFILL_BATCH*sizeof(int32_t))); target_ids=std::move(ids);
+  ZERO_ASSIGN(ids,kernel_buffer(context,INKLING_MAX_PREFILL_BATCH*sizeof(int32_t))); target_ids=std::move(ids);
   ZERO_ASSIGN(dids,kernel_buffer(context,sizeof(int32_t))); draft_ids=std::move(dids);
   if (sampling) {
     ZERO_ASSIGN(params,kernel_buffer(context,INKLING_PREFILL_BATCH*sizeof(SampleParams)));
@@ -165,7 +167,8 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   for (uint32_t slot = 0; slot < slots; ++slot) {
     const auto physical = slot < config.blocks ? slot :
         config.loop_start + (slot - config.blocks) % (config.loop_end - config.loop_start);
-    ZERO_ASSIGN(state,ModelState::create(context,config,physical,max_positions));
+    ZERO_ASSIGN(state,ModelState::create(context,config,physical,max_positions,
+        expert_prefill?prefill_width:INKLING_EXPERT_PREFILL_BATCH));
     states.push_back(std::move(state));
   }
   if (speculation == Speculation::mtp) {
@@ -190,7 +193,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   const bool small_batch = batched && verification_width == INKLING_SMALL_VERIFY_BATCH;
   if (max_positions > 1 || batched) {
     ZERO_ASSIGN(p,Graph::create(context,config,moe_spec,step,
-          expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH,states,
+          expert_prefill ? prefill_width : INKLING_PREFILL_BATCH,states,
                                     false,batched && !small_batch && !expert_prefill)); prompt=std::move(p);
     ZERO_CHECK(record(*prompt));
     if (expert_prefill) {
@@ -484,6 +487,7 @@ Status ModelRunner::Impl::record(Graph& graph) {
   // Activations die with the submission; only the logits are read by the host.
   const std::array<const Buffer*,1> host_read{graph.logits};
   ZERO_CHECK(batch.alias_transient(gpu.transient(host_read)));
+  ZERO_CHECK(gpu.materialize());
   return batch.prepare(batch.measurements().size()-head_start,true);
 }
 
@@ -543,11 +547,9 @@ Result<std::span<const float>> ModelRunner::Impl::advance(Graph& graph, std::spa
     }
   }
 
-  if (need_logits) {
-    ZERO_CHECK(check_execution(graph.batch.run(profile_enabled,submit_callback)));
-  } else {
-    ZERO_CHECK(check_execution(graph.batch.run_prefix(submit_callback,profile_enabled)));
-  }
+  auto executed=need_logits ? graph.batch.run(profile_enabled,submit_callback)
+                           : graph.batch.run_prefix(submit_callback,profile_enabled);
+  ZERO_CHECK(check_execution(submission_context(std::move(executed),graph.width,s.count,position)));
   if (profile_enabled) ZERO_CHECK(check_execution(append_profile(graph,s.count,position,need_logits)));
   submitted = &graph;
   greedy_count = need_logits && greedy_vocab ? (graph.all_logits ? tokens.size() : 1) : 0;
@@ -572,10 +574,11 @@ Result<std::span<const float>> ModelRunner::Impl::prefill(std::span<const uint32
   target_rewind_floor.reset();
   std::span<const float> logits;
   while (!tokens.empty()) {
-    ZERO_ASSIGN(chunk,next_prefill_chunk(tokens.size(),expert_prefill));
+    ZERO_ASSIGN(chunk,next_prefill_chunk(tokens.size(),expert_prefill,prefill_width));
     const auto n=chunk.count;
     auto* graph=chunk.width==1 ? decode.get()
-        : expert_prefill && chunk.width==INKLING_PREFILL_BATCH ? prompt_tail.get() : prompt.get();
+        : expert_prefill && chunk.width==INKLING_PREFILL_BATCH ? prompt_tail.get()
+        : prompt.get();
     if (!graph) return failure("prefill graph is missing",ErrorCode::internal);
     ZERO_ASSIGN(result,advance(*graph,tokens.first(n),need_logits && n==tokens.size())); logits=result;
     if (graph->all_logits && !logits.empty())
@@ -597,11 +600,12 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
 Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positions,Speculation speculation,
                          uint32_t verification_width, DraftRouting draft_routing, uint32_t greedy_vocab,
                          bool expert_prefill, std::optional<ModelSampling> sampling,
-                         const MtpModel* speculator, uint32_t mtp_drafts)
+                         const MtpModel* speculator, uint32_t mtp_drafts,uint32_t prefill_width)
 {
   StartupScope startup("Create model runner");
   ZERO_ASSIGN(config,ModelConfig::create(file));
   if (!max_positions || max_positions>config.context) return failure("Invalid model context length");
+  if (!packed_prefill_width(prefill_width)) return failure("prefill width must be a multiple of 64 from 64 through 1024");
   if (verification_width!=INKLING_SMALL_VERIFY_BATCH && verification_width!=INKLING_PREFILL_BATCH)
     return failure("Inkling verification width must be four or eight");
   if (greedy_vocab>config.vocab) return failure("Greedy vocabulary exceeds model vocabulary");
@@ -635,6 +639,7 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
   impl->sampling=sampling;
   impl->speculator=speculator;
   impl->mtp_drafts=mtp_drafts;
+  impl->prefill_width=prefill_width;
   ZERO_CHECK(impl->initialize(speculation,verification_width,draft_routing));
   LoadingProgress::ready();
   return ModelRunner(std::move(impl));

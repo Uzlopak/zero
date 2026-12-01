@@ -1,6 +1,7 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
 #include "model_ring.hpp"
+#include "model_prefill.hpp"
 #include <array>
 
 namespace zero {
@@ -10,7 +11,7 @@ Result<std::array<const Buffer*,2>> ModelGpu::attention_boundary(std::span<const
     const ModelMoeRouting* routing, const ModelLoopProjection* loop) {
   const auto sources = uint32_t(earlier.size())+1u;
   if (!sources || sources > 5 || !c_.hidden || !c_.taps ||
-      !(m_ == 1 || m_ == 4 || m_ == 8 || m_ == INKLING_EXPERT_PREFILL_BATCH))
+      !model_batch_width(m_))
     return failure("invalid attention boundary dimensions");
   if (!queries.payload || queries.type != GgufType::F32 || queries.k != c_.hidden || queries.n != 1)
     return failure("attention boundary requires one F32 query");

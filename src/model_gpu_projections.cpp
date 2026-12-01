@@ -1,6 +1,7 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
 #include "startup_trace.hpp"
+#include "model_prefill.hpp"
 #include <array>
 #include <cstring>
 #include <limits>
@@ -32,9 +33,11 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
     uint32_t q_rows, uint32_t kv_rows) {
   StartupScope startup("Pack attention auxiliary weights and projection metadata");
   if (!q_rows || !kv_rows || qkv.n != uint64_t(q_rows)+2ull*kv_rows ||
-      !c_.hidden || (m_ != 1 && m_ != 4 && m_ != 8 && m_ != 64))
+      !c_.hidden || !model_batch_width(m_))
     return failure("invalid attention projection dimensions");
   const std::array auxiliary{gate,sink,relative};
+  const bool xmx=m_>=8 && !staged_projections_ && c_.hidden%32==0 &&
+      ctx_.xmx_moe_supported() && ctx_.xmx_anv_accumulator_layout();
   ZERO_CHECK(validate(qkv,c_.hidden));
   for (const auto& w : auxiliary) ZERO_CHECK(validate(w,c_.hidden));
   for (const auto* x : input)
@@ -93,13 +96,13 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
     const bool stage = w.type == GgufType::Q8_0 && staged_projections_ &&
         (role < 3 ? ((q_rows|kv_rows)&1u) == 0 && can_stage_q8(w.k,std::max(q_rows,kv_rows))
                   : can_stage_q8(w.k,w.n));
-    const uint32_t mode = w.type != GgufType::Q8_0 ? 0u : stage ? 3u :
+    const uint32_t mode = w.type != GgufType::Q8_0 ? 0u : xmx ? 4u : stage ? 3u :
         m_ > 1 ? 2u : role < 3 ? 1u : 0u;
     if (stage) format |= 1u<<(20u+(role < 3 ? 0u : role-2));
-    const uint32_t token_tile = mode == 3 ? m_ : mode == 2 ?
-        (m_ == 64 ? INKLING_ATTENTION_PREFILL_TILE : m_ == 8 ?
+    const uint32_t token_tile = mode == 4 ? (m_==8?8u:INKLING_ATTENTION_XMX_TOKENS) : mode == 3 ? m_ : mode == 2 ?
+        (m_ >= 64 ? INKLING_ATTENTION_PREFILL_TILE : m_ == 8 ?
             INKLING_ATTENTION_SMALL_PREFILL_TILE : INKLING_DENSE_PREFILL_TILE) : 1u;
-    const auto row_groups = groups(rows[role],stage ? INKLING_Q8_STAGED_ROWS : 8u);
+    const auto row_groups = groups(rows[role],mode==4?INKLING_ATTENTION_XMX_ROWS:stage ? INKLING_Q8_STAGED_ROWS : 8u);
     grid += uint64_t(row_groups)*groups(m_,token_tile);
     if (grid > ctx_.properties().limits.maxComputeWorkGroupCount[0])
       return failure("attention projection flattened grid exceeds device limit");
@@ -110,6 +113,23 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
   }
   ZERO_ASSIGN(uploaded_buffer_3, kernel_upload<uint32_t>(ctx_,metadata));
   storage_.push_back(std::move(uploaded_buffer_3));
+  const auto* meta=&storage_.back();
+  if (xmx) {
+    const size_t words=3ull*m_+9ull*m_*c_.hidden/2;
+    ZERO_ASSIGN(parts,allocate(words));
+    ZERO_CHECK(batch_.add("pack attention input","attention_input_pack",{m_,c_.hidden,1,1,0},{m_,3,1},
+        {{0,*input[0]},{1,*input[1]},{2,*input[2]},{10,step_},{15,*parts,true}}));
+    ZERO_CHECK(batch_.add("attention_projections","fused_attention_proj_xmx",{m_,c_.hidden,q_rows,kv_rows,format},
+        {uint32_t(grid),1,1},{{0,*input[0]},{1,*input[1]},{2,*input[2]},
+          {3,*qkv.payload},{4,qkv.scales?*qkv.scales:*qkv.payload},{5,packed},{6,scales},
+          {7,*output[0],true},{8,*output[1],true},{9,*output[2],true},{10,step_},
+          {11,*output[3],true},{12,*output[4],true},{13,*output[5],true},{14,*meta},{15,*parts}},
+          0,nullptr,0,{.auxiliary_rows={gate.n,sink.n,relative.n}}));
+    const auto& d=batch_.measurements().back().diagnostics;
+    if (!d.register_spill_stats || d.subgroup_size!=8 || !d.registers || d.registers>64 || d.spills || d.fills)
+      return failure("attention XMX exceeds SIMD8/register/spill limits",ErrorCode::unsupported);
+    return output;
+  }
   // The five specialization fields use src/specialization_ids.hpp. FORMAT's
   // four five-bit type fields are followed by four staged-range enable bits.
   ZERO_CHECK(batch_.add("attention_projections","fused_attention_proj",{m_,c_.hidden,q_rows,kv_rows,format},

@@ -1,6 +1,8 @@
 #include "kernel_alias.hpp"
 #include "non_moe_gpu.hpp"
 #include "test_support.hpp"
+#include "startup_trace.hpp"
+#include "vk_buffer_arena.hpp"
 
 #include <algorithm>
 #include <array>
@@ -42,7 +44,7 @@ void check_planner() {
 
 // t1 = a + b, t2 = t1 + b, t3 = t2 + b, t4 = t3 + b, out = t4 + t1: the shared
 // buffers must leave the results untouched.
-void check_batch(VkDeviceContext& ctx) {
+void check_batch(VkDeviceContext& ctx, bool deferred) {
   constexpr uint32_t width = 4096;
   std::vector<float> a(width), b(width);
   for (uint32_t i = 0; i < width; ++i) {
@@ -52,8 +54,18 @@ void check_batch(VkDeviceContext& ctx) {
   auto input = test_value(kernel_upload<float>(ctx, a));
   auto step = test_value(kernel_upload<float>(ctx, b));
   auto params = test_value(kernel_upload<float>(ctx, std::array{1e-6f, 0.0f, 1.0f, 0.0f}));
+  BufferArena arena(ctx, width*4, width*4);
+  BufferArena::Scope active(arena);
+  StartupTrace allocations;
+  const auto allocation_count = [&] {
+    uint64_t count=0;
+    for (const auto& event:allocations.entries()) count+=event.metrics.allocations;
+    return count;
+  };
   std::vector<Buffer> temporaries;
-  for (int i = 0; i < 4; ++i) temporaries.push_back(test_value(kernel_buffer(ctx, width * 4)));
+  for (int i = 0; i < 4; ++i) temporaries.push_back(test_value(deferred ?
+      Buffer::deferred(ctx,width*4,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) : kernel_buffer(ctx,width*4)));
+  if (deferred) test_require(allocation_count()==0,"deferred buffers allocated backing memory before planning");
   auto output = test_value(kernel_buffer(ctx, width * 4));
   auto batch = test_value(KernelBatch::create(ctx));
   const auto add = [&](const Buffer& x, const Buffer& y, const Buffer& out) {
@@ -75,6 +87,10 @@ void check_batch(VkDeviceContext& ctx) {
   test_require(!temporaries[3].handle() && !temporaries[3].mapped() && !temporaries[3].size(),
                "shared-away allocation must be released before recording");
   test_require(summary.released_bytes == width * sizeof(float), "released byte accounting");
+  const auto before=allocation_count();
+  for (auto& temporary:temporaries)
+    if (temporary.handle()) test_ok(temporary.materialize());
+  if (deferred) test_require(allocation_count()-before==3,"discarded transient allocated backing memory");
   for (size_t i = 0; i < 3; ++i)
     test_require(temporaries[i].handle() && temporaries[i].mapped(), "live allocation released");
   test_ok(batch.prepare());
@@ -96,7 +112,8 @@ void check_batch(VkDeviceContext& ctx) {
 bool run_kernel_alias_tests() {
   check_planner();
   auto ctx = test_value(VkDeviceContext::create(false));
-  check_batch(ctx);
+  check_batch(ctx,false);
+  check_batch(ctx,true);
   std::cout << "PASS kernel_alias planner and rebinding\n";
   return true;
 }

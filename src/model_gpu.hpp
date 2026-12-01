@@ -2,12 +2,14 @@
 
 #include "model_weights.hpp"
 #include "model_moe.hpp"
+#include "specialization_ids.hpp"
 
 namespace zero {
 struct ModelState {
   Buffer keys, values, position;
   std::array<Buffer, 4> convolution;
-  [[nodiscard]] static Result<ModelState> create(VkDeviceContext&, const ModelConfig&, uint32_t physical, uint32_t positions);
+  [[nodiscard]] static Result<ModelState> create(VkDeviceContext&, const ModelConfig&, uint32_t physical, uint32_t positions,
+      uint32_t maximum_batch=INKLING_EXPERT_PREFILL_BATCH);
 };
 
 struct ModelDepthPair {
@@ -28,8 +30,11 @@ struct ModelLoopProjection {
 class ModelGpu {
  public:
   [[nodiscard]] static Result<ModelGpu> create(VkDeviceContext&, KernelBatch&, const ModelConfig&, const Buffer& step, uint32_t batch,
-           bool staged_projections = false);
-  [[nodiscard]] Result<const Buffer*> allocate(size_t values);
+           bool staged_projections = false, bool deferred_activations = false);
+  // Host-initialized static packs are bound immediately and excluded from
+  // transient aliasing. GPU-produced activations can defer backing allocation.
+  [[nodiscard]] Result<const Buffer*> allocate(size_t values, bool host_initialized = false);
+  [[nodiscard]] Status materialize();
   // Every activation buffer allocated so far except `keep`: their contents
   // live only within one submission.
   std::vector<Buffer*> transient(std::span<const Buffer* const> keep) const;
@@ -87,7 +92,7 @@ class ModelGpu {
                            ModelState&, uint32_t physical, const Buffer* gate = nullptr);
   [[nodiscard]] Result<const Buffer*> last_row(const Buffer&);
  private:
-  ModelGpu(VkDeviceContext&, KernelBatch&, const ModelConfig&, const Buffer&, uint32_t, bool);
+  ModelGpu(VkDeviceContext&, KernelBatch&, const ModelConfig&, const Buffer&, uint32_t, bool, bool);
   [[nodiscard]] Result<std::array<const Buffer*,2>> boundary_route(std::span<const Buffer* const> earlier,
       const Buffer& input, const Buffer& projected, ModelMatrix taps, Buffer& state,
       ModelMatrix queries, const ModelMatrix* norm, bool add_residual, const ModelMoeRouting&);
@@ -111,6 +116,7 @@ class ModelGpu {
   const Buffer& step_;
   const uint32_t m_;
   const bool staged_projections_;
+  const bool deferred_activations_;
   const Buffer* norm_parameters_ = nullptr;
   const Buffer* mix_parameters_ = nullptr;
 };

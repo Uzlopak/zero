@@ -1,10 +1,12 @@
 #pragma once
 #include "dispatch_analytics.hpp"
+#include "specialization_ids.hpp"
 
 namespace zero {
 struct ModelGraphOptions {
   std::string model, destination, mode, prompt, prompt_file;
   uint32_t samples = 5, warmup = 1;
+  uint32_t prefill_batch=INKLING_DEFAULT_PREFILL_BATCH;
   bool expert_prefill = false;
   AnalyticsOptions analytics;
 };

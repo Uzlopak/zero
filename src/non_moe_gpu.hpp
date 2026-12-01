@@ -63,7 +63,8 @@ class KernelBatch {
   // Before prepare(): rebinds buffers whose contents live only within one
   // submission onto shared memory (see kernel_alias.hpp for the rules). The
   // caller retains the owner buffers; shared-away Buffer objects become empty
-  // after all descriptors and dispatch dependencies have been rebound.
+  // after pending descriptors and dispatch dependencies have been rebound.
+  // Materialize deferred survivors before prepare() publishes the descriptors.
   [[nodiscard]] Result<AliasSummary> alias_transient(std::span<Buffer* const> transient);
   const AliasSummary& aliases() const { return aliases_; }
   [[nodiscard]] Status prepare(size_t tail_dispatches = 0, bool carries_state = false);

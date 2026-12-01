@@ -16,16 +16,16 @@ Result<Buffer> zeroed(VkDeviceContext& ctx, size_t count) {
   return b;
 }
 
-uint32_t kv_capacity(const ModelConfig& c, uint32_t physical, uint32_t positions) {
+uint32_t kv_capacity(const ModelConfig& c, uint32_t physical, uint32_t positions,uint32_t batch) {
   // Keep the oldest key a rejected eight-row write could still need.
   return c.attention[physical].sliding
-      ? uint32_t(std::min<uint64_t>(positions, uint64_t(c.window) + INKLING_EXPERT_PREFILL_BATCH - 1))
+      ? uint32_t(std::min<uint64_t>(positions, uint64_t(c.window) + batch - 1))
       : positions;
 }
 
-auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t positions) {
+auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t positions,uint32_t batch) {
   const bool sliding = c.attention[physical].sliding;
-  const uint32_t capacity = kv_capacity(c, physical, positions);
+  const uint32_t capacity = kv_capacity(c, physical, positions,batch);
   const uint32_t window = sliding ? c.window : 0u;
   const uint32_t extent = sliding ? c.window : c.extent;
   return std::array{0u,capacity,window,c.relative,extent,groups(sliding ? std::min(positions, window) : capacity,
@@ -34,16 +34,17 @@ auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t posi
 }
 
 Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c,
-                                      uint32_t physical, uint32_t positions) {
+                                      uint32_t physical, uint32_t positions,uint32_t maximum_batch) {
   StartupScope startup("Allocate KV and ShortConv state");
   if (physical >= c.attention.size() || !positions || c.taps < 2 || !c.hidden)
     return failure("invalid model state dimensions or physical layer");
   const auto& a = c.attention[physical];
   const uint64_t kv = uint64_t(a.kv_heads)*a.dim;
-  const uint64_t frames = uint64_t(c.taps)-1+INKLING_EXPERT_PREFILL_BATCH;
+  if (!maximum_batch || maximum_batch>INKLING_MAX_PREFILL_BATCH) return failure("invalid model state batch capacity");
+  const uint64_t frames = uint64_t(c.taps)-1+maximum_batch;
   const auto max_values = std::min<uint64_t>(SIZE_MAX/sizeof(float),
       ctx.properties().limits.maxStorageBufferRange/sizeof(float));
-  const auto capacity = kv_capacity(c,physical,positions);
+  const auto capacity = kv_capacity(c,physical,positions,maximum_batch);
   if (!kv || !capacity || kv > max_values/capacity || kv > max_values/frames ||
       c.hidden > max_values/frames)
     return failure("model state exceeds buffer range");
@@ -51,7 +52,7 @@ Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c
   ModelState state;
   ZERO_ASSIGN(keys, zeroed(ctx,size_t(kv)*capacity)); state.keys = std::move(keys);
   ZERO_ASSIGN(values, zeroed(ctx,state.keys.size()/sizeof(float))); state.values = std::move(values);
-  ZERO_ASSIGN(position, kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions)));
+  ZERO_ASSIGN(position, kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions,maximum_batch)));
   state.position = std::move(position);
   ZERO_ASSIGN(key_ring, zeroed(ctx,size_t(frames)*kv)); state.convolution[0] = std::move(key_ring);
   ZERO_ASSIGN(value_ring, zeroed(ctx,state.convolution[0].size()/sizeof(float)));
@@ -64,13 +65,13 @@ Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c
 }
 
 ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
-                   const Buffer& step, uint32_t width, bool staged_projections)
+                   const Buffer& step, uint32_t width, bool staged_projections, bool deferred_activations)
     : ctx_(ctx), batch_(batch), c_(cfg), step_(step), m_(width),
-      staged_projections_(staged_projections) {}
+      staged_projections_(staged_projections), deferred_activations_(deferred_activations) {}
 
 Result<ModelGpu> ModelGpu::create(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
-                                  const Buffer& step, uint32_t width, bool staged_projections) {
-  ModelGpu gpu(ctx,batch,cfg,step,width,staged_projections);
+                                  const Buffer& step, uint32_t width, bool staged_projections, bool deferred_activations) {
+  ModelGpu gpu(ctx,batch,cfg,step,width,staged_projections,deferred_activations);
   ZERO_ASSIGN(norm, gpu.parameters(cfg.epsilon)); gpu.norm_parameters_ = norm;
   ZERO_ASSIGN(mix, gpu.parameters(1e-6f)); gpu.mix_parameters_ = mix;
   return gpu;
@@ -82,14 +83,21 @@ Result<Buffer*> ModelGpu::parameters(float epsilon, float threshold, float cap) 
   return &storage_.back();
 }
 
-Result<const Buffer*> ModelGpu::allocate(size_t values) {
+Result<const Buffer*> ModelGpu::allocate(size_t values, bool host_initialized) {
   if (!values || values > SIZE_MAX/sizeof(float) ||
       values > ctx_.properties().limits.maxStorageBufferRange/sizeof(float))
     return failure("invalid model GPU allocation size");
-  ZERO_ASSIGN(uploaded_buffer_2, kernel_buffer(ctx_,values * sizeof(float)));
+  ZERO_ASSIGN(uploaded_buffer_2, deferred_activations_ && !host_initialized ?
+      Buffer::deferred(ctx_,values*sizeof(float),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) :
+      kernel_buffer(ctx_,values * sizeof(float)));
   storage_.push_back(std::move(uploaded_buffer_2));
-  activations_.push_back(&storage_.back());
+  if (!host_initialized) activations_.push_back(&storage_.back());
   return &storage_.back();
+}
+
+Status ModelGpu::materialize() {
+  for (auto& buffer:storage_) ZERO_CHECK(buffer.materialize());
+  return {};
 }
 
 std::vector<Buffer*> ModelGpu::transient(std::span<const Buffer* const> keep) const {
@@ -129,10 +137,10 @@ Result<const Buffer*> ModelGpu::dense(std::string name, const Buffer& x, ModelMa
   }
   const bool reuse = m_ > 1 && m == m_ && w.type == GgufType::Q8_0 && !lm_head;
   const auto* shader = lm_head ? "lm_head_q8" :
-      reuse ? (m_ == INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_xmx" : "dense_prefill")
+      reuse ? (m_ >= INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_xmx" : "dense_prefill")
             : "dense_proj";
   const bool batched_head = lm_head && m > 1;
-  const auto prefill_tile = m_ == INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
+  const auto prefill_tile = m_ >= INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
   const auto groups_y = batched_head ? groups(m,2) : reuse ? groups(m,prefill_tile) : m;
   ZERO_CHECK(batch_.add(std::move(name),shader,{m,w.k,w.n,1,lm_head ? (batched_head ? 3u : 0u) : uint32_t(w.type)},
              {groups(w.n,8),groups_y,1},
@@ -161,9 +169,9 @@ Result<std::array<const Buffer*,3>> ModelGpu::qkv(std::array<const Buffer*, 3> x
     return y;
   }
   const auto* shader = m_ > 1 ?
-      (m_ == INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_xmx" : "dense_prefill")
+      (m_ >= INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_xmx" : "dense_prefill")
       : "dense_proj";
-  const auto prefill_tile = m_ == INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
+  const auto prefill_tile = m_ >= INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
   const auto groups_y = m_ > 1 ? groups(m_,prefill_tile) : 1u;
   ZERO_CHECK(batch_.add("qkv",shader,{m_,w.k,q,kv,INKLING_DENSE_Q8_QKV},{groups(q,8)+2*groups(kv,8),groups_y,1},
              {{0,*x[0]},{1,*w.payload},{2,*w.scales},{3,*y[0],true},

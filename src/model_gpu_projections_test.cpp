@@ -62,6 +62,7 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     x[role].resize(size_t(m)*k);
     for (size_t i = 0; i < x[role].size(); ++i)
       x[role][i] = float(int((i*11+role*13)%31)-15)*0.03125f*(1.f+float(i%5)*0.017f);
+    if (m>=8) x[role][size_t(role+1)*k+k-1]=std::ldexp(1.f,-80);
     inputs[role] = test_value(kernel_upload<float>(ctx,x[role]));
   }
   FixtureMatrix weights(ctx,k,q+2*kv,qkv_type,1);
@@ -93,7 +94,8 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
       &(*test_value(legacy.dense("legacy sink",inputs[0],sink.matrix))),
       &(*test_value(legacy.dense("legacy relative",inputs[0],relative.matrix)))};
   const auto actual = test_value(candidate.attention_projections(in,weights.matrix,gate.matrix,sink.matrix,relative.matrix,q,kv));
-  if (fused.measurements().size() != 1) test_require(false, "attention projections must be one dispatch");
+  const bool xmx=m>=8 && !staged && k%32==0 && ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout();
+  test_require(fused.measurements().size()==(xmx?2u:1u),"attention projection preparation/dispatch count changed");
   test_ok(fused.prepare());
   const auto& graph = (*test_value(fused.recorded_graph()));
   uint32_t expected_groups = 0;
@@ -101,18 +103,20 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     const auto type = role < 3 ? qkv_type : role == 3 ? gate.matrix.type : role == 4 ? sink.matrix.type : relative.matrix.type;
     const bool staged_role = staged && (m == 4 || m == 8) && type == GgufType::Q8_0 &&
         (role >= 3 || ((q|kv)&1u) == 0);
-    const uint32_t tokens = type == GgufType::Q8_0 && m > 1 ? (m == 64 ? 16 : m == 8 ? 8 : 2) : 1;
-    expected_groups += groups(rows[role],staged_role ? 4 : 8)*(staged_role ? 1 : groups(m,tokens));
+    const uint32_t tokens = type == GgufType::Q8_0 && m > 1 ? (m >= 64 ? 16 : m == 8 ? 8 : 2) : 1;
+    expected_groups += groups(rows[role],xmx && type==GgufType::Q8_0?64:staged_role?4:8)*(staged_role ? 1 : groups(m,tokens));
   }
-  if (graph.dispatches.size() != 1 || graph.dispatches[0].grid != std::array{expected_groups,1u,1u})
+  const auto& projection=graph.dispatches.back();
+  if (graph.dispatches.size() != (xmx?2u:1u) || projection.grid != std::array{expected_groups,1u,1u})
     test_require(false, "attention projection grid must reuse Q8 weights across prefill tokens");
-  test_require(graph.dispatches[0].workgroup == std::array{m >= 8 ? 64u : 128u,1u,1u},
+  test_require(projection.workgroup == std::array{m >= 8 ? 64u : 128u,1u,1u},
       "attention prefill must distribute token slices across SIMD8 subgroups");
   if (real_shape && m == 1 && expected_groups != 1075)
     test_require(false, "M1 production grid must contain 1075 WGs");
-  if (real_shape && m == 64 && expected_groups != 4480)
-    test_require(false, "M64 production grid must contain 4480 WGs");
-  const auto& resources = fused.measurements()[0].diagnostics;
+  if (real_shape && m == 64 && expected_groups != (xmx?728u:4480u))
+    test_require(false, "M64 production grid changed");
+  if (xmx) test_require(projection.shader=="fused_attention_proj_xmx","attention prefill bypassed cooperative matrices");
+  const auto& resources = fused.measurements().back().diagnostics;
   test_require(resources.subgroup_size == (m >= 8 ? 8u : 16u) && resources.registers <= 64 &&
       resources.spills == 0 && resources.fills == 0 && resources.workgroup_memory_stats &&
       resources.slm_bytes <= 16384, "attention projection executable exceeds Xe-LPG+ resources");
@@ -151,7 +155,7 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
       }
     }
   }
-  return fused.measurements()[0].diagnostics.registers;
+  return resources.registers;
 }
 }
 
@@ -176,6 +180,9 @@ bool run_attention_projection_tests() {
   maximum = std::max(maximum,check_case(ctx,cfg,64,false,true,0));
   for (uint32_t m : {1u,4u,8u,64u}) for (bool staged : {false,true})
     maximum = std::max(maximum,check_case(ctx,cfg,m,staged,true,4,m == 1));
+  cfg.hidden=160;
+  for (uint32_t m:{128u,256u,512u,768u,1024u})
+    maximum=std::max(maximum,check_case(ctx,cfg,m,false,false,4));
   std::cout << "PASS attention projections old API/CPU, mixed formats, grids, tails and rewind; max GRFs="
             << maximum << ", zero spills/fills\n";
   return true;

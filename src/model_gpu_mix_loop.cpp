@@ -34,7 +34,7 @@ Result<std::array<const Buffer*,3>> ModelGpu::control_qkv_mix_norm(std::span<con
     ZERO_CHECK(matrix(forget[role],r,h)); ZERO_CHECK(matrix(norm[role],h,1));
   }
   const size_t query_values=size_t(queries.n)*h,down_values=size_t(2)*h*r;
-  ZERO_ASSIGN(packed_buffer, allocate(query_values+3*down_values+4));
+  ZERO_ASSIGN(packed_buffer, allocate(query_values+3*down_values+4,true));
   const auto& packed = *packed_buffer;
   // Immutable F32 storage is packed once while recording the graph. Element
   // offsets are query_count*H, then 3 down matrices of RANK rows [current H,

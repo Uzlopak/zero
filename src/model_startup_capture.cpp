@@ -23,9 +23,10 @@ Result<std::string> capture_startup_mermaid(const ModelGraphOptions& options) {
     ZERO_CHECK(model_cli_detail::InklingChat::create(file,tokenizer));
   }
   meta.context=std::min(config.context,config.window);
-  meta.prefill_batch=options.expert_prefill?INKLING_EXPERT_PREFILL_BATCH:INKLING_PREFILL_BATCH;
+  meta.prefill_batch=options.expert_prefill?options.prefill_batch:INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner,ModelRunner::create(file,meta.context,ModelRunner::Speculation::disabled,
-      INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),options.expert_prefill));
+      INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),options.expert_prefill,
+      std::nullopt,nullptr,INKLING_PREFILL_BATCH-1,options.prefill_batch));
   meta.device=runner.device_description();
   // Stop before serialization and RAII teardown; the measured boundary is the
   // same initialized runner that production inference will use. Weight preparation

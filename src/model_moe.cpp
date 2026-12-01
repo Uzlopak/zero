@@ -13,8 +13,8 @@ namespace {
 constexpr uint32_t kExpertLimit = 512;  // Eight lanes with a 64-bit selected mask per lane.
 constexpr uint32_t kProjectionRows = 8;
 constexpr uint32_t kReduceWidth = 128;
-constexpr uint32_t kMaxBatch = INKLING_EXPERT_PREFILL_BATCH;
-constexpr uint32_t kStepWords = 4 + 2 * INKLING_EXPERT_PREFILL_BATCH;
+constexpr uint32_t kMaxBatch = INKLING_MAX_PREFILL_BATCH;
+constexpr uint32_t kStepWords = INKLING_STEP_WORDS;
 constexpr uint32_t kQ8Format = INKLING_MOE_Q8_FORMAT;  // Matches inkling_moe.glsl.
 constexpr auto kIndirectUsage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 static_assert(sizeof(ModelMoeRoute) == 8 && offsetof(ModelMoeRoute, weight) == 4);
@@ -61,6 +61,7 @@ Result<ModelMoeSpec> validate(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t bat
   const auto& limits = ctx.properties().limits;
   if (!s.hidden || s.hidden % 64 || !s.intermediate || s.intermediate % 64 ||
       !s.top || s.top > s.experts || s.experts > kExpertLimit || !batch || batch > kMaxBatch ||
+      uint64_t(batch)*s.top>UINT16_MAX ||
       !std::isfinite(s.beta) || s.beta <= 0.0f ||
       !std::isfinite(s.linear_beta) || s.linear_beta <= 0.0f ||
       !std::isfinite(s.route_scale))
@@ -128,7 +129,7 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
   ZERO_ASSIGN(step, kernel_upload<uint32_t>(ctx,full_step)); full_step_ = std::move(step);
   if (ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout()) {
     const auto routes = batch * s.top;
-    const bool bucketed=batch==INKLING_EXPERT_PREFILL_BATCH ||
+    const bool bucketed=batch>=INKLING_EXPERT_PREFILL_BATCH ||
         (batch==INKLING_PREFILL_BATCH && (packed_prefill || (share_workspace && share_workspace->gathered_)));
     const uint32_t job_rows = bucketed ? INKLING_PREFILL_BATCH : batch;
     // Each expert contributes at most seven padding rows across its eight-row jobs.
@@ -147,7 +148,7 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
       if (gathered_) {
         ZERO_ASSIGN(fused,epilogue_supported(ctx,s,batch));
         fused_packing_ = fused;
-        if (batch!=INKLING_EXPERT_PREFILL_BATCH && !fused) gathered_=false;
+        if (batch<INKLING_EXPERT_PREFILL_BATCH && !fused) gathered_=false;
       }
     }
     const uint32_t max_jobs = bucketed
@@ -345,12 +346,14 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
               input_bytes + uint64_t(rows) * router_.size() + bias_.size()));
   }
 
-  const bool expert_prefill = rows == INKLING_EXPERT_PREFILL_BATCH || scratch.gathered_;
+  const bool expert_prefill = rows >= INKLING_EXPERT_PREFILL_BATCH || scratch.gathered_;
   // Q8 XMX has the gathered M8/M4 ABI. M1 and ordinary prompt batches keep
   // the exact scalar arithmetic over the same losslessly reordered weights.
   const bool xmx = rows > 1 && xmx_layout_ && (!q8_ || (expert_prefill && scratch.gathered_ && scratch.fused_packing_));
   const bool gathered = expert_prefill && scratch.gathered_;
   const bool fused = xmx && gathered && scratch.fused_packing_;
+  if (rows>INKLING_EXPERT_PREFILL_BATCH && !fused)
+    return failure("large prefill requires supported packed XMX projections",ErrorCode::unsupported);
   scratch.inline_fallback_ = fused;
   const auto gate_xmx_shader = fused ? (q8_ ? "inkling_moe_prefill8_gate_q8_pack" : "inkling_moe_prefill8_gate_pack")
       : gathered ? "inkling_moe_prefill8_gate"

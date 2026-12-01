@@ -6,7 +6,7 @@ Result<const Buffer*> ModelGpu::attention(const Buffer& q, const Buffer& k, cons
                                   const Buffer& relative, const Buffer& bias, const Buffer& sink,
                                   ModelState& state, uint32_t physical, const Buffer* gate) {
   if (physical >= c_.attention.size()) return failure("invalid attention physical layer");
-  const char* shader = m_ == INKLING_EXPERT_PREFILL_BATCH ? "shortconv_gqa_expert_prefill" : "shortconv_gqa";
+  const char* shader = m_ >= INKLING_EXPERT_PREFILL_BATCH ? "shortconv_gqa_expert_prefill" : "shortconv_gqa";
   const auto& a = c_.attention[physical];
   if (m_ == 1 && a.dim == INKLING_GQA_HEAD_WIDTH &&
       a.heads == INKLING_GQA_GROUP_HEADS * a.kv_heads)

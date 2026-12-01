@@ -48,7 +48,7 @@ layout(std430,binding=13) writeonly buffer OutRelative { float yr[]; };
 layout(std430,binding=14) readonly buffer Metadata { uint meta[]; };
 const uint PANELS = K/16u, BLOCKS = K/32u;
 const uint LANES = (FORMAT & INKLING_ATTENTION_SIMD8) != 0u ? 8u : 16u;
-const uint TOKENS = M == 64u ? INKLING_ATTENTION_PREFILL_TILE : M == 8u ?
+const uint TOKENS = M >= 64u ? INKLING_ATTENTION_PREFILL_TILE : M == 8u ?
     INKLING_ATTENTION_SMALL_PREFILL_TILE : INKLING_DENSE_PREFILL_TILE;
 const uint QKV_TYPE = FORMAT & 31u, GATE_TYPE = (FORMAT>>5u) & 31u;
 const uint SINK_TYPE = (FORMAT>>10u) & 31u, REL_TYPE = (FORMAT>>15u) & 31u;
@@ -196,7 +196,7 @@ void project_prefill(uint role, uint group, uint token) {
     if (M >= 8u) {
         // The last M64 chunk uses eight accumulators, avoiding inactive
         // accumulator FMAs and loop guards while keeping the recorded grid.
-        if (M == 64u && min(M,step.y) > token+8u)
+        if (M >= 64u && min(M,step.y) > token+8u)
             project_prefill_register16(role,group,token);
         else project_prefill_register8(role,group,token);
         return;

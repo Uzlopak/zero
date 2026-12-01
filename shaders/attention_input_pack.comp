@@ -1,0 +1,38 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+#include "inkling_fp16_parts.glsl"
+layout(local_size_x=128) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=64u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=2304u;
+layout(std430,binding=0) readonly buffer Q { vec2 q[]; };
+layout(std430,binding=1) readonly buffer Keys { vec2 k[]; };
+layout(std430,binding=2) readonly buffer Values { vec2 v[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+// Three M-word flag arrays, then three streams of three M*K/2-word planes.
+layout(std430,binding=15) writeonly buffer Packed { uint words[]; };
+shared uint subgroup_flags[16];
+void main() {
+    uint token=gl_WorkGroupID.x, stream=gl_WorkGroupID.y;
+    if (token>=M || stream>=3u) return;
+    bool present=token<min(M,step.y);
+    uint plane=M*(K/2u), base=3u*M+stream*3u*plane+token*(K/2u), bad=0u;
+    for (uint c=gl_LocalInvocationID.x;c<K/2u;c+=gl_WorkGroupSize.x) {
+        uint index=token*(K/2u)+c;
+        vec2 x=vec2(0.0);
+        if (present) x=stream==0u?q[index]:stream==1u?k[index]:v[index];
+        bool loses;
+        uvec3 bits=inkling_split_parts(x,loses);
+        bad|=uint(loses);
+        words[base+c]=bits.x; words[base+plane+c]=bits.y; words[base+2u*plane+c]=bits.z;
+    }
+    bad=subgroupOr(bad);
+    if (gl_SubgroupInvocationID==0u) subgroup_flags[gl_SubgroupID]=bad;
+    barrier();
+    if (gl_LocalInvocationID.x==0u) {
+        for (uint g=0u;g<gl_NumSubgroups;++g) bad|=subgroup_flags[g];
+        words[stream*M+token]=bad;
+    }
+}

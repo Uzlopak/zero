@@ -8,6 +8,36 @@
 
 namespace zero {
 namespace {
+void check_large_capacity(VkDeviceContext& ctx,uint32_t rows) {
+  constexpr uint32_t experts=144,top=8,job_words=10;
+  const uint32_t capacity=rows*top,max_jobs=(capacity+7*experts)/8;
+  std::vector<ModelMoeRoute> selected(capacity);
+  for (uint32_t slot=0;slot<capacity;++slot) selected[slot]={uint32_t((slot/8*17+slot%8*7)%experts),0.125f};
+  auto routes=test_value(kernel_upload<ModelMoeRoute>(ctx,selected));
+  auto jobs=test_value(kernel_buffer(ctx,(3+max_jobs*(job_words+1))*4));
+  auto launch=test_value(kernel_buffer(ctx,INKLING_MOE_PREFILL_LAUNCHES*12));
+  auto state=test_value(kernel_buffer(ctx,capacity*3*4));
+  auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,rows,0u,0u}));
+  auto batch=test_value(KernelBatch::create(ctx));
+  test_ok(batch.add("large compaction","inkling_moe_compact_epilogue",
+      {8,192,192,experts,top|(rows<<INKLING_MOE_PREFILL_ROWS_SHIFT)},{1,1,1},
+      {{7,jobs,true},{8,launch,true},{9,routes},{10,step},{13,state,true}}));
+  test_ok(batch.run());
+  auto* data=jobs.data<uint32_t>();
+  test_require(data[0]<=max_jobs,"large compaction overflowed job storage");
+  std::vector<uint32_t> seen(capacity,0);
+  for (uint32_t j=0;j<data[0];++j) {
+    const auto* job=data+1+j*job_words;
+    test_require(job[0]<experts && job[1]>0 && job[1]<=8,"invalid large bucket");
+    for (uint32_t t=0;t<job[1];++t) {
+      const uint32_t slot=job[2+t]&65535u,token=job[2+t]>>16u;
+      test_require(slot<capacity && token==slot/top && selected[slot].expert==job[0],"large route encoding changed");
+      test_require(state.data<uint32_t>()[2*capacity+slot]==j*8+t,"large inverse map changed");
+      ++seen[slot];
+    }
+  }
+  test_require(std::ranges::all_of(seen,[](auto n){return n==1;}),"large compaction lost or duplicated routes");
+}
 void check_tight_gather(VkDeviceContext& ctx) {
   constexpr uint32_t width=64, plane=8*width/2, sentinel=0xdeadbeefu;
   auto input=test_value(kernel_upload<float>(ctx,std::vector<float>(8*width,1.f)));
@@ -46,6 +76,7 @@ bool run_model_moe_compact_tests() {
   constexpr uint32_t max_jobs=(capacity+7*std::min(experts,capacity))/8;
   constexpr uint32_t sentinel=0xdeadbeefu;
   auto ctx=test_value(VkDeviceContext::create());
+  for (uint32_t rows:{128u,256u,512u,768u,1024u}) check_large_capacity(ctx,rows);
   check_tight_gather(ctx);
   auto routes=test_value(kernel_buffer(ctx,capacity*sizeof(ModelMoeRoute)));
   auto jobs=test_value(kernel_buffer(ctx,(2+max_jobs*(job_words+1)+4)*sizeof(uint32_t)));

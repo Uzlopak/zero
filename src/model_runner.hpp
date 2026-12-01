@@ -66,11 +66,14 @@ class ModelRunner {
   // mtp drafts with a DSpark speculator and verifies on the eight-row graph.
   enum class Speculation { disabled, batched, scalar, ngram, mtp };
   enum class DraftRouting { top_two, full };
+  // Prefill capacities are multiples of 64 up to 1024. Explicit M512+ runs
+  // can exceed the target Xe driver's default five-second job timeout.
   [[nodiscard]] static Result<ModelRunner> create(const GgufFile&, uint32_t max_positions, Speculation = Speculation::disabled,
               uint32_t verification_width = INKLING_PREFILL_BATCH, DraftRouting = DraftRouting::top_two,
               uint32_t greedy_vocab = 0, bool expert_prefill = false,
               std::optional<ModelSampling> = {}, const MtpModel* speculator = nullptr,
-              uint32_t mtp_drafts = INKLING_PREFILL_BATCH - 1);
+              uint32_t mtp_drafts = INKLING_PREFILL_BATCH - 1,
+              uint32_t prefill_width = INKLING_DEFAULT_PREFILL_BATCH);
   // Speculation::mtp only: tokens drafted behind the pending token, from the
   // context that the target submissions recorded. The span borrows the runner.
   [[nodiscard]] Result<std::span<const int32_t>> mtp_draft(uint32_t pending);
@@ -80,7 +83,7 @@ class ModelRunner {
   ModelRunner(ModelRunner&&) noexcept;
   ModelRunner& operator=(ModelRunner&&) noexcept;
   [[nodiscard]] Result<std::span<const float>> forward(uint32_t token, bool logits = true);
-  // Packed prefill uses full 64-token chunks and eight-row tail graphs;
+  // Packed prefill uses the configured wide chunks and bounded tail graphs;
   // the legacy mode and speculative verification retain their own widths.
   // When requested, returns the logits for the last input token.
   [[nodiscard]] Result<std::span<const float>> prefill(std::span<const uint32_t> tokens, bool logits = true);

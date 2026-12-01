@@ -1,11 +1,12 @@
 #include "model_gpu.hpp"
+#include "model_prefill.hpp"
 #include <limits>
 
 namespace zero {
 Result<const Buffer*> ModelGpu::embed_norm(const Buffer& step, const Buffer& greedy,
                                   ModelMatrix embedding, ModelMatrix norm) {
   const uint32_t k = embedding.k;
-  if ((m_ != 1 && m_ != 4 && m_ != 8 && m_ != 64) ||
+  if (!model_batch_width(m_) ||
       embedding.type != GgufType::Q8_0 || !k || k%32 || k != c_.hidden || !embedding.n ||
       !embedding.payload || !embedding.scales || !norm.payload ||
       norm.type != GgufType::F32 || norm.k != k || norm.n != 1)

@@ -40,6 +40,7 @@ struct KernelBatch::Dispatch {
   VkBuffer indirect{};
   VkDeviceSize indirect_offset{};
   const uint32_t* indirect_args = nullptr;
+  std::array<VkDescriptorBufferInfo,kGraphBindings> descriptors{};
 };
 
 KernelBatch::KernelBatch(VkDeviceContext& ctx, uint32_t capacity)
@@ -169,14 +170,11 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
   VkDescriptorSet set{};
   ZERO_CHECK(check(vkAllocateDescriptorSets(ctx_.device(), &ai, &set), "vkAllocateDescriptorSets"));
   descriptor_allocation.finish();
-  StartupScope descriptor_writes("Build and update descriptors and dispatch metadata");
+  StartupScope descriptor_writes("Build descriptors and dispatch metadata");
   std::array<VkDescriptorBufferInfo, kGraphBindings> buffers{};
-  std::array<VkWriteDescriptorSet, kGraphBindings> writes{};
   // One shader module can retain descriptors for other specialization modes.
   for (uint32_t i = 0; i < buffers.size(); ++i) {
     buffers[i] = {unused_descriptor_.handle(), 0, unused_descriptor_.size()};
-    writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, set, i, 0, 1,
-                 VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &buffers[i], nullptr};
   }
   Dispatch dispatch{&program.pipeline, set, grid, {}};
   RecordedDispatch trace{std::string(name), std::string(shader), graph_scope_,
@@ -209,7 +207,9 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
     dispatch.uses.emplace_back(buffer.handle(), writes_buffer);
     trace.buffers.push_back({buffer_id(buffer.handle()), index, buffer.size(), writes_buffer});
   }
-  vkUpdateDescriptorSets(ctx_.device(), writes.size(), writes.data(), 0, nullptr);
+  // Buffers may still be unbound during lifetime planning. Publish descriptors
+  // only at prepare(), after surviving allocations have their backing memory.
+  dispatch.descriptors=buffers;
   dispatches_.push_back(std::move(dispatch));
   graph_.dispatches.push_back(std::move(trace));
   measurements_.push_back({std::move(name), program.diagnostic, modeled_bytes});
@@ -252,10 +252,7 @@ Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer*
       const auto shared = owner(use.buffer);
       if (shared == use.buffer) continue;
       // The range keeps the original size: shaders read buffer lengths.
-      const VkDescriptorBufferInfo info{handles.find(shared)->second, 0, use.bytes};
-      const VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dispatch.set,
-          use.binding, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &info, nullptr};
-      vkUpdateDescriptorSets(ctx_.device(), 1, &write, 0, nullptr);
+      dispatch.descriptors[use.binding]={handles.find(shared)->second,0,use.bytes};
       use.buffer = shared;
     }
     for (auto& [handle, writes] : dispatch.uses) {
@@ -287,6 +284,16 @@ Status KernelBatch::record(uint32_t command_index, size_t count) {
   if (!count || count > dispatches_.size()) return failure("invalid kernel batch range");
   if (command_index >= commands_.size()) return failure("invalid command buffer index");
   if (!commands_[command_index] || !queries_) return failure("uninitialized kernel batch");
+  if (std::ranges::none_of(recorded_,[](bool value){return value;})) {
+    StartupScope descriptors("Update descriptor sets after buffer planning");
+    std::array<VkWriteDescriptorSet,kGraphBindings> writes{};
+    for (const auto& dispatch:dispatches_) {
+      for (uint32_t i=0;i<writes.size();++i)
+        writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,nullptr,dispatch.set,i,0,1,
+                   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,nullptr,&dispatch.descriptors[i],nullptr};
+      vkUpdateDescriptorSets(ctx_.device(),writes.size(),writes.data(),0,nullptr);
+    }
+  }
   const bool profile_dispatches = command_index & 1;
   DispatchGraph* trace = command_index == 0 ? &graph_ : command_index == 2 ? &prefix_graph_ : nullptr;
   if (trace) trace->commands.clear();
@@ -348,7 +355,7 @@ Status KernelBatch::record(uint32_t command_index, size_t count) {
   bool pending_argument_reads = false, pending_argument_writes = false;
   size_t barriers = 0;
   for (uint32_t i = 0; i < order.size(); ++i) {
-    const auto& [pipeline, set, grid, uses, indirect, indirect_offset, indirect_args] = dispatches_[order[i]];
+    const auto& [pipeline, set, grid, uses, indirect, indirect_offset, indirect_args, descriptor_infos] = dispatches_[order[i]];
     // A global compute barrier publishes outstanding writes and also orders
     // read-before-write hazards, including GQA reads before KV-ring updates.
     const bool hazard = std::ranges::any_of(uses, [&](const auto& use) {

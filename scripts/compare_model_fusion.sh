@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Matched real-model greedy runs; also a Xe-Forge external benchmark adapter.
 set -euo pipefail
-baseline= trial= model= prompt_file= logs= max_tokens= profile=0 trial_first=0 expert_prefill=0 measure_prefill=0
+baseline= trial= model= prompt_file= logs= max_tokens= trial_prefill_batch= profile=0 trial_first=0 expert_prefill=0 measure_prefill=0 draft=1
 usage() {
-  echo 'usage: compare_model_fusion.sh --baseline DIR --trial DIR --gguf FILE --prompt-file FILE --max-tokens N --logs DIR [--profile] [--trial-first] [--expert-prefill] [--measure-prefill]' >&2
+  echo 'usage: compare_model_fusion.sh --baseline DIR --trial DIR --gguf FILE --prompt-file FILE --max-tokens N --logs DIR [--profile] [--trial-first] [--expert-prefill] [--measure-prefill] [--no-draft] [--trial-prefill-batch 64..1024, multiple of 64]' >&2
   exit 2
 }
 while (($#)); do
@@ -12,17 +12,23 @@ while (($#)); do
     --trial-first) trial_first=1; shift ;;
     --expert-prefill) expert_prefill=1; shift ;;
     --measure-prefill) measure_prefill=1; shift ;;
-    --baseline|--trial|--gguf|--prompt-file|--max-tokens|--logs)
+    --no-draft) draft=0; shift ;;
+    --baseline|--trial|--gguf|--prompt-file|--max-tokens|--logs|--trial-prefill-batch)
       (($# >= 2)) || usage
       case $1 in
         --baseline) baseline=$2 ;; --trial) trial=$2 ;; --gguf) model=$2 ;;
         --prompt-file) prompt_file=$2 ;; --max-tokens) max_tokens=$2 ;; --logs) logs=$2 ;;
+        --trial-prefill-batch) trial_prefill_batch=$2 ;;
       esac
       shift 2 ;;
     *) usage ;;
   esac
 done
 [[ -n $baseline && -n $trial && -f $model && -f $prompt_file && -n $logs && $max_tokens =~ ^[1-9][0-9]*$ ]] || usage
+if [[ -n $trial_prefill_batch ]]; then
+  [[ $trial_prefill_batch =~ ^[1-9][0-9]{0,3}$ ]] || usage
+  ((trial_prefill_batch>=64 && trial_prefill_batch<=1024 && trial_prefill_batch%64==0)) || usage
+fi
 baseline=$(realpath -- "$baseline")
 trial=$(realpath -- "$trial")
 model=$(realpath -- "$model")
@@ -42,9 +48,12 @@ run_arm() {
   binary=$arm/build/megakernel_bench
   [[ -x $binary ]] || fail "missing $label executable"
   local -a command=("$binary" --gguf "$model" --prompt "$prompt" --max-tokens "$max_tokens"
-                    --ngram-draft --draft-tokens 3 --trace-token-ids)
+                    --trace-token-ids)
+  if ((draft)); then command+=(--ngram-draft --draft-tokens 3)
+  else command+=(--no-speculative); fi
   if ((profile)); then command+=(--profile-e2e); fi
   if ((expert_prefill)); then command+=(--expert-prefill); fi
+  if [[ $label == trial && -n $trial_prefill_batch ]]; then command+=(--prefill-batch "$trial_prefill_batch"); fi
   {
     printf 'cwd=%s\ncommand=' "$arm"
     printf '%q ' "${command[@]}"

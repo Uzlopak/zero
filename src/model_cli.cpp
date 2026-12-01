@@ -5,6 +5,7 @@
 #include "model_ngram.hpp"
 #include "mtp_model.hpp"
 #include "model_runner.hpp"
+#include "model_prefill.hpp"
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
 #include "specialization_ids.hpp"
@@ -251,11 +252,12 @@ struct Options {
   bool trace_ids = false;
   bool profile_e2e = false;
   bool expert_prefill = false;
+  uint32_t prefill_batch=INKLING_DEFAULT_PREFILL_BATCH;
   std::string mtp;  // DSpark speculator weights
 };
 
 Result<Options> parse_options(int argc, char** argv) {
-  std::optional<std::string_view> file, prompt, limit, p, seed, draft, mtp_drafts;
+  std::optional<std::string_view> file, prompt, limit, p, seed, draft, mtp_drafts, prefill;
   std::optional<Drafter> drafter;
   bool trace_ids = false;
   bool profile_e2e = false;
@@ -296,7 +298,7 @@ Result<Options> parse_options(int argc, char** argv) {
     auto* value = flag == "--gguf" ? &file : flag == "--prompt" ? &prompt :
                   flag == "--max-tokens" ? &limit : flag == "--top-p" ? &p :
                   flag == "--seed" ? &seed : flag == "--draft-tokens" ? &draft :
-                  flag == "--mtp-drafts" ? &mtp_drafts : nullptr;
+                  flag == "--mtp-drafts" ? &mtp_drafts : flag == "--prefill-batch" ? &prefill : nullptr;
     if (!value) return failure("unknown option " + std::string(flag));
     if (value->has_value() || i == argc - 1)
       return failure("duplicate option or missing value for " + std::string(flag));
@@ -322,6 +324,12 @@ Result<Options> parse_options(int argc, char** argv) {
   options.trace_ids = trace_ids;
   options.profile_e2e = profile_e2e;
   options.expert_prefill = expert_prefill || options.drafter!=Drafter::mtp;
+  if (prefill) {
+    ZERO_ASSIGN(width,parse_number<uint32_t>(*prefill,"--prefill-batch"));
+    if (!packed_prefill_width(width)) return failure("prefill batch must be a multiple of 64 from 64 through 1024");
+    if (!options.expert_prefill) return failure("--prefill-batch requires packed prefill");
+    options.prefill_batch=width;
+  }
   options.mtp = speculator;
   if (options.drafter == Drafter::mtp && options.top_p)
     return failure("--mtp with --prompt decodes greedily; sample with --chat");
@@ -445,7 +453,7 @@ Result<int> generate(const Options& options) {
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
                      options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill,
                      std::nullopt, speculator ? &*speculator : nullptr,
-                     mtp ? options.draft_tokens : INKLING_PREFILL_BATCH - 1));
+                     mtp ? options.draft_tokens : INKLING_PREFILL_BATCH - 1,options.prefill_batch));
   runner.enable_profile(options.profile_e2e);
   if (options.draft_tokens) ZERO_CHECK(runner.warmup(prompt_ids.front()));
   const auto prefill_start = Clock::now();
@@ -596,7 +604,7 @@ Result<int> generate(const Options& options) {
     std::cerr << "profile=prompt prompt_tokens=" << prompt.size()
               << " prefill_ms=" << Milliseconds(prefill_end - prefill_start).count()
               << " prefill_batch=" << (prompt.size() > 1 ?
-                  (options.expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH) : 1)
+                  (options.expert_prefill ? options.prefill_batch : INKLING_PREFILL_BATCH) : 1)
               << " prefill_tok_per_sec=" << rate(prompt.size(), prefill_end - prefill_start) << '\n';
     if (options.draft_tokens) {
       std::cerr << "profile=ngram accepted_histogram_0_1_2_3=" << accepted_hist[0] << ','

@@ -22,13 +22,32 @@ Result<Buffer> Buffer::device_local(VkDeviceContext& ctx, VkDeviceSize size, VkB
   return allocate(ctx,size,usage,false);
 }
 Result<Buffer> Buffer::allocate(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage, bool mapped) {
-  StartupScope startup(mapped?"Allocate coherent Vulkan buffer memory":"Allocate device-local weight memory");
+  ZERO_ASSIGN(buffer,deferred(ctx,size,usage));
+  ZERO_CHECK(buffer.bind_memory(ctx,mapped));
+  buffer.pending_context_=nullptr;
+  return buffer;
+}
+Result<Buffer> Buffer::deferred(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage) {
   if (!ctx.device() || !size || !usage) return failure("buffer requires an initialized device, nonzero size and usage");
   Buffer buffer;
   buffer.device_=ctx.device(); buffer.size_=size;
   VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   info.size=size; info.usage=usage; info.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ZERO_CHECK(check(vkCreateBuffer(buffer.device_,&info,nullptr,&buffer.buffer_),"vkCreateBuffer"));
+  buffer.pending_context_=&ctx;
+  return buffer;
+}
+Status Buffer::materialize() {
+  if (!pending_context_) return {};
+  auto result=bind_memory(*pending_context_,true);
+  if (!result) { Buffer failed(std::move(*this)); return result; }
+  pending_context_=nullptr;
+  return {};
+}
+Status Buffer::bind_memory(VkDeviceContext& ctx, bool mapped) {
+  StartupScope startup(mapped?"Allocate coherent Vulkan buffer memory":"Allocate device-local weight memory");
+  auto& buffer=*this;
+  const auto size=size_;
   VkMemoryDedicatedRequirements dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
   VkMemoryRequirements2 requirements2{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,&dedicated};
   VkBufferMemoryRequirementsInfo2 query{VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2,nullptr,buffer.buffer_};
@@ -39,7 +58,7 @@ Result<Buffer> Buffer::allocate(VkDeviceContext& ctx, VkDeviceSize size, VkBuffe
       !dedicated.requiresDedicatedAllocation) {
     ZERO_CHECK(arena->bind(buffer,requirements));
     startup.add({.buffer_bytes=size});
-    return buffer;
+    return {};
   }
   const auto flags=(mapped?kHostMemory:0)|VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
   // Graph builders read auxiliary weights back on the CPU. Prefer cached UMA
@@ -56,7 +75,7 @@ Result<Buffer> Buffer::allocate(VkDeviceContext& ctx, VkDeviceSize size, VkBuffe
   ZERO_CHECK(check(vkBindBufferMemory(buffer.device_,buffer.buffer_,buffer.memory_,0),"vkBindBufferMemory"));
   if (mapped) ZERO_CHECK(check(vkMapMemory(buffer.device_,buffer.memory_,0,size,0,&buffer.mapped_),"vkMapMemory"));
   startup.add({.buffer_bytes=size,.allocated_bytes=requirements.size,.allocations=1});
-  return buffer;
+  return {};
 }
 Buffer::~Buffer() {
   if (mapped_ && !arena_memory_) vkUnmapMemory(device_,memory_);
@@ -69,6 +88,7 @@ void Buffer::swap(Buffer& other) noexcept {
   swap(device_,other.device_); swap(buffer_,other.buffer_); swap(memory_,other.memory_);
   swap(mapped_,other.mapped_); swap(size_,other.size_);
   swap(arena_memory_,other.arena_memory_); swap(memory_offset_,other.memory_offset_);
+  swap(pending_context_,other.pending_context_);
 }
 Buffer::Buffer(Buffer&& other) noexcept { swap(other); }
 Buffer& Buffer::operator=(Buffer&& other) noexcept {

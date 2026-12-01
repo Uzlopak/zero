@@ -13,6 +13,10 @@ class Buffer {
   Buffer() = default;
   [[nodiscard]] static Result<Buffer> create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage);
   [[nodiscard]] static Result<Buffer> device_local(VkDeviceContext&, VkDeviceSize, VkBufferUsageFlags);
+  // Graph planning needs handles and sizes before it knows which owners survive.
+  // The context must outlive materialize(); descriptors are written afterward.
+  [[nodiscard]] static Result<Buffer> deferred(VkDeviceContext&, VkDeviceSize, VkBufferUsageFlags);
+  [[nodiscard]] Status materialize();
   ~Buffer();
   Buffer(const Buffer&) = delete; Buffer& operator=(const Buffer&) = delete;
   Buffer(Buffer&&) noexcept; Buffer& operator=(Buffer&&) noexcept;
@@ -25,10 +29,12 @@ class Buffer {
  private:
   friend class BufferArena;
   [[nodiscard]] static Result<Buffer> allocate(VkDeviceContext&, VkDeviceSize, VkBufferUsageFlags, bool mapped);
+  [[nodiscard]] Status bind_memory(VkDeviceContext&, bool mapped);
   void swap(Buffer&) noexcept;
   VkDevice device_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; void* mapped_{}; VkDeviceSize size_{};
   std::shared_ptr<ArenaMemory> arena_memory_;
   VkDeviceSize memory_offset_{};
+  VkDeviceContext* pending_context_{};
 };
 [[nodiscard]] Status evict_cache(VkDeviceContext& ctx, Buffer& buffer);
 

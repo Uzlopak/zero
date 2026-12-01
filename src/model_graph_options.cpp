@@ -1,4 +1,5 @@
 #include "model_graph_options.hpp"
+#include "model_prefill.hpp"
 #include <cmath>
 #include <set>
 
@@ -18,6 +19,11 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
     else if (flag == "--mermaid-profile") o.mode = value;
     else if (flag == "--prompt") o.prompt = value;
     else if (flag == "--prompt-file") o.prompt_file = value;
+    else if (flag == "--prefill-batch") {
+      ZERO_ASSIGN(n,parse_number<uint32_t>(value,flag));
+      if (!packed_prefill_width(n)) return failure("prefill batch must be a multiple of 64 from 64 through 1024");
+      o.prefill_batch=n;
+    }
     else if (flag == "--mermaid-samples" || flag == "--mermaid-warmup" || flag == "--mermaid-hot-blocks" ||
              flag == "--mermaid-fusion-grf-limit") {
       ZERO_ASSIGN(n,parse_number<uint32_t>(value,flag));
@@ -51,6 +57,9 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
   if (!o.mode.empty() && o.mode != "startup" && o.prompt.empty() && o.prompt_file.empty())
     return failure("profiling requires --prompt TEXT or --prompt-file FILE");
   if (o.mode=="prefill") o.expert_prefill=true;
+  if (seen.contains("--prefill-batch") && o.mode!="prefill" && o.mode!="startup")
+    return failure("--prefill-batch requires prefill or startup profiling");
+  if (seen.contains("--prefill-batch")) o.expert_prefill=true;
   ZERO_CHECK(resolve_heat_policy(o.analytics,o.mode));
   return o;
 }

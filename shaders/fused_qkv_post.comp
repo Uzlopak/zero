@@ -20,7 +20,7 @@ layout(std430,binding=6) writeonly restrict buffer QOut { float qo[]; };
 layout(std430,binding=7) writeonly restrict buffer KOut { float ko[]; };
 layout(std430,binding=8) writeonly restrict buffer VOut { float vo[]; };
 layout(std430,binding=9) writeonly restrict buffer ROut { float ro[]; };
-layout(std430,binding=10) readonly restrict buffer Step { uvec4 step; uvec4 ids[16]; vec4 tau[16]; };
+layout(std430,binding=10) readonly restrict buffer Step { uvec4 step; uvec4 ids[INKLING_STEP_QUADS]; vec4 tau[INKLING_STEP_QUADS]; };
 layout(std430,binding=11) readonly restrict buffer KDynamic { float kd[]; };
 layout(std430,binding=12) readonly restrict buffer VDynamic { float vd[]; };
 // Header: taps, dynamic K/V flags, position scaling, epsilon, Q/R thresholds, ring frames.

@@ -30,7 +30,8 @@ Result<std::string> capture_mermaid(const ModelGraphOptions& options) {
     return failure("profile prompt exceeds one sliding-window context");
   const std::vector<uint32_t> tokens(encoded.begin(),encoded.end());
   ZERO_ASSIGN(runner,ModelRunner::create(file,uint32_t(needed),ModelRunner::Speculation::disabled,
-      INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),options.expert_prefill));
+      INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),options.expert_prefill,
+      std::nullopt,nullptr,INKLING_PREFILL_BATCH-1,options.prefill_batch));
   CaptureMetadata metadata;
   metadata.revision = ZERO_SOURCE_REVISION; metadata.working_tree = ZERO_SOURCE_TREE;
   metadata.device = runner.device_description(); metadata.mode = options.mode;

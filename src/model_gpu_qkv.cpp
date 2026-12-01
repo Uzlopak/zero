@@ -1,6 +1,7 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
 #include "model_ring.hpp"
+#include "model_prefill.hpp"
 #include <bit>
 
 namespace zero {
@@ -11,8 +12,7 @@ Result<std::array<const Buffer*,4>> ModelGpu::qkv_post(
   if (physical >= c_.attention.size()) return failure("invalid fused QKV physical layer");
   const auto& a=c_.attention[physical];
   const uint32_t kw=a.kv_heads*a.dim, qw=a.heads*a.dim, rw=a.heads*c_.relative;
-  if (m_!=1 && m_!=INKLING_SMALL_VERIFY_BATCH && m_!=INKLING_PREFILL_BATCH &&
-      m_!=INKLING_EXPERT_PREFILL_BATCH) return failure("unsupported fused QKV batch");
+  if (!model_batch_width(m_)) return failure("unsupported fused QKV batch");
   ZERO_ASSIGN(frames,model_ring_frames(state.convolution[0],kw,c_.taps,m_));
   ZERO_ASSIGN(value_frames,model_ring_frames(state.convolution[1],kw,c_.taps,m_));
   if (frames!=value_frames) return failure("QKV history rings have different capacities");
