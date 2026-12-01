@@ -26,7 +26,7 @@ layout(std430, binding = 1) readonly buffer FloatWeights { float w32[]; };
 layout(std430, binding = 1) readonly buffer FloatWeightQuads { vec4 w32_4[]; };
 layout(std430, binding = 1) readonly buffer HalfWeights { uint16_t w16[]; };
 layout(std430, binding = 1) readonly buffer HalfWeightQuads { uvec2 w16_4[]; };
-layout(std430, binding = 1) readonly restrict buffer Q8Weights { uvec4 q8[]; };
+layout(std430, binding = 1) readonly restrict buffer Q8Words { uint q8_words[]; };
 layout(std430, binding = 2) readonly restrict buffer Q8Scales { uint q8_scales[]; };
 layout(std430, binding = 3) writeonly buffer Output { float y[]; };
 layout(std430, binding = 4) readonly buffer InputK { vec4 x_k[]; };
@@ -34,7 +34,14 @@ layout(std430, binding = 5) readonly buffer InputV { vec4 x_v[]; };
 layout(std430, binding = 6) writeonly buffer OutputK { float y_k[]; };
 layout(std430, binding = 7) writeonly buffer OutputV { float y_v[]; };
 
-shared vec4 qkv_input[FORMAT == Q8_QKV ? K / 4u : 1u];
+vec4 qkv_activation(uint token,uint word,uint role) {
+    // The selected stream is workgroup-uniform. Direct loads avoid the
+    // per-head SLM copy/barrier; only one four-channel word is live at a time.
+    uint index=token*(K/4u)+word;
+    if (role==1u) return x_k[index];
+    if (role==2u) return x_v[index];
+    return x4[index];
+}
 
 vec2 decode_pair(uint bits) {
     if (FORMAT == F16) return unpackHalf2x16(bits);
@@ -72,7 +79,7 @@ float dense_dot(uint token, uint row, uint lane) {
     return sum;
 }
 
-float q8_dot(uint token, uint row, uint lane) {
+float q8_dot(uint token, uint row, uint lane, uint role) {
     const uint panels = K / 16u;
     float sum = 0.0;
     // Each aligned panel contains 16 signed bytes. Two consecutive panels
@@ -81,16 +88,26 @@ float q8_dot(uint token, uint row, uint lane) {
         uint panel = row * panels + q;
         uint x_base = q * 4u;
         uint block = panel / 2u;
-        uvec4 packed = q8[panel];
         float product;
         if (FORMAT == Q8_QKV) {
             product = 0.0;
             [[dont_unroll]] for (uint i = 0u; i < 4u; ++i)
-                product += q8_dot_word(packed[i], qkv_input[x_base + i]);
+                product += q8_dot_word(q8_words[panel * 4u + i], qkv_activation(token,x_base+i,role));
         } else {
             x_base += token * (K / 4u);
-            product = q8_dot_panel(packed, x4[x_base], x4[x_base + 1u],
-                                   x4[x_base + 2u], x4[x_base + 3u]);
+            // Preserve the original contracted q8_dot_panel FP32 order:
+            // word 1 initializes the dot, then words 0, 2, 3 extend its FMA
+            // chain. Rolling those extensions bounds the operand live range.
+            product = q8_dot_word(q8_words[panel * 4u + 1u], x4[x_base + 1u]);
+            [[dont_unroll]] for (uint i = 0u; i < 3u; ++i) {
+                uint word = i == 0u ? 0u : i + 1u;
+                vec4 activation = x4[x_base + word];
+                uint bits = q8_words[panel * 4u + word];
+                product = fma(float(q8_word_value(bits, 3u)), activation.w, product);
+                product = fma(float(q8_word_value(bits, 2u)), activation.z, product);
+                product = fma(float(q8_word_value(bits, 1u)), activation.y, product);
+                product = fma(float(q8_word_value(bits, 0u)), activation.x, product);
+            }
         }
         sum = fma(product, q8_block_scale(q8_scales[block / 2u], block), sum);
     }
@@ -105,20 +122,10 @@ void project_qkv(uint token) {
     if (role != 0u) group -= q_groups + (role - 1u) * kv_groups;
     uint count = role == 0u ? N : KV_ROWS;
 
-    // All eight output-row subgroups reuse the selected activation row.
-    const uint quads = K / 4u;
-    for (uint i = gl_LocalInvocationID.x; i < quads; i += gl_WorkGroupSize.x) {
-        uint src = token * quads + i;
-        if (role == 0u) qkv_input[i] = x4[src];
-        else if (role == 1u) qkv_input[i] = x_k[src];
-        else qkv_input[i] = x_v[src];
-    }
-    barrier();
-
     uint row = group * ROWS_PER_GROUP + gl_SubgroupID;
     if (row >= count) return;
     uint lane = gl_SubgroupInvocationID;
-    float sum = subgroupAdd(q8_dot(token, (role == 0u ? 0u : N + (role - 1u) * KV_ROWS) + row, lane));
+    float sum = subgroupAdd(q8_dot(token, (role == 0u ? 0u : N + (role - 1u) * KV_ROWS) + row, lane,role));
     if (lane != 0u) return;
     uint dst = token * count + row;
     if (role == 0u) y[dst] = sum;
@@ -139,7 +146,7 @@ void main() {
     float sum;
     if (FORMAT == Q8_0) {
         if (K % 32u != 0u) return;
-        sum = q8_dot(token, row, lane);
+        sum = q8_dot(token, row, lane,0u);
     } else if (FORMAT == F32 || FORMAT == F16 || FORMAT == BF16) {
         sum = dense_dot(token, row, lane);
     } else {

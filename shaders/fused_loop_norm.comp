@@ -55,7 +55,11 @@ void main() {
         vec2 sum = vec2(0.0);
         if (R % 4u == 0u) {
             const uint quads = R / 4u;
-            [[dont_unroll]] for (uint q = lane; q < quads; q += 16u) {
+            // A uniform base removes the rank-64 loop state without keeping
+            // a partially active SIMD16 loop live through both projections.
+            for (uint base = 0u; base < quads; base += 16u) {
+                const uint q = base + lane;
+                if (q >= quads) continue;
                 uint ri = token * quads + q;
                 vec4 v;
                 if (branch == 0u) v = rank4[ri];

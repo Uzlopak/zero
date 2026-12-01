@@ -2786,3 +2786,90 @@ Evidence is under `/home/aras/workspace/zero/build/moe-output-reuse/`:
 C++ harness. `baseline/` retains clean `17bec33`; `checkpoint/` retains hashed
 baseline/candidate executables and shaders. The source workspace's uncommitted
 changes were neither imported nor modified.
+
+## Lower GRF and SLM use in QKV, loop norm and dense decode
+
+Reduce live registers in `fused_qkv_post`, `fused_loop_norm` and `dense_proj`
+on the Arc 140T/Mesa 26.0.8 stack, preserving exact FP32 results, SIMD16,
+zero spills/fills and measured performance. Also investigate SLM and sends.
+Freeze the current `75b0b55` binaries/shaders before tuning. Leave unrelated
+staged Mermaid work untouched. These changes expose more pairs to the graph's
+existing <=45-GRF fusion-candidate policy; they do not implement new fusion.
+
+For batches above one, QKV post-processing selects each complete stream with
+workgroup-uniform control flow. Uniform channel loops let a <=128-channel head
+retain one FP32
+value per lane across its reduction barrier in batched paths. Their eight
+subgroup partials need 32 bytes of SLM. M1 retains the original control structure,
+55 live GRFs and 608 bytes of SLM at DIM128/REL16: its lower-GRF trials had
+3–7% slower static-QKV observations. Wider heads retain an FP32 SLM fallback.
+The delayed history
+append, reduction order and descriptor/specialization ABI remain unchanged.
+Loop norm uses a uniform quad-loop base, removing the rank-64 loop state
+without scalarizing its vector dot products. Dense Q8 uses bounded scalar
+weight-word lifetimes and explicit FMAs matching the original Mesa-contracted
+word order. Its QKV path reads the selected activation stream directly,
+removing the activation SLM copy and barrier. Its algorithmic traffic model
+now counts input reads per output row rather than claiming SLM reuse.
+
+The new colocated compiler gate was recorded failing on the original shader
+before implementation. It now covers all nine graph capacities, both loop
+operations, Q8/QKV and typed-F32 production widths, with <=55/45 QKV for
+M1/batched, <=34 loop and <=41/45 dense live GRFs, zero spills/fills,
+608/32-byte QKV SLM caps for
+M1/batched, 9248-byte loop SLM and zero dense SLM.
+Existing exact GPU/independent CPU gates also cover scalar ranks, masked final
+quads and multiple quad-loop iterations. Release configure/build and all 81
+serial CTest gates pass in 47.26 seconds. QA200 and stress570 each match all
+600,174 visible FP32 logits byte-for-byte, plus all three greedy IDs (prefill
+and two subsequent M1 steps), against the frozen baseline.
+
+Trials and raw evidence are retained in `build/grf-reduction/`. A scalar
+loop-gate trial saved another 1–2 GRFs but was about 25% slower. Moving loop
+blends to the output SSBO reduced SLM from 9248 to 32 bytes but slowed the
+QKV branch by about 10%; both are rejected. Static send and cycle counts are
+compiler diagnostics rather than dynamic instruction counts or measured
+hardware cycles. Mutually exclusive stream paths and rolled inner loops
+change how those static counts relate to actual work.
+
+The accepted resource matrix is SIMD16 throughout:
+
+| Specialization | Live GRFs before -> after | SLM bytes before -> after |
+| --- | ---: | ---: |
+| QKV post, M1 | 55 -> 55 | 608 -> 608 |
+| QKV post, M4/8/64/128/256/512/768/1024 | 55 -> 45 | 608 -> 32 |
+| Loop norm, rank64 | 47–49 -> 33–34 | 9248 -> 9248 |
+| Dense Q8, K13824/N2304 | 55 -> 41 | 16 -> 0 |
+| Dense QKV, K2304/N3072/KV1024 | 49 -> 45 | 9216 -> 0 |
+| Dense F32 taps, K2304/N32 | 33 -> 33 | 16 -> 0 |
+
+The native C++ fixture uses production KernelBatch, fixed inputs/weights/state,
+eight dependent dispatch copies, one second of excluded paired warmup and
+24 alternating AB/BA rounds. Each arm has 16 replays for M1/4/8 or two for
+M64/256. Production outer GPU timestamps measure time per dispatch; host
+submit-to-completion is retained separately. The quartile gate is FASTER at
+ratio Q1 >=1.02, SLOWER at Q3 <=1/1.02, otherwise INDISTINGUISHABLE. A full
+26-case sweep covers the loop branches, static/dynamic QKV and dense/QKV at
+M1/4/8, plus loop/QKV at M64/256. Its rejected lower-GRF M1 case remains in
+the logs; `trial11/` and `*-checkpoint.*` contain its accepted replacement.
+Accepted checkpoint QKV ratios are 1.107/1.088 at M4 static/dynamic and
+1.189/1.196 at M256. M1 remains indistinguishable. Dense is indistinguishable
+at M1; its QKV M4/M8 trials report 1.032/1.064. Loop is mostly indistinguishable.
+These are observed paired ratios, not confidence intervals or model speedups.
+
+Uninstrumented Xe-Forge 0.4.0 comparisons use `scripts/compare_model_fusion.sh`,
+the frozen baseline, identical QA200/stress570 prompts, default M256,
+`--max-tokens 33 --no-draft`, strict prefill and matching output bytes/IDs.
+Four earlier combined-candidate comparisons in both arm orders were decode
+ties. The final M1-preserving checkpoint measures QA200 decode 11.921 ->
+12.254 tok/s (baseline first) and stress570 11.329 -> 11.389 (candidate first).
+These single observations do not establish a repeatable model speedup.
+One stress570 prefill observation was 103.008 -> 100.775 tok/s; dedicated
+`--measure-prefill --max-tokens 1` repeats in both arm orders are ties
+(9924.77 -> 9931.77 and 9942.24 -> 9932.46 us/token). Keep the slower
+observation visible. Profiling/assembly capture is separate from all timing.
+
+The user authorizes committing this accepted batch before investigating the
+other kernels in the old decode-resource table. Use this checkpoint as the
+next baseline; the staged `mermaid/decode.mmd` is unrelated. Native assembly
+edits are authorized if needed, subject to the controls in `vulkan-asm.md`.

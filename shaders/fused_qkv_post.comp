@@ -26,8 +26,10 @@ layout(std430,binding=12) readonly restrict buffer VDynamic { float vd[]; };
 // Header: taps, dynamic K/V flags, position scaling, epsilon, Q/R thresholds, ring frames.
 // Followed by K taps, V taps, Q clip weights and relative clip weights (float units).
 layout(std430,binding=13) readonly restrict buffer Static { uint p[]; };
-shared float partial[8];
-shared float values[DIM+REL];
+// The first eight words hold subgroup partials. Heads that fit one lane per
+// channel retain their value across the barrier for batches. M1 retains the
+// original arithmetic/control structure: lower-GRF M1 trials regressed timing.
+shared float scratch[8u+(BATCH==1u ? DIM+REL : ((DIM>REL?DIM:REL)>128u ? (DIM>REL?DIM:REL) : 0u))];
 float param(uint i) { return uintBitsToFloat(p[i]); }
 uint frames() { return p[7]; }
 float source(bool key, uint frame, uint channel) {
@@ -56,11 +58,8 @@ float convolution(bool key, uint token, uint channel) {
     const uint index=token*(KVHEADS*DIM)+channel;
     return ((key?k[index]:v[index])+sum)*inversesqrt(float(taps*(dynamic?2u:1u)+1u));
 }
-void main() {
+void process(uint kind, uint head) {
     const uint lane=gl_LocalInvocationID.x;
-    const uint group=gl_WorkGroupID.x;
-    const uint kind=group<QHEADS?0u:group<QHEADS+KVHEADS?1u:group<QHEADS+2u*KVHEADS?2u:3u;
-    const uint head=group-(kind==0u?0u:kind==1u?QHEADS:kind==2u?QHEADS+KVHEADS:QHEADS+2u*KVHEADS);
     const uint width=kind==3u?REL:DIM;
     const uint heads=(kind==1u || kind==2u)?KVHEADS:QHEADS;
     const uint weights=8u+2u*KVHEADS*DIM*p[0]+(kind==3u?QHEADS*DIM:0u);
@@ -69,22 +68,88 @@ void main() {
     // ring before this workgroup appends; no other workgroup accesses its channels.
     [[dont_unroll]] for (uint token=0u; token<active_tokens; ++token) {
         float sum=0.0;
+        float held=0.0;
+        for (uint base=BATCH==1u?lane:0u; base<width; base+=128u) {
+            const uint i=BATCH==1u?base:base+lane;
+            if (BATCH>1u && i>=width) continue;
+            const uint index=(token*heads+head)*width+i;
+            float value;
+            if (kind==0u) value=q[index]*param(weights+head*width+i);
+            else if (kind==3u) value=r[index]*param(weights+head*width+i);
+            else value=convolution(kind==1u,token,head*DIM+i);
+            if (width <= 128u && BATCH>1u) held=value;
+            else scratch[8u+i]=value;
+            sum=fma(value,value,sum);
+        }
+        // Match block_ops: SIMD16 subgroup sums, then all eight partials in
+        // increasing order. Retain the FP32 rounding at the convolution output.
+        sum=subgroupAdd(sum);
+        if (gl_SubgroupInvocationID==0u) scratch[gl_SubgroupID]=sum;
+        barrier();
+        precise float total=0.0;
+        for (uint i=0u; i<8u; ++i) total+=scratch[i];
+        float scale;
+        if (kind==2u) scale=inversesqrt(total/float(width)+param(4u));
+        else {
+            const float threshold=param(kind==3u?6u:5u);
+            const float position=(kind==0u || kind==3u) && p[3]!=0u?tau[token/4u][token&3u]:1.0;
+            scale=threshold*position/max(sqrt(total),threshold);
+        }
+        for (uint base=BATCH==1u?lane:0u; base<width; base+=128u) {
+            const uint i=BATCH==1u?base:base+lane;
+            if (BATCH>1u && i>=width) continue;
+            const uint index=(token*heads+head)*width+i;
+            const float value=(width <= 128u && BATCH>1u ? held : scratch[8u+i])*scale;
+            if (kind==0u) qo[index]=value;
+            else if (kind==1u) ko[index]=value;
+            else if (kind==2u) vo[index]=value;
+            else ro[index]=value;
+        }
+        barrier();
+    }
+    if (kind==1u || kind==2u) {
+        for (uint token=0u; token<active_tokens; ++token) for (uint i=lane; i<DIM; i+=128u) {
+            const uint channel=head*DIM+i;
+            const uint dst=((step.x+token)%frames())*(KVHEADS*DIM)+channel;
+            const uint src=token*(KVHEADS*DIM)+channel;
+            if (kind==1u) ks[dst]=k[src]; else vs[dst]=v[src];
+        }
+    }
+}
+void main() {
+    const uint group=gl_WorkGroupID.x;
+    if (BATCH!=1u) {
+        // Uniform stream paths discard unrelated state in batched specializations.
+        if (group<QHEADS) process(0u,group);
+        else if (group<QHEADS+KVHEADS) process(1u,group-QHEADS);
+        else if (group<QHEADS+2u*KVHEADS) process(2u,group-QHEADS-KVHEADS);
+        else process(3u,group-QHEADS-2u*KVHEADS);
+        return;
+    }
+    // Keep this path in main: extracting it changed Mesa's M1 scheduling.
+    const uint lane=gl_LocalInvocationID.x;
+    const uint kind=group<QHEADS?0u:group<QHEADS+KVHEADS?1u:group<QHEADS+2u*KVHEADS?2u:3u;
+    const uint head=group-(kind==0u?0u:kind==1u?QHEADS:kind==2u?QHEADS+KVHEADS:QHEADS+2u*KVHEADS);
+    const uint width=kind==3u?REL:DIM;
+    const uint heads=(kind==1u || kind==2u)?KVHEADS:QHEADS;
+    const uint weights=8u+2u*KVHEADS*DIM*p[0]+(kind==3u?QHEADS*DIM:0u);
+    const uint active_tokens=min(step.y,BATCH);
+    [[dont_unroll]] for (uint token=0u; token<active_tokens; ++token) {
+        float sum=0.0;
         for (uint i=lane; i<width; i+=128u) {
             const uint index=(token*heads+head)*width+i;
             float value;
             if (kind==0u) value=q[index]*param(weights+head*width+i);
             else if (kind==3u) value=r[index]*param(weights+head*width+i);
             else value=convolution(kind==1u,token,head*DIM+i);
-            values[i]=value;
+            scratch[8u+i]=value;
             sum=fma(value,value,sum);
         }
-        // Match block_ops: SIMD16 subgroup sums, then all eight partials in
-        // increasing order. Retain the FP32 rounding at the convolution output.
         sum=subgroupAdd(sum);
-        if (gl_SubgroupInvocationID==0u) partial[gl_SubgroupID]=sum;
+        if (gl_SubgroupInvocationID==0u) scratch[gl_SubgroupID]=sum;
         barrier();
         precise float total=0.0;
-        for (uint i=0u; i<8u; ++i) total+=partial[i];
+        for (uint i=0u; i<8u; ++i) total+=scratch[i];
         float scale;
         if (kind==2u) scale=inversesqrt(total/float(width)+param(4u));
         else {
@@ -94,7 +159,7 @@ void main() {
         }
         for (uint i=lane; i<width; i+=128u) {
             const uint index=(token*heads+head)*width+i;
-            const float value=values[i]*scale;
+            const float value=scratch[8u+i]*scale;
             if (kind==0u) qo[index]=value;
             else if (kind==1u) ko[index]=value;
             else if (kind==2u) vo[index]=value;

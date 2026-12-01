@@ -263,6 +263,12 @@ bool run_fused_loop_tests() {
     check_qkv(ctx,cfg,m,32,8);
     check_qkv(ctx,cfg,m,2304,64);
   }
+  // Uniform quad loops must retain scalar ranks, masked final quads and
+  // multiple iterations; each lane's original FP32 accumulation order holds.
+  for (uint32_t r : {7u,68u,128u}) {
+    check_shape(ctx,cfg,4,32,r);
+    check_qkv(ctx,cfg,4,32,r);
+  }
   std::cout << "Fused loop gates passed: exact old shaders, independent CPU, branches, padded rows and canaries\n";
   return true;
 }

@@ -36,7 +36,8 @@ void matrices() {
   d.shader="dense_prefill_fallback";d.grid={2,16,1};
   test_require(!test_value(modeled_tensor_traffic(d,{5,20})),"fallback traffic guessed runtime row flags");
   d=projection("dense_proj",{1,64,9,3,INKLING_DENSE_Q8_QKV},{4,1,1});
-  expect(d,15*68+4*256,15*4);
+  // Direct Q/K/V activation loads now occur once per output row, without SLM reuse.
+  expect(d,15*68+15*256,15*4);
   d=projection("fused_attention_proj",{64,64,9,3,8u|(1u<<5)|(8u<<10)|(30u<<15)},{148,1,1});
   d.tensor_shape.auxiliary_rows={2,1,3};
   // Q8 ranges share weights across sixteen tokens; float ranges use active rows.
