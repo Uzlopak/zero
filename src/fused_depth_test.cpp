@@ -30,7 +30,9 @@ std::vector<float> reference(const std::vector<std::vector<float>>& inputs,
       std::vector<double> scores(inputs.size());
       for (size_t s = 0; s < inputs.size(); ++s)
         for (uint32_t i = 0; i < k; ++i) scores[s] += x[s][i] * query[q*k+i];
-      const double peak = *std::max_element(scores.begin(), scores.end());
+      const auto maximum = std::max_element(scores.begin(), scores.end());
+      test_require(maximum != scores.end(),"depth reference requires at least one source");
+      const double peak = *maximum;
       double denom = 0;
       for (auto& score : scores) { score = std::exp((score-peak) / std::sqrt(double(k))); denom += score; }
       std::vector<double> mixed(k);

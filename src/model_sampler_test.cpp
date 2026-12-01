@@ -160,6 +160,7 @@ bool run_gpu_sampler_tests() {
   // Equal scores keep the lowest IDs, across chunk boundaries as well.
   for (uint32_t vocab : {5u, 10000u}) {
     std::vector<float> flat(vocab, 0.25f);
+    test_require(!flat.empty(),"flat sampler fixture must contain a token");
     flat.back() = -5.0f;
     auto h = Harness::create(ctx, flat);
     for (double top_p : {0.3001, 0.5001, 0.9001, 1.0}) check_distribution(h, flat, 1.0, top_p);

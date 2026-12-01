@@ -35,7 +35,9 @@ Values cpu_mix(const std::vector<Values>& x, const Values& query, uint32_t h, ui
       scores[s] += normalized[s][c]*query[selected*h+c];
     }
   }
-  const double peak = *std::max_element(scores.begin(),scores.end());
+  const auto maximum = std::max_element(scores.begin(),scores.end());
+  test_require(maximum != scores.end(),"depth reference requires at least one source");
+  const double peak = *maximum;
   double sum = 0;
   for (auto& score : scores) { score = std::exp((score-peak)/std::sqrt(double(h))); sum += score; }
   Values out(h);

@@ -253,13 +253,20 @@ Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer*
     for (auto& use : graph_.dispatches[i].buffers) {
       const auto shared = owner(use.buffer);
       if (shared == use.buffer) continue;
+      const auto found = handles.find(shared);
+      if (found == handles.end() || use.binding >= dispatch.descriptors.size())
+        return failure("invalid alias owner or descriptor binding",ErrorCode::internal);
       // The range keeps the original size: shaders read buffer lengths.
-      dispatch.descriptors[use.binding]={handles.find(shared)->second,0,use.bytes};
+      dispatch.descriptors[use.binding]={found->second,0,use.bytes};
       use.buffer = shared;
     }
     for (auto& [handle, writes] : dispatch.uses) {
       const auto id = id_of(handle);
-      if (const auto shared = owner(id); shared != id) handle = handles.find(shared)->second;
+      if (const auto shared = owner(id); shared != id) {
+        const auto found = handles.find(shared);
+        if (found == handles.end()) return failure("invalid alias owner",ErrorCode::internal);
+        handle = found->second;
+      }
     }
   }
   rebinding.finish();

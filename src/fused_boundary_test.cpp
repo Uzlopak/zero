@@ -48,7 +48,9 @@ std::array<std::vector<float>,2> cpu_reference(const std::vector<std::vector<flo
         scores[s] += sources[s][c]*queries.data<float>()[c];
       }
     }
-    const double peak = *std::max_element(scores.begin(),scores.end());
+    const auto maximum = std::max_element(scores.begin(),scores.end());
+    test_require(maximum != scores.end(),"boundary reference requires at least one source");
+    const double peak = *maximum;
     double denominator = 0;
     for (double& v : scores) { v = std::exp((v-peak)/std::sqrt(double(width))); denominator += v; }
     std::vector<double> mixed(width);

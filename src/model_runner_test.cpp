@@ -72,7 +72,9 @@ Vector depth_mix(Floats cur, const std::vector<Vector>& blocks, Floats queries) 
     Vector scores;
     scores.reserve(states.size());
     for (const auto& x : states) scores.push_back(dot(query, x) / std::sqrt(float(hidden)));
-    const float max = *std::ranges::max_element(scores);
+    const auto maximum = std::ranges::max_element(scores);
+    test_require(maximum != scores.end(),"depth reference requires at least one source");
+    const float max = *maximum;
     for (float& score : scores) score = std::exp(score - max);
     const float total = std::accumulate(scores.begin(), scores.end(), 0.0f);
     for (size_t i = 0; i < states.size(); ++i)

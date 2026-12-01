@@ -118,6 +118,7 @@ Fixture gpt2(std::string_view model = "gpt2", std::string_view pre = {}) {
   vocab.insert(vocab.end(), {"ab", "bc", "bcd", "Ġa", "aĠ", "a!", "a1", "<ctrl>", "<bos>"});
   fixture.strings("tokens", vocab);
   Ids types(vocab.size(), 1);
+  test_require(types.size() > size_t(kBos),"GPT-2 fixture lacks its special tokens");
   types[kControl] = types[kBos] = 3;
   fixture.numbers("token_type", kInt32, types);
   fixture.id("bos_token_id", kBos);

@@ -75,6 +75,7 @@ bool nvfp4_moe_reference_tests() {
                    0.0f,
                "reference produces nonzero output");
   std::vector<float> perturbed = output4;
+  test_require(!perturbed.empty(),"reference output must contain a perturbation target");
   perturbed[0] += 0.125f;
   ok &= expect(std::abs(nvfp4_max_abs_error(perturbed, output4) - 0.125f) < 1e-7f,
                "max_abs_error reports the exact perturbation");

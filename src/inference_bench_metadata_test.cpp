@@ -61,7 +61,7 @@ void json() {
   simdjson::dom::array rows;
   test_require(document["results"].get(rows)==simdjson::SUCCESS && rows.size()==1,"wrong JSON result count");
   simdjson::dom::array samples;
-  test_require(rows.at(0)["samples"].get(samples)==simdjson::SUCCESS && samples.size()==2,"raw JSON samples missing");
+  test_require(document.at_pointer("/results/0/samples").get(samples)==simdjson::SUCCESS && samples.size()==2,"raw JSON samples missing");
 }
 void compact_markdown() {
   InferenceBenchOptions o;

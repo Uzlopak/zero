@@ -38,7 +38,7 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
   auto step = test_value(kernel_upload<uint32_t>(ctx,step_words));
   // Constructor step differs deliberately: embed_norm must use its explicit step argument.
   auto unused_step = test_value(kernel_upload<uint32_t>(ctx,std::array{0u,0u,0u,0u}));
-  std::vector<uint32_t> ids(m+2);
+  std::vector<uint32_t> ids(size_t(m)+2);
   for (uint32_t i = 0; i < ids.size(); ++i) ids[i] = i%vocab;
   ids[0] = 0; ids[m] = vocab-1;
   auto greedy = test_value(kernel_upload<uint32_t>(ctx,ids));

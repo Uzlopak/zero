@@ -53,7 +53,9 @@ float distance(const std::vector<float>& a, const std::vector<float>& b) {
 }
 
 void perturb(std::vector<float>& context, uint32_t position, uint32_t tap) {
-  context[(size_t(position) * kMtpTaps + tap) * 8 + 1] += 3.0f;
+  const auto index = (size_t(position) * kMtpTaps + tap) * 8 + 1;
+  test_require(tap < kMtpTaps && index < context.size(),"context perturbation outside fixture");
+  context[index] += 3.0f;
 }
 
 void check_context_rules() {
