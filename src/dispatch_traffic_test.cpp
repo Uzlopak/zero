@@ -26,10 +26,15 @@ void matrices() {
     d.specialization[4]=type;
     expect(d,2*9*(64*(type==0?4:2)+256),2*9*4,{1,20});
   }
-  d=projection("dense_prefill_xmx",{64,64,9,1,8},{2,16,1});
+  d=projection("dense_prefill_simd",{64,64,9,1,8},{2,16,1});
   expect(d,2*9*68+8*9*256,5*9*4,{5,20});
   d.shader="dense_prefill";d.specialization[0]=8;d.grid[1]=4;
   expect(d,3*9*68+6*9*256,5*9*4,{5,20});
+  d=projection("dense_prefill_xmx",{64,64,9,1,8},{1,4,1});
+  test_require(!test_value(modeled_tensor_traffic(d,{5,20})),
+      "XMX traffic guessed the number of exact FP32 fallback rows");
+  d.shader="dense_prefill_fallback";d.grid={2,16,1};
+  test_require(!test_value(modeled_tensor_traffic(d,{5,20})),"fallback traffic guessed runtime row flags");
   d=projection("dense_proj",{1,64,9,3,INKLING_DENSE_Q8_QKV},{4,1,1});
   expect(d,15*68+4*256,15*4);
   d=projection("fused_attention_proj",{64,64,9,3,8u|(1u<<5)|(8u<<10)|(30u<<15)},{148,1,1});
@@ -87,7 +92,7 @@ void experts() {
 }
 void capture() {
   DispatchGraph g;g.scopes={{"projection",0,0,0}};
-  auto d=projection("dense_prefill_xmx",{64,64,9,1,8},{2,16,1});
+  auto d=projection("dense_prefill_simd",{64,64,9,1,8},{2,16,1});
   d.name="projection";g.dispatches.push_back(d);g.commands={{false,0}};
   const auto identity=test_value(graph_identity(g));
   g.dispatches[0].tensor_shape.head_visible_vocab=1;

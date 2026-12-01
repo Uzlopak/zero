@@ -75,6 +75,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_gpu_depth.cpp src/model_gpu_qkv.cpp src/model_gpu_attention.cpp src/model_gpu_loop.cpp
   src/model_gpu_boundary.cpp src/model_gpu_head.cpp src/model_gpu_projections.cpp src/model_gpu_embedding.cpp
   src/model_gpu_gqa.cpp
+  src/model_gpu_dense.cpp
   src/model_gpu_boundary_route.cpp src/model_gpu_boundary_loop.cpp src/model_gpu_mix_loop.cpp
   src/model_gpu_mix_pair.cpp
   src/model_moe.cpp src/model_moe_routing.cpp src/model_cli.cpp src/model_graph_cli.cpp
@@ -88,7 +89,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson Threads::Threads)
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 if(GLSLC)
-  foreach(shader IN ITEMS attention_input_pack fused_attention_proj_xmx)
+  foreach(shader IN ITEMS attention_input_pack fused_attention_proj_xmx dense_input_pack dense_prefill_xmx)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
       COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
@@ -204,13 +205,19 @@ if(GLSLC)
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/shortconv_gqa.comp -o ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv
     DEPENDS shaders/shortconv_gqa.comp shaders/gqa_grouped.glsl src/specialization_ids.hpp)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv)
-  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_xmx.spv
-    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_EXPERT_PREFILL_XMX
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_simd.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_DENSE_PREFILL_SIMD
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
-      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dense_prefill.comp -o ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_xmx.spv
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dense_prefill.comp -o ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_simd.spv
     DEPENDS shaders/dense_prefill.comp shaders/q8_dequant.glsl
       src/specialization_ids.hpp)
-  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_xmx.spv)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_simd.spv)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_fallback.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_DENSE_FP32_FALLBACK
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/dense_prefill.comp -o ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_fallback.spv
+    DEPENDS shaders/dense_prefill.comp shaders/q8_dequant.glsl src/specialization_ids.hpp)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/dense_prefill_fallback.spv)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_prefill.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_BUCKET_COMPACT
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
@@ -404,6 +411,13 @@ if(TARGET shaders)
 endif()
 add_test(NAME model_prefill_recovery COMMAND model_prefill_recovery_test)
 set_tests_properties(model_prefill_recovery PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+add_executable(model_gpu_dense_test src/model_gpu_dense_test.cpp)
+target_link_libraries(model_gpu_dense_test PRIVATE zero_core)
+if(TARGET shaders)
+  add_dependencies(model_gpu_dense_test shaders)
+endif()
+add_test(NAME model_gpu_dense COMMAND model_gpu_dense_test)
+set_tests_properties(model_gpu_dense PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_executable(inference_bench_test src/inference_bench_test.cpp)
 target_link_libraries(inference_bench_test PRIVATE zero_core)
 add_test(NAME inference_bench COMMAND inference_bench_test)

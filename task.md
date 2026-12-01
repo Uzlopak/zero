@@ -2577,3 +2577,106 @@ wait expiration from device loss and check the bounded batch sequence.
 Evidence is retained in `build/prefill-recovery/`. M16 experiments remain
 separate under `build/prefill16-simd8/` and are excluded from this change.
 The Release build and all 77 serial CTest gates pass (53.84 s).
+## Actual XMX for remaining Q8 dense prefill projections
+
+Implement in the isolated `perf/dense-prefill-xmx` worktree from `937f917`,
+with a separately built baseline at that revision. The source worktree's
+uncommitted recovery changes are outside this milestone. Target the existing
+Arc 140T Xe-LPG+/ANV stack and default M256 packed prefill.
+
+The former `dense_prefill_xmx` is a four-token SIMD16 dot kernel. Retain it as
+`dense_prefill_simd`. Add SIMD8 cooperative BF16 matrix tiles for wide Q8 dense
+projections, using exact three-plane BF16 activation reconstruction and FP32
+K32 scales. A single-stream input pack feeds the tiled projection and a separate
+SIMD16 fallback for nonrepresentable FP32 rows. Preserve decode, verification,
+typed matrices, state ownership and the <=64 GRF / zero-spill/fill gates.
+
+Use colocated tests first, recording the failing wide-dispatch regression
+before implementation. Test independent FP64 and original SIMD16 outputs,
+nonbinary quant scales, odd scale parity, partial rows/tokens, inactive guards,
+changed-input replay, subnormal/full-range FP32 fallback, deferred allocation,
+all supported graph capacities and production K3072/N2304 compiler resources.
+Run the standard configure/build/full serial CTest gates. Require full visible
+QA200 and stress570 logits plus two subsequent M1 steps to pass the unchanged
+`2e-4 + 2e-5*abs(reference)` bound and greedy-ID parity against the frozen baseline.
+
+Measure uninstrumented matched pairs in both arm orders with
+`scripts/compare_model_fusion.sh --measure-prefill --max-tokens 1 --no-draft`,
+identical prompt and default M256 in both arms. Use Xe-Forge's native external
+adapter and retain raw logs. Profile separately, confirm cooperative matrix
+SPIR-V/DPAS lowering and report packing/projection/fallback together. Do not
+reuse the old SIMD traffic formula for the new data-dependent fallback path.
+Create the milestone commit only after the required correctness and performance
+checks, leaving it on the implementation branch for review.
+
+The selected implementation uses 16-token, 64-output-row workgroups and SIMD8
+BF16 DPAS. Each Q8 panel serves sixteen tokens. Three unscaled BF16 mantissa
+slices preserve FP32 inputs, and the original K32 scales remain FP32. The
+packer compares reconstructed bits with the source; flagged rows retain the
+original four-token SIMD16 dot and reduction. The original kernel is retained
+as `dense_prefill_simd`, byte-identical to the frozen baseline's shader.
+The existing transient allocator owns the packed input. Each dense projection
+now records pack, XMX and fallback launches; startup weight layouts, M1 decode,
+M4/M8 verification and typed-matrix paths retain their existing behavior.
+
+The initial FP16 route failed the unchanged model logit bound. Real-activation
+diagnostics compared both projections on the same buffers and observed errors
+up to 8.07e-5; repeating the baseline produced bit-identical logits. Exact BF16
+components resolved the parity failure. The final captured operator differs
+from the original SIMD16 output by at most 1.90735e-6. All diagnostic reference
+dispatches and buffer-retention hooks have been removed from production.
+
+Release configure/build and all 77 serial CTest gates pass in 44.07 seconds.
+The new colocated gate covers independent FP64 and original-kernel results,
+nonbinary scales, scale parity, row/token tails, changed-input replay, exact
+FP32 fallback, deferred allocation and all six supported wide capacities.
+Production K3072/N2304 specializations report SIMD8, 58 live GRFs, zero
+spills/fills and zero projection SLM. Separate ANV assembly contains six
+`dpas.8x8(8)` instructions with BF16 operands and FP32 results in the K loop.
+
+Full visible QA200 and stress570 logits plus two subsequent M1 steps pass the
+unchanged `2e-4 + 2e-5*abs(reference)` bound against `937f917`: 600,174 finite
+values per case, zero failures and three matching greedy IDs each. Maximum
+absolute errors are 0.0000375509 and 0.0000424385; maximum bound ratios are
+0.176523 and 0.171833. The final cleanup preserves all four dense shader
+binaries byte-for-byte relative to the validated and benchmarked candidate.
+
+Uninstrumented Xe-Forge 0.4.0 comparisons use the existing native C++/Vulkan
+adapter, default M256, `--measure-prefill --max-tokens 1 --no-draft`, identical
+prompts and matching output bytes/IDs. Model upload is excluded. Its
+`--dsl sycl` value is adapter bookkeeping; execution remains Vulkan.
+
+| Prompt | Arm order | Baseline tok/s | Candidate tok/s | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| QA200 | Baseline first | 83.401 | 92.177 | 1.105x |
+| QA200 | Candidate first | 88.962 | 94.257 | 1.060x |
+| stress570 | Baseline first | 85.793 | 98.697 | 1.150x |
+| stress570 | Candidate first | 86.338 | 97.462 | 1.129x |
+
+All four observations report FASTER. These are two observations per prompt,
+not confidence intervals or decode-throughput measurements. A separate
+captured QA200 operator at M256/active200, K3072, N2304 uses the same production
+packing/projection/fallback boundary. Twenty-four alternating AB/BA rounds of
+eight repetitions give 7,740.11 -> 2,206.12 us arm medians and a 3.507x median
+paired speedup, with observed ratio quartiles 3.426..3.713. Its fallback-row
+count is zero. Ten manual trials are retained: the compensated FP16 and
+32-token BF16 trials exceed the resource gate at 67 and 74 GRFs, while the
+eight-token and WG32/WG128 trials have slower observed native medians than
+the selected sixteen-token WG64 configuration.
+
+Separate QA200 profiles use one excluded full-prompt warmup and five retained
+samples, with matching workload hashes and no overlapping builds or GPU jobs.
+Mean instrumented GPU pass time falls from 2,272.423 to 2,018.194 ms. The
+complete dense projection stage falls from 353.311 to 101.201 ms: 85.548 ms
+XMX, 11.647 ms packing and 4.006 ms fallback. Dispatches increase from 997 to
+1,093 and barriers from 966 to 1,062. Resource statistics are compiler evidence;
+physical DRAM traffic and runtime occupancy counters were not collected.
+The old four-token traffic estimate is retained for the SIMD kernel; the new
+data-dependent XMX/fallback traffic remains unmodeled.
+
+Evidence is under `/home/aras/workspace/zero/build/dense-prefill-xmx/`:
+`report.json`, `red-test.log`, `ctest-final.log`, `final-test-details.log`,
+`parity-*.txt`, `pair-*`, `xe-*.log`, `final-resource.{stdout,isa}`,
+`{baseline,candidate}-prefill.mmd`, the frozen native harness/fixture and all
+rejected/alternative trial sources. `baseline/` retains the clean comparison
+revision; `checkpoint/` retains the accepted binaries and shaders.

@@ -24,7 +24,9 @@ bool run_vk_subgroup_tests() {
                       "inkling_moe_prefill2_gate_pack", "inkling_moe_prefill2_down_q8_pack",
                       "q4k_decode_test", "nvfp4_decode_test", "xmx_nvfp4_test"})
     test_require(kernel_subgroup_size(module)==8,"ported shader did not select SIMD8");
-  for (auto module : {"dense_prefill_xmx", "loop_gate", "unknown.spv", "moe_gate_up"})
+  test_require(kernel_subgroup_size("dense_prefill_xmx")==8 && kernel_subgroup_size("dense_input_pack")==8,
+      "dense cooperative prefill and input packing require SIMD8");
+  for (auto module : {"dense_prefill_simd", "dense_prefill_fallback", "loop_gate", "unknown.spv", "moe_gate_up"})
     test_require(kernel_subgroup_size(module)==16,"unported shader lost its width contract");
   for (uint32_t mode : {2u,3u,4u,6u,7u,10u,11u})
     test_require(kernel_subgroup_size("block_ops",mode)==8,"elementwise mode requires SIMD8");

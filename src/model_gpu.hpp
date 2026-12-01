@@ -108,6 +108,7 @@ class ModelGpu {
   bool can_stage_q8(uint32_t k, uint32_t n) const;
   [[nodiscard]] Status staged_q8(std::string, const Buffer&, ModelMatrix, const Buffer&,
                  uint32_t width, uint32_t weight_offset = 0);
+  [[nodiscard]] Status dense_xmx(std::string, const Buffer&, ModelMatrix, const Buffer&);
   VkDeviceContext& ctx_;
   KernelBatch& batch_;
   const ModelConfig& c_;

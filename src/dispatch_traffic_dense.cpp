@@ -5,7 +5,7 @@ namespace zero::traffic_detail {
 Result<std::optional<ModeledTraffic>> dense(const RecordedDispatch& d,TrafficContext context) {
   const auto [m,k,n,kv,format]=d.specialization;
   const bool head=d.shader=="lm_head_q8" || d.shader=="lm_head_q8_staged";
-  const bool prefill=d.shader=="dense_prefill" || d.shader=="dense_prefill_xmx";
+  const bool prefill=d.shader=="dense_prefill" || d.shader=="dense_prefill_simd";
   const bool qkv=!head && format==INKLING_DENSE_Q8_QKV;
   const uint32_t type=head || qkv?8:format;
   const uint32_t op=format&~uint32_t(INKLING_Q8_HEAD_EPILOGUE);
@@ -16,7 +16,7 @@ Result<std::optional<ModeledTraffic>> dense(const RecordedDispatch& d,TrafficCon
   if(type==8 && k%32) return failure("Q8 projection K is not block aligned");
   if(staged && !kv) return failure("staged weight offset must encode first row plus one");
   const uint64_t active=std::min(m,context.active_tokens.value_or(m));
-  const uint64_t tile=staged?m:head?(op==3?2:1):prefill?(d.shader=="dense_prefill_xmx"?4:INKLING_DENSE_PREFILL_TILE):1;
+  const uint64_t tile=staged?m:head?(op==3?2:1):prefill?(d.shader=="dense_prefill_simd"?4:INKLING_DENSE_PREFILL_TILE):1;
   // dense_proj and an unfused scalar head process the full padded specialization.
   const uint64_t output=prefill || staged || (head && (op==3 || (epilogue && m>1)))?active:m;
   const uint64_t copies=groups(output,tile),computed=prefill?copies*tile:output;

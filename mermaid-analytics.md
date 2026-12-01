@@ -4,7 +4,10 @@
 
 Traffic models cover `block_ops`, direct `inkling_moe_gate`, `inkling_moe_down`,
 `inkling_moe_down_output`, `fused_attention_proj`, `dense_proj`,
-`dense_prefill` / `dense_prefill_xmx`, and `lm_head_q8` / `lm_head_q8_staged`.
+`dense_prefill` / `dense_prefill_simd`, and `lm_head_q8` / `lm_head_q8_staged`.
+The actual cooperative `dense_prefill_xmx` and its SIMD16 fallback do not use
+the former four-token traffic estimate: their row selection depends on runtime
+FP32 reconstruction flags, which the static graph does not capture.
 Top-consumer cards expose available traffic even when their scope is not
 expanded. Embedding modes, unknown formats and indirect expert bucket/fallback
 kernels remain unmodeled. Missing information omits the metric.
@@ -35,7 +38,7 @@ For `dense_proj`, `C=P=A=M`: the shader processes padded token rows even if
 the submission's active count is smaller. Its QKV mode sums three matrix
 primitives and uses `R=8` for workgroup-shared input. Other ordinary matrix
 paths use `R=1`. For Q8 prefill, a weight tile serves two tokens, or four in
-`dense_prefill_xmx`: `C=ceil(A/tile)`, `P=C*tile`. Padded input rows computed
+`dense_prefill_simd`: `C=ceil(A/tile)`, `P=C*tile`. Padded input rows computed
 inside a partial tile count as reads; masked output rows do not count as writes.
 
 The paired LM head uses `C=ceil(A/2)`, `P=A`, without reading a padded partner

@@ -136,8 +136,13 @@ Result<const Buffer*> ModelGpu::dense(std::string name, const Buffer& x, ModelMa
     return &y;
   }
   const bool reuse = m_ > 1 && m == m_ && w.type == GgufType::Q8_0 && !lm_head;
+  if (reuse && m_>=INKLING_EXPERT_PREFILL_BATCH && w.k%32==0 && !staged_projections_ &&
+      ctx_.xmx_bfloat16_supported() && ctx_.xmx_anv_accumulator_layout()) {
+    ZERO_CHECK(dense_xmx(std::move(name),x,w,y));
+    return &y;
+  }
   const auto* shader = lm_head ? "lm_head_q8" :
-      reuse ? (m_ >= INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_xmx" : "dense_prefill")
+      reuse ? (m_ >= INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_simd" : "dense_prefill")
             : "dense_proj";
   const bool batched_head = lm_head && m > 1;
   const auto prefill_tile = m_ >= INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
@@ -169,7 +174,7 @@ Result<std::array<const Buffer*,3>> ModelGpu::qkv(std::array<const Buffer*, 3> x
     return y;
   }
   const auto* shader = m_ > 1 ?
-      (m_ >= INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_xmx" : "dense_prefill")
+      (m_ >= INKLING_EXPERT_PREFILL_BATCH ? "dense_prefill_simd" : "dense_prefill")
       : "dense_proj";
   const auto prefill_tile = m_ >= INKLING_EXPERT_PREFILL_BATCH ? 4u : INKLING_DENSE_PREFILL_TILE;
   const auto groups_y = m_ > 1 ? groups(m_,prefill_tile) : 1u;
