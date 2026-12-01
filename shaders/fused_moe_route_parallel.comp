@@ -30,8 +30,7 @@ layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 layout(std430, binding = 11) coherent buffer Arrivals { uint arrivals[]; };
 
 shared float probabilities[EXPERTS];
-shared float scores[EXPERTS];
-shared uint selected[EXPERTS];
+shared uint score_words[EXPERTS];
 shared uint is_last;
 
 void main() {
@@ -84,7 +83,7 @@ void main() {
         const float logit = logits[token * EXPERTS + e];
         const float probability = moe_sigmoid(logit);
         probabilities[e] = probability;
-        scores[e] = probability + bias[e];
+        score_words[e] = floatBitsToUint(probability + bias[e]);
     }
     barrier();
     if (gl_SubgroupID != 0u) return;
@@ -94,13 +93,15 @@ void main() {
     const uint no_expert = 0xffffffffu;
     const float lowest = uintBitsToFloat(0xff800000u);
     uint used = 0u;
+    uint first = no_expert, previous = no_expert;
     float sum = 0.0;
     for (uint slot = 0u; slot < top; ++slot) {
         float best = lowest;
         uint candidate = no_expert;
         [[dont_unroll]] for (uint e = lane; e < EXPERTS; e += MOE_LANES) {
             if ((used & (1u << (e / MOE_LANES))) != 0u) continue;
-            float score = isnan(scores[e]) ? lowest : scores[e];
+            float value = uintBitsToFloat(score_words[e]);
+            float score = isnan(value) ? lowest : value;
             if (candidate == no_expert || score > best) {
                 best = score;
                 candidate = e;
@@ -110,18 +111,23 @@ void main() {
         uint expert = subgroupMin(best == peak ? candidate : no_expert);
         if (expert % MOE_LANES == lane) used |= 1u << (expert / MOE_LANES);
         if (lane == 0u) {
-            selected[slot] = expert;
+            // A selected score is never scanned again. Reuse its word as a
+            // link to the next selected expert; only lane zero traverses it.
+            if (slot == 0u) first = expert;
+            else score_words[previous] = expert;
+            previous = expert;
             sum += probabilities[expert];
         }
     }
     if (lane == 0u) {
         float denominator = max(sum, 6.103515625e-5);
         bool invalid = false;
+        uint expert = first;
         for (uint slot = 0u; slot < top; ++slot) {
-            uint expert = selected[slot];
             float weight = (probabilities[expert] / denominator) * route_scale;
             invalid = invalid || isnan(weight) || isinf(weight);
             routes[route_base + slot] = MoeRoute(expert, weight);
+            if (slot+1u < top) expert = score_words[expert];
         }
         // Binding 3 aliases read-only bias when disabled; the specialization
         // must eliminate every error-word access in that mode.

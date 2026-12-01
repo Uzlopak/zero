@@ -48,7 +48,7 @@ void matrices() {
   const uint32_t all_q8=8u|(8u<<5)|(8u<<10)|(8u<<15);
   d=projection("fused_attention_proj",{1,64,9,3,all_q8},{7,1,1});
   d.tensor_shape.auxiliary_rows={2,1,3};
-  expect(d,21*68+(4+6)*256,21*4);
+  expect(d,21*(68+256),21*4);
   d=projection("fused_attention_proj",{8,64,9,3,all_q8},{7,1,1});
   d.tensor_shape.auxiliary_rows={2,1,3};
   expect(d,21*68+5*21*256,5*21*4,{5,20});
@@ -73,6 +73,9 @@ void experts() {
   auto d=projection("inkling_moe_gate",{8,128,64,4,INKLING_MOE_Q8_FORMAT},{8,16,1});
   d.tensor_shape.moe_top_k=2;d.tensor_shape.moe_experts=4;
   expect(d,6*(2*64*136+64*128*4),6*64*4,{3,20});
+  d.shader="inkling_moe_gate_virtual16";
+  expect(d,6*(2*64*136+64*128*4),6*64*4,{3,20});
+  d.shader="inkling_moe_gate";
   d.specialization[4]=INKLING_MOE_PACKED;
   expect(d,6*(2*64*72+64*128*4),6*64*4,{3,20});
   d.shader="inkling_moe_down";d.grid[0]=16;
@@ -83,6 +86,9 @@ void experts() {
   expect(d,2*(128*36+128*64*4)+128*(3+1)*4,2*128*4,{1,0});
   d.specialization[3]=1;
   expect(d,2*(128*36+128*64*4),128*4,{1,20});
+  d.shader="inkling_moe_down_output_virtual16";
+  expect(d,2*(128*36+128*64*4),128*4,{1,20});
+  d.shader="inkling_moe_down_output";
   d.indirect_buffer=1;
   test_require(!test_value(modeled_tensor_traffic(d)),"unknown indirect routing produced traffic");
   d.indirect_buffer=0; d.buffers[5].bytes=4;

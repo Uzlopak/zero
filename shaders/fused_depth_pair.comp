@@ -52,8 +52,10 @@ layout(std430,binding=15) readonly buffer Step { uvec4 step; };
 
 shared float inverse[SOURCES], score[SOURCES], probability[SOURCES];
 
-// Uniform across a workgroup: the whole group works on one bank.
-bool message_group() { return gl_WorkGroupID.y != 0u; }
+// Inline each whole-bank path with a literal selector. This keeps descriptor
+// addresses from the other bank out of the active source/projection loops.
+bool message_bank;
+bool message_group() { return message_bank; }
 uint source_count() { return message_group() ? MESSAGE_SOURCES : ATTENTION_SOURCES; }
 
 float source(uint s, uint i) {
@@ -115,7 +117,8 @@ float source_projection(uint s, uint row, float inv) {
     return subgroupAdd(sum);
 }
 
-void main() {
+void process(bool message) {
+    message_bank = message;
     uint token = gl_WorkGroupID.x, group = gl_WorkGroupID.y;
     // Uniform before any WG barrier; this kernel has no ring/cursor side effects.
     if (token >= M || token >= step.y || group > MESSAGE_QUERIES) return;
@@ -158,4 +161,9 @@ void main() {
         if (message_group()) message_out[base+i] = mixed;
         else attention_out[base+i] = mixed;
     }
+}
+void main() {
+    // Both branches are workgroup uniform, including all barriers in process().
+    if (gl_WorkGroupID.y == 0u) process(false);
+    else process(true);
 }

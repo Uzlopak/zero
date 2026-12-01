@@ -159,6 +159,7 @@ if(GLSLC)
   add_dependencies(shaders moe_phase_shaders)
   foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down loop_down_grouped shortconv_gqa block_ops inkling_greedy
                           inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
+                          inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
                           fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm
                           fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj loop_down_qkv
@@ -439,6 +440,13 @@ if(TARGET shaders)
 endif()
 add_test(NAME shader_grf COMMAND shader_grf_test)
 set_tests_properties(shader_grf PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+add_executable(decode_resources_test src/decode_resources_test.cpp)
+target_link_libraries(decode_resources_test PRIVATE zero_core)
+if(TARGET shaders)
+  add_dependencies(decode_resources_test shaders)
+endif()
+add_test(NAME decode_resources COMMAND decode_resources_test)
+set_tests_properties(decode_resources PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_executable(inference_bench_test src/inference_bench_test.cpp)
 target_link_libraries(inference_bench_test PRIVATE zero_core)
 add_test(NAME inference_bench COMMAND inference_bench_test)

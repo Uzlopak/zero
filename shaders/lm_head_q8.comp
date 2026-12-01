@@ -18,6 +18,7 @@ layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint OP = 0u;
 // Binding 0 holds FP32 bit patterns for logits or uint token IDs for embedding.
 layout(std430, binding = 0) readonly restrict buffer Input { uvec4 input_words[]; };
 layout(std430, binding = 1) readonly restrict buffer Payload { uvec4 payload[]; };
+layout(std430, binding = 1) readonly restrict buffer PayloadWords { uint payload_words[]; };
 layout(std430, binding = 2) readonly restrict buffer Scales { uint scales[]; };
 layout(std430, binding = 3) writeonly restrict buffer Output { float output_values[]; };
 // cap bits, visible vocabulary, partial stride, reserved; all are per-head constants.
@@ -90,12 +91,20 @@ void write_logits(uint token) {
     [[dont_unroll]] for (uint panel = lane; panel < PANELS_PER_ROW; panel += SUBGROUP_SIZE) {
         uint x = token * (K / 4u) + panel * 4u;
         uint block = block_base + panel / 2u;
-        uvec4 q = payload[payload_base + panel];
+        uint index=payload_base+panel;
+        // Match the old contracted q8_dot_panel: word 1, then words 0/2/3.
+        // Rolling the extensions bounds the live input/decoded-weight set.
+        float partial=q8_dot_word(payload_words[index*4u+1u],uintBitsToFloat(input_words[x+1u]));
+        [[dont_unroll]] for (uint j=0u;j<3u;++j) {
+            uint word=j==0u?0u:j+1u;
+            uint bits=payload_words[index*4u+word];
+            vec4 value=uintBitsToFloat(input_words[x+word]);
+            partial=fma(float(q8_word_value(bits,3u)),value.w,partial);
+            partial=fma(float(q8_word_value(bits,2u)),value.z,partial);
+            partial=fma(float(q8_word_value(bits,1u)),value.y,partial);
+            partial=fma(float(q8_word_value(bits,0u)),value.x,partial);
+        }
         float scale = q8_block_scale(scales[block / 2u], block);
-        float partial = q8_dot_panel(q, uintBitsToFloat(input_words[x]),
-                                     uintBitsToFloat(input_words[x + 1u]),
-                                     uintBitsToFloat(input_words[x + 2u]),
-                                     uintBitsToFloat(input_words[x + 3u]));
         sum = fma(scale, partial, sum);
     }
 

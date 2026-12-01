@@ -9,7 +9,7 @@ Result<std::optional<ModeledTraffic>> attention(const RecordedDispatch& d,Traffi
   const std::array<uint32_t,6> rows{q,kv,kv,aux[0],aux[1],aux[2]};
   const std::array<uint32_t,6> type{format&31u,format&31u,format&31u,
       (format>>5)&31u,(format>>10)&31u,(format>>15)&31u};
-  Model model{d,{0,0,"algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and QKV SLM reuse; excludes scalar metadata"}};
+  Model model{d,{0,0,"algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and direct M1 QKV reads per output row; excludes scalar metadata"}};
   uint64_t grid=0,aux_payload=0,aux_scales=0;
   const uint64_t active=std::min(m,context.active_tokens.value_or(m));
   for(uint32_t role=0;role<6;++role) {
@@ -25,7 +25,7 @@ Result<std::optional<ModeledTraffic>> attention(const RecordedDispatch& d,Traffi
     if(computed>m) return failure("attention token tile exceeds padded input shape");
     grid+=groups(rows[role],staged?INKLING_Q8_STAGED_ROWS:8)*groups(m,tile);
     ZERO_CHECK(model.projection(k,rows[role],type[role],copies,computed,active,
-        staged?4:role<3 && type[role]==8 && m==1?8:1));
+        staged?4:1));
     ZERO_CHECK(model.require(role==1?1u:role==2?2u:0u,{m,k,4}));
     ZERO_CHECK(model.require(role<3?7+role:8+role,{m,rows[role],4}));
     if(role>=3) {

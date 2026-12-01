@@ -34,12 +34,12 @@ vec4 weight(uint role, uint i) {
     if (role == 1u) return down_k[i];
     return down_v[i];
 }
-void main() {
+void process(uint role) {
     const uint group = gl_WorkGroupID.x, token = gl_WorkGroupID.y;
     // Uniform guard precedes every subgroup operation. No Step mask: the old
     // projection computes all M rows, including padded/inactive token rows.
     if (RANK == 0u || group >= INKLING_LOOP_QKV_BRANCHES*RANK || token >= M) return;
-    const uint role = group/RANK, row = group%RANK;
+    const uint row = group%RANK;
     const uint quads = H/4u, lane = gl_SubgroupInvocationID;
     vec2 current_sum = vec2(0.0);
     vec2 message_sum = vec2(0.0);
@@ -64,4 +64,13 @@ void main() {
         else if (role == 1u) output_k[index] = value;
         else output_v[index] = value;
     }
+}
+void main() {
+    // Specializing the whole role path shortens descriptor/address lifetimes.
+    // Guard before division even for an invalid zero-rank specialization.
+    if (RANK == 0u) return;
+    uint role = gl_WorkGroupID.x/RANK;
+    if (role == 0u) process(0u);
+    else if (role == 1u) process(1u);
+    else process(2u);
 }

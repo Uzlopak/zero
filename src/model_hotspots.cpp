@@ -38,7 +38,7 @@ Result<Attribution> attribute(std::span<const Interval> spans, double total_ms) 
 }
 
 std::string row_label(const RecordedDispatch& d) {
-  const bool bank = d.shader == "inkling_moe_gate" || d.shader == "inkling_moe_down";
+  const bool bank = d.shader == "inkling_moe_gate" || d.shader == "inkling_moe_gate_virtual16" || d.shader == "inkling_moe_down";
   return bank && d.indirect_buffer ? d.name + " [indirect rows]" : d.name;
 }
 
@@ -77,11 +77,12 @@ Result<uint64_t> traffic_bytes(const DispatchGraph& graph, uint32_t index, uint6
   if (d.scope >= graph.scopes.size()) return failure("unknown dispatch scope");
   const bool xmx = d.name == "xmx gate and up" || d.name == "xmx down";
   const bool bank = d.shader == "inkling_moe_gate" || d.shader == "inkling_moe_down" ||
-                    d.shader == "inkling_moe_down_output";
+                    d.shader == "inkling_moe_down_output" || d.shader == "inkling_moe_gate_virtual16" ||
+                    d.shader == "inkling_moe_down_output_virtual16";
   // Indirect row launches of a batched XMX graph: Gate/Up computes its listed
   // rows, while the Down fallback launches no groups in normal use.
   const bool indirect_rows = bank && d.indirect_buffer;
-  if (indirect_rows && d.shader != "inkling_moe_gate") return uint64_t{0};
+  if (indirect_rows && d.shader != "inkling_moe_gate" && d.shader != "inkling_moe_gate_virtual16") return uint64_t{0};
   const auto block = graph.scopes[d.scope].block;
   const uint64_t m = t.batch, frames = uint64_t(t.taps) + INKLING_EXPERT_PREFILL_BATCH - 1;
   uint64_t embedding_rows = 0;
@@ -103,7 +104,8 @@ Result<uint64_t> traffic_bytes(const DispatchGraph& graph, uint32_t index, uint6
     }
     const bool ring = (d.shader == "fused_qkv_post" && (b == 4 || b == 5)) ||
         (d.shader == "fused_attention_boundary" && b == 13) ||
-        (d.shader == "inkling_moe_down_output" && b == 12) || (d.shader == "fused_moe_output" && b == 4);
+        ((d.shader == "inkling_moe_down_output" || d.shader == "inkling_moe_down_output_virtual16") && b == 12) ||
+        (d.shader == "fused_moe_output" && b == 4);
     if (ring) return std::optional<uint64_t>{use.bytes / frames * (t.taps - 1 + m)};
     if (embedding_rows && (b == 1 || b == 2)) return std::optional<uint64_t>{use.bytes / embedding_rows * m};
     return std::optional<uint64_t>{};

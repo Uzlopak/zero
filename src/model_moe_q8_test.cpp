@@ -41,6 +41,7 @@ int main() {
   auto routes=test_value(kernel_upload<ModelMoeRoute>(ctx,std::array{ModelMoeRoute{0,0.4f},ModelMoeRoute{1,0.6f}}));
   auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u}));
   auto raw_gate=test_value(kernel_buffer(ctx,top*intermediate*4)), tiled_gate=test_value(kernel_buffer(ctx,top*intermediate*4));
+  auto virtual_gate=test_value(kernel_buffer(ctx,top*intermediate*4));
   auto raw_down=test_value(kernel_buffer(ctx,top*h*4)), tiled_down=test_value(kernel_buffer(ctx,top*h*4));
   auto batch=test_value(KernelBatch::create(ctx));
   for (bool tiled : {false,true}) {
@@ -52,12 +53,17 @@ int main() {
         {{1,tiled?down.tiles:down.rows},{5,tiled?tiled_down:raw_down,true},{6,handoff},
          {9,routes},{10,step},{11,scales}}));
   }
+  const PipelineSpec virtual_spec{1,h,intermediate,2,uint32_t(INKLING_MOE_Q8_FORMAT)|INKLING_MOE_PACKED};
+  test_ok(batch.add("virtual SIMD16 gate","inkling_moe_gate_virtual16",virtual_spec,{intermediate/8,top,1},
+      {{0,x},{1,gate.tiles},{6,virtual_gate,true},{8,params},{9,routes},{10,scales},{11,step}}));
   test_ok(batch.prepare());
   for (uint32_t pattern : {0u,1u}) {
     for (uint32_t i=0;i<h;++i) x.data<float>()[i]=float(int((i*37+pattern*11)%97)-48)/127.f;
     test_ok(batch.run());
     test_require(std::memcmp(raw_gate.mapped(),tiled_gate.mapped(),raw_gate.size())==0,
                  "lossless Q8 storage changed exact SIMD16 Gate/Up arithmetic");
+    test_require(std::memcmp(raw_gate.mapped(),virtual_gate.mapped(),raw_gate.size())==0,
+                 "physical SIMD8 changed the virtual SIMD16 Gate/Up tree");
     test_require(std::memcmp(raw_down.mapped(),tiled_down.mapped(),raw_down.size())==0,
                  "lossless Q8 storage changed exact SIMD16 Down arithmetic");
   }

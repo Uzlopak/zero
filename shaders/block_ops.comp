@@ -21,8 +21,10 @@ layout(std430, binding = 6) readonly buffer DepthInput4 { float depth_input4[]; 
 // Shared model step: position, active rows, padded token IDs, and NoPE scales.
 layout(std430, binding = 10) readonly buffer Step { uvec4 step; uvec4 ids[INKLING_STEP_QUADS]; vec4 tau[INKLING_STEP_QUADS]; };
 
-shared float partial[8];
-shared float depth_weight[64];
+// Normalization and depth mixing are mutually exclusive specializations.
+shared float shared_values[OP == 4u ? 64u : 8u];
+#define partial shared_values
+#define depth_weight shared_values
 
 float row_value(uint row, uint column) {
     if (OP == 8u) {

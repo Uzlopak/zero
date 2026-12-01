@@ -32,7 +32,6 @@ const uint SIMD = 16u, VIRTUAL_SIZE = 128u, SUBGROUPS = VIRTUAL_SIZE/SIMD;
 const uint GROUPS = 8u, CHUNK = INKLING_GQA_CHUNK;
 const uint GROUP_HEADS = INKLING_GQA_GROUP_HEADS, HEAD_VECTORS = INKLING_GQA_HEAD_WIDTH/4u;
 const uint STRIDE = INKLING_GQA_PARTIAL_STRIDE;
-shared vec4 query_cache[GROUP_HEADS][HEAD_VECTORS];
 shared float coeff[GROUPS][GROUP_HEADS][CHUNK];
 uint row_at(uint distance, uint next_slot) {
     if (distance == 0u) return 0u;
@@ -59,7 +58,7 @@ void chunk_scores(uint chunk) {
             [[unroll]] for (uint d = 0u; d < HEAD_VECTORS; d += SIMD) {
                 vec4 key = distance > 0u ? ck4[base+d] : k4[base+d];
                 [[unroll]] for (uint h = 0u; h < GROUP_HEADS; ++h)
-                    score[h] += dot(key,query_cache[h][lane+d]);
+                    score[h] += dot(key,q4[(query+h)*HEAD_VECTORS+lane+d]);
             }
             score *= inversesqrt(float(INKLING_GQA_HEAD_WIDTH));
             if (distance < relative_extent) {
@@ -164,11 +163,6 @@ void main() {
     // Uniform abort precedes every barrier and all writes, including ring append.
     if (BATCH_M != 1u || WIDTH != 128u || HEADS != GROUP_HEADS*KV_HEADS ||
         kv >= KV_HEADS || active_count == 0u) return;
-    if (gl_LocalInvocationIndex < GROUP_HEADS*HEAD_VECTORS) {
-        uint i = gl_LocalInvocationIndex;
-        query_cache[i/HEAD_VECTORS][i%HEAD_VECTORS] = q4[kv*GROUP_HEADS*HEAD_VECTORS+i];
-    }
-    barrier();
     uint chunks = (key_count()+CHUNK-1u)/CHUNK;
     [[dont_unroll]] for (uint batch = 0u; batch < chunks; batch += GROUPS) {
         uint chunk = batch+gl_SubgroupID/SUBGROUPS;

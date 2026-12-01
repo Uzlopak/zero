@@ -4,7 +4,8 @@
 namespace zero::traffic_detail {
 Result<std::optional<ModeledTraffic>> moe(const RecordedDispatch& d,TrafficContext context) {
   const auto [m,h,i,e,format]=d.specialization;
-  const bool gate=d.shader=="inkling_moe_gate",output=d.shader=="inkling_moe_down_output";
+  const bool gate=d.shader=="inkling_moe_gate" || d.shader=="inkling_moe_gate_virtual16";
+  const bool output=d.shader=="inkling_moe_down_output" || d.shader=="inkling_moe_down_output_virtual16";
   if(!m || !h || !i || h%64 || i%64 || (format&INKLING_MOE_FALLBACK)) return std::optional<ModeledTraffic>{};
   const uint64_t top=d.tensor_shape.moe_top_k?d.tensor_shape.moe_top_k:output?0:d.grid[1]/m;
   const uint64_t experts=d.tensor_shape.moe_experts?d.tensor_shape.moe_experts:output?0:e;

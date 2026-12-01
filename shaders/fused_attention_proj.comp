@@ -66,11 +66,7 @@ const uint PREFILL_RANGES =
     (((FORMAT>>15u) & 31u) == 8u ? ((FORMAT & (1u<<23u)) == 0u ? 1u : 0u) : 0u);
 const bool PREFILL = M > 1u ? PREFILL_RANGES != 0u : false;
 const bool WIDE_PREFILL = M >= 8u ? PREFILL : false;
-// Avoid short-circuit expressions directly in specialized array lengths:
-// this glslc otherwise emits a function-local OpPhi into OpTypeArray's length.
-const bool QKV_CACHE = M == 1u ? (FORMAT & 31u) == 8u : false;
-shared vec4 qkv_input[QKV_CACHE ? K/4u : 1u];
-// Each range owns its workgroup. Legacy staged weights share this allocation;
+// Each range owns its workgroup. Only legacy staged weights need this allocation;
 // register-tiled prefill needs no SLM tile or workgroup barrier.
 shared uint projection_slm[STAGED ? 16u*PANELS+2u*BLOCKS : 1u];
 
@@ -142,9 +138,18 @@ void project_dense(uint role, uint type, uint group, uint token) {
             uint x = token*(K/4u)+p*4u;
             // M1 Q8 dense ranges are auxiliaries: QKV uses project_qkv.
             // Direct Q/aux loads avoid keeping alternate descriptor paths live;
-            // q8_dot_panel and the scaled FMA retain dense_proj's exact order.
-            uvec4 packed = aux8[meta[role*8u+2u]/4u+index];
-            float product = q8_dot_panel(packed,xq[x],xq[x+1u],xq[x+2u],xq[x+3u]);
+            // Preserve the original contracted q8_dot_panel order: initialize
+            // from word 1, then extend the FMA chain with words 0, 2 and 3.
+            uint offset=meta[role*8u+2u]+4u*index;
+            float product=q8_dot_word(aux_words[offset+1u],xq[x+1u]);
+            [[dont_unroll]] for(uint j=0u;j<3u;++j) {
+                uint word=j==0u?0u:j+1u;
+                uint bits=aux_words[offset+word];vec4 v=xq[x+word];
+                product=fma(float(q8_word_value(bits,3u)),v.w,product);
+                product=fma(float(q8_word_value(bits,2u)),v.z,product);
+                product=fma(float(q8_word_value(bits,1u)),v.y,product);
+                product=fma(float(q8_word_value(bits,0u)),v.x,product);
+            }
             uint scale_bits = aux_scales[meta[role*8u+3u]+block/2u];
             sum = fma(product,q8_block_scale(scale_bits,block),sum);
         }
@@ -160,20 +165,18 @@ void project_dense(uint role, uint type, uint group, uint token) {
 }
 
 void project_qkv(uint role, uint group, uint token) {
-    if (token >= min(M,step.y)) return; // Uniform before the workgroup barrier.
-    for (uint i = gl_LocalInvocationID.x; i < K/4u; i += gl_WorkGroupSize.x)
-        qkv_input[i] = activation(role,token*(K/4u)+i);
-    barrier();
+    if (token >= min(M,step.y)) return;
+    // Direct activation reads avoid the old SIMD16 SLM lane stride of sixteen
+    // words. The FP32 inputs and per-word dot/add order remain unchanged.
     uint row = group*8u+gl_SubgroupID;
     if (row >= matrix_rows(role)) return;
     uint weight_row = weight_row_base(role)+row, lane = gl_SubgroupInvocationID;
     float sum = 0.0;
     [[dont_unroll]] for (uint p = lane; p < PANELS; p += LANES) {
         uint index = weight_row*PANELS+p, block = index/2u;
-        uvec4 packed = qkv8[index];
         float product = 0.0;
         [[dont_unroll]] for (uint w = 0u; w < 4u; ++w)
-            product += q8_dot_word(packed[w],qkv_input[p*4u+w]);
+            product += q8_dot_word(qkv_words[index*4u+w],activation(role,token*(K/4u)+p*4u+w));
         sum = fma(product,q8_block_scale(qkv_scales[block/2u],block),sum);
     }
     sum = subgroupAdd(sum);

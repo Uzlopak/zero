@@ -31,7 +31,8 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
       "inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
       "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down",
       "inkling_moe_prefill8_gate_pack", "inkling_moe_prefill8_down_pack",
-      "inkling_moe_prefill4_gate_pack", "inkling_moe_prefill4_down_pack"};
+      "inkling_moe_prefill4_gate_pack", "inkling_moe_prefill4_down_pack",
+      "inkling_moe_gate_virtual16", "inkling_moe_down_output_virtual16"};
   return std::ranges::find(narrow,module)!=std::end(narrow) ? 8 : kLegacySubgroupSize;
 }
 Status require_kernel_subgroup(const ComputeSubgroupSupport& support, uint32_t requested, bool full) {

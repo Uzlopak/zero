@@ -12,6 +12,7 @@ namespace zero {
 namespace {
 constexpr uint32_t kExpertLimit = 512;  // Eight lanes with a 64-bit selected mask per lane.
 constexpr uint32_t kProjectionRows = 8;
+static_assert(kProjectionRows == INKLING_MOE_VIRTUAL16_ROWS);
 constexpr uint32_t kReduceWidth = 128;
 constexpr uint32_t kMaxBatch = INKLING_MAX_PREFILL_BATCH;
 constexpr uint32_t kStepWords = INKLING_STEP_WORDS;
@@ -290,6 +291,9 @@ Status ModelMoeWeights::initialize(VkDeviceContext& ctx, ModelMoeSpec s, ModelMo
   q8_=inputs.q8;
   xmx_layout_ = ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout() &&
                 inputs.gate_up.size() <= max_range && inputs.down.size() <= max_range;
+  // Unsupported subgroup capabilities retain the existing SIMD16 path.
+  const auto narrow = require_kernel_subgroup(ctx.subgroup_support(),8,true);
+  virtual16_q8_ = q8_ && xmx_layout_ && narrow.has_value();
   ZERO_CHECK(gate_up_.upload(ctx, inputs.gate_up, s.hidden, size_t(s.intermediate) * 2, s.experts,
                   inputs.q8, xmx_layout_, true,inputs.repack));
   ZERO_CHECK(down_.upload(ctx, inputs.down, s.intermediate, s.hidden, s.experts, inputs.q8, xmx_layout_, false,inputs.repack));
@@ -418,8 +422,9 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   // inline. Only the legacy paths need separate scalar projection dispatches.
   const uint32_t fallback = xmx ? uint32_t(INKLING_MOE_FALLBACK) : 0u;
   pipeline.weight_format = gate_up_.specialization | fallback;
+  const char* gate_shader = rows==1 && virtual16_q8_ ? "inkling_moe_gate_virtual16" : "inkling_moe_gate";
   if (!fused)
-    ZERO_CHECK(batch.add("moe_gate_up", "inkling_moe_gate", pipeline, {groups(s.intermediate,kProjectionRows),routes,1},
+    ZERO_CHECK(batch.add("moe_gate_up", gate_shader, pipeline, {groups(s.intermediate,kProjectionRows),routes,1},
             {{0,input},{1,gate_up_.binding(0)},{2,gate_up_.binding(1)},
              {3,gate_up_.binding(2)},{4,gate_up_.binding(3)},{6,scratch.workspace_->gate_output,true},
              {7,gate_fallback},{8,params_},{9,scratch.routes_},{10,gate_scale_},{11,active}},
@@ -461,15 +466,16 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
     // no other workgroup produces or reads this column's reduction/state.
     pipeline.experts = epilogue ? epilogue->tap_count |
         (epilogue->ring_frames << INKLING_DOWN_EPILOGUE_SHIFT) : 1u;
+    const char* down_shader = virtual16_q8_ ? "inkling_moe_down_output_virtual16" : "inkling_moe_down_output";
     if (epilogue)
-      ZERO_CHECK(batch.add("moe_down_reduce_post_residual", "inkling_moe_down_output", pipeline,
+      ZERO_CHECK(batch.add("moe_down_reduce_post_residual", down_shader, pipeline,
           {groups(s.hidden,kProjectionRows),1,1},
           {{1,down_.binding(0)},{2,down_.binding(1)},{3,down_.binding(2)},{4,down_.binding(3)},
            {5,output,true},{6,scratch.workspace_->gate_output},{9,scratch.routes_},{10,*step},{11,down_scale_},
            {12,*epilogue->state,true},{13,*epilogue->residual},{14,*epilogue->taps}},
           down_.expert_bytes * routes,nullptr,0,{.moe_top_k=s.top,.moe_experts=s.experts}));
     else
-      ZERO_CHECK(batch.add("moe_down_reduce", "inkling_moe_down_output", pipeline,
+      ZERO_CHECK(batch.add("moe_down_reduce", down_shader, pipeline,
           {groups(s.hidden,kProjectionRows),1,1},
           {{1,down_.binding(0)},{2,down_.binding(1)},{3,down_.binding(2)},{4,down_.binding(3)},
            {5,output,true},{6,scratch.workspace_->gate_output},{9,scratch.routes_},{10,active},{11,down_scale_}},

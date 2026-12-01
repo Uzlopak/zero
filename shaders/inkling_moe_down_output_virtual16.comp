@@ -1,0 +1,88 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+#define INKLING_MOE_PROJECTION
+#include "inkling_moe.glsl"
+
+layout(local_size_x=INKLING_MOE_VIRTUAL16_LOCAL_SIZE) in;
+// The host uses the same SpecIds from src/specialization_ids.hpp. This M=1
+// output owner encodes tap count/ring frames in the unused expert-count field.
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint HIDDEN=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE=1152u;
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint EPILOGUE=1u;
+const uint TAPS=EPILOGUE & INKLING_DOWN_EPILOGUE_MASK;
+const uint FRAMES=EPILOGUE >> INKLING_DOWN_EPILOGUE_SHIFT;
+layout(std430,binding=5) writeonly buffer Output { float output_value[]; };
+layout(std430,binding=6) readonly buffer Handoff { vec4 handoff[]; };
+layout(std430,binding=9) readonly buffer Routing { MoeRoute routes[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+layout(std430,binding=11) readonly buffer ExpertScale { float down_scale[]; };
+layout(std430,binding=12) buffer History { float history[]; };
+layout(std430,binding=13) readonly buffer Residual { float residual[]; };
+layout(std430,binding=14) readonly buffer ConvTaps { float weights[]; };
+float direct_row(uint slot,uint row) {
+    uint expert=routes[slot].expert;
+    uint shard=EXPERTS_PER_SHARD!=0u?expert/EXPERTS_PER_SHARD:0u;
+    uint local_expert=EXPERTS_PER_SHARD!=0u?expert%EXPERTS_PER_SHARD:expert;
+    uint weight_row=(local_expert*HIDDEN+row)*(K64_WORDS*(INTERMEDIATE/64u));
+    uint tile=(local_expert*(HIDDEN/8u)+row/8u)*(INTERMEDIATE/64u);
+    uint x_base=slot*(INTERMEDIATE/4u), lane=gl_SubgroupInvocationID;
+    float partial=0.0;
+    float upper=0.0;
+    [[dont_unroll]] for (uint base=0u;base<INTERMEDIATE/8u;base+=MOE_LANES) {
+        uint panel=base+lane;
+        uint quad=x_base+moe_input_quad(panel);
+        vec4 front=handoff[quad], back=handoff[quad+INPUT_QUAD_DISTANCE];
+        vec2 v=PACKED?packed_dot(shard,tile,row&7u,panel,front,back)
+                     :moe_dot_panel(shard,weight_row,panel,front,back);
+        partial=fma(v.x,v.y,partial);
+        panel+=INKLING_MOE_VIRTUAL16_LANES;
+        if (INTERMEDIATE%128u==0u || panel<INTERMEDIATE/8u) {
+            quad=x_base+moe_input_quad(panel);
+            front=handoff[quad];back=handoff[quad+INPUT_QUAD_DISTANCE];
+            v=PACKED?packed_dot(shard,tile,row&7u,panel,front,back)
+                    :moe_dot_panel(shard,weight_row,panel,front,back);
+            upper=fma(v.x,v.y,upper);
+        }
+    }
+    // On the target ISA, SIMD16 adds the two consecutive eight-lane trees.
+    // Keep each virtual lane's K stride at 16; combine only after both trees.
+    precise float low_sum=subgroupAdd(partial);
+    precise float high_sum=subgroupAdd(upper);
+    return low_sum+high_sum;
+}
+void main() {
+    // Hidden is a multiple of64, hence every live workgroup owns all8 rows.
+    // Whole-workgroup guards precede all subgroup operations and barriers.
+    if (M!=1u || gl_WorkGroupID.x*8u>=HIDDEN) return;
+    if (FRAMES!=0u && step.y==0u) return;
+    uint row=gl_WorkGroupID.x*8u+gl_SubgroupID;
+    uint lane=gl_SubgroupInvocationID;
+    precise float total=0.0;
+    [[dont_unroll]] for (uint slot=0u;slot<uint(routes.length());++slot) {
+        float projected=direct_row(slot,row);
+        if (lane==0u) {
+            precise float partial=(projected*down_scale[routes[slot].expert])*routes[slot].weight;
+            total+=partial;
+        }
+    }
+    if (lane!=0u) return;
+    if (FRAMES!=0u) {
+        float sum=0.0;
+        [[dont_unroll]] for (uint tap=0u;tap<TAPS;++tap) {
+            uint lag=TAPS-1u-tap;
+            float v=lag==0u?total:lag>step.x?0.0:history[((step.x-lag)%FRAMES)*HIDDEN+row];
+            sum=fma(v,weights[row*TAPS+tap],sum);
+        }
+        precise float conv=(total+sum)*inversesqrt(float(TAPS+1u));
+        precise float result=conv+residual[row];
+        output_value[row]=result;
+        // Other workgroups own different channels, so no consumer can observe
+        // this channel's overwrite. No grid publication or atomic is required.
+        history[(step.x%FRAMES)*HIDDEN+row]=total;
+    } else output_value[row]=total;
+}

@@ -940,7 +940,9 @@ bool run_model_runner_tests() {
   const auto& recorded = (*test_value(expert_prefill.recorded_graph()));
   for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "inkling_moe_down_output",
                              "fused_attention_proj", "loop_down_qkv"})
-    if (std::ranges::none_of(recorded.dispatches,[&](const auto& d) { return d.shader == shader; }))
+    if (std::ranges::none_of(recorded.dispatches,[&](const auto& d) {
+          return d.shader == shader || (std::string_view(shader)=="inkling_moe_down_output" &&
+              d.shader=="inkling_moe_down_output_virtual16"); }))
       test_require(false, "Model graph bypassed fused shader " + std::string(shader));
   if (std::ranges::any_of(recorded.dispatches,[](const auto& d) {
         return d.name == "depth_sources" || d.name == "depth_scores" || d.name == "moe_reduce" ||
@@ -952,11 +954,16 @@ bool run_model_runner_tests() {
       }) != slots)
     test_require(false, "Horizontal attention fusion must cover every logical block");
   if (std::ranges::count_if(recorded.dispatches,[](const auto& d) {
-        return d.shader == "inkling_moe_down_output";
+        return d.shader == "inkling_moe_down_output" || d.shader=="inkling_moe_down_output_virtual16";
       }) != slots || std::ranges::count_if(recorded.dispatches,[](const auto& d) {
         return d.shader == "embedding_norm";
       }) != 1)
     test_require(false, "Decode graph bypassed output-owner or embedding fusion");
+  for (const auto& d : recorded.dispatches)
+    if (d.shader=="inkling_moe_gate_virtual16" || d.shader=="inkling_moe_down_output_virtual16")
+      test_require(d.subgroup==8 && d.workgroup==std::array{64u,1u,1u} && d.specialization[0]==1 &&
+          (d.specialization[4]&INKLING_MOE_Q8_FORMAT) && d.registers<=45,
+          "virtual SIMD16 decode lost its physical SIMD8/resource contract");
   // Each looped block after the first pass launches its attention and message
   // mixes together, so no separate four-query message mix remains.
   constexpr auto looped = (passes - 1) * (loop_end - loop_start);

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <optional>
 
 namespace zero {
 namespace {
@@ -40,7 +41,8 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
       for (uint32_t i=0;i<32;++i) p[4+i]=uint8_t(b*31+i*17);
     }
   }
-  if (q8) for (size_t b=0;b<raw.size();b+=68) {
+  if (q8 && packed) pack_xmx_q8(raw,uploaded.data(),h,k/64,experts,false);
+  else if (q8) for (size_t b=0;b<raw.size();b+=68) {
     std::memcpy(uploaded.data()+b,raw.data()+b,2);
     std::memcpy(uploaded.data()+b+2,raw.data()+b+34,2);
     std::memcpy(uploaded.data()+b+4,raw.data()+b+2,32);
@@ -68,7 +70,8 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
   auto out=test_value(kernel_buffer(ctx,(h+guards)*4)), expected=test_value(kernel_buffer(ctx,(h+guards)*4));
   auto partials=test_value(kernel_buffer(ctx,size_t(top)*h*4));
   auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u}));
-  const uint32_t format=(q8?0x80000000u:packed?INKLING_MOE_PACKED:0u)|(sharded?shard_experts:0u);
+  const uint32_t format=(q8?uint32_t(INKLING_MOE_Q8_FORMAT):0u)|
+      (packed?uint32_t(INKLING_MOE_PACKED):0u)|(sharded?shard_experts:0u);
   const auto binding=[&](uint32_t i)->const Buffer& { return weights[i].handle()?weights[i]:weights[0]; };
   auto old = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx));
   test_ok(old.add("old down","inkling_moe_down",{1,h,k,experts,format},{h/8,top,1},
@@ -82,6 +85,17 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
   test_ok(candidate.add("fused down output","inkling_moe_down_output",{1,h,k,shape,format},{h/8+1,1,1},
       {{1,binding(0)},{2,binding(1)},{3,binding(2)},{4,binding(3)},
        {5,out,true},{6,xb},{9,rb},{10,step},{11,sb},{12,state,true},{13,res},{14,cb}}));
+  std::optional<KernelBatch> virtual_batch;
+  Buffer virtual_state,virtual_out;
+  if (q8 && packed) {
+    virtual_state=test_value(kernel_upload<float>(ctx,initial));
+    virtual_out=test_value(kernel_buffer(ctx,(h+guards)*4));
+    virtual_batch.emplace(test_value(KernelBatch::create(ctx)));
+    test_ok(virtual_batch->add("virtual SIMD16 down","inkling_moe_down_output_virtual16",
+        {1,h,k,shape,format},{h/8+1,1,1},
+        {{1,binding(0)},{2,binding(1)},{3,binding(2)},{4,binding(3)},
+         {5,virtual_out,true},{6,xb},{9,rb},{10,step},{11,sb},{12,virtual_state,true},{13,res},{14,cb}}));
+  }
   const auto& d=candidate.measurements().front().diagnostics;
   if (d.registers>64 || d.spills || d.fills || d.slm_bytes>32768)
     test_require(false, "fused down output exceeded register/spill/SLM gate");
@@ -99,6 +113,13 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
     std::fill_n(expected.data<float>(),h+guards,canary);
     const std::vector<float> prior(state.data<float>(),state.data<float>()+frames*h);
     test_ok(old.run()); test_ok(candidate.run());
+    if (virtual_batch) {
+      std::fill_n(virtual_out.data<float>(),h+guards,canary);
+      test_ok(virtual_batch->run());
+      test_require(!std::memcmp(virtual_out.mapped(),expected.mapped(),expected.size()) &&
+                   !std::memcmp(virtual_state.mapped(),old_state.mapped(),old_state.size()),
+                   "physical SIMD8 changed virtual SIMD16 Down output/ring bits");
+    }
     if (std::memcmp(out.mapped(),expected.mapped(),out.size()) ||
         std::memcmp(state.mapped(),old_state.mapped(),state.size()))
       test_require(false, "Down owner changed old output/state bits H="+std::to_string(h)+
@@ -126,6 +147,15 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
       if (out.data<float>()[c]!=canary) test_require(false, "Empty Down epilogue wrote output");
     if (std::memcmp(state.mapped(),prior.data(),state.size()))
       test_require(false, "Empty Down epilogue changed history");
+    if (virtual_batch) {
+      std::fill_n(virtual_out.data<float>(),h+guards,canary);
+      const std::vector<uint32_t> before(virtual_state.data<uint32_t>(),
+          virtual_state.data<uint32_t>()+virtual_state.size()/4);
+      test_ok(virtual_batch->run());
+      test_require(!std::memcmp(virtual_out.mapped(),out.mapped(),out.size()) &&
+                   !std::memcmp(virtual_state.mapped(),before.data(),virtual_state.size()),
+                   "empty virtual SIMD16 Down changed output/history");
+    }
   }
   return d.registers;
 }
@@ -139,6 +169,8 @@ bool run_fused_moe_down_tests() {
                                        mode==2||mode==3||mode==5,epi));
   for (uint32_t k : {3584u,3648u})
     registers=std::max(registers,check(ctx,64,k,3,false,true,false,true));
+  for (bool epilogue : {false,true}) for (bool sharded : {false,true})
+    registers=std::max(registers,check(ctx,192,192,3,true,true,sharded,epilogue));
   registers=std::max(registers,check(ctx,2304,1152,8,false,true,false,true));
   std::cout<<"PASS fused Down owner: exact old bits/state, independent CPU, raw/packed/sharded NVFP4/Q8, ring rewind; max GRFs="<<registers<<'\n';
   return true;

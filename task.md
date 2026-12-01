@@ -2873,3 +2873,211 @@ The user authorizes committing this accepted batch before investigating the
 other kernels in the old decode-resource table. Use this checkpoint as the
 next baseline; the staged `mermaid/decode.mmd` is unrelated. Native assembly
 edits are authorized if needed, subject to the controls in `vulkan-asm.md`.
+
+## Systematic resource sweep of the remaining decode kernels
+
+The user requests the same GRF/SLM/send/cycle investigation for the remaining
+kernels in their old decode table, and permits hand-written assembly if needed.
+Use the accepted `353d9e1` checkpoint as the frozen baseline. Work in the
+isolated `perf/kernel-resources` worktree, excluding the source workspace's
+staged `mermaid/decode.mmd`. Refresh exact production specializations and costs
+before drawing conclusions from the old table. Evidence belongs under
+`/home/aras/workspace/zero/build/kernel-sweep/`.
+
+Prioritize `inkling_moe_gate`, `inkling_moe_down_output`,
+`fused_attention_proj`, `fused_gqa_decode` and `lm_head_q8`: the old table
+attributes approximately 74% of GPU time to these five. Also inspect M1
+`fused_qkv_post`, `loop_down_qkv`, `loop_down_grouped`, `fused_depth_pair`,
+`fused_attention_boundary`, `fused_moe_route_parallel`, `fused_depth`,
+`inkling_greedy`, `embedding_norm` and `block_ops`. The already accepted dense,
+loop-norm and batched-QKV paths are controls. Do not force a change to every
+shader when a lower-resource variant is slower or fails exact parity.
+
+Write meaningful colocated regression/resource tests before implementation.
+Keep the production Result/Status, specialization-ID and host/shader contracts.
+Preserve SIMD mapping, FP32 operation order, rings, inactive guards and replay.
+Require zero spills/fills and retain the <=64-live-GRF hard gate; <=45 is a
+fusion-inspection target, not a reason to accept slower code. Resource/counter
+diagnostics and profiles stay separate from uninstrumented timing. Benchmark
+fixed fixtures through production recording/submission/readback with balanced
+arm order. Keep regressions and ties visible. Check full QA200/stress570 visible
+logits and greedy IDs against the frozen baseline, then matched uninstrumented
+model runs. Run configure/build/full serial CTest gates before each accepted
+implementation checkpoint. Keep GPU runs serial, retain the 4-GiB memory guard
+and 180-second host limit, and stop after real device loss.
+
+For native assembly follow `vulkan-asm.md`: freeze exact instantiations and
+metadata, execute unedited round-trip controls, prove the intended overrides
+loaded, and compare complete outputs/state before timing. Do not weaken the
+production diagnostics gate to admit unavailable override statistics. Prefer
+expressing an accepted scheduling/lifetime change in maintained GLSL, or keep
+an ISA trial explicitly diagnostic when its production contract is incomplete.
+
+### Working evidence and selected candidates
+
+The refreshed QA200 fixed-context M1 capture uses one excluded warmup and five
+retained instrumented samples, with byte-identical replay. It reports 87.140 ms
+GPU pass time. Gate/Up is 22.53%, attention projections 19.78%, Down 16.92%,
+head 8.40% and GQA 4.15%. Greedy is 12 live GRFs, not the old table's <=57 bound.
+The real dense output projection is K3072/N2304; the first milestone's native
+K13824 fixture was wider. Real-model parity/timing already exercised K3072;
+its explicit compiler gate is now included too. Frozen helper/binary hashes
+bind the first milestone's saved parity reference to this baseline.
+
+Selected GLSL/host changes (final performance acceptance is recorded below):
+
+- M1 Q8 attention projections: bounded weight words and direct input reads,
+  GRF60->45, SLM9220->4, static sends62->47, byte-exact native outputs and a tie.
+- LM head: the same contracted word order, GRF57->43, byte-exact outputs and a tie.
+- Block RMS: mutually exclusive shared arrays overlap, SLM288->32, same ISA
+  instruction/send/cycle counts and a native timing tie.
+- GQA: direct query reads, SLM7680->6144 and static sends60->56, byte-exact
+  outputs/full state and native ties at contexts200/570/2048.
+- Packed Q8 M1 MoE Gate/Up and Down: physical SIMD8, original sixteen logical
+  K chains and exact eight-plus-eight reduction. Native ISA shows the old
+  SIMD16 prefix tree sums consecutive halves; two SIMD8 reductions followed
+  by one add reproduce it. Gate is GRF62->38 with a native tie; Down is
+  GRF64->35, SLM16->0 and 1.117x paired native speedup (Q1=1.105).
+  Descriptor/specialization ABI and grids stay fixed; workgroups use64 threads.
+  The ordinary SIMD16 kernels remain the NVFP4/capability fallback. Dedicated
+  policy, Q8 packed/sharded/ring parity and resource tests cover the new modules.
+
+The first integrated configure/build and all82 CTest gates passed in51.91 seconds.
+Combined QA200/stress570 parity passes: each prompt's600174 visible FP32 logits
+and three greedy IDs are byte-identical to the frozen checkpoint. Native comparison
+uses the immutable baseline, fixed synthetic production-width fixtures,
+one second excluded warmup and24 AB/BA rounds; production outer timestamps
+and host completion are reported separately. Keep every rejection visible:
+removing the FP4 Down cache was about40% slower; a different FP4 decoder saved
+three GRFs but was about3% slower; compact scalar-dot FP4 variants were slower;
+separate-half SIMD8 Gate loops were slower, while the combined-loop Q8 version
+passed. NVFP4 arithmetic therefore remains unchanged. Hand ISA inspection
+informed maintained source; no native override or relaxed resource gate is used.
+
+### Remaining-family investigation and final native checks
+
+Whole-bank/role literal dispatch shortens descriptor/address lifetimes without
+changing the original dot, FMA, subgroup reduction or output order. The selected
+`fused_depth_pair` implementation reduces production GRF42–43->36, keeps
+SLM88–176 and covers both banks in the existing exact old-chain test. The
+`loop_down_qkv` implementation reduces44->41 with zero SLM. Routing retains its
+probability array and reuses already-selected, masked-out score words as a
+linked list owned by lane zero. This removes the separate selected array,
+reducing SLM1540->1028 with GRF40 and unchanged stable Top-K arithmetic.
+Existing router tests cover NaNs, ties, bias, checked errors, tails and replays.
+
+Final production configure/build and all82 serial CTest gates pass in49.62 s,
+including the new virtual Down empty-row guard and traffic-model correction:
+M1 attention QKV now reads input per output row instead of once per eight-row
+SLM tile. Resource gates also retain unchanged boundary, depth, grouped loop,
+embedding and greedy contracts and cover all three paired-depth source counts.
+Final QA200/stress570 full-logit/ID checks also pass byte-for-byte after these
+last changes (`parity-final-*.txt`).
+
+The final native harness links the candidate production library and loads the
+actual production shader names, including physical SIMD8 policies. Both arms
+use the repository's ordinary glslc settings, the same seeded fixtures,
+recording, submission and readback, one second excluded warmup and24 balanced
+AB/BA rounds. `final-native/*.raw.{txt,log}` retains every sample and complete
+output/state/guard parity; `forge-*.txt` records separate Xe-Forge0.4.0 checks.
+
+| M1 native mode | Baseline us | Candidate us | Paired ratio median [Q1,Q3] | Verdict |
+|---|---:|---:|---|---|
+| Q8 Down |474.691|425.612|1.11350 [1.08777,1.14208]|FASTER|
+| paired depth, sources4/2 |111.452|96.1491|1.15919 [1.15819,1.16071]|FASTER|
+| loop QKV, rank64 |82.4756|57.5505|1.43351 [1.42859,1.43768]|FASTER|
+| Q8 Gate/Up |772.806|765.254|1.00936 [0.96331,1.05341]|INDISTINGUISHABLE|
+| attention projection |379.995|374.655|1.01165 [1.00445,1.02159]|INDISTINGUISHABLE|
+| Q8 head |7914.04|7899.74|0.99786 [0.96692,1.01832]|INDISTINGUISHABLE|
+| parallel route |53.0762|52.1631|1.01638 [1.01322,1.02094]|INDISTINGUISHABLE|
+| block RMS |15.5941|15.8024|0.98878 [0.98606,0.99199]|INDISTINGUISHABLE|
+| GQA context200 |46.0514|46.1816|1.00184 [0.99868,1.00563]|INDISTINGUISHABLE|
+| GQA context570 |81.0205|79.5605|1.01853 [1.01530,1.02201]|INDISTINGUISHABLE|
+| GQA context2048 |363.493|350.902|1.02231 [1.01053,1.09752]|INDISTINGUISHABLE|
+
+Earlier accepted-path repeats also pass, with observed speedups about11–15%
+for Q8 Down,12–16% for paired depth and30–44% for loop QKV. These are native
+fixture results, not promised model speedups. One early timing launch could
+overlap the end of parity; its `discard-overlap-loopqkv.*` result is excluded.
+
+Rejected SLM trials remain visible. Streaming all external boundary sources
+cuts46348->18684 bytes but is slower (ratio0.68057 at five sources). Removing
+only its staged query is slower at sources2/3/4 (ratios0.877/0.887/0.916).
+Packed-word embedding caching cuts9248->2624 bytes but raises19->21 GRFs and
+is slower (ratio0.95655). Recomputing selected routing probabilities was less
+effective than reusing selected score words. Uniform grouped-loop unrolling
+did not lower resources. Early tail prototypes used glslc `-O`; these are
+diagnostic only. `*-default.*` repeats use the production flags, and final
+native checks load the CMake-produced SPIR-V. No rejected variant is selected.
+
+The remaining unchanged M1 QKV, fused depth and greedy paths retain their
+existing exact reduction/state contracts. Prior M1 QKV lower-GRF variants
+regressed; depth's FP32 mixed vector is reused by its normalization/projection
+phases; greedy is already12 GRFs. Lower GRF numbers alone do not trigger Vulkan
+fusion: future fusion still needs compatible grids and synchronization and its
+own correctness/performance acceptance. No new kernel fusion is claimed here.
+
+### Refreshed production table and model acceptance
+
+Separate QA200 profiling retains five byte-identical M1 replays after one
+excluded warmup. The candidate reports85.320 ms per instrumented pass; the
+baseline reports87.140 ms. These separate profile totals are diagnostic,
+not the uninstrumented performance verdict. The53 exact specialization records
+in `candidate-resources.txt` all report zero spills/fills. SLM below is reported
+compiler workgroup memory; GRF is maximum live registers, not allocated footprint.
+
+| Shader family | Current max live GRF | SLM bytes | Threads/WG | Calls/sample | GPU time share |
+|---|---|---|---|---:|---:|
+| inkling_moe_down_output |60 FP4 /35 Q8|5184 FP4 /0 Q8|128 FP4 /64 Q8|48|17.15%|
+| fused_gqa_decode |62|6144|1024|48|4.15%|
+| inkling_moe_gate |56 FP4 /38 Q8|0|128 FP4 /64 Q8|48|22.67%|
+| fused_attention_proj |45|4|128|48|19.67%|
+| lm_head_q8 |43|64|128|1|8.57%|
+| fused_qkv_post |55|608|128|48|0.94%|
+| dense_proj |41 (33 for taps)|0|128|64|7.08%|
+| fused_loop_norm |34|9248|1024|48|4.35%|
+| loop_down_qkv |41|0|16|24|1.88%|
+| loop_down_grouped |43|0|64|24|1.20%|
+| fused_depth_pair |36|88–176|1024|24|1.85%|
+| fused_attention_boundary |41|27768–46348|1024|48|2.38%|
+| fused_moe_route_parallel |40|1028|128|48|3.62%|
+| fused_depth |38|9336–9468|1024|40|3.23%|
+| inkling_greedy |12|128|128|1|0.12%|
+| embedding_norm |19|9248|128|1|0.04%|
+| block_ops |14|32|128|1|0.03%|
+
+Only four of48 Gate/Down launches use Q8 in this model;44 use NVFP4. This
+limits the effect of the native Q8 improvements on complete-model throughput.
+The new Q8 module names end in `_virtual16`; the table groups them with their
+ordinary NVFP4/fallback family. It describes the captured M1 graph, not every
+supported specialization: batched QKV is45 GRFs/32 SLM bytes, dense QKV is45/0,
+and loop norm is33–34 GRFs after the already committed first batch.
+
+Uninstrumented Xe-Forge runs use the frozen `353d9e1` binary/shaders and final
+candidate, identical chat-formatted prompts, M256, strict prefill,
+`--max-tokens 33 --no-draft`. Both run orders pass output bytes and all33 greedy
+IDs. Every comparison is INDISTINGUISHABLE under the2% gate:
+
+| Prompt/order | Baseline decode tok/s | Candidate decode tok/s | Baseline prefill tok/s | Candidate prefill tok/s |
+|---|---:|---:|---:|---:|
+| QA200 baseline first |12.266|12.359|97.480|97.700|
+| QA200 candidate first |12.180|12.325|98.234|98.893|
+| stress570 baseline first |11.322|11.346|100.430|101.119|
+| stress570 candidate first |11.337|11.423|100.250|100.645|
+
+Raw evidence is `model-*/{baseline,trial}.{log,ids,manifest}`, `model-*.raw.*`
+and `model-*.forge.*`. `report.json` combines both profile tables, the11 changed
+pipeline records, native quartiles and all four model pairs; `environment.txt`
+and `accepted.manifest` record tools, helper/binary/source and SPIR-V hashes.
+The commands are retained in `compare-native.sh`, `compare-final-model.sh`
+and the native/capture C++ sources under `build/kernel-sweep/`.
+
+Static sends improve attention62->47, GQA60->56 and head17->16; route stays32.
+Physical SIMD8 Q8 Gate/Down increase static sends13->19 and16->20 while reducing
+live GRFs. Paired-depth and loop-QKV literal paths also increase static program
+counts by including multiple specialized alternatives. Compiler cycle estimates
+are mixed: attention122276->160518, head8582->34486, Q8 Down63950->62286 and
+route61840->60530. These are compiler estimates, not measured hardware cycles;
+no hardware cycle, occupancy or DRAM counters were collected. Acceptance uses
+the measured native durations and ordinary model runs above. All selected
+code is GLSL with the normal strict production diagnostics gate.
