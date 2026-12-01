@@ -44,7 +44,7 @@ void options() {
                "explicit independent tests alongside pg lost");
   test_require(test_value(inference_bench_cases(parse({"-m","m","-p","0"}))).front().name()=="tg128",
                "zero prompt did not disable independent pp");
-  for (const auto args : {std::vector<std::string_view>{"-m","m","-p","0","-n","0"},
+  for (const auto& args : {std::vector<std::string_view>{"-m","m","-p","0","-n","0"},
        {"-m","m","-ub","65"},{"-m","m","-ub","2048"},{"-m","m","-b","0"},
        {"-m","m","-r","0"},{"-m","m","-p","-1"},{"-m","m","-pg","2,0"},
        {"-m","m","-pg","2,3,4"},{"-m","m","--seed","bad"},{"-m","m","-o","csv"},

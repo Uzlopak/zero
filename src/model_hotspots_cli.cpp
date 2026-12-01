@@ -65,12 +65,12 @@ Status audit(const Options& options) {
     if (ids.empty() || ids.back() < 0) return failure("the GPU selected no token", ErrorCode::validation);
     return uint32_t(ids.back());
   };
-  ZERO_ASSIGN(logits, runner.prefill(prompt));
+  ZERO_CHECK(runner.prefill(prompt));
   ZERO_ASSIGN(token, selected());
   std::vector<uint32_t> history = prompt;
   std::cout << "context=" << needed << " prompt_tokens=" << prompt.size() << " warmup_steps=" << kWarmup << "\n\n";
   ZERO_ASSIGN(single, hotspots::measure(runner, config, 1, options.steps, kWarmup, [&]() -> Status {
-    ZERO_ASSIGN(row, runner.forward(token));
+    ZERO_CHECK(runner.forward(token));
     history.push_back(token);
     ZERO_ASSIGN(next, selected());
     token = next;
@@ -81,7 +81,7 @@ Status audit(const Options& options) {
   const std::array<uint32_t, 4> batch{token, history.end()[-3], history.end()[-2], history.end()[-1]};
   ZERO_ASSIGN(verified, hotspots::measure(runner, config, 4, options.steps, kWarmup, [&]() -> Status {
     const auto position = runner.position();
-    ZERO_ASSIGN(rows, runner.verify(batch));
+    ZERO_CHECK(runner.verify(batch));
     return runner.rewind(position);
   }));
   std::cout << hotspots::render(verified);

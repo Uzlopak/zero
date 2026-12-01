@@ -115,10 +115,10 @@ void test_measure() {
   for (uint32_t batch : {1u, 4u}) {
     const auto start = runner.position();
     const auto report = test_value(measure(runner, config, batch, 3, 1, [&]() -> Status {
-      if (batch == 1) { ZERO_ASSIGN(logits, runner.forward(3)); return {}; }
+      if (batch == 1) { ZERO_CHECK(runner.forward(3)); return {}; }
       const std::array<uint32_t, 4> proposal{3, 5, 9, 11};
       const auto position = runner.position();
-      ZERO_ASSIGN(logits, runner.verify(proposal));
+      ZERO_CHECK(runner.verify(proposal));
       return runner.rewind(position);
     }));
     check(report.steps == 3 && report.batch == batch && report.first_position >= start &&
