@@ -13,9 +13,9 @@ Status check(VkResult result,const char* operation) {
 }
 Result<uint32_t> detail::staging_memory_type(const VkPhysicalDeviceMemoryProperties& memory,uint32_t bits) {
   if (!bits || memory.memoryTypeCount>VK_MAX_MEMORY_TYPES) return failure("invalid staging memory types");
-  constexpr auto visible=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-  constexpr auto cached=VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-  constexpr auto coherent=VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  constexpr VkMemoryPropertyFlags visible=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+  constexpr VkMemoryPropertyFlags cached=VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+  constexpr VkMemoryPropertyFlags coherent=VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   // Cached noncoherent system RAM is preferable to a coherent WC mapping;
   // staging does not require DEVICE_LOCAL and never uses a graph/weight arena.
   for (const auto flags:{visible|cached|coherent,visible|cached,visible|coherent})

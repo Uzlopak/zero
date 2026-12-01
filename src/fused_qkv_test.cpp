@@ -55,7 +55,7 @@ std::vector<float> cpu_output(const ModelConfig& c, uint32_t kind, uint32_t coun
       norm+=double(value)*value;
     }
     const float threshold=kind==3?c.rel_clip:c.qk_clip;
-    const float tau=(kind==0 || kind==3) && dynamic?1.1f+0.01f*t:1.0f;
+    const float tau=(kind==0 || kind==3) && dynamic?1.1f+0.01f*float(t):1.0f;
     const float scale=kind==2?1/std::sqrt(float(norm/dim)+c.epsilon):
         threshold*tau/std::max(float(std::sqrt(norm)),threshold);
     for (uint32_t i=0; i<dim; ++i) result[t*width+h*dim+i]*=scale;
@@ -71,7 +71,7 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
   const uint32_t frames = c.taps-1 + INKLING_EXPERT_PREFILL_BATCH;
   std::vector<uint32_t> steps(INKLING_STEP_WORDS,0);
   steps[0] = frames+2; steps[1] = active;
-  for (uint32_t t=0; t<m; ++t) steps[INKLING_STEP_TAU_WORD+t] = std::bit_cast<uint32_t>(1.1f+0.01f*t);
+  for (uint32_t t=0; t<m; ++t) steps[INKLING_STEP_TAU_WORD+t] = std::bit_cast<uint32_t>(1.1f+0.01f*float(t));
   auto step = test_value(kernel_upload<uint32_t>(ctx,steps));
   auto q = test_value(kernel_upload<float>(ctx,signal(m*qw,0.2f)));
   auto k = test_value(kernel_upload<float>(ctx,signal(m*kw,0.6f)));
@@ -89,7 +89,7 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
   const auto qm = matrix(qc,dim,a.heads), rm = matrix(rc,c.relative,a.heads);
   auto old_state = test_value(ModelState::create(ctx,c,0,128)), new_state = test_value(ModelState::create(ctx,c,0,128));
   for (uint32_t stream=0; stream<2; ++stream) {
-    auto initial = signal(old_state.convolution[stream].size()/4,0.3f+stream);
+    auto initial = signal(old_state.convolution[stream].size()/4,0.3f+float(stream));
     std::ranges::copy(initial,old_state.convolution[stream].data<float>());
     std::ranges::copy(initial,new_state.convolution[stream].data<float>());
   }

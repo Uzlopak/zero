@@ -126,7 +126,8 @@ class Oracle {
       std::vector<Vector> bank_blocks;
       if (pass > 0) {
         // Exclude the first core boundary because it is the shared prelude.
-        bank_blocks.assign(blocks.begin() + prelude_blocks.size() + 1, blocks.end());
+        const auto bank = std::span(blocks).subspan(prelude_blocks.size() + 1);
+        bank_blocks.assign(bank.begin(), bank.end());
         bank_output = std::move(current);
         current = prelude;
         blocks = prelude_blocks;
@@ -389,7 +390,7 @@ void check_step(const ModelRunner& runner, Floats actual, uint32_t next_position
 }
 
 size_t greedy_token(Floats logits) {
-  return std::ranges::max_element(logits) - logits.begin();
+  return size_t(std::ranges::max_element(logits) - logits.begin());
 }
 
 void check_full_prefill(const GgufFile& file, const Baseline& baseline) {
@@ -565,18 +566,18 @@ void check_ngram_verification(const GgufFile& file, std::optional<double> top_p)
   std::array<int32_t, 4> expected{};
   auto token = pending;
   for (auto& next : expected) {
-    next = test_value(model_cli_detail::sample(test_value(serial.forward(token)), top_p, serial_rng));
+    next = test_value(model_cli_detail::sample(test_value(serial.forward(uint32_t(token))), top_p, serial_rng));
     token = next;
   }
   const std::array<uint32_t, 5> proposals{uint32_t(expected[0]), uint32_t(expected[1]), uint32_t(expected[2]),
                                         (uint32_t(expected[3]) + 1) % unpadded_vocab, 0};
-  const auto round = test_value(verify_ngram(runner, pending, proposals, unpadded_vocab, top_p, ngram_rng));
+  const auto round = test_value(verify_ngram(runner, uint32_t(pending), proposals, unpadded_vocab, top_p, ngram_rng));
   if (round.accepted != 3 || !std::ranges::equal(round.tokens, expected) || ngram_rng != serial_rng)
     test_require(false, "N-gram verification changed the accepted prefix or replacement");
   check_position(runner, serial.position(), "n-gram rollback");
-  const auto no_proposal = test_value(verify_ngram(runner, token, {}, unpadded_vocab, top_p, ngram_rng));
+  const auto no_proposal = test_value(verify_ngram(runner, uint32_t(token), {}, unpadded_vocab, top_p, ngram_rng));
   if (no_proposal.tokens.size() != 1 ||
-      no_proposal.tokens.front() != test_value(model_cli_detail::sample(test_value(serial.forward(token)), top_p, serial_rng)))
+      no_proposal.tokens.front() != test_value(model_cli_detail::sample(test_value(serial.forward(uint32_t(token))), top_p, serial_rng)))
     test_require(false, "N-gram decode with no match diverged from serial");
   const size_t expected_submissions = top_p ? 6u : 3u;
   if (submissions != expected_submissions)
@@ -585,16 +586,16 @@ void check_ngram_verification(const GgufFile& file, std::optional<double> top_p)
 
   // Accept one proposal, then use the correction as the next input. The
   // correction is in an earlier GPU result row than the rejected suffix.
-  const uint32_t next = no_proposal.tokens.front();
+  const auto next = uint32_t(no_proposal.tokens.front());
   const auto first_accepted = test_value(model_cli_detail::greedy_token(test_value(serial.forward(next)).first(unpadded_vocab)));
-  const auto correction = test_value(model_cli_detail::greedy_token(test_value(serial.forward(first_accepted)).first(unpadded_vocab)));
+  const auto correction = test_value(model_cli_detail::greedy_token(test_value(serial.forward(uint32_t(first_accepted))).first(unpadded_vocab)));
   const std::array<uint32_t, 3> partial{uint32_t(first_accepted), (uint32_t(correction) + 1) % unpadded_vocab, 0};
   const auto rejected = test_value(verify_ngram(runner, next, partial, unpadded_vocab, top_p, ngram_rng));
   if (rejected.accepted != 1 || !std::ranges::equal(rejected.tokens, std::array{first_accepted, correction}) ||
       runner.position() != serial.position())
     test_require(false, "N-gram partial acceptance failed to rewind to the correction");
-  const auto expected_next = test_value(model_cli_detail::greedy_token(test_value(serial.forward(correction)).first(unpadded_vocab)));
-  const auto chained = test_value(verify_ngram(runner, correction, {}, unpadded_vocab, top_p, ngram_rng));
+  const auto expected_next = test_value(model_cli_detail::greedy_token(test_value(serial.forward(uint32_t(correction))).first(unpadded_vocab)));
+  const auto chained = test_value(verify_ngram(runner, uint32_t(correction), {}, unpadded_vocab, top_p, ngram_rng));
   if (!std::ranges::equal(chained.tokens, std::array{expected_next}))
     test_require(false, "N-gram correction did not feed the next embedding");
 }
@@ -617,10 +618,10 @@ void check_four_row_verifier_and_full_draft() {
   check_rejected(runner, [&] { return runner.verify(too_wide); }, "M=4 oversized verify");
 
   std::mt19937_64 rng(37);
-  const auto round = test_value(speculate(runner, pending, 3, unpadded_vocab, std::nullopt, rng));
+  const auto round = test_value(speculate(runner, uint32_t(pending), 3, unpadded_vocab, std::nullopt, rng));
   auto current = pending;
   for (const auto token : round.tokens) {
-    current = test_value(model_cli_detail::greedy_token(test_value(serial.forward(current))));
+    current = test_value(model_cli_detail::greedy_token(test_value(serial.forward(uint32_t(current)))));
     if (token != current) test_require(false, "Full-routing early exit changed greedy output");
   }
   check_position(runner, serial.position(), "M=4 early-exit target position");

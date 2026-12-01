@@ -453,7 +453,7 @@ Result<int> generate(const Options& options) {
                          : ngram && !options.top_p ? Speculation::ngram
                          : !model_draft ? Speculation::disabled
                          : options.top_p ? Speculation::scalar : Speculation::batched;
-  const auto width = !mtp && options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
+  const uint32_t width = !mtp && options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
                    ? INKLING_SMALL_VERIFY_BATCH : INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner, ModelRunner::create(file, static_cast<uint32_t>(positions), speculation, width,
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
@@ -511,7 +511,7 @@ Result<int> generate(const Options& options) {
     if (!chat.is_stop(token)) {
       if (ngram) {
         const auto start = Clock::now();
-        history.append(token);
+        history.append(uint32_t(token));
         if (decoding) {
           const auto elapsed = Clock::now() - start;
           decode_time += elapsed;
@@ -538,18 +538,18 @@ Result<int> generate(const Options& options) {
         if (mtp) {
           std::vector<uint32_t> proposals;
           if (k) {
-            ZERO_ASSIGN(drafted, runner.mtp_draft(token));
+            ZERO_ASSIGN(drafted, runner.mtp_draft(uint32_t(token)));
             proposals.assign(drafted.begin(), drafted.begin() + k);
           }
           const double drafting = Milliseconds(Clock::now() - start).count();
-          ZERO_ASSIGN(verified, verify_ngram(runner, token, proposals, tokenizer.size(), std::nullopt, rng));
+          ZERO_ASSIGN(verified, verify_ngram(runner, uint32_t(token), proposals, tokenizer.size(), std::nullopt, rng));
           verified.draft_ms = drafting;
           return verified;
         }
-        if (!ngram) return speculate(runner, token, k, tokenizer.size(), options.top_p, rng);
+        if (!ngram) return speculate(runner, uint32_t(token), k, tokenizer.size(), options.top_p, rng);
         const auto proposals = history.propose(k);
         draft_ms += Milliseconds(Clock::now() - start).count();
-        return verify_ngram(runner, token, proposals, tokenizer.size(), options.top_p, rng);
+        return verify_ngram(runner, uint32_t(token), proposals, tokenizer.size(), options.top_p, rng);
       })());
       decode_time += Clock::now() - start;
       ++rounds;
@@ -567,7 +567,7 @@ Result<int> generate(const Options& options) {
         if (chat.is_stop(token)) break;
       }
     } else {
-      ZERO_ASSIGN(logits, runner.forward(token));
+      ZERO_ASSIGN(logits, runner.forward(uint32_t(token)));
       ZERO_ASSIGN(next, draw(logits));
       decode_time += Clock::now() - start;
       ZERO_ASSIGN(gpu_ms, runner.last_gpu_ms());
@@ -582,7 +582,7 @@ Result<int> generate(const Options& options) {
 
   // The first sample uses the prefill logits. Count only forward-and-sample pairs in decode throughput.
   const auto load_time = (tokenizer_loaded - load_start) + (prefill_start - runner_start);
-  const auto rate = [](size_t tokens, Seconds time) { return time.count() > 0 ? tokens / time.count() : 0.0; };
+  const auto rate = [](size_t tokens, Seconds time) { return time.count() > 0 ? double(tokens) / time.count() : 0.0; };
   std::cerr << std::fixed << std::setprecision(3)
             << "load_ms=" << std::chrono::duration<double, std::milli>(load_time).count()
             << " prefill_tok_per_sec=" << rate(prompt.size(), prefill_end - prefill_start)
@@ -598,17 +598,17 @@ Result<int> generate(const Options& options) {
               << " draft_top_k=" << runner.draft_top_k()
               << " matched_rounds=" << matches
               << " proposed=" << proposed << " accepted=" << accepted
-              << " mean_acceptance_rate=" << (proposed ? double(accepted) / proposed : 0.0)
-              << " mean_accepted_draft_tokens=" << (rounds ? double(accepted) / rounds : 0.0)
-              << " draft_ms=" << (rounds ? draft_ms / rounds : 0.0)
-              << " verify_ms=" << (rounds ? verify_ms / rounds : 0.0)
-              << " matched_verify_ms=" << (matches ? matched_verify_ms / matches : 0.0);
+              << " mean_acceptance_rate=" << (proposed ? double(accepted) / double(proposed) : 0.0)
+              << " mean_accepted_draft_tokens=" << (rounds ? double(accepted) / double(rounds) : 0.0)
+              << " draft_ms=" << (rounds ? draft_ms / double(rounds) : 0.0)
+              << " verify_ms=" << (rounds ? verify_ms / double(rounds) : 0.0)
+              << " matched_verify_ms=" << (matches ? matched_verify_ms / double(matches) : 0.0);
     if (mtp) {
       std::cerr << " accepted_histogram=";
       for (size_t i = 0; i < draft_hist.size(); ++i) std::cerr << (i ? "," : "") << draft_hist[i];
     }
   } else if (decode_steps) {
-    std::cerr << " verify_ms=" << Milliseconds(decode_time).count() / decode_steps;
+    std::cerr << " verify_ms=" << Milliseconds(decode_time).count() / double(decode_steps);
   }
   if (options.profile_e2e) {
     ZERO_CHECK(print_profile("prefill", prefill_profile));
@@ -621,20 +621,20 @@ Result<int> generate(const Options& options) {
     if (options.draft_tokens) {
       std::cerr << "profile=ngram accepted_histogram_0_1_2_3=" << accepted_hist[0] << ','
                 << accepted_hist[1] << ',' << accepted_hist[2] << ',' << accepted_hist[3]
-                << " mean_accepted_per_round=" << (rounds ? double(accepted) / rounds : 0.0)
+                << " mean_accepted_per_round=" << (rounds ? double(accepted) / double(rounds) : 0.0)
                 << " ceiling_k3_tok_per_sec="
-                << (verify_ms > 0.0 ? 1000.0 * 4.0 / (verify_ms / rounds) : 0.0)
+                << (verify_ms > 0.0 ? 1000.0 * 4.0 / (verify_ms / double(rounds)) : 0.0)
                 << " ceiling_k5_tok_per_sec="
-                << (verify_ms > 0.0 ? 1000.0 * 6.0 / (verify_ms / rounds) : 0.0) << '\n';
+                << (verify_ms > 0.0 ? 1000.0 * 6.0 / (verify_ms / double(rounds)) : 0.0) << '\n';
     }
   }
   if (!decode_gpu_ms.empty()) {
     std::ranges::sort(decode_gpu_ms);
     const auto percentile = [&](double p) {
       const auto last = decode_gpu_ms.size() - 1;
-      const double rank = p * last;
+      const double rank = p * double(last);
       const auto lower = static_cast<size_t>(rank);
-      return std::lerp(decode_gpu_ms[lower], decode_gpu_ms[std::min(lower + 1, last)], rank - lower);
+      return std::lerp(decode_gpu_ms[lower], decode_gpu_ms[std::min(lower + 1, last)], rank - double(lower));
     };
     std::cerr << " decode_gpu_p50_ms=" << percentile(0.50) << " decode_gpu_p95_ms=" << percentile(0.95);
   }

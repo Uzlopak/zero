@@ -18,7 +18,7 @@ ssize_t partial(int,void* output,size_t size,off_t offset) {
   if (fail) { errno=EIO; return -1; }
   if (offset>=19) return 0;
   const auto count=std::min({size,size_t(3),size_t(19-offset)});
-  for (size_t i=0;i<count;++i) static_cast<uint8_t*>(output)[i]=uint8_t(offset+i);
+  for (size_t i=0;i<count;++i) static_cast<uint8_t*>(output)[i]=uint8_t(size_t(offset)+i);
   return ssize_t(count);
 }
 }
@@ -48,7 +48,8 @@ int main() {
   auto worker=test_value(StagingRead::create());
   test_ok(worker->start(file,13,std::span(read).first(bytes.size()-13))); test_ok(worker->wait());
   test_require(std::equal(bytes.begin()+13,bytes.end(),read.begin()),"async pread changed bytes");
-  test_require(std::all_of(read.begin()+bytes.size()-13,read.end(),[](auto v){return v==0xa5;}),"pread guard overwritten");
+  const auto guard=std::span(read).subspan(bytes.size()-13);
+  test_require(std::ranges::all_of(guard,[](auto v){return v==0xa5;}),"pread guard overwritten");
   // Use a full aligned window for the residency assertion. Border pages of an
   // unaligned window may belong to a larger folio retained by the kernel.
   test_ok(file.read_into(0,std::span(read).first(bytes.size())));

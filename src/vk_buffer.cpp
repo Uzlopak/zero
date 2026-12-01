@@ -12,7 +12,7 @@ Status check(VkResult result, const char* operation) {
     return failure(std::string(operation)+" failed: "+std::to_string(result),ErrorCode::vulkan);
   return {};
 }
-constexpr auto kHostMemory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+constexpr VkMemoryPropertyFlags kHostMemory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 }
 
 Result<Buffer> Buffer::create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage) {
@@ -60,7 +60,7 @@ Status Buffer::bind_memory(VkDeviceContext& ctx, bool mapped) {
     startup.add({.buffer_bytes=size});
     return {};
   }
-  const auto flags=(mapped?kHostMemory:0)|VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+  const VkMemoryPropertyFlags flags=(mapped?kHostMemory:0u)|VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
   // Graph builders read auxiliary weights back on the CPU. Prefer cached UMA
   // memory so those reads do not serialize through a write-combined mapping.
   auto selected=ctx.memory_type(requirements.memoryTypeBits,flags|(mapped?VK_MEMORY_PROPERTY_HOST_CACHED_BIT:0));

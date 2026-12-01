@@ -21,7 +21,7 @@ bool looks_like_command(std::string_view text) {
 }
 
 std::string chat_footer(const ChatReply& reply, bool dim) {
-  const auto rate = [](size_t tokens, double seconds) { return seconds > 0 ? tokens / seconds : 0.0; };
+  const auto rate = [](size_t tokens, double seconds) { return seconds > 0 ? double(tokens) / seconds : 0.0; };
   std::ostringstream text;
   text << std::fixed << std::setprecision(1)
        << "[prefill: " << rate(reply.stats.prefill_tokens, reply.stats.prefill_seconds)

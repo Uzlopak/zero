@@ -178,7 +178,10 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t width, uint32_t s
 bool run_fused_boundary_tests() {
   auto ctx = test_value(VkDeviceContext::create());
   uint32_t registers = 0;
-  const auto check = [&](auto... args) { registers = std::max(registers,check_case(ctx,args...)); };
+  const auto check = [&](uint32_t m,uint32_t width,uint32_t sources,uint32_t ntaps,
+                         bool residual,bool weighted,bool cancellation=false,bool adversarial=false) {
+    registers = std::max(registers,check_case(ctx,m,width,sources,ntaps,residual,weighted,cancellation,adversarial));
+  };
   for (uint32_t m : {1u,4u,8u,64u}) {
     for (bool residual : {false,true}) for (bool weighted : {false,true}) {
       for (uint32_t sources : {1u,2u,3u,4u,5u}) check(m,160,sources,4,residual,weighted);

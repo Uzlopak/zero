@@ -73,7 +73,7 @@ void check_distribution(Harness& h, std::span<const float> logits, double temper
   // Extreme draws stay inside the nucleus.
   for (const double uniform : {0.0, 0.25, 0.5, 0.75, 1.0 - 1e-12}) {
     const auto actual = h.draw(temperature, top_p, uniform);
-    test_require(actual >= 0 && uint32_t(actual) < h.vocab && expected[actual] > 0,
+    test_require(actual >= 0 && uint32_t(actual) < h.vocab && expected[size_t(actual)] > 0,
                  "sampler left the nucleus: token=" + std::to_string(actual) + " u=" + std::to_string(uniform));
   }
 }
@@ -129,7 +129,7 @@ void check_rows(VkDeviceContext& ctx) {
         if (probabilities[i] > 2e-5) intervals.push_back({before + probabilities[i] / 2, int32_t(i)});
         before += probabilities[i];
       }
-      const auto [uniform, token] = intervals[(round * 5 + row) % intervals.size()];
+      const auto [uniform, token] = intervals[(size_t(round) * 5 + row) % intervals.size()];
       params.data<SampleParams>()[row] = test_value(sample_params(temperature, top_p, uniform));
       expected[row] = token;
     }

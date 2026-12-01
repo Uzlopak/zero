@@ -94,7 +94,7 @@ struct Runner {
   }
 };
 
-double pct(std::vector<double> v,double p){std::sort(v.begin(),v.end());size_t i=static_cast<size_t>(p*(v.size()-1));return v[i];}
+double pct(std::vector<double> v,double p){std::sort(v.begin(),v.end());size_t i=static_cast<size_t>(p*double(v.size()-1));return v[i];}
 Result<int> active(uint32_t m){
   ZERO_ASSIGN(runner, Runner::create(m));
   auto& r = *runner;

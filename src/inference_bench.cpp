@@ -80,10 +80,10 @@ Result<std::vector<InferenceBenchResult>> run_inference_bench(const InferenceBen
       result.samples.push_back({seconds,rate});
       // Welford's arithmetic mean and sample variance of per-repetition rates.
       const double delta=rate-result.mean;
-      result.mean+=delta/result.samples.size();
+      result.mean+=delta/double(result.samples.size());
       result.stddev+=delta*(rate-result.mean);
     }
-    result.stddev=result.samples.size()>1 ? std::sqrt(std::max(0.0,result.stddev)/(result.samples.size()-1)) : 0;
+    result.stddev=result.samples.size()>1 ? std::sqrt(std::max(0.0,result.stddev)/double(result.samples.size()-1)) : 0;
     results.push_back(std::move(result));
   }
   return results;

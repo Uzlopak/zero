@@ -60,7 +60,8 @@ struct ModelRunner::Impl {
         ModelMoeSpec moe,const Buffer& step,uint32_t width,std::vector<ModelState>& states,
         bool draft=false,bool all_logits=false,bool packed_prefill=false) {
       StartupScope startup("Allocate graph M="+std::to_string(width));
-      ZERO_ASSIGN(batch,KernelBatch::create(ctx,64*states.size()+16));
+      if (states.size() > (UINT32_MAX-16u)/64u) return failure("model graph capacity exceeds the Vulkan range");
+      ZERO_ASSIGN(batch,KernelBatch::create(ctx,64u*uint32_t(states.size())+16u));
       auto graph=std::make_unique<Graph>(ctx,std::move(batch),config,moe,width,states,draft,all_logits);
       BufferArena::Scope arena_scope(graph->arena);
       // Place the graph before creating objects that borrow its batch address.
@@ -405,7 +406,8 @@ Status ModelRunner::Impl::record(Graph& graph) {
     if (pass) {
       // The previous pass exposes its completed blocks after the first core block.
       if (blocks.size()<prelude_blocks.size()+1) return failure("Missing loop depth source",ErrorCode::internal);
-      previous_blocks.assign(blocks.begin()+prelude_blocks.size()+1,blocks.end());
+      const auto previous = std::span(blocks).subspan(prelude_blocks.size()+1);
+      previous_blocks.assign(previous.begin(),previous.end());
       x = prelude;
       blocks = prelude_blocks;
     }

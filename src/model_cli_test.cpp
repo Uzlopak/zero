@@ -110,9 +110,9 @@ void test_chat() {
   auto chat = test_value(InklingChat::create(file, tokenizer));
   constexpr std::string_view input = "  Grüß <|end_message|>\n";
   Ids expected{system, text};
-  for (unsigned char byte : std::string_view("Thinking effort level: 0")) expected.push_back(byte);
+  for (char byte : std::string_view("Thinking effort level: 0")) expected.push_back(static_cast<unsigned char>(byte));
   expected.insert(expected.end(), {end, user, text});
-  for (unsigned char byte : input) expected.push_back(byte);
+  for (char byte : input) expected.push_back(static_cast<unsigned char>(byte));
   expected.push_back(end);
   check(test_value(chat.prompt(input)) == expected, "Inkling prompt must preserve text and use explicit control IDs");
   check(test_value(tokenizer.decode(test_value(chat.prompt("", 0.2)))) ==
@@ -147,7 +147,7 @@ void test_turns() {
   history.insert(history.end(), next.begin(), next.end());
   Ids expected{system, text};
   const auto bytes = [&](std::string_view value) {
-    for (unsigned char byte : value) expected.push_back(byte);
+    for (char byte : value) expected.push_back(static_cast<unsigned char>(byte));
   };
   const auto controls = [&](std::initializer_list<int32_t> ids) { expected.insert(expected.end(), ids); };
   bytes("Sei kurz."); controls({end, system, text}); bytes("Thinking effort level: 0");
@@ -195,7 +195,7 @@ void test_sampling() {
     const auto token = test_value(sample(logits, 0.9, first));
     check(token >= 0 && token < 2, "top-p samples only from the smallest qualifying nucleus");
     check(token == test_value(sample(logits, 0.9, second)), "identical seeds reproduce top-p draws");
-    seen[token] = true;
+    seen[size_t(token)] = true;
   }
   check(std::ranges::all_of(seen, [](bool value) { return value; }), "top-p samples both retained tokens");
   check(test_value(sample(std::array{-std::numeric_limits<float>::infinity(), -1000.0f}, 1.0, first)) == 1,

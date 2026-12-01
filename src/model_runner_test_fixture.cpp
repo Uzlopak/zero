@@ -128,7 +128,7 @@ struct Tensors {
       case GgufType::F32:
       case GgufType::BF16:
         for (size_t i = 0; i < elements; ++i) {
-          const float value = center + (int(sample()) - 32768) * (amplitude / 32768.0f);
+          const float value = center + float(int(sample()) - 32768) * (amplitude / 32768.0f);
           const auto bits = std::bit_cast<uint32_t>(value);
           if (type == GgufType::F32) append(data, bits);
           else append(data, uint16_t(bits >> 16));
@@ -159,7 +159,7 @@ struct Tensors {
             0xb6, 0x86, 0x72, 0x04, 0x38, 0xc3, 0x1e, 0xfa,
             0xa5, 0x72, 0x0b, 0x83, 0x66, 0xa0, 0x9c, 0x2d,
             0xf7, 0x77, 0xff, 0x7f, 0xf7, 0x77, 0xff, 0x7f};
-        std::ranges::copy(known, data.begin() + start);
+        std::ranges::copy(known, data.data() + start);
         break;
       }
       default:

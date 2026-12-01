@@ -448,7 +448,7 @@ Result<KernelBatch::Times> KernelBatch::timings() const {
   const bool profiled = *last_command_ & 1;
   const auto& order = replay_orders_[*last_command_];
   std::vector<uint64_t> ticks(profiled ? order.size()*2+2 : 2);
-  ZERO_CHECK(check(vkGetQueryPoolResults(ctx_.device(), queries_, 0, ticks.size(),
+  ZERO_CHECK(check(vkGetQueryPoolResults(ctx_.device(), queries_, 0, uint32_t(ticks.size()),
                             ticks.size() * sizeof(uint64_t), ticks.data(), sizeof(uint64_t),
                             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "vkGetQueryPoolResults"));
   const uint32_t bits = ctx_.timestamp_valid_bits();

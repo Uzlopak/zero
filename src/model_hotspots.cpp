@@ -99,8 +99,8 @@ Result<uint64_t> traffic_bytes(const DispatchGraph& graph, uint32_t index, uint6
         return failure("attention dispatch lacks a model block");
       const bool writes_only = d.shader == "fused_gqa_output" || d.name == "kv_append";
       const uint64_t history = uint64_t(t.position) + m;
-      const uint64_t entries = writes_only ? m : t.sliding[block] ? std::min<uint64_t>(history, t.window) : history;
-      return std::optional<uint64_t>{entries * t.kv_values[block] * sizeof(float)};
+      const uint64_t entries = writes_only ? m : t.sliding[size_t(block)] ? std::min<uint64_t>(history, t.window) : history;
+      return std::optional<uint64_t>{entries * t.kv_values[size_t(block)] * sizeof(float)};
     }
     const bool ring = (d.shader == "fused_qkv_post" && (b == 4 || b == 5)) ||
         ((d.shader == "fused_attention_boundary" || d.shader == "fused_attention_boundary_prefill") && b == 13) ||

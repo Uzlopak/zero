@@ -68,7 +68,7 @@ void SamplingDistribution::add_mass(double mass) {
 Result<SamplingDistribution> nucleus(std::span<const float> logits, double top_p) {
   if (!(top_p > 0 && top_p <= 1)) return failure("top-p must be in (0, 1]");
   ZERO_ASSIGN(best,greedy_token(logits));
-  const float maximum = logits[best];
+  const float maximum = logits[size_t(best)];
   SamplingDistribution result;
   result.masses_.resize(logits.size());
   result.order_.reserve(logits.size());
@@ -81,23 +81,23 @@ Result<SamplingDistribution> nucleus(std::span<const float> logits, double top_p
   }
   if (top_p < 1) {
     std::ranges::sort(result.order_, [&](int32_t a, int32_t b) {
-      const auto ma = result.masses_[a], mb = result.masses_[b];
+      const auto ma = result.masses_[size_t(a)], mb = result.masses_[size_t(b)];
       return ma != mb ? ma > mb : a < b;
     });
     const double cutoff = top_p * result.total_;
     result.total_ = 0;
     result.sum_error_ = 0;
     size_t kept = 0;
-    do result.add_mass(result.masses_[result.order_[kept++]]);
+    do result.add_mass(result.masses_[size_t(result.order_[kept++])]);
     while (kept < result.order_.size() && result.total_ < cutoff);
-    for (int32_t token : std::span(result.order_).subspan(kept)) result.masses_[token] = 0;
+    for (int32_t token : std::span(result.order_).subspan(kept)) result.masses_[size_t(token)] = 0;
     result.order_.resize(kept);
   }
   return result;
 }
 
 double SamplingDistribution::mass(int32_t token) const {
-  return token >= 0 && static_cast<size_t>(token) < masses_.size() ? masses_[token] : 0;
+  return token >= 0 && static_cast<size_t>(token) < masses_.size() ? masses_[size_t(token)] : 0;
 }
 
 double SamplingDistribution::probability(int32_t token) const {
@@ -106,7 +106,7 @@ double SamplingDistribution::probability(int32_t token) const {
 }
 
 Result<int32_t> SamplingDistribution::draw(std::mt19937_64& rng) const {
-  return draw_weighted(order_, total_, [&](int32_t token) { return masses_[token]; }, rng);
+  return draw_weighted(order_, total_, [&](int32_t token) { return masses_[size_t(token)]; }, rng);
 }
 
 Result<int32_t> sample(std::span<const float> logits, std::optional<double> top_p, std::mt19937_64& rng) {
@@ -126,7 +126,7 @@ Result<std::optional<int32_t>> reject_draft(int32_t proposal, const SamplingDist
   // Cross-multiplying gives masses proportional to p-q. Subtract the main
   // sums before adding their corrections so a tiny residual stays visible.
   const auto residual = [&](int32_t token) {
-    const long double a = target.masses_[token], b = draft.mass(token);
+    const long double a = target.masses_[size_t(token)], b = draft.mass(token);
     const long double difference = (a * draft.total_ - b * target.total_) +
                                    (a * draft.sum_error_ - b * target.sum_error_);
     return std::max(0.0L, difference);

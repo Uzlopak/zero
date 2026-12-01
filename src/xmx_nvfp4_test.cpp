@@ -93,8 +93,8 @@ bool xmx_int8_tests() {
   constexpr auto storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
   std::array<BlockNVFP4, 8> weights{};
   for (uint32_t col = 0; col < 8; ++col) {
-    weights[col].scales[0] = 124 + col % 3;
-    weights[col].scales[1] = 126 - col % 3;
+    weights[col].scales[0] = uint8_t(124 + col % 3);
+    weights[col].scales[1] = uint8_t(126 - col % 3);
     for (uint32_t i = 0; i < 32; ++i)
       weights[col].qs[i] = uint8_t((i * 37u + col * 53u + 0x19u) & 255u);
   }

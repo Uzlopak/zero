@@ -12,7 +12,7 @@ constexpr uint32_t width = 128, rel = 19, extent = 137, guards = 16;
 constexpr float sentinel = -713.25f;
 Buffer fixture(VkDeviceContext& ctx, size_t count, uint32_t seed) {
   std::vector<float> x(count);
-  for (size_t i = 0; i < count; ++i) x[i] = (int((i*17+seed)%53)-26)*0.015625f;
+  for (size_t i = 0; i < count; ++i) x[i] = float(int((i*17+seed)%53)-26)*0.015625f;
   return test_value(kernel_upload<float>(ctx,x));
 }
 Buffer blank(VkDeviceContext& ctx, size_t count) {
@@ -26,7 +26,7 @@ void exact(const Buffer& a, const Buffer& b, size_t count, const char* what) {
 std::vector<float> reference(uint32_t past, uint32_t capacity, uint32_t window, uint32_t heads,
     const Buffer& q, const Buffer& k, const Buffer& v, const Buffer& ck, const Buffer& cv,
     const Buffer& relative, const Buffer& bias, const Buffer& sink, const Buffer* gate) {
-  uint32_t count = std::min(uint64_t(past)+1,uint64_t(capacity));
+  auto count = uint32_t(std::min(uint64_t(past)+1,uint64_t(capacity)));
   if (window) count = std::min(count,window);
   const uint32_t kv = heads/3, stride = kv*width;
   std::vector<float> out(heads*width);

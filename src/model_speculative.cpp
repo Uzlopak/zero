@@ -54,10 +54,10 @@ Result<SpeculativeRound> speculate(ModelRunner& runner, uint32_t pending, uint32
       ZERO_ASSIGN(distribution,nucleus(logits,*top_p));
       draft_distributions.push_back(std::move(distribution));
       ZERO_ASSIGN(token,draft_distributions.back().draw(rng));
-      inputs[i+1]=token;
+      inputs[i+1]=uint32_t(token);
     } else {
       ZERO_ASSIGN(token,greedy_token(logits,runner));
-      inputs[i+1]=token;
+      inputs[i+1]=uint32_t(token);
     }
   }
   result.draft_ms = Milliseconds(Clock::now() - draft_start).count();

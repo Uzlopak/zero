@@ -39,12 +39,13 @@ Result<std::vector<uint32_t>> read_spirv(const std::string& path) {
   if (!file) return failure("cannot open SPIR-V module: " + path,ErrorCode::io);
   const std::streamoff bytes = file.tellg();
   if (bytes < 0) return failure("cannot size SPIR-V module: " + path,ErrorCode::io);
-  if (bytes < 5*static_cast<std::streamoff>(sizeof(uint32_t)) || bytes % sizeof(uint32_t) != 0)
+  constexpr std::streamoff word_bytes = sizeof(uint32_t);
+  if (bytes < 5*word_bytes || bytes % word_bytes != 0)
     return failure("SPIR-V module has an invalid size: " + path,ErrorCode::validation);
   if (static_cast<uint64_t>(bytes)>std::numeric_limits<size_t>::max() ||
       bytes>std::numeric_limits<std::streamsize>::max())
     return failure("SPIR-V module exceeds addressable size: " + path,ErrorCode::io);
-  std::vector<uint32_t> code(static_cast<size_t>(bytes / sizeof(uint32_t)));
+  std::vector<uint32_t> code(static_cast<size_t>(bytes / word_bytes));
   file.seekg(0);
   file.read(reinterpret_cast<char*>(code.data()), bytes);
   if (!file) return failure("cannot read SPIR-V module: " + path,ErrorCode::io);
@@ -88,7 +89,7 @@ Result<VkDescriptorSetLayout> create_descriptor_layout(VkDevice device, uint32_t
     bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
   }
   VkDescriptorSetLayoutCreateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  set_info.bindingCount = bindings.size();
+  set_info.bindingCount = count;
   set_info.pBindings = bindings.data();
   VkDescriptorSetLayout set_layout{};
   const auto result = vkCreateDescriptorSetLayout(device, &set_info, nullptr, &set_layout);
@@ -212,7 +213,7 @@ Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeli
                   << " format=" << statistic.format << '\n';
       if (!value) continue;
       const auto name = lowercase_name(statistic.name);
-      const uint32_t narrow = std::min<uint64_t>(*value, std::numeric_limits<uint32_t>::max());
+      const auto narrow = static_cast<uint32_t>(std::min<uint64_t>(*value, std::numeric_limits<uint32_t>::max()));
       if (name == "max live registers") {
         result.registers = std::max(result.registers, narrow);
         has_registers = narrow > 0;

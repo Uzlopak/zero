@@ -66,8 +66,8 @@ Status BufferArena::bind(Buffer& buffer, const VkMemoryRequirements& req) {
     if (next<=block->size && req.size<=block->size-next) { selected=block; offset=next; break; }
   }
   if (!selected) {
-    const auto flags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|(mapped_?
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT:0);
+    const VkMemoryPropertyFlags flags=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|(mapped_?
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT:0u);
     auto memory_type=ctx_.memory_type(req.memoryTypeBits,flags|(mapped_?VK_MEMORY_PROPERTY_HOST_CACHED_BIT:0));
     if (!memory_type) memory_type=ctx_.memory_type(req.memoryTypeBits,flags);
     if (!memory_type) return std::unexpected(std::move(memory_type.error()));

@@ -12,7 +12,7 @@ namespace {
 constexpr float sentinel = -713.25f;
 Buffer values(VkDeviceContext& ctx, size_t count, uint32_t seed) {
   std::vector<float> x(count);
-  for (size_t i = 0; i < count; ++i) x[i] = (int((i * 17 + seed) % 53) - 26) * 0.015625f;
+  for (size_t i = 0; i < count; ++i) x[i] = float(int((i * 17 + seed) % 53) - 26) * 0.015625f;
   return test_value(kernel_upload<float>(ctx, x));
 }
 Buffer blank(VkDeviceContext& ctx, size_t count) {

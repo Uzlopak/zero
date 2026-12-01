@@ -49,7 +49,7 @@ Status shortconv_reference(uint32_t m, uint32_t channels, uint32_t taps,
   const std::size_t input_size = std::size_t(m) * channels;
   std::vector<float> sequence(history_size + input_size);
   std::copy_n(state.begin(), history_size, sequence.begin());
-  std::copy_n(x.begin(), input_size, sequence.begin() + history_size);
+  std::copy_n(x.begin(), input_size, sequence.data() + history_size);
   const double scale = 1.0 / std::sqrt((dynamic_heads ? 2.0 : 1.0) * taps + 1.0);
   for (std::size_t t = 0; t < m; ++t) {
     for (std::size_t c = 0; c < channels; ++c) {
@@ -66,7 +66,7 @@ Status shortconv_reference(uint32_t m, uint32_t channels, uint32_t taps,
       out[i] = static_cast<float>((x[i] + sum) * scale);
     }
   }
-  std::copy_n(sequence.begin() + input_size, history_size, next_state.begin());
+  std::copy_n(sequence.data() + input_size, history_size, next_state.begin());
   return {};
 }
 
@@ -155,8 +155,8 @@ Status kv_append_reference(uint32_t m, uint32_t d, uint32_t kv_heads,
   for (uint32_t t = 0; t < m; ++t) {
     const std::size_t src = std::size_t(t) * width;
     const std::size_t dst = ((uint64_t(past) + t) % capacity) * width;
-    std::copy_n(k.begin() + src, width, cache_k.begin() + dst);
-    std::copy_n(v.begin() + src, width, cache_v.begin() + dst);
+    std::copy_n(k.subspan(src, width).begin(), width, cache_k.subspan(dst, width).begin());
+    std::copy_n(v.subspan(src, width).begin(), width, cache_v.subspan(dst, width).begin());
   }
   return {};
 }

@@ -17,7 +17,8 @@ struct Fake final : InferenceBenchBackend {
   [[nodiscard]] Status reset() override { events.push_back("reset"); ++resets; pos=0; pending=0; return {}; }
   [[nodiscard]] Status prefill(std::span<const uint32_t> ids,bool logits) override {
     events.push_back("p"+std::to_string(ids.size())+(logits?"L":""));
-    tokens.insert(tokens.end(),ids.begin(),ids.end()); pos+=ids.size(); pending+=ids.size(); return {};
+    test_require(ids.size()<=UINT32_MAX-pos && ids.size()<=UINT32_MAX-pending,"fake prefill overflow");
+    tokens.insert(tokens.end(),ids.begin(),ids.end()); pos+=uint32_t(ids.size()); pending+=uint32_t(ids.size()); return {};
   }
   [[nodiscard]] Status forward(uint32_t id) override {
     events.push_back("f"); tokens.push_back(id); ++pos; ++pending; return {};
@@ -130,7 +131,10 @@ void statistics_and_failures() {
   struct Broken final : InferenceBenchBackend {
     uint32_t pos=0; bool fail_sync=false, fail_reset=false;
     [[nodiscard]] Status reset() override { if (fail_reset) return failure("reset failure"); return {}; }
-    [[nodiscard]] Status prefill(std::span<const uint32_t> ids,bool) override { pos+=ids.size(); return {}; }
+    [[nodiscard]] Status prefill(std::span<const uint32_t> ids,bool) override {
+      test_require(ids.size()<=UINT32_MAX-pos,"broken backend prefill overflow");
+      pos+=uint32_t(ids.size()); return {};
+    }
     [[nodiscard]] Status forward(uint32_t) override { ++pos; return {}; }
     [[nodiscard]] Status synchronize() override { if (fail_sync) return failure("sync failure",ErrorCode::vulkan); return {}; }
     uint32_t position() const override { return pos; }

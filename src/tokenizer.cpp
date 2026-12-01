@@ -205,7 +205,7 @@ Status Tokenizer::initialize(const GgufFile& file) {
     const auto raw = unsigned_id ? value.integer : uint64_t(value.signed_integer);
     if (raw >= tokens_.size()) return failure("GGUF tokenizer ID out of range: " + key);
     const auto id = static_cast<int32_t>(raw);
-    special_.emplace(tokens_[id], id);
+    special_.emplace(tokens_[size_t(id)], id);
     if (key == "tokenizer.ggml.bos_token_id") bos_ = id;
     else if (key == "tokenizer.ggml.eos_token_id") eos_ = id;
     else if (key == "tokenizer.ggml.eot_token_id") eot_ = id;
@@ -253,7 +253,7 @@ Status Tokenizer::initialize(const GgufFile& file) {
     if (prefix && prefix->type != kBool) return failure("invalid GGUF SentencePiece space prefix");
     add_space_prefix_ = !prefix || prefix->boolean;
     std::stable_sort(user_defined_.begin(), user_defined_.end(), [&](int32_t a, int32_t b) {
-      return tokens_[a].size() > tokens_[b].size();
+      return tokens_[size_t(a)].size() > tokens_[size_t(b)].size();
     });
   }
   return {};
@@ -266,7 +266,7 @@ std::optional<int32_t> Tokenizer::special_id(std::string_view piece) const {
 
 int32_t Tokenizer::normal_id(std::string_view piece) const {
   const auto found = ids_.find(piece);
-  return found == ids_.end() || types_[found->second] != kNormal || special_.contains(piece)
+  return found == ids_.end() || types_[size_t(found->second)] != kNormal || special_.contains(piece)
       ? -1 : found->second;
 }
 
@@ -294,7 +294,7 @@ Status Tokenizer::encode_bpe(std::string_view text, std::vector<int32_t>& ids) c
       // The Inkling tokenizer accepts a whole pre-token from the vocabulary
       // before applying pair ranks, matching the model's ignore_merges setting.
       std::string encoded;
-      for (unsigned char byte : piece) encoded += alphabet[byte];
+      for (char byte : piece) encoded += alphabet[static_cast<unsigned char>(byte)];
       if (const int32_t id = normal_id(encoded); id >= 0) {
         ids.push_back(id);
         continue;
@@ -327,11 +327,11 @@ Status Tokenizer::encode_spm(std::string_view text, std::vector<int32_t>& ids) c
   if (add_space_prefix_) append_piece(kSpaceMarker, normal_id(kSpaceMarker));
   while (!text.empty()) {
     const auto user = std::find_if(user_defined_.begin(), user_defined_.end(), [&](int32_t id) {
-      return text.starts_with(tokens_[id]);
+      return text.starts_with(tokens_[size_t(id)]);
     });
     if (user != user_defined_.end()) {
-      append_piece(tokens_[*user], *user, true);
-      text.remove_prefix(tokens_[*user].size());
+      append_piece(tokens_[size_t(*user)], *user, true);
+      text.remove_prefix(tokens_[size_t(*user)].size());
     } else {
       const auto width = utf8_width(text);
       const auto piece = text.front() == ' ' ? kSpaceMarker : text.substr(0, width);
@@ -343,14 +343,14 @@ Status Tokenizer::encode_spm(std::string_view text, std::vector<int32_t>& ids) c
   merge_symbols(symbols, [&](const Symbol& a, const Symbol& b) -> std::optional<Rule> {
     const int32_t id = normal_id(source.substr(a.begin, b.end - a.begin));
     if (id < 0) return std::nullopt;
-    return Rule{id, scores_[id]};
+    return Rule{id, scores_[size_t(id)]};
   });
   for (auto i = size_t{0}; i < symbols.size(); i = symbols[i].next) {
     const auto& symbol = symbols[i];
     if (symbol.id >= 0) ids.push_back(symbol.id);
     else {
-      for (unsigned char byte : source.substr(symbol.begin, symbol.end - symbol.begin)) {
-        ZERO_ASSIGN(id, byte_id(byte));
+      for (char byte : source.substr(symbol.begin, symbol.end - symbol.begin)) {
+        ZERO_ASSIGN(id, byte_id(static_cast<unsigned char>(byte)));
         ids.push_back(id);
       }
     }
@@ -376,14 +376,14 @@ Result<std::string> Tokenizer::decode(std::span<const int32_t> ids) const {
   };
   for (int32_t id : ids) {
     if (id < 0 || size_t(id) >= tokens_.size()) return failure("GGUF tokenizer ID out of range");
-    const auto piece = tokens_[id];
+    const auto piece = tokens_[size_t(id)];
     if (special_.contains(piece)) {
       flush_spm();
       text.append(piece);
-      if (types_[id] == kUserDefined) strip_prefix = false;
+      if (types_[size_t(id)] == kUserDefined) strip_prefix = false;
       continue;
     }
-    if (types_[id] == kByte) {
+    if (types_[size_t(id)] == kByte) {
       if (const auto byte = byte_token(piece)) {
         (bpe_ ? text : normalized) += char(*byte);
         continue;

@@ -68,7 +68,7 @@ Result<std::vector<float>> InklingKernels::project(uint32_t m, std::span<const f
 void InklingKernels::rms_inplace(std::span<float> row, float epsilon) {
   float sq = 0.0f;
   for (float v : row) sq += v * v;
-  const float scale = 1.0f / std::sqrt(sq / row.size() + epsilon);
+  const float scale = 1.0f / std::sqrt(sq / float(row.size()) + epsilon);
   for (float& v : row) v *= scale;
 }
 

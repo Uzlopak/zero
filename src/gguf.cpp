@@ -184,7 +184,8 @@ Result<GgufTensor> read_tensor(Reader& r) {
 void write_escaped(std::ostream& out, std::string_view value) {
   constexpr char hex[] = "0123456789abcdef";
   out.put('"');
-  for (unsigned char c : value) {
+  for (char raw : value) {
+    const auto c = static_cast<unsigned char>(raw);
     switch (c) {
       case '"': out << "\\\""; break;
       case '\\': out << "\\\\"; break;
@@ -426,7 +427,7 @@ Status benchmark_gguf(const std::string& path) {
   const double touch = std::chrono::duration<double, std::milli>(t3 - t2).count();
   std::cout << "gguf_bench file_bytes=" << f.mapped_size() << " selected_bytes_touched=" << bytes
             << " parse_ms=" << parse << " touch_ms=" << touch
-            << " touch_GBps=" << (touch > 0 ? bytes / touch / 1.0e6 : 0)
+            << " touch_GBps=" << (touch > 0 ? double(bytes) / touch / 1.0e6 : 0)
             << " mapping_length=" << f.mapped_length() << " sink=" << unsigned(sink) << '\n';
   if (!std::cout) return failure("cannot write GGUF benchmark output",ErrorCode::io);
   return {};

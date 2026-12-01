@@ -88,16 +88,16 @@ void test_rejection_distribution() {
     const auto replacement = test_value(reject_draft(proposal, target, draft, rng));
     const int32_t token = replacement.value_or(proposal);
     check(token >= 0 && token < 4, "speculation emitted a token outside target support");
-    ++emitted[token];
+    ++emitted[size_t(token)];
     if (replacement) {
       ++rejection_count;
-      ++corrected[token];
+      ++corrected[size_t(token)];
     }
   }
   check(std::abs(double(rejection_count) / trials - 0.75) < 0.015, "unexpected seeded rejection rate");
   for (size_t token = 0; token < emitted.size(); ++token) {
     const double residual = token < 2 ? 1.0 / 6 : 1.0 / 3;
-    check(std::abs(double(corrected[token]) / rejection_count - residual) < 0.015,
+    check(std::abs(double(corrected[token]) / double(rejection_count) - residual) < 0.015,
           "replacement frequencies differ from normalized positive p-q");
     check(std::abs(double(emitted[token]) / trials - 0.25) < 0.015,
           "speculative output frequencies differ from the target distribution");

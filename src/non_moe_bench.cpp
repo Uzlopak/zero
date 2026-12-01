@@ -53,9 +53,9 @@ std::vector<float> fixture(size_t count, uint32_t seed, float scale) {
 }
 
 double percentile(const std::vector<double>& sorted, double p) {
-  const double i = p * (sorted.size() - 1);
+  const double i = p * double(sorted.size() - 1);
   const size_t low = size_t(i), high = size_t(std::ceil(i));
-  return std::lerp(sorted[low], sorted[high], i - low);
+  return std::lerp(sorted[low], sorted[high], i - double(low));
 }
 
 Status time_graph(std::string_view label, InklingKernels& ops) {
@@ -101,7 +101,7 @@ Status time_graph(std::string_view label, InklingKernels& ops) {
     const double median = percentile(s, 0.5);
     std::cout << name << std::fixed << std::setprecision(6)
               << '\t' << s.front() << '\t' << median << '\t' << percentile(s, 0.95)
-              << '\t' << std::setprecision(2) << (median == 0 ? 0.0 : bytes / median / 1e6)
+              << '\t' << std::setprecision(2) << (median == 0 ? 0.0 : double(bytes) / median / 1e6)
               << '\t' << diag.registers << '\t' << diag.spills << '\t' << diag.fills
               << '\t' << diag.slm_bytes << '\t' << diag.send_count << '\t' << diag.cycle_count
               << '\t';

@@ -20,7 +20,7 @@ bool parity(bool gate_up, zero::Nvfp4PanelLayout format) {
   std::vector<uint8_t> raw(count * 36);
   for (size_t block = 0; block < count; ++block) {
     for (unsigned group = 0; group < 4; ++group)
-      raw[block * 36 + group] = (block * 5 + group) % 9 == 0 ? 0 : 119 + (block + group * 3) % 15;
+      raw[block * 36 + group] = uint8_t((block * 5 + group) % 9 == 0 ? 0 : 119 + (block + group * 3) % 15);
     for (unsigned byte = 0; byte < 32; ++byte)
       raw[block * 36 + 4 + byte] = (block * 37 + byte * 73 + byte / 3) & 255;
   }
@@ -32,8 +32,8 @@ bool parity(bool gate_up, zero::Nvfp4PanelLayout format) {
     return false;
   std::vector<uint8_t> buffer(layout.bytes(), 0xee);
   zero::pack_phase_weights(raw, buffer, layout, format, experts, rows, blocks, gate_up);
-  if (split && !std::all_of(buffer.begin() + layout.payload_bytes, buffer.begin() + layout.header_offset,
-                            [](uint8_t value) { return value == 0xee; }))
+  if (split && !std::ranges::all_of(std::span(buffer).subspan(layout.payload_bytes,layout.header_offset-layout.payload_bytes),
+                                  [](uint8_t value) { return value == 0xee; }))
     return false;
 
   float error = 0;

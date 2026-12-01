@@ -24,7 +24,7 @@ int main() {
   test_require(analytics.cache_capture_groups==2 && analytics.cache_samples_per_group==2,"cache groups lost");
   const auto l1_mean=[&](uint32_t dispatch) {
     const auto& counters=analytics.dispatches[dispatch].cache_counters;
-    const auto it=std::ranges::find_if(counters,[&](const auto& c){return c.counter.name==l1.name;});
+    const auto it=std::ranges::find_if(counters,[&](const auto& value){return value.counter.name==l1.name;});
     test_require(it!=counters.end(),"L1 series missing");return it->bytes.mean;
   };
   test_require(l1_mean(0)==20 && l1_mean(1)==200,"counters joined by vector position");

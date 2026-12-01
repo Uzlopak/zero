@@ -269,8 +269,9 @@ uint32_t check_pair(VkDeviceContext& ctx, uint32_t m, uint32_t h, uint32_t atten
 bool run_fused_depth_tests() {
   auto ctx = test_value(VkDeviceContext::create());
   uint32_t max_registers = 0;
-  const auto check = [&](auto... args) {
-    max_registers = std::max(max_registers,check_case(ctx,args...));
+  const auto check = [&](uint32_t m,uint32_t k,GgufType type,uint32_t sources,uint32_t n,
+                         bool weighted,uint32_t selected,bool cancellation=false,bool wide_range=false) {
+    max_registers = std::max(max_registers,check_case(ctx,m,k,type,sources,n,weighted,selected,cancellation,wide_range));
   };
   for (uint32_t m : {1u,4u,8u,64u}) {
     for (auto type : {GgufType::F32,GgufType::F16,GgufType::BF16,GgufType::Q8_0}) {

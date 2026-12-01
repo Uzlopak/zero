@@ -184,7 +184,7 @@ void check_model_moe(VkDeviceContext& ctx, bool q8) {
   if (!q8) {
     const size_t expert_one = 2 * spec.intermediate * 36;
     gate[expert_one] = 0x7e;
-    std::fill_n(gate.begin() + expert_one + 4, 8, uint8_t(0));
+    std::fill_n(gate.data() + expert_one + 4, 8, uint8_t(0));
     gate[expert_one + 4] = 0x91;
     auto known_row = std::span(gate).subspan(expert_one, 36);
     if (reference_weight(known_row, 0) != 224.0f || reference_weight(known_row, 8) != -224.0f)
@@ -261,10 +261,10 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
       {6, 3, 0}, {2, 6, 0}, {6, 1, 0}, {11, 0, 6},
       {7, 2, 0}, {8, 7, 0}, {9, 3, 0}, {10, 3, 6}}};
   std::vector<float> router(spec.experts * spec.hidden), bias(spec.experts), scale(spec.experts);
-  for (uint32_t e = 0; e < spec.experts; ++e) scale[e] = 0.75f + 0.1f * e;
+  for (uint32_t e = 0; e < spec.experts; ++e) scale[e] = 0.75f + 0.1f * float(e);
   for (uint32_t t = 0; t < tokens; ++t)
     for (uint32_t slot = 0; slot < spec.top; ++slot)
-      router[picks[t][slot] * spec.hidden + t] = 5.0f - slot;
+      router[picks[t][slot] * spec.hidden + t] = 5.0f - float(slot);
 
   const auto weights = test_value(ModelMoeWeights::create(ctx, spec, {gate, down, router, bias, scale, scale, q8}));
   const bool xmx = !q8 && ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout();

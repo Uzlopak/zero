@@ -6,7 +6,8 @@ namespace {
 std::string quote(std::string_view value) {
   std::string out="\"";
   constexpr char hex[]="0123456789abcdef";
-  for (const unsigned char c:value) {
+  for (const char raw:value) {
+    const auto c=static_cast<unsigned char>(raw);
     if (c=='"' || c=='\\') { out+='\\'; out+=char(c); }
     else if (c<32) { out+="\\u00"; out+=hex[c>>4]; out+=hex[c&15]; }
     else out+=char(c);
@@ -70,7 +71,7 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
   std::string model=m.model_name;
   if (!m.model_type.empty() && model.find(m.model_type)==model.npos) model+=' '+m.model_type;
   for (const auto& r:results) {
-    out<<"| "<<markdown(model)<<" | "<<m.size_bytes/1073741824.0<<" GiB | "<<m.n_params/1e9<<" B | Vulkan | -1 |";
+    out<<"| "<<markdown(model)<<" | "<<double(m.size_bytes)/1073741824.0<<" GiB | "<<double(m.n_params)/1e9<<" B | Vulkan | -1 |";
     if (batch) out<<' '<<o.batch<<" |";
     if (ubatch) out<<' '<<o.ubatch<<" |";
     if (depth) out<<' '<<o.depth<<" |";

@@ -9,10 +9,11 @@ Result<uint64_t> graph_identity(const DispatchGraph& g) {
   };
   const auto text = [&](std::string_view value) {
     number(value.size());
-    for (unsigned char c : value) { hash ^= c; hash *= 1099511628211ull; }
+    for (char c : value) { hash ^= static_cast<unsigned char>(c); hash *= 1099511628211ull; }
   };
   number(g.scopes.size()); number(g.dispatches.size()); number(g.commands.size());
-  for (const auto& s : g.scopes) { text(s.label); number(s.block); number(s.pass); number(s.logical); }
+  // Signed scope sentinels retain their modulo-2^64 representation in the hash.
+  for (const auto& s : g.scopes) { text(s.label); number(uint64_t(s.block)); number(uint64_t(s.pass)); number(uint64_t(s.logical)); }
   for (const auto& d : g.dispatches) {
     text(d.name); text(d.shader); number(d.scope); number(d.registers);
     for (auto n : d.grid) number(n);

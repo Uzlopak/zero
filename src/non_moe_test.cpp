@@ -24,8 +24,8 @@ void quantization_and_lookup(VkDeviceContext& ctx) {
   std::array<uint8_t, 3 * 34> raw{};
   const std::array<uint16_t, 3> scales{0x3800, 0xb400, 0x3c00};
   for (uint32_t r = 0; r < 3; ++r) {
-    raw[r * 34] = scales[r] & 255;
-    raw[r * 34 + 1] = scales[r] >> 8;
+    raw[r * 34] = uint8_t(scales[r] & 255);
+    raw[r * 34 + 1] = uint8_t(scales[r] >> 8);
     for (uint32_t j = 0; j < 32; ++j) raw[r * 34 + 2 + j] = uint8_t(int(r * 9 + j) - 24);
   }
   raw[2] = 128;  // Negative endpoint for signed INT8.

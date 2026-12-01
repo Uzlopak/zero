@@ -84,9 +84,10 @@ Result<bool> check_phase_fixture(uint32_t batch, Nvfp4MoeShape shape, uint32_t e
   // fixture's eight-row repetition and expose misplaced output tiles.
   auto vary_blocks = [](std::vector<uint8_t>& weights, uint32_t blocks_per_row) {
     for (size_t block = 0; block < weights.size() / 36u; ++block)
-      for (size_t group = 0; group < 4; ++group)
-        weights[block * 36u + group] -=
-            1u + ((block / blocks_per_row + 3u * block + group) % 11u < 5u);
+      for (size_t group = 0; group < 4; ++group) {
+        auto& scale = weights[block * 36u + group];
+        scale = uint8_t(scale - (1u + ((block / blocks_per_row + 3u * block + group) % 11u < 5u)));
+      }
   };
   vary_blocks(fixture.gate_up, shape.hidden / 64u);
   vary_blocks(fixture.down, shape.intermediate / 64u);
@@ -102,7 +103,7 @@ Result<bool> check_phase_fixture(uint32_t batch, Nvfp4MoeShape shape, uint32_t e
     down_scale[e] = std::ldexp(1.0f, down_shift);
     for (size_t block = e * down_stride; block < (e + 1u) * down_stride; block += 36u)
       for (size_t group = 0; group < 4; ++group)
-        reference.down[block + group] += gate_shift + down_shift;
+        reference.down[block + group] = uint8_t(reference.down[block + group] + gate_shift + down_shift);
   }
   std::vector<float> expected;
   ZERO_CHECK(nvfp4_moe_reference(reference, expected));

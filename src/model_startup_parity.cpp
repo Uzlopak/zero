@@ -34,7 +34,9 @@ zero::Status run(int argc,char** argv) {
     const auto visible=logits.first(tokenizer.size());
     if (!std::ranges::all_of(visible,[](float x){return std::isfinite(x);}))
       return failure("parity logits contain nonfinite values",ErrorCode::validation);
-    output.write(reinterpret_cast<const char*>(visible.data()),visible.size_bytes());
+    // Tokenizer creation bounds the vocabulary to INT32_MAX entries.
+    if (!std::in_range<std::streamsize>(visible.size_bytes())) return failure("parity output exceeds the stream range",ErrorCode::io);
+    output.write(reinterpret_cast<const char*>(visible.data()),static_cast<std::streamsize>(visible.size_bytes()));
     const auto token=uint32_t(std::max_element(visible.begin(),visible.end())-visible.begin());
     ids<<token<<'\n';
     if (step!=2) { ZERO_ASSIGN(next,runner.forward(token)); logits=next; }

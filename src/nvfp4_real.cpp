@@ -257,8 +257,8 @@ Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx,
   if (phased) {
     const std::array<double, kPhaseNames.size()> unique_bytes{
         double(inputs.input.size_bytes() + inputs.norm.size_bytes() + inputs.router.size_bytes()),
-        double(expected.unique) * inputs.gate_up.size() / kExperts,
-        double(expected.unique) * inputs.down.size() / kExperts};
+        double(expected.unique) * double(inputs.gate_up.size()) / kExperts,
+        double(expected.unique) * double(inputs.down.size()) / kExperts};
     for (size_t phase = 0; phase < phase_times.size(); ++phase) {
       auto& samples = phase_times[phase];
       std::sort(samples.begin(), samples.end());

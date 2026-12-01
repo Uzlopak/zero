@@ -15,8 +15,8 @@ int main() {
       std::fill(destination.begin(),destination.end(),0xa5);
       test_ok(pool->start(std::span(destination).first(size),std::span(source).first(size)));
       pool->wait();
-      test_require(std::equal(source.begin(),source.begin()+size,destination.begin()),"parallel staging copy changed bytes");
-      test_require(std::all_of(destination.begin()+size,destination.end(),[](auto v){return v==0xa5;}),"parallel copy overran destination");
+      test_require(std::ranges::equal(std::span(source).first(size),std::span(destination).first(size)),"parallel staging copy changed bytes");
+      test_require(std::ranges::all_of(std::span(destination).subspan(size),[](auto v){return v==0xa5;}),"parallel copy overran destination");
     }
     test_require(!pool->start(std::span(destination).first(3),std::span(source).first(4)),"copy accepted mismatched spans");
     test_require(!pool->start(std::span(source).subspan(1,99),std::span(source).first(99)),"copy accepted overlapping spans");

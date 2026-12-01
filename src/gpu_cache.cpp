@@ -62,7 +62,7 @@ Result<CacheCounterCatalog> discover_cache_counters(VkInstance instance,VkPhysic
     ZERO_ASSIGN(groups,group_cache_counters(selected,[&](std::span<const uint32_t> indices) {
       VkQueryPoolPerformanceCreateInfoKHR info{VK_STRUCTURE_TYPE_QUERY_POOL_PERFORMANCE_CREATE_INFO_KHR};
       info.queueFamilyIndex=q;info.counterIndexCount=uint32_t(indices.size());info.pCounterIndices=indices.data();
-      uint32_t count=0;passes(physical,&info,&count);return count;
+      uint32_t pass_count=0;passes(physical,&info,&pass_count);return pass_count;
     }));
     return CacheCounterCatalog{q,std::move(selected),std::move(groups)};
   }

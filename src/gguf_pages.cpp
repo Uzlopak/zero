@@ -35,8 +35,9 @@ Status prefetch_mapped_pages(std::span<const uint8_t> mapping,std::span<const ui
       address-base>mapping.size() || source.size()>mapping.size()-(address-base))
     return failure("GGUF prefetch source outside mapping");
   if (source.empty()) return {};
-  const long page=sysconf(_SC_PAGESIZE);
-  if (page<=0) return failure("cannot determine page size",ErrorCode::io);
+  const long page_size=sysconf(_SC_PAGESIZE);
+  if (page_size<=0) return failure("cannot determine page size",ErrorCode::io);
+  const auto page=static_cast<uintptr_t>(page_size);
   const auto mapped_end=(base+mapping.size())/uintptr_t(page)*uintptr_t(page);
   if (mapped_end<=base) return {};
   const auto first=std::max(address/uintptr_t(page)*uintptr_t(page),
@@ -53,8 +54,9 @@ Status GgufFile::discard_source_pages(std::span<const uint8_t> source,uint64_t r
   const auto address=reinterpret_cast<uintptr_t>(source.data());
   if (!data() || address<base || address-base>size_ || source.size()>size_-(address-base))
     return failure("consumed GGUF source outside mapping");
-  const long page=sysconf(_SC_PAGESIZE);
-  if (page<=0) return failure("cannot determine page size",ErrorCode::io);
+  const long page_size=sysconf(_SC_PAGESIZE);
+  if (page_size<=0) return failure("cannot determine page size",ErrorCode::io);
+  const auto page=static_cast<size_t>(page_size);
   const size_t first=(address-base+page-1)/page*page;
   const size_t end=(address-base+source.size())/page*page;
   if (end<=first) return {};

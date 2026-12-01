@@ -153,8 +153,9 @@ Result<KernelValue*> InklingKernels::depth_mix(std::string name, const KernelVal
   const uint32_t width = queries.k;
   ZERO_CHECK(shape(width && view(current).size() == width && view(history).size() % width == 0,
         "depth mix"));
-  const uint32_t rows = 1 + view(history).size() / width;
-  ZERO_CHECK(shape(rows <= 64, "depth mix state count"));
+  const auto history_rows = view(history).size() / width;
+  ZERO_CHECK(shape(history_rows < 64, "depth mix state count"));
+  const auto rows = 1u + static_cast<uint32_t>(history_rows);
   auto states = history.reference;
   states.insert(states.end(), current.reference.begin(), current.reference.end());
   for (uint32_t row = 0; row < rows; ++row)

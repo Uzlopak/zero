@@ -10,8 +10,8 @@ TimingStats stats(std::vector<double> values) {
   std::ranges::sort(values);
   const size_t n = values.size();
   const double sum = std::accumulate(values.begin(),values.end(),0.0);
-  return {sum/n, n%2 ? values[n/2] : (values[n/2-1]+values[n/2])/2,
-          values[size_t(std::ceil(0.95*n))-1],sum,n};
+  return {sum/double(n), n%2 ? values[n/2] : (values[n/2-1]+values[n/2])/2,
+          values[size_t(std::ceil(0.95*double(n)))-1],sum,n};
 }
 TimingRow row(const std::vector<double>& values, double gpu_sum, size_t invocations) {
   TimingRow r{stats(values),{},invocations};
@@ -148,7 +148,7 @@ Result<GraphAnalytics> analyze_dispatches(const DispatchGraph& g, const CaptureM
   }
   result.available = true; result.gpu_pass_us = stats(gpu_values); result.wall_ms = stats(walls);
   result.dispatch_sum_us = stats(sums); result.positive_gaps_us = stats(gaps); result.overlap_us = stats(overlaps);
-  if (total_wall > 0 && tokens) result.wall_tokens_per_second = 1000.0*tokens/total_wall;
+  if (total_wall > 0 && tokens) result.wall_tokens_per_second = 1000.0*double(tokens)/total_wall;
   for (uint32_t i = 0; i < durations.size(); ++i) {
     auto& d = result.dispatches[i]; d.timing = row(durations[i],result.gpu_pass_us.sum,durations[i].size());
     d.start_us = stats(starts[i]); d.end_us = stats(ends[i]);
@@ -161,7 +161,7 @@ Result<GraphAnalytics> analyze_dispatches(const DispatchGraph& g, const CaptureM
   }
   for (uint32_t i = 0; i < scope_values.size(); ++i) {
     const auto count = std::ranges::count_if(order,[&](auto d){return g.dispatches[d].scope == i;});
-    result.scopes[i] = row(scope_values[i],result.gpu_pass_us.sum,count*samples.size());
+    result.scopes[i] = row(scope_values[i],result.gpu_pass_us.sum,size_t(count)*samples.size());
   }
   for (auto& [shader,values] : shader_values) result.shaders[shader] = row(values,result.gpu_pass_us.sum,shader_counts[shader]);
   for (auto& [logical,values] : block_values) result.logical_blocks[logical] = row(values,result.gpu_pass_us.sum,block_counts[logical]);

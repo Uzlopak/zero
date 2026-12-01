@@ -11,7 +11,7 @@ namespace zero {
 // scores, then the inverse CDF of the kept tokens in token-ID order.
 inline std::vector<double> reference_probabilities(std::span<const float> logits,
                                                    double temperature, double top_p) {
-  const double peak = logits[test_value(model_cli_detail::greedy_token(logits))];
+  const double peak = logits[size_t(test_value(model_cli_detail::greedy_token(logits)))];
   std::vector<float> scaled(logits.size());
   std::ranges::transform(logits, scaled.begin(),
       [&](float score) { return float((double(score) - peak) / temperature); });

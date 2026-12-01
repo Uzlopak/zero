@@ -54,8 +54,8 @@ Status attach_cache_profiles(GraphAnalytics& analytics,const DispatchGraph& grap
     std::ranges::sort(numbers);
     const auto n=numbers.size();const auto sum=std::accumulate(numbers.begin(),numbers.end(),0.0);
     if (!std::isfinite(sum)) return failure("cache counter aggregate overflow");
-    const TimingStats stats{sum/n,n%2 ? numbers[n/2] : (numbers[n/2-1]+numbers[n/2])/2,
-        numbers[size_t(std::ceil(0.95*n))-1],sum,n};
+    const TimingStats stats{sum/double(n),n%2 ? numbers[n/2] : (numbers[n/2-1]+numbers[n/2])/2,
+        numbers[size_t(std::ceil(0.95*double(n)))-1],sum,n};
     prepared[dispatch].push_back({definitions.find(name)->second,stats});
   }
   // Publish only after every group, registration and counter series validates.
