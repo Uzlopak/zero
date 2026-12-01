@@ -98,6 +98,9 @@ class ModelRunner {
   // Starts a new sequence on the loaded weights: zeroes every retained KV and
   // ShortConv ring and clears all cursors. A faulted runner stays faulted.
   [[nodiscard]] Status reset();
+  // Completes pending queue work. Forward/prefill already wait on their fence;
+  // explicit boundaries also remain valid if submission becomes asynchronous.
+  [[nodiscard]] Status synchronize();
   // True while every retained KV and ShortConv ring holds only zero bits.
   bool state_clear() const;
   size_t logits_stride() const;

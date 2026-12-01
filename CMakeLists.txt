@@ -49,6 +49,9 @@ add_custom_target(source_identity
 add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
+  src/inference_bench.cpp src/inference_bench_options.cpp src/inference_bench_report.cpp
+  src/inference_bench_model.cpp src/inference_bench_cli.cpp
+  src/inference_bench_model_info.cpp
   src/gpu_submission_diagnostics.cpp
   src/weight_repack_stream.cpp
   src/weight_repack_commands.cpp src/weight_repack_batch.cpp
@@ -83,6 +86,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/mtp_kernels.cpp src/mtp_gpu.cpp src/mtp_gpu_record.cpp src/mtp_gpu_weights.cpp
   src/mtp_bench.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson Threads::Threads)
+target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 if(GLSLC)
   foreach(shader IN ITEMS attention_input_pack fused_attention_proj_xmx)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
@@ -380,6 +384,11 @@ endif()
 target_link_libraries(engine_tests PRIVATE zero_core)
 add_executable(megakernel_bench src/bench_main.cpp src/non_moe_bench.cpp)
 target_link_libraries(megakernel_bench PRIVATE zero_core)
+add_executable(zero-bench src/inference_bench_main.cpp)
+target_link_libraries(zero-bench PRIVATE zero_core)
+if(TARGET shaders)
+  add_dependencies(zero-bench shaders)
+endif()
 add_executable(model_fusion_bench src/model_fusion_bench.cpp)
 target_link_libraries(model_fusion_bench PRIVATE zero_core)
 if(TARGET shaders)
@@ -388,6 +397,22 @@ if(TARGET shaders)
   add_dependencies(model_fusion_bench shaders)
 endif()
 enable_testing()
+add_executable(inference_bench_test src/inference_bench_test.cpp)
+target_link_libraries(inference_bench_test PRIVATE zero_core)
+add_test(NAME inference_bench COMMAND inference_bench_test)
+add_executable(inference_bench_metadata_test src/inference_bench_metadata_test.cpp)
+target_link_libraries(inference_bench_metadata_test PRIVATE zero_core simdjson)
+add_test(NAME inference_bench_metadata COMMAND inference_bench_metadata_test)
+add_executable(inference_bench_model_test src/inference_bench_model_test.cpp src/model_runner_test_fixture.cpp)
+target_link_libraries(inference_bench_model_test PRIVATE zero_core)
+if(TARGET shaders)
+  add_dependencies(inference_bench_model_test shaders)
+endif()
+add_test(NAME inference_bench_model COMMAND inference_bench_model_test)
+set_tests_properties(inference_bench_model PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+add_test(NAME inference_bench_help COMMAND zero-bench --help)
+add_test(NAME inference_bench_invalid_options COMMAND zero-bench --gguf missing.gguf -ub 65)
+set_tests_properties(inference_bench_invalid_options PROPERTIES WILL_FAIL TRUE)
 add_executable(gpu_submission_diagnostics_test src/gpu_submission_diagnostics_test.cpp)
 target_link_libraries(gpu_submission_diagnostics_test PRIVATE zero_core)
 add_test(NAME gpu_submission_diagnostics COMMAND gpu_submission_diagnostics_test)

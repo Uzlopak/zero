@@ -2479,3 +2479,63 @@ The final Release build and all 71 serial CTest gates pass (40.26 s), including
 chat option parsing, callback-message preservation and synthetic Vulkan-error
 diagnostics. The current production binary repeats the QA200 logit/ID check
 successfully after the host-side diagnostics and chat configuration changes.
+
+## zero-bench synthetic inference benchmark
+
+Implement the user's llama-bench-style inference benchmark in a clean worktree
+based on `fb6e78be5006671248aa56b373f20a7aca3a78d7`, excluding the source
+workspace's staged and unstaged work. The executable is `zero-bench`.
+Target hardware remains the Intel Arc 140T Vulkan backend described above.
+
+Inspect the production runner, packed prefill scheduler, KV/ShortConv reset,
+and fence/host-readback paths before implementation. Use those paths for
+independent pp/tg and explicit combined pg workloads. Generate reproducible
+vocabulary IDs outside timing, retain state within each test, clear it for
+every repetition, and exclude depth preparation from the timed interval.
+Warm the full prompt and one generation step as applicable. Measure wall
+throughput after device completion and report arithmetic mean and sample
+standard deviation, with raw samples and runtime metadata in JSON.
+
+Acceptance includes exact counts, logical and physical partial batches,
+independent default pp512/tg128, combined timing, seeded BOS behavior,
+untimed depth/reset/warmup, asynchronous completion ordering, and production
+state reset/readback parity. Colocated CPU tests use a fake clock and deferred
+work; simdjson validates the JSON output. The GPU adapter test checks 64/6/5
+physical batches, continued decode, cleared KV/ShortConv rings and cursors,
+and bit-identical replay. Run all standard CMake/CTest gates, then real-model
+benchmark validation separately without profiling or overlapping GPU tests.
+
+Usage, example commands, output-logit policy, timing scope, supported graph
+capacities, and differences from llama-bench are documented in
+[docs/inference-benchmark.md](docs/inference-benchmark.md).
+
+Default Markdown output follows the requested compact llama-bench table:
+model with actual quantization, stored tensor size in GiB, stored parameter
+count in billions, backend, `ngl=-1` for the fully GPU-resident engine, test,
+and mean throughput ± sample standard deviation. Nondefault batch/microbatch
+or depth settings add columns. A short footer preserves reproducibility
+settings; JSON retains full metadata and raw repetition data. Metadata and
+formatting tests cover real tensor shape arithmetic, overflow, escaping,
+compact/default and nondefault columns, and simdjson parsing.
+
+The first final Release configure/build and all 76 serial CTest gates pass
+in 42.66 s. Real model validation uses seed 42, five repetitions, batch 2048,
+microbatch 512 and a shared context capacity of 640 for the selected tests.
+Independent pp512 and tg128 report 100.912 ± 2.056 and 12.127 ± 0.239 tok/s;
+pg512,128 reports 39.150 ± 0.578 tok/s. The separate final-code depth test uses
+seed 7, depth 32, batch 7, microbatch 64 and two repetitions of pp17, tg8 and
+pg17,8, with checked exact positions and successful completion. JSON samples
+and statistics were independently checked. These are individual benchmark
+runs, without a baseline performance comparison or per-dispatch profiling.
+Evidence is `build/zero-bench-real.json`, `build/zero-bench-depth.json`, their
+stderr files and the CTest logs. The user authorizes committing the validated
+benchmark changes and merging them into master while retaining the source
+workspace's unrelated staged work.
+
+After the compact output change, the Release build and all 76 CTest gates
+pass again (42.06 s). The Markdown regression verifies the seven default
+columns, two-decimal mean ± standard deviation, model size/parameter units,
+and additional nondefault batch/microbatch/depth columns. The CPU model-info
+probe reads the real GGUF as 16.41 GiB of stored tensors and 26.07 billion
+stored parameters, with NVFP4/Q8_0 quantization. No inference arithmetic or
+benchmark timing changed for this output follow-up.

@@ -817,6 +817,14 @@ Status ModelRunner::reset() {
   return {};
 }
 
+Status ModelRunner::synchronize() {
+  ZERO_CHECK(impl_->healthy());
+  const auto result=vkQueueWaitIdle(impl_->context.queue());
+  if (result!=VK_SUCCESS)
+    return impl_->check_execution(Status(failure("vkQueueWaitIdle returned "+std::to_string(result),ErrorCode::vulkan)));
+  return {};
+}
+
 bool ModelRunner::state_clear() const {
   if (impl_->drafter && !impl_->drafter->state_clear()) return false;
   for (const auto* bank : {&impl_->states, &impl_->draft_states})

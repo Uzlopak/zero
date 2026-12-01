@@ -1,0 +1,86 @@
+#include "inference_bench.hpp"
+#include "model_prefill.hpp"
+#include <algorithm>
+#include <set>
+
+namespace zero {
+std::string InferenceBenchCase::name() const {
+  if (!prompt) return "tg"+std::to_string(generation);
+  if (!generation) return "pp"+std::to_string(prompt);
+  return "pg"+std::to_string(prompt)+","+std::to_string(generation);
+}
+Result<std::vector<InferenceBenchCase>> inference_bench_cases(const InferenceBenchOptions& o) {
+  if (!o.batch || !o.repetitions) return failure("batch size and repetitions must be positive");
+  if (!packed_prefill_width(o.ubatch))
+    return failure("--ubatch-size must be a multiple of 64 from 64 through 1024",ErrorCode::unsupported);
+  std::vector<InferenceBenchCase> cases;
+  if (o.prompt) cases.push_back({o.prompt,0});
+  if (o.generation) cases.push_back({0,o.generation});
+  if (o.combined) {
+    if (!o.combined->prompt || !o.combined->generation) return failure("-pg requires positive P,G");
+    cases.push_back(*o.combined);
+  }
+  if (cases.empty()) return failure("no benchmark tests enabled");
+  return cases;
+}
+Result<uint32_t> inference_bench_capacity(const InferenceBenchOptions& o,uint32_t maximum) {
+  ZERO_ASSIGN(cases,inference_bench_cases(o));
+  uint64_t capacity=0;
+  for (const auto& test:cases) capacity=std::max(capacity,uint64_t(o.depth)+test.tokens());
+  if (capacity>maximum) return failure("benchmark needs "+std::to_string(capacity)+
+      " context positions; model supports "+std::to_string(maximum),ErrorCode::unsupported);
+  return uint32_t(capacity);
+}
+Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_view> args) {
+  InferenceBenchOptions o;
+  std::set<std::string> seen;
+  bool explicit_prompt=false,explicit_gen=false;
+  for (size_t i=0;i<args.size();++i) {
+    const auto flag=args[i];
+    if (flag=="--help" || flag=="-h") { o.help=true; continue; }
+    std::string key;
+    if (flag=="--gguf" || flag=="-m" || flag=="--model") key="model";
+    else if (flag=="-p" || flag=="--n-prompt") key="prompt";
+    else if (flag=="-n" || flag=="--n-gen") key="generation";
+    else if (flag=="-pg") key="combined";
+    else if (flag=="-d" || flag=="--n-depth") key="depth";
+    else if (flag=="-b" || flag=="--batch-size") key="batch";
+    else if (flag=="-ub" || flag=="--ubatch-size") key="ubatch";
+    else if (flag=="-r" || flag=="--repetitions") key="repetitions";
+    else if (flag=="--seed") key="seed";
+    else if (flag=="-o" || flag=="--output") key="output";
+    else return failure("unknown benchmark option: "+std::string(flag));
+    if (!seen.insert(key).second || ++i==args.size())
+      return failure("duplicate option or missing value: "+std::string(flag));
+    const auto value=args[i];
+    if (key=="model") { o.model=value; continue; }
+    if (key=="output") {
+      if (value!="markdown" && value!="json") return failure("--output must be markdown or json");
+      o.json=value=="json"; continue;
+    }
+    if (key=="seed") { ZERO_ASSIGN(seed,parse_number<uint64_t>(value,flag)); o.seed=seed; continue; }
+    if (key=="combined") {
+      const auto comma=value.find(',');
+      if (comma==value.npos) return failure("-pg expects P,G");
+      ZERO_ASSIGN(p,parse_number<uint32_t>(value.substr(0,comma),"-pg prompt"));
+      ZERO_ASSIGN(g,parse_number<uint32_t>(value.substr(comma+1),"-pg generation"));
+      o.combined=InferenceBenchCase{p,g}; continue;
+    }
+    ZERO_ASSIGN(n,parse_number<uint32_t>(value,flag));
+    if (key=="prompt") { o.prompt=n; explicit_prompt=true; }
+    else if (key=="generation") { o.generation=n; explicit_gen=true; }
+    else if (key=="depth") o.depth=n;
+    else if (key=="batch") o.batch=n;
+    else if (key=="ubatch") o.ubatch=n;
+    else if (key=="repetitions") o.repetitions=n;
+  }
+  if (o.help) return o;
+  if (o.model.empty()) return failure("zero-bench requires --gguf FILE (or -m FILE)");
+  if (o.combined) {
+    if (!explicit_prompt) o.prompt=0;
+    if (!explicit_gen) o.generation=0;
+  }
+  ZERO_CHECK(inference_bench_cases(o));
+  return o;
+}
+}
