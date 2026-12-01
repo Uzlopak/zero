@@ -40,14 +40,20 @@ foreach(file IN ITEMS simdjson.h simdjson.cpp)
 endforeach()
 add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
-# Project warnings start after the vendored simdjson target.
+# Project compiler options start after the vendored simdjson target.
+# GCC emits per-function .su reports and warns above 32 KiB of stack.
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
+                    $<$<COMPILE_LANGUAGE:CXX>:-Wundef>
+                    $<$<COMPILE_LANGUAGE:CXX>:-fno-common>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wshadow>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wconversion>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wsign-conversion>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wnull-dereference>
-                    $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wduplicated-cond>)
+                    $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wduplicated-cond>
+                    $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wduplicated-branches>
+                    $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fstack-usage>
+                    $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wstack-usage=32768>)
 # Vulkan's {sType} initialization deliberately zeroes the remaining members.
 # Keep aggregate initializer diagnostics enabled for the other project sources.
 set_property(SOURCE

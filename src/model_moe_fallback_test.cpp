@@ -16,6 +16,7 @@ constexpr uint32_t raw_words=capacity*intermediate, packed_bytes=raw_words*10;
 
 Buffer projection(VkDeviceContext& ctx, bool q8, bool gate) {
   const uint32_t rows=gate ? 2*intermediate : h, k=gate ? h : intermediate;
+  const auto projection_rows=rows/(gate ? 2u : 1u);
   std::vector<uint8_t> raw(size_t(rows)*(k/64)*(q8 ? 68u : 36u));
   for (size_t i=0;i<raw.size();++i) raw[i]=uint8_t(i*37u+i/73u);
   if (q8) {
@@ -25,8 +26,8 @@ Buffer projection(VkDeviceContext& ctx, bool q8, bool gate) {
       for (uint32_t j=0;j<4;++j) raw[i+j]=uint8_t(8u+(i/36+j)%24u);
   }
   auto result=test_value(kernel_buffer(ctx,raw.size()));
-  if (q8) pack_xmx_q8(raw,result.data<uint8_t>(),gate ? intermediate : h,k/64,1,gate);
-  else pack_xmx_nvfp4(raw,result.data<uint8_t>(),gate ? intermediate : h,k/64,1,gate);
+  if (q8) pack_xmx_q8(raw,result.data<uint8_t>(),projection_rows,k/64,1,gate);
+  else pack_xmx_nvfp4(raw,result.data<uint8_t>(),projection_rows,k/64,1,gate);
   return result;
 }
 
