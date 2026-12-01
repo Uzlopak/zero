@@ -8,9 +8,10 @@
 #include <vector>
 
 namespace zero {
+class VulkanValidation;
 class VkDeviceContext {
  public:
-  VkDeviceContext() = default;
+  VkDeviceContext();
   [[nodiscard]] static Result<VkDeviceContext> create(bool report_capabilities = true, bool cache_counters = false);
   ~VkDeviceContext();
   VkDeviceContext(const VkDeviceContext&) = delete;
@@ -39,6 +40,8 @@ class VkDeviceContext {
   std::optional<uint32_t> cache_counter_group() const { return cache_group_; }
   [[nodiscard]] Status set_cache_counter_group(std::optional<uint32_t>);
   [[nodiscard]] Status submit_and_wait(VkCommandBuffer cmd, const std::function<Status()>& on_submitted = {});
+  [[nodiscard]] Status validation_status() const;
+  bool validation_enabled() const { return bool(validation_); }
  private:
   [[nodiscard]] Status initialize(bool report_capabilities, bool cache_counters);
   void swap(VkDeviceContext&) noexcept;
@@ -58,6 +61,7 @@ class VkDeviceContext {
   CacheCounterCatalog cache_catalog_;
   std::optional<uint32_t> cache_group_;
   bool cache_lock_ = false;
+  std::unique_ptr<VulkanValidation> validation_;
 };
 }
 

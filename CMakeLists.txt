@@ -4,6 +4,8 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
                     $<$<COMPILE_LANGUAGE:CXX>:-Werror=unused-result>)
+include(cmake/Sanitizers.cmake)
+include(cmake/NativeCpu.cmake)
 add_custom_target(no_exceptions_policy ALL
   COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/NoExceptions.cmake
@@ -42,6 +44,12 @@ add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
 # Project compiler options start after the vendored simdjson target.
 # GCC emits per-function .su reports and warns above 32 KiB of stack.
+set(zero_duplicated_branches -Wduplicated-branches)
+if(ZERO_ENABLE_SANITIZERS)
+  # GCC PR82952: comparing UBSan expression trees can stall this warning.
+  # Regular builds retain it for every project source.
+  set(zero_duplicated_branches -Wno-duplicated-branches)
+endif()
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wundef>
@@ -51,7 +59,7 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wsign-conversion>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wnull-dereference>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wduplicated-cond>
-                    $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wduplicated-branches>
+                    $<$<COMPILE_LANG_AND_ID:CXX,GNU>:${zero_duplicated_branches}>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fstack-usage>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wstack-usage=32768>)
 # Vulkan's {sType} initialization deliberately zeroes the remaining members.
@@ -65,6 +73,7 @@ set_property(SOURCE
   APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_buffer_arena.cpp src/weight_repack.cpp src/vk_pipeline.cpp src/vk_subgroup.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 add_dependencies(zero_core no_exceptions_policy)
+target_sources(zero_core PRIVATE src/vk_validation.cpp)
 add_custom_target(source_identity
   COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_SOURCE_DIR}
     -DDESTINATION=${CMAKE_BINARY_DIR}/source_identity.hpp -P ${CMAKE_SOURCE_DIR}/cmake/SourceIdentity.cmake
@@ -441,6 +450,11 @@ if(TARGET shaders)
   add_dependencies(model_fusion_bench shaders)
 endif()
 enable_testing()
+add_executable(vk_validation_test src/vk_validation_test.cpp)
+target_link_libraries(vk_validation_test PRIVATE zero_core)
+add_test(NAME vk_validation COMMAND vk_validation_test)
+add_test(NAME vk_validation_runtime COMMAND vk_validation_test --runtime)
+set_tests_properties(vk_validation_runtime PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 add_executable(fused_moe_output_test src/fused_moe_output_test.cpp)
 target_link_libraries(fused_moe_output_test PRIVATE zero_core)
 if(TARGET shaders)
@@ -657,3 +671,4 @@ set_tests_properties(mermaid_cli_missing_model mermaid_cli_missing_path PROPERTI
 set_tests_properties(dispatch_graph PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(model_runner model_speculative inkling_moe non_moe_kernels engine_tests nvfp4_xmx_megakernel xmx_int8_tile nvfp4_xmx_phases PROPERTIES
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+include(cmake/TestRuntime.cmake)

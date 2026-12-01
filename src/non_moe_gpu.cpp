@@ -314,7 +314,6 @@ Status KernelBatch::record(uint32_t command_index, size_t count) {
   ZERO_CHECK(check(vkBeginCommandBuffer(command, &bi), "vkBeginCommandBuffer"));
   const auto query_count = profile_dispatches ? uint32_t(count * 2 + 2) : 2u;
   vkCmdResetQueryPool(command, queries_, 0, query_count);
-  if (cache_profile) cache_queries_->reset(command,uint32_t(count));
   vkCmdWriteTimestamp2(command, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, queries_, 0);
   VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr, kCompute, kStorageWrite,
                            kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | kStorageWrite};

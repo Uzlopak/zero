@@ -1,0 +1,7 @@
+option(ZERO_NATIVE_CPU "Target this machine's CPU in optimized builds" OFF)
+if(ZERO_NATIVE_CPU)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+    message(FATAL_ERROR "ZERO_NATIVE_CPU requires GCC or Clang")
+  endif()
+  add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release,RelWithDebInfo,MinSizeRel>>:-march=native>")
+endif()

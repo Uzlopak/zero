@@ -170,7 +170,7 @@ PipelineSpec selected_spec() {
 }
 struct Harness {
   VkDeviceContext ctx; ComputePipeline pipe; VkCommandPool pool{}; VkDescriptorPool dp{};
-  Buffer input,norm,router,gate,up,down,routing; std::vector<Buffer> handoff,output,state; std::vector<VkDescriptorSet> sets;
+  Buffer input,norm,router,gate,up,down,routing,scales; std::vector<Buffer> handoff,output,state; std::vector<VkDescriptorSet> sets;
   bool pending = false;
   static Result<std::unique_ptr<Harness>> create(uint32_t n) {
     if (!n || n > UINT32_MAX / 12u) return failure("invalid stress iteration count");
@@ -198,6 +198,9 @@ struct Harness {
     down = std::move(down_buffer);
     ZERO_ASSIGN(routing_buffer, Buffer::create(ctx, spec.batch_m*16u*sizeof(uint32_t)+spec.batch_m*spec.hidden*sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
     routing = std::move(routing_buffer);
+    ZERO_ASSIGN(scale_buffer, Buffer::create(ctx, spec.experts*sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+    scales = std::move(scale_buffer);
+    std::fill_n(scales.data<float>(),spec.experts,1.0f);
     std::fill(norm.data<float>(),norm.data<float>()+selected_spec().hidden,1.0f);
     if (!std::getenv("ZERO_TRIAGE_SMALL")) {
       auto f=make_fixture(4,2); f.norm.assign(2048,1.0f);
@@ -218,7 +221,21 @@ struct Harness {
       ZERO_ASSIGN(state_buffer, Buffer::create(ctx,16,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT));
       state.push_back(std::move(state_buffer));std::memset(handoff.back().mapped(),0,handoff.back().size());std::memset(output.back().mapped(),0,output.back().size());std::memset(state.back().mapped(),0,state.back().size());}
     std::vector<VkDescriptorSetLayout> ls(n,pipe.descriptor_set_layout());VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=dp;ai.descriptorSetCount=n;ai.pSetLayouts=ls.data();sets.resize(n);ZERO_CHECK(vk_check(vkAllocateDescriptorSets(ctx.device(),&ai,sets.data()), "descriptor sets"));
-    for(uint32_t i=0;i<n;++i){VkDescriptorBufferInfo b[10]={{input.handle(),0,input.size()},{norm.handle(),0,norm.size()},{router.handle(),0,router.size()},{gate.handle(),0,gate.size()},{up.handle(),0,up.size()},{down.handle(),0,down.size()},{handoff[i].handle(),0,handoff[i].size()},{output[i].handle(),0,output[i].size()},{state[i].handle(),0,state[i].size()},{routing.handle(),0,routing.size()}};VkWriteDescriptorSet w[10]{};for(uint32_t j=0;j<10;++j){w[j].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;w[j].dstSet=sets[i];w[j].dstBinding=j;w[j].descriptorCount=1;w[j].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;w[j].pBufferInfo=&b[j];}vkUpdateDescriptorSets(ctx.device(),10,w,0,nullptr);}
+    for(uint32_t i=0;i<n;++i){
+      VkDescriptorBufferInfo buffers[12]={{input.handle(),0,input.size()},{norm.handle(),0,norm.size()},
+          {router.handle(),0,router.size()},{gate.handle(),0,gate.size()},{up.handle(),0,up.size()},
+          {down.handle(),0,down.size()},{handoff[i].handle(),0,handoff[i].size()},
+          {output[i].handle(),0,output[i].size()},{state[i].handle(),0,state[i].size()},
+          {routing.handle(),0,routing.size()},{scales.handle(),0,scales.size()},
+          {scales.handle(),0,scales.size()}};
+      VkWriteDescriptorSet writes[12]{};
+      for(uint32_t j=0;j<12;++j){
+        writes[j].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;writes[j].dstSet=sets[i];
+        writes[j].dstBinding=j;writes[j].descriptorCount=1;
+        writes[j].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;writes[j].pBufferInfo=&buffers[j];
+      }
+      vkUpdateDescriptorSets(ctx.device(),12,writes,0,nullptr);
+    }
     return {};
   }
   ~Harness(){if(pending)vkDeviceWaitIdle(ctx.device());if(dp)vkDestroyDescriptorPool(ctx.device(),dp,nullptr);if(pool)vkDestroyCommandPool(ctx.device(),pool,nullptr);}
@@ -235,9 +252,12 @@ static Result<int> barrier_stress(uint32_t n){
     *h.state[i].data<uint32_t>()=0; *reinterpret_cast<uint32_t*>(static_cast<char*>(h.state[i].mapped())+4)=0;
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; ZERO_CHECK(vk_check(vkBeginCommandBuffer(cmds[i],&bi), "begin"));
     vkCmdBindPipeline(cmds[i],VK_PIPELINE_BIND_POINT_COMPUTE,h.pipe.pipeline()); vkCmdBindDescriptorSets(cmds[i],VK_PIPELINE_BIND_POINT_COMPUTE,h.pipe.layout(),0,1,&h.sets[i],0,nullptr); ZERO_CHECK(h.pipe.dispatch(cmds[i],2)); ZERO_CHECK(vk_check(vkEndCommandBuffer(cmds[i]), "end"));
+    ZERO_CHECK(h.ctx.validation_status());
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.commandBufferCount=1; submit.pCommandBuffers=&cmds[i]; ZERO_CHECK(vk_check(vkQueueSubmit(h.ctx.queue(),1,&submit,VK_NULL_HANDLE), "queue submit")); h.pending = true; if ((i & 3u)==3u) ZERO_CHECK(vk_check(vkQueueWaitIdle(h.ctx.queue()), "queue chunk idle"));
   }
-  ZERO_CHECK(vk_check(vkDeviceWaitIdle(h.ctx.device()), "queue idle")); h.pending = false; for(uint32_t i=0;i<n;++i)for(uint32_t j=0;j<h.output[i].size()/sizeof(float);++j)if(!std::isfinite(h.output[i].data<float>()[j]))return failure("non-finite output", ErrorCode::validation);
+  ZERO_CHECK(vk_check(vkDeviceWaitIdle(h.ctx.device()), "queue idle")); h.pending = false;
+  ZERO_CHECK(h.ctx.validation_status());
+  for(uint32_t i=0;i<n;++i)for(uint32_t j=0;j<h.output[i].size()/sizeof(float);++j)if(!std::isfinite(h.output[i].data<float>()[j]))return failure("non-finite output", ErrorCode::validation);
   if (!std::getenv("ZERO_TRIAGE_SMALL")) { auto f=make_fixture(4,2); std::vector<float> expected; moe_reference(f,expected); std::vector<float> actual(h.output[0].data<float>(),h.output[0].data<float>()+expected.size()); float err=max_abs_error(actual,expected); if(err>=1e-2f) return failure("GPU/CPU max_abs_err="+std::to_string(err)+" actual0="+std::to_string(actual[0])+" expected0="+std::to_string(expected[0])+" breadcrumb="+std::to_string(h.state[0].data<uint32_t>()[0])+" arrivals="+std::to_string(h.state[0].data<uint32_t>()[1])+" down_claimed="+std::to_string(h.state[0].data<uint32_t>()[3])+" route0="+std::to_string(h.routing.data<uint32_t>()[0])+" route_w0="+std::to_string(reinterpret_cast<float*>(h.routing.data<uint32_t>())[32])+" handoff0="+std::to_string(h.handoff[0].data<uint16_t>()[0]), ErrorCode::validation); std::cout<<"max_abs_err="<<err<<" U="<<distinct_experts(f)<<'\n'; }
   std::cout<<"PASS barrier_stress iterations="<<n<<" grid_workgroups=384+512\n"; return 0;
 }

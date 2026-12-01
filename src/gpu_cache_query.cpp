@@ -23,6 +23,13 @@ Result<std::unique_ptr<GpuCacheQuery>> GpuCacheQuery::create(VkDeviceContext& ct
   return query;
 }
 GpuCacheQuery::~GpuCacheQuery() { if (pool_) vkDestroyQueryPool(ctx_.device(),pool_,nullptr); }
+Status GpuCacheQuery::reset(uint32_t count) const {
+  if (!count || count>capacity_) return failure("invalid cache query reset range");
+  // Synchronous submissions have retired all uses. Performance queries must
+  // reset outside the command buffer that begins them, including on replay.
+  vkResetQueryPool(ctx_.device(),pool_,0,count);
+  return {};
+}
 Result<std::vector<std::vector<CacheCounterValue>>> GpuCacheQuery::read(uint32_t count) const {
   if (!count || count>capacity_ || counters_.empty()) return failure("invalid cache query read range");
   std::vector<VkPerformanceCounterResultKHR> raw(size_t(count)*counters_.size());

@@ -7,6 +7,14 @@ int main() {
   auto ctx=test_value(VkDeviceContext::create(false,true));
   const auto& catalog=ctx.cache_counter_catalog();
   test_require(!catalog.groups.empty(),"no hardware cache counter groups");
+  test_ok(ctx.set_cache_counter_group(0));
+  {
+    auto query=test_value(GpuCacheQuery::create(ctx,0,1));
+    test_require(!query->reset(0),"empty cache query reset accepted");
+    test_require(!query->reset(2),"out-of-range cache query reset accepted");
+    test_ok(query->reset(1));
+  }
+  test_ok(ctx.set_cache_counter_group({}));
   auto input=test_value(kernel_buffer(ctx,256*sizeof(float)));
   auto a=test_value(kernel_buffer(ctx,input.size())),b=test_value(kernel_buffer(ctx,input.size()));
   auto c=test_value(kernel_buffer(ctx,input.size()));
@@ -22,7 +30,7 @@ int main() {
   bool measured_read=false;
   for (uint32_t group=0;group<catalog.groups.size();++group) {
     test_ok(ctx.set_cache_counter_group(group));
-    for (bool prefix:{false,true}) {
+    for (bool prefix:{false,true,false,true}) {
       if (prefix) test_ok(batch.run_prefix({},true));else test_ok(batch.run(true));
       const auto profile=test_value(batch.profile());
       test_require(profile.entries.size()==(prefix?2u:3u),"cache profile lost prefix coverage");

@@ -18,6 +18,7 @@ Status KernelBatch::prepare_cache_profile(uint32_t index,size_t count) {
     ZERO_ASSIGN(query,GpuCacheQuery::create(ctx_,*group,capacity_));cache_queries_=std::move(query);
   }
   if (recorded_[index] && recorded_cache_groups_[index]!=group) ZERO_CHECK(reset(index));
+  if (group) ZERO_CHECK(cache_queries_->reset(uint32_t(count)));
   if (!recorded_[index]) {
     ZERO_CHECK(record(index,count));recorded_cache_groups_[index]=group;
   }

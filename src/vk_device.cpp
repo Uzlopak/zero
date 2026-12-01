@@ -1,8 +1,10 @@
 #include "vk_device.hpp"
 #include "startup_trace.hpp"
 #include "gpu_submission_diagnostics.hpp"
+#include "vk_validation.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 
@@ -121,6 +123,7 @@ Result<VkDeviceContext> VkDeviceContext::create(bool report_capabilities, bool c
   StartupScope startup("Initialize Vulkan instance, device and queue");
   VkDeviceContext context;
   ZERO_CHECK(context.initialize(report_capabilities,cache_counters));
+  ZERO_CHECK(context.validation_status());
   return context;
 }
 
@@ -130,7 +133,11 @@ Status VkDeviceContext::initialize(bool report_capabilities,bool cache_counters)
   app.pEngineName = "zero"; app.engineVersion = VK_MAKE_VERSION(1, 0, 0);
   app.apiVersion = VK_API_VERSION_1_4;
   VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; ci.pApplicationInfo = &app;
+  ZERO_ASSIGN(validation,VulkanValidation::create(std::getenv("ZERO_VK_VALIDATION")));
+  validation_=std::move(validation);
+  if (validation_) validation_->configure(ci);
   ZERO_CHECK(check(vkCreateInstance(&ci, nullptr, &instance_), "vkCreateInstance"));
+  if (validation_) ZERO_CHECK(validation_->attach(instance_));
   uint32_t count = 0; ZERO_CHECK(check(vkEnumeratePhysicalDevices(instance_, &count, nullptr), "enumerate devices"));
   if (!count) return failure("no Vulkan physical device",ErrorCode::unsupported);
   std::vector<VkPhysicalDevice> devices(count);
@@ -237,6 +244,9 @@ Status VkDeviceContext::initialize(bool report_capabilities,bool cache_counters)
   cooperative_features.cooperativeMatrix = cooperative_matrix_feature ? VK_TRUE : VK_FALSE;
   atomic_float_features.shaderBufferFloat32AtomicAdd = atomic_float_feature ? VK_TRUE : VK_FALSE;
   vulkan12_features.shaderFloat16 = shader_float16 ? VK_TRUE : VK_FALSE;
+  if (cache_counters && !supported_vulkan12.hostQueryReset)
+    return failure("cache counters require host query reset",ErrorCode::unsupported);
+  vulkan12_features.hostQueryReset = cache_counters ? VK_TRUE : VK_FALSE;
   vulkan12_features.timelineSemaphore = supported_vulkan12.timelineSemaphore;
   vulkan12_features.vulkanMemoryModel = memory_model_supported ? VK_TRUE : VK_FALSE;
   vulkan12_features.vulkanMemoryModelDeviceScope = memory_model_device_scope ? VK_TRUE : VK_FALSE;
@@ -245,6 +255,9 @@ Status VkDeviceContext::initialize(bool report_capabilities,bool cache_counters)
   vulkan13_features.subgroupSizeControl = subgroup_size_control ? VK_TRUE : VK_FALSE;
   vulkan13_features.computeFullSubgroups = full_subgroups ? VK_TRUE : VK_FALSE;
   vulkan13_features.synchronization2 = supported_vulkan13.synchronization2;
+  if (!available.features.shaderInt16 || !supported_vulkan13.maintenance4)
+    return failure("shaders require Int16 and maintenance4",ErrorCode::unsupported);
+  vulkan13_features.maintenance4 = VK_TRUE;
   bool signed_int8_shape = false, bfloat16_shape = false;
   ZERO_ASSIGN(matching_matrix, report_cooperative_matrix(
       instance_, physical_, cooperative_matrix_extension, cooperative_matrix_feature, signed_int8_shape,
@@ -284,6 +297,7 @@ Status VkDeviceContext::initialize(bool report_capabilities,bool cache_counters)
     return failure("required 16-bit storage or Vulkan device memory model unavailable",ErrorCode::unsupported);
   storage16.storageBuffer16BitAccess = VK_TRUE;
   VkPhysicalDeviceFeatures features{};
+  features.shaderInt16 = VK_TRUE;
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.pQueueCreateInfos=&qi; di.queueCreateInfoCount=1; di.pEnabledFeatures=&features;
   di.pNext = &cooperative_features;
   VkPhysicalDevicePerformanceQueryFeaturesKHR performance_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_QUERY_FEATURES_KHR};
@@ -329,7 +343,11 @@ VkDeviceContext::~VkDeviceContext() {
     }
     vkDestroyDevice(device_, nullptr);
   }
+  if (validation_) validation_->detach();
   if (instance_) vkDestroyInstance(instance_, nullptr);
+}
+Status VkDeviceContext::validation_status() const {
+  return validation_ ? validation_->status() : Status{};
 }
 Result<uint32_t> VkDeviceContext::memory_type(uint32_t bits, VkMemoryPropertyFlags required) const {
   if (!device_ || !bits) return failure("memory selection requires an initialized device and nonempty mask");
@@ -338,6 +356,7 @@ Result<uint32_t> VkDeviceContext::memory_type(uint32_t bits, VkMemoryPropertyFla
 }
 Status VkDeviceContext::submit_and_wait(VkCommandBuffer cmd, const std::function<Status()>& on_submitted) {
   if (!device_ || !queue_ || !cmd) return failure("invalid Vulkan command submission");
+  ZERO_CHECK(validation_status());
   // This synchronous queue completes each submission before its fence is reused.
   if (!submit_fence_) {
     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -371,6 +390,7 @@ Status VkDeviceContext::submit_and_wait(VkCommandBuffer cmd, const std::function
     }
     return status;
   }
+  ZERO_CHECK(validation_status());
   return callback_status;
 }
 
@@ -386,7 +406,9 @@ void VkDeviceContext::swap(VkDeviceContext& other) noexcept {
   swap(timeline_semaphore_supported_,other.timeline_semaphore_supported_); swap(submit_fence_,other.submit_fence_);
   swap(xmx_bfloat16_supported_,other.xmx_bfloat16_supported_);
   swap(cache_catalog_,other.cache_catalog_);swap(cache_group_,other.cache_group_);swap(cache_lock_,other.cache_lock_);
+  swap(validation_,other.validation_);
 }
+VkDeviceContext::VkDeviceContext()=default;
 VkDeviceContext::VkDeviceContext(VkDeviceContext&& other) noexcept { swap(other); }
 VkDeviceContext& VkDeviceContext::operator=(VkDeviceContext&& other) noexcept {
   if (this != &other) { VkDeviceContext previous(std::move(*this)); swap(other); }

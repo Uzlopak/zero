@@ -51,7 +51,9 @@ shared float current[WIDTH], bank[WIDTH], partial[8];
 #else
 const uint EXTERNAL = SOURCES - 1u;
 shared float current[WIDTH], bank[(SOURCES > 1u ? SOURCES - 1u : 1u) * WIDTH], partial[8];
-const bool QUERY_STAGED = SOURCES <= 4u && WIDTH % 4u == 0u;
+// Select keeps this shared specialization expression in module scope; a
+// short-circuit initializer can emit function-local control flow in glslang.
+const bool QUERY_STAGED = SOURCES <= 4u ? WIDTH % 4u == 0u : false;
 const uint QUERY_QUADS = SOURCES <= 4u ? WIDTH / 4u : 1u;
 shared vec4 staged_query[QUERY_QUADS];
 #endif

@@ -9,7 +9,7 @@ class GpuCacheQuery {
   GpuCacheQuery(const GpuCacheQuery&)=delete;
   GpuCacheQuery& operator=(const GpuCacheQuery&)=delete;
   uint32_t group() const { return group_; }
-  void reset(VkCommandBuffer command,uint32_t count) const { vkCmdResetQueryPool(command,pool_,0,count); }
+  [[nodiscard]] Status reset(uint32_t count) const;
   void begin(VkCommandBuffer command,uint32_t slot) const { vkCmdBeginQuery(command,pool_,slot,0); }
   void end(VkCommandBuffer command,uint32_t slot) const { vkCmdEndQuery(command,pool_,slot); }
   [[nodiscard]] Result<std::vector<std::vector<CacheCounterValue>>> read(uint32_t count) const;
