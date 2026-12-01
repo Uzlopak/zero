@@ -23,13 +23,13 @@ layout(std430,binding=9) writeonly restrict buffer ROut { float ro[]; };
 layout(std430,binding=10) readonly restrict buffer Step { uvec4 step; uvec4 ids[16]; vec4 tau[16]; };
 layout(std430,binding=11) readonly restrict buffer KDynamic { float kd[]; };
 layout(std430,binding=12) readonly restrict buffer VDynamic { float vd[]; };
-// Header: taps, dynamic K/V flags, position scaling, epsilon, Q/R thresholds, padding.
+// Header: taps, dynamic K/V flags, position scaling, epsilon, Q/R thresholds, ring frames.
 // Followed by K taps, V taps, Q clip weights and relative clip weights (float units).
 layout(std430,binding=13) readonly restrict buffer Static { uint p[]; };
 shared float partial[8];
 shared float values[DIM+REL];
 float param(uint i) { return uintBitsToFloat(p[i]); }
-uint frames() { return p[0]-1u + (BATCH == INKLING_EXPERT_PREFILL_BATCH ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH); }
+uint frames() { return p[7]; }
 float source(bool key, uint frame, uint channel) {
     const uint history=p[0]-1u;
     if (frame < history) {

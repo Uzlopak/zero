@@ -111,7 +111,7 @@ Status chat(const ChatOptions& options) {
   const uint32_t width = speculation == Speculation::ngram ? INKLING_SMALL_VERIFY_BATCH
                                                            : INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner, ModelRunner::create(file, context, speculation, width,
-      ModelRunner::DraftRouting::top_two, vocab, false, sampling,
+      ModelRunner::DraftRouting::top_two, vocab, !speculator, sampling,
       speculator ? &*speculator : nullptr, options.mtp_drafts));
   ChatControls controls{uint32_t(format.end_id()), uint32_t(format.stop_id()),
       [&](int32_t id) { return format.is_stop(id); },

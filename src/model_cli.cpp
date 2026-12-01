@@ -321,7 +321,7 @@ Result<Options> parse_options(int argc, char** argv) {
   options.drafter = drafter.value_or(options.top_p || options.max_tokens == 1 ? Drafter::none : Drafter::ngram);
   options.trace_ids = trace_ids;
   options.profile_e2e = profile_e2e;
-  options.expert_prefill = expert_prefill;
+  options.expert_prefill = expert_prefill || options.drafter!=Drafter::mtp;
   options.mtp = speculator;
   if (options.drafter == Drafter::mtp && options.top_p)
     return failure("--mtp with --prompt decodes greedily; sample with --chat");

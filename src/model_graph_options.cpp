@@ -50,6 +50,7 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
     return failure("startup captures one initialization without prompt, samples or warmup");
   if (!o.mode.empty() && o.mode != "startup" && o.prompt.empty() && o.prompt_file.empty())
     return failure("profiling requires --prompt TEXT or --prompt-file FILE");
+  if (o.mode=="prefill") o.expert_prefill=true;
   ZERO_CHECK(resolve_heat_policy(o.analytics,o.mode));
   return o;
 }

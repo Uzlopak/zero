@@ -80,7 +80,8 @@ class ModelRunner {
   ModelRunner(ModelRunner&&) noexcept;
   ModelRunner& operator=(ModelRunner&&) noexcept;
   [[nodiscard]] Result<std::span<const float>> forward(uint32_t token, bool logits = true);
-  // Updates the same state as forward, in prompt chunks of up to eight.
+  // Packed prefill uses full 64-token chunks and eight-row tail graphs;
+  // the legacy mode and speculative verification retain their own widths.
   // When requested, returns the logits for the last input token.
   [[nodiscard]] Result<std::span<const float>> prefill(std::span<const uint32_t> tokens, bool logits = true);
   // Speculation uses a separate one-pass draft cache. The target verifier

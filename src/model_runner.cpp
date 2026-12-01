@@ -6,6 +6,8 @@
 #include "source_identity.hpp"
 #include "model_gpu.hpp"
 #include "model_moe.hpp"
+#include "model_prefill.hpp"
+#include "model_ring.hpp"
 #include "model_sampler.hpp"
 #include "mtp_gpu.hpp"
 #include "specialization_ids.hpp"
@@ -55,7 +57,7 @@ struct ModelRunner::Impl {
           all_logits(row_logits),states(graph_states),batch(std::move(value)) {}
     static Result<std::unique_ptr<Graph>> create(VkDeviceContext& ctx,const ModelConfig& config,
         ModelMoeSpec moe,const Buffer& step,uint32_t width,std::vector<ModelState>& states,
-        bool draft=false,bool all_logits=false) {
+        bool draft=false,bool all_logits=false,bool packed_prefill=false) {
       StartupScope startup("Allocate graph M="+std::to_string(width));
       ZERO_ASSIGN(batch,KernelBatch::create(ctx,64*states.size()+16));
       auto graph=std::make_unique<Graph>(ctx,std::move(batch),config,moe,width,states,draft,all_logits);
@@ -68,9 +70,9 @@ struct ModelRunner::Impl {
         // Packed and FP32 projection intermediates have no cross-layer state.
         // One workspace per graph owns them; shared buffer hazards order each
         // producer after prior readers, including the routing-order reduction.
-        const auto* share = width==INKLING_EXPERT_PREFILL_BATCH && !graph->scratch.empty()
+        const auto* share = (width==INKLING_EXPERT_PREFILL_BATCH || packed_prefill) && !graph->scratch.empty()
             ? &graph->scratch.front() : nullptr;
-        ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width,share));
+        ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width,share,packed_prefill));
         graph->scratch.push_back(std::move(scratch));
       }
       return graph;
@@ -84,7 +86,7 @@ struct ModelRunner::Impl {
   std::unique_ptr<MtpDrafter> drafter;
   // Positions whose features the latest target submission gave the drafter.
   uint32_t context_start = 0, context_rows = 0;
-  std::unique_ptr<Graph> decode, prompt, small_verifier, draft_decode, draft_prompt;
+  std::unique_ptr<Graph> decode, prompt, prompt_tail, small_verifier, draft_decode, draft_prompt;
   const Graph* submitted = nullptr;
   size_t greedy_count = 0;
   uint32_t greedy_vocab;
@@ -189,10 +191,15 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   if (max_positions > 1 || batched) {
     ZERO_ASSIGN(p,Graph::create(context,config,moe_spec,step,
           expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH,states,
-                                    false,batched && !small_batch)); prompt=std::move(p);
+                                    false,batched && !small_batch && !expert_prefill)); prompt=std::move(p);
     ZERO_CHECK(record(*prompt));
+    if (expert_prefill) {
+      ZERO_ASSIGN(tail,Graph::create(context,config,moe_spec,step,INKLING_PREFILL_BATCH,states,false,false,true));
+      prompt_tail=std::move(tail);
+      ZERO_CHECK(record(*prompt_tail));
+    }
   }
-  if (small_batch) {
+  if (small_batch || (batched && expert_prefill)) {
     ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,verification_width,states,false,true)); small_verifier=std::move(v);
     ZERO_CHECK(record(*small_verifier));
   }
@@ -345,8 +352,7 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
   boundary_phase.finish();
   StartupScope moe_phase("Build MoE expert dispatches");
   ZERO_ASSIGN(post_weights,matrix("ffn_post_conv",config.taps,h));
-  const uint32_t ring = config.taps-1 + (graph.width == INKLING_EXPERT_PREFILL_BATCH ?
-      INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH);
+  ZERO_ASSIGN(ring,model_ring_frames(state.convolution[3],h,config.taps,graph.width));
   const ModelMoeEpilogue epilogue{post_weights.payload,&state.convolution[3],&residual,config.taps,ring};
   ZERO_CHECK(experts[p]->record(graph.batch,*normalized_ffn,*expert_out,graph.scratch[slot],&step,&route_error,&epilogue));
   return expert_out;
@@ -565,12 +571,14 @@ Result<std::span<const float>> ModelRunner::Impl::prefill(std::span<const uint32
   ZERO_CHECK(validate(tokens,past));
   target_rewind_floor.reset();
   std::span<const float> logits;
-  const size_t chunk = expert_prefill ? INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH;
   while (!tokens.empty()) {
-    const auto n = std::min<size_t>(tokens.size(),chunk);
-    auto& graph = n == 1 ? *decode : *prompt;
-    ZERO_ASSIGN(result,advance(graph,tokens.first(n),need_logits && n==tokens.size())); logits=result;
-    if (graph.all_logits && !logits.empty())
+    ZERO_ASSIGN(chunk,next_prefill_chunk(tokens.size(),expert_prefill));
+    const auto n=chunk.count;
+    auto* graph=chunk.width==1 ? decode.get()
+        : expert_prefill && chunk.width==INKLING_PREFILL_BATCH ? prompt_tail.get() : prompt.get();
+    if (!graph) return failure("prefill graph is missing",ErrorCode::internal);
+    ZERO_ASSIGN(result,advance(*graph,tokens.first(n),need_logits && n==tokens.size())); logits=result;
+    if (graph->all_logits && !logits.empty())
       logits = logits.subspan((n - 1) * logit_stride, config.vocab);
     tokens = tokens.subspan(n);
   }

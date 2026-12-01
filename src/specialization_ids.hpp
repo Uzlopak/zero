@@ -56,6 +56,10 @@
 #define INKLING_MOE_LAUNCH_GATE2 5
 #define INKLING_MOE_LAUNCH_DOWN2 6
 #define INKLING_MOE_PREFILL_LAUNCHES 7
+// Packed prefill's SPEC_ID_WEIGHT_FORMAT ABI: Top in low bits, graph rows in
+// high bits; zero row bits retain the legacy 64-row fixture specialization.
+#define INKLING_MOE_PREFILL_ROWS_SHIFT 16
+#define INKLING_MOE_PREFILL_TOP_MASK 65535
 // Gate/Up only: single-token expert jobs run on the direct kernel, not XMX.
 #define INKLING_MOE_DIRECT_SINGLES 1
 // Gather mode flags: input rows are tokens; short XMX operands initialize padding in registers.

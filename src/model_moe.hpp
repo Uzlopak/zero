@@ -50,7 +50,7 @@ struct ModelMoeScratch {
   // Projection intermediates are temporary within a KernelBatch. A compatible
   // scratch shares their ownership; buffer hazards order producers and consumers.
   [[nodiscard]] static Result<ModelMoeScratch> create(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1,
-                                                    const ModelMoeScratch* share_workspace = nullptr);
+      const ModelMoeScratch* share_workspace = nullptr,bool packed_prefill = false);
   uint32_t active_experts() const { return spec_.top; }
   // Mapped [batch][top] routes are readable after completion. Inactive rows
   // have expert UINT32_MAX and zero weight.
@@ -63,7 +63,7 @@ struct ModelMoeScratch {
 
  private:
   ModelMoeScratch() = default;
-  [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, uint32_t, const ModelMoeScratch*);
+  [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, uint32_t, const ModelMoeScratch*,bool);
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;

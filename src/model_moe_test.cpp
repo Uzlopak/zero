@@ -356,8 +356,7 @@ void check_decode_projection_budget(VkDeviceContext& ctx) {
   }
 }
 
-void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false) {
-  constexpr uint32_t tokens = INKLING_EXPERT_PREFILL_BATCH;
+void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false,uint32_t tokens=INKLING_EXPERT_PREFILL_BATCH) {
   const ModelMoeSpec spec{192, 192, 12, 3, 0.7f, 1.25f, 1.75f};
   const auto gate = (q8 ? q8_fixture : fixture)(2 * spec.intermediate * spec.experts * (spec.hidden / 64), 19);
   const auto down = (q8 ? q8_fixture : fixture)(spec.hidden * spec.experts * (spec.intermediate / 64), 23);
@@ -384,7 +383,7 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false) {
 
   const ModelMoeInputs inputs{gate, down, router, bias, scale, scale, q8};
   const auto weights = test_value(ModelMoeWeights::create(ctx, spec, inputs));
-  auto scratch = test_value(ModelMoeScratch::create(ctx, spec, tokens));
+  auto scratch = test_value(ModelMoeScratch::create(ctx, spec, tokens,nullptr,true));
   // A borrower must keep the workspace alive after an intermediate owner dies.
   auto peer = [&] {
     auto temporary = test_value(ModelMoeScratch::create(ctx,spec,tokens,&scratch));
@@ -418,6 +417,8 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false) {
   for (const auto& d : graph->dispatches) {
     if (!d.shader.starts_with("inkling_moe_prefill8_") && !d.shader.starts_with("inkling_moe_prefill4_") &&
         !d.shader.starts_with("inkling_moe_prefill2_")) continue;
+    test_require(d.subgroup==8u && d.registers>0 && d.registers<=64u && d.spills==0u && d.fills==0u,
+        "prefill projection violates SIMD8/GRF/spill limits");
     const bool short_jobs=d.shader.starts_with("inkling_moe_prefill4_");
     const bool tiny_jobs=d.shader.starts_with("inkling_moe_prefill2_");
     const bool gate_job=d.shader.find("gate")!=std::string::npos;
@@ -453,6 +454,7 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false) {
   if (batch.compute_barriers() < 3)
     test_require(false, "expert bucket prefill did not record compute dependencies");
   for (uint32_t active : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,17u,63u,64u,4u,1u,0u}) {
+    if (active>tokens) continue;
     step.data<uint32_t>()[1] = active;
     std::fill_n(output.data<float>(),expected.size()+1,1234.0f);
     std::fill_n(peer_output.data<float>(),expected.size()+1,1234.0f);
@@ -547,6 +549,8 @@ bool run_model_moe_tests() {
   check_prefill_moe(context, true);
   check_expert_bucket_prefill(context);
   check_expert_bucket_prefill(context,true);
+  check_expert_bucket_prefill(context,false,INKLING_PREFILL_BATCH);
+  check_expert_bucket_prefill(context,true,INKLING_PREFILL_BATCH);
   check_decode_projection_budget(context);
   return true;
 }

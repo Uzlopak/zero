@@ -1,5 +1,6 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "model_ring.hpp"
 
 namespace zero {
 Result<const Buffer*> ModelGpu::control(const Buffer& input, const Buffer& messages, uint32_t branch,
@@ -17,6 +18,8 @@ Result<const Buffer*> ModelGpu::control(const Buffer& input, const Buffer& messa
 
 Result<const Buffer*> ModelGpu::convolve(const Buffer& x, const Buffer& w, Buffer& state,
                                  uint32_t channels, uint32_t heads, const Buffer* dynamic) {
+  ZERO_ASSIGN(frames,model_ring_frames(state,channels,c_.taps,m_));
+  (void)frames;
   const char* shader = m_ == INKLING_EXPERT_PREFILL_BATCH ? "shortconv_gqa_expert_prefill" : "shortconv_gqa";
   ZERO_ASSIGN(uploaded_buffer_1, kernel_upload<uint32_t>(ctx_,std::array{0u,0u,0u,0u,0u,heads}));
   storage_.push_back(std::move(uploaded_buffer_1));

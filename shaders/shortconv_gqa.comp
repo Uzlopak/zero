@@ -56,11 +56,9 @@ const uint SLICES = (ATTENTION_WIDTH + SLICE_WIDTH - 1u) / SLICE_WIDTH;
 shared vec2 partial_stats[SUBGROUPS];
 shared float partial_value[SUBGROUPS][ATTENTION_WIDTH];
 
-#ifdef INKLING_EXPERT_PREFILL
-const uint CONV_RING_FRAMES = TAPS_OR_Q_HEADS - 1u + INKLING_EXPERT_PREFILL_BATCH;
-#else
-const uint CONV_RING_FRAMES = TAPS_OR_Q_HEADS - 1u + INKLING_PREFILL_BATCH;
-#endif
+// All batch widths bind the same history SSBO. Its descriptor size carries
+// the physical ring capacity, including transitions from prefill to decode.
+uint conv_ring_frames() { return uint(next_or_k.length())/WIDTH; }
 
 float conv_input(uint frame, uint channel, uint step_start) {
     const uint history = TAPS_OR_Q_HEADS - 1u;
@@ -69,7 +67,7 @@ float conv_input(uint frame, uint channel, uint step_start) {
             uint lag = history - frame;
             // Check the absolute position before wrapping into the ring.
             if (lag > step_start) return 0.0;
-            uint slot = (step_start - lag) % CONV_RING_FRAMES;
+            uint slot = (step_start - lag) % conv_ring_frames();
             return next_or_k[slot * WIDTH + channel];
         }
         uint index = frame * WIDTH + channel;
@@ -116,7 +114,7 @@ void shortconv(uint token, uint active_tokens) {
         // frames preserve the history at the start of a speculative batch.
         uint append_count = BATCH_M == 1u ? 1u : active_tokens;
         for (uint t = 0u; t < append_count; ++t) {
-            uint slot = (step_start + t) % CONV_RING_FRAMES;
+            uint slot = (step_start + t) % conv_ring_frames();
             next_or_k[slot * WIDTH + channel] = x_or_q[t * WIDTH + channel];
         }
     } else if (token == 0u) {

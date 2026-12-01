@@ -21,7 +21,13 @@ layout(std430, binding = 8) writeonly buffer Dispatch {
 } dispatches;
 layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 #ifdef INKLING_MOE_BUCKET_COMPACT
+#ifdef INKLING_MOE_EPILOGUE_PACK
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint PREFILL_CONFIG = 0u;
+const uint COMPACT_ROWS = (PREFILL_CONFIG >> INKLING_MOE_PREFILL_ROWS_SHIFT) == 0u ?
+    INKLING_EXPERT_PREFILL_BATCH : PREFILL_CONFIG >> INKLING_MOE_PREFILL_ROWS_SHIFT;
+#else
 const uint COMPACT_ROWS = INKLING_EXPERT_PREFILL_BATCH;
+#endif
 const uint JOB_ROWS = INKLING_PREFILL_BATCH;
 #else
 const uint COMPACT_ROWS = BATCH_M;

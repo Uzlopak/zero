@@ -15,6 +15,10 @@ bool run_vk_subgroup_tests() {
       "ported prefill projection must request SIMD8");
   test_require(kernel_subgroup_size("fused_attention_proj",0)==16 &&
       kernel_subgroup_size("fused_attention_proj")==16,"legacy projection width changed");
+  for (auto rows : {"2", "4", "8"}) for (auto projection : {"gate", "down"})
+    for (auto format : {"_pack", "_q8_pack"})
+      test_require(kernel_subgroup_size("inkling_moe_prefill"+std::string(rows)+"_"+projection+format)==8,
+          "packed MoE prefill must use SIMD8 for every job size and weight format");
   for (auto module : {"inkling_moe_pack", "build/inkling_greedy.spv",
                       "/tmp/build/inkling_moe_prefill8_gate_pack.spv", "mtp_dense",
                       "inkling_moe_prefill2_gate_pack", "inkling_moe_prefill2_down_q8_pack",

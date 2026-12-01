@@ -1,5 +1,6 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "model_ring.hpp"
 #include <bit>
 
 namespace zero {
@@ -12,9 +13,12 @@ Result<std::array<const Buffer*,4>> ModelGpu::qkv_post(
   const uint32_t kw=a.kv_heads*a.dim, qw=a.heads*a.dim, rw=a.heads*c_.relative;
   if (m_!=1 && m_!=INKLING_SMALL_VERIFY_BATCH && m_!=INKLING_PREFILL_BATCH &&
       m_!=INKLING_EXPERT_PREFILL_BATCH) return failure("unsupported fused QKV batch");
+  ZERO_ASSIGN(frames,model_ring_frames(state.convolution[0],kw,c_.taps,m_));
+  ZERO_ASSIGN(value_frames,model_ring_frames(state.convolution[1],kw,c_.taps,m_));
+  if (frames!=value_frames) return failure("QKV history rings have different capacities");
   std::vector<uint32_t> packed{c_.taps,uint32_t(k_dynamic!=nullptr),uint32_t(v_dynamic!=nullptr),
     uint32_t(!a.sliding),std::bit_cast<uint32_t>(c_.epsilon),
-    std::bit_cast<uint32_t>(c_.qk_clip),std::bit_cast<uint32_t>(c_.rel_clip),0u};
+    std::bit_cast<uint32_t>(c_.qk_clip),std::bit_cast<uint32_t>(c_.rel_clip),frames};
   auto append=[&](ModelMatrix matrix, uint32_t rows, uint32_t columns) -> Status {
     if (matrix.type!=GgufType::F32 || !matrix.payload || matrix.k!=columns || matrix.n!=rows ||
         matrix.payload->size()<size_t(rows)*columns*sizeof(float))

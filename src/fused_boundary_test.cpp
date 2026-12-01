@@ -67,12 +67,12 @@ std::array<std::vector<float>,2> cpu_reference(const std::vector<std::vector<flo
 uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t width, uint32_t sources,
                     uint32_t ntaps, bool add_residual, bool weighted, bool cancellation = false,
                     bool adversarial = false) {
-  const uint32_t frames = ntaps-1+(m == 64 ? 64 : 8);
+  const uint32_t frames = ntaps-1+INKLING_EXPERT_PREFILL_BATCH;
   const size_t count = size_t(m)*width;
   auto input = blank(ctx,count), projected = blank(ctx,count), weights = blank(ctx,width*ntaps);
   auto queries = blank(ctx,width), norm = blank(ctx,width);
-  // Production ModelState reserves 64 rows even for narrow graphs. Check the
-  // unused tail as well as the effective 8-row ring prefix.
+  // Every graph sharing production ModelState uses the same physical ring,
+  // including narrow/decode graphs after a 64-token prompt chunk.
   const uint32_t allocated_frames = ntaps-1+INKLING_EXPERT_PREFILL_BATCH;
   auto state = blank(ctx,size_t(allocated_frames)*width), oldstate = blank(ctx,size_t(allocated_frames)*width);
   for (size_t i = 0; i < state.size()/4; ++i)

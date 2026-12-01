@@ -21,9 +21,12 @@ layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
 #ifdef INKLING_MOE_EPILOGUE_PACK
 // Shared SpecId: the fused layout uses Top to locate packed and flag sections.
-layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint ACTIVE_TOP = 8u;
+layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint PREFILL_CONFIG = 8u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
-const uint ROUTE_CAPACITY = INKLING_EXPERT_PREFILL_BATCH * ACTIVE_TOP;
+const uint ACTIVE_TOP=PREFILL_CONFIG&INKLING_MOE_PREFILL_TOP_MASK;
+const uint PREFILL_ROWS=(PREFILL_CONFIG>>INKLING_MOE_PREFILL_ROWS_SHIFT)==0u ?
+    INKLING_EXPERT_PREFILL_BATCH : PREFILL_CONFIG>>INKLING_MOE_PREFILL_ROWS_SHIFT;
+const uint ROUTE_CAPACITY=PREFILL_ROWS*ACTIVE_TOP;
 // Same checked capacity formula as ModelMoeScratch; no output buffer-length
 // payload has to stay live through the projection's K loop.
 const uint PACKED_ROWS = ((ROUTE_CAPACITY + 7u * (EXPERTS < ROUTE_CAPACITY ? EXPERTS : ROUTE_CAPACITY)) / 8u) * 8u;

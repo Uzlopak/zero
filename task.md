@@ -2240,3 +2240,100 @@ Evidence: `build/startup-cached-staging-focused.log`,
 The new cold diagram is `mermaid/startup.mmd` and `mermaid/startup-cold.mmd`;
 the repeat is `mermaid/startup-repeat.mmd`. No inference shader arithmetic
 changed and no new Git commit was created.
+
+## Default packed prefill: M64 chunks, M8 tails, shared history
+
+Optimize the user's QA200 `mode=prefill` baseline at `27bc2ace5645`:
+200 tokens, 25 M8 submissions, 7,117.176 ms instrumented GPU time and
+28.010 instrumented wall tok/s. The subsequent user instruction selects
+SIMD8 instead of SIMD16, retaining the <=64 GRF and zero-spill/fill gates.
+
+Ordinary generation/chat and prefill profiling now select packed prefill by
+default. Full 64-token chunks use the M64 graph; remainders use a separately
+cached M8 graph, or decode for one token. QA200 executes `64 64 64 8`.
+Speculative verification keeps its own M4/M8 graph, independent of prompt
+width. The MTP path retains its existing eight-row prefill contract, and
+explicit legacy runner callers remain available for differential checks.
+
+Both prompt graphs use the existing exact-layout NVFP4/Q8 XMX weight buffers,
+including physical Blocks 20..23 / logical 44..47. Packed prefill specializes
+Top and graph capacity through the documented `SPEC_ID_WEIGHT_FORMAT` bitfield.
+Its disjoint M8/M4/M2 job lists cover every selected route; nonrepresentable
+FP32 rows retain exact direct arithmetic inside those projection jobs.
+Standalone `inkling_moe_gate`, `inkling_moe_down` and fallback-list dispatches
+are absent from the prefill capture. Empty precision-fallback buffers are no
+longer allocated for the fused layout. Other active decode/verification
+kernels retain their subgroup requirements.
+
+Packed MoE prefill has a single SIMD8 implementation. All 24 production-shape
+specializations (two graph capacities, three job sizes, Gate/Down, two weight
+formats) report 44..57 GRFs, zero spills/fills and zero projection SLM. The
+rejected SIMD16 trials used 68..71 Gate GRFs; their sources/diagnostics remain
+under ignored `build/prefill-default-opt/rejected-simd16/`, outside the build.
+There is no optional SIMD16 flag in packed prefill.
+
+The model-level check exposed a pre-existing cross-graph ShortConv bug: M64
+used a taps-1+64 ring modulus while M8/decode used taps-1+8 over the same
+allocation. Switching graph widths read different history slots. Every producer
+and consumer now derives the frame count from the bound history allocation;
+fused QKV carries that count in its static header, and the boundary/MoE tails
+receive the same capacity. K/V capacities are checked before recording. A new
+independent CPU regression covers `64 -> 8 -> 1`, continued writes and ring
+wrap; QKV/boundary tests also check the full allocation at narrow widths.
+The regression fails before the fix. Its saved counterexample and rejected
+full-model logits are in `before-ring-fix/` and `*ring-red.log`.
+
+Correctness precedes timing: Release configure/build and all 70 serial CTest
+gates pass. Full visible QA200 prefill logits followed by two M1 decode steps
+match the frozen ordinary-M8 baseline within the unchanged bound
+`abs(error) <= 2e-4 + 2e-5*abs(reference)`: 600,174 finite values, zero failures,
+maximum absolute error 0.000108063 and maximum bound ratio 0.501504. All three
+greedy token IDs match. Real-weight Block 0 and Q8 Blocks 20..23 match the
+baseline byte-for-byte in 1,658,880 MoE output floats and routing bytes at
+active batches 64/8, including forced nonrepresentable activations.
+
+Uninstrumented QA200 comparison uses the unchanged
+`scripts/compare_model_fusion.sh` harness, `--measure-prefill --max-tokens 1`,
+without `--expert-prefill` so each arm exercises its frontend default. Both
+arms have the same prompt, excluded verifier warmup, ngram configuration and
+one matching generated token; model loading is excluded. Xe-Forge 0.4.0 at
+`0c0dfd799974f3ecfd60dc9b9a2d37a7514758fc` runs the external C++ harness.
+Its `--dsl sycl` value labels native source bookkeeping; execution is Vulkan.
+
+| Arm order | Ordinary M8 baseline tok/s | Packed candidate tok/s | Speedup |
+| --- | ---: | ---: | ---: |
+| Baseline first | 29.501 | 52.985 | 1.796x |
+| Candidate first | 28.096 | 53.002 | 1.886x |
+
+Both paired observations report FASTER. These are two observations, not
+confidence intervals or decode-throughput measurements.
+
+Separate instrumented captures use one excluded full-prompt warmup and five
+retained samples, with identical prompt/workload hashes and unchanged driver
+caches. Timings below are means; profiler overhead is included.
+
+| Metric | Fresh ordinary baseline | Packed candidate |
+| --- | ---: | ---: |
+| Active chunks | 25 x 8 | 64, 64, 64, 8 |
+| GPU pass ms | 7,395.152 | 4,151.285 |
+| Wall prefill ms | 7,420.961 | 4,156.150 |
+| Wall tok/s | 26.951 | 48.121 |
+| Dispatches / prompt | 24,129 | 3,784 |
+| Barriers / prompt | 20,054 | 3,660 |
+| Logical 44..47 summed dispatch ms | 1,020.962 | 365.352 |
+| Mean NVFP4 logical-block dispatch ms across the prompt | 143.699 | 85.704 |
+| Mean Q8 logical-block dispatch ms across the prompt | 255.241 | 91.338 |
+
+The candidate's Q8 block mean is 6.6% above the NVFP4 block mean, versus 77.6%
+before. GPU pass time falls 43.9% in the fresh pair, or 41.7% against the
+user's original 7,117.176 ms trace. The entire model is not necessarily read
+once per chunk: routed expert use and cache reuse matter. No physical DRAM
+traffic, sustainable-bandwidth or occupancy counters were collected.
+
+Evidence is `build/prefill-default-opt/report.json`, frozen `baseline/` and
+`candidate/` sources/binaries, `tests-final/`, `logit-parity.txt`,
+`{baseline,candidate}-layers.*`, `final-resources.log`, `pair-*`, `xe-*.log`
+and `{baseline,candidate}-prefill.mmd`. The new diagram is
+`mermaid/prefill.mmd`; its captured candidate identity is `dirty:e3caaa349436`.
+The earlier freeze's cause remains unknown; the resumed SIMD8 resource,
+correctness, paired timing and profiling runs completed without recurrence.

@@ -68,7 +68,7 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
   c.attention[0] = {6,2,dim,!dynamic};
   const auto a = c.attention[0];
   const uint32_t qw = a.heads*dim, kw = a.kv_heads*dim, rw = a.heads*c.relative;
-  const uint32_t frames = c.taps-1 + (m == 64 ? 64 : 8);
+  const uint32_t frames = c.taps-1 + INKLING_EXPERT_PREFILL_BATCH;
   std::vector<uint32_t> steps(132,0);
   steps[0] = frames+2; steps[1] = active;
   for (uint32_t t=0; t<m; ++t) steps[68+t] = std::bit_cast<uint32_t>(1.1f+0.01f*t);

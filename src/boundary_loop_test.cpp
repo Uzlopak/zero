@@ -83,7 +83,7 @@ Values rank_reference(uint32_t h, uint32_t rank, const Values& mixed, const Buff
 uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t rank,
                     uint32_t sources, bool add, uint32_t taps = 4) {
   cfg.hidden = h; cfg.rank = rank; cfg.taps = taps;
-  const uint32_t frames = taps-1+INKLING_PREFILL_BATCH;
+  const uint32_t frames = taps-1+INKLING_EXPERT_PREFILL_BATCH;
   const uint32_t allocated = taps-1+INKLING_EXPERT_PREFILL_BATCH;
   auto input = guarded(ctx,h,1), projected = guarded(ctx,h,2), weights = guarded(ctx,h*taps,3);
   auto query = guarded(ctx,h,4), messages = guarded(ctx,4*h,5);

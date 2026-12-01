@@ -1,5 +1,6 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "model_ring.hpp"
 #include <array>
 #include <cmath>
 
@@ -28,7 +29,7 @@ Result<std::array<const Buffer*,2>> ModelGpu::boundary_route(std::span<const Buf
   if (limits.maxComputeWorkGroupInvocations<1024 || limits.maxComputeWorkGroupSize[0]<1024 ||
       shared>std::min<uint64_t>(32768,limits.maxComputeSharedMemorySize))
     return failure("boundary routing exceeds workgroup limits");
-  const uint32_t frames=c_.taps-1+INKLING_PREFILL_BATCH;
+  ZERO_ASSIGN(frames,model_ring_frames(state,h,c_.taps,m_));
   std::vector<float> packed{1e-6f,c_.epsilon,float(c_.taps),float(frames),
                            r.params->data<float>()[0],r.params->data<float>()[1],r.params->data<float>()[2],0};
   packed.insert(packed.end(),norm->payload->data<float>(),norm->payload->data<float>()+h);

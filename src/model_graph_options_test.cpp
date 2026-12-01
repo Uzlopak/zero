@@ -10,6 +10,9 @@ int main() {
     return parse_model_graph_options(int(argv.size()),argv.data());
   };
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph"})),"static export requires inference");
+  const auto automatic=test_value(parse({"test","--gguf","model","--dump-mermaid","graph",
+      "--mermaid-profile","prefill","--prompt","fixed"}));
+  test_require(automatic.expert_prefill,"prefill profiling must default to the 64-row XMX schedule");
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","startup"})),
       "startup export must not require a prompt or inference");
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","startup",

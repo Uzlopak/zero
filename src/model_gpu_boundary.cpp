@@ -1,5 +1,6 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "model_ring.hpp"
 #include <array>
 
 namespace zero {
@@ -18,9 +19,7 @@ Result<std::array<const Buffer*,2>> ModelGpu::attention_boundary(std::span<const
   if (norm && (!norm->payload || norm->type != GgufType::F32 || norm->k != c_.hidden || norm->n != 1))
     return failure("attention boundary requires one F32 norm row");
   const size_t bytes = size_t(m_)*c_.hidden*sizeof(float);
-  // ModelState reserves the 64-row ring; narrow graphs use its 8-row prefix.
-  const uint32_t frames = c_.taps-1+(m_ == INKLING_EXPERT_PREFILL_BATCH ?
-      INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH);
+  ZERO_ASSIGN(frames,model_ring_frames(state,c_.hidden,c_.taps,m_));
   if (input.size() < bytes || projected.size() < bytes ||
       state.size() < size_t(frames)*c_.hidden*sizeof(float) ||
       queries.payload->size() < size_t(c_.hidden)*sizeof(float) ||

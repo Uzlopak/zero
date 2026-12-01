@@ -885,7 +885,18 @@ bool run_model_runner_tests() {
   const auto baseline = check_forward(file);
   auto expert_prefill = test_value(ModelRunner::create(file, context, ModelRunner::Speculation::disabled,
                   INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, 0, true));
+  expert_prefill.enable_profile();
   const auto expert_logits = test_value(expert_prefill.prefill(tokens));
+  const auto tail_profile=expert_prefill.profile();
+  expert_prefill.enable_profile(false);
+  test_require(tail_profile.submissions.size()==1 && tail_profile.submissions.front().active_tokens==8,
+      "eight-row prompt tail was not a single submission");
+  for (const auto& d:tail_profile.submissions.front().graph->dispatches) {
+    test_require(d.shader!="inkling_moe_gate" && d.shader!="inkling_moe_down" && d.shader!="inkling_moe_fallback",
+        "prompt tail retained a standalone MoE fallback");
+    if (d.shader=="fused_attention_proj")
+      test_require(d.specialization[0]==8,"prompt tail used the 64-row graph");
+  }
   check_step(expert_prefill, expert_logits, context, baseline, "expert-bucketed prefill graph");
   const auto* prompt_graph = test_value(expert_prefill.prefill_graph());
   size_t q8_projections=0;

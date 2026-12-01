@@ -1,5 +1,6 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "model_ring.hpp"
 
 namespace zero {
 Result<std::array<const Buffer*,2>> ModelGpu::boundary_loop(std::span<const Buffer* const> earlier,
@@ -11,7 +12,7 @@ Result<std::array<const Buffer*,2>> ModelGpu::boundary_loop(std::span<const Buff
   if (m_ != 1 || !h || h%4 || !rank || !c_.taps || sources > 5 ||
       rank > limits.maxComputeWorkGroupCount[0] || h > max_values/4 || rank > max_values/(2*h))
     return failure("invalid boundary loop dimensions");
-  const uint64_t frames = uint64_t(c_.taps)-1+INKLING_PREFILL_BATCH;
+  ZERO_ASSIGN(frames,model_ring_frames(state,c_.hidden,c_.taps,m_));
   const auto valid = [&](const Buffer* buffer, uint64_t count) {
     return buffer && buffer->handle() && count <= max_values &&
         buffer->size()/sizeof(float) >= count && buffer->size() <= limits.maxStorageBufferRange;
