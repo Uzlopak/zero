@@ -46,7 +46,8 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wshadow>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wconversion>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wsign-conversion>
-                    $<$<COMPILE_LANGUAGE:CXX>:-Wnull-dereference>)
+                    $<$<COMPILE_LANGUAGE:CXX>:-Wnull-dereference>
+                    $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wduplicated-cond>)
 # Vulkan's {sType} initialization deliberately zeroes the remaining members.
 # Keep aggregate initializer diagnostics enabled for the other project sources.
 set_property(SOURCE
