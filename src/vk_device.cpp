@@ -117,14 +117,14 @@ Result<bool> report_cooperative_matrix(VkInstance instance, VkPhysicalDevice phy
 }
 }
 
-Result<VkDeviceContext> VkDeviceContext::create(bool report_capabilities) {
+Result<VkDeviceContext> VkDeviceContext::create(bool report_capabilities, bool cache_counters) {
   StartupScope startup("Initialize Vulkan instance, device and queue");
   VkDeviceContext context;
-  ZERO_CHECK(context.initialize(report_capabilities));
+  ZERO_CHECK(context.initialize(report_capabilities,cache_counters));
   return context;
 }
 
-Status VkDeviceContext::initialize(bool report_capabilities) {
+Status VkDeviceContext::initialize(bool report_capabilities,bool cache_counters) {
   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
   app.pApplicationName = "zero"; app.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
   app.pEngineName = "zero"; app.engineVersion = VK_MAKE_VERSION(1, 0, 0);
@@ -169,6 +169,15 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
       shader_atomic_float_extension = true;
     if (std::string(extension.extensionName) == VK_KHR_SHADER_BFLOAT16_EXTENSION_NAME)
       shader_bfloat16_extension = true;
+  }
+  if (cache_counters) {
+    if (std::ranges::none_of(extensions,[](const auto& e) {
+          return std::string_view(e.extensionName)==VK_KHR_PERFORMANCE_QUERY_EXTENSION_NAME;
+        })) return failure("VK_KHR_performance_query unavailable",ErrorCode::unsupported);
+    ZERO_ASSIGN(catalog,discover_cache_counters(instance_,physical_));cache_catalog_=std::move(catalog);
+    queue_family_=cache_catalog_.queue_family;
+    if (queue_family_>=qs.size()) return failure("cache counter queue outside device families",ErrorCode::internal);
+    qi.queueFamilyIndex=queue_family_;timestamp_valid_bits_=qs[queue_family_].timestampValidBits;
   }
 
   VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR supported_executable{
@@ -277,7 +286,13 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   VkPhysicalDeviceFeatures features{};
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; di.pQueueCreateInfos=&qi; di.queueCreateInfoCount=1; di.pEnabledFeatures=&features;
   di.pNext = &cooperative_features;
+  VkPhysicalDevicePerformanceQueryFeaturesKHR performance_features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PERFORMANCE_QUERY_FEATURES_KHR};
+  if (cache_counters) {
+    performance_features.performanceCounterQueryPools=VK_TRUE;
+    performance_features.pNext=&cooperative_features;di.pNext=&performance_features;
+  }
   std::vector<const char*> enabled_extensions;
+  if (cache_counters) enabled_extensions.push_back(VK_KHR_PERFORMANCE_QUERY_EXTENSION_NAME);
   if (executable_properties) enabled_extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
   if (external_memory_host) enabled_extensions.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
   if (cooperative_matrix_feature) enabled_extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
@@ -308,6 +323,10 @@ VkDeviceContext::~VkDeviceContext() {
     // remains best effort, including after VK_ERROR_DEVICE_LOST.
     (void)vkDeviceWaitIdle(device_);
     if (submit_fence_) vkDestroyFence(device_, submit_fence_, nullptr);
+    if (cache_lock_) {
+      auto release=reinterpret_cast<PFN_vkReleaseProfilingLockKHR>(vkGetDeviceProcAddr(device_,"vkReleaseProfilingLockKHR"));
+      if (release) release(device_);
+    }
     vkDestroyDevice(device_, nullptr);
   }
   if (instance_) vkDestroyInstance(instance_, nullptr);
@@ -366,6 +385,7 @@ void VkDeviceContext::swap(VkDeviceContext& other) noexcept {
   swap(synchronization2_supported_,other.synchronization2_supported_);
   swap(timeline_semaphore_supported_,other.timeline_semaphore_supported_); swap(submit_fence_,other.submit_fence_);
   swap(xmx_bfloat16_supported_,other.xmx_bfloat16_supported_);
+  swap(cache_catalog_,other.cache_catalog_);swap(cache_group_,other.cache_group_);swap(cache_lock_,other.cache_lock_);
 }
 VkDeviceContext::VkDeviceContext(VkDeviceContext&& other) noexcept { swap(other); }
 VkDeviceContext& VkDeviceContext::operator=(VkDeviceContext&& other) noexcept {

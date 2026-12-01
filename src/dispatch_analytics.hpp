@@ -1,5 +1,6 @@
 #pragma once
 #include "dispatch_graph.hpp"
+#include "gpu_cache.hpp"
 #include <map>
 #include <optional>
 
@@ -13,6 +14,7 @@ struct DispatchInterval {
   double start_us = 0, dispatch_us = 0;
   std::optional<std::array<uint32_t,3>> runtime_grid;
   std::optional<ModeledTraffic> traffic;
+  std::vector<CacheCounterValue> cache_counters;
 };
 struct GraphTimingSample {
   uint64_t graph_id = 0;
@@ -50,6 +52,10 @@ struct GapTiming {
   uint32_t producer, consumer, barrier_command;
   TimingStats us;
 };
+struct CacheCounterStats {
+  CacheCounter counter;
+  TimingStats bytes;
+};
 struct DispatchAnalytics {
   TimingRow timing;
   TimingStats start_us, end_us;
@@ -57,6 +63,7 @@ struct DispatchAnalytics {
   size_t runtime_grid_samples = 0;
   std::optional<ModeledTraffic> traffic;
   std::optional<double> modeled_effective_gbs;
+  std::vector<CacheCounterStats> cache_counters;
 };
 struct GraphAnalytics {
   CaptureMetadata metadata;
@@ -72,8 +79,11 @@ struct GraphAnalytics {
   std::map<int32_t,TimingRow> logical_blocks;
   std::vector<GapTiming> gaps;
   std::vector<uint32_t> hottest_scopes;
+  uint32_t cache_samples_per_group = 0, cache_capture_groups = 0;
 };
 [[nodiscard]] Result<uint64_t> graph_identity(const DispatchGraph&);
 [[nodiscard]] Result<GraphAnalytics> analyze_dispatches(const DispatchGraph&, const CaptureMetadata&,
     std::span<const GraphTimingSample>, const AnalyticsOptions& = {});
+[[nodiscard]] Status attach_cache_profiles(GraphAnalytics&, const DispatchGraph&,
+    std::span<const GraphTimingSample>, uint32_t samples_per_group);
 }

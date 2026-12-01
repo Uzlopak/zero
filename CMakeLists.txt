@@ -53,6 +53,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/inference_bench_model.cpp src/inference_bench_cli.cpp
   src/inference_bench_model_info.cpp
   src/gpu_submission_diagnostics.cpp
+  src/gpu_cache.cpp src/gpu_cache_query.cpp src/vk_device_cache.cpp src/kernel_cache.cpp
   src/weight_repack_stream.cpp
   src/weight_repack_commands.cpp src/weight_repack_batch.cpp
   src/gguf_pages.cpp
@@ -64,6 +65,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/vk_buffer_reserve.cpp
   src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp src/dispatch_identity.cpp src/dispatch_analytics.cpp
   src/dispatch_analytics_mermaid.cpp src/spirv_geometry.cpp
+  src/dispatch_cache.cpp src/dispatch_cache_mermaid.cpp
   src/model_graph_capture.cpp src/model_graph_options.cpp src/model_graph_measure.cpp
   src/startup_trace.cpp src/startup_trace_mermaid.cpp src/model_startup_capture.cpp
   src/dispatch_traffic.cpp src/dispatch_traffic_dense.cpp src/dispatch_traffic_attention.cpp src/dispatch_traffic_moe.cpp
@@ -522,6 +524,16 @@ add_test(NAME startup_trace COMMAND startup_trace_test)
 add_executable(dispatch_analytics_test src/dispatch_analytics_test.cpp)
 target_link_libraries(dispatch_analytics_test PRIVATE zero_core)
 add_test(NAME dispatch_analytics COMMAND dispatch_analytics_test)
+add_executable(gpu_cache_test src/gpu_cache_test.cpp)
+target_link_libraries(gpu_cache_test PRIVATE zero_core)
+add_test(NAME gpu_cache COMMAND gpu_cache_test)
+add_executable(dispatch_cache_test src/dispatch_cache_test.cpp)
+target_link_libraries(dispatch_cache_test PRIVATE zero_core)
+add_test(NAME dispatch_cache COMMAND dispatch_cache_test)
+add_executable(gpu_cache_query_test src/gpu_cache_query_test.cpp)
+target_link_libraries(gpu_cache_query_test PRIVATE zero_core)
+add_test(NAME gpu_cache_query COMMAND gpu_cache_query_test)
+set_tests_properties(gpu_cache_query PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_executable(spirv_geometry_test src/spirv_geometry_test.cpp)
 target_link_libraries(spirv_geometry_test PRIVATE zero_core)
 add_test(NAME spirv_geometry COMMAND spirv_geometry_test)

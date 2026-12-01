@@ -235,7 +235,7 @@ Status ModelRunner::Impl::append_profile(const Graph& graph, uint32_t count, uin
   profile_data.total_ms += measured.total_ms;
   for (const auto& entry : measured.entries)
     profile_data.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes,
-                                  entry.start_ms, entry.dispatch, entry.runtime_grid});
+                                  entry.start_ms, entry.dispatch, entry.runtime_grid,entry.cache_counters});
   return {};
 }
 
@@ -604,7 +604,7 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
 Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positions,Speculation speculation,
                          uint32_t verification_width, DraftRouting draft_routing, uint32_t greedy_vocab,
                          bool expert_prefill, std::optional<ModelSampling> sampling,
-                         const MtpModel* speculator, uint32_t mtp_drafts,uint32_t prefill_width)
+                         const MtpModel* speculator, uint32_t mtp_drafts,uint32_t prefill_width,bool cache_counters)
 {
   StartupScope startup("Create model runner");
   ZERO_ASSIGN(config,ModelConfig::create(file));
@@ -626,7 +626,7 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
     const auto checked=sample_params(sampling->temperature,sampling->top_p,0.0);
     if (!checked) return std::unexpected(checked.error());
   }
-  ZERO_ASSIGN(device,VkDeviceContext::create(false));
+  ZERO_ASSIGN(device,VkDeviceContext::create(false,cache_counters));
   uint64_t preparation_bytes=0;
   for (const auto& tensor:file.tensors())
     if (tensor.type==GgufType::NVFP4 || tensor.type==GgufType::Q8_0)
@@ -660,9 +660,9 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
   ModelRunner runner(std::move(impl));
   if (expert_prefill && speculation!=Speculation::mtp) {
     runner.recreate_=[&file,max_positions,speculation,verification_width,draft_routing,greedy_vocab,
-        expert_prefill,sampling,mtp_drafts](uint32_t width)->Result<std::unique_ptr<Impl>> {
+        expert_prefill,sampling,mtp_drafts,cache_counters](uint32_t width)->Result<std::unique_ptr<Impl>> {
       ZERO_ASSIGN(rebuilt,ModelRunner::create(file,max_positions,speculation,verification_width,
-          draft_routing,greedy_vocab,expert_prefill,sampling,nullptr,mtp_drafts,width));
+          draft_routing,greedy_vocab,expert_prefill,sampling,nullptr,mtp_drafts,width,cache_counters));
       return std::move(rebuilt.impl_);
     };
   }
@@ -740,7 +740,8 @@ std::string ModelRunner::device_description() const {
   if (!impl_) return {};
   const auto p = impl_->context.properties();
   return std::string(p.deviceName)+" vendorID="+std::to_string(p.vendorID)+" deviceID="+std::to_string(p.deviceID)+
-      " driverVersion="+std::to_string(p.driverVersion)+" apiVersion="+std::to_string(p.apiVersion);
+      " driverVersion="+std::to_string(p.driverVersion)+" apiVersion="+std::to_string(p.apiVersion)+
+      " queueFamily="+std::to_string(impl_->context.queue_family());
 }
 Result<std::span<const float>> ModelRunner::forward(uint32_t token, bool logits) {
   ZERO_CHECK(ready());
@@ -974,6 +975,10 @@ Result<double> ModelRunner::last_gpu_ms() const {
   return timing.total_ms;
 }
 void ModelRunner::enable_profile(bool enabled) { if (impl_) impl_->profile_enabled = enabled; }
+uint32_t ModelRunner::cache_counter_groups() const { return impl_ ? uint32_t(impl_->context.cache_counter_catalog().groups.size()) : 0; }
+Status ModelRunner::set_cache_counter_group(std::optional<uint32_t> group) {
+  ZERO_CHECK(ready());return impl_->context.set_cache_counter_group(group);
+}
 ModelProfile ModelRunner::profile() const { return impl_?impl_->profile_data:ModelProfile{}; }
 void ModelRunner::clear_profile() { if (impl_) impl_->profile_data = {}; }
 bool profile_timestamps_sane(const ModelProfile& profile) {

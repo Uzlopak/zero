@@ -31,7 +31,7 @@ Result<std::string> capture_mermaid(const ModelGraphOptions& options) {
   const std::vector<uint32_t> tokens(encoded.begin(),encoded.end());
   ZERO_ASSIGN(runner,ModelRunner::create(file,uint32_t(needed),ModelRunner::Speculation::disabled,
       INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),options.expert_prefill,
-      std::nullopt,nullptr,INKLING_PREFILL_BATCH-1,options.prefill_batch));
+      std::nullopt,nullptr,INKLING_PREFILL_BATCH-1,options.prefill_batch,options.cache_counters));
   CaptureMetadata metadata;
   metadata.revision = ZERO_SOURCE_REVISION; metadata.working_tree = ZERO_SOURCE_TREE;
   metadata.device = runner.device_description(); metadata.mode = options.mode;
@@ -44,46 +44,58 @@ Result<std::string> capture_mermaid(const ModelGraphOptions& options) {
   for (auto token : tokens) { token_hash ^= token; token_hash *= 1099511628211ull; }
   metadata.workload_id = options.mode+":"+std::to_string(token_hash);
   DispatchGraph graph;
-  std::vector<GraphTimingSample> samples;
+  std::vector<GraphTimingSample> samples,cache_samples;
   std::vector<float> expected_logits;
   std::optional<uint32_t> fixed_pending;
-  for (uint32_t round = 0; round < options.warmup+options.samples; ++round) {
-    ZERO_CHECK(runner.reset()); runner.enable_profile(false); runner.clear_profile();
-    uint32_t pending = 0;
-    if (options.mode == "decode") {
-      ZERO_CHECK(runner.prefill(tokens));
-      const auto selected = runner.greedy_tokens(tokenizer.size());
-      if (selected.empty() || selected.back() < 0) return failure("prefill selected no pending token");
-      pending = uint32_t(selected.back());
-      if (fixed_pending && *fixed_pending != pending) return failure("decode input changed between fixed-context samples");
-      if (!fixed_pending) { fixed_pending = pending; metadata.workload_id += ":pending="+std::to_string(pending); }
+  const auto groups=runner.cache_counter_groups();
+  // Timestamp samples finish first. Each compatible counter group then gets
+  // independent resets and identical inputs, without mixing its overhead into
+  // timing statistics or replaying recurrent state within a performance query.
+  for (uint32_t phase=0;phase<=groups;++phase) {
+    ZERO_CHECK(runner.set_cache_counter_group(phase ? std::optional(phase-1) : std::nullopt));
+    const auto warmup=phase ? 0u : options.warmup;
+    for (uint32_t round = 0; round < warmup+options.samples; ++round) {
+      ZERO_CHECK(runner.reset()); runner.enable_profile(false); runner.clear_profile();
+      uint32_t pending = 0;
+      if (options.mode == "decode") {
+        ZERO_CHECK(runner.prefill(tokens));
+        const auto selected = runner.greedy_tokens(tokenizer.size());
+        if (selected.empty() || selected.back() < 0) return failure("prefill selected no pending token");
+        pending = uint32_t(selected.back());
+        if (fixed_pending && *fixed_pending != pending) return failure("decode input changed between fixed-context samples");
+        if (!fixed_pending) { fixed_pending = pending; metadata.workload_id += ":pending="+std::to_string(pending); }
+      }
+      // Warm the exact timestamp schedule, discard warmup profiles, then
+      // reset state and replay identical context and shapes for each sample.
+      runner.enable_profile(); runner.clear_profile();
+      using Clock = std::chrono::steady_clock;
+      const auto start = Clock::now();
+      ZERO_ASSIGN(logits,options.mode == "decode" ? runner.forward(pending) : runner.prefill(tokens));
+      const double wall_ms = std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+      if (round < warmup) { runner.clear_profile(); continue; }
+      if (expected_logits.empty()) expected_logits.assign(logits.begin(),logits.end());
+      else if (!std::equal(logits.begin(),logits.end(),expected_logits.begin(),expected_logits.end()))
+        return failure("fixed-workload profiling changed logits between samples",ErrorCode::validation);
+      const auto profile = runner.profile();
+      ZERO_ASSIGN(captured,capture_model_profile(profile,metadata.workload_id,wall_ms,
+          options.mode == "decode" ? 1u : uint32_t(tokens.size())));
+      if (samples.empty()) {
+        graph = std::move(captured.graph);
+        for (const auto& submission : profile.submissions) metadata.active_batches.push_back(submission.active_tokens);
+      } else {
+        ZERO_ASSIGN(identity,graph_identity(graph));
+        if (captured.sample.graph_id != identity) return failure("profile graph or active shapes changed between samples");
+      }
+      if (phase) cache_samples.push_back(std::move(captured.sample));
+      else samples.push_back(std::move(captured.sample));
+      std::cerr << "Mermaid profile " << options.mode << " cache_group=" << phase << '/' << groups
+          << " sample=" << round-warmup+1 << '/' << options.samples
+          << " submissions=" << profile.submissions.size() << " dispatches=" << profile.entries.size() << '\n';
     }
-    // Warm the exact instrumented schedule as well as its kernels. Discard all
-    // warmup profiles, then reset state and replay identical context and shapes.
-    runner.enable_profile(); runner.clear_profile();
-    using Clock = std::chrono::steady_clock;
-    const auto start = Clock::now();
-    ZERO_ASSIGN(logits,options.mode == "decode" ? runner.forward(pending) : runner.prefill(tokens));
-    const double wall_ms = std::chrono::duration<double,std::milli>(Clock::now()-start).count();
-    if (round < options.warmup) { runner.clear_profile(); continue; }
-    if (expected_logits.empty()) expected_logits.assign(logits.begin(),logits.end());
-    else if (!std::equal(logits.begin(),logits.end(),expected_logits.begin(),expected_logits.end()))
-      return failure("fixed-workload profiling changed logits between samples",ErrorCode::validation);
-    const auto profile = runner.profile();
-    ZERO_ASSIGN(captured,capture_model_profile(profile,metadata.workload_id,wall_ms,
-        options.mode == "decode" ? 1u : uint32_t(tokens.size())));
-    if (samples.empty()) {
-      graph = std::move(captured.graph);
-      for (const auto& submission : profile.submissions) metadata.active_batches.push_back(submission.active_tokens);
-    } else {
-      ZERO_ASSIGN(identity,graph_identity(graph));
-      if (captured.sample.graph_id != identity) return failure("profile graph or active shapes changed between samples");
-    }
-    samples.push_back(std::move(captured.sample));
-    std::cerr << "Mermaid profile " << options.mode << " sample=" << samples.size() << '/' << options.samples
-        << " submissions=" << profile.submissions.size() << " dispatches=" << profile.entries.size() << '\n';
   }
+  ZERO_CHECK(runner.set_cache_counter_group({}));
   ZERO_ASSIGN(analytics,analyze_dispatches(graph,metadata,samples,options.analytics));
+  if (options.cache_counters) ZERO_CHECK(attach_cache_profiles(analytics,graph,cache_samples,options.samples));
   std::vector<uint32_t> details;
   for (uint32_t s = 0; s < graph.scopes.size(); ++s)
     if ((graph.scopes[s].block == 0 || (graph.scopes[s].block == int32_t(config.loop_start) && graph.scopes[s].pass == 1)) &&

@@ -35,8 +35,8 @@ for mode in startup static decode prefill expert_prefill; do
   command=("$script_dir/export_mermaid.sh" "${common[@]}" --output "$output_dir/$mode.mmd")
   case $mode in
     startup) command+=(--mermaid-profile startup) ;;
-    decode|prefill) command+=(--mermaid-profile "$mode" --prompt-file "$prompt_file") ;;
-    expert_prefill) command+=(--mermaid-profile prefill --expert-prefill --prompt-file "$prompt_file") ;;
+    decode|prefill) command+=(--mermaid-profile "$mode" --mermaid-cache-counters --prompt-file "$prompt_file") ;;
+    expert_prefill) command+=(--mermaid-profile prefill --expert-prefill --mermaid-cache-counters --prompt-file "$prompt_file") ;;
   esac
   if ((dry_run)); then printf '%q ' "${command[@]}"; printf '\n'
   else "${command[@]}"; fi

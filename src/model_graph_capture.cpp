@@ -56,7 +56,7 @@ Result<CapturedGraph> capture_model_profile(const ModelProfile& profile, std::st
       ZERO_ASSIGN(traffic,modeled_tensor_traffic(source.dispatches[entry.dispatch],
           {submission.active_tokens,submission.context_begin}));
       sample.entries.push_back({entry.dispatch+dispatch_base,index,entry.start_ms*1000,entry.gpu_ms*1000,
-                                entry.runtime_grid,std::move(traffic)});
+                                entry.runtime_grid,std::move(traffic),entry.cache_counters});
     }
     sample.gpu_pass_us.push_back(submission.gpu_ms*1000);
     sample.timestamp_resolution_us = std::max(sample.timestamp_resolution_us,submission.timestamp_resolution_us);

@@ -269,6 +269,42 @@ fields even if timing exists. Unknown values must not become zero-valued facts,
 `NaN`, or fabricated `0.0 GB/s`. Avoid division when an interval is zero or
 below useful timestamp resolution.
 
+## GPU cache counters
+
+The decode, prefill and expert-prefill export wrappers enable
+`--mermaid-cache-counters` by default. `export_mermaid_all.sh` enables it for
+those same three measured views. Startup and static exports do not collect
+cache counters. The lower-level `export_mermaid.sh` accepts the flag explicitly.
+
+The capture discovers command-scope byte counters through
+`VK_KHR_performance_query`. It selects a compute-capable queue with supported
+counters; the header records its queue family. On the Arc 140T/Mesa stack,
+the dedicated compute queue exposes none, while queue family 0 exposes L1
+load/store bytes, GPU-driver-named L3 bytes, and GPU memory bytes. L2 counters
+are unavailable. Keep the driver's names and descriptions in the legend:
+its L3 label does not establish CPU LLC activity or an additional physical
+cache beyond the device's documented hierarchy.
+
+Counters that need different metric configurations are partitioned into
+single-pass groups. Each group runs separately from the timestamp samples,
+with a reset of model state and identical prompt, pending token and shapes.
+The capture verifies exact logits and graph/workload identity before attaching
+mean, median and p95 byte counts to dispatch registration IDs. Counter query
+overhead is excluded from displayed timing statistics. Profiling on queue 0
+can differ from ordinary inference on the dedicated compute queue; compare
+captures with the same queue and settings.
+
+Hardware values cover each dispatch, including traffic beyond an individual
+SSBO. They do not identify which buffer was cached. Measured zero remains a
+valid value. Missing levels are labeled unavailable; no cache hit rates,
+residency or CPU cache activity are inferred from bytes or descriptor sizes.
+An explicitly requested counter capture returns a checked error if the driver,
+profiling lock, query readback or complete sample coverage is unavailable.
+
+The Vulkan query rules are documented in
+[VK_KHR_performance_query](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_performance_query.html)
+and [counter scopes](https://docs.vulkan.org/refpages/latest/refpages/source/VkPerformanceCounterScopeKHR.html).
+
 ## Implementation order and validation
 
 1. Fix profiling coverage, exclude warmup, and validate graph/sample identity.

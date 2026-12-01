@@ -10,6 +10,13 @@ int main() {
     return parse_model_graph_options(int(argv.size()),argv.data());
   };
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph"})),"static export requires inference");
+  test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","decode",
+      "--prompt","fixed","--mermaid-cache-counters"})),"cache counter capture rejected");
+  test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-cache-counters"}),
+      "static export accepted cache capture");
+  for (const char* mode : {"static","startup"})
+    test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile",mode,
+        "--mermaid-cache-counters"}),"cache counters require inference profiling");
   const auto automatic=test_value(parse({"test","--gguf","model","--dump-mermaid","graph",
       "--mermaid-profile","prefill","--prompt","fixed"}));
   test_require(automatic.expert_prefill && automatic.prefill_batch==INKLING_DEFAULT_PREFILL_BATCH,

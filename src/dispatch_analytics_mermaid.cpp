@@ -79,6 +79,7 @@ std::string geometry_label(const RecordedDispatch& d, const DispatchAnalytics* a
     if (a->timing.us.samples)
       s += "<br/>start_us median="+number(a->start_us.median)+" end_us median="+number(a->end_us.median)+" (within submission)";
     s += traffic_label(*a);
+    s += cache_counter_label(*a);
   }
   return s;
 }
@@ -123,6 +124,7 @@ void analytics_header(std::ostream& out, const GraphAnalytics& a) {
       << mermaid_escape(a.options.threshold_provenance)
       << "<br/>modeled_effective_gbs: algorithmic tensor traffic, not a hardware DRAM counter";
   out << "<br/>compiler resources are not runtime occupancy; traffic/counters omitted unless available\"]\n";
+  cache_counter_header(out,a);
 }
 void analytics_extras(std::ostream& out, const DispatchGraph& g, const GraphAnalytics& a) {
   if (!a.available) return;
@@ -153,7 +155,7 @@ void analytics_extras(std::ostream& out, const DispatchGraph& g, const GraphAnal
     const auto id = ids[i];
     out << "    top" << i << "[\"D" << id << ' ' << mermaid_escape(g.dispatches[id].name)
         << "<br/>" << mermaid_escape(g.dispatches[id].shader) << timing_label(a.dispatches[id].timing)
-        << traffic_label(a.dispatches[id]) << "\"]\n";
+        << traffic_label(a.dispatches[id]) << cache_counter_label(a.dispatches[id]) << "\"]\n";
     timing_color(out,"top"+std::to_string(i),a.dispatches[id].timing,a.heat.dispatch);
     if (i) out << "    top" << i-1 << " ~~~ top" << i << '\n';
   }

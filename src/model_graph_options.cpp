@@ -11,6 +11,7 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
     const std::string_view flag = argv[i];
     if (!seen.insert(flag).second) return failure("duplicate "+std::string(flag));
     if (flag == "--expert-prefill") { o.expert_prefill = true; continue; }
+    if (flag == "--mermaid-cache-counters") { o.cache_counters = true; continue; }
     if (i+1 == argc || std::string_view(argv[i+1]).starts_with("--")) return failure("missing value for "+std::string(flag));
     const std::string_view value = argv[++i];
     if (value.empty()) return failure("empty value for "+std::string(flag));
@@ -51,6 +52,8 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
     return failure("capture options require --mermaid-profile decode|prefill");
   if (o.expert_prefill && o.mode != "prefill" && o.mode != "startup")
     return failure("--expert-prefill requires --mermaid-profile prefill or startup");
+  if (o.cache_counters && o.mode!="decode" && o.mode!="prefill")
+    return failure("--mermaid-cache-counters requires decode or prefill profiling");
   if (o.mode == "startup" && (!o.prompt.empty() || !o.prompt_file.empty() ||
       seen.contains("--mermaid-samples") || seen.contains("--mermaid-warmup")))
     return failure("startup captures one initialization without prompt, samples or warmup");

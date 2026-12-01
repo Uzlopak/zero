@@ -1,6 +1,7 @@
 #pragma once
 #include "status.hpp"
 #include "vk_subgroup.hpp"
+#include "gpu_cache.hpp"
 #include <vulkan/vulkan.h>
 #include <cstdint>
 #include <functional>
@@ -10,7 +11,7 @@ namespace zero {
 class VkDeviceContext {
  public:
   VkDeviceContext() = default;
-  [[nodiscard]] static Result<VkDeviceContext> create(bool report_capabilities = true);
+  [[nodiscard]] static Result<VkDeviceContext> create(bool report_capabilities = true, bool cache_counters = false);
   ~VkDeviceContext();
   VkDeviceContext(const VkDeviceContext&) = delete;
   VkDeviceContext& operator=(const VkDeviceContext&) = delete;
@@ -34,9 +35,12 @@ class VkDeviceContext {
   bool xmx_bfloat16_supported() const { return xmx_bfloat16_supported_; }
   bool synchronization2_supported() const { return synchronization2_supported_; }
   bool timeline_semaphore_supported() const { return timeline_semaphore_supported_; }
+  const CacheCounterCatalog& cache_counter_catalog() const { return cache_catalog_; }
+  std::optional<uint32_t> cache_counter_group() const { return cache_group_; }
+  [[nodiscard]] Status set_cache_counter_group(std::optional<uint32_t>);
   [[nodiscard]] Status submit_and_wait(VkCommandBuffer cmd, const std::function<Status()>& on_submitted = {});
  private:
-  [[nodiscard]] Status initialize(bool report_capabilities);
+  [[nodiscard]] Status initialize(bool report_capabilities, bool cache_counters);
   void swap(VkDeviceContext&) noexcept;
   VkInstance instance_{}; VkPhysicalDevice physical_{}; VkDevice device_{}; VkQueue queue_{};
   uint32_t queue_family_{}; VkPhysicalDeviceMemoryProperties memory_props_{};
@@ -51,6 +55,9 @@ class VkDeviceContext {
   bool synchronization2_supported_{};
   bool timeline_semaphore_supported_{};
   VkFence submit_fence_{};
+  CacheCounterCatalog cache_catalog_;
+  std::optional<uint32_t> cache_group_;
+  bool cache_lock_ = false;
 };
 }
 

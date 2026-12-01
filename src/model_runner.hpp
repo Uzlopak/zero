@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "specialization_ids.hpp"
+#include "gpu_cache.hpp"
 
 namespace zero {
 class GgufFile;
@@ -26,6 +27,7 @@ struct ModelProfileEntry {
   double start_ms{};    // from its submission's first timestamp
   uint32_t dispatch{};  // index into that submission's recorded graph
   std::optional<std::array<uint32_t,3>> runtime_grid;
+  std::vector<CacheCounterValue> cache_counters;
 };
 
 struct ModelProfileSubmission {
@@ -73,7 +75,7 @@ class ModelRunner {
               uint32_t greedy_vocab = 0, bool expert_prefill = false,
               std::optional<ModelSampling> = {}, const MtpModel* speculator = nullptr,
               uint32_t mtp_drafts = INKLING_PREFILL_BATCH - 1,
-              uint32_t prefill_width = INKLING_DEFAULT_PREFILL_BATCH);
+              uint32_t prefill_width = INKLING_DEFAULT_PREFILL_BATCH, bool cache_counters = false);
   // Speculation::mtp only: tokens drafted behind the pending token, from the
   // context that the target submissions recorded. The span borrows the runner.
   [[nodiscard]] Result<std::span<const int32_t>> mtp_draft(uint32_t pending);
@@ -120,6 +122,8 @@ class ModelRunner {
   double mean_active_experts() const;
   [[nodiscard]] Result<double> last_gpu_ms() const;
   void enable_profile(bool enabled = true);
+  uint32_t cache_counter_groups() const;
+  [[nodiscard]] Status set_cache_counter_group(std::optional<uint32_t>);
   ModelProfile profile() const;
   void clear_profile();
   uint32_t state_slots() const;

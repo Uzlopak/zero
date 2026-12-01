@@ -65,7 +65,8 @@ KernelBatch::KernelBatch(KernelBatch&& other) noexcept
       last_command_(std::exchange(other.last_command_, {})),
       compute_barriers_(other.compute_barriers_), graph_(std::move(other.graph_)),
       graph_scope_(other.graph_scope_), graph_buffers_(std::move(other.graph_buffers_)), aliases_(other.aliases_),
-      prefix_graph_(std::move(other.prefix_graph_)), profile_graphs_(std::move(other.profile_graphs_)) {}
+      prefix_graph_(std::move(other.prefix_graph_)), profile_graphs_(std::move(other.profile_graphs_)),
+      cache_queries_(std::move(other.cache_queries_)),recorded_cache_groups_(std::move(other.recorded_cache_groups_)) {}
 
 Status KernelBatch::initialize() {
   if (!capacity_ || capacity_ > UINT32_MAX / kGraphBindings ||
@@ -77,6 +78,7 @@ Status KernelBatch::initialize() {
   unused_descriptor_ = std::move(unused);
   const auto device = ctx_.device();
   VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  ci.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   ci.queueFamilyIndex = ctx_.queue_family();
   ZERO_CHECK(check(vkCreateCommandPool(device, &ci, nullptr, &command_pool_), "vkCreateCommandPool"));
   const VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr,
@@ -295,6 +297,9 @@ Status KernelBatch::record(uint32_t command_index, size_t count) {
     }
   }
   const bool profile_dispatches = command_index & 1;
+  const bool cache_profile=profile_dispatches && ctx_.cache_counter_group().has_value();
+  if (cache_profile && (!cache_queries_ || cache_queries_->group()!=*ctx_.cache_counter_group()))
+    return failure("cache query group does not match command recording",ErrorCode::internal);
   DispatchGraph* trace = command_index == 0 ? &graph_ : command_index == 2 ? &prefix_graph_ : nullptr;
   if (trace) trace->commands.clear();
   auto command = commands_[command_index];
@@ -302,6 +307,7 @@ Status KernelBatch::record(uint32_t command_index, size_t count) {
   ZERO_CHECK(check(vkBeginCommandBuffer(command, &bi), "vkBeginCommandBuffer"));
   const auto query_count = profile_dispatches ? uint32_t(count * 2 + 2) : 2u;
   vkCmdResetQueryPool(command, queries_, 0, query_count);
+  if (cache_profile) cache_queries_->reset(command,uint32_t(count));
   vkCmdWriteTimestamp2(command, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, queries_, 0);
   VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2, nullptr, kCompute, kStorageWrite,
                            kCompute, VK_ACCESS_2_SHADER_STORAGE_READ_BIT | kStorageWrite};
@@ -383,9 +389,11 @@ Status KernelBatch::record(uint32_t command_index, size_t count) {
                             0, 1, &set, 0, nullptr);
     if (profile_dispatches)
       vkCmdWriteTimestamp2(command, kCompute, queries_, 2*i+1);
+    if (cache_profile) cache_queries_->begin(command,i);
     if (indirect) ZERO_CHECK(pipeline->dispatch_indirect(command, indirect, indirect_offset));
     else ZERO_CHECK(pipeline->dispatch(command, grid[0], grid[1], grid[2]));
     if (trace) trace->commands.push_back({false,order[i]});
+    if (cache_profile) cache_queries_->end(command,i);
     if (profile_dispatches) vkCmdWriteTimestamp2(command,kCompute,queries_,2*i+2);
   }
   barrier.srcStageMask = kCompute;
@@ -417,6 +425,7 @@ Status KernelBatch::prepare(size_t tail_dispatches, bool carries_state) {
 Status KernelBatch::run_prefix(const std::function<Status()>& on_submitted, bool profile_dispatches) {
   if (!prefix_count_ || !recorded_[2]) return failure("no kernel graph prefix");
   const uint32_t index = profile_dispatches ? 3 : 2;
+  if (profile_dispatches) ZERO_CHECK(prepare_cache_profile(index,prefix_count_));
   if (!recorded_[index]) ZERO_CHECK(record(index,prefix_count_));
   last_command_.reset();
   ZERO_CHECK(ctx_.submit_and_wait(commands_[index],on_submitted));
@@ -426,6 +435,7 @@ Status KernelBatch::run_prefix(const std::function<Status()>& on_submitted, bool
 
 Status KernelBatch::run(bool profile_dispatches, const std::function<Status()>& on_submitted) {
   const uint32_t index = profile_dispatches ? 1 : 0;
+  if (profile_dispatches) ZERO_CHECK(prepare_cache_profile(index,dispatches_.size()));
   if (!recorded_[index]) ZERO_CHECK(record(index,dispatches_.size()));
   last_command_.reset();
   ZERO_CHECK(ctx_.submit_and_wait(commands_[index],on_submitted));
@@ -471,10 +481,18 @@ Result<KernelProfile> KernelBatch::profile() const {
   result.graph = profile_graphs_[graph_index];
   const auto& order = replay_orders_[*last_command_];
   result.entries.reserve(measurements_.size());
+  std::vector<std::vector<CacheCounterValue>> cache_values;
+  if (recorded_cache_groups_[*last_command_]) {
+    if (!cache_queries_) return failure("cache query results unavailable");
+    ZERO_ASSIGN(values,cache_queries_->read(uint32_t(order.size())));cache_values=std::move(values);
+  }
+  size_t slot=0;
   for (uint32_t registration : order) {
     const auto& measurement = measurements_[registration];
     result.entries.push_back({measurement.name, times.dispatch_ms[registration], measurement.modeled_bytes,
                              times.dispatch_start_ms[registration], registration});
+    if (!cache_values.empty()) result.entries.back().cache_counters=std::move(cache_values[slot]);
+    ++slot;
     const auto& dispatch = dispatches_[registration];
     // Mapped readback is an actual launch grid only when the argument storage
     // survives unchanged after this dispatch. Otherwise leave it unavailable.

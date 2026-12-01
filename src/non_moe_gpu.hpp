@@ -4,6 +4,7 @@
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
 #include "dispatch_graph.hpp"
+#include "gpu_cache_query.hpp"
 #include <algorithm>
 #include <string_view>
 #include <initializer_list>
@@ -34,6 +35,7 @@ struct KernelProfileEntry {
   double start_ms{};    // from the submission's first timestamp
   uint32_t dispatch{};  // registration index in the recorded graph
   std::optional<std::array<uint32_t,3>> runtime_grid;
+  std::vector<CacheCounterValue> cache_counters;
 };
 
 struct KernelProfile {
@@ -89,6 +91,7 @@ class KernelBatch {
   struct Program;
   struct Dispatch;
   [[nodiscard]] Status record(uint32_t command_index, size_t count);
+  [[nodiscard]] Status prepare_cache_profile(uint32_t command_index, size_t count);
   void destroy();
   VkDeviceContext& ctx_;
   const uint32_t capacity_;
@@ -112,6 +115,8 @@ class KernelBatch {
   AliasSummary aliases_;
   DispatchGraph prefix_graph_;
   mutable std::array<std::shared_ptr<const DispatchGraph>,2> profile_graphs_;
+  std::unique_ptr<GpuCacheQuery> cache_queries_;
+  std::array<std::optional<uint32_t>,4> recorded_cache_groups_;
 };
 
 [[nodiscard]] Result<Buffer> kernel_buffer(VkDeviceContext&, size_t bytes);
