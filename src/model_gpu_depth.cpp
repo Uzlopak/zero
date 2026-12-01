@@ -38,7 +38,7 @@ Result<const Buffer*> ModelGpu::mix(std::span<const Buffer* const> earlier, cons
   // shared IDs from src/specialization_ids.hpp through vk_pipeline.cpp.
   const uint32_t format = uint32_t(queries.type) | (norm ? 256u : 0u) |
       (selected_query == UINT32_MAX ? 0u : 512u | (selected_query << 10u));
-  ZERO_CHECK(batch_.add(norm ? "depth_mix_norm" : "depth_mix","fused_depth",
+  ZERO_CHECK(batch_.add(norm ? "depth_mix_norm" : "depth_mix",m_>=INKLING_EXPERT_PREFILL_BATCH?"fused_depth_prefill":"fused_depth",
       {m_,c_.hidden,queries.n,sources,format},{m_,rows,1},
       {{0,*inputs[0]},{1,*inputs[1]},{2,*inputs[2]},{3,*inputs[3]},{4,*inputs[4]},
        {5,*queries.payload},{6,norm ? *norm->payload : current},{7,output,true},

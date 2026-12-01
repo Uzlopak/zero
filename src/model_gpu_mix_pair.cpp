@@ -42,7 +42,7 @@ Result<ModelDepthPair> ModelGpu::mix_pair(std::span<const Buffer* const> attenti
   storage_.push_back(std::move(parameters));
   const auto row = selecting ? attention_selected : 0u;
   // Grid y: one attention group followed by the message queries.
-  ZERO_CHECK(batch_.add("depth_mix_pair", "fused_depth_pair",
+  ZERO_CHECK(batch_.add("depth_mix_pair", m_>=INKLING_EXPERT_PREFILL_BATCH?"fused_depth_pair_prefill":"fused_depth_pair",
       {m_, c_.hidden, attention_sources, message_sources, row + 1u},
       {m_, 1u + kMessageQueries, 1},
       {{0,*attention[0]},{1,*attention[1]},{2,*attention[2]},{3,*attention[3]},{4,*attention[4]},

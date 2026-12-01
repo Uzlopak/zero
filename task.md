@@ -3081,3 +3081,174 @@ route61840->60530. These are compiler estimates, not measured hardware cycles;
 no hardware cycle, occupancy or DRAM counters were collected. Acceptance uses
 the measured native durations and ordinary model runs above. All selected
 code is GLSL with the normal strict production diagnostics gate.
+
+## Prefill GRF, SLM and instruction-resource sweep
+
+Apply the accepted decode resource workflow to prefill from frozen `5c0abf3`.
+Work in branch `perf/prefill-resources`, under `build/prefill-resources/tree`;
+leave the main workspace's staged `mermaid/decode.mmd` untouched. Target the
+same Intel Arc 140T / ANV stack, default packed M256, QA200 and stress570.
+Profile the actual prefill submissions and exact specializations first. Include
+the M8 and M64 boundaries in resource/correctness checks when shared code moves;
+keep larger capacities supported without changing the configured default.
+
+Prioritize the measured prefill hotspots and high GRF/SLM instantiations,
+including attention/dense XMX, packed expert Gate/Down, packing, compaction,
+batched normalization and attention. Keep zero spills/fills and the <=64 live
+GRF production gate. Seek <=45 where practical, without sacrificing precision
+or throughput. Inspect static sends/instructions/cycle estimates separately
+from measured GPU durations; do not infer fusion or occupancy from liveness.
+Native assembly is permitted under `vulkan-asm.md` when needed; maintain normal
+production diagnostics and prefer equivalent GLSL scheduling/lifetime changes.
+
+Write colocated resource/regression tests before changing implementation.
+Retain descriptor/specification ABI, subgroup mapping, reduction order, exact
+FP32 reconstruction/fallback, inactive guards, routing and shared history rings.
+Native comparisons use identical frozen fixtures and complete state/output
+checks, balanced AB/BA timing, excluded warmup and the existing 2% quartile gate.
+Keep rejected variants and ties visible. Require full QA200/stress570 visible
+logits and greedy IDs against the frozen baseline plus two M1 continuation steps.
+Use the unchanged model logit bound if an intentional XMX operation-order change
+is considered; preserve byte parity for scheduling/storage-only changes.
+
+Use matched ordinary model prefill pairs in both arm orders with
+`scripts/compare_model_fusion.sh --measure-prefill --max-tokens 1 --no-draft`,
+strict fallback-disabled M256 and identical prompts. Check decode as a control
+when a shared shader or host selection changes. Collect profiles separately.
+Keep GPU jobs and builds/timing serial, check at least 4 GiB MemAvailable before
+GPU processes, use the 180-second host limit, and stop on real device loss.
+Run configure/build/full serial CTest gates before committing accepted changes.
+Retain all source, fixtures, hashes and raw evidence in `build/prefill-resources/`.
+
+### Accepted prefill results
+
+The selected checkpoint is the qualified version saved in `pre-remat/`, before
+the later external Gate/Up metadata experiment. Every selected implementation
+and test source was compared byte for byte with that snapshot before commit.
+Release configure/build and all83 serial CTests pass (`ctest-final.log`,45.74s);
+the corrected canonical-job resource test also passes in
+`ctest-resource-final.log`. Resource and workgroup tests were first observed
+failing in `resources-red.log` and `geometry-red.log`.
+
+QA200 and stress570 each preserve all600174 visible FP32 logits and three greedy
+IDs byte for byte against `5c0abf3`, including two M1 continuation steps.
+`parity-final-*.txt`, `final-*.f32` and `final-*.ids` retain the comparisons.
+The19 audited decode modules, Q8 expert prefill modules and dense XMX module
+remain byte-identical to the baseline. The new aliases only serve prefill
+capacities >=64; ordinary M1 selection is unchanged.
+
+| Prefill shader family | Baseline -> selected max live GRF | Selected SLM bytes | Threads/WG |
+|---|---|---:|---:|
+| attention projection XMX |64 ->64 (M8:56)|0|64|
+| dense projection XMX |58 ->58|0|64|
+| NVFP4 Gate/Up, full8/short4/tiny2 |54/48/46 ->53/47/45|0|64|
+| NVFP4 Down, full8/short4/tiny2 |52/46/44 ->51/45/43|0|64|
+| Q8 Gate/Up, full8/short4/tiny2 |57/50/48 unchanged|0|64|
+| Q8 Down, full8/short4/tiny2 |54/48/46 unchanged|0|64|
+| fused depth |38 ->38|9336–9468|1024 ->128|
+| paired depth |36 ->36|88–176|1024 ->128|
+| attention boundary, sources3/4/5 |38–41 unchanged|18596/18640/18684|1024 ->256|
+| attention boundary, sources2 |41 unchanged|27768|1024|
+| loop norm |34 unchanged|9248|1024|
+| grouped ShortConv/GQA prefill |62 unchanged|2656|128|
+
+All69 captured exact specializations retain zero spills/fills and <=64 live
+GRFs. The maximum remains64; this batch does not reach45 across all kernels.
+Boundary sources3/4/5 previously used37028/46288/46348 SLM bytes. Retaining the
+cached two-source path makes the whole-prefill maximum27768 bytes, down from
+46348. Streaming two sources regressed5.2% in the M256/active200 native case,
+so the host explicitly selects the original module there. Decode also retains
+the original modules.
+
+Attention and NVFP4 expert epilogues reuse temporaries between token stores;
+their matrix operations, FP32 reduction order and packed handoff are unchanged.
+Q8 and dense epilogue experiments did not justify selection. Depth's first128
+logical RMS lanes retain their tree inside smaller workgroups. The boundary
+variant reads immutable external sources and queries from their SSBOs while
+keeping only the current convolution and mixed vector in shared memory.
+
+Native fixtures use24 balanced AB/BA rounds, one excluded second of warmup,
+identical inputs/state and outer GPU timestamps. Attention includes its packer;
+MoE includes routing, compaction, gather, all three expert job sizes, Gate/Up,
+Down and reduction. Output, packed planes, routes, rings and guards are byte
+identical. The2% quartile gate yields:
+
+| M256/active200 native case | Baseline us | Selected us | Ratio median [Q1,Q3] | Verdict |
+|---|---:|---:|---|---|
+| attention projection |6967.54|5721.21|1.16985 [1.02618,1.26235]|FASTER|
+| depth |1045.53|512.37|2.06165 [1.97848,2.16527]|FASTER|
+| paired depth |1853.14|740.729|2.52953 [2.46302,2.79505]|FASTER|
+| boundary sources3 |778.112|625.977|1.23670 [1.23058,1.25042]|FASTER|
+| boundary sources4 |883.060|705.208|1.25129 [1.24311,1.25683]|FASTER|
+| boundary sources5 |1006.99|768.281|1.31027 [1.29891,1.33300]|FASTER|
+| complete real-weight NVFP4 MoE |24158.4|24065.1|1.00343 [0.99057,1.01627]|INDISTINGUISHABLE|
+| complete MoE, forced FP32 fallback |24314.1|24248.7|1.00305 [0.99600,1.01243]|INDISTINGUISHABLE|
+
+M64/active64 and M256/active58 repeats also pass and favor the selected
+attention/depth/pair/three-to-five-source boundary paths. Attention M8/active8
+passes with1.06236 ratio. Their full quartiles are in `final-native/*.txt` and
+`report.json`; `final-native/boundary2-*` are rejected trials, not selected code.
+
+Uninstrumented model pairs use the frozen5c0abf3 binaries and shaders, identical
+chat-formatted prompts, strict M256, `--measure-prefill --max-tokens 1 --no-draft`.
+Every output/ID comparison passes. These are the selected checkpoint's results,
+retained under `pre-remat/measurements/`:
+
+| Prompt/order | Baseline prefill tok/s | Selected prefill tok/s | Ratio | Verdict |
+|---|---:|---:|---:|---|
+| QA200 baseline first |101.428|104.398|1.029282|FASTER|
+| QA200 candidate first |104.276|105.101|1.007912|INDISTINGUISHABLE|
+| stress570 candidate first |103.350|107.158|1.036846|FASTER|
+| stress570 baseline first |99.668|104.600|1.049484|FASTER|
+
+Separate five-retained-pass profiles report1935.574 ->1912.066ms for QA200 and
+5688.324 ->5607.659ms for stress570. Those unpaired instrumented totals are
+diagnostic; model acceptance uses the ordinary paired measurements above.
+The refreshed full shader tables and exact compiler records are in
+`candidate-{qa200,prefill570}-resources.txt` and `report.json`.
+
+Static attention sends fall482 ->332, instructions3957 ->2656 and estimated
+cycles3949740 ->2971364. Full8 NVFP4 Gate sends140 ->63, instructions2463 ->1070
+and estimated cycles20653160 ->16033620; Down sends87 ->52 and instructions925
+->747. Boundary streaming increases static sends and cycle estimates despite
+lower measured durations. No hardware cycle, occupancy or DRAM counters were
+collected. Smaller live GRF/SLM budgets do not themselves fuse Vulkan dispatches;
+this batch adds no new fusion.
+
+### Assembly and external-worktree qualification
+
+Exact-key IGA roundtrips pass for attention, dense, NVFP4 Gate and Down.
+Conservative redundant-wait removal was executed for attention and dense only:
+all output/packed/guard bytes match the original. Eight paired separate-process
+comparisons each contain24 balanced rounds. Median speedups are1.02810 and
+1.03029, but both are INDISTINGUISHABLE under the quartile gate, so no assembly
+override is selected. `isa/results.json` retains all pairs. Override diagnostics
+use explicitly inherited original bounds for reviewed wait-only changes in an
+isolated diagnostic library; normal production diagnostics remain unchanged.
+
+The user-supplied `build/moe-gate-prefetch/tree` atae651d9 plus its uncommitted
+t8 changes was inspected without modification. Its relevant change
+rematerializes full8 NVFP4 Gate job metadata after K, rather than adding an
+accepted prefetch. Its original51-GRF result had incomplete model qualification,
+including a slower QA pair. The source and independent direct CPU/packed/guard
+fixtures were adapted in isolation. Combined with this batch it reaches51 GRFs,
+zero SLM/spills/fills, passes84 CTests and full-model byte parity, and ties both
+the native Gate benchmark and complete MoE operator.
+
+Combined model ratios were1.063292/0.973189 for QA200,1.017370/1.036718 for
+stress570, and1.038014 for an incremental comparison against the saved selected
+checkpoint. The0.973189 QA pair is SLOWER under the2% gate. Other desktop or
+build activity could contribute; historical contention was not recorded, so
+the cause is unresolved. The user reclaimed the GPU before repeat qualification.
+The metadata change and its adapted fixtures remain deferred together in
+`deferred-remat/`, with original provenance in `imported-prefetch/`; they are
+excluded from this commit. GPU work stopped until the user made it available
+again for final integration checks. The accepted sources were restored exactly to the already qualified
+83-test checkpoint, rather than treating the mixed51-GRF results as acceptance.
+
+Other rejected trials include scalar weight lifetimes and rolled matrix-part
+loops (attention exceeds64 GRFs), unchanged cooperative accumulator lowering,
+smaller loop-norm groups (slower), and streaming boundary sources with1024
+threads (no qualifying gain). All trial data remain under `trials/`.
+`environment.txt`, `accepted.manifest`, capture/native C++ helpers and
+`compare-model.sh` retain tool versions, hashes, scopes and reproduction inputs.

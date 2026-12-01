@@ -9,7 +9,11 @@
 
 // Channel-independent loops (normalize, mix, store) spread over every lane.
 // RMS reductions stay on the first 128 so their FP32 order is unchanged.
+#ifdef INKLING_PREFILL_RESOURCES
+layout(local_size_x = INKLING_PREFILL_DEPTH_LOCAL_SIZE) in;
+#else
 layout(local_size_x = 1024) in;
+#endif
 // The same five IDs are used by the host (src/specialization_ids.hpp).
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;

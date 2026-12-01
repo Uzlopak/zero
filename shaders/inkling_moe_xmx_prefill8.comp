@@ -55,6 +55,8 @@ layout(std430, binding = 6) writeonly buffer PackedSitu { uint down_parts[]; };
 #include "inkling_fp16_parts.glsl"
 
 void store_down_parts(uint packed_row, uint channel, uvec3 bits) {
+    // channel/2 is the word index; channel&1 selects its FP16 half. Even
+    // subgroup lanes publish both halves after their XOR-1 partner exchange.
     const uint raw_words = ROUTE_CAPACITY * INTERMEDIATE;
     const uint plane = PACKED_ROWS * (INTERMEDIATE / 2u);
     uint id = raw_words + packed_row * (INTERMEDIATE / 2u) + channel / 2u;
@@ -245,7 +247,13 @@ void main() {
 #ifdef XMX_GATE
     sum *= gate_scale[expert];
 #endif
-    [[unroll]] for (uint i = 0u; i < TOKEN_ELEMENTS; ++i) {
+#ifdef INKLING_MOE_Q8
+    [[unroll]]
+#else
+    // Reuse SFU, split-component and store-address temporaries between rows.
+    [[dont_unroll]]
+#endif
+    for (uint i = 0u; i < TOKEN_ELEMENTS; ++i) {
         // ANV SIMD8 C fragment element i owns token row i.
         uint token_row = i;
         if (token_row >= count) {

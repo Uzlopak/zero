@@ -117,7 +117,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
       " sources=" + std::to_string(sources) + " queries=" + std::to_string(n) +
       " format=" + std::to_string(format) + " cancellation=" + std::to_string(cancellation) +
       " wide_range=" + std::to_string(wide_range);
-  test_ok(batch.add(label,"fused_depth",{m,k,n,sources,format},{m,rows,1},
+  test_ok(batch.add(label,m>=64?"fused_depth_prefill":"fused_depth",{m,k,n,sources,format},{m,rows,1},
       {{0,*in[0]},{1,*in[1]},{2,*in[2]},{3,*in[3]},{4,*in[4]},
        {5,w},{6,nw},{7,actual,true},{8,params},{9,scales},{10,step}}));
   const auto cpu = reference(x,query,norm,m,k,n,selected);
@@ -240,6 +240,12 @@ uint32_t check_pair(VkDeviceContext& ctx, uint32_t m, uint32_t h, uint32_t atten
   const auto result = test_value(paired.mix_pair(attention_earlier,attention_current,aq,
       message_earlier,message_current,mq,selected));
   test_require(pair_batch.measurements().size() == 1, "mix_pair must record one dispatch");
+  if(m>=64) {
+    test_ok(pair_batch.prepare());
+    const auto& graph=*test_value(pair_batch.recorded_graph());
+    test_require(graph.dispatches.front().workgroup==std::array{128u,1u,1u},
+                 "prefill paired depth must use a 128-thread workgroup");
+  }
   for (const Buffer* b : {attention,result.attention,messages,result.messages})
     std::fill_n(b->data<float>(),b->size()/4,-12345.f);
   test_ok(split_batch.run());

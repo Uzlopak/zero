@@ -200,6 +200,16 @@ if(GLSLC)
       DEPENDS shaders/${kernel}.comp src/specialization_ids.hpp ${kernel_includes})
     list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv)
   endforeach()
+  foreach(kernel IN ITEMS fused_depth fused_depth_pair fused_attention_boundary)
+    set(prefill_output ${CMAKE_CURRENT_BINARY_DIR}/${kernel}_prefill.spv)
+    add_custom_command(OUTPUT ${prefill_output}
+      COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_PREFILL_RESOURCES
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${kernel}.comp -o ${prefill_output}
+      DEPENDS shaders/${kernel}.comp shaders/fused_source_rms.glsl
+        shaders/q8_dequant.glsl src/specialization_ids.hpp)
+    list(APPEND non_moe_shader_outputs ${prefill_output})
+  endforeach()
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_EXPERT_PREFILL
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
@@ -447,6 +457,13 @@ if(TARGET shaders)
 endif()
 add_test(NAME decode_resources COMMAND decode_resources_test)
 set_tests_properties(decode_resources PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+add_executable(prefill_resources_test src/prefill_resources_test.cpp)
+target_link_libraries(prefill_resources_test PRIVATE zero_core)
+if(TARGET shaders)
+  add_dependencies(prefill_resources_test shaders)
+endif()
+add_test(NAME prefill_resources COMMAND prefill_resources_test)
+set_tests_properties(prefill_resources PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_executable(inference_bench_test src/inference_bench_test.cpp)
 target_link_libraries(inference_bench_test PRIVATE zero_core)
 add_test(NAME inference_bench COMMAND inference_bench_test)

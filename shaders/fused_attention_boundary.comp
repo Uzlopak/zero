@@ -9,7 +9,11 @@
 // every lane. RMS reductions stay on the first 128 so their FP32 order is
 // unchanged; they read staged shared memory instead of waiting on the sources
 // one value at a time.
+#ifdef INKLING_PREFILL_RESOURCES
+layout(local_size_x = INKLING_PREFILL_BOUNDARY_LOCAL_SIZE) in;
+#else
 layout(local_size_x = 1024) in;
+#endif
 // Same five specialization macros as the host map in src/vk_pipeline.cpp.
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
@@ -40,11 +44,17 @@ layout(std430,binding=15) readonly buffer InputResidual { float input_residual[]
 // only after reading every source at c. With one source the slot is scratch only.
 // Five sources need (5 * 2304 + 8) floats, under the 48 KiB shared limit. With
 // up to four sources the query is staged too: each projection reads it in order.
+#ifdef INKLING_PREFILL_RESOURCES
+// Many token workgroups reuse the immutable SSBO sources directly. Only the
+// current convolution and mixed vector require workgroup storage in prefill.
+shared float current[WIDTH], bank[WIDTH], partial[8];
+#else
 const uint EXTERNAL = SOURCES - 1u;
 shared float current[WIDTH], bank[(SOURCES > 1u ? SOURCES - 1u : 1u) * WIDTH], partial[8];
 const bool QUERY_STAGED = SOURCES <= 4u && WIDTH % 4u == 0u;
 const uint QUERY_QUADS = SOURCES <= 4u ? WIDTH / 4u : 1u;
 shared vec4 staged_query[QUERY_QUADS];
+#endif
 shared float inverse[SOURCES], score[SOURCES], probability[SOURCES];
 
 void convolve(uint token, uint lane) {
@@ -73,6 +83,7 @@ void convolve(uint token, uint lane) {
 }
 // Every lane loads its channels of each earlier source. convolve's barrier
 // publishes them together with the current source.
+#ifndef INKLING_PREFILL_RESOURCES
 void stage_sources(uint token, uint lane) {
     [[dont_unroll]] for (uint c = lane; c < WIDTH; c += gl_WorkGroupSize.x) {
         uint i = token*WIDTH+c;
@@ -88,6 +99,16 @@ float source(uint s, uint c) {
     if (s+1u == SOURCES) return current[c];
     return bank[s*WIDTH+c];
 }
+#else
+float source(uint s, uint c) {
+    if (s+1u == SOURCES) return current[c];
+    uint i=gl_WorkGroupID.x*WIDTH+c;
+    if (s==0u) return x0[i];
+    if (s==1u) return x1[i];
+    if (s==2u) return x2[i];
+    return x3[i];
+}
+#endif
 #include "fused_source_rms.glsl"
 
 float rms_scale(float sum, float epsilon) {
@@ -109,10 +130,14 @@ float projection(uint s, float inv) {
             // only the source multiplication is precise, not the dot's tree.
             precise vec4 x = vec4(source(s,4u*q),source(s,4u*q+1u),
                                  source(s,4u*q+2u),source(s,4u*q+3u))*inv;
+#ifdef INKLING_PREFILL_RESOURCES
+            sum += dot(x,query4[q]);
+#else
             vec4 weights_q;
             if (QUERY_STAGED) weights_q = staged_query[q];
             else weights_q = query4[q];
             sum += dot(x,weights_q);
+#endif
         }
     } else {
         [[dont_unroll]] for (uint c = lane; c < WIDTH; c += 16u) {
@@ -178,7 +203,9 @@ void main() {
     uint token = gl_WorkGroupID.x, lane = gl_LocalInvocationID.x;
     // Uniform abort before any barrier; inactive rows leave outputs/ring intact.
     if (token >= M || token >= step.y) return;
+#ifndef INKLING_PREFILL_RESOURCES
     stage_sources(token,lane);
+#endif
     convolve(token,lane);
     depth(lane);
     float inv = 1.0;

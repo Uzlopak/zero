@@ -58,7 +58,9 @@ void project_xmx(uint role,uint group,uint token) {
             sums[s]+=dot_tile(b,stream_id(role),token+s*8u,panel)*scale;
     }
     uint count=min(TOKENS,min(M,step.y)-token);
-    [[unroll]] for (uint t=0u;t<TOKENS;++t)
+    // Bound the epilogue's flag/address lifetimes across token stores. The
+    // tile accumulators and per-token FP32 operation order remain unchanged.
+    [[dont_unroll]] for (uint t=0u;t<TOKENS;++t)
         if (t<count && row<matrix_rows(role) && input_words[stream_id(role)*M+token+t]==0u)
             store_value(role,token+t,row,sums[t/8u][(t%8u)/4u][t%4u]);
     // Invalid FP32 rows keep the original SIMD8 dot/reduction order inside
