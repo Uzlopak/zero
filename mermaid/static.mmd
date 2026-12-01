@@ -11,7 +11,7 @@ flowchart TD
   classDef timeHot fill:#f8a18b
   classDef timeWarm fill:#ffdc97
   classDef timeCool fill:#e4f1f5
-  capture["revision=fd66c6907763b642363b661d155aa1133e02c1ca tree=dirty:5fa11a0971a6<br/>device=Intel(R) Graphics (ARL) vendorID=32902 deviceID=32081 driverVersion=109051912 apiVersion=4211023<br/>mode=decode (static) prompt_tokens=0 context=0..0<br/>active_batches=1 <br/>hardware reference=task.md: Arc 140T Xe-LPG+, dual-channel DDR5-5600; 89.6 GB/s theoretical DRAM peak; sustainable bandwidth unavailable<br/>workload= graph=8808541305627620698<br/>scope=recorded decode graph; no measurements warmup_excluded=0<br/>timestamps unavailable; static export submits no inference<br/>compiler resources are not runtime occupancy; traffic/counters omitted unless available"]
+  capture["revision=66f05b111d3ac4416c51e20c1ce0d2229f1f0bf8 tree=dirty:47141bfb7f11<br/>device=Intel(R) Graphics (ARL) vendorID=32902 deviceID=32081 driverVersion=109051912 apiVersion=4211023<br/>mode=decode (static) prompt_tokens=0 context=0..0<br/>active_batches=1 <br/>hardware reference=task.md: Arc 140T Xe-LPG+, dual-channel DDR5-5600; 89.6 GB/s theoretical DRAM peak; sustainable bandwidth unavailable<br/>workload= graph=8808541305627620698<br/>scope=recorded decode graph; no measurements warmup_excluded=0<br/>timestamps unavailable; static export submits no inference<br/>compiler resources are not runtime occupancy; traffic/counters omitted unless available"]
   subgraph overview["Logical builder scopes - 48 logical blocks; 48 scope instances"]
     s1["Q8_0 Embedding + RMSNorm<br/>1 dispatches; max GRF=19"]
     s2["Block 0 / logical 0<br/>9 dispatches; max GRF=62"]
