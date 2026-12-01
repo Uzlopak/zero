@@ -3,12 +3,14 @@
 #include "gguf.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <iostream>
 
 namespace zero {
 WeightRepack::WeightRepack(std::unique_ptr<Impl> impl):impl_(std::move(impl)) {}
 WeightRepack::~WeightRepack()=default;
-Result<std::unique_ptr<WeightRepack>> WeightRepack::create(VkDeviceContext& ctx,const GgufFile& file) {
-  WeightRepackOptions options;
+Result<std::unique_ptr<WeightRepack>> WeightRepack::create(VkDeviceContext& ctx,const GgufFile& file,
+    WeightRepackOptions options) {
+  options.writable_source=false;
   if (const auto* setting=std::getenv("ZERO_GGUF_COPY_THREADS")) {
     ZERO_ASSIGN(workers,parse_number<uint32_t>(setting,"ZERO_GGUF_COPY_THREADS"));
     if (workers<4 || workers>8) return failure("ZERO_GGUF_COPY_THREADS must be four to eight");
@@ -35,8 +37,15 @@ Result<std::unique_ptr<WeightRepack>> WeightRepack::create(VkDeviceContext& ctx,
   return std::unique_ptr<WeightRepack>(new WeightRepack(std::move(impl)));
 }
 WeightRepack::Impl::~Impl() {
+  if (!reading_source.empty()) {
+    const auto loaded=read->wait();
+    if (!loaded) std::cerr<<"weight read cleanup: "<<loaded.error().message<<'\n';
+  }
+  const auto status=drain();
+  if (!status) std::cerr<<"weight repack cleanup: "<<status.error().message<<'\n';
   if (pool) vkDestroyCommandPool(ctx.device(),pool,nullptr);
-  if (descriptors) vkDestroyDescriptorPool(ctx.device(),descriptors,nullptr);
+  for (auto& slot:slots) if (slot.descriptors) vkDestroyDescriptorPool(ctx.device(),slot.descriptors,nullptr);
+  if (timeline) vkDestroySemaphore(ctx.device(),timeline,nullptr);
 }
 Status WeightRepack::Impl::initialize() {
   VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
@@ -48,22 +57,34 @@ Status WeightRepack::Impl::initialize() {
   const auto alignment=std::max<VkDeviceSize>(32,ctx.properties().limits.minStorageBufferOffsetAlignment);
   if (alignment>SIZE_MAX/capacity) return failure("repack parameter alignment exceeds host range");
   parameter_stride=size_t(alignment);
-  ZERO_ASSIGN(buffer,Buffer::create(ctx,parameter_stride*capacity,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)); parameters=std::move(buffer);
   VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   info.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; info.queueFamilyIndex=ctx.queue_family();
   ZERO_CHECK(repack_check(vkCreateCommandPool(ctx.device(),&info,nullptr,&pool),"vkCreateCommandPool repack"));
   VkCommandBufferAllocateInfo allocation{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   allocation.commandPool=pool; allocation.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY; allocation.commandBufferCount=1;
-  ZERO_CHECK(repack_check(vkAllocateCommandBuffers(ctx.device(),&allocation,&command),"vkAllocateCommandBuffers repack"));
   VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,4*capacity};
   VkDescriptorPoolCreateInfo descriptor_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   descriptor_info.maxSets=capacity; descriptor_info.poolSizeCount=1; descriptor_info.pPoolSizes=&size;
-  return repack_check(vkCreateDescriptorPool(ctx.device(),&descriptor_info,nullptr,&descriptors),"vkCreateDescriptorPool repack");
+  for (auto& slot:slots) {
+    ZERO_ASSIGN(buffer,Buffer::create(ctx,parameter_stride*capacity,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+    slot.parameters=std::move(buffer);
+    ZERO_CHECK(repack_check(vkAllocateCommandBuffers(ctx.device(),&allocation,&slot.command),"vkAllocateCommandBuffers repack"));
+    ZERO_CHECK(repack_check(vkCreateDescriptorPool(ctx.device(),&descriptor_info,nullptr,&slot.descriptors),"vkCreateDescriptorPool repack"));
+  }
+  if (ctx.timeline_semaphore_supported()) {
+    VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    type.semaphoreType=VK_SEMAPHORE_TYPE_TIMELINE;
+    VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&type};
+    ZERO_CHECK(repack_check(vkCreateSemaphore(ctx.device(),&info,nullptr,&timeline),"vkCreateSemaphore repack"));
+  }
+  return {};
 }
 Status WeightRepack::Impl::dispatch(uint32_t shader,VkBuffer source,VkDeviceSize source_size,
     const Buffer& output,const Buffer& scales,std::array<uint32_t,8> params) {
   const Job job{shader,source,source_size,output.handle(),scales.handle(),output.size(),scales.size(),params};
-  return execute(std::span(&job,1));
+  ZERO_CHECK(wait_slot(batch_slot));
+  ZERO_CHECK(execute(std::span(&job,1),batch_slot));
+  return drain();
 }
 Status WeightRepack::xmx(std::span<const uint8_t> raw,const Buffer& output,uint32_t rows,
     uint32_t blocks,uint32_t experts,bool gate,bool q8,bool force_staging) {
@@ -90,4 +111,15 @@ Status WeightRepack::split(std::span<const uint8_t> raw,const Buffer& payload,co
       {0,uint32_t(first),0,uint32_t(blocks),0,0,uint32_t(total),uint32_t(blocks*8)},force_staging);
 }
 WeightRepackStats WeightRepack::stats() const { return impl_->stats; }
+Status WeightRepack::queue_xmx(std::span<const uint8_t> raw,const Buffer& output,uint32_t rows,
+    uint32_t blocks,uint32_t experts,bool gate,bool q8) {
+  const uint64_t row_blocks=uint64_t(rows)*blocks;
+  const uint64_t multiplier=uint64_t(experts)*(gate?2u:1u)*(q8?68u:36u);
+  if ((reinterpret_cast<uintptr_t>(raw.data())&1u) || !rows || rows%(gate?4:8) || !blocks || !experts ||
+      row_blocks>SIZE_MAX/multiplier || raw.size()!=row_blocks*multiplier || raw.size()>UINT32_MAX-4096u ||
+      !output.handle() || output.size()<raw.size() || output.size()>impl_->ctx.properties().limits.maxStorageBufferRange)
+    return failure("invalid queued XMX repack shape or destination");
+  return impl_->stream(raw,raw.size()/experts,q8?1:0,output,output,
+      {0,0,rows,blocks,experts,uint32_t(gate),0,uint32_t(raw.size()/4)},true,true);
+}
 }

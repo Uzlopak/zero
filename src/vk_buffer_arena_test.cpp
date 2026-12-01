@@ -45,9 +45,35 @@ int main() {
   }
   test_require(retained.back().handle() && !retained.back().mapped(),"device slab did not survive its arena");
   {
+    // Large weight buffers need their own planned backing even when the arena's
+    // preferred slab is smaller. They must still use allocation lookahead.
+    const std::array<VkDeviceSize,3> sizes{98304,98304,16384};
+    auto weights=test_value(BufferArena::device_local(ctx,65536,sizes));
+    BufferArena::Scope active(*weights);
+    for (auto bytes:sizes) {
+      auto buffer=test_value(Buffer::device_local(ctx,bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+      test_require(buffer.pooled(),"oversized weight bypassed the planned allocation worker");
+    }
+  }
+  {
+    StartupTrace unused;
+    const std::array<VkDeviceSize,2> sizes{65536,65536};
+    {
+      auto weights=test_value(BufferArena::device_local(ctx,65536,sizes));
+      BufferArena::Scope active(*weights);
+      retained.push_back(test_value(Buffer::device_local(ctx,sizes[0],VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)));
+    }
+    test_require(retained.back().handle() && std::ranges::any_of(unused.entries(),[](const auto& event) {
+      return event.name=="Release unused prefetched weight slab" && event.metrics.allocations==1;
+    }),"arena destruction did not join and release unused allocation lookahead");
+  }
+  {
     StartupTrace sizing;
     const std::array<VkDeviceSize,4> sizes{17000,25000,19000,5000};
     auto weights=test_value(BufferArena::device_local(ctx,65536,sizes));
+    uint64_t upfront=0;
+    for (const auto& event:sizing.entries()) upfront+=event.metrics.allocations;
+    test_require(upfront==0,"slab lookahead eagerly allocated all model weights");
     BufferArena::Scope active(*weights);
     uint64_t required=0;
     std::vector<Buffer> buffers;
@@ -60,5 +86,10 @@ int main() {
     for (const auto& event:sizing.entries()) { allocated+=event.metrics.allocated_bytes; slabs+=event.metrics.allocations; }
     test_require(slabs==2 && allocated>=required && allocated-required<4096,
         "planned slab tails retained unused capacity");
+    test_require(std::ranges::any_of(sizing.entries(),[](const auto& event) {
+      return event.name=="Acquire prefetched weight slab" && event.metrics.allocations==1;
+    }),"planned next slab was allocated synchronously inside weight loading");
+    auto unexpected=Buffer::device_local(ctx,65536,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    test_require(!unexpected,"planned arena silently allocated an unplanned weight slab");
   }
 }

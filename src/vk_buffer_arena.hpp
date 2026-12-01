@@ -10,6 +10,7 @@ class BufferArena {
  public:
   explicit BufferArena(VkDeviceContext& ctx, VkDeviceSize chunk=64ull<<20, VkDeviceSize small=16ull<<20)
       :ctx_(ctx),chunk_(chunk),small_(small) {}
+  ~BufferArena();
   [[nodiscard]] static Result<std::unique_ptr<BufferArena>> device_local(VkDeviceContext&,VkDeviceSize slab=2ull<<30,
       std::span<const VkDeviceSize> sizes={});
   BufferArena(const BufferArena&)=delete;
@@ -25,6 +26,8 @@ class BufferArena {
  private:
   friend class Buffer;
   [[nodiscard]] Status bind(Buffer&, const VkMemoryRequirements&);
+  [[nodiscard]] Result<std::shared_ptr<ArenaMemory>> allocate_block(VkDeviceSize,uint32_t);
+  [[nodiscard]] Status prefetch();
   [[nodiscard]] Status plan_device(std::span<const VkDeviceSize>);
   static thread_local BufferArena* current_;
   static thread_local BufferArena* device_current_;
@@ -36,5 +39,7 @@ class BufferArena {
   std::vector<SlabPlan> plan_;
   bool planned_=false;
   std::vector<std::shared_ptr<ArenaMemory>> blocks_;
+  struct Reserve;
+  std::shared_ptr<Reserve> reserve_;
 };
 }

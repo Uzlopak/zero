@@ -265,12 +265,18 @@ void decode_nvfp4(std::span<const uint8_t, 36> block, std::span<float, 64> out) 
 
 }  // namespace
 
-GgufFile open_fixture(uint32_t positions, uint32_t expert_top) {
+GgufFile open_fixture(uint32_t positions,uint32_t expert_top,bool missing_router) {
   struct TemporaryPath {
     std::string name;
     ~TemporaryPath() { unlink(name.c_str()); }
   };
-  const auto bytes = file_bytes(positions, expert_top);
+  auto bytes = file_bytes(positions, expert_top);
+  if (missing_router) {
+    constexpr std::string_view name="blk.0.ffn_gate_inp.weight";
+    const auto found=std::search(bytes.begin(),bytes.end(),name.begin(),name.end());
+    test_require(found!=bytes.end(),"missing-router fixture has no router");
+    *found='x';
+  }
   std::error_code error;
   const auto directory = std::filesystem::temp_directory_path(error);
   test_require(!error, "could not locate the synthetic GGUF temporary directory");

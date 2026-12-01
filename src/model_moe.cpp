@@ -253,7 +253,7 @@ Status ModelMoeWeights::Projection::upload(VkDeviceContext& ctx, std::span<const
     if (packed && repack) {
       ZERO_ASSIGN(buffer,Buffer::device_local(ctx,bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
       buffers[part]=std::move(buffer);
-      ZERO_CHECK(repack->xmx(source,buffers[part],uint32_t(gate?rows/2:rows),columns/64,
+      ZERO_CHECK(repack->queue_xmx(source,buffers[part],uint32_t(gate?rows/2:rows),columns/64,
           uint32_t(bytes/expert_bytes),gate,q8));
     } else if (q8) {
       ZERO_ASSIGN(buffer, kernel_buffer(ctx,bytes)); buffers[part] = std::move(buffer);
@@ -278,7 +278,12 @@ const Buffer& ModelMoeWeights::Projection::binding(size_t index) const {
 Result<ModelMoeWeights> ModelMoeWeights::create(VkDeviceContext& ctx, ModelMoeSpec s, ModelMoeInputs inputs) {
   StartupScope startup("Load MoE expert and router weights");
   ModelMoeWeights weights;
-  ZERO_CHECK(weights.initialize(ctx,s,inputs));
+  auto initialized=weights.initialize(ctx,s,inputs);
+  // Gate/Up and Down share the bounded input ring. Complete the physical layer
+  // before publishing its weights, including on failure before owners unwind.
+  const auto retired=inputs.repack?inputs.repack->flush():Status{};
+  ZERO_CHECK(initialized);
+  ZERO_CHECK(retired);
   return weights;
 }
 

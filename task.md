@@ -1,5 +1,149 @@
 # Zero-Copy LLM Inference Engine
 
+## Active milestone — continuous bounded startup loading
+
+Work in `/home/aras/workspace/zero-startup-stream`, branch
+`perf/startup-stream`, from frozen `ec117e0`. Optimize expert weight loading on
+the Arc 140T without changing packing or inference arithmetic. Keep the two
+128 MiB staging slots bounded, retire per-slot command/descriptor/parameter
+resources with timeline semaphores, and batch Gate/Up and Down through a
+physical-layer completion boundary. The user's priority is continuous loading
+without the periodic 7–8% pauses. Preserve the synchronous preparation APIs
+and a synchronous fallback when timeline semaphores are unavailable.
+
+Test slot reuse, mixed shader batches, odd scale boundaries, error rollback and
+resource destruction before implementation. Compare allocation strategies on
+the actual machine; retain one bounded slab of allocation lookahead if eager
+whole-model reservation regresses. Do not select upfront whole-model allocation
+or increase the staging memory budget. Use a 256 MiB preferred slab, with larger
+individual SSBOs receiving exact backing through the same lookahead worker.
+Allocation workers must join before their arena/context is destroyed, return
+checked errors, and preserve exact planned
+binding offsets and shared buffer ownership.
+
+Require configure/build/full serial CTest, every real quantized tensor against
+the independent CPU packer, and byte-identical visible logits for ordinary and
+packed prefill plus two M1 continuations against the frozen baseline. Measure matched file-cache cold
+startup pairs in both arm orders with `scripts/compare_startup.sh --cache cold`;
+keep ordinary model load measurements separate from diagnostic startup traces.
+Timestamp actual terminal progress frames to verify maximum mid-load pauses;
+report total-time variation without making smoothness depend on a speedup claim.
+Create one milestone commit after correctness and the progress checks pass.
+Keep raw trials, binary/shader hashes and comparison evidence in
+`build/startup-stream/`. Leave the original workspace and its edits untouched.
+
+### Captured streaming results and current validation state
+
+The selected streaming policy retains two 128 MiB input slots, with separate
+command buffers, descriptor pools and parameter records. Timeline values retire
+each slot before reuse. Gate/Up and Down jobs share the input ring and complete
+at the physical-layer boundary, including failed initialization. Integer packing
+and all inference shaders are unchanged. Allocating one preferred 256 MiB slab
+ahead also covers larger individual SSBOs with exact-sized backing. The first
+allocation is synchronous; only the next planned backing is prepared ahead.
+
+Actual terminal frames were captured through a PTY and timestamped by the C++
+helper `build/startup-stream/progress_stamp.cpp`. Both arms used file-scoped
+cache drops checked with mincore, the same `hi` prompt and one generated token.
+During `Loading weights`, excluding initial 0% setup, the observations were:
+
+| Terminal progress metric | Frozen baseline | Selected streaming |
+| --- | ---: | ---: |
+| Longest interval between rendered frames | 490 ms | 216 ms |
+| Intervals over 250 ms | 8 | 0 |
+| Longest interval including initial 0% setup | 490 ms | 272 ms |
+
+These are real completed-byte updates, with the original 80 ms terminal redraw
+throttle. No animated or estimated progress was added. One capture pair is
+evidence of improvement, not a guarantee of zero delays on every disk/cache
+state. Raw frames and derived statistics are in `smooth/*-progress.{tsv,json}`.
+
+A separate candidate-first diagnostic startup pair gives 11,272.318 ms baseline
+and 9,491.971 ms selected. Earlier larger-slab variants had mixed ordinary-load
+results; a universal startup speedup has not been established. The acceptance
+priority is avoiding the periodic pauses. `smooth/profile/` retains this pair.
+
+The weight backing allocation total is exactly 17,263,355,904 bytes in both arms.
+The policy changes nine large allocations into 52 smaller planned backings;
+it does not duplicate weights. Total cumulative Vulkan allocation bytes increase
+by only 16,384 bytes for the second slot's parameter buffer. Process peak host
+RSS in this profile is 317,665,280 versus 317,730,816 bytes; this excludes unmapped
+Vulkan backing and is not a total physical-memory measurement. There are still
+149 submissions; staging bounds preclude reducing this to 24 without a different
+upload design. Extra tensor splits increase dispatches from 294 to 318.
+
+Upfront single-slab and upfront nine-slab reservations took roughly 14–15 s and
+were rejected. A 512 MiB-per-slot trial reduced submissions to 56 but is also
+excluded: the user did not want a larger staging budget. Original 128 MiB
+staging, bounded lookahead and smaller allocation requests are selected.
+
+After GPU access resumed, configure/build and all 85 serial CTests passed on
+the final selected streaming implementation in 44.85 s. A missing-router test
+first demonstrated an invalid-device cleanup abort, then passed after arena
+teardown was ordered before destruction of the context moved into the runner.
+All 194 real quantized tensors (17,466,402,816 source bytes) were rechecked on
+the final slab policy and matched the independent CPU packer. Ordinary
+M8 plus packed prefill with 64 active rows and default capacity 256 preserved
+all visible logits and two M1 continuations byte for byte. The existing parity
+helper's `64` argument enables packed prefill; it does not explicitly request
+a capacity-64 graph. Both logits and token IDs were rechecked against the frozen
+baseline on the final allocation policy; all match. Resumed validation logs,
+outputs and binary/shader hashes are in `build/startup-stream/resumed/`.
+
+### CPU-only in-place expert permutation
+
+The user's same-address proposal is implemented as an isolated CPU prototype in
+`src/weight_repack_inplace.{hpp,cpp}`. It accepts a writable final-sized span and
+preserves the NVFP4/Q8_0 XMX bytes without creating another tensor. It is not
+connected to production Vulkan preparation. The CPU test target has no Vulkan
+or `zero_core` linkage and can run while the user owns the GPU.
+
+The operation has two steps. Whole 36/68-byte records are permuted into tile and
+column order by walking disjoint cycles. Each cycle saves its first record
+before overwriting it. Then an eight-record tile is snapshotted before scales
+and payload panels are redistributed within that same tile. Gate/Up must include
+both source planes in the record permutation; a tile-local overwrite of the raw
+GGUF layout would destroy other tiles' future inputs.
+
+Scratch is a per-expert visited bitset plus a 544-byte tile and a 68-byte saved
+record. For rows=768, K64-blocks=32 and Gate/Up, this is 6,756 bytes, reused across
+experts. The test compares 104 deterministic shape/format fixtures against the
+independent out-of-place packers, including 768/1536-row Gate/Up and 2048-row
+Down shapes, malformed dimensions, overflow and neighboring byte guards.
+CPU-only CTest and AddressSanitizer/UndefinedBehaviorSanitizer checks pass.
+
+For a future GPU implementation, build cycle descriptors once per shape, then
+assign each disjoint cycle to a subgroup with its saved record held in registers.
+Each lane owns the same word position through its cycle. A separate local-tile
+packing pass must first cache all eight records, synchronize the workgroup,
+and only then overwrite that tile. A compute storage dependency separates the
+record permutation from tile packing, and publication to inference follows the
+last pass. This GPU schedule remains a design, not validated shader code.
+
+Direct disk reads require final weight memory with a compatible cached,
+HOST_VISIBLE mapping. Use the same allocation for CPU loading and GPU weights;
+never write into the read-only GGUF mapping. Publish completed host writes before
+GPU access and keep CPU writes disjoint from ranges still in use by the GPU.
+Selecting/mapping compatible memory and checking CPU/GPU synchronization remain
+hardware validation work. A mapped final allocation may raise process RSS
+accounting without adding another physical copy of the weight allocation.
+
+In-place storage removes the staging allocation, but does not inherently remove
+the repack read/write traffic. The proposed two-pass GPU schedule adds another
+full read/write pass relative to the existing one-pass out-of-place kernel.
+Do not claim a speedup from disk versus memory bandwidth alone. Compare it with
+the current bounded pipeline only after byte-exact GPU checks pass.
+
+Automated GPU work has stopped for the user's manual test of the validated
+streaming loader. In-place GPU loading remains unimplemented and is not enabled
+in the testable binary. CPU checks:
+
+```sh
+cmake -S . -B build
+cmake --build build --parallel 2 --target weight_repack_inplace_test
+ctest --test-dir build --output-on-failure -R '^weight_repack_inplace$'
+```
+
 We are building a zero-copy LLM inference engine from scratch in C++20, without ggml or llama.cpp. The end-to-end goal is **60+ tokens/sec** on `Inkling-2-Mini-UD-Q4_K_XL.gguf`, which uses the `inkling2_loop` architecture with a 128 × 1.8B sparse MoE, Top-8 routing, a 3× looped core, and DSpark speculative verification.
 
 This is my third attempt. The previous two started with separate, unfused kernels and never reached a single-dispatch Megakernel. Step 1 starts with **one persistent Megakernel and exactly one `vkCmdDispatch` per transformer MoE layer**. Defer the GGUF parser, tokenizer, and any unfused baseline until after this milestone.

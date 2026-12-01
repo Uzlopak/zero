@@ -633,21 +633,29 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
       preparation_bytes+=std::min(tensor.byte_size,UINT64_MAX-preparation_bytes);
   LoadingProgress::begin(preparation_bytes);
   auto context=std::make_unique<VkDeviceContext>(std::move(device));
-  const auto slab=std::min<uint64_t>(2ull<<30,std::max<uint64_t>(1ull<<20,preparation_bytes));
+  const auto slab=std::min<uint64_t>(256ull<<20,std::max<uint64_t>(1ull<<20,preparation_bytes));
   ZERO_ASSIGN(weight_sizes,model_weight_buffer_sizes(*context,file,config));
   ZERO_ASSIGN(weight_arena,BufferArena::device_local(*context,slab,weight_sizes));
-  BufferArena::Scope weight_scope(*weight_arena);
-  ZERO_ASSIGN(weights,ModelWeights::create(*context,file));
-  auto impl=std::make_unique<Impl>(std::move(context),std::move(config),std::move(weights),
-                                 max_positions,greedy_vocab,expert_prefill);
-  impl->sampling=sampling;
-  impl->speculator=speculator;
-  impl->mtp_drafts=mtp_drafts;
-  impl->prefill_width=prefill_width;
-  ZERO_CHECK(impl->initialize(speculation,verification_width,draft_routing));
-  // Every inference graph owns its final weights. No recorded inference
-  // command refers to the repacker's input slots or preparation descriptors.
-  ZERO_CHECK(impl->weights.finish_preparation());
+  std::unique_ptr<Impl> impl;
+  Status initialized;
+  {
+    BufferArena::Scope weight_scope(*weight_arena);
+    ZERO_ASSIGN(weights,ModelWeights::create(*context,file));
+    impl=std::make_unique<Impl>(std::move(context),std::move(config),std::move(weights),
+                               max_positions,greedy_vocab,expert_prefill);
+    impl->sampling=sampling;
+    impl->speculator=speculator;
+    impl->mtp_drafts=mtp_drafts;
+    impl->prefill_width=prefill_width;
+    initialized=impl->initialize(speculation,verification_width,draft_routing);
+    // Recorded inference owns its final weights; preparation slots and command
+    // resources can retire once initialization has completed successfully.
+    if (initialized) initialized=impl->weights.finish_preparation();
+  }
+  // The arena and its allocation worker must retire while impl still owns the
+  // Vulkan device, including a failed initialization after context ownership moved.
+  weight_arena.reset();
+  ZERO_CHECK(initialized);
   LoadingProgress::ready();
   ModelRunner runner(std::move(impl));
   if (expert_prefill && speculation!=Speculation::mtp) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prime the complete GGUF in a separate process before each startup capture.
+# Apply the same file-cache procedure before each startup capture.
 set -euo pipefail
 
 summarize_startup() {
@@ -31,23 +31,25 @@ summarize_startup() {
 }
 
 main() {
-  local repo model= baseline= candidate= output= order=baseline-first
+  local repo model= baseline= candidate= output= order=baseline-first cache=warm
   repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
   while (($#)); do
     (($# >= 2)) || { echo "Missing option value" >&2; return 2; }
     case $1 in
       --gguf) model=$2 ;; --baseline) baseline=$2 ;; --candidate) candidate=$2 ;;
       --output) output=$2 ;; --order) order=$2 ;;
+      --cache) cache=$2 ;;
       *) echo "Unknown option: $1" >&2; return 2 ;;
     esac
     shift 2
   done
   [[ -f $model && -x $baseline && -x $candidate && -n $output ]] || {
-    echo "usage: compare_startup.sh --gguf FILE --baseline EXE --candidate EXE --output DIR [--order baseline-first|candidate-first]" >&2
+    echo "usage: compare_startup.sh --gguf FILE --baseline EXE --candidate EXE --output DIR [--order baseline-first|candidate-first] [--cache warm|cold]" >&2
     return 2
   }
   command -v jq >/dev/null || { echo "jq is required" >&2; return 2; }
   [[ -x $repo/build/gguf_prime ]] || { echo "Build the gguf_prime target first" >&2; return 2; }
+  [[ $cache == warm || $cache == cold ]] || { echo "Invalid cache procedure" >&2; return 2; }
   model=$(realpath -- "$model"); baseline=$(realpath -- "$baseline"); candidate=$(realpath -- "$candidate")
   mkdir -p -- "$output"
   output=$(realpath -- "$output")
@@ -59,14 +61,28 @@ main() {
     executable=$baseline; [[ $label != candidate ]] || executable=$candidate
     # Keep priming outside startup and in its own process: forked children must
     # not inherit a 17.6 GB RSS high-water mark from the comparison orchestrator.
-    prime=$("$repo/build/gguf_prime" "$model")
-    (cd -- "$repo" && "$executable" --gguf "$model" --dump-mermaid "$output/$label.mmd" \
+    if [[ $cache == cold ]]; then
+      "$repo/build/gguf_prime" "$model" --drop-cache > "$output/$label-cache.json"
+      jq -e '.resident_bytes_after <= 1048576' "$output/$label-cache.json" > /dev/null || {
+        echo "GGUF pages remain resident; close other model users before measuring a cold start" >&2
+        return 1
+      }
+      prime=0
+    else prime=$("$repo/build/gguf_prime" "$model"); fi
+    awk '/MemAvailable/ {if ($2 < 4194304) exit 1}' /proc/meminfo || {
+      echo "Startup measurement requires 4 GiB MemAvailable" >&2; return 1;
+    }
+    (cd -- "$repo" && timeout 180 "$executable" --gguf "$model" --dump-mermaid "$output/$label.mmd" \
       --mermaid-profile startup > /dev/null 2> "$output/$label.stderr")
     summarize_startup "$output/$label.mmd" "$prime" "$output/$label.json"
     jq -r --arg label "$label" '"\($label) \(.startup_wall_ms) ms"' "$output/$label.json"
   done
-  jq -s --arg model "$model" '{model: $model,
-    cache_procedure: "MAP_POPULATE entire read-only GGUF in an isolated process before each capture; driver cache unchanged",
+  local procedure="MAP_POPULATE entire read-only GGUF in an isolated process before each capture; driver cache unchanged"
+  if [[ $cache == cold ]]; then
+    procedure="File-scoped POSIX_FADV_DONTNEED with mincore check before each capture; driver cache unchanged"
+  fi
+  jq -s --arg model "$model" --arg procedure "$procedure" '{model: $model,
+    cache_procedure: $procedure,
     runs: {baseline: .[0], candidate: .[1]}}' \
     "$output/baseline.json" "$output/candidate.json" > "$output/comparison.json"
 }

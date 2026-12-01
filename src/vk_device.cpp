@@ -228,6 +228,7 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   cooperative_features.cooperativeMatrix = cooperative_matrix_feature ? VK_TRUE : VK_FALSE;
   atomic_float_features.shaderBufferFloat32AtomicAdd = atomic_float_feature ? VK_TRUE : VK_FALSE;
   vulkan12_features.shaderFloat16 = shader_float16 ? VK_TRUE : VK_FALSE;
+  vulkan12_features.timelineSemaphore = supported_vulkan12.timelineSemaphore;
   vulkan12_features.vulkanMemoryModel = memory_model_supported ? VK_TRUE : VK_FALSE;
   vulkan12_features.vulkanMemoryModelDeviceScope = memory_model_device_scope ? VK_TRUE : VK_FALSE;
   vulkan12_features.vulkanMemoryModelAvailabilityVisibilityChains =
@@ -286,6 +287,7 @@ Status VkDeviceContext::initialize(bool report_capabilities) {
   ZERO_CHECK(check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice"));
   external_memory_host_ = external_memory_host;
   synchronization2_supported_ = vulkan13_features.synchronization2;
+  timeline_semaphore_supported_ = vulkan12_features.timelineSemaphore;
   const bool full_kernel_subgroups=bool(require_kernel_subgroup(subgroup_support_,kLegacySubgroupSize,true));
   xmx_moe_supported_ = cooperative_matrix_feature && matching_matrix && atomic_float_feature &&
                         shader_float16 && full_kernel_subgroups &&
@@ -361,7 +363,8 @@ void VkDeviceContext::swap(VkDeviceContext& other) noexcept {
   swap(subgroup_support_,other.subgroup_support_);
   swap(external_memory_host_,other.external_memory_host_); swap(xmx_moe_supported_,other.xmx_moe_supported_);
   swap(xmx_int8_supported_,other.xmx_int8_supported_); swap(xmx_anv_accumulator_layout_,other.xmx_anv_accumulator_layout_);
-  swap(synchronization2_supported_,other.synchronization2_supported_); swap(submit_fence_,other.submit_fence_);
+  swap(synchronization2_supported_,other.synchronization2_supported_);
+  swap(timeline_semaphore_supported_,other.timeline_semaphore_supported_); swap(submit_fence_,other.submit_fence_);
   swap(xmx_bfloat16_supported_,other.xmx_bfloat16_supported_);
 }
 VkDeviceContext::VkDeviceContext(VkDeviceContext&& other) noexcept { swap(other); }

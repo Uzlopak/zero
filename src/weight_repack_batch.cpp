@@ -18,9 +18,16 @@ Status WeightRepack::Impl::read_source(std::span<const uint8_t> source,std::span
     return failure("repack read outside source mapping");
   if (file) {
     StartupScope reading("pread GGUF into staging");
-    ZERO_CHECK(file->read_into(address-base,destination));
+    if (!reading_source.empty()) {
+      if (reading_source.data()!=source.data() || reading_source.size()!=source.size())
+        return failure("staging reader source differs from queued chunk",ErrorCode::internal);
+      const auto loaded=read->wait(); reading_source={}; ZERO_CHECK(loaded);
+    } else ZERO_CHECK(file->read_into(address-base,destination));
     stats.file_bytes+=source.size(); reading.add({.read_bytes=source.size()});
-  } else std::memcpy(destination.data(),source.data(),source.size());
+  } else {
+    if (!copy) { ZERO_ASSIGN(workers,StagingCopy::create(copy_workers)); copy=std::move(workers); }
+    ZERO_CHECK(copy->start(destination,source)); copy->wait();
+  }
   return {};
 }
 Status WeightRepack::queue_split(std::span<const uint8_t> raw,const Buffer& payload,const Buffer& scales,
@@ -32,31 +39,82 @@ Status WeightRepack::queue_split(std::span<const uint8_t> raw,const Buffer& payl
       scales.size()<((total+1)/2)*4 || std::max(payload.size(),scales.size())>p.ctx.properties().limits.maxStorageBufferRange)
     return failure("invalid queued dense Q8 split");
   ZERO_CHECK(p.ensure_staging());
-  for (size_t offset=0;offset<raw.size();) {
-    const size_t start=(p.cursor+3)&~size_t(3);
-    const auto available=(p.staging_bytes-start)/34*34;
-    if (!available || p.pending.size()==Impl::capacity) { ZERO_CHECK(flush()); continue; }
-    const size_t bytes=std::min(available,raw.size()-offset),padded=(bytes+3)&~size_t(3);
-    ZERO_CHECK(p.read_source(raw.subspan(offset,bytes),{p.staging[p.batch_slot].data<uint8_t>()+start,bytes}));
-    std::memset(p.staging[p.batch_slot].data<uint8_t>()+start+bytes,0,padded-bytes);
-    p.cursor=start+padded;
-    p.pending.push_back({2,p.staging[p.batch_slot].handle(),p.staging_bytes,payload.handle(),scales.handle(),
-        payload.size(),scales.size(),{uint32_t(start),uint32_t(first+offset/34),0,uint32_t(bytes/34),0,0,
-          uint32_t(total),uint32_t(bytes/34*8)}});
-    offset+=bytes;
+  return p.stage(raw,34,2,payload,scales,{0,uint32_t(first),0,uint32_t(blocks),0,0,
+      uint32_t(total),uint32_t(blocks*8)});
+}
+Status WeightRepack::Impl::stage(std::span<const uint8_t> raw,size_t grain,uint32_t shader,
+    const Buffer& output,const Buffer& scales,std::array<uint32_t,8> params) {
+  const auto append=[&]()->Status {
+    if (grain>staging_bytes) return failure("one weight repack unit exceeds staging capacity");
+    ZERO_CHECK(ensure_staging());
+    const auto submit=[&](size_t offset)->Status {
+      if (file && offset<raw.size()) {
+        const auto next=batch_slot^1;
+        ZERO_CHECK(wait_slot(next));
+        if (!read) { ZERO_ASSIGN(worker,StagingRead::create()); read=std::move(worker); }
+        const auto bytes=std::min(staging_bytes/grain*grain,raw.size()-offset);
+        const auto source=raw.subspan(offset,bytes);
+        const auto address=reinterpret_cast<uintptr_t>(source.data()),base=reinterpret_cast<uintptr_t>(mapping);
+        if (address<base || address-base>length || bytes>length-(address-base))
+          return failure("repack read outside source mapping");
+        // Begin disk I/O before submission so it overlaps a slow host submit
+        // as well as GPU execution. The reader owns the other retired slot.
+        ZERO_CHECK(read->start(*file,address-base,{staging[next].data<uint8_t>(),bytes}));
+        reading_source=source;
+      }
+      return submit_pending();
+    };
+    for (size_t offset=0;offset<raw.size();) {
+      // The slot's timeline value also owns its descriptors, parameters and
+      // command buffer. Retire it before CPU writes or resetting any resources.
+      if (!cursor) ZERO_CHECK(wait_slot(batch_slot));
+      const size_t start=(cursor+3)&~size_t(3);
+      const size_t available=(staging_bytes-start)/grain*grain;
+      if (!available || pending.size()==capacity) { ZERO_CHECK(submit(offset)); continue; }
+      const size_t bytes=std::min(available,raw.size()-offset),padded=(bytes+3)&~size_t(3);
+      ZERO_CHECK(read_source(raw.subspan(offset,bytes),{staging[batch_slot].data<uint8_t>()+start,bytes}));
+      std::memset(staging[batch_slot].data<uint8_t>()+start+bytes,0,padded-bytes);
+      auto part=params; part[0]=uint32_t(start);
+      part[1]+=uint32_t(shader==2?offset/34:offset/4);
+      part[7]=uint32_t(shader==2?bytes/34*8:bytes/4);
+      if (shader==2) part[3]=uint32_t(bytes/34);
+      else part[4]=uint32_t(bytes/grain);
+      pending.push_back({shader,staging[batch_slot].handle(),staging_bytes,output.handle(),scales.handle(),
+          output.size(),scales.size(),part});
+      cursor=start+padded; offset+=bytes;
+      if (cursor==staging_bytes) ZERO_CHECK(submit(offset));
+    }
+    return {};
+  };
+  auto result=append();
+  if (!result) {
+    if (!reading_source.empty()) {
+      const auto loaded=read->wait(); reading_source={};
+      if (!loaded) result.error().message+="; reader: "+loaded.error().message;
+    }
+    pending.clear(); cursor=0;
+    const auto retired=drain();
+    if (!retired) result.error().message+="; drain: "+retired.error().message;
   }
+  return result;
+}
+Status WeightRepack::Impl::submit_pending() {
+  if (pending.empty()) return {};
+  ZERO_CHECK(staging[batch_slot].flush_written(0,cursor));
+  ZERO_CHECK(execute(pending,batch_slot));
+  uint64_t bytes=0;
+  for (const auto& job:pending) bytes+=job.shader==2?uint64_t(job.params[3])*34:uint64_t(job.params[7])*4;
+  LoadingProgress::advance(bytes);
+  pending.clear(); cursor=0; batch_slot^=1;
   return {};
 }
 Status WeightRepack::flush() {
-  auto& p=*impl_;
-  if (p.pending.empty()) return {};
-  StartupScope startup("Flush dense Q8 preparation batch");
-  ZERO_CHECK(p.staging[p.batch_slot].flush_written(0,p.cursor));
-  ZERO_CHECK(p.execute(p.pending));
-  uint64_t bytes=0;
-  for (const auto& job:p.pending) bytes+=uint64_t(job.params[3])*34;
-  LoadingProgress::advance(bytes);
-  p.pending.clear(); p.cursor=0; p.batch_slot^=1;
-  return {};
+  StartupScope startup("Flush weight preparation ring");
+  // Even a failed record/submit must drain previously submitted slots before
+  // callers release borrowed destinations while unwinding an input error.
+  auto submitted=impl_->submit_pending();
+  const auto drained=impl_->drain();
+  if (!submitted) { impl_->pending.clear(); impl_->cursor=0; return submitted; }
+  return drained;
 }
 }

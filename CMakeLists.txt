@@ -61,6 +61,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/vk_staging.cpp
   src/file_read.cpp src/gguf_read.cpp src/staging_read.cpp
   src/vk_buffer_plan.cpp
+  src/vk_buffer_reserve.cpp
   src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp src/dispatch_identity.cpp src/dispatch_analytics.cpp
   src/dispatch_analytics_mermaid.cpp src/spirv_geometry.cpp
   src/model_graph_capture.cpp src/model_graph_options.cpp src/model_graph_measure.cpp
@@ -502,7 +503,7 @@ add_executable(model_ring_test src/model_ring_test.cpp)
 target_link_libraries(model_ring_test PRIVATE zero_core)
 add_test(NAME model_ring COMMAND model_ring_test)
 set_tests_properties(model_ring PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
-foreach(test IN ITEMS weight_repack vk_buffer_arena)
+foreach(test IN ITEMS weight_repack weight_repack_ring vk_buffer_arena)
   add_executable(${test}_test src/${test}_test.cpp)
   target_link_libraries(${test}_test PRIVATE zero_core)
   if(TARGET shaders)
@@ -511,6 +512,10 @@ foreach(test IN ITEMS weight_repack vk_buffer_arena)
   add_test(NAME ${test} COMMAND ${test}_test)
   set_tests_properties(${test} PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 endforeach()
+# This layout prototype remains runnable without linking or initializing Vulkan.
+add_executable(weight_repack_inplace_test src/weight_repack_inplace_test.cpp src/weight_repack_inplace.cpp)
+add_dependencies(weight_repack_inplace_test no_exceptions_policy)
+add_test(NAME weight_repack_inplace COMMAND weight_repack_inplace_test)
 add_executable(startup_trace_test src/startup_trace_test.cpp)
 target_link_libraries(startup_trace_test PRIVATE zero_core)
 add_test(NAME startup_trace COMMAND startup_trace_test)

@@ -1,4 +1,5 @@
 #include "model_gpu.hpp"
+#include "model_runner.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "test_support.hpp"
 #include <array>
@@ -8,6 +9,12 @@
 int main() {
   using namespace zero;
   using namespace model_runner_test;
+  {
+    const auto invalid=open_fixture(16,top,true);
+    const auto runner=ModelRunner::create(invalid,16,ModelRunner::Speculation::disabled);
+    test_require(!runner && runner.error().message.find("ffn_gate_inp.weight")!=std::string::npos,
+        "late model initialization did not return its missing-router error");
+  }
   const auto file=open_fixture(16);
   auto ctx=test_value(VkDeviceContext::create(false));
   const auto config=test_value(ModelConfig::create(file));

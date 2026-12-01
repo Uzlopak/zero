@@ -3,9 +3,13 @@
 #include <algorithm>
 
 namespace zero {
-Status WeightRepack::Impl::execute(std::span<const Job> jobs) {
-  StartupScope startup("GPU weight permutation and fence");
+Status WeightRepack::Impl::execute(std::span<const Job> jobs,size_t slot_index) {
+  StartupScope startup("Submit GPU weight permutation batch");
   if (jobs.empty() || jobs.size()>capacity) return failure("invalid repack command batch");
+  auto& slot=slots[slot_index];
+  const auto command=slot.command;
+  const auto descriptors=slot.descriptors;
+  auto& parameters=slot.parameters;
   ZERO_CHECK(repack_check(vkResetDescriptorPool(ctx.device(),descriptors,0),"vkResetDescriptorPool repack"));
   ZERO_CHECK(repack_check(vkResetCommandBuffer(command,0),"vkResetCommandBuffer repack"));
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -25,7 +29,7 @@ Status WeightRepack::Impl::execute(std::span<const Job> jobs) {
     VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,nullptr,descriptors,1,&layout};
     VkDescriptorSet set{};
     ZERO_CHECK(repack_check(vkAllocateDescriptorSets(ctx.device(),&allocation,&set),"vkAllocateDescriptorSets repack"));
-    // Every dispatch has its own aligned parameter record until the batch fence.
+    // Every dispatch owns its aligned parameter record until this slot retires.
     const std::array<VkDescriptorBufferInfo,4> buffers{{{job.source,0,job.source_size},
         {job.output,0,job.output_size},{job.scales,0,job.scales_size},{parameters.handle(),offset,32}}};
     std::array<VkWriteDescriptorSet,4> writes{};
@@ -46,9 +50,46 @@ Status WeightRepack::Impl::execute(std::span<const Job> jobs) {
   VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO,nullptr,0,1,&barrier};
   vkCmdPipelineBarrier2(command,&dependency);
   ZERO_CHECK(repack_check(vkEndCommandBuffer(command),"vkEndCommandBuffer repack"));
-  ZERO_CHECK(ctx.submit_and_wait(command));
+  if (timeline) {
+    const uint64_t value=serial+1;
+    VkTimelineSemaphoreSubmitInfo timeline_info{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+    timeline_info.signalSemaphoreValueCount=1; timeline_info.pSignalSemaphoreValues=&value;
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO,&timeline_info};
+    submit.commandBufferCount=1; submit.pCommandBuffers=&command;
+    submit.signalSemaphoreCount=1; submit.pSignalSemaphores=&timeline;
+    ZERO_CHECK(repack_check(vkQueueSubmit(ctx.queue(),1,&submit,VK_NULL_HANDLE),"vkQueueSubmit repack"));
+    slot.completion=value; serial=value;
+    const auto active=std::ranges::count_if(slots,[](const Slot& s){return s.completion!=0;});
+    stats.max_in_flight=std::max(stats.max_in_flight,uint64_t(active));
+  } else {
+    ZERO_CHECK(ctx.submit_and_wait(command)); ++stats.waits;
+  }
   ++stats.submissions; stats.dispatches+=jobs.size();
   startup.add({.preparation_dispatches=jobs.size(),.preparation_submissions=1});
   return {};
+}
+Status WeightRepack::Impl::wait_slot(size_t index) {
+  const auto value=slots[index].completion;
+  if (!value) return {};
+  StartupScope wait("Wait for weight staging slot reuse");
+  VkSemaphoreWaitInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+  info.semaphoreCount=1; info.pSemaphores=&timeline; info.pValues=&value;
+  ++stats.waits;
+  const auto result=vkWaitSemaphores(ctx.device(),&info,UINT64_MAX);
+  if (result!=VK_SUCCESS) {
+    auto status=repack_check(result,"vkWaitSemaphores repack");
+    if (result!=VK_ERROR_DEVICE_LOST) {
+      const auto cleanup=vkQueueWaitIdle(ctx.queue());
+      if (cleanup!=VK_SUCCESS) status.error().message+="; cleanup vkQueueWaitIdle returned "+std::to_string(cleanup);
+    }
+    for (auto& slot:slots) slot.completion=0;
+    return status;
+  }
+  for (auto& slot:slots) if (slot.completion<=value) slot.completion=0;
+  return {};
+}
+Status WeightRepack::Impl::drain() {
+  const auto last=slots[1].completion>slots[0].completion?1u:0u;
+  return wait_slot(last);
 }
 }

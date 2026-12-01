@@ -33,6 +33,7 @@ class VkDeviceContext {
   // VK_KHR_shader_bfloat16 with cooperative matrices and an 8x8x16 BF16 tile.
   bool xmx_bfloat16_supported() const { return xmx_bfloat16_supported_; }
   bool synchronization2_supported() const { return synchronization2_supported_; }
+  bool timeline_semaphore_supported() const { return timeline_semaphore_supported_; }
   [[nodiscard]] Status submit_and_wait(VkCommandBuffer cmd, const std::function<Status()>& on_submitted = {});
  private:
   [[nodiscard]] Status initialize(bool report_capabilities);
@@ -48,6 +49,7 @@ class VkDeviceContext {
   bool xmx_anv_accumulator_layout_{};
   bool xmx_bfloat16_supported_{};
   bool synchronization2_supported_{};
+  bool timeline_semaphore_supported_{};
   VkFence submit_fence_{};
 };
 }
