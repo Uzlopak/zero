@@ -46,6 +46,9 @@ class ModelWeights {
   [[nodiscard]] Result<std::span<const float>> f32(const std::string&, std::initializer_list<uint64_t>) const;
   [[nodiscard]] Result<ModelMatrix> matrix(const std::string&, uint32_t k, uint32_t n);
   [[nodiscard]] Result<ModelMatrix> qkv(const std::string& prefix, uint32_t k, uint32_t q, uint32_t kv);
+  // Retire one-shot uploads and release staging after graph construction.
+  // Cached matrices remain valid; a later Q8 upload recreates its engine.
+  [[nodiscard]] Status finish_preparation();
   WeightRepack* repacker() const { return repack_.get(); }
  private:
   ModelWeights(VkDeviceContext& ctx, const GgufFile& file) : ctx_(ctx), file_(file) {}

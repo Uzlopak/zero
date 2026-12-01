@@ -169,6 +169,10 @@ Result<ModelMatrix> ModelWeights::upload_q8(std::span<const std::span<const uint
     total += matrix.size();
   }
   ZERO_CHECK(require(total == row_bytes*n, "incomplete Q8_0 matrix payload"));
+  if (!repack_) {
+    ZERO_ASSIGN(repack,WeightRepack::create(ctx_,file_));
+    repack_=std::move(repack);
+  }
   startup.add({.source_bytes=total,.prepared_bytes=uint64_t(k)*n+((uint64_t(k)*n/32+1)/2)*4});
   const size_t blocks = size_t(n) * (k / 32);
   // Keep both allocations local until success so an error releases them together.

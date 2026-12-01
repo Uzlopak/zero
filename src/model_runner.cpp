@@ -645,6 +645,9 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
   impl->mtp_drafts=mtp_drafts;
   impl->prefill_width=prefill_width;
   ZERO_CHECK(impl->initialize(speculation,verification_width,draft_routing));
+  // Every inference graph owns its final weights. No recorded inference
+  // command refers to the repacker's input slots or preparation descriptors.
+  ZERO_CHECK(impl->weights.finish_preparation());
   LoadingProgress::ready();
   ModelRunner runner(std::move(impl));
   if (expert_prefill && speculation!=Speculation::mtp) {

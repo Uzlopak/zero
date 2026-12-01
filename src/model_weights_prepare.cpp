@@ -3,6 +3,14 @@
 #include "startup_trace.hpp"
 
 namespace zero {
+Status ModelWeights::finish_preparation() {
+  if (!repack_) return {};
+  StartupScope startup("Release completed weight preparation resources");
+  ZERO_CHECK(repack_->flush());
+  repack_.reset();
+  return {};
+}
+
 Status ModelWeights::prepare_dense() {
   StartupScope startup("Prepare dense Q8 weights in batches");
   BufferArena host_auxiliaries(ctx_);
