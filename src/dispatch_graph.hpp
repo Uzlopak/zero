@@ -36,17 +36,17 @@ struct RecordedDispatch {
   std::array<uint32_t,5> specialization{};
   uint64_t shader_hash = 0;
   uint32_t submission = 0;
-  std::optional<uint32_t> source_registration;
-  std::optional<uint32_t> subgroup, requested_subgroup, grfs, slm_bytes, spills, fills;
-  DispatchTensorShape tensor_shape;
+  std::optional<uint32_t> source_registration{};
+  std::optional<uint32_t> subgroup{}, requested_subgroup{}, grfs{}, slm_bytes{}, spills{}, fills{};
+  DispatchTensorShape tensor_shape{};
 };
 struct RecordedCommand {
   // A barrier is copied at the vkCmdPipelineBarrier2 call. Dispatch indices
   // refer to registrations, while commands preserve actual recording order.
   bool is_barrier = false;
   uint32_t dispatch = 0;
-  VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-  std::string purpose;
+  VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,nullptr,0,0,0,0};
+  std::string purpose{};
 };
 enum class BufferHazard { raw, war, waw };
 struct DispatchDependency {
@@ -59,8 +59,8 @@ struct FusionCandidate {
 struct DispatchGraph {
   static constexpr uint32_t no_barrier = UINT32_MAX;
   std::vector<DispatchScope> scopes;
-  std::vector<RecordedDispatch> dispatches;
-  std::vector<RecordedCommand> commands;
+  std::vector<RecordedDispatch> dispatches{};
+  std::vector<RecordedCommand> commands{};
   uint64_t released_transient_bytes = 0; // Logical aliased capacity, not driver memory reclaimed.
   [[nodiscard]] Result<std::vector<DispatchDependency>> dependencies() const;
   [[nodiscard]] Result<std::vector<FusionCandidate>> fusion_candidates(uint32_t register_limit = 45) const;

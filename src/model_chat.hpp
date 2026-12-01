@@ -30,11 +30,11 @@ struct ChatControls {
   // Optional multi-token step: feeds `token`, which belongs at the runner's
   // position, with up to limit - 1 drafted tokens, and returns the selection
   // after every accepted input. The turn rewinds to the tokens it keeps.
-  std::function<Result<std::vector<int32_t>>(uint32_t token, uint32_t limit)> advance;
+  std::function<Result<std::vector<int32_t>>(uint32_t token, uint32_t limit)> advance{};
   // Optional history hooks: every token the caches consume, in order, and a
   // conversation reset.
-  std::function<void(uint32_t token)> observe;
-  std::function<void()> forget;
+  std::function<void(uint32_t token)> observe{};
+  std::function<void()> forget{};
 };
 
 // Token-level turns on one runner. Its caches hold every token fed so far. The
@@ -81,7 +81,7 @@ struct ChatOptions {
 struct ChatReply {
   ChatTurnStats stats;
   uint32_t position = 0, context = 0;
-  std::optional<double> accepted_per_round;  // accepted drafts, when speculating
+  std::optional<double> accepted_per_round{};  // accepted drafts, when speculating
   const char* drafter = "mtp";
 };
 using ChatStream = std::function<Status(std::string_view)>;

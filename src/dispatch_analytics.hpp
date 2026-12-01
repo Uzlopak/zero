@@ -12,9 +12,9 @@ struct ModeledTraffic {
 struct DispatchInterval {
   uint32_t dispatch = 0, pass = 0;
   double start_us = 0, dispatch_us = 0;
-  std::optional<std::array<uint32_t,3>> runtime_grid;
-  std::optional<ModeledTraffic> traffic;
-  std::vector<CacheCounterValue> cache_counters;
+  std::optional<std::array<uint32_t,3>> runtime_grid{};
+  std::optional<ModeledTraffic> traffic{};
+  std::vector<CacheCounterValue> cache_counters{};
 };
 struct GraphTimingSample {
   uint64_t graph_id = 0;

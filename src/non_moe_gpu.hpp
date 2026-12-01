@@ -34,8 +34,8 @@ struct KernelProfileEntry {
   uint64_t modeled_bytes{};
   double start_ms{};    // from the submission's first timestamp
   uint32_t dispatch{};  // registration index in the recorded graph
-  std::optional<std::array<uint32_t,3>> runtime_grid;
-  std::vector<CacheCounterValue> cache_counters;
+  std::optional<std::array<uint32_t,3>> runtime_grid{};
+  std::vector<CacheCounterValue> cache_counters{};
 };
 
 struct KernelProfile {

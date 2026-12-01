@@ -26,8 +26,8 @@ struct ModelProfileEntry {
   uint64_t modeled_bytes{};
   double start_ms{};    // from its submission's first timestamp
   uint32_t dispatch{};  // index into that submission's recorded graph
-  std::optional<std::array<uint32_t,3>> runtime_grid;
-  std::vector<CacheCounterValue> cache_counters;
+  std::optional<std::array<uint32_t,3>> runtime_grid{};
+  std::vector<CacheCounterValue> cache_counters{};
 };
 
 struct ModelProfileSubmission {
@@ -40,7 +40,7 @@ struct ModelProfileSubmission {
 struct ModelProfile {
   std::vector<ModelProfileEntry> entries;
   double total_ms{};
-  std::vector<ModelProfileSubmission> submissions;
+  std::vector<ModelProfileSubmission> submissions{};
 };
 
 bool profile_timestamps_sane(const ModelProfile&);

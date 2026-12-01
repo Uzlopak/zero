@@ -42,9 +42,19 @@ add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
 # Project warnings start after the vendored simdjson target.
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
+                    $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wshadow>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wconversion>
                     $<$<COMPILE_LANGUAGE:CXX>:-Wsign-conversion>)
+# Vulkan's {sType} initialization deliberately zeroes the remaining members.
+# Keep aggregate initializer diagnostics enabled for the other project sources.
+set_property(SOURCE
+  src/bench_main.cpp src/gpu_cache.cpp src/gpu_cache_query.cpp src/gpu_cache_test.cpp
+  src/moe_megakernel_test.cpp src/non_moe_gpu.cpp src/nvfp4_codec_test.cpp src/nvfp4_gpu.cpp
+  src/q4k_codec_test.cpp src/vk_buffer.cpp src/vk_buffer_arena.cpp src/vk_buffer_plan.cpp
+  src/vk_device.cpp src/vk_device_cache.cpp src/vk_device_test.cpp src/vk_pipeline.cpp
+  src/vk_staging.cpp src/weight_repack.cpp src/weight_repack_commands.cpp src/xmx_nvfp4_test.cpp
+  APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_buffer_arena.cpp src/weight_repack.cpp src/vk_pipeline.cpp src/vk_subgroup.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity

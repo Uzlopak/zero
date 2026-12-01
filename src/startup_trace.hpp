@@ -20,7 +20,7 @@ struct StartupEntry {
   size_t parent=no_parent;
   uint64_t calls=0, minor_faults=0, major_faults=0;
   double inclusive_ms=0, self_ms=0, max_ms=0;
-  StartupMetrics metrics;
+  StartupMetrics metrics{};
 };
 struct StartupMetadata {
   std::string model, revision, working_tree, device;

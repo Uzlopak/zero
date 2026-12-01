@@ -45,9 +45,9 @@ struct InferenceBenchMetadata {
   std::string model_name, architecture, quantization, device, build;
   uint32_t context_capacity=0, vocab=0;
   std::optional<uint32_t> bos;
-  std::vector<std::pair<std::string,std::string>> settings;
+  std::vector<std::pair<std::string,std::string>> settings{};
   uint64_t size_bytes=0, n_params=0;
-  std::string model_type;
+  std::string model_type{};
 };
 struct InferenceBenchModelInfo {
   uint64_t size_bytes=0, n_params=0;

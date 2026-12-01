@@ -254,7 +254,7 @@ struct Options {
   bool expert_prefill = false;
   uint32_t prefill_batch=INKLING_DEFAULT_PREFILL_BATCH;
   bool prefill_fallback=true;
-  std::string mtp;  // DSpark speculator weights
+  std::string mtp{};  // DSpark speculator weights
 };
 
 Result<Options> parse_options(int argc, char** argv) {
