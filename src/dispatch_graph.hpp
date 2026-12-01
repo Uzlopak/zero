@@ -61,7 +61,7 @@ struct DispatchGraph {
   std::vector<DispatchScope> scopes;
   std::vector<RecordedDispatch> dispatches;
   std::vector<RecordedCommand> commands;
-  uint64_t released_transient_bytes = 0;
+  uint64_t released_transient_bytes = 0; // Logical aliased capacity, not driver memory reclaimed.
   [[nodiscard]] Result<std::vector<DispatchDependency>> dependencies() const;
   [[nodiscard]] Result<std::vector<FusionCandidate>> fusion_candidates(uint32_t register_limit = 45) const;
   [[nodiscard]] Result<std::string> mermaid(std::span<const uint32_t> detail_scopes,

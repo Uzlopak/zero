@@ -1,5 +1,6 @@
 #include "vk_buffer.hpp"
 #include "startup_trace.hpp"
+#include "vk_buffer_arena.hpp"
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -15,34 +16,59 @@ constexpr auto kHostMemory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PRO
 }
 
 Result<Buffer> Buffer::create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage) {
-  StartupScope startup("Allocate coherent Vulkan buffer memory");
+  return allocate(ctx,size,usage,true);
+}
+Result<Buffer> Buffer::device_local(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage) {
+  return allocate(ctx,size,usage,false);
+}
+Result<Buffer> Buffer::allocate(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage, bool mapped) {
+  StartupScope startup(mapped?"Allocate coherent Vulkan buffer memory":"Allocate device-local weight memory");
   if (!ctx.device() || !size || !usage) return failure("buffer requires an initialized device, nonzero size and usage");
   Buffer buffer;
   buffer.device_=ctx.device(); buffer.size_=size;
   VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   info.size=size; info.usage=usage; info.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ZERO_CHECK(check(vkCreateBuffer(buffer.device_,&info,nullptr,&buffer.buffer_),"vkCreateBuffer"));
-  VkMemoryRequirements requirements{};
-  vkGetBufferMemoryRequirements(buffer.device_,buffer.buffer_,&requirements);
-  ZERO_ASSIGN(type,ctx.memory_type(requirements.memoryTypeBits,kHostMemory | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+  VkMemoryDedicatedRequirements dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
+  VkMemoryRequirements2 requirements2{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,&dedicated};
+  VkBufferMemoryRequirementsInfo2 query{VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2,nullptr,buffer.buffer_};
+  vkGetBufferMemoryRequirements2(buffer.device_,&query,&requirements2);
+  const auto& requirements=requirements2.memoryRequirements;
+  auto* arena=mapped?BufferArena::current_:BufferArena::device_current_;
+  if (arena && arena->ctx_.device()==ctx.device() && size<=arena->small_ &&
+      !dedicated.requiresDedicatedAllocation) {
+    ZERO_CHECK(arena->bind(buffer,requirements));
+    startup.add({.buffer_bytes=size});
+    return buffer;
+  }
+  const auto flags=(mapped?kHostMemory:0)|VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+  // Graph builders read auxiliary weights back on the CPU. Prefer cached UMA
+  // memory so those reads do not serialize through a write-combined mapping.
+  auto selected=ctx.memory_type(requirements.memoryTypeBits,flags|(mapped?VK_MEMORY_PROPERTY_HOST_CACHED_BIT:0));
+  if (!selected) selected=ctx.memory_type(requirements.memoryTypeBits,flags);
+  if (!selected) return std::unexpected(std::move(selected.error()));
+  const auto type=*selected;
   VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  VkMemoryDedicatedAllocateInfo dedicated_info{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+  if (dedicated.requiresDedicatedAllocation) { dedicated_info.buffer=buffer.buffer_; allocation.pNext=&dedicated_info; }
   allocation.allocationSize=requirements.size; allocation.memoryTypeIndex=type;
   ZERO_CHECK(check(vkAllocateMemory(buffer.device_,&allocation,nullptr,&buffer.memory_),"vkAllocateMemory"));
   ZERO_CHECK(check(vkBindBufferMemory(buffer.device_,buffer.buffer_,buffer.memory_,0),"vkBindBufferMemory"));
-  ZERO_CHECK(check(vkMapMemory(buffer.device_,buffer.memory_,0,size,0,&buffer.mapped_),"vkMapMemory"));
+  if (mapped) ZERO_CHECK(check(vkMapMemory(buffer.device_,buffer.memory_,0,size,0,&buffer.mapped_),"vkMapMemory"));
   startup.add({.buffer_bytes=size,.allocated_bytes=requirements.size,.allocations=1});
   return buffer;
 }
 Buffer::~Buffer() {
-  if (mapped_) vkUnmapMemory(device_,memory_);
+  if (mapped_ && !arena_memory_) vkUnmapMemory(device_,memory_);
   // Bound memory must outlive its buffer, including partially initialized owners.
   if (buffer_) vkDestroyBuffer(device_,buffer_,nullptr);
-  if (memory_) vkFreeMemory(device_,memory_,nullptr);
+  if (memory_ && !arena_memory_) vkFreeMemory(device_,memory_,nullptr);
 }
 void Buffer::swap(Buffer& other) noexcept {
   using std::swap;
   swap(device_,other.device_); swap(buffer_,other.buffer_); swap(memory_,other.memory_);
   swap(mapped_,other.mapped_); swap(size_,other.size_);
+  swap(arena_memory_,other.arena_memory_); swap(memory_offset_,other.memory_offset_);
 }
 Buffer::Buffer(Buffer&& other) noexcept { swap(other); }
 Buffer& Buffer::operator=(Buffer&& other) noexcept {
@@ -60,11 +86,11 @@ Status evict_cache(VkDeviceContext& ctx, Buffer& buffer) {
   return {};
 }
 
-Result<HostImportedBuffer> HostImportedBuffer::create(VkDeviceContext& ctx, void* pointer, VkDeviceSize size) {
+Result<HostImportedBuffer> HostImportedBuffer::create(VkDeviceContext& ctx, void* pointer, VkDeviceSize size, bool allow_copy_fallback) {
   if (!ctx.device() || !size || size>std::numeric_limits<size_t>::max())
     return failure("host buffer requires an initialized device and a nonzero addressable size");
   HostImportedBuffer buffer;
-  auto initialized=buffer.initialize(ctx,pointer,size);
+  auto initialized=buffer.initialize(ctx,pointer,size,allow_copy_fallback);
   if (!initialized) {
     auto error=std::move(initialized.error());
     if (!buffer.fallback_reason_.empty()) error.message="host import failed ("+buffer.fallback_reason_+"); "+error.message;
@@ -72,7 +98,7 @@ Result<HostImportedBuffer> HostImportedBuffer::create(VkDeviceContext& ctx, void
   }
   return buffer;
 }
-Status HostImportedBuffer::initialize(VkDeviceContext& ctx, void* pointer, VkDeviceSize size) {
+Status HostImportedBuffer::initialize(VkDeviceContext& ctx, void* pointer, VkDeviceSize size, bool allow_copy_fallback) {
   device_=ctx.device(); size_=size;
   std::string import_error;
   if (!ctx.external_memory_host()) {
@@ -133,6 +159,7 @@ Status HostImportedBuffer::initialize(VkDeviceContext& ctx, void* pointer, VkDev
   // Host import is optional. Preserve the source mapping and copy to a coherent
   // SSBO on failure; a null source still produces an ordinary uninitialized buffer.
   fallback_reason_=std::move(import_error);
+  if (!allow_copy_fallback) return failure(fallback_reason_,ErrorCode::unsupported);
   VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   info.size=size; info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT; info.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ZERO_CHECK(check(vkCreateBuffer(device_,&info,nullptr,&buffer_),"vkCreateBuffer fallback"));

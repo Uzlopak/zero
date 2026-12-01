@@ -1,6 +1,7 @@
 #include "model_cli.hpp"
 
 #include "gguf.hpp"
+#include "loading_progress.hpp"
 #include "model_ngram.hpp"
 #include "mtp_model.hpp"
 #include "model_runner.hpp"
@@ -17,6 +18,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <unistd.h>
 
 namespace zero {
 namespace model_cli_detail {
@@ -408,6 +410,7 @@ Status print_profile(std::string_view label, const ModelProfile& profile) {
 }
 
 Result<int> generate(const Options& options) {
+  LoadingBar loading(std::cerr,isatty(STDERR_FILENO));
   const auto load_start = Clock::now();
   ZERO_ASSIGN(file, GgufFile::open(options.gguf));
   ZERO_ASSIGN(tokenizer, Tokenizer::create(file));

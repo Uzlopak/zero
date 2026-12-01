@@ -26,6 +26,9 @@ Use [task.md](task.md) for the active milestone, target hardware, implementation
 
 ## Build and tests
 
+Do not use Python for scripts in `./scripts/`, including Python invoked from
+shell wrappers. Use shell scripts or compiled C++ tools instead.
+
 Write the colocated tests first and use red–green–refactor. After building an implementation change, run the fast gates from the repository root.
 
 ```sh

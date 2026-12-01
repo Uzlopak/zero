@@ -310,6 +310,8 @@ Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
   if (mapped > std::numeric_limits<size_t>::max())
     return failure("GGUF mapping exceeds addressable size",ErrorCode::unsupported);
   f.size_ = static_cast<size_t>(file_size);
+  const int advice=posix_fadvise(f.fd_,0,st.st_size,POSIX_FADV_SEQUENTIAL);
+  if (advice) return failure("GGUF sequential read advice failed: "+std::to_string(advice),ErrorCode::io);
   loading.add({.files=1});
   f.map_length_ = static_cast<size_t>(mapped);
   const int flags = MAP_PRIVATE | (populate ? MAP_POPULATE : 0);
@@ -317,6 +319,8 @@ Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
   void* mapping = mmap(nullptr, f.map_length_, PROT_READ, flags, f.fd_, 0);
   if (mapping == MAP_FAILED) return failure("mmap GGUF failed",ErrorCode::io);
   f.mapping_ = mapping;
+  if (madvise(mapping,f.map_length_,MADV_SEQUENTIAL)!=0)
+    return failure("madvise sequential GGUF failed",ErrorCode::io);
   madvise(mapping, f.map_length_, MADV_HUGEPAGE);
   mapping_phase.add({.mapped_bytes=f.map_length_});
   mapping_phase.finish();

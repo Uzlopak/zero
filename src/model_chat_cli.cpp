@@ -1,6 +1,7 @@
 #include "model_chat.hpp"
 
 #include "gguf.hpp"
+#include "loading_progress.hpp"
 #include "model_chat_draft.hpp"
 #include "model_cli.hpp"
 #include "model_runner.hpp"
@@ -82,6 +83,8 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
 
 namespace {
 Status chat(const ChatOptions& options) {
+  const bool terminal=isatty(STDERR_FILENO);
+  LoadingBar loading(std::cerr,terminal);
   ZERO_ASSIGN(file, GgufFile::open(options.gguf));
   ZERO_ASSIGN(tokenizer, Tokenizer::create(file));
   ZERO_ASSIGN(format, model_cli_detail::InklingChat::create(file, tokenizer));
@@ -93,7 +96,7 @@ Status chat(const ChatOptions& options) {
     ZERO_ASSIGN(weights, MtpModel::open(*options.mtp));
     speculator.emplace(std::move(weights));
   }
-  std::cerr << "loading " << options.gguf << std::endl;
+  if (!terminal) std::cerr << "loading " << options.gguf << std::endl;
   // The GPU selects every token: argmax at zero temperature, a draw otherwise.
   const auto vocab = uint32_t(tokenizer.size());
   std::optional<ModelSampling> sampling;

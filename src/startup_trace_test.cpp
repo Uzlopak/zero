@@ -9,7 +9,8 @@ int main() {
   StartupTrace trace;
   StartupScope total("Startup");
   { StartupScope phase("Map file"); phase.add({.mapped_bytes=4096,.files=1}); }
-  { StartupScope phase("Allocate"); phase.add({.buffer_bytes=3,.allocated_bytes=16,.allocations=1}); }
+  { StartupScope phase("Allocate"); phase.add({.buffer_bytes=3,.allocated_bytes=16,.allocations=1,
+      .read_bytes=12,.preparation_dispatches=3,.preparation_submissions=1}); }
   { StartupScope phase("Allocate"); phase.add({.buffer_bytes=5,.allocated_bytes=16,.allocations=1}); }
   test_require(!trace.mermaid(meta),"exported an unfinished startup");
   {
@@ -26,7 +27,8 @@ int main() {
   test_require(events[0].inclusive_ms>=events[0].self_ms && events[0].self_ms>=0,"nested timing counted twice");
   const auto graph=test_value(trace.mermaid(meta));
   for(auto text:{"flowchart TD","mode=startup","inference_dispatches=0","cumulative_allocated_bytes=32",
-                 "mapped_virtual_bytes=4096","model&lt;&amp;&quot;.gguf","calls=2","self_ms="})
+                 "mapped_virtual_bytes=4096","model&lt;&amp;&quot;.gguf","calls=2","self_ms=",
+                 "read_bytes=12","preparation_dispatches=3","preparation_submissions=1"})
     test_require(graph.find(text)!=graph.npos,"startup export missing measured field or escaping");
   StartupTrace overflow;
   StartupScope large("overflow");

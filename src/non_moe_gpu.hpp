@@ -57,6 +57,8 @@ class KernelBatch {
            std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding>,
            uint64_t modeled_bytes = 0, const Buffer* indirect = nullptr,
            VkDeviceSize indirect_offset = 0, DispatchTensorShape tensor_shape = {});
+  // Released bytes count logical buffer owners. Arena backing memory can remain
+  // reserved until graph destruction, even after an aliased owner is released.
   struct AliasSummary { size_t buffers = 0, slots = 0; uint64_t released_bytes = 0; };
   // Before prepare(): rebinds buffers whose contents live only within one
   // submission onto shared memory (see kernel_alias.hpp for the rules). The

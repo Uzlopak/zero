@@ -1,6 +1,7 @@
 #include "model_hotspots.hpp"
 
 #include "gguf.hpp"
+#include "loading_progress.hpp"
 #include "model_cli.hpp"
 #include "model_runner.hpp"
 #include "model_weights.hpp"
@@ -10,6 +11,7 @@
 #include <array>
 #include <iostream>
 #include <optional>
+#include <unistd.h>
 
 namespace zero {
 namespace {
@@ -43,6 +45,7 @@ Result<Options> parse(int argc, char** argv) {
 }
 
 Status audit(const Options& options) {
+  LoadingBar loading(std::cerr,isatty(STDERR_FILENO));
   ZERO_ASSIGN(file, GgufFile::open(options.gguf));
   ZERO_ASSIGN(tokenizer, Tokenizer::create(file));
   ZERO_ASSIGN(chat, model_cli_detail::InklingChat::create(file, tokenizer));

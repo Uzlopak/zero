@@ -9,6 +9,7 @@ add_custom_target(no_exceptions_policy ALL
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/NoExceptions.cmake
   COMMENT "Checking engine no-exceptions policy")
 find_package(Vulkan REQUIRED)
+find_package(Threads REQUIRED)
 find_program(GLSLC glslc)
 if(NOT GLSLC)
   find_program(GLSLC glslangValidator)
@@ -39,7 +40,7 @@ foreach(file IN ITEMS simdjson.h simdjson.cpp)
 endforeach()
 add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
-add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_pipeline.cpp src/vk_subgroup.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
+add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_buffer_arena.cpp src/weight_repack.cpp src/vk_pipeline.cpp src/vk_subgroup.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity
   COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_SOURCE_DIR}
@@ -48,6 +49,14 @@ add_custom_target(source_identity
 add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
+  src/weight_repack_stream.cpp
+  src/weight_repack_commands.cpp src/weight_repack_batch.cpp
+  src/gguf_pages.cpp
+  src/loading_progress.cpp
+  src/staging_copy.cpp
+  src/vk_staging.cpp
+  src/file_read.cpp src/gguf_read.cpp src/staging_read.cpp
+  src/vk_buffer_plan.cpp
   src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp src/dispatch_identity.cpp src/dispatch_analytics.cpp
   src/dispatch_analytics_mermaid.cpp src/spirv_geometry.cpp
   src/model_graph_capture.cpp src/model_graph_options.cpp src/model_graph_measure.cpp
@@ -57,6 +66,8 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/non_moe_gpu.cpp src/kernel_alias.cpp src/q8_codec.cpp src/block_reference.cpp
   src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp
   src/model_runner.cpp src/model_weights.cpp src/model_gpu.cpp src/model_gpu_block.cpp
+  src/model_weights_prepare.cpp
+  src/model_weights_plan.cpp
   src/model_gpu_depth.cpp src/model_gpu_qkv.cpp src/model_gpu_attention.cpp src/model_gpu_loop.cpp
   src/model_gpu_boundary.cpp src/model_gpu_head.cpp src/model_gpu_projections.cpp src/model_gpu_embedding.cpp
   src/model_gpu_gqa.cpp
@@ -70,8 +81,16 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/safetensors.cpp src/mtp_model.cpp src/mtp_reference.cpp
   src/mtp_kernels.cpp src/mtp_gpu.cpp src/mtp_gpu_record.cpp src/mtp_gpu_weights.cpp
   src/mtp_bench.cpp)
-target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson)
+target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson Threads::Threads)
 if(GLSLC)
+  foreach(shader IN ITEMS repack_nvfp4_xmx repack_q8_xmx split_q8_dense)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
+      COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
+      DEPENDS shaders/${shader}.comp shaders/repack_source.glsl)
+    list(APPEND repack_shaders ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv)
+  endforeach()
+  add_custom_target(weight_repack_shaders DEPENDS ${repack_shaders})
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_megakernel.comp -o ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
@@ -89,6 +108,7 @@ if(GLSLC)
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xmx_nvfp4_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/xmx_nvfp4_test.spv
     DEPENDS shaders/xmx_nvfp4_test.comp)
   add_custom_target(shaders DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/nvfp4_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/xmx_nvfp4_test.spv)
+  add_dependencies(shaders weight_repack_shaders)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xmx_int8_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv
@@ -333,6 +353,15 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/model_chat_draft_test.cpp src/kernel_alias_test.cpp src/model_moe_compact_test.cpp src/vk_subgroup_test.cpp)
 add_executable(gguf_inspect src/gguf_inspect_main.cpp)
 target_link_libraries(gguf_inspect PRIVATE zero_core)
+add_executable(gguf_prime src/gguf_prime.cpp)
+target_link_libraries(gguf_prime PRIVATE zero_core)
+add_executable(weight_repack_verify src/weight_repack_verify.cpp)
+target_link_libraries(weight_repack_verify PRIVATE zero_core)
+add_executable(model_startup_parity src/model_startup_parity.cpp)
+target_link_libraries(model_startup_parity PRIVATE zero_core)
+if(TARGET shaders)
+  add_dependencies(weight_repack_verify shaders)
+endif()
 target_link_libraries(engine_tests PRIVATE zero_core)
 add_executable(megakernel_bench src/bench_main.cpp src/non_moe_bench.cpp)
 target_link_libraries(megakernel_bench PRIVATE zero_core)
@@ -344,6 +373,27 @@ if(TARGET shaders)
   add_dependencies(model_fusion_bench shaders)
 endif()
 enable_testing()
+add_executable(loading_progress_test src/loading_progress_test.cpp)
+target_link_libraries(loading_progress_test PRIVATE zero_core)
+add_test(NAME loading_progress COMMAND loading_progress_test)
+add_executable(staging_copy_test src/staging_copy_test.cpp)
+target_link_libraries(staging_copy_test PRIVATE zero_core)
+add_test(NAME staging_copy COMMAND staging_copy_test)
+add_executable(file_read_test src/file_read_test.cpp)
+target_link_libraries(file_read_test PRIVATE zero_core)
+add_test(NAME file_read COMMAND file_read_test)
+add_executable(vk_staging_test src/vk_staging_test.cpp)
+target_link_libraries(vk_staging_test PRIVATE zero_core)
+add_test(NAME vk_staging COMMAND vk_staging_test)
+foreach(test IN ITEMS weight_repack vk_buffer_arena)
+  add_executable(${test}_test src/${test}_test.cpp)
+  target_link_libraries(${test}_test PRIVATE zero_core)
+  if(TARGET shaders)
+    add_dependencies(${test}_test shaders)
+  endif()
+  add_test(NAME ${test} COMMAND ${test}_test)
+  set_tests_properties(${test} PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+endforeach()
 add_executable(startup_trace_test src/startup_trace_test.cpp)
 target_link_libraries(startup_trace_test PRIVATE zero_core)
 add_test(NAME startup_trace COMMAND startup_trace_test)

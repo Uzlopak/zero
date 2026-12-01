@@ -46,7 +46,8 @@ void StartupTrace::add(size_t index,StartupMetrics metrics) {
   constexpr std::array fields{
       &StartupMetrics::mapped_bytes,&StartupMetrics::source_bytes,&StartupMetrics::prepared_bytes,
       &StartupMetrics::buffer_bytes,&StartupMetrics::allocated_bytes,&StartupMetrics::allocations,
-      &StartupMetrics::files,&StartupMetrics::cache_hits,&StartupMetrics::pipelines};
+      &StartupMetrics::files,&StartupMetrics::cache_hits,&StartupMetrics::pipelines,
+      &StartupMetrics::read_bytes,&StartupMetrics::preparation_dispatches,&StartupMetrics::preparation_submissions};
   for (auto field:fields) {
     auto& value=entries_[index].metrics.*field;
     if (metrics.*field>UINT64_MAX-value) invalid_=true;

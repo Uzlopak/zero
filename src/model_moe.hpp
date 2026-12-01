@@ -9,6 +9,7 @@
 
 namespace zero {
 class KernelBatch;
+class WeightRepack;
 
 struct ModelMoeSpec {
   uint32_t hidden, intermediate, experts, top;
@@ -21,6 +22,7 @@ struct ModelMoeInputs {
   // Router rows are [expert][hidden]. Bias and scales are indexed by expert.
   std::span<const float> router, bias, gate_scale, down_scale;
   bool q8 = false;  // Both projections use Q8_0. The default is NVFP4.
+  WeightRepack* repack = nullptr;  // Borrowed one-shot GGUF preparation engine.
 };
 
 struct ModelMoeRoute {
@@ -95,7 +97,7 @@ class ModelMoeWeights {
     size_t expert_bytes = 0;
 
     [[nodiscard]] Status upload(VkDeviceContext&, std::span<const uint8_t>, uint32_t columns,
-                size_t rows, uint32_t experts, bool q8, bool packed, bool gate);
+                size_t rows, uint32_t experts, bool q8, bool packed, bool gate, WeightRepack* repack);
     const Buffer& binding(size_t) const;
   };
 

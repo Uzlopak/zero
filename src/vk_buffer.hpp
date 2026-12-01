@@ -3,29 +3,40 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <memory>
 
 namespace zero {
+class BufferArena;
+struct ArenaMemory;
 class Buffer {
  public:
   Buffer() = default;
   [[nodiscard]] static Result<Buffer> create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage);
+  [[nodiscard]] static Result<Buffer> device_local(VkDeviceContext&, VkDeviceSize, VkBufferUsageFlags);
   ~Buffer();
   Buffer(const Buffer&) = delete; Buffer& operator=(const Buffer&) = delete;
   Buffer(Buffer&&) noexcept; Buffer& operator=(Buffer&&) noexcept;
   void* mapped() const { return mapped_; }
   VkBuffer handle() const { return buffer_; }
   VkDeviceSize size() const { return size_; }
+  bool pooled() const { return bool(arena_memory_); }
+  VkDeviceSize memory_offset() const { return memory_offset_; }
   template<class T> T* data() const { return static_cast<T*>(mapped_); }
  private:
+  friend class BufferArena;
+  [[nodiscard]] static Result<Buffer> allocate(VkDeviceContext&, VkDeviceSize, VkBufferUsageFlags, bool mapped);
   void swap(Buffer&) noexcept;
   VkDevice device_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; void* mapped_{}; VkDeviceSize size_{};
+  std::shared_ptr<ArenaMemory> arena_memory_;
+  VkDeviceSize memory_offset_{};
 };
 [[nodiscard]] Status evict_cache(VkDeviceContext& ctx, Buffer& buffer);
 
 class HostImportedBuffer {
  public:
   HostImportedBuffer() = default;
-  [[nodiscard]] static Result<HostImportedBuffer> create(VkDeviceContext& ctx, void* host_pointer, VkDeviceSize size);
+  [[nodiscard]] static Result<HostImportedBuffer> create(VkDeviceContext& ctx, void* host_pointer, VkDeviceSize size,
+                                                        bool allow_copy_fallback = true);
   ~HostImportedBuffer();
   HostImportedBuffer(const HostImportedBuffer&) = delete; HostImportedBuffer& operator=(const HostImportedBuffer&) = delete;
   HostImportedBuffer(HostImportedBuffer&&) noexcept; HostImportedBuffer& operator=(HostImportedBuffer&&) noexcept;
@@ -35,7 +46,7 @@ class HostImportedBuffer {
   bool imported() const { return imported_; }
   const std::string& fallback_reason() const { return fallback_reason_; }
  private:
-  [[nodiscard]] Status initialize(VkDeviceContext&, void*, VkDeviceSize);
+  [[nodiscard]] Status initialize(VkDeviceContext&, void*, VkDeviceSize, bool);
   void swap(HostImportedBuffer&) noexcept;
   void release() noexcept;
   VkDevice device_{}; VkBuffer buffer_{}; VkDeviceMemory memory_{}; void* mapped_{};

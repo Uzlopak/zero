@@ -157,6 +157,14 @@ bool run_gguf_tests(){
       f.tensors()[0].type == GgufType::Q4_K && f.tensors()[1].byte_size == ((768ull * 2048 + 255) / 256) * 144 &&
       check_metadata(f);
   check_invalid_files();
+  for (uint64_t threshold : {uint64_t(0),UINT64_MAX}) {
+    test_ok(prefetch_mapped_pages(std::span(f.data(),f.mapped_length()),std::span(f.data()+4098,17003)));
+    test_ok(f.discard_source_pages(std::span(f.data()+4096,f.mapped_size()-8192),threshold));
+    test_require(std::memcmp(f.data(),b.data(),b.size())==0,"GGUF page reclamation changed file views");
+  }
+  test_require(!f.discard_source_pages(std::span(b.data(),b.size())),"GGUF reclamation accepted foreign memory");
+  test_require(!prefetch_mapped_pages(std::span(f.data(),f.mapped_length()),b),"GGUF prefetch accepted foreign memory");
+  test_require(!gguf_memory_pressure(0),"zero threshold did not disable reclaim");
   const auto missing = GgufFile::open("/zero-no-such-directory/fixture.gguf");
   test_require(!missing && missing.error().code == ErrorCode::io, "missing GGUF reports an IO error");
   return passed;

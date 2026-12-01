@@ -1,5 +1,7 @@
 #include "model_runner.hpp"
 #include "startup_trace.hpp"
+#include "vk_buffer_arena.hpp"
+#include "loading_progress.hpp"
 #include "dispatch_analytics.hpp"
 #include "source_identity.hpp"
 #include "model_gpu.hpp"
@@ -34,6 +36,7 @@ struct ModelRunner::Impl {
   std::vector<std::unique_ptr<ModelMoeWeights>> experts;
   std::vector<ModelState> states, draft_states;
   struct Graph {
+    BufferArena arena;
     uint32_t width;
     uint32_t passes, top;
     bool draft, all_logits;
@@ -46,16 +49,17 @@ struct ModelRunner::Impl {
     // A sampled batch draws every row into `sampled`.
     std::vector<GpuSampler> row_samplers;
     Buffer sampled;
-    Graph(KernelBatch value,const ModelConfig& config,ModelMoeSpec moe,uint32_t batch_width,
+    Graph(VkDeviceContext& ctx,KernelBatch value,const ModelConfig& config,ModelMoeSpec moe,uint32_t batch_width,
           std::vector<ModelState>& graph_states,bool is_draft,bool row_logits)
-        : width(batch_width),passes(is_draft?1:config.passes),top(moe.top),draft(is_draft),
+        : arena(ctx),width(batch_width),passes(is_draft?1:config.passes),top(moe.top),draft(is_draft),
           all_logits(row_logits),states(graph_states),batch(std::move(value)) {}
     static Result<std::unique_ptr<Graph>> create(VkDeviceContext& ctx,const ModelConfig& config,
         ModelMoeSpec moe,const Buffer& step,uint32_t width,std::vector<ModelState>& states,
         bool draft=false,bool all_logits=false) {
       StartupScope startup("Allocate graph M="+std::to_string(width));
       ZERO_ASSIGN(batch,KernelBatch::create(ctx,64*states.size()+16));
-      auto graph=std::make_unique<Graph>(std::move(batch),config,moe,width,states,draft,all_logits);
+      auto graph=std::make_unique<Graph>(ctx,std::move(batch),config,moe,width,states,draft,all_logits);
+      BufferArena::Scope arena_scope(graph->arena);
       // Place the graph before creating objects that borrow its batch address.
       ZERO_ASSIGN(gpu,ModelGpu::create(ctx,graph->batch,config,step,width,all_logits));
       graph->gpu.emplace(std::move(gpu));
@@ -149,9 +153,11 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     ZERO_ASSIGN(router,weights.f32(prefix+"ffn_gate_inp.weight",{h,e}));
     ZERO_ASSIGN(bias,weights.f32(prefix+"exp_probs_b.bias",{e}));
     ZERO_ASSIGN(gs,scale(gate)); ZERO_ASSIGN(ds,scale(down));
-    ZERO_ASSIGN(expert,ModelMoeWeights::create(context,moe_spec,ModelMoeInputs{gu,dw,router,bias,gs,ds,type==GgufType::Q8_0}));
+    ZERO_ASSIGN(expert,ModelMoeWeights::create(context,moe_spec,
+        ModelMoeInputs{gu,dw,router,bias,gs,ds,type==GgufType::Q8_0,weights.repacker()}));
     experts.push_back(std::make_unique<ModelMoeWeights>(std::move(expert)));
   }
+  LoadingProgress::stage("Preparing model");
   const auto slots = config.state_slots();
   states.reserve(slots);
   for (uint32_t slot = 0; slot < slots; ++slot) {
@@ -174,6 +180,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     drafter=std::move(value);
     speculator=nullptr;
   }
+  LoadingProgress::stage("Finishing setup");
   ZERO_ASSIGN(d,Graph::create(context,config,moe_spec,step,1,states)); decode=std::move(d);
   ZERO_CHECK(record(*decode));
   const bool batched = speculation == Speculation::batched || speculation == Speculation::ngram ||
@@ -236,6 +243,8 @@ Result<const Buffer*> ModelRunner::Impl::record_control(ModelGpu& gpu, std::stri
 Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, uint32_t slot,
                                               const Buffer& input, Bank& blocks,
                                               const Buffer* messages, const Buffer* paired_mix) {
+  StartupScope startup("Construct transformer graph block");
+  StartupScope normalization("Build attention normalization and loop controls");
   auto& gpu=*graph.gpu;
   if (p>=config.attention.size() || p>=experts.size() || slot>=graph.states.size() || slot>=graph.scratch.size())
     return failure("Model block or logical state outside configured bounds",ErrorCode::internal);
@@ -290,12 +299,16 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
     }
   }
 
+  normalization.finish();
+  StartupScope projections_phase("Build attention projection weights and dispatches");
   ZERO_ASSIGN(qkv,weights.qkv(prefix,h,q,kv));
   ZERO_ASSIGN(gate_weights,matrix("attn_gate",h,q));
   ZERO_ASSIGN(sink_weights,matrix("attn_sink_proj",h,a.heads));
   ZERO_ASSIGN(relative_weights,matrix("attn_rel",h,config.relative*a.heads));
   ZERO_ASSIGN(projections,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv));
   const auto [q0,k0,v0,gate,sink,r]=projections;
+  projections_phase.finish();
+  StartupScope attention_phase("Build attention convolution and GQA dispatches");
   const Buffer* k_dynamic = nullptr;
   const Buffer* v_dynamic = nullptr;
   if (!a.sliding) {
@@ -312,6 +325,8 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
   ZERO_ASSIGN(post,gpu.qkv_post(*q0,*k0,*v0,*r,k_taps,v_taps,q_clip,r_clip,state,p,k_dynamic,v_dynamic));
   ZERO_ASSIGN(bias,matrix("attn_rel_bias",config.relative,a.sliding?config.window:config.extent));
   ZERO_ASSIGN(gated,gpu.attention(*post[0],*post[1],*post[2],*post[3],*bias.payload,*sink,state,p,gate));
+  attention_phase.finish();
+  StartupScope boundary_phase("Build attention output and FFN boundary");
   ZERO_ASSIGN(out_weights,matrix("attn_output",q,h));
   ZERO_ASSIGN(projected,gpu.dense("attention_project",*gated,out_weights));
   const bool starts_block = p % config.block_span == 0;
@@ -327,6 +342,8 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
     ZERO_ASSIGN(value,record_control(gpu,prefix,*boundary[1],*messages,3,norm)); normalized_ffn=value;
   }
   ZERO_ASSIGN(expert_out,gpu.allocate(size_t(graph.width)*h));
+  boundary_phase.finish();
+  StartupScope moe_phase("Build MoE expert dispatches");
   ZERO_ASSIGN(post_weights,matrix("ffn_post_conv",config.taps,h));
   const uint32_t ring = config.taps-1 + (graph.width == INKLING_EXPERT_PREFILL_BATCH ?
       INKLING_EXPERT_PREFILL_BATCH : INKLING_PREFILL_BATCH);
@@ -337,6 +354,7 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
 
 Status ModelRunner::Impl::record(Graph& graph) {
   StartupScope startup("Record graph M="+std::to_string(graph.width));
+  BufferArena::Scope arena_scope(graph.arena);
   auto& gpu=*graph.gpu;
   auto& batch = graph.batch;
   const auto h = config.hidden;
@@ -593,7 +611,16 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
     if (!checked) return std::unexpected(checked.error());
   }
   ZERO_ASSIGN(device,VkDeviceContext::create(false));
+  uint64_t preparation_bytes=0;
+  for (const auto& tensor:file.tensors())
+    if (tensor.type==GgufType::NVFP4 || tensor.type==GgufType::Q8_0)
+      preparation_bytes+=std::min(tensor.byte_size,UINT64_MAX-preparation_bytes);
+  LoadingProgress::begin(preparation_bytes);
   auto context=std::make_unique<VkDeviceContext>(std::move(device));
+  const auto slab=std::min<uint64_t>(2ull<<30,std::max<uint64_t>(1ull<<20,preparation_bytes));
+  ZERO_ASSIGN(weight_sizes,model_weight_buffer_sizes(*context,file,config));
+  ZERO_ASSIGN(weight_arena,BufferArena::device_local(*context,slab,weight_sizes));
+  BufferArena::Scope weight_scope(*weight_arena);
   ZERO_ASSIGN(weights,ModelWeights::create(*context,file));
   auto impl=std::make_unique<Impl>(std::move(context),std::move(config),std::move(weights),
                                  max_positions,greedy_vocab,expert_prefill);
@@ -601,6 +628,7 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
   impl->speculator=speculator;
   impl->mtp_drafts=mtp_drafts;
   ZERO_CHECK(impl->initialize(speculation,verification_width,draft_routing));
+  LoadingProgress::ready();
   return ModelRunner(std::move(impl));
 }
 ModelRunner::ModelRunner(std::unique_ptr<Impl> impl):impl_(std::move(impl)) {}

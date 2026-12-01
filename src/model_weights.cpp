@@ -120,10 +120,13 @@ uint32_t ModelConfig::state_slots() const {
 Result<ModelWeights> ModelWeights::create(VkDeviceContext& ctx, const GgufFile& file) {
   StartupScope startup("Index borrowed model tensor views");
   ModelWeights weights(ctx,file);
+  ZERO_ASSIGN(repack,WeightRepack::create(ctx,file));
+  weights.repack_=std::move(repack);
   for (const auto& t : file.tensors()) {
     if (!weights.tensors_.emplace(t.name,&t).second)
       return failure("Inkling GGUF: duplicate tensor " + t.name);
   }
+  ZERO_CHECK(weights.prepare_dense());
   return weights;
 }
 
@@ -155,7 +158,7 @@ Result<std::span<const float>> ModelWeights::f32(const std::string& name,
 }
 
 Result<ModelMatrix> ModelWeights::upload_q8(std::span<const std::span<const uint8_t>> matrices,
-                                    uint32_t k, uint32_t n) {
+                                    uint32_t k, uint32_t n, bool cpu_readable) {
   StartupScope startup("Split Q8_0 payload and FP16 scales");
   ZERO_ASSIGN(row_bytes, q8_row_bytes(k));
   ZERO_CHECK(require(n && row_bytes <= SIZE_MAX/n, "invalid Q8_0 matrix size"));
@@ -169,15 +172,18 @@ Result<ModelMatrix> ModelWeights::upload_q8(std::span<const std::span<const uint
   startup.add({.source_bytes=total,.prepared_bytes=uint64_t(k)*n+((uint64_t(k)*n/32+1)/2)*4});
   const size_t blocks = size_t(n) * (k / 32);
   // Keep both allocations local until success so an error releases them together.
-  ZERO_ASSIGN(payload_buffer, kernel_buffer(ctx_,blocks * 32));
-  ZERO_ASSIGN(scale_buffer, kernel_buffer(ctx_,(blocks + 1) / 2 * sizeof(uint32_t)));
-  scale_buffer.data<uint32_t>()[scale_buffer.size() / 4 - 1] = 0;
+  const auto allocate=[&](size_t bytes) {
+    return cpu_readable ? kernel_buffer(ctx_,bytes) :
+        Buffer::device_local(ctx_,bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  };
+  ZERO_ASSIGN(payload_buffer, allocate(blocks * 32));
+  ZERO_ASSIGN(scale_buffer, allocate((blocks + 1) / 2 * sizeof(uint32_t)));
   size_t out = 0;
   for (auto matrix : matrices) {
-    for (size_t i = 0; i < matrix.size(); i += 34, ++out) {
-      std::memcpy(payload_buffer.data<uint8_t>() + 32 * out,matrix.data() + i + 2,32);
-      std::memcpy(scale_buffer.data<uint8_t>() + 2 * out,matrix.data() + i,2);
-    }
+    if (matrix.empty()) continue;
+    if (batching_dense_) ZERO_CHECK(repack_->queue_split(matrix,payload_buffer,scale_buffer,out,blocks));
+    else ZERO_CHECK(repack_->split(matrix,payload_buffer,scale_buffer,out,blocks));
+    out+=matrix.size()/34;
   }
   buffers_.push_back(std::move(payload_buffer));
   const auto& payload = buffers_.back();
@@ -198,7 +204,10 @@ Result<ModelMatrix> ModelWeights::matrix(const std::string& name, uint32_t k, ui
   const std::span<const uint8_t> bytes{file_.data() + t->byte_offset,t->byte_size};
   ModelMatrix w{};
   if (t->type == GgufType::Q8_0) {
-    ZERO_ASSIGN(uploaded, upload_q8(std::array{bytes},k,n));
+    // Graph construction packs these auxiliary matrices on the host. Their
+    // small outputs retain a coherent mapping; all other Q8 weights stay unmapped.
+    const bool cpu_readable=dense_host_readable(name);
+    ZERO_ASSIGN(uploaded, upload_q8(std::array{bytes},k,n,cpu_readable));
     w = uploaded;
   } else {
     ZERO_CHECK(require(t->type == GgufType::F32 || t->type == GgufType::BF16 || t->type == GgufType::F16,

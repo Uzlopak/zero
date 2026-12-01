@@ -1,6 +1,7 @@
 #include "model_moe.hpp"
 #include "startup_trace.hpp"
 #include "model_moe_pack.hpp"
+#include "weight_repack.hpp"
 #include "non_moe_gpu.hpp"
 #include "specialization_ids.hpp"
 #include <algorithm>
@@ -221,7 +222,7 @@ std::span<const uint32_t> ModelMoeScratch::down_direct_slots() const {
 
 Status ModelMoeWeights::Projection::upload(VkDeviceContext& ctx, std::span<const uint8_t> raw,
                                          uint32_t columns, size_t rows, uint32_t experts,
-                                         bool q8, bool packed, bool gate) {
+                                         bool q8, bool packed, bool gate, WeightRepack* repack) {
   StartupScope startup(q8?(packed?"Repack Q8_0 experts to XMX":"Reorder Q8_0 expert scale pairs"):
       (packed?"Repack NVFP4 experts to XMX":"Copy NVFP4 expert tensors"));
   startup.add({.source_bytes=raw.size(),.prepared_bytes=raw.size()});
@@ -242,7 +243,12 @@ Status ModelMoeWeights::Projection::upload(VkDeviceContext& ctx, std::span<const
   for (uint32_t first = 0, part = 0; first < experts; first += per_buffer, ++part) {
     const size_t bytes = std::min(per_buffer, experts - first) * expert_bytes;
     const auto source = raw.subspan(first * expert_bytes, bytes);
-    if (q8) {
+    if (packed && repack) {
+      ZERO_ASSIGN(buffer,Buffer::device_local(ctx,bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+      buffers[part]=std::move(buffer);
+      ZERO_CHECK(repack->xmx(source,buffers[part],uint32_t(gate?rows/2:rows),columns/64,
+          uint32_t(bytes/expert_bytes),gate,q8));
+    } else if (q8) {
       ZERO_ASSIGN(buffer, kernel_buffer(ctx,bytes)); buffers[part] = std::move(buffer);
       if (packed) pack_xmx_q8(source,buffers[part].data<uint8_t>(),uint32_t(gate?rows/2:rows),
                               columns/64,uint32_t(bytes/expert_bytes),gate);
@@ -279,8 +285,8 @@ Status ModelMoeWeights::initialize(VkDeviceContext& ctx, ModelMoeSpec s, ModelMo
   xmx_layout_ = ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout() &&
                 inputs.gate_up.size() <= max_range && inputs.down.size() <= max_range;
   ZERO_CHECK(gate_up_.upload(ctx, inputs.gate_up, s.hidden, size_t(s.intermediate) * 2, s.experts,
-                  inputs.q8, xmx_layout_, true));
-  ZERO_CHECK(down_.upload(ctx, inputs.down, s.intermediate, s.hidden, s.experts, inputs.q8, xmx_layout_, false));
+                  inputs.q8, xmx_layout_, true,inputs.repack));
+  ZERO_CHECK(down_.upload(ctx, inputs.down, s.intermediate, s.hidden, s.experts, inputs.q8, xmx_layout_, false,inputs.repack));
   ZERO_ASSIGN(router, kernel_upload(ctx,inputs.router)); router_ = std::move(router);
   ZERO_ASSIGN(bias, kernel_upload(ctx,inputs.bias)); bias_ = std::move(bias);
   ZERO_ASSIGN(gate_scale, kernel_upload(ctx,inputs.gate_scale)); gate_scale_ = std::move(gate_scale);

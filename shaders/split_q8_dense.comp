@@ -1,0 +1,18 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_shader_16bit_storage : require
+layout(local_size_x=128) in;
+#include "repack_source.glsl"
+layout(set=0,binding=2,std430) writeonly buffer Scales { uint16_t scales[]; };
+void main() {
+  uint i=invocation();
+  if (i>=p[7]) return;
+  uint block=i/8u;
+  destination[p[1]*8u+i]=word(block*34u+2u+(i%8u)*4u);
+  // Each block owns a distinct 16-bit scale, including odd matrix boundaries.
+  if (i%8u==0) {
+    uint output_block=p[1]+block;
+    scales[output_block]=uint16_t(halfword(block*34u));
+    if (output_block+1u==p[6] && (p[6]&1u)!=0) scales[output_block+1u]=uint16_t(0);
+  }
+}

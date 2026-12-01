@@ -250,6 +250,7 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   if (!spec.batch_m || !spec.hidden || !spec.intermediate || !spec.experts || !spec.storage_bindings)
     return failure("pipeline specialization dimensions and binding count must be nonzero");
   ZERO_ASSIGN(code,read_spirv(module));
+  StartupScope reflection("Reflect SPIR-V geometry, hash and layouts");
   const auto requested=kernel_subgroup_size(module,spec.weight_format);
   ZERO_CHECK(check_subgroup_size(ctx,spec.full_subgroups,requested));
   const auto& limits=ctx.properties().limits;
@@ -279,6 +280,7 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   owner.descriptor_set_layout_=set_layout;
   ZERO_ASSIGN(layout,create_pipeline_layout(owner.device_,set_layout));
   owner.layout_=layout;
+  reflection.finish();
   ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec,{},requested,local_size_x));
   owner.pipeline_=pipeline;
   startup.add({.pipelines=1});
@@ -290,6 +292,7 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
 }
 
 Result<PipelineDiagnostics> ComputePipeline::diagnostics(bool log_statistics) const {
+  StartupScope startup("Query pipeline executable diagnostics");
   if (!device_ || !pipeline_) return failure("diagnostics require an initialized pipeline");
   ZERO_ASSIGN(result,query_diagnostics(device_,pipeline_,log_statistics,subgroup_size_));
   if (!result.available) result.subgroup_size = subgroup_size_;

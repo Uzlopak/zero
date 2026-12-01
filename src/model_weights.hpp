@@ -3,6 +3,7 @@
 #include "gguf.hpp"
 #include "non_moe_gpu.hpp"
 #include "status.hpp"
+#include "weight_repack.hpp"
 #include <deque>
 
 namespace zero {
@@ -29,6 +30,12 @@ struct ModelMatrix {
   uint32_t k, n;
   GgufType type;
 };
+inline bool dense_host_readable(std::string_view name) {
+  return name.ends_with(".attn_gate.weight") || name.ends_with(".attn_sink_proj.weight") ||
+      name.ends_with(".attn_rel.weight");
+}
+[[nodiscard]] Result<std::vector<VkDeviceSize>> model_weight_buffer_sizes(
+    VkDeviceContext&,const GgufFile&,const ModelConfig&);
 
 class ModelWeights {
  public:
@@ -39,13 +46,18 @@ class ModelWeights {
   [[nodiscard]] Result<std::span<const float>> f32(const std::string&, std::initializer_list<uint64_t>) const;
   [[nodiscard]] Result<ModelMatrix> matrix(const std::string&, uint32_t k, uint32_t n);
   [[nodiscard]] Result<ModelMatrix> qkv(const std::string& prefix, uint32_t k, uint32_t q, uint32_t kv);
+  WeightRepack* repacker() const { return repack_.get(); }
  private:
   ModelWeights(VkDeviceContext& ctx, const GgufFile& file) : ctx_(ctx), file_(file) {}
-  [[nodiscard]] Result<ModelMatrix> upload_q8(std::span<const std::span<const uint8_t>>, uint32_t k, uint32_t n);
+  [[nodiscard]] Result<ModelMatrix> upload_q8(std::span<const std::span<const uint8_t>>, uint32_t k, uint32_t n,
+                                           bool cpu_readable=false);
+  [[nodiscard]] Status prepare_dense();
+  bool batching_dense_=false;
   VkDeviceContext& ctx_;
   const GgufFile& file_;
   std::unordered_map<std::string, const GgufTensor*> tensors_;
   std::unordered_map<std::string, ModelMatrix> loaded_;
   std::deque<Buffer> buffers_;
+  std::unique_ptr<WeightRepack> repack_;
 };
 }

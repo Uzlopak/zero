@@ -12,6 +12,7 @@ struct StartupMetrics {
   uint64_t mapped_bytes=0, source_bytes=0, prepared_bytes=0;
   uint64_t buffer_bytes=0, allocated_bytes=0, allocations=0;
   uint64_t files=0, cache_hits=0, pipelines=0;
+  uint64_t read_bytes=0,preparation_dispatches=0,preparation_submissions=0;
 };
 struct StartupEntry {
   static constexpr size_t no_parent=std::numeric_limits<size_t>::max();

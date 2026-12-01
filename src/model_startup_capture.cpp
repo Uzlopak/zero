@@ -28,7 +28,8 @@ Result<std::string> capture_startup_mermaid(const ModelGraphOptions& options) {
       INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),options.expert_prefill));
   meta.device=runner.device_description();
   // Stop before serialization and RAII teardown; the measured boundary is the
-  // same initialized runner that production inference will use, with no submit.
+  // same initialized runner that production inference will use. Weight preparation
+  // may submit one-shot permutations; no inference dispatch is submitted here.
   startup.finish();
   return trace.mermaid(meta);
 }

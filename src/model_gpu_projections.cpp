@@ -1,5 +1,6 @@
 #include "model_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "startup_trace.hpp"
 #include <array>
 #include <cstring>
 #include <limits>
@@ -29,6 +30,7 @@ Status validate(ModelMatrix w, uint32_t width) {
 Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<const Buffer*,3> input,
     ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
     uint32_t q_rows, uint32_t kv_rows) {
+  StartupScope startup("Pack attention auxiliary weights and projection metadata");
   if (!q_rows || !kv_rows || qkv.n != uint64_t(q_rows)+2ull*kv_rows ||
       !c_.hidden || (m_ != 1 && m_ != 4 && m_ != 8 && m_ != 64))
     return failure("invalid attention projection dimensions");

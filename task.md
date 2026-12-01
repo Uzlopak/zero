@@ -1934,3 +1934,309 @@ draft failed at 80 GRFs before dispatch (`fastscreen/report.json`). SIMD8 SLM
 and register layouts, including tail regressions, remain in `simd8/*report.json`
 and raw logs. Do not discard regressions or claim unmeasured model-logit or
 profiling evidence. Merge acceptance follows the user's full-suite condition.
+
+## GPU startup weight preparation and graph buffer arenas
+
+Production GGUF startup now uses integer-only Vulkan permutations for NVFP4
+XMX tiles, Q8 XMX tiles, and dense Q8 payload/scales. The original serial CPU
+packers remain the byte-layout reference. Destination weights use device-local
+memory without a CPU mapping; the small attention auxiliaries that graph
+construction reads retain coherent, CPU-cached mappings. Host-readable buffers
+prefer a compatible cached UMA type, with the original memory flags as fallback.
+
+The production read-only GGUF mapping streams through two reusable 128 MiB
+staging buffers. A checked pthread launch copies the next chunk while the main
+thread submits and waits for the current GPU permutation. Thread-creation
+failure uses a synchronous copy. Each source span is retired only after its GPU
+fence, then full consumed pages receive MADV_DONTNEED to bound host RSS.
+File-cache pages are retained unless Linux MemAvailable falls below 8 GiB;
+under pressure POSIX_FADV_DONTNEED releases consumed cache pages as well.
+MADV_DONTNEED alone does not evict the file page cache.
+
+Direct host import remains available for explicitly writable, aligned sources.
+On this Xe/ANV stack, importing the read-only GGUF succeeds initially but fails
+at queue submission with VK_ERROR_DEVICE_LOST. A writable MAP_PRIVATE trial
+avoids that failure but triggers copy-on-write page pinning and regresses
+startup to 27.34 s. Neither path is used for production GGUF mappings. Its
+trace remains in `build/startup-gpu-import.mmd`. A slower SLM permutation trial
+is retained under `build/startup-trials/slm-repack/`; the retained shaders use
+direct integer loads/stores.
+
+Each graph has a 64 MiB bump arena for coherent buffers up to 16 MiB. Separate
+VkBuffer handles preserve descriptor lengths, indirect offsets, and dependency
+identities. Bindings respect Vulkan memory requirements, storage alignment,
+and noncoherent atom alignment; required dedicated allocations bypass pooling.
+Shared ownership keeps backing memory alive across buffer moves, arena
+destruction, and alias-owner destruction. Arenas reserve their backing chunks until destruction;
+released transient byte counts describe logical aliased capacity, not physical
+driver memory reclaimed. Large allocations bypass the arena.
+
+Startup spans now distinguish graph construction, auxiliary packing, pipeline
+lookup, reflection/layout creation, executable diagnostics, descriptor
+allocation/updates, alias planning/rebinding/release, dependency scheduling,
+and command emission. They identified about 2.1 s per graph of CPU reads from
+uncached attention auxiliary mappings; cached UMA allocations remove most of
+that cost.
+
+Final candidate-first pair on Arc 140T, context 1024, M=1/M=8, with the entire
+read-only model MAP_POPULATE'd in an isolated process before each capture:
+
+| Metric | Baseline | Candidate |
+| --- | ---: | ---: |
+| Startup wall | 20,815.797 ms | 7,991.196 ms |
+| NVFP4 expert preparation, including allocation/upload | 7,077.011 ms | 3,570.212 ms |
+| Q8 expert preparation, including allocation/upload | 5,354.119 ms | 1,832.090 ms |
+| Dense Q8 preparation, all parent scopes | 1,029.896 ms | 1,385.670 ms |
+| Record graph M=1 | 4,453.607 ms | 1,903.349 ms |
+| Record graph M=8 | 3,249.689 ms | 320.387 ms |
+| Driver memory allocations | 4,975 | 637 |
+| Process peak host RSS | 13,301,616,640 bytes | 913,354,752 bytes |
+
+These are individual observations, not a statistical timing claim. Priming is
+excluded from startup; driver caches are unchanged. Baseline priming took
+55.56 s, versus 0.30 s for the candidate, illustrating pressure-sensitive file
+residency. A prior baseline-first run expanded to 76.61 s under pressure; its
+parent-process priming also contaminated child RSS high-water marks. Keep that
+run as diagnostic evidence, not the accepted RSS comparison. The final harness
+uses a separate priming process to avoid that inheritance. The final pair and
+phase-to-node mappings are `build/startup-comparison-final/comparison.json`;
+the candidate diagram is also saved as `mermaid/startup.mmd`.
+
+The retained candidate spends 2,884.072 ms in device-local allocation and
+1,806.160 ms across GPU permutation/fence spans, with CPU copies overlapping
+some fence spans. Combined expert preparation is still 5.40 s including
+allocation and upload: the requested <1.5 s preparation target and 3–5 s total
+startup are not achieved. Dense preparation alone did not improve in this pair.
+Host RSS excludes unmapped device allocations and the OS file cache.
+
+Verification: Release configure/build and all 64 CTest gates pass in 44.79 s.
+`weight_repack_verify` compares every byte and emits paired checksums for all
+194 real-model MoE/dense Q8 tensors, covering 17,466,402,816 source bytes; all
+pass. Routine GPU tests cover direct writable import, read-only fallback,
+forced multichunk staging, Gate/Up and Down layouts, odd dense scale boundaries,
+padding/guards, invalid inputs, and pooled-buffer alignment/lifetime.
+
+```sh
+./build/weight_repack_verify /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  > build/startup-weight-parity.tsv
+bash scripts/compare_startup.sh \
+  --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  --baseline build/startup-baseline-bench --candidate build/megakernel_bench \
+  --output build/startup-comparison --order candidate-first
+```
+
+Build `gguf_prime` before using the shell comparison harness; it also requires
+`jq`. The preserved baseline executable was built from 3937e0e before these
+changes. No inference shader arithmetic changed. All work remains on master
+without a new commit. Raw model loading was separately measured without
+conversion: a 2.15 GB O_DIRECT read reached 2.1 GB/s, while full read-only
+MAP_POPULATE took 14.19 s initially and 0.136 s when cached; the latter remaps
+resident pages rather than copying all model bytes.
+
+A short instrumented QA200 inference screen uses the same 200-token chat prompt,
+one excluded warmup, and two samples per mode. Both revisions have identical
+workload and recorded graph identities, including pending decode token 74855.
+Baseline/candidate decode wall means are 87.916/89.000 ms; ordinary M=8 prefill
+means are 7,216.593/7,373.326 ms. These individual captures show about 1.2% and
+2.2% lower throughput for the candidate, respectively; two samples and the
+observed prefill variation do not establish a stable regression or improvement.
+There is no inference arithmetic or uvec2-load change in this work. The four
+Mermaid captures and stderr logs are in `build/startup-inference/`.
+
+Interactive generation, chat, and Mermaid/hotspot CLIs now show a loading bar
+on terminal stderr. It advances only after completed weight chunks and reaches
+100% only after successful model initialization, reserving 5% for final setup.
+The observer is absent for redirected stderr; output stays suitable for scripts.
+On an interrupted load the bar reports that loading stopped, never readiness.
+Progress state/formatting, nested observer restoration, saturation, failure
+cleanup, and nonterminal silence pass the standalone loading-progress gate.
+The final suite with loading progress and parallel staging passes all 66 gates
+in 45.39 s. A real pseudo-terminal smoke test reaches `100% Ready` and generates
+one token; its transcript is `build/loading-bar.typescript`.
+
+## Linux GGUF sequential readahead and parallel staging
+
+This follow-up supersedes the earlier unconditional source-PTE unmapping and
+8 GiB file-cache pressure threshold. GGUF mappings receive MADV_SEQUENTIAL
+immediately after mmap. The bounded ping-pong uploader requests MADV_WILLNEED
+for the next chunk before submitting the current GPU permutation. Prefetch
+ranges are page-aligned, bounded by the mapping, and checked for overflow.
+
+A persistent pthread pool copies chunks of at least 16 MiB across four workers
+by default; smaller chunks use one worker. Source/destination slices are
+disjoint and the main thread retires every pending copy even on GPU errors.
+Worker resource exhaustion degrades to fewer workers or synchronous copying.
+The pool's independent tests cover 1/4/8 workers, odd tails, guards, reuse,
+overlap rejection, and destruction with a copy pending.
+
+Both MADV_DONTNEED and POSIX_FADV_DONTNEED are now conditional on MemAvailable
+falling below 6 GiB. Unknown pressure telemetry preserves residency. Configure
+`ZERO_GGUF_COPY_THREADS=4..8` and `ZERO_GGUF_RECLAIM_GIB=6`; setting the latter
+to zero disables explicit reclamation. Retaining source mappings increases
+process RSS; unmapped device allocations remain outside that RSS measurement.
+
+Verification uses a file-scoped cache drop, never global drop_caches. mincore
+reports only 4,096 of 17,629,760,736 bytes resident before the cold run. The
+immediate repeat starts with 3,824,500,736 bytes resident (about 21.7%); it is
+not a fully warm-cache measurement. A third run explicitly primes the whole
+file in a separate process. Driver caches are unchanged throughout.
+
+| Observed cache state | Startup ms | NVFP4 staging self ms | Q8 expert staging self ms | Minor faults | Major faults | Peak host RSS bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| File-cache cold | 10,142.506 | 3,649.761 | 1,370.566 | 60,661 | 4,502 | 11,110,727,680 |
+| Immediate repeat | 10,695.680 | 3,664.283 | 1,331.031 | 60,012 | 4,395 | 10,084,888,576 |
+| Fully primed | 7,542.213 | 256.639 | 661.319 | 160,021 | 2,243 | 11,409,620,992 |
+
+The fully primed run is one observation versus the prior 7,991.196 ms capture,
+about 5.6% lower wall time. Aggregate staging self time changes from 1,909.210
+to 1,626.583 ms; source-reclaim spans change from 148.479 to 7.449 ms. Major
+fault events increase versus the prior primed capture, and the natural repeat
+does not improve. Do not claim zero I/O, a stable speedup, or preservation of
+the entire file cache on this 32 GB machine. Peak host RSS rises to 11.41 GB
+with the requested conditional-unmapping policy, still below the 18 GB limit.
+GPU/fence spans overlap worker activity; their faults are process-wide events,
+not exclusively GPU-originated faults.
+
+All 66 CTest gates pass, and the updated uploader again passes byte comparison
+and paired checksums for all 194 real-model tensors (17,466,402,816 source
+bytes). Raw evidence is `build/readahead-ctest.log`,
+`build/readahead-weight-parity.tsv`, and `build/startup-readahead-cache/`.
+The latest fully primed diagram is `mermaid/startup.mmd`; cold/repeat diagrams
+are `mermaid/startup-cold.mmd` and `mermaid/startup-repeat.mmd`.
+
+```sh
+bash scripts/compare_startup_cache.sh \
+  /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  build/startup-readahead-cache
+```
+
+The shell harness requires `jq` and the `gguf_prime` build target. It reports
+cache residency and aggregates phase call counts, self/inclusive time, and
+fault counts alongside wall time and peak host RSS. No Python is used in
+`./scripts/`.
+
+## Bounded pread staging, dense batches, and exact device slabs
+
+This follow-up supersedes mmap copying for production quantized weight uploads.
+A persistent reader performs checked sequential `pread` directly into the two
+128 MiB staging slots while the GPU consumes the other slot. Partial reads,
+EINTR, EOF, and I/O errors propagate through `Status`; pending reads retire
+before borrowed staging storage can be destroyed. The read-only GGUF mapping
+remains for metadata and CPU-readable auxiliary tensors.
+
+After each completed staged read, `POSIX_FADV_DONTNEED` releases the fully
+consumed file pages, retaining partial border pages. This is an advisory kernel
+cache operation; it does not discard the staging copy. An immediate repeat now
+starts with only 15,732,736 file bytes resident, so it is not a warm-cache run.
+The cache-residency test uses a synced file on the build filesystem, rather than
+`/tmp` (tmpfs on this host), and checks both read bytes and consumed-page
+residency. The older pressure-aware mmap reclamation remains for non-pread
+paths.
+
+Before allocation, the device arena queries each planned buffer's real Vulkan
+requirements and replays its first-fit placements. Every slab is trimmed to
+its final occupied aligned extent; required dedicated allocations bypass the
+pool. Alignment includes buffer binding requirements, storage-buffer offsets,
+and noncoherent atoms. Device and mapped graph arena scopes are independent.
+Nine weight backing allocations now total 17,263,355,904 bytes, down from
+19,327,352,832 bytes. Dense Q8 preparation coalesces 158 dispatches into 13
+submissions; all deferred outputs complete before graph builders can use them.
+
+Two successive startup captures on Arc 140T, context 1024, M=1/M=8, with a
+file-scoped cold-cache drop before the first capture and unchanged driver cache:
+
+| Metric | Prior pread/slab cold | Exact slabs + cache release cold | Immediate repeat |
+| --- | ---: | ---: | ---: |
+| Startup wall ms | 13,686.269 | 11,522.332 | 11,136.937 |
+| Peak host RSS bytes | 366,645,248 | 314,040,320 | 315,691,008 |
+| Weight slab allocation ms | 2,984.410 | 2,148.306 | 2,639.421 |
+| All GPU preparation/fence spans ms | — | 1,602.763 | 1,645.182 |
+| Longest GPU preparation/fence call ms | 1,146.3 | 17.726 | 17.650 |
+| Expert staging self ms | 5,243.579 | 6,119.381 | 5,092.359 |
+| Driver memory allocations | 499 | 499 | 499 |
+
+These are individual observations. The cold wall improves by 15.8% and the
+long GPU fence stall disappears. The 5–7 s startup target remains unmet:
+sequential disk staging still dominates, and staging self time includes waiting
+for the asynchronous reader. Host RSS excludes unmapped Vulkan allocations and
+kernel page cache; it is not a total physical-memory measurement. Cache-release
+hints deliberately prevent a fully resident immediate repeat.
+
+The complete 67-case CTest suite passes serially, with durable per-test logs in
+`build/startup-cache-slack-tests/`. Full visible-logit captures for ordinary M=8
+and expert M=64 prefill, each followed by two M=1 decode steps, match the
+preserved pread-change baseline byte-for-byte, including selected token IDs.
+Their SHA-256 values are respectively
+`ecdb1f85d7bfe0d3b84bc3eeb16fb26ff73e25e67cefbb52f4604cae320620f8`
+and `47b90a3d94421000d82e7b0e7c3a5e8dca147c47a6bb913d4bc14839cc22616d`.
+The earlier pread implementation also passed direct CPU/GPU byte comparison for
+all 194 real tensors; the slab/cache follow-up changes no packing arithmetic.
+
+An earlier full-suite attempt coincided with the reported laptop freeze/reboot;
+available prior-boot logs did not establish its cause. Both subsequent serial
+67-case suites completed without recurrence. This does not establish that the
+freeze's underlying cause was fixed.
+
+Raw startup captures, cache-residency snapshots, and logit comparison outputs
+are in `build/startup-cache-slack/`. The current cold diagram is
+`mermaid/startup.mmd` and `mermaid/startup-cold.mmd`; the immediate repeat is
+`mermaid/startup-repeat.mmd`. No inference shader arithmetic changed and no new
+Git commit was created.
+
+## Explicit cached GPU staging and noncoherent publication
+
+The two 128 MiB input slots now use a dedicated `StagingBuffer` allocator.
+It prefers HOST_VISIBLE | HOST_CACHED, choosing a coherent cached type first
+when available, then a cached noncoherent type, and finally HOST_VISIBLE |
+HOST_COHERENT as fallback. It does not require DEVICE_LOCAL or participate in
+graph/weight arenas. A noncoherent slot flushes its written range after the
+reader retires and word padding is initialized, before GPU submission. Dense
+batches flush the entire occupied staging prefix once before submission.
+The allocation is mapped in full so atom-rounded ranges can include allocation
+padding; flush alignment and the partial final allocation atom are checked.
+
+On this Arc 140T driver both the legacy allocator and the new staging policy
+select memory type 2, flags 15: DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT |
+HOST_CACHED. The previous staging mappings were already cached. Consequently
+this change does not establish a WC/copy_to_user fix or a startup speedup.
+No cache flush is needed on this coherent type. Noncoherent selection and range
+rounding are covered by synthetic tests; this device offers no cached
+noncoherent type for a hardware execution of that branch.
+
+The preserved pre-change executable and candidate each receive the same
+file-scoped cache drop (4,096 bytes resident), followed by an immediate candidate
+repeat. Driver caches remain unchanged. The repeat starts with 280,846,336
+file bytes resident, not the whole GGUF. Low process major-fault counts do not
+establish warm file-cache residency for `pread`, which can block on disk reads
+without faulting the source mapping into this process.
+
+| Metric (ms unless specified) | Earlier cold | Fresh legacy cold | Cached policy cold | Immediate repeat |
+| --- | ---: | ---: | ---: | ---: |
+| Startup wall | 11,522.332 | 10,586.373 | 11,729.118 | 10,720.730 |
+| NVFP4 staging self (old p40, new p41) | 4,294.900 | 3,740.040 | 3,856.775 | 3,565.969 |
+| Q8 expert staging self (old p51, new p52) | 1,824.481 | 1,168.039 | 1,773.446 | 1,103.041 |
+| First dense pread self (p19) | 574.057 | 562.440 | 567.119 | 541.515 |
+| Other dense pread self (old p30, new p31) | 182.741 | 185.073 | 180.288 | 176.095 |
+| Weight slab allocation | 2,148.306 | 2,353.149 | 2,601.570 | 2,557.720 |
+| Peak host RSS bytes | 314,040,320 | 316,108,800 | 315,674,624 | 314,376,192 |
+
+These are individual observations. Candidate cold wall time is 1.8% higher
+than the earlier 11.52 s trace and 10.8% higher than the fresh legacy capture;
+the requested performance improvement has not been demonstrated. Weight memory,
+499 allocations, 294 preparation dispatches and 149 submissions are unchanged.
+Expert staging self time includes asynchronous-reader waits, rather than a
+measurement of memcpy alone.
+
+Release configure/build and all 68 CTest cases pass serially. The staging test
+covers compatibility masks, cached/coherent fallback, flush bounds, atom tails,
+overflow, moves and device-backed allocation. Existing integer repack tests
+remain byte-exact. Full visible M=8 prefill logits followed by two M=1 decode
+steps and selected token IDs match the previous build byte-for-byte; the output
+SHA-256 remains
+`ecdb1f85d7bfe0d3b84bc3eeb16fb26ff73e25e67cefbb52f4604cae320620f8`.
+
+Evidence: `build/startup-cached-staging-focused.log`,
+`build/startup-cached-staging-tests/`, and `build/startup-cached-staging/`.
+The new cold diagram is `mermaid/startup.mmd` and `mermaid/startup-cold.mmd`;
+the repeat is `mermaid/startup-repeat.mmd`. No inference shader arithmetic
+changed and no new Git commit was created.

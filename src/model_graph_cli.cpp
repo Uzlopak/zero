@@ -2,15 +2,18 @@
 #include "model_runner.hpp"
 #include "model_weights.hpp"
 #include "model_graph_options.hpp"
+#include "loading_progress.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <unistd.h>
 
 namespace zero {
 namespace {
 Result<int> run_impl(int argc, char** argv) {
   ZERO_ASSIGN(options,parse_model_graph_options(argc,argv));
+  LoadingBar loading(std::cerr,isatty(STDERR_FILENO));
   const auto& model = options.model; const auto& destination = options.destination;
   namespace fs = std::filesystem;
   std::error_code error;

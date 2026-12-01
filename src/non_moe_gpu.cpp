@@ -1,5 +1,6 @@
 #include "non_moe_gpu.hpp"
 #include "kernel_alias.hpp"
+#include "startup_trace.hpp"
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -115,6 +116,7 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
                       std::array<uint32_t, 3> grid, std::initializer_list<KernelBinding> bindings,
                       uint64_t modeled_bytes, const Buffer* indirect, VkDeviceSize indirect_offset,
                       DispatchTensorShape tensor_shape) {
+  StartupScope startup("Register graph dispatch");
   if (!command_pool_ || !descriptors_ || !queries_) return failure("uninitialized kernel batch");
   if (recorded_[0] || recorded_[1] || recorded_[2] || dispatches_.size() == capacity_)
     return failure("Kernel batch is sealed or full");
@@ -139,6 +141,7 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
   // Fused graph kernels append bindings 12..15; the existing tensor ABI stays
   // at bindings 0..11. Standalone Step 1 pipelines retain their 12-entry layout.
   spec.storage_bindings = kGraphBindings;
+  StartupScope lookup("Pipeline cache and layout lookup");
   const auto found = std::ranges::find_if(programs_, [&](const auto& entry) {
     return entry->shader == shader && spec_key(entry->spec) == spec_key(spec);
   });
@@ -158,11 +161,15 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
     programs_.push_back(std::move(program));
   }
   const auto& program = *selected;
+  lookup.finish();
+  StartupScope descriptor_allocation("Allocate descriptor sets");
   const auto layout = program.pipeline.descriptor_set_layout();
   const VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                        nullptr, descriptors_, 1, &layout};
   VkDescriptorSet set{};
   ZERO_CHECK(check(vkAllocateDescriptorSets(ctx_.device(), &ai, &set), "vkAllocateDescriptorSets"));
+  descriptor_allocation.finish();
+  StartupScope descriptor_writes("Build and update descriptors and dispatch metadata");
   std::array<VkDescriptorBufferInfo, kGraphBindings> buffers{};
   std::array<VkWriteDescriptorSet, kGraphBindings> writes{};
   // One shader module can retain descriptors for other specialization modes.
@@ -210,6 +217,7 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
 }
 
 Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer* const> transient) {
+  StartupScope startup("Resolve transient buffer aliases");
   if (recorded_[0] || recorded_[1] || recorded_[2]) return failure("Kernel batch is sealed");
   const auto id_of = [&](VkBuffer handle) {
     const auto found = graph_buffers_.find(handle);
@@ -230,7 +238,10 @@ Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer*
   std::vector<std::vector<AliasUse>> uses(dispatches_.size());
   for (size_t i = 0; i < dispatches_.size(); ++i)
     for (const auto& [handle, writes] : dispatches_[i].uses) uses[i].push_back({id_of(handle), writes});
+  StartupScope planning("Plan transient lifetimes");
   const auto plan = plan_aliases(uses, candidates);
+  planning.finish();
+  StartupScope rebinding("Rebind aliased descriptors");
   const auto owner = [&](uint32_t id) {
     const auto found = plan.find(id);
     return found == plan.end() ? id : found->second;
@@ -252,6 +263,8 @@ Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer*
       if (const auto shared = owner(id); shared != id) handle = handles.find(shared)->second;
     }
   }
+  rebinding.finish();
+  StartupScope release("Release aliased buffer owners");
   AliasSummary summary{plan.size(), 0};
   for (const auto& [id, shared] : plan) summary.slots += id == shared;
   // No command buffer has been recorded yet. Every descriptor and dependency
@@ -270,6 +283,7 @@ Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer*
 }
 
 Status KernelBatch::record(uint32_t command_index, size_t count) {
+  StartupScope startup("Record Vulkan command buffer");
   if (!count || count > dispatches_.size()) return failure("invalid kernel batch range");
   if (command_index >= commands_.size()) return failure("invalid command buffer index");
   if (!commands_[command_index] || !queries_) return failure("uninitialized kernel batch");
@@ -306,6 +320,7 @@ Status KernelBatch::record(uint32_t command_index, size_t count) {
   std::vector<uint32_t> order(count);
   std::iota(order.begin(), order.end(), 0);
   {
+    StartupScope scheduling("Resolve dependency depths and dispatch schedule");
     // Profiling must replay the same schedule and barriers as normal execution;
     // only timestamp commands differ. Preserve the ID map for query readback.
     // Group all independent work at each dependency depth. A write waits for
@@ -328,6 +343,7 @@ Status KernelBatch::record(uint32_t command_index, size_t count) {
     std::ranges::stable_sort(order, {}, [&](uint32_t i) { return depths[i]; });
   }
   replay_orders_[command_index] = order;
+  StartupScope emission("Emit dispatch commands and dependency barriers");
   std::unordered_set<VkBuffer> pending_reads, pending_writes;
   bool pending_argument_reads = false, pending_argument_writes = false;
   size_t barriers = 0;
