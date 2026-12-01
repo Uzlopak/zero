@@ -20,9 +20,9 @@ if [[ ${1:-} == --phase-split || ${1:-} == --gate-up || ${1:-} == --down || ${1:
     shader=$(realpath -- "$1")
     arm=$(dirname -- "$(dirname -- "$shader")")
     if [[ "$shader" == "$arm/build/moe_gate_up.spv" ]]; then
-      (cd -- "$arm" && ./build/megakernel_bench --bench-active --xmx --gguf "$model" --layer "$layer")
+      (cd -- "$arm" && ./build/zero --bench-active --xmx --gguf "$model" --layer "$layer")
     elif [[ "$mode" == --phase-split && "$shader" == "$arm/build/moe_xmx_megakernel.spv" ]]; then
-      (cd -- "$arm" && ./build/megakernel_bench --bench-active --xmx --gguf "$model" --layer "$layer" --grid-workgroups 24)
+      (cd -- "$arm" && ./build/zero --bench-active --xmx --gguf "$model" --layer "$layer" --grid-workgroups 24)
     else
       return 1
     fi
@@ -72,12 +72,12 @@ if [[ ${1:-} == --xmx ]]; then
   printf 'XMX comparison logs: %s\n' "$logs" >&2
   run_layer() {
     local spv=$1
-    local bin="$repo/build/megakernel_bench"
+    local bin="$repo/build/zero"
     local arm
     arm=$(dirname -- "$(dirname -- "$spv")")
     [[ "$spv" == "$arm/build/moe_xmx_megakernel.spv" && -f "$spv" ]] || return 1
-    if [[ -x "$arm/build/megakernel_bench" ]]; then
-      bin="$arm/build/megakernel_bench"
+    if [[ -x "$arm/build/zero" ]]; then
+      bin="$arm/build/zero"
     fi
     (cd -- "$arm" && "$bin" --bench-active --xmx --gguf "$model" --layer "$layer" --grid-workgroups 24)
   }
@@ -127,7 +127,7 @@ if [[ -z "$max_abs_err" ]] || ! awk -v e="$max_abs_err" 'BEGIN { exit !(e < 1e-2
 fi
 
 set +e
-bench_output=$(./build/megakernel_bench --bench-active)
+bench_output=$(./build/zero --bench-active)
 bench_rc=$?
 set -e
 printf '%s\n' "$bench_output" >&2

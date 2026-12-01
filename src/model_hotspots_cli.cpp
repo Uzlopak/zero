@@ -30,7 +30,7 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--profile-hotspots") continue;
     auto* value = flag == "--gguf" ? &gguf : flag == "--prompt" ? &prompt : flag == "--steps" ? &steps : nullptr;
     if (!value || value->has_value() || i == argc - 1)
-      return failure("usage: megakernel_bench --profile-hotspots --gguf FILE [--prompt TEXT] [--steps N]");
+      return failure("usage: zero --profile-hotspots --gguf FILE [--prompt TEXT] [--steps N]");
     *value = argv[++i];
   }
   if (!gguf || gguf->empty()) return failure("--profile-hotspots requires --gguf FILE");

@@ -1,8 +1,14 @@
 # zero-bench inference throughput
 
-Build with `cmake -S . -B build` and `cmake --build build --parallel`, then run
-`./build/zero-bench --help`. Run commands from the repository root: the
-production runner loads shaders from `build/`.
+Build the engine (`zero`), benchmark (`zero-bench`) and shaders with
+`./scripts/build.sh`, then run `./build/zero-bench --help`. The script defaults
+to Release and accepts CMake definitions, such as `-DCMAKE_BUILD_TYPE=Debug`.
+Set `CMAKE_BUILD_PARALLEL_LEVEL=4` to limit build jobs. It can be invoked from
+any directory and reuses the repository's `build/` and cached toolchain paths;
+on first configure it also checks `$ZERO_VULKAN_DEPS` (default:
+`~/opt/vulkan-build-deps`) for local Vulkan tools and headers. Run the resulting
+executables from the repository root: the production runner loads shaders
+from `build/`.
 
 ```sh
 # pp512 only

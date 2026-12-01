@@ -135,7 +135,7 @@ Result<int> run_impl(int argc, char** argv) {
     if (mode == "--bench-non-moe") {
       if ((argc != 4 && argc != 6) || std::string_view(argv[2]) != "--gguf" ||
           (argc == 6 && std::string_view(argv[4]) != "--layer"))
-        return failure("usage: megakernel_bench --bench-non-moe --gguf FILE [--layer N]");
+        return failure("usage: zero --bench-non-moe --gguf FILE [--layer N]");
       if (argc == 6) {
         const std::string_view n = argv[5];
         if (n != "0" && n != "1" && n != "6" && n != "17")
@@ -147,7 +147,7 @@ Result<int> run_impl(int argc, char** argv) {
     }
     if (mode == "--inspect-model") {
       if (argc != 4 || std::string_view(argv[2]) != "--gguf")
-        return failure("usage: megakernel_bench --inspect-model --gguf FILE");
+        return failure("usage: zero --inspect-model --gguf FILE");
       ZERO_CHECK(zero::inspect_gguf(argv[3], true));
       return 0;
     }
@@ -184,11 +184,11 @@ Result<int> run_impl(int argc, char** argv) {
       else return failure("unknown or incomplete option: " + arg);
     }
     if (mode != "--bench-active" && mode != "--bench-suite")
-      return failure("usage: megakernel_bench --bench-active|--bench-suite "
+      return failure("usage: zero --bench-active|--bench-suite "
                                   "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] "
                                   "[--grid-workgroups N] [--batch 4|6|8] [--warm-l2]]\n"
-                                  "       megakernel_bench --inspect-model|--bench-non-moe --gguf FILE\n"
-                                  "       megakernel_bench --gguf FILE --dump-mermaid PATH.mmd [--mermaid-profile decode|prefill --prompt TEXT --mermaid-samples N] [--expert-prefill]");
+                                  "       zero --inspect-model|--bench-non-moe --gguf FILE\n"
+                                  "       zero --gguf FILE --dump-mermaid PATH.mmd [--mermaid-profile decode|prefill --prompt TEXT --mermaid-samples N] [--expert-prefill]");
     if (xmx && gguf_path.empty())
       return failure(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
                                                   : "--xmx requires --gguf FILE");

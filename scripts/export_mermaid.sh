@@ -58,11 +58,11 @@ if [[ ! -f $repo/build/CMakeCache.txt ]]; then
   [[ -e $loader ]] && configure+=("-DVulkan_LIBRARY=$loader")
 fi
 cmake "${configure[@]}"
-cmake --build "$repo/build" --parallel --target megakernel_bench
+cmake --build "$repo/build" --parallel --target zero
 
 # Shader paths are relative to the repository root. The binary also prints the
 # graph to stdout, which the file already holds.
-(cd -- "$repo" && ./build/megakernel_bench --gguf "$model" --dump-mermaid "$output" "${capture[@]}" > /dev/null)
+(cd -- "$repo" && ./build/zero --gguf "$model" --dump-mermaid "$output" "${capture[@]}" > /dev/null)
 
 if [[ $profile_mode == startup ]]; then
   grep -m1 -o 'startup_wall_ms=[0-9.]*' "$output"

@@ -47,7 +47,7 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
     *value = argv[++i];
   }
   if (!chat || !file || file->empty())
-    return failure("usage: megakernel_bench --chat --gguf FILE [--system TEXT] [--temp T] "
+    return failure("usage: zero --chat --gguf FILE [--system TEXT] [--temp T] "
                    "[--top-p P] [--seed N] [--max-tokens N] [--prefill-batch N] [--no-prefill-fallback] "
                    "[--no-speculative | --ngram-draft | --mtp FILE [--mtp-drafts K]]");
   if (speculator && speculator->empty()) return failure("--mtp needs a SafeTensors file");

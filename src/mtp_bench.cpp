@@ -33,7 +33,7 @@ Result<Options> parse(int argc, char** argv) {
     auto* value = flag == "--gguf" ? &gguf : flag == "--mtp" ? &mtp :
                   flag == "--prompt" ? &prompt : flag == "--rounds" ? &rounds : nullptr;
     if (!value || value->has_value() || i == argc - 1)
-      return failure("usage: megakernel_bench --bench-mtp --gguf FILE --mtp FILE [--prompt TEXT] [--rounds N]");
+      return failure("usage: zero --bench-mtp --gguf FILE --mtp FILE [--prompt TEXT] [--rounds N]");
     *value = argv[++i];
   }
   if (!gguf || gguf->empty() || !mtp || mtp->empty()) return failure("--bench-mtp requires --gguf and --mtp");

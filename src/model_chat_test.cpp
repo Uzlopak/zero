@@ -11,7 +11,7 @@ namespace {
 void check(bool passed, std::string_view description) { test_require(passed, description); }
 
 Result<ChatOptions> parse(std::vector<const char*> arguments) {
-  arguments.insert(arguments.begin(), "megakernel_bench");
+  arguments.insert(arguments.begin(), "zero");
   return parse_chat_options(int(arguments.size()), arguments.data());
 }
 

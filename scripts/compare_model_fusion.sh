@@ -45,7 +45,7 @@ metric() {
 }
 run_arm() {
   local label=$1 arm=$2 binary
-  binary=$arm/build/megakernel_bench
+  binary=$arm/build/zero
   [[ -x $binary ]] || fail "missing $label executable"
   local -a command=("$binary" --gguf "$model" --prompt "$prompt" --max-tokens "$max_tokens"
                     --trace-token-ids)

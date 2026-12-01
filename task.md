@@ -114,8 +114,8 @@ Require all four fast gates to pass before accepting a benchmark or shader chang
 #### Test and benchmark commands
 
 - **`engine_tests`** uses small fixed fixtures. Target **under 250 ms** for total process wall-clock time on a warm ANV shader cache, including startup and pipeline creation. When characterizing startup, report cold-cache process time separately. Report gate execution time excluding pipeline compilation. CTest pass/fail follows the four gates, and runtimes are diagnostic. [Mesa shader cache configuration](https://docs.mesa3d.org/envvars.html#mesa-shader-cache-dir)
-- **`megakernel_bench --bench-active`** measures only the real-weight `M = 4` DSpark acceptance case. After the untimed grid preflight, use **5 warmups and 30 timed runs** with L2 eviction. Print median layer latency and the bandwidth metrics above. Fail on a numerical error, when grid fallback produces no valid timing series, or when the median meets or exceeds **0.65 ms** or a tighter configured budget. Target wall-clock runtime is **under 200 ms**.
-- **`megakernel_bench --bench-suite`** runs only on explicit request. Use the same untimed grid preflight per specialization and measure the full `M = 1`, `4`, and `8` matrix across the configured shapes with **20 warmups and 100 timed runs per case**. Report the full latency and bandwidth table and apply the same `M = 4` acceptance limit. The standalone 100-dispatch `engine_tests` command can be used to reproduce the `M = 4` two-workgroup preflight.
+- **`zero --bench-active`** measures only the real-weight `M = 4` DSpark acceptance case. After the untimed grid preflight, use **5 warmups and 30 timed runs** with L2 eviction. Print median layer latency and the bandwidth metrics above. Fail on a numerical error, when grid fallback produces no valid timing series, or when the median meets or exceeds **0.65 ms** or a tighter configured budget. Target wall-clock runtime is **under 200 ms**.
+- **`zero --bench-suite`** runs only on explicit request. Use the same untimed grid preflight per specialization and measure the full `M = 1`, `4`, and `8` matrix across the configured shapes with **20 warmups and 100 timed runs per case**. Report the full latency and bandwidth table and apply the same `M = 4` acceptance limit. The standalone 100-dispatch `engine_tests` command can be used to reproduce the `M = 4` two-workgroup preflight.
 
 In both benchmark modes, use a cache-eviction buffer larger than 16 MiB before each timed dispatch, outside the timestamp interval. Time only the single layer dispatch with `VK_QUERY_TYPE_TIMESTAMP` and `timestampPeriod`. Include `grid_workgroups` and `U` in every benchmark row. Report total wall-clock runtime and grid preflight time separately from the Vulkan timestamp measurements.
 
@@ -123,7 +123,7 @@ For the first Step 1 acceptance run, `--bench-active` selects a qualified grid u
 
 ### Step 1 deliverables
 
-Deliver the Megakernel and FP32 CPU reference, the two Linux executables `megakernel_bench` and `engine_tests`, and the CMake build. Check each supported batch size against the FP32 layer reference before timing it.
+Deliver the Megakernel and FP32 CPU reference, the two Linux executables `zero` and `engine_tests`, and the CMake build. Check each supported batch size against the FP32 layer reference before timing it.
 
 #### Modular repository layout with colocated tests
 
@@ -151,7 +151,7 @@ Deliver the Megakernel and FP32 CPU reference, the two Linux executables `megake
    | Q4_K codec and CPU reference | `src/q4k_codec.cpp`, `src/q4k_codec_test.cpp`, `src/moe_reference.cpp`, `src/moe_reference_test.cpp` |
    | GLSL decoder and Megakernel | `shaders/q4k_dequant.glsl`, `shaders/moe_megakernel.comp` |
 
-3. **Integrate and verify.** The orchestrator owns `src/moe_megakernel_test.cpp` and `src/bench_main.cpp`. After integration, run the [build and test commands](AGENTS.md#build-and-tests), followed by `./build/megakernel_bench --bench-active`. Resolve build, SPIR-V, and correctness failures. Report the four gate results and the active benchmark row against the 0.65 ms target.
+3. **Integrate and verify.** The orchestrator owns `src/moe_megakernel_test.cpp` and `src/bench_main.cpp`. After integration, run the [build and test commands](AGENTS.md#build-and-tests), followed by `./build/zero --bench-active`. Resolve build, SPIR-V, and correctness failures. Report the four gate results and the active benchmark row against the 0.65 ms target.
 
 4. **Git checkpoints.** Prepare the repository before Phase 1 and follow the [Git checkpoint rules](AGENTS.md#git-checkpoints).
 
@@ -222,7 +222,7 @@ for the layer.
 
 ## Step 11 — Full eight-token FP16 XMX tiles
 
-Benchmark Inkling Layers 0 and 6 with `megakernel_bench --bench-suite --xmx --gguf MODEL`.
+Benchmark Inkling Layers 0 and 6 with `zero --bench-suite --xmx --gguf MODEL`.
 For a single batch size use `--bench-active --xmx --gguf MODEL` with
 `--batch 4` or `--batch 8`.
 Both batches use the same deterministic activation sequence. Report the layer
@@ -232,7 +232,7 @@ in the real-model harness.
 
 ## Shared-expert NVFP4 bandwidth benchmark
 
-`megakernel_bench --bench-suite --xmx --gguf MODEL` includes spread and
+`zero --bench-suite --xmx --gguf MODEL` includes spread and
 shared-expert M=4 rows for Inkling Layers 0 and 6. The shared fixture uses
 correlated synthetic activations with the real router and expects 14 distinct
 experts on each layer. The original spread fixture and M=8 rows remain in the
@@ -250,7 +250,7 @@ capacity and are still streamed.
 
 ## Step 15B — Inkling non-MoE compute kernels
 
-Use the tensor inventory from `megakernel_bench --inspect-model --gguf MODEL`.
+Use the tensor inventory from `zero --inspect-model --gguf MODEL`.
 The selected Inkling checkpoint stores embeddings and the LM head as Q8_0
 `[2304, 201024]`. The Q/K/V/O, attention gate, and relative projections are
 Q8_0. The per-head sink and full-attention dynamic K/V convolution taps use
@@ -264,7 +264,7 @@ attention and dynamic K/V taps. None of these selected tensors use Q4_K or Q6_K.
   projections, rank gates, recurrent ShortConv, and NoPE GQA with relative bias,
   per-query sinks, and circular KV state. Require finite results with
   `max_abs_err < 1e-2`, SIMD16, at most 64 live registers, and zero spills/fills.
-- `megakernel_bench --bench-non-moe --gguf MODEL` benchmarks Layers 0 and 6,
+- `zero --bench-non-moe --gguf MODEL` benchmarks Layers 0 and 6,
   the embedding lookup, and all 201,024 LM head rows. Use `--layer 17` to verify
   the full-attention path with dynamic K/V taps. These runs use real weights
   with deterministic activations, KV history and previous-pass state. The
@@ -277,7 +277,7 @@ attention and dynamic K/V taps. None of these selected tensors use Q4_K or Q6_K.
 
 ## Step 15C — Non-MoE bottleneck audit
 
-Measure Layer 0 and Layer 6 with `megakernel_bench --bench-non-moe --gguf
+Measure Layer 0 and Layer 6 with `zero --bench-non-moe --gguf
 MODEL --layer N`. The benchmark measures the normal dependency-ordered graph
 with two GPU timestamps, then captures a separate per-dispatch series. The
 profiled gap is computed within each submission before taking the median.
@@ -314,7 +314,7 @@ sampling, and UTF-8 streaming.
 Run the live GPU benchmark with:
 
 ```sh
-./build/megakernel_bench --gguf MODEL \
+./build/zero --gguf MODEL \
   --prompt "Erkläre in drei kurzen Sätzen, wie ein Mixture-of-Experts Sprachmodell funktioniert." \
   --max-tokens 64
 ```
@@ -512,17 +512,17 @@ monotonic and that the sum of dispatch intervals fits inside the enclosing
 GPU pass timestamp. Profile both German workloads with:
 
 ```sh
-./build/megakernel_bench --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+./build/zero --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   --prompt "$(cat build/step19/short-de.txt)" --max-tokens 97 \
   --ngram-draft --draft-tokens 3 --profile-e2e
-./build/megakernel_bench --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+./build/zero --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   --prompt "$(cat build/step19/qa-de.txt)" --max-tokens 200 \
   --ngram-draft --draft-tokens 3 --profile-e2e
 ```
 
 ## Recorded Vulkan graph diagnostics
 
-`megakernel_bench --gguf FILE --dump-mermaid build/pipeline_graph.mmd` builds
+`zero --gguf FILE --dump-mermaid build/pipeline_graph.mmd` builds
 the ordinary M=1 decode command buffer and exports its actual dispatch order,
 grids, ANV register counts, and `vkCmdPipelineBarrier2` masks. It writes the
 same Mermaid source to stdout and the requested file, without submitting GPU
@@ -2021,7 +2021,7 @@ padding/guards, invalid inputs, and pooled-buffer alignment/lifetime.
   > build/startup-weight-parity.tsv
 bash scripts/compare_startup.sh \
   --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
-  --baseline build/startup-baseline-bench --candidate build/megakernel_bench \
+  --baseline build/startup-baseline-bench --candidate build/zero \
   --output build/startup-comparison --order candidate-first
 ```
 
@@ -2356,7 +2356,7 @@ selection cannot be combined with DSpark MTP, whose existing prefill path is
 unchanged. For example:
 
 ```sh
-./build/megakernel_bench --chat \
+./build/zero --chat \
   --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   --prefill-batch 256
 ```

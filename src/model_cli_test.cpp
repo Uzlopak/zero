@@ -219,7 +219,7 @@ void test_kernel_totals() {
 // Option errors exit 2 before any model file is opened.
 void test_speculator_options() {
   const auto run = [](std::vector<std::string> arguments) {
-    arguments.insert(arguments.begin(), "megakernel_bench");
+    arguments.insert(arguments.begin(), "zero");
     std::vector<char*> argv;
     for (auto& argument : arguments) argv.push_back(argument.data());
     return run_model_cli(int(argv.size()), argv.data());
