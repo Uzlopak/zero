@@ -29,6 +29,9 @@ void test_options() {
   check(all.system == "Antworte kurz." && all.temperature == 0 && all.top_p == 1 &&
         all.seed == 4294967295u && all.max_tokens == 12, "chat flags");
   check(!defaults.mtp && !all.mtp && !defaults.ngram && !all.ngram, "chat decodes one token by default");
+  check(defaults.prefill_fallback &&
+      !test_value(parse({"--chat","--gguf","m","--no-prefill-fallback"})).prefill_fallback,
+      "chat does not expose strict prefill selection");
   check(!test_value(parse({"--chat", "--gguf", "m", "--no-speculative"})).ngram, "explicit plain chat");
   check(test_value(parse({"--chat", "--gguf", "m", "--ngram-draft"})).ngram, "opt-in n-gram chat");
   const auto drafted = test_value(parse({"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "3"}));
@@ -37,6 +40,7 @@ void test_options() {
   check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w.safetensors"})).mtp == "w.safetensors",
         "chat speculator path");
   const std::vector<std::vector<const char*>> invalid{
+      {"--chat","--gguf","m","--no-prefill-fallback","--no-prefill-fallback"},
       {"--chat","--gguf","m","--prefill-batch"},
       {"--chat","--gguf","m","--prefill-batch","0"},
       {"--chat","--gguf","m","--prefill-batch","127"},

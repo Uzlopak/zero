@@ -98,6 +98,7 @@ struct ModelRunner::Impl {
   bool profile_enabled = false;
   ModelProfile profile_data;
   uint32_t past = 0, max_positions;
+  std::vector<uint32_t> target_history, draft_history;
   uint32_t draft_past = 0, draft_rewind_floor = 0, logit_stride = 0;
   std::optional<uint32_t> target_rewind_floor;
   std::optional<Error> execution_error;
@@ -562,6 +563,8 @@ Result<std::span<const float>> ModelRunner::Impl::advance(Graph& graph, std::spa
     context_rows = s.count;
   }
   position += s.count;
+  auto& history=graph.draft?draft_history:target_history;
+  history.insert(history.end(),tokens.begin(),tokens.end());
   if (graph.draft && position > INKLING_PREFILL_BATCH)
     draft_rewind_floor = std::max(draft_rewind_floor, position - INKLING_PREFILL_BATCH);
   if (!need_logits) return {};
@@ -594,6 +597,7 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
   routed -= uint64_t(past - position) * config.top * states.size();
   target_greedy_row = target_greedy_row && target_rewind_floor ? position - *target_rewind_floor : 0u;
   past = position;
+  target_history.resize(position);
   target_rewind_floor.reset();
 }
 
@@ -642,28 +646,46 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
   impl->prefill_width=prefill_width;
   ZERO_CHECK(impl->initialize(speculation,verification_width,draft_routing));
   LoadingProgress::ready();
-  return ModelRunner(std::move(impl));
+  ModelRunner runner(std::move(impl));
+  if (expert_prefill && speculation!=Speculation::mtp) {
+    runner.recreate_=[&file,max_positions,speculation,verification_width,draft_routing,greedy_vocab,
+        expert_prefill,sampling,mtp_drafts](uint32_t width)->Result<std::unique_ptr<Impl>> {
+      ZERO_ASSIGN(rebuilt,ModelRunner::create(file,max_positions,speculation,verification_width,
+          draft_routing,greedy_vocab,expert_prefill,sampling,nullptr,mtp_drafts,width));
+      return std::move(rebuilt.impl_);
+    };
+  }
+  return runner;
 }
 ModelRunner::ModelRunner(std::unique_ptr<Impl> impl):impl_(std::move(impl)) {}
 ModelRunner::~ModelRunner() = default;
 ModelRunner::ModelRunner(ModelRunner&&) noexcept=default;
 ModelRunner& ModelRunner::operator=(ModelRunner&&) noexcept=default;
+Status ModelRunner::ready() const {
+  if (recovery_error_) return std::unexpected(*recovery_error_);
+  if (!impl_) return failure("model runner has no Vulkan context",ErrorCode::internal);
+  return {};
+}
 Result<const DispatchGraph*> ModelRunner::recorded_graph() const {
+  ZERO_CHECK(ready());
   return impl_->decode->batch.recorded_graph();
 }
 
 Result<const DispatchGraph*> ModelRunner::prefill_graph() const {
+  ZERO_CHECK(ready());
   if (!impl_->prompt) return failure("Prefill graph was not requested");
   return impl_->prompt->batch.recorded_graph();
 }
 
 Result<const DispatchGraph*> ModelRunner::verification_graph() const {
+  ZERO_CHECK(ready());
   const auto* graph = impl_->verifier();
   if (!graph) return failure("Verification graph was not requested");
   return graph->batch.recorded_graph();
 }
 ModelExpertUse ModelRunner::last_expert_use() const {
   ModelExpertUse use;
+  if (!impl_) return use;
   if (!impl_->submitted) return use;
   std::vector<uint32_t> selected;
   for (const auto& scratch : impl_->submitted->scratch) {
@@ -685,6 +707,7 @@ ModelExpertUse ModelRunner::last_expert_use() const {
 }
 
 Result<std::string> ModelRunner::mermaid(const AnalyticsOptions* options) const {
+  ZERO_CHECK(ready());
   ZERO_ASSIGN(view,recorded_graph());
   const auto& graph=*view;
   std::vector<uint32_t> details;
@@ -703,21 +726,74 @@ Result<std::string> ModelRunner::mermaid(const AnalyticsOptions* options) const 
   return result;
 }
 std::string ModelRunner::device_description() const {
+  if (!impl_) return {};
   const auto p = impl_->context.properties();
   return std::string(p.deviceName)+" vendorID="+std::to_string(p.vendorID)+" deviceID="+std::to_string(p.deviceID)+
       " driverVersion="+std::to_string(p.driverVersion)+" apiVersion="+std::to_string(p.apiVersion);
 }
 Result<std::span<const float>> ModelRunner::forward(uint32_t token, bool logits) {
+  ZERO_CHECK(ready());
   const std::span<const uint32_t> ids(&token,1);
   ZERO_CHECK(impl_->validate(ids,impl_->past));
   impl_->target_rewind_floor.reset();
   return impl_->advance(*impl_->decode,ids,logits);
 }
 Result<std::span<const float>> ModelRunner::prefill(std::span<const uint32_t> tokens, bool logits) {
-  return impl_->prefill(tokens,logits);
+  ZERO_CHECK(ready());
+  if (!fallback_enabled_ || !recreate_) return impl_->prefill(tokens,logits);
+  // Snapshot before the first chunk: successful chunks preceding a loss must
+  // also be replayed, since rolling rings cannot be restored by a cursor alone.
+  ZERO_CHECK(impl_->validate(tokens,impl_->past));
+  const std::vector<uint32_t> requested(tokens.begin(),tokens.end());
+  const auto target=impl_->target_history,draft=impl_->draft_history;
+  const auto rng=impl_->sample_rng;
+  const auto callback=impl_->submit_callback;
+  const bool profiling=impl_->profile_enabled;
+  auto result=impl_->prefill(requested,logits);
+  while (!result) {
+    const uint32_t previous=impl_->prefill_width;
+    const auto next=prefill_retry_batch(result.error(),previous);
+    if (!next) return result;
+    if (fallback_notice_) {
+      auto notice=fallback_notice_(previous,*next);
+      if (!notice) {
+        if (notice.error().code==ErrorCode::invalid_argument) notice.error().code=ErrorCode::internal;
+        return std::unexpected(std::move(notice.error()));
+      }
+    }
+    const auto original=result.error();
+    // Drop every failed device resource before allocating replacement weights.
+    impl_.reset();
+    auto rebuilt=recreate_(*next);
+    if (!rebuilt) {
+      recovery_error_=rebuilt.error();
+      if (recovery_error_->code==ErrorCode::invalid_argument) recovery_error_->code=ErrorCode::internal;
+      recovery_error_->message=original.message+"; recreating with prefill batch "+
+          std::to_string(*next)+" failed: "+recovery_error_->message;
+      return std::unexpected(*recovery_error_);
+    }
+    impl_=*std::move(rebuilt);
+    impl_->submit_callback=callback;
+    Status replay{};
+    if (!draft.empty()) replay=draft_prefill(draft);
+    if (replay && !target.empty()) {
+      auto prefix=impl_->prefill(target,false);
+      if (!prefix) replay=std::unexpected(prefix.error());
+    }
+    impl_->sample_rng=rng;
+    impl_->profile_enabled=profiling;
+    if (!replay) result=std::unexpected(replay.error());
+    else result=impl_->prefill(requested,logits);
+  }
+  return result;
 }
+void ModelRunner::allow_prefill_fallback(bool enabled,PrefillFallbackNotice notice) {
+  fallback_enabled_=enabled; fallback_notice_=std::move(notice);
+}
+uint32_t ModelRunner::prefill_batch() const { return impl_?impl_->prefill_width:0; }
 
 Status ModelRunner::warmup(uint32_t token) {
+  ZERO_CHECK(ready());
   if (impl_->past || impl_->draft_past) return failure("Warmup requires an empty sequence");
   const std::span<const uint32_t> ids(&token,1);
   ZERO_CHECK(impl_->validate(ids,0));
@@ -731,6 +807,7 @@ Status ModelRunner::warmup(uint32_t token) {
 }
 
 Status ModelRunner::draft_prefill(std::span<const uint32_t> tokens) {
+  ZERO_CHECK(ready());
   if (!impl_->draft_prompt) return failure("Draft graph was not requested");
   ZERO_CHECK(impl_->validate(tokens,impl_->draft_past));
   while (!tokens.empty()) {
@@ -742,6 +819,7 @@ Status ModelRunner::draft_prefill(std::span<const uint32_t> tokens) {
 }
 
 Result<std::span<const float>> ModelRunner::draft_forward(uint32_t token, bool logits) {
+  ZERO_CHECK(ready());
   if (!impl_->draft_decode) return failure("Draft graph was not requested");
   const std::span<const uint32_t> ids(&token,1);
   ZERO_CHECK(impl_->validate(ids,impl_->draft_past));
@@ -749,6 +827,7 @@ Result<std::span<const float>> ModelRunner::draft_forward(uint32_t token, bool l
 }
 
 Result<std::span<const float>> ModelRunner::verify(std::span<const uint32_t> tokens) {
+  ZERO_CHECK(ready());
   auto* graph = impl_->verifier();
   if (!graph) return failure("Verification graph was not requested");
   if (tokens.size()>graph->width) return failure("Verification batch exceeds the recorded width");
@@ -760,6 +839,7 @@ Result<std::span<const float>> ModelRunner::verify(std::span<const uint32_t> tok
 }
 
 Status ModelRunner::rewind(uint32_t position) {
+  ZERO_CHECK(ready());
   ZERO_CHECK(impl_->healthy());
   if (!impl_->target_rewind_floor || position < *impl_->target_rewind_floor || position > impl_->past)
     return failure("Target rewind is outside the tentative batch");
@@ -768,6 +848,7 @@ Status ModelRunner::rewind(uint32_t position) {
 }
 
 Result<std::span<const int32_t>> ModelRunner::mtp_draft(uint32_t pending) {
+  ZERO_CHECK(ready());
   ZERO_CHECK(impl_->healthy());
   if (!impl_->drafter) return failure("DSpark speculation was not requested");
   const auto past = impl_->past, start = impl_->context_start;
@@ -791,12 +872,14 @@ Result<std::span<const int32_t>> ModelRunner::mtp_draft(uint32_t pending) {
 }
 
 std::span<const float> ModelRunner::mtp_hidden() const {
+  if (!impl_) return {};
   if (!impl_->drafter) return {};
   const auto& hidden = impl_->drafter->hidden();
   return {hidden.data<float>(), size_t(impl_->drafter->config().block) * impl_->config.hidden};
 }
 
 Status ModelRunner::reset() {
+  ZERO_CHECK(ready());
   ZERO_CHECK(impl_->healthy());
   // Submissions are synchronous, so no GPU work reads these mapped rings now.
   // ModelState::position holds fixed attention parameters and stays.
@@ -808,6 +891,7 @@ Status ModelRunner::reset() {
   if (impl_->drafter) impl_->drafter->reset();
   impl_->context_start = impl_->context_rows = 0;
   impl_->past = impl_->draft_past = impl_->draft_rewind_floor = 0;
+  impl_->target_history.clear(); impl_->draft_history.clear();
   impl_->target_greedy_row = impl_->draft_greedy_row = 0;
   impl_->target_rewind_floor.reset();
   impl_->greedy_count = 0;
@@ -818,6 +902,7 @@ Status ModelRunner::reset() {
 }
 
 Status ModelRunner::synchronize() {
+  ZERO_CHECK(ready());
   ZERO_CHECK(impl_->healthy());
   const auto result=vkQueueWaitIdle(impl_->context.queue());
   if (result!=VK_SUCCESS)
@@ -826,6 +911,7 @@ Status ModelRunner::synchronize() {
 }
 
 bool ModelRunner::state_clear() const {
+  if (!impl_) return false;
   if (impl_->drafter && !impl_->drafter->state_clear()) return false;
   for (const auto* bank : {&impl_->states, &impl_->draft_states})
     for (const auto& state : *bank)
@@ -838,23 +924,28 @@ bool ModelRunner::state_clear() const {
 }
 
 Status ModelRunner::rewind_draft(uint32_t position) {
+  ZERO_CHECK(ready());
   ZERO_CHECK(impl_->healthy());
   if (!impl_->draft_decode || position < impl_->draft_rewind_floor || position > impl_->draft_past)
     return failure("Draft rewind exceeds retained history");
   impl_->draft_past = position;
+  impl_->draft_history.resize(position);
   impl_->draft_greedy_row = 0;
   return {};
 }
 
-size_t ModelRunner::logits_stride() const { return impl_->logit_stride; }
+size_t ModelRunner::logits_stride() const { return impl_?impl_->logit_stride:0; }
 uint32_t ModelRunner::verification_width() const {
+  if (!impl_) return 0;
   const auto* graph = impl_->verifier();
   return graph ? graph->width : 1;
 }
 uint32_t ModelRunner::draft_top_k() const {
+  if (!impl_) return 0;
   return impl_->draft_decode ? impl_->draft_decode->top : 0;
 }
 std::span<const int32_t> ModelRunner::greedy_tokens(size_t vocab) const {
+  if (!impl_) return {};
   if (!impl_->greedy_count || vocab != impl_->greedy_vocab) return {};
   if (!impl_->submitted->row_samplers.empty())
     return {impl_->submitted->sampled.data<int32_t>(), impl_->greedy_count};
@@ -862,16 +953,18 @@ std::span<const int32_t> ModelRunner::greedy_tokens(size_t vocab) const {
   return {token_bank.data<int32_t>(), impl_->greedy_count};
 }
 void ModelRunner::on_submit(std::function<Status()> callback) {
+  if (!impl_) return;
   impl_->submit_callback = std::move(callback);
 }
 Result<double> ModelRunner::last_gpu_ms() const {
+  ZERO_CHECK(ready());
   if (!impl_->submitted) return failure("No Inkling graph has been submitted");
   ZERO_ASSIGN(timing,impl_->submitted->batch.timings());
   return timing.total_ms;
 }
-void ModelRunner::enable_profile(bool enabled) { impl_->profile_enabled = enabled; }
-ModelProfile ModelRunner::profile() const { return impl_->profile_data; }
-void ModelRunner::clear_profile() { impl_->profile_data = {}; }
+void ModelRunner::enable_profile(bool enabled) { if (impl_) impl_->profile_enabled = enabled; }
+ModelProfile ModelRunner::profile() const { return impl_?impl_->profile_data:ModelProfile{}; }
+void ModelRunner::clear_profile() { if (impl_) impl_->profile_data = {}; }
 bool profile_timestamps_sane(const ModelProfile& profile) {
   if (!(profile.total_ms >= 0.0) || !std::isfinite(profile.total_ms)) return false;
   for (const auto& entry : profile.entries) {
@@ -892,8 +985,8 @@ bool profile_timestamps_sane(const ModelProfile& profile) {
   // Independent intervals may overlap; their sum need not fit the pass.
   return true;
 }
-uint32_t ModelRunner::state_slots() const { return impl_->config.state_slots(); }
-uint32_t ModelRunner::position() const { return impl_->past; }
+uint32_t ModelRunner::state_slots() const { return impl_?impl_->config.state_slots():0; }
+uint32_t ModelRunner::position() const { return impl_?impl_->past:0; }
 double ModelRunner::mean_active_experts() const {
   return position() ? double(impl_->routed)/(uint64_t(position())*state_slots()) : 0.0;
 }

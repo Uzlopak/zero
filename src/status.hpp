@@ -1,7 +1,9 @@
 #pragma once
 #include <charconv>
+#include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -12,13 +14,15 @@ enum class ErrorCode { invalid_argument, io, unsupported, vulkan, validation, in
 struct Error {
   ErrorCode code;
   std::string message;
+  std::optional<int32_t> native_code;
 };
 template<class T> using Result = std::expected<T, Error>;
 using Status = Result<void>;
 
 inline std::unexpected<Error> failure(std::string message,
-                                    ErrorCode code = ErrorCode::invalid_argument) {
-  return std::unexpected(Error{code,std::move(message)});
+                                    ErrorCode code = ErrorCode::invalid_argument,
+                                    std::optional<int32_t> native_code = {}) {
+  return std::unexpected(Error{code,std::move(message),native_code});
 }
 
 template<class T> [[nodiscard]] Result<T> parse_number(std::string_view text, std::string_view name) {

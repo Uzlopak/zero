@@ -71,6 +71,7 @@ struct ChatOptions {
   double temperature = 0.7, top_p = 0.9;
   uint32_t seed = 0, max_tokens = 256;
   uint32_t prefill_batch = INKLING_DEFAULT_PREFILL_BATCH;
+  bool prefill_fallback = true;
   std::optional<std::string> mtp;  // DSpark speculator weights
   uint32_t mtp_drafts = 7;
   bool ngram = false;  // draft history n-grams (--ngram-draft)

@@ -1,4 +1,5 @@
 #include "gpu_submission_diagnostics.hpp"
+#include "model_prefill.hpp"
 
 namespace zero {
 Status submission_status(std::string_view operation,VkResult result,uint64_t elapsed_ms) {
@@ -17,7 +18,16 @@ Status submission_status(std::string_view operation,VkResult result,uint64_t ela
   if (result==VK_ERROR_DEVICE_LOST)
     message+="; device lost/reset; a driver watchdog timeout is possible; check the kernel journal; "
              "recreate the Vulkan context before retrying";
-  return failure(std::move(message),ErrorCode::vulkan);
+  return failure(std::move(message),ErrorCode::vulkan,int32_t(result));
+}
+
+std::optional<uint32_t> prefill_retry_batch(const Error& error,uint32_t capacity) {
+  // VK_TIMEOUT only expires a host wait; its submission can still be running.
+  // Device loss permits context recreation, with a bounded smaller graph.
+  if (error.code!=ErrorCode::vulkan || error.native_code!=VK_ERROR_DEVICE_LOST ||
+      !packed_prefill_width(capacity) || capacity<=INKLING_EXPERT_PREFILL_BATCH) return {};
+  return std::max(uint32_t(INKLING_EXPERT_PREFILL_BATCH),
+      (capacity/2u/INKLING_EXPERT_PREFILL_BATCH)*INKLING_EXPERT_PREFILL_BATCH);
 }
 
 Status submission_context(Status status,uint32_t capacity,uint32_t active,uint32_t position) {

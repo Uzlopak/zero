@@ -253,6 +253,7 @@ struct Options {
   bool profile_e2e = false;
   bool expert_prefill = false;
   uint32_t prefill_batch=INKLING_DEFAULT_PREFILL_BATCH;
+  bool prefill_fallback=true;
   std::string mtp;  // DSpark speculator weights
 };
 
@@ -261,10 +262,14 @@ Result<Options> parse_options(int argc, char** argv) {
   std::optional<Drafter> drafter;
   bool trace_ids = false;
   bool profile_e2e = false;
-  bool expert_prefill = false;
+  bool expert_prefill = false,strict_prefill=false;
   std::string_view speculator;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
+    if (flag=="--no-prefill-fallback") {
+      if (strict_prefill) return failure("duplicate --no-prefill-fallback");
+      strict_prefill=true; continue;
+    }
     if (flag == "--trace-token-ids") {
       if (trace_ids) return failure("duplicate --trace-token-ids");
       trace_ids = true;
@@ -323,6 +328,7 @@ Result<Options> parse_options(int argc, char** argv) {
   options.drafter = drafter.value_or(options.top_p || options.max_tokens == 1 ? Drafter::none : Drafter::ngram);
   options.trace_ids = trace_ids;
   options.profile_e2e = profile_e2e;
+  options.prefill_fallback=!strict_prefill && !profile_e2e;
   options.expert_prefill = expert_prefill || options.drafter!=Drafter::mtp;
   if (prefill) {
     ZERO_ASSIGN(width,parse_number<uint32_t>(*prefill,"--prefill-batch"));
@@ -454,6 +460,11 @@ Result<int> generate(const Options& options) {
                      options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill,
                      std::nullopt, speculator ? &*speculator : nullptr,
                      mtp ? options.draft_tokens : INKLING_PREFILL_BATCH - 1,options.prefill_batch));
+  runner.allow_prefill_fallback(options.prefill_fallback,[](uint32_t from,uint32_t to)->Status {
+    std::cerr<<"GPU device lost during prefill at batch "<<from<<"; reloading and replaying at batch "<<to<<".\n";
+    if (!std::cerr) return failure("writing prefill recovery notice failed",ErrorCode::io);
+    return {};
+  });
   runner.enable_profile(options.profile_e2e);
   if (options.draft_tokens) ZERO_CHECK(runner.warmup(prompt_ids.front()));
   const auto prefill_start = Clock::now();
@@ -578,7 +589,8 @@ Result<int> generate(const Options& options) {
             << " decode_tok_per_sec=" << rate(decode_steps, decode_time)
             << " prompt_tokens=" << prompt.size() << " generated_tokens=" << generated
             << " decode_steps=" << decode_steps << " stop=" << (chat.is_stop(token) ? "eos" : "limit")
-            << " U=" << runner.mean_active_experts() << " state_slots=" << runner.state_slots();
+            << " U=" << runner.mean_active_experts() << " state_slots=" << runner.state_slots()
+            << " prefill_batch=" << runner.prefill_batch();
   if (options.draft_tokens) {
     std::cerr << " drafter=" << (mtp ? "mtp" : ngram ? "ngram" : early_exit ? "early-exit" : "model")
               << " draft_tokens=" << options.draft_tokens << " rounds=" << rounds
@@ -604,7 +616,7 @@ Result<int> generate(const Options& options) {
     std::cerr << "profile=prompt prompt_tokens=" << prompt.size()
               << " prefill_ms=" << Milliseconds(prefill_end - prefill_start).count()
               << " prefill_batch=" << (prompt.size() > 1 ?
-                  (options.expert_prefill ? options.prefill_batch : INKLING_PREFILL_BATCH) : 1)
+                  (options.expert_prefill ? runner.prefill_batch() : INKLING_PREFILL_BATCH) : 1)
               << " prefill_tok_per_sec=" << rate(prompt.size(), prefill_end - prefill_start) << '\n';
     if (options.draft_tokens) {
       std::cerr << "profile=ngram accepted_histogram_0_1_2_3=" << accepted_hist[0] << ','

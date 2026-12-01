@@ -9,7 +9,7 @@
 namespace zero {
 namespace {
 Status check(VkResult r, const char* what) {
-  if (r != VK_SUCCESS) return failure(std::string(what) + " failed: " + std::to_string(r),ErrorCode::vulkan);
+  if (r != VK_SUCCESS) return failure(std::string(what) + " failed: " + std::to_string(r),ErrorCode::vulkan,int32_t(r));
   return {};
 }
 

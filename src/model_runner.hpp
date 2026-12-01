@@ -87,6 +87,11 @@ class ModelRunner {
   // the legacy mode and speculative verification retain their own widths.
   // When requested, returns the logits for the last input token.
   [[nodiscard]] Result<std::span<const float>> prefill(std::span<const uint32_t> tokens, bool logits = true);
+  using PrefillFallbackNotice = std::function<Status(uint32_t previous,uint32_t next)>;
+  // Opt-in user-facing recovery. Strict checks and profiling retain the requested
+  // batch. Recovery reloads weights and replays committed target/draft history.
+  void allow_prefill_fallback(bool enabled = true,PrefillFallbackNotice notice = {});
+  uint32_t prefill_batch() const;
   // Speculation uses a separate one-pass draft cache. The target verifier
   // returns every active row, with logits_stride() elements per row.
   [[nodiscard]] Status warmup(uint32_t token);
@@ -129,7 +134,12 @@ class ModelRunner {
  private:
   struct Impl;
   explicit ModelRunner(std::unique_ptr<Impl>);
+  [[nodiscard]] Status ready() const;
   std::unique_ptr<Impl> impl_;
+  std::function<Result<std::unique_ptr<Impl>>(uint32_t)> recreate_;
+  PrefillFallbackNotice fallback_notice_;
+  bool fallback_enabled_ = false;
+  std::optional<Error> recovery_error_;
 };
 
 bool run_model_runner_tests();

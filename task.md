@@ -2539,3 +2539,41 @@ and additional nondefault batch/microbatch/depth columns. The CPU model-info
 probe reads the real GGUF as 16.41 GiB of stored tensors and 26.07 billion
 stored parameters, with NVFP4/Q8_0 quantization. No inference arithmetic or
 benchmark timing changed for this output follow-up.
+
+## Automatic prefill recovery after device loss
+
+Ordinary packed-prefill inference and chat now retry `VK_ERROR_DEVICE_LOST`
+with a smaller graph: halve the selected capacity, round down to a supported
+multiple of 64, and stop at 64. For example, 256 retries at 128 and then 64.
+Each retry reports the change, destroys the failed Vulkan context before
+allocating replacement weights, and replays the committed target and draft
+tokens before retrying the complete failed prompt. This includes successful
+chunks before a later failure, prior chat turns, and retained verifier rows.
+Sampling restores the RNG state from before the failed prompt. Reset and
+rewind update the retained token history. Failed recreation leaves a checked
+error state; it cannot masquerade as an unchanged input rejection.
+
+Vulkan results are retained as typed native error codes. A host-side
+`VK_TIMEOUT` does not cancel its submission and is never retried this way.
+Other validation, callback, input, and allocation failures stop normally.
+This recovery handles a lost device after the driver reports it; it does
+not prevent the driver watchdog from resetting an overlong GPU submission.
+DSpark MTP retains its existing path.
+
+Library runners remain strict unless `allow_prefill_fallback()` is enabled.
+The normal CLI and chat enable recovery by default; `--no-prefill-fallback`
+disables it. Instrumented CLI profiling and the matched benchmark adapter
+remain strict so a failed requested graph is never timed as a successful
+smaller graph. Inference summaries report the actual selected prefill batch.
+
+The colocated recovery test injects device-loss results after completed
+submissions, without provoking a real GPU reset. It checks mid-prompt replay,
+prior turns, retry exhaustion, strict mode, seeded sampling, verifier rewind,
+draft replay, reset, and failed recreation. Initial and simple-prefix replay
+match logits byte-for-byte; the rewound verifier case uses the existing
+`2e-4 + 2e-5*abs(reference)` cross-batch bound and the same sampled token.
+Its observed maximum error is 0.000022456. Diagnostic tests distinguish host
+wait expiration from device loss and check the bounded batch sequence.
+Evidence is retained in `build/prefill-recovery/`. M16 experiments remain
+separate under `build/prefill16-simd8/` and are excluded from this change.
+The Release build and all 77 serial CTest gates pass (53.84 s).

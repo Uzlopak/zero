@@ -17,10 +17,14 @@
 
 namespace zero {
 Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
-  bool chat = false, plain = false, ngram = false;
+  bool chat = false, plain = false, ngram = false, strict_prefill = false;
   std::optional<std::string_view> file, system, temperature, top_p, seed, limit, speculator, drafts, prefill;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
+    if (flag=="--no-prefill-fallback") {
+      if (strict_prefill) return failure("duplicate --no-prefill-fallback");
+      strict_prefill=true; continue;
+    }
     if (flag == "--chat") {
       if (chat) return failure("duplicate --chat");
       chat = true;
@@ -44,7 +48,7 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
   }
   if (!chat || !file || file->empty())
     return failure("usage: megakernel_bench --chat --gguf FILE [--system TEXT] [--temp T] "
-                   "[--top-p P] [--seed N] [--max-tokens N] [--prefill-batch N] "
+                   "[--top-p P] [--seed N] [--max-tokens N] [--prefill-batch N] [--no-prefill-fallback] "
                    "[--no-speculative | --ngram-draft | --mtp FILE [--mtp-drafts K]]");
   if (speculator && speculator->empty()) return failure("--mtp needs a SafeTensors file");
   if (int(plain) + int(ngram) + int(speculator.has_value()) > 1)
@@ -56,6 +60,7 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
   if (system) options.system = *system;
   if (speculator) options.mtp = *speculator;
   options.ngram = ngram;
+  options.prefill_fallback=!strict_prefill;
   if (prefill) {
     ZERO_ASSIGN(width,parse_number<uint32_t>(*prefill,"--prefill-batch"));
     if (!packed_prefill_width(width)) return failure("prefill batch must be a multiple of 64 from 64 through 1024");
@@ -121,6 +126,11 @@ Status chat(const ChatOptions& options) {
   ZERO_ASSIGN(runner, ModelRunner::create(file, context, speculation, width,
       ModelRunner::DraftRouting::top_two, vocab, !speculator, sampling,
       speculator ? &*speculator : nullptr, options.mtp_drafts,options.prefill_batch));
+  runner.allow_prefill_fallback(options.prefill_fallback,[](uint32_t from,uint32_t to)->Status {
+    std::cerr<<"GPU device lost during prefill at batch "<<from<<"; reloading and replaying at batch "<<to<<".\n";
+    if (!std::cerr) return failure("writing prefill recovery notice failed",ErrorCode::io);
+    return {};
+  });
   ChatControls controls{uint32_t(format.end_id()), uint32_t(format.stop_id()),
       [&](int32_t id) { return format.is_stop(id); },
       [&](std::span<const float>) -> Result<int32_t> {

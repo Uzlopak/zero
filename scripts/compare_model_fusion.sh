@@ -49,6 +49,11 @@ run_arm() {
   [[ -x $binary ]] || fail "missing $label executable"
   local -a command=("$binary" --gguf "$model" --prompt "$prompt" --max-tokens "$max_tokens"
                     --trace-token-ids)
+  # Older frozen baselines already fail strictly. New binaries must not hide a
+  # failed requested shape by timing a successful smaller-batch retry.
+  if rg -q -F -- '--no-prefill-fallback' "$arm/src/model_cli.cpp"; then
+    command+=(--no-prefill-fallback)
+  fi
   if ((draft)); then command+=(--ngram-draft --draft-tokens 3)
   else command+=(--no-speculative); fi
   if ((profile)); then command+=(--profile-e2e); fi
