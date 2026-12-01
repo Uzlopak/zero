@@ -76,7 +76,7 @@ bool run_model_moe_compact_tests() {
   constexpr uint32_t max_jobs=(capacity+7*std::min(experts,capacity))/8;
   constexpr uint32_t sentinel=0xdeadbeefu;
   auto ctx=test_value(VkDeviceContext::create());
-  for (uint32_t rows:{128u,256u,512u,768u,1024u}) check_large_capacity(ctx,rows);
+  for (uint32_t large_rows:{128u,256u,512u,768u,1024u}) check_large_capacity(ctx,large_rows);
   check_tight_gather(ctx);
   auto routes=test_value(kernel_buffer(ctx,capacity*sizeof(ModelMoeRoute)));
   auto jobs=test_value(kernel_buffer(ctx,(2+max_jobs*(job_words+1)+4)*sizeof(uint32_t)));

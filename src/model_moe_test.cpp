@@ -496,9 +496,9 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false,uint32_t to
     if (active>=tokens-1u) {
       const auto tiny_expected = std::span(expected).subspan(size_t(tokens-2u)*spec.hidden,spec.hidden);
       const auto tiny_actual = std::span(output.data<float>(),expected.size()).subspan(size_t(tokens-2u)*spec.hidden,spec.hidden);
-      float scale=0.0f;
-      for (float value : tiny_expected) scale=std::max(scale,std::abs(value));
-      test_require(scale>0.0f && test_value(kernel_max_error(tiny_actual,tiny_expected))/scale<1e-2f,
+      float reference_scale=0.0f;
+      for (float value : tiny_expected) reference_scale=std::max(reference_scale,std::abs(value));
+      test_require(reference_scale>0.0f && test_value(kernel_max_error(tiny_actual,tiny_expected))/reference_scale<1e-2f,
                    "tiny SiTU Down fallback lost relative accuracy");
     }
   }

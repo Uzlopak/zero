@@ -84,28 +84,28 @@ int main() {
     test_ok(rollback->flush());
   }
   {
-    constexpr size_t blocks=384,slot=34*128;
-    std::vector<uint8_t> bytes(32+34*blocks);
-    std::memcpy(bytes.data(),"GGUF\3\0\0\0",8);
-    for (size_t i=32;i<bytes.size();++i) bytes[i]=uint8_t(i*37+i/11);
+    constexpr size_t file_blocks=384,slot=34*128;
+    std::vector<uint8_t> file_bytes(32+34*file_blocks);
+    std::memcpy(file_bytes.data(),"GGUF\3\0\0\0",8);
+    for (size_t i=32;i<file_bytes.size();++i) file_bytes[i]=uint8_t(i*37+i/11);
     char path[]="zero-repack-read-XXXXXX";
     const int fd=mkstemp(path); test_require(fd>=0,"ring file fixture open failed");
-    test_require(write(fd,bytes.data(),bytes.size())==ssize_t(bytes.size()),"ring fixture write failed");
+    test_require(write(fd,file_bytes.data(),file_bytes.size())==ssize_t(file_bytes.size()),"ring fixture write failed");
     auto file=test_value(GgufFile::open(path));
     test_require(unlink(path)==0,"ring fixture unlink failed");
     auto file_gpu=test_value(WeightRepack::create(ctx,file,{.discard_source=false,.staging_bytes=slot}));
-    auto payload=test_value(Buffer::create(ctx,blocks*32,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-    auto scale=test_value(Buffer::create(ctx,blocks*2,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-    const auto reference=test_value(pack_q8_rows(std::span(bytes).subspan(32)));
-    const auto source=std::span(file.data()+32,34*blocks);
-    test_ok(file_gpu->queue_split(source,payload,scale,0,blocks)); test_ok(file_gpu->flush());
-    test_require(file_gpu->stats().file_bytes==34*blocks && file_gpu->stats().submissions==3,
+    auto payload=test_value(Buffer::create(ctx,file_blocks*32,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+    auto scale=test_value(Buffer::create(ctx,file_blocks*2,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+    const auto reference=test_value(pack_q8_rows(std::span(file_bytes).subspan(32)));
+    const auto file_source=std::span(file.data()+32,34*file_blocks);
+    test_ok(file_gpu->queue_split(file_source,payload,scale,0,file_blocks)); test_ok(file_gpu->flush());
+    test_require(file_gpu->stats().file_bytes==34*file_blocks && file_gpu->stats().submissions==3,
         "file ring did not reuse both bounded input slots");
-    test_require(std::memcmp(payload.mapped(),reference.payload.data(),blocks*32)==0 &&
-        std::memcmp(scale.mapped(),reference.scales.data(),blocks*2)==0,"file ring changed Q8 bits");
-    test_ok(file_gpu->queue_split(source.first(slot),payload,scale,0,blocks));
+    test_require(std::memcmp(payload.mapped(),reference.payload.data(),file_blocks*32)==0 &&
+        std::memcmp(scale.mapped(),reference.scales.data(),file_blocks*2)==0,"file ring changed Q8 bits");
+    test_ok(file_gpu->queue_split(file_source.first(slot),payload,scale,0,file_blocks));
     test_require(ftruncate(fd,0)==0,"ring fixture truncate failed");
-    const auto failed=file_gpu->queue_split(source,payload,scale,0,blocks);
+    const auto failed=file_gpu->queue_split(file_source,payload,scale,0,file_blocks);
     test_require(!failed && failed.error().code==ErrorCode::io,"ring ignored a file read failure");
     test_ok(file_gpu->flush());
     test_require(close(fd)==0,"ring fixture close failed");

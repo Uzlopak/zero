@@ -40,6 +40,8 @@ foreach(file IN ITEMS simdjson.h simdjson.cpp)
 endforeach()
 add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
+# Project warnings start after the vendored simdjson target.
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wshadow>)
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_buffer_arena.cpp src/weight_repack.cpp src/vk_pipeline.cpp src/vk_subgroup.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity

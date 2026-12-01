@@ -83,8 +83,8 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
   auto rc = test_value(kernel_upload<float>(ctx,signal(rw,1.4f)));
   auto kd = test_value(kernel_upload<float>(ctx,signal(m*a.kv_heads*c.taps,1.8f)));
   auto vd = test_value(kernel_upload<float>(ctx,signal(m*a.kv_heads*c.taps,2.2f)));
-  auto matrix = [](const Buffer& b, uint32_t k, uint32_t n) {
-    return ModelMatrix{&b,nullptr,k,n,GgufType::F32};
+  auto matrix = [](const Buffer& b, uint32_t input_width, uint32_t n) {
+    return ModelMatrix{&b,nullptr,input_width,n,GgufType::F32};
   };
   const auto qm = matrix(qc,dim,a.heads), rm = matrix(rc,c.relative,a.heads);
   auto old_state = test_value(ModelState::create(ctx,c,0,128)), new_state = test_value(ModelState::create(ctx,c,0,128));

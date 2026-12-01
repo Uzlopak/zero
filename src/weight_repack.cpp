@@ -54,9 +54,9 @@ Status WeightRepack::Impl::initialize() {
     vkGetPhysicalDeviceProperties2(ctx.physical_device(),&properties);
     alignment=host.minImportedHostPointerAlignment;
   }
-  const auto alignment=std::max<VkDeviceSize>(32,ctx.properties().limits.minStorageBufferOffsetAlignment);
-  if (alignment>SIZE_MAX/capacity) return failure("repack parameter alignment exceeds host range");
-  parameter_stride=size_t(alignment);
+  const auto parameter_alignment=std::max<VkDeviceSize>(32,ctx.properties().limits.minStorageBufferOffsetAlignment);
+  if (parameter_alignment>SIZE_MAX/capacity) return failure("repack parameter alignment exceeds host range");
+  parameter_stride=size_t(parameter_alignment);
   VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   info.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; info.queueFamilyIndex=ctx.queue_family();
   ZERO_CHECK(repack_check(vkCreateCommandPool(ctx.device(),&info,nullptr,&pool),"vkCreateCommandPool repack"));
@@ -74,8 +74,8 @@ Status WeightRepack::Impl::initialize() {
   if (ctx.timeline_semaphore_supported()) {
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
     type.semaphoreType=VK_SEMAPHORE_TYPE_TIMELINE;
-    VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&type};
-    ZERO_CHECK(repack_check(vkCreateSemaphore(ctx.device(),&info,nullptr,&timeline),"vkCreateSemaphore repack"));
+    VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,&type};
+    ZERO_CHECK(repack_check(vkCreateSemaphore(ctx.device(),&semaphore_info,nullptr,&timeline),"vkCreateSemaphore repack"));
   }
   return {};
 }

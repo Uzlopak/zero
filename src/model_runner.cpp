@@ -124,7 +124,7 @@ struct ModelRunner::Impl {
   Status check_execution(Status);
   void rewind_target(uint32_t);
   Graph* verifier() const;
-  Status append_profile(const Graph&, uint32_t count, uint32_t context, bool need_logits);
+  Status append_profile(const Graph&, uint32_t count, uint32_t context_begin, bool need_logits);
 };
 
 Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verification_width,DraftRouting draft_routing) {
@@ -228,10 +228,10 @@ ModelRunner::Impl::Graph* ModelRunner::Impl::verifier() const {
   return prompt && prompt->all_logits ? prompt.get() : nullptr;
 }
 
-Status ModelRunner::Impl::append_profile(const Graph& graph, uint32_t count, uint32_t context, bool need_logits) {
+Status ModelRunner::Impl::append_profile(const Graph& graph, uint32_t count, uint32_t context_begin, bool need_logits) {
   ZERO_ASSIGN(measured,graph.batch.profile());
   profile_data.submissions.push_back({measured.graph,profile_data.entries.size(),measured.entries.size(),
-      measured.total_ms,measured.timestamp_resolution_us,count,context,need_logits,graph.draft});
+      measured.total_ms,measured.timestamp_resolution_us,count,context_begin,need_logits,graph.draft});
   profile_data.total_ms += measured.total_ms;
   for (const auto& entry : measured.entries)
     profile_data.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes,

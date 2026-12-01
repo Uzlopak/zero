@@ -105,8 +105,8 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
       share_workspace->spec_.top!=s.top ||
       (!share_workspace->workspace_ || share_workspace->workspace_->device!=ctx.device())))
     return failure("incompatible shared MoE workspace");
-  ZERO_ASSIGN(routes, kernel_buffer(ctx,size_t(batch)*s.top*sizeof(ModelMoeRoute)));
-  routes_ = std::move(routes);
+  ZERO_ASSIGN(route_buffer, kernel_buffer(ctx,size_t(batch)*s.top*sizeof(ModelMoeRoute)));
+  routes_ = std::move(route_buffer);
   if (share_workspace) {
     workspace_ = share_workspace->workspace_;
   } else {

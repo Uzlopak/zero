@@ -131,13 +131,13 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
     const size_t count = size_t(active)*rows*k;
     for (size_t i = 0; i < count; ++i) {
       const uint32_t got = std::bit_cast<uint32_t>(actual.data<float>()[i]);
-      const uint32_t expected = std::bit_cast<uint32_t>(old->data<float>()[i]);
-      if (got != expected) {
+      const uint32_t expected_bits = std::bit_cast<uint32_t>(old->data<float>()[i]);
+      if (got != expected_bits) {
         std::ostringstream message;
         message << label << " changed baseline FP32 order at " << i
                 << " active=" << active << std::setprecision(9)
                 << " actual=" << actual.data<float>()[i] << " expected=" << old->data<float>()[i]
-                << std::hex << " actual_bits=0x" << got << " expected_bits=0x" << expected;
+                << std::hex << " actual_bits=0x" << got << " expected_bits=0x" << expected_bits;
         test_require(false, message.str());
       }
     }
