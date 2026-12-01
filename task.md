@@ -2577,6 +2577,7 @@ wait expiration from device loss and check the bounded batch sequence.
 Evidence is retained in `build/prefill-recovery/`. M16 experiments remain
 separate under `build/prefill16-simd8/` and are excluded from this change.
 The Release build and all 77 serial CTest gates pass (53.84 s).
+
 ## Actual XMX for remaining Q8 dense prefill projections
 
 Implement in the isolated `perf/dense-prefill-xmx` worktree from `937f917`,
@@ -2680,3 +2681,108 @@ Evidence is under `/home/aras/workspace/zero/build/dense-prefill-xmx/`:
 `{baseline,candidate}-prefill.mmd`, the frozen native harness/fixture and all
 rejected/alternative trial sources. `baseline/` retains the clean comparison
 revision; `checkpoint/` retains the accepted binaries and shaders.
+
+## Reuse MoE reductions through ShortConv
+
+Use the isolated `perf/moe-output-reuse` worktree, excluding every staged and
+unstaged source-workspace change. Its committed baseline `17bec33` integrates
+the validated BF16 dense projection with the committed prefill-recovery fix.
+Target the same Arc 140T stack and default M256 packed prefill. The updated
+QA200 capture spends 97.091 ms (4.811% of GPU time) in `fused_moe_output`.
+
+Cache routing-order FP32 reductions in a small per-channel register window,
+reuse them for each convolution tap/current output and publish each new history
+frame once. Preload every required old-history value before that channel's
+first write. Keep its FP32 addition/FMA order, residual rounding, SSBO bindings,
+specialization IDs and descriptor ABI. Use bounded token jobs when ring capacity
+keeps old/current history disjoint, with a generic fallback for cursor overflow
+or smaller direct-kernel rings. Bound register caching to
+small tap counts and retain the original arithmetic for larger tap counts.
+
+Write colocated functional tests before changing the implementation. Require
+byte-exact GPU output and full-ring parity with the original fused arithmetic,
+an independent CPU oracle, changed inputs and coefficients on replay, routing
+cancellation, widths 1/4/8/64/65/256/768/1024, zero/partial batches, row guards,
+history wrap/rewind and small/large tap counts. A behavior-preserving speed
+change keeps functional baseline tests green; establish the red performance
+gate against the unchanged shader in a separate native C++ harness.
+
+Run the standard configure/build/full serial CTest gates. Require identical
+real-model QA200/stress570 visible logits and all three greedy IDs (prefill
+plus two M1 steps) against the integrated baseline. Preserve <=64 live GRFs,
+zero spills/fills and zero SLM. Benchmark the same production Shader/KernelBatch
+path with fixed fixtures and alternating arm order using Xe-Forge's native
+external adapter, outside routine tests. Keep GPU runs serial and collect
+profiles separately. Freeze the accepted baseline and candidate, record all
+results, and create the milestone commit only after correctness/performance
+acceptance; leave the implementation branch isolated for review.
+
+### Accepted implementation and measurements
+
+The shader now retains each channel's routing-order FP32 reduction in a
+register window and processes 32-token jobs. Production M256 launches change
+from `(18,1,1)` to `(18,8,1)`, with the same 128-thread workgroup and SIMD8.
+Each job reloads its initial window from immutable partials or old history;
+current history writes are disjoint across jobs and from old-history reads
+when `ring_frames >= taps-1+batch_capacity`. A uniform fallback preserves the
+original delayed history append for smaller rings, uint32 cursor overflow,
+tap counts above eight, or the explicit legacy specialization. Existing
+one-Y direct launches still process their full active sequence. Bindings,
+specialization IDs and the recorded publication barrier remain unchanged.
+
+The new colocated gate was written and passed against the original shader
+before implementation. It compares original fused arithmetic byte-for-byte,
+checks an independent scalar CPU oracle, full-ring state and inactive guards,
+and changes inputs/coefficients across replay. The unchanged native comparison
+was INDISTINGUISHABLE (2,242.86 vs 2,258.09 us), failing the predeclared
+performance gate that requires the lower observed ratio quartile >=1.10.
+The serial register-window trial passes correctness but reaches only 2.053x;
+its sources and results are retained. The selected token-job trial reaches
+3.742x and passes that gate: baseline/candidate arm medians 2,275.90/620.119 us,
+with paired-ratio quartiles 3.509..3.889. These are 24 alternating AB/BA rounds,
+16 repetitions per arm, four excluded warmup pairs, and host submit-to-completion
+time through production KernelBatch on a fixed M256/active200/H2304/Top8/Taps4
+fixture. Complete output and ring state match before and after timing.
+
+Release configure/build and all 79 serial CTest gates pass in 47.01 seconds
+(integrated baseline: 78 gates, 47.94 seconds). Production H2304 specializations
+at M4/8/64/128/256/512/768/1024 report SIMD8, 24 live GRFs, zero spills/fills and
+zero SLM. Both real-model QA200 and stress570 produce byte-identical visible
+logits against `17bec33`: 600,174 floats per prompt, zero absolute error and
+three identical greedy IDs, including two subsequent M1 steps. No tolerance
+was relaxed. The integrated QA200 baseline is also byte-identical to the
+previous accepted dense-projection checkpoint.
+
+Uninstrumented model comparisons use Xe-Forge 0.4.0's native external adapter,
+the same model/prompts and default M256, `--measure-prefill --max-tokens 1
+--no-draft`, with upload excluded, automatic prefill fallback disabled in
+both arms, and identical output bytes/IDs. The adapter's `--dsl sycl` is
+metadata; execution is C++/Vulkan. All observations, including ties, follow:
+
+| Prompt | Arm order | Baseline tok/s | Candidate tok/s | Speedup | Verdict |
+| --- | --- | ---: | ---: | ---: | --- |
+| QA200 | Baseline first | 94.743 | 97.852 | 1.033x | FASTER |
+| QA200 | Candidate first | 94.606 | 98.034 | 1.036x | FASTER |
+| stress570 | Baseline first | 96.483 | 98.474 | 1.021x | FASTER |
+| stress570 | Candidate first | 98.925 | 100.054 | 1.011x | INDISTINGUISHABLE |
+| stress570 | Candidate first, repeat | 98.817 | 99.559 | 1.008x | INDISTINGUISHABLE |
+
+The operator improvement is decisive and QA200 improves in both arm orders;
+stress570 has no repeatable win above the adapter's 2% threshold. These model
+runs are individual observations, not confidence intervals or decode results.
+
+Separate QA200 profiles use one excluded full-prompt warmup and five retained
+samples. Workload hashes match; graph hashes reflect the changed dispatch grid.
+Mean instrumented GPU pass time falls from 2,025.246 to 1,955.855 ms, while the
+48 fused MoE output dispatches fall from 97.593 to 19.692 ms. Dispatch/barrier
+counts remain 1,093/1,062. Resource figures are compiler diagnostics; physical
+DRAM traffic and runtime occupancy counters were not collected. GPU work and
+builds were serialized throughout performance collection.
+
+Evidence is under `/home/aras/workspace/zero/build/moe-output-reuse/`:
+`report.json`, `tests-before-change.log`, `before-native.*`, `serial-window/`,
+`tiled-native.*`, `ctest-final.log`, `final-test-details.log`, `parity-*.txt`,
+`pair-*`, `xe-*.log`, `{baseline,candidate}-prefill.mmd` and the frozen native
+C++ harness. `baseline/` retains clean `17bec33`; `checkpoint/` retains hashed
+baseline/candidate executables and shaders. The source workspace's uncommitted
+changes were neither imported nor modified.

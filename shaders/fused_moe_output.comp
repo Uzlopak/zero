@@ -26,10 +26,7 @@ float reduced(uint token, uint channel) {
     return sum;
 }
 
-void main() {
-    uint channel = gl_GlobalInvocationID.x;
-    if (channel >= HIDDEN) return;
-    uint active_tokens = min(active_count, BATCH_M);
+void generic_output(uint channel,uint active_tokens) {
     float scale = inversesqrt(float(TAPS + 1u));
     // One invocation owns a channel across every token. Recompute current
     // batch inputs from read-only partials, and append only after all outputs:
@@ -55,4 +52,54 @@ void main() {
     }
     [[dont_unroll]] for (uint token = 0u; token < active_tokens; ++token)
         state[((step_past + token) % RING_FRAMES) * HIDDEN + channel] = reduced(token, channel);
+}
+
+// Small fixed windows keep coefficients and old reductions in registers.
+// Large-tap specializations retain the generic path and its resource usage.
+const uint CACHED_TAPS=TAPS>0u && TAPS<=8u?TAPS:1u;
+void cached_output(uint channel,uint first,uint last) {
+    float window[CACHED_TAPS],coeff[CACHED_TAPS];
+    float scale=inversesqrt(float(TAPS+1u));
+    // Token jobs own disjoint output/current-history slots. The checked ring
+    // capacity keeps those slots disjoint from all old-history reads. Previous
+    // tokens at a job boundary come from immutable Partials, so jobs need no
+    // grid barrier. KernelBatch publishes the completed State SSBO afterward.
+    [[unroll]] for (uint tap=0u;tap<CACHED_TAPS;++tap) {
+        uint lag=CACHED_TAPS-1u-tap;
+        float value=0.0;
+        if (lag>0u) {
+            if (first>=lag) value=reduced(first-lag,channel);
+            else if (lag-first<=step_past)
+                value=state[((step_past-(lag-first))%RING_FRAMES)*HIDDEN+channel];
+        }
+        window[tap]=value;
+        coeff[tap]=weights[channel*TAPS+tap];
+    }
+    [[dont_unroll]] for (uint token=first;token<last;++token) {
+        precise float current=reduced(token,channel);
+        window[CACHED_TAPS-1u]=current;
+        float sum=0.0;
+        [[unroll]] for (uint tap=0u;tap<CACHED_TAPS;++tap)
+            sum=fma(window[tap],coeff[tap],sum);
+        precise float conv=(current+sum)*scale;
+        precise float result=conv+residual[token*HIDDEN+channel];
+        output_value[token*HIDDEN+channel]=result;
+        state[((step_past+token)%RING_FRAMES)*HIDDEN+channel]=current;
+        [[unroll]] for (uint tap=0u;tap+1u<CACHED_TAPS;++tap) window[tap]=window[tap+1u];
+    }
+}
+
+void main() {
+    uint channel=gl_GlobalInvocationID.x,active_tokens=min(active_count,BATCH_M);
+    if (channel>=HIDDEN || active_tokens==0u) return;
+    // Uniform fallback preserves the original late append if small rings or
+    // uint32 cursor wrap could overlap old/current slots across token jobs.
+    bool safe=RING_FRAMES>=TAPS-1u+BATCH_M && step_past<=0xffffffffu-(BATCH_M-1u);
+    if (TAPS>0u && TAPS<=8u && (MODE&INKLING_MOE_OUTPUT_LEGACY)==0u && safe) {
+        uint first=gl_WorkGroupID.y*INKLING_MOE_OUTPUT_TOKEN_TILE;
+        // Existing direct one-Y launches retain their full-sequence contract.
+        uint last=gl_NumWorkGroups.y==1u?active_tokens:min(active_tokens,first+INKLING_MOE_OUTPUT_TOKEN_TILE);
+        if (first<active_tokens)
+            cached_output(channel,first,last);
+    } else if (gl_WorkGroupID.y==0u) generic_output(channel,active_tokens);
 }

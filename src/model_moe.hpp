@@ -30,8 +30,9 @@ struct ModelMoeRoute {
   float weight;
 };
 
-// Optional fused tail consumes routing-order partials, updates the ShortConv
-// ring only after all active outputs, and adds the block residual.
+// Optional fused tail consumes routing-order partials and adds the residual.
+// Channel/token jobs retain their input window before appending disjoint new
+// frames; the recorded dispatch barrier publishes the completed history ring.
 struct ModelMoeEpilogue {
   const Buffer* taps;
   Buffer* state;

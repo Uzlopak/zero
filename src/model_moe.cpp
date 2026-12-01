@@ -486,7 +486,8 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   if (epilogue) {
     ZERO_CHECK(batch.add("moe_reduce_post_residual", "fused_moe_output",
               {rows,s.hidden,epilogue->tap_count,epilogue->ring_frames,0},
-              {groups(s.hidden,kReduceWidth),1,1},
+              {groups(s.hidden,kReduceWidth),epilogue->tap_count<=8u?
+                  groups(rows,INKLING_MOE_OUTPUT_TOKEN_TILE):1u,1},
               {{1,*epilogue->taps},{4,*epilogue->state,true},{5,scratch.workspace_->partials},
                {6,*epilogue->residual},{7,output,true},{10,*step}},
               scratch.workspace_->partials.size() + input_bytes));
