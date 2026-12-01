@@ -127,7 +127,7 @@ Result<VkPipeline> create_compute_pipeline(VkDevice device, VkPipelineLayout lay
       {SPEC_ID_HIDDEN_DIM, 4, sizeof(uint32_t)},
       {SPEC_ID_MOE_INTERMEDIATE_DIM, 8, sizeof(uint32_t)},
       {SPEC_ID_NUM_EXPERTS, 12, sizeof(uint32_t)},
-      {phase ? SPEC_ID_PHASE : SPEC_ID_WEIGHT_FORMAT, 16, sizeof(uint32_t)},
+      {static_cast<uint32_t>(phase ? SPEC_ID_PHASE : SPEC_ID_WEIGHT_FORMAT), 16, sizeof(uint32_t)},
       {SPEC_ID_LOCAL_SIZE_X, 20, sizeof(uint32_t)},
   };
   const VkSpecializationInfo specialization{std::size(entries), entries, sizeof(data), &data};
