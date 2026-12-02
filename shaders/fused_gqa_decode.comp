@@ -32,7 +32,9 @@ const uint SIMD = 16u, VIRTUAL_SIZE = 128u, SUBGROUPS = VIRTUAL_SIZE/SIMD;
 const uint GROUPS = 8u, CHUNK = INKLING_GQA_CHUNK;
 const uint GROUP_HEADS = INKLING_GQA_GROUP_HEADS, HEAD_VECTORS = INKLING_GQA_HEAD_WIDTH/4u;
 const uint STRIDE = INKLING_GQA_PARTIAL_STRIDE;
-shared float coeff[GROUPS][GROUP_HEADS][CHUNK];
+// Keep each three-head tuple contiguous. SIMD16 value lanes consume the same
+// tuple; softmax lanes stride by three words across distances in shared memory.
+shared float coeff[GROUPS][CHUNK][GROUP_HEADS];
 uint row_at(uint distance, uint next_slot) {
     if (distance == 0u) return 0u;
     return distance > next_slot ? capacity-(distance-next_slot) : next_slot-distance;
@@ -71,7 +73,7 @@ void chunk_scores(uint chunk) {
             }
             score = subgroupAdd(score);
             if (lane == 0u) {
-                [[unroll]] for (uint h = 0u; h < GROUP_HEADS; ++h) coeff[group][h][i] = score[h];
+                [[unroll]] for (uint h = 0u; h < GROUP_HEADS; ++h) coeff[group][i][h] = score[h];
             }
         }
 }
@@ -84,12 +86,12 @@ void chunk_softmax(uint chunk) {
     uint chunks = (count+CHUNK-1u)/CHUNK;
         if (subgroup < GROUP_HEADS) {
             float local_peak = uintBitsToFloat(0xff800000u);
-            for (uint i = lane; i < count_here; i += SIMD) local_peak = max(local_peak,coeff[group][subgroup][i]);
+            for (uint i = lane; i < count_here; i += SIMD) local_peak = max(local_peak,coeff[group][i][subgroup]);
             local_peak = subgroupMax(local_peak);
             float local_sum = 0.0;
             for (uint i = lane; i < count_here; i += SIMD) {
-                float w = exp(coeff[group][subgroup][i]-local_peak);
-                coeff[group][subgroup][i] = w;
+                float w = exp(coeff[group][i][subgroup]-local_peak);
+                coeff[group][i][subgroup] = w;
                 local_sum += w;
             }
             local_sum = subgroupAdd(local_sum);
@@ -109,13 +111,29 @@ void chunk_values(uint chunk) {
     uint chunks = (count+CHUNK-1u)/CHUNK;
     uint next_slot = step_past%max(capacity,1u), tid = subgroup*SIMD+lane;
         float ax = 0.0, ay = 0.0, az = 0.0;
-        [[dont_unroll]] for (uint i = 0u; i < count_here; ++i) {
+        uint i = 0u;
+        // Prefetch eight distances, then retain each head's original FMA order.
+        // Positive j always selects cached values; only distance zero is current.
+        [[dont_unroll]] for (; i+7u < count_here; i += 8u) {
+            float rows[8];
+            [[unroll]] for (uint j = 0u; j < 8u; ++j) {
+                uint distance = from+i+j;
+                uint index = (row_at(distance,next_slot)*KV_HEADS+kv)*WIDTH+tid;
+                rows[j] = j != 0u || distance != 0u ? cached_values[index] : values[index];
+            }
+            [[unroll]] for (uint j = 0u; j < 8u; ++j) {
+                ax = fma(coeff[group][i+j][0],rows[j],ax);
+                ay = fma(coeff[group][i+j][1],rows[j],ay);
+                az = fma(coeff[group][i+j][2],rows[j],az);
+            }
+        }
+        [[dont_unroll]] for (; i < count_here; ++i) {
             uint distance = from+i;
             uint index = (row_at(distance,next_slot)*KV_HEADS+kv)*WIDTH+tid;
             float value = distance > 0u ? cached_values[index] : values[index];
-            ax = fma(coeff[group][0][i],value,ax);
-            ay = fma(coeff[group][1][i],value,ay);
-            az = fma(coeff[group][2][i],value,az);
+            ax = fma(coeff[group][i][0],value,ax);
+            ay = fma(coeff[group][i][1],value,ay);
+            az = fma(coeff[group][i][2],value,az);
         }
         if (chunk < chunks) {
             partials[partial_base(query,chunk)+tid] = ax;

@@ -3671,3 +3671,98 @@ consumer/counter review and model outputs are in `build/lm-head-decode/`.
 103 configurations. Reproduce with `bash build/lm-head-decode/run.sh trial t1`,
 `parent t11` / `parent t12`, `model qa200 ab t1`, and `stack qa200 ab stack`;
 also use `ba` and `prefill570` for both model comparison scopes.
+
+## Grouped M1 decode GQA follow-up
+
+Investigate the next untreated decode hotspot from frozen `f479a76` on the same
+Arc 140T / ANV stack. The user's stress570 capture attributes 8.751 ms / 10.57%
+of GPU time to 48 `fused_gqa_decode` dispatches. Keep the existing single-dispatch
+policy, exact FP32 arithmetic, partials layout, rings, inactive guards and replay.
+Use native Vulkan through the Xe-Forge external adapter; preserve the <=64-live-GRF
+and zero-spill/fill gates. Create one checkpoint after correctness, model parity
+and matched performance acceptance. Leave the user's diagram unchanged.
+
+Twenty-one source configurations were investigated. Nineteen passed native
+output/state checks; two were rejected before dispatch by the production resource
+gate: six hoisted query vectors require 106 live GRFs, and the proposed shorter
+staging arrangement requires 65. These are resource rejections, not measured
+numerical mismatches. Keep all failed attempts in the trial tree.
+
+Selected `t20` combines three compatible changes:
+
+- Store coefficients as `[virtual chunk][distance][query head]`, so each three-head
+  tuple is adjacent. Native score stores combine three V1 messages into one V3.
+- Prefetch eight value rows with explicit unrolled inner loops, then apply each
+  head's FMAs in the original distance order. The original loop needs 24 shared
+  coefficient-load messages for eight distances; the combined native body needs
+  two (V16 + V8). The scalar tail retains partial-chunk behavior.
+- Select cached values directly for positive inner offsets; only distance zero
+  can read the current value tensor. Native code exposes independent cache loads
+  before consuming them. Adjacent SIMD16 channels were already coalesced; this
+  does not depend on replacing those accesses with per-lane vec4 loads.
+
+The shader remains SIMD16, grid 8 / workgroup 1024, SLM6144, zero spills/fills.
+Live GRFs increase 62->63, below the unchanged hard limit. The earlier four-row
+combination uses 58 GRFs, but the selected eight-row version is measurably faster:
+longer direct comparisons against four-row `t13` give ratios 1.13837
+[1.08720,1.20651] at context200 and 1.12887 [1.08658,1.17714] at context570.
+At context2048 their difference is a tie: 1.01409 [1.00909,1.02166].
+Static instruction/send totals increase with unrolling (566/56 -> 706/63);
+the reduced dynamic loop/message counts explain why static totals alone are
+unsuitable performance scores. No occupancy improvement is claimed from GRFs.
+
+Smaller workgroups were not a general solution. Five virtual chunks lower SLM
+to 3840 and can help short contexts, but regress context2048 by about 20%.
+Three/four virtual chunks also regress stress570. Sharing merge weights adds a
+barrier and is slower; carrying ring addresses adds no qualifying gain over the
+four-row combination. A single-pass SLM-partials proposal covers at most 512 keys;
+stress570 has 571 keys / nine chunks, so that proposal does not cover this hotspot.
+It would also require more shared storage and was not implemented in this pass.
+
+Native fixtures use Q24/KV8/width128, capacity 2048, relative 16 / extent 128 and full
+output/partials/ring/guard checks. Context200/570 mean past 200/570 (201/571 keys);
+the long case has 2048 keys. Initial runs use 16 dispatches per submission, four
+submissions per arm, one-second excluded warmup and 24 balanced AB/BA rounds.
+Longer confirmation uses 64 dispatches, eight submissions and three-second warmup,
+with the same inputs and 24 balanced rounds. Timing is outer GPU timestamps per
+dispatch; host completion is retained separately. The existing quartile gate
+requires q1>=1.02; brackets below are observed quartiles, not confidence intervals.
+
+| Longer native confirmation | Baseline us | Selected us | Paired ratio [q1,q3] |
+| --- | ---: | ---: | --- |
+| context200 |30.8398|22.0115|1.39555 [1.29975,1.45336]|
+| context570, first |56.4648|38.8387|1.48577 [1.41750,1.52827]|
+| context570, repeat |55.7749|37.9278|1.49563 [1.44260,1.50567]|
+| context2048 |335.042|317.728|1.05247 [1.05001,1.05782]|
+
+All four longer baseline comparisons qualify as faster. The shorter context2048
+run remains a tie, ratio1.05254 [1.00975,1.09927]. An unchanged-shader longer
+control is a tie, 0.998297 [0.985404,1.02069]. All 65 completed native comparisons
+have 24 unique positive timing pairs and balanced arm order, verified from raw logs.
+
+Both model arms use the same frozen binary, strict packed M256 prefill and 32
+consecutive M1 forwards; only the GQA SPIR-V differs. All 33 full 200058-element
+visible-logit vectors and greedy IDs match byte for byte in every comparison.
+There are still 48 fused GQA dispatches, no split GQA launches, 44 parallel NVFP4
+Down producers/tails and four Q8 Down owners.
+
+| Full-model decode throughput ratio | Baseline first | Candidate first |
+| --- | ---: | ---: |
+| QA200 |1.009648|1.021383|
+| stress570 |1.029959|1.030830|
+
+Stress570 clears 2% in both observed orders; QA200 has one tie and one qualifying
+pair. Do not equate the native 1.49x factor with whole-model throughput.
+
+Expanded colocated tests cover four/eight-row tails, context570 edges, production
+KV8 at capacity 640/641, long rings, wrap/rewind, inactive replay, the independent
+FP64 oracle and exact old chunk/merge/gate output and scratch. The frozen shader
+passes these stronger functional checks. The final candidate passes configure,
+full build and all 90 serial CTests: zero failures, one runtime-validation skip,
+47.04 seconds. The selected resource budget is 63 live GRFs and 6144 SLM bytes.
+
+Frozen sources, binaries, native ISA, all trial outcomes and raw timing pairs are
+in `build/gqa-decode-next/`; see `report.json`, `measurements.json`, `models.json`
+and `forge-tree/gqa_decode_native/`. Reproduce with `bash build/gqa-decode-next/run.sh
+trial t20 gqa570`, `confirm baseline t20 gqa570`, `confirm t13 t20 gqa570`, and
+`model prefill570 ab t20`; also use `gqa200`/`gqa2048`, `qa200` and `ba`.

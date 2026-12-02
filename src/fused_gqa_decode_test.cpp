@@ -103,8 +103,10 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
   if (!diag.register_spill_stats || diag.subgroup_size != 16 || !diag.registers || diag.registers > 64 ||
       diag.spills || diag.fills || !diag.workgroup_memory_stats || diag.slm_bytes > 32768)
     test_require(false, "decode GQA exceeds SIMD16/GRF/spill/SLM budget");
-  std::vector<uint32_t> positions{0,1,62,63,64,126,127,128,510,511,512,1022,1023};
+  std::vector<uint32_t> positions{0,1,62,63,64,126,127,128,191,192,255,256,
+      510,511,512,569,570,571,575,576,1022,1023};
   if (capacity > 1024 && window == 0) positions.insert(positions.end(),{1024,2047,2048});
+  if (capacity > 4096 && window == 0) positions.insert(positions.end(),{4030,4031,4032});
   positions.insert(positions.end(),{capacity-1,capacity+2,capacity+3,capacity+2});
   for (uint32_t past : positions) {
     step.data<uint32_t>()[0] = past;
@@ -151,6 +153,9 @@ bool run_fused_gqa_decode_tests() {
     registers = std::max(registers,check_case(ctx,1,0,kv,gated));
     if (kv == 2) registers = std::max(registers,check_case(ctx,2113,0,kv,gated));
   }
+  for (uint32_t capacity : {640u,641u})
+    registers = std::max(registers,check_case(ctx,capacity,0,8,true));
+  registers = std::max(registers,check_case(ctx,4161,0,1,true));
   std::cout << "PASS fused decode GQA: old chunk/output bits, FP64, chunk edges, rings/rewind, guards; max GRFs="
             << registers << '\n';
   return true;
