@@ -133,8 +133,60 @@ void project_qkv(uint token) {
     else y_v[dst] = sum;
 }
 
+void project_q8_pair(uint token) {
+    uint subgroup = gl_SubgroupID;
+    uint row = gl_WorkGroupID.x*ROWS_PER_GROUP+2u*subgroup;
+    if (subgroup >= ROWS_PER_GROUP/2u || row >= N) return;
+    // The exact M1/K3072/N2304 guard below makes both even-row partners valid.
+    // Four SIMD16 subgroups reuse activations across two rows; the rest exit.
+    uint lane = gl_SubgroupInvocationID;
+
+    const uint panels = K/16u;
+    vec2 sum = vec2(0.0);
+    uint p0 = row*panels+gl_SubgroupInvocationID;
+    // p0/p1 count 16-byte panels. Two panels share an FP16 block scale;
+    // block/2 is its packed word and block parity selects the original half.
+    [[dont_unroll]] for (uint q = lane; q < panels; q += LANES) {
+        uint p1 = p0+panels, xb = token*(K/4u)+q*4u;
+        vec4 activation = x4[xb+1u];
+        float a = q8_dot_word(q8_words[p0*4u+1u],activation);
+        float b = q8_dot_word(q8_words[p1*4u+1u],activation);
+        // Retain each row's word 1,0,2,3 contraction order and scaled FMA chain.
+        [[unroll]] for (uint i = 0u; i < 3u; ++i) {
+            uint word = i == 0u ? 0u : i+1u;
+            activation = x4[xb+word];
+            uint wa = q8_words[p0*4u+word];
+            a = fma(float(q8_word_value(wa,3u)),activation.w,a);
+            a = fma(float(q8_word_value(wa,2u)),activation.z,a);
+            a = fma(float(q8_word_value(wa,1u)),activation.y,a);
+            a = fma(float(q8_word_value(wa,0u)),activation.x,a);
+            {
+                uint wb = q8_words[p1*4u+word];
+                b = fma(float(q8_word_value(wb,3u)),activation.w,b);
+                b = fma(float(q8_word_value(wb,2u)),activation.z,b);
+                b = fma(float(q8_word_value(wb,1u)),activation.y,b);
+                b = fma(float(q8_word_value(wb,0u)),activation.x,b);
+            }
+        }
+        uint b0 = p0/2u, b1 = p1/2u;
+        sum.x = fma(a,q8_block_scale(q8_scales[b0/2u],b0),sum.x);
+        sum.y = fma(b,q8_block_scale(q8_scales[b1/2u],b1),sum.y);
+        p0 += LANES;
+    }
+    sum = subgroupAdd(sum);
+    if (lane == 0u) {
+        y[token*N+row] = sum.x;
+        y[token*N+row+1u] = sum.y;
+    }
+}
+
 void main() {
     uint token = gl_WorkGroupID.y;
+    if (M == 1u && FORMAT == Q8_0 && K == 3072u && N == 2304u) {
+        if (token >= M) return;
+        project_q8_pair(token);
+        return;
+    }
     if (FORMAT == Q8_QKV) {
         project_qkv(token);
         return;

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <string>
 
 namespace {
 using namespace zero;
@@ -50,6 +51,15 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
         "dense XMX exceeded register/spill/SLM gates");
     test_require(graph.dispatches.back().shader=="dense_prefill_fallback" &&
         graph.dispatches.back().subgroup==16,"nonrepresentable input fallback lost SIMD16");
+  } else if (m==1) {
+    const auto& d=graph.dispatches.front();
+    test_require(d.shader=="dense_proj" && d.subgroup==16 &&
+        d.workgroup==std::array{128u,1u,1u} && d.grid==std::array{(n+7)/8,1u,1u},
+        "dense decode selected the wrong shape or workgroup");
+    const uint32_t limit=k==3072 && n==2304?47u:41u;
+    test_require(d.registers && d.registers<=limit && d.spills==0 && d.fills==0 && d.slm_bytes==0,
+        "dense decode exceeded its register/spill/SLM budget: K="+std::to_string(k)+
+        " N="+std::to_string(n)+" GRF="+std::to_string(d.registers));
   }
   auto reference=test_value(kernel_buffer(ctx,size_t(m)*n*4));
   // Frozen four-token SIMD16 arithmetic is the differential reference for wide
@@ -63,6 +73,7 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
     const uint32_t count=active[replay]; step.data<uint32_t>()[1]=count;
     for (size_t i=0;i<x.size();++i)
       x[i]=float(int((i*11+replay*17)%47)-23)*0.0137f*(1.f+float(i%5)*0.017f);
+    if (m==1 && replay==4) std::ranges::fill(x,0.f);
     // Tiny subnormals force the exact SIMD16 fallback; combine one with a
     // value outside FP16 range to cover the full FP32 source without rounding.
     if (replay%2) {
@@ -72,13 +83,14 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
     std::ranges::copy(x,input.data<float>());
     std::fill_n(output->data<float>(),size_t(m)*n,canary);
     test_ok(legacy.run()); test_ok(batch.run());
-    for (uint32_t t=0;t<count;++t) for (uint32_t r=0;r<n;++r) {
+    // M1 dense writes its full specialization; active counts mask prefill rows.
+    for (uint32_t t=0;t<(m==1?m:count);++t) for (uint32_t r=0;r<n;++r) {
       double expected=0;
       for (uint32_t c=0;c<k;++c) expected+=double(x[size_t(t)*k+c])*decoded[size_t(r)*k+c];
       const float actual=output->data<float>()[size_t(t)*n+r];
       test_require(std::isfinite(actual) && std::abs(double(actual)-expected)<=2e-5+2e-5*std::abs(expected),
           "dense prefill independent FP64 oracle mismatch");
-      if (replay%2 && t<2) test_require(std::memcmp(&actual,reference.data<float>()+size_t(t)*n+r,4)==0,
+      if (m==1 || (replay%2 && t<2)) test_require(std::memcmp(&actual,reference.data<float>()+size_t(t)*n+r,4)==0,
           "nonrepresentable dense input changed the SIMD16 arithmetic");
       else test_require(std::abs(actual-reference.data<float>()[size_t(t)*n+r])<=2e-5,
           "dense XMX differs from the original projection");
@@ -95,6 +107,13 @@ int main() {
   // Odd K32 block counts and row counts exercise packed scale parity, partial
   // output tiles, changed-input replay and every supported graph capacity.
   for (uint32_t m:{1u,4u,8u,64u,128u,256u,512u,768u,1024u}) check(ctx,m,160,67,m==256);
+  // Decode widths cover panel-loop tails, odd packed-scale row parity, and
+  // production attention output rows with changed and zero activations.
+  check(ctx,1,3072,2304);
+  check(ctx,1,3072,2305);
+  check(ctx,4,3072,2304);
+  check(ctx,1,3104,65);
+  check(ctx,1,2304,33);
   for (uint32_t n:{1u,7u,8u,63u,64u,65u}) check(ctx,64,32,n);
   check(ctx,64,2304,65);
   // Production widths are resource probes, outside any timing loop.

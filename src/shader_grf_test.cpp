@@ -26,7 +26,7 @@ int main() {
     check("fused_loop_norm", {m,2304,64,1,0,false,14}, 34, 9248);
     check("fused_loop_norm", {m,2304,64,1,1,false,14}, 34, 9248);
     check("dense_proj", {m,13824,2304,1,8,false,8}, 41, 0);
-    check("dense_proj", {m,3072,2304,1,8,false,8}, 41, 0);
+    check("dense_proj", {m,3072,2304,1,8,false,8}, m==1?47:41, 0);
     check("dense_proj", {m,2304,3072,1024,INKLING_DENSE_Q8_QKV,false,8}, 45, 0);
     check("dense_proj", {m,2304,32,1,0,false,8}, 33, 0);
   }

@@ -3766,3 +3766,97 @@ in `build/gqa-decode-next/`; see `report.json`, `measurements.json`, `models.jso
 and `forge-tree/gqa_decode_native/`. Reproduce with `bash build/gqa-decode-next/run.sh
 trial t20 gqa570`, `confirm baseline t20 gqa570`, `confirm t13 t20 gqa570`, and
 `model prefill570 ab t20`; also use `gqa200`/`gqa2048`, `qa200` and `ba`.
+
+## Dense M1 Q8 projection — accepted parity specialization
+
+From frozen `9180c1f`, investigate the next decode hotspot, `dense_proj`, on the
+same Arc 140T / ANV stack. The supplied capture attributes 5.880 ms / 7.10% of GPU
+time to 64 dense dispatches, including 48 K3072/N2304 attention output projections.
+The user explicitly accepts a candidate with no measurable full-model gain.
+Keep the 2% quartile gate, exact FP32 behavior, zero spills/fills and <=64 live
+GRFs. Accept a measured tie; reject a clearly slower workload. Keep the user's
+diagram unchanged and create one correctness-checked checkpoint.
+
+Select `t11`: the existing `dense_proj` shader specializes M1/Q8/K3072/N2304 to
+two rows per SIMD16 subgroup. Four subgroups each own two valid rows; the other
+four return. Reuse each activation quad across both rows, unroll the three word
+extensions, and carry the flat panel address. Preserve each row's original word
+1,0,2,3 contraction order, scaled FMA chain, flat packed FP16 scales and subgroup
+reduction. Other shapes, formats and batches retain the original code.
+Workgroup128 and grid288 are unchanged. No host selection, descriptor ABI,
+submission or barrier change is needed. Live GRFs increase 41->47 for this one
+specialization, with SLM0 and zero spills/fills. Existing budgets for other dense
+specializations remain unchanged.
+
+Twenty-two configurations cover scalar/vector payloads, unrolling, address
+carry, activation prefetch, two/four-row reuse, interleaved FMAs, workgroup size
+and coherent payload qualifiers. Two are rejected before execution by the
+64-GRF gate: generic vectorized row pairs require 67 GRFs and four-row reuse 73.
+These are resource rejections, not measured numerical mismatches.
+
+The important distinction is the weight working set. Cache-reused native runs
+read one 7,520,256-byte Q8 matrix repeatedly. Rotating runs use 16 distinct
+matrices, about 120.3 MB, retain every guarded output, and record RAW dependencies
+between dispatches. Both arms use identical inputs, weights and serialization.
+There is no explicit eviction operation. Timing uses production outer GPU
+timestamps per dispatch; host completion is retained separately.
+
+| Selected t11 scope | Baseline us | Candidate us | Paired ratio [q1,q3] |
+| --- | ---: | ---: | --- |
+| One cached matrix, longer run |60.9708|31.8570|1.90959 [1.87665,1.93971]|
+| 16 rotating matrices, longer run |136.579|139.212|0.982758 [0.976866,0.997064]|
+
+The cached case is faster; rotating weights are a tie under the existing gate.
+Retain the negative rotating-weight median (~1.7% lower throughput), rather than
+claiming proven zero cost. The unchanged rotating control is also a tie,
+1.00533 [1.00277,1.01088]. Longer cached runs use 64 dispatches/submission,
+eight submissions/arm and three-second excluded warmup. Longer rotating runs
+use 16 matrices/dispatches, 16 submissions/arm and three-second warmup. Initial
+runs use 16 dispatches, four submissions and one-second warmup. All have 24
+balanced AB/BA rounds. Quartiles describe observed variation, not confidence
+intervals; FASTER requires q1>=1.02 and SLOWER q3<=1/1.02.
+
+Reject the 64-thread alternative `t17`: although cached speedup is 1.90x, its
+rotating ratio is 0.925010 [0.914549,0.968056], clearly slower. A separate packed
+M256 full-model profile also shows Block 0 dense time 112.370->119.427 us. Its
+LSC reads fall 18,653,184->10,584,064 bytes while L3 reads stay about 7.8 MB and
+reported memory reads about 1.88 MB. Thus fewer L1 requests do not establish
+less outer-cache traffic or faster execution. Counters do not identify SSBOs
+or establish residency, occupancy or bandwidth saturation.
+
+The accepted full-model comparison uses the same frozen binary in both arms;
+only the dense SPIR-V differs. Strict packed M256 prefill is followed by 32 M1
+forwards. All 33 complete 200058-element visible-logit vectors and greedy IDs
+are byte-identical in each pair. The graph still has 48 attention output dense
+dispatches, 48 fused GQA, 44 parallel MoE Down producers/tails and four Q8 Down
+owners. Compiler diagnostics confirm 41 live GRFs in baseline and 47 in candidate.
+
+| Full-model throughput ratio | Baseline first | Candidate first |
+| --- | ---: | ---: |
+| QA200 |1.000992|1.001329|
+| stress570 |0.995635|0.986114|
+
+All four are timing ties under the 2% gate. Accept as parity at the user's
+explicit request; there is no measured full-model speedup and the earlier
+~3% estimate did not survive validation.
+
+Strengthened colocated tests cover production dimensions, N2305 tails,
+K3104 odd block parity, M4 fallback, changed/zero activations, M1 active-count
+semantics, exact legacy outputs and an independent FP64 oracle. The traffic
+regression test first fails on the original implementation, then counts two-row
+input reuse only for the selected specialization: logical reads 35,831,808->
+21,676,032 bytes, unchanged 9,216 output bytes. These are algorithmic counts.
+Configure, full build and all 90 serial CTest entries pass: zero failures,
+one runtime-validation skip, 46.38 seconds. Hardware work and builds/timing
+were serialized with the 4-GiB memory guard and 180-second host limit.
+
+Evidence is `build/dense-decode-next/report.json`, `measurements.json`,
+`models.json`, source snapshots and raw logs. All 55 completed native comparisons
+have 24 unique positive timing pairs and balanced order. The rejected 64-thread
+host/shader implementation is preserved in `rejected-fastpath/`, separate from
+the accepted shader-only implementation. One ordinary-prefill counter capture
+hit the host timeout; the CLI rejects packed decode profiling, so the existing
+C++ capture API collected the successful packed profile without a CLI change.
+Reproduce with `bash build/dense-decode-next/run.sh confirm baseline t11 dense`,
+`bash build/dense-decode-next/stream-confirm.sh t11` under the GPU lease, and
+`bash build/dense-decode-next/run.sh model prefill570 ab t11` (also `ba`/`qa200`).
