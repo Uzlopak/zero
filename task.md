@@ -3396,3 +3396,36 @@ smaller loop-norm groups (slower), and streaming boundary sources with1024
 threads (no qualifying gain). All trial data remain under `trials/`.
 `environment.txt`, `accepted.manifest`, capture/native C++ helpers and
 `compare-model.sh` retain tool versions, hashes, scopes and reproduction inputs.
+
+## Decode experiment — expert-parallel NVFP4 Down
+
+From `12ecf44`, compare the existing M1 output-owner Down kernel with
+`inkling_moe_down` followed by `fused_moe_output`. Retain the split only for
+packed, unsharded NVFP4 H2304/K1152/Top8. Other shapes and Q8 retain their
+existing path. The producer writes preallocated slot-major FP32 partials;
+the consumer preserves routing-order additions, ShortConv, history and
+residual arithmetic. No shader, weight layout or allocation changes are needed.
+
+The production regression failed before implementation, then passed with
+byte-exact output/history, changed-input replay, ring wrap/rewind, inactive
+rows and guards at ring capacities 11 and 259. Configure/full build and serial
+CTest passed: 90 entries, zero failures, one validation-runtime skip.
+
+Matched native AB/BA operator comparisons passed the independent FP64 oracle
+and exact state checks. Paired throughput improved 1.150x initially and 1.199x
+in a fresh Xe-Forge run, including the reduction dispatch and dependency.
+The producer uses 52 GRFs/5184 bytes SLM; the consumer uses 24 GRFs/no SLM,
+with zero spills/fills.
+
+Uninstrumented production ModelRunner comparisons use complete chat prompts,
+packed prefill capacity 256, and 32 consecutive M1 forwards. All 33 complete
+visible-vocabulary logit vectors and greedy IDs match in both run orders.
+QA200 throughput improves 2.32% and 3.50%; stress570 improves 0.25% and 1.63%,
+both indistinguishable under the 2% gate. These results establish a QA200 gain,
+not a universal model speedup. The recorded graph confirms 44 parallel Down
+producers, 44 ordered tails and four unchanged Q8 owners.
+
+Evidence, frozen hashes, native oracle/benchmark and raw rounds are in
+`/home/aras/workspace/zero/build/moe-down-parallel/`. Full-model logs and drivers
+are in `build/gqa-split/model-moe-*` in the original workspace. The separate
+GQA split experiment is excluded: its model result changes with arm order.

@@ -14,6 +14,73 @@
 namespace zero {
 namespace {
 constexpr float canary=-713.25f;
+void check_production_split(VkDeviceContext& ctx,uint32_t frames) {
+  constexpr uint32_t h=2304,k=1152,experts=8,top=8,taps=4,guards=16;
+  const ModelMoeSpec spec{h,k,experts,top,4.f,25.f,1.f};
+  const auto raw=[](size_t bytes,uint32_t seed) {
+    std::vector<uint8_t> data(bytes);
+    for(size_t b=0;b<bytes/36;++b) {
+      for(uint32_t s=0;s<4;++s)data[b*36+s]=uint8_t(24+(b+s+seed)%9);
+      for(uint32_t j=0;j<32;++j)data[b*36+4+j]=uint8_t(b*31+j*17+seed);
+    }
+    return data;
+  };
+  const auto gate=raw(size_t(experts)*2*k*(h/64)*36,3);
+  const auto down=raw(size_t(experts)*h*(k/64)*36,7);
+  const std::vector<float> router(size_t(experts)*h),bias(experts),scales(experts,1.f);
+  auto weights=test_value(ModelMoeWeights::create(ctx,spec,{gate,down,router,bias,scales,scales}));
+  auto scratch=test_value(ModelMoeScratch::create(ctx,spec));
+  const auto routing=test_value(weights.routing(scratch,nullptr));
+  for(uint32_t s=0;s<top;++s)routing.routes->data<ModelMoeRoute>()[s]={uint32_t((s*3+7)%experts),float(s+1)/36.f};
+  const auto fixture=[&](size_t n,uint32_t seed) {
+    std::vector<float> x(n);
+    for(size_t j=0;j<n;++j)x[j]=float(int((j*17+seed)%53)-26)*0.015625f;
+    return test_value(kernel_upload<float>(ctx,x));
+  };
+  auto input=fixture(h,1),residual=fixture(h,3),conv=fixture(h*taps,4);
+  auto state=fixture(size_t(frames)*h+guards,5),old_state=fixture(size_t(frames)*h+guards,5);
+  for(auto* s:{&state,&old_state})std::fill_n(s->data<float>()+size_t(frames)*h,guards,canary);
+  auto out=test_value(kernel_buffer(ctx,(h+guards)*sizeof(float)));
+  auto expected=test_value(kernel_buffer(ctx,(h+guards)*sizeof(float)));
+  auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u}));
+  const ModelMoeEpilogue epilogue{&conv,&state,&residual,taps,frames};
+  auto production=test_value(KernelBatch::create(ctx));
+  test_ok(weights.record(production,input,out,scratch,&step,nullptr,&epilogue,true));
+  test_ok(production.prepare());
+  const auto& graph=*test_value(production.recorded_graph());
+  test_require(graph.dispatches.size()==3 && graph.dispatches[1].shader=="inkling_moe_down" &&
+      graph.dispatches[1].grid==std::array{h/8,top,1u} && graph.dispatches[2].shader=="fused_moe_output",
+      "production packed NVFP4 M1 must project experts in parallel then reduce in routing order");
+  auto packed_gate=test_value(kernel_buffer(ctx,gate.size())),packed_down=test_value(kernel_buffer(ctx,down.size()));
+  pack_xmx_nvfp4(gate,packed_gate.data<uint8_t>(),k,h/64,experts,true);
+  pack_xmx_nvfp4(down,packed_down.data<uint8_t>(),h,k/64,experts,false);
+  auto handoff=test_value(kernel_buffer(ctx,size_t(top)*k*sizeof(float)));
+  auto scale=test_value(kernel_upload<float>(ctx,scales));
+  auto params=test_value(kernel_upload<float>(ctx,std::array{spec.beta,spec.linear_beta,spec.route_scale}));
+  auto reference=test_value(KernelBatch::create(ctx));
+  test_ok(reference.add("reference Gate/Up","inkling_moe_gate",{1,h,k,experts,INKLING_MOE_PACKED},{k/8,top,1},
+      {{0,input},{1,packed_gate},{2,packed_gate},{3,packed_gate},{4,packed_gate},{6,handoff,true},
+       {8,params},{9,*routing.routes},{10,scale},{11,step}}));
+  test_ok(reference.add("reference Down owner","inkling_moe_down_output",
+      {1,h,k,taps|(frames<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED},{h/8,1,1},
+      {{1,packed_down},{2,packed_down},{3,packed_down},{4,packed_down},{5,expected,true},{6,handoff},
+       {9,*routing.routes},{10,step},{11,scale},{12,old_state,true},{13,residual},{14,conv}}));
+  for(uint32_t replay=0;replay<6;++replay) {
+    const std::array positions{0u,31u,frames-1,frames+1,frames+2,frames+1};
+    step.data<uint32_t>()[0]=positions[replay];
+    for(uint32_t j=0;j<h;++j)input.data<float>()[j]=float(int((j*19+replay*23)%61)-30)*0.0125f;
+    for(auto* o:{&out,&expected})std::fill_n(o->data<float>(),h+guards,canary);
+    test_ok(reference.run());test_ok(production.run());
+    test_require(!std::memcmp(out.mapped(),expected.mapped(),out.size()) &&
+        !std::memcmp(state.mapped(),old_state.mapped(),state.size()),
+        "production expert-parallel Down changed output, ring, replay or guard bits");
+  }
+  step.data<uint32_t>()[1]=0;
+  const std::vector<uint32_t> saved(state.data<uint32_t>(),state.data<uint32_t>()+state.size()/4);
+  std::fill_n(out.data<float>(),h+guards,canary);test_ok(production.run());
+  for(uint32_t j=0;j<h+guards;++j)test_require(out.data<float>()[j]==canary,"inactive production Down wrote output");
+  test_require(!std::memcmp(state.mapped(),saved.data(),state.size()),"inactive production Down changed history");
+}
 float weight(std::span<const uint8_t> raw, size_t row, uint32_t k, uint32_t c) {
   const auto* b=raw.data()+(row*(k/64)+c/64)*36;
   const uint32_t within=c%64, group=within/16, scale=b[group];
@@ -162,6 +229,7 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
 }
 bool run_fused_moe_down_tests() {
   auto ctx = test_value(VkDeviceContext::create());
+  for(uint32_t frames:{11u,259u})check_production_split(ctx,frames);
   uint32_t registers=0;
   for (bool epi : {false,true}) for (uint32_t top : {1u,3u,8u})
     for (uint32_t mode=0;mode<6;++mode)

@@ -464,7 +464,12 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
           0,&scratch.xmx_launch_,INKLING_MOE_LAUNCH_DOWN2*sizeof(VkDispatchIndirectCommand)));
   }
   pipeline.weight_format = down_.specialization | fallback;
-  if (rows == 1 && (!epilogue || (epilogue->tap_count <= INKLING_DOWN_EPILOGUE_MASK &&
+  // The measured packed NVFP4 decode shape distributes the eight selected
+  // experts across workgroups. The existing partials consumer below preserves
+  // routing-order FP32 reduction and owns the ShortConv/history/residual tail.
+  const bool parallel_down = !q8_ && s.hidden == 2304 && s.intermediate == 1152 &&
+      s.top == 8 && down_.specialization == INKLING_MOE_PACKED;
+  if (rows == 1 && !parallel_down && (!epilogue || (epilogue->tap_count <= INKLING_DOWN_EPILOGUE_MASK &&
                                 epilogue->ring_frames <= INKLING_DOWN_EPILOGUE_MASK))) {
     // One workgroup owns eight complete columns, including every selected
     // expert. Routing-order FP32 additions precede the optional stateful tail;
