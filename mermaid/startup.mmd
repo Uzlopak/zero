@@ -1,927 +1,937 @@
 flowchart TD
   %% Measured startup wall time; tree edges show containment, not GPU dependencies.
-  startup["mode=startup<br/>model=/home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf<br/>revision=66f05b111d3ac4416c51e20c1ce0d2229f1f0bf8 tree=dirty:79365139f9f9<br/>device=Intel(R) Graphics (ARL) vendorID=32902 deviceID=32081 driverVersion=109051912 apiVersion=4211023<br/>startup_wall_ms=13031.892<br/>file_bytes=17629760736 tensors=744 vocabulary=200058<br/>context_capacity=1024 prefill_batch=8<br/>inference_dispatches=0; no warmup or inference; teardown excluded<br/>one observed startup; OS page cache and driver cache are not reset"]
-  memory["Memory accounting<br/>mapped_virtual_bytes=17629761536<br/>cumulative_buffer_bytes=19455885144 cumulative_allocated_bytes=19591966168<br/>allocations=541 pipelines=120<br/>read_bytes=17466402816 preparation_dispatches=318 preparation_submissions=149<br/>process_peak_rss_bytes=315363328<br/>Mapped bytes are virtual address space, not resident memory.<br/>Allocation totals include temporary/freed buffers; not live RAM or VRAM.<br/>Source/prepared bytes are logical spans, not physical disk or DRAM traffic."]
+  startup["mode=startup<br/>model=/home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf<br/>revision=0beccdfe91869970fe8bc0db72be93aba178b5cb tree=clean<br/>device=Intel(R) Graphics (ARL) vendorID=32902 deviceID=32081 driverVersion=109051912 apiVersion=4211023 queueFamily=1<br/>startup_wall_ms=11502.936<br/>file_bytes=17629760736 tensors=744 vocabulary=200058<br/>context_capacity=1024 prefill_batch=8<br/>inference_dispatches=0; no warmup or inference; teardown excluded<br/>one observed startup; OS page cache and driver cache are not reset"]
+  memory["Memory accounting<br/>mapped_virtual_bytes=17629761536<br/>cumulative_buffer_bytes=19455885144 cumulative_allocated_bytes=19591966168<br/>allocations=541 pipelines=121<br/>read_bytes=17466402816 preparation_dispatches=318 preparation_submissions=149<br/>process_peak_rss_bytes=293990400<br/>Mapped bytes are virtual address space, not resident memory.<br/>Allocation totals include temporary/freed buffers; not live RAM or VRAM.<br/>Source/prepared bytes are logical spans, not physical disk or DRAM traffic."]
   startup --> memory
   classDef hot fill:#fee2e2,stroke:#b91c1c
   classDef warm fill:#fef3c7,stroke:#b45309
-  p0["Model startup / ready for inference<br/>calls=1<br/>inclusive_ms=13031.892 self_ms=0.028 max_call_ms=13031.892<br/>minor_faults=51495 major_faults=7"]
+  p0["Model startup / ready for inference<br/>calls=1<br/>inclusive_ms=11502.936 self_ms=0.034 max_call_ms=11502.936<br/>minor_faults=51796 major_faults=6"]
   startup --> p0
-  p1["Open and index GGUF<br/>calls=1<br/>inclusive_ms=4.263 self_ms=0.012 max_call_ms=4.263<br/>minor_faults=2491 major_faults=0<br/>files=1"]
+  p1["Open and index GGUF<br/>calls=1<br/>inclusive_ms=4.913 self_ms=0.012 max_call_ms=4.913<br/>minor_faults=2491 major_faults=0<br/>files=1"]
   p0 --> p1
   p2["mmap GGUF / lazy page faults<br/>calls=1<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.010<br/>minor_faults=0 major_faults=0<br/>mapped_virtual_bytes=17629761536"]
   p1 --> p2
-  p3["Parse GGUF metadata and tensor directory<br/>calls=1<br/>inclusive_ms=4.241 self_ms=4.241 max_call_ms=4.241<br/>minor_faults=2489 major_faults=0"]
+  p3["Parse GGUF metadata and tensor directory<br/>calls=1<br/>inclusive_ms=4.891 self_ms=4.891 max_call_ms=4.891<br/>minor_faults=2490 major_faults=0"]
   p1 --> p3
-  p4["Validate model configuration<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=1 major_faults=0"]
+  p4["Validate model configuration<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=1 major_faults=0"]
   p0 --> p4
-  p5["Build tokenizer and vocabulary<br/>calls=1<br/>inclusive_ms=147.218 self_ms=147.218 max_call_ms=147.218<br/>minor_faults=7899 major_faults=0"]
+  p5["Build tokenizer and vocabulary<br/>calls=1<br/>inclusive_ms=147.427 self_ms=147.427 max_call_ms=147.427<br/>minor_faults=7899 major_faults=0"]
   p0 --> p5
   p6["Initialize chat template<br/>calls=1<br/>inclusive_ms=0.011 self_ms=0.011 max_call_ms=0.011<br/>minor_faults=0 major_faults=0"]
   p0 --> p6
-  p7["Create model runner<br/>calls=1<br/>inclusive_ms=12880.357 self_ms=0.150 max_call_ms=12880.357<br/>minor_faults=41097 major_faults=7"]
+  p7["Create model runner<br/>calls=1<br/>inclusive_ms=11350.537 self_ms=0.142 max_call_ms=11350.537<br/>minor_faults=41398 major_faults=6"]
   p0 --> p7
-  p8["Validate model configuration<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=1 major_faults=0"]
+  p8["Validate model configuration<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=1 major_faults=0"]
   p7 --> p8
-  p9["Initialize Vulkan instance, device and queue<br/>calls=1<br/>inclusive_ms=27.496 self_ms=27.496 max_call_ms=27.496<br/>minor_faults=3006 major_faults=0"]
+  p9["Initialize Vulkan instance, device and queue<br/>calls=1<br/>inclusive_ms=26.648 self_ms=26.648 max_call_ms=26.648<br/>minor_faults=3008 major_faults=0"]
   p7 --> p9
-  p10["Plan aligned device weight slabs<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0"]
+  p10["Plan aligned device weight slabs<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0"]
   p7 --> p10
-  p11["Index borrowed model tensor views<br/>calls=1<br/>inclusive_ms=1224.771 self_ms=0.521 max_call_ms=1224.771<br/>minor_faults=4252 major_faults=1"]
+  p11["Index borrowed model tensor views<br/>calls=1<br/>inclusive_ms=762.509 self_ms=0.486 max_call_ms=762.509<br/>minor_faults=4247 major_faults=6"]
   p7 --> p11
-  p12["Allocate coherent Vulkan buffer memory<br/>calls=2<br/>inclusive_ms=0.079 self_ms=0.079 max_call_ms=0.055<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=32768<br/>allocated_bytes=32768<br/>allocations=2"]
+  p12["Allocate coherent Vulkan buffer memory<br/>calls=2<br/>inclusive_ms=0.068 self_ms=0.068 max_call_ms=0.045<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=32768<br/>allocated_bytes=32768<br/>allocations=2"]
   p11 --> p12
-  p13["Prepare dense Q8 weights in batches<br/>calls=1<br/>inclusive_ms=1224.171 self_ms=0.307 max_call_ms=1224.171<br/>minor_faults=4137 major_faults=1"]
+  p13["Prepare dense Q8 weights in batches<br/>calls=1<br/>inclusive_ms=761.955 self_ms=0.264 max_call_ms=761.955<br/>minor_faults=4132 major_faults=6"]
   p11 --> p13
-  p14["Prepare dense Q8_0 matrices<br/>calls=74<br/>inclusive_ms=950.872 self_ms=0.174 max_call_ms=436.153<br/>minor_faults=4134 major_faults=1"]
+  p14["Prepare dense Q8_0 matrices<br/>calls=74<br/>inclusive_ms=528.113 self_ms=0.150 max_call_ms=156.676<br/>minor_faults=4130 major_faults=6"]
   p13 --> p14
-  p15["Split Q8_0 payload and FP16 scales<br/>calls=74<br/>inclusive_ms=950.698 self_ms=0.730 max_call_ms=436.147<br/>minor_faults=4133 major_faults=1<br/>source_bytes=1367746560<br/>prepared_bytes=1367746560"]
+  p15["Split Q8_0 payload and FP16 scales<br/>calls=74<br/>inclusive_ms=527.963 self_ms=0.623 max_call_ms=156.669<br/>minor_faults=4129 major_faults=6<br/>source_bytes=1367746560<br/>prepared_bytes=1367746560"]
   p14 --> p15
-  p16["Allocate device-local weight memory<br/>calls=52<br/>inclusive_ms=104.554 self_ms=0.216 max_call_ms=53.074<br/>minor_faults=5 major_faults=0<br/>buffer_bytes=1164699648"]
+  p16["Allocate device-local weight memory<br/>calls=52<br/>inclusive_ms=3.409 self_ms=0.128 max_call_ms=2.589<br/>minor_faults=5 major_faults=0<br/>buffer_bytes=1164699648"]
   p15 --> p16
-  p17["Allocate device-local weight slab<br/>calls=1<br/>inclusive_ms=53.000 self_ms=53.000 max_call_ms=53.000<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=463159296<br/>allocations=1"]
+  p17["Allocate device-local weight slab<br/>calls=1<br/>inclusive_ms=2.548 self_ms=2.548 max_call_ms=2.548<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=463159296<br/>allocations=1"]
   p16 --> p17
-  p18["Acquire prefetched weight slab<br/>calls=2<br/>inclusive_ms=51.338 self_ms=51.338 max_call_ms=51.335<br/>minor_faults=4 major_faults=0<br/>allocated_bytes=731473920<br/>allocations=2"]
+  p18["Acquire prefetched weight slab<br/>calls=2<br/>inclusive_ms=0.734 self_ms=0.734 max_call_ms=0.731<br/>minor_faults=4 major_faults=0<br/>allocated_bytes=731473920<br/>allocations=2"]
   p16 --> p18
-  p19["Allocate cached Vulkan staging memory<br/>calls=2<br/>inclusive_ms=92.559 self_ms=92.559 max_call_ms=82.331<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=268435456<br/>allocated_bytes=268435456<br/>allocations=2"]
+  p19["Allocate cached Vulkan staging memory<br/>calls=2<br/>inclusive_ms=23.009 self_ms=23.009 max_call_ms=11.616<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=268435456<br/>allocated_bytes=268435456<br/>allocations=2"]
   p15 --> p19
-  p20["pread GGUF into staging<br/>calls=84<br/>inclusive_ms=702.970 self_ms=702.970 max_call_ms=72.583<br/>minor_faults=4087 major_faults=0<br/>read_bytes=1367746560"]
+  p20["pread GGUF into staging<br/>calls=84<br/>inclusive_ms=460.207 self_ms=460.207 max_call_ms=40.139<br/>minor_faults=4064 major_faults=0<br/>read_bytes=1367746560"]
   p15 --> p20
   class p20 warm
-  p21["Submit GPU weight permutation batch<br/>calls=10<br/>inclusive_ms=21.727 self_ms=21.299 max_call_ms=20.558<br/>minor_faults=36 major_faults=1<br/>preparation_dispatches=87<br/>preparation_submissions=10"]
+  p21["Submit GPU weight permutation batch<br/>calls=10<br/>inclusive_ms=13.098 self_ms=12.639 max_call_ms=12.005<br/>minor_faults=53 major_faults=5<br/>preparation_dispatches=87<br/>preparation_submissions=10"]
   p15 --> p21
-  p22["Create pipeline build/split_q8_dense.spv<br/>calls=1<br/>inclusive_ms=0.428 self_ms=0.007 max_call_ms=0.428<br/>minor_faults=23 major_faults=1<br/>pipelines=1"]
+  p22["Create pipeline build/split_q8_dense.spv<br/>calls=1<br/>inclusive_ms=0.459 self_ms=0.006 max_call_ms=0.459<br/>minor_faults=34 major_faults=2<br/>pipelines=1"]
   p21 --> p22
-  p23["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.060 self_ms=0.060 max_call_ms=0.060<br/>minor_faults=0 major_faults=0<br/>source_bytes=4132<br/>files=1"]
+  p23["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.072 self_ms=0.072 max_call_ms=0.072<br/>minor_faults=6 major_faults=0<br/>source_bytes=4132<br/>files=1"]
   p22 --> p23
-  p24["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=1 major_faults=0"]
+  p24["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=1 major_faults=0"]
   p22 --> p24
-  p25["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.334 self_ms=0.334 max_call_ms=0.334<br/>minor_faults=22 major_faults=1"]
+  p25["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.353 self_ms=0.353 max_call_ms=0.353<br/>minor_faults=26 major_faults=2"]
   p22 --> p25
-  p26["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=0 major_faults=0"]
+  p26["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.013<br/>minor_faults=1 major_faults=0"]
   p22 --> p26
-  p27["Wait for weight staging slot reuse<br/>calls=9<br/>inclusive_ms=0.179 self_ms=0.179 max_call_ms=0.027<br/>minor_faults=0 major_faults=0"]
+  p27["Wait for weight staging slot reuse<br/>calls=9<br/>inclusive_ms=0.168 self_ms=0.168 max_call_ms=0.024<br/>minor_faults=0 major_faults=0"]
   p15 --> p27
-  p28["Allocate coherent Vulkan buffer memory<br/>calls=96<br/>inclusive_ms=27.979 self_ms=0.063 max_call_ms=8.230<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=203046912"]
+  p28["Allocate coherent Vulkan buffer memory<br/>calls=96<br/>inclusive_ms=27.448 self_ms=0.043 max_call_ms=8.793<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=203046912"]
   p15 --> p28
-  p29["Allocate graph arena backing memory<br/>calls=4<br/>inclusive_ms=27.916 self_ms=27.916 max_call_ms=8.225<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=268435456<br/>allocations=4"]
+  p29["Allocate graph arena backing memory<br/>calls=4<br/>inclusive_ms=27.405 self_ms=27.405 max_call_ms=8.788<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=268435456<br/>allocations=4"]
   p28 --> p29
-  p30["Split Q8_0 payload and FP16 scales<br/>calls=24<br/>inclusive_ms=215.326 self_ms=0.250 max_call_ms=10.243<br/>minor_faults=1 major_faults=0<br/>source_bytes=300810240<br/>prepared_bytes=300810240"]
+  p30["Split Q8_0 payload and FP16 scales<br/>calls=24<br/>inclusive_ms=176.665 self_ms=0.232 max_call_ms=9.220<br/>minor_faults=1 major_faults=0<br/>source_bytes=300810240<br/>prepared_bytes=300810240"]
   p13 --> p30
-  p31["Allocate device-local weight memory<br/>calls=48<br/>inclusive_ms=0.119 self_ms=0.115 max_call_ms=0.053<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=300810240"]
+  p31["Allocate device-local weight memory<br/>calls=48<br/>inclusive_ms=0.096 self_ms=0.092 max_call_ms=0.054<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=300810240"]
   p30 --> p31
-  p32["pread GGUF into staging<br/>calls=74<br/>inclusive_ms=214.736 self_ms=214.736 max_call_ms=5.771<br/>minor_faults=0 major_faults=0<br/>read_bytes=300810240"]
+  p32["pread GGUF into staging<br/>calls=74<br/>inclusive_ms=176.097 self_ms=176.097 max_call_ms=4.904<br/>minor_faults=0 major_faults=0<br/>read_bytes=300810240"]
   p30 --> p32
-  p33["Wait for weight staging slot reuse<br/>calls=2<br/>inclusive_ms=0.035 self_ms=0.035 max_call_ms=0.018<br/>minor_faults=0 major_faults=0"]
+  p33["Wait for weight staging slot reuse<br/>calls=2<br/>inclusive_ms=0.038 self_ms=0.038 max_call_ms=0.021<br/>minor_faults=0 major_faults=0"]
   p30 --> p33
-  p34["Submit GPU weight permutation batch<br/>calls=2<br/>inclusive_ms=0.186 self_ms=0.186 max_call_ms=0.103<br/>minor_faults=1 major_faults=0<br/>preparation_dispatches=58<br/>preparation_submissions=2"]
+  p34["Submit GPU weight permutation batch<br/>calls=2<br/>inclusive_ms=0.202 self_ms=0.202 max_call_ms=0.115<br/>minor_faults=1 major_faults=0<br/>preparation_dispatches=58<br/>preparation_submissions=2"]
   p30 --> p34
   p35["Acquire prefetched weight slab<br/>calls=2<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.002<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=461979648<br/>allocations=2"]
   p31 --> p35
-  p36["Flush weight preparation ring<br/>calls=1<br/>inclusive_ms=57.666 self_ms=0.028 max_call_ms=57.666<br/>minor_faults=1 major_faults=0"]
+  p36["Flush weight preparation ring<br/>calls=1<br/>inclusive_ms=56.914 self_ms=0.029 max_call_ms=56.914<br/>minor_faults=1 major_faults=0"]
   p13 --> p36
-  p37["Submit GPU weight permutation batch<br/>calls=1<br/>inclusive_ms=54.135 self_ms=54.135 max_call_ms=54.135<br/>minor_faults=0 major_faults=0<br/>preparation_dispatches=13<br/>preparation_submissions=1"]
+  p37["Submit GPU weight permutation batch<br/>calls=1<br/>inclusive_ms=53.181 self_ms=53.181 max_call_ms=53.181<br/>minor_faults=0 major_faults=0<br/>preparation_dispatches=13<br/>preparation_submissions=1"]
   p36 --> p37
-  p38["Wait for weight staging slot reuse<br/>calls=1<br/>inclusive_ms=3.503 self_ms=3.503 max_call_ms=3.503<br/>minor_faults=1 major_faults=0"]
+  p38["Wait for weight staging slot reuse<br/>calls=1<br/>inclusive_ms=3.704 self_ms=3.704 max_call_ms=3.704<br/>minor_faults=1 major_faults=0"]
   p36 --> p38
-  p39["Initialize model weights, state and graphs<br/>calls=1<br/>inclusive_ms=11626.625 self_ms=0.551 max_call_ms=11626.625<br/>minor_faults=33833 major_faults=6"]
+  p39["Initialize model weights, state and graphs<br/>calls=1<br/>inclusive_ms=10560.190 self_ms=0.458 max_call_ms=10560.190<br/>minor_faults=34137 major_faults=0"]
   p7 --> p39
-  p40["Allocate coherent Vulkan buffer memory<br/>calls=4<br/>inclusive_ms=0.161 self_ms=0.161 max_call_ms=0.089<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=12312<br/>allocated_bytes=12312<br/>allocations=4"]
+  p40["Allocate coherent Vulkan buffer memory<br/>calls=4<br/>inclusive_ms=0.151 self_ms=0.151 max_call_ms=0.088<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=12312<br/>allocated_bytes=12312<br/>allocations=4"]
   p39 --> p40
-  p41["Load MoE expert and router weights<br/>calls=24<br/>inclusive_ms=11042.712 self_ms=5.578 max_call_ms=762.812<br/>minor_faults=761 major_faults=0"]
+  p41["Load MoE expert and router weights<br/>calls=24<br/>inclusive_ms=9949.741 self_ms=5.316 max_call_ms=762.560<br/>minor_faults=923 major_faults=0"]
   p39 --> p41
-  p42["Repack NVFP4 experts to XMX<br/>calls=40<br/>inclusive_ms=7936.972 self_ms=0.366 max_call_ms=318.664<br/>minor_faults=19 major_faults=0<br/>source_bytes=11466178560<br/>prepared_bytes=11466178560"]
+  p42["Repack NVFP4 experts to XMX<br/>calls=40<br/>inclusive_ms=6844.801 self_ms=0.313 max_call_ms=279.481<br/>minor_faults=19 major_faults=0<br/>source_bytes=11466178560<br/>prepared_bytes=11466178560"]
   p41 --> p42
-  p43["Allocate device-local weight memory<br/>calls=40<br/>inclusive_ms=1.958 self_ms=1.855 max_call_ms=0.066<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=11466178560"]
+  p43["Allocate device-local weight memory<br/>calls=40<br/>inclusive_ms=2.117 self_ms=2.020 max_call_ms=0.083<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=11466178560"]
   p42 --> p43
-  p44["Acquire prefetched weight slab<br/>calls=39<br/>inclusive_ms=0.102 self_ms=0.102 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=11275075584<br/>allocations=39"]
+  p44["Acquire prefetched weight slab<br/>calls=39<br/>inclusive_ms=0.097 self_ms=0.097 max_call_ms=0.004<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=11275075584<br/>allocations=39"]
   p43 --> p44
-  p45["Stream GGUF through bounded GPU staging<br/>calls=40<br/>inclusive_ms=7934.648 self_ms=2.561 max_call_ms=318.606<br/>minor_faults=19 major_faults=0"]
+  p45["Stream GGUF through bounded GPU staging<br/>calls=40<br/>inclusive_ms=6842.370 self_ms=2.270 max_call_ms=279.426<br/>minor_faults=18 major_faults=0"]
   p42 --> p45
-  p46["pread GGUF into staging<br/>calls=120<br/>inclusive_ms=6939.097 self_ms=6939.097 max_call_ms=114.961<br/>minor_faults=1 major_faults=0<br/>read_bytes=11466178560"]
+  p46["pread GGUF into staging<br/>calls=120<br/>inclusive_ms=5734.968 self_ms=5734.968 max_call_ms=96.385<br/>minor_faults=2 major_faults=0<br/>read_bytes=11466178560"]
   p45 --> p46
   class p46 hot
-  p47["Submit GPU weight permutation batch<br/>calls=80<br/>inclusive_ms=980.225 self_ms=980.002 max_call_ms=91.118<br/>minor_faults=17 major_faults=0<br/>preparation_dispatches=100<br/>preparation_submissions=80"]
+  p47["Submit GPU weight permutation batch<br/>calls=80<br/>inclusive_ms=1022.620 self_ms=1022.271 max_call_ms=93.714<br/>minor_faults=16 major_faults=0<br/>preparation_dispatches=100<br/>preparation_submissions=80"]
   p45 --> p47
   class p47 warm
-  p48["Create pipeline build/repack_nvfp4_xmx.spv<br/>calls=1<br/>inclusive_ms=0.223 self_ms=0.005 max_call_ms=0.223<br/>minor_faults=16 major_faults=0<br/>pipelines=1"]
+  p48["Create pipeline build/repack_nvfp4_xmx.spv<br/>calls=1<br/>inclusive_ms=0.349 self_ms=0.006 max_call_ms=0.349<br/>minor_faults=16 major_faults=0<br/>pipelines=1"]
   p47 --> p48
-  p49["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.050 self_ms=0.050 max_call_ms=0.050<br/>minor_faults=3 major_faults=0<br/>source_bytes=6348<br/>files=1"]
+  p49["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.088 self_ms=0.088 max_call_ms=0.088<br/>minor_faults=3 major_faults=0<br/>source_bytes=6348<br/>files=1"]
   p48 --> p49
-  p50["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.021 self_ms=0.021 max_call_ms=0.021<br/>minor_faults=0 major_faults=0"]
+  p50["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.030 self_ms=0.030 max_call_ms=0.030<br/>minor_faults=0 major_faults=0"]
   p48 --> p50
-  p51["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.131 self_ms=0.131 max_call_ms=0.131<br/>minor_faults=13 major_faults=0"]
+  p51["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.208 self_ms=0.208 max_call_ms=0.208<br/>minor_faults=13 major_faults=0"]
   p48 --> p51
-  p52["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0"]
+  p52["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0"]
   p48 --> p52
-  p53["Wait for weight staging slot reuse<br/>calls=60<br/>inclusive_ms=12.765 self_ms=12.765 max_call_ms=11.527<br/>minor_faults=0 major_faults=0"]
+  p53["Wait for weight staging slot reuse<br/>calls=60<br/>inclusive_ms=82.511 self_ms=82.511 max_call_ms=16.565<br/>minor_faults=0 major_faults=0"]
   p45 --> p53
-  p54["Allocate coherent Vulkan buffer memory<br/>calls=120<br/>inclusive_ms=7.510 self_ms=7.510 max_call_ms=0.444<br/>minor_faults=2 major_faults=0<br/>buffer_bytes=28348704<br/>allocated_bytes=28348704<br/>allocations=120"]
+  p54["Allocate coherent Vulkan buffer memory<br/>calls=120<br/>inclusive_ms=7.903 self_ms=7.903 max_call_ms=0.280<br/>minor_faults=2 major_faults=0<br/>buffer_bytes=28348704<br/>allocated_bytes=28348704<br/>allocations=120"]
   p41 --> p54
-  p55["Flush weight preparation ring<br/>calls=24<br/>inclusive_ms=145.794 self_ms=0.229 max_call_ms=8.605<br/>minor_faults=0 major_faults=0"]
+  p55["Flush weight preparation ring<br/>calls=24<br/>inclusive_ms=132.332 self_ms=0.144 max_call_ms=7.303<br/>minor_faults=1 major_faults=0"]
   p41 --> p55
-  p56["Submit GPU weight permutation batch<br/>calls=24<br/>inclusive_ms=1.067 self_ms=1.067 max_call_ms=0.079<br/>minor_faults=0 major_faults=0<br/>preparation_dispatches=24<br/>preparation_submissions=24"]
+  p56["Submit GPU weight permutation batch<br/>calls=24<br/>inclusive_ms=1.139 self_ms=1.139 max_call_ms=0.074<br/>minor_faults=0 major_faults=0<br/>preparation_dispatches=24<br/>preparation_submissions=24"]
   p55 --> p56
-  p57["Wait for weight staging slot reuse<br/>calls=24<br/>inclusive_ms=144.498 self_ms=144.498 max_call_ms=8.529<br/>minor_faults=0 major_faults=0"]
+  p57["Wait for weight staging slot reuse<br/>calls=24<br/>inclusive_ms=131.049 self_ms=131.049 max_call_ms=7.247<br/>minor_faults=0 major_faults=0"]
   p55 --> p57
-  p58["Repack Q8_0 experts to XMX<br/>calls=8<br/>inclusive_ms=2946.858 self_ms=0.077 max_call_ms=496.164<br/>minor_faults=17 major_faults=0<br/>source_bytes=4331667456<br/>prepared_bytes=4331667456"]
+  p58["Repack Q8_0 experts to XMX<br/>calls=8<br/>inclusive_ms=2959.389 self_ms=0.075 max_call_ms=501.542<br/>minor_faults=17 major_faults=0<br/>source_bytes=4331667456<br/>prepared_bytes=4331667456"]
   p41 --> p58
-  p59["Allocate device-local weight memory<br/>calls=8<br/>inclusive_ms=0.420 self_ms=0.399 max_call_ms=0.082<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=4331667456"]
+  p59["Allocate device-local weight memory<br/>calls=8<br/>inclusive_ms=0.382 self_ms=0.360 max_call_ms=0.070<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=4331667456"]
   p58 --> p59
-  p60["Acquire prefetched weight slab<br/>calls=8<br/>inclusive_ms=0.021 self_ms=0.021 max_call_ms=0.003<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=4331667456<br/>allocations=8"]
+  p60["Acquire prefetched weight slab<br/>calls=8<br/>inclusive_ms=0.022 self_ms=0.022 max_call_ms=0.003<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=4331667456<br/>allocations=8"]
   p59 --> p60
-  p61["Stream GGUF through bounded GPU staging<br/>calls=8<br/>inclusive_ms=2946.361 self_ms=1.052 max_call_ms=496.107<br/>minor_faults=17 major_faults=0"]
+  p61["Stream GGUF through bounded GPU staging<br/>calls=8<br/>inclusive_ms=2958.932 self_ms=1.180 max_call_ms=501.461<br/>minor_faults=17 major_faults=0"]
   p58 --> p61
-  p62["pread GGUF into staging<br/>calls=40<br/>inclusive_ms=2757.353 self_ms=2757.353 max_call_ms=95.628<br/>minor_faults=1 major_faults=0<br/>read_bytes=4331667456"]
+  p62["pread GGUF into staging<br/>calls=40<br/>inclusive_ms=2778.449 self_ms=2778.449 max_call_ms=99.128<br/>minor_faults=1 major_faults=0<br/>read_bytes=4331667456"]
   p61 --> p62
   class p62 hot
-  p63["Submit GPU weight permutation batch<br/>calls=32<br/>inclusive_ms=187.300 self_ms=187.136 max_call_ms=63.656<br/>minor_faults=16 major_faults=0<br/>preparation_dispatches=36<br/>preparation_submissions=32"]
+  p63["Submit GPU weight permutation batch<br/>calls=32<br/>inclusive_ms=178.667 self_ms=178.473 max_call_ms=64.076<br/>minor_faults=16 major_faults=0<br/>preparation_dispatches=36<br/>preparation_submissions=32"]
   p61 --> p63
-  p64["Create pipeline build/repack_q8_xmx.spv<br/>calls=1<br/>inclusive_ms=0.164 self_ms=0.005 max_call_ms=0.164<br/>minor_faults=12 major_faults=0<br/>pipelines=1"]
+  p64["Create pipeline build/repack_q8_xmx.spv<br/>calls=1<br/>inclusive_ms=0.194 self_ms=0.005 max_call_ms=0.194<br/>minor_faults=12 major_faults=0<br/>pipelines=1"]
   p63 --> p64
-  p65["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.031 self_ms=0.031 max_call_ms=0.031<br/>minor_faults=2 major_faults=0<br/>source_bytes=5728<br/>files=1"]
+  p65["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.032<br/>minor_faults=2 major_faults=0<br/>source_bytes=5728<br/>files=1"]
   p64 --> p65
   p66["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.020 self_ms=0.020 max_call_ms=0.020<br/>minor_faults=0 major_faults=0"]
   p64 --> p66
-  p67["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.099 self_ms=0.099 max_call_ms=0.099<br/>minor_faults=10 major_faults=0"]
+  p67["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.124 self_ms=0.124 max_call_ms=0.124<br/>minor_faults=10 major_faults=0"]
   p64 --> p67
-  p68["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0"]
+  p68["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=0 major_faults=0"]
   p64 --> p68
-  p69["Wait for weight staging slot reuse<br/>calls=28<br/>inclusive_ms=0.655 self_ms=0.655 max_call_ms=0.036<br/>minor_faults=0 major_faults=0"]
+  p69["Wait for weight staging slot reuse<br/>calls=28<br/>inclusive_ms=0.635 self_ms=0.635 max_call_ms=0.035<br/>minor_faults=0 major_faults=0"]
   p61 --> p69
-  p70["Allocate KV and ShortConv state<br/>calls=48<br/>inclusive_ms=121.875 self_ms=67.986 max_call_ms=5.076<br/>minor_faults=7662 major_faults=0"]
+  p70["Allocate KV and ShortConv state<br/>calls=48<br/>inclusive_ms=123.525 self_ms=61.801 max_call_ms=3.484<br/>minor_faults=7662 major_faults=0"]
   p39 --> p70
-  p71["Allocate coherent Vulkan buffer memory<br/>calls=336<br/>inclusive_ms=53.889 self_ms=53.889 max_call_ms=1.531<br/>minor_faults=15 major_faults=0<br/>buffer_bytes=488277120<br/>allocated_bytes=488277120<br/>allocations=336"]
+  p71["Allocate coherent Vulkan buffer memory<br/>calls=336<br/>inclusive_ms=61.724 self_ms=61.724 max_call_ms=1.410<br/>minor_faults=19 major_faults=0<br/>buffer_bytes=488277120<br/>allocated_bytes=488277120<br/>allocations=336"]
   p70 --> p71
-  p72["Allocate graph M=1<br/>calls=1<br/>inclusive_ms=9.602 self_ms=2.636 max_call_ms=9.602<br/>minor_faults=904 major_faults=0"]
+  p72["Allocate graph M=1<br/>calls=1<br/>inclusive_ms=7.827 self_ms=2.560 max_call_ms=7.827<br/>minor_faults=903 major_faults=0"]
   p39 --> p72
-  p73["Allocate coherent Vulkan buffer memory<br/>calls=243<br/>inclusive_ms=6.966 self_ms=0.068 max_call_ms=6.901<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=5336304<br/>allocated_bytes=16<br/>allocations=1"]
+  p73["Allocate coherent Vulkan buffer memory<br/>calls=243<br/>inclusive_ms=5.267 self_ms=0.046 max_call_ms=5.225<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=5336304<br/>allocated_bytes=16<br/>allocations=1"]
   p72 --> p73
-  p74["Allocate graph arena backing memory<br/>calls=1<br/>inclusive_ms=6.898 self_ms=6.898 max_call_ms=6.898<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=67108864<br/>allocations=1"]
+  p74["Allocate graph arena backing memory<br/>calls=1<br/>inclusive_ms=5.221 self_ms=5.221 max_call_ms=5.221<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=67108864<br/>allocations=1"]
   p73 --> p74
-  p75["Record graph M=1<br/>calls=1<br/>inclusive_ms=244.895 self_ms=0.399 max_call_ms=244.895<br/>minor_faults=14707 major_faults=0"]
+  p75["Record graph M=1<br/>calls=1<br/>inclusive_ms=248.791 self_ms=0.458 max_call_ms=248.791<br/>minor_faults=14855 major_faults=0"]
   p39 --> p75
-  p76["Reuse cached dense matrices<br/>calls=38<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=38"]
+  p76["Reuse cached dense matrices<br/>calls=38<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>cache_hits=38"]
   p75 --> p76
-  p77["Prepare dense F32 matrices<br/>calls=15<br/>inclusive_ms=0.135 self_ms=0.133 max_call_ms=0.015<br/>minor_faults=10 major_faults=0<br/>source_bytes=470016<br/>prepared_bytes=470016"]
+  p77["Prepare dense F32 matrices<br/>calls=15<br/>inclusive_ms=0.166 self_ms=0.163 max_call_ms=0.022<br/>minor_faults=10 major_faults=0<br/>source_bytes=470016<br/>prepared_bytes=470016"]
   p75 --> p77
-  p78["Allocate coherent Vulkan buffer memory<br/>calls=15<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=470016"]
+  p78["Allocate coherent Vulkan buffer memory<br/>calls=15<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=470016"]
   p77 --> p78
-  p79["Register graph dispatch<br/>calls=28<br/>inclusive_ms=0.805 self_ms=0.041 max_call_ms=0.176<br/>minor_faults=38 major_faults=0"]
+  p79["Register graph dispatch<br/>calls=28<br/>inclusive_ms=0.977 self_ms=0.054 max_call_ms=0.209<br/>minor_faults=49 major_faults=0"]
   p75 --> p79
-  p80["Pipeline cache and layout lookup<br/>calls=28<br/>inclusive_ms=0.707 self_ms=0.016 max_call_ms=0.167<br/>minor_faults=37 major_faults=0"]
+  p80["Pipeline cache and layout lookup<br/>calls=28<br/>inclusive_ms=0.835 self_ms=0.018 max_call_ms=0.196<br/>minor_faults=41 major_faults=0"]
   p79 --> p80
-  p81["Create pipeline build/embedding_norm.spv<br/>calls=1<br/>inclusive_ms=0.162 self_ms=0.007 max_call_ms=0.162<br/>minor_faults=15 major_faults=0<br/>pipelines=1"]
+  p81["Create pipeline build/embedding_norm.spv<br/>calls=1<br/>inclusive_ms=0.189 self_ms=0.006 max_call_ms=0.189<br/>minor_faults=14 major_faults=0<br/>pipelines=1"]
   p80 --> p81
-  p82["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.031 self_ms=0.031 max_call_ms=0.031<br/>minor_faults=3 major_faults=0<br/>source_bytes=7500<br/>files=1"]
+  p82["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.050 self_ms=0.050 max_call_ms=0.050<br/>minor_faults=3 major_faults=0<br/>source_bytes=7500<br/>files=1"]
   p81 --> p82
-  p83["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.021 self_ms=0.021 max_call_ms=0.021<br/>minor_faults=0 major_faults=0"]
+  p83["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.022 self_ms=0.022 max_call_ms=0.022<br/>minor_faults=0 major_faults=0"]
   p81 --> p83
-  p84["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.094 self_ms=0.094 max_call_ms=0.094<br/>minor_faults=10 major_faults=0"]
+  p84["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.102 self_ms=0.102 max_call_ms=0.102<br/>minor_faults=10 major_faults=0"]
   p81 --> p84
-  p85["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0"]
+  p85["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.010<br/>minor_faults=0 major_faults=0"]
   p81 --> p85
-  p86["Query pipeline executable diagnostics<br/>calls=6<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p86["Query pipeline executable diagnostics<br/>calls=6<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p80 --> p86
-  p87["Allocate descriptor sets<br/>calls=28<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
+  p87["Allocate descriptor sets<br/>calls=28<br/>inclusive_ms=0.020 self_ms=0.020 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
   p79 --> p87
-  p88["Build descriptors and dispatch metadata<br/>calls=28<br/>inclusive_ms=0.040 self_ms=0.040 max_call_ms=0.004<br/>minor_faults=1 major_faults=0"]
+  p88["Build descriptors and dispatch metadata<br/>calls=28<br/>inclusive_ms=0.068 self_ms=0.068 max_call_ms=0.008<br/>minor_faults=7 major_faults=0"]
   p79 --> p88
-  p89["Construct transformer graph block<br/>calls=48<br/>inclusive_ms=240.385 self_ms=0.129 max_call_ms=12.076<br/>minor_faults=14358 major_faults=0"]
+  p89["Construct transformer graph block<br/>calls=48<br/>inclusive_ms=243.650 self_ms=0.154 max_call_ms=11.589<br/>minor_faults=14466 major_faults=0"]
   p75 --> p89
-  p90["Build attention normalization and loop controls<br/>calls=48<br/>inclusive_ms=43.521 self_ms=18.853 max_call_ms=2.862<br/>minor_faults=3687 major_faults=0"]
+  p90["Build attention normalization and loop controls<br/>calls=48<br/>inclusive_ms=46.386 self_ms=19.990 max_call_ms=3.089<br/>minor_faults=3644 major_faults=0"]
   p89 --> p90
-  p91["Prepare dense F32 matrices<br/>calls=163<br/>inclusive_ms=21.464 self_ms=21.447 max_call_ms=0.354<br/>minor_faults=2118 major_faults=0<br/>source_bytes=85515264<br/>prepared_bytes=85515264"]
+  p91["Prepare dense F32 matrices<br/>calls=163<br/>inclusive_ms=23.035 self_ms=23.014 max_call_ms=0.373<br/>minor_faults=2178 major_faults=0<br/>source_bytes=85515264<br/>prepared_bytes=85515264"]
   p90 --> p91
-  p92["Allocate coherent Vulkan buffer memory<br/>calls=163<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=85515264"]
+  p92["Allocate coherent Vulkan buffer memory<br/>calls=163<br/>inclusive_ms=0.022 self_ms=0.022 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=85515264"]
   p91 --> p92
-  p93["Register graph dispatch<br/>calls=88<br/>inclusive_ms=3.183 self_ms=0.125 max_call_ms=0.323<br/>minor_faults=262 major_faults=0"]
+  p93["Register graph dispatch<br/>calls=88<br/>inclusive_ms=3.330 self_ms=0.140 max_call_ms=0.200<br/>minor_faults=159 major_faults=0"]
   p90 --> p93
-  p94["Pipeline cache and layout lookup<br/>calls=88<br/>inclusive_ms=2.654 self_ms=0.048 max_call_ms=0.194<br/>minor_faults=154 major_faults=0"]
+  p94["Pipeline cache and layout lookup<br/>calls=88<br/>inclusive_ms=2.888 self_ms=0.060 max_call_ms=0.196<br/>minor_faults=150 major_faults=0"]
   p93 --> p94
-  p95["Create pipeline build/block_ops.spv<br/>calls=1<br/>inclusive_ms=0.065 self_ms=0.002 max_call_ms=0.065<br/>minor_faults=9 major_faults=0<br/>pipelines=1"]
+  p95["Create pipeline build/block_ops.spv<br/>calls=1<br/>inclusive_ms=0.074 self_ms=0.002 max_call_ms=0.074<br/>minor_faults=9 major_faults=0<br/>pipelines=1"]
   p94 --> p95
   p96["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.008<br/>minor_faults=1 major_faults=0<br/>source_bytes=14984<br/>files=1"]
   p95 --> p96
-  p97["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.018 self_ms=0.018 max_call_ms=0.018<br/>minor_faults=0 major_faults=0"]
+  p97["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.021 self_ms=0.021 max_call_ms=0.021<br/>minor_faults=0 major_faults=0"]
   p95 --> p97
-  p98["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.035 self_ms=0.035 max_call_ms=0.035<br/>minor_faults=8 major_faults=0"]
+  p98["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.040 self_ms=0.040 max_call_ms=0.040<br/>minor_faults=8 major_faults=0"]
   p95 --> p98
-  p99["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p99["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p95 --> p99
-  p100["Query pipeline executable diagnostics<br/>calls=23<br/>inclusive_ms=0.043 self_ms=0.043 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p100["Query pipeline executable diagnostics<br/>calls=23<br/>inclusive_ms=0.049 self_ms=0.049 max_call_ms=0.006<br/>minor_faults=0 major_faults=0"]
   p94 --> p100
-  p101["Allocate descriptor sets<br/>calls=88<br/>inclusive_ms=0.047 self_ms=0.047 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p101["Allocate descriptor sets<br/>calls=88<br/>inclusive_ms=0.054 self_ms=0.054 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p93 --> p101
-  p102["Build descriptors and dispatch metadata<br/>calls=88<br/>inclusive_ms=0.358 self_ms=0.358 max_call_ms=0.214<br/>minor_faults=108 major_faults=0"]
+  p102["Build descriptors and dispatch metadata<br/>calls=88<br/>inclusive_ms=0.249 self_ms=0.249 max_call_ms=0.075<br/>minor_faults=9 major_faults=0"]
   p93 --> p102
-  p103["Build attention projection weights and dispatches<br/>calls=48<br/>inclusive_ms=176.469 self_ms=0.224 max_call_ms=8.930<br/>minor_faults=9501 major_faults=0"]
+  p103["Build attention projection weights and dispatches<br/>calls=48<br/>inclusive_ms=179.415 self_ms=0.273 max_call_ms=8.306<br/>minor_faults=9505 major_faults=0"]
   p89 --> p103
-  p104["Reuse cached QKV matrices<br/>calls=48<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=48"]
+  p104["Reuse cached QKV matrices<br/>calls=48<br/>inclusive_ms=0.011 self_ms=0.011 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>cache_hits=48"]
   p103 --> p104
-  p105["Reuse cached dense matrices<br/>calls=120<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=120"]
+  p105["Reuse cached dense matrices<br/>calls=120<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=120"]
   p103 --> p105
-  p106["Prepare dense BF16 matrices<br/>calls=24<br/>inclusive_ms=0.697 self_ms=0.695 max_call_ms=0.034<br/>minor_faults=78 major_faults=0<br/>source_bytes=2654208<br/>prepared_bytes=2654208"]
+  p106["Prepare dense BF16 matrices<br/>calls=24<br/>inclusive_ms=0.832 self_ms=0.830 max_call_ms=0.040<br/>minor_faults=85 major_faults=0<br/>source_bytes=2654208<br/>prepared_bytes=2654208"]
   p103 --> p106
   p107["Allocate coherent Vulkan buffer memory<br/>calls=24<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2654208"]
   p106 --> p107
-  p108["Pack attention auxiliary weights and projection metadata<br/>calls=48<br/>inclusive_ms=175.538 self_ms=123.619 max_call_ms=8.899<br/>minor_faults=9423 major_faults=0"]
+  p108["Pack attention auxiliary weights and projection metadata<br/>calls=48<br/>inclusive_ms=178.292 self_ms=129.846 max_call_ms=8.262<br/>minor_faults=9420 major_faults=0"]
   p103 --> p108
-  p109["Allocate coherent Vulkan buffer memory<br/>calls=144<br/>inclusive_ms=51.426 self_ms=0.049 max_call_ms=6.582<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=411411456"]
+  p109["Allocate coherent Vulkan buffer memory<br/>calls=144<br/>inclusive_ms=47.817 self_ms=0.069 max_call_ms=5.396<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=411411456"]
   p108 --> p109
-  p110["Register graph dispatch<br/>calls=48<br/>inclusive_ms=0.493 self_ms=0.077 max_call_ms=0.219<br/>minor_faults=43 major_faults=0"]
+  p110["Register graph dispatch<br/>calls=48<br/>inclusive_ms=0.628 self_ms=0.101 max_call_ms=0.263<br/>minor_faults=40 major_faults=0"]
   p108 --> p110
-  p111["Pipeline cache and layout lookup<br/>calls=48<br/>inclusive_ms=0.222 self_ms=0.011 max_call_ms=0.213<br/>minor_faults=34 major_faults=0"]
+  p111["Pipeline cache and layout lookup<br/>calls=48<br/>inclusive_ms=0.279 self_ms=0.027 max_call_ms=0.256<br/>minor_faults=35 major_faults=0"]
   p110 --> p111
-  p112["Create pipeline build/fused_attention_proj.spv<br/>calls=1<br/>inclusive_ms=0.209 self_ms=0.002 max_call_ms=0.209<br/>minor_faults=34 major_faults=0<br/>pipelines=1"]
+  p112["Create pipeline build/fused_attention_proj.spv<br/>calls=1<br/>inclusive_ms=0.250 self_ms=0.004 max_call_ms=0.250<br/>minor_faults=35 major_faults=0<br/>pipelines=1"]
   p111 --> p112
-  p113["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=8 major_faults=0<br/>source_bytes=57532<br/>files=1"]
+  p113["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.042 self_ms=0.042 max_call_ms=0.042<br/>minor_faults=9 major_faults=0<br/>source_bytes=59700<br/>files=1"]
   p112 --> p113
-  p114["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.059 self_ms=0.059 max_call_ms=0.059<br/>minor_faults=0 major_faults=0"]
+  p114["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.071 self_ms=0.071 max_call_ms=0.071<br/>minor_faults=0 major_faults=0"]
   p112 --> p114
-  p115["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.111 self_ms=0.111 max_call_ms=0.111<br/>minor_faults=26 major_faults=0"]
+  p115["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.128 self_ms=0.128 max_call_ms=0.128<br/>minor_faults=26 major_faults=0"]
   p112 --> p115
-  p116["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
+  p116["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
   p112 --> p116
   p117["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p111 --> p117
-  p118["Allocate descriptor sets<br/>calls=48<br/>inclusive_ms=0.034 self_ms=0.034 max_call_ms=0.001<br/>minor_faults=0 major_faults=0"]
+  p118["Allocate descriptor sets<br/>calls=48<br/>inclusive_ms=0.054 self_ms=0.054 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p110 --> p118
-  p119["Build descriptors and dispatch metadata<br/>calls=48<br/>inclusive_ms=0.159 self_ms=0.159 max_call_ms=0.024<br/>minor_faults=9 major_faults=0"]
+  p119["Build descriptors and dispatch metadata<br/>calls=48<br/>inclusive_ms=0.193 self_ms=0.193 max_call_ms=0.009<br/>minor_faults=5 major_faults=0"]
   p110 --> p119
-  p120["Build attention convolution and GQA dispatches<br/>calls=48<br/>inclusive_ms=4.128 self_ms=1.997 max_call_ms=0.282<br/>minor_faults=458 major_faults=0"]
+  p120["Build attention convolution and GQA dispatches<br/>calls=48<br/>inclusive_ms=4.821 self_ms=2.375 max_call_ms=0.338<br/>minor_faults=503 major_faults=0"]
   p89 --> p120
-  p121["Prepare dense F32 matrices<br/>calls=120<br/>inclusive_ms=0.849 self_ms=0.839 max_call_ms=0.045<br/>minor_faults=83 major_faults=0<br/>source_bytes=2691072<br/>prepared_bytes=2691072"]
+  p121["Prepare dense F32 matrices<br/>calls=120<br/>inclusive_ms=1.055 self_ms=1.044 max_call_ms=0.056<br/>minor_faults=101 major_faults=0<br/>source_bytes=2691072<br/>prepared_bytes=2691072"]
   p120 --> p121
-  p122["Allocate coherent Vulkan buffer memory<br/>calls=120<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2691072"]
+  p122["Allocate coherent Vulkan buffer memory<br/>calls=120<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2691072"]
   p121 --> p122
-  p123["Allocate coherent Vulkan buffer memory<br/>calls=48<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2237952"]
+  p123["Allocate coherent Vulkan buffer memory<br/>calls=48<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2237952"]
   p120 --> p123
-  p124["Register graph dispatch<br/>calls=112<br/>inclusive_ms=0.988 self_ms=0.160 max_call_ms=0.158<br/>minor_faults=54 major_faults=0"]
+  p124["Register graph dispatch<br/>calls=112<br/>inclusive_ms=1.023 self_ms=0.184 max_call_ms=0.168<br/>minor_faults=26 major_faults=0"]
   p120 --> p124
-  p125["Pipeline cache and layout lookup<br/>calls=112<br/>inclusive_ms=0.312 self_ms=0.013 max_call_ms=0.125<br/>minor_faults=16 major_faults=0"]
+  p125["Pipeline cache and layout lookup<br/>calls=112<br/>inclusive_ms=0.390 self_ms=0.024 max_call_ms=0.145<br/>minor_faults=16 major_faults=0"]
   p124 --> p125
-  p126["Create pipeline build/fused_qkv_post.spv<br/>calls=1<br/>inclusive_ms=0.121 self_ms=0.006 max_call_ms=0.121<br/>minor_faults=14 major_faults=0<br/>pipelines=1"]
+  p126["Create pipeline build/fused_qkv_post.spv<br/>calls=1<br/>inclusive_ms=0.141 self_ms=0.009 max_call_ms=0.141<br/>minor_faults=15 major_faults=0<br/>pipelines=1"]
   p125 --> p126
-  p127["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.008<br/>minor_faults=0 major_faults=0<br/>source_bytes=28844<br/>files=1"]
+  p127["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.011 self_ms=0.011 max_call_ms=0.011<br/>minor_faults=0 major_faults=0<br/>source_bytes=28844<br/>files=1"]
   p126 --> p127
-  p128["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=0 major_faults=0"]
+  p128["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.039 self_ms=0.039 max_call_ms=0.039<br/>minor_faults=0 major_faults=0"]
   p126 --> p128
-  p129["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.071 self_ms=0.071 max_call_ms=0.071<br/>minor_faults=12 major_faults=0"]
+  p129["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.080 self_ms=0.080 max_call_ms=0.080<br/>minor_faults=12 major_faults=0"]
   p126 --> p129
-  p130["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p130["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p126 --> p130
-  p131["Query pipeline executable diagnostics<br/>calls=3<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p131["Query pipeline executable diagnostics<br/>calls=3<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p125 --> p131
-  p132["Allocate descriptor sets<br/>calls=112<br/>inclusive_ms=0.053 self_ms=0.053 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p132["Allocate descriptor sets<br/>calls=112<br/>inclusive_ms=0.065 self_ms=0.065 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p124 --> p132
-  p133["Build descriptors and dispatch metadata<br/>calls=112<br/>inclusive_ms=0.463 self_ms=0.463 max_call_ms=0.155<br/>minor_faults=38 major_faults=0"]
+  p133["Build descriptors and dispatch metadata<br/>calls=112<br/>inclusive_ms=0.384 self_ms=0.384 max_call_ms=0.166<br/>minor_faults=10 major_faults=0"]
   p124 --> p133
-  p134["Create pipeline build/fused_gqa_decode.spv<br/>calls=1<br/>inclusive_ms=0.086 self_ms=0.002 max_call_ms=0.086<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p134["Create pipeline build/fused_gqa_decode.spv<br/>calls=1<br/>inclusive_ms=0.107 self_ms=0.003 max_call_ms=0.107<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
   p125 --> p134
-  p135["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=23756<br/>files=1"]
+  p135["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=26048<br/>files=1"]
   p134 --> p135
-  p136["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.028 self_ms=0.028 max_call_ms=0.028<br/>minor_faults=0 major_faults=0"]
+  p136["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.036 self_ms=0.036 max_call_ms=0.036<br/>minor_faults=0 major_faults=0"]
   p134 --> p136
-  p137["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.046 self_ms=0.046 max_call_ms=0.046<br/>minor_faults=1 major_faults=0"]
+  p137["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.058 self_ms=0.058 max_call_ms=0.058<br/>minor_faults=1 major_faults=0"]
   p134 --> p137
-  p138["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p138["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p134 --> p138
-  p139["Build attention output and FFN boundary<br/>calls=48<br/>inclusive_ms=9.999 self_ms=0.466 max_call_ms=1.139<br/>minor_faults=610 major_faults=0"]
+  p139["Build attention output and FFN boundary<br/>calls=48<br/>inclusive_ms=10.542 self_ms=0.618 max_call_ms=0.867<br/>minor_faults=656 major_faults=0"]
   p89 --> p139
-  p140["Reuse cached dense matrices<br/>calls=156<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=156"]
+  p140["Reuse cached dense matrices<br/>calls=156<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=156"]
   p139 --> p140
-  p141["Register graph dispatch<br/>calls=144<br/>inclusive_ms=2.246 self_ms=0.214 max_call_ms=0.211<br/>minor_faults=53 major_faults=0"]
+  p141["Register graph dispatch<br/>calls=144<br/>inclusive_ms=2.733 self_ms=0.243 max_call_ms=0.202<br/>minor_faults=103 major_faults=0"]
   p139 --> p141
-  p142["Pipeline cache and layout lookup<br/>calls=144<br/>inclusive_ms=1.733 self_ms=0.052 max_call_ms=0.206<br/>minor_faults=29 major_faults=0"]
+  p142["Pipeline cache and layout lookup<br/>calls=144<br/>inclusive_ms=2.040 self_ms=0.070 max_call_ms=0.196<br/>minor_faults=33 major_faults=0"]
   p141 --> p142
-  p143["Create pipeline build/dense_proj.spv<br/>calls=1<br/>inclusive_ms=0.059 self_ms=0.003 max_call_ms=0.059<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p143["Create pipeline build/dense_proj.spv<br/>calls=1<br/>inclusive_ms=0.062 self_ms=0.002 max_call_ms=0.062<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
   p142 --> p143
-  p144["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=17680<br/>files=1"]
+  p144["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=17680<br/>files=1"]
   p143 --> p144
-  p145["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.022 self_ms=0.022 max_call_ms=0.022<br/>minor_faults=0 major_faults=0"]
+  p145["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.023 self_ms=0.023 max_call_ms=0.023<br/>minor_faults=0 major_faults=0"]
   p143 --> p145
-  p146["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.026 self_ms=0.026 max_call_ms=0.026<br/>minor_faults=0 major_faults=0"]
+  p146["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.029 self_ms=0.029 max_call_ms=0.029<br/>minor_faults=0 major_faults=0"]
   p143 --> p146
-  p147["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p147["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p143 --> p147
-  p148["Query pipeline executable diagnostics<br/>calls=15<br/>inclusive_ms=0.029 self_ms=0.029 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p148["Query pipeline executable diagnostics<br/>calls=15<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p142 --> p148
-  p149["Allocate descriptor sets<br/>calls=144<br/>inclusive_ms=0.070 self_ms=0.070 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p149["Allocate descriptor sets<br/>calls=144<br/>inclusive_ms=0.086 self_ms=0.086 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p141 --> p149
-  p150["Build descriptors and dispatch metadata<br/>calls=144<br/>inclusive_ms=0.227 self_ms=0.227 max_call_ms=0.014<br/>minor_faults=24 major_faults=0"]
+  p150["Build descriptors and dispatch metadata<br/>calls=144<br/>inclusive_ms=0.364 self_ms=0.364 max_call_ms=0.093<br/>minor_faults=70 major_faults=0"]
   p141 --> p150
-  p151["Prepare dense F32 matrices<br/>calls=108<br/>inclusive_ms=7.276 self_ms=7.267 max_call_ms=0.707<br/>minor_faults=557 major_faults=0<br/>source_bytes=29638656<br/>prepared_bytes=29638656"]
+  p151["Prepare dense F32 matrices<br/>calls=108<br/>inclusive_ms=7.177 self_ms=7.165 max_call_ms=0.300<br/>minor_faults=553 major_faults=0<br/>source_bytes=29638656<br/>prepared_bytes=29638656"]
   p139 --> p151
-  p152["Allocate coherent Vulkan buffer memory<br/>calls=108<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=29638656"]
+  p152["Allocate coherent Vulkan buffer memory<br/>calls=108<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=29638656"]
   p151 --> p152
-  p153["Allocate coherent Vulkan buffer memory<br/>calls=48<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=768"]
+  p153["Allocate coherent Vulkan buffer memory<br/>calls=48<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=768"]
   p139 --> p153
-  p154["Create pipeline build/fused_attention_boundary.spv<br/>calls=12<br/>inclusive_ms=1.468 self_ms=0.031 max_call_ms=0.200<br/>minor_faults=23 major_faults=0<br/>pipelines=12"]
+  p154["Create pipeline build/fused_attention_boundary.spv<br/>calls=12<br/>inclusive_ms=1.737 self_ms=0.042 max_call_ms=0.191<br/>minor_faults=30 major_faults=0<br/>pipelines=12"]
   p142 --> p154
-  p155["Read SPIR-V files<br/>calls=12<br/>inclusive_ms=0.210 self_ms=0.210 max_call_ms=0.042<br/>minor_faults=0 major_faults=0<br/>source_bytes=270048<br/>files=12"]
+  p155["Read SPIR-V files<br/>calls=12<br/>inclusive_ms=0.236 self_ms=0.236 max_call_ms=0.038<br/>minor_faults=0 major_faults=0<br/>source_bytes=269568<br/>files=12"]
   p154 --> p155
-  p156["Reflect SPIR-V geometry, hash and layouts<br/>calls=12<br/>inclusive_ms=0.345 self_ms=0.345 max_call_ms=0.035<br/>minor_faults=0 major_faults=0"]
+  p156["Reflect SPIR-V geometry, hash and layouts<br/>calls=12<br/>inclusive_ms=0.393 self_ms=0.393 max_call_ms=0.040<br/>minor_faults=0 major_faults=0"]
   p154 --> p156
-  p157["Driver shader/pipeline creation<br/>calls=12<br/>inclusive_ms=0.829 self_ms=0.829 max_call_ms=0.112<br/>minor_faults=23 major_faults=0"]
+  p157["Driver shader/pipeline creation<br/>calls=12<br/>inclusive_ms=0.999 self_ms=0.999 max_call_ms=0.105<br/>minor_faults=30 major_faults=0"]
   p154 --> p157
-  p158["Query pipeline executable diagnostics<br/>calls=12<br/>inclusive_ms=0.053 self_ms=0.053 max_call_ms=0.008<br/>minor_faults=0 major_faults=0"]
+  p158["Query pipeline executable diagnostics<br/>calls=12<br/>inclusive_ms=0.067 self_ms=0.067 max_call_ms=0.008<br/>minor_faults=0 major_faults=0"]
   p154 --> p158
-  p159["Build MoE expert dispatches<br/>calls=48<br/>inclusive_ms=6.140 self_ms=0.185 max_call_ms=4.323<br/>minor_faults=102 major_faults=0"]
+  p159["Build MoE expert dispatches<br/>calls=48<br/>inclusive_ms=2.332 self_ms=0.277 max_call_ms=0.613<br/>minor_faults=158 major_faults=0"]
   p89 --> p159
-  p160["Prepare dense F32 matrices<br/>calls=24<br/>inclusive_ms=0.261 self_ms=0.259 max_call_ms=0.064<br/>minor_faults=12 major_faults=0<br/>source_bytes=884736<br/>prepared_bytes=884736"]
+  p160["Prepare dense F32 matrices<br/>calls=24<br/>inclusive_ms=0.291 self_ms=0.287 max_call_ms=0.077<br/>minor_faults=12 major_faults=0<br/>source_bytes=884736<br/>prepared_bytes=884736"]
   p159 --> p160
-  p161["Allocate coherent Vulkan buffer memory<br/>calls=24<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=884736"]
+  p161["Allocate coherent Vulkan buffer memory<br/>calls=24<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=884736"]
   p160 --> p161
-  p162["Register graph dispatch<br/>calls=144<br/>inclusive_ms=5.692 self_ms=0.215 max_call_ms=4.080<br/>minor_faults=90 major_faults=0"]
+  p162["Register graph dispatch<br/>calls=188<br/>inclusive_ms=1.762 self_ms=0.295 max_call_ms=0.375<br/>minor_faults=146 major_faults=0"]
   p159 --> p162
-  p163["Pipeline cache and layout lookup<br/>calls=144<br/>inclusive_ms=5.065 self_ms=0.026 max_call_ms=4.075<br/>minor_faults=16 major_faults=0"]
+  p163["Pipeline cache and layout lookup<br/>calls=188<br/>inclusive_ms=0.816 self_ms=0.029 max_call_ms=0.371<br/>minor_faults=18 major_faults=0"]
   p162 --> p163
-  p164["Create pipeline build/fused_moe_route_parallel.spv<br/>calls=1<br/>inclusive_ms=0.060 self_ms=0.002 max_call_ms=0.060<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p164["Create pipeline build/fused_moe_route_parallel.spv<br/>calls=1<br/>inclusive_ms=0.062 self_ms=0.002 max_call_ms=0.062<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
   p163 --> p164
-  p165["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0<br/>source_bytes=11776<br/>files=1"]
+  p165["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=11776<br/>files=1"]
   p164 --> p165
-  p166["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=0 major_faults=0"]
+  p166["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0"]
   p164 --> p166
-  p167["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.034 self_ms=0.034 max_call_ms=0.034<br/>minor_faults=1 major_faults=0"]
+  p167["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.036 self_ms=0.036 max_call_ms=0.036<br/>minor_faults=0 major_faults=0"]
   p164 --> p167
-  p168["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0"]
+  p168["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p164 --> p168
-  p169["Query pipeline executable diagnostics<br/>calls=5<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p169["Query pipeline executable diagnostics<br/>calls=6<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p163 --> p169
-  p170["Allocate descriptor sets<br/>calls=144<br/>inclusive_ms=0.061 self_ms=0.061 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p170["Allocate descriptor sets<br/>calls=188<br/>inclusive_ms=0.103 self_ms=0.103 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p162 --> p170
-  p171["Build descriptors and dispatch metadata<br/>calls=144<br/>inclusive_ms=0.351 self_ms=0.351 max_call_ms=0.123<br/>minor_faults=73 major_faults=0"]
+  p171["Build descriptors and dispatch metadata<br/>calls=188<br/>inclusive_ms=0.548 self_ms=0.548 max_call_ms=0.210<br/>minor_faults=127 major_faults=0"]
   p162 --> p171
-  p172["Create pipeline build/inkling_moe_gate.spv<br/>calls=1<br/>inclusive_ms=0.157 self_ms=0.074 max_call_ms=0.157<br/>minor_faults=6 major_faults=0<br/>pipelines=1"]
+  p172["Create pipeline build/inkling_moe_gate.spv<br/>calls=1<br/>inclusive_ms=0.367 self_ms=0.272 max_call_ms=0.367<br/>minor_faults=8 major_faults=0<br/>pipelines=1"]
   p163 --> p172
-  p173["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=28216<br/>files=1"]
+  p173["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=28312<br/>files=1"]
   p172 --> p173
-  p174["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.030 self_ms=0.030 max_call_ms=0.030<br/>minor_faults=0 major_faults=0"]
+  p174["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.036 self_ms=0.036 max_call_ms=0.036<br/>minor_faults=0 major_faults=0"]
   p172 --> p174
-  p175["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.043 self_ms=0.043 max_call_ms=0.043<br/>minor_faults=6 major_faults=0"]
+  p175["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.050 self_ms=0.050 max_call_ms=0.050<br/>minor_faults=8 major_faults=0"]
   p172 --> p175
   p176["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p172 --> p176
-  p177["Create pipeline build/inkling_moe_down_output.spv<br/>calls=1<br/>inclusive_ms=4.070 self_ms=0.005 max_call_ms=4.070<br/>minor_faults=7 major_faults=0<br/>pipelines=1"]
+  p177["Create pipeline build/inkling_moe_down.spv<br/>calls=1<br/>inclusive_ms=0.085 self_ms=0.004 max_call_ms=0.085<br/>minor_faults=3 major_faults=0<br/>pipelines=1"]
   p163 --> p177
-  p178["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=28260<br/>files=1"]
+  p178["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=26720<br/>files=1"]
   p177 --> p178
   p179["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=0 major_faults=0"]
   p177 --> p179
-  p180["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=4.015 self_ms=4.015 max_call_ms=4.015<br/>minor_faults=7 major_faults=0"]
+  p180["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.039 self_ms=0.039 max_call_ms=0.039<br/>minor_faults=3 major_faults=0"]
   p177 --> p180
-  p181["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.010<br/>minor_faults=0 major_faults=0"]
+  p181["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p177 --> p181
-  p182["Allocate coherent Vulkan buffer memory<br/>calls=111<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=85598520"]
-  p90 --> p182
-  p183["Create pipeline build/fused_depth.spv<br/>calls=20<br/>inclusive_ms=2.345 self_ms=0.050 max_call_ms=0.189<br/>minor_faults=141 major_faults=0<br/>pipelines=20"]
-  p94 --> p183
-  p184["Read SPIR-V files<br/>calls=20<br/>inclusive_ms=0.272 self_ms=0.272 max_call_ms=0.035<br/>minor_faults=0 major_faults=0<br/>source_bytes=568320<br/>files=20"]
-  p183 --> p184
-  p185["Reflect SPIR-V geometry, hash and layouts<br/>calls=20<br/>inclusive_ms=0.643 self_ms=0.643 max_call_ms=0.039<br/>minor_faults=0 major_faults=0"]
-  p183 --> p185
-  p186["Driver shader/pipeline creation<br/>calls=20<br/>inclusive_ms=1.308 self_ms=1.308 max_call_ms=0.109<br/>minor_faults=141 major_faults=0"]
-  p183 --> p186
-  p187["Query pipeline executable diagnostics<br/>calls=20<br/>inclusive_ms=0.071 self_ms=0.071 max_call_ms=0.008<br/>minor_faults=0 major_faults=0"]
-  p183 --> p187
-  p188["Reuse cached dense matrices<br/>calls=196<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=196"]
-  p90 --> p188
-  p189["Prepare dense BF16 matrices<br/>calls=8<br/>inclusive_ms=0.282 self_ms=0.281 max_call_ms=0.043<br/>minor_faults=27 major_faults=0<br/>source_bytes=1179648<br/>prepared_bytes=1179648"]
-  p120 --> p189
-  p190["Allocate coherent Vulkan buffer memory<br/>calls=8<br/>inclusive_ms=0.001 self_ms=0.001 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=1179648"]
-  p189 --> p190
-  p191["Create pipeline build/dense_proj.spv<br/>calls=1<br/>inclusive_ms=0.085 self_ms=0.004 max_call_ms=0.085<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p125 --> p191
-  p192["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=0 major_faults=0<br/>source_bytes=17680<br/>files=1"]
-  p191 --> p192
-  p193["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.022 self_ms=0.022 max_call_ms=0.022<br/>minor_faults=0 major_faults=0"]
-  p191 --> p193
-  p194["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.042 self_ms=0.042 max_call_ms=0.042<br/>minor_faults=0 major_faults=0"]
-  p191 --> p194
-  p195["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
-  p191 --> p195
-  p196["Allocate graph arena backing memory<br/>calls=9<br/>inclusive_ms=51.377 self_ms=51.377 max_call_ms=6.579<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=603979776<br/>allocations=9"]
-  p109 --> p196
-  p197["Allocate coherent Vulkan buffer memory<br/>calls=47<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2096568"]
-  p75 --> p197
-  p198["Create pipeline build/fused_depth_pair.spv<br/>calls=3<br/>inclusive_ms=0.371 self_ms=0.007 max_call_ms=0.126<br/>minor_faults=20 major_faults=0<br/>pipelines=3"]
-  p80 --> p198
-  p199["Read SPIR-V files<br/>calls=3<br/>inclusive_ms=0.034 self_ms=0.034 max_call_ms=0.015<br/>minor_faults=0 major_faults=0<br/>source_bytes=64296<br/>files=3"]
-  p198 --> p199
-  p200["Reflect SPIR-V geometry, hash and layouts<br/>calls=3<br/>inclusive_ms=0.073 self_ms=0.073 max_call_ms=0.025<br/>minor_faults=0 major_faults=0"]
-  p198 --> p200
-  p201["Driver shader/pipeline creation<br/>calls=3<br/>inclusive_ms=0.228 self_ms=0.228 max_call_ms=0.085<br/>minor_faults=20 major_faults=0"]
-  p198 --> p201
-  p202["Query pipeline executable diagnostics<br/>calls=3<br/>inclusive_ms=0.028 self_ms=0.028 max_call_ms=0.022<br/>minor_faults=0 major_faults=0"]
-  p198 --> p202
-  p203["Create pipeline build/loop_down_qkv.spv<br/>calls=1<br/>inclusive_ms=0.086 self_ms=0.003 max_call_ms=0.086<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
-  p94 --> p203
-  p204["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=0 major_faults=0<br/>source_bytes=8720<br/>files=1"]
+  p182["Create pipeline build/fused_moe_output.spv<br/>calls=1<br/>inclusive_ms=0.057 self_ms=0.002 max_call_ms=0.057<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p163 --> p182
+  p183["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=12564<br/>files=1"]
+  p182 --> p183
+  p184["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0"]
+  p182 --> p184
+  p185["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.031 self_ms=0.031 max_call_ms=0.031<br/>minor_faults=1 major_faults=0"]
+  p182 --> p185
+  p186["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p182 --> p186
+  p187["Allocate coherent Vulkan buffer memory<br/>calls=111<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=85598520"]
+  p90 --> p187
+  p188["Create pipeline build/fused_depth.spv<br/>calls=20<br/>inclusive_ms=2.514 self_ms=0.070 max_call_ms=0.190<br/>minor_faults=132 major_faults=0<br/>pipelines=20"]
+  p94 --> p188
+  p189["Read SPIR-V files<br/>calls=20<br/>inclusive_ms=0.275 self_ms=0.275 max_call_ms=0.032<br/>minor_faults=2 major_faults=0<br/>source_bytes=568320<br/>files=20"]
+  p188 --> p189
+  p190["Reflect SPIR-V geometry, hash and layouts<br/>calls=20<br/>inclusive_ms=0.706 self_ms=0.706 max_call_ms=0.044<br/>minor_faults=0 major_faults=0"]
+  p188 --> p190
+  p191["Driver shader/pipeline creation<br/>calls=20<br/>inclusive_ms=1.384 self_ms=1.384 max_call_ms=0.108<br/>minor_faults=129 major_faults=0"]
+  p188 --> p191
+  p192["Query pipeline executable diagnostics<br/>calls=20<br/>inclusive_ms=0.079 self_ms=0.079 max_call_ms=0.008<br/>minor_faults=0 major_faults=0"]
+  p188 --> p192
+  p193["Reuse cached dense matrices<br/>calls=196<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=196"]
+  p90 --> p193
+  p194["Prepare dense BF16 matrices<br/>calls=8<br/>inclusive_ms=0.350 self_ms=0.349 max_call_ms=0.051<br/>minor_faults=33 major_faults=0<br/>source_bytes=1179648<br/>prepared_bytes=1179648"]
+  p120 --> p194
+  p195["Allocate coherent Vulkan buffer memory<br/>calls=8<br/>inclusive_ms=0.001 self_ms=0.001 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=1179648"]
+  p194 --> p195
+  p196["Create pipeline build/dense_proj.spv<br/>calls=1<br/>inclusive_ms=0.111 self_ms=0.005 max_call_ms=0.111<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
+  p125 --> p196
+  p197["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0<br/>source_bytes=17680<br/>files=1"]
+  p196 --> p197
+  p198["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.028 self_ms=0.028 max_call_ms=0.028<br/>minor_faults=0 major_faults=0"]
+  p196 --> p198
+  p199["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.056 self_ms=0.056 max_call_ms=0.056<br/>minor_faults=0 major_faults=0"]
+  p196 --> p199
+  p200["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
+  p196 --> p200
+  p201["Allocate graph arena backing memory<br/>calls=9<br/>inclusive_ms=47.748 self_ms=47.748 max_call_ms=5.392<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=603979776<br/>allocations=9"]
+  p109 --> p201
+  p202["Allocate coherent Vulkan buffer memory<br/>calls=47<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2096568"]
+  p75 --> p202
+  p203["Create pipeline build/fused_depth_pair.spv<br/>calls=3<br/>inclusive_ms=0.433 self_ms=0.009 max_call_ms=0.168<br/>minor_faults=24 major_faults=0<br/>pipelines=3"]
+  p80 --> p203
+  p204["Read SPIR-V files<br/>calls=3<br/>inclusive_ms=0.042 self_ms=0.042 max_call_ms=0.020<br/>minor_faults=0 major_faults=0<br/>source_bytes=64296<br/>files=3"]
   p203 --> p204
-  p205["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=0 major_faults=0"]
+  p205["Reflect SPIR-V geometry, hash and layouts<br/>calls=3<br/>inclusive_ms=0.084 self_ms=0.084 max_call_ms=0.034<br/>minor_faults=0 major_faults=0"]
   p203 --> p205
-  p206["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.054 self_ms=0.054 max_call_ms=0.054<br/>minor_faults=2 major_faults=0"]
+  p206["Driver shader/pipeline creation<br/>calls=3<br/>inclusive_ms=0.285 self_ms=0.285 max_call_ms=0.106<br/>minor_faults=24 major_faults=0"]
   p203 --> p206
-  p207["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
+  p207["Query pipeline executable diagnostics<br/>calls=3<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.006<br/>minor_faults=0 major_faults=0"]
   p203 --> p207
-  p208["Create pipeline build/fused_loop_norm.spv<br/>calls=1<br/>inclusive_ms=0.066 self_ms=0.002 max_call_ms=0.066<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
+  p208["Create pipeline build/loop_down_qkv.spv<br/>calls=1<br/>inclusive_ms=0.099 self_ms=0.003 max_call_ms=0.099<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
   p94 --> p208
-  p209["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=13348<br/>files=1"]
+  p209["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0<br/>source_bytes=8720<br/>files=1"]
   p208 --> p209
-  p210["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0"]
+  p210["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=0 major_faults=0"]
   p208 --> p210
-  p211["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.039 self_ms=0.039 max_call_ms=0.039<br/>minor_faults=2 major_faults=0"]
+  p211["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.061 self_ms=0.061 max_call_ms=0.061<br/>minor_faults=2 major_faults=0"]
   p208 --> p211
-  p212["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p212["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
   p208 --> p212
-  p213["Reuse cached dense matrices<br/>calls=128<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=128"]
-  p120 --> p213
-  p214["Create pipeline build/loop_down_grouped.spv<br/>calls=1<br/>inclusive_ms=0.067 self_ms=0.003 max_call_ms=0.067<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
-  p142 --> p214
-  p215["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0<br/>source_bytes=9640<br/>files=1"]
-  p214 --> p215
-  p216["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.013<br/>minor_faults=0 major_faults=0"]
-  p214 --> p216
-  p217["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.039 self_ms=0.039 max_call_ms=0.039<br/>minor_faults=2 major_faults=0"]
-  p214 --> p217
-  p218["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
-  p214 --> p218
-  p219["Create pipeline build/fused_loop_norm.spv<br/>calls=1<br/>inclusive_ms=0.058 self_ms=0.002 max_call_ms=0.058<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
+  p213["Create pipeline build/fused_loop_norm.spv<br/>calls=1<br/>inclusive_ms=0.092 self_ms=0.004 max_call_ms=0.092<br/>minor_faults=7 major_faults=0<br/>pipelines=1"]
+  p94 --> p213
+  p214["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=13348<br/>files=1"]
+  p213 --> p214
+  p215["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0"]
+  p213 --> p215
+  p216["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.061 self_ms=0.061 max_call_ms=0.061<br/>minor_faults=6 major_faults=0"]
+  p213 --> p216
+  p217["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p213 --> p217
+  p218["Reuse cached dense matrices<br/>calls=128<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>cache_hits=128"]
+  p120 --> p218
+  p219["Create pipeline build/loop_down_grouped.spv<br/>calls=1<br/>inclusive_ms=0.077 self_ms=0.003 max_call_ms=0.077<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
   p142 --> p219
-  p220["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=13348<br/>files=1"]
+  p220["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.010<br/>minor_faults=0 major_faults=0<br/>source_bytes=9640<br/>files=1"]
   p219 --> p220
-  p221["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0"]
+  p221["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=0 major_faults=0"]
   p219 --> p221
-  p222["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.032<br/>minor_faults=2 major_faults=0"]
+  p222["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.046 self_ms=0.046 max_call_ms=0.046<br/>minor_faults=2 major_faults=0"]
   p219 --> p222
-  p223["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p223["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
   p219 --> p223
-  p224["Reuse cached dense matrices<br/>calls=24<br/>inclusive_ms=0.001 self_ms=0.001 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=24"]
-  p159 --> p224
-  p225["Create pipeline build/inkling_moe_gate_virtual16.spv<br/>calls=1<br/>inclusive_ms=0.119 self_ms=0.003 max_call_ms=0.119<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p163 --> p225
-  p226["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0<br/>source_bytes=31756<br/>files=1"]
-  p225 --> p226
-  p227["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.039 self_ms=0.039 max_call_ms=0.039<br/>minor_faults=0 major_faults=0"]
-  p225 --> p227
-  p228["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.057 self_ms=0.057 max_call_ms=0.057<br/>minor_faults=1 major_faults=0"]
-  p225 --> p228
-  p229["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
-  p225 --> p229
-  p230["Create pipeline build/inkling_moe_down_output_virtual16.spv<br/>calls=1<br/>inclusive_ms=0.621 self_ms=0.005 max_call_ms=0.621<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p224["Create pipeline build/fused_loop_norm.spv<br/>calls=1<br/>inclusive_ms=0.063 self_ms=0.003 max_call_ms=0.063<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
+  p142 --> p224
+  p225["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=13348<br/>files=1"]
+  p224 --> p225
+  p226["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0"]
+  p224 --> p226
+  p227["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=0 major_faults=0"]
+  p224 --> p227
+  p228["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p224 --> p228
+  p229["Reuse cached dense matrices<br/>calls=24<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=24"]
+  p159 --> p229
+  p230["Create pipeline build/inkling_moe_gate_virtual16.spv<br/>calls=1<br/>inclusive_ms=0.131 self_ms=0.003 max_call_ms=0.131<br/>minor_faults=3 major_faults=0<br/>pipelines=1"]
   p163 --> p230
-  p231["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.008<br/>minor_faults=0 major_faults=0<br/>source_bytes=25196<br/>files=1"]
+  p231["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0<br/>source_bytes=31756<br/>files=1"]
   p230 --> p231
-  p232["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.032<br/>minor_faults=0 major_faults=0"]
+  p232["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.037 self_ms=0.037 max_call_ms=0.037<br/>minor_faults=0 major_faults=0"]
   p230 --> p232
-  p233["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.567 self_ms=0.567 max_call_ms=0.567<br/>minor_faults=1 major_faults=0"]
+  p233["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.068 self_ms=0.068 max_call_ms=0.068<br/>minor_faults=3 major_faults=0"]
   p230 --> p233
-  p234["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0"]
+  p234["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
   p230 --> p234
-  p235["Create pipeline build/lm_head_q8.spv<br/>calls=1<br/>inclusive_ms=0.096 self_ms=0.003 max_call_ms=0.096<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p80 --> p235
-  p236["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=0 major_faults=0<br/>source_bytes=23304<br/>files=1"]
+  p235["Create pipeline build/inkling_moe_down_output_virtual16.spv<br/>calls=1<br/>inclusive_ms=0.074 self_ms=0.002 max_call_ms=0.074<br/>minor_faults=3 major_faults=0<br/>pipelines=1"]
+  p163 --> p235
+  p236["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0<br/>source_bytes=25196<br/>files=1"]
   p235 --> p236
-  p237["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.030 self_ms=0.030 max_call_ms=0.030<br/>minor_faults=0 major_faults=0"]
+  p237["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.027 self_ms=0.027 max_call_ms=0.027<br/>minor_faults=0 major_faults=0"]
   p235 --> p237
-  p238["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.045 self_ms=0.045 max_call_ms=0.045<br/>minor_faults=1 major_faults=0"]
+  p238["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=3 major_faults=0"]
   p235 --> p238
-  p239["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p239["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p235 --> p239
-  p240["Create pipeline build/inkling_greedy.spv<br/>calls=1<br/>inclusive_ms=0.051 self_ms=0.002 max_call_ms=0.051<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p240["Create pipeline build/lm_head_q8.spv<br/>calls=1<br/>inclusive_ms=0.124 self_ms=0.003 max_call_ms=0.124<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
   p80 --> p240
-  p241["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=10844<br/>files=1"]
+  p241["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.018 self_ms=0.018 max_call_ms=0.018<br/>minor_faults=0 major_faults=0<br/>source_bytes=23304<br/>files=1"]
   p240 --> p241
-  p242["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=0 major_faults=0"]
+  p242["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.031 self_ms=0.031 max_call_ms=0.031<br/>minor_faults=0 major_faults=0"]
   p240 --> p242
-  p243["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.026 self_ms=0.026 max_call_ms=0.026<br/>minor_faults=1 major_faults=0"]
+  p243["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.066 self_ms=0.066 max_call_ms=0.066<br/>minor_faults=2 major_faults=0"]
   p240 --> p243
-  p244["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p244["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0"]
   p240 --> p244
-  p245["Resolve transient buffer aliases<br/>calls=1<br/>inclusive_ms=0.989 self_ms=0.373 max_call_ms=0.989<br/>minor_faults=50 major_faults=0"]
-  p75 --> p245
-  p246["Plan transient lifetimes<br/>calls=1<br/>inclusive_ms=0.334 self_ms=0.334 max_call_ms=0.334<br/>minor_faults=33 major_faults=0"]
+  p245["Create pipeline build/inkling_greedy.spv<br/>calls=1<br/>inclusive_ms=0.058 self_ms=0.003 max_call_ms=0.058<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p80 --> p245
+  p246["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=10844<br/>files=1"]
   p245 --> p246
-  p247["Rebind aliased descriptors<br/>calls=1<br/>inclusive_ms=0.208 self_ms=0.208 max_call_ms=0.208<br/>minor_faults=0 major_faults=0"]
+  p247["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=0 major_faults=0"]
   p245 --> p247
-  p248["Release aliased buffer owners<br/>calls=1<br/>inclusive_ms=0.074 self_ms=0.074 max_call_ms=0.074<br/>minor_faults=0 major_faults=0"]
+  p248["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.032<br/>minor_faults=1 major_faults=0"]
   p245 --> p248
-  p249["Record Vulkan command buffer<br/>calls=2<br/>inclusive_ms=2.175 self_ms=0.040 max_call_ms=1.770<br/>minor_faults=192 major_faults=0"]
-  p75 --> p249
-  p250["Update descriptor sets after buffer planning<br/>calls=1<br/>inclusive_ms=0.504 self_ms=0.504 max_call_ms=0.504<br/>minor_faults=141 major_faults=0"]
-  p249 --> p250
-  p251["Resolve dependency depths and dispatch schedule<br/>calls=2<br/>inclusive_ms=0.313 self_ms=0.313 max_call_ms=0.159<br/>minor_faults=0 major_faults=0"]
-  p249 --> p251
-  p252["Emit dispatch commands and dependency barriers<br/>calls=2<br/>inclusive_ms=1.317 self_ms=1.317 max_call_ms=1.084<br/>minor_faults=49 major_faults=0"]
-  p249 --> p252
-  p253["Allocate graph M=8<br/>calls=1<br/>inclusive_ms=13.541 self_ms=3.389 max_call_ms=13.541<br/>minor_faults=891 major_faults=0"]
-  p39 --> p253
-  p254["Allocate coherent Vulkan buffer memory<br/>calls=675<br/>inclusive_ms=10.152 self_ms=0.072 max_call_ms=5.071<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=69789936<br/>allocated_bytes=16<br/>allocations=1"]
-  p253 --> p254
-  p255["Allocate graph arena backing memory<br/>calls=2<br/>inclusive_ms=10.081 self_ms=10.081 max_call_ms=5.069<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=134217728<br/>allocations=2"]
+  p249["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p245 --> p249
+  p250["Resolve transient buffer aliases<br/>calls=1<br/>inclusive_ms=1.079 self_ms=0.420 max_call_ms=1.079<br/>minor_faults=49 major_faults=0"]
+  p75 --> p250
+  p251["Plan transient lifetimes<br/>calls=1<br/>inclusive_ms=0.349 self_ms=0.349 max_call_ms=0.349<br/>minor_faults=33 major_faults=0"]
+  p250 --> p251
+  p252["Rebind aliased descriptors<br/>calls=1<br/>inclusive_ms=0.219 self_ms=0.219 max_call_ms=0.219<br/>minor_faults=0 major_faults=0"]
+  p250 --> p252
+  p253["Release aliased buffer owners<br/>calls=1<br/>inclusive_ms=0.091 self_ms=0.091 max_call_ms=0.091<br/>minor_faults=0 major_faults=0"]
+  p250 --> p253
+  p254["Record Vulkan command buffer<br/>calls=2<br/>inclusive_ms=2.453 self_ms=0.058 max_call_ms=2.007<br/>minor_faults=218 major_faults=0"]
+  p75 --> p254
+  p255["Update descriptor sets after buffer planning<br/>calls=1<br/>inclusive_ms=0.664 self_ms=0.664 max_call_ms=0.664<br/>minor_faults=152 major_faults=0"]
   p254 --> p255
-  p256["Record graph M=8<br/>calls=1<br/>inclusive_ms=193.287 self_ms=0.387 max_call_ms=193.287<br/>minor_faults=8892 major_faults=6"]
-  p39 --> p256
-  p257["Reuse cached dense matrices<br/>calls=53<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=53"]
-  p256 --> p257
-  p258["Register graph dispatch<br/>calls=29<br/>inclusive_ms=0.695 self_ms=0.045 max_call_ms=0.135<br/>minor_faults=38 major_faults=0"]
-  p256 --> p258
-  p259["Pipeline cache and layout lookup<br/>calls=29<br/>inclusive_ms=0.594 self_ms=0.018 max_call_ms=0.132<br/>minor_faults=31 major_faults=0"]
+  p256["Resolve dependency depths and dispatch schedule<br/>calls=2<br/>inclusive_ms=0.356 self_ms=0.356 max_call_ms=0.183<br/>minor_faults=0 major_faults=0"]
+  p254 --> p256
+  p257["Emit dispatch commands and dependency barriers<br/>calls=2<br/>inclusive_ms=1.376 self_ms=1.376 max_call_ms=1.123<br/>minor_faults=59 major_faults=0"]
+  p254 --> p257
+  p258["Allocate graph M=8<br/>calls=1<br/>inclusive_ms=13.284 self_ms=2.732 max_call_ms=13.284<br/>minor_faults=882 major_faults=0"]
+  p39 --> p258
+  p259["Allocate coherent Vulkan buffer memory<br/>calls=675<br/>inclusive_ms=10.552 self_ms=0.081 max_call_ms=5.331<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=69789936<br/>allocated_bytes=16<br/>allocations=1"]
   p258 --> p259
-  p260["Create pipeline build/embedding_norm.spv<br/>calls=1<br/>inclusive_ms=0.109 self_ms=0.004 max_call_ms=0.109<br/>minor_faults=7 major_faults=0<br/>pipelines=1"]
+  p260["Allocate graph arena backing memory<br/>calls=2<br/>inclusive_ms=10.471 self_ms=10.471 max_call_ms=5.327<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=134217728<br/>allocations=2"]
   p259 --> p260
-  p261["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.024 self_ms=0.024 max_call_ms=0.024<br/>minor_faults=0 major_faults=0<br/>source_bytes=7500<br/>files=1"]
-  p260 --> p261
-  p262["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=0 major_faults=0"]
-  p260 --> p262
-  p263["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.060 self_ms=0.060 max_call_ms=0.060<br/>minor_faults=6 major_faults=0"]
-  p260 --> p263
-  p264["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0"]
-  p260 --> p264
-  p265["Query pipeline executable diagnostics<br/>calls=7<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p259 --> p265
-  p266["Allocate descriptor sets<br/>calls=29<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p258 --> p266
-  p267["Build descriptors and dispatch metadata<br/>calls=29<br/>inclusive_ms=0.041 self_ms=0.041 max_call_ms=0.003<br/>minor_faults=7 major_faults=0"]
-  p258 --> p267
-  p268["Construct transformer graph block<br/>calls=48<br/>inclusive_ms=188.574 self_ms=0.122 max_call_ms=12.177<br/>minor_faults=8414 major_faults=6"]
-  p256 --> p268
-  p269["Build attention normalization and loop controls<br/>calls=48<br/>inclusive_ms=32.219 self_ms=19.025 max_call_ms=5.979<br/>minor_faults=1476 major_faults=0"]
-  p268 --> p269
-  p270["Reuse cached dense matrices<br/>calls=359<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=359"]
-  p269 --> p270
-  p271["Register graph dispatch<br/>calls=88<br/>inclusive_ms=2.878 self_ms=0.133 max_call_ms=0.169<br/>minor_faults=177 major_faults=0"]
-  p269 --> p271
-  p272["Pipeline cache and layout lookup<br/>calls=88<br/>inclusive_ms=2.480 self_ms=0.049 max_call_ms=0.165<br/>minor_faults=120 major_faults=0"]
-  p271 --> p272
-  p273["Create pipeline build/block_ops.spv<br/>calls=1<br/>inclusive_ms=0.054 self_ms=0.002 max_call_ms=0.054<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
-  p272 --> p273
-  p274["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=14984<br/>files=1"]
+  p261["Record graph M=8<br/>calls=1<br/>inclusive_ms=216.413 self_ms=0.521 max_call_ms=216.413<br/>minor_faults=8909 major_faults=0"]
+  p39 --> p261
+  p262["Reuse cached dense matrices<br/>calls=53<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>cache_hits=53"]
+  p261 --> p262
+  p263["Register graph dispatch<br/>calls=29<br/>inclusive_ms=0.870 self_ms=0.057 max_call_ms=0.181<br/>minor_faults=44 major_faults=0"]
+  p261 --> p263
+  p264["Pipeline cache and layout lookup<br/>calls=29<br/>inclusive_ms=0.733 self_ms=0.023 max_call_ms=0.171<br/>minor_faults=36 major_faults=0"]
+  p263 --> p264
+  p265["Create pipeline build/embedding_norm.spv<br/>calls=1<br/>inclusive_ms=0.165 self_ms=0.005 max_call_ms=0.165<br/>minor_faults=8 major_faults=0<br/>pipelines=1"]
+  p264 --> p265
+  p266["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=0 major_faults=0<br/>source_bytes=7500<br/>files=1"]
+  p265 --> p266
+  p267["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.023 self_ms=0.023 max_call_ms=0.023<br/>minor_faults=0 major_faults=0"]
+  p265 --> p267
+  p268["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.094 self_ms=0.094 max_call_ms=0.094<br/>minor_faults=8 major_faults=0"]
+  p265 --> p268
+  p269["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.010<br/>minor_faults=0 major_faults=0"]
+  p265 --> p269
+  p270["Query pipeline executable diagnostics<br/>calls=7<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p264 --> p270
+  p271["Allocate descriptor sets<br/>calls=29<br/>inclusive_ms=0.020 self_ms=0.020 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
+  p263 --> p271
+  p272["Build descriptors and dispatch metadata<br/>calls=29<br/>inclusive_ms=0.061 self_ms=0.061 max_call_ms=0.009<br/>minor_faults=8 major_faults=0"]
+  p263 --> p272
+  p273["Construct transformer graph block<br/>calls=48<br/>inclusive_ms=210.475 self_ms=0.177 max_call_ms=25.211<br/>minor_faults=8424 major_faults=0"]
+  p261 --> p273
+  p274["Build attention normalization and loop controls<br/>calls=48<br/>inclusive_ms=34.301 self_ms=20.482 max_call_ms=6.215<br/>minor_faults=1483 major_faults=0"]
   p273 --> p274
-  p275["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.018 self_ms=0.018 max_call_ms=0.018<br/>minor_faults=0 major_faults=0"]
-  p273 --> p275
-  p276["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.025 self_ms=0.025 max_call_ms=0.025<br/>minor_faults=0 major_faults=0"]
-  p273 --> p276
-  p277["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p273 --> p277
-  p278["Query pipeline executable diagnostics<br/>calls=23<br/>inclusive_ms=0.042 self_ms=0.042 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p272 --> p278
-  p279["Allocate descriptor sets<br/>calls=88<br/>inclusive_ms=0.046 self_ms=0.046 max_call_ms=0.006<br/>minor_faults=1 major_faults=0"]
-  p271 --> p279
-  p280["Build descriptors and dispatch metadata<br/>calls=88<br/>inclusive_ms=0.219 self_ms=0.219 max_call_ms=0.073<br/>minor_faults=56 major_faults=0"]
-  p271 --> p280
-  p281["Build attention projection weights and dispatches<br/>calls=48<br/>inclusive_ms=141.240 self_ms=0.232 max_call_ms=8.261<br/>minor_faults=6379 major_faults=6"]
-  p268 --> p281
-  p282["Reuse cached QKV matrices<br/>calls=48<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=48"]
-  p281 --> p282
-  p283["Reuse cached dense matrices<br/>calls=144<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=144"]
-  p281 --> p283
-  p284["Pack attention auxiliary weights and projection metadata<br/>calls=48<br/>inclusive_ms=140.999 self_ms=113.855 max_call_ms=8.256<br/>minor_faults=6379 major_faults=6"]
-  p281 --> p284
-  p285["Allocate coherent Vulkan buffer memory<br/>calls=144<br/>inclusive_ms=26.370 self_ms=0.036 max_call_ms=5.817<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=411411456"]
-  p284 --> p285
-  p286["Register graph dispatch<br/>calls=96<br/>inclusive_ms=0.774 self_ms=0.151 max_call_ms=0.306<br/>minor_faults=100 major_faults=0"]
-  p284 --> p286
-  p287["Pipeline cache and layout lookup<br/>calls=96<br/>inclusive_ms=0.385 self_ms=0.015 max_call_ms=0.302<br/>minor_faults=84 major_faults=0"]
+  p275["Reuse cached dense matrices<br/>calls=359<br/>inclusive_ms=0.018 self_ms=0.018 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=359"]
+  p274 --> p275
+  p276["Register graph dispatch<br/>calls=88<br/>inclusive_ms=3.270 self_ms=0.158 max_call_ms=0.206<br/>minor_faults=184 major_faults=0"]
+  p274 --> p276
+  p277["Pipeline cache and layout lookup<br/>calls=88<br/>inclusive_ms=2.802 self_ms=0.067 max_call_ms=0.199<br/>minor_faults=135 major_faults=0"]
+  p276 --> p277
+  p278["Create pipeline build/block_ops.spv<br/>calls=1<br/>inclusive_ms=0.105 self_ms=0.006 max_call_ms=0.105<br/>minor_faults=11 major_faults=0<br/>pipelines=1"]
+  p277 --> p278
+  p279["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.011 self_ms=0.011 max_call_ms=0.011<br/>minor_faults=1 major_faults=0<br/>source_bytes=14984<br/>files=1"]
+  p278 --> p279
+  p280["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.023 self_ms=0.023 max_call_ms=0.023<br/>minor_faults=0 major_faults=0"]
+  p278 --> p280
+  p281["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.062 self_ms=0.062 max_call_ms=0.062<br/>minor_faults=9 major_faults=0"]
+  p278 --> p281
+  p282["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p278 --> p282
+  p283["Query pipeline executable diagnostics<br/>calls=23<br/>inclusive_ms=0.049 self_ms=0.049 max_call_ms=0.006<br/>minor_faults=0 major_faults=0"]
+  p277 --> p283
+  p284["Allocate descriptor sets<br/>calls=88<br/>inclusive_ms=0.054 self_ms=0.054 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p276 --> p284
+  p285["Build descriptors and dispatch metadata<br/>calls=88<br/>inclusive_ms=0.257 self_ms=0.257 max_call_ms=0.079<br/>minor_faults=49 major_faults=0"]
+  p276 --> p285
+  p286["Build attention projection weights and dispatches<br/>calls=48<br/>inclusive_ms=165.691 self_ms=0.287 max_call_ms=24.714<br/>minor_faults=6383 major_faults=0"]
+  p273 --> p286
+  p287["Reuse cached QKV matrices<br/>calls=48<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=48"]
   p286 --> p287
-  p288["Create pipeline build/attention_input_pack.spv<br/>calls=1<br/>inclusive_ms=0.067 self_ms=0.003 max_call_ms=0.067<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p287 --> p288
-  p289["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.008<br/>minor_faults=0 major_faults=0<br/>source_bytes=8516<br/>files=1"]
-  p288 --> p289
-  p290["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.013<br/>minor_faults=0 major_faults=0"]
-  p288 --> p290
-  p291["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.040 self_ms=0.040 max_call_ms=0.040<br/>minor_faults=1 major_faults=0"]
-  p288 --> p291
-  p292["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
-  p288 --> p292
-  p293["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p287 --> p293
-  p294["Allocate descriptor sets<br/>calls=96<br/>inclusive_ms=0.040 self_ms=0.040 max_call_ms=0.001<br/>minor_faults=0 major_faults=0"]
-  p286 --> p294
-  p295["Build descriptors and dispatch metadata<br/>calls=96<br/>inclusive_ms=0.197 self_ms=0.197 max_call_ms=0.010<br/>minor_faults=16 major_faults=0"]
-  p286 --> p295
-  p296["Create pipeline build/fused_attention_proj_xmx.spv<br/>calls=1<br/>inclusive_ms=0.299 self_ms=0.003 max_call_ms=0.299<br/>minor_faults=83 major_faults=0<br/>pipelines=1"]
-  p287 --> p296
-  p297["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.013<br/>minor_faults=2 major_faults=0<br/>source_bytes=31464<br/>files=1"]
-  p296 --> p297
-  p298["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.035 self_ms=0.035 max_call_ms=0.035<br/>minor_faults=0 major_faults=0"]
-  p296 --> p298
-  p299["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.245 self_ms=0.245 max_call_ms=0.245<br/>minor_faults=81 major_faults=0"]
-  p296 --> p299
-  p300["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p296 --> p300
-  p301["Build attention convolution and GQA dispatches<br/>calls=48<br/>inclusive_ms=2.861 self_ms=1.939 max_call_ms=0.285<br/>minor_faults=292 major_faults=0"]
-  p268 --> p301
-  p302["Reuse cached dense matrices<br/>calls=256<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=256"]
+  p288["Reuse cached dense matrices<br/>calls=144<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=144"]
+  p286 --> p288
+  p289["Pack attention auxiliary weights and projection metadata<br/>calls=48<br/>inclusive_ms=165.386 self_ms=122.247 max_call_ms=24.708<br/>minor_faults=6383 major_faults=0"]
+  p286 --> p289
+  p290["Allocate coherent Vulkan buffer memory<br/>calls=144<br/>inclusive_ms=42.123 self_ms=0.067 max_call_ms=21.858<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=411411456"]
+  p289 --> p290
+  p291["Register graph dispatch<br/>calls=96<br/>inclusive_ms=1.016 self_ms=0.184 max_call_ms=0.327<br/>minor_faults=99 major_faults=0"]
+  p289 --> p291
+  p292["Pipeline cache and layout lookup<br/>calls=96<br/>inclusive_ms=0.455 self_ms=0.034 max_call_ms=0.317<br/>minor_faults=81 major_faults=0"]
+  p291 --> p292
+  p293["Create pipeline build/attention_input_pack.spv<br/>calls=1<br/>inclusive_ms=0.105 self_ms=0.004 max_call_ms=0.105<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
+  p292 --> p293
+  p294["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0<br/>source_bytes=8516<br/>files=1"]
+  p293 --> p294
+  p295["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0"]
+  p293 --> p295
+  p296["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.063 self_ms=0.063 max_call_ms=0.063<br/>minor_faults=2 major_faults=0"]
+  p293 --> p296
+  p297["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
+  p293 --> p297
+  p298["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p292 --> p298
+  p299["Allocate descriptor sets<br/>calls=96<br/>inclusive_ms=0.086 self_ms=0.086 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
+  p291 --> p299
+  p300["Build descriptors and dispatch metadata<br/>calls=96<br/>inclusive_ms=0.291 self_ms=0.291 max_call_ms=0.018<br/>minor_faults=18 major_faults=0"]
+  p291 --> p300
+  p301["Create pipeline build/fused_attention_proj_xmx.spv<br/>calls=1<br/>inclusive_ms=0.311 self_ms=0.004 max_call_ms=0.311<br/>minor_faults=78 major_faults=0<br/>pipelines=1"]
+  p292 --> p301
+  p302["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=1 major_faults=0<br/>source_bytes=31464<br/>files=1"]
   p301 --> p302
-  p303["Allocate coherent Vulkan buffer memory<br/>calls=48<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2237952"]
+  p303["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.036 self_ms=0.036 max_call_ms=0.036<br/>minor_faults=0 major_faults=0"]
   p301 --> p303
-  p304["Register graph dispatch<br/>calls=160<br/>inclusive_ms=0.904 self_ms=0.246 max_call_ms=0.109<br/>minor_faults=28 major_faults=0"]
+  p304["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.251 self_ms=0.251 max_call_ms=0.251<br/>minor_faults=77 major_faults=0"]
   p301 --> p304
-  p305["Pipeline cache and layout lookup<br/>calls=160<br/>inclusive_ms=0.354 self_ms=0.014 max_call_ms=0.106<br/>minor_faults=6 major_faults=0"]
-  p304 --> p305
-  p306["Create pipeline build/fused_qkv_post.spv<br/>calls=1<br/>inclusive_ms=0.103 self_ms=0.005 max_call_ms=0.103<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
-  p305 --> p306
-  p307["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=28844<br/>files=1"]
+  p305["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p301 --> p305
+  p306["Build attention convolution and GQA dispatches<br/>calls=48<br/>inclusive_ms=3.492 self_ms=2.345 max_call_ms=0.303<br/>minor_faults=284 major_faults=0"]
+  p273 --> p306
+  p307["Reuse cached dense matrices<br/>calls=256<br/>inclusive_ms=0.021 self_ms=0.021 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>cache_hits=256"]
   p306 --> p307
-  p308["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=0 major_faults=0"]
+  p308["Allocate coherent Vulkan buffer memory<br/>calls=48<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=2237952"]
   p306 --> p308
-  p309["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.055 self_ms=0.055 max_call_ms=0.055<br/>minor_faults=1 major_faults=0"]
+  p309["Register graph dispatch<br/>calls=160<br/>inclusive_ms=1.111 self_ms=0.292 max_call_ms=0.121<br/>minor_faults=27 major_faults=0"]
   p306 --> p309
-  p310["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p306 --> p310
-  p311["Query pipeline executable diagnostics<br/>calls=4<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p305 --> p311
-  p312["Allocate descriptor sets<br/>calls=160<br/>inclusive_ms=0.054 self_ms=0.054 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p304 --> p312
-  p313["Build descriptors and dispatch metadata<br/>calls=160<br/>inclusive_ms=0.250 self_ms=0.250 max_call_ms=0.051<br/>minor_faults=22 major_faults=0"]
-  p304 --> p313
-  p314["Create pipeline build/shortconv_gqa.spv<br/>calls=1<br/>inclusive_ms=0.096 self_ms=0.002 max_call_ms=0.096<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
-  p305 --> p314
-  p315["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.010<br/>minor_faults=0 major_faults=0<br/>source_bytes=42344<br/>files=1"]
-  p314 --> p315
-  p316["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.043 self_ms=0.043 max_call_ms=0.043<br/>minor_faults=0 major_faults=0"]
-  p314 --> p316
-  p317["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.039 self_ms=0.039 max_call_ms=0.039<br/>minor_faults=0 major_faults=0"]
-  p314 --> p317
-  p318["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p314 --> p318
-  p319["Create pipeline build/fused_gqa_output.spv<br/>calls=1<br/>inclusive_ms=0.044 self_ms=0.002 max_call_ms=0.044<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
-  p305 --> p319
-  p320["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=9172<br/>files=1"]
+  p310["Pipeline cache and layout lookup<br/>calls=160<br/>inclusive_ms=0.401 self_ms=0.023 max_call_ms=0.119<br/>minor_faults=6 major_faults=0"]
+  p309 --> p310
+  p311["Create pipeline build/fused_qkv_post.spv<br/>calls=1<br/>inclusive_ms=0.102 self_ms=0.003 max_call_ms=0.102<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p310 --> p311
+  p312["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0<br/>source_bytes=28844<br/>files=1"]
+  p311 --> p312
+  p313["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.032<br/>minor_faults=0 major_faults=0"]
+  p311 --> p313
+  p314["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.055 self_ms=0.055 max_call_ms=0.055<br/>minor_faults=1 major_faults=0"]
+  p311 --> p314
+  p315["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p311 --> p315
+  p316["Query pipeline executable diagnostics<br/>calls=4<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p310 --> p316
+  p317["Allocate descriptor sets<br/>calls=160<br/>inclusive_ms=0.091 self_ms=0.091 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p309 --> p317
+  p318["Build descriptors and dispatch metadata<br/>calls=160<br/>inclusive_ms=0.328 self_ms=0.328 max_call_ms=0.066<br/>minor_faults=21 major_faults=0"]
+  p309 --> p318
+  p319["Create pipeline build/shortconv_gqa.spv<br/>calls=1<br/>inclusive_ms=0.107 self_ms=0.004 max_call_ms=0.107<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
+  p310 --> p319
+  p320["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=0 major_faults=0<br/>source_bytes=42344<br/>files=1"]
   p319 --> p320
-  p321["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.011 self_ms=0.011 max_call_ms=0.011<br/>minor_faults=0 major_faults=0"]
+  p321["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.045 self_ms=0.045 max_call_ms=0.045<br/>minor_faults=0 major_faults=0"]
   p319 --> p321
-  p322["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.024 self_ms=0.024 max_call_ms=0.024<br/>minor_faults=0 major_faults=0"]
+  p322["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.043 self_ms=0.043 max_call_ms=0.043<br/>minor_faults=1 major_faults=0"]
   p319 --> p322
   p323["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p319 --> p323
-  p324["Build attention output and FFN boundary<br/>calls=48<br/>inclusive_ms=2.681 self_ms=0.437 max_call_ms=0.242<br/>minor_faults=56 major_faults=0"]
-  p268 --> p324
-  p325["Reuse cached dense matrices<br/>calls=264<br/>inclusive_ms=0.011 self_ms=0.011 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=264"]
+  p324["Create pipeline build/fused_gqa_output.spv<br/>calls=1<br/>inclusive_ms=0.047 self_ms=0.002 max_call_ms=0.047<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
+  p310 --> p324
+  p325["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=9172<br/>files=1"]
   p324 --> p325
-  p326["Register graph dispatch<br/>calls=144<br/>inclusive_ms=2.229 self_ms=0.226 max_call_ms=0.175<br/>minor_faults=56 major_faults=0"]
+  p326["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=0 major_faults=0"]
   p324 --> p326
-  p327["Pipeline cache and layout lookup<br/>calls=144<br/>inclusive_ms=1.564 self_ms=0.050 max_call_ms=0.170<br/>minor_faults=29 major_faults=0"]
-  p326 --> p327
-  p328["Create pipeline build/dense_prefill.spv<br/>calls=1<br/>inclusive_ms=0.047 self_ms=0.003 max_call_ms=0.047<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p327 --> p328
-  p329["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=10592<br/>files=1"]
-  p328 --> p329
-  p330["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.013<br/>minor_faults=0 major_faults=0"]
-  p328 --> p330
-  p331["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.023 self_ms=0.023 max_call_ms=0.023<br/>minor_faults=0 major_faults=0"]
-  p328 --> p331
-  p332["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p328 --> p332
-  p333["Query pipeline executable diagnostics<br/>calls=15<br/>inclusive_ms=0.027 self_ms=0.027 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p327 --> p333
-  p334["Allocate descriptor sets<br/>calls=144<br/>inclusive_ms=0.061 self_ms=0.061 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p326 --> p334
-  p335["Build descriptors and dispatch metadata<br/>calls=144<br/>inclusive_ms=0.378 self_ms=0.378 max_call_ms=0.161<br/>minor_faults=27 major_faults=0"]
-  p326 --> p335
-  p336["Allocate coherent Vulkan buffer memory<br/>calls=48<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=768"]
-  p324 --> p336
-  p337["Create pipeline build/fused_attention_boundary.spv<br/>calls=12<br/>inclusive_ms=1.343 self_ms=0.033 max_call_ms=0.164<br/>minor_faults=23 major_faults=0<br/>pipelines=12"]
-  p327 --> p337
-  p338["Read SPIR-V files<br/>calls=12<br/>inclusive_ms=0.164 self_ms=0.164 max_call_ms=0.029<br/>minor_faults=0 major_faults=0<br/>source_bytes=270048<br/>files=12"]
-  p337 --> p338
-  p339["Reflect SPIR-V geometry, hash and layouts<br/>calls=12<br/>inclusive_ms=0.332 self_ms=0.332 max_call_ms=0.034<br/>minor_faults=0 major_faults=0"]
-  p337 --> p339
-  p340["Driver shader/pipeline creation<br/>calls=12<br/>inclusive_ms=0.769 self_ms=0.769 max_call_ms=0.092<br/>minor_faults=23 major_faults=0"]
-  p337 --> p340
-  p341["Query pipeline executable diagnostics<br/>calls=12<br/>inclusive_ms=0.044 self_ms=0.044 max_call_ms=0.007<br/>minor_faults=0 major_faults=0"]
-  p337 --> p341
-  p342["Build MoE expert dispatches<br/>calls=48<br/>inclusive_ms=9.451 self_ms=0.385 max_call_ms=4.677<br/>minor_faults=211 major_faults=0"]
-  p268 --> p342
-  p343["Reuse cached dense matrices<br/>calls=48<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=48"]
+  p327["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.025 self_ms=0.025 max_call_ms=0.025<br/>minor_faults=0 major_faults=0"]
+  p324 --> p327
+  p328["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p324 --> p328
+  p329["Build attention output and FFN boundary<br/>calls=48<br/>inclusive_ms=3.369 self_ms=0.596 max_call_ms=0.275<br/>minor_faults=58 major_faults=0"]
+  p273 --> p329
+  p330["Reuse cached dense matrices<br/>calls=264<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=264"]
+  p329 --> p330
+  p331["Register graph dispatch<br/>calls=144<br/>inclusive_ms=2.753 self_ms=0.262 max_call_ms=0.241<br/>minor_faults=58 major_faults=0"]
+  p329 --> p331
+  p332["Pipeline cache and layout lookup<br/>calls=144<br/>inclusive_ms=1.928 self_ms=0.061 max_call_ms=0.235<br/>minor_faults=32 major_faults=0"]
+  p331 --> p332
+  p333["Create pipeline build/dense_prefill.spv<br/>calls=1<br/>inclusive_ms=0.052 self_ms=0.002 max_call_ms=0.052<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p332 --> p333
+  p334["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=10592<br/>files=1"]
+  p333 --> p334
+  p335["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.013<br/>minor_faults=0 major_faults=0"]
+  p333 --> p335
+  p336["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.030 self_ms=0.030 max_call_ms=0.030<br/>minor_faults=1 major_faults=0"]
+  p333 --> p336
+  p337["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p333 --> p337
+  p338["Query pipeline executable diagnostics<br/>calls=15<br/>inclusive_ms=0.030 self_ms=0.030 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p332 --> p338
+  p339["Allocate descriptor sets<br/>calls=144<br/>inclusive_ms=0.082 self_ms=0.082 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p331 --> p339
+  p340["Build descriptors and dispatch metadata<br/>calls=144<br/>inclusive_ms=0.481 self_ms=0.481 max_call_ms=0.170<br/>minor_faults=26 major_faults=0"]
+  p331 --> p340
+  p341["Allocate coherent Vulkan buffer memory<br/>calls=48<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=768"]
+  p329 --> p341
+  p342["Create pipeline build/fused_attention_boundary.spv<br/>calls=12<br/>inclusive_ms=1.679 self_ms=0.047 max_call_ms=0.229<br/>minor_faults=28 major_faults=0<br/>pipelines=12"]
+  p332 --> p342
+  p343["Read SPIR-V files<br/>calls=12<br/>inclusive_ms=0.210 self_ms=0.210 max_call_ms=0.028<br/>minor_faults=0 major_faults=0<br/>source_bytes=269568<br/>files=12"]
   p342 --> p343
-  p344["Register graph dispatch<br/>calls=500<br/>inclusive_ms=9.064 self_ms=0.747 max_call_ms=4.287<br/>minor_faults=211 major_faults=0"]
+  p344["Reflect SPIR-V geometry, hash and layouts<br/>calls=12<br/>inclusive_ms=0.375 self_ms=0.375 max_call_ms=0.044<br/>minor_faults=0 major_faults=0"]
   p342 --> p344
-  p345["Pipeline cache and layout lookup<br/>calls=500<br/>inclusive_ms=7.523 self_ms=0.058 max_call_ms=4.281<br/>minor_faults=41 major_faults=0"]
-  p344 --> p345
-  p346["Create pipeline build/fused_moe_route_parallel.spv<br/>calls=1<br/>inclusive_ms=0.053 self_ms=0.002 max_call_ms=0.053<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
-  p345 --> p346
-  p347["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0<br/>source_bytes=11776<br/>files=1"]
-  p346 --> p347
-  p348["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=0 major_faults=0"]
-  p346 --> p348
-  p349["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.031 self_ms=0.031 max_call_ms=0.031<br/>minor_faults=0 major_faults=0"]
-  p346 --> p349
-  p350["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p346 --> p350
-  p351["Query pipeline executable diagnostics<br/>calls=13<br/>inclusive_ms=0.027 self_ms=0.027 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
-  p345 --> p351
-  p352["Allocate descriptor sets<br/>calls=500<br/>inclusive_ms=0.161 self_ms=0.161 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
-  p344 --> p352
-  p353["Build descriptors and dispatch metadata<br/>calls=500<br/>inclusive_ms=0.633 self_ms=0.633 max_call_ms=0.189<br/>minor_faults=169 major_faults=0"]
-  p344 --> p353
-  p354["Create pipeline build/inkling_moe_compact.spv<br/>calls=1<br/>inclusive_ms=0.634 self_ms=0.005 max_call_ms=0.634<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
-  p345 --> p354
-  p355["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0<br/>source_bytes=8088<br/>files=1"]
-  p354 --> p355
-  p356["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.010<br/>minor_faults=0 major_faults=0"]
-  p354 --> p356
-  p357["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.606 self_ms=0.606 max_call_ms=0.606<br/>minor_faults=0 major_faults=0"]
-  p354 --> p357
-  p358["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0"]
-  p354 --> p358
-  p359["Create pipeline build/inkling_moe_pack.spv<br/>calls=2<br/>inclusive_ms=0.735 self_ms=0.006 max_call_ms=0.409<br/>minor_faults=0 major_faults=0<br/>pipelines=2"]
-  p345 --> p359
-  p360["Read SPIR-V files<br/>calls=2<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.011<br/>minor_faults=0 major_faults=0<br/>source_bytes=13624<br/>files=2"]
+  p345["Driver shader/pipeline creation<br/>calls=12<br/>inclusive_ms=0.986 self_ms=0.986 max_call_ms=0.140<br/>minor_faults=27 major_faults=0"]
+  p342 --> p345
+  p346["Query pipeline executable diagnostics<br/>calls=12<br/>inclusive_ms=0.061 self_ms=0.061 max_call_ms=0.011<br/>minor_faults=0 major_faults=0"]
+  p342 --> p346
+  p347["Build MoE expert dispatches<br/>calls=48<br/>inclusive_ms=3.446 self_ms=0.499 max_call_ms=0.760<br/>minor_faults=216 major_faults=0"]
+  p273 --> p347
+  p348["Reuse cached dense matrices<br/>calls=48<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>cache_hits=48"]
+  p347 --> p348
+  p349["Register graph dispatch<br/>calls=500<br/>inclusive_ms=2.944 self_ms=0.852 max_call_ms=0.241<br/>minor_faults=216 major_faults=0"]
+  p347 --> p349
+  p350["Pipeline cache and layout lookup<br/>calls=500<br/>inclusive_ms=1.111 self_ms=0.070 max_call_ms=0.236<br/>minor_faults=40 major_faults=0"]
+  p349 --> p350
+  p351["Create pipeline build/fused_moe_route_parallel.spv<br/>calls=1<br/>inclusive_ms=0.055 self_ms=0.003 max_call_ms=0.055<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
+  p350 --> p351
+  p352["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=11776<br/>files=1"]
+  p351 --> p352
+  p353["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=0 major_faults=0"]
+  p351 --> p353
+  p354["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.031 self_ms=0.031 max_call_ms=0.031<br/>minor_faults=0 major_faults=0"]
+  p351 --> p354
+  p355["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p351 --> p355
+  p356["Query pipeline executable diagnostics<br/>calls=13<br/>inclusive_ms=0.028 self_ms=0.028 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p350 --> p356
+  p357["Allocate descriptor sets<br/>calls=500<br/>inclusive_ms=0.264 self_ms=0.264 max_call_ms=0.013<br/>minor_faults=1 major_faults=0"]
+  p349 --> p357
+  p358["Build descriptors and dispatch metadata<br/>calls=500<br/>inclusive_ms=0.716 self_ms=0.716 max_call_ms=0.174<br/>minor_faults=175 major_faults=0"]
+  p349 --> p358
+  p359["Create pipeline build/inkling_moe_compact.spv<br/>calls=1<br/>inclusive_ms=0.053 self_ms=0.002 max_call_ms=0.053<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
+  p350 --> p359
+  p360["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=8088<br/>files=1"]
   p359 --> p360
-  p361["Reflect SPIR-V geometry, hash and layouts<br/>calls=2<br/>inclusive_ms=0.022 self_ms=0.022 max_call_ms=0.013<br/>minor_faults=0 major_faults=0"]
+  p361["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.011 self_ms=0.011 max_call_ms=0.011<br/>minor_faults=0 major_faults=0"]
   p359 --> p361
-  p362["Driver shader/pipeline creation<br/>calls=2<br/>inclusive_ms=0.684 self_ms=0.684 max_call_ms=0.373<br/>minor_faults=0 major_faults=0"]
+  p362["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.032<br/>minor_faults=0 major_faults=0"]
   p359 --> p362
-  p363["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.008<br/>minor_faults=0 major_faults=0"]
+  p363["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p359 --> p363
-  p364["Create pipeline build/inkling_moe_fallback.spv<br/>calls=2<br/>inclusive_ms=0.264 self_ms=0.004 max_call_ms=0.141<br/>minor_faults=1 major_faults=0<br/>pipelines=2"]
-  p345 --> p364
-  p365["Read SPIR-V files<br/>calls=2<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.008<br/>minor_faults=0 major_faults=0<br/>source_bytes=8696<br/>files=2"]
+  p364["Create pipeline build/inkling_moe_pack.spv<br/>calls=2<br/>inclusive_ms=0.096 self_ms=0.007 max_call_ms=0.049<br/>minor_faults=1 major_faults=0<br/>pipelines=2"]
+  p350 --> p364
+  p365["Read SPIR-V files<br/>calls=2<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=13624<br/>files=2"]
   p364 --> p365
-  p366["Reflect SPIR-V geometry, hash and layouts<br/>calls=2<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.008<br/>minor_faults=0 major_faults=0"]
+  p366["Reflect SPIR-V geometry, hash and layouts<br/>calls=2<br/>inclusive_ms=0.021 self_ms=0.021 max_call_ms=0.011<br/>minor_faults=0 major_faults=0"]
   p364 --> p366
-  p367["Driver shader/pipeline creation<br/>calls=2<br/>inclusive_ms=0.231 self_ms=0.231 max_call_ms=0.120<br/>minor_faults=1 major_faults=0"]
+  p367["Driver shader/pipeline creation<br/>calls=2<br/>inclusive_ms=0.057 self_ms=0.057 max_call_ms=0.029<br/>minor_faults=0 major_faults=0"]
   p364 --> p367
   p368["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p364 --> p368
-  p369["Create pipeline build/inkling_moe_xmx_gate.spv<br/>calls=1<br/>inclusive_ms=0.317 self_ms=0.002 max_call_ms=0.317<br/>minor_faults=8 major_faults=0<br/>pipelines=1"]
-  p345 --> p369
-  p370["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=15372<br/>files=1"]
+  p369["Create pipeline build/inkling_moe_fallback.spv<br/>calls=2<br/>inclusive_ms=0.082 self_ms=0.006 max_call_ms=0.045<br/>minor_faults=0 major_faults=0<br/>pipelines=2"]
+  p350 --> p369
+  p370["Read SPIR-V files<br/>calls=2<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.004<br/>minor_faults=0 major_faults=0<br/>source_bytes=8696<br/>files=2"]
   p369 --> p370
-  p371["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.019 self_ms=0.019 max_call_ms=0.019<br/>minor_faults=0 major_faults=0"]
+  p371["Reflect SPIR-V geometry, hash and layouts<br/>calls=2<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.007<br/>minor_faults=0 major_faults=0"]
   p369 --> p371
-  p372["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.287 self_ms=0.287 max_call_ms=0.287<br/>minor_faults=8 major_faults=0"]
+  p372["Driver shader/pipeline creation<br/>calls=2<br/>inclusive_ms=0.050 self_ms=0.050 max_call_ms=0.028<br/>minor_faults=0 major_faults=0"]
   p369 --> p372
-  p373["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p373["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p369 --> p373
-  p374["Create pipeline build/inkling_moe_gate.spv<br/>calls=2<br/>inclusive_ms=4.456 self_ms=0.008 max_call_ms=4.275<br/>minor_faults=13 major_faults=0<br/>pipelines=2"]
-  p345 --> p374
-  p375["Read SPIR-V files<br/>calls=2<br/>inclusive_ms=0.024 self_ms=0.024 max_call_ms=0.016<br/>minor_faults=0 major_faults=0<br/>source_bytes=56432<br/>files=2"]
+  p374["Create pipeline build/inkling_moe_xmx_gate.spv<br/>calls=1<br/>inclusive_ms=0.082 self_ms=0.003 max_call_ms=0.082<br/>minor_faults=10 major_faults=0<br/>pipelines=1"]
+  p350 --> p374
+  p375["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=15372<br/>files=1"]
   p374 --> p375
-  p376["Reflect SPIR-V geometry, hash and layouts<br/>calls=2<br/>inclusive_ms=0.066 self_ms=0.066 max_call_ms=0.036<br/>minor_faults=0 major_faults=0"]
+  p376["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.020 self_ms=0.020 max_call_ms=0.020<br/>minor_faults=0 major_faults=0"]
   p374 --> p376
-  p377["Driver shader/pipeline creation<br/>calls=2<br/>inclusive_ms=4.345 self_ms=4.345 max_call_ms=4.206<br/>minor_faults=13 major_faults=0"]
+  p377["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.051 self_ms=0.051 max_call_ms=0.051<br/>minor_faults=10 major_faults=0"]
   p374 --> p377
-  p378["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.011<br/>minor_faults=0 major_faults=0"]
+  p378["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p374 --> p378
-  p379["Create pipeline build/inkling_moe_xmx_down.spv<br/>calls=1<br/>inclusive_ms=0.150 self_ms=0.002 max_call_ms=0.150<br/>minor_faults=7 major_faults=0<br/>pipelines=1"]
-  p345 --> p379
-  p380["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=13860<br/>files=1"]
+  p379["Create pipeline build/inkling_moe_gate.spv<br/>calls=2<br/>inclusive_ms=0.325 self_ms=0.008 max_call_ms=0.229<br/>minor_faults=13 major_faults=0<br/>pipelines=2"]
+  p350 --> p379
+  p380["Read SPIR-V files<br/>calls=2<br/>inclusive_ms=0.057 self_ms=0.057 max_call_ms=0.050<br/>minor_faults=0 major_faults=0<br/>source_bytes=56624<br/>files=2"]
   p379 --> p380
-  p381["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0"]
+  p381["Reflect SPIR-V geometry, hash and layouts<br/>calls=2<br/>inclusive_ms=0.085 self_ms=0.085 max_call_ms=0.052<br/>minor_faults=0 major_faults=0"]
   p379 --> p381
-  p382["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.125 self_ms=0.125 max_call_ms=0.125<br/>minor_faults=7 major_faults=0"]
+  p382["Driver shader/pipeline creation<br/>calls=2<br/>inclusive_ms=0.163 self_ms=0.163 max_call_ms=0.111<br/>minor_faults=13 major_faults=0"]
   p379 --> p382
-  p383["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p383["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.010<br/>minor_faults=0 major_faults=0"]
   p379 --> p383
-  p384["Create pipeline build/inkling_moe_down.spv<br/>calls=2<br/>inclusive_ms=0.532 self_ms=0.005 max_call_ms=0.368<br/>minor_faults=10 major_faults=0<br/>pipelines=2"]
-  p345 --> p384
-  p385["Read SPIR-V files<br/>calls=2<br/>inclusive_ms=0.024 self_ms=0.024 max_call_ms=0.016<br/>minor_faults=0 major_faults=0<br/>source_bytes=51400<br/>files=2"]
+  p384["Create pipeline build/inkling_moe_xmx_down.spv<br/>calls=1<br/>inclusive_ms=0.068 self_ms=0.003 max_call_ms=0.068<br/>minor_faults=4 major_faults=0<br/>pipelines=1"]
+  p350 --> p384
+  p385["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=13860<br/>files=1"]
   p384 --> p385
-  p386["Reflect SPIR-V geometry, hash and layouts<br/>calls=2<br/>inclusive_ms=0.058 self_ms=0.058 max_call_ms=0.031<br/>minor_faults=0 major_faults=0"]
+  p386["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.019 self_ms=0.019 max_call_ms=0.019<br/>minor_faults=0 major_faults=0"]
   p384 --> p386
-  p387["Driver shader/pipeline creation<br/>calls=2<br/>inclusive_ms=0.441 self_ms=0.441 max_call_ms=0.315<br/>minor_faults=10 major_faults=0"]
+  p387["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.038 self_ms=0.038 max_call_ms=0.038<br/>minor_faults=4 major_faults=0"]
   p384 --> p387
-  p388["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p388["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p384 --> p388
-  p389["Create pipeline build/fused_moe_output.spv<br/>calls=1<br/>inclusive_ms=0.297 self_ms=0.002 max_call_ms=0.297<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p345 --> p389
-  p390["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=12564<br/>files=1"]
+  p389["Create pipeline build/inkling_moe_down.spv<br/>calls=2<br/>inclusive_ms=0.197 self_ms=0.009 max_call_ms=0.106<br/>minor_faults=12 major_faults=0<br/>pipelines=2"]
+  p350 --> p389
+  p390["Read SPIR-V files<br/>calls=2<br/>inclusive_ms=0.018 self_ms=0.018 max_call_ms=0.011<br/>minor_faults=0 major_faults=0<br/>source_bytes=53440<br/>files=2"]
   p389 --> p390
-  p391["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=0 major_faults=0"]
+  p391["Reflect SPIR-V geometry, hash and layouts<br/>calls=2<br/>inclusive_ms=0.075 self_ms=0.075 max_call_ms=0.043<br/>minor_faults=0 major_faults=0"]
   p389 --> p391
-  p392["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.273 self_ms=0.273 max_call_ms=0.273<br/>minor_faults=1 major_faults=0"]
+  p392["Driver shader/pipeline creation<br/>calls=2<br/>inclusive_ms=0.089 self_ms=0.089 max_call_ms=0.045<br/>minor_faults=11 major_faults=0"]
   p389 --> p392
-  p393["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p393["Query pipeline executable diagnostics<br/>calls=2<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p389 --> p393
-  p394["Allocate coherent Vulkan buffer memory<br/>calls=111<br/>inclusive_ms=10.301 self_ms=0.021 max_call_ms=5.196<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=85598520"]
-  p269 --> p394
-  p395["Create pipeline build/fused_depth.spv<br/>calls=20<br/>inclusive_ms=2.193 self_ms=0.058 max_call_ms=0.160<br/>minor_faults=115 major_faults=0<br/>pipelines=20"]
-  p272 --> p395
-  p396["Read SPIR-V files<br/>calls=20<br/>inclusive_ms=0.204 self_ms=0.204 max_call_ms=0.024<br/>minor_faults=0 major_faults=0<br/>source_bytes=568320<br/>files=20"]
-  p395 --> p396
-  p397["Reflect SPIR-V geometry, hash and layouts<br/>calls=20<br/>inclusive_ms=0.654 self_ms=0.654 max_call_ms=0.040<br/>minor_faults=0 major_faults=0"]
-  p395 --> p397
-  p398["Driver shader/pipeline creation<br/>calls=20<br/>inclusive_ms=1.213 self_ms=1.213 max_call_ms=0.092<br/>minor_faults=114 major_faults=0"]
-  p395 --> p398
-  p399["Query pipeline executable diagnostics<br/>calls=20<br/>inclusive_ms=0.063 self_ms=0.063 max_call_ms=0.007<br/>minor_faults=0 major_faults=0"]
-  p395 --> p399
-  p400["Create pipeline build/dense_proj.spv<br/>calls=1<br/>inclusive_ms=0.090 self_ms=0.003 max_call_ms=0.090<br/>minor_faults=4 major_faults=0<br/>pipelines=1"]
-  p305 --> p400
-  p401["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.014 self_ms=0.014 max_call_ms=0.014<br/>minor_faults=0 major_faults=0<br/>source_bytes=17680<br/>files=1"]
+  p394["Create pipeline build/fused_moe_output.spv<br/>calls=1<br/>inclusive_ms=0.055 self_ms=0.002 max_call_ms=0.055<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
+  p350 --> p394
+  p395["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=12564<br/>files=1"]
+  p394 --> p395
+  p396["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0"]
+  p394 --> p396
+  p397["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.030 self_ms=0.030 max_call_ms=0.030<br/>minor_faults=0 major_faults=0"]
+  p394 --> p397
+  p398["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p394 --> p398
+  p399["Allocate coherent Vulkan buffer memory<br/>calls=111<br/>inclusive_ms=10.531 self_ms=0.035 max_call_ms=5.260<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=85598520"]
+  p274 --> p399
+  p400["Create pipeline build/fused_depth.spv<br/>calls=20<br/>inclusive_ms=2.427 self_ms=0.067 max_call_ms=0.193<br/>minor_faults=121 major_faults=0<br/>pipelines=20"]
+  p277 --> p400
+  p401["Read SPIR-V files<br/>calls=20<br/>inclusive_ms=0.226 self_ms=0.226 max_call_ms=0.028<br/>minor_faults=0 major_faults=0<br/>source_bytes=568320<br/>files=20"]
   p400 --> p401
-  p402["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.022 self_ms=0.022 max_call_ms=0.022<br/>minor_faults=0 major_faults=0"]
+  p402["Reflect SPIR-V geometry, hash and layouts<br/>calls=20<br/>inclusive_ms=0.719 self_ms=0.719 max_call_ms=0.047<br/>minor_faults=0 major_faults=0"]
   p400 --> p402
-  p403["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.048 self_ms=0.048 max_call_ms=0.048<br/>minor_faults=4 major_faults=0"]
+  p403["Driver shader/pipeline creation<br/>calls=20<br/>inclusive_ms=1.340 self_ms=1.340 max_call_ms=0.111<br/>minor_faults=121 major_faults=0"]
   p400 --> p403
-  p404["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
+  p404["Query pipeline executable diagnostics<br/>calls=20<br/>inclusive_ms=0.075 self_ms=0.075 max_call_ms=0.009<br/>minor_faults=0 major_faults=0"]
   p400 --> p404
-  p405["Allocate graph arena backing memory<br/>calls=5<br/>inclusive_ms=26.334 self_ms=26.334 max_call_ms=5.814<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=335544320<br/>allocations=5"]
-  p285 --> p405
-  p406["Allocate coherent Vulkan buffer memory<br/>calls=46<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.000<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=5622168"]
-  p256 --> p406
-  p407["Create pipeline build/fused_depth_pair.spv<br/>calls=3<br/>inclusive_ms=0.316 self_ms=0.008 max_call_ms=0.128<br/>minor_faults=22 major_faults=0<br/>pipelines=3"]
-  p259 --> p407
-  p408["Read SPIR-V files<br/>calls=3<br/>inclusive_ms=0.029 self_ms=0.029 max_call_ms=0.013<br/>minor_faults=0 major_faults=0<br/>source_bytes=64296<br/>files=3"]
-  p407 --> p408
-  p409["Reflect SPIR-V geometry, hash and layouts<br/>calls=3<br/>inclusive_ms=0.071 self_ms=0.071 max_call_ms=0.026<br/>minor_faults=0 major_faults=0"]
-  p407 --> p409
-  p410["Driver shader/pipeline creation<br/>calls=3<br/>inclusive_ms=0.201 self_ms=0.201 max_call_ms=0.083<br/>minor_faults=22 major_faults=0"]
-  p407 --> p410
-  p411["Query pipeline executable diagnostics<br/>calls=3<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
-  p407 --> p411
-  p412["Create pipeline build/loop_down_qkv.spv<br/>calls=1<br/>inclusive_ms=0.079 self_ms=0.003 max_call_ms=0.079<br/>minor_faults=4 major_faults=0<br/>pipelines=1"]
-  p272 --> p412
-  p413["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0<br/>source_bytes=8720<br/>files=1"]
+  p405["Create pipeline build/dense_proj.spv<br/>calls=1<br/>inclusive_ms=0.114 self_ms=0.003 max_call_ms=0.114<br/>minor_faults=3 major_faults=0<br/>pipelines=1"]
+  p310 --> p405
+  p406["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0<br/>source_bytes=17680<br/>files=1"]
+  p405 --> p406
+  p407["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.025 self_ms=0.025 max_call_ms=0.025<br/>minor_faults=0 major_faults=0"]
+  p405 --> p407
+  p408["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.063 self_ms=0.063 max_call_ms=0.063<br/>minor_faults=3 major_faults=0"]
+  p405 --> p408
+  p409["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
+  p405 --> p409
+  p410["Allocate graph arena backing memory<br/>calls=5<br/>inclusive_ms=42.056 self_ms=42.056 max_call_ms=21.850<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=335544320<br/>allocations=5"]
+  p290 --> p410
+  p411["Allocate coherent Vulkan buffer memory<br/>calls=46<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.001<br/>minor_faults=0 major_faults=0<br/>buffer_bytes=5622168"]
+  p261 --> p411
+  p412["Create pipeline build/fused_depth_pair.spv<br/>calls=3<br/>inclusive_ms=0.334 self_ms=0.009 max_call_ms=0.132<br/>minor_faults=26 major_faults=0<br/>pipelines=3"]
+  p264 --> p412
+  p413["Read SPIR-V files<br/>calls=3<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.016<br/>minor_faults=0 major_faults=0<br/>source_bytes=64296<br/>files=3"]
   p412 --> p413
-  p414["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=0 major_faults=0"]
+  p414["Reflect SPIR-V geometry, hash and layouts<br/>calls=3<br/>inclusive_ms=0.073 self_ms=0.073 max_call_ms=0.026<br/>minor_faults=0 major_faults=0"]
   p412 --> p414
-  p415["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.052 self_ms=0.052 max_call_ms=0.052<br/>minor_faults=4 major_faults=0"]
+  p415["Driver shader/pipeline creation<br/>calls=3<br/>inclusive_ms=0.211 self_ms=0.211 max_call_ms=0.083<br/>minor_faults=26 major_faults=0"]
   p412 --> p415
-  p416["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p416["Query pipeline executable diagnostics<br/>calls=3<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
   p412 --> p416
-  p417["Create pipeline build/fused_loop_norm.spv<br/>calls=1<br/>inclusive_ms=0.062 self_ms=0.004 max_call_ms=0.062<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p272 --> p417
-  p418["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=13348<br/>files=1"]
+  p417["Create pipeline build/loop_down_qkv.spv<br/>calls=1<br/>inclusive_ms=0.085 self_ms=0.003 max_call_ms=0.085<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
+  p277 --> p417
+  p418["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.011 self_ms=0.011 max_call_ms=0.011<br/>minor_faults=0 major_faults=0<br/>source_bytes=8720<br/>files=1"]
   p417 --> p418
-  p419["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0"]
+  p419["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.012 self_ms=0.012 max_call_ms=0.012<br/>minor_faults=0 major_faults=0"]
   p417 --> p419
-  p420["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=0 major_faults=0"]
+  p420["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.056 self_ms=0.056 max_call_ms=0.056<br/>minor_faults=2 major_faults=0"]
   p417 --> p420
-  p421["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p421["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p417 --> p421
-  p422["Create pipeline build/loop_down.spv<br/>calls=1<br/>inclusive_ms=0.041 self_ms=0.002 max_call_ms=0.041<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p327 --> p422
-  p423["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=4640<br/>files=1"]
+  p422["Create pipeline build/fused_loop_norm.spv<br/>calls=1<br/>inclusive_ms=0.068 self_ms=0.002 max_call_ms=0.068<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p277 --> p422
+  p423["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=13348<br/>files=1"]
   p422 --> p423
-  p424["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0"]
+  p424["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=0 major_faults=0"]
   p422 --> p424
-  p425["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.024 self_ms=0.024 max_call_ms=0.024<br/>minor_faults=1 major_faults=0"]
+  p425["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.041 self_ms=0.041 max_call_ms=0.041<br/>minor_faults=1 major_faults=0"]
   p422 --> p425
   p426["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p422 --> p426
-  p427["Create pipeline build/fused_loop_norm.spv<br/>calls=1<br/>inclusive_ms=0.056 self_ms=0.002 max_call_ms=0.056<br/>minor_faults=4 major_faults=0<br/>pipelines=1"]
-  p327 --> p427
-  p428["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=13348<br/>files=1"]
+  p427["Create pipeline build/loop_down.spv<br/>calls=1<br/>inclusive_ms=0.047 self_ms=0.003 max_call_ms=0.047<br/>minor_faults=2 major_faults=0<br/>pipelines=1"]
+  p332 --> p427
+  p428["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=4640<br/>files=1"]
   p427 --> p428
-  p429["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.015 self_ms=0.015 max_call_ms=0.015<br/>minor_faults=0 major_faults=0"]
+  p429["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.008<br/>minor_faults=0 major_faults=0"]
   p427 --> p429
-  p430["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.032 self_ms=0.032 max_call_ms=0.032<br/>minor_faults=4 major_faults=0"]
+  p430["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.029 self_ms=0.029 max_call_ms=0.029<br/>minor_faults=2 major_faults=0"]
   p427 --> p430
   p431["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
   p427 --> p431
-  p432["Allocate graph arena backing memory<br/>calls=2<br/>inclusive_ms=10.279 self_ms=10.279 max_call_ms=5.194<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=134217728<br/>allocations=2"]
-  p394 --> p432
-  p433["Create pipeline build/block_ops.spv<br/>calls=1<br/>inclusive_ms=0.068 self_ms=0.002 max_call_ms=0.068<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p259 --> p433
-  p434["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.010 self_ms=0.010 max_call_ms=0.010<br/>minor_faults=0 major_faults=0<br/>source_bytes=14984<br/>files=1"]
-  p433 --> p434
-  p435["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.018 self_ms=0.018 max_call_ms=0.018<br/>minor_faults=0 major_faults=0"]
-  p433 --> p435
-  p436["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.035 self_ms=0.035 max_call_ms=0.035<br/>minor_faults=1 major_faults=0"]
-  p433 --> p436
-  p437["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
-  p433 --> p437
-  p438["Create pipeline build/lm_head_q8.spv<br/>calls=1<br/>inclusive_ms=0.044 self_ms=0.004 max_call_ms=0.044<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
-  p259 --> p438
-  p439["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.008 self_ms=0.008 max_call_ms=0.008<br/>minor_faults=0 major_faults=0<br/>source_bytes=23304<br/>files=1"]
+  p432["Create pipeline build/fused_loop_norm.spv<br/>calls=1<br/>inclusive_ms=0.059 self_ms=0.005 max_call_ms=0.059<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p332 --> p432
+  p433["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.006 self_ms=0.006 max_call_ms=0.006<br/>minor_faults=0 major_faults=0<br/>source_bytes=13348<br/>files=1"]
+  p432 --> p433
+  p434["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0"]
+  p432 --> p434
+  p435["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.029 self_ms=0.029 max_call_ms=0.029<br/>minor_faults=0 major_faults=0"]
+  p432 --> p435
+  p436["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p432 --> p436
+  p437["Allocate graph arena backing memory<br/>calls=2<br/>inclusive_ms=10.496 self_ms=10.496 max_call_ms=5.255<br/>minor_faults=0 major_faults=0<br/>allocated_bytes=134217728<br/>allocations=2"]
+  p399 --> p437
+  p438["Create pipeline build/block_ops.spv<br/>calls=1<br/>inclusive_ms=0.109 self_ms=0.004 max_call_ms=0.109<br/>minor_faults=1 major_faults=0<br/>pipelines=1"]
+  p264 --> p438
+  p439["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.016 self_ms=0.016 max_call_ms=0.016<br/>minor_faults=0 major_faults=0<br/>source_bytes=14984<br/>files=1"]
   p438 --> p439
-  p440["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.024 self_ms=0.024 max_call_ms=0.024<br/>minor_faults=0 major_faults=0"]
+  p440["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.025 self_ms=0.025 max_call_ms=0.025<br/>minor_faults=0 major_faults=0"]
   p438 --> p440
-  p441["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0"]
+  p441["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.059 self_ms=0.059 max_call_ms=0.059<br/>minor_faults=1 major_faults=0"]
   p438 --> p441
-  p442["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p442["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
   p438 --> p442
-  p443["Create pipeline build/inkling_greedy.spv<br/>calls=1<br/>inclusive_ms=0.026 self_ms=0.002 max_call_ms=0.026<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
-  p259 --> p443
-  p444["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=10844<br/>files=1"]
+  p443["Create pipeline build/lm_head_q8.spv<br/>calls=1<br/>inclusive_ms=0.054 self_ms=0.003 max_call_ms=0.054<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
+  p264 --> p443
+  p444["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.007 self_ms=0.007 max_call_ms=0.007<br/>minor_faults=0 major_faults=0<br/>source_bytes=23304<br/>files=1"]
   p443 --> p444
-  p445["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.013 self_ms=0.013 max_call_ms=0.013<br/>minor_faults=0 major_faults=0"]
+  p445["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.033 max_call_ms=0.033<br/>minor_faults=0 major_faults=0"]
   p443 --> p445
-  p446["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.004 self_ms=0.004 max_call_ms=0.004<br/>minor_faults=0 major_faults=0"]
+  p446["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.009 self_ms=0.009 max_call_ms=0.009<br/>minor_faults=0 major_faults=0"]
   p443 --> p446
-  p447["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.002 self_ms=0.002 max_call_ms=0.002<br/>minor_faults=0 major_faults=0"]
+  p447["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
   p443 --> p447
-  p448["Resolve transient buffer aliases<br/>calls=1<br/>inclusive_ms=1.174 self_ms=0.528 max_call_ms=1.174<br/>minor_faults=75 major_faults=0"]
-  p256 --> p448
-  p449["Plan transient lifetimes<br/>calls=1<br/>inclusive_ms=0.365 self_ms=0.365 max_call_ms=0.365<br/>minor_faults=40 major_faults=0"]
+  p448["Create pipeline build/inkling_greedy.spv<br/>calls=1<br/>inclusive_ms=0.033 self_ms=0.003 max_call_ms=0.033<br/>minor_faults=0 major_faults=0<br/>pipelines=1"]
+  p264 --> p448
+  p449["Read SPIR-V files<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0<br/>source_bytes=10844<br/>files=1"]
   p448 --> p449
-  p450["Rebind aliased descriptors<br/>calls=1<br/>inclusive_ms=0.199 self_ms=0.199 max_call_ms=0.199<br/>minor_faults=0 major_faults=0"]
+  p450["Reflect SPIR-V geometry, hash and layouts<br/>calls=1<br/>inclusive_ms=0.017 self_ms=0.017 max_call_ms=0.017<br/>minor_faults=0 major_faults=0"]
   p448 --> p450
-  p451["Release aliased buffer owners<br/>calls=1<br/>inclusive_ms=0.082 self_ms=0.082 max_call_ms=0.082<br/>minor_faults=0 major_faults=0"]
+  p451["Driver shader/pipeline creation<br/>calls=1<br/>inclusive_ms=0.005 self_ms=0.005 max_call_ms=0.005<br/>minor_faults=0 major_faults=0"]
   p448 --> p451
-  p452["Record Vulkan command buffer<br/>calls=2<br/>inclusive_ms=2.449 self_ms=0.064 max_call_ms=1.831<br/>minor_faults=301 major_faults=0"]
-  p256 --> p452
-  p453["Update descriptor sets after buffer planning<br/>calls=1<br/>inclusive_ms=0.907 self_ms=0.907 max_call_ms=0.907<br/>minor_faults=255 major_faults=0"]
-  p452 --> p453
-  p454["Resolve dependency depths and dispatch schedule<br/>calls=2<br/>inclusive_ms=0.413 self_ms=0.413 max_call_ms=0.221<br/>minor_faults=0 major_faults=0"]
-  p452 --> p454
-  p455["Emit dispatch commands and dependency barriers<br/>calls=2<br/>inclusive_ms=1.064 self_ms=1.064 max_call_ms=0.668<br/>minor_faults=44 major_faults=0"]
-  p452 --> p455
-  p456["Release completed weight preparation resources<br/>calls=1<br/>inclusive_ms=1.292 self_ms=1.291 max_call_ms=1.292<br/>minor_faults=0 major_faults=0"]
-  p7 --> p456
-  p457["Flush weight preparation ring<br/>calls=1<br/>inclusive_ms=0.001 self_ms=0.001 max_call_ms=0.001<br/>minor_faults=0 major_faults=0"]
-  p456 --> p457
+  p452["Query pipeline executable diagnostics<br/>calls=1<br/>inclusive_ms=0.003 self_ms=0.003 max_call_ms=0.003<br/>minor_faults=0 major_faults=0"]
+  p448 --> p452
+  p453["Resolve transient buffer aliases<br/>calls=1<br/>inclusive_ms=1.377 self_ms=0.620 max_call_ms=1.377<br/>minor_faults=76 major_faults=0"]
+  p261 --> p453
+  p454["Plan transient lifetimes<br/>calls=1<br/>inclusive_ms=0.430 self_ms=0.430 max_call_ms=0.430<br/>minor_faults=41 major_faults=0"]
+  p453 --> p454
+  p455["Rebind aliased descriptors<br/>calls=1<br/>inclusive_ms=0.232 self_ms=0.232 max_call_ms=0.232<br/>minor_faults=0 major_faults=0"]
+  p453 --> p455
+  p456["Release aliased buffer owners<br/>calls=1<br/>inclusive_ms=0.095 self_ms=0.095 max_call_ms=0.095<br/>minor_faults=0 major_faults=0"]
+  p453 --> p456
+  p457["Record Vulkan command buffer<br/>calls=2<br/>inclusive_ms=3.158 self_ms=0.078 max_call_ms=2.357<br/>minor_faults=300 major_faults=0"]
+  p261 --> p457
+  p458["Update descriptor sets after buffer planning<br/>calls=1<br/>inclusive_ms=1.227 self_ms=1.227 max_call_ms=1.227<br/>minor_faults=255 major_faults=0"]
+  p457 --> p458
+  p459["Resolve dependency depths and dispatch schedule<br/>calls=2<br/>inclusive_ms=0.547 self_ms=0.547 max_call_ms=0.296<br/>minor_faults=0 major_faults=0"]
+  p457 --> p459
+  p460["Emit dispatch commands and dependency barriers<br/>calls=2<br/>inclusive_ms=1.306 self_ms=1.306 max_call_ms=0.793<br/>minor_faults=43 major_faults=0"]
+  p457 --> p460
+  p461["Release completed weight preparation resources<br/>calls=1<br/>inclusive_ms=1.028 self_ms=1.028 max_call_ms=1.028<br/>minor_faults=0 major_faults=0"]
+  p7 --> p461
+  p462["Flush weight preparation ring<br/>calls=1<br/>inclusive_ms=0.001 self_ms=0.001 max_call_ms=0.001<br/>minor_faults=0 major_faults=0"]
+  p461 --> p462
