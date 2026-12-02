@@ -11,7 +11,7 @@ flowchart TD
   classDef timeHot fill:#f8a18b
   classDef timeWarm fill:#ffdc97
   classDef timeCool fill:#e4f1f5
-  capture["revision=0beccdfe91869970fe8bc0db72be93aba178b5cb tree=dirty:669e6b26385a<br/>device=Intel(R) Graphics (ARL) vendorID=32902 deviceID=32081 driverVersion=109051912 apiVersion=4211023 queueFamily=1<br/>mode=decode (static) prompt_tokens=0 context=0..0<br/>active_batches=1 <br/>hardware reference=task.md: Arc 140T Xe-LPG+, dual-channel DDR5-5600; 89.6 GB/s theoretical DRAM peak; sustainable bandwidth unavailable<br/>workload= graph=9379966393164046672<br/>scope=recorded decode graph; no measurements warmup_excluded=0<br/>timestamps unavailable; static export submits no inference<br/>compiler resources are not runtime occupancy; traffic/counters omitted unless available"]
+  capture["revision=d2094ecadd21f0aba1d8789e2a47fa366d5491d1 tree=dirty:c6bae7322d35<br/>device=Intel(R) Graphics (ARL) vendorID=32902 deviceID=32081 driverVersion=109051912 apiVersion=4211023 queueFamily=1<br/>mode=decode (static) prompt_tokens=0 context=0..0<br/>active_batches=1 <br/>hardware reference=task.md: Arc 140T Xe-LPG+, dual-channel DDR5-5600; 89.6 GB/s theoretical DRAM peak; sustainable bandwidth unavailable<br/>workload= graph=9379966393164046672<br/>scope=recorded decode graph; no measurements warmup_excluded=0<br/>timestamps unavailable; static export submits no inference<br/>compiler resources are not runtime occupancy; traffic/counters omitted unless available"]
   subgraph cache_profile["GPU cache counters"]
     cache_status["L1/L2/L3 cache counters unavailable: no hardware-counter capture<br/>Enable --mermaid-cache-counters for decode or prefill"]
   end
