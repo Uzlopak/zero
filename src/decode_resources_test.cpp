@@ -11,7 +11,7 @@ int main() {
       {"block_ops", {1,2304,1,1,0,true,16}, 14,32},
       {"lm_head_q8", {1,2304,201024,1,INKLING_Q8_HEAD_EPILOGUE,true,16}, 45,64},
       {"fused_gqa_decode", {1,128,24,8,1,true,16}, 62,6144},
-      {"fused_attention_proj", {1,2304,3072,1024,293128,true,16}, 45,4},
+      {"fused_attention_proj", {1,2304,3072,1024,293128,true,16}, 43,4},
       {"fused_attention_boundary", {1,2304,4,5,3,true,16}, 41,46348},
       {"fused_depth_pair", {1,2304,2,2,1,true,16}, 38,88},
       {"fused_depth_pair", {1,2304,3,2,1,true,16}, 38,132},

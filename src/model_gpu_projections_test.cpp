@@ -126,9 +126,20 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
   // The same recorded graph is replayed after a cursor-only rewind. Outputs
   // have inactive-tail canaries, and all six distinct buffers are checked.
   std::vector<uint32_t> active_rows{m,m > 1 ? m-1 : 0u,0u,m};
+  if (m == 1) active_rows.push_back(m);
   if (m >= 8) for (uint32_t tail : {1u,7u,8u,9u,15u,16u,17u})
     if (tail < m) active_rows.push_back(tail);
+  uint32_t replay = 0;
   for (uint32_t active : active_rows) {
+    // Reuse the production M1 graph with changed, then zero inputs. Distinct
+    // Q/K/V values and independent decoded weights expose stale/address errors.
+    if (m == 1 && active && ++replay > 1) {
+      for (uint32_t role = 0; role < 3; ++role) {
+        for (size_t i = 0; i < x[role].size(); ++i)
+          x[role][i] = replay == 3 ? 0.f : float(int((i*23+role*17)%47)-23)*0.023f;
+        std::ranges::copy(x[role],inputs[role].data<float>());
+      }
+    }
     step.data<uint32_t>()[0] = active == 0 ? 2 : 9;
     step.data<uint32_t>()[1] = active;
     for (const auto* out : actual) std::fill_n(out->data<float>(),out->size()/4,canary);

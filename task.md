@@ -3494,3 +3494,83 @@ native selection with `bash build/moe-further/run.sh deep t15 t2` and
 `bash build/moe-further/run.sh model qa200 ab selected` (also `ba`, and
 `prefill570` in both orders). The measured selected SPIR-V files match the
 normal CMake build byte for byte.
+
+## Decode follow-up — fused attention projection combinations
+
+From shader baseline `a900127`, investigate the user's refreshed decode capture
+(subsequently committed as `16b99c8`). Its 48 `fused_attention_proj` calls account
+for 16.348 ms, 19.689% of the instrumented stress570 GPU pass. The capture uses
+queue family 0 for cache counters; ordinary production/native comparisons use
+the normal compute queue family 1. The user's diagram is preserved unchanged.
+
+The native Vulkan/GLSL Xe-Forge sweep includes 33 variants, unchanged controls,
+and fresh repeats. Initial fixtures use four dispatch copies per submission;
+the later matched runs use 32 to reduce short-run variation. Both phases retain
+the same six matrices/inputs, four submissions per arm, 24 balanced AB/BA rounds,
+one excluded second of warmup, complete output/guard byte checks, outer GPU
+timestamps and separate host completion timing. No per-dispatch profiler or
+L2 eviction participates in acceptance. Compare paired ratios within each
+timing configuration; raw durations across different runs are not rankings.
+
+| Trial family | Paired throughput ratios | Assessment |
+| --- | --- | --- |
+| `t7`: vector QKV + exact unrolling | 1.03850 / 1.03147; longer 1.02791 / 1.02483 | Small gain, mixed quartile gates |
+| `t15`: also unroll auxiliary chain | 1.02687; longer 1.03472 / 1.02932 | Timing ties under the strict gate |
+| `t26`: also specialize M1 range selection | 1.04758 / 1.03278 | Both fresh runs FASTER; selected |
+| `t29`: also load QKV scales earlier | 1.03956 / 1.03676 | Similar gain, no incremental advantage established |
+
+Selected `t26` has quartiles [1.03334,1.05014] and [1.02755,1.04691], clearing
+the existing first-quartile >=1.02 gate twice. Its direct comparison against
+parent `t15` is 1.01076 [0.997354,1.02474], INDISTINGUISHABLE. The combination
+is qualified against the original; separate additive gains for every component
+are not established. Address carries, uniform K loops, earlier scales and
+further range offsets do not establish an additional advantage over this
+smallest qualified combination.
+
+The common pattern is less dynamic bookkeeping around identical FP32 math.
+Each QKV K panel changes four scalar payload loads into one aligned `uvec4`
+load; activation and scale loads remain. NIR therefore has six rather than
+nine dynamic loads per panel, without changing requested weight bytes. Explicit
+reverse-component FMAs preserve the original rolled ISA's contraction order,
+allowing exact unrolling. Auxiliary unrolling removes another small loop.
+Specialization-derived Q/K/V endpoints replace serial metadata lookup at M1
+entry; staged and prefill selection retain their existing path.
+
+Static SIMD16 loop sites fall 12 -> 6. Static sends/instructions increase
+47/565 -> 59/689 because unrolled code is copied; these are not dynamic counts.
+Compiler estimated cycles fall 160518 -> 44156, which is not a measured runtime
+cycle reduction. The measured register budget tightens 45 -> 43, with SIMD16,
+4 bytes SLM and zero spills/fills unchanged. No runtime occupancy or stall
+counter claim is made. Exact SIMD8 virtual16 trials use only 24–25 GRFs but
+do not improve timing, demonstrating that lower GRFs alone do not predict speed.
+Padded FP32 input staging adds 9280 bytes SLM and is slower. Naive QKV unrolling
+changes low bits; `t1`, `t2` and `t4` are rejected without accepted timings.
+
+Colocated tests add changed and zero M1 input replays to the existing independent
+decoded-weight FP64, legacy API bit comparisons, mixed types, partial rows,
+inactive tails and rewind checks. The new 43-GRF resource bound fails the frozen
+45-GRF shader, then passes the selected shader. Configure/full build and all
+90 serial CTest entries pass: zero failures, one runtime-validation skip,
+48.81 seconds. The production SPIR-V matches measured `t26` byte for byte.
+
+Uninstrumented ModelRunner pairs use identical binaries, strict packed prefill
+capacity 256, and 32 consecutive M1 forwards. All 33 complete 200058-element
+visible-logit vectors and greedy IDs match byte for byte in both arm orders.
+
+| Prompt | Baseline-first throughput ratio | Candidate-first ratio |
+| --- | --- | --- |
+| QA200 | 1.005279 | 1.010718 |
+| stress570 | 1.000869 | 0.996419 |
+
+All four model timings are INDISTINGUISHABLE under the 2% gate. A 4% operator
+gain at the captured 19.689% share predicts only about 0.76% whole-model gain
+if other costs are fixed; that is an estimate, not a measured model speedup.
+The user explicitly accepts the qualified operator gain with these model ties.
+
+Frozen binaries, baseline/candidate assembly, all trial sources, hashes, raw
+rounds and model outputs are in `build/attention-proj-decode/`. Its `report.json`
+records every variant and the pattern analysis. Reproduce the selected native
+comparison with `bash build/attention-proj-decode/run.sh combo t26 t3`, the parent
+comparison with `bash build/attention-proj-decode/run.sh parent t26`, and model
+pairs with `bash build/attention-proj-decode/run.sh model qa200 ab t26` (also `ba`
+and `prefill570` in both orders).
