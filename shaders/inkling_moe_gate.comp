@@ -58,13 +58,15 @@ vec2 packed_vector_gate(uint token, uint tile, uint col, uint lane) {
     uint payload_offset = 4u + (sub >> 1u) * 8u;
     uint nibble_shift = (sub & 1u) * 16u;
     uint scale_shift = (sub >> 1u) * 8u;
+    // A SIMD16 K step advances two K64 tiles: 144 header words, 72
+    // payload pairs and 32 activation vec4s. Keep each lane's FMA order.
+    uint quad = token * (HIDDEN / 4u) + moe_input_quad(lane);
+    uint payload = (header + (header & 7u)) / 2u + payload_offset;
     vec2 partial = vec2(0.0);
     [[dont_unroll]] for (uint panel = lane; panel < HIDDEN / 8u; panel += MOE_LANES) {
-        uint quad = token * (HIDDEN / 4u) + moe_input_quad(panel);
         vec4 front = x[quad], back = x[quad + 2u];
         // A K64 tile starts at a multiple of 72 words. Its low three
         // address bits carry the output column into the aligned pair index.
-        uint payload = (header + (header & 7u)) / 2u + payload_offset;
         uvec2 g = pairs[payload] >> nibble_shift;
         partial.x = fma(dot(front, packed_gemv_fp4(g.x)) + dot(back, packed_gemv_fp4(g.y)),
                         nvfp4_scale((words0[header] >> scale_shift) & 255u), partial.x);
@@ -72,6 +74,8 @@ vec2 packed_vector_gate(uint token, uint tile, uint col, uint lane) {
         partial.y = fma(dot(front, packed_gemv_fp4(u.x)) + dot(back, packed_gemv_fp4(u.y)),
                         nvfp4_scale((words0[header + 4u] >> scale_shift) & 255u), partial.y);
         header += 144u;
+        payload += 72u;
+        quad += 32u;
     }
     return partial;
 }

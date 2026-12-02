@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 #include "model_moe.hpp"
+#include "model_moe_pack.hpp"
 #include "non_moe_gpu.hpp"
 #include "q8_codec.hpp"
 #include "specialization_ids.hpp"
@@ -343,6 +344,49 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
   check(all_rows, tokens);
 }
 
+void check_packed_decode_gate(VkDeviceContext& ctx,uint32_t rows) {
+  constexpr uint32_t hidden=2304,experts=8,top=8,guards=16;
+  const auto raw=fixture(size_t(experts)*2*rows*(hidden/64),37);
+  auto packed=test_value(kernel_buffer(ctx,raw.size()));
+  pack_xmx_nvfp4(raw,packed.data<uint8_t>(),rows,hidden/64,experts,true);
+  std::vector<float> input(hidden),scales(experts),output(size_t(top)*rows+guards,1234.f);
+  std::array<ModelMoeRoute,top> routes{};
+  for(uint32_t slot=0;slot<top;++slot) {
+    routes[slot]={(slot*3+7)%experts,float(slot+1)/36.f};
+    scales[slot]=float(slot+1)/8.f;
+  }
+  auto xb=test_value(kernel_upload<float>(ctx,input));
+  auto yb=test_value(kernel_upload<float>(ctx,output));
+  auto rb=test_value(kernel_upload<ModelMoeRoute>(ctx,routes));
+  auto sb=test_value(kernel_upload<float>(ctx,scales));
+  auto params=test_value(kernel_upload<float>(ctx,std::array{0.7f,1.25f,1.75f}));
+  auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u}));
+  auto batch=test_value(KernelBatch::create(ctx));
+  test_ok(batch.add("packed decode gate","inkling_moe_gate",{1,hidden,rows,experts,INKLING_MOE_PACKED},
+      {(rows+7)/8,top,1},{{0,xb},{1,packed},{2,packed},{3,packed},{4,packed},{6,yb,true},
+       {8,params},{9,rb},{10,sb},{11,step}}));
+  // Distinct expert order and a final short tile exercise scheduling without
+  // sharing the GPU's packed addressing, subgroup products or FP32 reduction.
+  for(uint32_t replay=0;replay<3;++replay) {
+    for(uint32_t j=0;j<hidden;++j)input[j]=replay==2?0.f:float(int((j*19+replay*23)%61)-30)*0.0125f;
+    std::ranges::copy(input,xb.data<float>());
+    std::fill_n(yb.data<float>(),output.size(),1234.f);
+    test_ok(batch.run());
+    for(uint32_t slot=0;slot<top;++slot)for(uint32_t row:{0u,1u,3u,4u,7u,8u,15u,rows/2,rows-8,rows-1}) {
+      const auto expert=routes[slot].expert;
+      const auto first=size_t(expert)*2*rows+row;
+      const float gate=reference_dot(raw,first,input,false)*scales[expert];
+      const float up=reference_dot(raw,first+rows,input,false)*scales[expert];
+      const float expected=(0.7f*std::tanh(gate/0.7f)*sigmoid(gate))*(1.25f*std::tanh(up/1.25f));
+      test_ok(require_kernel_accuracy("packed decode Gate/Up independent FP64",
+          std::abs(yb.data<float>()[size_t(slot)*rows+row]-expected),2e-5f));
+    }
+    for(size_t j=size_t(top)*rows;j<output.size();++j)
+      test_require(yb.data<float>()[j]==1234.f,"packed decode Gate/Up wrote output guard");
+  }
+  std::cout<<"PASS packed decode Gate/Up: rows="<<rows<<" independent FP64, expert order, replay and guards\n";
+}
+
 void check_decode_projection_budget(VkDeviceContext& ctx) {
   if (!ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout()) return;
   const PipelineSpec spec{1, 2304, 1152, 128, INKLING_MOE_PACKED, true};
@@ -350,7 +394,7 @@ void check_decode_projection_budget(VkDeviceContext& ctx) {
     const auto pipeline = test_value(ComputePipeline::create(ctx, "build/" + std::string(shader) + ".spv", spec));
     const auto d = test_value(pipeline.diagnostics(false));
     if (!d.available || !d.register_spill_stats || d.subgroup_size != 16 ||
-        d.registers == 0 || d.registers > 56 || d.spills || d.fills)
+        d.registers == 0 || d.registers > (std::string_view(shader)=="inkling_moe_gate"?59u:53u) || d.spills || d.fills)
       test_require(false, std::string(shader) + " exceeded the M=1 SIMD16 register budget (" +
                                std::to_string(d.registers) + " live registers)");
   }
@@ -543,6 +587,8 @@ bool run_model_moe_tests() {
   check_full_eight_budget(context);
   check_narrow_route_selection(context);
   check_activation_components(context);
+  check_packed_decode_gate(context,1152);
+  check_packed_decode_gate(context,1156);
   check_model_moe(context, false);
   check_model_moe(context, true);
   check_prefill_moe(context, false);

@@ -3429,3 +3429,68 @@ Evidence, frozen hashes, native oracle/benchmark and raw rounds are in
 `/home/aras/workspace/zero/build/moe-down-parallel/`. Full-model logs and drivers
 are in `build/gqa-split/model-moe-*` in the original workspace. The separate
 GQA split experiment is excluded: its model result changes with arm order.
+
+## Decode follow-up — carried MoE addresses and exact FP4 expansion
+
+From `0491dc8`, the user's native Vulkan/GLSL Xe-Forge follow-up tested 28
+Gate/Up and 17 Down variants, including unchanged controls, on the Arc 140T.
+The selected Gate loop carries activation and packed-payload addresses instead
+of reconstructing them for each SIMD16 K step. Down uses row-owned `uvec2`
+SLM loads, the existing exact binary16 FP4 expansion, and one carried K64
+base plus the activation address. Weight bytes, SSBO ABI, dispatch policy,
+per-lane FMA order, subgroup reduction and ordered output tail are preserved.
+
+Matched native fixtures retain the frozen baseline, identical inputs and timing
+boundaries, one excluded second of warmup and 24 balanced AB/BA rounds.
+Gate measures the projection; Down includes its unchanged ordered tail.
+The 2% gate requires the first quartile of paired baseline/candidate ratios
+to reach 1.02. Quartiles describe observed spread, not confidence intervals.
+
+| Selected trial | Paired ratio median [Q1,Q3] | Fresh repeats |
+| --- | --- | --- |
+| Gate `t15` | 1.03837 [1.03403,1.04208] | 1.03857 [1.03488,1.04067] |
+| Down `d16` | 1.091797 [1.087924,1.094232] | 1.090724 [1.080851,1.095424]; 1.049238 [1.041206,1.087519] |
+
+An initial 11.5% Down result (`d14`) flipped to a tie/loss in one repeat and
+is excluded. Swizzles, additional SLM staging, SIMD8, early Up loads, scale
+decoders and loop unrolling were also evaluated. The unrolled Gate gains were
+marginal over the selected loop and required 63 GRFs. One SIMD8 Down variant
+failed exact output comparison; no timing from that variant is accepted.
+
+Selected Gate uses 59 GRFs versus 56; Down uses 53 versus 52. Both retain
+SIMD16, zero spills/fills, and unchanged SLM (0/5184 bytes). Their shader-specific
+soft budgets reflect this measured tradeoff; the 64-GRF hard gate is unchanged.
+Separate compiler diagnostics show Gate 366 instructions with estimated cycles
+17760 -> 17138, and Down 210 -> 204 instructions, estimated cycles 12244 -> 11890.
+Static sends remain 13/15. These are compiler estimates; hardware occupancy,
+cycle and DRAM counters were not collected.
+
+The same uninstrumented ModelRunner binary compares chat-formatted prompts,
+strict packed prefill capacity 256 and 32 consecutive M1 forwards. Every one
+of the 33 complete 200058-element visible-logit vectors and greedy IDs matches
+byte for byte in all four pairs. Throughput ratios are:
+
+| Prompt | Baseline first | Candidate first |
+| --- | --- | --- |
+| QA200 | 1.013296 | 1.002806 |
+| stress570 | 1.005908 | 1.004375 |
+
+All four model timings are INDISTINGUISHABLE under the 2% gate. The accepted
+claim is faster native MoE operators with model parity; a whole-model speedup
+has not been established.
+
+Colocated Gate tests add independent raw-format FP64 references, eight permuted
+experts, changed/zero replays, output guards, production 1152 rows and a 1156-row
+half-full final workgroup. Existing Down tests cover exact partials, outputs,
+ring wrap/rewind, inactive rows, raw/packed/sharded formats and SLM cutoff shapes.
+Configure, full build and all 90 serial CTest entries pass: zero failures,
+one validation-runtime skip, 45.02 seconds.
+
+Evidence, frozen binaries, source/SPIR-V hashes, trial tree, raw samples and
+reproduction wrappers are in `build/moe-further/` and `build/moe-further-down/`.
+`build/moe-further/report.json` records every variant and repeat. Reproduce
+native selection with `bash build/moe-further/run.sh deep t15 t2` and
+`bash build/moe-further-down/run.sh trial d16`; model pairs use
+`bash build/moe-further/run.sh model qa200 ab selected` (also `ba`, and
+`prefill570` in both orders). The measured selected SPIR-V files match the
+normal CMake build byte for byte.
