@@ -84,7 +84,15 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
       {m,n,vocab,head.partial_count,INKLING_GREEDY_HEAD_MERGE},{1,m,1},
       {{1,*head.partials},{2,ids,true},{10,step}}));
   constexpr float canary=-12345.f;
+  uint32_t replay=0;
   for (uint32_t active : {m,m>1?m-1:m,0u,m}) {
+    // Reuse the M1 graph with changed and zero FP32 inputs. The uncapped
+    // case below exposes low-bit arithmetic differences hidden by saturation.
+    if (m==1 && pattern==Pattern::general && replay++!=0) {
+      for (size_t i=0;i<x.size();++i)
+        x[i]=replay==3?0.f:float(int((i*23+replay*17)%47)-23)/47.f;
+      std::ranges::copy(x,input.data<float>());
+    }
     step.data<uint32_t>()[0]=active?17:3; step.data<uint32_t>()[1]=active;
     std::fill_n(head.logits->data<float>(),size_t(m)*n,canary);
     std::fill_n(ids.data<int32_t>(),m+1,-1234);
@@ -146,6 +154,7 @@ bool run_fused_head_tests() {
     check(m,64,13,9,1.4f,Pattern::negative_infinity);
   }
   for (uint32_t m : {1u,4u,8u,64u}) check(m,2304,41,37,1.4f,Pattern::general);
+  check(1,2304,41,37,0.f,Pattern::general);
   std::cout<<"PASS fused head: exact logits, CPU reference, softcap ties, visible vocabulary, invalids and tails; max GRFs="
            <<registers<<", zero spills/fills\n";
   return true;

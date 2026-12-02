@@ -3574,3 +3574,100 @@ comparison with `bash build/attention-proj-decode/run.sh combo t26 t3`, the pare
 comparison with `bash build/attention-proj-decode/run.sh parent t26`, and model
 pairs with `bash build/attention-proj-decode/run.sh model qa200 ab t26` (also `ba`
 and `prefill570` in both orders).
+
+## Decode follow-up — LM-head resources and subthreshold-combination audit
+
+Freeze `bfaa6a5` and test the M1 Q8 head at K2304/N201024/visible200058 on
+the Arc 140T. The refreshed capture reports 7.248 ms, 8.751% GPU time. Use
+native Vulkan/GLSL through Xe-Forge's external benchmark adapter, the existing
+deterministic full-vocabulary fixture and identical baseline/candidate model
+binaries. The user explicitly permits adoption of lower-resource candidates
+with timing parity; a 2% operator speedup is not required for that selection.
+
+The selected `t1` unrolls the three explicit FMA extension words after the
+unchanged word-1 seed. Original per-word contraction and SIMD16 reduction order
+remain intact. Actual maximum live GRFs fall 43 -> 41; the previous soft bound
+was 45 and is tightened to 41. SLM remains 64 bytes, with zero spills/fills.
+No occupancy or physical register-allocation improvement is inferred from this
+liveness count. The normal CMake SPIR-V matches measured `t1` byte for byte.
+
+Native timing uses one complete head dispatch per submission, four submissions
+per arm, 24 balanced AB/BA rounds and one excluded second of paired warmup.
+Outer GPU timestamps include logits, softcap and greedy partials; the unchanged
+final greedy merge is outside this shader boundary. Host completion is separate.
+No per-dispatch profiler or L2 eviction is used. Full padded logits, visible
+greedy partial pairs and guards are compared byte for byte before/after timing.
+
+Selected `t1` ratios are 1.00350 [1.00256,1.00483] and
+1.00422 [0.989591,1.00968], both INDISTINGUISHABLE under the existing 2%
+first-quartile gate. This is a resource reduction with native timing parity,
+not an established head speedup. Separate compiler diagnostics report
+16/220 -> 17/230 static sends/instructions and estimated cycles 34486 -> 8628;
+those static counts/estimates are not dynamic traffic or measured GPU cycles.
+
+All 25 configurations are timing ties. They cover a complete 2^4 factorial of
+unrolling, address carry, uniform K loops and early scales; vector-load variants;
+manual 2x K unrolling; and correctly converged even-lane scale sharing via shuffle.
+The best first-pass combinations `t11`/`t12` estimate about 0.55% over the
+original, but direct comparisons against `t1` give 0.999632 and 0.995373,
+also ties. Some combinations raise GRFs to 49. Vector + 2x K + scale shuffle
+gives 0.997492, 45 GRFs, without a verified speedup. Keep the simpler `t1`.
+
+The cross-kernel audit covers all 103 retained configurations: 28 MoE Gate,
+17 Down, 33 attention and 25 head, including controls. There are 42 non-control
+positive point estimates classified as timing ties. Some compatible mechanisms
+already combine successfully: MoE Gate activation/payload carries individually
+estimate 0.7%/1.6%, while their accepted combination repeatedly gains about 3.9%.
+Attention combinations reach 3.3–4.8%. Alternative SLM layouts are mutually
+exclusive, and overlapping transformations can cancel benefits. An identical
+head control itself repeats at +0.259%, so positive medians alone are insufficient.
+The 2% rule is a practical effect/quartile gate, not a statistical p-value.
+
+The supplied external review is retained in `report.json` with these corrections:
+the matrix is 463.159 MB payload + 28.947 MB scales = 492.107 MB (decimal),
+and the source additionally requests 1.853 GB of logical activation reads across
+all rows. LSC bytes therefore cannot be attributed to scalar weight loads alone,
+nor do L3/DRAM totals establish a 75% cache-residency rate. Scale sharing does
+not guarantee half the physical transactions. `dont_unroll` requests retained
+control flow rather than prohibiting all scheduling. `HEAD_EPILOGUE` does not
+mean logits are unconsumed: samplers and callers use the full tensor. Eliding
+its 0.804 MB logical store needs a new explicit consumer-checked mode. The
+current barrier is necessary for the epilogue's cross-subgroup `head_raw` reads;
+brief epilogue lane inactivity is not an 87.5% runtime penalty.
+
+Colocated tests add changed/zero M1 replays and a finite uncapped K2304 tail case
+to the existing independent raw Q8 decode/FP64, legacy API bit checks, softcap
+ties, NaN/infinity, padded vocabulary, inactive-tail and greedy-guard coverage.
+Baseline passes the stronger correctness tests, fails the 41-GRF resource bound,
+then the selected shader passes. Configure/full build and all 90 serial CTest
+entries pass: zero failures, one runtime-validation skip, 44.75 seconds.
+The initial compiler-only probe used an incorrect operation flag and was
+discarded; all accepted probes/benchmarks use shared HEAD_EPILOGUE=256.
+
+Head-only production ModelRunner comparisons preserve all 33 complete
+200058-element visible-logit vectors and greedy IDs for both prompts/both orders.
+QA wall ratios are 1.018239/1.025110; stress570 0.999753/0.998202. QA GPU-time
+direction flips with arm order, and the baseline-first QA arm has a large
+host/GPU gap. Retain all data and make no head-only model-speedup claim.
+
+To test cumulative benefit, compare frozen `0491dc8` shaders (after expert-parallel
+Down but before later MoE/attention tuning) against all accepted changes plus
+head `t1`. Both arms use the same current binary and recorded launch structure,
+chat prompts, strict packed prefill capacity 256 and 32 consecutive M1 forwards.
+All 33 full visible-logit vectors and IDs match in every pair.
+
+| Cumulative throughput | Baseline first | Candidate first |
+| --- | --- | --- |
+| QA200 | 1.024625 | 1.052031 |
+| stress570 | 1.007377 | 1.038790 |
+
+QA exceeds 2% in both observed orders; stress570 has one tie and one qualifying
+pair. This establishes cumulative benefit in the measured QA comparisons,
+not a universal 5.2% gain or a speedup from rejected head combinations.
+
+Evidence, frozen hashes, source/ISA, raw rounds, factorial configurations,
+consumer/counter review and model outputs are in `build/lm-head-decode/`.
+`report.json` records the head experiment; `subthreshold-audit.json` covers all
+103 configurations. Reproduce with `bash build/lm-head-decode/run.sh trial t1`,
+`parent t11` / `parent t12`, `model qa200 ab t1`, and `stack qa200 ab stack`;
+also use `ba` and `prefill570` for both model comparison scopes.
