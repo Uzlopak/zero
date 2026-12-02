@@ -84,7 +84,7 @@ Result<const char*> shader_for(const VkDeviceContext& ctx, PipelineSpec spec, bo
       std::min(spec.experts, spec.batch_m * 8u) * sizeof(uint32_t) + 16u;
   if (shared_bytes > ctx.properties().limits.maxComputeSharedMemorySize || shared_bytes > 32768u)
     return failure("XMX NVFP4 shape exceeds shared memory budget");
-  return int8 ? "build/moe_xmx_megakernel.spv" : "build/moe_xmx_megakernel_fp16.spv";
+  return int8 ? "build/moe_xmx_megakernel_int8.spv" : "build/moe_xmx_megakernel_fp16.spv";
 }
 
 Result<std::unique_ptr<PhasePipelines>> make_phases(VkDeviceContext& ctx, PipelineSpec spec, bool xmx) {
@@ -359,7 +359,7 @@ Result<double> Nvfp4Gpu::Impl::dispatch(uint32_t grid) {
       const auto* state = state_.data<uint32_t>();
       const auto check_claims = [&](uint32_t claims, uint32_t dimension, uint32_t rows_per_tile) {
         const size_t tiles = active.count() * (dimension / rows_per_tile);
-        return claims >= tiles && claims <= tiles + grid * 8u;
+        return claims >= tiles && claims <= tiles + grid * (xmx_int8_ ? 16u : 8u);
       };
       const uint32_t rows_per_tile = xmx_int8_ ? 16u : 8u;
       if (active.count() < 8 || state[0] != 0x33333333u || state[1] != (kReady | grid) ||
@@ -416,9 +416,10 @@ std::span<const uint32_t> Nvfp4Gpu::Impl::routed_experts() const {
 }
 Status require_xmx_diagnostics(const PipelineDiagnostics& d, bool int8) {
   const uint32_t register_limit = int8 ? kXmxInt8RegisterLimit : 128u;
-  if (!d.register_spill_stats || d.subgroup_size != 16 || d.registers > register_limit ||
+  const uint32_t subgroup = int8 ? 8u : 16u;
+  if (!d.register_spill_stats || d.subgroup_size != subgroup || d.registers > register_limit ||
       d.spills || d.fills || d.slm_bytes > 32768)
-    return failure("XMX requires verified SIMD16, at most " + std::to_string(register_limit) +
+    return failure("XMX requires verified SIMD" + std::to_string(subgroup) + ", at most " + std::to_string(register_limit) +
                              " live registers, zero spills/fills and at most 32 KiB SLM", ErrorCode::vulkan);
   return {};
 }

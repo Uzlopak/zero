@@ -160,26 +160,29 @@ if(GLSLC)
   add_custom_target(shaders DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/nvfp4_decode_test.spv ${CMAKE_CURRENT_BINARY_DIR}/xmx_nvfp4_test.spv)
   add_dependencies(shaders weight_repack_shaders)
   add_dependencies(shaders attention_xmx_shaders)
-  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_simd8_map.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
-      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xmx_int8_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv
-    DEPENDS shaders/xmx_int8_test.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl)
-  foreach(xmx_format IN ITEMS INT8 FP16)
-    if(xmx_format STREQUAL "INT8")
-      set(xmx_shader_file moe_xmx_megakernel.spv)
-    else()
-      set(xmx_shader_file moe_xmx_megakernel_fp16.spv)
-    endif()
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/xmx_int8_simd8_map.comp -o ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_simd8_map.spv
+    DEPENDS shaders/xmx_int8_simd8_map.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl)
+  foreach(xmx_format IN ITEMS FP16)
+    set(xmx_shader_file moe_xmx_megakernel_fp16.spv)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${xmx_shader_file}
       COMMAND ${GLSLC} --target-env=vulkan1.3 -DXMX_${xmx_format}
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_xmx_megakernel.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${xmx_shader_file}
       DEPENDS shaders/moe_xmx_megakernel.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
   endforeach()
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_int8.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DXMX_INT8
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_xmx_megakernel.comp
+      -o ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_int8.spv
+    DEPENDS shaders/moe_xmx_megakernel.comp shaders/nvfp4_xmx_int8.glsl
+      shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
   add_custom_target(xmx_shader DEPENDS
-    ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel.spv
     ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_fp16.spv
-    ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_test.spv)
+    ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_int8.spv
+    ${CMAKE_CURRENT_BINARY_DIR}/xmx_int8_simd8_map.spv)
   add_dependencies(shaders xmx_shader)
   foreach(phase IN ITEMS moe_route moe_route_finalize moe_gate_up moe_down)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${phase}.spv
@@ -603,7 +606,7 @@ add_test(NAME nvfp4_phase_pack_parity COMMAND nvfp4_phase_pack_test)
 add_test(NAME engine_tests COMMAND engine_tests)
 add_test(NAME tokenizer COMMAND engine_tests tokenizer)
 add_test(NAME nvfp4_xmx_megakernel COMMAND engine_tests --xmx)
-add_test(NAME xmx_int8_tile COMMAND engine_tests xmx_int8)
+add_test(NAME xmx_int8_simd8_fragments COMMAND engine_tests xmx_int8)
 add_test(NAME nvfp4_xmx_phases COMMAND engine_tests --xmx-phases)
 add_test(NAME q8_codec COMMAND engine_tests q8_codec)
 add_test(NAME block_reference COMMAND engine_tests block_reference)
@@ -669,6 +672,6 @@ add_test(NAME mtp_bench_cli_missing_weights COMMAND zero --bench-mtp --gguf miss
 set_tests_properties(mtp_bench_cli_missing_weights PROPERTIES WILL_FAIL TRUE)
 set_tests_properties(mermaid_cli_missing_model mermaid_cli_missing_path PROPERTIES WILL_FAIL TRUE)
 set_tests_properties(dispatch_graph PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
-set_tests_properties(model_runner model_speculative inkling_moe non_moe_kernels engine_tests nvfp4_xmx_megakernel xmx_int8_tile nvfp4_xmx_phases PROPERTIES
+set_tests_properties(model_runner model_speculative inkling_moe non_moe_kernels engine_tests nvfp4_xmx_megakernel xmx_int8_simd8_fragments nvfp4_xmx_phases PROPERTIES
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 include(cmake/TestRuntime.cmake)

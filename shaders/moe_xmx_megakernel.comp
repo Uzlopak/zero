@@ -40,7 +40,13 @@ layout(std430, binding = 9) nonprivate buffer RoutingScratch { uint route[]; };
 layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
 layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
 
+#ifdef XMX_INT8
+const uint SUBGROUPS_PER_WG = 16u;
+shared float partial[16];
+#else
+const uint SUBGROUPS_PER_WG = 8u;
 shared float partial[8];
+#endif
 shared float logits[EXPERTS];
 shared float probability[BATCH_M][8];
 const uint MAX_ACTIVE = EXPERTS < BATCH_M * 8u ? EXPERTS : BATCH_M * 8u;
@@ -50,7 +56,7 @@ shared uint active_slots[EXPERTS];
 shared uint active_count;
 shared uint grid_ready;
 #ifdef XMX_INT8
-shared float swiglu_fragment[8 * 4 * 16];
+shared float swiglu_fragment[16 * 4 * 16];
 #include "nvfp4_xmx_int8.glsl"
 #else
 // One 256-byte tile per subgroup. FP16 B and FP32 C occupy it at different times.
@@ -70,7 +76,7 @@ uint activation_base() {
 void pack_gate_activations(uint token, uint packed_base, float inv) {
     uint lane = gl_SubgroupInvocationID;
     uint chunk = lane & 3u;
-    for (uint g = gl_SubgroupID * 4u; g < HIDDEN_DIM / 16u; g += 32u) {
+    for (uint g = gl_SubgroupID * 2u; g < HIDDEN_DIM / 16u; g += 16u) {
         uint group = g + lane / 4u;
         uint k = group * 16u + chunk * 4u;
         uint source = token * HIDDEN_DIM + k;
@@ -115,7 +121,7 @@ void route_tokens() {
         if (lane == 0u) partial[gl_SubgroupID] = sum;
         barrier();
         float total = 0.0;
-        for (uint s = 0u; s < 8u; ++s) total += partial[s];
+        for (uint s = 0u; s < SUBGROUPS_PER_WG; ++s) total += partial[s];
         float inv = inversesqrt(total / float(HIDDEN_DIM) + 1e-6);
         // FP16 projection uses channel/2 as word index and channel&1 as half
         // selector. The router independently consumes FP32 values.
@@ -128,9 +134,9 @@ void route_tokens() {
                 x[offset + k] * inv * norm[k], x[offset + k + 1u] * inv * norm[k + 1u]));
         }
 #endif
-        for (uint e = gl_SubgroupID; e < EXPERTS; e += 8u) {
+        for (uint e = gl_SubgroupID; e < EXPERTS; e += SUBGROUPS_PER_WG) {
             float dot = 0.0;
-            for (uint k = lane; k < HIDDEN_DIM; k += 16u)
+            for (uint k = lane; k < HIDDEN_DIM; k += gl_SubgroupSize)
                 dot = fma(x[offset + k] * inv * norm[k], router[e * HIDDEN_DIM + k], dot);
             float logit = subgroupAdd(dot);
             if (lane == 0u) logits[e] = logit;
@@ -210,41 +216,38 @@ uint claim(uint counter) {
 }
 
 #ifdef XMX_INT8
-void accumulate_tile_i8(inout vec2 sum, I8A a, uint block, uint group, float scale_a, bool is_down) {
-    uint lane_half = gl_SubgroupInvocationID >> 3u;
-    uint payload = block + 1u + group * 2u;
-    uvec4 packed;
-    if (is_down) packed = uvec4(down[payload], down[payload + 1u],
-                               down[payload + 2u], down[payload + 3u]);
-    else packed = uvec4(gate_up[payload], gate_up[payload + 1u],
-                        gate_up[payload + 2u], gate_up[payload + 3u]);
-    uint scales = is_down ? down[block] : gate_up[block];
-    float scale_b = nvfp4_i8_weight_scale(scales, group + lane_half);
-    I8B b = unpack_i8_fragment(packed, lane_half);
-    I32C dot = coopMatMulAdd(a, b, I32C(0));
-    i8_accumulate_anv(sum, dot, scale_a, scale_b);
-}
+struct I8Projection { float value[8]; };
 
-vec4 project_tiles_i8(uint row, uint input_base, bool is_down) {
-    uint lane = gl_SubgroupInvocationID;
+I8Projection project_tiles_i8_simd8(uint row, uint input_base, bool is_down) {
     uint inner = is_down ? INTERMEDIATE : HIDDEN_DIM;
     uint stride = inner / 64u * 9u;
-    uint row_base = row * stride;
-    vec4 sum = vec4(0.0);
+    I8Projection result;
+    for (uint r = 0u; r < 8u; ++r) result.value[r] = 0.0;
     [[dont_unroll]] for (uint k = 0u; k < inner; k += 32u) {
         uint a_base = input_base + (k / 32u) * 72u;
-        uint scale_index = a_base + 64u + (lane & 7u);
-        float scale_a = uintBitsToFloat(is_down ? handoff_words[scale_index] : route[scale_index]);
-        uint block = row_base + (k / 64u) * 9u;
+        uint block = row * stride + (k / 64u) * 9u;
         uint group = (k / 16u) & 3u;
         I8A a;
         if (is_down) coopMatLoad(a, handoff_words, a_base, 8u, gl_CooperativeMatrixLayoutRowMajor);
         else coopMatLoad(a, route, a_base, 8u, gl_CooperativeMatrixLayoutRowMajor);
-        accumulate_tile_i8(sum.xy, a, block, group, scale_a, is_down);
-        if (is_down)
-            accumulate_tile_i8(sum.zw, a, block + 8u * stride, group, scale_a, true);
+        uint payload = block + 1u + group * 2u;
+        uvec4 packed;
+        if (is_down) packed = uvec4(down[payload], down[payload + 1u],
+                                    down[payload + 2u], down[payload + 3u]);
+        else packed = uvec4(gate_up[payload], gate_up[payload + 1u],
+                            gate_up[payload + 2u], gate_up[payload + 3u]);
+        I8B b = unpack_i8_fragment_simd8(packed);
+        I32C product = coopMatMulAdd(a, b, I32C(0));
+        uint scales = is_down ? down[block] : gate_up[block];
+        float scale_a[8], scale_b[8];
+        [[unroll]] for (uint r = 0u; r < 8u; ++r) {
+            uint scale_index = a_base + 64u + r;
+            scale_a[r] = uintBitsToFloat(is_down ? handoff_words[scale_index] : route[scale_index]);
+            scale_b[r] = nvfp4_i8_weight_scale(scales, group + (r >> 2u));
+        }
+        i8_accumulate_anv_simd8(result.value, product, scale_a, scale_b);
     }
-    return sum;
+    return result;
 }
 #else
 void project_tile_f16(uint row, uint handoff_base, bool is_down) {
@@ -280,40 +283,42 @@ float tile_result(uint index) {
 #endif
 
 #ifdef XMX_INT8
-void produce_i8_handoff(uint expert, uint expert_index, uint first_row) {
+void produce_i8_handoff_simd8(uint expert, uint expert_index, uint first_row) {
     uint lane = gl_SubgroupInvocationID;
     uint fragment = gl_SubgroupID * 64u;
-    uint weight_row = expert * (2u * INTERMEDIATE) + first_row;
-    // Gate and Up occupy separate columns of the same MMA.
+    uint weight_row = expert * (2u * INTERMEDIATE) + first_row + (lane & 3u) +
+                      ((lane & 4u) != 0u ? INTERMEDIATE : 0u);
+    // Lane N is one of four Gate columns or four Up columns; C components are token rows.
     [[dont_unroll]] for (uint half_tile = 0u; half_tile < 16u; half_tile += 4u) {
-        uint row = weight_row + half_tile + (lane & 3u) + ((lane & 7u) / 4u) * INTERMEDIATE;
-        vec2 gate = project_tiles_i8(row, activation_base(), false).xy;
-        vec2 up = subgroupShuffleXor(gate, 4u);
-        if ((lane & 4u) == 0u) {
-            uint token = lane >> 3u;
-            uint dest = fragment + token * 16u + half_tile + (lane & 3u);
-            vec2 activated = gate / (1.0 + exp(-gate)) * up;
-            if (token < BATCH_M) swiglu_fragment[dest] = activated.x;
-            if (token + 2u < BATCH_M) swiglu_fragment[dest + 32u] = activated.y;
+        uint row = weight_row + half_tile;
+        I8Projection projection = project_tiles_i8_simd8(row, activation_base(), false);
+        for (uint token = 0u; token < 4u; ++token) {
+            float gate = projection.value[token] + projection.value[token + 4u];
+            float up = subgroupShuffleXor(gate, 4u);
+            if (lane < 4u) {
+                uint dest = fragment + token * 16u + half_tile + lane;
+                swiglu_fragment[dest] = gate / (1.0 + exp(-gate)) * up;
+            }
         }
         tile_sync();
     }
-    uint token = lane / 4u, chunk = lane & 3u;
-    vec4 x = vec4(0.0);
-    if (token < BATCH_M) {
+    // Eight lanes pack two tokens at a time; each four-lane group owns 16 contiguous values.
+    for (uint token_base = 0u; token_base < BATCH_M; token_base += 2u) {
+        uint token = token_base + lane / 4u;
+        uint chunk = lane & 3u;
         uint src = fragment + token * 16u + chunk * 4u;
-        x = vec4(swiglu_fragment[src], swiglu_fragment[src + 1u],
-                 swiglu_fragment[src + 2u], swiglu_fragment[src + 3u]);
+        vec4 x = vec4(swiglu_fragment[src], swiglu_fragment[src + 1u],
+                      swiglu_fragment[src + 2u], swiglu_fragment[src + 3u]);
+        float scale;
+        uint q = quantize_i8_group(x, scale);
+        uint group = (first_row / 16u) & 1u;
+        uint packed_row = token + group * 4u;
+        uint base = (expert_index * (INTERMEDIATE / 32u) + first_row / 32u) * 72u;
+        uint dest = base + packed_row * 8u + chunk;
+        handoff_words[dest + group * 4u] = q;
+        handoff_words[dest + (1u - group) * 4u] = 0u;
+        if (chunk == 0u) handoff_words[base + 64u + packed_row] = floatBitsToUint(scale);
     }
-    float scale;
-    uint q = quantize_i8_group(x, scale);
-    uint group = (first_row / 16u) & 1u;
-    uint row = token + group * 4u;
-    uint base = (expert_index * (INTERMEDIATE / 32u) + first_row / 32u) * 72u;
-    uint dest = base + row * 8u + chunk;
-    handoff_words[dest + group * 4u] = q;
-    handoff_words[dest + (1u - group) * 4u] = 0u;
-    if (chunk == 0u) handoff_words[base + 64u + row] = floatBitsToUint(scale);
     tile_sync();
 }
 #endif
@@ -342,33 +347,36 @@ void project(bool is_down) {
 #endif
         if (is_down) {
 #ifdef XMX_INT8
-            uint row = expert * HIDDEN_DIM + first_row + (lane & 7u);
-            vec4 result = project_tiles_i8(row, handoff_base, true);
+            uint row = expert * HIDDEN_DIM + first_row + lane;
+            I8Projection result = project_tiles_i8_simd8(row, handoff_base, true);
+            I8Projection result_high = project_tiles_i8_simd8(row + 8u, handoff_base, true);
+            for (uint t = 0u; t < BATCH_M; ++t) {
+                uint slot = slot_plus_one(slots, t);
+                if (slot != 0u) {
+                    float scale = probability[t][slot - 1u] * gate_scale[expert] * down_scale[expert];
+                    float value = result.value[t] + result.value[t + 4u];
+                    float value_high = result_high.value[t] + result_high.value[t + 4u];
+                    atomicAdd(y[t * HIDDEN_DIM + first_row + lane], value * scale);
+                    atomicAdd(y[t * HIDDEN_DIM + first_row + 8u + lane], value_high * scale);
+                }
+            }
 #else
             uint row = expert * HIDDEN_DIM + first_row + lane / 2u;
             project_tile_f16(row, handoff_base, true);
-#endif
             for (uint i = lane; i < BATCH_M * 8u; i += 16u) {
                 uint t = i / 8u;
                 uint slot = slot_plus_one(slots, t);
                 if (slot != 0u) {
                     float scale = probability[t][slot - 1u] * gate_scale[expert] * down_scale[expert];
                     uint output_index = t * HIDDEN_DIM + first_row + (i & 7u);
-#ifdef XMX_INT8
-                    uint component = i / 16u;
-                    atomicAdd(y[output_index], result[component] * scale);
-                    atomicAdd(y[output_index + 8u], result[component + 2u] * scale);
-#else
                     atomicAdd(y[output_index], tile_result(i) * scale);
-#endif
                 }
             }
-#ifndef XMX_INT8
             tile_sync();
 #endif
         } else {
 #ifdef XMX_INT8
-            produce_i8_handoff(expert, expert_index, first_row);
+            produce_i8_handoff_simd8(expert, expert_index, first_row);
 #else
             // Columns 0..3 are Gate, 4..7 are Up. Two four-row halves
             // complete the original eight-row claim with one live accumulator.

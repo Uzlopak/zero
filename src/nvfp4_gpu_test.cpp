@@ -68,7 +68,7 @@ bool check_fixture(uint32_t batch, bool zero_input, bool disjoint_experts = fals
     std::cout << "xmx_moe synthetic M=" << batch << " grid=" << grid
               << " U=" << unique << " zero_input=" << zero_input
               << " int8=" << packed_int8 << " max_abs_err=" << error << " relative_l2=" << relative_l2
-              << " peak=" << peak << " routes_match=" << routes_match << '\n';
+              << " simd8=" << gpu.uses_xmx_int8() << " peak=" << peak << " routes_match=" << routes_match << '\n';
     if (!routes_match || error >= 1e-2f || relative_l2 >= 0.02 ||
         (zero_input ? peak != 0.0f : peak <= 0.01f))
       return false;
@@ -90,6 +90,7 @@ bool nvfp4_xmx_megakernel_test() {
   passed &= check_fixture(4, true, false, true);
   passed &= check_fixture(4, false, false, true);
   passed &= check_fixture(4, false, true, true);
+  passed &= check_fixture(1, false, false, true);
   return passed;
 }
 

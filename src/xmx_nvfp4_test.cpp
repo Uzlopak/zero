@@ -89,48 +89,84 @@ bool xmx_int8_tests() {
   auto ctx = test_value(VkDeviceContext::create());
   if (!ctx.xmx_int8_supported() || !ctx.xmx_anv_accumulator_layout())
     test_require(false, "signed XMX 8x8x32 with the Arc 140T ANV fragment layout is unavailable");
-  auto pipeline = test_value(ComputePipeline::create(ctx, "build/xmx_int8_test.spv", {4, 2048, 768, 128, 0, true}));
+  auto mapping_pipeline = test_value(ComputePipeline::create(ctx, "build/xmx_int8_simd8_map.spv", {4, 2048, 768, 128, 0, true}));
+  test_require(mapping_pipeline.subgroup_size() == 8, "cooperative-matrix mapping probe must use SIMD8");
   constexpr auto storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-  std::array<BlockNVFP4, 8> weights{};
-  for (uint32_t col = 0; col < 8; ++col) {
-    weights[col].scales[0] = uint8_t(124 + col % 3);
-    weights[col].scales[1] = uint8_t(126 - col % 3);
-    for (uint32_t i = 0; i < 32; ++i)
-      weights[col].qs[i] = uint8_t((i * 37u + col * 53u + 0x19u) & 255u);
+  auto mapping_input = test_value(Buffer::create(ctx, (8u * 8u + 8u * 8u + 32u * 2u + 4u) * sizeof(uint32_t), storage));
+  auto mapping_output = test_value(Buffer::create(ctx, (8u * 32u + 8u * 8u + 8u * 32u * 2u) * sizeof(uint32_t), storage));
+  auto mapping_unused = test_value(Buffer::create(ctx, 4, storage));
+  for (uint32_t row = 0; row < 8; ++row)
+    for (uint32_t word = 0; word < 8; ++word) {
+      uint32_t packed = 0;
+      for (uint32_t byte = 0; byte < 4; ++byte)
+        packed |= ((row * 32u + word * 4u + byte) & 255u) << (byte * 8u);
+      mapping_input.data<uint32_t>()[row * 8u + word] = packed;
+    }
+  for (uint32_t row = 0; row < 8; ++row)
+    for (uint32_t col = 0; col < 8; ++col)
+      mapping_input.data<uint32_t>()[64u + row * 8u + col] = 1000u + row * 8u + col;
+  for (uint32_t k = 0; k < 32; ++k)
+    for (uint32_t word = 0; word < 2; ++word) {
+      uint32_t packed = 0;
+      for (uint32_t byte = 0; byte < 4; ++byte)
+        packed |= ((k * 8u + word * 4u + byte) & 255u) << (byte * 8u);
+      mapping_input.data<uint32_t>()[128u + k * 2u + word] = packed;
+    }
+  for (uint32_t word = 0; word < 4; ++word) {
+    uint32_t packed = 0;
+    for (uint32_t nibble = 0; nibble < 8; ++nibble)
+      packed |= ((word * 8u + nibble) % 16u) << (nibble * 4u);
+    mapping_input.data<uint32_t>()[192u + word] = packed;
   }
-  auto a = test_value(Buffer::create(ctx, 4u * 32u * sizeof(float), storage));
-  auto b = test_value(Buffer::create(ctx, sizeof(weights), storage));
-  auto c = test_value(Buffer::create(ctx, 4u * 8u * sizeof(float), storage));
-  for (uint32_t t = 0; t < 4; ++t)
-    for (uint32_t k = 0; k < 32; ++k)
-      a.data<float>()[t * 32u + k] = (t == 3u && k >= 16u) ? 0.0f :
-          (k < 16u ? 0.07f : 0.026f) * std::sin(float((t + 1u) * (k + 1u)) * 0.63f);
-  std::memcpy(b.mapped(), weights.data(), sizeof(weights));
-  std::fill_n(c.data<float>(), 32u, std::numeric_limits<float>::quiet_NaN());
-  run_tile(ctx, pipeline, a, b, c);
-  float fp_error = 0.0f, quant_error = 0.0f;
-  for (uint32_t t = 0; t < 4; ++t) {
-    float scales[2]{};
-    for (uint32_t k = 0; k < 32; ++k)
-      scales[k / 16u] = std::max(scales[k / 16u], std::abs(a.data<float>()[t * 32u + k]));
-    for (auto& scale : scales) scale /= 127.0f;
-    for (uint32_t col = 0; col < 8; ++col) {
-      const auto decoded = nvfp4_decode_block(weights[col]);
-      float expected = 0.0f, quantized = 0.0f;
-      for (uint32_t k = 0; k < 32; ++k) {
-        const float v = a.data<float>()[t * 32u + k], scale = scales[k / 16u];
-        expected += v * decoded[k];
-        if (scale > 0.0f) quantized += std::nearbyint(v / scale) * scale * decoded[k];
-      }
-      const float actual = c.data<float>()[t * 8u + col];
-      if (!std::isfinite(actual)) return false;
-      fp_error = std::max(fp_error, std::abs(actual - expected));
-      quant_error = std::max(quant_error, std::abs(actual - quantized));
+  std::fill_n(mapping_output.data<uint32_t>(), 8u * 104u, UINT32_MAX);
+  run_tile(ctx, mapping_pipeline, mapping_input, mapping_unused, mapping_output);
+  std::array<bool, 256> seen{};
+  std::cout << "xmx_int8_simd8_A_map=";
+  for (uint32_t lane = 0; lane < 8; ++lane) {
+    if (lane) std::cout << ';';
+    std::cout << lane << "->K" << lane * 4u << ".." << lane * 4u + 3u;
+    for (uint32_t component = 0; component < 32; ++component) {
+      const uint32_t value = mapping_output.data<uint32_t>()[lane * 32u + component];
+      if (value >= seen.size() || seen[value] || value / 32u != component / 4u ||
+          value % 32u != lane * 4u + component % 4u) return false;
+      seen[value] = true;
     }
   }
-  std::cout << "xmx_int8_tile max_abs_err=" << fp_error
-            << " quantized_reference_err=" << quant_error << '\n';
-  return fp_error < 1e-2f && quant_error < 1e-6f;
+  if (!std::all_of(seen.begin(), seen.end(), [](bool value) { return value; })) return false;
+  std::cout << "\nxmx_int8_simd8_C_map=";
+  std::array<bool, 64> seen_accumulator{};
+  for (uint32_t lane = 0; lane < 8; ++lane) {
+    if (lane) std::cout << ';';
+    std::cout << lane << "->N" << lane;
+    for (uint32_t component = 0; component < 8; ++component) {
+      const uint32_t value = mapping_output.data<uint32_t>()[256u + lane * 8u + component];
+      if (value < 1000u || value >= 1064u || seen_accumulator[value - 1000u] ||
+          (value - 1000u) / 8u != component || (value - 1000u) % 8u != lane) return false;
+      seen_accumulator[value - 1000u] = true;
+    }
+  }
+  if (!std::all_of(seen_accumulator.begin(), seen_accumulator.end(), [](bool value) { return value; })) return false;
+  std::cout << "\nxmx_int8_simd8_B_map=";
+  std::array<bool, 256> seen_b{};
+  for (uint32_t lane = 0; lane < 8; ++lane) {
+    if (lane) std::cout << ';';
+    std::cout << lane << "->N" << lane;
+    for (uint32_t component = 0; component < 32; ++component) {
+      const uint32_t value = mapping_output.data<uint32_t>()[320u + lane * 32u + component];
+      if (value >= seen_b.size() || seen_b[value] || value / 8u != component || value % 8u != lane)
+        return false;
+      seen_b[value] = true;
+    }
+  }
+  if (!std::all_of(seen_b.begin(), seen_b.end(), [](bool value) { return value; })) return false;
+  constexpr std::array<int, 16> decoded_i8{0,1,2,3,4,6,8,12,0,-1,-2,-3,-4,-6,-8,-12};
+  for (uint32_t lane = 0; lane < 8; ++lane)
+    for (uint32_t component = 0; component < 32; ++component) {
+      const uint32_t value = mapping_output.data<uint32_t>()[576u + lane * 32u + component];
+      if (value != (static_cast<uint32_t>(decoded_i8[component % 16u]) & 255u)) return false;
+    }
+  std::cout << "xmx_int8_simd8_weight_decode=K0..31 PASS\n";
+  return true;
 }
 
 }  // namespace zero

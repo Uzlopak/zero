@@ -122,7 +122,7 @@ Status validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint3
 
 Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx, bool timing,
                    uint32_t requested_grid, bool phased, uint32_t batch,
-                   Nvfp4RoutingFixture fixture, Nvfp4CacheMode cache) {
+                               Nvfp4RoutingFixture fixture, Nvfp4CacheMode cache) {
   constexpr uint32_t kProjectedLayers = 48;
   const bool shared = fixture == Nvfp4RoutingFixture::shared;
   if (batch != 4 && (!phased || (batch != 6 && batch != 8)))
@@ -183,6 +183,7 @@ Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx,
             << " format=NVFP4 kernel="
             << (phased ? "phase-split" : xmx ? "xmx" : "scalar")
             << " activation=" << (gpu.uses_xmx_int8() ? "int8" : "fp16")
+            << (gpu.uses_xmx_int8() ? "_simd8" : "")
             << " hidden=" << kHidden << " intermediate=" << kIntermediate
             << " experts=" << kExperts << " top_k=" << kTop
             << " gate_storage=" << (phased ? (batch > 4 ? "interleaved_upload" : "split_payload_upload")
