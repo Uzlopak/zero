@@ -23,7 +23,7 @@ void matrices() {
   auto d=projection("dense_proj",{2,64,9,1,8},{2,2,1});
   expect(d,2*9*(68+256),2*9*4,{1,20});
   auto decoded=projection("dense_proj",{1,3072,2304,1,8},{288,1,1});
-  expect(decoded,3072ull*2304/32*34+1152ull*3072*4,2304*4);
+  expect(decoded,3072ull*2304/32*34+2304ull*3072*4,2304*4);
   decoded.specialization[2]=2305; decoded.grid[0]=289;
   expect(decoded,3072ull*2305/32*34+2305ull*3072*4,2305*4);
   decoded.specialization[2]=2304; decoded.grid[0]=288; decoded.specialization[4]=0;

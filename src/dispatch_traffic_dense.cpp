@@ -4,7 +4,6 @@
 namespace zero::traffic_detail {
 Result<std::optional<ModeledTraffic>> dense(const RecordedDispatch& d,TrafficContext context) {
   const auto [m,k,n,kv,format]=d.specialization;
-  const bool paired=d.shader=="dense_proj" && m==1 && k==3072 && n==2304 && format==8;
   const bool head=d.shader=="lm_head_q8" || d.shader=="lm_head_q8_staged";
   const bool prefill=d.shader=="dense_prefill" || d.shader=="dense_prefill_simd";
   const bool qkv=!head && format==INKLING_DENSE_Q8_QKV;
@@ -25,13 +24,13 @@ Result<std::optional<ModeledTraffic>> dense(const RecordedDispatch& d,TrafficCon
   const uint64_t xgroups=staged?groups(n,INKLING_Q8_STAGED_ROWS):groups(n,8)+(qkv?2*groups(kv,8):0);
   if(d.grid!=std::array<uint32_t,3>{uint32_t(xgroups),uint32_t(staged?1:groups(m,tile)),1} ||
       (staged && m>8)) return std::optional<ModeledTraffic>{};
-  Model model{d,{0,0,"algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; paired two-row and staged four-row input reuse; excludes scalar control and compiler word-load duplication"}};
+  Model model{d,{0,0,"algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row input reuse; excludes scalar control and compiler word-load duplication"}};
   const uint64_t total_rows=uint64_t(n)+(qkv?2ull*kv:0);
   // Staged mode's fourth specialization field is the first weight row + 1.
   // Validate the accessed window, while counting only the selected matrix rows.
   ZERO_CHECK(model.weights(1,2,k,total_rows+(staged?uint64_t(kv)-1:0),type));
   ZERO_CHECK(model.require(0,{m,k,4})); ZERO_CHECK(model.require(3,{m,n,4}));
-  ZERO_CHECK(model.projection(k,n,type,copies,computed,output,paired?2:staged?4:1));
+  ZERO_CHECK(model.projection(k,n,type,copies,computed,output,staged?4:1));
   if(qkv) for(auto [input,out]:{std::pair{4u,6u},std::pair{5u,7u}}) {
     ZERO_CHECK(model.require(input,{m,k,4}));ZERO_CHECK(model.require(out,{m,kv,4}));
     ZERO_CHECK(model.projection(k,kv,type,copies,computed,output));

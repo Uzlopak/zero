@@ -56,8 +56,7 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
     test_require(d.shader=="dense_proj" && d.subgroup==16 &&
         d.workgroup==std::array{128u,1u,1u} && d.grid==std::array{(n+7)/8,1u,1u},
         "dense decode selected the wrong shape or workgroup");
-    const uint32_t limit=k==3072 && n==2304?47u:41u;
-    test_require(d.registers && d.registers<=limit && d.spills==0 && d.fills==0 && d.slm_bytes==0,
+    test_require(d.registers && d.registers<=41u && d.spills==0 && d.fills==0 && d.slm_bytes==0,
         "dense decode exceeded its register/spill/SLM budget: K="+std::to_string(k)+
         " N="+std::to_string(n)+" GRF="+std::to_string(d.registers));
   }

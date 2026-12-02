@@ -3767,26 +3767,28 @@ and `forge-tree/gqa_decode_native/`. Reproduce with `bash build/gqa-decode-next/
 trial t20 gqa570`, `confirm baseline t20 gqa570`, `confirm t13 t20 gqa570`, and
 `model prefill570 ab t20`; also use `gqa200`/`gqa2048`, `qa200` and `ba`.
 
-## Dense M1 Q8 projection — accepted parity specialization
+## Dense M1 Q8 projection — rejected specialization
 
 From frozen `9180c1f`, investigate the next decode hotspot, `dense_proj`, on the
 same Arc 140T / ANV stack. The supplied capture attributes 5.880 ms / 7.10% of GPU
 time to 64 dense dispatches, including 48 K3072/N2304 attention output projections.
-The user explicitly accepts a candidate with no measurable full-model gain.
-Keep the 2% quartile gate, exact FP32 behavior, zero spills/fills and <=64 live
-GRFs. Accept a measured tie; reject a clearly slower workload. Keep the user's
-diagram unchanged and create one correctness-checked checkpoint.
+The acceptance requirement is no regression; a speedup is optional. A result
+below the 2% significance gate does not establish nonregression. Do not accept
+negative streaming or full-model results merely because that gate labels them
+a tie. Preserve exact FP32 behavior, zero spills/fills and <=64 live GRFs.
+Keep the user's diagram unchanged and create one correctness-checked checkpoint.
 
-Select `t11`: the existing `dense_proj` shader specializes M1/Q8/K3072/N2304 to
+Trial `t11` specialized the existing `dense_proj` shader at M1/Q8/K3072/N2304 to
 two rows per SIMD16 subgroup. Four subgroups each own two valid rows; the other
 four return. Reuse each activation quad across both rows, unroll the three word
 extensions, and carry the flat panel address. Preserve each row's original word
 1,0,2,3 contraction order, scaled FMA chain, flat packed FP16 scales and subgroup
 reduction. Other shapes, formats and batches retain the original code.
-Workgroup128 and grid288 are unchanged. No host selection, descriptor ABI,
-submission or barrier change is needed. Live GRFs increase 41->47 for this one
-specialization, with SLM0 and zero spills/fills. Existing budgets for other dense
-specializations remain unchanged.
+Workgroup128 and grid288 were unchanged, with no host selection, descriptor ABI,
+submission or barrier change. Live GRFs increased 41->47 for this one
+specialization, with SLM0 and zero spills/fills. This trial was withdrawn after
+the user clarified that no regression was required. The original shader and
+41-GRF budget are restored; the stronger test coverage is retained.
 
 Twenty-two configurations cover scalar/vector payloads, unrolling, address
 carry, activation prefetch, two/four-row reuse, interleaved FMAs, workgroup size
@@ -3801,7 +3803,7 @@ between dispatches. Both arms use identical inputs, weights and serialization.
 There is no explicit eviction operation. Timing uses production outer GPU
 timestamps per dispatch; host completion is retained separately.
 
-| Selected t11 scope | Baseline us | Candidate us | Paired ratio [q1,q3] |
+| Tested t11 scope | Baseline us | Candidate us | Paired ratio [q1,q3] |
 | --- | ---: | ---: | --- |
 | One cached matrix, longer run |60.9708|31.8570|1.90959 [1.87665,1.93971]|
 | 16 rotating matrices, longer run |136.579|139.212|0.982758 [0.976866,0.997064]|
@@ -3824,7 +3826,7 @@ reported memory reads about 1.88 MB. Thus fewer L1 requests do not establish
 less outer-cache traffic or faster execution. Counters do not identify SSBOs
 or establish residency, occupancy or bandwidth saturation.
 
-The accepted full-model comparison uses the same frozen binary in both arms;
+The t11 full-model comparison used the same frozen binary in both arms;
 only the dense SPIR-V differs. Strict packed M256 prefill is followed by 32 M1
 forwards. All 33 complete 200058-element visible-logit vectors and greedy IDs
 are byte-identical in each pair. The graph still has 48 attention output dense
@@ -3836,25 +3838,34 @@ owners. Compiler diagnostics confirm 41 live GRFs in baseline and 47 in candidat
 | QA200 |1.000992|1.001329|
 | stress570 |0.995635|0.986114|
 
-All four are timing ties under the 2% gate. Accept as parity at the user's
-explicit request; there is no measured full-model speedup and the earlier
-~3% estimate did not survive validation.
+All four were labeled ties under the 2% gate. Those labels do not establish
+nonregression. The negative rotating-weight and stress570 medians fail the
+clarified acceptance requirement. Commit `d23ae26` is superseded by restoration
+of the original dense shader, traffic accounting and resource limits. There
+is no measured full-model speedup; the earlier ~3% estimate failed validation.
+
+After the no-regression clarification, production code is restored to `9180c1f`.
+The rebuilt dense SPIR-V is byte-identical to the frozen baseline. The original
+41-GRF limit and one-row traffic accounting are restored. Configure, full build
+and all 90 serial CTest entries pass after restoration: zero failures, one
+runtime-validation skip, 45.81 seconds. Retain the independent correctness,
+resource and traffic test coverage without the proposed specialization.
 
 Strengthened colocated tests cover production dimensions, N2305 tails,
 K3104 odd block parity, M4 fallback, changed/zero activations, M1 active-count
 semantics, exact legacy outputs and an independent FP64 oracle. The traffic
-regression test first fails on the original implementation, then counts two-row
-input reuse only for the selected specialization: logical reads 35,831,808->
-21,676,032 bytes, unchanged 9,216 output bytes. These are algorithmic counts.
-Configure, full build and all 90 serial CTest entries pass: zero failures,
-one runtime-validation skip, 46.38 seconds. Hardware work and builds/timing
+test retains coverage for the original specialization, row tails and typed
+fallback. Its restored logical traffic is 35,831,808 read bytes and 9,216 output
+bytes. These are algorithmic counts. The trial passed configure, full build
+and all 90 serial CTest entries: zero failures, one runtime-validation skip,
+46.38 seconds. Hardware work and builds/timing
 were serialized with the 4-GiB memory guard and 180-second host limit.
 
 Evidence is `build/dense-decode-next/report.json`, `measurements.json`,
 `models.json`, source snapshots and raw logs. All 55 completed native comparisons
 have 24 unique positive timing pairs and balanced order. The rejected 64-thread
 host/shader implementation is preserved in `rejected-fastpath/`, separate from
-the accepted shader-only implementation. One ordinary-prefill counter capture
+the withdrawn shader-only implementation. One ordinary-prefill counter capture
 hit the host timeout; the CLI rejects packed decode profiling, so the existing
 C++ capture API collected the successful packed profile without a CLI change.
 Reproduce with `bash build/dense-decode-next/run.sh confirm baseline t11 dense`,
