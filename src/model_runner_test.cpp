@@ -975,6 +975,19 @@ bool run_model_runner_tests() {
   test_require(handoffs.size()==1 && partials.size()==1,
                "expert-prefill graph must share FP32 intermediates across layers");
   const auto& recorded = (*test_value(expert_prefill.recorded_graph()));
+  for (const DispatchGraph* graph : {static_cast<const DispatchGraph*>(prompt_graph), &recorded}) {
+    std::optional<uint32_t> depth_parameters;
+    for (const auto& d : graph->dispatches) {
+      if (d.name != "depth_mix" && d.name != "depth_mix_norm" && d.name != "depth_mix_pair") continue;
+      const auto binding = d.name == "depth_mix_pair" ? 14u : 8u;
+      const auto use = std::ranges::find(d.buffers, binding, &DispatchBufferUse::binding);
+      test_require(use != d.buffers.end() && !use->writes, "depth mix needs read-only RMS parameters");
+      test_require(!depth_parameters || *depth_parameters == use->buffer,
+                   "depth mixes in one graph must share their immutable RMS parameters");
+      depth_parameters = use->buffer;
+    }
+    test_require(depth_parameters.has_value(), "recorded graph omitted depth mixing");
+  }
   for (const auto* graph : {static_cast<const DispatchGraph*>(prompt_graph),&recorded}) for (const auto& d : graph->dispatches) {
     if (d.name!="qkv_post") continue;
     for (auto [input,output] : {std::pair{0u,6u},std::pair{3u,9u}}) {

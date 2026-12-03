@@ -30,9 +30,6 @@ Result<const Buffer*> ModelGpu::mix(std::span<const Buffer* const> earlier, cons
   const uint32_t rows = selected_query == UINT32_MAX ? queries.n : 1u;
   ZERO_ASSIGN(output_buffer, allocate(size_t(m_) * rows * c_.hidden));
   const auto& output = *output_buffer;
-  ZERO_ASSIGN(uploaded_buffer_1, kernel_upload<float>(ctx_,std::array{1e-6f,c_.epsilon}));
-  storage_.push_back(std::move(uploaded_buffer_1));
-  const auto& parameters = storage_.back();
   // Shader ABI: type in bits 0..7, weighted RMS bit 8, selection bit 9,
   // selected query in bits 10..11. The five PipelineSpec fields use the
   // shared IDs from src/specialization_ids.hpp through vk_pipeline.cpp.
@@ -42,7 +39,7 @@ Result<const Buffer*> ModelGpu::mix(std::span<const Buffer* const> earlier, cons
       {m_,c_.hidden,queries.n,sources,format},{m_,rows,1},
       {{0,*inputs[0]},{1,*inputs[1]},{2,*inputs[2]},{3,*inputs[3]},{4,*inputs[4]},
        {5,*queries.payload},{6,norm ? *norm->payload : current},{7,output,true},
-       {8,parameters},{9,*queries.scales},{10,step_}}));
+       {8,*mix_parameters_},{9,*queries.scales},{10,step_}}));
   return &output;
 }
 }

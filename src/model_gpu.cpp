@@ -73,7 +73,10 @@ Result<ModelGpu> ModelGpu::create(VkDeviceContext& ctx, KernelBatch& batch, cons
                                   const Buffer& step, uint32_t width, bool staged_projections, bool deferred_activations) {
   ModelGpu gpu(ctx,batch,cfg,step,width,staged_projections,deferred_activations);
   ZERO_ASSIGN(norm, gpu.parameters(cfg.epsilon)); gpu.norm_parameters_ = norm;
-  ZERO_ASSIGN(mix, gpu.parameters(1e-6f)); gpu.mix_parameters_ = mix;
+  // Both depth kernels read the source RMS epsilon, and weighted depth reads
+  // the model RMS epsilon from the second word.
+  ZERO_ASSIGN(mix, kernel_upload<float>(ctx,std::array{1e-6f,cfg.epsilon}));
+  gpu.mix_parameters_ = &gpu.storage_.emplace_back(std::move(mix));
   return gpu;
 }
 

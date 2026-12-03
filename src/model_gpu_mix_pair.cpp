@@ -38,8 +38,6 @@ Result<ModelDepthPair> ModelGpu::mix_pair(std::span<const Buffer* const> attenti
         return failure("paired depth source buffer is too small");
   ZERO_ASSIGN(attention_output, allocate(size_t(m_) * c_.hidden));
   ZERO_ASSIGN(message_output, allocate(size_t(m_) * kMessageQueries * c_.hidden));
-  ZERO_ASSIGN(parameters, kernel_upload<float>(ctx_, std::array{1e-6f, c_.epsilon}));
-  storage_.push_back(std::move(parameters));
   const auto row = selecting ? attention_selected : 0u;
   // Grid y: one attention group followed by the message queries.
   ZERO_CHECK(batch_.add("depth_mix_pair", m_>=INKLING_EXPERT_PREFILL_BATCH?"fused_depth_pair_prefill":"fused_depth_pair",
@@ -48,7 +46,7 @@ Result<ModelDepthPair> ModelGpu::mix_pair(std::span<const Buffer* const> attenti
       {{0,*attention[0]},{1,*attention[1]},{2,*attention[2]},{3,*attention[3]},{4,*attention[4]},
        {5,*message[0]},{6,*message[1]},{7,*message[2]},{8,*message[3]},{9,*message[4]},
        {10,*attention_queries.payload},{11,*message_queries.payload},
-       {12,*attention_output,true},{13,*message_output,true},{14,storage_.back()},{15,step_}}));
+       {12,*attention_output,true},{13,*message_output,true},{14,*mix_parameters_},{15,step_}}));
   return ModelDepthPair{attention_output, message_output};
 }
 }
