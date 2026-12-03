@@ -1,0 +1,39 @@
+#version 460
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_control_flow_attributes : require
+#include "native_quant.glsl"
+layout(local_size_x=8) in;
+layout(std430,binding=0) readonly buffer A { uint words[]; } a_input;
+layout(std430,binding=1) readonly buffer B { uint words[]; } b_input;
+layout(std430,binding=2) writeonly buffer C { float values[]; } output_c;
+#define I8A coopmat<int8_t,gl_ScopeSubgroup,8,32,gl_MatrixUseA>
+#define I8B coopmat<int8_t,gl_ScopeSubgroup,32,8,gl_MatrixUseB>
+#define I32C coopmat<int,gl_ScopeSubgroup,8,8,gl_MatrixUseAccumulator>
+void main() {
+    uint lane=gl_SubgroupInvocationID;
+    I8A a;
+    coopMatLoad(a,a_input.words,0u,8u,gl_CooperativeMatrixLayoutRowMajor);
+    float sum[8];
+    [[unroll]] for(uint row=0u;row<8u;++row) sum[row]=0.0;
+    // Separate masked DPAS products preserve two independent K16 scales in K32.
+    // Activations are explicit experimental I8 inputs, not exact FP32 inference.
+    [[unroll]] for(uint group=0u;group<2u;++group) {
+        I8B b;
+        [[unroll]] for(uint k=0u;k<32u;++k) {
+            uint packed=b_input.words[lane*4u+k/8u];
+            uint code=(packed>>((k&7u)*4u))&15u;
+            int magnitude=int((0xc8643210u>>((code&7u)*4u))&15u);
+            b[k]=int8_t(k/16u==group?((code&8u)!=0u?-magnitude:magnitude):0);
+        }
+        I32C product=coopMatMulAdd(a,b,I32C(0));
+        float weight_scale=native_e4m3((b_input.words[32u+lane]>>(group*8u))&255u)*0.5;
+        weight_scale*=uintBitsToFloat(b_input.words[40u+lane]);
+        // ANV physical SIMD8 lane l owns output column l, component owns row.
+        [[unroll]] for(uint row=0u;row<8u;++row)
+            sum[row]+=float(product[row])*weight_scale*uintBitsToFloat(a_input.words[64u+row*2u+group]);
+    }
+    [[unroll]] for(uint row=0u;row<8u;++row) output_c.values[row*8u+lane]=sum[row];
+}

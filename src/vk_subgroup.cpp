@@ -33,6 +33,7 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
       "inkling_moe_prefill8_gate_pack", "inkling_moe_prefill8_down_pack",
       "inkling_moe_prefill4_gate_pack", "inkling_moe_prefill4_down_pack",
       "xmx_int8_simd8_map",
+      "native_quant_nvfp4", "native_quant_mxfp8",
       "moe_xmx_megakernel_int8",
       "inkling_moe_down_decode", "inkling_moe_gate_decode", "inkling_moe_gate_virtual16", "inkling_moe_down_output_virtual16",
       "inkling_router_bf16", "inkling_route_top8", "loop_down", "loop_down_bf16", "loop_down_bf16_prefill", "loop_down_grouped", "loop_down_qkv", "loop_down_qkv_grouped"};

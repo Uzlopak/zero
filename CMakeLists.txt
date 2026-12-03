@@ -118,7 +118,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_sampler.cpp
   src/model_hotspots.cpp src/model_hotspots_report.cpp src/model_hotspots_cli.cpp
   src/model_ngram.cpp src/model_sampling.cpp src/model_speculative.cpp
-  src/safetensors.cpp src/mtp_model.cpp src/mtp_reference.cpp
+  src/safetensors.cpp src/native_quant.cpp src/native_expert.cpp src/mtp_model.cpp src/mtp_reference.cpp
   src/mtp_kernels.cpp src/mtp_gpu.cpp src/mtp_gpu_record.cpp src/mtp_gpu_weights.cpp
   src/mtp_bench.cpp)
 target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson Threads::Threads)
@@ -709,4 +709,30 @@ set_tests_properties(mermaid_cli_missing_model mermaid_cli_missing_path PROPERTI
 set_tests_properties(dispatch_graph PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 set_tests_properties(model_runner model_speculative inkling_moe non_moe_kernels engine_tests nvfp4_xmx_megakernel xmx_int8_simd8_fragments nvfp4_xmx_phases PROPERTIES
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+add_executable(native_quant_test src/native_quant_test.cpp)
+target_link_libraries(native_quant_test PRIVATE zero_core)
+add_test(NAME native_quant COMMAND native_quant_test)
+add_executable(native_expert_test src/native_expert_test.cpp)
+target_link_libraries(native_expert_test PRIVATE zero_core)
+add_test(NAME native_expert COMMAND native_expert_test)
+add_executable(native_gguf_probe src/native_gguf_probe.cpp)
+target_link_libraries(native_gguf_probe PRIVATE zero_core)
+target_compile_definitions(native_gguf_probe PRIVATE ZERO_NATIVE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/evidence/native/")
+add_test(NAME native_gguf_parity COMMAND native_gguf_probe "${CMAKE_SOURCE_DIR}/evidence/native/gguf-expert-rows.fixture")
+if(GLSLC)
+  foreach(native_shader native_quant_nvfp4 native_quant_mxfp8)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${native_shader}.spv
+      COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${native_shader}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${native_shader}.spv
+      DEPENDS shaders/${native_shader}.comp shaders/native_quant.glsl VERBATIM)
+    list(APPEND native_shaders ${CMAKE_CURRENT_BINARY_DIR}/${native_shader}.spv)
+  endforeach()
+  add_custom_target(native_quant_shaders DEPENDS ${native_shaders})
+  add_executable(native_quant_gpu_test src/native_quant_gpu_test.cpp)
+  target_link_libraries(native_quant_gpu_test PRIVATE zero_core)
+  target_compile_definitions(native_quant_gpu_test PRIVATE ZERO_NATIVE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/evidence/native/")
+  add_dependencies(native_quant_gpu_test native_quant_shaders)
+  add_test(NAME native_quant_gpu COMMAND native_quant_gpu_test)
+  set_tests_properties(native_quant_gpu PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+endif()
 include(cmake/TestRuntime.cmake)
