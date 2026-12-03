@@ -102,7 +102,7 @@ Result<uint64_t> traffic_bytes(const DispatchGraph& graph, uint32_t index, uint6
       const uint64_t entries = writes_only ? m : t.sliding[size_t(block)] ? std::min<uint64_t>(history, t.window) : history;
       return std::optional<uint64_t>{entries * t.kv_values[size_t(block)] * sizeof(float)};
     }
-    const bool ring = (d.shader == "fused_qkv_post" && (b == 4 || b == 5)) ||
+    const bool ring = ((d.shader == "fused_qkv_post" || d.shader == "fused_qkv_post_decode") && (b == 4 || b == 5)) ||
         ((d.shader == "fused_attention_boundary" || d.shader == "fused_attention_boundary_prefill") && b == 13) ||
         ((d.shader == "inkling_moe_down_decode" || d.shader == "inkling_moe_down_output" || d.shader == "inkling_moe_down_output_virtual16") && b == 12) ||
         (d.shader == "fused_moe_output" && b == 4);

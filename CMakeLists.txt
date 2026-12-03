@@ -199,7 +199,7 @@ if(GLSLC)
                           inkling_router_bf16 inkling_route_top8 inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
                           inkling_moe_gate_decode inkling_moe_down_decode packed_nvfp4_test inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
-                          fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm loop_gate_decode
+                          fused_depth fused_qkv_post fused_qkv_post_decode fused_gqa_output fused_moe_output fused_loop_norm loop_gate_decode
                           fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj fused_attention_proj_decode loop_down_qkv
                           inkling_moe_down_output embedding_norm embedding_norm_bf16 lm_head_bf16 fused_gqa_decode
                           fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair

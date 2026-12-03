@@ -17,7 +17,8 @@ std::vector<float> signal(size_t n, float phase) {
 void check(const Buffer& a, const Buffer& b, size_t n, bool exact = false) {
   for (size_t i = 0; i < n; ++i) {
     const float x = a.data<float>()[i], y = b.data<float>()[i];
-    if (!std::isfinite(x) || !std::isfinite(y) || (exact ? x != y : std::abs(x-y) > 3e-6f))
+    if (!std::isfinite(x) || !std::isfinite(y) ||
+        (exact ? std::bit_cast<uint32_t>(x)!=std::bit_cast<uint32_t>(y) : std::abs(x-y) > 3e-6f))
       test_require(false, "fused QKV mismatch at " + std::to_string(i));
   }
 }
@@ -62,10 +63,13 @@ std::vector<float> cpu_output(const ModelConfig& c, uint32_t kind, uint32_t coun
   }
   return result;
 }
-void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, uint32_t dim) {
+void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, uint32_t dim,
+              uint32_t decode_heads = 0) {
   auto file = model_runner_test::open_fixture();
   auto c = test_value(ModelConfig::create(file));
-  c.attention[0] = {6,2,dim,!dynamic};
+  const uint32_t heads=decode_heads ? decode_heads : 6u;
+  c.attention[0] = {heads,heads/3,dim,!dynamic};
+  if (decode_heads) c.relative = 16;
   const auto a = c.attention[0];
   const uint32_t qw = a.heads*dim, kw = a.kv_heads*dim, rw = a.heads*c.relative;
   const uint32_t frames = c.taps-1 + INKLING_EXPERT_PREFILL_BATCH;
@@ -106,19 +110,32 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
   test_ok(old_batch.prepare()); test_ok(fused_batch.prepare());
   test_require(!fused_batch.measurements().empty(), "Missing fused QKV measurement");
   const auto& stats=fused_batch.measurements()[0].diagnostics;
-  if (!stats.register_spill_stats || stats.subgroup_size!=16 || stats.registers>64 ||
+  const bool decode=decode_heads && ctx.xmx_anv_accumulator_layout() &&
+      ctx.subgroup_support().max_workgroup_subgroups>=INKLING_GQA_HEAD_WIDTH/8 &&
+      require_kernel_subgroup(ctx.subgroup_support(),8,true).has_value();
+  const auto& dispatches=test_value(fused_batch.recorded_graph())->dispatches;
+  test_require(dispatches.size()==1,"QKV post must use one dispatch");
+  const auto& dispatch=dispatches.front();
+  test_require(dispatch.shader==(decode?"fused_qkv_post_decode":"fused_qkv_post") &&
+      dispatch.requested_subgroup==(decode?8u:16u),"unexpected QKV post dispatch or requested subgroup");
+  if (decode) {
+    test_require(dispatch.grid[0]==heads+2*a.kv_heads+(heads+7)/8 && dispatch.specialization[4]==frames &&
+        stats.workgroup_memory_stats && stats.slm_bytes<=64 && stats.registers<=32,
+        "decode QKV head grid, ring modulus or resources changed");
+  }
+  if (!stats.register_spill_stats || stats.subgroup_size!=(decode?8u:16u) || stats.registers>64 ||
       !stats.registers || stats.spills || stats.fills)
-    test_require(false, "fused QKV requires SIMD16, <=64 GRFs and zero spills/fills");
+    test_require(false, "fused QKV exceeded its SIMD or register budget");
   std::cout << "fused QKV M=" << m << " dim=" << dim << " dynamic=" << dynamic
             << " GRFs=" << stats.registers << " spills=" << stats.spills << " fills=" << stats.fills << '\n';
   // Run a wrapped batch, then rewind inside it, exercising speculative rollback.
-  for (uint32_t pass=0; pass<4; ++pass) {
+  for (uint32_t pass=0; pass<(decode ? 6u : 4u); ++pass) {
     if (pass==1) step.data<uint32_t>()[0] += active;
     if (pass==2) {
       const uint32_t tentative_end=step.data<uint32_t>()[0]+active;
       step.data<uint32_t>()[0]=tentative_end-(active>1?active-1:1);
     }
-    if (pass==3) step.data<uint32_t>()[0] = 0;
+    if (pass>=3) step.data<uint32_t>()[0] = pass-3;
     for (uint32_t j=0; j<4; ++j)
       std::fill_n(out[j]->data<float>(),m*widths[j],-9876.5f);
     const std::array cpu{
@@ -142,6 +159,11 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
 }
 bool run_fused_qkv_tests() {
   auto ctx = test_value(VkDeviceContext::create());
+  for (bool dynamic : {false,true}) {
+    scenario(ctx,1,1,dynamic,128,24);
+    scenario(ctx,1,0,dynamic,128,24);
+    scenario(ctx,1,1,dynamic,128,6);
+  }
   for (bool dynamic : {false,true}) for (uint32_t dim : {16u,128u,256u}) {
     scenario(ctx,1,1,dynamic,dim);
     scenario(ctx,4,3,dynamic,dim);

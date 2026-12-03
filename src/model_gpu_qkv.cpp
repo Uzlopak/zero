@@ -16,20 +16,30 @@ Result<std::array<const Buffer*,4>> ModelGpu::qkv_post(
   ZERO_ASSIGN(frames,model_ring_frames(state.convolution[0],kw,c_.taps,m_));
   ZERO_ASSIGN(value_frames,model_ring_frames(state.convolution[1],kw,c_.taps,m_));
   if (frames!=value_frames) return failure("QKV history rings have different capacities");
+  const bool decode=m_==1 && a.dim==INKLING_GQA_HEAD_WIDTH && c_.relative==INKLING_QKV_POST_RELATIVE &&
+      c_.taps==INKLING_QKV_POST_TAPS && ctx_.xmx_anv_accumulator_layout() &&
+      ctx_.subgroup_support().max_workgroup_subgroups>=INKLING_GQA_HEAD_WIDTH/8 &&
+      require_kernel_subgroup(ctx_.subgroup_support(),8,true).has_value();
   std::vector<uint32_t> packed{c_.taps,uint32_t(k_dynamic!=nullptr),uint32_t(v_dynamic!=nullptr),
     uint32_t(!a.sliding),std::bit_cast<uint32_t>(c_.epsilon),
     std::bit_cast<uint32_t>(c_.qk_clip),std::bit_cast<uint32_t>(c_.rel_clip),frames};
-  auto append=[&](ModelMatrix matrix, uint32_t rows, uint32_t columns) -> Status {
-    if (matrix.type!=GgufType::F32 || !matrix.payload || matrix.k!=columns || matrix.n!=rows ||
+  auto append=[&](ModelMatrix matrix, uint32_t rows, uint32_t columns, bool transpose=false) -> Status {
+    if (matrix.type!=GgufType::F32 || !matrix.payload || !matrix.payload->mapped() || matrix.k!=columns || matrix.n!=rows ||
         matrix.payload->size()<size_t(rows)*columns*sizeof(float))
       return failure("invalid fused QKV static matrix");
     const auto* data=matrix.payload->data<float>();
-    for (size_t i=0; i<size_t(rows)*columns; ++i) packed.push_back(std::bit_cast<uint32_t>(data[i]));
+    if (transpose) {
+      for (uint32_t tap=0;tap<columns;++tap)
+        for (uint32_t channel=0;channel<rows;++channel)
+          packed.push_back(std::bit_cast<uint32_t>(data[size_t(channel)*columns+tap]));
+    } else {
+      for (size_t i=0; i<size_t(rows)*columns; ++i) packed.push_back(std::bit_cast<uint32_t>(data[i]));
+    }
     return {};
   };
   // Pack immutable host-visible matrices once when recording. Projected dynamic
   // taps remain separate GPU buffers and are never read back by the host.
-  ZERO_CHECK(append(k_taps,kw,c_.taps)); ZERO_CHECK(append(v_taps,kw,c_.taps));
+  ZERO_CHECK(append(k_taps,kw,c_.taps,decode)); ZERO_CHECK(append(v_taps,kw,c_.taps,decode));
   ZERO_CHECK(append(q_clip,a.heads,a.dim)); ZERO_CHECK(append(relative_clip,a.heads,c_.relative));
   ZERO_ASSIGN(uploaded_buffer_1, kernel_upload<uint32_t>(ctx_,packed));
   storage_.push_back(std::move(uploaded_buffer_1));
@@ -39,10 +49,12 @@ Result<std::array<const Buffer*,4>> ModelGpu::qkv_post(
   ZERO_ASSIGN(v_out, allocate(size_t(m_)*kw));
   ZERO_ASSIGN(r_out, allocate(size_t(m_)*rw));
   const std::array out{q_out,k_out,v_out,r_out};
-  // The five specialization fields use src/specialization_ids.hpp through
-  // vk_pipeline.cpp; stream flags and tap count are in the packed SSBO header.
-  ZERO_CHECK(batch_.add("qkv_post","fused_qkv_post",{m_,a.dim,a.heads,a.kv_heads,c_.relative},
-    {2*a.heads+2*a.kv_heads,1,1},
+  // vk_pipeline.cpp shares the IDs from specialization_ids.hpp. Decode uses
+  // the fixed relative width and specializes the actual ring modulus instead.
+  constexpr uint32_t relative_per_group=INKLING_GQA_HEAD_WIDTH/INKLING_QKV_POST_RELATIVE;
+  const uint32_t relative_groups=decode ? (a.heads+relative_per_group-1)/relative_per_group : a.heads;
+  ZERO_CHECK(batch_.add("qkv_post",decode?"fused_qkv_post_decode":"fused_qkv_post",
+    {m_,a.dim,a.heads,a.kv_heads,decode?frames:c_.relative},{a.heads+2*a.kv_heads+relative_groups,1,1},
     {{0,q},{1,k},{2,v},{3,relative},{4,state.convolution[0],true},{5,state.convolution[1],true},
      {6,*out[0],true},{7,*out[1],true},{8,*out[2],true},{9,*out[3],true},{10,step_},
      {11,k_dynamic?*k_dynamic:k},{12,v_dynamic?*v_dynamic:v},{13,params}}));

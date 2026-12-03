@@ -83,6 +83,8 @@ void test_traffic() {
   check(bytes(2) == 2 * 4 * 32 * 4 && bytes(3) == 2 * 10 * 32 * 4, "KV window and global history");
   check(bytes(4) == 2 * 1 * 32 * 4, "merge writes one new position");
   check(bytes(5) == 4 * 128, "live ShortConv frames");
+  graph.dispatches[5].shader = "fused_qkv_post_decode";
+  check(bytes(5) == 4 * 128, "decode QKV counts only live ShortConv frames");
   check(bytes(6, 800) == 800 + 256, "selected expert weights replace the banks");
   // Batched XMX: Gate/Up loads shared experts on XMX and one per direct row;
   // Down loads every selected expert, and its idle row fallback nothing.
