@@ -43,6 +43,13 @@ void main() {
     uint row = previous != 0u ? greedy_ids[previous-1u]
                              : step_words[1u+token/4u][token&3u];
     if (row >= N) return;
+    // FORMAT=1 is the checked raw embedding API. All ID guards above remain
+    // uniform, and every lane returns before the RMS workgroup barrier.
+    if (FORMAT == 1u) {
+        [[dont_unroll]] for(uint channel=lane;channel<K;channel+=128u)
+            y[token*K+channel]=embedding_value(row,channel);
+        return;
+    }
     float sum = 0.0;
     [[dont_unroll]] for (uint channel = lane; channel < K; channel += 128u) {
         float v = embedding_value(row,channel);

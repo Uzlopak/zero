@@ -127,10 +127,13 @@ Status SafeTensorsFile::parse() {
   }
   std::vector<std::span<const uint8_t>> ranges;
   for (const auto& tensor : tensors_) ranges.push_back(tensor.bytes);
-  std::ranges::sort(ranges, {}, [](auto range) { return range.data(); });
-  for (size_t i = 1; i < ranges.size(); ++i)
-    if (ranges[i].data() < ranges[i - 1].data() + ranges[i - 1].size())
-      return invalid("tensor data ranges overlap");
+  std::ranges::sort(ranges, {}, [](auto range) { return std::pair{range.data(), range.size()}; });
+  auto* cursor = data.data();
+  for (const auto range : ranges) {
+    if (range.data() != cursor) return invalid("tensor data ranges overlap or leave a gap");
+    cursor += range.size();
+  }
+  if (cursor != data.data() + data.size()) return invalid("unclaimed tensor data");
   std::ranges::sort(tensors_, {}, &SafeTensor::name);
   // JSON parsers keep repeated keys; a header may name each tensor once.
   if (std::ranges::adjacent_find(tensors_, {}, &SafeTensor::name) != tensors_.end())

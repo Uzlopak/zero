@@ -19,8 +19,8 @@ void main() {
         const uint qword = input_nvfp4.v[base + 1u + group * 2u + (qbyte >> 2u)];
         float low, high;
         nvfp4_decode_pair(qword, exponent, qbyte, low, high);
-        const uint index = block * 64u + group * 16u + 2u * lane;
+        const uint index = block * 64u + group * 16u + lane;
         output_values.v[index] = low;
-        output_values.v[index+1u] = high;
+        output_values.v[index+8u] = high;
     }
 }

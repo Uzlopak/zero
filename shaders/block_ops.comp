@@ -109,7 +109,7 @@ void main() {
         if (OP == 3u) y[i] = p[3] * tanh(x[i] / p[3]);
         if (OP == 6u) y[i] = x[i] + operand[i];
         if (OP == 7u) y[i] = x[(AUX - 1u) * WIDTH + column];
-        if (OP == 10u) y[i] = x[(step.y - 1u) * WIDTH + column];
+        if (OP == 10u && step.y >= 1u && step.y <= ROWS) y[i] = x[(step.y - 1u) * WIDTH + column];
         if (OP == 11u) y[i] = x[(row * USE_WEIGHT + AUX - 1u) * WIDTH + column];
     }
 }

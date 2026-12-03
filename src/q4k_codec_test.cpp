@@ -27,7 +27,7 @@ bool q4k_codec_tests() {
   }
   if (decode_q4k(b, 256).q != decode_q4k(b, 0).q) return false;
 
-  // Exercise the zero-copy SSBO-indexed pair helper against two blocks.
+  // Compare both the scalar and zero-copy pair decoders with the CPU on two blocks.
   BlockQ4K second = b;
   second.d = 0x251eu;
   second.dmin = 0x211eu;
@@ -38,7 +38,7 @@ bool q4k_codec_tests() {
   auto pipeline = test_value(ComputePipeline::create(ctx, "build/q4k_decode_test.spv", PipelineSpec{}));
   test_require(pipeline.subgroup_size()==8,"Q4_K decoder must use SIMD8");
   auto input = test_value(Buffer::create(ctx, words.size() * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-  auto output = test_value(Buffer::create(ctx, 512 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+  auto output = test_value(Buffer::create(ctx, 1024 * sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
   std::memcpy(input.mapped(), words.data(), words.size() * sizeof(uint32_t));
   std::memset(output.mapped(), 0, output.size());
   VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 12};
@@ -79,25 +79,18 @@ bool q4k_codec_tests() {
   if (vkEndCommandBuffer(command) != VK_SUCCESS) test_require(false, "q4k test end");
   test_ok(ctx.submit_and_wait(command));
   const auto expected0 = decode_block(b), expected1 = decode_block(second);
-  float error = 0.0f;
-  for (uint32_t i = 0; i < 256; ++i) {
-    error = std::max(error, std::abs(output.data<float>()[i] - expected0[i]));
-    error = std::max(error, std::abs(output.data<float>()[256 + i] - expected1[i]));
-  }
   vkDestroyCommandPool(ctx.device(), command_pool, nullptr);
   vkDestroyDescriptorPool(ctx.device(), pool, nullptr);
-  if (error >= 1e-5f) { uint32_t worst = 0; float worst_error = 0;
-    for (uint32_t i = 0; i < 512; ++i) { float e = std::abs(output.data<float>()[i] - (i < 256 ? expected0[i] : expected1[i - 256])); if (e > worst_error) { worst_error = e; worst = i; } }
-    std::cerr << "q4k GPU helper max_abs_err=" << error << " worst=" << worst
-                               << " actual0=" << output.data<float>()[0]
-                               << " expected0=" << expected0[0]
-                               << " actual31=" << output.data<float>()[31]
-                               << " expected31=" << expected0[31]
-                               << " actual32=" << output.data<float>()[32]
-                               << " expected32=" << expected0[32]
-                               << " actual224=" << output.data<float>()[224]
-                               << " expected224=" << expected0[224] << '\n'; }
-  return error < 1e-5f;
+  for (uint32_t i=0; i<1024; ++i) {
+    const auto expected = i%512 < 256 ? expected0[i%256] : expected1[i%256];
+    const auto actual = output.data<float>()[i];
+    if (!std::isfinite(actual) || std::abs(actual-expected) >= 1e-5f) {
+      std::cerr << "Q4_K " << (i<512 ? "pair" : "scalar") << " decode index " << i%512
+                << " got " << actual << " expected " << expected << '\n';
+      return false;
+    }
+  }
+  return true;
 }
 
 bool run_q4k_codec_tests() { return q4k_codec_tests(); }

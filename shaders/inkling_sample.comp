@@ -7,8 +7,8 @@
 // These specialization IDs are shared with the host entries in vk_pipeline.cpp.
 #include "specialization_ids.hpp"
 
-// Temperature and top-p sampling over d = peak - logit, so every d >= 0 and
-// its FP32 bit pattern orders like its value. Mass is exp(-d / temperature).
+// Temperature and top-p sampling over d = (peak - logit) / temperature, so every d >= 0 and
+// its FP32 bit pattern orders like its value. Mass is exp(-d).
 // Six histogram passes narrow the bit pattern of the largest kept d, 6 bits at a
 // time: the nucleus is every d below it plus enough of the lowest IDs at it.
 // The draw then walks that set in ID order. All sums use a fixed order.
@@ -41,8 +41,8 @@ layout(std430, binding = 1) buffer State {
 layout(std430, binding = 2) buffer Partials { float partial[]; };
 // Mirrors SampleParams in model_sampler.hpp, one entry per row.
 struct SampleParams {
-    float inverse_temperature, top_p, draw;
-    uint reserved;
+    float inverse_fraction, top_p, draw;
+    int inverse_exponent;
 };
 layout(std430, binding = 3) readonly buffer Params { SampleParams params[]; };
 layout(std430, binding = 4) writeonly buffer Result { int result[]; };
@@ -55,10 +55,27 @@ shared uint group_ties[16];
 shared uint distances[MODE == PICK ? CHUNK : 1u];
 
 uint distance_bits(uint id) {
-    // A masked logit (-Inf) gives d = +Inf, which no pass counts.
-    return floatBitsToUint(state.peak - logits[ROW * STRIDE + id]);
+    float score = logits[ROW * STRIDE + id];
+    if (isinf(score)) return INF_BITS;
+    if (score == state.peak) return 0u; // Both signs of zero share the peak's key.
+    precise float diff;
+    int shift = params[ROW].inverse_exponent;
+    if (score < 0.0 && state.peak > 0.0 && max(state.peak, -score) >= 1.7e38) {
+        diff = state.peak * 0.5 - score * 0.5;
+        ++shift;
+    } else {
+        diff = state.peak - score;
+    }
+    int exponent;
+    float fraction = frexp(diff, exponent) * params[ROW].inverse_fraction;
+    exponent += shift;
+    // At exponent > 10 the mass rounds to zero. At the opposite extreme
+    // the scaled distance itself rounds to zero in FP32.
+    if (exponent > 10) return INF_BITS;
+    if (exponent < -149) return 0u;
+    return floatBitsToUint(ldexp(fraction, exponent));
 }
-float mass(uint bits) { return exp(-uintBitsToFloat(bits) * params[ROW].inverse_temperature); }
+float mass(uint bits) { return exp(-uintBitsToFloat(bits)); }
 bool keep_all() { return params[ROW].top_p >= 1.0; }
 
 void initialize() {

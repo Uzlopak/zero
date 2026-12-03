@@ -129,6 +129,12 @@ void check_rollout() {
 }
 
 bool run_mtp_reference_tests() {
+  auto incomplete = tiny_weights({0});
+  incomplete.layers[0].q.clear();
+  test_require(!MtpReference::create(std::move(incomplete), kPositions), "accepted missing draft Q weights");
+  auto short_head = tiny_weights({0});
+  short_head.rnn.pop_back();
+  test_require(!MtpReference::create(std::move(short_head), kPositions), "accepted truncated Markov weights");
   check_context_rules();
   check_fusion_weights();
   check_rollout();

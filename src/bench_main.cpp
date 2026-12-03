@@ -1,3 +1,4 @@
+#include "moe_dispatch_status.hpp"
 #include "model_chat.hpp"
 #include "mtp_bench.hpp"
 #include "model_hotspots.hpp"
@@ -9,6 +10,7 @@
 #include "moe_reference.hpp"
 #include "nvfp4_gpu.hpp"
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 #include <iomanip>
 #include <iostream>
@@ -89,7 +91,11 @@ struct Runner {
   Result<double> run(uint32_t grid) {
     VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ai.commandPool=pool;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ai.commandBufferCount=1;VkCommandBuffer c{};ZERO_CHECK(vk_check(vkAllocateCommandBuffers(ctx.device(),&ai,&c), "command buffer"));
     std::memset(state.mapped(),0,state.size()); ZERO_CHECK(evict_cache(ctx,eviction)); VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; ZERO_CHECK(vk_check(vkBeginCommandBuffer(c,&bi), "begin"));
-    vkCmdResetQueryPool(c,queries,0,2); vkCmdBindPipeline(c,VK_PIPELINE_BIND_POINT_COMPUTE,pipe.pipeline());vkCmdBindDescriptorSets(c,VK_PIPELINE_BIND_POINT_COMPUTE,pipe.layout(),0,1,&set,0,nullptr);vkCmdWriteTimestamp(c,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,queries,0);ZERO_CHECK(pipe.dispatch(c,grid));vkCmdWriteTimestamp(c,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,queries,1);ZERO_CHECK(vk_check(vkEndCommandBuffer(c), "end"));ZERO_CHECK(ctx.submit_and_wait(c));
+    vkCmdResetQueryPool(c,queries,0,2); vkCmdBindPipeline(c,VK_PIPELINE_BIND_POINT_COMPUTE,pipe.pipeline());vkCmdBindDescriptorSets(c,VK_PIPELINE_BIND_POINT_COMPUTE,pipe.layout(),0,1,&set,0,nullptr);vkCmdWriteTimestamp(c,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,queries,0);ZERO_CHECK(pipe.dispatch(c,grid));vkCmdWriteTimestamp(c,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,queries,1);
+    publish_moe_readback(c);
+    ZERO_CHECK(vk_check(vkEndCommandBuffer(c), "end"));ZERO_CHECK(ctx.submit_and_wait(c));
+    ZERO_CHECK(check_scalar_completion(std::span<const uint32_t,4>(state.data<uint32_t>(),4),grid,
+        uint64_t(m)*8*768,uint64_t(m)*2048));
     uint64_t ts[2]{};ZERO_CHECK(vk_check(vkGetQueryPoolResults(ctx.device(),queries,0,2,sizeof(ts),ts,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT), "timestamp"));return double(ts[1]-ts[0])*ctx.properties().limits.timestampPeriod/1.0e6;
   }
 };
@@ -99,38 +105,48 @@ Result<int> active(uint32_t m){
   ZERO_ASSIGN(runner, Runner::create(m));
   auto& r = *runner;
   ZERO_ASSIGN(diag, r.pipe.diagnostics());std::cout<<"pipeline subgroup="<<diag.subgroup_size<<" registers="<<diag.registers<<" spills="<<diag.spills<<" fills="<<diag.fills<<" slm_bytes="<<diag.slm_bytes<<" stats_available="<<diag.available<<"\n";for(int i=0;i<2;++i) ZERO_CHECK(r.run(2));
-  for(int i=0;i<5;++i) ZERO_CHECK(r.run(24));
+  constexpr uint32_t grid=24;
+  for(int i=0;i<5;++i) ZERO_CHECK(r.run(grid));
   std::vector<double> t;
   for(int i=0;i<30;++i) {
-    ZERO_ASSIGN(elapsed, r.run(24));
+    ZERO_ASSIGN(elapsed, r.run(grid));
     t.push_back(elapsed);
   }
-  const double med=pct(t,.5);const double p95=pct(t,.95);const double unique=8*2654208.0/med/1e6;const double effective=m*8*2654208.0/med/1e6;
-  std::cout<<std::fixed<<std::setprecision(6)<<"M="<<m<<" grid_workgroups=24 producer_tasks="<<(m*8*12)<<" down_tasks="<<(m*128)<<" U=32 min_ms="<<pct(t,0)<<" median_ms="<<med<<" p95_ms="<<p95<<"\n";
+  std::bitset<128> selected;
+  for (const auto expert : std::span(r.routing.data<uint32_t>(),size_t(m)*8)) {
+    if (expert>=selected.size()) return failure("scalar benchmark returned an invalid expert",ErrorCode::validation);
+    selected.set(expert);
+  }
+  const double med=pct(t,.5), p95=pct(t,.95);
+  const double bytes_per_expert=double(r.gate.size()+r.up.size()+r.down.size())/128;
+  const double unique=double(selected.count())*bytes_per_expert/med/1e6;
+  const double effective=m*8*bytes_per_expert/med/1e6;
+  std::cout<<std::fixed<<std::setprecision(6)<<"M="<<m<<" grid_workgroups="<<grid<<" producer_tasks="<<(m*8*768)<<" down_tasks="<<(m*2048)<<" U="<<selected.count()<<" min_ms="<<pct(t,0)<<" median_ms="<<med<<" p95_ms="<<p95<<"\n";
   std::cout<<"modeled_unique_expert_GBps="<<unique<<" effective_token_expert_GBps="<<effective<<" peak_share_percent="<<effective/89.6*100.0<<"\n";
   std::cout<<"projected_48_layer_ms="<<med*48<<" projected_tokens_per_sec="<<(1000.0/(med*48))<<"\n";return med<.65?0:1;
 }
 Result<int> run_impl(int argc, char** argv) {
-    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
-          return std::string_view(arg) == "--dump-mermaid";
-        }))
-      return zero::run_model_graph_cli(argc, argv);
-    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
-          return std::string_view(arg) == "--profile-hotspots";
-        }))
-      return zero::run_model_hotspots_cli(argc, argv);
-    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
-          return std::string_view(arg) == "--bench-mtp";
-        }))
-      return zero::run_mtp_bench_cli(argc, argv);
-    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
-          return std::string_view(arg) == "--chat";
-        }))
-      return zero::run_model_chat_cli(argc, argv);
-    if (std::any_of(argv + 1, argv + argc, [](const char* arg) {
-          return std::string_view(arg) == "--prompt";
-        }))
+    constexpr std::string_view modes[]{"--dump-mermaid", "--profile-hotspots", "--bench-mtp", "--chat", "--prompt"};
+    constexpr std::string_view value_options[]{
+      "--gguf", "--system", "--chat-request", "--jinja-dir", "--temp", "--top-p", "--seed", "--max-tokens",
+      "--draft-tokens", "--mtp", "--mtp-drafts", "--prefill-batch", "--prompt", "--prompt-file", "--steps",
+      "--rounds", "--layer", "--batch", "--grid-workgroups", "--dump-mermaid", "--mermaid-profile",
+      "--mermaid-samples", "--mermaid-warmup", "--mermaid-hot-blocks", "--mermaid-fusion-grf-limit",
+      "--mermaid-hot-pct", "--mermaid-warm-pct", "--mermaid-block-hot-pct", "--mermaid-block-warm-pct"
+    };
+    auto selected = std::end(modes);
+    for (int i = 1; i < argc; ++i) {
+      const std::string_view flag = argv[i];
+      selected = std::min(selected, std::ranges::find(modes, flag));
+      if (std::ranges::contains(value_options, flag) && i + 1 < argc) ++i;
+    }
+    if (selected != std::end(modes)) {
+      if (*selected == "--dump-mermaid") return zero::run_model_graph_cli(argc, argv);
+      if (*selected == "--profile-hotspots") return zero::run_model_hotspots_cli(argc, argv);
+      if (*selected == "--bench-mtp") return zero::run_mtp_bench_cli(argc, argv);
+      if (*selected == "--chat") return zero::run_model_chat_cli(argc, argv);
       return zero::run_model_cli(argc, argv);
+    }
     const std::string mode = argc > 1 ? argv[1] : "--bench-active";
     if (mode == "--bench-non-moe") {
       if ((argc != 4 && argc != 6) || std::string_view(argv[2]) != "--gguf" ||

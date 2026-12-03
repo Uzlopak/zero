@@ -149,6 +149,14 @@ bool run_gpu_sampler_tests() {
        std::array{double(-masked), 0.9, 0.5}, std::array{0.7, 0.0, 0.5}, std::array{0.7, 1.5, 0.5},
        std::array{0.7, 0.9, 1.0}, std::array{0.7, 0.9, -0.1}})
     test_require(!sample_params(temperature, top_p, uniform), "invalid sampling settings accepted");
+  for (const auto& [pair, temperature] : {
+           std::pair{std::array{-0.f, +0.f}, 1.0},
+           std::pair{std::array{3e38f, -3e38f}, 1e40},
+           std::pair{std::array{2e-36f, 1e-36f}, 1e-36}}) {
+    auto h = Harness::create(ctx, pair);
+    check_distribution(h, pair, temperature, 1.0);
+    check_distribution(h, pair, temperature, 0.9);
+  }
   uint32_t registers = 0;
   for (uint32_t vocab : {1u, 29u, 4096u, 4097u, 10000u, 200058u}) {
     const auto logits = scores(vocab, vocab);

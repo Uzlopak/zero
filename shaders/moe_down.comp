@@ -1,155 +1,74 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-#extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_cooperative_matrix : require
 #extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
 #extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_EXT_shader_atomic_float : require
 #extension GL_EXT_control_flow_attributes : require
-
-// Share specialization IDs and phase values with the host.
 #include "specialization_ids.hpp"
-#include "nvfp4_xmx_fp16.glsl"
+#include "nvfp4_dequant.glsl"
 
-layout(local_size_x = 64) in;
+layout(local_size_x = 32) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(constant_id = SPEC_ID_PHASE) const uint PHASE = MOE_PHASE_DOWN;
-
-layout(std430, binding = 5) readonly buffer DownWeights { uvec2 down[]; };
-layout(std430, binding = 6) readonly buffer SwiGluHandoff { f16vec2 handoff[]; };
+layout(std430, binding = 5) readonly buffer Down { uvec2 pairs[]; };
+layout(std430, binding = 6) readonly buffer SwiGluHandoff { uint handoff[]; };
 layout(std430, binding = 7) buffer Output { float y[]; };
-layout(std430, binding = 8) readonly buffer DownHeaders { uint down_headers[]; };
+layout(std430, binding = 8) readonly buffer Headers { uint headers[]; };
 layout(std430, binding = 9) readonly buffer RoutingScratch { uint route[]; };
-layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
 layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
 
-const uint TOP_K = 8u;
-const uint ROUTES = BATCH_M * TOP_K;
+const uint ROUTES = BATCH_M * 8u;
 const uint CAPACITY = EXPERTS < ROUTES ? EXPERTS : ROUTES;
-const uint ACTIVE_COUNT = 2u * ROUTES;
-const uint ACTIVE_EXPERTS = ACTIVE_COUNT + 1u;
-const uint TOKEN_SLOT_MASKS = ACTIVE_EXPERTS + CAPACITY;
-const uint BLOCKS = INTERMEDIATE / 64u;
-const uint HANDOFF_PAIRS = INTERMEDIATE / 2u;
-// Each K64 block contains four scale pairs and four groups of eight payload pairs.
-const uint WEIGHT_PAIRS_PER_BLOCK = 36u;
-const uint WEIGHT_PAIRS_PER_TILE = BLOCKS * WEIGHT_PAIRS_PER_BLOCK;
-
+const uint IDS = 2u * ROUTES + 1u, MASKS = IDS + CAPACITY;
 #define MatA coopmat<float16_t, gl_ScopeSubgroup, 8, 16, gl_MatrixUseA>
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
+#include "nvfp4_xmx_fp16.glsl"
 
-MatA load_activation(uint pair, uint token) {
-    // ANV's A fragment uses lane & 7 for channel / 2 and lane / 8 for
-    // the token parity. The GateUp-to-Down barrier publishes SwiGluHandoff.
-    // A padded token row can reuse the last valid activation because the
-    // rows are independent and the route mask suppresses its output.
+MatA load_activation(uint active_index, uint panel) {
     MatA a = MatA(float16_t(0.0));
-    f16vec2 x0 = handoff[pair + (BATCH_M == 1u ? 0u : token) * HANDOFF_PAIRS];
-    a[0] = x0.x;
-    a[1] = x0.y;
-    if (BATCH_M > 2u) {
-        uint token2 = BATCH_M == 3u ? 2u : token + 2u;
-        f16vec2 x2 = handoff[pair + token2 * HANDOFF_PAIRS];
-        a[2] = x2.x;
-        a[3] = x2.y;
-    }
-    if (BATCH_M > 4u) {
-        f16vec2 x4 = handoff[pair + (token + 4u) * HANDOFF_PAIRS];
-        a[4] = x4.x;
-        a[5] = x4.y;
-    }
-    if (BATCH_M > 6u) {
-        f16vec2 x6 = handoff[pair + (token + 6u) * HANDOFF_PAIRS];
-        a[6] = x6.x;
-        a[7] = x6.y;
+    for (uint token = 0u; token < BATCH_M; ++token) {
+        // channel/2 is the packed word index; channel&1 selects its half.
+        // Physical SIMD8 lane l reads word l; all eight loads are contiguous.
+        uint word = (active_index * BATCH_M + token) * (INTERMEDIATE / 2u);
+        vec2 x = unpackHalf2x16(handoff[word + panel * 8u + gl_SubgroupInvocationID]);
+        a[2u * token] = float16_t(x.x);
+        a[2u * token + 1u] = float16_t(x.y);
     }
     return a;
 }
 
-void accumulate_group(inout vec4 sum, MatA a, uvec2 weights, uint exponent, uint lane_half) {
-    // Each pair of ANV SIMD16 lanes shares one B column. The lane halves
-    // select alternating bytes, each carrying two consecutive FP4 values.
-    weights >>= lane_half * 8u;
-    MatB b;
-    f16vec4 w0 = unpack_fp4_word(weights.x);
-    f16vec4 w1 = unpack_fp4_word(weights.y);
-    b[0] = w0.x; b[1] = w0.y; b[2] = w0.z; b[3] = w0.w;
-    b[4] = w1.x; b[5] = w1.y; b[6] = w1.z; b[7] = w1.w;
-    Acc product = coopMatMulAdd(a, b, Acc(0.0));
-    // A K16 product shares one E8M0 exponent. Scaling it in FP32 also
-    // preserves weights whose magnitudes fall outside the binary16 range.
-    float scale = uintBitsToFloat(exponent == 0u ? 0x00400000u : exponent << 23u);
-    sum.xy = fma(vec2(product[0], product[1]), vec2(scale), sum.xy);
-    if (BATCH_M > 6u)
-        sum.zw = fma(vec2(product[2], product[3]), vec2(scale), sum.zw);
-    else if (BATCH_M > 4u)
-        sum.z = fma(product[2], scale, sum.z);
-}
-
-void add_output(uint row, uint token, uint slot, float dot, float expert_scale) {
-    if (slot != 0u) {
-        float probability = uintBitsToFloat(route[ROUTES + token * TOP_K + slot - 1u]);
-        uint index = token * HIDDEN_DIM + row;
-        float weighted_scale = probability * expert_scale;
-        atomicAdd(y[index], dot * weighted_scale);
-    }
-}
-
 void main() {
     uint active_index = gl_WorkGroupID.y;
-    if (PHASE != MOE_PHASE_DOWN || active_index >= route[ACTIVE_COUNT]) return;
-
-    // Each of the two z workgroups covers the same 32 rows for a
-    // disjoint K half. Its four SIMD16 subgroups own eight rows each.
-    uint tile_in_group = gl_SubgroupID;
-    uint k_partition = gl_WorkGroupID.z; // The host launches MOE_PHASE_DOWN_K_SPLITS groups in Z.
-    uint expert = route[ACTIVE_EXPERTS + active_index];
-    uint lane = gl_SubgroupInvocationID;
-    uint token = lane >> 3u, column = lane & 7u;
-    uint tile = expert * (HIDDEN_DIM / 8u)
-              + gl_WorkGroupID.x * (MOE_PHASE_ROWS_PER_WORKGROUP / 8u) + tile_in_group;
-    uint pair = active_index * BATCH_M * HANDOFF_PAIRS + column;
-    vec4 sum = vec4(0.0);
-    const uint GROUPS_PER_PARTITION = INTERMEDIATE / (16u * MOE_PHASE_DOWN_K_SPLITS);
-    // A split may start halfway into a K64 block. Such shapes use
-    // two K16 panels per header load. Larger batches use pairs to limit pressure.
-    const uint PANEL_BATCH = BATCH_M > 4u ? 2u
-                          : (GROUPS_PER_PARTITION % 4u == 0u ? 4u : 2u);
-    uint k_begin = k_partition * GROUPS_PER_PARTITION;
-    uint k_end = k_begin + GROUPS_PER_PARTITION;
-    [[dont_unroll]] for (uint k = k_begin; k < k_end; k += PANEL_BATCH) {
-        uint first_group = k & 3u;
-        uint tile_block = tile * BLOCKS + k / 4u;
-        // The two SSBOs use the same tile/block order. A header has
-        // eight exponent words and a payload block has 32 FP4 pairs.
-        uint exponents = down_headers[tile_block * 8u + column] >> (8u * first_group);
-        uint payload = tile_block * 32u + 8u * first_group + column;
-        [[unroll]] for (uint panel = 0u; panel < PANEL_BATCH; ++panel) {
-            uvec2 weights = down[payload + 8u * panel];
-            MatA a = load_activation(pair + (k + panel) * 8u, token);
-            uint exponent = (exponents >> (8u * panel)) & 255u;
-            accumulate_group(sum, a, weights, exponent, token);
+    if (PHASE != MOE_PHASE_DOWN || active_index >= route[2u * ROUTES]) return;
+    uint lane = gl_SubgroupInvocationID, expert = route[IDS + active_index];
+    // Four physical SIMD8 subgroups cover 32 columns. Z partitions K only.
+    uint tile = expert * (HIDDEN_DIM / 8u) + gl_WorkGroupID.x * 4u + gl_SubgroupID;
+    uint count = INTERMEDIATE / (16u * MOE_PHASE_DOWN_K_SPLITS);
+    uint begin = gl_WorkGroupID.z * count;
+    float sums[8];
+    for (uint token = 0u; token < 8u; ++token) sums[token] = 0.0;
+    [[dont_unroll]] for (uint panel = begin; panel < begin + count; ++panel) {
+        uint record = tile * (INTERMEDIATE / 64u) + panel / 4u, group = panel & 3u;
+        MatB b = nvfp4_k16_fragment(pairs[record * 32u + group * 8u + lane]);
+        MatA a = load_activation(active_index, panel);
+        Acc product = coopMatMulAdd(a, b, Acc(0.0));
+        float scale = nvfp4_scale((headers[record * 8u + lane] >> (group * 8u)) & 255u);
+        for (uint token = 0u; token < BATCH_M; ++token)
+            sums[token] = fma(product[token], scale, sums[token]);
+    }
+    uint row = gl_WorkGroupID.x * 32u + gl_SubgroupID * 8u + lane;
+    for (uint token = 0u; token < BATCH_M; ++token) {
+        uint slot = (route[MASKS + active_index] >> (4u * token)) & 15u;
+        if (slot != 0u) {
+            float probability = uintBitsToFloat(route[ROUTES + token * 8u + slot - 1u]);
+            atomicAdd(y[token * HIDDEN_DIM + row], sums[token] * down_scale[expert] * probability);
         }
     }
-
-    // For this output column, accumulator component i belongs to
-    // token lane / 8 + 2*i.
-    uint row = gl_WorkGroupID.x * MOE_PHASE_ROWS_PER_WORKGROUP + tile_in_group * 8u + column;
-    uint slots = route[TOKEN_SLOT_MASKS + active_index] >> (4u * token);
-    uint slot0 = slots & 15u;
-    // M=1 and M=2 never consume accumulator component 1. Specializing it
-    // away also drops its activation load and loop-carried sum.
-    uint slot2 = BATCH_M > 2u ? (slots >> 8u) & 15u : 0u;
-    float scale = gate_scale[expert] * down_scale[expert];
-    add_output(row, token, slot0, sum.x, scale);
-    add_output(row, token + 2u, slot2, sum.y, scale);
-    if (BATCH_M > 4u)
-        add_output(row, token + 4u, (slots >> 16u) & 15u, sum.z, scale);
-    if (BATCH_M > 6u)
-        add_output(row, token + 6u, (slots >> 24u) & 15u, sum.w, scale);
 }

@@ -54,14 +54,13 @@ uint8_t fp4_nibble(uint32_t seed, uint32_t index) {
 
 void write_block(std::vector<uint8_t>& bytes, uint64_t offset, uint32_t seed) {
   BlockNVFP4 block{};
-  block.scales[0] = 124;
-  block.scales[1] = 124;
-  block.scales[2] = 125;
-  block.scales[3] = 124;
-  for (uint32_t i = 0; i < 64; i += 2u) {
-    const uint8_t lo = fp4_nibble(seed, i);
-    const uint8_t hi = fp4_nibble(seed, i + 1u);
-    block.qs[i / 2u] = static_cast<uint8_t>(lo | (hi << 4u));
+  block.scales[0] = 0x20;
+  block.scales[1] = 0x20;
+  block.scales[2] = 0x28;
+  block.scales[3] = 0x20;
+  for (uint32_t group=0;group<4;++group) for(uint32_t byte=0;byte<8;++byte) {
+    const uint8_t lo=fp4_nibble(seed,group*16+byte),hi=fp4_nibble(seed,group*16+byte+8);
+    block.qs[group*8+byte]=static_cast<uint8_t>(lo|(hi<<4));
   }
   std::memcpy(bytes.data() + offset, &block, sizeof(block));
 }

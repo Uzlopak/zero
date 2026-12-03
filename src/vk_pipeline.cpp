@@ -345,7 +345,7 @@ Result<PhasePipelines> PhasePipelines::create(VkDeviceContext& ctx, PipelineSpec
       !spec.hidden || spec.hidden % 64 ||
       !spec.intermediate || spec.intermediate % 64 || spec.experts < 8 || spec.experts > 128)
     return failure("unsupported phase-split NVFP4 shape");
-  ZERO_CHECK(check_subgroup_size(ctx,true));
+  ZERO_CHECK(check_subgroup_size(ctx,true,8));
   if (!ctx.synchronization2_supported())
     return failure("phase-split NVFP4 requires Vulkan synchronization2",ErrorCode::unsupported);
   const auto& limits=ctx.properties().limits;
@@ -365,11 +365,11 @@ Result<PhasePipelines> PhasePipelines::create(VkDeviceContext& ctx, PipelineSpec
   owner.layout_=layout;
   for (size_t i = 0; i < kPhases.size(); ++i) {
     ZERO_ASSIGN(code,read_spirv(kPhases[i].module));
-    ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec,kPhases[i].specialization));
+    ZERO_ASSIGN(pipeline,create_compute_pipeline(owner.device_,layout,code,spec,kPhases[i].specialization,8));
     owner.pipelines_[i]=pipeline;
   }
   ZERO_ASSIGN(code,read_spirv("build/moe_route_finalize.spv"));
-  ZERO_ASSIGN(finalize,create_compute_pipeline(owner.device_,layout,code,spec,MOE_PHASE_ROUTE));
+  ZERO_ASSIGN(finalize,create_compute_pipeline(owner.device_,layout,code,spec,MOE_PHASE_ROUTE,8));
   owner.route_finalize_=finalize;
   return owner;
 }
@@ -438,10 +438,10 @@ Result<std::array<PipelineDiagnostics, 3>> PhasePipelines::diagnostics() const {
     return failure("diagnostics require initialized phase pipelines");
   std::array<PipelineDiagnostics, 3> result{};
   for (size_t i = 0; i < result.size(); ++i) {
-    ZERO_ASSIGN(phase,query_diagnostics(device_,pipelines_[i],false));
+    ZERO_ASSIGN(phase,query_diagnostics(device_,pipelines_[i],false,8));
     result[i]=phase;
   }
-  ZERO_ASSIGN(finish,query_diagnostics(device_,route_finalize_,false));
+  ZERO_ASSIGN(finish,query_diagnostics(device_,route_finalize_,false,8));
   auto& route = result[0];
   route.available &= finish.available;
   route.register_spill_stats &= route.registers > 0 && finish.register_spill_stats &&
@@ -462,9 +462,9 @@ Status PhasePipelines::require_diagnostics(const std::array<PipelineDiagnostics,
   for (size_t i = 0; i < diagnostics.size(); ++i) {
     const auto& actual = diagnostics[i];
     const auto& phase = kPhases[i];
-    if (!actual.register_spill_stats || actual.subgroup_size != 16 || !actual.registers ||
+    if (!actual.register_spill_stats || actual.subgroup_size != 8 || !actual.registers ||
         actual.registers > phase.register_limit || actual.spills || actual.fills) {
-      return failure(std::string(phase.name) + " requires verified SIMD16, at most " +
+      return failure(std::string(phase.name) + " requires verified SIMD8, at most " +
           std::to_string(phase.register_limit) + " live registers and zero spills/fills. Compiler reported subgroup=" +
           std::to_string(actual.subgroup_size) + " registers=" + std::to_string(actual.registers) +
           " spills=" + std::to_string(actual.spills) + " fills=" + std::to_string(actual.fills) +

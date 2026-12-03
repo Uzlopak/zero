@@ -45,9 +45,27 @@ MtpReference::MtpReference(MtpWeights weights, uint32_t positions)
 Result<MtpReference> MtpReference::create(MtpWeights weights, uint32_t positions) {
   const auto c = weights.config;
   if (!positions || !c.layers || weights.layers.size() != c.layers ||
-      weights.fuse.size() != size_t(c.layers + 1) * kMtpTaps || !c.hidden || !c.head_dim ||
+      weights.fuse.size() != (size_t(c.layers) + 1) * kMtpTaps || !c.hidden || !c.head_dim ||
       c.head_dim % 2 || !c.kv_heads || c.q_heads % c.kv_heads || c.block < 2)
     return failure("invalid DSpark reference configuration");
+  const uint64_t h=c.hidden, rank=c.rank, kv=uint64_t(c.kv_heads)*c.head_dim, q=uint64_t(c.q_heads)*c.head_dim;
+  const auto matrix = [](const std::vector<float>& w, uint64_t rows, uint64_t columns) {
+    return rows && columns && rows <= SIZE_MAX / columns && w.size() == rows * columns;
+  };
+  if (weights.mask.size()!=h || weights.norm.size()!=h || weights.markov_norm.size()!=h ||
+      !matrix(weights.w1,c.vocab,rank) || !matrix(weights.rnn,3*rank,2*rank+2*h) ||
+      weights.rnn_bias.size()!=3*rank || !matrix(weights.hidden_out,h,rank) || weights.hidden_out_bias.size()!=h)
+    return failure("invalid DSpark reference head weights");
+  for (const auto& layer : weights.layers) {
+    if (layer.input_norm.size()!=h || layer.post_norm.size()!=h || layer.dflare_norm.size()!=h ||
+        layer.q_norm.size()!=c.head_dim || layer.k_norm.size()!=c.head_dim || layer.k_norm_ctx.size()!=c.head_dim ||
+        !matrix(layer.q,q,h) || !matrix(layer.o,h,q) || !matrix(layer.k,kv,h) || !matrix(layer.v,kv,h) ||
+        !matrix(layer.k_ctx,kv,h) || !matrix(layer.v_ctx,kv,h) || !matrix(layer.gate,c.intermediate,h) ||
+        !matrix(layer.up,c.intermediate,h) || !matrix(layer.down,h,c.intermediate))
+      return failure("invalid DSpark reference layer weights");
+  }
+  if (positions > UINT32_MAX - c.block || kv > SIZE_MAX / sizeof(float) / (uint64_t(positions)+c.block))
+    return failure("invalid DSpark reference cache size");
   MtpReference reference(std::move(weights), positions);
   auto& fuse = reference.fuse_;
   fuse = reference.weights_.fuse;
@@ -58,7 +76,7 @@ Result<MtpReference> MtpReference::create(MtpWeights weights, uint32_t positions
     for (float& v : part) total += v = std::exp(v - peak);
     for (float& v : part) v /= total;
   }
-  const size_t slots = size_t(positions) + c.block, kv = size_t(c.kv_heads) * c.head_dim;
+  const size_t slots = size_t(positions) + c.block;
   reference.keys_.assign(c.layers, std::vector<float>(slots * kv));
   reference.values_ = reference.keys_;
   reference.f_rnn_.assign(size_t(positions) * c.hidden, 0.0f);

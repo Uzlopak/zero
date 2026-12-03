@@ -1,10 +1,11 @@
+#include "file_read.hpp"
 #include "mtp_model.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
-#include <iterator>
+#include <limits>
 #include <optional>
 #include <simdjson.h>
 
@@ -77,7 +78,7 @@ Status MtpModel::read_config(const std::string& path) {
   const auto beside = (slash == path.npos ? std::string() : path.substr(0, slash + 1)) + "config.json";
   std::ifstream stream(beside, std::ios::binary);
   if (!stream) return {};
-  const std::string text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+  ZERO_ASSIGN(text,read_text(stream,beside));
   const simdjson::padded_string padded(text);
   simdjson::dom::parser parser;
   simdjson::dom::element root;
@@ -105,15 +106,25 @@ Status MtpModel::read_config(const std::string& path) {
     if (value && *value != expected) return invalid("config.json disagrees about " + std::string(key));
   }
   std::string_view type;
-  if (!mtp["markov_head_type"].get_string().get(type) && type != "rnn_hidden")
+  const auto head_error = mtp["markov_head_type"].get_string().get(type);
+  if (head_error != simdjson::NO_SUCH_FIELD && (head_error || type != "rnn_hidden"))
     return invalid("only the rnn_hidden Markov head is supported");
   for (const auto& [key, target] : {std::pair{"block_size", &c.block}, {"sliding_window_size", &c.window}}) {
     ZERO_ASSIGN(value, integer(key));
     if (value) *target = *value;
   }
-  double real = 0;
-  if (!mtp["rope_theta"].get_double().get(real)) c.rope_theta = real;
-  if (!mtp["rms_norm_eps"].get_double().get(real)) c.epsilon = float(real);
+  const auto optional_real = [&](std::string_view key, double fallback) -> Result<double> {
+    double value;
+    const auto error = mtp[key].get_double().get(value);
+    if (error == simdjson::NO_SUCH_FIELD) return fallback;
+    if (error || !std::isfinite(value) || value <= 0) return invalid("invalid " + std::string(key));
+    return value;
+  };
+  ZERO_ASSIGN(theta, optional_real("rope_theta", c.rope_theta));
+  ZERO_ASSIGN(epsilon, optional_real("rms_norm_eps", c.epsilon));
+  c.rope_theta = theta;
+  if (epsilon > std::numeric_limits<float>::max()) return invalid("invalid rms_norm_eps");
+  c.epsilon = float(epsilon);
   // Layer IDs may be zero, unlike the sizes above.
   const auto list = [&](std::string_view key) -> Result<std::optional<std::vector<uint32_t>>> {
     simdjson::dom::element value;

@@ -5,6 +5,8 @@
 
 namespace zero {
 class GgufFile;
+[[nodiscard]] bool valid_xmx_source(std::span<const uint8_t>, uint32_t rows, uint32_t blocks,
+                                    uint32_t experts, bool gate, bool q8);
 struct WeightRepackOptions {
   bool discard_source=true;
   // Xe userptr bindings need writable host pages even for a readonly SSBO.

@@ -5,6 +5,23 @@
 namespace zero {
 Result<const Buffer*> ModelGpu::control(const Buffer& input, const Buffer& messages, uint32_t branch,
                                   ModelMatrix down, ModelMatrix gain, ModelMatrix forget) {
+  const uint64_t hidden=c_.hidden, rank_size=c_.rank;
+  const uint64_t range=ctx_.properties().limits.maxStorageBufferRange;
+  const auto valid_buffer=[&](const Buffer* b,uint64_t bytes) {
+    return b && b->handle() && b->size()>=bytes && b->size()<=range;
+  };
+  if (!m_ || !hidden || hidden%4 || !rank_size || branch>=4 ||
+      hidden*rank_size>range/sizeof(float) || hidden>range/(uint64_t(m_)*4*sizeof(float)))
+    return failure("invalid loop control dimensions or storage range");
+  const auto valid_gate=[&](ModelMatrix w) {
+    return w.type==GgufType::F32 && w.k==rank_size && w.n==hidden &&
+        valid_buffer(w.payload,hidden*rank_size*sizeof(float));
+  };
+  // Reject both gates before recording the rank producer or allocating outputs.
+  if (!valid_gate(gain) || !valid_gate(forget) ||
+      !valid_buffer(&input,uint64_t(m_)*hidden*sizeof(float)) ||
+      !valid_buffer(&messages,uint64_t(m_)*4*hidden*sizeof(float)))
+    return failure("invalid loop control input, messages, gain or forget matrix");
   ZERO_ASSIGN(rank_buffer, allocate(size_t(m_)*c_.rank));
   const auto& rank = *rank_buffer;
   ZERO_CHECK(record_loop_down(input,messages,branch,down,rank,false));

@@ -1,3 +1,4 @@
+#include "file_read.hpp"
 #include "model_chat.hpp"
 
 #include "gguf.hpp"
@@ -118,12 +119,7 @@ Result<std::string> read_request(const std::string& path) {
     if (!file) return failure("cannot open chat request: " + path, ErrorCode::io);
   }
   std::istream& in = path == "-" ? std::cin : static_cast<std::istream&>(file);
-  std::string json;
-  char block[8192];
-  while (in.read(block, sizeof(block)) || in.gcount())
-    json.append(block, static_cast<size_t>(in.gcount()));
-  if (in.bad() || !in.eof()) return failure("reading chat request failed", ErrorCode::io);
-  return json;
+  return read_text(in, "chat request");
 }
 
 Status chat(const ChatOptions& options) {

@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <sstream>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -24,6 +25,16 @@ ssize_t partial(int,void* output,size_t size,off_t offset) {
 }
 int main() {
   using namespace zero;
+  for (const size_t length : {0u, 8192u, 16385u}) {
+    std::string bytes(length,'x');
+    if (length) bytes[length/2]='\0';
+    std::istringstream input(bytes);
+    test_require(test_value(read_text(input,"fixture"))==bytes,"text read changed the file contents");
+  }
+  std::istringstream broken;
+  broken.setstate(std::ios::badbit);
+  const auto error=read_text(broken,"fixture");
+  test_require(!error && error.error().code==ErrorCode::io,"failed text read returned data");
   std::array<uint8_t,19> out{};
   interruptions=2; test_ok(pread_exact(7,0,out,partial));
   for (size_t i=0;i<out.size();++i) test_require(out[i]==i,"partial pread/EINTR changed bytes");

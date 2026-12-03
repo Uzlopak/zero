@@ -38,7 +38,7 @@ Result<SpeculativeRound> speculate(ModelRunner& runner, uint32_t pending, uint32
                            size_t vocab, std::optional<double> top_p, std::mt19937_64& rng) {
   using namespace model_cli_detail;
   if (draft_tokens >= INKLING_PREFILL_BATCH) return failure("Too many speculative candidates");
-  if (vocab > runner.logits_stride()) return failure("Vocabulary exceeds the LM head");
+  if (!vocab || vocab > runner.vocabulary_size() || vocab > runner.logits_stride()) return failure("Vocabulary exceeds the LM head");
   SpeculativeRound result;
   result.tokens.reserve(draft_tokens + 1);
   const auto start_position = runner.position();
@@ -101,6 +101,8 @@ Result<SpeculativeRound> speculate(ModelRunner& runner, uint32_t pending, uint32
 Result<std::vector<int32_t>> verify_selected(ModelRunner& runner, uint32_t pending,
     std::span<const uint32_t> proposals, size_t vocab) {
   if (proposals.size() >= INKLING_PREFILL_BATCH) return failure("Too many speculative candidates");
+  if (!vocab || vocab > runner.vocabulary_size() || vocab > runner.logits_stride())
+    return failure("Vocabulary exceeds the logical model vocabulary");
   std::array<uint32_t, INKLING_PREFILL_BATCH> inputs{pending};
   std::ranges::copy(proposals, inputs.begin() + 1);
   const auto count = proposals.size() + 1;
@@ -124,7 +126,7 @@ Result<std::vector<int32_t>> verify_selected(ModelRunner& runner, uint32_t pendi
 Result<SpeculativeRound> verify_ngram(ModelRunner& runner, uint32_t pending, std::span<const uint32_t> proposals,
                               size_t vocab, std::optional<double> top_p, std::mt19937_64& rng) {
   if (proposals.size() >= INKLING_PREFILL_BATCH) return failure("Too many speculative candidates");
-  if (vocab > runner.logits_stride()) return failure("Vocabulary exceeds the LM head");
+  if (!vocab || vocab > runner.vocabulary_size() || vocab > runner.logits_stride()) return failure("Vocabulary exceeds the LM head");
   const auto start = Clock::now();
   SpeculativeRound result;
   result.tokens.reserve(proposals.size() + 1);

@@ -31,15 +31,14 @@ uint quantize_i8_group(vec4 x, out float scale) {
 
 I8B unpack_i8_fragment_simd8(uvec4 packed) {
     // ANV SIMD8 assigns one output column to each lane and K to components.
-    // The lower and upper nibbles from each word become adjacent K values.
+    // Raw K16 has separate low/high K8 nibble planes; each pair of words
+    // supplies those sixteen coefficients before the next K16 group.
     I8B b;
-    [[unroll]] for (uint word = 0u; word < 4u; ++word) {
-        uint low = fp4_codes_i8(packed[word]);
-        uint high = fp4_codes_i8(packed[word] >> 16u);
-        [[unroll]] for (uint byte_pos = 0u; byte_pos < 4u; ++byte_pos) {
-            b[word * 8u + byte_pos] = int8_t(low >> (byte_pos * 8u));
-            b[word * 8u + byte_pos + 4u] = int8_t(high >> (byte_pos * 8u));
-        }
+    [[unroll]] for (uint k = 0u; k < 32u; ++k) {
+        uint word=packed[(k/16u)*2u+(k&7u)/4u];
+        uint code=(word>>((k&3u)*8u+((k&15u)/8u)*4u))&15u;
+        int magnitude=int((0xc8643210u>>((code&7u)*4u))&15u);
+        b[k]=int8_t((code&8u)!=0u?-magnitude:magnitude);
     }
     return b;
 }

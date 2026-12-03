@@ -146,7 +146,7 @@ if(GLSLC)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_megakernel.comp -o ${CMAKE_CURRENT_BINARY_DIR}/moe_megakernel.spv
-    DEPENDS shaders/moe_megakernel.comp shaders/q4k_dequant.glsl shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
+    DEPENDS shaders/moe_megakernel.comp shaders/moe_publish_handoff.glsl shaders/q4k_dequant.glsl shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/q4k_decode_test.comp -o ${CMAKE_CURRENT_BINARY_DIR}/q4k_decode_test.spv
@@ -172,14 +172,14 @@ if(GLSLC)
       COMMAND ${GLSLC} --target-env=vulkan1.3 -DXMX_${xmx_format}
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_xmx_megakernel.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${xmx_shader_file}
-      DEPENDS shaders/moe_xmx_megakernel.comp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
+      DEPENDS shaders/moe_xmx_megakernel.comp shaders/moe_publish_handoff.glsl src/nvfp4_activation_layout.hpp shaders/nvfp4_xmx_int8.glsl shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
   endforeach()
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_int8.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DXMX_INT8
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/moe_xmx_megakernel.comp
       -o ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_int8.spv
-    DEPENDS shaders/moe_xmx_megakernel.comp shaders/nvfp4_xmx_int8.glsl
+    DEPENDS shaders/moe_xmx_megakernel.comp shaders/moe_publish_handoff.glsl src/nvfp4_activation_layout.hpp shaders/nvfp4_xmx_int8.glsl
       shaders/nvfp4_dequant.glsl src/specialization_ids.hpp)
   add_custom_target(xmx_shader DEPENDS
     ${CMAKE_CURRENT_BINARY_DIR}/moe_xmx_megakernel_fp16.spv
@@ -298,7 +298,7 @@ if(GLSLC)
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_BUCKET_COMPACT
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_compact.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_prefill.spv
-    DEPENDS shaders/inkling_moe_compact.comp shaders/inkling_moe_bucket_compact.glsl src/specialization_ids.hpp)
+    DEPENDS shaders/inkling_moe_compact.comp shaders/inkling_moe_bucket_compact.glsl shaders/inkling_moe.glsl src/specialization_ids.hpp)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_prefill.spv)
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_compact_gather.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_BUCKET_COMPACT -DINKLING_MOE_GATHER_PACK
@@ -749,6 +749,15 @@ add_executable(native_gguf_probe src/native_gguf_probe.cpp)
 target_link_libraries(native_gguf_probe PRIVATE zero_core)
 target_compile_definitions(native_gguf_probe PRIVATE ZERO_NATIVE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/evidence/native/")
 add_test(NAME native_gguf_parity COMMAND native_gguf_probe "${CMAKE_SOURCE_DIR}/evidence/native/gguf-expert-rows.fixture")
+add_executable(nvfp4_scalar_test src/nvfp4_scalar_test.cpp)
+target_link_libraries(nvfp4_scalar_test PRIVATE zero_core)
+if(GLSLC)
+  add_dependencies(nvfp4_scalar_test shaders)
+  add_test(NAME moe_handoff_memory_model COMMAND "${CMAKE_COMMAND}" "-Dcompiler=${GLSLC}"
+      "-Droot=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/cmake/MoeHandoffTest.cmake")
+endif()
+add_test(NAME nvfp4_scalar COMMAND nvfp4_scalar_test)
+set_tests_properties(nvfp4_scalar PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" RUN_SERIAL TRUE)
 add_executable(nvfp4_real_layout_test src/nvfp4_real_test.cpp)
 target_link_libraries(nvfp4_real_layout_test PRIVATE zero_core)
 foreach(part IN ITEMS row scales router)

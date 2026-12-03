@@ -52,6 +52,8 @@ void check_projection(VkDeviceContext& ctx, bool context, uint32_t past, uint32_
   if (context) test_ok(mtp_context_qk(batch, kHeads, x, kn, rope, cache, params, kRows));
   else test_ok(mtp_block_qk(batch, kHeads, x, qn, kn, rope, out_q, cache, params, kRows));
   run(batch);
+  test_require(test_value(batch.recorded_graph())->dispatches.front().subgroup == 8,
+               "MTP Q/K must reduce on physical SIMD8");
   std::vector<float> expected_q(size_t(kRows) * kHeads.query * kDim, kSentinel);
   std::vector<float> expected_k(capacity * kv, kSentinel), expected_v = expected_k;
   for (uint32_t row = 0; row < count; ++row) {

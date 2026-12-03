@@ -19,9 +19,12 @@ Result<SampleParams> sample_params(double temperature, double top_p, double unif
     return failure("GPU sampling needs a positive finite temperature");
   if (!(top_p > 0 && top_p <= 1)) return failure("top-p must be in (0, 1]");
   if (!(uniform >= 0 && uniform < 1)) return failure("sampling draw must be in [0, 1)");
-  // A huge inverse stays finite, so the peak keeps mass exp(-0 * inverse) = 1.
-  return SampleParams{float(std::min(1.0 / temperature, 1e30)), float(top_p),
-                      std::min(float(uniform), 0x1.fffffep-1f), 0u};
+  // Keep the reciprocal normalized even when a finite double temperature is
+  // outside the FP32 range of the shader.
+  int exponent;
+  const auto fraction = std::frexp(temperature, &exponent);
+  return SampleParams{float(0.5 / fraction), float(top_p),
+                      std::min(float(uniform), 0x1.fffffep-1f), 1-exponent};
 }
 
 Result<GpuSampler> GpuSampler::create(VkDeviceContext& ctx, uint32_t vocab) {

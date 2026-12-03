@@ -61,7 +61,7 @@ Result<std::unique_ptr<MtpGpuWeights>> MtpGpuWeights::create(VkDeviceContext& ct
     std::vector<MtpRows> parts;
     for (const auto& [name, rows] : names) {
       ZERO_ASSIGN(data, model.bf16(name, {rows, k}));
-      parts.push_back({data, rows, k});
+      parts.push_back({std::span(data, rows*k), rows, k});
     }
     ZERO_ASSIGN(buffer, mtp_pack_weights(ctx, parts, k));
     target = std::move(buffer);
@@ -101,7 +101,7 @@ Result<std::unique_ptr<MtpGpuWeights>> MtpGpuWeights::create(VkDeviceContext& ct
   // rnn_proj columns: [state, previous embedding, hidden, f_rnn].
   const uint64_t columns = 2ull * r + 2ull * h;
   ZERO_ASSIGN(rnn, model.bf16("markov_head.rnn_proj.weight", {3ull * r, columns}));
-  const std::array context_part{MtpRows{rnn + 2ull * r, 3ull * r, columns}};
+  const std::array context_part{MtpRows{std::span(rnn, 3ull*r*columns).subspan(2ull*r), 3ull*r, columns}};
   ZERO_ASSIGN(context, mtp_pack_weights(ctx, context_part, 2 * h));
   out->recurrent_context = std::move(context);
   ZERO_ASSIGN(sparse, kernel_buffer(ctx, size_t(3) * r * 2 * r * sizeof(float)));

@@ -46,6 +46,13 @@ void real_row(const std::string& path) {
   }
 }
 void finite_scale_and_split_lanes() {
+  for(uint32_t encoded=0;encoded<256;++encoded) {
+    const uint32_t exponent=(encoded>>3u)&15u,mantissa=encoded&7u;
+    const float expected=encoded==127u?0.0f:exponent==0u?std::ldexp(float(mantissa),-9):
+        std::ldexp(1.0f+float(mantissa)/8.0f,int(exponent)-7);
+    test_require(nvfp4_scale(uint8_t(encoded))==expected,"CPU NVFP4 256-code scale contract mismatch");
+  }
+  test_require(nvfp4_scale(255u)==480.0f,"0xff is a finite 480 scale");
   BlockNVFP4 block{{0x7e,0x08,0x38,0x00},{}};
   block.qs[0]=0x91;block.qs[8]=0x32;block.qs[16]=0xb5;
   const std::array<size_t,8> lanes{0,1,8,16,24,32,40,48};

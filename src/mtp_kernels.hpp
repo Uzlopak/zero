@@ -35,7 +35,7 @@ struct MtpCache {
 
 // A run of BF16 matrix rows: row r begins at data + r * stride.
 struct MtpRows {
-  const uint16_t* data;
+  std::span<const uint16_t> data;
   uint64_t rows, stride;
 };
 // Stacks the parts into W[n][k] and stores the BF16 bits, unchanged, as

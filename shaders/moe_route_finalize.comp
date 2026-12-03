@@ -1,11 +1,5 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-#extension GL_EXT_control_flow_attributes : require
-#extension GL_KHR_shader_subgroup_basic : require
-#extension GL_KHR_shader_subgroup_arithmetic : require
-#extension GL_KHR_shader_subgroup_ballot : require
-#extension GL_KHR_shader_subgroup_shuffle : require
-
 #include "specialization_ids.hpp"
 
 layout(local_size_x = MOE_PHASE_ROUTE_LOCAL_SIZE) in;
@@ -13,82 +7,45 @@ layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 4u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN_DIM = 2304u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 layout(constant_id = SPEC_ID_PHASE) const uint PHASE = MOE_PHASE_ROUTE;
-
 layout(std430, binding = 9) buffer RoutingScratch { uint route[]; };
 
-const uint TOP_K = 8u;
-const uint ROUTES = BATCH_M * TOP_K;
+const uint ROUTES = BATCH_M * 8u;
 const uint CAPACITY = EXPERTS < ROUTES ? EXPERTS : ROUTES;
-const uint ACTIVE_COUNT = 2u * ROUTES;
-const uint ACTIVE_EXPERTS = ACTIVE_COUNT + 1u;
-const uint MASKS = ACTIVE_EXPERTS + CAPACITY;
+const uint IDS = 2u * ROUTES + 1u, MASKS = IDS + CAPACITY;
 const uint LOGITS = MASKS + CAPACITY + BATCH_M * HIDDEN_DIM / 2u;
-const float NEG_INF = -1.0 / 0.0;
-shared uint selected[ROUTES];
-shared uint counts[MOE_PHASE_ROUTE_LOCAL_SIZE / 16u];
-
-float read_logit(uint base, uint expert) {
-    return expert < EXPERTS ? uintBitsToFloat(route[base + expert]) : NEG_INF;
-}
-
-float max4(vec4 values) {
-    return max(max(values.x, values.y), max(values.z, values.w));
-}
-
-void select_routes(uint token) {
-    uint lane = gl_SubgroupInvocationID;
-    uint base = LOGITS + token * EXPERTS;
-    vec4 lo = vec4(read_logit(base, lane), read_logit(base, lane + 16u),
-                   read_logit(base, lane + 32u), read_logit(base, lane + 48u));
-    vec4 hi = vec4(read_logit(base, lane + 64u), read_logit(base, lane + 80u),
-                   read_logit(base, lane + 96u), read_logit(base, lane + 112u));
-    float largest = subgroupMax(max4(max(lo, hi)));
-    float denominator = subgroupAdd(dot(exp(lo - largest) + exp(hi - largest), vec4(1.0)));
-    const uvec4 low_rank = uvec4(0u, 1u, 2u, 3u);
-    const uvec4 high_rank = low_rank + 4u;
-    [[dont_unroll]] for (uint slot = 0u; slot < TOP_K; ++slot) {
-        float winner_logit = subgroupMax(max4(max(lo, hi)));
-        uvec4 bits = (uvec4(equal(lo, vec4(winner_logit))) << low_rank) |
-                     (uvec4(equal(hi, vec4(winner_logit))) << high_rank);
-        uint mask = bits.x | bits.y | bits.z | bits.w;
-        uint winner = subgroupMin(mask != 0u ? lane + 16u * uint(findLSB(mask)) : EXPERTS);
-        if (winner % 16u == lane) {
-            uvec4 rank = uvec4(winner / 16u);
-            lo = mix(lo, vec4(NEG_INF), equal(low_rank, rank));
-            hi = mix(hi, vec4(NEG_INF), equal(high_rank, rank));
-        }
-        if (lane == 0u) {
-            uint index = token * TOP_K + slot;
-            selected[index] = winner;
-            route[index] = winner;
-            route[ROUTES + index] = floatBitsToUint(exp(winner_logit - largest) / denominator);
-        }
-    }
-}
+shared uint masks[EXPERTS];
+shared float values[EXPERTS];
 
 void main() {
-    if (PHASE != MOE_PHASE_ROUTE) return;
-    uint subgroup = gl_SubgroupID;
-    uint lane = gl_SubgroupInvocationID;
-    if (subgroup < BATCH_M) select_routes(subgroup);
-    barrier();
-
-    uint expert = 16u * subgroup + lane;
-    uint mask = 0u;
-    [[dont_unroll]] for (uint i = 0u; i < ROUTES; ++i)
-        if (selected[i] == expert) mask |= (i % TOP_K + 1u) << (4u * (i / TOP_K));
-
-    uvec4 present = subgroupBallot(mask != 0u);
-    uint offset = subgroupBallotExclusiveBitCount(present);
-    uint count = subgroupBallotBitCount(present);
-    if (lane == 0u) counts[subgroup] = count;
-    barrier();
-
-    uint preceding = subgroupExclusiveAdd(lane < gl_NumSubgroups ? counts[lane] : 0u);
-    uint base = subgroupShuffle(preceding, subgroup);
-    if (mask != 0u) {
-        route[ACTIVE_EXPERTS + base + offset] = expert;
-        route[MASKS + base + offset] = mask;
+    if (PHASE != MOE_PHASE_ROUTE || gl_LocalInvocationIndex != 0u) return;
+    // One writer forms the stable Top-8 and expert directory. This bounded
+    // scan supports every expert count 8..128 without width-dependent ranks.
+    for (uint expert = 0u; expert < EXPERTS; ++expert) masks[expert] = 0u;
+    for (uint token = 0u; token < BATCH_M; ++token) {
+        float largest = -1.0 / 0.0;
+        for (uint expert = 0u; expert < EXPERTS; ++expert) {
+            values[expert] = uintBitsToFloat(route[LOGITS + token * EXPERTS + expert]);
+            largest = max(largest, values[expert]);
+        }
+        float denominator = 0.0;
+        for (uint expert = 0u; expert < EXPERTS; ++expert)
+            denominator += exp(values[expert] - largest);
+        for (uint slot = 0u; slot < 8u; ++slot) {
+            uint best = 0u;
+            for (uint expert = 1u; expert < EXPERTS; ++expert)
+                if (values[expert] > values[best]) best = expert;
+            route[token * 8u + slot] = best;
+            route[ROUTES + token * 8u + slot] = floatBitsToUint(exp(values[best] - largest) / denominator);
+            masks[best] |= (slot + 1u) << (4u * token);
+            values[best] = -1.0 / 0.0;
+        }
     }
-    if (subgroup == gl_NumSubgroups - 1u && lane == 0u) route[ACTIVE_COUNT] = base + count;
+    uint count = 0u;
+    for (uint expert = 0u; expert < EXPERTS; ++expert) {
+        if (masks[expert] == 0u) continue;
+        route[IDS + count] = expert;
+        route[MASKS + count] = masks[expert];
+        ++count;
+    }
+    route[2u * ROUTES] = count;
 }

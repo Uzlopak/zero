@@ -1,30 +1,6 @@
 // Q4_K is a 144-byte little-endian block: d/dmin, twelve packed scale/min
 // bytes, then 128 packed bytes. The helpers use byte offsets so callers can use
 // either a byte-addressed fixture or a uint SSBO without unaligned accesses.
-uint q4k_byte(const uint words[36], uint byte_offset) {
-    uint word = words[byte_offset >> 2u];
-    return (word >> ((byte_offset & 3u) * 8u)) & 0xffu;
-}
-
-uint q4k_scale(const uint words[36], uint group) {
-    uint s = q4k_byte(words, 4u + group);
-    if (group < 4u) return s & 63u;
-    return (s & 15u) | ((q4k_byte(words, 4u + group - 4u) >> 6u) << 4u);
-}
-
-uint q4k_minimum(const uint words[36], uint group) {
-    uint s = q4k_byte(words, 4u + group);
-    if (group < 4u) return q4k_byte(words, 8u + group) & 63u;
-    return (s >> 4u) | ((q4k_byte(words, 4u + group - 4u) >> 6u) << 4u);
-}
-
-uint q4k_nibble(const uint words[36], uint index) {
-    uint group = index >> 5u;
-    uint in_group = index & 31u;
-    uint packed = q4k_byte(words, 16u + (group >> 1u) * 32u + in_group);
-    return ((group & 1u) == 0u) ? (packed & 15u) : (packed >> 4u);
-}
-
 uint q4k_meta_byte(uint w1, uint w2, uint w3, uint index) {
     return index < 4u ? (w1 >> (index * 8u)) & 255u :
            index < 8u ? (w2 >> ((index - 4u) * 8u)) & 255u :
@@ -68,13 +44,13 @@ void q4k_group_pair_uvec4(uint w0, uint w1, uint w2, uint w3,
                     group, lane, value0, value1);
 }
 
-float q4k_dequant(const uint words[36], uint index) {
-    // Group offsets are 32 values, while qs selects a nibble within a
-    // 32-byte pair.  Hoist d*scale and -dmin*min before the inner K loop.
-    uint group = index >> 5u;
-    float d = unpackHalf2x16(words[0]).x;
-    float dmin = unpackHalf2x16(words[0]).y;
-    float eff_scale = d * float(q4k_scale(words, group));
-    float eff_min = -dmin * float(q4k_minimum(words, group));
-    return fma(float(q4k_nibble(words, index)), eff_scale, eff_min);
+// The four header words precede the packed bytes. Each 32-byte payload
+// segment holds two groups of 32 values in its low and high nibbles.
+float q4k_dequant(uint w0, uint w1, uint w2, uint w3, uint qs_word, uint index) {
+    uint group = index / 32u;
+    uint nibble = (qs_word >> (8u*(index&3u) + 4u*(group&1u))) & 15u;
+    vec2 dm = unpackHalf2x16(w0);
+    float scale = dm.x * float(q4k_scale_packed(w1,w2,w3,group));
+    float minimum = dm.y * float(q4k_minimum_packed(w1,w2,w3,group));
+    return fma(float(nibble),scale,-minimum);
 }

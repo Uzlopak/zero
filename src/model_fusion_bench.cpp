@@ -1,3 +1,4 @@
+#include "file_read.hpp"
 #include "dispatch_graph.hpp"
 #include "gguf.hpp"
 #include "model_runner.hpp"
@@ -9,7 +10,6 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <iterator>
 #include <map>
 #include <string_view>
 
@@ -72,8 +72,7 @@ Status run(int argc, char** argv) {
   ZERO_ASSIGN(options, parse(argc, argv));
   std::ifstream stream(options.prompt, std::ios::binary);
   if (!stream) return failure("Cannot open prompt file", ErrorCode::io);
-  const std::string text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-  if (stream.bad()) return failure("Cannot read prompt file", ErrorCode::io);
+  ZERO_ASSIGN(text,read_text(stream,"prompt file"));
   ZERO_ASSIGN(file, GgufFile::open(options.gguf));
   ZERO_ASSIGN(tokenizer, Tokenizer::create(file));
   ZERO_ASSIGN(config, ModelConfig::create(file));

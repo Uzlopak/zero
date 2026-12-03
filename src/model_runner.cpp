@@ -964,6 +964,7 @@ Status ModelRunner::rewind_draft(uint32_t position) {
 }
 
 size_t ModelRunner::logits_stride() const { return impl_?impl_->logit_stride:0; }
+size_t ModelRunner::vocabulary_size() const { return impl_?impl_->config.vocab:0; }
 uint32_t ModelRunner::verification_width() const {
   if (!impl_) return 0;
   const auto* graph = impl_->verifier();

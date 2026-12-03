@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 #include "model_runner.hpp"
+#include "model_gpu.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
@@ -906,6 +907,22 @@ bool run_model_multi_turn_tests() {
 }
 
 bool run_model_runner_tests() {
+  {
+    const auto cfg = test_value(ModelConfig::create(open_fixture()));
+    auto ctx = test_value(VkDeviceContext::create());
+    auto step = test_value(kernel_upload<uint32_t>(ctx, std::array{0u, 5u, 0u, 0u}));
+    auto batch = test_value(KernelBatch::create(ctx));
+    auto gpu = test_value(ModelGpu::create(ctx, batch, cfg, step, 4));
+    // The fifth physical row is safe to read, but lies outside the logical batch.
+    auto rows = test_value(kernel_upload<float>(ctx, std::vector<float>(size_t(cfg.hidden)*5, 1.f)));
+    auto* out = test_value(gpu.last_row(rows));
+    std::fill_n(out->data<float>(), cfg.hidden, -42.f);
+    test_ok(batch.run());
+    test_require(out->data<float>()[0] == -42.f, "last_row accepted a row past the active batch");
+    step.data<uint32_t>()[1] = 4;
+    test_ok(batch.run());
+    test_require(out->data<float>()[0] == 1.f, "last_row skipped a valid row");
+  }
   check_failed_submission();
   {
     const auto bf16 = open_fixture(context, top, false, true);

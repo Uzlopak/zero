@@ -38,6 +38,8 @@ void vk_pipeline_test(const ComputePipeline& pipeline, uint32_t expected_width) 
   auto unverified = PhasePipelines::require_diagnostics(unchecked);
   test_require(!unverified && unverified.error().code == ErrorCode::validation,"unverified phase statistics accepted");
   for (auto& value : unchecked) { value.subgroup_size=16; value.registers=32; value.register_spill_stats=true; }
+  test_require(!PhasePipelines::require_diagnostics(unchecked),"legacy SIMD16 phase accepted");
+  for (auto& value : unchecked) value.subgroup_size=8;
   test_ok(PhasePipelines::require_diagnostics(unchecked));
   unchecked[1].spills = 1;
   test_require(!PhasePipelines::require_diagnostics(unchecked),"phase spill accepted");

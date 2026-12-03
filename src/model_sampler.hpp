@@ -4,8 +4,8 @@
 namespace zero {
 // Host-written before each submission; mirrors Params in inkling_sample.comp.
 struct SampleParams {
-  float inverse_temperature, top_p, draw;
-  uint32_t reserved;
+  float inverse_fraction, top_p, draw;
+  int32_t inverse_exponent;
 };
 // Temperature must be positive: zero is the greedy argmax, which needs no draw.
 [[nodiscard]] Result<SampleParams> sample_params(double temperature, double top_p, double uniform);

@@ -111,6 +111,7 @@ class ModelRunner {
   // True while every retained KV and ShortConv ring holds only zero bits.
   bool state_clear() const;
   size_t logits_stride() const;
+  size_t vocabulary_size() const;
   uint32_t verification_width() const;
   uint32_t draft_top_k() const;
   // Returns the active selection rows when this vocabulary was recorded: the

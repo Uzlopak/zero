@@ -50,13 +50,23 @@ Result<GraphAnalytics> analyze_dispatches(const DispatchGraph& g, const CaptureM
   if (metadata.workload_id.empty()) return failure("profile requires a workload identity");
   std::vector<uint32_t> order;
   std::vector<bool> recorded(g.dispatches.size());
-  for (const auto& c : g.commands) if (!c.is_barrier) {
+  uint32_t boundary = DispatchGraph::no_barrier;
+  for (size_t i = 0; i < g.commands.size(); ++i) {
+    const auto& c = g.commands[i];
+    if (c.is_barrier) {
+      boundary = uint32_t(i);
+      continue;
+    }
     if (recorded[c.dispatch]) return failure("duplicate graph registration in replay");
-    recorded[c.dispatch] = true; order.push_back(c.dispatch);
+    if (!order.empty() && g.dispatches[order.back()].submission == g.dispatches[c.dispatch].submission)
+      result.gaps.push_back({order.back(), c.dispatch, boundary, {}});
+    recorded[c.dispatch] = true;
+    order.push_back(c.dispatch);
+    boundary = DispatchGraph::no_barrier;
   }
   if (order.empty()) return failure("profile has no recorded dispatches");
   std::vector<std::vector<double>> durations(g.dispatches.size()), starts(g.dispatches.size()), ends(g.dispatches.size());
-  std::vector<std::vector<double>> scope_values(g.scopes.size()), gap_values;
+  std::vector<std::vector<double>> scope_values(g.scopes.size()), gap_values(result.gaps.size());
   std::map<std::string,std::vector<double>> shader_values;
   std::map<std::string,size_t> shader_counts;
   std::map<int32_t,std::vector<double>> block_values;
@@ -65,18 +75,6 @@ Result<GraphAnalytics> analyze_dispatches(const DispatchGraph& g, const CaptureM
   std::vector<size_t> traffic_count(g.dispatches.size());
   std::vector<long double> traffic_bytes(g.dispatches.size());
   double total_wall = 0; uint64_t tokens = 0;
-  for (size_t index = 1; index < order.size(); ++index) {
-    const auto from = order[index-1], to = order[index];
-    if (g.dispatches[from].submission != g.dispatches[to].submission) continue;
-    uint32_t boundary = DispatchGraph::no_barrier;
-    bool between = false;
-    for (const auto& c : g.commands) {
-      if (!c.is_barrier && c.dispatch == to) break;
-      if (!c.is_barrier && c.dispatch == from) between = true;
-      if (between && c.is_barrier) boundary = uint32_t(&c-g.commands.data());
-    }
-    result.gaps.push_back({from,to,boundary,{}}); gap_values.emplace_back();
-  }
   for (const auto& sample : samples) {
     if (sample.graph_id != identity || sample.workload_id != metadata.workload_id)
       return failure("profile graph or workload identity mismatch");

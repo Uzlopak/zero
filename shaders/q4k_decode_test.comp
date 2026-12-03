@@ -23,8 +23,12 @@ void main() {
             uint hi = input_q4k.v[pair_base + 4u + (lane >> 2u)];
             float a, b;
             q4k_group_pair(w0, w1, w2, w3, lo, hi, group, lane, a, b);
-            output_values.v[block * 256u + group * 32u + lane] = a;
-            output_values.v[block * 256u + group * 32u + lane + 16u] = b;
+            uint index = group*32u+lane;
+            output_values.v[block*256u+index] = a;
+            output_values.v[block*256u+index+16u] = b;
+            uint scalar_base = (gl_NumWorkGroups.x+block)*256u;
+            output_values.v[scalar_base+index] = q4k_dequant(w0,w1,w2,w3,lo,index);
+            output_values.v[scalar_base+index+16u] = q4k_dequant(w0,w1,w2,w3,hi,index+16u);
         }
     }
 }

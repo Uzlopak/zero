@@ -6,9 +6,8 @@
 #include <cstdint>
 
 namespace zero {
-// NVFP4 stores four E8M0 scale bytes followed by 32 packed FP4 bytes.
-// Each scale byte applies to the next 16 weights; each payload byte stores
-// the low nibble before the high nibble.
+// GGUF NVFP4 stores four UE4M3 scales followed by four eight-byte groups.
+// In each K16 group, low nibbles encode K0..7 and high nibbles K8..15.
 struct BlockNVFP4 {
   uint8_t scales[4];
   uint8_t qs[32];

@@ -39,7 +39,7 @@ static void check_packed_gemv_values(VkDeviceContext& ctx) {
 }
 
 bool nvfp4_gpu_tests() {
-  BlockNVFP4 block{{127, 128, 126, 129}, {}};
+  BlockNVFP4 block{{0x7e,0x08,0x38,0x01}, {}};
   for (uint32_t i = 0; i < 32; ++i)
     block.qs[i] = static_cast<uint8_t>((i * 37u + 0x10u) & 255u);
   uint32_t words[9]{};
@@ -47,6 +47,29 @@ bool nvfp4_gpu_tests() {
 
   auto ctx = test_value(VkDeviceContext::create());
   check_packed_gemv_values(ctx);
+  {
+    std::array<uint32_t,256*9> blocks{};
+    for(uint32_t encoded=0;encoded<256;++encoded) {
+      blocks[encoded*9]=encoded*0x01010101u;
+      std::fill_n(blocks.begin()+encoded*9+1,8,0x22222222u);
+    }
+    auto encoded=test_value(kernel_upload<uint32_t>(ctx,blocks));
+    auto decoded=test_value(kernel_buffer(ctx,(256*64+16)*sizeof(float)));
+    std::fill_n(decoded.data<float>(),256*64+16,-713.25f);
+    auto batch=test_value(KernelBatch::create(ctx));
+    test_ok(batch.add("all raw NVFP4 scale codes","nvfp4_decode_test",{}, {256,1,1},
+        {{0,encoded},{1,decoded,true}}));
+    test_ok(batch.run());
+    for(uint32_t code=0;code<256;++code) {
+      const uint32_t exponent=(code>>3)&15,mantissa=code&7;
+      const float expected=code==127?0.0f:exponent==0?std::ldexp(float(mantissa),-9):
+          std::ldexp(1.0f+float(mantissa)/8.0f,int(exponent)-7);
+      for(uint32_t k=0;k<64;++k)
+        test_require(decoded.data<float>()[code*64+k]==expected,"raw GPU UE4M3 256-code mismatch");
+    }
+    for(uint32_t k=256*64;k<256*64+16;++k)
+      test_require(decoded.data<float>()[k]==-713.25f,"raw NVFP4 decoder wrote output guard");
+  }
   auto pipeline = test_value(ComputePipeline::create(ctx, "build/nvfp4_decode_test.spv", PipelineSpec{}));
   test_require(pipeline.subgroup_size()==8,"NVFP4 decoder must use SIMD8");
   auto input = test_value(Buffer::create(ctx, sizeof(words), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));

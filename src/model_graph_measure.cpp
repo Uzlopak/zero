@@ -1,3 +1,4 @@
+#include "file_read.hpp"
 #include "model_graph_options.hpp"
 #include "model_graph_capture.hpp"
 #include "model_cli.hpp"
@@ -9,7 +10,6 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <sstream>
 
 namespace zero {
@@ -25,8 +25,8 @@ Result<std::string> capture_mermaid(const ModelGraphOptions& requested) {
   if (!options.prompt_file.empty()) {
     std::ifstream stream(options.prompt_file,std::ios::binary);
     if (!stream) return failure("cannot open prompt file",ErrorCode::io);
-    text.assign(std::istreambuf_iterator<char>(stream),std::istreambuf_iterator<char>());
-    if (stream.bad()) return failure("cannot read prompt file",ErrorCode::io);
+    ZERO_ASSIGN(contents,read_text(stream,"prompt file"));
+    text = std::move(contents);
   }
   ZERO_ASSIGN(file,GgufFile::open(options.model));
   ZERO_ASSIGN(config,ModelConfig::create(file));

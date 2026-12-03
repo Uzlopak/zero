@@ -188,12 +188,23 @@ Result<std::array<const Buffer*,3>> ModelGpu::qkv(std::array<const Buffer*, 3> x
 }
 
 Result<const Buffer*> ModelGpu::embed(const Buffer& step, const Buffer& greedy, ModelMatrix w) {
-  if (w.type != GgufType::Q8_0) return failure("expected Q8_0 token embeddings");
-  if (!w.payload || !w.scales || !w.k || !w.n)
-    return failure("invalid token embedding matrix");
-  ZERO_ASSIGN(y_buffer, allocate(size_t(m_) * w.k));
+  if (!m_ || w.type!=GgufType::Q8_0 || !w.k || w.k%32 || w.k!=c_.hidden || !w.n ||
+      !w.payload || !w.scales || !w.payload->handle() || !w.scales->handle() ||
+      !step.handle() || !greedy.handle())
+    return failure("invalid Q8_0 token embedding matrix or input buffers");
+  const uint64_t values=uint64_t(w.k)*w.n, output_values=uint64_t(m_)*w.k;
+  const uint64_t range=ctx_.properties().limits.maxStorageBufferRange;
+  const uint64_t step_bytes=(4u+((uint64_t(m_)+3u)/4u)*4u)*sizeof(uint32_t);
+  if (values>UINT32_MAX || output_values>UINT32_MAX || output_values>range/sizeof(float) ||
+      w.payload->size()<values || w.scales->size()<((values/32u+1u)/2u)*sizeof(uint32_t) ||
+      step.size()<step_bytes || greedy.size()<sizeof(uint32_t) || greedy.size()%sizeof(uint32_t) ||
+      w.payload->size()>range || w.scales->size()>range || step.size()>range || greedy.size()>range)
+    return failure("token embedding buffer bounds mismatch");
+  ZERO_ASSIGN(y_buffer, allocate(size_t(output_values)));
   const auto& y = *y_buffer;
-  ZERO_CHECK(batch_.add("embedding","lm_head_q8",{m_,w.k,w.n,1,2},{groups(w.k,128),m_,1},
+  // The SIMD8 raw mode shares the fused embedding's uniform device-side ID
+  // guards, so replayed step/greedy edits are checked without host snapshots.
+  ZERO_CHECK(batch_.add("embedding","embedding_norm",{m_,w.k,w.n,1,1},{m_,1,1},
              {{0,step},{1,*w.payload},{2,*w.scales},{3,y,true},{11,greedy}}));
   return &y;
 }
@@ -258,6 +269,9 @@ Result<const Buffer*> ModelGpu::select_row(const Buffer& x, uint32_t width, uint
 }
 
 Result<const Buffer*> ModelGpu::last_row(const Buffer& x) {
+  if (!m_ || !c_.hidden || uint64_t(m_)*c_.hidden > x.size()/sizeof(float) ||
+      (m_ > 1 && step_.size() < 4*sizeof(uint32_t)))
+    return failure("invalid last-row input or step buffer");
   if (m_ == 1) return &x;
   ZERO_ASSIGN(y_buffer, allocate(c_.hidden));
   const auto& y = *y_buffer;

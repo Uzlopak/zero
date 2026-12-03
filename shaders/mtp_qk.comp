@@ -30,7 +30,7 @@ layout(std430, binding = 6) writeonly buffer Values { float values[]; };
 // The first two words of ModelStep and of MtpParams.
 layout(std430, binding = 10) readonly buffer Params { uint past, count; } params;
 
-shared float subgroup_squares[8];
+shared float subgroup_squares[16];
 
 void main() {
     uint head = gl_WorkGroupID.x, row = gl_WorkGroupID.y, lane = gl_LocalInvocationIndex;
@@ -43,11 +43,12 @@ void main() {
     }
     bool query = head < QUERIES;
     float v = x[base + lane];
-    subgroup_squares[gl_SubgroupID] = subgroupAdd(v * v);
+    float squares = subgroupAdd(v * v);
+    if (subgroupElect()) subgroup_squares[gl_SubgroupID] = squares;
     barrier();
     if (lane >= HALF) return;
     float total = 0.0;
-    for (uint s = 0u; s < 8u; ++s) total += subgroup_squares[s];
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) total += subgroup_squares[s];
     float epsilon = query ? q_weight[D] : k_weight[D];
     float inverse = inversesqrt(total / float(D) + epsilon);
     float w0 = query ? q_weight[lane] : k_weight[lane];

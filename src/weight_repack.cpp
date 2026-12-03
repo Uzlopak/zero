@@ -86,12 +86,17 @@ Status WeightRepack::Impl::dispatch(uint32_t shader,VkBuffer source,VkDeviceSize
   ZERO_CHECK(execute(std::span(&job,1),batch_slot));
   return drain();
 }
-Status WeightRepack::xmx(std::span<const uint8_t> raw,const Buffer& output,uint32_t rows,
-    uint32_t blocks,uint32_t experts,bool gate,bool q8,bool force_staging) {
+bool valid_xmx_source(std::span<const uint8_t> raw, uint32_t rows, uint32_t blocks,
+                      uint32_t experts, bool gate, bool q8) {
   const uint64_t row_blocks=uint64_t(rows)*blocks;
   const uint64_t multiplier=uint64_t(experts)*(gate?2u:1u)*(q8?68u:36u);
-  if ((reinterpret_cast<uintptr_t>(raw.data())&1u) || !rows || rows%(gate?4:8) || !blocks || !experts || row_blocks>SIZE_MAX/multiplier ||
-      raw.size()!=row_blocks*multiplier || raw.size()>UINT32_MAX-4096u ||
+  return !(reinterpret_cast<uintptr_t>(raw.data())&1u) && rows && !(rows%(gate?4:8)) &&
+         blocks && experts && row_blocks<=SIZE_MAX/multiplier && raw.size()==row_blocks*multiplier &&
+         raw.size()<=UINT32_MAX-4096u;
+}
+Status WeightRepack::xmx(std::span<const uint8_t> raw,const Buffer& output,uint32_t rows,
+    uint32_t blocks,uint32_t experts,bool gate,bool q8,bool force_staging) {
+  if (!valid_xmx_source(raw,rows,blocks,experts,gate,q8) ||
       !output.handle() || output.size()<raw.size() || output.size()>impl_->ctx.properties().limits.maxStorageBufferRange)
     return failure("invalid XMX repack shape or destination");
   ZERO_CHECK(flush());
@@ -113,10 +118,7 @@ Status WeightRepack::split(std::span<const uint8_t> raw,const Buffer& payload,co
 WeightRepackStats WeightRepack::stats() const { return impl_->stats; }
 Status WeightRepack::queue_xmx(std::span<const uint8_t> raw,const Buffer& output,uint32_t rows,
     uint32_t blocks,uint32_t experts,bool gate,bool q8) {
-  const uint64_t row_blocks=uint64_t(rows)*blocks;
-  const uint64_t multiplier=uint64_t(experts)*(gate?2u:1u)*(q8?68u:36u);
-  if ((reinterpret_cast<uintptr_t>(raw.data())&1u) || !rows || rows%(gate?4:8) || !blocks || !experts ||
-      row_blocks>SIZE_MAX/multiplier || raw.size()!=row_blocks*multiplier || raw.size()>UINT32_MAX-4096u ||
+  if (!valid_xmx_source(raw,rows,blocks,experts,gate,q8) ||
       !output.handle() || output.size()<raw.size() || output.size()>impl_->ctx.properties().limits.maxStorageBufferRange)
     return failure("invalid queued XMX repack shape or destination");
   return impl_->stream(raw,raw.size()/experts,q8?1:0,output,output,

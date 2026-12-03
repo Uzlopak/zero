@@ -37,7 +37,10 @@ bool run_vk_subgroup_tests() {
       "grouped QKV diagnostic must use physical SIMD8");
   for (auto module : {"loop_down", "loop_down_grouped", "loop_down_qkv"})
     test_require(kernel_subgroup_size(module)==8,"loop down path must use physical SIMD8");
-  for (auto module : {"unknown.spv", "moe_gate_up"})
+  for (auto module : {"moe_gate_up","moe_down","moe_route","moe_route_finalize",
+                      "moe_megakernel","moe_xmx_megakernel_fp16","mtp_qk"})
+    test_require(kernel_subgroup_size(module)==8,"ported legacy diagnostic requires physical SIMD8");
+  for (auto module : {"unknown.spv"})
     test_require(kernel_subgroup_size(module)==16,"unported shader lost its width contract");
   for (uint32_t mode : {2u,3u,4u,6u,7u,10u,11u})
     test_require(kernel_subgroup_size("block_ops",mode)==8,"elementwise mode requires SIMD8");

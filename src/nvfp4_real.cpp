@@ -22,10 +22,8 @@ float real_nvfp4_block_dot(const BlockNVFP4& block, std::span<const float, 64> x
 Result<std::vector<float>> real_nvfp4_router(std::span<const float> gguf_tensor, uint32_t hidden, uint32_t experts) {
   if (!hidden || !experts || uint64_t(hidden) * experts != gguf_tensor.size())
     return failure("invalid real benchmark router dimensions");
-  std::vector<float> router(gguf_tensor.size());
-  for (size_t k = 0; k < hidden; ++k)
-    for (size_t e = 0; e < experts; ++e) router[e * hidden + k] = gguf_tensor[k * experts + e];
-  return router;
+  // GGUF dimension zero is contiguous: hidden coefficients form each row.
+  return std::vector<float>(gguf_tensor.begin(),gguf_tensor.end());
 }
 
 namespace {
@@ -90,12 +88,12 @@ Reference real_reference(const Nvfp4GpuInputs& input, uint32_t batch) {
       used[expert] = true;
       for (uint32_t row = 0; row < kIntermediate; ++row) {
         const uint32_t first = 2u * expert * kIntermediate + row;
-        const float g = dot_nvfp4(input.gate_up, first, normalized);
-        const float u = dot_nvfp4(input.gate_up, first + kIntermediate, normalized);
+        const float g = dot_nvfp4(input.gate_up, first, normalized)*input.gate_scale[expert];
+        const float u = dot_nvfp4(input.gate_up, first + kIntermediate, normalized)*input.gate_scale[expert];
         activation[row] = g / (1.0f + std::exp(-g)) * u;
       }
       const float scale = std::exp(logits[expert] - largest) / denominator *
-                          input.gate_scale[expert] * input.down_scale[expert];
+                          input.down_scale[expert];
       for (uint32_t col = 0; col < kHidden; ++col) {
         const float down = dot_nvfp4(input.down, expert * kHidden + col, activation);
         result.output[t * kHidden + col] += scale * down;
@@ -123,8 +121,8 @@ Status validate(const Nvfp4Gpu& gpu, const Reference& reference, bool xmx, uint3
   const bool routes = std::ranges::equal(reference.routed, gpu.routed_experts());
   // The real model produces tiny values. A pure absolute tolerance would
   // admit empty or partially computed output from the XMX kernel.
-  const bool passed = error < 1e-2f && peak > 1e-15f && norm > 0.0 &&
-                      (!xmx || (routes && relative_l2 < 0.02));
+  const bool passed = error < 1e-2f && peak > 1e-15f && norm > 0.0 && routes && relative_l2 < 0.02;
+  (void)xmx;
   if (report || !passed)
     std::cout << "accuracy layer=" << layer << " max_abs_err=" << std::scientific << error
               << " relative_l2=" << relative_l2 << " actual_peak=" << peak
@@ -166,8 +164,8 @@ Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx,
   // Both layers route the first 4, 6, and 8 prefixes to 14, 16, and 18
   // experts. Each extra token perturbs the same shared signal.
   constexpr std::array<std::array<float, 3>, 4> extensions{{
-      {0.033f, 0.45f, 1.5f}, {0.101f, 0.75f, 0.0f},
-      {0.119f, 0.45f, 1.0f}, {0.097f, 0.90f, 0.5f}}};
+      {0.0356f, 0.45f, 1.5f}, {0.101f, 0.75f, 0.0f},
+      {0.119f, 0.45f, 1.0f}, {0.0022f, 0.90f, 0.5f}}};
   for (uint32_t t = 0; t < batch; ++t) {
     for (uint32_t k = 0; k < kHidden; ++k) {
       auto& value = x[t * kHidden + k];
@@ -175,11 +173,11 @@ Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx,
       if (!shared) {
         value = 0.1f * std::sin(0.013f * float((t + 1u) * (k + 1u)));
       } else if (t < 4) {
-        value = 0.1f * (std::sin(0.002f * channel) +
-                        0.6f * std::sin(0.013f * float((t + 4u) * (k + 1u))));
+        value = 0.1f * (std::sin(0.0024f * channel) +
+                        0.4f * std::sin(0.013f * float((t + 4u) * (k + 1u))));
       } else {
         const auto [frequency, amplitude, phase] = extensions[t - 4];
-        value = 0.1f * (std::sin(0.002f * channel) + amplitude * std::sin(frequency * channel + phase));
+        value = 0.1f * (std::sin(0.0024f * channel) + amplitude * std::sin(frequency * channel + phase));
       }
     }
   }
@@ -212,7 +210,7 @@ Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx,
               << " spills=" << diag.spills << " fills=" << diag.fills << " slm_bytes=" << diag.slm_bytes
               << " stats_available=" << diag.available << std::endl;
     if (xmx) ZERO_CHECK(require_xmx_diagnostics(diag, gpu.uses_xmx_int8()));
-    const uint32_t grid_limit = xmx ? xmx_grid_limit(diag.slm_bytes) : 24u;
+    const uint32_t grid_limit = xmx_grid_limit(diag.slm_bytes);
     grid = requested_grid ? requested_grid : grid_limit;
     if (grid < 2 || grid > grid_limit) return failure("real NVFP4 grid exceeds supported bounds");
     if (xmx) std::cout << "rounded_slm_bytes=" << std::bit_ceil(std::max(1024u, diag.slm_bytes))
@@ -224,7 +222,7 @@ Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx,
     return failure("shared-expert fixture expected U=" + std::to_string(shared_experts) +
                              ", got U=" + std::to_string(expected.unique), ErrorCode::validation);
   ZERO_CHECK(gpu.dispatch(phased ? 0u : 2u));
-  if (xmx) ZERO_CHECK(validate(gpu, expected, true, layer));
+  ZERO_CHECK(validate(gpu, expected, xmx, layer));
   if (!timing) return {};
   if (!phased)
     for (uint32_t i = 1; i < 100; ++i) ZERO_CHECK(gpu.dispatch(2));

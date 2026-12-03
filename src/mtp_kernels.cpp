@@ -25,15 +25,22 @@ uint32_t groups(uint32_t n, uint32_t size) { return (n + size - 1) / size; }
 
 Result<Buffer> mtp_pack_weights(VkDeviceContext& ctx, std::span<const MtpRows> parts, uint32_t k) {
   uint64_t n = 0;
-  for (const auto& part : parts) n += part.rows;
+  for (const auto& part : parts) {
+    if (part.rows && (!k || part.stride < k || part.data.size() < k ||
+                      part.rows - 1 > (part.data.size() - k) / part.stride))
+      return failure("draft weight source does not cover every full row");
+    if (part.rows > UINT64_MAX - n) return failure("too many draft weight rows");
+    n += part.rows;
+  }
   if (!n || n % 8 || !k || k % 16) return failure("draft weights need rows in eights and K in sixteens");
+  if (n > SIZE_MAX / k / sizeof(uint16_t)) return failure("draft weight matrix too large");
   ZERO_ASSIGN(packed, kernel_buffer(ctx, n * k * sizeof(uint16_t)));
   auto* out = packed.data<uint16_t>();
   uint64_t row = 0;
   std::vector<uint16_t> tile(size_t(k) * 8);
   for (const auto& part : parts) {
     for (uint64_t r = 0; r < part.rows; ++r, ++row) {
-      const uint16_t* source = part.data + r * part.stride;
+      const uint16_t* source = part.data.data() + r * part.stride;
       for (uint32_t i = 0; i < k; ++i) tile[size_t(i) * 8 + row % 8] = source[i];
       // One sequential copy per tile suits write-combined device memory.
       if (row % 8 == 7) std::memcpy(out + (row - 7) * k, tile.data(), tile.size() * sizeof(uint16_t));

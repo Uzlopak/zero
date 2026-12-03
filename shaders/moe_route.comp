@@ -18,7 +18,7 @@ layout(std430, binding = 2) readonly buffer Router { vec4 weights[]; };
 layout(std430, binding = 9) writeonly buffer RoutingScratch { uint route[]; };
 
 const uint QUADS = HIDDEN_DIM / 4u;
-const uint SUBGROUPS = MOE_PHASE_ROUTE_LOCAL_SIZE / 16u;
+const uint SUBGROUPS = MOE_PHASE_ROUTE_LOCAL_SIZE / 8u;
 const uint ROUTES = BATCH_M * 8u;
 const uint XNORM = ROUTES * 2u + 1u + 2u * (EXPERTS < ROUTES ? EXPERTS : ROUTES);
 const uint LOGITS = XNORM + BATCH_M * HIDDEN_DIM / 2u;
@@ -32,9 +32,9 @@ void main() {
     uint input_base = token * QUADS;
     uint weight_base = expert * QUADS;
     float squares = 0.0, projection = 0.0;
-    // Each SIMD16 subgroup loads adjacent vec4s. Apply the shared RMS
+    // Each physical SIMD8 subgroup loads adjacent vec4s. Apply the shared RMS
     // factor after the FP32 dot so router rows can run without a workgroup barrier.
-    [[dont_unroll]] for (uint q = lane; q < QUADS; q += 16u) {
+    [[dont_unroll]] for (uint q = lane; q < QUADS; q += 8u) {
         vec4 value = x[input_base + q];
         squares += dot(value, value);
         projection += dot(value * norm[q], weights[weight_base + q]);
@@ -46,7 +46,7 @@ void main() {
 
     // Subgroups used the same input and reduction order, so their RMS
     // factors agree. Distribute packed-activation writes across router rows.
-    [[dont_unroll]] for (uint q = expert * 16u + lane; q < QUADS; q += EXPERTS * 16u) {
+    [[dont_unroll]] for (uint q = expert * 8u + lane; q < QUADS; q += EXPERTS * 8u) {
         vec4 normalized = (x[input_base + q] * inv) * norm[q];
         // channel/2 selects the packed word and channel&1 selects its half.
         uint word = XNORM + 2u * (input_base + q);

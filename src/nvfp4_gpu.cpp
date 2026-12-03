@@ -1,3 +1,4 @@
+#include "moe_dispatch_status.hpp"
 #include "nvfp4_gpu.hpp"
 #include "nvfp4_phase_pack.hpp"
 #include "specialization_ids.hpp"
@@ -27,6 +28,7 @@ struct Nvfp4Gpu::Impl {
   PipelineSpec spec_;
   bool xmx_, xmx_int8_;
   Nvfp4CacheMode cache_;
+  uint32_t grid_limit_ = 0;
   std::unique_ptr<ComputePipeline> pipeline_;
   std::unique_ptr<PhasePipelines> phases_;
   Buffer input_, norm_, router_, gate_, down_, gate_scale_, down_scale_;
@@ -74,8 +76,8 @@ bool use_int8(const VkDeviceContext& ctx, PipelineSpec spec, bool xmx) {
 
 Result<const char*> shader_for(const VkDeviceContext& ctx, PipelineSpec spec, bool xmx, bool int8) {
   if (!xmx) return "build/moe_megakernel.spv";
-  if (!ctx.xmx_moe_supported())
-    return failure("XMX NVFP4 requires SIMD16 FP16 cooperative matrices and FP32 buffer atomic add", ErrorCode::unsupported);
+  if (!ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout())
+    return failure("XMX NVFP4 requires the qualified SIMD8 ANV matrix layout and FP32 buffer atomic add", ErrorCode::unsupported);
   if (spec.weight_format != 1 || spec.batch_m > 8 || spec.hidden % 64 ||
       spec.intermediate % 64 || spec.experts < 8 || spec.experts > 128)
     return failure("unsupported XMX NVFP4 shape");
@@ -195,6 +197,10 @@ Status Nvfp4Gpu::Impl::initialize(const Nvfp4GpuInputs& tensors, bool timing, bo
     ZERO_ASSIGN(shader, shader_for(ctx_, spec, xmx, xmx_int8_));
     ZERO_ASSIGN(pipeline, ComputePipeline::create(ctx_, shader, config));
     pipeline_ = std::make_unique<ComputePipeline>(std::move(pipeline));
+    ZERO_ASSIGN(resources,pipeline_->diagnostics(false));
+    if(!resources.workgroup_memory_stats)
+      return failure("NVFP4 bounded grid requires verified shared-memory statistics",ErrorCode::unsupported);
+    grid_limit_=xmx_grid_limit(resources.slm_bytes);
   }
   ZERO_ASSIGN(input, upload(ctx_, tensors.input, size_t(spec.batch_m) * spec.hidden));
   input_ = std::move(input);
@@ -239,12 +245,9 @@ Status Nvfp4Gpu::Impl::initialize(const Nvfp4GpuInputs& tensors, bool timing, bo
     gate_ = std::move(gate);
     ZERO_ASSIGN(down, interleave_phase_weights(ctx_, spec, tensors.down, false, down_packing, down_format));
     down_ = std::move(down);
-  } else if (tensors.file_backed) {
-    ZERO_ASSIGN(gate_import, HostImportedBuffer::create(ctx_, const_cast<uint8_t*>(tensors.gate_up.data()), 2u * down_bytes));
-    gate_import_ = std::move(gate_import);
-    ZERO_ASSIGN(down_import, HostImportedBuffer::create(ctx_, const_cast<uint8_t*>(tensors.down.data()), down_bytes));
-    down_import_ = std::move(down_import);
   } else {
+    // GGUF spans may reference read-only file mappings. Copy into owned Vulkan
+    // storage rather than importing them through an API requiring writable memory.
     ZERO_ASSIGN(gate, upload(ctx_, tensors.gate_up, 2u * down_bytes));
     gate_ = std::move(gate);
     ZERO_ASSIGN(down, upload(ctx_, tensors.down, down_bytes));
@@ -319,7 +322,8 @@ Nvfp4Gpu::Impl::~Impl() { destroy_resources(); }
 
 Result<double> Nvfp4Gpu::Impl::dispatch(uint32_t grid) {
   if (phases_ && grid) return failure("phase-split dispatch has a shape-derived grid");
-  if (xmx_ && grid > kXmxMaxGrid) return failure("XMX grid exceeds activation scratch capacity");
+  if (!phases_ && (grid<2u || grid>grid_limit_))
+    return failure("NVFP4 grid exceeds its verified shared-memory/scratch bounds");
   std::memset(state_.mapped(), 0, state_.size());
   std::memset(output_.mapped(), 0, output_.size()); // XMX Down accumulates with atomicAdd.
   if (queries_ && cache_ == Nvfp4CacheMode::cold) ZERO_CHECK(evict_cache(ctx_, eviction_));
@@ -339,14 +343,10 @@ Result<double> Nvfp4Gpu::Impl::dispatch(uint32_t grid) {
     ZERO_CHECK(pipeline_->dispatch(command_, grid));
     if (queries_) vkCmdWriteTimestamp(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries_, 1);
   }
-  VkMemoryBarrier host_read{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-  host_read.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-  host_read.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-  vkCmdPipelineBarrier(command_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
-                       0, 1, &host_read, 0, nullptr, 0, nullptr);
+  publish_moe_readback(command_);
   ZERO_CHECK(check(vkEndCommandBuffer(command_), "NVFP4 command end"));
   ZERO_CHECK(ctx_.submit_and_wait(command_));
-  if (xmx_) {
+  {
     std::bitset<128> active;
     for (uint32_t expert : routed_experts()) {
       if (expert >= spec_.experts) return failure("XMX returned an invalid expert ID", ErrorCode::vulkan);
@@ -355,11 +355,11 @@ Result<double> Nvfp4Gpu::Impl::dispatch(uint32_t grid) {
     if (phases_) {
       if (active.count() != routing_.data<uint32_t>()[spec_.batch_m * 16u])
         return failure("phase-split routing active count differs from routed IDs", ErrorCode::vulkan);
-    } else {
+    } else if(xmx_) {
       const auto* state = state_.data<uint32_t>();
       const auto check_claims = [&](uint32_t claims, uint32_t dimension, uint32_t rows_per_tile) {
         const size_t tiles = active.count() * (dimension / rows_per_tile);
-        return claims >= tiles && claims <= tiles + grid * (xmx_int8_ ? 16u : 8u);
+        return claims >= tiles && claims <= tiles + grid * 16u;
       };
       const uint32_t rows_per_tile = xmx_int8_ ? 16u : 8u;
       if (active.count() < 8 || state[0] != 0x33333333u || state[1] != (kReady | grid) ||
@@ -368,6 +368,9 @@ Result<double> Nvfp4Gpu::Impl::dispatch(uint32_t grid) {
         return failure("XMX dispatch incomplete at grid=" + std::to_string(grid) +
             " arrivals=" + std::to_string(state[1]) + " gate_claims=" + std::to_string(state[2]) +
             " down_claims=" + std::to_string(state[3]), ErrorCode::vulkan);
+    } else {
+      ZERO_CHECK(check_scalar_completion(std::span<const uint32_t,4>(state_.data<uint32_t>(),4),grid,
+          uint64_t(spec_.batch_m)*8*spec_.intermediate,uint64_t(spec_.batch_m)*spec_.hidden));
     }
   }
   if (!queries_) return 0.0;
@@ -416,7 +419,7 @@ std::span<const uint32_t> Nvfp4Gpu::Impl::routed_experts() const {
 }
 Status require_xmx_diagnostics(const PipelineDiagnostics& d, bool int8) {
   const uint32_t register_limit = int8 ? kXmxInt8RegisterLimit : 128u;
-  const uint32_t subgroup = int8 ? 8u : 16u;
+  const uint32_t subgroup = 8u;
   if (!d.register_spill_stats || d.subgroup_size != subgroup || d.registers > register_limit ||
       d.spills || d.fills || d.slm_bytes > 32768)
     return failure("XMX requires verified SIMD" + std::to_string(subgroup) + ", at most " + std::to_string(register_limit) +

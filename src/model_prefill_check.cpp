@@ -1,3 +1,4 @@
+#include "file_read.hpp"
 #include "gguf.hpp"
 #include "model_cli.hpp"
 #include "model_runner.hpp"
@@ -7,7 +8,6 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 
 namespace {
 zero::Status run(int argc,char** argv) {
@@ -19,8 +19,7 @@ zero::Status run(int argc,char** argv) {
   if (mode!="legacy" && mode!="packed") return failure("unknown prefill check mode");
   std::ifstream input(argv[2],std::ios::binary);
   if (!input) return failure("cannot read parity prompt",ErrorCode::io);
-  std::string text{std::istreambuf_iterator<char>(input),{}};
-  if (input.bad()) return failure("reading parity prompt failed",ErrorCode::io);
+  ZERO_ASSIGN(text,read_text(input,"parity prompt"));
   while (!text.empty() && text.back()=='\n') text.pop_back();
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));

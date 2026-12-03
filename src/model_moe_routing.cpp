@@ -1,6 +1,7 @@
 #include "model_moe.hpp"
 #include "model_weights.hpp"
 #include "specialization_ids.hpp"
+#include <bit>
 
 namespace zero {
 Status ModelMoeWeights::prepare_router(VkDeviceContext& ctx, std::span<const float> values) {
@@ -36,7 +37,11 @@ Status ModelMoeWeights::record_router(KernelBatch& batch,const Buffer& input,Mod
         {{0,flag,error!=nullptr},{1,bias_},{7,scratch.logits_},{8,params_},{9,scratch.routes_,true},{10,active}},
         scratch.logits_.size()+bias_.size()+scratch.routes_.size());
   }
-  return batch.add("moe router+route","fused_moe_route_parallel",spec,{(experts+7)/8,rows,1},
+  // The monotonic uint32 arrival count wraps modulo 2^32. A power-of-two
+  // grid divides that period, preserving exactly one last arrival per replay.
+  // Padded groups skip expert loads but still join publication and arrival.
+  const uint32_t groups=std::bit_ceil((experts+7)/8);
+  return batch.add("moe router+route","fused_moe_route_parallel",spec,{groups,rows,1},
       {{0,input},{1,bias_},{2,router_},{3,flag,error!=nullptr},{7,scratch.logits_,true},
        {8,params_},{9,scratch.routes_,true},{10,active},{11,scratch.routing_arrivals_,true}},
       projection_bytes+bias_.size());

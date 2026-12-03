@@ -24,7 +24,10 @@ Result<const Buffer*> ModelGpu::embed_norm(const Buffer& step, const Buffer& gre
       norm.payload->size() < uint64_t(k)*4 || step.size() < uint64_t(4+((m_+3)/4)*4)*4 ||
       greedy.size() < sizeof(uint32_t) || greedy.size()%sizeof(uint32_t))
     return failure("embedding_norm buffer bounds mismatch");
-  if ((uint64_t(k)+(q8 ? 8u : 16u))*sizeof(float) > ctx_.properties().limits.maxComputeSharedMemorySize)
+  // Q8 rereads the payload after RMS and only keeps sixteen subgroup sums;
+  // BF16 additionally caches the full decoded row in shared memory.
+  const uint64_t shared_floats=q8?16u:uint64_t(k)+16u;
+  if (shared_floats*sizeof(float) > ctx_.properties().limits.maxComputeSharedMemorySize)
     return failure("embedding_norm shared memory exceeds device limit");
   ZERO_ASSIGN(output_buffer, allocate(size_t(m_)*k));
   const auto& output = *output_buffer;

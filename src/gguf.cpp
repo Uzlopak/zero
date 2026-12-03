@@ -174,7 +174,9 @@ Result<GgufTensor> read_tensor(Reader& r) {
   tensor.relative_offset=offset;
   if (const auto* format = tensor_format(tensor.raw_type)) {
     tensor.type = format->type;
-    const auto blocks = elements / format->block + (elements % format->block != 0);
+    if (format->block > 1 && (tensor.shape.empty() || tensor.shape.front() % format->block))
+      return failure("GGUF quantized rows must contain whole blocks", ErrorCode::validation);
+    const auto blocks = elements / format->block;
     ZERO_ASSIGN(bytes,checked_product(blocks,format->bytes));
     tensor.byte_size=bytes;
   }

@@ -17,9 +17,9 @@ void check_packing(VkDeviceContext& ctx) {
   constexpr uint32_t k = 48, n = 24;
   const auto source = bf16_values(size_t(n) * (k + 5), 3);
   // Three stacked parts, one reading a column window with a wider row stride.
-  const std::array parts{MtpRows{source.data(), 5, k + 5},
-                         MtpRows{source.data() + 5 * (k + 5) + 2, 11, k + 5},
-                         MtpRows{source.data() + 16 * (k + 5), 8, k + 5}};
+  const std::array parts{MtpRows{source, 5, k + 5},
+                         MtpRows{std::span(source).subspan(5 * (k + 5) + 2), 11, k + 5},
+                         MtpRows{std::span(source).subspan(16 * (k + 5)), 8, k + 5}};
   const auto packed = test_value(mtp_pack_weights(ctx, parts, k));
   for (uint32_t row = 0; row < n; ++row) {
     const uint32_t offset = row >= 5 && row < 16 ? 2 : 0;
@@ -27,30 +27,32 @@ void check_packing(VkDeviceContext& ctx) {
       test_require(packed.data<uint16_t>()[(size_t(row / 8) * k + i) * 8 + row % 8] ==
                    source[size_t(row) * (k + 5) + offset + i], "packed weight");
   }
-  const std::array short_part{MtpRows{source.data(), 7, k}};
+  const std::array short_part{MtpRows{source, 7, k}};
   test_require(!mtp_pack_weights(ctx, short_part, k) && !mtp_pack_weights(ctx, parts, 40),
                "invalid weight shapes accepted");
   // Deliberately over-backed: the old stride<k path can read all eight rows
   // safely, so its erroneous success fails an assertion rather than crashing.
-  const std::array overlapping{MtpRows{source.data(),8,k-1}};
+  const std::array overlapping{MtpRows{source,8,k-1}};
   test_require(!mtp_pack_weights(ctx,overlapping,k),"weight row stride below K accepted");
-  const std::array repeated{MtpRows{source.data(),8,0}};
+  const std::array repeated{MtpRows{source,8,0}};
   test_require(!mtp_pack_weights(ctx,repeated,k),"zero weight row stride accepted");
   // Empty parts are explicitly valid and need no backing pointer.
-  const std::array empty{MtpRows{nullptr,0,k},MtpRows{source.data(),8,k}};
+  const std::array empty{MtpRows{{},0,k},MtpRows{source,8,k}};
   const auto with_empty=test_value(mtp_pack_weights(ctx,empty,k));
   test_require(with_empty.size()>=8*k*sizeof(uint16_t),"valid tile after empty part was lost");
   // This rejection is reached only after the safely backed invalid-stride
   // assertion above passed. The unprotected old code exits at that assertion;
   // it never dereferences this deliberately missing nonempty source.
-  const std::array missing{MtpRows{nullptr,8,k}};
+  const std::array truncated{MtpRows{std::span(source).first(8*k-1),8,k}};
+  test_require(!mtp_pack_weights(ctx,truncated,k),"truncated final weight row accepted");
+  const std::array missing{MtpRows{{},8,k}};
   test_require(!mtp_pack_weights(ctx,missing,k),"missing nonempty weight source accepted");
 }
 
 std::vector<float> multiply(VkDeviceContext& ctx, const std::vector<uint16_t>& weights,
     const std::vector<float>& x, uint32_t rows, uint32_t k, uint32_t n) {
   const uint32_t tiled = (rows + 7) / 8 * 8;
-  const std::array parts{MtpRows{weights.data(), n, k}};
+  const std::array parts{MtpRows{weights, n, k}};
   const auto packed = test_value(mtp_pack_weights(ctx, parts, k));
   const auto input = upload(ctx, split_rows(x, k));
   const auto y = filled(ctx, size_t(tiled) * n);

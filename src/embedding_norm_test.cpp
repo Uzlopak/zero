@@ -11,6 +11,30 @@
 namespace zero {
 namespace {
 constexpr float canary = -731.25f;
+void check_raw_metadata(VkDeviceContext& ctx,ModelConfig cfg) {
+  cfg.hidden=64;
+  auto payload=test_value(kernel_buffer(ctx,7*64));
+  auto scales=test_value(kernel_buffer(ctx,7*4));
+  auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u,0u,0u,0u,0u}));
+  auto greedy=test_value(kernel_upload<uint32_t>(ctx,std::array{0u}));
+  auto short_buffer=test_value(kernel_buffer(ctx,4));const Buffer empty;
+  const ModelMatrix full{&payload,&scales,64,7,GgufType::Q8_0};
+  const auto rejects=[&](ModelMatrix matrix,const Buffer& tokens,const Buffer& ids){
+    auto batch=test_value(KernelBatch::create(ctx));
+    auto gpu=test_value(ModelGpu::create(ctx,batch,cfg,step,1));
+    const auto result=gpu.embed(tokens,ids,matrix);
+    test_require(!result && result.error().code==ErrorCode::invalid_argument,
+        "raw embedding accepted malformed metadata");
+    test_require(batch.measurements().empty(),"raw embedding recorded invalid metadata");
+  };
+  auto bad=full;bad.payload=&short_buffer;rejects(bad,step,greedy);
+  bad=full;bad.scales=&short_buffer;rejects(bad,step,greedy);
+  bad=full;bad.payload=nullptr;rejects(bad,step,greedy);
+  bad=full;bad.scales=nullptr;rejects(bad,step,greedy);
+  bad=full;bad.k=65;rejects(bad,step,greedy);
+  bad=full;bad.k=96;rejects(bad,step,greedy);
+  rejects(full,short_buffer,greedy);rejects(full,step,empty);
+}
 uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t k,
                     GgufType type = GgufType::Q8_0) {
   cfg.hidden = k;
@@ -57,9 +81,12 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
   auto greedy = test_value(kernel_upload<uint32_t>(ctx,ids));
   auto old = test_value(KernelBatch::create(ctx)), fused = test_value(KernelBatch::create(ctx));
   auto legacy = test_value(ModelGpu::create(ctx,old,cfg,unused_step,m)), candidate = test_value(ModelGpu::create(ctx,fused,cfg,unused_step,m));
+  const auto decoded_cpu=cpu;
+  const Buffer* decoded_expected=nullptr;
   const Buffer* expected = nullptr;
-  if (type == GgufType::Q8_0) {
+  if (type == GgufType::Q8_0 && uint64_t(k+16u)*sizeof(float)<=ctx.properties().limits.maxComputeSharedMemorySize) {
     const auto& decoded = (*test_value(legacy.embed(step,greedy,embedding)));
+    decoded_expected=&decoded;
     expected = test_value(legacy.norm(decoded,1,k,&weight));
   }
   const auto& actual = (*test_value(candidate.embed_norm(step,greedy,embedding,weight)));
@@ -101,6 +128,15 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
       if (invalid == 1) greedy.data<uint32_t>()[0] = vocab;
     }
     std::fill_n(actual.data<float>(),count,canary);
+    if(decoded_expected) {
+      std::fill_n(decoded_expected->data<float>(),count,canary);
+      test_ok(old.run());
+      for(uint32_t t=0;t<m;++t)for(uint32_t c=0;c<k;++c) {
+        const float value=decoded_expected->data<float>()[t*k+c];
+        test_require(t==skipped?value==canary:value==decoded_cpu[step_words[4+t]][c],
+            label+" raw embedding dynamic-ID guard failed");
+      }
+    }
     test_ok(fused.run());
     for (uint32_t t = 0; t < m; ++t) for (uint32_t i = 0; i < k; ++i) {
       const float value = actual.data<float>()[t*k+i];
@@ -138,10 +174,15 @@ bool run_embedding_norm_tests() {
   const auto file = model_runner_test::open_fixture();
   const auto cfg = test_value(ModelConfig::create(file));
   auto ctx = test_value(VkDeviceContext::create());
+  check_raw_metadata(ctx,cfg);
   uint32_t maximum = 0;
   for (uint32_t m : {1u,4u,8u,64u}) for (uint32_t k : {64u,160u,2304u})
     for (auto type : {GgufType::Q8_0,GgufType::BF16})
       maximum = std::max(maximum,check_case(ctx,cfg,m,k,type));
+  // Q8 rereads payloads and only retains sixteen RMS partials in SLM.
+  // Exercise a row wider than device SLM without invoking the legacy row cache.
+  const uint32_t wide=(ctx.properties().limits.maxComputeSharedMemorySize/uint32_t(sizeof(float))/32u+1u)*32u;
+  maximum=std::max(maximum,check_case(ctx,cfg,1,wide,GgufType::Q8_0));
   std::cout << "PASS embedding_norm old-chain/CPU, all padded rows, greedy/header IDs, guards and zero rows; max GRFs="
             << maximum << ", zero spills/fills\n";
   return true;

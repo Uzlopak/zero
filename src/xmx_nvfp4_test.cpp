@@ -114,8 +114,11 @@ bool xmx_int8_tests() {
     }
   for (uint32_t word = 0; word < 4; ++word) {
     uint32_t packed = 0;
-    for (uint32_t nibble = 0; nibble < 8; ++nibble)
-      packed |= ((word * 8u + nibble) % 16u) << (nibble * 4u);
+    // Raw GGUF K16 stores low K0..7 and high K8..15 nibble planes.
+    for (uint32_t byte = 0; byte < 4; ++byte) {
+      const uint32_t low=(word%2u)*4u+byte;
+      packed|=(low|((low+8u)<<4u))<<(byte*8u);
+    }
     mapping_input.data<uint32_t>()[192u + word] = packed;
   }
   std::fill_n(mapping_output.data<uint32_t>(), 8u * 104u, UINT32_MAX);

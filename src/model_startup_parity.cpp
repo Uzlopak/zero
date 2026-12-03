@@ -1,3 +1,4 @@
+#include "file_read.hpp"
 #include "gguf.hpp"
 #include "model_cli.hpp"
 #include "model_runner.hpp"
@@ -6,7 +7,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
-#include <iterator>
+
 
 namespace {
 zero::Status run(int argc,char** argv) {
@@ -16,7 +17,7 @@ zero::Status run(int argc,char** argv) {
   if (batch!=8 && batch!=64) return failure("prefill batch must be 8 or 64");
   std::ifstream input(argv[2]);
   if (!input) return failure("cannot read parity prompt",ErrorCode::io);
-  const std::string text{std::istreambuf_iterator<char>(input),{}};
+  ZERO_ASSIGN(text,read_text(input,"parity prompt"));
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(chat,model_cli_detail::InklingChat::create(file,tokenizer));

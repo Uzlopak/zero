@@ -1,3 +1,4 @@
+#include "moe_dispatch_status.hpp"
 #include "model_runner.hpp"
 #include "model_cli.hpp"
 #include "model_chat.hpp"
@@ -14,6 +15,7 @@
 #include "moe_reference.hpp"
 #include "nvfp4_gpu.hpp"
 #include "nvfp4_moe_reference.hpp"
+#include "nvfp4_test_fixture.hpp"
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
 #include <algorithm>
@@ -86,24 +88,29 @@ Result<bool> check_phase_fixture(uint32_t batch, Nvfp4MoeShape shape, uint32_t e
     for (size_t block = 0; block < weights.size() / 36u; ++block)
       for (size_t group = 0; group < 4; ++group) {
         auto& scale = weights[block * 36u + group];
-        scale = uint8_t(scale - (1u + ((block / blocks_per_row + 3u * block + group) % 11u < 5u)));
+        const int shift=1+int((block/blocks_per_row+3u*block+group)%11u<5u);
+        scale=test_nvfp4_scale_shift(scale,-shift);
       }
   };
   vary_blocks(fixture.gate_up, shape.hidden / 64u);
   vary_blocks(fixture.down, shape.intermediate / 64u);
 
-  // Down is linear, so its CPU reference can encode the product of the two
-  // external power-of-two scales in the Down exponents, after SwiGLU.
+  // Encode the outer Gate scale in both Gate/Up rows before SwiGLU; the
+  // independent reference applies only the Down scale after the nonlinearity.
   auto reference = fixture;
   std::vector<float> gate_scale(shape.experts), down_scale(shape.experts);
   const size_t down_stride = fixture.down.size() / shape.experts;
+  const size_t gate_stride = fixture.gate_up.size() / shape.experts;
   for (uint32_t e = 0; e < shape.experts; ++e) {
     const int gate_shift = int(e % 3u) - 1, down_shift = int(e / 3u % 3u) - 1;
     gate_scale[e] = std::ldexp(1.0f, gate_shift);
     down_scale[e] = std::ldexp(1.0f, down_shift);
+    for(size_t block=e*gate_stride;block<(e+1u)*gate_stride;block+=36u)
+      for(size_t group=0;group<4;++group)
+        reference.gate_up[block+group]=test_nvfp4_scale_shift(reference.gate_up[block+group],gate_shift);
     for (size_t block = e * down_stride; block < (e + 1u) * down_stride; block += 36u)
       for (size_t group = 0; group < 4; ++group)
-        reference.down[block + group] = uint8_t(reference.down[block + group] + gate_shift + down_shift);
+        reference.down[block+group]=test_nvfp4_scale_shift(reference.down[block+group],down_shift);
   }
   std::vector<float> expected;
   ZERO_CHECK(nvfp4_moe_reference(reference, expected));
@@ -170,7 +177,7 @@ PipelineSpec selected_spec() {
 }
 struct Harness {
   VkDeviceContext ctx; ComputePipeline pipe; VkCommandPool pool{}; VkDescriptorPool dp{};
-  Buffer input,norm,router,gate,up,down,routing,scales; std::vector<Buffer> handoff,output,state; std::vector<VkDescriptorSet> sets;
+  Buffer input,norm,router,gate,up,down,scales; std::vector<Buffer> handoff,output,state,routing; std::vector<VkDescriptorSet> sets;
   bool pending = false;
   static Result<std::unique_ptr<Harness>> create(uint32_t n) {
     if (!n || n > UINT32_MAX / 12u) return failure("invalid stress iteration count");
@@ -196,8 +203,6 @@ struct Harness {
     up = std::move(up_buffer);
     ZERO_ASSIGN(down_buffer, Buffer::create(ctx, spec.experts*spec.hidden*((spec.intermediate+255)/256)*144, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
     down = std::move(down_buffer);
-    ZERO_ASSIGN(routing_buffer, Buffer::create(ctx, spec.batch_m*16u*sizeof(uint32_t)+spec.batch_m*spec.hidden*sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-    routing = std::move(routing_buffer);
     ZERO_ASSIGN(scale_buffer, Buffer::create(ctx, spec.experts*sizeof(float), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
     scales = std::move(scale_buffer);
     std::fill_n(scales.data<float>(),spec.experts,1.0f);
@@ -212,8 +217,11 @@ struct Harness {
     }
     VkCommandPoolCreateInfo ci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; ci.queueFamilyIndex=ctx.queue_family(); ci.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; ZERO_CHECK(vk_check(vkCreateCommandPool(ctx.device(),&ci,nullptr,&pool), "command pool"));
     VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,n*12}; VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};di.maxSets=n;di.poolSizeCount=1;di.pPoolSizes=&ps;ZERO_CHECK(vk_check(vkCreateDescriptorPool(ctx.device(),&di,nullptr,&dp), "descriptor pool"));
-    std::memset(routing.mapped(),0,routing.size()); if (std::getenv("ZERO_TRIAGE_SMALL")){std::memset(input.mapped(),0,input.size());std::memset(router.mapped(),0,router.size());std::memset(gate.mapped(),0,gate.size());std::memset(up.mapped(),0,up.size());std::memset(down.mapped(),0,down.size());}
+    if (std::getenv("ZERO_TRIAGE_SMALL")){std::memset(input.mapped(),0,input.size());std::memset(router.mapped(),0,router.size());std::memset(gate.mapped(),0,gate.size());std::memset(up.mapped(),0,up.size());std::memset(down.mapped(),0,down.size());}
     for(uint32_t i=0;i<n;++i){
+      ZERO_ASSIGN(routes,Buffer::create(ctx,size_t(spec.batch_m)*(16+spec.hidden)*sizeof(uint32_t),
+                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+      routing.push_back(std::move(routes));
       ZERO_ASSIGN(handoff_buffer, Buffer::create(ctx,spec.batch_m*8*spec.intermediate*2,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
       handoff.push_back(std::move(handoff_buffer));
       ZERO_ASSIGN(output_buffer, Buffer::create(ctx,spec.batch_m*spec.hidden*sizeof(float),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
@@ -226,7 +234,7 @@ struct Harness {
           {router.handle(),0,router.size()},{gate.handle(),0,gate.size()},{up.handle(),0,up.size()},
           {down.handle(),0,down.size()},{handoff[i].handle(),0,handoff[i].size()},
           {output[i].handle(),0,output[i].size()},{state[i].handle(),0,state[i].size()},
-          {routing.handle(),0,routing.size()},{scales.handle(),0,scales.size()},
+          {routing[i].handle(),0,routing[i].size()},{scales.handle(),0,scales.size()},
           {scales.handle(),0,scales.size()}};
       VkWriteDescriptorSet writes[12]{};
       for(uint32_t j=0;j<12;++j){
@@ -251,15 +259,21 @@ static Result<int> barrier_stress(uint32_t n){
   for(uint32_t i=0;i<n;++i){
     *h.state[i].data<uint32_t>()=0; *reinterpret_cast<uint32_t*>(static_cast<char*>(h.state[i].mapped())+4)=0;
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; ZERO_CHECK(vk_check(vkBeginCommandBuffer(cmds[i],&bi), "begin"));
-    vkCmdBindPipeline(cmds[i],VK_PIPELINE_BIND_POINT_COMPUTE,h.pipe.pipeline()); vkCmdBindDescriptorSets(cmds[i],VK_PIPELINE_BIND_POINT_COMPUTE,h.pipe.layout(),0,1,&h.sets[i],0,nullptr); ZERO_CHECK(h.pipe.dispatch(cmds[i],2)); ZERO_CHECK(vk_check(vkEndCommandBuffer(cmds[i]), "end"));
+    vkCmdBindPipeline(cmds[i],VK_PIPELINE_BIND_POINT_COMPUTE,h.pipe.pipeline()); vkCmdBindDescriptorSets(cmds[i],VK_PIPELINE_BIND_POINT_COMPUTE,h.pipe.layout(),0,1,&h.sets[i],0,nullptr); ZERO_CHECK(h.pipe.dispatch(cmds[i],2));
+    publish_moe_readback(cmds[i]);
+    ZERO_CHECK(vk_check(vkEndCommandBuffer(cmds[i]), "end"));
     ZERO_CHECK(h.ctx.validation_status());
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.commandBufferCount=1; submit.pCommandBuffers=&cmds[i]; ZERO_CHECK(vk_check(vkQueueSubmit(h.ctx.queue(),1,&submit,VK_NULL_HANDLE), "queue submit")); h.pending = true; if ((i & 3u)==3u) ZERO_CHECK(vk_check(vkQueueWaitIdle(h.ctx.queue()), "queue chunk idle"));
   }
   ZERO_CHECK(vk_check(vkDeviceWaitIdle(h.ctx.device()), "queue idle")); h.pending = false;
   ZERO_CHECK(h.ctx.validation_status());
+  const auto spec=selected_spec();
+  for (const auto& status : h.state)
+    ZERO_CHECK(check_scalar_completion(std::span<const uint32_t,4>(status.data<uint32_t>(),4),2,
+        uint64_t(spec.batch_m)*8*spec.intermediate,uint64_t(spec.batch_m)*spec.hidden));
   for(uint32_t i=0;i<n;++i)for(uint32_t j=0;j<h.output[i].size()/sizeof(float);++j)if(!std::isfinite(h.output[i].data<float>()[j]))return failure("non-finite output", ErrorCode::validation);
-  if (!std::getenv("ZERO_TRIAGE_SMALL")) { auto f=make_fixture(4,2); std::vector<float> expected; moe_reference(f,expected); std::vector<float> actual(h.output[0].data<float>(),h.output[0].data<float>()+expected.size()); float err=max_abs_error(actual,expected); if(err>=1e-2f) return failure("GPU/CPU max_abs_err="+std::to_string(err)+" actual0="+std::to_string(actual[0])+" expected0="+std::to_string(expected[0])+" breadcrumb="+std::to_string(h.state[0].data<uint32_t>()[0])+" arrivals="+std::to_string(h.state[0].data<uint32_t>()[1])+" down_claimed="+std::to_string(h.state[0].data<uint32_t>()[3])+" route0="+std::to_string(h.routing.data<uint32_t>()[0])+" route_w0="+std::to_string(reinterpret_cast<float*>(h.routing.data<uint32_t>())[32])+" handoff0="+std::to_string(h.handoff[0].data<uint16_t>()[0]), ErrorCode::validation); std::cout<<"max_abs_err="<<err<<" U="<<distinct_experts(f)<<'\n'; }
-  std::cout<<"PASS barrier_stress iterations="<<n<<" grid_workgroups=384+512\n"; return 0;
+  if (!std::getenv("ZERO_TRIAGE_SMALL")) { auto f=make_fixture(4,2); std::vector<float> expected; moe_reference(f,expected); std::vector<float> actual(h.output[0].data<float>(),h.output[0].data<float>()+expected.size()); float err=max_abs_error(actual,expected); if(err>=1e-2f) return failure("GPU/CPU max_abs_err="+std::to_string(err)+" actual0="+std::to_string(actual[0])+" expected0="+std::to_string(expected[0])+" breadcrumb="+std::to_string(h.state[0].data<uint32_t>()[0])+" arrivals="+std::to_string(h.state[0].data<uint32_t>()[1])+" down_claimed="+std::to_string(h.state[0].data<uint32_t>()[3])+" route0="+std::to_string(h.routing[0].data<uint32_t>()[0])+" route_w0="+std::to_string(reinterpret_cast<float*>(h.routing[0].data<uint32_t>())[32])+" handoff0="+std::to_string(h.handoff[0].data<uint16_t>()[0]), ErrorCode::validation); std::cout<<"max_abs_err="<<err<<" U="<<distinct_experts(f)<<'\n'; }
+  std::cout<<"PASS barrier_stress iterations="<<n<<" grid_workgroups=2\n"; return 0;
 }
 namespace zero {
 bool nvfp4_xmx_megakernel_test();
