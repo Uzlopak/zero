@@ -1,4 +1,5 @@
 #include "non_moe_gpu.hpp"
+#include "model_hotspots.hpp"
 #include "kernel_alias.hpp"
 #include "startup_trace.hpp"
 #include <cmath>
@@ -9,6 +10,15 @@
 #include <unordered_set>
 
 namespace zero {
+Result<double> KernelBatch::Times::idle_ms() const {
+  if (dispatch_ms.size() != dispatch_start_ms.size()) return failure("incomplete dispatch timestamps");
+  std::vector<hotspots::Interval> intervals;
+  for (size_t i = 0; i < dispatch_ms.size(); ++i)
+    intervals.push_back({dispatch_start_ms[i], dispatch_ms[i]});
+  ZERO_ASSIGN(timing, hotspots::attribute(intervals, total_ms));
+  return timing.gap_ms;
+}
+
 namespace {
 constexpr auto kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 constexpr auto kStorageWrite = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;

@@ -136,6 +136,27 @@ void check_invalid_files() {
   while (b.size() % 32) b.push_back(0);
   rejected(b, "GGUF accepted tensor offset outside mapping");
 }
+
+void check_quantized_rows() {
+  const auto tensor = [](GgufType type, uint64_t columns, uint64_t rows, size_t bytes) {
+    auto b = header(1);
+    str(b,"quantized"); u32(b,2); u64(b,columns); u64(b,rows);
+    u32(b,static_cast<uint32_t>(type)); u64(b,0);
+    while (b.size()%32) b.push_back(0);
+    b.resize(b.size()+bytes);
+    return open_fixture(b);
+  };
+  struct Format { GgufType type; uint32_t block, bytes; };
+  for (const auto f : {Format{GgufType::Q8_0,32,34}, Format{GgufType::Q4_K,256,144},
+                       Format{GgufType::Q6_K,256,210}, Format{GgufType::NVFP4,64,36}}) {
+    const auto aligned = test_value(tensor(f.type,f.block,2,size_t(f.bytes)*2));
+    test_require(aligned.tensors().size()==1 && aligned.tensors()[0].byte_size==uint64_t(f.bytes)*2,
+                 "GGUF rejected block-aligned quantized rows");
+    const auto split = tensor(f.type,f.block/2,2,f.bytes);
+    test_require(!split && split.error().code==ErrorCode::validation,
+                 "GGUF accepted a quantization block split across two rows");
+  }
+}
 }
 bool run_gguf_tests(){
   std::vector<uint8_t> b;u32(b,0x46554747u);u32(b,3);u64(b,2);u64(b,13);
@@ -157,6 +178,7 @@ bool run_gguf_tests(){
       f.tensors()[0].type == GgufType::Q4_K && f.tensors()[1].byte_size == ((768ull * 2048 + 255) / 256) * 144 &&
       check_metadata(f);
   check_invalid_files();
+  check_quantized_rows();
   for (uint64_t threshold : {uint64_t(0),UINT64_MAX}) {
     test_ok(prefetch_mapped_pages(std::span(f.data(),f.mapped_length()),std::span(f.data()+4098,17003)));
     test_ok(f.discard_source_pages(std::span(f.data()+4096,f.mapped_size()-8192),threshold));

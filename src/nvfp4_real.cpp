@@ -1,6 +1,6 @@
 #include "nvfp4_gpu.hpp"
 #include "gguf.hpp"
-#include "nvfp4_codec.hpp"
+#include "nvfp4_real_data.hpp"
 #include "specialization_ids.hpp"
 
 #include <algorithm>
@@ -14,6 +14,20 @@
 #include <vector>
 
 namespace zero {
+float real_nvfp4_block_dot(const BlockNVFP4& block, std::span<const float, 64> x, float sum) {
+  for (uint32_t i = 0; i < x.size(); ++i) sum += x[i] * nvfp4_value(block, i);
+  return sum;
+}
+
+Result<std::vector<float>> real_nvfp4_router(std::span<const float> gguf_tensor, uint32_t hidden, uint32_t experts) {
+  if (!hidden || !experts || uint64_t(hidden) * experts != gguf_tensor.size())
+    return failure("invalid real benchmark router dimensions");
+  std::vector<float> router(gguf_tensor.size());
+  for (size_t k = 0; k < hidden; ++k)
+    for (size_t e = 0; e < experts; ++e) router[e * hidden + k] = gguf_tensor[k * experts + e];
+  return router;
+}
+
 namespace {
 constexpr uint32_t kHidden = 2304, kIntermediate = 1152, kExperts = 128, kTop = 8;
 constexpr std::array kPhaseNames{"route", "gate_up", "down"};
@@ -35,7 +49,7 @@ float dot_nvfp4(std::span<const uint8_t> weights, uint32_t row, std::span<const 
   for (size_t k = 0; k < x.size(); k += 64) {
     BlockNVFP4 block;
     std::memcpy(&block, weights.data() + row_start + k / 64u * sizeof(block), sizeof(block));
-    for (uint32_t i = 0; i < 64; ++i) sum += x[k + i] * nvfp4_value(block, i);
+    sum = real_nvfp4_block_dot(block, x.subspan(k).first<64>(), sum);
   }
   return sum;
 }
@@ -146,11 +160,9 @@ Status run_real_nvfp4_checked(const std::string& path, uint32_t layer, bool xmx,
       return failure("GGUF F32 tensor is not aligned", ErrorCode::io);
     return std::span(reinterpret_cast<const float*>(bytes.data()), bytes.size_bytes() / sizeof(float));
   };
-  std::vector<float> x(batch * kHidden), router(kExperts * kHidden);
+  std::vector<float> x(batch * kHidden);
   ZERO_ASSIGN(router_raw, f32("ffn_gate_inp.weight", {kHidden, kExperts}));
-  // Preserve the real-weight harness convention: convert to [expert][channel].
-  for (uint32_t k = 0; k < kHidden; ++k)
-    for (uint32_t e = 0; e < kExperts; ++e) router[e * kHidden + k] = router_raw[k * kExperts + e];
+  ZERO_ASSIGN(router, real_nvfp4_router(router_raw, kHidden, kExperts));
   // Both layers route the first 4, 6, and 8 prefixes to 14, 16, and 18
   // experts. Each extra token perturbs the same shared signal.
   constexpr std::array<std::array<float, 3>, 4> extensions{{

@@ -23,6 +23,19 @@ MoEFixture make_fixture(uint32_t m,uint32_t kind){MoEFixture f;f.m=m;f.input.ass
 void moe_reference(const MoEFixture&f,std::vector<float>&out){out.assign(size_t(f.m)*f.hidden,0);std::vector<float> logits(f.experts),norm(f.hidden),prob(K),act(f.intermediate);std::vector<uint32_t>ids(f.experts);
   for(uint32_t t=0;t<f.m;++t){float ss=0;for(uint32_t k=0;k<f.hidden;++k){float x=f.input[size_t(t)*f.hidden+k];ss+=x*x;}float inv=1/std::sqrt(ss/float(f.hidden)+1e-5f);for(uint32_t k=0;k<f.hidden;++k)norm[k]=f.input[size_t(t)*f.hidden+k]*inv*f.norm[k];for(uint32_t e=0;e<f.experts;++e){logits[e]=0;for(uint32_t k=0;k<f.hidden;++k)logits[e]+=norm[k]*f.router[size_t(e)*f.hidden+k];}std::iota(ids.begin(),ids.end(),0);std::partial_sort(ids.begin(),ids.begin()+K,ids.end(),[&](uint32_t a,uint32_t b){return logits[a]>logits[b]||(logits[a]==logits[b]&&a<b);});float mx=*std::max_element(logits.begin(),logits.end()),den=0;for(uint32_t e=0;e<f.experts;++e)den+=std::exp(logits[e]-mx);for(uint32_t r=0;r<K;++r)prob[r]=std::exp(logits[ids[r]]-mx)/den;for(uint32_t r=0;r<K;++r){uint32_t e=ids[r];for(uint32_t j=0;j<f.intermediate;++j){float g=0,u=0;for(uint32_t k=0;k<f.hidden;++k){g+=q4(f.gate_q4k,e,j,k,f.intermediate,f.hidden)*norm[k];u+=q4(f.up_q4k,e,j,k,f.intermediate,f.hidden)*norm[k];}act[j]=g/(1+std::exp(-g))*u;}for(uint32_t k=0;k<f.hidden;++k){float d=0;for(uint32_t j=0;j<f.intermediate;++j)d+=q4(f.down_q4k,e,k,j,f.hidden,f.intermediate)*act[j];out[size_t(t)*f.hidden+k]+=prob[r]*d;}}}
 }
-float max_abs_error(const std::vector<float>&a,const std::vector<float>&b){if(a.size()!=b.size())return INFINITY;float e=0;for(size_t i=0;i<a.size();++i)e=std::max(e,std::fabs(a[i]-b[i]));return e;}
+Status copy_fixture_router(std::span<float> destination, const MoEFixture& fixture) {
+  if (destination.size() != fixture.router.size()) return failure("router fixture size differs from its upload buffer");
+  std::ranges::copy(fixture.router, destination.begin());
+  return {};
+}
+float max_abs_error(const std::vector<float>& a, const std::vector<float>& b) {
+  if (a.size() != b.size()) return INFINITY;
+  float error = 0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return INFINITY;
+    error = std::max(error, std::fabs(a[i] - b[i]));
+  }
+  return error;
+}
 uint32_t distinct_experts(const MoEFixture&f){std::vector<bool>s(f.experts);uint32_t n=0;for(uint32_t e:f.routed_experts)if(e<f.experts&&!s[e])s[e]=true,n++;return n;}
 }

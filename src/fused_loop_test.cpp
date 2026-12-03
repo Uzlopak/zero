@@ -262,6 +262,32 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
   }
 }
 
+void check_invalid_control(VkDeviceContext& ctx, ModelConfig cfg) {
+  constexpr uint32_t h=32, r=8, m=4;
+  cfg.hidden=h; cfg.rank=r;
+  const auto input=test_value(kernel_buffer(ctx,m*h*4));
+  const auto messages=test_value(kernel_buffer(ctx,m*4*h*4));
+  const auto down=test_value(kernel_buffer(ctx,2*h*r*4));
+  const auto full=test_value(kernel_buffer(ctx,h*r*4));
+  const auto short_matrix=test_value(kernel_buffer(ctx,(h*r-1)*4));
+  const auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,m,0u,0u}));
+  const ModelMatrix dm{&down,nullptr,2*h,r,GgufType::F32};
+  const ModelMatrix gm{&full,nullptr,r,h,GgufType::F32};
+  const auto reject = [&](bool forget, const Buffer* payload) {
+    auto gain=gm, loss=gm;
+    (forget?loss:gain).payload=payload;
+    auto batch=test_value(KernelBatch::create(ctx));
+    auto gpu=test_value(ModelGpu::create(ctx,batch,cfg,step,m));
+    const auto result=gpu.control(input,messages,0,dm,gain,loss);
+    test_require(!result && result.error().code==ErrorCode::invalid_argument,
+                 "loop control accepted an incomplete gain/forget matrix");
+    test_require(batch.measurements().empty(),"invalid loop control recorded a partial graph");
+  };
+  // Fail safely on the old recorder before exercising its null dereference.
+  for (bool forget : {false,true}) reject(forget,&short_matrix);
+  for (bool forget : {false,true}) reject(forget,nullptr);
+}
+
 void check_invalid_qkv(VkDeviceContext& ctx, ModelConfig cfg) {
   constexpr uint32_t h = 32, r = 8, m = 4;
   cfg.hidden = h; cfg.rank = r;
@@ -330,6 +356,7 @@ bool run_fused_loop_tests() {
   const auto file = model_runner_test::open_fixture();
   const auto cfg = test_value(ModelConfig::create(file));
   auto ctx = test_value(VkDeviceContext::create());
+  check_invalid_control(ctx,cfg);
   check_invalid_qkv(ctx,cfg);
   for (uint32_t m : {1u,4u,8u,64u}) {
     check_shape(ctx,cfg,m,32,8);

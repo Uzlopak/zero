@@ -1,10 +1,24 @@
 #include "moe_reference.hpp"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <set>
 #include <iostream>
+#include <limits>
+#include "test_support.hpp"
 
 namespace zero {
 bool moe_reference_tests() {
+  MoEFixture fixture;
+  fixture.router = {1, 2, 3, 4, 5, 6, 7, 8};
+  std::array<float, 8> uploaded{};
+  test_ok(copy_fixture_router(uploaded, fixture));
+  test_require(std::ranges::equal(uploaded, fixture.router), "active benchmark must upload the final router row");
+  const auto nan = std::numeric_limits<float>::quiet_NaN();
+  for (auto value : {nan, std::numeric_limits<float>::infinity()}) {
+    test_require(std::isinf(max_abs_error({value}, {1})) && std::isinf(max_abs_error({1}, {value})),
+                 "parity must fail when either vector contains a nonfinite value");
+  }
   std::vector<float> result;
   const auto zero = make_fixture(1, 0);
   moe_reference(zero, result);

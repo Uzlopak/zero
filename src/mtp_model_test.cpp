@@ -1,4 +1,5 @@
 #include "mtp_model.hpp"
+#include "mtp_test_fixture.hpp"
 #include "test_support.hpp"
 
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numeric>
+#include <utility>
 #include <unistd.h>
 
 namespace zero {
@@ -72,9 +74,53 @@ void check_config_file(const std::string& path) {
   std::error_code ignored;
   std::filesystem::remove_all(directory, ignored);
 }
+
+void check_optional_config_types() {
+  const mtp_test::SyntheticSpeculator fixture({64,32});
+  const auto config=std::filesystem::path(fixture.path()).parent_path()/"config.json";
+  const auto write=[&](std::string_view fields) {
+    std::ofstream out(config);
+    out << "{\"mtp_config\":{" << fields << "}}";
+    out.close();
+    test_require(out.good(),"write optional MTP config fixture");
+  };
+  const MtpConfig defaults;
+  write("");
+  const auto missing=test_value(MtpModel::open(fixture.path()));
+  test_require(missing.has_config_file() && missing.config().rope_theta==defaults.rope_theta &&
+               missing.config().epsilon==defaults.epsilon,"absent optional fields lost defaults");
+  const std::array<std::pair<std::string_view,std::string_view>,3> fields{{
+      {"markov_head_type","\"rnn_hidden\""},{"rope_theta","10000"},{"rms_norm_eps","1e-5"}}};
+  for (const auto& [key,valid] : fields) {
+    std::string others;
+    for (const auto& [other,value] : fields) if (other!=key) {
+      if (!others.empty()) others+=',';
+      others+='"'; others+=other; others+="\":"; others+=value;
+    }
+    write(others);
+    const auto absent=test_value(MtpModel::open(fixture.path()));
+    test_require(absent.config().rope_theta==(key=="rope_theta"?defaults.rope_theta:10000.0) &&
+                 absent.config().epsilon==(key=="rms_norm_eps"?defaults.epsilon:1e-5f),
+                 "missing optional MTP field was not allowed");
+    const auto field=[&](std::string_view value) {
+      return others+",\""+std::string(key)+"\":"+std::string(value);
+    };
+    write(field(valid));
+    test_require(MtpModel::open(fixture.path()).has_value(),"correct optional MTP type rejected");
+    for (const std::string_view bad : {"null","false","[]","{}","\"10000\"","42"}) {
+      if ((key=="markov_head_type" && bad=="\"10000\"") ||
+          (key!="markov_head_type" && bad=="42")) continue;
+      write(field(bad));
+      const auto rejected=MtpModel::open(fixture.path());
+      test_require(!rejected && rejected.error().code==ErrorCode::validation,
+                   "MTP accepted wrong JSON type for "+std::string(key)+": "+std::string(bad));
+    }
+  }
+}
 }
 
 bool run_mtp_model_tests() {
+  check_optional_config_types();
   const auto path = weights_path();
   if (access(path.c_str(), R_OK) != 0) {
     std::cout << "SKIP mtp_model: " << path << " is absent\n";

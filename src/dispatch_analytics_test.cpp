@@ -55,6 +55,35 @@ void heat() {
   o.block_hot_pct=1;
   test_require(!analyze_dispatches(g,m,std::span(&s,1),o),"invalid block thresholds accepted");
 }
+void gap_recording_order() {
+  DispatchGraph g;g.scopes={{"gap recording order"}};
+  for(uint32_t id=0;id<6;++id)
+    g.dispatches.push_back({"dispatch "+std::to_string(id),"copy",0,20,{1,1,1},{}});
+  for(auto id:{0u,3u,2u})g.dispatches[id].submission=1;
+  RecordedCommand barrier;barrier.is_barrier=true;
+  // Leading/trailing barriers do not belong to an adjacent pair. The last
+  // barrier strictly between two same-submission dispatches owns their gap.
+  g.commands={barrier,{false,4},{false,1},barrier,barrier,{false,5},barrier,
+              {false,0},{false,3},barrier,barrier,{false,2},barrier};
+  GraphTimingSample s;s.graph_id=test_value(graph_identity(g));s.workload_id="gap-order";
+  s.gpu_pass_us={40,50};s.wall_ms=0.2;s.completed_tokens=1;s.timestamp_resolution_us=0.01;
+  s.entries={{2,1,30,6},{1,0,7,3},{0,1,10,5},{5,0,15,2},{3,1,19,4},{4,0,0,4}};
+  CaptureMetadata metadata;metadata.workload_id=s.workload_id;
+  const auto a=test_value(analyze_dispatches(g,metadata,std::span(&s,1)));
+  test_require(a.gaps.size()==4,"direct pairs omitted or submission boundary invented a gap");
+  const std::array<std::array<uint32_t,3>,4> expected{{
+      {4,1,DispatchGraph::no_barrier},{1,5,4},{0,3,DispatchGraph::no_barrier},{3,2,10}}};
+  const std::array<double,4> positive{3,5,4,7};
+  for(size_t i=0;i<expected.size();++i) {
+    const auto& gap=a.gaps[i];
+    test_require(gap.producer==expected[i][0] && gap.consumer==expected[i][1] &&
+        gap.barrier_command==expected[i][2],"gap was assigned by registration, stale barrier or wrong command position");
+    require_near(gap.us.mean,positive[i]);
+    test_require(gap.us.samples==1,"one dispatch pair produced multiple observations");
+  }
+  require_near(a.positive_gaps_us.mean,19);
+  require_near(a.overlap_us.mean,0);
+}
 void check() {
   auto g = graph(); CaptureMetadata metadata; metadata.workload_id = "fixed";
   const std::array details{0u,1u};
@@ -156,4 +185,4 @@ void check() {
 }
 }
 }
-int main() { zero::check(); zero::heat(); }
+int main() { zero::check(); zero::heat(); zero::gap_recording_order(); }

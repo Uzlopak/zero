@@ -4,9 +4,11 @@
 #include "model_runner_test_fixture.hpp"
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
+#include "model_weights.hpp"
 #include "mtp_test_fixture.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 
@@ -261,12 +263,47 @@ void check_rejections(const GgufFile& file, const MtpModel& speculator) {
                  ModelRunner::DraftRouting::top_two, unpadded_vocab, false, {}, &speculator, drafts),
                  "invalid draft count accepted");
 }
+
+void check_logical_vocabulary_bounds(const GgufFile& file) {
+  auto runner=test_value(ModelRunner::create(file,kContext,Speculation::ngram,INKLING_PREFILL_BATCH,
+      ModelRunner::DraftRouting::top_two,unpadded_vocab));
+  const auto cfg=test_value(ModelConfig::create(file));
+  const size_t invalid_vocab=size_t(cfg.vocab)+1;
+  test_require(invalid_vocab<=runner.logits_stride(),"fixture must expose padded head rows");
+  test_ok(runner.reset());
+  test_require(runner.position()==0 && runner.state_clear(),"vocabulary test needs a fresh state");
+  unsigned submissions=0;
+  // Stop a vulnerable implementation before its returned short row reaches
+  // first(vocab). Rejection itself must happen before this submission callback.
+  runner.on_submit([&]() -> Status {
+    ++submissions;
+    return failure("invalid speculative vocabulary reached submission",ErrorCode::validation);
+  });
+  const auto rejected = [&](const auto& result) {
+    test_require(!result && result.error().code==ErrorCode::invalid_argument,
+                 "speculation accepted a vocabulary larger than the logical model vocabulary");
+    test_require(submissions==0 && runner.position()==0 && runner.state_clear(),
+                 "invalid speculative vocabulary changed position or state");
+  };
+  rejected(verify_selected(runner,7,{},invalid_vocab));
+  const std::array<uint32_t,1> proposals{13};
+  rejected(verify_selected(runner,7,proposals,invalid_vocab));
+  std::mt19937_64 rng(13);
+  const auto initial_rng=rng;
+  for (const auto top_p : {std::optional<double>{},std::optional<double>{0.8}}) {
+    rejected(speculate(runner,7,0,invalid_vocab,top_p,rng));
+    rejected(verify_ngram(runner,7,{},invalid_vocab,top_p,rng));
+    rejected(verify_ngram(runner,7,proposals,invalid_vocab,top_p,rng));
+    test_require(rng==initial_rng,"invalid speculative vocabulary consumed RNG state");
+  }
+}
 }
 
 bool run_model_mtp_tests() {
   const auto file = open_fixture(kContext);
   const mtp_test::SyntheticSpeculator weights({hidden, vocab});
   const auto speculator = test_value(MtpModel::open(weights.path()));
+  check_logical_vocabulary_bounds(file);
   check_rejections(file, speculator);
   check_lossless_rounds(file, speculator);
   check_chat_rounds(file, speculator);

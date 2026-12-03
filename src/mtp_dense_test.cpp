@@ -30,6 +30,21 @@ void check_packing(VkDeviceContext& ctx) {
   const std::array short_part{MtpRows{source.data(), 7, k}};
   test_require(!mtp_pack_weights(ctx, short_part, k) && !mtp_pack_weights(ctx, parts, 40),
                "invalid weight shapes accepted");
+  // Deliberately over-backed: the old stride<k path can read all eight rows
+  // safely, so its erroneous success fails an assertion rather than crashing.
+  const std::array overlapping{MtpRows{source.data(),8,k-1}};
+  test_require(!mtp_pack_weights(ctx,overlapping,k),"weight row stride below K accepted");
+  const std::array repeated{MtpRows{source.data(),8,0}};
+  test_require(!mtp_pack_weights(ctx,repeated,k),"zero weight row stride accepted");
+  // Empty parts are explicitly valid and need no backing pointer.
+  const std::array empty{MtpRows{nullptr,0,k},MtpRows{source.data(),8,k}};
+  const auto with_empty=test_value(mtp_pack_weights(ctx,empty,k));
+  test_require(with_empty.size()>=8*k*sizeof(uint16_t),"valid tile after empty part was lost");
+  // This rejection is reached only after the safely backed invalid-stride
+  // assertion above passed. The unprotected old code exits at that assertion;
+  // it never dereferences this deliberately missing nonempty source.
+  const std::array missing{MtpRows{nullptr,8,k}};
+  test_require(!mtp_pack_weights(ctx,missing,k),"missing nonempty weight source accepted");
 }
 
 std::vector<float> multiply(VkDeviceContext& ctx, const std::vector<uint16_t>& weights,

@@ -57,6 +57,21 @@ void check_native_fp8() {
                "native FP8 byte view");
 }
 
+void check_empty_tensor_order() {
+  const std::string empty="\"empty\":{\"dtype\":\"F32\",\"shape\":[0],\"data_offsets\":[0,0]}";
+  const std::string full="\"full\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}";
+  for (bool empty_first : {true,false}) {
+    const auto header="{"+(empty_first?empty+","+full:full+","+empty)+"}";
+    const TempFile temp(image(header,4));
+    const auto file=test_value(SafeTensorsFile::open(temp.path));
+    const auto* zero=test_value(file.find("empty"));
+    const auto* data=test_value(file.find("full"));
+    test_require(zero->elements()==0 && zero->bytes.empty() && data->bytes.size()==4 &&
+                 data->bytes[0]==1 && data->bytes[3]==4,
+                 "empty tensor at a shared offset depends on JSON order");
+  }
+}
+
 void check_rejected(std::string_view name, const std::vector<uint8_t>& bytes) {
   const TempFile temp(bytes);
   const auto result = SafeTensorsFile::open(temp.path);
@@ -84,6 +99,13 @@ void check_bad_files() {
   check_rejected("overlap", image(
       "{\"a\":{\"dtype\":\"F32\",\"shape\":[2],\"data_offsets\":[0,8]},"
       "\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[4,8]}}", 8));
+  check_rejected("unclaimed hole", image(
+      "{\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]},"
+      "\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[8,12]}}",12));
+  check_rejected("unclaimed data after the final tensor", image(tensor("F32", "[1]", "[0,4]"), 5));
+  check_rejected("nonempty overlap in reverse order", image(
+      "{\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[4,8]},"
+      "\"a\":{\"dtype\":\"F32\",\"shape\":[2],\"data_offsets\":[0,8]}}",8));
   check_rejected("missing field", image("{\"a\":{\"dtype\":\"F32\",\"shape\":[1]}}", 4));
   check_rejected("trailing bytes", image("{} {}", 0));
   check_rejected("three offsets", image(tensor("F32", "[1]", "[0,4,4]"), 4));
@@ -98,6 +120,7 @@ void check_bad_files() {
 bool run_safetensors_tests() {
   check_good_file();
   check_native_fp8();
+  check_empty_tensor_order();
   check_bad_files();
   std::cout << "PASS safetensors\n";
   return true;

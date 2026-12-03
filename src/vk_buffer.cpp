@@ -15,6 +15,12 @@ Status check(VkResult result, const char* operation) {
 constexpr VkMemoryPropertyFlags kHostMemory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 }
 
+Status validate_host_import_extent(VkDeviceSize available_bytes, VkDeviceSize required_bytes) {
+  if (!required_bytes || required_bytes > available_bytes)
+    return failure("host allocation does not cover the buffer memory requirements");
+  return {};
+}
+
 Result<Buffer> Buffer::create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage) {
   return allocate(ctx,size,usage,true);
 }
@@ -149,7 +155,9 @@ Status HostImportedBuffer::initialize(VkDeviceContext& ctx, void* pointer, VkDev
         auto get_props=reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
             vkGetDeviceProcAddr(device_,"vkGetMemoryHostPointerPropertiesEXT"));
         VkMemoryHostPointerPropertiesEXT host_memory{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
-        if (!get_props) {
+        if (const auto extent = validate_host_import_extent(size, requirements.size); !extent) {
+          import_error = extent.error().message;
+        } else if (!get_props) {
           import_error="vkGetMemoryHostPointerPropertiesEXT unavailable";
         } else if ((result=get_props(device_,VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
                                      pointer,&host_memory))!=VK_SUCCESS) {

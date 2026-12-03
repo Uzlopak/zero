@@ -2,9 +2,20 @@
 #include "test_support.hpp"
 #include <array>
 #include <cstdint>
+#include <limits>
+#include <utility>
 
 namespace zero {
 void run_vk_buffer_tests() {
+  test_ok(validate_host_import_extent(4096,4096));
+  test_ok(validate_host_import_extent(8192,4096));
+  for (const auto& [available,required] : std::array<std::pair<VkDeviceSize,VkDeviceSize>,5>{{
+           {4096,4097},{4096,8192},{4096,std::numeric_limits<VkDeviceSize>::max()},
+           {0,4096},{4096,0}}}) {
+    const auto rejected=validate_host_import_extent(available,required);
+    test_require(!rejected && rejected.error().code==ErrorCode::invalid_argument,
+                 "host import requirements exceed the caller-owned memory extent");
+  }
   VkDeviceContext inert;
   auto bad_device = Buffer::create(inert,4096,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
   test_require(!bad_device && bad_device.error().code == ErrorCode::invalid_argument,"inert device accepted buffer");

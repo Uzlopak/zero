@@ -662,7 +662,15 @@ set_tests_properties(kernel_profile_schedule PROPERTIES WORKING_DIRECTORY ${CMAK
 add_test(NAME model_runner COMMAND engine_tests model_runner)
 add_test(NAME inkling_moe COMMAND engine_tests inkling_moe)
 add_test(NAME model_cli COMMAND engine_tests model_cli)
+foreach(review_case IN ITEMS prompt_flag_value hardlink_alias repack_preflight repack_no_eligible)
+  add_test(NAME cli_${review_case} COMMAND "${CMAKE_COMMAND}" "-Dcase=${review_case}"
+    "-Dzero=$<TARGET_FILE:zero>" "-Dverify=$<TARGET_FILE:weight_repack_verify>"
+    "-Dfixture=${CMAKE_SOURCE_DIR}/evidence/native/gguf-expert-rows.fixture"
+    "-Dempty_fixture=${CMAKE_BINARY_DIR}/inkling-tokenizer.fixture" -P "${CMAKE_SOURCE_DIR}/cmake/ReviewCliTest.cmake")
+endforeach()
 set(jinja_reference_dir "${CMAKE_CURRENT_SOURCE_DIR}/evidence/jinja")
+add_test(NAME parity_prompt_read_error COMMAND "${CMAKE_COMMAND}" "-Dparity=$<TARGET_FILE:model_startup_parity>"
+  -P "${CMAKE_SOURCE_DIR}/cmake/ReviewParityInputTest.cmake")
 set(jinja_reference_models inkling-tokenizer.fixture inkling-reformatted.fixture)
 add_custom_command(OUTPUT ${jinja_reference_models}
   COMMAND "${CMAKE_COMMAND}" -E tar xf "${jinja_reference_dir}/tokenizers.tar.xz"
@@ -741,6 +749,11 @@ add_executable(native_gguf_probe src/native_gguf_probe.cpp)
 target_link_libraries(native_gguf_probe PRIVATE zero_core)
 target_compile_definitions(native_gguf_probe PRIVATE ZERO_NATIVE_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/evidence/native/")
 add_test(NAME native_gguf_parity COMMAND native_gguf_probe "${CMAKE_SOURCE_DIR}/evidence/native/gguf-expert-rows.fixture")
+add_executable(nvfp4_real_layout_test src/nvfp4_real_test.cpp)
+target_link_libraries(nvfp4_real_layout_test PRIVATE zero_core)
+foreach(part IN ITEMS row scales router)
+  add_test(NAME nvfp4_real_${part} COMMAND nvfp4_real_layout_test "${CMAKE_SOURCE_DIR}/evidence/native/gguf-expert-rows.fixture" ${part})
+endforeach()
 if(GLSLC)
   foreach(native_shader native_quant_nvfp4 native_quant_mxfp8)
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${native_shader}.spv

@@ -1,4 +1,5 @@
 #include "model_hotspots.hpp"
+#include "non_moe_gpu.hpp"
 #include "model_runner.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "model_weights.hpp"
@@ -16,6 +17,8 @@ void check(bool passed, std::string_view description) { test_require(passed, des
 bool near(double a, double b) { return std::abs(a - b) < 1e-9; }
 
 void test_attribution() {
+  KernelBatch::Times timing{{5,3}, {1,2}, 10};
+  check(near(test_value(timing.idle_ms()), 5), "non-MoE benchmark counts overlapping intervals only once");
   // Out of order: a lone span, two that overlap by 1 ms, and a nested one.
   const std::array<Interval, 4> spans{{{7, 2}, {0, 2}, {3, 2}, {4, 2}}};
   const auto result = test_value(attribute(spans, 10));

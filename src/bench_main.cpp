@@ -69,7 +69,7 @@ struct Runner {
     auto fixture=make_fixture(m,2); fixture.norm.assign(2048,1.0f);
     std::memcpy(input.mapped(),fixture.input.data(),fixture.input.size()*sizeof(float));
     std::memcpy(norm.mapped(),fixture.norm.data(),norm.size());
-    std::memcpy(router.mapped(),fixture.router.data(),fixture.router.size());
+    ZERO_CHECK(copy_fixture_router({router.data<float>(), router.size() / sizeof(float)}, fixture));
     std::memcpy(gate.mapped(),fixture.gate_q4k.data(),fixture.gate_q4k.size()*sizeof(float));
     std::memcpy(up.mapped(),fixture.up_q4k.data(),fixture.up_q4k.size()*sizeof(float));
     std::memcpy(down.mapped(),fixture.down_q4k.data(),fixture.down_q4k.size()*sizeof(float));

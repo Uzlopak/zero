@@ -87,7 +87,8 @@ Status time_graph(std::string_view label, InklingKernels& ops) {
     const double sum = std::accumulate(t.dispatch_ms.begin(), t.dispatch_ms.end(), 0.0);
     profiled_total.push_back(t.total_ms);
     inside.push_back(sum);
-    gaps.push_back(t.total_ms - sum);
+    ZERO_ASSIGN(idle, t.idle_ms());
+    gaps.push_back(idle);
   }
   ZERO_CHECK(ops.verify());
 

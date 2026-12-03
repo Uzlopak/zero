@@ -78,6 +78,7 @@ class KernelBatch {
     std::vector<double> dispatch_ms;
     std::vector<double> dispatch_start_ms;
     double total_ms = 0.0;
+    [[nodiscard]] Result<double> idle_ms() const;
   };
   [[nodiscard]] Result<Times> timings() const;
   [[nodiscard]] Result<KernelProfile> profile() const;

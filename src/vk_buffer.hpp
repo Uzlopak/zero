@@ -37,6 +37,7 @@ class Buffer {
   VkDeviceContext* pending_context_{};
 };
 [[nodiscard]] Status evict_cache(VkDeviceContext& ctx, Buffer& buffer);
+[[nodiscard]] Status validate_host_import_extent(VkDeviceSize available_bytes, VkDeviceSize required_bytes);
 
 class HostImportedBuffer {
  public:
