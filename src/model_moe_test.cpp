@@ -425,9 +425,8 @@ void check_decode_projection_budget(VkDeviceContext& ctx) {
   for (const auto* shader : {"inkling_moe_gate", "inkling_moe_down"}) {
     const auto pipeline = test_value(ComputePipeline::create(ctx, "build/" + std::string(shader) + ".spv", spec));
     const auto d = test_value(pipeline.diagnostics(false));
-    const bool gate = std::string_view(shader)=="inkling_moe_gate";
-    if (!d.available || !d.register_spill_stats || d.subgroup_size != (gate ? 8u : 16u) ||
-        d.registers == 0 || d.registers > (gate ? 28u : 53u) || d.spills || d.fills)
+    if (!d.available || !d.register_spill_stats || d.subgroup_size != 8u ||
+        d.registers == 0 || d.registers > 28u || d.spills || d.fills)
       test_require(false, std::string(shader) + " exceeded the M=1 projection register budget (" +
                                std::to_string(d.registers) + " live registers)");
   }

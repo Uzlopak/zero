@@ -22,18 +22,28 @@ layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
 
 layout(std430, binding = 7) readonly buffer FallbackRows { uint grid[3]; uint slots[]; } fallback;
 
-layout(std430, binding = 1) readonly buffer WeightQuads { uvec4 weight_quads[]; };
-const uint QUADS_PER_TILE = INTERMEDIATE / 64u * 18u;
-// At most 16 KiB of workgroup memory for 56 packed K64 blocks.
-const bool VECTOR_DOWN = BATCH_M == 1u && !Q8 && PACKED && !FALLBACK && EXPERTS_PER_SHARD == 0u &&
-                         INTERMEDIATE <= 3584u;
-shared uvec2 weight_pairs[VECTOR_DOWN ? QUADS_PER_TILE * 2u : 1u];
+const bool TILED = PACKED && EXPERTS_PER_SHARD == 0u && HIDDEN % 8u == 0u;
+// For packed weights, subgroup s writes 8 contiguous words at offset 8*s.
+// Direct rows reuse one word per output to publish their upper reduction.
+shared float row_sums[64];
+float row_sum(float partial, uint row_index, uint lane) {
+    precise float half_sum = subgroupAdd(partial);
+    if (lane == 8u) row_sums[row_index] = half_sum;
+    barrier();
+    if (lane == 0u) {
+        precise float projected = half_sum + row_sums[row_index];
+        return projected;
+    }
+    return 0.0;
+}
 
 void write_direct_rows() {
     const uint row_words = K64_WORDS * (INTERMEDIATE / 64u);
     const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
-    uint row = gl_WorkGroupID.x * rows_per_group + gl_SubgroupID;
-    if (row >= HIDDEN) return;
+    uint row_base = gl_WorkGroupID.x * rows_per_group;
+    uint row_index = gl_SubgroupID / 2u;
+    uint output_row = row_base + row_index;
+    uint row = min(output_row, HIDDEN - 1u);
 
     uint slot = FALLBACK ? fallback.slots[gl_WorkGroupID.y] : gl_WorkGroupID.y;
     uint top = uint(routes.length()) / BATCH_M;
@@ -49,7 +59,7 @@ void write_direct_rows() {
     uint x_base = slot * (INTERMEDIATE / 4u);
     uint tile = (local_expert * (HIDDEN / 8u) + row / 8u) * (INTERMEDIATE / 64u);
     uint col = row & 7u;
-    uint lane = gl_SubgroupInvocationID;
+    uint lane = gl_SubgroupInvocationID + (gl_SubgroupID & 1u) * 8u;
     float partial = 0.0;
     [[dont_unroll]] for (uint panel = lane; panel < INTERMEDIATE / 8u; panel += MOE_LANES) {
         uint quad = x_base + moe_input_quad(panel);
@@ -58,52 +68,34 @@ void write_direct_rows() {
                         : moe_dot_panel(shard, weight_row, panel, front, back);
         partial = fma(v.x, v.y, partial);
     }
-    float projected = subgroupAdd(partial);
-    if (lane == 0u)
+    float projected = row_sum(partial, row_index, lane);
+    if (lane == 0u && output_row < HIDDEN)
         partials[slot * HIDDEN + row] = (projected * down_scale[expert]) * routes[slot].weight;
 }
 
-void write_cached_rows() {
-    const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
-    uint first = gl_WorkGroupID.x * rows_per_group;
-    uint slot = gl_WorkGroupID.y;
+#define INKLING_MOE_DIRECT_INPUT handoff
+#include "inkling_moe_decode_tile.glsl"
+
+void project_tile() {
+    uint slot = FALLBACK ? fallback.slots[gl_WorkGroupID.y] : gl_WorkGroupID.y;
+    uint top = uint(routes.length()) / BATCH_M;
+    if (BATCH_M > 1u && slot / top >= step.y) return;
     uint expert = routes[slot].expert;
-    uint tile = expert * (HIDDEN / rows_per_group) + gl_WorkGroupID.x;
-    // Each loading lane owns four consecutive words (two uvec2s), so a
-    // SIMD16 writes 64 contiguous SLM words across banks. Preserve the packed
-    // K64 stride of 36 pairs; compute lanes 0..7 and 8..15 cover adjacent K64s.
-    for (uint i = gl_LocalInvocationIndex; i < QUADS_PER_TILE; i += gl_WorkGroupSize.x) {
-        uvec4 bits = weight_quads[tile * QUADS_PER_TILE + i];
-        weight_pairs[i * 2u] = bits.xy;
-        weight_pairs[i * 2u + 1u] = bits.zw;
+    uint lane = gl_SubgroupInvocationID;
+    uint sg = gl_SubgroupID;
+    if (sg < 8u) {
+        uint tile = (expert * (HIDDEN / 8u) + gl_WorkGroupID.x) * (INTERMEDIATE / 64u);
+        row_sums[8u * sg + lane] = project_k_pair(tile, sg, INTERMEDIATE, slot * (INTERMEDIATE / 4u));
     }
     barrier();
-
-    uint col = gl_SubgroupID;
-    uint lane = gl_SubgroupInvocationID;
-    float partial = 0.0;
-    // A SIMD16 K step advances 32 activation vec4s and 72 packed SLM pairs.
-    // Carry one K64 base while retaining the original per-lane FMA sequence.
-    uint sub = lane & 7u;
-    uint quad = slot * (INTERMEDIATE / 4u) + moe_input_quad(lane);
-    uint block_at = (lane / 8u) * 36u;
-    uint payload_offset = 4u + (sub >> 1u) * 8u + col;
-    [[dont_unroll]] for (uint panel = lane; panel < INTERMEDIATE / 8u; panel += MOE_LANES) {
-        vec4 front = handoff[quad], back = handoff[quad + 2u];
-        uvec2 q = weight_pairs[block_at + payload_offset] >> ((sub & 1u) * 16u);
-        float product = dot(front, packed_gemv_fp4(q.x)) + dot(back, packed_gemv_fp4(q.y));
-        uint header = weight_pairs[block_at + col / 2u][col & 1u];
-        float scale = nvfp4_scale((header >> ((sub >> 1u) * 8u)) & 255u);
-        partial = fma(product, scale, partial);
-        quad += 32u;
-        block_at += 72u;
-    }
-    float projected = subgroupAdd(partial);
+    if (sg >= 8u) return;
+    float projected = subgroupAdd(row_sums[8u * lane + sg]);
     if (lane == 0u)
-        partials[slot * HIDDEN + first + col] = (projected * down_scale[expert]) * routes[slot].weight;
+        partials[slot * HIDDEN + gl_WorkGroupID.x * 8u + sg] = (projected * down_scale[expert]) * routes[slot].weight;
 }
 
 void main() {
-    if (VECTOR_DOWN) write_cached_rows();
+    if (gl_WorkGroupID.x * 8u >= HIDDEN) return;
+    if (TILED) project_tile();
     else write_direct_rows();
 }
