@@ -11,17 +11,13 @@ struct AliasUse {
   bool writes;
 };
 
-// Plans memory sharing between buffers that live inside one submission.
-// `dispatches` lists each dispatch's buffer uses in registration order and
-// `candidates` the byte size of every shareable buffer. A candidate must be
-// written by the first dispatch that uses it; it may then take the memory of an
-// earlier candidate whose users all come before that dispatch, both in
-// registration order and in dependency depth (the order KernelBatch runs work
-// in), so sharing adds no serialization. The result maps every shareable
-// candidate to the candidate whose memory it uses, itself if it keeps its own.
+// A transient must be written on first use. Shared lifetimes are disjoint in
+// registration order and dependency depth, so reuse preserves parallelism.
+// Compact planning also considers larger owners registered later. Each entry
+// maps the logical buffer to the owner whose storage backs its descriptors.
 std::unordered_map<uint32_t, uint32_t> plan_aliases(
     std::span<const std::vector<AliasUse>> dispatches,
-    const std::unordered_map<uint32_t, uint64_t>& candidates);
+    const std::unordered_map<uint32_t, uint64_t>& candidates, bool compact = false);
 
 bool run_kernel_alias_tests();
 }

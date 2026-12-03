@@ -19,8 +19,14 @@ layout(std430,binding=3) readonly buffer QKVWeight { uvec4 qkv[]; };
 layout(std430,binding=4) readonly buffer QKVScale { uint qs[]; };
 layout(std430,binding=5) readonly buffer GateWeight { uvec4 gate[]; };
 layout(std430,binding=6) readonly buffer ScaleWords { uint scales[]; };
+#ifdef INKLING_SLIDING_PROJECTION
+layout(std430,binding=14) readonly buffer RelWeight { uvec4 rel[]; };
+layout(std430,binding=15) readonly buffer RelScales { uint rs[]; };
+layout(std430,binding=15) readonly buffer BF16Weight { uvec2 bf[]; };
+#else
 layout(std430,binding=6) readonly buffer RelWeight { uvec4 rel[]; };
 layout(std430,binding=6) readonly buffer BF16Weight { uvec2 bf[]; };
+#endif
 layout(std430,binding=7) writeonly buffer OutQ { float yq[]; };
 layout(std430,binding=8) writeonly buffer OutK { float yk[]; };
 layout(std430,binding=9) writeonly buffer OutV { float yv[]; };
@@ -28,6 +34,7 @@ layout(std430,binding=10) readonly buffer Step { uvec4 step; };
 layout(std430,binding=11) writeonly buffer OutGate { float yg[]; };
 layout(std430,binding=12) writeonly buffer OutSink { float ys[]; };
 layout(std430,binding=13) writeonly buffer OutRel { float yr[]; };
+#ifndef INKLING_SLIDING_PROJECTION
 layout(std430,binding=14) writeonly buffer KeyTaps { float kt[]; };
 layout(std430,binding=15) writeonly buffer ValueTaps { float vt[]; };
 
@@ -35,6 +42,11 @@ layout(std430,binding=15) writeonly buffer ValueTaps { float vt[]; };
 // relative INT8 payload and three BF16 matrices. Offsets below are in bytes.
 const uint REL_SCALES=Q*K/16u, REL_BYTES=REL_SCALES+REL*K/16u;
 const uint BF_BYTES=REL_BYTES+REL*K;
+#else
+// The sliding graph binds all Q8 payloads directly. Binding 15 holds
+// the relative scales followed by the BF16 sink matrix.
+const uint REL_BYTES=0u, BF_BYTES=REL*K/16u;
+#endif
 vec4 activation(uint role,uint index) {
     if(role==1u) return xk[index];
     if(role==2u) return xv[index];
@@ -53,7 +65,11 @@ float quantized(uint role,uint row) {
     // Keep the two FMA chains independent until the original pairwise reduction.
     [[dont_unroll]] for(uint p=panel;p<K/16u;p+=16u) {
         uint index=row*(K/16u)+p, block=index/2u;
+#ifdef INKLING_SLIDING_PROJECTION
+        uint bits=role<3u?qs[block/2u]:role==5u?rs[block/2u]:scales[block/2u];
+#else
         uint bits=role<3u?qs[block/2u]:scales[(role==5u?REL_SCALES/4u:0u)+block/2u];
+#endif
         float scale=q8_block_scale(bits,block);
         [[unroll]] for(uint j=0u;j<2u;++j) {
             uint x=(p+j)*4u;
@@ -99,10 +115,12 @@ void main() {
         if(row<Q) { float v=quantized(3u,row); if(writer)yg[row]=v; }
         else if(row<Q+SINK) { float v=bfloat_projection(0u,row-Q); if(writer)ys[row-Q]=v; }
         else if(row<Q+SINK+REL) { row-=Q+SINK; float v=quantized(5u,row); if(writer)yr[row]=v; }
+#ifndef INKLING_SLIDING_PROJECTION
         else {
             row-=Q+SINK+REL;
             if(row<TAPS) { float v=bfloat_projection(1u,SINK+row); if(writer)kt[row]=v; }
             else { float v=bfloat_projection(2u,SINK+row); if(writer)vt[row-TAPS]=v; }
         }
+#endif
     }
 }

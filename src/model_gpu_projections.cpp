@@ -31,7 +31,7 @@ Status ModelGpu::validate_attention_matrix(ModelMatrix w, uint32_t width) {
 
 Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<const Buffer*,3> input,
     ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
-    uint32_t q_rows, uint32_t kv_rows) {
+    uint32_t q_rows, uint32_t kv_rows, bool compact_decode_weights) {
   StartupScope startup("Pack attention auxiliary weights and projection metadata");
   if (!q_rows || !kv_rows || qkv.n != uint64_t(q_rows)+2ull*kv_rows ||
       !c_.hidden || !model_batch_width(m_))
@@ -44,6 +44,12 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
   for (const auto* x : input)
     if (!x || x->size() < size_t(m_)*c_.hidden*4)
       return failure("invalid attention projection input");
+
+  if (compact_decode_weights && m_==1 && !staged_projections_ && c_.hidden==2304 && q_rows==3072 && kv_rows==1024 &&
+      gate.n==q_rows && sink.n==24 && relative.n==384 && qkv.type==GgufType::Q8_0 &&
+      gate.type==GgufType::Q8_0 && relative.type==GgufType::Q8_0 && sink.type==GgufType::BF16 &&
+      ctx_.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx_.subgroup_support(),8,true))
+    return sliding_decode_projections(input,qkv,gate,sink,relative,q_rows,kv_rows);
 
   // Static graph construction only: auxiliary payload bases are padded to
   // 16 bytes; scales start on a uint32 word, preserving each tensor's original

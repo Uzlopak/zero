@@ -32,6 +32,10 @@ void check_planner() {
   const Graph sizes{{{1, true}}, {{1, false}, {2, true}}, {{2, false}, {3, true}}, {{3, false}, {9, true}}};
   const auto sized = plan_aliases(sizes, {{1, 32}, {2, 64}, {3, 64}});
   test_require(sized == Plan{{1, 1}, {2, 2}, {3, 3}}, "size fit");
+  const auto compact = plan_aliases(sizes, {{1, 32}, {2, 64}, {3, 64}}, true);
+  test_require(compact==Plan{{1,3},{2,2},{3,3}}, "disjoint smaller buffer must be able to borrow a later owner");
+  test_require(plan_aliases(branches,same,true)==Plan{{1,1},{2,2},{3,3},{4,4}},
+               "capacity planning must preserve independent branches");
   // A late reader extends a lifetime past its neighbours.
   const Graph late{{{1, true}}, {{1, false}, {2, true}}, {{2, false}, {3, true}},
                    {{3, false}, {4, true}}, {{1, false}, {4, false}, {5, true}}};
@@ -44,7 +48,7 @@ void check_planner() {
 
 // t1 = a + b, t2 = t1 + b, t3 = t2 + b, t4 = t3 + b, out = t4 + t1: the shared
 // buffers must leave the results untouched.
-void check_batch(VkDeviceContext& ctx, bool deferred) {
+void check_batch(VkDeviceContext& ctx, bool deferred, bool compact = false) {
   constexpr uint32_t width = 4096;
   std::vector<float> a(width), b(width);
   for (uint32_t i = 0; i < width; ++i) {
@@ -63,8 +67,11 @@ void check_batch(VkDeviceContext& ctx, bool deferred) {
     return count;
   };
   std::vector<Buffer> temporaries;
-  for (int i = 0; i < 4; ++i) temporaries.push_back(test_value(deferred ?
-      Buffer::deferred(ctx,width*4,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) : kernel_buffer(ctx,width*4)));
+  for (int i = 0; i < 4; ++i) {
+    const auto bytes=(compact && i==3 ? width+16 : width)*sizeof(float);
+    temporaries.push_back(test_value(deferred ? Buffer::deferred(ctx,bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
+                                             : kernel_buffer(ctx,bytes)));
+  }
   if (deferred) test_require(allocation_count()==0,"deferred buffers allocated backing memory before planning");
   auto output = test_value(kernel_buffer(ctx, width * 4));
   auto batch = test_value(KernelBatch::create(ctx));
@@ -80,19 +87,20 @@ void check_batch(VkDeviceContext& ctx, bool deferred) {
   add(temporaries[3], temporaries[0], output);
   std::vector<Buffer*> transient;
   for (auto& t : temporaries) transient.push_back(&t);
-  const auto summary = test_value(batch.alias_transient(transient));
-  // t1 lives to the end; t4 can take t2's memory.
+  const auto summary = test_value(batch.alias_transient(transient,compact));
+  // t1 lives to the end. t2 and t4 can share the larger of their buffers.
   test_require(summary.buffers == 4 && summary.slots == 3, "expected one shared buffer, got " +
                std::to_string(summary.slots) + " slots");
-  test_require(!temporaries[3].handle() && !temporaries[3].mapped() && !temporaries[3].size(),
+  const auto discarded=compact?1u:3u;
+  test_require(!temporaries[discarded].handle() && !temporaries[discarded].mapped() && !temporaries[discarded].size(),
                "shared-away allocation must be released before recording");
   test_require(summary.released_bytes == width * sizeof(float), "released byte accounting");
   const auto before=allocation_count();
   for (auto& temporary:temporaries)
     if (temporary.handle()) test_ok(temporary.materialize());
   if (deferred) test_require(allocation_count()-before==3,"discarded transient allocated backing memory");
-  for (size_t i = 0; i < 3; ++i)
-    test_require(temporaries[i].handle() && temporaries[i].mapped(), "live allocation released");
+  for (size_t i = 0; i < temporaries.size(); ++i)
+    if(i!=discarded) test_require(temporaries[i].handle() && temporaries[i].mapped(), "live allocation released");
   test_ok(batch.prepare());
   test_require(!batch.alias_transient(transient), "aliasing a sealed batch");
   for (int round = 0; round < 2; ++round) {
@@ -104,6 +112,9 @@ void check_batch(VkDeviceContext& ctx, bool deferred) {
   }
   const auto& graph = *test_value(batch.recorded_graph());
   test_require(graph.released_transient_bytes == summary.released_bytes, "graph released byte accounting");
+  if (compact)
+    test_require(graph.dispatches[1].buffers.back().bytes==width*4 &&
+        graph.dispatches[3].buffers.back().bytes==(width+16)*4,"aliased descriptors must retain their own range");
   test_require(graph.dispatches[3].buffers.back().buffer == graph.dispatches[1].buffers.back().buffer,
                "the recorded graph should show the shared buffer");
 }
@@ -114,6 +125,7 @@ bool run_kernel_alias_tests() {
   auto ctx = test_value(VkDeviceContext::create(false));
   check_batch(ctx,false);
   check_batch(ctx,true);
+  check_batch(ctx,true,true);
   std::cout << "PASS kernel_alias planner and rebinding\n";
   return true;
 }

@@ -195,7 +195,7 @@ if(GLSLC)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
-  foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down loop_down_bf16 loop_down_grouped loop_down_qkv_grouped shortconv_gqa block_ops inkling_greedy
+  foreach(kernel IN ITEMS lm_head_q8 lm_head_q8_decode dense_proj dense_prefill loop_gate loop_down loop_down_bf16 loop_down_grouped loop_down_qkv_grouped shortconv_gqa block_ops inkling_greedy
                           inkling_router_bf16 inkling_route_top8 inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
                           inkling_moe_gate_decode inkling_moe_down_decode packed_nvfp4_test inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
@@ -205,7 +205,7 @@ if(GLSLC)
                           fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair
                           inkling_sample mtp_dense mtp_ops mtp_qk mtp_attention mtp_markov)
     unset(kernel_includes)
-    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill" OR kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_proj" OR kernel STREQUAL "fused_attention_proj_decode" OR kernel STREQUAL "embedding_norm")
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "lm_head_q8_decode" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill" OR kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_proj" OR kernel STREQUAL "fused_attention_proj_decode" OR kernel STREQUAL "embedding_norm")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
     elseif(kernel STREQUAL "shortconv_gqa")
       list(APPEND kernel_includes shaders/gqa_grouped.glsl)
@@ -215,7 +215,7 @@ if(GLSLC)
     if(kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_boundary" OR kernel STREQUAL "fused_depth_pair")
       list(APPEND kernel_includes shaders/fused_source_rms.glsl)
     endif()
-    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "lm_head_bf16" OR kernel STREQUAL "inkling_greedy" OR kernel STREQUAL "mtp_markov")
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "lm_head_q8_decode" OR kernel STREQUAL "lm_head_bf16" OR kernel STREQUAL "inkling_greedy" OR kernel STREQUAL "mtp_markov")
       list(APPEND kernel_includes shaders/greedy_reduce.glsl)
     endif()
     if(kernel STREQUAL "fused_attention_proj")
@@ -402,6 +402,13 @@ if(GLSLC)
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_fallback.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_fallback_down_pack.spv
     DEPENDS shaders/inkling_moe_fallback.comp shaders/inkling_moe.glsl src/specialization_ids.hpp VERBATIM)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_fallback_down_pack.spv)
+  set(sliding_projection ${CMAKE_CURRENT_BINARY_DIR}/fused_attention_proj_sliding_decode.spv)
+  add_custom_command(OUTPUT ${sliding_projection}
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_SLIDING_PROJECTION
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fused_attention_proj_decode.comp -o ${sliding_projection}
+    DEPENDS shaders/fused_attention_proj_decode.comp shaders/q8_dequant.glsl src/specialization_ids.hpp)
+  list(APPEND non_moe_shader_outputs ${sliding_projection})
   set(staged_q8 ${CMAKE_CURRENT_BINARY_DIR}/lm_head_q8_staged.spv)
   add_custom_command(OUTPUT ${staged_q8}
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_BUILD_STAGED_Q8

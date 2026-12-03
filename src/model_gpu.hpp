@@ -43,7 +43,7 @@ class ModelGpu {
   // Q/K/V can have distinct normalized inputs; auxiliary projections use Q.
   [[nodiscard]] Result<std::array<const Buffer*,6>> attention_projections(std::array<const Buffer*,3> input,
       ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
-      uint32_t q_rows, uint32_t kv_rows);
+      uint32_t q_rows, uint32_t kv_rows, bool compact_decode_weights = false);
   [[nodiscard]] Result<std::array<const Buffer*,8>> full_attention_projections(std::array<const Buffer*,3> input,
       ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative, uint32_t q_rows,
       uint32_t kv_rows, ModelMatrix key_taps, ModelMatrix value_taps);
@@ -108,6 +108,9 @@ class ModelGpu {
   [[nodiscard]] Result<const Buffer*> op(std::string, uint32_t mode, const Buffer&, uint32_t width,
                    const Buffer* operand, uint32_t aux = 1);
   [[nodiscard]] Result<Buffer*> parameters(float epsilon, float threshold = 0.0f, float cap = 0.0f);
+  [[nodiscard]] Result<std::array<const Buffer*,6>> sliding_decode_projections(
+      std::array<const Buffer*,3>, ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink,
+      ModelMatrix relative, uint32_t q, uint32_t kv);
   [[nodiscard]] static Status validate_attention_matrix(ModelMatrix, uint32_t width);
   [[nodiscard]] Status record_loop_down(const Buffer& input, const Buffer& messages, uint32_t branch,
       ModelMatrix down, const Buffer& rank, bool group_f32);

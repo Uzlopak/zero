@@ -218,7 +218,7 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
   return {};
 }
 
-Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer* const> transient) {
+Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer* const> transient, bool compact) {
   StartupScope startup("Resolve transient buffer aliases");
   if (recorded_[0] || recorded_[1] || recorded_[2]) return failure("Kernel batch is sealed");
   const auto id_of = [&](VkBuffer handle) {
@@ -241,7 +241,7 @@ Result<KernelBatch::AliasSummary> KernelBatch::alias_transient(std::span<Buffer*
   for (size_t i = 0; i < dispatches_.size(); ++i)
     for (const auto& [handle, writes] : dispatches_[i].uses) uses[i].push_back({id_of(handle), writes});
   StartupScope planning("Plan transient lifetimes");
-  const auto plan = plan_aliases(uses, candidates);
+  const auto plan = plan_aliases(uses, candidates, compact);
   planning.finish();
   StartupScope rebinding("Rebind aliased descriptors");
   const auto owner = [&](uint32_t id) {

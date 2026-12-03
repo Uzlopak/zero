@@ -67,7 +67,7 @@ class KernelBatch {
   // caller retains the owner buffers; shared-away Buffer objects become empty
   // after pending descriptors and dispatch dependencies have been rebound.
   // Materialize deferred survivors before prepare() publishes the descriptors.
-  [[nodiscard]] Result<AliasSummary> alias_transient(std::span<Buffer* const> transient);
+  [[nodiscard]] Result<AliasSummary> alias_transient(std::span<Buffer* const> transient, bool compact = false);
   const AliasSummary& aliases() const { return aliases_; }
   [[nodiscard]] Status prepare(size_t tail_dispatches = 0, bool carries_state = false);
   [[nodiscard]] Status run(bool profile_dispatches = false, const std::function<Status()>& on_submitted = {});

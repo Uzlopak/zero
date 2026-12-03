@@ -50,7 +50,7 @@ std::string text(const GgufFile& file,const char* key) {
   metadata.context_capacity=capacity; metadata.vocab=policy.vocab; metadata.bos=policy.bos;
   for (const char* key:{"VK_DRIVER_FILES","VK_ICD_FILENAMES","MESA_VK_DEVICE_SELECT","INTEL_DEBUG",
        "INTEL_SHADER_OPTIMIZER_PATH","MESA_SHADER_CACHE_DISABLE","MESA_SHADER_CACHE_DIR",
-       "ZERO_GGUF_COPY_THREADS","ZERO_GGUF_RECLAIM_GIB"})
+       "ZERO_GGUF_COPY_THREADS","ZERO_GGUF_RECLAIM_GIB","ZERO_COMPACT_SLIDING_DECODE"})
     metadata.settings.emplace_back(key,std::getenv(key)?std::getenv(key):"<unset>");
   InferenceBenchModel backend(runner);
   ZERO_ASSIGN(results,run_inference_bench(o,policy,backend));

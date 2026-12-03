@@ -10,6 +10,7 @@ int main() {
   const Case cases[] = {
       {"block_ops", {1,2304,1,1,0,true,16}, 14,32},
       {"lm_head_q8", {1,2304,201024,1,INKLING_Q8_HEAD_EPILOGUE,true,16}, 41,64},
+      {"lm_head_q8_decode", {1,2304,201024,1,INKLING_Q8_HEAD_EPILOGUE,true,16}, 48,10500},
       {"fused_gqa_decode", {1,128,24,8,1,true,16}, 63,6144},
       {"dense_proj", {1,3072,2304,1,8,true,16}, 41,0},
       {"fused_attention_proj", {1,2304,3072,1024,293128,true,16}, 43,4},
@@ -47,7 +48,7 @@ int main() {
     auto pipeline = test_value(ComputePipeline::create(ctx,std::string("build/")+c.shader+".spv",c.spec));
     const auto d = test_value(pipeline.diagnostics(false));
     const uint32_t simd = std::string_view(c.shader).ends_with("_virtual16") ||
-        std::string_view(c.shader)=="loop_gate_decode" || std::string_view(c.shader)=="fused_attention_proj_decode" ||
+        std::string_view(c.shader)=="lm_head_q8_decode" || std::string_view(c.shader)=="loop_gate_decode" || std::string_view(c.shader)=="fused_attention_proj_decode" ||
         std::string_view(c.shader)=="inkling_moe_down_decode" || std::string_view(c.shader)=="inkling_moe_gate_decode" || std::string_view(c.shader)=="inkling_greedy" ||
         std::string_view(c.shader)=="inkling_router_bf16" || std::string_view(c.shader)=="inkling_route_top8" ||
         std::string_view(c.shader).starts_with("loop_down") ? 8u : 16u;

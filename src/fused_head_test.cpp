@@ -150,7 +150,17 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
     if (vocab) for (uint32_t t=rows;t<=m;++t)
       if (ids.data<int32_t>()[t]!=-1234) test_require(false, "Head merge overwrote inactive row/guard");
   }
-  return candidate.measurements().front().diagnostics.registers;
+  const auto& diagnostics=candidate.measurements().front().diagnostics;
+  if (m==1 && k==2304 && type==GgufType::Q8_0 && ctx.xmx_anv_accumulator_layout() &&
+      require_kernel_subgroup(ctx.subgroup_support(),8,true)) {
+    const bool wide=n>=128;
+    const auto tile=wide?128u:8u;
+    test_require(head.partial_count==(vocab+tile-1)/tile,"decode head must emit one candidate per output tile");
+    test_require(diagnostics.subgroup_size==8 && diagnostics.registers<=(wide?48u:32u) &&
+        diagnostics.slm_bytes<=(wide?10500u:88u) && !diagnostics.spills && !diagnostics.fills,
+        "decode head N="+std::to_string(n)+" GRF="+std::to_string(diagnostics.registers)+" SLM="+std::to_string(diagnostics.slm_bytes));
+  }
+  return diagnostics.registers;
 }
 }
 bool run_fused_head_tests() {
@@ -173,6 +183,12 @@ bool run_fused_head_tests() {
   }
   for (uint32_t m : {1u,4u,8u,64u}) check(m,2304,41,37,1.4f,Pattern::general);
   check(1,2304,41,37,0.f,Pattern::general);
+  check(1,2304,41,0,0.f,Pattern::general);
+  check(1,2304,259,251,0.f,Pattern::general);
+  check(1,2304,257,129,1.4f,Pattern::padded_nan);
+  check(1,2304,137,0,0.f,Pattern::general);
+  check(1,2304,13,9,1.4f,Pattern::padded_nan);
+  check(1,2304,13,9,1.4f,Pattern::saturated_tie);
   for (uint32_t m : {1u,4u,8u,64u}) {
     for (auto pattern : {Pattern::general,Pattern::saturated_tie,Pattern::padded_nan,
                          Pattern::valid_nan,Pattern::negative_infinity})

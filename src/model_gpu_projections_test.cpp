@@ -49,7 +49,7 @@ uint32_t groups(uint32_t n, uint32_t tile) { return (n+tile-1)/tile; }
 
 uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     bool staged, bool even_qkv, uint32_t formats, bool real_shape = false,
-    GgufType qkv_type = GgufType::Q8_0) {
+    GgufType qkv_type = GgufType::Q8_0, bool compact_decode_weights = true) {
   const uint32_t k = cfg.hidden;
   const uint32_t q = real_shape ? 3072 : even_qkv ? 16 : 13;
   const uint32_t kv = real_shape ? 1024 : even_qkv ? 6 : 7;
@@ -93,7 +93,7 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
       &(*test_value(legacy.dense("legacy gate",inputs[0],gate.matrix))),
       &(*test_value(legacy.dense("legacy sink",inputs[0],sink.matrix))),
       &(*test_value(legacy.dense("legacy relative",inputs[0],relative.matrix)))};
-  const auto actual = test_value(candidate.attention_projections(in,weights.matrix,gate.matrix,sink.matrix,relative.matrix,q,kv));
+  const auto actual = test_value(candidate.attention_projections(in,weights.matrix,gate.matrix,sink.matrix,relative.matrix,q,kv,compact_decode_weights));
   const bool xmx=m>=8 && !staged && k%32==0 && ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout();
   test_require(fused.measurements().size()==(xmx?2u:1u),"attention projection preparation/dispatch count changed");
   test_ok(fused.prepare());
@@ -107,9 +107,19 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     expected_groups += groups(rows[role],xmx && type==GgufType::Q8_0?64:staged_role?4:8)*(staged_role ? 1 : groups(m,tokens));
   }
   const auto& projection=graph.dispatches.back();
+  const bool sliding_decode=compact_decode_weights && real_shape && m==1 && k==2304 && !staged && formats==4 &&
+      ctx.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx.subgroup_support(),8,true);
+  if (sliding_decode) {
+    test_require(projection.shader=="fused_attention_proj_sliding_decode" && projection.requested_subgroup==8 &&
+        projection.subgroup==8 && projection.slm_bytes==0 && projection.grfs<=32,
+        "sliding decode must use the register-only SIMD8 projection");
+    const auto packed=std::ranges::find(projection.buffers,15u,&DispatchBufferUse::binding);
+    test_require(packed!=projection.buffers.end() && packed->bytes==(relative_rows*k/16+sink_rows*k*2),
+        "only relative scales and sink weights need a private pack");
+  }
   if (graph.dispatches.size() != (xmx?2u:1u) || projection.grid != std::array{expected_groups,1u,1u})
     test_require(false, "attention projection grid must reuse Q8 weights across prefill tokens");
-  test_require(projection.workgroup == std::array{m >= 8 ? 64u : 128u,1u,1u},
+  test_require(projection.workgroup == std::array{m >= 8 || sliding_decode ? 64u : 128u,1u,1u},
       "attention prefill must distribute token slices across SIMD8 subgroups");
   if (real_shape && m == 1 && expected_groups != 1075)
     test_require(false, "M1 production grid must contain 1075 WGs");
@@ -117,7 +127,7 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     test_require(false, "M64 production grid changed");
   if (xmx) test_require(projection.shader=="fused_attention_proj_xmx","attention prefill bypassed cooperative matrices");
   const auto& resources = fused.measurements().back().diagnostics;
-  test_require(resources.subgroup_size == (m >= 8 ? 8u : 16u) && resources.registers <= 64 &&
+  test_require(resources.subgroup_size == (m >= 8 || sliding_decode ? 8u : 16u) && resources.registers <= 64 &&
       resources.spills == 0 && resources.fills == 0 && resources.workgroup_memory_stats &&
       resources.slm_bytes <= 16384, "attention projection executable exceeds Xe-LPG+ resources");
   const std::array<const std::vector<float>*,6> matrices{&weights.decoded,&weights.decoded,&weights.decoded,
@@ -232,6 +242,7 @@ bool run_attention_projection_tests() {
       maximum = std::max(maximum,check_case(ctx,cfg,m,true,false,1,false,type));
   maximum = std::max(maximum,check_case(ctx,cfg,64,false,true,4,true));
   cfg.hidden = 2304;
+  maximum = std::max(maximum,check_case(ctx,cfg,1,false,true,4,true,GgufType::Q8_0,false));
   maximum = std::max(maximum,check_case(ctx,cfg,1,false,true,0,true));
   maximum = std::max(maximum,check_case(ctx,cfg,4,true,true,0));
   maximum = std::max(maximum,check_case(ctx,cfg,8,true,true,1));

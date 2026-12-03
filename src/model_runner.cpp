@@ -13,6 +13,7 @@
 #include "mtp_gpu.hpp"
 #include "specialization_ids.hpp"
 
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -320,7 +321,10 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
   std::array<const Buffer*,6> projections;
   const Buffer *k_dynamic=nullptr, *v_dynamic=nullptr;
   if (a.sliding) {
-    ZERO_ASSIGN(values,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv));
+    // Direct SIMD8 bindings save static weight-pack space on memory-constrained runs.
+    const char* setting=std::getenv("ZERO_COMPACT_SLIDING_DECODE");
+    const bool compact=graph.width==1 && setting && std::string_view(setting)=="1";
+    ZERO_ASSIGN(values,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv,compact));
     projections=values;
   } else {
     const auto n = config.taps * a.kv_heads;
@@ -493,7 +497,7 @@ Status ModelRunner::Impl::record(Graph& graph) {
                                               {row,logit_stride,&token_bank}));
   // Activations die with the submission; only the logits are read by the host.
   const std::array<const Buffer*,1> host_read{graph.logits};
-  ZERO_CHECK(batch.alias_transient(gpu.transient(host_read)));
+  ZERO_CHECK(batch.alias_transient(gpu.transient(host_read),graph.width==1));
   ZERO_CHECK(gpu.materialize());
   return batch.prepare(batch.measurements().size()-head_start,true);
 }

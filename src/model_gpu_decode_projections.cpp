@@ -3,6 +3,34 @@
 #include <cstring>
 
 namespace zero {
+Result<std::array<const Buffer*,6>> ModelGpu::sliding_decode_projections(
+    std::array<const Buffer*,3> input, ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink,
+    ModelMatrix relative, uint32_t q, uint32_t kv) {
+  // The six outputs free two descriptor slots. Bind every Q8 payload directly
+  // and pack only the relative scales and BF16 sink into the final slot.
+  const size_t scale_bytes=size_t(relative.k)*relative.n/16;
+  const size_t sink_bytes=size_t(sink.k)*sink.n*2;
+  if (!relative.scales->mapped() || !sink.payload->mapped())
+    return failure("sliding decode projection auxiliary weights must be mapped");
+  ZERO_ASSIGN(pack,kernel_buffer(ctx_,scale_bytes+sink_bytes));
+  std::memcpy(pack.mapped(),relative.scales->mapped(),scale_bytes);
+  std::memcpy(pack.data<uint8_t>()+scale_bytes,sink.payload->mapped(),sink_bytes);
+  storage_.push_back(std::move(pack));
+  const auto& aux=storage_.back();
+  const std::array rows{q,kv,kv,gate.n,sink.n,relative.n};
+  std::array<const Buffer*,6> out{};
+  uint32_t groups=0;
+  for (size_t i=0;i<rows.size();++i) {
+    ZERO_ASSIGN(y,allocate(rows[i])); out[i]=y;
+    groups+=rows[i]/INKLING_ATTENTION_PROJECTION_ROWS;
+  }
+  ZERO_CHECK(batch_.add("attention_projections","fused_attention_proj_sliding_decode",{1,qkv.k,q,kv,0},{groups,1,1},
+      {{0,*input[0]},{1,*input[1]},{2,*input[2]},{3,*qkv.payload},{4,*qkv.scales},
+       {5,*gate.payload},{6,*gate.scales},{7,*out[0],true},{8,*out[1],true},{9,*out[2],true},
+       {10,step_},{11,*out[3],true},{12,*out[4],true},{13,*out[5],true},{14,*relative.payload},{15,aux}}));
+  return out;
+}
+
 Result<std::array<const Buffer*,8>> ModelGpu::full_attention_projections(std::array<const Buffer*,3> input,
     ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative, uint32_t q,
     uint32_t kv, ModelMatrix key, ModelMatrix value) {

@@ -68,6 +68,16 @@ void matrices() {
   expect(d,0,0,{0,20});
   d.buffers[6].bytes=1;
   test_require(!modeled_tensor_traffic(d),"full attention accepted short auxiliary weights");
+  d=projection("fused_attention_proj_sliding_decode",{1,2304,3072,1024,0},{1075,1,1});
+  d.workgroup={64,1,1};
+  d.buffers.push_back({16,15,384*2304/16+24*2304*2,false});
+  expect(d,8576ull*(2304/32*34+2304*4)+24ull*2304*6,8600*4);
+  expect(d,0,0,{0,20});
+  --d.buffers.back().bytes;
+  test_require(!modeled_tensor_traffic(d),"sliding attention accepted short sink weights");
+  d=projection("lm_head_q8_decode",{1,2304,256,1,INKLING_Q8_HEAD_EPILOGUE},{2,1,1});
+  d.tensor_shape.head_visible_vocab=129;
+  expect(d,256ull*2304/32*34+2*2304*4,256*4+2*8);
   d=projection("lm_head_q8",{8,64,9,1,3u|INKLING_Q8_HEAD_EPILOGUE},{2,4,1});
   d.tensor_shape.head_visible_vocab=7;
   expect(d,3*9*68+5*9*256,5*(9*4+8),{5,20});
