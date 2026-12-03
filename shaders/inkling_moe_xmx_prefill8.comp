@@ -7,12 +7,12 @@
 #extension GL_KHR_shader_subgroup_shuffle : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 #extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
 #extension GL_EXT_control_flow_attributes : require
 #pragma use_vulkan_memory_model
 
 #include "specialization_ids.hpp"
 #include "inkling_moe.glsl"
-#include "nvfp4_xmx_fp16.glsl"
 layout(std430, binding = 1) readonly buffer PackedWeights { uvec2 weight_pairs[]; };
 
 layout(local_size_x = 64) in;
@@ -20,7 +20,7 @@ layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
 #ifdef INKLING_MOE_EPILOGUE_PACK
-// Shared SpecId: the fused layout uses Top to locate packed and flag sections.
+// Top determines the packed-plane stride and the location of route flags.
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint PREFILL_CONFIG = 8u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
 const uint ACTIVE_TOP=PREFILL_CONFIG&INKLING_MOE_PREFILL_TOP_MASK;
@@ -39,7 +39,9 @@ layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint DIRECT_SINGLES = 0u;
 layout(std430, binding = 7) readonly restrict buffer Compact { uint count; uint jobs[]; } compact;
 #ifdef XMX_GATE
 layout(std430, binding = 0) readonly buffer Input { float16_t activations[]; };
+#ifndef INKLING_MOE_EPILOGUE_PACK
 layout(std430, binding = 6) writeonly buffer SituHandoff { float handoff[]; };
+#endif
 layout(std430, binding = 8) readonly buffer Params { float beta, linear_beta, route_scale; };
 layout(std430, binding = 10) readonly buffer GateScale { float gate_scale[]; };
 #ifdef INKLING_MOE_EPILOGUE_PACK
@@ -50,16 +52,25 @@ layout(std430, binding = 11) readonly buffer PackingFlags { uint invalid[]; };
 const uint K = HIDDEN;
 const uint ROWS_PER_SUBGROUP = 4u;
 #ifdef INKLING_MOE_EPILOGUE_PACK
-// Raw FP32 output and packed Down components occupy disjoint regions of binding6.
+// Gate and Down exchange three half words per channel in binding 6.
 layout(std430, binding = 6) writeonly buffer PackedSitu { uint down_parts[]; };
 #include "inkling_fp16_parts.glsl"
+
+uvec3 split_handoff(float value, out bool bad) {
+    uvec3 bits=inkling_split_scalar(value,bad);
+    if (!bad) return bits;
+    // A normal split whose high half is 0..31 has |middle| <= 2^-13.
+    // Mark an exceptional FP32 with a middle half >= 2, using 5+13+14
+    // payload bits. All three halves stay finite for a discarded DPAS row.
+    uint raw=floatBitsToUint(value);
+    return uvec3(raw>>27u,0x4000u|((raw>>14u)&0x1fffu),raw&0x3fffu);
+}
 
 void store_down_parts(uint packed_row, uint channel, uvec3 bits) {
     // channel/2 is the word index; channel&1 selects its FP16 half. Even
     // subgroup lanes publish both halves after their XOR-1 partner exchange.
-    const uint raw_words = ROUTE_CAPACITY * INTERMEDIATE;
     const uint plane = PACKED_ROWS * (INTERMEDIATE / 2u);
-    uint id = raw_words + packed_row * (INTERMEDIATE / 2u) + channel / 2u;
+    uint id = packed_row * (INTERMEDIATE / 2u) + channel / 2u;
     down_parts[id] = bits.x;
     down_parts[plane + id] = bits.y;
     down_parts[2u * plane + id] = bits.z;
@@ -100,30 +111,23 @@ MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
     uint subpanel = panel & 3u;
     uint header = weight_pairs[block + column / 2u][column & 1u];
     uint encoded = (header >> (8u * subpanel)) & 255u;
-    uint exponent = (encoded >> 3u) & 15u;
-    uint mantissa = encoded & 7u;
-    float scale = exponent == 0u ? float(mantissa) * (1.0 / 512.0)
-                 : uintBitsToFloat(((exponent + 120u) << 23u) | (mantissa << 20u));
-    if (encoded == 0x7fu) scale = 0.0;
+    // Embedding E2M1 in binary16 biases each coefficient by 2^-14.
+    // The UE4M3 bit fields have a 2^-8 bias in binary16. Undo both in
+    // FP32 before narrowing the exact scaled coefficient to the DPAS type.
+    float scale = encoded == 0x7fu ? 0.0 :
+        unpackHalf2x16((encoded & 127u) << 7u).x * 4194304.0;
     uvec2 packed = weight_pairs[block + 4u + subpanel * 8u + column];
-    // UE4M3 times E2M1 and the selected activation components fit exactly in FP16.
     MatB b;
-    // Measured ANV SIMD8 B mapping: lane=output column, element=K row.
-    {
-        f16vec4 w = unpack_fp4_word(packed.x) * float16_t(scale);
-        b[0]=w.x; b[1]=w.y; b[4]=w.z; b[5]=w.w;
-    }
-    {
-        f16vec4 w = unpack_fp4_word(packed.x >> 8u) * float16_t(scale);
-        b[2]=w.x; b[3]=w.y; b[6]=w.z; b[7]=w.w;
-    }
-    {
-        f16vec4 w = unpack_fp4_word(packed.y) * float16_t(scale);
-        b[8]=w.x; b[9]=w.y; b[12]=w.z; b[13]=w.w;
-    }
-    {
-        f16vec4 w = unpack_fp4_word(packed.y >> 8u) * float16_t(scale);
-        b[10]=w.x; b[11]=w.y; b[14]=w.z; b[15]=w.w;
+    // Physical SIMD8 lane l owns column l. Each nibble pair supplies K
+    // positions four apart within one of the two eight-coefficient words.
+    [[unroll]] for (uint word = 0u; word < 2u; ++word) {
+        [[unroll]] for (uint n = 0u; n < 4u; ++n) {
+            uint pair = packed[word] >> (4u * n);
+            uint bits = ((pair << 9u) & 0x0e000e00u) | ((pair << 12u) & 0x80008000u);
+            f16vec2 w = f16vec2(unpackHalf2x16(bits) * scale);
+            b[8u * word + n] = w.x;
+            b[8u * word + n + 4u] = w.y;
+        }
     }
     return b;
 #endif
@@ -146,10 +150,8 @@ MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
 ResultTile dot_tile(MatB b, uint job, uint panel, uint count) {
     ResultTile sum = ResultTile(0.0);
 #if defined(INKLING_MOE_EPILOGUE_PACK) && !defined(XMX_GATE)
-    const uint packed_offset = ROUTE_CAPACITY * INTERMEDIATE * 2u;
     const uint plane = PACKED_ROWS * K;
 #else
-    const uint packed_offset = 0u;
     uint plane = uint(activations.length()) / 3u;
 #endif
 #ifdef INKLING_MOE_EPILOGUE_PACK
@@ -164,14 +166,14 @@ ResultTile dot_tile(MatB b, uint job, uint panel, uint count) {
         // belong to token i. Load only present rows, leaving the rest in registers.
         [[unroll]] for (uint i=0u;i<TOKEN_ELEMENTS;++i) {
             if (i<count) {
-                uint id=packed_offset+job*8u*K+i*K+panel*16u+gl_SubgroupInvocationID*2u+part*plane;
+                uint id=job*8u*K+i*K+panel*16u+gl_SubgroupInvocationID*2u+part*plane;
                 a[2u*i]=activations[id];
                 a[2u*i+1u]=activations[id+1u];
             }
         }
 #else
         MatA a;
-        coopMatLoad(a, activations, packed_offset + job * 8u * K + panel * 16u + part * plane,
+        coopMatLoad(a, activations, job * 8u * K + panel * 16u + part * plane,
                     K, gl_CooperativeMatrixLayoutRowMajor);
 #endif
         Acc y = coopMatMulAdd(a,b,Acc(0.0));
@@ -272,14 +274,13 @@ void main() {
             float u = linear_beta * tanh(up_value / linear_beta);
 #ifdef INKLING_MOE_EPILOGUE_PACK
             precise float value = g * u;
-            handoff[route * INTERMEDIATE + row] = value;
             bool bad;
-            uvec3 bits = inkling_split_scalar(value,bad);
+            uvec3 bits = split_handoff(value,bad);
             uvec3 other = subgroupShuffleXor(bits,1u);
             uint other_bad = subgroupShuffleXor(uint(bad),1u);
             bool pair_bad = bad || other_bad!=0u;
             if ((column & 1u)==0u) {
-                store_down_parts(job*8u+token_row,row,pair_bad ? uvec3(0u) : bits | (other<<16u));
+                store_down_parts(job*8u+token_row,row,bits | (other<<16u));
                 if (pair_bad) atomicExchange(invalid[ROUTE_CAPACITY+route],1u);
             }
 #else

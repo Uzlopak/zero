@@ -511,10 +511,16 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false,uint32_t to
   test_require(component_buffers.size()==2 && component_buffers[0]==component_buffers[1] &&
       std::ranges::none_of(graph->dispatches,[](const auto& d) { return d.name=="split expert handoff"; }),
       "expert layers allocated separate packed workspaces");
+  const uint32_t route_capacity=tokens*spec.top;
+  const uint32_t padded_rows=(route_capacity+7u*std::min(route_capacity,spec.experts))/8u*8u;
+  const size_t handoff_bytes=size_t(padded_rows)*spec.intermediate*3u*sizeof(uint16_t);
   std::vector<uint32_t> handoff_buffers, partial_buffers;
   for (const auto& d : graph->dispatches)
     for (const auto& use : d.buffers) {
-      if (d.name=="xmx gate and up" && use.binding==6u) handoff_buffers.push_back(use.buffer);
+      if (d.name=="xmx gate and up" && use.binding==6u) {
+        test_require(use.bytes==handoff_bytes,"Gate/Up handoff must contain exactly three packed planes");
+        handoff_buffers.push_back(use.buffer);
+      }
       if (d.name=="xmx down" && use.binding==5u) partial_buffers.push_back(use.buffer);
     }
   test_require(handoff_buffers.size()==2 && handoff_buffers[0]==handoff_buffers[1] &&
