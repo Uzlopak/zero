@@ -1,0 +1,78 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Shared specialization IDs also select the matching entries in vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+layout(local_size_x=8) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint H=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint RANK=64u;
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint SLOT=1u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint FORMATS=1u;
+
+layout(std430,binding=0) readonly buffer CurrentQ { vec4 current_q[]; };
+layout(std430,binding=1) readonly buffer Messages { vec4 messages[]; };
+layout(std430,binding=2) readonly buffer DownQ { uvec2 down_q[]; };
+layout(std430,binding=3) writeonly buffer RankQ { float rank_q[]; };
+layout(std430,binding=4) readonly buffer CurrentK { vec4 current_k[]; };
+layout(std430,binding=5) readonly buffer CurrentV { vec4 current_v[]; };
+layout(std430,binding=6) readonly buffer DownK { uvec2 down_k[]; };
+layout(std430,binding=7) readonly buffer DownV { uvec2 down_v[]; };
+layout(std430,binding=8) writeonly buffer RankK { float rank_k[]; };
+layout(std430,binding=9) writeonly buffer RankV { float rank_v[]; };
+
+vec4 current(uint role, uint i) {
+    if (role==0u) return current_q[i];
+    if (role==1u) return current_k[i];
+    return current_v[i];
+}
+
+uvec2 words(uint role, uint i) {
+    if (role==0u) return down_q[i];
+    if (role==1u) return down_k[i];
+    return down_v[i];
+}
+
+vec4 weight(uint role, uint quad) {
+    // One bit per branch selects the tensor's exact storage format at compile time.
+    if ((FORMATS & (1u<<role))==0u)
+        return uintBitsToFloat(uvec4(words(role,2u*quad),words(role,2u*quad+1u)));
+    uvec2 p=words(role,quad);
+    return uintBitsToFloat(uvec4(p.x<<16,p.x&0xffff0000u,p.y<<16,p.y&0xffff0000u));
+}
+
+void project(uint role, uint row, uint slot) {
+    uint token=gl_WorkGroupID.y, quads=H/4u, lane=gl_SubgroupInvocationID;
+    vec2 cur=vec2(0), msg=vec2(0);
+    // One physical SIMD8 subgroup per rank row. Interleave independent current
+    // and message loads while retaining each FP32 dot chain and reduction order.
+    [[dont_unroll]] for (uint i=lane;i<quads;i+=gl_SubgroupSize) {
+        vec4 c=current(role,token*quads+i);
+        vec4 m=messages[(token*4u+slot)*quads+i];
+        cur+=vec2(dot(c,c),dot(c,weight(role,2u*row*quads+i)));
+        msg+=vec2(dot(m,m),dot(m,weight(role,(2u*row+1u)*quads+i)));
+    }
+    cur=subgroupAdd(cur);
+    msg=subgroupAdd(msg);
+    if (lane==0u) {
+        vec2 scale=inversesqrt(vec2(cur.x,msg.x)/float(H)+vec2(1e-6));
+        float v=dot(vec2(cur.y,msg.y),scale);
+        uint index=token*RANK+row;
+        if (role==0u) rank_q[index]=v;
+        else if (role==1u) rank_k[index]=v;
+        else rank_v[index]=v;
+    }
+}
+
+void main() {
+    uint group=gl_WorkGroupID.x;
+    if (gl_WorkGroupID.y>=M) return;
+    if (group<RANK) project(0u,group,SLOT-1u);
+    else if ((FORMATS & INKLING_LOOP_DOWN_QKV)!=0u) {
+        if (group<2u*RANK) project(1u,group-RANK,1u);
+        else if (group<3u*RANK) project(2u,group-2u*RANK,2u);
+    }
+}

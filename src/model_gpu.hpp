@@ -109,6 +109,8 @@ class ModelGpu {
                    const Buffer* operand, uint32_t aux = 1);
   [[nodiscard]] Result<Buffer*> parameters(float epsilon, float threshold = 0.0f, float cap = 0.0f);
   [[nodiscard]] static Status validate_attention_matrix(ModelMatrix, uint32_t width);
+  [[nodiscard]] Status record_loop_down(const Buffer& input, const Buffer& messages, uint32_t branch,
+      ModelMatrix down, const Buffer& rank, bool group_f32);
   struct LoopGateBranch {
     const Buffer *rank, *input, *output;
     ModelMatrix gain, forget, norm;

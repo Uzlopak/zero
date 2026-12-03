@@ -52,12 +52,18 @@ Values reference(uint32_t m, uint32_t h, uint32_t r, uint32_t branch, float epsi
   return out;
 }
 
+Buffer compact_down(VkDeviceContext& ctx, const Values& values) {
+  std::vector<uint16_t> halves;
+  for (const float v : values) halves.push_back(uint16_t(std::bit_cast<uint32_t>(v)>>16));
+  return test_value(kernel_upload<uint16_t>(ctx,halves));
+}
+
 void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, uint32_t r, bool compact=false) {
   cfg.hidden = h; cfg.rank = r; cfg.epsilon = 3e-5f;
   const auto x = fixture(size_t(m)*h,3), messages = fixture(size_t(m)*4*h,7);
-  const auto down = fixture(size_t(2)*h*r,11,0.016f);
+  auto down = fixture(size_t(2)*h*r,11,0.016f);
   auto gain = fixture(size_t(h)*r,17,0.04f), forget = fixture(size_t(h)*r,23,0.05f);
-  if (compact) for (auto* values : {&gain,&forget})
+  if (compact) for (auto* values : {&down,&gain,&forget})
     for (auto& v : *values) v=std::bit_cast<float>(std::bit_cast<uint32_t>(v)&0xffff0000u);
   auto weight = fixture(h,29);
   for (auto& v : weight) v += 0.75f;
@@ -68,6 +74,12 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
   const auto params = test_value(kernel_upload<float>(ctx,std::array{cfg.epsilon,0.0f,1.0f,0.0f}));
   const ModelMatrix dm{&db,nullptr,2*h,r,GgufType::F32}, gm{&gb,nullptr,r,h,GgufType::F32};
   const ModelMatrix fm{&fb,nullptr,r,h,GgufType::F32}, wm{&wb,nullptr,h,1,GgufType::F32};
+  Buffer compact_weights;
+  auto projection=dm;
+  if (compact) {
+    compact_weights=compact_down(ctx,down);
+    projection={&compact_weights,nullptr,2*h,r,GgufType::BF16};
+  }
   constexpr size_t guards = 16;
   constexpr float canary = -32768.0f;
   for (uint32_t branch = 0; branch < 4; ++branch) {
@@ -86,19 +98,27 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
     test_ok(candidate.add("fused blend RMS","fused_loop_norm",{m,h,r,branch+1,0},{m,1,1},
                   {{0,rank},{1,gb},{2,fb},{3,xb},{4,mb},{5,fused,true},{6,wb},{7,params}}));
     auto gpu = test_value(ModelGpu::create(ctx,production,cfg,step,m));
-    const auto& result = (*test_value(gpu.control_norm(xb,mb,branch,dm,gm,fm,wm)));
-    const bool packed=compact && ctx.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx.subgroup_support(),8,true);
+    const auto& result = (*test_value(gpu.control_norm(xb,mb,branch,projection,gm,fm,wm)));
+    const bool packed=m==1 && compact && ctx.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx.subgroup_support(),8,true);
     if (production.measurements().size() != (packed?3u:2u))
       test_require(false, "unexpected single-branch loop dispatch count");
     test_ok(production.prepare());
     const auto& dispatches=test_value(production.recorded_graph())->dispatches;
     test_require((dispatches.back().shader=="loop_gate_decode")==packed,"unexpected single-branch compact gate selection");
     const auto& launch=dispatches.front();
-    const bool grouped=m==1 && r==64;
-    test_require(launch.shader==(grouped?"loop_down_grouped":"loop_down") &&
+    const bool grouped=!compact && m==1 && r==64;
+    test_require(launch.shader==(compact?"loop_down_bf16":grouped?"loop_down_grouped":"loop_down") &&
         launch.workgroup==std::array{grouped?INKLING_LOOP_DECODE_LOCAL_SIZE:8u,1u,1u} &&
         launch.grid==std::array{grouped?r/4:r,m,1u},
         "rank64 decode SIMD8 launch geometry changed");
+    if (compact && branch==3) {
+      auto plain=test_value(KernelBatch::create(ctx));
+      auto plain_gpu=test_value(ModelGpu::create(ctx,plain,cfg,step,m));
+      const auto* raw=test_value(plain_gpu.control(xb,mb,branch,projection,gm,fm));
+      test_ok(baseline.run()); test_ok(plain.run());
+      test_require(std::equal(raw->data<uint32_t>(),raw->data<uint32_t>()+count,blend.data<uint32_t>()),
+          "compact loop control changed the unnormalized blend");
+    }
     const auto cpu = reference(m,h,r,branch,cfg.epsilon,x,messages,down,gain,forget,weight);
     // Cursor rewind and partial active counts must not mask padded loop rows.
     // Ring storage is owned by the runner; this kernel must remain state independent.
@@ -139,7 +159,7 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
   const auto mb = test_value(kernel_upload<float>(ctx,messages));
   const auto step = test_value(kernel_upload<uint32_t>(ctx,std::array<uint32_t,4>{23,m}));
   std::array<Values,3> x, down, gain, forget, weight, cpu;
-  std::array<Buffer,3> xb, db, gb, fb, wb;
+  std::array<Buffer,3> xb, db, gb, fb, wb, compact_weights;
   std::array<ModelMatrix,3> dm, gm, fm, wm;
   std::array<const Buffer*,3> inputs, expected;
   auto baseline = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx));
@@ -150,6 +170,8 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
     down[b] = fixture(size_t(2)*h*r,11+b*3,0.016f);
     gain[b] = fixture(size_t(h)*r,17+b*5,0.04f);
     forget[b] = fixture(size_t(h)*r,23+b*7,0.05f);
+    const bool pack_down=compact && !(last_inexact && b==2);
+    if (pack_down) for (auto& v : down[b]) v=std::bit_cast<float>(std::bit_cast<uint32_t>(v)&0xffff0000u);
     if (compact) for (auto* values : {&gain[b],&forget[b]})
       for (auto& v : *values) v=std::bit_cast<float>(std::bit_cast<uint32_t>(v)&0xffff0000u);
     if (last_inexact && b==2) forget[b].back()=std::bit_cast<float>(std::bit_cast<uint32_t>(forget[b].back())|1u);
@@ -164,10 +186,14 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
     wm[b] = {&wb[b],nullptr,h,1,GgufType::F32};
     const auto& blend = (*test_value(old_gpu.control(xb[b],mb,b,dm[b],gm[b],fm[b])));
     expected[b] = &(*test_value(old_gpu.norm(blend,1,h,&wm[b])));
+    if (pack_down) {
+      compact_weights[b]=compact_down(ctx,down[b]);
+      dm[b]={&compact_weights[b],nullptr,2*h,r,GgufType::BF16};
+    }
     cpu[b] = reference(m,h,r,b,cfg.epsilon,x[b],messages,down[b],gain[b],forget[b],weight[b]);
   }
   const auto result = test_value(gpu.control_qkv_norm(inputs,mb,dm,gm,fm,wm));
-  const bool packed=compact && !last_inexact && ctx.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx.subgroup_support(),8,true);
+  const bool packed=m==1 && compact && !last_inexact && ctx.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx.subgroup_support(),8,true);
   if (candidate.measurements().size() != (packed?3u:2u) || baseline.measurements().size() != 9 ||
       candidate.measurements().front().name != "loop_down_qkv" ||
       candidate.measurements().back().name != "loop_qkv_gate_norm")
@@ -178,7 +204,9 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
       down_diagnostics.spills || down_diagnostics.fills)
     test_require(false, "QKV loop down requires SIMD8, <=45 GRFs and zero spills/fills");
   test_ok(candidate.prepare());
-  const auto& gate_launch=test_value(candidate.recorded_graph())->dispatches.back();
+  const auto& launches=test_value(candidate.recorded_graph())->dispatches;
+  test_require((launches.front().shader=="loop_down_bf16")==compact,"unexpected QKV down weight layout");
+  const auto& gate_launch=launches.back();
   test_require((gate_launch.shader=="loop_gate_decode")==packed &&
       (!packed || (gate_launch.subgroup==8 && gate_launch.requested_subgroup==8)),"unexpected QKV compact gate selection");
   const auto& diagnostics = candidate.measurements().back().diagnostics;
@@ -211,6 +239,7 @@ void check_invalid_qkv(VkDeviceContext& ctx, ModelConfig cfg) {
   const auto norm = test_value(kernel_buffer(ctx,h*4));
   const auto short_input = test_value(kernel_buffer(ctx,(m*h-1)*4));
   const auto short_messages = test_value(kernel_buffer(ctx,(m*4*h-1)*4));
+  const auto short_bf16 = test_value(kernel_buffer(ctx,2*h*r*sizeof(uint16_t)-4));
   const auto short_down = test_value(kernel_buffer(ctx,(2*h*r-1)*4));
   const auto short_gain = test_value(kernel_buffer(ctx,(h*r-1)*4)), short_norm = test_value(kernel_buffer(ctx,(h-1)*4));
   const Buffer empty;
@@ -244,6 +273,7 @@ void check_invalid_qkv(VkDeviceContext& ctx, ModelConfig cfg) {
   reject("short messages",[&](auto& a) { a.messages = &short_messages; });
   reject("empty messages",[&](auto& a) { a.messages = &empty; });
   for (uint32_t b = 0; b < INKLING_LOOP_QKV_BRANCHES; ++b) {
+    reject("short BF16 down",[&](auto& a) { a.down[b]={&short_bf16,nullptr,2*h,r,GgufType::BF16}; });
     reject("null input",[&](auto& a) { a.inputs[b] = nullptr; });
     reject("short input",[&](auto& a) { a.inputs[b] = &short_input; });
     reject("empty input",[&](auto& a) { a.inputs[b] = &empty; });
@@ -281,6 +311,8 @@ bool run_fused_loop_tests() {
   check_shape(ctx,cfg,1,2304,64,true);
   check_qkv(ctx,cfg,1,2304,64,true);
   check_qkv(ctx,cfg,1,2304,64,true,true);
+  check_qkv(ctx,cfg,4,2304,64,true,true);
+  check_shape(ctx,cfg,4,2304,64,true);
   // Uniform quad loops must retain scalar ranks, masked final quads and
   // multiple iterations; each lane's original FP32 accumulation order holds.
   for (uint32_t r : {7u,68u,128u}) {

@@ -265,20 +265,11 @@ void decode_nvfp4(std::span<const uint8_t, 36> block, std::span<float, 64> out) 
   }
 }
 
-}  // namespace
-
-GgufFile open_fixture(uint32_t positions,uint32_t expert_top,bool missing_router,bool bf16_dense) {
+GgufFile open_bytes(const Bytes& bytes) {
   struct TemporaryPath {
     std::string name;
     ~TemporaryPath() { unlink(name.c_str()); }
   };
-  auto bytes = file_bytes(positions, expert_top, bf16_dense);
-  if (missing_router) {
-    constexpr std::string_view name="blk.0.ffn_gate_inp.weight";
-    const auto found=std::search(bytes.begin(),bytes.end(),name.begin(),name.end());
-    test_require(found!=bytes.end(),"missing-router fixture has no router");
-    *found='x';
-  }
   std::error_code error;
   const auto directory = std::filesystem::temp_directory_path(error);
   test_require(!error, "could not locate the synthetic GGUF temporary directory");
@@ -295,6 +286,33 @@ GgufFile open_fixture(uint32_t positions,uint32_t expert_top,bool missing_router
   if (fclose(file) != 0 || !written)
     test_require(false, "could not write the synthetic GGUF");
   return test_value(GgufFile::open(path.name));
+}
+
+}  // namespace
+
+GgufFile open_fixture(uint32_t positions,uint32_t expert_top,bool missing_router,bool bf16_dense) {
+  auto bytes = file_bytes(positions, expert_top, bf16_dense);
+  if (missing_router) {
+    constexpr std::string_view name="blk.0.ffn_gate_inp.weight";
+    const auto found=std::search(bytes.begin(),bytes.end(),name.begin(),name.end());
+    test_require(found!=bytes.end(),"missing-router fixture has no router");
+    *found='x';
+  }
+  return open_bytes(bytes);
+}
+
+GgufFile open_loop_down_fixture() {
+  Tensors tensors;
+  for (const auto* name : {"exact", "inexact"})
+    tensors.add(name,GgufType::F32,{4608,64},0.f,-0.75f);
+  // One nonzero low bit at the end must preserve the entire second F32 tensor.
+  tensors.data[tensors.data.size()-4] |= 1u;
+  Bytes bytes{'G','G','U','F'};
+  append(bytes,uint32_t(3)); append(bytes,tensors.count); append(bytes,uint64_t(0));
+  bytes.insert(bytes.end(),tensors.directory.begin(),tensors.directory.end());
+  align(bytes);
+  bytes.insert(bytes.end(),tensors.data.begin(),tensors.data.end());
+  return open_bytes(bytes);
 }
 
 std::vector<float> decode_fixture_tensor(const GgufFile& file, const GgufTensor& tensor) {

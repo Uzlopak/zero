@@ -16,6 +16,7 @@ inline constexpr float situ_beta = 1.2f, situ_linear_beta = 1.5f, logit_cap = 1.
 
 GgufFile open_fixture(uint32_t positions = context,uint32_t expert_top = top,bool missing_router = false,
                       bool bf16_dense = false);
+GgufFile open_loop_down_fixture();
 std::vector<float> decode_fixture_tensor(const GgufFile& file, const GgufTensor& tensor);
 
 }  // namespace zero::model_runner_test

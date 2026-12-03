@@ -17,6 +17,19 @@ int main() {
   }
   const auto file=open_fixture(16);
   auto ctx=test_value(VkDeviceContext::create(false));
+  if (ctx.xmx_anv_accumulator_layout()) {
+    const auto rank_file=open_loop_down_fixture();
+    auto rank_weights=test_value(ModelWeights::create(ctx,rank_file));
+    const auto exact=test_value(rank_weights.loop_down("exact",4608,64));
+    const auto again=test_value(rank_weights.loop_down("exact",4608,64));
+    test_require(exact.type==GgufType::BF16 && exact.payload->size()==4608*64*2 &&
+        exact.payload->data<uint16_t>()[4608*64-1]==0xbf40 && again.payload==exact.payload,
+        "lossless loop down weights must share one BF16 upload");
+    const auto inexact=test_value(rank_weights.loop_down("inexact",4608,64));
+    test_require(inexact.type==GgufType::F32 && inexact.payload->data<uint32_t>()[4608*64-1]==0xbf400001u,
+        "loop down lost precision in the last coefficient");
+    test_require(!rank_weights.loop_down("exact",2304,64),"cached rank weights accepted an inconsistent shape");
+  }
   const auto config=test_value(ModelConfig::create(file));
   auto weights=test_value(ModelWeights::create(ctx,file));
   const auto packed=test_value(weights.qkv("blk.0.",hidden,heads*head_dim,kv_heads*head_dim));

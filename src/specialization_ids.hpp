@@ -56,9 +56,11 @@
 #define INKLING_ATTENTION_XMX_ROWS 64
 #define INKLING_ATTENTION_XMX_TOKENS 16
 #define INKLING_LOOP_QKV_BRANCHES 3
-// Current grouped-loop ABI: four physical SIMD8 subgroups own four rows.
+// loop_down_bf16 uses bits 0..2 for the per-branch BF16 mask. Bit 3 enables K and V.
+#define INKLING_LOOP_DOWN_QKV 8u
 // loop_gate_decode: bit 0 selects QKV, bit 1 normalizes the published blend.
 #define INKLING_LOOP_GATE_RMS 2u
+// Four physical SIMD8 subgroups own four rows in loop_down_grouped.
 #define INKLING_LOOP_DECODE_LOCAL_SIZE 32
 #define INKLING_LOOP_DECODE_ROWS (INKLING_LOOP_DECODE_LOCAL_SIZE / 8)
 #define INKLING_DOWN_EPILOGUE_SHIFT 16

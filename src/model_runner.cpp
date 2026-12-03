@@ -246,7 +246,7 @@ Result<const Buffer*> ModelRunner::Impl::record_control(ModelGpu& gpu, std::stri
   if (branch>=names.size()) return failure("Invalid loop control branch");
   const auto base = std::string(prefix) + "loop_" + names[branch] + "_ctrl_";
   const auto h = config.hidden, r = config.rank;
-  ZERO_ASSIGN(down,weights.matrix(base+"down.weight",2*h,r));
+  ZERO_ASSIGN(down,weights.loop_down(base+"down.weight",2*h,r));
   ZERO_ASSIGN(gain,weights.matrix(base+"gain.weight",r,h));
   ZERO_ASSIGN(forget,weights.matrix(base+"forget.weight",r,h));
   return gpu.control_norm(input,message,branch,down,gain,forget,norm);
@@ -292,7 +292,7 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
         }
       }
       const auto base = "loop_" + std::string(branch_names[j]) + "_ctrl_";
-      ZERO_ASSIGN(down_value,matrix(base+"down",2*h,config.rank)); down[j]=down_value;
+      ZERO_ASSIGN(down_value,weights.loop_down(prefix+base+"down.weight",2*h,config.rank)); down[j]=down_value;
       ZERO_ASSIGN(gain_value,matrix(base+"gain",config.rank,h)); gain[j]=gain_value;
       ZERO_ASSIGN(forget_value,matrix(base+"forget",config.rank,h)); forget[j]=forget_value;
       ZERO_ASSIGN(norm_value,matrix(a.sliding?"attn_norm":norm_names[j],h,1)); norms[j]=norm_value;

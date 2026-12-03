@@ -45,6 +45,7 @@ class ModelWeights {
   [[nodiscard]] Result<std::span<const uint8_t>> raw(const std::string&, GgufType, std::initializer_list<uint64_t>) const;
   [[nodiscard]] Result<std::span<const float>> f32(const std::string&, std::initializer_list<uint64_t>) const;
   [[nodiscard]] Result<ModelMatrix> matrix(const std::string&, uint32_t k, uint32_t n);
+  [[nodiscard]] Result<ModelMatrix> loop_down(const std::string&, uint32_t k, uint32_t n);
   [[nodiscard]] Result<ModelMatrix> qkv(const std::string& prefix, uint32_t k, uint32_t q, uint32_t kv);
   // Retire one-shot uploads and release staging after graph construction.
   // Cached matrices remain valid; a later Q8 upload recreates its engine.
@@ -60,6 +61,7 @@ class ModelWeights {
   const GgufFile& file_;
   std::unordered_map<std::string, const GgufTensor*> tensors_;
   std::unordered_map<std::string, ModelMatrix> loaded_;
+  std::unordered_map<std::string, ModelMatrix> loop_down_;
   std::deque<Buffer> buffers_;
   std::unique_ptr<WeightRepack> repack_;
 };

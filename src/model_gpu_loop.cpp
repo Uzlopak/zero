@@ -4,6 +4,27 @@
 #include <algorithm>
 
 namespace zero {
+namespace {
+bool valid_down(ModelMatrix w, uint64_t hidden, uint64_t rank, VkDeviceSize max_range) {
+  const size_t bytes=w.type==GgufType::BF16?sizeof(uint16_t):sizeof(float);
+  return (w.type==GgufType::F32 || w.type==GgufType::BF16) && hidden && hidden%4==0 && rank &&
+      w.k==2*hidden && w.n==rank && w.payload && w.payload->handle() &&
+      uint64_t(w.k)*w.n<=w.payload->size()/bytes && w.payload->size()<=max_range;
+}
+}
+
+Status ModelGpu::record_loop_down(const Buffer& input, const Buffer& messages, uint32_t branch,
+                                  ModelMatrix down, const Buffer& rank, bool group_f32) {
+  if (branch>=4 || !valid_down(down,c_.hidden,c_.rank,ctx_.properties().limits.maxStorageBufferRange))
+    return failure("invalid loop down matrix or message slot");
+  const bool packed=down.type==GgufType::BF16;
+  const bool grouped=group_f32 && !packed && m_==1 && c_.rank==64;
+  const uint32_t rows=grouped?INKLING_LOOP_DECODE_ROWS:1;
+  const char* shader=packed?"loop_down_bf16":grouped?"loop_down_grouped":"loop_down";
+  return batch_.add("loop_down",shader,{m_,c_.hidden,c_.rank,branch+1,uint32_t(packed)},
+      {c_.rank/rows,m_,1},{{0,input},{1,messages},{2,*down.payload},{3,rank,true}});
+}
+
 Result<const Buffer*> ModelGpu::control_norm(const Buffer& input, const Buffer& messages, uint32_t branch,
                                     ModelMatrix down, ModelMatrix gain, ModelMatrix forget,
                                     ModelMatrix norm, const Buffer* supplied_rank) {
@@ -14,15 +35,7 @@ Result<const Buffer*> ModelGpu::control_norm(const Buffer& input, const Buffer& 
     ZERO_ASSIGN(buffer, allocate(size_t(m_)*c_.rank)); rank_buffer = buffer;
   }
   const auto& rank = *rank_buffer;
-  if (!supplied_rank) {
-    // Only rank64 decode uses the measured WG64 mapping. Keep other shapes
-    // on their existing projection; each SIMD16 subgroup still owns one row.
-    const bool grouped=m_==1 && c_.rank==64;
-    const uint32_t rows=grouped?INKLING_LOOP_DECODE_ROWS:1;
-    ZERO_CHECK(batch_.add("loop_down", grouped?"loop_down_grouped":"loop_down",
-               {m_,c_.hidden,c_.rank,branch+1,0}, {c_.rank/rows,m_,1},
-               {{0,input},{1,messages},{2,*down.payload},{3,rank,true}}));
-  }
+  if (!supplied_rank) ZERO_CHECK(record_loop_down(input,messages,branch,down,rank,true));
   ZERO_ASSIGN(y_buffer, allocate(size_t(m_) * c_.hidden));
   const auto& y = *y_buffer;
   ZERO_ASSIGN(compact,record_compact_gate(std::array{LoopGateBranch{&rank,&input,&y,gain,forget,norm}},messages,branch));
@@ -62,19 +75,21 @@ Result<std::array<const Buffer*,3>> ModelGpu::control_qkv_norm(std::array<const 
   for (const auto* rank : supplied_rank)
     if (bool(rank)!=supplied || (supplied && !valid_buffer(rank,uint64_t(m_)*r*4)))
       return failure("supplied QKV rank buffers are incomplete or too small");
-  const auto validate = [&](ModelMatrix w, uint64_t k, uint64_t n, bool mapped) -> Status {
+  const auto validate = [&](ModelMatrix w, uint64_t k, uint64_t n) -> Status {
     if (w.type != GgufType::F32 || w.k != k || w.n != n ||
-        !valid_buffer(w.payload,k*n*sizeof(float)) || (mapped && !w.payload->mapped()))
+        !valid_buffer(w.payload,k*n*sizeof(float)) || !w.payload->mapped())
       return failure("QKV loop requires full F32 matrices with matching shapes");
     return {};
   };
+  uint32_t down_formats=0;
   for (size_t b = 0; b < input.size(); ++b) {
     if (!valid_buffer(input[b],uint64_t(m_)*h*sizeof(float)))
       return failure("invalid QKV loop input");
-    ZERO_CHECK(validate(down[b],2*h,r,false));
-    ZERO_CHECK(validate(gain[b],r,h,true));
-    ZERO_CHECK(validate(forget[b],r,h,true));
-    ZERO_CHECK(validate(norm[b],h,1,true));
+    if (!valid_down(down[b],h,r,range)) return failure("invalid QKV loop down matrix");
+    if (down[b].type==GgufType::BF16) down_formats |= 1u<<b;
+    ZERO_CHECK(validate(gain[b],r,h));
+    ZERO_CHECK(validate(forget[b],r,h));
+    ZERO_CHECK(validate(norm[b],h,1));
   }
   std::array<const Buffer*,3> rank, output;
   std::array<LoopGateBranch,3> gates;
@@ -86,9 +101,9 @@ Result<std::array<const Buffer*,3>> ModelGpu::control_qkv_norm(std::array<const 
     ZERO_ASSIGN(buffer, allocate(size_t(m_)*c_.hidden)); output[b] = buffer;
     gates[b]={rank[b],input[b],output[b],gain[b],forget[b],norm[b]};
   }
-  // Preserve all three independent rank-row ranges (192 workgroups at rank64)
-  // and bind the original weights directly, without repacking down matrices.
-  if (!supplied) ZERO_CHECK(batch_.add("loop_down_qkv", "loop_down_qkv", {m_,c_.hidden,c_.rank,1,0},
+  // Mixed Q/K/V storage specializes each branch independently in the same dispatch.
+  if (!supplied) ZERO_CHECK(batch_.add("loop_down_qkv",down_formats?"loop_down_bf16":"loop_down_qkv",
+             {m_,c_.hidden,c_.rank,1,down_formats?(down_formats|INKLING_LOOP_DOWN_QKV):0u},
              {INKLING_LOOP_QKV_BRANCHES*c_.rank,m_,1},
              {{0,*input[0]},{1,messages},{2,*down[0].payload},{3,*rank[0],true},
               {4,*input[1]},{5,*input[2]},{6,*down[1].payload},{7,*down[2].payload},

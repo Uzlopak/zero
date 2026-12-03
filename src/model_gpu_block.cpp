@@ -7,8 +7,7 @@ Result<const Buffer*> ModelGpu::control(const Buffer& input, const Buffer& messa
                                   ModelMatrix down, ModelMatrix gain, ModelMatrix forget) {
   ZERO_ASSIGN(rank_buffer, allocate(size_t(m_)*c_.rank));
   const auto& rank = *rank_buffer;
-  ZERO_CHECK(batch_.add("loop_down","loop_down",{m_,c_.hidden,c_.rank,branch+1,0},{c_.rank,m_,1},
-             {{0,input},{1,messages},{2,*down.payload},{3,rank,true}}));
+  ZERO_CHECK(record_loop_down(input,messages,branch,down,rank,false));
   ZERO_ASSIGN(y_buffer, allocate(size_t(m_)*c_.hidden));
   const auto& y = *y_buffer;
   ZERO_CHECK(batch_.add("loop_gate","loop_gate",{m_,c_.hidden,c_.rank,branch+1,1},{(c_.hidden+7)/8,m_,1},
