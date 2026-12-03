@@ -124,6 +124,11 @@ void test_provenance_branches() {
   auto tail = compile("[{{messages[0].content}}");
   test_require(test_value(tail.encode(tokenizer, "MASK]", {}, true, 0)) == test_value(tokenizer.encode("[MASK]")),
                "user text completing a template prefix is literal");
+  auto interior = compile("[M{{messages[0].content}}]");
+  test_require(test_value(interior.encode(tokenizer, "ASK", {}, true, 0)) == test_value(tokenizer.encode("[MASK]")),
+               "a literal insertion inside two template fragments remains ordinary BPE");
+  auto inner_request = test_value(interior.encode_request(tokenizer, R"({"messages":[{"role":"user","content":"ASK"}]})"));
+  test_require(inner_request.tokens == test_value(tokenizer.encode("[MASK]")), "structured input inside a control stays literal");
   auto upper = compile("{{messages[0].content|upper}}");
   test_require(test_value(upper.encode(tokenizer, "[mask]", {}, true, 0)) == test_value(tokenizer.encode("[MASK]")),
                "case conversion of user text retains its literal origin");

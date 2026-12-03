@@ -153,6 +153,12 @@ Status render_jinja_input(const JinjaEnvironment* env, const Tokenizer& tokenize
   for (auto& node : nodes) {
     if (node.kind != '"') continue;
     const std::string_view value(node.text, node.size);
+    if (node.number && !value.empty() && std::ranges::any_of(original, [&](const auto& token) {
+          return token.spelling.size() > value.size() && token.spelling.contains(value);
+        })) {
+      markers.assign(node, markers.add(value));
+      continue;
+    }
     std::string changed;
     size_t last = 0;
     for (size_t pos = 0; pos < value.size();) {

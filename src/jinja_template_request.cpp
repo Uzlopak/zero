@@ -10,7 +10,7 @@ namespace zero {
 namespace {
 using Element = simdjson::dom::element;
 using Type = simdjson::dom::element_type;
-[[nodiscard]] Status flatten(Element value, std::vector<JinjaNode>& nodes, unsigned depth) {
+[[nodiscard]] Status flatten(Element value, std::vector<JinjaNode>& nodes, unsigned depth, bool text = true) {
   if (depth > 128) return failure("chat request exceeds 128 nesting levels");
   const auto type = value.type();
   JinjaNode node{static_cast<uint8_t>(type)};
@@ -35,12 +35,13 @@ using Type = simdjson::dom::element_type;
           continue;
         }
         nodes.push_back({'"', 0, key.data(), key.size()});
-        ZERO_CHECK(flatten(item, nodes, depth + 1));
+        ZERO_CHECK(flatten(item, nodes, depth + 1, key != "role"));
       }
       return {};
     }
     case Type::STRING: {
       const auto s = value.get_string().value_unsafe();
+      node.number = text;
       node.text = s.data();
       node.size = s.size();
       break;
