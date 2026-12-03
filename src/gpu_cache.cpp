@@ -1,8 +1,54 @@
 #include "gpu_cache.hpp"
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <iomanip>
+#include <limits>
+#include <sstream>
 
 namespace zero {
+Result<CacheCounterValue> decode_cache_counter(const CacheCounter& counter,const VkPerformanceCounterResultKHR& raw) {
+  double number=0;
+  switch(counter.storage) {
+    case VK_PERFORMANCE_COUNTER_STORAGE_INT32_KHR: number=raw.int32;break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_INT64_KHR: number=double(raw.int64);break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_UINT32_KHR: number=raw.uint32;break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_UINT64_KHR: number=double(raw.uint64);break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_FLOAT32_KHR: number=raw.float32;break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_FLOAT64_KHR: number=raw.float64;break;
+    default: return failure("unsupported cache counter storage");
+  }
+  // Keep the API's native union and its declared storage. Invalid measurement
+  // values are data, not a failed query: other counters and the trace survive.
+  return CacheCounterValue{counter,number,raw};
+}
+std::string cache_counter_rejection(const CacheCounterValue& sample) {
+  if (!std::isfinite(sample.value)) return "non-finite byte result";
+  if (sample.value<0) return "negative byte result";
+  // Conservative quarantine policy, not a Vulkan type limit or signed cast.
+  // Upper-half UINT64 byte deltas include the observed near-2^64 underflows.
+  // Never repair them, infer rollover width, or scale apparently valid values.
+  // Check native bits before double rounding; legacy samples lack those bits.
+  if (sample.counter.storage==VK_PERFORMANCE_COUNTER_STORAGE_UINT64_KHR &&
+      (sample.raw ? sample.raw->uint64>uint64_t(INT64_MAX) : sample.value>=0x1p63))
+    return "suspected unsigned-wrap range (UINT64 >= 2^63); quarantined, not corrected";
+  return {};
+}
+std::string cache_counter_sample_label(const CacheCounterValue& sample) {
+  std::ostringstream out;out<<std::setprecision(std::numeric_limits<double>::max_digits10);
+  const auto raw=sample.raw;
+  switch(sample.counter.storage) {
+    case VK_PERFORMANCE_COUNTER_STORAGE_INT32_KHR: out<<"storage=INT32 raw=";if(raw)out<<raw->int32;break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_INT64_KHR: out<<"storage=INT64 raw=";if(raw)out<<raw->int64;break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_UINT32_KHR: out<<"storage=UINT32 raw=";if(raw)out<<raw->uint32;break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_UINT64_KHR: out<<"storage=UINT64 raw=";if(raw)out<<raw->uint64;break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_FLOAT32_KHR: out<<"storage=FLOAT32 raw=";if(raw)out<<raw->float32;break;
+    case VK_PERFORMANCE_COUNTER_STORAGE_FLOAT64_KHR: out<<"storage=FLOAT64 raw=";if(raw)out<<raw->float64;break;
+    default: out<<"storage=unsupported raw=";break;
+  }
+  if (!raw) out<<"unavailable (legacy converted value="<<sample.value<<')';
+  return out.str();
+}
 Result<std::vector<CacheCounter>> select_cache_counters(std::span<const VkPerformanceCounterKHR> counters,
     std::span<const VkPerformanceCounterDescriptionKHR> descriptions) {
   if (counters.size()!=descriptions.size()) return failure("cache counter metadata length mismatch");

@@ -6,8 +6,18 @@ namespace zero {
 std::string cache_counter_label(const DispatchAnalytics& dispatch) {
   std::ostringstream out;out << std::fixed << std::setprecision(1);
   for (const auto& counter:dispatch.cache_counters) {
-    out << "<br/>HW " << mermaid_escape(counter.counter.name) << " bytes: mean=" << counter.bytes.mean
-        << " median=" << counter.bytes.median << " p95=" << counter.bytes.p95 << " n=" << counter.bytes.samples;
+    out << "<br/>HW " << mermaid_escape(counter.counter.name);
+    if (counter.bytes.samples)
+      out << " bytes: mean=" << counter.bytes.mean << " median=" << counter.bytes.median
+          << " p95=" << counter.bytes.p95 << " n=" << counter.bytes.samples;
+    else out << " bytes unavailable: valid n=0";
+    if (!counter.rejected.empty()) {
+      out << " attempted=" << counter.attempted_samples << " rejected=" << counter.rejected.size();
+      for (const auto& rejected:counter.rejected)
+        out << "<br/>Rejected " << mermaid_escape(counter.counter.name) << " sample=" << rejected.sample << ' '
+            << mermaid_escape(cache_counter_sample_label(rejected.value)) << ": "
+            << mermaid_escape(cache_counter_rejection(rejected.value));
+    }
   }
   return out.str();
 }
@@ -23,6 +33,7 @@ void cache_counter_header(std::ostream& out,const GraphAnalytics& analytics) {
       << " samples/group; fixed-workload captures separate from timing samples"
       << "<br/>Counters cover the dispatch; per-SSBO cache attribution unavailable"
       << "<br/>Measured zero is retained; hit/miss rates and residency unavailable"
+      << "<br/>Invalid byte samples are quarantined individually; statistics use valid n; rejected raw values are retained, never corrected"
       << "<br/>L3 preserves the GPU driver's label; CPU cache counters unavailable\"]\n";
   std::map<std::string,CacheCounter> counters;
   for (const auto& dispatch:analytics.dispatches) for (const auto& value:dispatch.cache_counters)
@@ -38,6 +49,16 @@ void cache_counter_header(std::ostream& out,const GraphAnalytics& analytics) {
   }
   for (auto [present,name]:{std::pair{l1,"L1"},std::pair{l2,"L2"},std::pair{l3,"L3"}}) if (!present)
     out << "    cache_missing_" << name << "[\"" << name << " counters unavailable: not exposed by driver\"]\n";
+  // Disclosure does not depend on a dispatch being in a selected detail scope
+  // or hot list. Keep the rejected sample visible alongside the cache legend.
+  uint32_t rejected_index=0;
+  for (size_t dispatch=0;dispatch<analytics.dispatches.size();++dispatch)
+    for (const auto& counter:analytics.dispatches[dispatch].cache_counters) if (!counter.rejected.empty()) {
+      DispatchAnalytics isolated;isolated.cache_counters={counter};
+      out << "    cache_rejected_" << rejected_index << "[\"D" << dispatch
+          << " rejected hardware byte measurements" << cache_counter_label(isolated) << "\"]\n"
+          << "    cache_status ~~~ cache_rejected_" << rejected_index++ << '\n';
+    }
   out << "  end\n";
 }
 }

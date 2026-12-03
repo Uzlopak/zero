@@ -17,6 +17,7 @@ Status attach_cache_profiles(GraphAnalytics& analytics,const DispatchGraph& grap
   std::map<std::string,CacheCounter> definitions;
   std::map<std::vector<std::string>,uint32_t> groups;
   std::vector<std::map<std::string,std::vector<double>>> values(graph.dispatches.size());
+  std::vector<std::map<std::string,std::vector<RejectedCacheSample>>> rejected(graph.dispatches.size());
   for (const auto& sample:samples) {
     if (sample.graph_id!=identity || sample.workload_id!=analytics.metadata.workload_id || sample.entries.size()!=recorded.size())
       return failure("cache capture graph, workload or coverage mismatch");
@@ -28,13 +29,15 @@ Status attach_cache_profiles(GraphAnalytics& analytics,const DispatchGraph& grap
       std::vector<std::string> names;
       for (const auto& value:entry.cache_counters) {
         const auto& c=value.counter;
-        if (c.name.empty() || !std::isfinite(value.value) || value.value<0)
-          return failure("invalid hardware cache value");
+        if (c.name.empty()) return failure("unnamed hardware cache counter");
         if (std::ranges::find(names,c.name)!=names.end()) return failure("duplicate hardware cache counter");
         names.push_back(c.name);
         auto [it,inserted]=definitions.emplace(c.name,c);
         if (!inserted && it->second!=c) return failure("cache counter semantics changed between samples");
-        values[entry.dispatch][c.name].push_back(value.value);
+        auto& numbers=values[entry.dispatch][c.name];
+        auto& invalid=rejected[entry.dispatch][c.name];
+        if (cache_counter_rejection(value).empty()) numbers.push_back(value.value);
+        else invalid.push_back({uint32_t(numbers.size()+invalid.size()+1),value});
       }
       std::ranges::sort(names);
       if (schema.empty()) schema=names;
@@ -50,13 +53,18 @@ Status attach_cache_profiles(GraphAnalytics& analytics,const DispatchGraph& grap
   }
   std::vector<std::vector<CacheCounterStats>> prepared(graph.dispatches.size());
   for (auto dispatch:recorded) for (auto& [name,numbers]:values[dispatch]) {
-    if (numbers.size()!=expected) return failure("incomplete dispatch cache sample series");
+    auto& invalid=rejected[dispatch][name];
+    if (numbers.size()+invalid.size()!=expected) return failure("incomplete dispatch cache sample series");
+    if (numbers.empty()) {
+      prepared[dispatch].push_back({definitions.find(name)->second,{},expected,std::move(invalid)});
+      continue;
+    }
     std::ranges::sort(numbers);
     const auto n=numbers.size();const auto sum=std::accumulate(numbers.begin(),numbers.end(),0.0);
     if (!std::isfinite(sum)) return failure("cache counter aggregate overflow");
     const TimingStats stats{sum/double(n),n%2 ? numbers[n/2] : (numbers[n/2-1]+numbers[n/2])/2,
         numbers[size_t(std::ceil(0.95*double(n)))-1],sum,n};
-    prepared[dispatch].push_back({definitions.find(name)->second,stats});
+    prepared[dispatch].push_back({definitions.find(name)->second,stats,expected,std::move(invalid)});
   }
   // Publish only after every group, registration and counter series validates.
   // Counter captures stay separate from the timestamp series and its heat map.

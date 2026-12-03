@@ -33,6 +33,41 @@ int main() {
       "Load Store Cache Byte Read","L3 Byte Read","separate from timing samples","CPU cache counters unavailable"})
     test_require(text.find(expected)!=text.npos,std::string("cache legend missing: ")+expected);
   test_require(text.find("hit_rate")==text.npos,"byte counters fabricated hit rates");
+  // Four representative valid values plus the exact published D642 P95. The
+  // historic four raw values were not archived, so this is not a reconstruction.
+  std::vector<GraphTimingSample> regression(5,c);
+  for (auto& sample:regression) {
+    sample.entries[0].cache_counters[0].value=500040448;
+    sample.entries[0].cache_counters.push_back({l1,42});
+    sample.entries[1].cache_counters[0].value=123;
+    sample.entries[1].cache_counters.push_back({l1,7});
+  }
+  VkPerformanceCounterResultKHR raw{};raw.uint64=18446743799330926592ull;
+  regression[4].entries[0].cache_counters[0]=test_value(decode_cache_counter(l3,raw));
+  auto filtered=analytics;
+  filtered.wall_ms.samples=5;filtered.wall_ms.mean=7;
+  filtered.dispatches[1].timing.us.mean=12;
+  test_ok(attach_cache_profiles(filtered,graph,regression,5));
+  const auto& retained=filtered.dispatches[1].cache_counters[0];
+  test_require(retained.bytes.samples==4 && retained.bytes.mean==500040448 && retained.bytes.p95==500040448,
+      "D642 wrap-range sample contaminated retained statistics");
+  test_require(retained.rejected.size()==1 && retained.rejected[0].sample==5 &&
+      retained.rejected[0].value.raw->uint64==raw.uint64,"rejected raw result or ordinal lost");
+  test_require(filtered.dispatches[0].cache_counters[0].bytes.samples==5 &&
+      filtered.dispatches[0].cache_counters[0].bytes.mean==123,"valid neighboring dispatch discarded");
+  test_require(filtered.dispatches[1].cache_counters[1].bytes.samples==5 &&
+      filtered.dispatches[1].cache_counters[1].bytes.mean==42,"valid neighboring counter discarded");
+  test_require(filtered.wall_ms.samples==5 && filtered.wall_ms.mean==7 && filtered.dispatches[1].timing.us.mean==12,
+      "cache quarantine altered the timing trace");
+  text=test_value(graph.mermaid(std::array{0u},&filtered));
+  for(auto label:{"rejected=1","raw=18446743799330926592","storage=UINT64","sample=5","unsigned-wrap",
+      "cache_rejected_0","D1 rejected hardware byte measurements"})
+    test_require(text.find(label)!=text.npos,"rejected measurement was not disclosed");
+  for(auto& sample:regression) sample.entries[0].cache_counters[0]=test_value(decode_cache_counter(l3,raw));
+  test_ok(attach_cache_profiles(filtered,graph,regression,5));
+  text=test_value(graph.mermaid(std::array{0u},&filtered));
+  test_require(text.find("bytes unavailable: valid n=0")!=text.npos &&
+      filtered.dispatches[0].cache_counters[0].bytes.samples==5,"all-invalid series became zero or discarded other data");
   auto reject=[&](auto bad) {
     auto untouched=test_value(analyze_dispatches(graph,metadata,{}));
     test_require(!attach_cache_profiles(untouched,graph,bad,2),"invalid cache capture accepted");
@@ -45,7 +80,11 @@ int main() {
   bad=samples;bad[0].entries[0].cache_counters.clear();reject(bad);
   bad=samples;bad[0].entries[0].cache_counters.push_back({l1,1});reject(bad);
   for (auto number:{-1.0,std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()}) {
-    bad=samples;bad[0].entries[0].cache_counters[0].value=number;reject(bad);
+    bad=samples;bad[0].entries[0].cache_counters[0].value=number;
+    auto partial=analytics;test_ok(attach_cache_profiles(partial,graph,bad,2));
+    auto it=std::ranges::find_if(partial.dispatches[1].cache_counters,[&](const auto& value){return value.counter.name==l1.name;});
+    test_require(it!=partial.dispatches[1].cache_counters.end() && it->bytes.samples==1 &&
+        it->rejected.size()==1,"invalid scalar discarded complete capture");
   }
   bad=samples;bad[0].entries[0].cache_counters[0].counter.description="different semantics";reject(bad);
   reject(std::span(samples).first(3));

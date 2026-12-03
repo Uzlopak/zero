@@ -52,9 +52,15 @@ struct GapTiming {
   uint32_t producer, consumer, barrier_command;
   TimingStats us;
 };
+struct RejectedCacheSample {
+  uint32_t sample=0; // One-based capture ordinal within this counter's group.
+  CacheCounterValue value;
+};
 struct CacheCounterStats {
   CacheCounter counter;
   TimingStats bytes;
+  uint32_t attempted_samples=0;
+  std::vector<RejectedCacheSample> rejected;
 };
 struct DispatchAnalytics {
   TimingRow timing;

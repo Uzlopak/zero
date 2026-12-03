@@ -37,8 +37,10 @@ int main() {
       for (const auto& entry:profile.entries) {
         test_require(entry.cache_counters.size()==catalog.groups[group].size(),"cache readback omitted counters");
         for (const auto& value:entry.cache_counters) {
-          std::cout << "D" << entry.dispatch << ' ' << value.counter.name << " bytes=" << value.value << '\n';
-          if (value.counter.name=="GPU Memory Byte Read" && value.value>0) measured_read=true;
+          test_require(value.raw.has_value(),"native typed cache result lost during profile readback");
+          std::cout << "D" << entry.dispatch << ' ' << value.counter.name << " bytes=" << value.value
+              << ' ' << cache_counter_sample_label(value) << '\n';
+          if (value.counter.name=="GPU Memory Byte Read" && value.value>0 && cache_counter_rejection(value).empty()) measured_read=true;
         }
       }
       test_require(profile.entries[1].dispatch==(prefix?1u:2u),"cache query labels lost replay IDs");

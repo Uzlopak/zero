@@ -15,7 +15,11 @@ struct CacheCounter {
 struct CacheCounterValue {
   CacheCounter counter;
   double value = 0;
+  std::optional<VkPerformanceCounterResultKHR> raw{};
 };
+[[nodiscard]] Result<CacheCounterValue> decode_cache_counter(const CacheCounter&,const VkPerformanceCounterResultKHR&);
+[[nodiscard]] std::string cache_counter_rejection(const CacheCounterValue&);
+[[nodiscard]] std::string cache_counter_sample_label(const CacheCounterValue&);
 struct CacheCounterCatalog {
   uint32_t queue_family = 0;
   std::vector<CacheCounter> counters;

@@ -38,19 +38,8 @@ Result<std::vector<std::vector<CacheCounterValue>>> GpuCacheQuery::read(uint32_t
   if (result!=VK_SUCCESS) return failure("cannot read cache query results: "+std::to_string(result),ErrorCode::vulkan,int32_t(result));
   std::vector<std::vector<CacheCounterValue>> output(count);
   for (size_t i=0;i<raw.size();++i) {
-    const auto& counter=counters_[i%counters_.size()];const auto& value=raw[i];
-    double number=0;
-    switch (counter.storage) {
-      case VK_PERFORMANCE_COUNTER_STORAGE_INT32_KHR: number=value.int32;break;
-      case VK_PERFORMANCE_COUNTER_STORAGE_INT64_KHR: number=double(value.int64);break;
-      case VK_PERFORMANCE_COUNTER_STORAGE_UINT32_KHR: number=value.uint32;break;
-      case VK_PERFORMANCE_COUNTER_STORAGE_UINT64_KHR: number=double(value.uint64);break;
-      case VK_PERFORMANCE_COUNTER_STORAGE_FLOAT32_KHR: number=value.float32;break;
-      case VK_PERFORMANCE_COUNTER_STORAGE_FLOAT64_KHR: number=value.float64;break;
-      default: return failure("unsupported cache counter storage");
-    }
-    if (!std::isfinite(number) || number<0) return failure("invalid hardware cache counter value",ErrorCode::validation);
-    output[i/counters_.size()].push_back({counter,number});
+    ZERO_ASSIGN(value,decode_cache_counter(counters_[i%counters_.size()],raw[i]));
+    output[i/counters_.size()].push_back(std::move(value));
   }
   return output;
 }
