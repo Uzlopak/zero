@@ -38,6 +38,17 @@ Hits and misses come from different replays. A measured hit rate would require
 comparable events and a common observation interval. Attributing stalls to a
 specific dispatch or to DRAM requires additional measurements.
 
+On the Arc 140T (device ID 32081, Vulkan driver version 109051912), an
+isolated `lm_head_q8_decode` comparison used identical shaders and inputs.
+For 201024 output rows and 2304 input channels, the Q8 weights and scales
+total 492.11 MB. Vulkan `GPU Memory Byte Read` reported a median of 123.05 MB
+over 16 baseline dispatches. Level Zero `ComputeOverview/GPU_MEMORY_BYTE_READ`
+reported 491.70–492.63 MB per dispatch in two separate 32-dispatch windows.
+Both APIs reported roughly 500 MB of L3 reads. The cause of the memory-counter
+difference is unresolved. Keep the API and measurement scope with bandwidth
+estimates and validate the counter against the workload before interpreting it
+as device-wide DRAM traffic.
+
 ## Startup window
 
 Startup retains one initialization per process: no prompt, warmup or inference.
