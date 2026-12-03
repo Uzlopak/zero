@@ -3,6 +3,7 @@
 #extension GL_KHR_cooperative_matrix : require
 #extension GL_KHR_memory_scope_semantics : require
 #extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #extension GL_KHR_shader_subgroup_shuffle : require
 #extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
@@ -39,6 +40,10 @@ layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint DIRECT_SINGLES = 0u;
 layout(std430, binding = 7) readonly restrict buffer Compact { uint count; uint jobs[]; } compact;
 #ifdef XMX_GATE
 layout(std430, binding = 0) readonly buffer Input { float16_t activations[]; };
+#ifdef INKLING_MOE_EPILOGUE_PACK
+layout(std430, binding = 0) readonly buffer TokenInput { f16vec2 token_pairs[]; };
+const bool TOKEN_INPUT=(PREFILL_CONFIG & INKLING_MOE_PREFILL_TOKEN_INPUT)!=0u;
+#endif
 #ifndef INKLING_MOE_EPILOGUE_PACK
 layout(std430, binding = 6) writeonly buffer SituHandoff { float handoff[]; };
 #endif
@@ -125,7 +130,22 @@ MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
 #define ITEM(v,i) v[(i)/4u][(i)%4u]
 #endif
 
-ResultTile dot_tile(MatB b, uint job, uint panel, uint count) {
+#if defined(XMX_GATE) && defined(INKLING_MOE_EPILOGUE_PACK)
+MatA token_tile(uint token_base,uint panel,uint part) {
+    MatA a=MatA(float16_t(0.0));
+    // Physical SIMD8 lane i holds token i's row base. Broadcast it so lane j
+    // loads adjacent K halves 2*j and 2*j+1 for that token's XMX A fragment.
+    [[unroll]] for (uint i=0u;i<TOKEN_ELEMENTS;++i) {
+        uint base=subgroupBroadcast(token_base,i);
+        f16vec2 pair=token_pairs[base+panel*8u+part*PREFILL_ROWS*(K/2u)+gl_SubgroupInvocationID];
+        a[2u*i]=pair.x;
+        a[2u*i+1u]=pair.y;
+    }
+    return a;
+}
+#endif
+
+ResultTile dot_tile(MatB b,uint job,uint panel,uint count,uint token_base) {
     ResultTile sum = ResultTile(0.0);
 #if defined(INKLING_MOE_EPILOGUE_PACK) && (!defined(XMX_GATE) || (!defined(SHORT_JOBS) && !defined(INKLING_MOE_Q8)))
     // The full NVFP4 Gate receives the same checked packed-row capacity as Down.
@@ -139,22 +159,28 @@ ResultTile dot_tile(MatB b, uint job, uint panel, uint count) {
     [[dont_unroll]]
 #endif
     for (uint part = 0u; part < 3u; ++part) {
-#if defined(SHORT_JOBS) && defined(INKLING_MOE_EPILOGUE_PACK)
-        MatA a=MatA(float16_t(0.0));
-        // ANV SIMD8 A: lane owns adjacent K halves; elements 2*i/2*i+1
-        // belong to token i. Load only present rows, leaving the rest in registers.
-        [[unroll]] for (uint i=0u;i<TOKEN_ELEMENTS;++i) {
-            if (i<count) {
-                uint id=job*8u*K+i*K+panel*16u+gl_SubgroupInvocationID*2u+part*plane;
-                a[2u*i]=activations[id];
-                a[2u*i+1u]=activations[id+1u];
-            }
-        }
-#else
         MatA a;
-        coopMatLoad(a, activations, job * 8u * K + panel * 16u + part * plane,
-                    K, gl_CooperativeMatrixLayoutRowMajor);
+#if defined(XMX_GATE) && defined(INKLING_MOE_EPILOGUE_PACK)
+        if (TOKEN_INPUT) a=token_tile(token_base,panel,part);
+        else
 #endif
+        {
+#if defined(SHORT_JOBS) && defined(INKLING_MOE_EPILOGUE_PACK)
+            a=MatA(float16_t(0.0));
+            // ANV SIMD8 A: lane owns adjacent K halves; elements 2*i/2*i+1
+            // belong to token i. Load only present rows, leaving the rest in registers.
+            [[unroll]] for (uint i=0u;i<TOKEN_ELEMENTS;++i) {
+                if (i<count) {
+                    uint id=job*8u*K+i*K+panel*16u+gl_SubgroupInvocationID*2u+part*plane;
+                    a[2u*i]=activations[id];
+                    a[2u*i+1u]=activations[id+1u];
+                }
+            }
+#else
+            coopMatLoad(a, activations, job * 8u * K + panel * 16u + part * plane,
+                        K, gl_CooperativeMatrixLayoutRowMajor);
+#endif
+        }
         Acc y = coopMatMulAdd(a,b,Acc(0.0));
         float scale = uintBitsToFloat((127u - 12u * part) << 23u);
         [[unroll]] for (uint i=0u;i<TOKEN_ELEMENTS;++i)
@@ -216,11 +242,16 @@ void main() {
 #else
     uint tile = expert * (HIDDEN / ROWS_PER_SUBGROUP) + r_tile;
 #endif
+    uint token_base=0u;
+#if defined(XMX_GATE) && defined(INKLING_MOE_EPILOGUE_PACK)
+    // Tail rows repeat the last valid operand. Only the valid output rows are published.
+    if (TOKEN_INPUT) token_base=(compact.jobs[base+2u+min(lane,count-1u)]>>16u)*(K/2u);
+#endif
     ResultTile sum = ResultTile(0.0);
     [[dont_unroll]] for (uint panel = 0u; panel < K / 16u; ++panel) {
         float weight_scale;
         MatB b = weight_tile(tile, panel, column,weight_scale);
-        sum += dot_tile(b, job, panel,count)*weight_scale;
+        sum += dot_tile(b,job,panel,count,token_base)*weight_scale;
     }
 
     uint row = r_tile * ROWS_PER_SUBGROUP + (column % ROWS_PER_SUBGROUP);

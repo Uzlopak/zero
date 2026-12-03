@@ -118,7 +118,8 @@ void main() {
         dispatches.down=uint[3](HIDDEN/64u,full,1u);
         uint gather=count*JOB_ROWS;
 #ifdef INKLING_MOE_EPILOGUE_PACK
-        if (INKLING_MOE_SCATTER_SHAPE(COMPACT_ROWS,top)) gather=max(count,rows);
+        if (INKLING_MOE_SCATTER_SHAPE(COMPACT_ROWS,top))
+            gather=(PREFILL_CONFIG & INKLING_MOE_PREFILL_TOKEN_INPUT)!=0u ? rows : max(count,rows);
 #endif
         dispatches.gather=uint[3](gather,1u,1u);
 #ifdef INKLING_MOE_EPILOGUE_PACK

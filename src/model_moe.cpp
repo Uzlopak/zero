@@ -40,7 +40,13 @@ uint32_t groups(uint32_t count, uint32_t width) {
   return true;
 }
 
-[[nodiscard]] Result<bool> epilogue_supported(VkDeviceContext& ctx, ModelMoeSpec s,uint32_t rows) {
+uint32_t prefill_config(uint32_t rows,uint32_t top,bool token_input) {
+  const uint32_t input_layout=token_input ? INKLING_MOE_PREFILL_TOKEN_INPUT : 0u;
+  return (rows<<INKLING_MOE_PREFILL_ROWS_SHIFT)|input_layout|top;
+}
+
+[[nodiscard]] Result<bool> epilogue_supported(VkDeviceContext& ctx, ModelMoeSpec s,uint32_t rows,
+                                               bool token_input) {
   for (const auto* shader : {"inkling_moe_prefill8_gate_pack", "inkling_moe_prefill4_gate_pack",
                             "inkling_moe_prefill2_gate_pack", "inkling_moe_prefill2_down_pack",
                             "inkling_moe_prefill8_down_pack", "inkling_moe_prefill4_down_pack",
@@ -48,7 +54,7 @@ uint32_t groups(uint32_t count, uint32_t width) {
                             "inkling_moe_prefill2_gate_q8_pack", "inkling_moe_prefill2_down_q8_pack",
                             "inkling_moe_prefill8_down_q8_pack", "inkling_moe_prefill4_down_q8_pack"}) {
     const PipelineSpec spec{8,s.hidden,s.intermediate,s.experts,
-        s.top|(rows<<INKLING_MOE_PREFILL_ROWS_SHIFT),true,16};
+        prefill_config(rows,s.top,token_input),true,16};
     ZERO_ASSIGN(pipeline,ComputePipeline::create(ctx,"build/"+std::string(shader)+".spv",spec));
     ZERO_ASSIGN(d,pipeline.diagnostics(false));
     if (!d.available || !d.register_spill_stats || !d.workgroup_memory_stats ||
@@ -143,13 +149,23 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
       if (!share_workspace->workspace_) return failure("missing shared MoE packed workspace");
       gathered_ = share_workspace->gathered_;
       fused_packing_ = share_workspace->fused_packing_;
+      token_input_ = share_workspace->token_input_;
     } else if (gathered_) {
       ZERO_ASSIGN(supported,full_eight_supported(ctx,s));
       gathered_ = supported;
       if (gathered_) {
-        ZERO_ASSIGN(fused,epilogue_supported(ctx,s,batch));
-        fused_packing_ = fused;
-        if (batch<INKLING_EXPERT_PREFILL_BATCH && !fused) gathered_=false;
+        if (INKLING_MOE_SCATTER_SHAPE(batch,s.top)) {
+          ZERO_ASSIGN(supported_input,epilogue_supported(ctx,s,batch,true));
+          token_input_=supported_input;
+        }
+        // Allocation and dispatch share the probed layout. Other dimensions
+        // can exceed the token layout's register budget on the same driver.
+        fused_packing_=token_input_;
+        if (!fused_packing_) {
+          ZERO_ASSIGN(supported_epilogue,epilogue_supported(ctx,s,batch,false));
+          fused_packing_=supported_epilogue;
+        }
+        if (batch<INKLING_EXPERT_PREFILL_BATCH && !fused_packing_) gathered_=false;
       }
     }
     const uint32_t max_jobs = bucketed
@@ -161,7 +177,8 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
     if (share_workspace) {
       workspace_ = share_workspace->workspace_;
     } else {
-      ZERO_ASSIGN(packed_input, kernel_buffer(ctx,(gathered_ ? gathered_rows : batch)*s.hidden*3*sizeof(uint16_t)));
+      const size_t input_rows=gathered_ && !token_input_ ? gathered_rows : batch;
+      ZERO_ASSIGN(packed_input,kernel_buffer(ctx,input_rows*s.hidden*3*sizeof(uint16_t)));
       workspace_->input = std::move(packed_input);
       const size_t packed_bytes = (gathered_ ? gathered_rows : routes)*s.intermediate*3*sizeof(uint16_t);
       ZERO_ASSIGN(packed_handoff,kernel_buffer(ctx,packed_bytes));
@@ -364,7 +381,7 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   std::string compact_shader = "inkling_moe_compact";
   if (expert_prefill) {
     xmx_pipeline.batch_m = INKLING_PREFILL_BATCH;
-    if (fused) xmx_pipeline.weight_format=s.top|(rows<<INKLING_MOE_PREFILL_ROWS_SHIFT);
+    if (fused) xmx_pipeline.weight_format=prefill_config(rows,t.top,scratch.token_input_);
     compact_shader = fused ? "inkling_moe_compact_epilogue"
         : gathered ? "inkling_moe_compact_gather" : "inkling_moe_compact_prefill";
   }
@@ -375,7 +392,10 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
     if (gathered) {
       uint32_t mode=(by_token ? uint32_t(INKLING_MOE_PACK_BY_TOKEN) : 0u) |
           (fused ? uint32_t(INKLING_MOE_PACK_TIGHT_ROWS) : 0u);
-      if (fused && by_token && INKLING_MOE_SCATTER_SHAPE(rows,t.top)) mode|=INKLING_MOE_PACK_SCATTER;
+      if (fused && by_token && INKLING_MOE_SCATTER_SHAPE(rows,t.top)) {
+        mode|=INKLING_MOE_PACK_SCATTER;
+        if (scratch.token_input_) mode|=INKLING_MOE_PACK_TOKEN_INPUT;
+      }
       return batch.add(name,"inkling_moe_gather_pack",{rows,width,1,1,mode}, {},
           {{0,source},{1,parts,true},{2,flags,true},{7,scratch.jobs_},{10,active}},0,
           &scratch.xmx_launch_,INKLING_MOE_LAUNCH_GATHER*sizeof(VkDispatchIndirectCommand));

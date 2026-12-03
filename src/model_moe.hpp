@@ -70,7 +70,7 @@ struct ModelMoeScratch {
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
-  bool gathered_ = false, fused_packing_ = false, inline_fallback_ = false;
+  bool gathered_ = false, fused_packing_ = false, token_input_ = false, inline_fallback_ = false;
   Buffer routes_, full_step_, logits_, routing_arrivals_;
   struct Workspace { VkDevice device{}; Buffer input, handoff, gate_output, partials; };
   std::shared_ptr<Workspace> workspace_;

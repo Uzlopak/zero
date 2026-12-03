@@ -91,10 +91,11 @@
 #define INKLING_MOE_LAUNCH_GATE2 5
 #define INKLING_MOE_LAUNCH_DOWN2 6
 #define INKLING_MOE_PREFILL_LAUNCHES 7
-// Packed prefill's SPEC_ID_WEIGHT_FORMAT ABI: Top in low bits, graph rows in
+// Packed prefill's SPEC_ID_WEIGHT_FORMAT ABI: Top and input-layout flag in low bits, graph rows in
 // high bits; zero row bits retain the legacy 64-row fixture specialization.
 #define INKLING_MOE_PREFILL_ROWS_SHIFT 16
-#define INKLING_MOE_PREFILL_TOP_MASK 65535
+#define INKLING_MOE_PREFILL_TOP_MASK 0x7fffu
+#define INKLING_MOE_PREFILL_TOKEN_INPUT 0x8000u
 // Gate/Up only: single-token expert jobs run on the direct kernel, not XMX.
 #define INKLING_MOE_DIRECT_SINGLES 1
 // Gather mode flags: input rows are tokens; short XMX operands initialize padding in registers.
@@ -102,6 +103,7 @@
 #define INKLING_MOE_PACK_TIGHT_ROWS 2
 // The packed 256-row Top-8 graph supplies an inverse canonical-row index per route.
 #define INKLING_MOE_PACK_SCATTER 4
+#define INKLING_MOE_PACK_TOKEN_INPUT 8
 #define INKLING_MOE_SCATTER_TOP 8u
 #define INKLING_MOE_SCATTER_SHAPE(rows, top) ((rows) == INKLING_DEFAULT_PREFILL_BATCH && (top) == INKLING_MOE_SCATTER_TOP)
 // Token sampler: vocabulary tokens per workgroup and histogram bins per pass.

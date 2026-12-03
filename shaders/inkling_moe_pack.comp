@@ -44,7 +44,8 @@ uint row_flag() {
 #ifdef INKLING_MOE_GATHER_PACK
 void scatter_token(uint token, uint plane) {
     const uint pairs = WIDTH / 2u, capacity = BATCH_M * INKLING_MOE_SCATTER_TOP;
-    if (token < compact.count) {
+    const bool token_input=(PACK_MODE & INKLING_MOE_PACK_TOKEN_INPUT)!=0u;
+    if (!token_input && token < compact.count) {
         uint count = compact.jobs[token * (2u + INKLING_PREFILL_BATCH) + 1u];
         // M5..M7 issue a full XMX load. Each job owns its trailing zero rows;
         // the M2/M4 projections synthesize their unused rows in registers.
@@ -66,10 +67,12 @@ void scatter_token(uint token, uint plane) {
         bool loses_bits;
         uvec3 bits = inkling_split_parts(x[token * pairs + i], loses_bits);
         bad |= uint(loses_bits);
-        // Compaction published slot→canonical-row in the third flag-buffer plane.
-        // Each token owns all its routes, and those destinations are disjoint.
-        // All eight routes usually exist. Their destination loads are uniform across SIMD8.
-        if (valid == 0xffu) {
+        if (token_input) {
+            // Every expert selected by this token reads the same three planes.
+            store_parts(BATCH_M*pairs, token*pairs+i, bits);
+        } else if (valid == 0xffu) {
+            // Compaction published disjoint canonical rows in the third flag
+            // plane. All eight routes usually exist, so SIMD8 loads each index uniformly.
             [[unroll]] for (uint rank = 0u; rank < INKLING_MOE_SCATTER_TOP; ++rank) {
                 uint packed_row = invalid[2u * capacity + route_base + rank];
                 store_parts(plane, packed_row * pairs + i, bits);

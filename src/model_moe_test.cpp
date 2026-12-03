@@ -588,6 +588,46 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false,uint32_t to
             << batch.compute_barriers() << '\n';
 }
 
+void check_token_prefill(VkDeviceContext& ctx,bool q8) {
+  constexpr uint32_t rows=INKLING_DEFAULT_PREFILL_BATCH, width=64;
+  const ModelMoeSpec spec{width,width,12,8,0.7f,1.25f,1.75f};
+  const auto make=q8 ? q8_fixture : fixture;
+  const auto gate=make(2*width*spec.experts,19),down=make(width*spec.experts,23);
+  std::vector<float> router(spec.experts*width),bias(spec.experts),scale(spec.experts,1.f);
+  for (size_t i=0;i<router.size();++i) router[i]=float(int((i*37+i/11)%41)-20)/37.f;
+  auto model_spec=spec;
+  model_spec.top=10; // Routing capacity belongs to the scratch, including reduced Top-K.
+  const auto weights=test_value(ModelMoeWeights::create(ctx,model_spec,{gate,down,router,bias,scale,scale,q8}));
+  const auto input=test_value(kernel_buffer(ctx,rows*width*sizeof(float)));
+  for (uint32_t i=0;i<rows*width;++i) input.data<float>()[i]=float(int((i*7+i/5)%251)-125)/251.f;
+  input.data<float>()[width+7]=std::ldexp(1.f,-80);
+  const auto step=test_value(kernel_upload<uint32_t>(ctx,std::array<uint32_t,20>{}));
+  auto canonical=test_value(ModelMoeScratch::create(ctx,spec,INKLING_EXPERT_PREFILL_BATCH));
+  auto tokens=test_value(ModelMoeScratch::create(ctx,spec,rows));
+  const size_t words=rows*width+1u;
+  auto old_out=test_value(kernel_buffer(ctx,words*sizeof(float)));
+  auto new_out=test_value(kernel_buffer(ctx,words*sizeof(float)));
+  auto batch=test_value(KernelBatch::create(ctx));
+  test_ok(weights.record(batch,input,old_out,canonical,&step));
+  test_ok(weights.record(batch,input,new_out,tokens,&step));
+  for (uint32_t active : {0u,9u,41u,3u,1u}) {
+    step.data<uint32_t>()[1]=active;
+    std::fill_n(old_out.data<float>(),words,1234.f);
+    std::fill_n(new_out.data<float>(),words,1234.f);
+    test_ok(batch.run());
+    test_require(std::memcmp(old_out.mapped(),new_out.mapped(),words*sizeof(float))==0,
+        "token-indexed Gate input changed MoE output or inactive rows");
+    test_require(std::ranges::equal(canonical.gate_direct_slots(),tokens.gate_direct_slots()),
+        "token-indexed Gate input changed precision fallback routes");
+  }
+  const auto* graph=test_value(batch.recorded_graph());
+  std::vector<size_t> input_bytes;
+  for (const auto& d : graph->dispatches) if (d.shader=="inkling_moe_gather_pack")
+    for (const auto& use : d.buffers) if (use.binding==1u) input_bytes.push_back(use.bytes);
+  test_require(input_bytes.size()==2 && input_bytes.back()==3*rows*width*sizeof(uint16_t),
+      "token-indexed Gate input must allocate exactly three planes of batch rows");
+}
+
 void check_full_eight_budget(VkDeviceContext& ctx) {
   if (!ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout()) return;
   bool valid = true;
@@ -620,6 +660,13 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
         d.subgroup_size == 8u && d.registers > 0 && d.registers <= (full_nvfp4_gate ? 51u : 64u) &&
         !d.spills && !d.fills && d.slm_bytes <= slm_budget;
   }
+  const PipelineSpec token_gate{8,2304,1152,128,8u|(256u<<INKLING_MOE_PREFILL_ROWS_SHIFT)|
+      INKLING_MOE_PREFILL_TOKEN_INPUT,true,16};
+  const auto pipeline=test_value(ComputePipeline::create(ctx,"build/inkling_moe_prefill8_gate_pack.spv",token_gate));
+  const auto d=test_value(pipeline.diagnostics(false));
+  test_require(d.available && d.register_spill_stats && d.workgroup_memory_stats &&
+      d.subgroup_size==8u && d.registers>0 && d.registers<=54u && !d.spills && !d.fills && !d.slm_bytes,
+      "token-indexed NVFP4 Gate exceeded its SIMD8 resource budget");
   test_require(valid, "full eight-token projection resource budget exceeded");
 }
 }
@@ -627,6 +674,8 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
 bool run_model_moe_tests() {
   auto context = test_value(VkDeviceContext::create());
   check_full_eight_budget(context);
+  check_token_prefill(context,false);
+  check_token_prefill(context,true);
   check_narrow_route_selection(context);
   check_activation_components(context);
   check_packed_decode_gate(context,1152);

@@ -12,7 +12,7 @@ namespace zero {
 namespace {
 void check_scatter_planes(VkDeviceContext& ctx, uint32_t rows, uint32_t top, uint32_t active,
                           const Buffer& jobs, const Buffer& inverse, const Buffer& step,
-                          const Buffer& launch, uint32_t max_jobs) {
+                          const Buffer& launch, uint32_t max_jobs, bool token_input) {
   constexpr uint32_t width=64;
   auto input=test_value(kernel_buffer(ctx,rows*width*sizeof(float)));
   for (uint32_t i=0;i<rows*width;++i)
@@ -21,27 +21,52 @@ void check_scatter_planes(VkDeviceContext& ctx, uint32_t rows, uint32_t top, uin
   auto batch=test_value(KernelBatch::create(ctx));
   const uint32_t jobs_count=jobs.data<uint32_t>()[0];
   const uint32_t gather=launch.data<uint32_t>()[3u*INKLING_MOE_LAUNCH_GATHER];
-  test_require(gather==std::max(jobs_count,active),"token scatter must launch once per token or job");
+  test_require(gather==(token_input ? active : std::max(jobs_count,active)),
+      "unexpected gather workgroup count for packed input layout");
   for (uint32_t arm=0;arm<2;++arm) {
-    parts[arm]=test_value(kernel_buffer(ctx,size_t(3)*max_jobs*8u*width*sizeof(uint16_t)));
+    const size_t plane_rows=arm && token_input ? rows : max_jobs*8u;
+    parts[arm]=test_value(kernel_buffer(ctx,3*plane_rows*width*sizeof(uint16_t)));
     std::memset(parts[arm].mapped(),0xb7,parts[arm].size());
     flags[arm]=test_value(kernel_buffer(ctx,inverse.size()));
     std::memcpy(flags[arm].mapped(),inverse.mapped(),inverse.size());
     const uint32_t mode=INKLING_MOE_PACK_BY_TOKEN|INKLING_MOE_PACK_TIGHT_ROWS|
-        (arm ? uint32_t(INKLING_MOE_PACK_SCATTER) : 0u);
+        (arm ? uint32_t(INKLING_MOE_PACK_SCATTER) : 0u) |
+        (arm && token_input ? uint32_t(INKLING_MOE_PACK_TOKEN_INPUT) : 0u);
     test_ok(batch.add("packed input","inkling_moe_gather_pack",{rows,width,1,1,mode},
         {arm ? gather : jobs_count*8u,1,1},{{0,input},{1,parts[arm],true},{2,flags[arm],true},{7,jobs},{10,step}}));
   }
   test_ok(batch.run());
-  test_require(std::memcmp(parts[0].mapped(),parts[1].mapped(),parts[0].size())==0,
-      "token scatter changed packed gate input or padding");
+  if (token_input) {
+    std::vector<bool> present(rows);
+    for (uint32_t j=0;j<jobs_count;++j) {
+      const auto* job=jobs.data<uint32_t>()+1+j*10u;
+      for (uint32_t t=0;t<job[1];++t) {
+        const auto token=job[2+t]>>16u;
+        present[token]=true;
+        for (uint32_t part=0;part<3;++part)
+          test_require(std::memcmp(parts[0].data<uint16_t>()+(part*max_jobs*8u+j*8u+t)*width,
+              parts[1].data<uint16_t>()+(part*rows+token)*width,width*sizeof(uint16_t))==0,
+              "per-token components differ from the canonical route row");
+      }
+    }
+    for (uint32_t t=0;t<rows;++t) if (!present[t])
+      for (uint32_t part=0;part<3;++part) {
+        const auto* start=parts[1].data<uint16_t>()+(part*rows+t)*width;
+        test_require(std::all_of(start,start+width,[](uint16_t v){return v==0xb7b7u;}),
+            "token packing wrote an inactive or completely unrouted row");
+      }
+  } else {
+    test_require(std::memcmp(parts[0].mapped(),parts[1].mapped(),parts[0].size())==0,
+        "token scatter changed packed gate input or padding");
+  }
   test_require(std::memcmp(flags[0].mapped(),flags[1].mapped(),flags[0].size())==0,
       "token scatter changed repair flags or inverse map");
   test_require(flags[1].data<uint32_t>()[0]==1u && flags[1].data<uint32_t>()[top]==0u,
       "token scatter did not propagate exact and inexact token flags");
 }
 
-void check_large_capacity(VkDeviceContext& ctx,uint32_t rows,uint32_t active,uint32_t top=8,bool missing=false) {
+void check_large_capacity(VkDeviceContext& ctx,uint32_t rows,uint32_t active,uint32_t top=8,
+                          bool missing=false,bool token_input=false) {
   constexpr uint32_t experts=144,job_words=10;
   const uint32_t capacity=rows*top,max_jobs=(capacity+7*experts)/8;
   std::vector<ModelMoeRoute> selected(capacity);
@@ -59,8 +84,10 @@ void check_large_capacity(VkDeviceContext& ctx,uint32_t rows,uint32_t active,uin
   if (missing) state.data<uint32_t>()[2*capacity+1]=0u; // Stale, in-bounds row from a previous replay.
   auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,active,0u,0u}));
   auto batch=test_value(KernelBatch::create(ctx));
+  const auto config=top|(rows<<INKLING_MOE_PREFILL_ROWS_SHIFT)|
+      (token_input ? INKLING_MOE_PREFILL_TOKEN_INPUT : 0u);
   test_ok(batch.add("large compaction","inkling_moe_compact_epilogue",
-      {8,192,192,experts,top|(rows<<INKLING_MOE_PREFILL_ROWS_SHIFT)},{1,1,1},
+      {8,192,192,experts,config},{1,1,1},
       {{7,jobs,true},{8,launch,true},{9,routes},{10,step},{13,state,true}}));
   test_ok(batch.run());
   auto* data=jobs.data<uint32_t>();
@@ -84,7 +111,7 @@ void check_large_capacity(VkDeviceContext& ctx,uint32_t rows,uint32_t active,uin
           "token scatter must invalidate inverse indices for dropped routes");
   }
   if (INKLING_MOE_SCATTER_SHAPE(rows,top))
-    check_scatter_planes(ctx,rows,top,active,jobs,state,step,launch,max_jobs);
+    check_scatter_planes(ctx,rows,top,active,jobs,state,step,launch,max_jobs,token_input);
   else
     test_require(launch.data<uint32_t>()[3u*INKLING_MOE_LAUNCH_GATHER]==8u*data[0],
         "row-wise gather must launch once per canonical row");
@@ -132,6 +159,8 @@ bool run_model_moe_compact_tests() {
   check_large_capacity(ctx,256,5);
   check_large_capacity(ctx,256,11,8,true);
   check_large_capacity(ctx,256,200,4);
+  check_large_capacity(ctx,256,200,8,false,true);
+  check_large_capacity(ctx,256,11,8,true,true);
   check_tight_gather(ctx);
   auto routes=test_value(kernel_buffer(ctx,capacity*sizeof(ModelMoeRoute)));
   auto jobs=test_value(kernel_buffer(ctx,(2+max_jobs*(job_words+1)+4)*sizeof(uint32_t)));
