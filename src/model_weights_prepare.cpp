@@ -5,6 +5,17 @@
 #include <bit>
 
 namespace zero {
+Result<std::optional<Buffer>> pack_exact_bf16(VkDeviceContext& ctx, std::span<const float> values) {
+  // A nonzero low half anywhere requires preserving the original F32 tensor.
+  if (std::ranges::any_of(values,[](float v) { return (std::bit_cast<uint32_t>(v)&0xffffu)!=0; }))
+    return std::nullopt;
+  StartupScope startup("Pack exact BF16 weights");
+  ZERO_ASSIGN(buffer,kernel_buffer(ctx,values.size()*sizeof(uint16_t)));
+  std::ranges::transform(values,buffer.data<uint16_t>(),[](float v) { return uint16_t(std::bit_cast<uint32_t>(v)>>16); });
+  startup.add({.source_bytes=values.size_bytes(),.prepared_bytes=buffer.size()});
+  return std::optional{std::move(buffer)};
+}
+
 Result<ModelMatrix> ModelWeights::loop_down(const std::string& name, uint32_t k, uint32_t n) {
   if (k!=4608 || n!=64 || !ctx_.xmx_anv_accumulator_layout()) return matrix(name,k,n);
   if (const auto it=loop_down_.find(name); it!=loop_down_.end()) return it->second;
@@ -12,18 +23,12 @@ Result<ModelMatrix> ModelWeights::loop_down(const std::string& name, uint32_t k,
   if (t->type!=GgufType::F32) return matrix(name,k,n);
   ZERO_ASSIGN(values,f32(name,{k,n}));
   if (values.size()!=size_t(k)*n) return failure("invalid loop down matrix "+name);
-  // All graph widths and repeated loop passes share this physical tensor.
-  // Never discard a nonzero low half, including on the last coefficient.
-  const auto bits=[](float v) { return std::bit_cast<uint32_t>(v); };
-  if (std::ranges::any_of(values,[&](float v) { return (bits(v)&0xffffu)!=0; })) {
+  ZERO_ASSIGN(packed,pack_exact_bf16(ctx_,values));
+  if (!packed) {
     ZERO_ASSIGN(full,matrix(name,k,n));
     return loop_down_.emplace(name,full).first->second;
   }
-  StartupScope startup("Pack exact BF16 loop down weights");
-  ZERO_ASSIGN(buffer,kernel_buffer(ctx_,values.size()*sizeof(uint16_t)));
-  std::ranges::transform(values,buffer.data<uint16_t>(),[&](float v) { return uint16_t(bits(v)>>16); });
-  startup.add({.source_bytes=values.size_bytes(),.prepared_bytes=buffer.size()});
-  buffers_.push_back(std::move(buffer));
+  buffers_.push_back(std::move(*packed));
   const auto* payload=&buffers_.back();
   return loop_down_.emplace(name,ModelMatrix{payload,payload,k,n,GgufType::BF16}).first->second;
 }

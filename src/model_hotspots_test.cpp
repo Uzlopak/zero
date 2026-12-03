@@ -45,7 +45,7 @@ void test_families() {
        {"loop_gate_blend", "Rank-64 loop gates"}, {"loop_qkv_gate_blend", "Rank-64 loop gates"},
        {"loop_gate_norm", "Rank-64 loop gates"}, {"depth_mix", "Depth mix (outside the pairs)"},
        {"depth_mix_norm", "Depth mix (outside the pairs)"}, {"moe router+route", "MoE route"},
-       {"moe compact", "MoE route"}, {"moe_gate_up", "MoE Gate/Up"}, {"xmx gate and up", "MoE Gate/Up"},
+       {"moe router", "MoE route"}, {"moe route", "MoE route"}, {"moe compact", "MoE route"}, {"moe_gate_up", "MoE Gate/Up"}, {"xmx gate and up", "MoE Gate/Up"},
        {"split expert input", "MoE Gate/Up"}, {"compact gate fallback", "MoE Gate/Up"},
        {"moe_down_reduce_post_residual", "MoE Down"}, {"xmx down", "MoE Down"}, {"moe_down", "MoE Down"},
        {"split expert handoff", "MoE Down"}, {"compact down fallback", "MoE Down"},

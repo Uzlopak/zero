@@ -1,0 +1,77 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_vote : require
+// The specialization IDs are shared with vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#include "inkling_moe.glsl"
+layout(local_size_x=128) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint CHECK_WEIGHTS=1u;
+layout(std430,binding=0) buffer Error { uint route_error; };
+layout(std430,binding=1) readonly buffer Bias { float bias[]; };
+layout(std430,binding=7) readonly buffer Logits { float logits[]; };
+layout(std430,binding=8) readonly buffer Params { float beta, linear_beta, route_scale; };
+layout(std430,binding=9) writeonly buffer Routes { MoeRoute routes[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+shared uvec2 sorted[128];
+
+uint score_key(float score) {
+    // All NaNs tie with -infinity. Both signed zeros compare equal.
+    if (isnan(score)) return 0x007fffffu;
+    uint bits=score==0.0?0u:floatBitsToUint(score);
+    return (bits>>31u)!=0u?~bits:bits^0x80000000u;
+}
+
+bool precedes(uvec2 a, uvec2 b) {
+    return a.x>b.x || (a.x==b.x && a.y<b.y);
+}
+
+void main() {
+    uint token=gl_WorkGroupID.x, lane=gl_SubgroupInvocationID;
+    uint expert=8u*gl_SubgroupID+lane;
+    if (M>1u && token>=step.y) {
+        if (expert<8u) routes[token*8u+expert]=MoeRoute(0xffffffffu,0.0);
+        return;
+    }
+    uint base=token*128u;
+    uvec2 item=uvec2(score_key(moe_sigmoid(logits[base+expert])+bias[expert]),expert);
+    // Each physical SIMD8 sorts its eight (score, ID) pairs in registers.
+    [[unroll]] for (uint width=2u;width<=8u;width*=2u) {
+        [[unroll]] for (uint gap=width/2u;gap!=0u;gap/=2u) {
+            uvec2 other=subgroupShuffleXor(item,gap);
+            bool first=((lane&width)==0u)==((lane&gap)==0u);
+            if (precedes(item,other)!=first) item=other;
+        }
+    }
+    // Lane l writes two words at 2*(8*subgroup+l), so all eight records are contiguous.
+    sorted[expert]=item;
+    barrier();
+    if (gl_SubgroupID!=0u) return;
+
+    // Merge sixteen ordered lists. Each lane advances only the list that won.
+    // No list can run out before the eighth and final selection.
+    uint left=lane*8u, right=left+64u, chosen=0u;
+    uvec2 a=sorted[left], b=sorted[right];
+    for (uint slot=0u;slot<8u;++slot) {
+        uvec2 best=precedes(a,b)?a:b;
+        uint peak=subgroupMax(best.x);
+        uint winner=subgroupMin(best.x==peak?best.y:0xffffffffu);
+        if (slot==lane) chosen=winner;
+        if (slot<7u) {
+            if (a.y==winner) a=sorted[++left];
+            if (b.y==winner) b=sorted[++right];
+        }
+    }
+    float p=moe_sigmoid(logits[base+chosen]), sum=0.0;
+    // Every lane reproduces the scalar denominator in selection order.
+    [[unroll]] for (uint slot=0u;slot<8u;++slot) sum+=subgroupBroadcast(p,slot);
+    float weight=(p/max(sum,6.103515625e-5))*route_scale;
+    routes[token*8u+lane]=MoeRoute(chosen,weight);
+    bool invalid=subgroupAny(isnan(weight) || isinf(weight));
+    if (CHECK_WEIGHTS!=0u && invalid && lane==0u) atomicOr(route_error,1u);
+}

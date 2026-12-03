@@ -196,7 +196,7 @@ if(GLSLC)
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
   foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down loop_down_bf16 loop_down_grouped loop_down_qkv_grouped shortconv_gqa block_ops inkling_greedy
-                          inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
+                          inkling_router_bf16 inkling_route_top8 inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
                           inkling_moe_gate_decode inkling_moe_down_decode inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
                           fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm loop_gate_decode
@@ -209,7 +209,7 @@ if(GLSLC)
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
     elseif(kernel STREQUAL "shortconv_gqa")
       list(APPEND kernel_includes shaders/gqa_grouped.glsl)
-    elseif(kernel MATCHES "^inkling_moe_" OR kernel STREQUAL "fused_moe_route" OR kernel STREQUAL "fused_moe_route_parallel")
+    elseif(kernel STREQUAL "inkling_route_top8" OR kernel MATCHES "^inkling_moe_" OR kernel STREQUAL "fused_moe_route" OR kernel STREQUAL "fused_moe_route_parallel")
       list(APPEND kernel_includes shaders/inkling_moe.glsl shaders/q8_dequant.glsl)
     endif()
     if(kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_boundary" OR kernel STREQUAL "fused_depth_pair")
@@ -413,7 +413,7 @@ add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp s
 target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp
   src/dispatch_graph_test.cpp
   src/fused_depth_test.cpp src/fused_qkv_test.cpp src/fused_output_test.cpp src/fused_loop_test.cpp
-  src/fused_boundary_test.cpp src/fused_router_test.cpp src/fused_head_test.cpp
+  src/fused_boundary_test.cpp src/fused_router_test.cpp src/model_moe_routing_test.cpp src/fused_head_test.cpp
   src/model_gpu_projections_test.cpp src/loop_down_test.cpp src/loop_decode_test.cpp src/fused_moe_down_test.cpp src/embedding_norm_test.cpp
   src/fused_gqa_decode_test.cpp
   src/boundary_route_test.cpp src/boundary_loop_test.cpp src/depth_loop_test.cpp

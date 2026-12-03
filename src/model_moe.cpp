@@ -307,7 +307,7 @@ Status ModelMoeWeights::initialize(VkDeviceContext& ctx, ModelMoeSpec s, ModelMo
   ZERO_CHECK(gate_up_.upload(ctx, inputs.gate_up, s.hidden, size_t(s.intermediate) * 2, s.experts,
                   inputs.q8, xmx_layout_, true,inputs.repack));
   ZERO_CHECK(down_.upload(ctx, inputs.down, s.intermediate, s.hidden, s.experts, inputs.q8, xmx_layout_, false,inputs.repack));
-  ZERO_ASSIGN(router, kernel_upload(ctx,inputs.router)); router_ = std::move(router);
+  ZERO_CHECK(prepare_router(ctx,inputs.router));
   ZERO_ASSIGN(bias, kernel_upload(ctx,inputs.bias)); bias_ = std::move(bias);
   ZERO_ASSIGN(gate_scale, kernel_upload(ctx,inputs.gate_scale)); gate_scale_ = std::move(gate_scale);
   ZERO_ASSIGN(down_scale, kernel_upload(ctx,inputs.down_scale)); down_scale_ = std::move(down_scale);
@@ -345,20 +345,7 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   const uint32_t rows = scratch.batch_;
   const uint32_t routes = rows * t.top;
   PipelineSpec pipeline{rows, s.hidden, s.intermediate, s.experts};
-  PipelineSpec route_pipeline = pipeline;
-  route_pipeline.weight_format = route_error ? 1u : 0u;
-  if (!routing_ready) {
-    // One SIMD16 subgroup per expert. The grid covers every expert exactly
-    // once, and the last arriving workgroup runs the single Top-8 pass.
-    const uint32_t route_groups = groups(s.experts, 8u);
-    ZERO_CHECK(batch.add("moe router+route", "fused_moe_route_parallel", route_pipeline,
-              {route_groups, rows, 1},
-              {{0,input},{1,bias_},{2,router_},
-               {3,route_error ? *route_error : bias_,route_error != nullptr},
-               {7,scratch.logits_,true},{8,params_},{9,scratch.routes_,true},{10,active},
-               {11,scratch.routing_arrivals_,true}},
-              input_bytes + uint64_t(rows) * router_.size() + bias_.size()));
-  }
+  if (!routing_ready) ZERO_CHECK(record_router(batch,input,scratch,active,route_error));
 
   const bool expert_prefill = rows >= INKLING_EXPERT_PREFILL_BATCH || scratch.gathered_;
   // Q8 XMX has the gathered M8/M4 ABI. M1 and ordinary prompt batches keep

@@ -41,10 +41,12 @@ struct ModelMoeEpilogue {
 };
 
 // Borrowed M=1 routing descriptors for a boundary producer fused with routing.
-// Buffers remain owned by ModelMoeWeights/Scratch and outlive recorded replay.
+// Router rows use BF16 when router_bf16 is set. Buffers remain owned by
+// ModelMoeWeights/Scratch and outlive recorded replay.
 struct ModelMoeRouting {
   ModelMoeSpec spec;
   const Buffer *router, *bias, *params, *logits, *routes, *error;
+  bool router_bf16=false;
 };
 
 struct ModelMoeScratch {
@@ -91,6 +93,9 @@ class ModelMoeWeights {
 
  private:
   ModelMoeWeights() = default;
+  [[nodiscard]] Status prepare_router(VkDeviceContext&, std::span<const float>);
+  [[nodiscard]] Status record_router(KernelBatch&, const Buffer& input, ModelMoeScratch&,
+      const Buffer& active, const Buffer* error) const;
   [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, ModelMoeInputs);
   struct Projection {
     std::array<Buffer, 4> buffers;
@@ -105,6 +110,7 @@ class ModelMoeWeights {
   ModelMoeSpec spec_;
   bool xmx_layout_ = false, q8_ = false, packed_simd8_ = false, down_decode_ = false;
   Projection gate_up_, down_;
+  bool router_bf16_=false;
   Buffer router_, bias_, gate_scale_, down_scale_, params_;
 
 };

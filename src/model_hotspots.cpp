@@ -58,7 +58,7 @@ std::string_view family(std::string_view name) {
       Entry{"depth_mix_pair", loop}, Entry{"loop_down_qkv", loop}, Entry{"loop_qkv_gate_norm", loop},
       Entry{"loop_down", loop}, Entry{"loop_gate_blend", loop}, Entry{"loop_qkv_gate_blend", loop}, Entry{"loop_gate_norm", loop},
       Entry{"depth_mix", mix}, Entry{"depth_mix_norm", mix},
-      Entry{"moe router+route", route}, Entry{"moe compact", route},
+      Entry{"moe router+route", route}, Entry{"moe router", route}, Entry{"moe route", route}, Entry{"moe compact", route},
       Entry{"moe_gate_up", gate}, Entry{"xmx gate and up", gate}, Entry{"split expert input", gate},
       Entry{"compact gate fallback", gate},
       Entry{"moe_down_reduce_post_residual", down}, Entry{"moe_down_reduce", down}, Entry{"moe_down", down},

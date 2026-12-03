@@ -1,0 +1,36 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// The specialization IDs and workgroup size are shared with vk_pipeline.cpp and the recorder.
+#include "specialization_ids.hpp"
+layout(local_size_x=INKLING_ROUTER_LOCAL_SIZE) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint H=2304u;
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint EXPERTS=128u;
+layout(std430,binding=0) readonly buffer Input { vec4 x[]; };
+layout(std430,binding=2) readonly buffer Router { uvec2 packed[]; };
+layout(std430,binding=7) writeonly buffer Logits { float logits[]; };
+layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+
+vec4 weight(uint quad) {
+    uvec2 p=packed[quad];
+    return uintBitsToFloat(uvec4(p.x<<16u,p.x&0xffff0000u,p.y<<16u,p.y&0xffff0000u));
+}
+
+void main() {
+    uint token=gl_WorkGroupID.y;
+    uint expert=gl_WorkGroupID.x*gl_NumSubgroups+gl_SubgroupID;
+    if ((M>1u && token>=step.y) || expert>=EXPERTS) return;
+    uint quads=H/4u, lane=gl_SubgroupInvocationID;
+    // One physical SIMD8 owns an expert. Lanes 0..7 accumulate both halves of
+    // the original sixteen FP32 chains, including their two independent sums.
+    float low=0.0, high=0.0;
+    [[dont_unroll]] for (uint q=lane;q<quads;q+=16u) {
+        low+=dot(x[token*quads+q],weight(expert*quads+q));
+        high+=dot(x[token*quads+q+8u],weight(expert*quads+q+8u));
+    }
+    float logit=subgroupAdd(low)+subgroupAdd(high);
+    if (lane==0u) logits[token*EXPERTS+expert]=logit;
+}

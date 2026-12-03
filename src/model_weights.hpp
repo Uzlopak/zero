@@ -34,6 +34,7 @@ inline bool dense_host_readable(std::string_view name) {
   return name.ends_with(".attn_gate.weight") || name.ends_with(".attn_sink_proj.weight") ||
       name.ends_with(".attn_rel.weight");
 }
+[[nodiscard]] Result<std::optional<Buffer>> pack_exact_bf16(VkDeviceContext&, std::span<const float>);
 [[nodiscard]] Result<std::vector<VkDeviceSize>> model_weight_buffer_sizes(
     VkDeviceContext&,const GgufFile&,const ModelConfig&);
 

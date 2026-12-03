@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 #include "model_moe.hpp"
+#include "specialization_ids.hpp"
 #include "non_moe_gpu.hpp"
 #include <algorithm>
 #include <array>
@@ -81,7 +82,7 @@ void cpu_check(const Buffer& input, const Buffer& router, const Buffer& bias,
 }
 
 void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden, Case kind, bool checked,
-             bool parallel, uint32_t replays = 1) {
+             bool parallel, uint32_t replays = 1, bool decode = false) {
   auto input = guarded(ctx,size_t(m)*hidden*sizeof(float));
   auto router = guarded(ctx,size_t(experts)*hidden*sizeof(float));
   auto bias = guarded(ctx,experts*sizeof(float));
@@ -128,7 +129,16 @@ void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden
   auto arrivals = guarded(ctx,m*sizeof(uint32_t));
   std::fill_n(arrivals.data<uint32_t>(),m,0u);
   std::vector<uint32_t> expected_arrivals(m,0u);
-  if (parallel)
+  Buffer compact;
+  if (decode) {
+    std::vector<uint16_t> halves;
+    for (size_t i=0;i<size_t(experts)*hidden;++i) halves.push_back(uint16_t(saved_router[i]>>16));
+    compact=test_value(kernel_upload<uint16_t>(ctx,halves));
+    test_ok(fused.add("router projection","inkling_router_bf16",{m,hidden,64,experts,0},{experts/(INKLING_ROUTER_LOCAL_SIZE/8),m,1},
+        {{0,input},{2,compact},{7,logits,true},{10,step}}));
+    test_ok(fused.add("router selection","inkling_route_top8",{m,hidden,64,experts,uint32_t(checked)},{m,1,1},
+        {{0,checked?error:bias,checked},{1,bias},{7,logits},{8,params},{9,routes,true},{10,step}}));
+  } else if (parallel)
     test_ok(fused.add("parallel router","fused_moe_route_parallel",
       {m,hidden,64,experts,checked ? 1u : 0u},{groups,m,1},
       {{0,input},{1,bias},{2,router},{3,checked ? error : bias,checked},{7,logits,true},
@@ -169,8 +179,11 @@ void routing(VkDeviceContext& ctx, uint32_t m, uint32_t experts, uint32_t hidden
 }
 }
 
+void check_model_router_storage(VkDeviceContext&);
+
 bool run_fused_router_tests() {
   auto ctx = test_value(VkDeviceContext::create());
+  check_model_router_storage(ctx);
   for (bool parallel : {false,true}) {
     for (uint32_t m : {1u,4u,8u,64u}) {
       for (uint32_t experts : {8u,17u,128u,257u,512u})
@@ -184,6 +197,10 @@ bool run_fused_router_tests() {
     routing(ctx,4,128,2304,Case::dot,true,parallel);
     routing(ctx,8,129,2304,Case::dot,true,parallel);
   }
+  for (Case kind : {Case::dot,Case::ties,Case::bias,Case::nan_bias,Case::nan_input,Case::nan_scale,Case::infinity})
+    for (bool checked : {false,true}) routing(ctx,1,128,2304,kind,checked,false,1,true);
+  routing(ctx,4,128,2304,Case::dot,true,false,1,true);
+  routing(ctx,8,128,2304,Case::nan_scale,true,false,1,true);
   // Repeated replays exercise the cross-workgroup logit publication.
   routing(ctx,1,128,2304,Case::dot,true,true,100);
   routing(ctx,8,128,2304,Case::dot,true,true,25);

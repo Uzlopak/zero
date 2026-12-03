@@ -55,6 +55,7 @@
 #define INKLING_ATTENTION_SIMD8 0x01000000
 #define INKLING_ATTENTION_XMX_ROWS 64
 #define INKLING_ATTENTION_XMX_TOKENS 16
+#define INKLING_ROUTER_LOCAL_SIZE 128
 #define INKLING_LOOP_QKV_BRANCHES 3
 // loop_down_bf16 uses bits 0..2 for the per-branch BF16 mask. Bit 3 enables K and V.
 #define INKLING_LOOP_DOWN_QKV 8u

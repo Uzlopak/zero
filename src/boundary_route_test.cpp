@@ -59,7 +59,15 @@ uint32_t check(VkDeviceContext& ctx,ModelConfig cfg,uint32_t h,uint32_t sources,
   const ModelMatrix tw{&weights,&weights,taps,h,GgufType::F32};
   const ModelMatrix qw{&query,&query,h,1,GgufType::F32}, nw{&norm,&norm,h,1,GgufType::F32};
   const ModelMoeSpec spec{h,64,experts,top,1.f,1.f,1.7f};
-  const ModelMoeRouting routing{spec,&router,&bias,&params,&logits,&routes,&error};
+  ModelMoeRouting routing{spec,&router,&bias,&params,&logits,&routes,&error};
+  Buffer compact_router;
+  if (h==2304) {
+    std::vector<uint16_t> halves;
+    for (float v : router_values) halves.push_back(uint16_t(std::bit_cast<uint32_t>(v)>>16));
+    compact_router=test_value(kernel_upload<uint16_t>(ctx,halves));
+    routing.router=&compact_router;
+    routing.router_bf16=true;
+  }
   auto old = test_value(KernelBatch::create(ctx)), fused = test_value(KernelBatch::create(ctx));
   auto baseline = test_value(ModelGpu::create(ctx,old,cfg,step,1)), candidate = test_value(ModelGpu::create(ctx,fused,cfg,step,1));
   if (h==64 && sources==1 && !add) {

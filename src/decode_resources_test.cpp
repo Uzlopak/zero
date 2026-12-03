@@ -28,6 +28,8 @@ int main() {
       {"loop_down_grouped", {1,2304,64,4,0,true,8}, 43,0},
       {"fused_depth", {1,2304,1,5,256,true,16}, 38,9468},
       {"inkling_greedy", {1,201024,200058,25008,INKLING_GREEDY_HEAD_MERGE,true,16}, 12,128},
+      {"inkling_router_bf16", {1,2304,1152,128,1,true,16}, 32,0},
+      {"inkling_route_top8", {1,2304,1152,128,1,true,16}, 40,1024},
       {"fused_moe_route_parallel", {1,2304,1152,128,1,true,16}, 40,1028},
       {"embedding_norm", {1,2304,201024,1,0,true,16}, 19,9248},
       {"inkling_moe_gate", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 59,0},
@@ -45,6 +47,7 @@ int main() {
     const uint32_t simd = std::string_view(c.shader).ends_with("_virtual16") ||
         std::string_view(c.shader)=="loop_gate_decode" || std::string_view(c.shader)=="fused_attention_proj_decode" ||
         std::string_view(c.shader)=="inkling_moe_down_decode" || std::string_view(c.shader)=="inkling_moe_gate_decode" || std::string_view(c.shader)=="inkling_greedy" ||
+        std::string_view(c.shader)=="inkling_router_bf16" || std::string_view(c.shader)=="inkling_route_top8" ||
         std::string_view(c.shader).starts_with("loop_down") ? 8u : 16u;
     const bool good = d.register_spill_stats && d.workgroup_memory_stats && d.subgroup_size == simd &&
         d.registers && d.registers <= c.grf && d.slm_bytes <= c.slm && !d.spills && !d.fills;
