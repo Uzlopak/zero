@@ -4,6 +4,7 @@
 #include "model_weights.hpp"
 #include "tokenizer.hpp"
 #include "source_identity.hpp"
+#include "mermaid_oa_window.hpp"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -12,7 +13,14 @@
 #include <sstream>
 
 namespace zero {
-Result<std::string> capture_mermaid(const ModelGraphOptions& options) {
+Result<std::string> capture_mermaid(const ModelGraphOptions& requested) {
+  auto options=requested;
+  ZERO_ASSIGN(oa,MermaidOaWindow::create());
+  if (oa.active() && options.cache_counters)
+    return failure("OA replay requires no Vulkan cache queries");
+  // The internal replay uses one OA window; ordinary CLI statistics retain
+  // their minimum of two timing samples and their original sample count.
+  if (oa.active()) options.samples=1;
   std::string text = options.prompt;
   if (!options.prompt_file.empty()) {
     std::ifstream stream(options.prompt_file,std::ios::binary);
@@ -69,9 +77,14 @@ Result<std::string> capture_mermaid(const ModelGraphOptions& options) {
       // reset state and replay identical context and shapes for each sample.
       runner.enable_profile(); runner.clear_profile();
       using Clock = std::chrono::steady_clock;
+      const bool oa_sample=oa.active() && !phase && round==warmup;
+      if (oa_sample) { ZERO_CHECK(runner.synchronize()); ZERO_CHECK(oa.signal('S')); }
       const auto start = Clock::now();
-      ZERO_ASSIGN(logits,options.mode == "decode" ? runner.forward(pending) : runner.prefill(tokens));
+      auto execution=options.mode == "decode" ? runner.forward(pending) : runner.prefill(tokens);
       const double wall_ms = std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+      if (oa_sample) { ZERO_CHECK(runner.synchronize()); ZERO_CHECK(oa.signal('E')); }
+      if (!execution) return std::unexpected(execution.error());
+      auto logits=*std::move(execution);
       if (round < warmup) { runner.clear_profile(); continue; }
       if (expected_logits.empty()) expected_logits.assign(logits.begin(),logits.end());
       else if (!std::equal(logits.begin(),logits.end(),expected_logits.begin(),expected_logits.end()))

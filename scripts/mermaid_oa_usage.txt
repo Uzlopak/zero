@@ -1,0 +1,46 @@
+Optional global workload metrics for Mermaid exports
+
+  scripts/export_mermaid_decode.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
+  scripts/export_mermaid_prefill.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
+  scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
+  scripts/export_mermaid_all.sh --prompt-file prompts/qa200.txt
+
+The all-views export requests these metrics by default for decode, prefill and
+expert prefill. Pass --no-mermaid-global-metrics to skip their extra replays.
+Single-view exports enable collection with --mermaid-global-metrics.
+
+The primary export retains its existing timestamp and Vulkan byte-counter runs.
+Five additional replays collect Ext6 (L3 hit events), Ext236 (L3 miss events),
+Ext13/Ext14 (request-queue wait percentages, banks 0-3/4-7), and Ext173
+(SEND-write wait percentage at XeCore0/XVE0/Thread0 only). Each replay disables
+Vulkan cache queries, inherits the prompt/model/mode/warmup, and measures one
+sample through an internal inherited socket. The public CLI sample count still
+controls the primary export; its minimum remains two.
+
+The collector waits until model initialization, uploads, warmup, and decode's
+prompt prefill have completed. Synchronized START/ACK and END/ACK surround one
+forward or prefill, including submission/readback host gaps. OA reports quantize
+the boundary to their reported sampling period. Counters remain GPU-wide; other
+GPU clients may contribute. Event sums cover the named banks. Percentage values
+are GpuTime-weighted API means, never summed across banks or threads. These are
+neither dispatch counters nor a cross-group hit ratio or lost time from misses.
+
+Prerequisites for this optional capture: a C++23 compiler, Level Zero development
+headers (level_zero/ze_api.h and zet_api.h), libze_loader, and runtime access to
+time-based metric groups. No new dependency is required to build the engine or
+export without this option. Missing groups, dependencies, dropped reports, API
+warnings, mismatched device/workload/graph identities, and child/protocol errors
+produce an unavailable entry rather than a metric. A collector/child boundary
+has a 120-second timeout.
+
+The graph gets a separate global_oa subgraph. OUTPUT.mmd.oa stores per-group API
+metric logs, stderr, validated identities, collector build log, and provenance:
+exact replay command, effective sample count, source/binary/model/prompt hashes,
+and the primary graph hash before OA annotation. The main and OA runs must match
+workload/graph identity and vendor/device IDs. Multiple Level Zero drivers or
+devices are conservatively rejected.
+
+The export scripts acquire /tmp/zero-arc140t-gpu-$UID.lock before configuring or
+compiling and hold it through the primary capture and all OA replays. A calling
+flock that passes its locked descriptor shares that lock. The default build
+parallelism is two jobs. CMAKE_BUILD_PARALLEL_LEVEL sets an explicit job count.
