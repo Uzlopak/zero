@@ -44,10 +44,23 @@ For 201024 output rows and 2304 input channels, the Q8 weights and scales
 total 492.11 MB. Vulkan `GPU Memory Byte Read` reported a median of 123.05 MB
 over 16 baseline dispatches. Level Zero `ComputeOverview/GPU_MEMORY_BYTE_READ`
 reported 491.70–492.63 MB per dispatch in two separate 32-dispatch windows.
-Both APIs reported roughly 500 MB of L3 reads. The cause of the memory-counter
-difference is unresolved. Keep the API and measurement scope with bandwidth
-estimates and validate the counter against the workload before interpreting it
-as device-wide DRAM traffic.
+Both APIs reported roughly 500 MB of L3 reads.
+
+The two drivers use different byte multipliers on this device. Mesa ANV 26.0.8
+multiplies the A36 read counter by 32. Intel Metrics Discovery 1.14.182 uses
+the 32-bit stream counter at byte offset 160 and multiplies its delta by 128.
+Reconstructing the Vulkan values from the driver's accumulators and the Level
+Zero values from raw OA reports reproduced both APIs' byte counts exactly.
+The L3 read equations on both paths use 64 bytes per event.
+[Mesa Arc 140T counter definitions](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.0.8/src/intel/perf/oa-arlgt2.xml)
+
+In four separate runs of the isolated head, the two CPU memory-controller
+read counters together measured 500.8–503.3 MB per dispatch system-wide.
+Subtracting estimated background traffic from adjacent idle intervals gave
+487.4–492.7 MB per dispatch. This supports roughly 492 MB of DRAM reads for
+this head and driver combination. Keep each API's reported value and scope
+in the graph. Calibrate other workloads and driver versions independently
+before deriving physical bandwidth from their counters.
 
 The captures recorded at `5c69447` contain two invalid Vulkan L3 Byte Read
 samples. They affected the mean and P95 for D642 in the decode view and D728
