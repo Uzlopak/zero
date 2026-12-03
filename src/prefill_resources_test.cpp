@@ -1,11 +1,45 @@
 #include "test_support.hpp"
 #include "vk_pipeline.hpp"
+#include "model_gpu.hpp"
 #include "specialization_ids.hpp"
 #include <iostream>
 
 using namespace zero;
+namespace {
+void check_two_source_boundary(VkDeviceContext& ctx) {
+  constexpr uint32_t m=256, width=2304;
+  ModelConfig c{};
+  c.hidden=width; c.taps=4; c.epsilon=1e-6f;
+  auto batch=test_value(KernelBatch::create(ctx));
+  auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,200u,0u,0u}));
+  auto gpu=test_value(ModelGpu::create(ctx,batch,c,step,m));
+  auto input=test_value(kernel_buffer(ctx,m*width*sizeof(float)));
+  auto ring=test_value(kernel_buffer(ctx,(m+c.taps-1)*width*sizeof(float)));
+  const ModelMatrix taps{&input,nullptr,c.taps,width,GgufType::F32};
+  const ModelMatrix query{&input,nullptr,width,1,GgufType::F32};
+  const std::array<const Buffer*,2> earlier{&input,&input};
+  for (size_t count : {1u,2u})
+    test_value(gpu.attention_boundary(std::span(earlier).first(count),input,input,taps,ring,query,&query,true));
+  test_ok(batch.prepare());
+  const auto& d=test_value(batch.recorded_graph())->dispatches;
+  test_require(d.size()==2,"expected two recorded boundary dispatches");
+  test_require(d[1].workgroup[0]==128 && d[1].subgroup==8,
+      "three-source M256 prefill must keep the direct boundary");
+  const auto& limits=ctx.properties().limits;
+  if (limits.maxComputeSharedMemorySize<28*1024 || limits.maxComputeWorkGroupInvocations<256 ||
+      limits.maxComputeWorkGroupSize[0]<256) {
+    test_require(d[0].workgroup[0]==128,"two-source boundary must fit device limits");
+    return;
+  }
+  test_require(d[0].shader=="fused_attention_boundary_prefill_staged" && d[0].workgroup[0]==256 &&
+      d[0].subgroup==8 && d[0].grfs && *d[0].grfs>0 && *d[0].grfs<=24 &&
+      d[0].slm_bytes && *d[0].slm_bytes<=28*1024 && d[0].spills==0 && d[0].fills==0,
+      "two-source M256 prefill must select the staged SIMD8 boundary");
+}
+}
 int main() {
   auto ctx=test_value(VkDeviceContext::create());
+  check_two_source_boundary(ctx);
   bool passed=true;
   const auto check=[&](const std::string& name,PipelineSpec spec,uint32_t maximum,uint32_t slm,
                        uint32_t simd=8,uint32_t threads=64) {

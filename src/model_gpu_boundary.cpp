@@ -48,10 +48,17 @@ Result<std::array<const Buffer*,2>> ModelGpu::attention_boundary(std::span<const
   storage_.push_back(std::move(uploaded_buffer_1));
   // Five fields map through src/specialization_ids.hpp in vk_pipeline.cpp:
   // batch, width, taps, sources, and bits 0=weighted RMS / 1=input residual.
-  // Small batches stage reused source rows. Wide batches read them directly
-  // so more token workgroups fit concurrently in SLM.
-  ZERO_CHECK(batch_.add("attention_boundary",m_>=INKLING_EXPERT_PREFILL_BATCH?
-      "fused_attention_boundary_prefill":"fused_attention_boundary",
+  const char* shader="fused_attention_boundary";
+  if (m_>=INKLING_EXPERT_PREFILL_BATCH) {
+    shader="fused_attention_boundary_prefill";
+    // At M256 the two-source kernel stages one earlier row and the query in SLM.
+    const auto& limits=ctx_.properties().limits;
+    if (m_==256 && sources==2 && c_.hidden==2304 && c_.taps==4 && norm &&
+        limits.maxComputeSharedMemorySize>=28*1024 && limits.maxComputeWorkGroupInvocations>=256 &&
+        limits.maxComputeWorkGroupSize[0]>=256)
+      shader="fused_attention_boundary_prefill_staged";
+  }
+  ZERO_CHECK(batch_.add("attention_boundary",shader,
       {m_,c_.hidden,c_.taps,sources,(norm ? 1u : 0u)|(add_residual ? 2u : 0u)},{m_,1,1},
       {{0,*source[0]},{1,*source[1]},{2,*source[2]},{3,*source[3]},{4,*source[4]},
        {5,*queries.payload},{6,norm ? *norm->payload : input},{7,mixed,true},{8,storage_.back()},

@@ -12,7 +12,7 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
       (operation&INKLING_ATTENTION_SIMD8)) return 8;
   constexpr std::string_view narrow[] = {
       "block_ops","embedding_norm","mtp_ops","inkling_sample",
-      "fused_qkv_post","fused_attention_boundary","fused_attention_boundary_prefill",
+      "fused_qkv_post","fused_attention_boundary","fused_attention_boundary_prefill","fused_attention_boundary_prefill_staged",
       "embedding_norm_bf16", "lm_head_bf16", "lm_head_q8_decode",
       "loop_gate_decode", "fused_attention_proj_decode", "fused_attention_proj_sliding_decode", "fused_qkv_post_decode", "attention_input_pack", "fused_attention_proj_xmx",
       "dense_input_pack", "dense_prefill_xmx",

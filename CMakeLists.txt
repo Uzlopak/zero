@@ -257,6 +257,13 @@ if(GLSLC)
         shaders/q8_dequant.glsl src/specialization_ids.hpp)
     list(APPEND non_moe_shader_outputs ${prefill_output})
   endforeach()
+  set(staged_boundary_output ${CMAKE_CURRENT_BINARY_DIR}/fused_attention_boundary_prefill_staged.spv)
+  add_custom_command(OUTPUT ${staged_boundary_output}
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_PREFILL_BOUNDARY_STAGED
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/fused_attention_boundary.comp -o ${staged_boundary_output}
+    DEPENDS shaders/fused_attention_boundary.comp shaders/fused_source_rms.glsl src/specialization_ids.hpp)
+  list(APPEND non_moe_shader_outputs ${staged_boundary_output})
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shortconv_gqa_expert_prefill.spv
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_EXPERT_PREFILL
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders

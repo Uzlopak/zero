@@ -7,6 +7,8 @@
 
 #ifdef INKLING_PREFILL_RESOURCES
 layout(local_size_x = INKLING_PREFILL_BOUNDARY_LOCAL_SIZE) in;
+#elif defined(INKLING_PREFILL_BOUNDARY_STAGED)
+layout(local_size_x = 256) in;
 #else
 layout(local_size_x = 1024) in;
 #endif
