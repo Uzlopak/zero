@@ -375,7 +375,7 @@ Status ModelRunner::Impl::record(Graph& graph) {
   ZERO_ASSIGN(emb,weights.matrix("token_embd.weight",h,uint32_t(embedding->shape[1])));
   ZERO_ASSIGN(emb_norm,weights.matrix("token_embd_norm.weight",h,1));
   if (emb.n<config.vocab) return failure("Vocabulary exceeds embedding tensor");
-  ZERO_CHECK(batch.set_scope({"Q8_0 Embedding + RMSNorm"}));
+  ZERO_CHECK(batch.set_scope({std::string(gguf_type_name(emb.type))+" Embedding + RMSNorm"}));
   ZERO_ASSIGN(x,gpu.embed_norm(step,graph.draft?draft_ids:target_ids,emb,emb_norm));
 
   uint32_t logical = 0;
@@ -456,7 +456,7 @@ Status ModelRunner::Impl::record(Graph& graph) {
   }
   ZERO_ASSIGN(w,weights.matrix("output.weight",h,emb.n));
   logit_stride = w.n;
-  ZERO_CHECK(batch.set_scope({"Q8_0 LM Head + softcap / greedy"}));
+  ZERO_CHECK(batch.set_scope({std::string(gguf_type_name(w.type))+" LM Head + softcap / greedy"}));
   const Buffer* head_input=normalized;
   if (!graph.all_logits) { ZERO_ASSIGN(last,gpu.last_row(*normalized)); head_input=last; }
   const auto head_rows = graph.all_logits ? graph.width : 1;

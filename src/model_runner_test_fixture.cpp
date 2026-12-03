@@ -168,11 +168,12 @@ struct Tensors {
   }
 };
 
-void add_layer(Tensors& tensors, uint32_t layer) {
+void add_layer(Tensors& tensors, uint32_t layer, bool bf16_dense) {
   using enum GgufType;
   const std::string prefix = "blk." + std::to_string(layer) + '.';
   auto weight = [&](std::string_view name, GgufType type, std::initializer_list<uint64_t> dims,
                     float amplitude = 0.0f, float center = 0.0f) {
+    if (bf16_dense && type == Q8_0) { type = BF16; amplitude = 0.08f; }
     tensors.add(prefix + std::string(name) + ".weight", type, dims, amplitude, center);
   };
   constexpr uint32_t q_width = heads * head_dim, kv_width = kv_heads * head_dim;
@@ -204,7 +205,7 @@ void add_layer(Tensors& tensors, uint32_t layer) {
   weight("ffn_res_query", F32, {hidden}, 0.45f);
   weight("ffn_post_conv", F32, {taps, hidden}, 0.48f);
   weight("ffn_gate_inp", F32, {hidden, experts}, 0.11f);
-  const auto expert_type = layer < 20 ? NVFP4 : Q8_0;
+  const auto expert_type = bf16_dense || layer < 20 ? NVFP4 : Q8_0;
   weight("ffn_gate_up_exps", expert_type, {hidden, 2 * intermediate, experts});
   weight("ffn_down_exps", expert_type, {intermediate, hidden, experts});
   tensors.add(prefix + "exp_probs_b.bias", F32, {experts}, 0.18f);
@@ -223,14 +224,15 @@ void add_layer(Tensors& tensors, uint32_t layer) {
   }
 }
 
-Bytes file_bytes(uint32_t positions, uint32_t expert_top) {
+Bytes file_bytes(uint32_t positions, uint32_t expert_top, bool bf16_dense) {
   Tensors tensors;
-  tensors.add("token_embd.weight", GgufType::Q8_0, {hidden, vocab});
+  const auto dense_type = bf16_dense ? GgufType::BF16 : GgufType::Q8_0;
+  tensors.add("token_embd.weight", dense_type, {hidden, vocab}, 0.15f);
   tensors.add("token_embd_norm.weight", GgufType::F32, {hidden}, 0.17f, 1.0f);
   tensors.add("output_res_query.weight", GgufType::F32, {hidden}, 0.65f);
   tensors.add("output_norm.weight", GgufType::F32, {hidden}, 0.19f, 1.0f);
-  tensors.add("output.weight", GgufType::Q8_0, {hidden, vocab});
-  for (uint32_t layer = 0; layer < layers; ++layer) add_layer(tensors, layer);
+  tensors.add("output.weight", dense_type, {hidden, vocab}, 0.15f);
+  for (uint32_t layer = 0; layer < layers; ++layer) add_layer(tensors, layer, bf16_dense);
   const auto m = metadata(positions, expert_top);
   Bytes bytes{'G', 'G', 'U', 'F'};
   append(bytes, uint32_t(3));
@@ -265,12 +267,12 @@ void decode_nvfp4(std::span<const uint8_t, 36> block, std::span<float, 64> out) 
 
 }  // namespace
 
-GgufFile open_fixture(uint32_t positions,uint32_t expert_top,bool missing_router) {
+GgufFile open_fixture(uint32_t positions,uint32_t expert_top,bool missing_router,bool bf16_dense) {
   struct TemporaryPath {
     std::string name;
     ~TemporaryPath() { unlink(name.c_str()); }
   };
-  auto bytes = file_bytes(positions, expert_top);
+  auto bytes = file_bytes(positions, expert_top, bf16_dense);
   if (missing_router) {
     constexpr std::string_view name="blk.0.ffn_gate_inp.weight";
     const auto found=std::search(bytes.begin(),bytes.end(),name.begin(),name.end());

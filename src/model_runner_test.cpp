@@ -884,6 +884,12 @@ bool run_model_multi_turn_tests() {
 
 bool run_model_runner_tests() {
   check_failed_submission();
+  {
+    const auto bf16 = open_fixture(context, top, false, true);
+    const auto reference = check_forward(bf16);
+    check_full_prefill(bf16, reference);
+    check_partial_prefill(bf16, reference);
+  }
   const auto file = open_fixture();
   const auto baseline = check_forward(file);
   auto expert_prefill = test_value(ModelRunner::create(file, context, ModelRunner::Speculation::disabled,

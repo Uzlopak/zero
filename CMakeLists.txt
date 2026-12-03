@@ -201,7 +201,7 @@ if(GLSLC)
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
                           fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm
                           fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj loop_down_qkv
-                          inkling_moe_down_output embedding_norm fused_gqa_decode
+                          inkling_moe_down_output embedding_norm embedding_norm_bf16 lm_head_bf16 fused_gqa_decode
                           fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair
                           inkling_sample mtp_dense mtp_ops mtp_qk mtp_attention mtp_markov)
     unset(kernel_includes)
@@ -215,7 +215,7 @@ if(GLSLC)
     if(kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_boundary" OR kernel STREQUAL "fused_depth_pair")
       list(APPEND kernel_includes shaders/fused_source_rms.glsl)
     endif()
-    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "inkling_greedy" OR kernel STREQUAL "mtp_markov")
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "lm_head_bf16" OR kernel STREQUAL "inkling_greedy" OR kernel STREQUAL "mtp_markov")
       list(APPEND kernel_includes shaders/greedy_reduce.glsl)
     endif()
     if(kernel STREQUAL "fused_attention_proj")

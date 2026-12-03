@@ -17,6 +17,7 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
   if (module=="mtp_ops")
     return operation>=4 && operation<=6 ? 8 : kLegacySubgroupSize;
   constexpr std::string_view narrow[] = {
+      "embedding_norm_bf16", "lm_head_bf16",
       "attention_input_pack", "fused_attention_proj_xmx",
       "dense_input_pack", "dense_prefill_xmx",
       "fused_gqa_output", "fused_moe_output", "inkling_moe_reduce",

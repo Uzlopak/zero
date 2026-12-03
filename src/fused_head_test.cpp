@@ -41,7 +41,8 @@ void check_invalid(VkDeviceContext& ctx, const ModelConfig& cfg) {
   }
 }
 uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t k,
-                uint32_t n, uint32_t vocab, float cap, Pattern pattern) {
+                uint32_t n, uint32_t vocab, float cap, Pattern pattern,
+                GgufType type = GgufType::Q8_0) {
   cfg.hidden=k; cfg.softcap=cap;
   std::vector<uint8_t> raw(size_t(n)*test_value(q8_row_bytes(k)));
   const uint32_t blocks=k/32;
@@ -64,16 +65,30 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
   }
   const auto packed=test_value(pack_q8_rows(raw));
   auto payload=test_value(kernel_upload<uint32_t>(ctx,packed.payload)), scales=test_value(kernel_upload<uint32_t>(ctx,packed.scales));
+  std::vector<float> bf16;
+  if (type == GgufType::BF16) {
+    bf16.resize(size_t(k)*n);
+    for (uint32_t row=0; row<n; ++row)
+      test_ok(q8_decode_row(std::span(raw).subspan(size_t(row)*blocks*34,blocks*34),
+                           std::span(bf16).subspan(size_t(row)*k,k)));
+    std::vector<uint16_t> bits(bf16.size());
+    for (size_t i=0; i<bits.size(); ++i) {
+      bits[i]=uint16_t(std::bit_cast<uint32_t>(bf16[i])>>16);
+      bf16[i]=std::bit_cast<float>(uint32_t(bits[i])<<16);
+    }
+    payload=test_value(kernel_upload<uint16_t>(ctx,bits));
+  }
   std::vector<float> x(size_t(m)*k);
   for (size_t i=0;i<x.size();++i)
     x[i]=pattern==Pattern::general || pattern==Pattern::padded_nan || pattern==Pattern::valid_nan
         ? float(int((i*11+i/k*7)%37)-18)/37.f : 1.f;
   auto input=test_value(kernel_upload<float>(ctx,x));
   auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,m,0u,0u}));
-  const ModelMatrix matrix{&payload,&scales,k,n,GgufType::Q8_0};
+  const ModelMatrix matrix{&payload,type == GgufType::Q8_0 ? &scales : nullptr,k,n,type};
   auto baseline = test_value(KernelBatch::create(ctx)), candidate = test_value(KernelBatch::create(ctx));
   auto old = test_value(ModelGpu::create(ctx,baseline,cfg,step,m)), gpu = test_value(ModelGpu::create(ctx,candidate,cfg,step,m));
-  const auto& old_logits=(*test_value(old.softcap((*test_value(old.dense("old head",input,matrix,m,true))),n,m)));
+  const ModelMatrix legacy{&payload,&scales,k,n,type};
+  const auto& old_logits=(*test_value(old.softcap((*test_value(old.dense("old head",input,legacy,m,type == GgufType::Q8_0))),n,m)));
   const auto head=test_value(gpu.lm_head(input,matrix,m,vocab));
   if (candidate.measurements().size()!=1)
     test_require(false, "Head epilogue must record one dispatch before greedy merge");
@@ -101,7 +116,8 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
     for (size_t i=0;i<size_t(rows)*n;++i) {
       const float actual=head.logits->data<float>()[i], expected=old_logits.data<float>()[i];
       if (!(std::isnan(actual)&&std::isnan(expected)) &&
-          std::bit_cast<uint32_t>(actual)!=std::bit_cast<uint32_t>(expected))
+          (type == GgufType::Q8_0 ? std::bit_cast<uint32_t>(actual)!=std::bit_cast<uint32_t>(expected)
+                                 : !(actual==expected || std::abs(actual-expected)<=2e-5f)))
         test_require(false, "Fused head changed old logit bits M="+std::to_string(m)+" at "+std::to_string(i));
     }
     for (size_t i=size_t(rows)*n;i<size_t(m)*n;++i)
@@ -122,6 +138,8 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
       std::vector<float> decoded(k);
       for (uint32_t row=0;row<n;++row) {
         test_ok(q8_decode_row(std::span(raw).subspan(size_t(row)*test_value(q8_row_bytes(k)),test_value(q8_row_bytes(k))),decoded));
+        if (type == GgufType::BF16)
+          std::copy_n(bf16.begin()+size_t(row)*k,k,decoded.begin());
         double dot=0;
         for (uint32_t j=0;j<k;++j) dot+=double(decoded[j])*x[size_t(t)*k+j];
         if (cap>0) dot=cap*std::tanh(dot/cap);
@@ -155,6 +173,15 @@ bool run_fused_head_tests() {
   }
   for (uint32_t m : {1u,4u,8u,64u}) check(m,2304,41,37,1.4f,Pattern::general);
   check(1,2304,41,37,0.f,Pattern::general);
+  for (uint32_t m : {1u,4u,8u,64u}) {
+    for (auto pattern : {Pattern::general,Pattern::saturated_tie,Pattern::padded_nan,
+                         Pattern::valid_nan,Pattern::negative_infinity})
+      check_case(ctx,cfg,m,160,37,31,1.4f,pattern,GgufType::BF16);
+    check_case(ctx,cfg,m,2304,41,37,0.f,Pattern::general,GgufType::BF16);
+    check_case(ctx,cfg,m,64,13,9,0.f,Pattern::valid_nan,GgufType::BF16);
+    check_case(ctx,cfg,m,64,13,9,0.f,Pattern::negative_infinity,GgufType::BF16);
+    check_case(ctx,cfg,m,64,13,0,1.4f,Pattern::general,GgufType::BF16);
+  }
   std::cout<<"PASS fused head: exact logits, CPU reference, softcap ties, visible vocabulary, invalids and tails; max GRFs="
            <<registers<<", zero spills/fills\n";
   return true;

@@ -3,6 +3,7 @@
 #include "model_runner_test_fixture.hpp"
 #include "q8_codec.hpp"
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -10,7 +11,8 @@
 namespace zero {
 namespace {
 constexpr float canary = -731.25f;
-uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t k) {
+uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t k,
+                    GgufType type = GgufType::Q8_0) {
   cfg.hidden = k;
   constexpr uint32_t vocab = 7;
   const size_t row_bytes = test_value(q8_row_bytes(k)), count = size_t(m)*k;
@@ -28,10 +30,21 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
   }
   const auto packed = test_value(pack_q8_rows(raw));
   auto payload = test_value(kernel_upload<uint32_t>(ctx,packed.payload)), scales = test_value(kernel_upload<uint32_t>(ctx,packed.scales));
+  std::vector<std::vector<float>> cpu(vocab,std::vector<float>(k));
+  for (uint32_t row = 0; row < vocab; ++row)
+    test_ok(q8_decode_row(std::span(raw).subspan(row*row_bytes,row_bytes),cpu[row]));
+  if (type == GgufType::BF16) {
+    std::vector<uint16_t> encoded(size_t(vocab)*k);
+    for (uint32_t row = 0; row < vocab; ++row) for (uint32_t i = 0; i < k; ++i) {
+      encoded[size_t(row)*k+i] = uint16_t(std::bit_cast<uint32_t>(cpu[row][i])>>16);
+      cpu[row][i] = std::bit_cast<float>(uint32_t(encoded[size_t(row)*k+i])<<16);
+    }
+    payload = test_value(kernel_upload<uint16_t>(ctx,encoded));
+  }
   std::vector<float> norm(k);
   for (uint32_t i = 0; i < k; ++i) norm[i] = i%5 == 0 ? 0 : float(int(i%13)-6)*0.1875f;
   auto nw = test_value(kernel_upload<float>(ctx,norm));
-  const ModelMatrix embedding{&payload,&scales,k,vocab,GgufType::Q8_0};
+  const ModelMatrix embedding{&payload,type == GgufType::Q8_0 ? &scales : nullptr,k,vocab,type};
   const ModelMatrix weight{&nw,&nw,k,1,GgufType::F32};
   std::vector<uint32_t> step_words(4+((m+3)/4)*4);
   for (uint32_t t = 0; t < m; ++t) step_words[4+t] = (t*3+2)%vocab;
@@ -44,16 +57,17 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
   auto greedy = test_value(kernel_upload<uint32_t>(ctx,ids));
   auto old = test_value(KernelBatch::create(ctx)), fused = test_value(KernelBatch::create(ctx));
   auto legacy = test_value(ModelGpu::create(ctx,old,cfg,unused_step,m)), candidate = test_value(ModelGpu::create(ctx,fused,cfg,unused_step,m));
-  const auto& decoded = (*test_value(legacy.embed(step,greedy,embedding)));
-  const auto& expected = (*test_value(legacy.norm(decoded,1,k,&weight)));
+  const Buffer* expected = nullptr;
+  if (type == GgufType::Q8_0) {
+    const auto& decoded = (*test_value(legacy.embed(step,greedy,embedding)));
+    expected = test_value(legacy.norm(decoded,1,k,&weight));
+  }
   const auto& actual = (*test_value(candidate.embed_norm(step,greedy,embedding,weight)));
   if (fused.measurements().size() != 1) test_require(false, "embedding_norm must use one dispatch");
   test_ok(fused.prepare());
   if ((*test_value(fused.recorded_graph())).dispatches[0].grid != std::array{m,1u,1u})
     test_require(false, "embedding_norm requires one 128-thread WG per token");
-  std::vector<std::vector<float>> cpu(vocab,std::vector<float>(k));
   for (uint32_t row = 0; row < vocab; ++row) {
-    test_ok(q8_decode_row(std::span(raw).subspan(row*row_bytes,row_bytes),cpu[row]));
     double sum = 0;
     for (float v : cpu[row]) sum += double(v)*v;
     const double inv = 1/std::sqrt(sum/k+cfg.epsilon);
@@ -65,8 +79,9 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
       step.data<uint32_t>()[0] = active == 0 ? 2 : 9;
       step.data<uint32_t>()[1] = active; step.data<uint32_t>()[2] = previous;
       std::fill_n(actual.data<float>(),count,canary);
-      test_ok(old.run()); test_ok(fused.run()); // Orchestrator grants the serialized GPU lease.
-      if (std::memcmp(actual.mapped(),expected.mapped(),count*4))
+      if (expected) test_ok(old.run());
+      test_ok(fused.run()); // Orchestrator grants the serialized GPU lease.
+      if (expected && std::memcmp(actual.mapped(),expected->mapped(),count*4))
         test_require(false, label+" differs bitwise from embed + weighted RMS, previous="+std::to_string(previous));
       for (uint32_t t = 0; t < m; ++t) {
         const uint32_t row = t == 0 && previous ? ids[previous-1] : step_words[4+t];
@@ -106,7 +121,9 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
   auto short_buffer = test_value(kernel_buffer(ctx,4));
   auto bad = embedding; bad.type = GgufType::F32; rejects(step,greedy,bad,weight);
   bad = embedding; bad.payload = &short_buffer; rejects(step,greedy,bad,weight);
-  bad = embedding; bad.scales = &short_buffer; rejects(step,greedy,bad,weight);
+  if (type == GgufType::Q8_0) {
+    bad = embedding; bad.scales = &short_buffer; rejects(step,greedy,bad,weight);
+  }
   bad = weight; bad.type = GgufType::BF16; rejects(step,greedy,embedding,bad);
   bad = weight; bad.n = 2; rejects(step,greedy,embedding,bad);
   bad = weight; bad.k = k+32; rejects(step,greedy,embedding,bad);
@@ -123,7 +140,8 @@ bool run_embedding_norm_tests() {
   auto ctx = test_value(VkDeviceContext::create());
   uint32_t maximum = 0;
   for (uint32_t m : {1u,4u,8u,64u}) for (uint32_t k : {64u,160u,2304u})
-    maximum = std::max(maximum,check_case(ctx,cfg,m,k));
+    for (auto type : {GgufType::Q8_0,GgufType::BF16})
+      maximum = std::max(maximum,check_case(ctx,cfg,m,k,type));
   std::cout << "PASS embedding_norm old-chain/CPU, all padded rows, greedy/header IDs, guards and zero rows; max GRFs="
             << maximum << ", zero spills/fills\n";
   return true;

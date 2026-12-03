@@ -11,6 +11,8 @@ bool run_vk_subgroup_tests() {
   test_ok(require_kernel_subgroup(supported,16,true));
   test_ok(require_kernel_subgroup(supported,8,true));
   test_ok(require_kernel_subgroup(supported,32,true));
+  for (auto module : {"embedding_norm_bf16", "lm_head_bf16"})
+    test_require(kernel_subgroup_size(module)==8,"BF16 model kernels require physical SIMD8");
   test_require(kernel_subgroup_size("fused_attention_proj",INKLING_ATTENTION_SIMD8)==8,
       "ported prefill projection must request SIMD8");
   test_require(kernel_subgroup_size("fused_attention_proj",0)==16 &&

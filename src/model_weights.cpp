@@ -239,9 +239,29 @@ Result<ModelMatrix> ModelWeights::qkv(const std::string& prefix, uint32_t k, uin
                        "inconsistent QKV tensor use " + prefix));
     return cached->second;
   }
-  ZERO_ASSIGN(q_raw, raw(prefix + "attn_q.weight",GgufType::Q8_0,{k,q}));
-  ZERO_ASSIGN(k_raw, raw(prefix + "attn_k.weight",GgufType::Q8_0,{k,kv}));
-  ZERO_ASSIGN(v_raw, raw(prefix + "attn_v.weight",GgufType::Q8_0,{k,kv}));
+  ZERO_ASSIGN(query, tensor(prefix + "attn_q.weight"));
+  const auto type = query->type;
+  ZERO_CHECK(require(type == GgufType::Q8_0 || type == GgufType::BF16,
+                     "QKV requires matching Q8_0 or BF16 matrices " + prefix));
+  ZERO_ASSIGN(q_raw, raw(prefix + "attn_q.weight",type,{k,q}));
+  ZERO_ASSIGN(k_raw, raw(prefix + "attn_k.weight",type,{k,kv}));
+  ZERO_ASSIGN(v_raw, raw(prefix + "attn_v.weight",type,{k,kv}));
+  if (type == GgufType::BF16) {
+    StartupScope startup("Pack BF16 QKV matrices");
+    const uint64_t count = uint64_t(k)*(q+2*kv);
+    ZERO_CHECK(require(count <= SIZE_MAX/2 && q_raw.size()+k_raw.size()+v_raw.size() == count*2,
+                       "invalid BF16 QKV payload " + prefix));
+    ZERO_ASSIGN(buffer, kernel_buffer(ctx_,size_t(count)*2));
+    size_t offset = 0;
+    for (const auto bytes : {q_raw,k_raw,v_raw}) {
+      std::memcpy(buffer.data<uint8_t>()+offset,bytes.data(),bytes.size());
+      offset += bytes.size();
+    }
+    startup.add({.source_bytes=offset,.prepared_bytes=offset});
+    buffers_.push_back(std::move(buffer));
+    const auto* payload = &buffers_.back();
+    return loaded_.emplace(prefix+"qkv",ModelMatrix{payload,payload,k,q+2*kv,type}).first->second;
+  }
   ZERO_ASSIGN(uploaded, upload_q8(std::array{q_raw,k_raw,v_raw},k,q+2*kv));
   return loaded_.emplace(prefix + "qkv",uploaded).first->second;
 }
