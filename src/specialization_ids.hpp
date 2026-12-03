@@ -62,6 +62,11 @@
 #define INKLING_LOOP_QKV_BRANCHES 3
 // loop_down_bf16 uses bits 0..2 for the per-branch BF16 mask. Bit 3 enables K and V.
 #define INKLING_LOOP_DOWN_QKV 8u
+// Each prefill SIMD8 subgroup projects two rank rows for two tokens.
+#define INKLING_LOOP_PREFILL_LOCAL_SIZE 32
+#define INKLING_LOOP_PREFILL_TOKEN_TILE 2
+#define INKLING_LOOP_PREFILL_RANK_TILE 2
+#define INKLING_LOOP_PREFILL_RANKS (INKLING_LOOP_PREFILL_LOCAL_SIZE / 8 * INKLING_LOOP_PREFILL_RANK_TILE)
 // loop_gate_decode: bit 0 selects QKV, bit 1 normalizes the published blend.
 #define INKLING_LOOP_GATE_RMS 2u
 // Four physical SIMD8 subgroups own four rows in loop_down_grouped.

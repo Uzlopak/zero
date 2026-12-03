@@ -250,6 +250,12 @@ if(GLSLC)
       DEPENDS shaders/${kernel}.comp src/specialization_ids.hpp ${kernel_includes})
     list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/${kernel}.spv)
   endforeach()
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/loop_down_bf16_prefill.spv
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_LOOP_DOWN_PREFILL
+      -I${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/shaders/loop_down_bf16.comp
+      -o ${CMAKE_CURRENT_BINARY_DIR}/loop_down_bf16_prefill.spv
+    DEPENDS shaders/loop_down_bf16.comp src/specialization_ids.hpp)
+  list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/loop_down_bf16_prefill.spv)
   foreach(kernel IN ITEMS fused_depth fused_depth_pair fused_attention_boundary)
     set(prefill_output ${CMAKE_CURRENT_BINARY_DIR}/${kernel}_prefill.spv)
     add_custom_command(OUTPUT ${prefill_output}

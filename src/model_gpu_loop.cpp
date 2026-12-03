@@ -11,6 +11,10 @@ bool valid_down(ModelMatrix w, uint64_t hidden, uint64_t rank, VkDeviceSize max_
       w.k==2*hidden && w.n==rank && w.payload && w.payload->handle() &&
       uint64_t(w.k)*w.n<=w.payload->size()/bytes && w.payload->size()<=max_range;
 }
+bool tiled_rank_projection(uint32_t batch, uint32_t rank) {
+  return batch==INKLING_DEFAULT_PREFILL_BATCH && rank%INKLING_LOOP_PREFILL_RANKS==0;
+}
+
 }
 
 Status ModelGpu::record_loop_down(const Buffer& input, const Buffer& messages, uint32_t branch,
@@ -19,10 +23,12 @@ Status ModelGpu::record_loop_down(const Buffer& input, const Buffer& messages, u
     return failure("invalid loop down matrix or message slot");
   const bool packed=down.type==GgufType::BF16;
   const bool grouped=group_f32 && !packed && m_==1 && c_.rank==64;
-  const uint32_t rows=grouped?INKLING_LOOP_DECODE_ROWS:1;
-  const char* shader=packed?"loop_down_bf16":grouped?"loop_down_grouped":"loop_down";
+  const bool tiled=packed && tiled_rank_projection(m_,c_.rank);
+  const uint32_t rows=tiled?INKLING_LOOP_PREFILL_RANKS:grouped?INKLING_LOOP_DECODE_ROWS:1;
+  const uint32_t tokens=tiled?INKLING_LOOP_PREFILL_TOKEN_TILE:1;
+  const char* shader=tiled?"loop_down_bf16_prefill":packed?"loop_down_bf16":grouped?"loop_down_grouped":"loop_down";
   return batch_.add("loop_down",shader,{m_,c_.hidden,c_.rank,branch+1,uint32_t(packed)},
-      {c_.rank/rows,m_,1},{{0,input},{1,messages},{2,*down.payload},{3,rank,true}});
+      {c_.rank/rows,m_/tokens,1},{{0,input},{1,messages},{2,*down.payload},{3,rank,true}});
 }
 
 Result<const Buffer*> ModelGpu::control_norm(const Buffer& input, const Buffer& messages, uint32_t branch,
@@ -102,9 +108,12 @@ Result<std::array<const Buffer*,3>> ModelGpu::control_qkv_norm(std::array<const 
     gates[b]={rank[b],input[b],output[b],gain[b],forget[b],norm[b]};
   }
   // Mixed Q/K/V storage specializes each branch independently in the same dispatch.
-  if (!supplied) ZERO_CHECK(batch_.add("loop_down_qkv",down_formats?"loop_down_bf16":"loop_down_qkv",
+  const bool tiled=down_formats && tiled_rank_projection(m_,c_.rank);
+  const char* down_shader=tiled?"loop_down_bf16_prefill":down_formats?"loop_down_bf16":"loop_down_qkv";
+  if (!supplied) ZERO_CHECK(batch_.add("loop_down_qkv",down_shader,
              {m_,c_.hidden,c_.rank,1,down_formats?(down_formats|INKLING_LOOP_DOWN_QKV):0u},
-             {INKLING_LOOP_QKV_BRANCHES*c_.rank,m_,1},
+             {INKLING_LOOP_QKV_BRANCHES*c_.rank/(tiled?INKLING_LOOP_PREFILL_RANKS:1u),
+              m_/(tiled?INKLING_LOOP_PREFILL_TOKEN_TILE:1u),1},
              {{0,*input[0]},{1,messages},{2,*down[0].payload},{3,*rank[0],true},
               {4,*input[1]},{5,*input[2]},{6,*down[1].payload},{7,*down[2].payload},
               {8,*rank[1],true},{9,*rank[2],true}}));

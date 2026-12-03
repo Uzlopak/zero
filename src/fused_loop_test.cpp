@@ -107,10 +107,17 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
     test_require((dispatches.back().shader=="loop_gate_decode")==packed,"unexpected single-branch compact gate selection");
     const auto& launch=dispatches.front();
     const bool grouped=!compact && m==1 && r==64;
-    test_require(launch.shader==(compact?"loop_down_bf16":grouped?"loop_down_grouped":"loop_down") &&
-        launch.workgroup==std::array{grouped?INKLING_LOOP_DECODE_LOCAL_SIZE:8u,1u,1u} &&
-        launch.grid==std::array{grouped?r/4:r,m,1u},
-        "rank64 decode SIMD8 launch geometry changed");
+    const bool tiled=compact && m==256u && r%8u==0;
+    test_require(launch.shader==(tiled?"loop_down_bf16_prefill":compact?"loop_down_bf16":grouped?"loop_down_grouped":"loop_down") &&
+        launch.workgroup==std::array{tiled?32u:grouped?INKLING_LOOP_DECODE_LOCAL_SIZE:8u,1u,1u} &&
+        launch.grid==std::array{tiled?r/8u:grouped?r/4u:r,tiled?m/2u:m,1u},
+        "unexpected single-branch rank dispatch geometry");
+    if (tiled) {
+      const auto& d=production.measurements().front().diagnostics;
+      test_require(d.workgroup_memory_stats && !d.slm_bytes && d.subgroup_size==8u &&
+          d.register_spill_stats && d.registers>0 && d.registers<=54u && !d.spills && !d.fills,
+          "tiled rank projection requires SIMD8, <=54 GRFs, zero SLM and zero spills/fills");
+    }
     if (compact && branch==3) {
       auto plain=test_value(KernelBatch::create(ctx));
       auto plain_gpu=test_value(ModelGpu::create(ctx,plain,cfg,step,m));
@@ -198,14 +205,23 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
       candidate.measurements().front().name != "loop_down_qkv" ||
       candidate.measurements().back().name != "loop_qkv_gate_norm")
     test_require(false, "unexpected QKV loop dispatches");
-  const auto& down_diagnostics = candidate.measurements().front().diagnostics;
-  if (!down_diagnostics.register_spill_stats || down_diagnostics.subgroup_size != 8 ||
-      down_diagnostics.registers == 0 || down_diagnostics.registers > 45 ||
-      down_diagnostics.spills || down_diagnostics.fills)
-    test_require(false, "QKV loop down requires SIMD8, <=45 GRFs and zero spills/fills");
+  const bool tiled=compact && m==256u && r%8u==0;
+  const auto& down_diagnostics=candidate.measurements().front().diagnostics;
+  test_require(down_diagnostics.register_spill_stats && down_diagnostics.subgroup_size==8u &&
+      down_diagnostics.registers>0 && down_diagnostics.registers<=(tiled?54u:45u) &&
+      !down_diagnostics.spills && !down_diagnostics.fills,
+      tiled?"tiled QKV rank projection requires SIMD8, <=54 GRFs and zero spills/fills"
+           :"QKV rank projection requires SIMD8, <=45 GRFs and zero spills/fills");
+  if (tiled)
+    test_require(down_diagnostics.workgroup_memory_stats && !down_diagnostics.slm_bytes,
+        "tiled QKV rank projection must use zero SLM");
   test_ok(candidate.prepare());
   const auto& launches=test_value(candidate.recorded_graph())->dispatches;
-  test_require((launches.front().shader=="loop_down_bf16")==compact,"unexpected QKV down weight layout");
+  test_require(launches.front().shader==(tiled?"loop_down_bf16_prefill":compact?"loop_down_bf16":"loop_down_qkv"),
+      "unexpected QKV down weight layout");
+  if (tiled)
+    test_require(launches.front().workgroup==std::array{32u,1u,1u} &&
+        launches.front().grid==std::array{3u*r/8u,m/2u,1u}, "unexpected QKV rank tile geometry");
   const auto& gate_launch=launches.back();
   test_require((gate_launch.shader=="loop_gate_decode")==packed &&
       (!packed || (gate_launch.subgroup==8 && gate_launch.requested_subgroup==8)),"unexpected QKV compact gate selection");
@@ -313,6 +329,9 @@ bool run_fused_loop_tests() {
   check_qkv(ctx,cfg,1,2304,64,true,true);
   check_qkv(ctx,cfg,4,2304,64,true,true);
   check_shape(ctx,cfg,4,2304,64,true);
+  check_shape(ctx,cfg,256,32,8,true);
+  check_qkv(ctx,cfg,256,32,8,true,true);
+  check_qkv(ctx,cfg,256,32,7,true,true);
   // Uniform quad loops must retain scalar ranks, masked final quads and
   // multiple iterations; each lane's original FP32 accumulation order holds.
   for (uint32_t r : {7u,68u,128u}) {
