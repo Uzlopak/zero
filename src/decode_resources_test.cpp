@@ -38,7 +38,7 @@ int main() {
       {"inkling_moe_down_decode", {1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED,true,16}, 32,1024},
       {"inkling_moe_gate_decode", {1,2304,1152,128,INKLING_MOE_PACKED|INKLING_MOE_Q8_FORMAT,true,16}, 32,512},
       {"inkling_moe_down_decode", {1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED|INKLING_MOE_Q8_FORMAT,true,16}, 36,1024},
-      {"inkling_moe_down", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 53,5184},
+      {"inkling_moe_down", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 28,256},
       {"inkling_moe_gate_virtual16", {1,2304,1152,128,INKLING_MOE_PACKED|INKLING_MOE_Q8_FORMAT,true,16}, 38,0},
       {"inkling_moe_down_output", {1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED,true,16}, 60,5184},
       {"inkling_moe_down_output_virtual16", {1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED|INKLING_MOE_Q8_FORMAT,true,16}, 35,0},
@@ -49,7 +49,7 @@ int main() {
     const auto d = test_value(pipeline.diagnostics(false));
     const uint32_t simd = std::string_view(c.shader).ends_with("_virtual16") ||
         std::string_view(c.shader)=="lm_head_q8_decode" || std::string_view(c.shader)=="loop_gate_decode" || std::string_view(c.shader)=="fused_attention_proj_decode" ||
-        std::string_view(c.shader)=="inkling_moe_gate" ||
+        std::string_view(c.shader)=="inkling_moe_gate" || std::string_view(c.shader)=="inkling_moe_down" ||
         std::string_view(c.shader)=="inkling_moe_down_decode" || std::string_view(c.shader)=="inkling_moe_gate_decode" || std::string_view(c.shader)=="inkling_greedy" ||
         std::string_view(c.shader)=="inkling_router_bf16" || std::string_view(c.shader)=="inkling_route_top8" ||
         std::string_view(c.shader).starts_with("loop_down") ? 8u : 16u;

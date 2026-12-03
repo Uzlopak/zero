@@ -29,7 +29,7 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
       "inkling_moe_prefill2_gate_q8_pack", "inkling_moe_prefill2_down_q8_pack",
       "inkling_moe_prefill8_gate_q8_pack", "inkling_moe_prefill8_down_q8_pack",
       "inkling_moe_prefill4_gate_q8_pack", "inkling_moe_prefill4_down_q8_pack",
-      "inkling_moe_gate", "inkling_moe_gate_pack",
+      "inkling_moe_gate", "inkling_moe_gate_pack", "inkling_moe_down",
       "inkling_moe_xmx_gate", "inkling_moe_xmx_down",
       "inkling_moe_prefill_bucket_gate", "inkling_moe_prefill_bucket_down",
       "inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
