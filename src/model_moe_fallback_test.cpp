@@ -31,6 +31,52 @@ Buffer projection(VkDeviceContext& ctx, bool q8, bool gate) {
   return result;
 }
 
+void check_prefill_weights(VkDeviceContext& ctx) {
+  constexpr uint32_t width=64, jobs=8;
+  constexpr std::array<float,8> magnitudes{0.f,0.5f,1.f,1.5f,2.f,3.f,4.f,6.f};
+  // Give every possible scale byte all sixteen E2M1 nibbles. Selecting
+  // one K column per route exposes each decoded weight directly at the output.
+  std::array<uint8_t,width*36> raw{};
+  for (uint32_t row=0; row<width; ++row) {
+    for (uint32_t panel=0; panel<4; ++panel) {
+      raw[row*36+panel]=uint8_t(row*4+panel);
+      for (uint32_t i=0; i<8; ++i)
+        raw[row*36+4+panel*8+i]=uint8_t(i | ((i+8)<<4));
+    }
+  }
+  auto weights=test_value(kernel_buffer(ctx,raw.size()));
+  pack_xmx_nvfp4(raw,weights.data<uint8_t>(),width,1,1,false);
+  std::vector<uint16_t> handoff(width*width*5);
+  for (uint32_t k=0; k<width; ++k)
+    handoff[2*width*width+k*width+k]=0x3c00;
+  auto input=test_value(kernel_upload<uint16_t>(ctx,handoff));
+  auto output=test_value(kernel_upload<float>(ctx,std::vector<float>(width*width,1234.f)));
+  auto routes=test_value(kernel_upload<ModelMoeRoute>(ctx,std::vector<ModelMoeRoute>(width,{0,1.f})));
+  auto flags=test_value(kernel_upload<uint32_t>(ctx,std::vector<uint32_t>(2*width,0)));
+  auto scale=test_value(kernel_upload<float>(ctx,std::array{1.f}));
+  std::vector<uint32_t> list(1+jobs*10+2+jobs);
+  list[0]=jobs;
+  list[1+jobs*10]=jobs;
+  for (uint32_t j=0; j<jobs; ++j) {
+    list[2+j*10]=8;
+    for (uint32_t i=0; i<8; ++i) list[3+j*10+i]=j*8+i;
+    list[3+jobs*10+j]=j;
+  }
+  auto compact=test_value(kernel_upload<uint32_t>(ctx,list));
+  auto batch=test_value(KernelBatch::create(ctx));
+  test_ok(batch.add("prefill NVFP4 one-hot projection","inkling_moe_prefill8_down_pack",
+      {8,width,width,1,1u|(width<<INKLING_MOE_PREFILL_ROWS_SHIFT)},{1,jobs,1},
+      {{1,weights},{5,output,true},{6,input},{7,compact},{9,routes},{10,flags},{11,scale}}));
+  test_ok(batch.run());
+  for (uint32_t row=0; row<width; ++row) for (uint32_t k=0; k<width; ++k) {
+    const uint32_t encoded=row*4+k/16, exponent=(encoded/8)%16, mantissa=encoded%8;
+    const float multiplier=encoded==0x7f ? 0.f : exponent==0 ? std::ldexp(float(mantissa),-9)
+        : std::ldexp(1.f+float(mantissa)/8.f,int(exponent)-7);
+    const float expected=multiplier*magnitudes[k%8]*(k%16<8 ? 1.f : -1.f);
+    test_require(output.data<float>()[k*width+row]==expected,"prefill NVFP4 scale or nibble mismatch");
+  }
+}
+
 void check(VkDeviceContext& ctx, bool q8) {
   auto gate=projection(ctx,q8,true), down=projection(ctx,q8,false);
   auto input=test_value(kernel_buffer(ctx,capacity*h*4));
@@ -91,6 +137,7 @@ void check(VkDeviceContext& ctx, bool q8) {
 
 int main() {
   auto ctx=zero::test_value(zero::VkDeviceContext::create(false));
+  zero::check_prefill_weights(ctx);
   zero::check(ctx,false);
   zero::check(ctx,true);
 }

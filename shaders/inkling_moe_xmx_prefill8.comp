@@ -12,7 +12,6 @@
 
 #include "specialization_ids.hpp"
 #include "inkling_moe.glsl"
-#include "nvfp4_xmx_fp16.glsl"
 layout(std430, binding = 1) readonly buffer PackedWeights { uvec2 weight_pairs[]; };
 
 layout(local_size_x = 64) in;
@@ -100,30 +99,23 @@ MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
     uint subpanel = panel & 3u;
     uint header = weight_pairs[block + column / 2u][column & 1u];
     uint encoded = (header >> (8u * subpanel)) & 255u;
-    uint exponent = (encoded >> 3u) & 15u;
-    uint mantissa = encoded & 7u;
-    float scale = exponent == 0u ? float(mantissa) * (1.0 / 512.0)
-                 : uintBitsToFloat(((exponent + 120u) << 23u) | (mantissa << 20u));
-    if (encoded == 0x7fu) scale = 0.0;
+    // Embedding E2M1 in binary16 biases each coefficient by 2^-14.
+    // The UE4M3 bit fields have a 2^-8 bias in binary16. Undo both in
+    // FP32 before narrowing the exact scaled coefficient to the DPAS type.
+    float scale = encoded == 0x7fu ? 0.0 :
+        unpackHalf2x16((encoded & 127u) << 7u).x * 4194304.0;
     uvec2 packed = weight_pairs[block + 4u + subpanel * 8u + column];
-    // UE4M3 times E2M1 and the selected activation components fit exactly in FP16.
     MatB b;
-    // Measured ANV SIMD8 B mapping: lane=output column, element=K row.
-    {
-        f16vec4 w = unpack_fp4_word(packed.x) * float16_t(scale);
-        b[0]=w.x; b[1]=w.y; b[4]=w.z; b[5]=w.w;
-    }
-    {
-        f16vec4 w = unpack_fp4_word(packed.x >> 8u) * float16_t(scale);
-        b[2]=w.x; b[3]=w.y; b[6]=w.z; b[7]=w.w;
-    }
-    {
-        f16vec4 w = unpack_fp4_word(packed.y) * float16_t(scale);
-        b[8]=w.x; b[9]=w.y; b[12]=w.z; b[13]=w.w;
-    }
-    {
-        f16vec4 w = unpack_fp4_word(packed.y >> 8u) * float16_t(scale);
-        b[10]=w.x; b[11]=w.y; b[14]=w.z; b[15]=w.w;
+    // Physical SIMD8 lane l owns column l. Each nibble pair supplies K
+    // positions four apart within one of the two eight-coefficient words.
+    [[unroll]] for (uint word = 0u; word < 2u; ++word) {
+        [[unroll]] for (uint n = 0u; n < 4u; ++n) {
+            uint pair = packed[word] >> (4u * n);
+            uint bits = ((pair << 9u) & 0x0e000e00u) | ((pair << 12u) & 0x80008000u);
+            f16vec2 w = f16vec2(unpackHalf2x16(bits) * scale);
+            b[8u * word + n] = w.x;
+            b[8u * word + n + 4u] = w.y;
+        }
     }
     return b;
 #endif
