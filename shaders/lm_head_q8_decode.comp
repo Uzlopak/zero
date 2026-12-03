@@ -41,21 +41,33 @@ float append_word(float sum, uint packed, vec4 input_values) {
     return fma(float(q8_word_value(packed,0u)),input_values.x,sum);
 }
 
+float accumulate_panel(float sum, uvec4 bits, uint scale_word, uint index, uint panel) {
+    uint i=panel*4u;
+    float value=q8_dot_word(bits.y,activation(i+1u));
+    value=append_word(value,bits.x,activation(i));
+    value=append_word(value,bits.z,activation(i+2u));
+    value=append_word(value,bits.w,activation(i+3u));
+    return fma(value,q8_block_scale(scale_word,index/2u),sum);
+}
+
 float project(uint row, uint lane, uint half_index) {
-    // Two physical SIMD8 subgroups own consecutive sets of eight K16 panels.
-    // The two subgroup sums are combined once, preserving the FP32 reduction tree.
+    // Two physical SIMD8 subgroups keep their original eight K16 panel chains.
+    // Fetch the next weights and scale while the current panel is live. The
+    // final dot is outside the loop so the lookahead stays within this row.
+    uint panel=lane+half_index*8u;
+    uint index=row*(K/16u)+panel;
+    uvec4 bits=weights[index];
+    uint scale_word=scales[index/4u];
     float sum=0.0;
-    [[dont_unroll]] for(uint base=0u;base<K/16u;base+=16u) {
-        uint panel=base+lane+half_index*8u;
-        uint index=row*(K/16u)+panel;
-        uvec4 bits=weights[index];
-        uint i=panel*4u;
-        float value=q8_dot_word(bits.y,activation(i+1u));
-        value=append_word(value,bits.x,activation(i));
-        value=append_word(value,bits.z,activation(i+2u));
-        value=append_word(value,bits.w,activation(i+3u));
-        sum=fma(value,q8_block_scale(scales[index/4u],index/2u),sum);
+    [[dont_unroll]] for (;panel+16u<K/16u;panel+=16u) {
+        uvec4 next_bits=weights[index+16u];
+        uint next_scale=scales[(index+16u)/4u];
+        sum=accumulate_panel(sum,bits,scale_word,index,panel);
+        bits=next_bits;
+        scale_word=next_scale;
+        index+=16u;
     }
+    sum=accumulate_panel(sum,bits,scale_word,index,panel);
     return subgroupAdd(sum);
 }
 
