@@ -9,7 +9,7 @@ Result<std::array<const Buffer*,4>> ModelGpu::qkv_post(
     const Buffer& q, const Buffer& k, const Buffer& v, const Buffer& relative,
     ModelMatrix k_taps, ModelMatrix v_taps, ModelMatrix q_clip, ModelMatrix relative_clip,
     ModelState& state, uint32_t physical, const Buffer* k_dynamic, const Buffer* v_dynamic,
-    bool consume_q_and_relative) {
+    bool consume_projections) {
   if (physical >= c_.attention.size()) return failure("invalid fused QKV physical layer");
   const auto& a=c_.attention[physical];
   const uint32_t kw=a.kv_heads*a.dim, qw=a.heads*a.dim, rw=a.heads*c_.relative;
@@ -45,19 +45,21 @@ Result<std::array<const Buffer*,4>> ModelGpu::qkv_post(
   ZERO_ASSIGN(uploaded_buffer_1, kernel_upload<uint32_t>(ctx_,packed));
   storage_.push_back(std::move(uploaded_buffer_1));
   const auto& params=storage_.back();
-  // Q and relative clipping own disjoint heads and only read their own
-  // token's channels. The runner hands them the producer's last-use buffers.
-  const Buffer* q_out=&q;
-  const Buffer* r_out=&relative;
-  if (!consume_q_and_relative) {
-    ZERO_ASSIGN(q_buffer,allocate(size_t(m_)*qw)); q_out=q_buffer;
-    ZERO_ASSIGN(r_buffer,allocate(size_t(m_)*rw)); r_out=r_buffer;
-  } else if (q.size()<size_t(m_)*qw*sizeof(float) || relative.size()<size_t(m_)*rw*sizeof(float)) {
-    return failure("QKV clip output exceeds the consumed projection");
+  // Q and relative clipping each own one token/head. In single-token decode
+  // each K/V lane also retains its raw projection through the history write.
+  // Batched convolutions still need other tokens' raw K/V until all WGs finish.
+  const std::array<const Buffer*,4> inputs{&q,&k,&v,&relative};
+  const std::array widths{qw,kw,kw,rw};
+  std::array<const Buffer*,4> out;
+  for (size_t i=0; i<inputs.size(); ++i) {
+    const size_t values=size_t(m_)*widths[i];
+    if (inputs[i]->size()<values*sizeof(float)) return failure("QKV input is shorter than its head rows");
+    if (consume_projections && (decode || i==0 || i==3)) out[i]=inputs[i];
+    else {
+      ZERO_ASSIGN(buffer,allocate(values));
+      out[i]=buffer;
+    }
   }
-  ZERO_ASSIGN(k_out, allocate(size_t(m_)*kw));
-  ZERO_ASSIGN(v_out, allocate(size_t(m_)*kw));
-  const std::array<const Buffer*,4> out{q_out,k_out,v_out,r_out};
   // vk_pipeline.cpp shares the IDs from specialization_ids.hpp. Decode uses
   // the fixed relative width and specializes the actual ring modulus instead.
   constexpr uint32_t relative_per_group=INKLING_GQA_HEAD_WIDTH/INKLING_QKV_POST_RELATIVE;

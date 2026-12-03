@@ -64,7 +64,7 @@ std::vector<float> cpu_output(const ModelConfig& c, uint32_t kind, uint32_t coun
   return result;
 }
 void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, uint32_t dim,
-              uint32_t decode_heads = 0) {
+              uint32_t decode_heads = 0, bool consume = false) {
   auto file = model_runner_test::open_fixture();
   auto c = test_value(ModelConfig::create(file));
   const uint32_t heads=decode_heads ? decode_heads : 6u;
@@ -105,7 +105,7 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
     &(*test_value(old.clip(ck,a.kv_heads,dim,c.qk_clip,false,nullptr))),
     &(*test_value(old.norm(cv,a.kv_heads,dim,nullptr))), &(*test_value(old.clip(r,a.heads,c.relative,c.rel_clip,dynamic,&rm)))};
   const auto out = test_value(fused.qkv_post(q,k,v,r,matrix(kt,c.taps,kw),matrix(vt,c.taps,kw),
-                                 qm,rm,new_state,0,dynamic?&kd:nullptr,dynamic?&vd:nullptr));
+                                 qm,rm,new_state,0,dynamic?&kd:nullptr,dynamic?&vd:nullptr,consume));
   const std::array widths{qw,kw,kw,rw};
   test_ok(old_batch.prepare()); test_ok(fused_batch.prepare());
   test_require(!fused_batch.measurements().empty(), "Missing fused QKV measurement");
@@ -118,6 +118,11 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
   const auto& dispatch=dispatches.front();
   test_require(dispatch.shader==(decode?"fused_qkv_post_decode":"fused_qkv_post") &&
       dispatch.requested_subgroup==8 && dispatch.grid[1]==m,"unexpected QKV post dispatch or requested subgroup");
+  const std::array<const Buffer*,4> inputs{&q,&k,&v,&r};
+  for (uint32_t j=0; j<4; ++j) {
+    const bool aliases=consume && (j==0 || j==3 || decode);
+    test_require((out[j]==inputs[j])==aliases,"consumed QKV projection aliases the wrong output");
+  }
   if (decode) {
     test_require(dispatch.grid[0]==heads+2*a.kv_heads+(heads+7)/8 && dispatch.specialization[4]==frames &&
         stats.workgroup_memory_stats && stats.slm_bytes<=64 && stats.registers<=32,
@@ -136,8 +141,13 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
       step.data<uint32_t>()[0]=tentative_end-(active>1?active-1:1);
     }
     if (pass>=3) step.data<uint32_t>()[0] = pass-3;
-    for (uint32_t j=0; j<4; ++j)
-      std::fill_n(out[j]->data<float>(),m*widths[j],-9876.5f);
+    for (uint32_t j=0; j<4; ++j) {
+      if (out[j]==inputs[j]) {
+        auto values=signal(m*widths[j],float(pass)*0.1f+float(j));
+        std::fill(values.begin()+active*widths[j],values.end(),-9876.5f);
+        std::ranges::copy(values,inputs[j]->data<float>());
+      } else std::fill_n(out[j]->data<float>(),m*widths[j],-9876.5f);
+    }
     const std::array cpu{
       cpu_output(c,0,active,step.data<uint32_t>()[0],frames,q,qc,old_state.convolution[0],kd,dynamic),
       cpu_output(c,1,active,step.data<uint32_t>()[0],frames,k,kt,old_state.convolution[0],kd,dynamic),
@@ -163,6 +173,9 @@ bool run_fused_qkv_tests() {
     scenario(ctx,1,1,dynamic,128,24);
     scenario(ctx,1,0,dynamic,128,24);
     scenario(ctx,1,1,dynamic,128,6);
+    scenario(ctx,1,1,dynamic,128,24,true);
+    scenario(ctx,1,0,dynamic,128,24,true);
+    scenario(ctx,8,5,dynamic,128,0,true);
   }
   for (bool dynamic : {false,true}) for (uint32_t dim : {16u,128u,256u}) {
     scenario(ctx,1,1,dynamic,dim);
