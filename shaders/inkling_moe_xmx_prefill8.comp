@@ -127,7 +127,8 @@ MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
 
 ResultTile dot_tile(MatB b, uint job, uint panel, uint count) {
     ResultTile sum = ResultTile(0.0);
-#if defined(INKLING_MOE_EPILOGUE_PACK) && !defined(XMX_GATE)
+#if defined(INKLING_MOE_EPILOGUE_PACK) && (!defined(XMX_GATE) || (!defined(SHORT_JOBS) && !defined(INKLING_MOE_Q8)))
+    // The full NVFP4 Gate receives the same checked packed-row capacity as Down.
     const uint plane = PACKED_ROWS * K;
 #else
     uint plane = uint(activations.length()) / 3u;

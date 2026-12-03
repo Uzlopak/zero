@@ -604,6 +604,8 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
                             "inkling_moe_gate_pack"}) {
     PipelineSpec spec{8,2304,1152,128,0,true,16};
     if (std::string_view(shader).ends_with("_pack")) spec.weight_format=8;
+    const bool full_nvfp4_gate=std::string_view(shader)=="inkling_moe_prefill8_gate_pack";
+    if (full_nvfp4_gate) spec.weight_format|=256u<<INKLING_MOE_PREFILL_ROWS_SHIFT;
     if (std::string_view(shader)=="inkling_moe_gate_pack") {
       spec.batch_m=64;
       spec.weight_format=INKLING_MOE_PACKED|INKLING_MOE_FALLBACK;
@@ -615,7 +617,7 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
               << " spills=" << d.spills << " fills=" << d.fills << " slm=" << d.slm_bytes << '\n';
     const uint32_t slm_budget=std::string_view(shader)=="inkling_moe_gate_pack" ? 64u : 0u;
     valid &= d.available && d.register_spill_stats && d.workgroup_memory_stats &&
-        d.subgroup_size == 8u && d.registers > 0 && d.registers <= 64 &&
+        d.subgroup_size == 8u && d.registers > 0 && d.registers <= (full_nvfp4_gate ? 51u : 64u) &&
         !d.spills && !d.fills && d.slm_bytes <= slm_budget;
   }
   test_require(valid, "full eight-token projection resource budget exceeded");
