@@ -5,7 +5,7 @@
 
 namespace zero {
 Status tokenize_jinja(const Tokenizer& tokenizer, const JinjaRender& render, ChatRequest& request) {
-  // Byte offsets refer to the rendered UTF-8 string before undoing literal '<<'.
+  // Both annotations use byte offsets in the original rendered text.
   // Track overlap separately so generation boundaries never split a BPE merge.
   std::vector<uint8_t> marked;
   if (request.assistant_masks) {
@@ -15,55 +15,38 @@ Status tokenize_jinja(const Tokenizer& tokenizer, const JinjaRender& render, Cha
       std::ranges::fill(std::span(marked).subspan(start, end - start), 1);
     }
   }
-  std::string plain;
-  std::vector<uint8_t> plain_mask;
-  auto flush = [&]() -> Status {
-    if (plain.empty()) return {};
-    ZERO_ASSIGN(ids, tokenizer.encode(plain));
+  const std::string_view text = render.text;
+  auto append_plain = [&](size_t start, size_t end) -> Status {
+    if (start == end) return {};
+    ZERO_ASSIGN(ids, tokenizer.encode(text.substr(start, end - start)));
     request.tokens.insert(request.tokens.end(), ids.begin(), ids.end());
     if (request.assistant_masks) {
-      size_t offset = 0;
-      for (const int32_t id : ids) {
+      size_t offset = start;
+      for (const auto id : ids) {
         ZERO_ASSIGN(bytes, tokenizer.decode(std::span(&id, 1)));
-        if (bytes.size() > plain.size() - offset) return failure("invalid BPE token offset");
-        const auto token = std::span(plain_mask).subspan(offset, bytes.size());
-        request.assistant_masks->push_back(std::ranges::contains(token, 1));
+        if (bytes.size() > end - offset) return failure("invalid BPE token offset");
+        request.assistant_masks->push_back(std::ranges::contains(std::span(marked).subspan(offset, bytes.size()), 1));
         offset += bytes.size();
       }
-      if (offset != plain.size()) return failure("BPE token offsets do not cover the rendered text");
-      plain_mask.clear();
+      if (offset != end) return failure("BPE token offsets do not cover the rendered text");
     }
-    plain.clear();
     return {};
   };
-  const std::string_view text = render.text;
+  size_t plain = 0, literal = 0;
   for (size_t pos = 0; pos < text.size();) {
-    const auto next = text.find('<', pos);
-    const auto stop = next == text.npos ? text.size() : next;
-    plain.append(text.substr(pos, stop - pos));
-    if (request.assistant_masks) plain_mask.append_range(std::span(marked).subspan(pos, stop - pos));
-    if (stop == text.size()) break;
-    pos = stop;
-    const auto rest = text.substr(pos);
-    if (rest.starts_with("<|")) {
-      const auto end = rest.find("|>");
-      if (end != rest.npos) {
-        const auto id = tokenizer.special_id(rest.substr(0, end + 2));
-        if (!id) return failure("unknown template control token");
-        ZERO_CHECK(flush());
-        request.tokens.push_back(*id);
-        if (request.assistant_masks)
-          request.assistant_masks->push_back(std::ranges::contains(std::span(marked).subspan(pos, end + 2), 1));
-        pos += end + 2;
-        continue;
-      }
+    const auto spelling = tokenizer.match_special(text.substr(pos));
+    if (spelling.empty()) { ++pos; continue; }
+    while (literal < render.literals.size() && render.literals[literal].second <= pos) ++literal;
+    const auto end = pos + spelling.size();
+    if (literal == render.literals.size() || render.literals[literal].first >= end) {
+      ZERO_CHECK(append_plain(plain, pos));
+      request.tokens.push_back(*tokenizer.special_id(spelling));
+      if (request.assistant_masks)
+        request.assistant_masks->push_back(std::ranges::contains(std::span(marked).subspan(pos, spelling.size()), 1));
+      plain = end;
     }
-    const size_t consumed = rest.starts_with("<<") ? 2 : 1;
-    plain += '<';
-    if (request.assistant_masks)
-      plain_mask.push_back(std::ranges::contains(std::span(marked).subspan(pos, consumed), 1));
-    pos += consumed;
+    pos = end;
   }
-  return flush();
+  return append_plain(plain, text.size());
 }
 }

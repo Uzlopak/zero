@@ -1,5 +1,5 @@
 use minijinja::machinery::{tokenize, Token};
-use minijinja::{context, Environment, Error, ErrorKind, Value};
+use minijinja::{Environment, Error, ErrorKind, Value};
 use std::fmt::Write;
 
 use crate::tojson::tojson;
@@ -58,6 +58,7 @@ pub fn compile(source: &str, directory: &str) -> Result<Chat, Error> {
             translate(&source).map(Some)
         });
     }
+    env.set_auto_escape_callback(|_| minijinja::AutoEscape::None);
     env.set_trim_blocks(true);
     env.set_lstrip_blocks(true);
     env.set_fuel(Some(1_000_000));
@@ -66,7 +67,7 @@ pub fn compile(source: &str, directory: &str) -> Result<Chat, Error> {
     env.add_function(
         "raise_exception",
         |reason: String| -> Result<Value, Error> {
-            Err(Error::new(ErrorKind::InvalidOperation, reason))
+            Err(Error::new(ErrorKind::InvalidOperation, reason).with_source(UserRejection))
         },
     );
     env.add_filter("tojson", tojson);
@@ -88,56 +89,9 @@ pub fn compile(source: &str, directory: &str) -> Result<Chat, Error> {
     Ok(env)
 }
 
-// Untrusted message text can contain any bytes, including literal Inkling control
-// spellings. Protect their opening byte before rendering. Zero reverses these
-// escapes in ordinary text after identifying template-authored control tokens.
-fn literal(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len());
-    for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            match c {
-                '<' => text.push_str("\x003c"),
-                '\0' => text.push_str("\x0000"),
-                _ => text.push(c),
-            }
-        }
-        for b in chunk.invalid() {
-            write!(text, "\0{b:02x}").expect("writing to a String");
-        }
-    }
-    text
+#[derive(Debug)]
+pub struct UserRejection;
+impl std::fmt::Display for UserRejection {
+    fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result { out.write_str("chat input rejected") }
 }
-
-pub fn render(
-    env: &Chat,
-    user: &[u8],
-    system: Option<&[u8]>,
-    first: bool,
-    effort: f64,
-) -> Result<String, Error> {
-    let template = env.get_template("chat")?;
-    let message = |role: &str, content: String| context! { role => role, content => content };
-    let run = |messages: &[Value]| {
-        template.render(context! {
-            messages => messages, reasoning_effort => effort, add_generation_prompt => false,
-            tools => Value::from(()), documents => Value::from(()),
-        })
-    };
-    let mut messages = Vec::new();
-    if first {
-        if let Some(system) = system {
-            messages.push(message("system", literal(system)));
-        }
-    }
-    messages.push(message("user", literal(user)));
-    let mut result = run(&messages)?;
-    if !first {
-        // Inkling emits the effort preamble only once in a conversation. Its
-        // user header marks the start of the suffix needed by the live KV cache.
-        let start = result.find("<|message_user|>").ok_or_else(|| {
-            Error::new(ErrorKind::InvalidOperation, "missing Inkling user header")
-        })?;
-        result.drain(..start);
-    }
-    Ok(result)
-}
+impl std::error::Error for UserRejection {}

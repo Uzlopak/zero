@@ -63,13 +63,43 @@ Result<std::vector<int32_t>> InklingChat::begin_answer(std::string_view user_tex
 }
 
 Result<std::vector<int32_t>> InklingChat::turn(std::string_view user_text,
-    std::optional<std::string_view> system, bool first) {
-  ZERO_ASSIGN(ids, format_.encode(tokenizer_, user_text, system, first, 0));
-  // Start the visible answer after the prompt produced by the checkpoint template.
-  ids.insert(ids.end(), {model_, text_});
-  content_ = Content::text;
+    std::optional<std::string_view> system, bool first, size_t capacity) {
+  std::vector<JinjaMessage> history;
+  if (first) {
+    if (system) history.push_back({"system", std::string(*system), {}});
+  } else {
+    history = messages_;
+    history.push_back(assistant_);
+  }
+  history.push_back({"user", std::string(user_text), {}});
+  ZERO_ASSIGN(ids, format_.encode_messages(tokenizer_, history, 0));
+  const auto thinking = tokenizer_.special_id("<|content_thinking|>");
+  const bool open_channel = ids.size() >= 2 && ids[ids.size()-2] == model_ &&
+      (ids.back() == text_ || ids.back() == thinking);
+  if (!open_channel) {
+    if (ids.empty() || ids.back() != model_) ids.push_back(model_);
+    ids.push_back(text_);
+  }
+  if (ids.size() > capacity) return failure("chat prompt exceeds the available context; use /reset");
+  size_t cached = 0;
+  if (!first && !transcript_.empty()) {
+    // Match the exact transcript closed by ChatTurns, including an alternate
+    // sampling stop. Prefix-changing templates require a new GPU prefill.
+    if (!is_stop(transcript_.back())) {
+      if (transcript_.back() != end_) transcript_.push_back(end_);
+      transcript_.push_back(last_stop_);
+    }
+    if (ids.size() > transcript_.size() && std::equal(transcript_.begin(), transcript_.end(), ids.begin()))
+      cached = transcript_.size();
+  }
+  replay_ = !first && !cached;
+  messages_ = std::move(history);
+  assistant_ = {"assistant", {}, {}};
+  last_stop_ = stop_;
+  content_ = ids.back() == thinking ? Content::thinking : Content::text;
   pending_utf8_.clear();
-  return ids;
+  transcript_ = ids;
+  return std::vector<int32_t>(ids.begin() + static_cast<std::ptrdiff_t>(cached), ids.end());
 }
 
 bool InklingChat::is_stop(int32_t token) const {
@@ -77,6 +107,8 @@ bool InklingChat::is_stop(int32_t token) const {
 }
 
 Result<std::string> InklingChat::push(int32_t token) {
+  if (token < 0 || size_t(token) >= tokenizer_.size()) return failure("invalid streamed token");
+  transcript_.push_back(token);
   if (token == model_) {
     content_ = Content::model_header;
     return finish();
@@ -86,8 +118,9 @@ Result<std::string> InklingChat::push(int32_t token) {
     return finish();
   }
   if (content_ == Content::outside) return {};
-  if (token == text_ && content_ == Content::model_header) {
-    content_ = Content::text;
+  if (content_ == Content::model_header &&
+      (token == text_ || token == tokenizer_.special_id("<|content_thinking|>"))) {
+    content_ = token == text_ ? Content::text : Content::thinking;
     return {};
   }
   ZERO_ASSIGN(piece, tokenizer_.decode(std::span(&token, 1)));
@@ -98,7 +131,10 @@ Result<std::string> InklingChat::push(int32_t token) {
     }
     return {};
   }
-  return content_ == Content::text ? utf8_prefix(pending_utf8_, piece) : std::string{};
+  if (content_ == Content::thinking) assistant_.reasoning += piece;
+  if (content_ != Content::text) return {};
+  assistant_.content += piece;
+  return utf8_prefix(pending_utf8_, piece);
 }
 
 Result<std::string> InklingChat::finish() {

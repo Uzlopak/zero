@@ -2,8 +2,6 @@ use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, Value};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
-use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
 
 pub fn body(state: &State, kwargs: Kwargs) -> Result<Value, Error> {
     let caller: Value = kwargs.get("caller")?;
@@ -21,55 +19,42 @@ pub fn render(env: &Environment, context: Value, masked: bool) -> Result<Rendere
         return Ok(Rendered { text: env.get_template("chat")?.render(context)?, spans: Vec::new() });
     }
 
-    // Observe the unmodified output and record each call block at the current
-    // write position, as Transformers' AssistantTracker does.
-    #[derive(Default)]
-    struct Capture { bytes: Vec<u8>, blocks: Vec<(usize, String)> }
-    struct Writer(Arc<Mutex<Capture>>);
-    impl Write for Writer {
-        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().bytes.extend_from_slice(data);
-            Ok(data.len())
-        }
-        fn flush(&mut self) -> io::Result<()> { Ok(()) }
+    let text = env.get_template("chat")?.render(context.clone())?;
+    // Observe only boundaries surviving in the final output. Identical text in a
+    // different macro or a discarded capture cannot establish provenance.
+    if let Ok(located) = locate_buffered(env, context.clone()) {
+        if located.text == text { return Ok(located); }
     }
-    let capture = Arc::new(Mutex::new(Capture::default()));
-    let record = capture.clone();
-    let mut observer = env.clone();
-    observer.add_function("__zero_generation", move |state: &State, kwargs: Kwargs| {
+    locate_by_character(env, context, text)
+}
+
+// A template can use a macro result both as text and in a length calculation.
+// In that case inserted boundaries change its length. Replay with one private
+// character per original scalar and require every unmarked scalar to agree.
+fn locate_by_character(env: &Environment, context: Value, text: String) -> Result<Rendered, Error> {
+    let unaligned = || Error::new(ErrorKind::InvalidOperation,
+        "cannot align emitted generation spans with the unmodified chat text");
+    let marker = ('\u{e000}'..='\u{f8ff}').find(|c| !text.contains(*c)).ok_or_else(unaligned)?;
+    let mut tracked = env.clone();
+    tracked.add_function("__zero_generation", move |state: &State, kwargs: Kwargs| {
         let value = body(state, kwargs)?;
-        let mut output = record.lock().unwrap();
-        let start = output.bytes.len();
-        output.blocks.push((start, value.to_string()));
-        Ok(value)
+        Ok(std::iter::repeat_n(marker, value.to_string().chars().count()).collect::<String>())
     });
-    observer.get_template("chat")?.render_captured_to(context.clone(), Writer(capture.clone()))?;
-    let Capture { bytes, blocks } = std::mem::take(&mut *capture.lock().unwrap());
-    let text = String::from_utf8(bytes)
-        .map_err(|e| Error::new(ErrorKind::InvalidOperation, "invalid render output").with_source(e))?;
+    let replay = tracked.get_template("chat")?.render(context)?;
+    let mut actual = text.char_indices();
     let mut spans = Vec::new();
-    let mut buffered = false;
-    for (start, block) in blocks {
-        if block.is_empty() { continue; }
-        let tail = &text[start..];
-        let len = if tail.starts_with(&block) {
-            block.len()
+    let mut start = None;
+    for next in replay.chars() {
+        let (offset, original) = actual.next().ok_or_else(unaligned)?;
+        if next == marker {
+            start.get_or_insert(offset);
         } else {
-            buffered = true;
-            // Transformers records character offsets. Convert its end position
-            // to a UTF-8 byte offset in the actual output.
-            tail.char_indices().nth(block.chars().count()).map_or(tail.len(), |(i, _)| i)
-        };
-        if len > 0 { spans.push((start, start + len)); }
-    }
-    // A capture or macro may buffer a prefix before the generation block. Replay
-    // with boundaries to locate emitted bytes in that case. The first render owns
-    // the tokenized text even if a template computes a value from captured text.
-    if buffered {
-        if let Ok(located) = locate_buffered(env, context) {
-            if located.text == text { return Ok(located); }
+            if next != original { return Err(unaligned()); }
+            if let Some(from) = start.take() { spans.push((from, offset)); }
         }
     }
+    if actual.next().is_some() { return Err(unaligned()); }
+    if let Some(from) = start { spans.push((from, text.len())); }
     Ok(Rendered { text, spans })
 }
 

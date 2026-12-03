@@ -6,6 +6,8 @@
 
 namespace zero {
 namespace {
+using Clock = std::chrono::system_clock;
+thread_local const Clock::time_point* render_instant = nullptr;
 [[nodiscard]] Result<std::string> format_part(std::string_view part, const std::tm& local,
                                               std::string_view microseconds) {
   // The leading literal distinguishes a successful empty expansion from strftime's
@@ -38,13 +40,28 @@ namespace {
 }
 }
 
+// All render passes for one application observe the same clock, including masks
+// and token provenance. Independent and nested renders have their own snapshot.
+JinjaRenderClock::JinjaRenderClock() : instant_(Clock::now()), previous_(render_instant) {
+  render_instant = &instant_;
+}
+
+JinjaRenderClock::~JinjaRenderClock() { render_instant = previous_; }
+
 Result<std::string> jinja_strftime_now(std::string_view format) {
-  timespec now{};
+  const auto now = render_instant ? *render_instant : Clock::now();
+  const auto seconds = std::chrono::floor<std::chrono::seconds>(now);
+  const auto epoch = Clock::to_time_t(seconds);
   std::tm local{};
-  if (::clock_gettime(CLOCK_REALTIME, &now) != 0 || !::localtime_r(&now.tv_sec, &local))
+#ifdef _WIN32
+  if (localtime_s(&local, &epoch) != 0)
+#else
+  if (!localtime_r(&epoch, &local))
+#endif
     return failure("strftime_now: cannot read local time", ErrorCode::internal);
   char microseconds[7];
-  std::snprintf(microseconds, sizeof(microseconds), "%06d", static_cast<int>(now.tv_nsec / 1000));
+  const auto fraction = std::chrono::duration_cast<std::chrono::microseconds>(now - seconds).count();
+  std::snprintf(microseconds, sizeof(microseconds), "%06d", static_cast<int>(fraction));
 
   // A Jinja string may contain NUL. Format each C string separately while
   // retaining the same timestamp for every directive in this call.

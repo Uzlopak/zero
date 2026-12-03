@@ -1,5 +1,6 @@
 #include "jinja_template.hpp"
-#include "jinja_template_tokens.hpp"
+#include "jinja_template_arguments.hpp"
+#include "jinja_template_input.hpp"
 
 #include <bit>
 #include <map>
@@ -9,20 +10,10 @@ namespace zero {
 namespace {
 using Element = simdjson::dom::element;
 using Type = simdjson::dom::element_type;
-struct Node {
-  uint8_t kind;
-  uint64_t number{};
-  const char* text{};
-  size_t size{};
-};
-using Sink = void (*)(void*, const char*, size_t);
-extern "C" bool zero_jinja_render_request(const JinjaEnvironment*, const Node*, size_t, bool, Sink,
-                                          void (*)(void*, size_t, size_t), void*);
-
-[[nodiscard]] Status flatten(Element value, std::vector<Node>& nodes, unsigned depth) {
+[[nodiscard]] Status flatten(Element value, std::vector<JinjaNode>& nodes, unsigned depth) {
   if (depth > 128) return failure("chat request exceeds 128 nesting levels");
   const auto type = value.type();
-  Node node{static_cast<uint8_t>(type)};
+  JinjaNode node{static_cast<uint8_t>(type)};
   switch (type) {
     case Type::ARRAY: {
       const auto items = value.get_array().value_unsafe();
@@ -34,10 +25,15 @@ extern "C" bool zero_jinja_render_request(const JinjaEnvironment*, const Node*, 
     case Type::OBJECT: {
       const auto fields = value.get_object().value_unsafe();
       node.number = fields.size();
+      const auto root_index = nodes.size();
       nodes.push_back(node);
       std::set<std::string_view> keys;
       for (auto [key, item] : fields) {
         if (!keys.emplace(key).second) return failure("duplicate JSON field in chat request");
+        if (depth == 0 && key == "return_assistant_tokens_mask") {
+          --nodes[root_index].number;
+          continue;
+        }
         nodes.push_back({'"', 0, key.data(), key.size()});
         ZERO_CHECK(flatten(item, nodes, depth + 1));
       }
@@ -129,18 +125,23 @@ extern "C" bool zero_jinja_render_request(const JinjaEnvironment*, const Node*, 
   }
   return {};
 }
-
-
 }
 
-Result<ChatRequest> JinjaTemplate::encode_request(const Tokenizer& tokenizer, std::string_view json) const {
+Status validate_jinja_arguments(simdjson::dom::element arguments) {
+  // request -> messages -> message -> tool_calls -> call -> function -> arguments
+  std::vector<JinjaNode> nodes;
+  return flatten(arguments, nodes, 6);
+}
+
+Result<ChatRequest> JinjaTemplate::encode_request(const Tokenizer& tokenizer, std::string_view json,
+    const Result<JinjaTemplate>* tool_template) const {
   simdjson::dom::parser parser;
   Element root;
   if (const auto err = parser.parse(json.data(), json.size()).get(root))
     return failure(std::string("invalid chat request JSON: ") + simdjson::error_message(err));
   ChatRequest request;
   ZERO_CHECK(validate(root, request));
-  std::vector<Node> nodes;
+  std::vector<JinjaNode> nodes;
   ZERO_CHECK(flatten(root, nodes, 0));
   for (auto key : {"add_generation_prompt", "return_assistant_tokens_mask"}) {
     bool enabled{};
@@ -151,16 +152,13 @@ Result<ChatRequest> JinjaTemplate::encode_request(const Tokenizer& tokenizer, st
   }
   Element reserved;
   if (!root["__zero_generation"].get(reserved)) return failure("reserved Jinja helper name");
-  JinjaRender output;
-  const auto receive = [](void* out, const char* text, size_t size) {
-    static_cast<JinjaRender*>(out)->text.assign(text, size);
-  };
-  const auto span = [](void* out, size_t start, size_t end) {
-    static_cast<JinjaRender*>(out)->spans.emplace_back(start, end);
-  };
-  if (!zero_jinja_render_request(env_.get(), nodes.data(), nodes.size(), request.assistant_masks.has_value(),
-                                 receive, span, &output)) return failure("GGUF chat template: " + output.text);
-  ZERO_CHECK(tokenize_jinja(tokenizer, output, request));
+  const auto* env = env_.get();
+  Element list;
+  if (tool_template && !root["tools"].get(list) && !list.is_null()) {
+    if (!*tool_template) return std::unexpected(tool_template->error());
+    env = (**tool_template).env_.get();
+  }
+  ZERO_CHECK(render_jinja_input(env, tokenizer, nodes, request));
   return request;
 }
 }

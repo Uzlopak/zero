@@ -218,6 +218,11 @@ Status Tokenizer::initialize(const GgufFile& file) {
     else if (key == "tokenizer.ggml.mask_token_id") mask = id;
   }
 
+  for (const auto& [spelling, id] : special_) {
+    if (!spelling.empty()) special_prefix_[static_cast<unsigned char>(spelling.front())].push_back(spelling);
+  }
+  for (auto& candidates : special_prefix_)
+    std::ranges::sort(candidates, std::greater{}, &std::string_view::size);
   for (const auto& [name, id] : {std::pair{"bos_token", bos_}, {"eos_token", eos_},
                                   {"pad_token", pad_}, {"unk_token", unk_}, {"sep_token", sep},
                                   {"cls_token", cls}, {"mask_token", mask}})
@@ -265,6 +270,17 @@ Status Tokenizer::initialize(const GgufFile& file) {
     std::stable_sort(user_defined_.begin(), user_defined_.end(), [&](int32_t a, int32_t b) {
       return tokens_[size_t(a)].size() > tokens_[size_t(b)].size();
     });
+  }
+  return {};
+}
+
+std::string_view Tokenizer::match_special(std::string_view text, bool include_trailing_prefix) const {
+  if (!text.empty()) {
+    const auto& candidates = special_prefix_[static_cast<unsigned char>(text.front())];
+    for (auto spelling : candidates)
+      if (text.starts_with(spelling)) return spelling;
+    if (include_trailing_prefix && std::ranges::any_of(candidates, [&](auto s) { return s.starts_with(text); }))
+      return text;
   }
   return {};
 }

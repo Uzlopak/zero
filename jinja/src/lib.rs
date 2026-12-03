@@ -4,7 +4,7 @@ mod request;
 mod tojson;
 
 use std::ffi::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{catch_unwind};
 use std::{ptr, slice, str};
 use template::Chat;
 
@@ -94,46 +94,6 @@ pub unsafe extern "C" fn zero_jinja_compile(
     };
     report(sink, output, &error);
     ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn zero_jinja_render(
-    env: &Chat,
-    user: Bytes,
-    system: Bytes,
-    has_system: bool,
-    first: bool,
-    effort: f64,
-    sink: Sink,
-    output: *mut c_void,
-) -> bool {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        template::render(
-            env,
-            user.get(),
-            has_system.then(|| system.get()),
-            first,
-            effort,
-        )
-    }));
-    match result {
-        Ok(Ok(text)) => {
-            report(sink, output, &text);
-            true
-        }
-        Ok(Err(err)) => {
-            report(sink, output, &err.to_string());
-            false
-        }
-        Err(_) => {
-            report(
-                sink,
-                output,
-                "MiniJinja failed while rendering the chat template",
-            );
-            false
-        }
-    }
 }
 
 #[no_mangle]

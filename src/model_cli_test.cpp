@@ -1,6 +1,7 @@
 #include "model_cli.hpp"
 
 #include "gguf.hpp"
+#include "inkling_chat_test_fixture.hpp"
 #include "model_runner.hpp"
 #include "tokenizer.hpp"
 
@@ -21,99 +22,10 @@ using model_cli_detail::InklingChat;
 using model_cli_detail::sample;
 using Ids = std::vector<int32_t>;
 
-enum Id : int32_t { user = 256, model, system, text, thinking, end, stop, alternate_eot, tool_role, invoke };
-constexpr std::string_view inkling_template = R"jinja(
-{%- set role_token = {"user": "<|message_user|>", "assistant": "<|message_model|>", "system": "<|message_system|>", "tool": "<|message_tool|>"} -%}
-{%- macro emit_thinking_effort() -%}
-  {%- set num = reasoning_effort | float -%}
-  {{- "<|message_system|><|content_text|>Thinking effort level: " -}}
-  {%- if num == 0.0 -%}0{%- else -%}{{ num }}{%- endif -%}
-  {{- "<|end_message|>" -}}
-{%- endmacro -%}
-{%- set state = namespace(emitted=false) -%}
-{%- for message in messages -%}
-  {%- if not state.emitted and message.role != "system" -%}
-    {{- emit_thinking_effort() -}}
-    {%- set state.emitted = true -%}
-  {%- endif -%}
-  {%- set rtok = role_token[message.role] -%}
-  {{- rtok ~ "<|content_text|>" ~ message.content ~ "<|end_message|>" -}}
-  {%- if message.role == "assistant" -%}{{- "<|content_model_end_sampling|>" -}}{%- endif -%}
-{%- endfor -%}
-)jinja";
+using namespace inkling_chat_test;
 
 void check(bool passed, std::string_view description) {
   test_require(passed, description);
-}
-
-struct Bytes : std::vector<uint8_t> {
-  void number(uint64_t value, size_t width = 4) {
-    for (size_t i = 0; i < width; ++i) push_back(uint8_t(value >> (8 * i)));
-  }
-  void string(std::string_view value) {
-    number(value.size(), 8);
-    insert(end(), value.begin(), value.end());
-  }
-  void key(std::string_view name, uint32_t type) { string(name); number(type); }
-  void field(std::string_view name, std::string_view value) { key(name, 8); string(value); }
-  void field(std::string_view name, uint32_t value) { key(name, 4); number(value); }
-  void array(std::string_view name, uint32_t type, size_t length) {
-    key(name, 9); number(type); number(length, 8);
-  }
-};
-
-GgufFile fixture(bool named = false, std::string_view source = inkling_template,
-                 std::string_view architecture = "inkling2_loop",
-                 std::initializer_list<std::string_view> other_sources = {}) {
-  Bytes bytes;
-  bytes.insert(bytes.end(), {'G', 'G', 'U', 'F'});
-  bytes.number(3);
-  bytes.number(0, 8);
-  bytes.number((named ? 9u : 8u) + unsigned(!architecture.empty()), 8);
-  if (!architecture.empty()) bytes.field("general.architecture", architecture);
-  bytes.field("tokenizer.ggml.model", "gpt2");
-  bytes.field("tokenizer.ggml.pre", "inkling2");
-  bytes.field("tokenizer.ggml.eos_token_id", stop);
-  bytes.field("tokenizer.ggml.eot_token_id", alternate_eot);
-  bytes.array("tokenizer.ggml.merges", 8, 0);
-  bytes.array("tokenizer.ggml.tokens", 8, invoke + 1);
-  unsigned escaped = 256;
-  for (unsigned byte = 0; byte < 256; ++byte) {
-    const bool visible = (byte > 32 && byte < 127) || (byte >= 161 && byte != 173);
-    const auto cp = visible ? byte : escaped++;
-    bytes.string(cp < 128 ? std::string(1, char(cp)) :
-                 std::string{char(0xc0 | (cp >> 6)), char(0x80 | (cp & 63))});
-  }
-  for (auto spelling : {"<|message_user|>", "<|message_model|>", "<|message_system|>",
-                        "<|content_text|>", "<|content_thinking|>", "<|end_message|>",
-                        "<|content_model_end_sampling|>", "<|eot|>", "<|message_tool|>",
-                        "<|content_invoke_tool_json|>"})
-    bytes.string(spelling);
-  bytes.array("tokenizer.ggml.token_type", 5, invoke + 1);
-  for (int32_t i = 0; i <= invoke; ++i) bytes.number(i < user ? 1 : 3);
-  if (named) {
-    bytes.array("tokenizer.chat_templates", 8, 1 + other_sources.size());
-    bytes.string("chat");
-    for (auto other : other_sources) bytes.string(other);
-  }
-  bytes.field(named ? "tokenizer.chat_template.chat" : "tokenizer.chat_template",
-              source);
-
-  struct TempFile {
-    std::string path;
-    int fd = -1;
-    TempFile() {
-      std::error_code error;
-      const auto directory = std::filesystem::temp_directory_path(error);
-      check(!error, "could not find temporary directory");
-      path = (directory / "zero-model-cli-XXXXXX").string();
-      fd = mkstemp(path.data());
-    }
-    ~TempFile() { if (fd >= 0) { close(fd); unlink(path.c_str()); } }
-  } file;
-  check(file.fd >= 0 && write(file.fd, bytes.data(), bytes.size()) == ssize_t(bytes.size()),
-        "could not write model CLI metadata fixture");
-  return test_value(GgufFile::open(file.path));
 }
 
 void test_chat() {
@@ -203,7 +115,7 @@ void test_chat() {
   const auto rejects_tokenizer = test_value(Tokenizer::create(rejects));
   auto rejects_chat = test_value(InklingChat::create(rejects, rejects_tokenizer));
   const auto rejected = rejects_chat.prompt("hello");
-  check(!rejected && rejected.error().message.find("bad input") != std::string::npos,
+  check(!rejected && rejected.error().code == ErrorCode::invalid_argument && rejected.error().message.find("bad input") != std::string::npos,
         "template errors propagate to the chat caller");
 }
 
@@ -263,13 +175,13 @@ void test_template_context() {
   auto dir = (std::filesystem::temp_directory_path(fs_error) / "zero-jinja-XXXXXX").string();
   check(!fs_error && mkdtemp(dir.data()), "create a template directory");
   {
-    std::ofstream helper(std::filesystem::path(dir) / "helpers.jinja");
+    std::ofstream helper(std::filesystem::path(dir) / "helpers.html");
     helper << "{% macro emit(s) %}a{% generation %}{{ s }}{% endgeneration %}b{% endmacro %}";
     helper.close();
     check(bool(helper), "write imported template");
   }
   const auto imports = fixture(false, std::string(inkling_template) +
-      "{% from 'helpers.jinja' import emit %}{{ emit('Q') }}");
+      "{% from 'helpers.html' import emit %}{{ emit('Q') }}");
   const auto import_tokenizer = test_value(Tokenizer::create(imports));
   auto isolated = test_value(InklingChat::create(imports, import_tokenizer));
   check(!isolated.prompt("hi"), "external templates need a selected directory");
@@ -279,6 +191,13 @@ void test_template_context() {
         imported.assistant_masks && imported.assistant_masks->size() == imported.tokens.size() &&
         (*imported.assistant_masks)[imported.tokens.size()-2] && std::ranges::count(*imported.assistant_masks, 1) == 1,
         "generation inside a macro imported from the selected directory");
+  {
+    std::ofstream html(std::filesystem::path(dir) / "plain.html");
+    html << "{{ messages[0].content }}";
+  }
+  auto html = test_value(JinjaTemplate::compile("{% include 'plain.html' %}", dir));
+  auto included = test_value(html.encode_request(import_tokenizer, R"({"messages":[{"role":"user","content":"A&B"}]})"));
+  check(test_value(import_tokenizer.decode(included.tokens)) == "A&B", "includes use the same text escaping as the main template");
   auto outside = test_value(JinjaTemplate::compile("{% include '../helpers.jinja' %}", dir));
   check(!outside.encode_request(import_tokenizer, R"({"messages":[{"role":"user","content":"hi"}]})"),
         "imports stay within the specified directory");
@@ -498,6 +417,7 @@ bool run_model_cli_tests() {
   test_tojson_options();
   test_strftime_now();
   test_stream();
+  inkling_chat_test::test_jinja_regressions();
   test_turns();
   test_sampling();
   return true;

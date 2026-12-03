@@ -1,11 +1,12 @@
 #include "model_cli.hpp"
+#include "jinja_template_arguments.hpp"
 #include "tokenizer.hpp"
 
 #include <simdjson.h>
 
 namespace zero::model_cli_detail {
 Result<ChatRequest> InklingChat::request(std::string_view json) const {
-  ZERO_ASSIGN(request, format_.encode_request(tokenizer_, json));
+  ZERO_ASSIGN(request, apply_template(json));
   // Inkling selects text, thinking, or a named tool after its model-role token.
   const auto& ids = request.tokens;
   const bool open_role = !ids.empty() && ids.back() == model_;
@@ -32,6 +33,7 @@ struct ToolCall { std::string name, arguments; };
     return failure("generated tool call requires a name and an args object");
   if (name != header || !request.tool_names.contains(std::string(name)))
     return failure("mismatched or undeclared generated tool name");
+  ZERO_CHECK(validate_jinja_arguments(arguments));
   return ToolCall{std::string(name), simdjson::minify(arguments)};
 }
 }

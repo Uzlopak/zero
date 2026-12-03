@@ -27,6 +27,7 @@ class Tokenizer {
   std::optional<int32_t> pad_id() const { return pad_; }
   auto named_special_tokens() const { return std::span(named_tokens_); }
   std::optional<int32_t> special_id(std::string_view piece) const;
+  std::string_view match_special(std::string_view text, bool include_trailing_prefix = false) const;
   bool is_special(int32_t id) const {
     return id >= 0 && size_t(id) < tokens_.size() && special_id(tokens_[size_t(id)]) == id;
   }
@@ -58,6 +59,7 @@ class Tokenizer {
   std::array<int32_t, 256> byte_ids_{};
   std::optional<int32_t> bos_, eos_, eot_, pad_, unk_;
   std::vector<std::pair<std::string_view, std::string_view>> named_tokens_;
+  std::vector<std::vector<std::string_view>> special_prefix_{256};
 };
 
 } // namespace zero

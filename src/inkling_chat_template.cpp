@@ -91,6 +91,9 @@ Result<InklingChat> InklingChat::create(const GgufFile& file, const Tokenizer& t
   user_frame.push_back(end);
   ZERO_ASSIGN(format, select_template(file, tokenizer, user_frame, directory));
   InklingChat chat(tokenizer, std::move(format));
+  const auto tools = meta.find("tokenizer.chat_template.tool_use");
+  if (tools != meta.end() && tools->second.type == 8 && !tools->second.text.empty())
+    chat.tool_format_.emplace(JinjaTemplate::compile(tools->second.text, directory, tokenizer.named_special_tokens()));
   chat.model_ = model;
   chat.text_ = text;
   chat.end_ = end;

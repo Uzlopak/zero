@@ -222,13 +222,15 @@ Status chat(const ChatOptions& options) {
   }
   const ChatBackend backend{
       [&](std::string_view user, const ChatStream& stream) -> Result<ChatReply> {
+        ZERO_ASSIGN(ids, format.turn(user, options.system, turns.empty(), context));
+        if (format.needs_replay()) { ZERO_CHECK(turns.reset()); }
         if (drafting) drafting->start_reply();
-        ZERO_ASSIGN(ids, format.turn(user, options.system, turns.empty()));
         const std::vector<uint32_t> message(ids.begin(), ids.end());
         ZERO_ASSIGN(stats, turns.run(message, options.max_tokens, [&](int32_t token) -> Status {
           ZERO_ASSIGN(piece, format.push(token));
           return stream(piece);
         }));
+        if (!turns.pending().empty()) format.close_turn(static_cast<int32_t>(turns.pending().back()));
         ZERO_ASSIGN(rest, format.finish());
         ZERO_CHECK(stream(rest));
         ChatReply reply{stats, runner.position(), context, {}, "mtp"};

@@ -1,11 +1,17 @@
 find_program(ZERO_CARGO cargo HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" REQUIRED)
 set(jinja_crate "${CMAKE_CURRENT_SOURCE_DIR}/jinja")
 set(jinja_target_dir "${CMAKE_CURRENT_BINARY_DIR}/cargo")
-set(jinja_archive "${jinja_target_dir}/release/libjinja.a")
+set(ZERO_RUST_TARGET "" CACHE STRING "Rust target triple for the engine toolchain")
+if(CMAKE_CROSSCOMPILING AND NOT ZERO_RUST_TARGET AND NOT DEFINED ENV{CARGO_BUILD_TARGET})
+  message(FATAL_ERROR "Set ZERO_RUST_TARGET to the Rust target triple for the C++ cross toolchain")
+endif()
+set(jinja_archive "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}zero_jinja${CMAKE_STATIC_LIBRARY_SUFFIX}")
+set(jinja_cargo_command "${CMAKE_COMMAND}" "-Dcargo=${ZERO_CARGO}" "-Dmanifest=${jinja_crate}/Cargo.toml"
+  "-Dtarget_dir=${jinja_target_dir}" "-Dtarget_triple=${ZERO_RUST_TARGET}")
 add_custom_command(OUTPUT "${jinja_archive}"
-  COMMAND "${ZERO_CARGO}" build --manifest-path "${jinja_crate}/Cargo.toml"
-    --target-dir "${jinja_target_dir}" --release --locked
-  DEPENDS "${jinja_crate}/Cargo.toml" "${jinja_crate}/Cargo.lock"
+  COMMAND ${jinja_cargo_command} -Dtarget=jinja -Dkind=archive "-Dout=${jinja_archive}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildJinja.cmake"
+  DEPENDS cmake/BuildJinja.cmake cmake/CargoArtifact.cmake "${jinja_crate}/Cargo.toml" "${jinja_crate}/Cargo.lock"
     "${jinja_crate}/src/lib.rs" "${jinja_crate}/src/template.rs" "${jinja_crate}/src/tojson.rs"
     "${jinja_crate}/src/request.rs" "${jinja_crate}/src/generation.rs"
   COMMENT "Building the static MiniJinja chat renderer" VERBATIM)
@@ -24,7 +30,7 @@ if(ZERO_ENABLE_SANITIZERS)
   list(APPEND jinja_bench_link "-Clink-arg=-fsanitize=address,undefined")
 endif()
 add_custom_target(jinja_template_json_bench
-  COMMAND "${ZERO_CARGO}" rustc --manifest-path "${jinja_crate}/Cargo.toml"
-    --target-dir "${jinja_target_dir}" --release --locked --example jinja_template_json_bench -- ${jinja_bench_link}
-  COMMAND "${jinja_target_dir}/release/examples/jinja_template_json_bench"
+  COMMAND ${jinja_cargo_command} -Dtarget=jinja_template_json_bench -Dkind=executable
+    "-Dout=${CMAKE_CURRENT_BINARY_DIR}/jinja_json_bench" "-Dlink=${jinja_bench_link}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildJinja.cmake"
   DEPENDS jinja_template_json_writer simdjson USES_TERMINAL VERBATIM)

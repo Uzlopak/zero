@@ -19,7 +19,7 @@ T field(Element object, std::string_view key) {
   return value;
 }
 
-void compare(InklingChat& chat, Element row) {
+void compare(InklingChat& chat, const Tokenizer& tokenizer, Element row) {
   const auto name = field<std::string_view>(row, "name");
   const auto mode = field<std::string_view>(row, "mode");
   const auto request = field<Element>(row, "request");
@@ -35,6 +35,9 @@ void compare(InklingChat& chat, Element row) {
       const auto role = field<std::string_view>(message, "role");
       const auto content = field<std::string_view>(message, "content");
       if (role == "system") system = content;
+      if (role == "assistant") {
+        for (auto id : test_value(tokenizer.encode(content))) (void)test_value(chat.push(id));
+      }
       if (role == "user") {
         actual = test_value(chat.turn(content, system, first));
         first = false;
@@ -77,6 +80,6 @@ int main(int argc, char** argv) {
   simdjson::dom::parser parser;
   simdjson::dom::array cases;
   test_require(!parser.load(argv[2]).get(cases) && cases.size(), "missing reference cases");
-  for (const auto row : cases) compare(chat, row);
+  for (const auto row : cases) compare(chat, tokenizer, row);
   std::cout << cases.size() << " reference token sequences matched\n";
 }

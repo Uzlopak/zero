@@ -34,13 +34,16 @@ class InklingChat {
   [[nodiscard]] Result<std::vector<int32_t>> begin_answer(std::string_view user_text);
   [[nodiscard]] Result<ChatRequest> request(std::string_view json) const;
   [[nodiscard]] Result<ChatRequest> apply_template(std::string_view json) const {
-    return format_.encode_request(tokenizer_, json);
+    return format_.encode_request(tokenizer_, json, tool_format_ ? &*tool_format_ : nullptr);
   }
   [[nodiscard]] Result<std::string> reply(const ChatRequest& request, std::span<const int32_t> ids) const;
-  // One message of a conversation, ending in the open answer segment. Only the
-  // first renders the optional system message and the effort preamble.
+  // Return the suffix after the cached transcript, or the full prompt if the
+  // template changed that prefix. Capacity is checked before accepting the turn.
   [[nodiscard]] Result<std::vector<int32_t>> turn(std::string_view user_text,
-                                                 std::optional<std::string_view> system, bool first);
+                                                 std::optional<std::string_view> system, bool first,
+                                                 size_t capacity = SIZE_MAX);
+  bool needs_replay() const { return replay_; }
+  void close_turn(int32_t stop_token) { last_stop_ = stop_token; }
   int32_t end_id() const { return end_; }
   int32_t stop_id() const { return stop_; }
   bool is_stop(int32_t token) const;
@@ -50,12 +53,18 @@ class InklingChat {
  private:
   InklingChat(const Tokenizer& tokenizer, JinjaTemplate format)
       : tokenizer_(tokenizer), format_(std::move(format)) {}
-  enum class Content { outside, model_header, text };
+  enum class Content { outside, model_header, text, thinking };
   const Tokenizer& tokenizer_;
   JinjaTemplate format_;
+  std::optional<Result<JinjaTemplate>> tool_format_;
   int32_t model_{}, text_{}, end_{}, stop_{};
   Content content_ = Content::outside;
   std::string pending_utf8_;
+  std::vector<JinjaMessage> messages_;
+  JinjaMessage assistant_{"assistant", {}, {}};
+  std::vector<int32_t> transcript_;
+  int32_t last_stop_{};
+  bool replay_{};
 };
 
 [[nodiscard]] Result<int32_t> sample(std::span<const float> logits, std::optional<double> top_p, std::mt19937_64& rng);

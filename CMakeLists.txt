@@ -103,7 +103,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/startup_trace.cpp src/startup_trace_mermaid.cpp src/model_startup_capture.cpp
   src/dispatch_traffic.cpp src/dispatch_traffic_dense.cpp src/dispatch_traffic_attention.cpp src/dispatch_traffic_moe.cpp
   src/tokenizer.cpp src/tokenizer_pretokenize.cpp src/jinja_template.cpp src/jinja_template_time.cpp
-  src/jinja_template_request.cpp src/jinja_template_tokens.cpp src/inkling_chat_reply.cpp src/inkling_chat_template.cpp
+  src/jinja_template_request.cpp src/jinja_template_tokens.cpp src/jinja_template_input.cpp src/inkling_chat_reply.cpp src/inkling_chat_template.cpp
   src/non_moe_gpu.cpp src/kernel_alias.cpp src/q8_codec.cpp src/block_reference.cpp
   src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp
   src/model_runner.cpp src/model_weights.cpp src/model_gpu.cpp src/model_gpu_block.cpp
@@ -450,6 +450,7 @@ target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp s
   src/boundary_route_test.cpp src/boundary_loop_test.cpp src/depth_loop_test.cpp
   src/non_moe_test.cpp src/non_moe_gpu_test.cpp src/q8_codec_test.cpp src/block_reference_test.cpp
   src/model_runner_test.cpp src/model_runner_test_fixture.cpp src/model_moe_test.cpp src/model_cli_test.cpp
+  src/inkling_chat_test_fixture.cpp src/jinja_template_regression_test.cpp
   src/model_ngram_test.cpp src/model_sampling_test.cpp src/model_chat_test.cpp
   src/model_sampler_test.cpp src/model_hotspots_test.cpp src/safetensors_test.cpp
   src/mtp_model_test.cpp src/mtp_reference_test.cpp src/mtp_gpu_test.cpp
@@ -674,6 +675,7 @@ foreach(model IN LISTS jinja_reference_models)
   add_test(NAME jinja_reference_${model} COMMAND jinja_template_reference_test
     "${CMAKE_CURRENT_BINARY_DIR}/${model}" "${jinja_reference_dir}/reference.json")
 endforeach()
+add_test(NAME jinja_cargo_artifact COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CargoArtifactTest.cmake")
 add_test(NAME jinja_assistant_masks_cli COMMAND "${CMAKE_COMMAND}"
   "-Dzero=$<TARGET_FILE:zero>" "-Dmodel=${CMAKE_CURRENT_BINARY_DIR}/inkling-tokenizer.fixture"
   "-Dreference=${jinja_reference_dir}/assistant-masks.json" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JinjaMaskTest.cmake")
