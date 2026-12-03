@@ -164,13 +164,9 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
       ZERO_ASSIGN(packed_input, kernel_buffer(ctx,(gathered_ ? gathered_rows : batch)*s.hidden*3*sizeof(uint16_t)));
       workspace_->input = std::move(packed_input);
       const size_t packed_bytes = (gathered_ ? gathered_rows : routes)*s.intermediate*3*sizeof(uint16_t);
-      if (fused_packing_) {
-        ZERO_ASSIGN(combined,kernel_buffer(ctx,size_t(routes)*s.intermediate*sizeof(float)+packed_bytes));
-        workspace_->gate_output = std::move(combined);
-      } else {
-        ZERO_ASSIGN(packed_handoff,kernel_buffer(ctx,packed_bytes));
-        workspace_->handoff = std::move(packed_handoff);
-      }
+      ZERO_ASSIGN(packed_handoff,kernel_buffer(ctx,packed_bytes));
+      auto& destination=fused_packing_ ? workspace_->gate_output : workspace_->handoff;
+      destination=std::move(packed_handoff);
     }
     ZERO_ASSIGN(invalid_input, kernel_buffer(ctx,(fused_packing_ ? 3u*routes : gathered_ ? routes : batch)*sizeof(uint32_t)));
     invalid_input_ = std::move(invalid_input);
@@ -433,9 +429,9 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
             gate_up_.expert_bytes * routes, xmx ? &gate_fallback : nullptr,0,
             {.moe_top_k=s.top,.moe_experts=s.experts}));
 
-  // KernelBatch's compute dependency publishes SituHandoff and its packed tail
-  // after all Gate producers. Down lanes acquire both data and route flags at
-  // this dispatch boundary; no cross-workgroup spin or SLM staging is involved.
+  // In packed prefill, Gate publishes the three SwiGLU planes in binding 6
+  // and the per-route repair flags. KernelBatch's compute-write to compute-read
+  // barrier makes both visible to Down after all three Gate dispatches finish.
   if (xmx) {
     const auto& down_flags = fused ? scratch.invalid_input_ : scratch.invalid_handoff_;
     const auto& down_parts = fused ? scratch.workspace_->gate_output : scratch.workspace_->handoff;

@@ -4,6 +4,7 @@
 #include "test_support.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -46,9 +47,9 @@ void check_prefill_weights(VkDeviceContext& ctx) {
   }
   auto weights=test_value(kernel_buffer(ctx,raw.size()));
   pack_xmx_nvfp4(raw,weights.data<uint8_t>(),width,1,1,false);
-  std::vector<uint16_t> handoff(width*width*5);
+  std::vector<uint16_t> handoff(width*width*3);
   for (uint32_t k=0; k<width; ++k)
-    handoff[2*width*width+k*width+k]=0x3c00;
+    handoff[k*width+k]=0x3c00;
   auto input=test_value(kernel_upload<uint16_t>(ctx,handoff));
   auto output=test_value(kernel_upload<float>(ctx,std::vector<float>(width*width,1234.f)));
   auto routes=test_value(kernel_upload<ModelMoeRoute>(ctx,std::vector<ModelMoeRoute>(width,{0,1.f})));
@@ -77,11 +78,26 @@ void check_prefill_weights(VkDeviceContext& ctx) {
   }
 }
 
+float unpack_handoff(const uint16_t* components,size_t plane,size_t index) {
+  const uint32_t high=components[index], mid=components[plane+index], low=components[2*plane+index];
+  if (high<32u && (mid&0xe000u)==0x4000u)
+    return std::bit_cast<float>((high<<27u)|((mid&0x1fffu)<<14u)|low);
+  const auto half=[](uint32_t bits) {
+    const auto exponent=(bits>>10u)&31u,mantissa=bits&1023u;
+    const auto x=exponent ? std::ldexp(1.0+double(mantissa)/1024.0,int(exponent)-15)
+                          : std::ldexp(double(mantissa),-24);
+    return bits&0x8000u ? -x : x;
+  };
+  if ((mid&0x7fffu)==0u && (low&0x7fffu)==0u) return float(half(high));
+  return float(half(high)+std::ldexp(half(mid),-12)+std::ldexp(half(low),-24));
+}
+
 void check(VkDeviceContext& ctx, bool q8) {
   auto gate=projection(ctx,q8,true), down=projection(ctx,q8,false);
   auto input=test_value(kernel_buffer(ctx,capacity*h*4));
   auto packed_input=test_value(kernel_upload<uint32_t>(ctx,std::vector<uint32_t>(3*capacity*h/2,0u)));
-  auto original=test_value(kernel_buffer(ctx,packed_bytes)), fused=test_value(kernel_buffer(ctx,packed_bytes));
+  auto original=test_value(kernel_buffer(ctx,packed_bytes));
+  auto fused=test_value(kernel_buffer(ctx,3*raw_words*sizeof(uint16_t)));
   auto old_down=test_value(kernel_buffer(ctx,capacity*h*4)), new_down=test_value(kernel_buffer(ctx,capacity*h*4));
   auto routes=test_value(kernel_buffer(ctx,capacity*sizeof(ModelMoeRoute)));
   auto state=test_value(kernel_upload<uint32_t>(ctx,std::vector<uint32_t>(3*capacity,0u)));
@@ -123,10 +139,17 @@ void check(VkDeviceContext& ctx, bool q8) {
     test_ok(batch.add("inline down",prefix+(q8 ? "_down_q8_pack" : "_down_pack"),xmx,{h/64,1,1},
         {{1,down},{5,new_down,true},{6,fused},{7,jobs},{9,routes},{10,down_flags},{11,scales}}));
     for (uint32_t replay : {0u,1u}) {
+      // Tiny SwiGLU bounds keep nonzero inputs in tanh's saturated range
+      // while producing finite FP32 outputs below all three FP16 planes.
+      params.data<float>()[0]=replay ? std::ldexp(1.f,-33) : 4.f;
+      params.data<float>()[1]=replay ? std::ldexp(1.f,-33) : 25.f;
       input.data<float>()[1]=float(replay+1u)/7.f;
       test_ok(batch.run());
-      test_require(std::memcmp(original.mapped(),fused.mapped(),count*intermediate*4)==0,
-          "inline Gate/Up fallback changed SIMD16 arithmetic");
+      for (uint32_t index=0; index<count*intermediate; ++index)
+        test_require(std::bit_cast<uint32_t>(unpack_handoff(fused.data<uint16_t>(),raw_words,index))==
+            std::bit_cast<uint32_t>(original.data<float>()[index]),"packed handoff lost FP32 Gate/Up value");
+      if (replay)
+        test_require(state.data<uint32_t>()[capacity]!=0,"tiny Gate values did not trigger Down repair");
       test_require(std::memcmp(old_down.mapped(),new_down.mapped(),count*h*4)==0,
           "inline Down fallback changed SIMD16 arithmetic");
     }
