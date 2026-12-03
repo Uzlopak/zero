@@ -48,9 +48,9 @@ Result<std::array<const Buffer*,2>> ModelGpu::attention_boundary(std::span<const
   storage_.push_back(std::move(uploaded_buffer_1));
   // Five fields map through src/specialization_ids.hpp in vk_pipeline.cpp:
   // batch, width, taps, sources, and bits 0=weighted RMS / 1=input residual.
-  // The direct-source prefill path wins at three or more sources. Retain the
-  // staged source/query path for small banks, including the two-source case.
-  ZERO_CHECK(batch_.add("attention_boundary",m_>=INKLING_EXPERT_PREFILL_BATCH && sources>=3?
+  // Small batches stage reused source rows. Wide batches read them directly
+  // so more token workgroups fit concurrently in SLM.
+  ZERO_CHECK(batch_.add("attention_boundary",m_>=INKLING_EXPERT_PREFILL_BATCH?
       "fused_attention_boundary_prefill":"fused_attention_boundary",
       {m_,c_.hidden,c_.taps,sources,(norm ? 1u : 0u)|(add_residual ? 2u : 0u)},{m_,1,1},
       {{0,*source[0]},{1,*source[1]},{2,*source[2]},{3,*source[3]},{4,*source[4]},

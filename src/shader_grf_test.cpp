@@ -1,5 +1,6 @@
 #include "test_support.hpp"
 #include "vk_pipeline.hpp"
+#include "vk_subgroup.hpp"
 #include "specialization_ids.hpp"
 #include <iostream>
 
@@ -13,7 +14,7 @@ int main() {
     std::cout << shader << " M=" << spec.batch_m << " OP=" << spec.weight_format
               << " SIMD=" << d.subgroup_size << " GRF=" << d.registers
               << " spills=" << d.spills << " fills=" << d.fills << " SLM=" << d.slm_bytes << std::endl;
-    test_require(d.register_spill_stats && d.subgroup_size == 16 && d.registers &&
+    test_require(d.register_spill_stats && d.subgroup_size == kernel_subgroup_size(shader,spec.weight_format) && d.registers &&
                  d.registers <= limit && !d.spills && !d.fills,
                  std::string(shader) + " exceeds the reduced live-GRF budget or spills/fills");
     test_require(d.workgroup_memory_stats && d.slm_bytes <= slm,
@@ -22,7 +23,7 @@ int main() {
   // Production widths, both loop branches and every supported graph capacity.
   // These are compiler-resource checks; functional tests independently check results.
   for (uint32_t m : {1u,4u,8u,64u,128u,256u,512u,768u,1024u}) {
-    check("fused_qkv_post", {m,128,24,8,16,false,14}, m == 1 ? 55 : 45, m == 1 ? 608 : 32);
+    check("fused_qkv_post", {m,128,24,8,16,false,14}, m == 1 ? 55 : 45, 64);
     check("fused_loop_norm", {m,2304,64,1,0,false,14}, 34, 9248);
     check("fused_loop_norm", {m,2304,64,1,1,false,14}, 34, 9248);
     check("dense_proj", {m,13824,2304,1,8,false,8}, 41, 0);

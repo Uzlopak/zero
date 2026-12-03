@@ -17,6 +17,9 @@ bool run_vk_subgroup_tests() {
       "ported prefill projection must request SIMD8");
   test_require(kernel_subgroup_size("fused_attention_proj",0)==16 &&
       kernel_subgroup_size("fused_attention_proj")==16,"legacy projection width changed");
+  for (auto module : {"fused_attention_boundary","fused_attention_boundary_prefill","fused_qkv_post",
+                      "embedding_norm","inkling_sample"})
+    test_require(kernel_subgroup_size(module)==8,std::string(module)+" must use physical SIMD8");
   for (auto rows : {"2", "4", "8"}) for (auto projection : {"gate", "down"})
     for (auto format : {"_pack", "_q8_pack"})
       test_require(kernel_subgroup_size("inkling_moe_prefill"+std::string(rows)+"_"+projection+format)==8,
@@ -34,14 +37,14 @@ bool run_vk_subgroup_tests() {
       "grouped QKV diagnostic must use physical SIMD8");
   for (auto module : {"loop_down", "loop_down_grouped", "loop_down_qkv"})
     test_require(kernel_subgroup_size(module)==8,"loop down path must use physical SIMD8");
-  for (auto module : {"dense_prefill_simd", "dense_prefill_fallback", "loop_gate", "unknown.spv", "moe_gate_up"})
+  for (auto module : {"unknown.spv", "moe_gate_up"})
     test_require(kernel_subgroup_size(module)==16,"unported shader lost its width contract");
   for (uint32_t mode : {2u,3u,4u,6u,7u,10u,11u})
     test_require(kernel_subgroup_size("block_ops",mode)==8,"elementwise mode requires SIMD8");
   for (uint32_t mode : {0u,1u,5u,8u,9u})
-    test_require(kernel_subgroup_size("block_ops",mode)==16,"normalization reduction order changed");
+    test_require(kernel_subgroup_size("block_ops",mode)==8,"block normalization must use SIMD8");
   for (uint32_t mode : {0u,1u,2u,3u,4u,5u,6u})
-    test_require(kernel_subgroup_size("mtp_ops",mode)==(mode<4 ? 16u : 8u),"DSpark mode width mismatch");
+    test_require(kernel_subgroup_size("mtp_ops",mode)==8u,"DSpark mode width mismatch");
   auto caps=supported;
   // A default of 32 does not imply that an explicit size 16 is supported.
   caps.min_size=32;

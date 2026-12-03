@@ -975,6 +975,15 @@ bool run_model_runner_tests() {
   test_require(handoffs.size()==1 && partials.size()==1,
                "expert-prefill graph must share FP32 intermediates across layers");
   const auto& recorded = (*test_value(expert_prefill.recorded_graph()));
+  for (const auto* graph : {static_cast<const DispatchGraph*>(prompt_graph),&recorded}) for (const auto& d : graph->dispatches) {
+    if (d.name!="qkv_post") continue;
+    for (auto [input,output] : {std::pair{0u,6u},std::pair{3u,9u}}) {
+      auto a=std::ranges::find(d.buffers,input,&DispatchBufferUse::binding);
+      auto b=std::ranges::find(d.buffers,output,&DispatchBufferUse::binding);
+      test_require(a!=d.buffers.end() && b!=d.buffers.end() && a->buffer==b->buffer && b->writes,
+                   "Q and relative activations must be clipped in their consumed projection buffers");
+    }
+  }
   handoffs.clear();
   for (const auto& d : recorded.dispatches) {
     if (d.name != "moe_gate_up") continue;

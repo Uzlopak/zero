@@ -118,7 +118,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t width, uint32_t s
   const auto label = "fused boundary M="+std::to_string(m)+" W="+std::to_string(width)+
       " S="+std::to_string(sources)+" residual="+std::to_string(add_residual)+" RMS="+std::to_string(weighted)+
       " adversarial="+std::to_string(adversarial);
-  test_ok(candidate.add(label,m>=64 && sources>=3?"fused_attention_boundary_prefill":"fused_attention_boundary",{m,width,ntaps,sources,(weighted ? 1u : 0u)|(add_residual ? 2u : 0u)},
+  test_ok(candidate.add(label,m>=INKLING_EXPERT_PREFILL_BATCH?"fused_attention_boundary_prefill":"fused_attention_boundary",{m,width,ntaps,sources,(weighted ? 1u : 0u)|(add_residual ? 2u : 0u)},
       {m,1,1},{{0,*source[0]},{1,*source[1]},{2,*source[2]},{3,*source[3]},{4,*source[4]},
        {5,queries},{6,norm},{7,actual,true},{8,params},{10,step},{11,projected},{12,weights},
        {13,state,true},{14,actual_residual,true},{15,input}}));

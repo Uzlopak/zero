@@ -108,7 +108,8 @@ class ModelGpu {
   [[nodiscard]] Result<std::array<const Buffer*,4>> qkv_post(const Buffer& q, const Buffer& k, const Buffer& v,
                                      const Buffer& relative, ModelMatrix k_taps, ModelMatrix v_taps,
                                      ModelMatrix q_clip, ModelMatrix relative_clip, ModelState&,
-                                     uint32_t physical, const Buffer* k_dynamic, const Buffer* v_dynamic);
+                                     uint32_t physical, const Buffer* k_dynamic, const Buffer* v_dynamic,
+                                     bool consume_q_and_relative=false);
   [[nodiscard]] Result<const Buffer*> convolve(const Buffer&, const Buffer&, Buffer& state,
                           uint32_t channels, uint32_t heads = 0, const Buffer* dynamic = nullptr);
   [[nodiscard]] Result<const Buffer*> attention(const Buffer& q, const Buffer& k, const Buffer& v,

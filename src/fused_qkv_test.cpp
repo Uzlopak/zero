@@ -117,13 +117,13 @@ void scenario(VkDeviceContext& ctx, uint32_t m, uint32_t active, bool dynamic, u
   test_require(dispatches.size()==1,"QKV post must use one dispatch");
   const auto& dispatch=dispatches.front();
   test_require(dispatch.shader==(decode?"fused_qkv_post_decode":"fused_qkv_post") &&
-      dispatch.requested_subgroup==(decode?8u:16u),"unexpected QKV post dispatch or requested subgroup");
+      dispatch.requested_subgroup==8 && dispatch.grid[1]==m,"unexpected QKV post dispatch or requested subgroup");
   if (decode) {
     test_require(dispatch.grid[0]==heads+2*a.kv_heads+(heads+7)/8 && dispatch.specialization[4]==frames &&
         stats.workgroup_memory_stats && stats.slm_bytes<=64 && stats.registers<=32,
         "decode QKV head grid, ring modulus or resources changed");
   }
-  if (!stats.register_spill_stats || stats.subgroup_size!=(decode?8u:16u) || stats.registers>64 ||
+  if (!stats.register_spill_stats || stats.subgroup_size!=8u || stats.registers>64 ||
       !stats.registers || stats.spills || stats.fills)
     test_require(false, "fused QKV exceeded its SIMD or register budget");
   std::cout << "fused QKV M=" << m << " dim=" << dim << " dynamic=" << dynamic

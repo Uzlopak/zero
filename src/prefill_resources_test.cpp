@@ -22,8 +22,8 @@ int main() {
   for(uint32_t m:{64u,256u}) {
     check("fused_depth_prefill",{m,2304,1,5,256,true,16},38,9468,16,128);
     check("fused_depth_pair_prefill",{m,2304,4,2,1,true,16},36,176,16,128);
-    check("fused_attention_boundary_prefill",{m,2304,4,5,3,true,16},41,18700,16,256);
-    check("fused_attention_boundary",{m,2304,4,2,3,true,16},41,27768,16,1024);
+    check("fused_attention_boundary_prefill",{m,2304,4,5,3,true,16},24,9680,8,INKLING_PREFILL_BOUNDARY_LOCAL_SIZE);
+    check("fused_attention_boundary_prefill",{m,2304,4,2,3,true,16},24,9680,8,INKLING_PREFILL_BOUNDARY_LOCAL_SIZE);
     check("fused_attention_proj_xmx",{m,2304,3072,1024,17070344,true,16},64,0);
     check("dense_prefill_xmx",{m,3072,2304,1,8,true,16},58,0);
     check("shortconv_gqa_expert_prefill",{m,128,24,8,13,true,16},62,2656,16,128);

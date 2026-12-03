@@ -212,6 +212,9 @@ if(GLSLC)
     elseif(kernel STREQUAL "inkling_route_top8" OR kernel MATCHES "^inkling_moe_" OR kernel STREQUAL "fused_moe_route" OR kernel STREQUAL "fused_moe_route_parallel")
       list(APPEND kernel_includes shaders/inkling_moe.glsl shaders/q8_dequant.glsl)
     endif()
+    if(kernel MATCHES "^(block_ops|embedding_norm|mtp_ops|fused_depth|fused_loop_norm|fused_attention_boundary)$")
+      list(APPEND kernel_includes shaders/rms_sum128.glsl)
+    endif()
     if(kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_boundary" OR kernel STREQUAL "fused_depth_pair")
       list(APPEND kernel_includes shaders/fused_source_rms.glsl)
     endif()
@@ -250,7 +253,7 @@ if(GLSLC)
       COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_PREFILL_RESOURCES
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${kernel}.comp -o ${prefill_output}
-      DEPENDS shaders/${kernel}.comp shaders/fused_source_rms.glsl
+      DEPENDS shaders/${kernel}.comp shaders/fused_source_rms.glsl shaders/rms_sum128.glsl
         shaders/q8_dequant.glsl src/specialization_ids.hpp)
     list(APPEND non_moe_shader_outputs ${prefill_output})
   endforeach()

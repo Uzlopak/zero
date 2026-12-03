@@ -50,8 +50,8 @@ layout(std430, binding = 5) readonly buffer RowArgmax { int row_argmax[]; };
 
 shared float bins[MODE == HISTOGRAM ? 128u * BINS : 1u];
 shared float bin_total[BINS];
-shared float group_inside[8];
-shared uint group_ties[8];
+shared float group_inside[16];
+shared uint group_ties[16];
 shared uint distances[MODE == PICK ? CHUNK : 1u];
 
 uint distance_bits(uint id) {
@@ -147,9 +147,9 @@ void kept_mass() {
     if (lane != 0u) return;
     inside = 0.0;
     ties = 0u;
-    for (uint s = 0u; s < gl_NumSubgroups; ++s) {
-        inside += group_inside[s];
-        ties += group_ties[s];
+    for (uint s = 0u; s < gl_NumSubgroups; s+=2u) {
+        inside += group_inside[s]+group_inside[s+1u];
+        ties += group_ties[s]+group_ties[s+1u];
     }
     partial[2u * group] = inside;
     partial[2u * group + 1u] = uintBitsToFloat(ties);

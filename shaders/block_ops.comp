@@ -22,9 +22,10 @@ layout(std430, binding = 6) readonly buffer DepthInput4 { float depth_input4[]; 
 layout(std430, binding = 10) readonly buffer Step { uvec4 step; uvec4 ids[INKLING_STEP_QUADS]; vec4 tau[INKLING_STEP_QUADS]; };
 
 // Normalization and depth mixing are mutually exclusive specializations.
-shared float shared_values[OP == 4u ? 64u : 8u];
-#define partial shared_values
+shared float shared_values[OP == 4u ? 64u : 16u];
+#define rms_partial shared_values
 #define depth_weight shared_values
+#include "rms_sum128.glsl"
 
 float row_value(uint row, uint column) {
     if (OP == 8u) {
@@ -53,11 +54,7 @@ void normalize(uint row, uint lane) {
         const float v = row_value(row, i);
         sum = fma(v, v, sum);
     }
-    sum = subgroupAdd(sum);
-    if (gl_SubgroupInvocationID == 0u) partial[gl_SubgroupID] = sum;
-    barrier();
-    float total = 0.0;
-    for (uint i = 0u; i < 8u; ++i) total += partial[i];
+    float total = rms_sum128(sum);
     float scale;
     if (OP == 1u || OP == 9u) {
         float position_scale = p[2];

@@ -10,13 +10,9 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
   if (module.ends_with(".spv")) module.remove_suffix(4);
   if (module=="fused_attention_proj" && operation!=UINT32_MAX &&
       (operation&INKLING_ATTENTION_SIMD8)) return 8;
-  // These block/DSpark modes have no cross-lane floating-point reduction.
-  if (module=="block_ops")
-    return operation==2 || operation==3 || operation==4 || operation==6 ||
-        operation==7 || operation==10 || operation==11 ? 8 : kLegacySubgroupSize;
-  if (module=="mtp_ops")
-    return operation>=4 && operation<=6 ? 8 : kLegacySubgroupSize;
   constexpr std::string_view narrow[] = {
+      "block_ops","embedding_norm","mtp_ops","inkling_sample",
+      "fused_qkv_post","fused_attention_boundary","fused_attention_boundary_prefill",
       "embedding_norm_bf16", "lm_head_bf16", "lm_head_q8_decode",
       "loop_gate_decode", "fused_attention_proj_decode", "fused_attention_proj_sliding_decode", "fused_qkv_post_decode", "attention_input_pack", "fused_attention_proj_xmx",
       "dense_input_pack", "dense_prefill_xmx",

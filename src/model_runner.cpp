@@ -347,7 +347,7 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
   ZERO_ASSIGN(r_clip,matrix("attn_rel_clip",config.relative,a.heads));
   ZERO_ASSIGN(k_taps,matrix("attn_k_conv",config.taps,kv));
   ZERO_ASSIGN(v_taps,matrix("attn_v_conv",config.taps,kv));
-  ZERO_ASSIGN(post,gpu.qkv_post(*q0,*k0,*v0,*r,k_taps,v_taps,q_clip,r_clip,state,p,k_dynamic,v_dynamic));
+  ZERO_ASSIGN(post,gpu.qkv_post(*q0,*k0,*v0,*r,k_taps,v_taps,q_clip,r_clip,state,p,k_dynamic,v_dynamic,true));
   ZERO_ASSIGN(bias,matrix("attn_rel_bias",config.relative,a.sliding?config.window:config.extent));
   ZERO_ASSIGN(gated,gpu.attention(*post[0],*post[1],*post[2],*post[3],*bias.payload,*sink,state,p,gate));
   attention_phase.finish();

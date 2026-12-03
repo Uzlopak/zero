@@ -42,7 +42,7 @@ layout(std430, binding = 11) readonly buffer MarkovContext { uint16_t f_rows[]; 
 layout(std430, binding = 10) readonly buffer Params { uint past, count, f_row, anchor; } params;
 
 shared float values[MODE == SWIGLU || MODE == SPLIT ? 1u : H];
-shared float subgroup_squares[8];
+#include "rms_sum128.glsl"
 
 // Nearest BF16 value, ties to even, computed on the bits: compilers fold a
 // conversion round trip, which would empty the low plane.
@@ -80,10 +80,7 @@ void normalize_row() {
         values[i] = v;
         squares += v * v;
     }
-    subgroup_squares[gl_SubgroupID] = subgroupAdd(squares);
-    barrier();
-    float total = 0.0;
-    [[dont_unroll]] for (uint s = 0u; s < gl_NumSubgroups; ++s) total += subgroup_squares[s];
+    float total = rms_sum128(squares);
     float inverse = inversesqrt(total / float(H) + weight[H]);
     [[dont_unroll]] for (uint i = lane; i < H; i += gl_WorkGroupSize.x) {
         float v = values[i] * inverse * weight[i];
