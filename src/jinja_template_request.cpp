@@ -134,7 +134,7 @@ Status validate_jinja_arguments(simdjson::dom::element arguments) {
 }
 
 Result<ChatRequest> JinjaTemplate::encode_request(const Tokenizer& tokenizer, std::string_view json,
-    const Result<JinjaTemplate>* tool_template) const {
+    Result<const JinjaTemplate*> selected, const Result<JinjaTemplate>* tool_template) {
   simdjson::dom::parser parser;
   Element root;
   if (const auto err = parser.parse(json.data(), json.size()).get(root))
@@ -152,13 +152,13 @@ Result<ChatRequest> JinjaTemplate::encode_request(const Tokenizer& tokenizer, st
   }
   Element reserved;
   if (!root["__zero_generation"].get(reserved)) return failure("reserved Jinja helper name");
-  const auto* env = env_.get();
   Element list;
   if (tool_template && !root["tools"].get(list) && !list.is_null()) {
     if (!*tool_template) return std::unexpected(tool_template->error());
-    env = (**tool_template).env_.get();
+    selected = &**tool_template;
   }
-  ZERO_CHECK(render_jinja_input(env, tokenizer, nodes, request));
+  if (!selected) return std::unexpected(selected.error());
+  ZERO_CHECK(render_jinja_input((*selected)->env_.get(), tokenizer, nodes, request));
   return request;
 }
 }

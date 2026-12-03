@@ -34,7 +34,8 @@ class InklingChat {
   [[nodiscard]] Result<std::vector<int32_t>> begin_answer(std::string_view user_text);
   [[nodiscard]] Result<ChatRequest> request(std::string_view json) const;
   [[nodiscard]] Result<ChatRequest> apply_template(std::string_view json) const {
-    return format_.encode_request(tokenizer_, json, tool_format_ ? &*tool_format_ : nullptr);
+    auto fallback = format_.transform([](const JinjaTemplate& t) { return &t; });
+    return JinjaTemplate::encode_request(tokenizer_, json, std::move(fallback), tool_format_ ? &*tool_format_ : nullptr);
   }
   [[nodiscard]] Result<std::string> reply(const ChatRequest& request, std::span<const int32_t> ids) const;
   // Return the suffix after the cached transcript, or the full prompt if the
@@ -51,11 +52,11 @@ class InklingChat {
   [[nodiscard]] Result<std::string> finish();
 
  private:
-  InklingChat(const Tokenizer& tokenizer, JinjaTemplate format)
+  InklingChat(const Tokenizer& tokenizer, Result<JinjaTemplate> format)
       : tokenizer_(tokenizer), format_(std::move(format)) {}
   enum class Content { outside, model_header, text, thinking };
   const Tokenizer& tokenizer_;
-  JinjaTemplate format_;
+  Result<JinjaTemplate> format_;
   std::optional<Result<JinjaTemplate>> tool_format_;
   int32_t model_{}, text_{}, end_{}, stop_{};
   Content content_ = Content::outside;

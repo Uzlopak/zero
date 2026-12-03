@@ -107,10 +107,41 @@ void test_rejected_followup() {
         info.str().contains("context"), "an interactive session accepts a correction after a recoverable render or capacity error");
 }
 
+void test_provenance_branches() {
+  const auto file = fixture();
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  auto compile = [&](std::string_view s) {
+    return test_value(JinjaTemplate::compile(s, {}, tokenizer.named_special_tokens()));
+  };
+  const auto request = R"({"messages":[{"role":"user","content":"[MASK]"}],"return_assistant_tokens_mask":true})";
+  auto generation = compile("{% set v %}{% generation %}X{% endgeneration %}{% endset %}"
+                            "{% if v=='X' %}{{v}}{% else %}X{% endif %}");
+  test_require(test_value(generation.encode_request(tokenizer, request)).assistant_masks == std::vector<uint8_t>{1},
+               "observe the branch selected by the original generated value");
+  auto conditional = compile("{{ mask_token if messages[0].content==mask_token else messages[0].content }}");
+  test_require(test_value(conditional.encode_request(tokenizer, request)).tokens == Ids{invoke + 1},
+               "a conditional returning the global still emits the configured special ID");
+  auto tail = compile("[{{messages[0].content}}");
+  test_require(test_value(tail.encode(tokenizer, "MASK]", {}, true, 0)) == test_value(tokenizer.encode("[MASK]")),
+               "user text completing a template prefix is literal");
+  auto upper = compile("{{messages[0].content|upper}}");
+  test_require(test_value(upper.encode(tokenizer, "[mask]", {}, true, 0)) == test_value(tokenizer.encode("[MASK]")),
+               "case conversion of user text retains its literal origin");
+  auto binary = compile("ZJINJA_0_!{{messages[0].content}}");
+  test_require(test_value(binary.encode(tokenizer, "\xff", {}, true, 0)) == test_value(tokenizer.encode("ZJINJA_0_!\xff")),
+               "template literals cannot collide with the placeholder for a malformed byte");
+  const auto named = fixture(true, inkling_template, "inkling2_loop", {"tool_use"}, std::string(inkling_template) + "TOOLS");
+  const auto nt = test_value(Tokenizer::create(named));
+  auto chat = test_value(InklingChat::create(named, nt));
+  const auto tools = test_value(chat.apply_template(R"({"messages":[{"role":"user","content":"x"}],"tools":[]})"));
+  test_require(test_value(nt.decode(tools.tokens)).ends_with("TOOLS"), "select tool_use from a named list without a default");
+}
+
 }
 
 void test_jinja_regressions() {
   test_rendering();
   test_rejected_followup();
+  test_provenance_branches();
 }
 }

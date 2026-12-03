@@ -14,6 +14,7 @@ add_custom_command(OUTPUT "${jinja_archive}"
   DEPENDS cmake/BuildJinja.cmake cmake/CargoArtifact.cmake "${jinja_crate}/Cargo.toml" "${jinja_crate}/Cargo.lock"
     "${jinja_crate}/src/lib.rs" "${jinja_crate}/src/template.rs" "${jinja_crate}/src/tojson.rs"
     "${jinja_crate}/src/request.rs" "${jinja_crate}/src/generation.rs"
+    "${jinja_crate}/src/branch_expr.rs" "${jinja_crate}/src/branches.rs"
   COMMENT "Building the static MiniJinja chat renderer" VERBATIM)
 add_custom_target(jinja_template_archive DEPENDS "${jinja_archive}")
 add_library(zero_jinja STATIC IMPORTED)

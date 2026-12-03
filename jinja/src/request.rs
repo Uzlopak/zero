@@ -47,8 +47,12 @@ pub unsafe extern "C" fn zero_jinja_render_request(
     nodes: *const Node,
     count: usize,
     masked: bool,
+    replay: bool,
+    path: *const u64,
+    path_len: usize,
     sink: Sink,
     span_sink: extern "C" fn(*mut c_void, usize, usize),
+    path_sink: extern "C" fn(*mut c_void, *const u64, usize),
     output: *mut c_void,
 ) -> u8 {
     use minijinja::{Error, ErrorKind, value::merge_maps};
@@ -75,12 +79,14 @@ pub unsafe extern "C" fn zero_jinja_render_request(
             messages.push(normalized);
         }
         let context = merge_maps([defaults, request, context! { messages => messages }]);
-        generation::render(env, context, masked)
+        let expected = replay.then(|| if path_len == 0 { &[][..] } else { slice::from_raw_parts(path, path_len) });
+        generation::render(env, context, masked, expected)
     }));
     match result {
         Ok(Ok(render)) => {
             report(sink, output, &render.text);
             for (start, end) in render.spans { span_sink(output, start, end); }
+            if !render.decisions.is_empty() { path_sink(output, render.decisions.as_ptr(), render.decisions.len()); }
             0
         }
         Ok(Err(err)) => {

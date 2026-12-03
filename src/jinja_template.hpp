@@ -27,8 +27,11 @@ class JinjaTemplate {
   [[nodiscard]] Result<std::vector<int32_t>> encode(const Tokenizer& tokenizer,
       std::string_view user, std::optional<std::string_view> system, bool first, double effort) const;
   [[nodiscard]] Result<std::vector<int32_t>> encode_messages(const Tokenizer&, std::span<const JinjaMessage>, double effort) const;
-  [[nodiscard]] Result<ChatRequest> encode_request(const Tokenizer& tokenizer, std::string_view json,
-      const Result<JinjaTemplate>* tool_template = nullptr) const;
+  [[nodiscard]] Result<ChatRequest> encode_request(const Tokenizer& tokenizer, std::string_view json) const {
+    return encode_request(tokenizer, json, this, nullptr);
+  }
+  [[nodiscard]] static Result<ChatRequest> encode_request(const Tokenizer&, std::string_view json,
+      Result<const JinjaTemplate*> default_template, const Result<JinjaTemplate>* tool_template);
  private:
   explicit JinjaTemplate(JinjaEnvironment* env) : env_(env) {}
   std::unique_ptr<JinjaEnvironment, FreeJinjaEnvironment> env_;

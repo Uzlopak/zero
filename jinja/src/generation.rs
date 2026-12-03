@@ -12,26 +12,27 @@ pub fn body(state: &State, kwargs: Kwargs) -> Result<Value, Error> {
 pub struct Rendered {
     pub text: String,
     pub spans: Vec<(usize, usize)>,
+    pub decisions: Vec<u64>,
 }
 
-pub fn render(env: &Environment, context: Value, masked: bool) -> Result<Rendered, Error> {
+pub fn render(env: &Environment, context: Value, masked: bool, path: Option<&[u64]>) -> Result<Rendered, Error> {
+    let (text, decisions) = crate::branches::render(env, context.clone(), path)?;
     if !masked {
-        return Ok(Rendered { text: env.get_template("chat")?.render(context)?, spans: Vec::new() });
+        return Ok(Rendered { text, spans: Vec::new(), decisions });
     }
 
-    let text = env.get_template("chat")?.render(context.clone())?;
     // Observe only boundaries surviving in the final output. Identical text in a
     // different macro or a discarded capture cannot establish provenance.
-    if let Ok(located) = locate_buffered(env, context.clone()) {
-        if located.text == text { return Ok(located); }
+    if let Ok(mut located) = locate_buffered(env, context.clone(), &decisions) {
+        if located.text == text { located.decisions = decisions; return Ok(located); }
     }
-    locate_by_character(env, context, text)
+    locate_by_character(env, context, text, decisions)
 }
 
 // A template can use a macro result both as text and in a length calculation.
 // In that case inserted boundaries change its length. Replay with one private
 // character per original scalar and require every unmarked scalar to agree.
-fn locate_by_character(env: &Environment, context: Value, text: String) -> Result<Rendered, Error> {
+fn locate_by_character(env: &Environment, context: Value, text: String, decisions: Vec<u64>) -> Result<Rendered, Error> {
     let unaligned = || Error::new(ErrorKind::InvalidOperation,
         "cannot align emitted generation spans with the unmodified chat text");
     let marker = ('\u{e000}'..='\u{f8ff}').find(|c| !text.contains(*c)).ok_or_else(unaligned)?;
@@ -40,7 +41,7 @@ fn locate_by_character(env: &Environment, context: Value, text: String) -> Resul
         let value = body(state, kwargs)?;
         Ok(std::iter::repeat_n(marker, value.to_string().chars().count()).collect::<String>())
     });
-    let replay = tracked.get_template("chat")?.render(context)?;
+    let (replay, _) = crate::branches::render(&tracked, context, Some(&decisions))?;
     let mut actual = text.char_indices();
     let mut spans = Vec::new();
     let mut start = None;
@@ -55,10 +56,10 @@ fn locate_by_character(env: &Environment, context: Value, text: String) -> Resul
     }
     if actual.next().is_some() { return Err(unaligned()); }
     if let Some(from) = start { spans.push((from, text.len())); }
-    Ok(Rendered { text, spans })
+    Ok(Rendered { text, spans, decisions })
 }
 
-fn locate_buffered(env: &Environment, context: Value) -> Result<Rendered, Error> {
+fn locate_buffered(env: &Environment, context: Value, decisions: &[u64]) -> Result<Rendered, Error> {
     // A render-local delimiter follows output through macro captures and includes.
     // Request strings can contain arbitrary Unicode, including NUL and control-token text.
     let delimiter = format!("\0[{}]\0", RandomState::new().hash_one(0u8));
@@ -68,7 +69,7 @@ fn locate_buffered(env: &Environment, context: Value) -> Result<Rendered, Error>
         let value = body(state, kwargs)?;
         Ok(format!("{mark}+{value}{mark}-"))
     });
-    let output = tracked.get_template("chat")?.render(context)?;
+    let (output, _) = crate::branches::render(&tracked, context, Some(decisions))?;
     let mut text = String::with_capacity(output.len());
     let mut spans = Vec::new();
     let mut rest = output.as_str();
@@ -92,5 +93,5 @@ fn locate_buffered(env: &Environment, context: Value) -> Result<Rendered, Error>
         return Err(Error::new(ErrorKind::InvalidOperation, "unclosed generation boundary"));
     }
     text.push_str(rest);
-    Ok(Rendered { text, spans })
+    Ok(Rendered { text, spans, decisions: Vec::new() })
 }

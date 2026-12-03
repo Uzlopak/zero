@@ -6,7 +6,7 @@ use crate::tojson::tojson;
 
 pub type Chat = Environment<'static>;
 
-fn translate(source: &str) -> Result<String, Error> {
+fn translate(source: &str, name: &str) -> Result<String, Error> {
     // At inference a generation block emits its body. Replace only statement names
     // identified by the lexer, preserving whitespace controls, raw blocks and strings.
     let mut translated = String::new();
@@ -29,7 +29,7 @@ fn translate(source: &str) -> Result<String, Error> {
         after_start = matches!(token, Token::BlockStart);
     }
     translated.push_str(&source[offset..]);
-    Ok(translated)
+    crate::branch_expr::instrument(translated, name)
 }
 
 pub fn compile(source: &str, directory: &str) -> Result<Chat, Error> {
@@ -55,13 +55,14 @@ pub fn compile(source: &str, directory: &str) -> Result<Chat, Error> {
             }
             let source = std::fs::read_to_string(file).map_err(|e|
                 Error::new(ErrorKind::InvalidOperation, "cannot read template").with_source(e))?;
-            translate(&source).map(Some)
+            translate(&source, name).map(Some)
         });
     }
     env.set_auto_escape_callback(|_| minijinja::AutoEscape::None);
     env.set_trim_blocks(true);
     env.set_lstrip_blocks(true);
     env.set_fuel(Some(1_000_000));
+    env.add_filter("__zero_condition", crate::branches::condition);
     env.add_function("__zero_generation", crate::generation::body);
     env.add_function("strftime_now", crate::strftime_now);
     env.add_function(
@@ -85,7 +86,7 @@ pub fn compile(source: &str, directory: &str) -> Result<Chat, Error> {
         }
         minijinja::escape_formatter(out, state, value)
     });
-    env.add_template_owned("chat", translate(source)?)?;
+    env.add_template_owned("chat", translate(source, "chat")?)?;
     Ok(env)
 }
 

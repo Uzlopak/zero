@@ -89,10 +89,12 @@ Result<InklingChat> InklingChat::create(const GgufFile& file, const Tokenizer& t
   std::vector<int32_t> user_frame{user, text};
   user_frame.insert(user_frame.end(), probe_content.begin(), probe_content.end());
   user_frame.push_back(end);
-  ZERO_ASSIGN(format, select_template(file, tokenizer, user_frame, directory));
-  InklingChat chat(tokenizer, std::move(format));
   const auto tools = meta.find("tokenizer.chat_template.tool_use");
-  if (tools != meta.end() && tools->second.type == 8 && !tools->second.text.empty())
+  const bool has_tools = tools != meta.end() && tools->second.type == 8 && !tools->second.text.empty();
+  auto format = select_template(file, tokenizer, user_frame, directory);
+  if (!format && !has_tools) return std::unexpected(format.error());
+  InklingChat chat(tokenizer, std::move(format));
+  if (has_tools)
     chat.tool_format_.emplace(JinjaTemplate::compile(tools->second.text, directory, tokenizer.named_special_tokens()));
   chat.model_ = model;
   chat.text_ = text;

@@ -10,8 +10,9 @@ namespace zero {
 namespace {
 using Sink = void (*)(void*, const char*, size_t);
 extern "C" uint8_t zero_jinja_render_request(const JinjaEnvironment*, const JinjaNode*, size_t, bool,
-                                          Sink, void (*)(void*, size_t, size_t), void*);
-[[nodiscard]] Result<JinjaRender> render(const JinjaEnvironment* env, std::span<const JinjaNode> nodes, bool masked) {
+    bool, const uint64_t*, size_t, Sink, void (*)(void*, size_t, size_t), void (*)(void*, const uint64_t*, size_t), void*);
+[[nodiscard]] Result<JinjaRender> render(const JinjaEnvironment* env, std::span<const JinjaNode> nodes, bool masked,
+                                        const std::vector<uint64_t>* path = nullptr) {
   JinjaRender output;
   const auto receive = [](void* out, const char* text, size_t size) {
     static_cast<JinjaRender*>(out)->text.assign(text, size);
@@ -19,7 +20,11 @@ extern "C" uint8_t zero_jinja_render_request(const JinjaEnvironment*, const Jinj
   const auto span = [](void* out, size_t start, size_t end) {
     static_cast<JinjaRender*>(out)->spans.emplace_back(start, end);
   };
-  if (const auto code = zero_jinja_render_request(env, nodes.data(), nodes.size(), masked, receive, span, &output)) {
+  const auto choices = [](void* out, const uint64_t* values, size_t size) {
+    static_cast<JinjaRender*>(out)->decisions.assign(values, values + size);
+  };
+  if (const auto code = zero_jinja_render_request(env, nodes.data(), nodes.size(), masked, path != nullptr,
+          path ? path->data() : nullptr, path ? path->size() : 0, receive, span, choices, &output)) {
     const bool rejected = code == 2;
     return failure("GGUF chat template: " + output.text, rejected ? ErrorCode::invalid_argument : ErrorCode::validation);
   }
@@ -44,8 +49,7 @@ struct Markers {
     node.size = owned.size();
   }
 };
-std::string prefix(std::span<const JinjaNode> nodes, std::string_view output) {
-  std::string name = "ZJINJA_";
+std::string prefix(std::span<const JinjaNode> nodes, std::string_view output, std::string name) {
   while (output.contains(name) || std::ranges::any_of(nodes, [&](const auto& n) {
     return n.kind == '"' && std::string_view(n.text, n.size).contains(name);
   })) name += '_';
@@ -114,9 +118,18 @@ Status render_jinja_input(const JinjaEnvironment* env, const Tokenizer& tokenize
                           std::span<const JinjaNode> input, ChatRequest& result) {
   const JinjaRenderClock clock;
   std::vector<JinjaNode> nodes(input.begin(), input.end());
-  Markers binary{prefix(nodes, {}), {}, {}};
+  Markers binary{prefix(nodes, {}, "ZJINJA_"), {}, {}};
   encode_invalid(nodes, binary);
   ZERO_ASSIGN(canonical, render(env, nodes, result.assistant_masks.has_value()));
+  if (!binary.entries.empty()) {
+    // Include the emitted template literals when choosing a byte placeholder.
+    // They were not known when the first UTF-8 context was prepared.
+    binary = {prefix(input, canonical.text, binary.prefix), {}, {}};
+    nodes.assign(input.begin(), input.end());
+    encode_invalid(nodes, binary);
+    ZERO_ASSIGN(second, render(env, nodes, result.assistant_masks.has_value()));
+    canonical = std::move(second);
+  }
   for (const auto& m : binary.entries) {
     size_t pos = 0;
     while ((pos = canonical.text.find(m.text, pos)) != std::string::npos) {
@@ -128,14 +141,24 @@ Status render_jinja_input(const JinjaEnvironment* env, const Tokenizer& tokenize
   // Replay only for provenance. A suffix of one value can become a complete
   // special spelling at the next output boundary. Canonical bytes and generation
   // offsets always come from the first render.
-  Markers markers{prefix(nodes, canonical.text), {}, {}};
+  const auto original = occurrences(canonical.text, tokenizer, {});
+  if (original.empty()) return tokenize_jinja(tokenizer, canonical, result);
+  std::array<bool, 128> boundary{};
+  for (const auto& token : original) {
+    for (auto c : {token.spelling.front(), token.spelling.back()})
+      if (static_cast<uint8_t>(c) < boundary.size()) boundary[static_cast<uint8_t>(c)] = true;
+  }
+  // Punctuation markers survive case-changing filters and JSON string quoting.
+  Markers markers{prefix(nodes, canonical.text, "~!~"), {}, {}};
   for (auto& node : nodes) {
     if (node.kind != '"') continue;
     const std::string_view value(node.text, node.size);
     std::string changed;
     size_t last = 0;
     for (size_t pos = 0; pos < value.size();) {
-      const auto word = tokenizer.match_special(value.substr(pos), true);
+      const auto byte = static_cast<uint8_t>(value[pos]);
+      const auto word = byte < boundary.size() && boundary[byte] ? value.substr(pos, 1)
+                                                                 : tokenizer.match_special(value.substr(pos), true);
       if (word.empty()) { ++pos; continue; }
       changed.append(value.substr(last, pos - last));
       changed += markers.add(word);
@@ -148,9 +171,7 @@ Status render_jinja_input(const JinjaEnvironment* env, const Tokenizer& tokenize
     }
   }
   if (!markers.entries.empty()) {
-    const auto original = occurrences(canonical.text, tokenizer, {});
-    if (original.empty()) return tokenize_jinja(tokenizer, canonical, result);
-    ZERO_ASSIGN(trace, render(env, nodes, false));
+    ZERO_ASSIGN(trace, render(env, nodes, false, &canonical.decisions));
     const auto traced = occurrences(trace.text, tokenizer, markers);
     if (!std::ranges::equal(original, traced, {}, &Occurrence::spelling, &Occurrence::spelling))
       return failure("template changed its special-token sequence during literal provenance tracing");

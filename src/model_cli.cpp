@@ -55,7 +55,8 @@ std::string utf8_prefix(std::string& pending, std::string_view bytes) {
 } // namespace
 
 Result<std::vector<int32_t>> InklingChat::prompt(std::string_view user_text, double effort) const {
-  return format_.encode(tokenizer_, user_text, std::nullopt, true, effort);
+  if (!format_) return std::unexpected(format_.error());
+  return format_->encode(tokenizer_, user_text, std::nullopt, true, effort);
 }
 
 Result<std::vector<int32_t>> InklingChat::begin_answer(std::string_view user_text) {
@@ -72,7 +73,8 @@ Result<std::vector<int32_t>> InklingChat::turn(std::string_view user_text,
     history.push_back(assistant_);
   }
   history.push_back({"user", std::string(user_text), {}});
-  ZERO_ASSIGN(ids, format_.encode_messages(tokenizer_, history, 0));
+  if (!format_) return std::unexpected(format_.error());
+  ZERO_ASSIGN(ids, format_->encode_messages(tokenizer_, history, 0));
   const auto thinking = tokenizer_.special_id("<|content_thinking|>");
   const bool open_channel = ids.size() >= 2 && ids[ids.size()-2] == model_ &&
       (ids.back() == text_ || ids.back() == thinking);
