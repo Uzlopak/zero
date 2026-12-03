@@ -485,6 +485,23 @@ void check_verify_rows(ModelRunner& runner, std::span<const uint32_t> input,
                        std::string(scenario) + " at position=" + std::to_string(start + row));
 }
 
+void check_history_buffers(const DispatchGraph& graph, uint32_t batch, uint32_t positions) {
+  // The fixture starts with a sliding layer. Its four-tap convolution and KV
+  // window need the same rollback margin as the widest graph sharing them.
+  for (const auto& [name,frames] : {std::pair{"qkv_post",taps-1+batch},
+                                   std::pair{"kv_append",std::min(positions,window+batch-1)}}) {
+    const auto d=std::ranges::find_if(graph.dispatches,[&](const auto& x) {
+      return x.name==name && graph.scopes[x.scope].block==0;
+    });
+    test_require(d!=graph.dispatches.end(),"missing fixture history writer");
+    for (uint32_t binding : {4u,5u}) {
+      const auto use=std::ranges::find(d->buffers,binding,&DispatchBufferUse::binding);
+      test_require(use!=d->buffers.end() && use->bytes==size_t(frames)*kv_heads*head_dim*sizeof(float),
+                   "history capacity must match the largest executable batch and rollback window");
+    }
+  }
+}
+
 void check_speculative_rollback(const GgufFile& file) {
   constexpr std::array<uint32_t, speculative_context> committed{7, 13, 4, 19, 2, 23, 7, 28, 16, 9, 25, 1, 14};
   constexpr uint32_t prefix = 5, accepted = 7;
@@ -496,6 +513,7 @@ void check_speculative_rollback(const GgufFile& file) {
   const auto tentative_baseline = speculative_baseline(file, tentative);
 
   auto runner = test_value(ModelRunner::create(file, speculative_context, ModelRunner::Speculation::batched));
+  check_history_buffers(*test_value(runner.recorded_graph()),INKLING_PREFILL_BATCH,speculative_context);
   test_ok(runner.warmup(27));
   check_position(runner, 0, "warmup on an empty sequence");
   check_step(runner, test_value(runner.prefill(input.first<prefix>())), prefix, committed_baseline, "speculative prefix");
@@ -534,7 +552,12 @@ void check_speculative_rounds(const GgufFile& file, std::optional<double> top_p)
   if (!top_p && test_value(model_cli_detail::greedy_token(actual_prompt, runner)) !=
                     test_value(model_cli_detail::greedy_token(expected_prompt)))
     test_require(false, "Speculative prompt stored the wrong GPU token");
+  runner.enable_profile();
   test_ok(runner.draft_prefill(prefix));
+  const auto profile=runner.profile();
+  test_require(profile.submissions.size()==1 && profile.submissions[0].draft,"expected draft prefill");
+  check_history_buffers(*profile.submissions[0].graph,INKLING_PREFILL_BATCH,speculative_context);
+  runner.enable_profile(false);
   auto pending = uint32_t(test_value(model_cli_detail::greedy_token(expected_prompt)));
   for (uint32_t count = 1; count < generated;) {
     const auto k = std::min(5u, generated - count - 1);
@@ -891,6 +914,11 @@ bool run_model_runner_tests() {
     check_partial_prefill(bf16, reference);
   }
   const auto file = open_fixture();
+  {
+    auto decode_only=test_value(ModelRunner::create(file,1,ModelRunner::Speculation::disabled,
+        INKLING_PREFILL_BATCH,ModelRunner::DraftRouting::top_two,0,true));
+    check_history_buffers(*test_value(decode_only.recorded_graph()),INKLING_PREFILL_BATCH,1);
+  }
   const auto baseline = check_forward(file);
   auto expert_prefill = test_value(ModelRunner::create(file, context, ModelRunner::Speculation::disabled,
                   INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, 0, true));

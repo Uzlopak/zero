@@ -166,13 +166,18 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     experts.push_back(std::make_unique<ModelMoeWeights>(std::move(expert)));
   }
   LoadingProgress::stage("Preparing model");
+  const bool batched = speculation == Speculation::batched || speculation == Speculation::ngram ||
+                       speculation == Speculation::mtp;
+  const bool needs_prompt=max_positions>1 || batched;
+  // KV and ShortConv rings serve every graph in a bank. The M8 margin also
+  // retains the oldest history that an eight-token verifier or draft can rewind to.
+  const uint32_t target_batch=needs_prompt && expert_prefill ? prefill_width : INKLING_PREFILL_BATCH;
   const auto slots = config.state_slots();
   states.reserve(slots);
   for (uint32_t slot = 0; slot < slots; ++slot) {
     const auto physical = slot < config.blocks ? slot :
         config.loop_start + (slot - config.blocks) % (config.loop_end - config.loop_start);
-    ZERO_ASSIGN(state,ModelState::create(context,config,physical,max_positions,
-        expert_prefill?prefill_width:INKLING_EXPERT_PREFILL_BATCH));
+    ZERO_ASSIGN(state,ModelState::create(context,config,physical,max_positions,target_batch));
     states.push_back(std::move(state));
   }
   if (speculation == Speculation::mtp) {
@@ -192,10 +197,8 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   LoadingProgress::stage("Finishing setup");
   ZERO_ASSIGN(d,Graph::create(context,config,moe_spec,step,1,states)); decode=std::move(d);
   ZERO_CHECK(record(*decode));
-  const bool batched = speculation == Speculation::batched || speculation == Speculation::ngram ||
-                       speculation == Speculation::mtp;
   const bool small_batch = batched && verification_width == INKLING_SMALL_VERIFY_BATCH;
-  if (max_positions > 1 || batched) {
+  if (needs_prompt) {
     ZERO_ASSIGN(p,Graph::create(context,config,moe_spec,step,
           expert_prefill ? prefill_width : INKLING_PREFILL_BATCH,states,
                                     false,batched && !small_batch && !expert_prefill)); prompt=std::move(p);
@@ -213,7 +216,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   if (speculation == Speculation::batched || speculation == Speculation::scalar) {
     draft_states.reserve(config.blocks);
     for (uint32_t p=0;p<config.blocks;++p) {
-      ZERO_ASSIGN(state,ModelState::create(context,config,p,max_positions));
+      ZERO_ASSIGN(state,ModelState::create(context,config,p,max_positions,INKLING_PREFILL_BATCH));
       draft_states.push_back(std::move(state));
     }
     auto draft_spec = moe_spec;
