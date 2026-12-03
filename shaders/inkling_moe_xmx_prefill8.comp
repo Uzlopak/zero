@@ -90,9 +90,9 @@ const uint ROWS_PER_SUBGROUP = 8u;
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
 
+#ifdef INKLING_MOE_Q8
 MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
     weight_scale=1.0;
-#ifdef INKLING_MOE_Q8
     // Q8 coefficients are exact FP16 integers. Apply the original K32 scale
     // in FP32 after DPAS; combining it into FP16 weights would lose bits.
     // Each SIMD8 lane owns one B column and its sixteen contiguous K values.
@@ -106,32 +106,10 @@ MatB weight_tile(uint tile, uint panel, uint column, out float weight_scale) {
     [[unroll]] for (uint i=0u;i<16u;++i)
         b[i]=float16_t(bitfieldExtract(int(values[i/4u]),int((i%4u)*8u),8));
     return b;
-#else
-    uint block = (tile * (K / 64u) + panel / 4u) * 36u;
-    uint subpanel = panel & 3u;
-    uint header = weight_pairs[block + column / 2u][column & 1u];
-    uint encoded = (header >> (8u * subpanel)) & 255u;
-    // Embedding E2M1 in binary16 biases each coefficient by 2^-14.
-    // The UE4M3 bit fields have a 2^-8 bias in binary16. Undo both in
-    // FP32 before narrowing the exact scaled coefficient to the DPAS type.
-    float scale = encoded == 0x7fu ? 0.0 :
-        unpackHalf2x16((encoded & 127u) << 7u).x * 4194304.0;
-    uvec2 packed = weight_pairs[block + 4u + subpanel * 8u + column];
-    MatB b;
-    // Physical SIMD8 lane l owns column l. Each nibble pair supplies K
-    // positions four apart within one of the two eight-coefficient words.
-    [[unroll]] for (uint word = 0u; word < 2u; ++word) {
-        [[unroll]] for (uint n = 0u; n < 4u; ++n) {
-            uint pair = packed[word] >> (4u * n);
-            uint bits = ((pair << 9u) & 0x0e000e00u) | ((pair << 12u) & 0x80008000u);
-            f16vec2 w = f16vec2(unpackHalf2x16(bits) * scale);
-            b[8u * word + n] = w.x;
-            b[8u * word + n + 4u] = w.y;
-        }
-    }
-    return b;
-#endif
 }
+#else
+#include "inkling_moe_xmx_nvfp4.glsl"
+#endif
 
 #ifdef TINY_JOBS
 #define ResultTile vec2

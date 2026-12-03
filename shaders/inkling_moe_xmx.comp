@@ -11,10 +11,9 @@
 
 #include "specialization_ids.hpp"
 #include "inkling_moe.glsl"
-#include "nvfp4_xmx_fp16.glsl"
 layout(std430, binding = 1) readonly buffer PackedWeights { uvec2 weight_pairs[]; };
 
-layout(local_size_x = 128) in;
+layout(local_size_x = 64) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
@@ -47,42 +46,25 @@ const uint ROWS_PER_SUBGROUP = 8u;
 #define MatB coopmat<float16_t, gl_ScopeSubgroup, 16, 8, gl_MatrixUseB>
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
 
-MatB weight_tile(uint tile, uint panel, uint column, uint parity) {
-    uint block = (tile * (K / 64u) + panel / 4u) * 36u;
-    uint subpanel = panel & 3u;
-    uint header = weight_pairs[block + column / 2u][column & 1u];
-    uint encoded = (header >> (8u * subpanel)) & 255u;
-    uint exponent = (encoded >> 3u) & 15u;
-    uint mantissa = encoded & 7u;
-    float scale = exponent == 0u ? float(mantissa) * (1.0 / 512.0)
-                 : uintBitsToFloat(((exponent + 120u) << 23u) | (mantissa << 20u));
-    if (encoded == 0x7fu) scale = 0.0;
-    uvec2 packed = weight_pairs[block + 4u + subpanel * 8u + column] >> (8u * parity);
-    // UE4M3 times E2M1 fits exactly in binary16. Activation components are
-    // also exact when the packer's per-row flag permits XMX.
-    f16vec4 w0 = unpack_fp4_word(packed.x) * float16_t(scale);
-    f16vec4 w1 = unpack_fp4_word(packed.y) * float16_t(scale);
-    MatB b;
-    b[0] = w0.x; b[1] = w0.y; b[2] = w0.z; b[3] = w0.w;
-    b[4] = w1.x; b[5] = w1.y; b[6] = w1.z; b[7] = w1.w;
-    return b;
-}
+#include "inkling_moe_xmx_nvfp4.glsl"
 
-vec2 dot_tile(MatB b, uvec2 indices) {
-    vec2 sum = vec2(0);
+vec2 dot_rows(MatB b, uvec2 indices) {
     uint plane = uint(activations.length()) / 3u;
-    [[dont_unroll]] for (uint part = 0u; part < 3u; ++part) {
-        MatA a = MatA(float16_t(0.0));
-        [[unroll]] for (uint i = 0u; i < 2u; ++i) {
-            f16vec2 selected = activations[indices[i] + part * plane];
-            a[2u * i] = selected.x;
-            a[2u * i + 1u] = selected.y;
+    MatA a = MatA(float16_t(0.0));
+    // Each SIMD8 lane loads two adjacent K halves. For two tokens, their
+    // three independently scaled activation planes fit in six matrix rows.
+    [[unroll]] for (uint part = 0u; part < 3u; ++part) {
+        [[unroll]] for (uint token = 0u; token < 2u; ++token) {
+            f16vec2 value = activations[indices[token] + part * plane];
+            uint element = 2u * (2u * part + token);
+            a[element] = value.x;
+            a[element + 1u] = value.y;
         }
-        Acc y = coopMatMulAdd(a, b, Acc(0.0));
-        float scale = uintBitsToFloat((127u - 12u * part) << 23u);
-        sum = fma(vec2(y[0], y[1]), vec2(scale), sum);
     }
-    return sum;
+    Acc y = coopMatMulAdd(a, b, Acc(0.0));
+    vec2 sum = fma(vec2(y[0], y[1]), vec2(1.0), vec2(0.0));
+    sum = fma(vec2(y[2], y[3]), vec2(1.0 / 4096.0), sum);
+    return fma(vec2(y[4], y[5]), vec2(1.0 / 16777216.0), sum);
 }
 
 void main() {
@@ -96,15 +78,14 @@ void main() {
     // one-token jobs to the direct kernel. Uniform across the workgroup.
     if (DIRECT_SINGLES != 0u && count == 1u) return;
 #endif
-    // ANV SIMD16 FP16 8x8x16 fragment mapping, as in moe_gate_up.comp.
-    uint lane = gl_SubgroupInvocationID;
-    uint column = lane & 7u, parity = lane / 8u;
+    // Each physical SIMD8 lane owns one matrix column and four token results.
+    uint column = gl_SubgroupInvocationID;
     uint r_tile = gl_WorkGroupID.x * 8u + gl_SubgroupID;
     uint row = r_tile * ROWS_PER_SUBGROUP + (column % ROWS_PER_SUBGROUP);
-    uvec2 token_rows = uvec2(parity + 4u * gl_WorkGroupID.z) + uvec2(0,2);
+    uvec4 token_rows = 4u * gl_WorkGroupID.z + uvec4(0,1,2,3);
     if (4u * gl_WorkGroupID.z >= count) return;
-    uvec2 slots;
-    [[unroll]] for (uint i = 0u; i < 2u; ++i) {
+    uvec4 slots;
+    [[unroll]] for (uint i = 0u; i < 4u; ++i) {
         uint slot = compact.jobs[base + 2u + min(token_rows[i], count - 1u)];
 #ifdef XMX_GATE
         // Reserve the high bit to suppress stores for rows handled by FP32.
@@ -114,23 +95,26 @@ void main() {
     }
 #ifdef XMX_GATE
     uint tile = expert * (INTERMEDIATE / ROWS_PER_SUBGROUP) + r_tile;
-    uvec2 input_rows = (slots >> 16u) & 0x7fffu;
+    uvec4 input_rows = (slots >> 16u) & 0x7fffu;
 #else
     uint tile = expert * (HIDDEN / ROWS_PER_SUBGROUP) + r_tile;
-    uvec2 input_rows = slots & 0xffffu;
+    uvec4 input_rows = slots & 0xffffu;
 #endif
-    uvec2 input_bases = input_rows * (K / 2u) + column;
-    vec2 sum = vec2(0.0);
+    uvec4 input_bases = input_rows * (K / 2u) + column;
+    vec4 sum = vec4(0.0);
     [[dont_unroll]] for (uint panel = 0u; panel < K / 16u; ++panel) {
-        MatB b = weight_tile(tile, panel, column, parity);
-        sum += dot_tile(b, input_bases + 8u * panel);
+        float weight_scale;
+        MatB b = weight_tile(tile, panel, column, weight_scale);
+        sum.xy += dot_rows(b, input_bases.xy + 8u * panel);
+        if (token_rows.z < count)
+            sum.zw += dot_rows(b, input_bases.zw + 8u * panel);
     }
 
 #ifdef XMX_GATE
     sum *= gate_scale[expert];
-    vec2 up = subgroupShuffleXor(sum, 4u);
+    vec4 up = subgroupShuffleXor(sum, 4u);
 #endif
-    [[unroll]] for (uint i = 0u; i < 2u; ++i) {
+    [[unroll]] for (uint i = 0u; i < 4u; ++i) {
         if (token_rows[i] >= count) continue;
         uint route = slots[i] & 0xffffu;
 #ifdef XMX_GATE

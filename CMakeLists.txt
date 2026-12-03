@@ -302,7 +302,7 @@ if(GLSLC)
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx.comp -o ${output}
       DEPENDS shaders/inkling_moe_xmx.comp shaders/inkling_moe.glsl
-        shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
+        shaders/inkling_moe_xmx_nvfp4.glsl src/specialization_ids.hpp)
     list(APPEND non_moe_shader_outputs ${output})
     set(bucket_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill_bucket_${projection}.spv)
     set(bucket_define)
@@ -314,7 +314,7 @@ if(GLSLC)
         -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx.comp -o ${bucket_output}
       DEPENDS shaders/inkling_moe_xmx.comp
-        shaders/inkling_moe.glsl shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
+        shaders/inkling_moe.glsl shaders/inkling_moe_xmx_nvfp4.glsl src/specialization_ids.hpp)
     list(APPEND non_moe_shader_outputs ${bucket_output})
     set(eight_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill8_${projection}.spv)
     add_custom_command(OUTPUT ${eight_output}
@@ -323,7 +323,7 @@ if(GLSLC)
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${eight_output}
       DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
         shaders/q8_dequant.glsl shaders/inkling_moe.glsl
-        shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
+        shaders/inkling_moe_xmx_nvfp4.glsl src/specialization_ids.hpp)
     list(APPEND non_moe_shader_outputs ${eight_output})
     set(short_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill4_${projection}.spv)
     add_custom_command(OUTPUT ${short_output}
@@ -332,7 +332,7 @@ if(GLSLC)
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${short_output}
       DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
         shaders/q8_dequant.glsl shaders/inkling_moe.glsl
-              shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
+              shaders/inkling_moe_xmx_nvfp4.glsl src/specialization_ids.hpp VERBATIM)
     list(APPEND non_moe_shader_outputs ${short_output})
   endforeach()
   foreach(rows IN ITEMS 8 4 2)
@@ -349,7 +349,7 @@ if(GLSLC)
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${pack_output}
       DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
         shaders/q8_dequant.glsl shaders/inkling_fp16_parts.glsl
-        shaders/inkling_moe.glsl shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
+        shaders/inkling_moe.glsl shaders/inkling_moe_xmx_nvfp4.glsl src/specialization_ids.hpp VERBATIM)
     list(APPEND non_moe_shader_outputs ${pack_output})
     set(down_pack_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill${rows}_down_pack.spv)
     add_custom_command(OUTPUT ${down_pack_output}
@@ -358,7 +358,7 @@ if(GLSLC)
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_xmx_prefill8.comp -o ${down_pack_output}
       DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
         shaders/q8_dequant.glsl shaders/inkling_fp16_parts.glsl
-        shaders/inkling_moe.glsl shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp VERBATIM)
+        shaders/inkling_moe.glsl shaders/inkling_moe_xmx_nvfp4.glsl src/specialization_ids.hpp VERBATIM)
     list(APPEND non_moe_shader_outputs ${down_pack_output})
   endforeach()
   foreach(q8_rows IN ITEMS 8 4 2)
@@ -379,7 +379,7 @@ if(GLSLC)
         DEPENDS shaders/inkling_moe_xmx_prefill8.comp shaders/inkling_moe_inline_fallback.glsl
         shaders/q8_dequant.glsl shaders/inkling_moe.glsl
           shaders/inkling_fp16_parts.glsl
-          shaders/nvfp4_xmx_fp16.glsl src/specialization_ids.hpp)
+          shaders/inkling_moe_xmx_nvfp4.glsl src/specialization_ids.hpp)
       list(APPEND non_moe_shader_outputs ${q8_output})
     endforeach()
   endforeach()

@@ -591,7 +591,9 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false,uint32_t to
 void check_full_eight_budget(VkDeviceContext& ctx) {
   if (!ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout()) return;
   bool valid = true;
-  for (const auto* shader : {"inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
+  for (const auto* shader : {"inkling_moe_xmx_gate", "inkling_moe_xmx_down",
+                            "inkling_moe_prefill_bucket_gate", "inkling_moe_prefill_bucket_down",
+                            "inkling_moe_prefill8_gate", "inkling_moe_prefill8_down",
                             "inkling_moe_prefill4_gate", "inkling_moe_prefill4_down",
                             "inkling_moe_prefill2_gate_pack", "inkling_moe_prefill2_down_pack",
                             "inkling_moe_prefill2_gate_q8_pack", "inkling_moe_prefill2_down_q8_pack",
@@ -609,7 +611,7 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
     const auto pipeline = test_value(ComputePipeline::create(ctx,
         "build/" + std::string(shader) + ".spv", spec));
     const auto d = test_value(pipeline.diagnostics(false));
-    std::cout << "full_eight shader=" << shader << " registers=" << d.registers
+    std::cout << "full_eight shader=" << shader << " simd=" << d.subgroup_size << " registers=" << d.registers
               << " spills=" << d.spills << " fills=" << d.fills << " slm=" << d.slm_bytes << '\n';
     const uint32_t expected_width=std::string_view(shader)=="inkling_moe_gate_pack" ? 16u : 8u;
     valid &= d.available && d.register_spill_stats && d.workgroup_memory_stats &&
