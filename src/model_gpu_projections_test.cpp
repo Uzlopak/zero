@@ -166,6 +166,54 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
       }
     }
   }
+  if (m==1 && real_shape && !staged && k==2304) {
+    FixtureMatrix key(ctx,k,32,GgufType::BF16,5), value(ctx,k,32,GgufType::BF16,6);
+    auto combined=test_value(KernelBatch::create(ctx)), control=test_value(KernelBatch::create(ctx));
+    auto all=test_value(ModelGpu::create(ctx,combined,cfg,step,m));
+    auto split=test_value(ModelGpu::create(ctx,control,cfg,step,m));
+    const auto full=test_value(all.full_attention_projections(in,weights.matrix,gate.matrix,sink.matrix,
+        relative.matrix,q,kv,key.matrix,value.matrix));
+    const auto key_ref=test_value(split.dense("key taps",inputs[1],key.matrix));
+    const auto value_ref=test_value(split.dense("value taps",inputs[2],value.matrix));
+    test_ok(combined.prepare());test_ok(control.prepare());
+    const auto* combined_graph=test_value(combined.recorded_graph());
+    const auto& launches=combined_graph->dispatches;
+    if (formats==4 && ctx.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx.subgroup_support(),8,true)) {
+      test_require(launches.size()==1 && launches[0].shader=="fused_attention_proj_decode" &&
+          launches[0].subgroup==8 && launches[0].requested_subgroup==8 &&
+          launches[0].grid==std::array{1083u,1u,1u},"full attention must combine all eight projections on SIMD8");
+    } else {
+      test_require(launches.size()==3 && launches[0].shader=="fused_attention_proj" &&
+          launches[1].shader=="dense_proj" && launches[2].shader=="dense_proj","unexpected full attention fallback");
+    }
+    uint32_t replay_index=0;
+    for (uint32_t active : {1u,0u,1u}) {
+      step.data<uint32_t>()[1]=active;
+      for(uint32_t role=0;role<3;++role)
+        for(uint32_t i=0;i<k;++i)
+          inputs[role].data<float>()[i]=float(int((i*7+role*31+replay_index)%89)-44)*0.023f;
+      ++replay_index;
+      for(const auto* out:full) std::fill_n(out->data<float>(),out->size()/4,canary);
+      test_ok(old.run());test_ok(control.run());test_ok(combined.run());
+      for (uint32_t role=0;role<8;++role) {
+        const auto* ref=role<6?expected[role]:role==6?key_ref:value_ref;
+        // Standalone dense taps run one fixed row even when the attention step is inactive.
+        if(active || (launches.size()==3 && role>=6))
+          test_require(!std::memcmp(ref->mapped(),full[role]->mapped(),ref->size()),"full projection changed FP32 bits");
+        else test_require(std::ranges::all_of(std::span(full[role]->data<float>(),full[role]->size()/4),
+            [](float v){return v==canary;}),"inactive full projection wrote output");
+        if (active && role>=6) {
+          const auto& weights_cpu=role==6?key.decoded:value.decoded;
+          const auto* input_cpu=inputs[role-5].data<float>();
+          for (uint32_t r=0;r<32;++r) {
+            double sum=0;
+            for (uint32_t i=0;i<k;++i) sum+=double(input_cpu[i])*weights_cpu[r*k+i];
+            test_require(std::abs(full[role]->data<float>()[r]-sum)<2e-5,"full attention tap CPU mismatch");
+          }
+        }
+      }
+    }
+  }
   return resources.registers;
 }
 }

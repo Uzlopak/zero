@@ -61,6 +61,13 @@ void matrices() {
   d=projection("fused_attention_proj",{8,64,10,4,all_q8|0x00f00000u},{8,1,1});
   d.tensor_shape.auxiliary_rows={2,1,3};
   expect(d,24*68+5*8*256,5*24*4,{5,20});
+  d=projection("fused_attention_proj_decode",{1,2304,3072,1024,0},{1083,1,1});
+  d.workgroup={64,1,1};
+  d.buffers.push_back({16,15,32*4,true});
+  expect(d,8576ull*(2304/32*34+2304*4)+88ull*2304*6,8664*4);
+  expect(d,0,0,{0,20});
+  d.buffers[6].bytes=1;
+  test_require(!modeled_tensor_traffic(d),"full attention accepted short auxiliary weights");
   d=projection("lm_head_q8",{8,64,9,1,3u|INKLING_Q8_HEAD_EPILOGUE},{2,4,1});
   d.tensor_shape.head_visible_vocab=7;
   expect(d,3*9*68+5*9*256,5*(9*4+8),{5,20});

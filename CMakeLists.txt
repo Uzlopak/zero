@@ -108,7 +108,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_weights_prepare.cpp
   src/model_weights_plan.cpp
   src/model_gpu_depth.cpp src/model_gpu_qkv.cpp src/model_gpu_attention.cpp src/model_gpu_loop.cpp
-  src/model_gpu_boundary.cpp src/model_gpu_head.cpp src/model_gpu_projections.cpp src/model_gpu_embedding.cpp
+  src/model_gpu_boundary.cpp src/model_gpu_head.cpp src/model_gpu_projections.cpp src/model_gpu_decode_projections.cpp src/model_gpu_embedding.cpp
   src/model_gpu_gqa.cpp
   src/model_gpu_dense.cpp
   src/model_gpu_boundary_route.cpp src/model_gpu_boundary_loop.cpp src/model_gpu_mix_loop.cpp
@@ -200,12 +200,12 @@ if(GLSLC)
                           inkling_moe_gate_decode inkling_moe_down_decode inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
                           fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm
-                          fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj loop_down_qkv
+                          fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj fused_attention_proj_decode loop_down_qkv
                           inkling_moe_down_output embedding_norm embedding_norm_bf16 lm_head_bf16 fused_gqa_decode
                           fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair
                           inkling_sample mtp_dense mtp_ops mtp_qk mtp_attention mtp_markov)
     unset(kernel_includes)
-    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill" OR kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_proj" OR kernel STREQUAL "embedding_norm")
+    if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "dense_proj" OR kernel STREQUAL "dense_prefill" OR kernel STREQUAL "fused_depth" OR kernel STREQUAL "fused_attention_proj" OR kernel STREQUAL "fused_attention_proj_decode" OR kernel STREQUAL "embedding_norm")
       list(APPEND kernel_includes shaders/q8_dequant.glsl)
     elseif(kernel STREQUAL "shortconv_gqa")
       list(APPEND kernel_includes shaders/gqa_grouped.glsl)

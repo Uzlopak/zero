@@ -4,6 +4,24 @@
 namespace zero::traffic_detail {
 Result<std::optional<ModeledTraffic>> attention(const RecordedDispatch& d,TrafficContext context) {
   const auto [m,k,q,kv,format]=d.specialization;
+  if (d.shader=="fused_attention_proj_decode") {
+    if (m!=1 || k!=2304 || q!=3072 || kv!=1024 || format!=0 ||
+        d.grid!=std::array{1083u,1u,1u}) return std::optional<ModeledTraffic>{};
+    Model model{d,{0,0,"algorithmic full attention decode: direct activation and packed weight reads per output row, including convolution taps"}};
+    const uint32_t sink=q/128, relative=sink*16, taps=kv/128*4;
+    const uint32_t active=std::min(m,context.active_tokens.value_or(m));
+    const std::array rows{q,kv,kv,q,sink,relative,taps,taps};
+    const std::array bindings{7u,8u,9u,11u,12u,13u,14u,15u};
+    for (uint32_t i=0;i<rows.size();++i) {
+      ZERO_CHECK(model.projection(k,rows[i],i==4 || i>=6?30u:8u,active,active,active));
+      ZERO_CHECK(model.require(bindings[i],{rows[i],4}));
+    }
+    for (uint32_t i=0;i<3;++i) { ZERO_CHECK(model.require(i,{k,4})); }
+    ZERO_CHECK(model.weights(3,4,k,q+2*kv,8));
+    ZERO_CHECK(model.require(5,{k,q}));
+    ZERO_CHECK(model.require(6,{k,(q+relative)/16+relative+2*(sink+2*taps)}));
+    return std::optional{std::move(model.value)};
+  }
   const auto& aux=d.tensor_shape.auxiliary_rows;
   if(!m || !k || !q || !kv || !aux[0] || !aux[1] || !aux[2]) return std::optional<ModeledTraffic>{};
   const std::array<uint32_t,6> rows{q,kv,kv,aux[0],aux[1],aux[2]};

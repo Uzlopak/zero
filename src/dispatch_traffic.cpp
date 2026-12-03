@@ -8,7 +8,7 @@ Result<std::optional<ModeledTraffic>> modeled_tensor_traffic(const RecordedDispa
   if(d.indirect_buffer || d.workgroup[1]!=1 || d.workgroup[2]!=1) return std::optional<ModeledTraffic>{};
   if(d.shader=="dense_proj" || d.shader=="dense_prefill" || d.shader=="dense_prefill_simd" ||
       d.shader=="lm_head_q8" || d.shader=="lm_head_q8_staged") return traffic_detail::dense(d,context);
-  if(d.shader=="fused_attention_proj") return traffic_detail::attention(d,context);
+  if(d.shader=="fused_attention_proj" || d.shader=="fused_attention_proj_decode") return traffic_detail::attention(d,context);
   if(d.shader=="inkling_moe_gate" || d.shader=="inkling_moe_down" || d.shader=="inkling_moe_down_output" ||
       d.shader=="inkling_moe_down_decode" || d.shader=="inkling_moe_gate_decode" || d.shader=="inkling_moe_gate_virtual16" || d.shader=="inkling_moe_down_output_virtual16")
     return traffic_detail::moe(d,context);

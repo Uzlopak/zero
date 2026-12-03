@@ -44,6 +44,9 @@ class ModelGpu {
   [[nodiscard]] Result<std::array<const Buffer*,6>> attention_projections(std::array<const Buffer*,3> input,
       ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
       uint32_t q_rows, uint32_t kv_rows);
+  [[nodiscard]] Result<std::array<const Buffer*,8>> full_attention_projections(std::array<const Buffer*,3> input,
+      ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative, uint32_t q_rows,
+      uint32_t kv_rows, ModelMatrix key_taps, ModelMatrix value_taps);
   [[nodiscard]] Result<std::array<const Buffer*,3>> qkv(std::array<const Buffer*, 3>, ModelMatrix,
                                    uint32_t q, uint32_t kv);
   [[nodiscard]] Result<const Buffer*> embed(const Buffer& step, const Buffer& greedy, ModelMatrix);
@@ -105,6 +108,7 @@ class ModelGpu {
   [[nodiscard]] Result<const Buffer*> op(std::string, uint32_t mode, const Buffer&, uint32_t width,
                    const Buffer* operand, uint32_t aux = 1);
   [[nodiscard]] Result<Buffer*> parameters(float epsilon, float threshold = 0.0f, float cap = 0.0f);
+  [[nodiscard]] static Status validate_attention_matrix(ModelMatrix, uint32_t width);
   bool can_stage_q8(uint32_t k, uint32_t n) const;
   [[nodiscard]] Status staged_q8(std::string, const Buffer&, ModelMatrix, const Buffer&,
                  uint32_t width, uint32_t weight_offset = 0);

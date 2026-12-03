@@ -317,19 +317,23 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
   ZERO_ASSIGN(gate_weights,matrix("attn_gate",h,q));
   ZERO_ASSIGN(sink_weights,matrix("attn_sink_proj",h,a.heads));
   ZERO_ASSIGN(relative_weights,matrix("attn_rel",h,config.relative*a.heads));
-  ZERO_ASSIGN(projections,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv));
-  const auto [q0,k0,v0,gate,sink,r]=projections;
-  projections_phase.finish();
-  StartupScope attention_phase("Build attention convolution and GQA dispatches");
-  const Buffer* k_dynamic = nullptr;
-  const Buffer* v_dynamic = nullptr;
-  if (!a.sliding) {
+  std::array<const Buffer*,6> projections;
+  const Buffer *k_dynamic=nullptr, *v_dynamic=nullptr;
+  if (a.sliding) {
+    ZERO_ASSIGN(values,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv));
+    projections=values;
+  } else {
     const auto n = config.taps * a.kv_heads;
     ZERO_ASSIGN(k_weights,matrix("attn_k_conv_proj",h,n));
     ZERO_ASSIGN(v_weights,matrix("attn_v_conv_proj",h,n));
-    ZERO_ASSIGN(k_taps,gpu.dense("key_dynamic_taps",*normalized[1],k_weights)); k_dynamic=k_taps;
-    ZERO_ASSIGN(v_taps,gpu.dense("value_dynamic_taps",*normalized[2],v_weights)); v_dynamic=v_taps;
+    ZERO_ASSIGN(values,gpu.full_attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,
+        q,kv,k_weights,v_weights));
+    std::copy_n(values.begin(),projections.size(),projections.begin());
+    k_dynamic=values[6]; v_dynamic=values[7];
   }
+  const auto [q0,k0,v0,gate,sink,r]=projections;
+  projections_phase.finish();
+  StartupScope attention_phase("Build attention convolution and GQA dispatches");
   ZERO_ASSIGN(q_clip,matrix("attn_q_clip",d,a.heads));
   ZERO_ASSIGN(r_clip,matrix("attn_rel_clip",config.relative,a.heads));
   ZERO_ASSIGN(k_taps,matrix("attn_k_conv",config.taps,kv));

@@ -18,14 +18,15 @@ Result<size_t> payload_bytes(ModelMatrix w) {
     default: return failure("unsupported attention projection weight type");
   }
 }
-Status validate(ModelMatrix w, uint32_t width) {
+}
+
+Status ModelGpu::validate_attention_matrix(ModelMatrix w, uint32_t width) {
   ZERO_ASSIGN(bytes, payload_bytes(w));
   if (!w.payload || !w.k || !w.n || w.k != width || w.payload->size() < bytes ||
       (w.type == GgufType::Q8_0 && (width%32 || !w.scales ||
           w.scales->size() < ((size_t(w.k)*w.n/32+1)/2)*4)))
     return failure("invalid attention projection matrix");
   return {};
-}
 }
 
 Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<const Buffer*,3> input,
@@ -38,8 +39,8 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
   const std::array auxiliary{gate,sink,relative};
   const bool xmx=m_>=8 && !staged_projections_ && c_.hidden%32==0 &&
       ctx_.xmx_moe_supported() && ctx_.xmx_anv_accumulator_layout();
-  ZERO_CHECK(validate(qkv,c_.hidden));
-  for (const auto& w : auxiliary) ZERO_CHECK(validate(w,c_.hidden));
+  ZERO_CHECK(validate_attention_matrix(qkv,c_.hidden));
+  for (const auto& w : auxiliary) ZERO_CHECK(validate_attention_matrix(w,c_.hidden));
   for (const auto* x : input)
     if (!x || x->size() < size_t(m_)*c_.hidden*4)
       return failure("invalid attention projection input");
