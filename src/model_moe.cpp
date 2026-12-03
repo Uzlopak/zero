@@ -298,7 +298,7 @@ Status ModelMoeWeights::initialize(VkDeviceContext& ctx, ModelMoeSpec s, ModelMo
                 inputs.gate_up.size() <= max_range && inputs.down.size() <= max_range;
   // Unsupported subgroup capabilities retain the existing SIMD16 path.
   const auto narrow = require_kernel_subgroup(ctx.subgroup_support(),8,true);
-  virtual16_q8_ = q8_ && xmx_layout_ && narrow.has_value();
+  packed_simd8_ = xmx_layout_ && narrow.has_value();
   ZERO_CHECK(gate_up_.upload(ctx, inputs.gate_up, s.hidden, size_t(s.intermediate) * 2, s.experts,
                   inputs.q8, xmx_layout_, true,inputs.repack));
   ZERO_CHECK(down_.upload(ctx, inputs.down, s.intermediate, s.hidden, s.experts, inputs.q8, xmx_layout_, false,inputs.repack));
@@ -427,7 +427,12 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   // inline. Only the legacy paths need separate scalar projection dispatches.
   const uint32_t fallback = xmx ? uint32_t(INKLING_MOE_FALLBACK) : 0u;
   pipeline.weight_format = gate_up_.specialization | fallback;
-  const char* gate_shader = rows==1 && virtual16_q8_ ? "inkling_moe_gate_virtual16" : "inkling_moe_gate";
+  const char* gate_shader = "inkling_moe_gate";
+  if (rows == 1 && packed_simd8_) {
+    if (q8_) gate_shader = "inkling_moe_gate_virtual16";
+    else if (s.hidden == 2304 && s.intermediate == 1152 && t.top == 8)
+      gate_shader = "inkling_moe_gate_decode";
+  }
   if (!fused)
     ZERO_CHECK(batch.add("moe_gate_up", gate_shader, pipeline, {groups(s.intermediate,kProjectionRows),routes,1},
             {{0,input},{1,gate_up_.binding(0)},{2,gate_up_.binding(1)},
@@ -476,7 +481,7 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
     // no other workgroup produces or reads this column's reduction/state.
     pipeline.experts = epilogue ? epilogue->tap_count |
         (epilogue->ring_frames << INKLING_DOWN_EPILOGUE_SHIFT) : 1u;
-    const char* down_shader = virtual16_q8_ ? "inkling_moe_down_output_virtual16" : "inkling_moe_down_output";
+    const char* down_shader = q8_ && packed_simd8_ ? "inkling_moe_down_output_virtual16" : "inkling_moe_down_output";
     if (epilogue)
       ZERO_CHECK(batch.add("moe_down_reduce_post_residual", down_shader, pipeline,
           {groups(s.hidden,kProjectionRows),1,1},

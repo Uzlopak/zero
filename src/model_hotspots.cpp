@@ -76,7 +76,7 @@ Result<uint64_t> traffic_bytes(const DispatchGraph& graph, uint32_t index, uint6
   const auto& d = graph.dispatches[index];
   if (d.scope >= graph.scopes.size()) return failure("unknown dispatch scope");
   const bool xmx = d.name == "xmx gate and up" || d.name == "xmx down";
-  const bool bank = d.shader == "inkling_moe_gate" || d.shader == "inkling_moe_down" ||
+  const bool bank = d.shader == "inkling_moe_gate" || d.shader == "inkling_moe_gate_decode" || d.shader == "inkling_moe_down" ||
                     d.shader == "inkling_moe_down_output" || d.shader == "inkling_moe_gate_virtual16" ||
                     d.shader == "inkling_moe_down_output_virtual16";
   // Indirect row launches of a batched XMX graph: Gate/Up computes its listed

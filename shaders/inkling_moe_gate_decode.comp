@@ -1,0 +1,83 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Shared with the specialization entries in src/vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#define INKLING_MOE_PROJECTION
+#include "inkling_moe.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+layout(std430, binding=0) readonly buffer Input { vec4 x[]; };
+layout(std430, binding=1) readonly buffer Payload { uvec2 pairs[]; };
+layout(std430, binding=6) writeonly buffer SituHandoff { float handoff[]; };
+layout(std430, binding=8) readonly buffer Params { float beta, linear_beta, route_scale; };
+layout(std430, binding=9) readonly buffer Routing { MoeRoute routes[]; };
+layout(std430, binding=10) readonly buffer GateScale { float gate_scale[]; };
+
+shared float sums[16][8];
+
+// Match the contracted eight-term dot in the packed SIMD16 reference.
+float dot_panel(vec4 front, vec4 back, vec4 a, vec4 b) {
+    float v = back.w * b.w;
+    v = fma(back.z, b.z, v);
+    v = fma(back.y, b.y, v);
+    v = fma(back.x, b.x, v);
+    v = fma(front.w, a.w, v);
+    v = fma(front.z, a.z, v);
+    v = fma(front.y, a.y, v);
+    return fma(front.x, a.x, v);
+}
+
+void main() {
+    uint slot = gl_WorkGroupID.y;
+    uint expert = routes[slot].expert;
+    uint lane = gl_SubgroupInvocationID;
+    uint sg = gl_SubgroupID;
+    // Each SIMD8 reads eight adjacent column pairs (four gates and four ups).
+    // Each subgroup computes two of the sixteen K chains from the low and
+    // high halves of the same words, reusing the K16 scale and payload.
+    uint panel = 2u * (sg % 8u);
+    uint row_tile = gl_WorkGroupID.x * 2u + sg / 8u;
+    uint tile = (expert * (INTERMEDIATE / 4u) + row_tile) * (HIDDEN / 64u);
+    uint header = (tile + panel / 8u) * 72u;
+    uint payload = header / 2u + 4u + (panel % 8u / 2u) * 8u + lane;
+    uint scale_shift = (panel % 8u / 2u) * 8u;
+    uint quad = 2u * panel;
+    vec2 sum = vec2(0.0);
+    [[dont_unroll]] for (uint p = panel; p < HIDDEN / 8u; p += 16u) {
+        uvec2 bits = pairs[payload];
+        float product = dot_panel(x[quad], x[quad + 2u],
+                                  packed_gemv_fp4(bits.x), packed_gemv_fp4(bits.y));
+        float scale = nvfp4_scale((words0[header + lane] >> scale_shift) & 255u);
+        sum.x = fma(product, scale, sum.x);
+        product = dot_panel(x[quad + 1u], x[quad + 3u],
+                            packed_gemv_fp4(bits.x >> 16u), packed_gemv_fp4(bits.y >> 16u));
+        sum.y = fma(product, scale, sum.y);
+        header += 144u;
+        payload += 72u;
+        quad += 32u;
+    }
+    // The logical SIMD16 tree first adds adjacent K chains. Each physical
+    // SIMD8 already owns both terms, so only eight pair sums per column
+    // cross subgroups. Lane l writes word 8*sg+l, contiguous across banks.
+    precise float pair_sum = sum.x + sum.y;
+    sums[sg][lane] = pair_sum;
+    barrier();
+    if (sg >= 8u) return;
+    // Consumer lane l reads K pair l at a stride of eight FP32 words.
+    uint k = (sg / 4u) * 8u + lane;
+    uint col = sg % 4u;
+    vec2 projected = subgroupAdd(vec2(sums[k][col], sums[k][col + 4u]));
+    if (lane == 0u) {
+        vec2 scaled = projected * gate_scale[expert];
+        float gate = beta * tanh(scaled.x / beta) * moe_sigmoid(scaled.x);
+        float up = linear_beta * tanh(scaled.y / linear_beta);
+        // KernelBatch publishes SituHandoff to Down at the compute barrier.
+        handoff[slot * INTERMEDIATE + gl_WorkGroupID.x * 8u + sg] = gate * up;
+    }
+}
