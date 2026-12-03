@@ -58,7 +58,7 @@ vec2 packed_vector_gate(uint token, uint tile, uint col, uint lane) {
     uint payload_offset = 4u + (sub >> 1u) * 8u;
     uint nibble_shift = (sub & 1u) * 16u;
     uint scale_shift = (sub >> 1u) * 8u;
-    // A SIMD16 K step advances two K64 tiles: 144 header words, 72
+    // A sixteen-panel K step advances two K64 tiles: 144 header words, 72
     // payload pairs and 32 activation vec4s. Keep each lane's FMA order.
     uint quad = token * (HIDDEN / 4u) + moe_input_quad(lane);
     uint payload = (header + (header & 7u)) / 2u + payload_offset;
@@ -80,17 +80,66 @@ vec2 packed_vector_gate(uint token, uint tile, uint col, uint lane) {
     return partial;
 }
 
+// A SIMD8 subgroup writes eight contiguous SLM words, one per output column.
+// The direct fallback uses the first sixteen words for its upper half sums.
+#ifdef INKLING_MOE_EPILOGUE_PACK
+shared float row_sums[16];
+#else
+shared float row_sums[128];
+const bool TILED = PACKED && EXPERTS_PER_SHARD == 0u && INTERMEDIATE % 8u == 0u;
+#endif
+
+void store_gate(uint slot, uint row, uint expert, vec2 projection) {
+    vec2 scaled = projection * gate_scale[expert];
+    float gate = beta * tanh(scaled.x / beta) * moe_sigmoid(scaled.x);
+    float up = linear_beta * tanh(scaled.y / linear_beta);
+    // KernelBatch publishes SituHandoff to Down at the compute barrier.
+#ifdef INKLING_MOE_EPILOGUE_PACK
+    precise float value = gate * up;
+    handoff[slot * INTERMEDIATE + row] = value;
+    pack_direct_value(slot,row,value);
+#else
+    handoff[slot * INTERMEDIATE + row] = gate * up;
+#endif
+}
+
+#ifndef INKLING_MOE_EPILOGUE_PACK
+#define INKLING_MOE_DIRECT_INPUT x
+#include "inkling_moe_decode_tile.glsl"
+void project_tile(uint slot, uint token, uint expert) {
+    uint sg = gl_SubgroupID, lane = gl_SubgroupInvocationID;
+    uint row_tile = gl_WorkGroupID.x * 2u + sg / 8u;
+    uint tile = (expert * (INTERMEDIATE / 4u) + row_tile) * (HIDDEN / 64u);
+    row_sums[8u * sg + lane] = project_k_pair(tile, sg % 8u, HIDDEN, token * (HIDDEN / 4u));
+    barrier();
+    if (sg >= 8u) return;
+    uint index = 8u * (8u * (sg / 4u) + lane) + sg % 4u;
+    vec2 projected = subgroupAdd(vec2(row_sums[index], row_sums[index + 4u]));
+    if (lane == 0u) store_gate(slot, gl_WorkGroupID.x * 8u + sg, expert, projected);
+}
+#endif
+
 void main() {
     const uint row_words = K64_WORDS * (HIDDEN / 64u);
     const uint rows_per_group = gl_WorkGroupSize.x / MOE_LANES;
-    uint row = gl_WorkGroupID.x * rows_per_group + gl_SubgroupID;
-    if (row >= INTERMEDIATE) return;
+    uint row_base = gl_WorkGroupID.x * rows_per_group;
+    if (row_base >= INTERMEDIATE) return;
+    uint row_index = gl_SubgroupID / 2u;
+    uint output_row = row_base + row_index;
+    // A partial final workgroup keeps every lane live through the barrier.
+    uint row = min(output_row, INTERMEDIATE - 1u);
 
     uint slot = FALLBACK ? fallback.slots[gl_WorkGroupID.y] : gl_WorkGroupID.y;
     uint top = uint(routes.length()) / BATCH_M;
     uint token = slot / top;
     if (BATCH_M > 1u && token >= step.y) return;
     uint expert = routes[slot].expert;
+#ifndef INKLING_MOE_EPILOGUE_PACK
+    if (TILED) {
+        project_tile(slot, token, expert);
+        return;
+    }
+#endif
     uint shard = 0u;
     uint local_expert = expert;
     if (EXPERTS_PER_SHARD != 0u) {
@@ -101,7 +150,8 @@ void main() {
     uint up_row = gate_row + INTERMEDIATE * row_words;
     uint tile = (local_expert * (INTERMEDIATE / 4u) + row / 4u) * (HIDDEN / 64u);
     uint col = row & 3u;
-    uint lane = gl_SubgroupInvocationID;
+    bool upper = (gl_SubgroupID & 1u) != 0u;
+    uint lane = gl_SubgroupInvocationID + uint(upper) * 8u;
     vec2 partial = vec2(0.0);
     if (VECTOR_GATE) {
         partial = packed_vector_gate(token, tile, col, lane);
@@ -116,18 +166,15 @@ void main() {
             partial = fma(vec2(g.x, u.x), vec2(g.y, u.y), partial);
         }
     }
-    vec2 dot_product = subgroupAdd(partial);
-    if (lane == 0u) {
-        vec2 scaled = dot_product * gate_scale[expert];
-        float gate = beta * tanh(scaled.x / beta) * moe_sigmoid(scaled.x);
-        float up = linear_beta * tanh(scaled.y / linear_beta);
-        // KernelBatch publishes SituHandoff with a compute-to-compute barrier.
-#ifdef INKLING_MOE_EPILOGUE_PACK
-        precise float value = gate * up;
-        handoff[slot * INTERMEDIATE + row] = value;
-        pack_direct_value(slot,row,value);
-#else
-        handoff[slot * INTERMEDIATE + row] = gate * up;
-#endif
+    precise vec2 half_sum = subgroupAdd(partial);
+    if (lane == 8u) {
+        row_sums[2u * row_index] = half_sum.x;
+        row_sums[2u * row_index + 1u] = half_sum.y;
+    }
+    barrier();
+    if (lane == 0u && output_row < INTERMEDIATE) {
+        vec2 upper_pair = vec2(row_sums[2u * row_index], row_sums[2u * row_index + 1u]);
+        precise vec2 projected = half_sum + upper_pair;
+        store_gate(slot, row, expert, projected);
     }
 }

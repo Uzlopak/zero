@@ -23,4 +23,28 @@ vec2 tile_dot(uint payload, vec4 a, vec4 b, vec4 c, vec4 d) {
     }
     return dot_k16_pair(a, b, c, d, fp4_panels[payload]);
 }
+#ifdef INKLING_MOE_DIRECT_INPUT
+// Physical SIMD8 lane l reads column l. Each subgroup owns one pair of
+// adjacent logical K chains, retaining both FMAs until their final add.
+float project_k_pair(uint tile, uint pair, uint k, uint input_base) {
+    uint panel = pair * 2u;
+    uint lane = gl_SubgroupInvocationID;
+    uint header = (tile + panel / 8u) * TILE_WORDS;
+    uint k16 = panel % 8u / 2u;
+    uint payload = (header + 8u) / COLUMN_WORDS + k16 * 8u + lane;
+    uint quad = input_base + 2u * panel;
+    vec2 sum = vec2(0.0);
+    [[dont_unroll]] for (uint p = panel; p < k / 8u; p += 16u) {
+        vec2 product = tile_dot(payload, INKLING_MOE_DIRECT_INPUT[quad],
+            INKLING_MOE_DIRECT_INPUT[quad+1u], INKLING_MOE_DIRECT_INPUT[quad+2u],
+            INKLING_MOE_DIRECT_INPUT[quad+3u]);
+        sum = fma(product, vec2(tile_scale(words0[header + lane], k16)), sum);
+        header += 2u * TILE_WORDS;
+        payload += 2u * TILE_WORDS / COLUMN_WORDS;
+        quad += 32u;
+    }
+    precise float pair_sum = sum.x + sum.y;
+    return pair_sum;
+}
+#endif
 #endif
