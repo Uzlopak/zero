@@ -1,11 +1,11 @@
 #include "inference_bench_model.hpp"
 #include "gguf.hpp"
 #include "loading_progress.hpp"
+#include "terminal.hpp"
 #include "model_weights.hpp"
 #include "source_identity.hpp"
 #include <cstdlib>
 #include <iostream>
-#include <unistd.h>
 
 namespace zero {
 namespace {
@@ -30,7 +30,7 @@ std::string text(const GgufFile& file,const char* key) {
         "See docs/inference-benchmark.md for timing, logits and batching contracts.\n";
     return 0;
   }
-  LoadingBar loading(std::cerr,isatty(STDERR_FILENO));
+  LoadingBar loading(std::cerr, is_terminal(stderr));
   ZERO_ASSIGN(file,GgufFile::open(o.model));
   ZERO_ASSIGN(config,ModelConfig::create(file));
   ZERO_ASSIGN(capacity,inference_bench_capacity(o,config.context));

@@ -67,6 +67,9 @@ class ChatTurns {
 
 struct ChatOptions {
   std::string gguf;
+  std::optional<std::string> request;
+  std::string jinja_dir;
+  bool apply_template = false;
   std::optional<std::string> system;
   double temperature = 0.7, top_p = 0.9;
   uint32_t seed = 0, max_tokens = 256;

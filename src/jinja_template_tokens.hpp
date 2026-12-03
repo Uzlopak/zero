@@ -1,0 +1,11 @@
+#pragma once
+#include "jinja_template.hpp"
+
+namespace zero {
+struct JinjaRender {
+  std::string text;
+  std::vector<std::pair<size_t, size_t>> spans;
+};
+[[nodiscard]] Status tokenize_jinja(const Tokenizer& tokenizer, const JinjaRender& render,
+                                    ChatRequest& request);
+}

@@ -196,6 +196,7 @@ Status Tokenizer::initialize(const GgufFile& file) {
       if (const auto byte = byte_token(tokens_[i])) byte_ids_[*byte] = id;
   }
 
+  std::optional<int32_t> sep, cls, mask;
   for (const auto& [key, value] : metadata) {
     if (!key.starts_with("tokenizer.ggml.") || !key.ends_with("_token_id")) continue;
     const bool unsigned_id = value.type == kU32 || value.type == kU64;
@@ -211,7 +212,16 @@ Status Tokenizer::initialize(const GgufFile& file) {
     else if (key == "tokenizer.ggml.eot_token_id") eot_ = id;
     else if (key == "tokenizer.ggml.padding_token_id") pad_ = id;
     else if (key == "tokenizer.ggml.unknown_token_id") unk_ = id;
+    else if (key == "tokenizer.ggml.separator_token_id" ||
+             (key == "tokenizer.ggml.seperator_token_id" && !sep)) sep = id;
+    else if (key == "tokenizer.ggml.cls_token_id") cls = id;
+    else if (key == "tokenizer.ggml.mask_token_id") mask = id;
   }
+
+  for (const auto& [name, id] : {std::pair{"bos_token", bos_}, {"eos_token", eos_},
+                                  {"pad_token", pad_}, {"unk_token", unk_}, {"sep_token", sep},
+                                  {"cls_token", cls}, {"mask_token", mask}})
+    if (id) named_tokens_.emplace_back(name, tokens_[size_t(*id)]);
 
   if (bpe_) {
     for (unsigned byte = 0; byte < byte_ids_.size(); ++byte) {

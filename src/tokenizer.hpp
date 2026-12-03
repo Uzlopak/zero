@@ -25,7 +25,11 @@ class Tokenizer {
   std::optional<int32_t> eos_id() const { return eos_; }
   std::optional<int32_t> eot_id() const { return eot_; }
   std::optional<int32_t> pad_id() const { return pad_; }
+  auto named_special_tokens() const { return std::span(named_tokens_); }
   std::optional<int32_t> special_id(std::string_view piece) const;
+  bool is_special(int32_t id) const {
+    return id >= 0 && size_t(id) < tokens_.size() && special_id(tokens_[size_t(id)]) == id;
+  }
 
   // Ordinary BPE text never interprets literal control-token spellings.
   [[nodiscard]] Result<std::vector<int32_t>> encode(std::string_view text, bool add_bos = false) const;
@@ -53,6 +57,7 @@ class Tokenizer {
   std::unordered_map<uint64_t, Merge> merges_;
   std::array<int32_t, 256> byte_ids_{};
   std::optional<int32_t> bos_, eos_, eot_, pad_, unk_;
+  std::vector<std::pair<std::string_view, std::string_view>> named_tokens_;
 };
 
 } // namespace zero

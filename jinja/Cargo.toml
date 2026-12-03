@@ -1,0 +1,14 @@
+[package]
+name = "jinja"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+minijinja = { version = "=2.24.0", features = ["loader", "loop_controls", "preserve_order", "unstable_machinery", "fuel"] }
+
+[dev-dependencies]
+serde_json = { version = "=1.0.151", features = ["preserve_order"] }

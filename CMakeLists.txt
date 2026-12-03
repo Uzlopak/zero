@@ -42,6 +42,7 @@ foreach(file IN ITEMS simdjson.h simdjson.cpp)
 endforeach()
 add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
+include(cmake/JinjaTemplate.cmake)
 # Project compiler options start after the vendored simdjson target.
 # GCC emits per-function .su reports and warns above 32 KiB of stack.
 set(zero_duplicated_branches -Wduplicated-branches)
@@ -89,7 +90,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/weight_repack_stream.cpp
   src/weight_repack_commands.cpp src/weight_repack_batch.cpp
   src/gguf_pages.cpp
-  src/loading_progress.cpp
+  src/loading_progress.cpp src/terminal.cpp
   src/staging_copy.cpp
   src/vk_staging.cpp
   src/file_read.cpp src/gguf_read.cpp src/staging_read.cpp
@@ -101,7 +102,8 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_graph_capture.cpp src/model_graph_options.cpp src/model_graph_measure.cpp
   src/startup_trace.cpp src/startup_trace_mermaid.cpp src/model_startup_capture.cpp
   src/dispatch_traffic.cpp src/dispatch_traffic_dense.cpp src/dispatch_traffic_attention.cpp src/dispatch_traffic_moe.cpp
-  src/tokenizer.cpp src/tokenizer_pretokenize.cpp
+  src/tokenizer.cpp src/tokenizer_pretokenize.cpp src/jinja_template.cpp src/jinja_template_time.cpp
+  src/jinja_template_request.cpp src/jinja_template_tokens.cpp src/inkling_chat_reply.cpp src/inkling_chat_template.cpp
   src/non_moe_gpu.cpp src/kernel_alias.cpp src/q8_codec.cpp src/block_reference.cpp
   src/inkling_kernels.cpp src/inkling_tensor_ops.cpp src/inkling_block.cpp
   src/model_runner.cpp src/model_weights.cpp src/model_gpu.cpp src/model_gpu_block.cpp
@@ -121,7 +123,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/safetensors.cpp src/native_quant.cpp src/native_expert.cpp src/mtp_model.cpp src/mtp_reference.cpp
   src/mtp_kernels.cpp src/mtp_gpu.cpp src/mtp_gpu_record.cpp src/mtp_gpu_weights.cpp
   src/mtp_bench.cpp)
-target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson Threads::Threads)
+target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 if(GLSLC)
   foreach(shader IN ITEMS attention_input_pack fused_attention_proj_xmx dense_input_pack dense_prefill_xmx)
@@ -472,6 +474,8 @@ endif()
 target_link_libraries(engine_tests PRIVATE zero_core)
 add_executable(zero src/bench_main.cpp src/non_moe_bench.cpp)
 target_link_libraries(zero PRIVATE zero_core)
+add_executable(jinja_template_bench src/jinja_template_bench.cpp)
+target_link_libraries(jinja_template_bench PRIVATE zero_core)
 add_executable(zero-bench src/inference_bench_main.cpp)
 target_link_libraries(zero-bench PRIVATE zero_core)
 if(TARGET shaders)
@@ -657,6 +661,22 @@ set_tests_properties(kernel_profile_schedule PROPERTIES WORKING_DIRECTORY ${CMAK
 add_test(NAME model_runner COMMAND engine_tests model_runner)
 add_test(NAME inkling_moe COMMAND engine_tests inkling_moe)
 add_test(NAME model_cli COMMAND engine_tests model_cli)
+set(jinja_reference_dir "${CMAKE_CURRENT_SOURCE_DIR}/evidence/jinja")
+set(jinja_reference_models inkling-tokenizer.fixture inkling-reformatted.fixture)
+add_custom_command(OUTPUT ${jinja_reference_models}
+  COMMAND "${CMAKE_COMMAND}" -E tar xf "${jinja_reference_dir}/tokenizers.tar.xz"
+  COMMAND "${CMAKE_COMMAND}" -E touch_nocreate ${jinja_reference_models}
+  DEPENDS "${jinja_reference_dir}/tokenizers.tar.xz"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_executable(jinja_template_reference_test src/jinja_template_reference_test.cpp ${jinja_reference_models})
+target_link_libraries(jinja_template_reference_test PRIVATE zero_core simdjson)
+foreach(model IN LISTS jinja_reference_models)
+  add_test(NAME jinja_reference_${model} COMMAND jinja_template_reference_test
+    "${CMAKE_CURRENT_BINARY_DIR}/${model}" "${jinja_reference_dir}/reference.json")
+endforeach()
+add_test(NAME jinja_assistant_masks_cli COMMAND "${CMAKE_COMMAND}"
+  "-Dzero=$<TARGET_FILE:zero>" "-Dmodel=${CMAKE_CURRENT_BINARY_DIR}/inkling-tokenizer.fixture"
+  "-Dreference=${jinja_reference_dir}/assistant-masks.json" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JinjaMaskTest.cmake")
 add_test(NAME model_chat COMMAND engine_tests model_chat)
 add_test(NAME model_multi_turn COMMAND engine_tests model_multi_turn)
 add_test(NAME model_mtp COMMAND engine_tests model_mtp)

@@ -9,6 +9,7 @@
 #include "model_sampling.hpp"
 #include "model_speculative.hpp"
 #include "specialization_ids.hpp"
+#include "terminal.hpp"
 #include "tokenizer.hpp"
 
 #include <algorithm>
@@ -19,54 +20,10 @@
 #include <iostream>
 #include <limits>
 #include <map>
-#include <unistd.h>
 
 namespace zero {
 namespace model_cli_detail {
 namespace {
-
-bool is_inkling_template(std::string_view source) {
-  constexpr std::string_view clauses[] = {
-      R"("user": "<|message_user|>")", R"("assistant": "<|message_model|>")",
-      R"("system": "<|message_system|>")",
-      R"("<|message_system|><|content_text|>Thinking effort level: ")",
-      "reasoning_effort", "emit_thinking_effort()", "num == 0.0 -%}0",
-      R"(rtok ~ "<|content_text|>" ~ message.content ~ "<|end_message|>")",
-      R"("<|content_model_end_sampling|>")",
-  };
-  return source.find("add_generation_prompt") == source.npos &&
-         std::ranges::all_of(clauses, [&](auto clause) { return source.find(clause) != source.npos; });
-}
-
-Result<std::string_view> chat_template(const GgufFile& file) {
-  constexpr uint32_t kString = 8, kArray = 9;
-  const auto& metadata = file.metadata();
-  for (const char* key : {"tokenizer.chat_template", "tokenizer.chat_template.default",
-                          "tokenizer.chat_templates.default"}) {
-    if (const auto it = metadata.find(key); it != metadata.end() && it->second.type == kString &&
-        !it->second.text.empty()) return it->second.text;
-  }
-  const auto it = metadata.find("tokenizer.chat_templates");
-  if (it == metadata.end()) return {};
-  const auto& templates = it->second;
-  if (templates.type == kString) return templates.text;
-  if (templates.type != kArray || templates.array_type != kString) return {};
-  std::string_view selected;
-  for (auto entry : templates.strings) {
-    // GGUF usually stores names here, with each source under tokenizer.chat_template.<name>.
-    const auto named = metadata.find("tokenizer.chat_template." + std::string(entry));
-    if (named != metadata.end() && named->second.type == kString) entry = named->second.text;
-    if (!is_inkling_template(entry)) continue;
-    if (!selected.empty() && selected != entry) return failure("ambiguous Inkling chat templates", ErrorCode::validation);
-    selected = entry;
-  }
-  return selected;
-}
-
-Result<int32_t> special(const Tokenizer& tokenizer, std::string_view spelling) {
-  if (const auto id = tokenizer.special_id(spelling)) return *id;
-  return failure("missing Inkling special token " + std::string(spelling), ErrorCode::validation);
-}
 
 constexpr std::string_view replacement = "\xef\xbf\xbd";
 
@@ -97,84 +54,18 @@ std::string utf8_prefix(std::string& pending, std::string_view bytes) {
 
 } // namespace
 
-Result<InklingChat> InklingChat::create(const GgufFile& file, const Tokenizer& tokenizer) {
-  ZERO_ASSIGN(source, chat_template(file));
-  if (!is_inkling_template(source))
-    return failure("GGUF requires the shipped Inkling single-user chat template", ErrorCode::unsupported);
-  InklingChat chat(tokenizer);
-  const auto tokenizer_model = file.metadata().find("tokenizer.ggml.model");
-  if (tokenizer_model == file.metadata().end() || tokenizer_model->second.text != "gpt2")
-    return failure("Inkling chat requires a byte-level GPT-2 tokenizer", ErrorCode::unsupported);
-  ZERO_ASSIGN(system, special(tokenizer, "<|message_system|>"));
-  chat.system_ = system;
-  ZERO_ASSIGN(user, special(tokenizer, "<|message_user|>"));
-  chat.user_ = user;
-  ZERO_ASSIGN(model, special(tokenizer, "<|message_model|>"));
-  chat.model_ = model;
-  ZERO_ASSIGN(text, special(tokenizer, "<|content_text|>"));
-  chat.text_ = text;
-  ZERO_ASSIGN(end, special(tokenizer, "<|end_message|>"));
-  chat.end_ = end;
-  ZERO_ASSIGN(stop, special(tokenizer, "<|content_model_end_sampling|>"));
-  chat.stop_ = stop;
-  if ((tokenizer.eos_id() != chat.stop_ && tokenizer.eot_id() != chat.stop_) ||
-      tokenizer.eos_id() == chat.end_ || tokenizer.eot_id() == chat.end_)
-    return failure("GGUF EOS/EOT must identify Inkling's end of sampling", ErrorCode::validation);
-  return chat;
-}
-
 Result<std::vector<int32_t>> InklingChat::prompt(std::string_view user_text, double effort) const {
-  if (!std::isfinite(effort) || effort < 0 || effort > 0.99)
-    return failure("Inkling reasoning effort must be in [0, 0.99]");
-  std::string instruction = "Thinking effort level: ";
-  if (effort == 0) instruction += '0';
-  else {
-    char number[32];
-    const auto format = effort >= 1e-4 ? std::chars_format::fixed : std::chars_format::scientific;
-    const auto [end, error] = std::to_chars(number, number + sizeof(number), effort, format);
-    if (error != std::errc{}) return failure("could not format Inkling reasoning effort", ErrorCode::internal);
-    instruction.append(number, end);
-  }
-  std::vector<int32_t> tokens{system_, text_};
-  ZERO_ASSIGN(effort_tokens, tokenizer_.encode(instruction));
-  tokens.insert(tokens.end(), effort_tokens.begin(), effort_tokens.end());
-  tokens.insert(tokens.end(), {end_, user_, text_});
-  ZERO_ASSIGN(user_tokens, tokenizer_.encode(user_text));
-  tokens.insert(tokens.end(), user_tokens.begin(), user_tokens.end());
-  // The shipped template leaves the next model message header to the model.
-  tokens.push_back(end_);
-  return tokens;
+  return format_.encode(tokenizer_, user_text, std::nullopt, true, effort);
 }
 
 Result<std::vector<int32_t>> InklingChat::begin_answer(std::string_view user_text) {
-  ZERO_ASSIGN(ids, prompt(user_text));
-  // Use the template's assistant text segment as the continuation so the
-  // requested token budget goes to the visible answer.
-  ids.insert(ids.end(), {model_, text_});
-  content_ = Content::text;
-  pending_utf8_.clear();
-  return ids;
+  return turn(user_text, std::nullopt, true);
 }
 
 Result<std::vector<int32_t>> InklingChat::turn(std::string_view user_text,
     std::optional<std::string_view> system, bool first) {
-  std::vector<int32_t> ids;
-  if (first) {
-    // The template renders system messages ahead of the effort preamble.
-    if (system) {
-      ZERO_ASSIGN(system_tokens, tokenizer_.encode(*system));
-      ids = {system_, text_};
-      ids.insert(ids.end(), system_tokens.begin(), system_tokens.end());
-      ids.push_back(end_);
-    }
-    ZERO_ASSIGN(opening, prompt(user_text));
-    ids.insert(ids.end(), opening.begin(), opening.end());
-  } else {
-    ZERO_ASSIGN(user_tokens, tokenizer_.encode(user_text));
-    ids = {user_, text_};
-    ids.insert(ids.end(), user_tokens.begin(), user_tokens.end());
-    ids.push_back(end_);
-  }
+  ZERO_ASSIGN(ids, format_.encode(tokenizer_, user_text, system, first, 0));
+  // Start the visible answer after the prompt produced by the checkpoint template.
   ids.insert(ids.end(), {model_, text_});
   content_ = Content::text;
   pending_utf8_.clear();
@@ -424,7 +315,7 @@ Status print_profile(std::string_view label, const ModelProfile& profile) {
 }
 
 Result<int> generate(const Options& options) {
-  LoadingBar loading(std::cerr,isatty(STDERR_FILENO));
+  LoadingBar loading(std::cerr, is_terminal(stderr));
   const auto load_start = Clock::now();
   ZERO_ASSIGN(file, GgufFile::open(options.gguf));
   ZERO_ASSIGN(tokenizer, Tokenizer::create(file));

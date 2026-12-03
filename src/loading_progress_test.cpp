@@ -1,10 +1,16 @@
 #include "loading_progress.hpp"
+#include "terminal.hpp"
 #include "test_support.hpp"
+#include <cstdio>
+#include <memory>
 #include <sstream>
 #include <vector>
 
 int main() {
   using namespace zero;
+  const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(std::tmpfile(), &std::fclose);
+  test_require(file && !is_terminal(file.get()), "a regular file must not enable terminal output");
+  test_require(!is_terminal(nullptr), "an unavailable stream must not enable terminal output");
   std::vector<LoadingUpdate> updates;
   {
     LoadingProgress progress([&](LoadingUpdate value){updates.push_back(value);});

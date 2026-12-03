@@ -16,6 +16,15 @@ Result<ChatOptions> parse(std::vector<const char*> arguments) {
 }
 
 void test_options() {
+  const auto json = test_value(parse({"--chat", "--gguf", "model", "--chat-request", "-"}));
+  check(json.request == "-", "read a structured chat request from stdin");
+  auto render = test_value(parse({"--chat", "--gguf", "model", "--chat-request", "-",
+                                  "--apply-chat-template", "--jinja-dir", "templates"}));
+  check(render.apply_template && render.jinja_dir == "templates", "render tokens with an explicit template search directory");
+  check(!parse({"--chat", "--gguf", "model", "--apply-chat-template"}), "applying a template needs a structured request");
+  check(!parse({"--chat", "--gguf", "model", "--chat-request", "", "--system", "s"}) &&
+        !parse({"--chat", "--gguf", "model", "--chat-request", "r", "--system", "s"}),
+        "system messages belong in the structured history");
   const auto defaults = test_value(parse({"--chat", "--gguf", "m.gguf"}));
   check(defaults.gguf == "m.gguf" && !defaults.system && defaults.temperature == 0.7 &&
         defaults.top_p == 0.9 && defaults.seed == 0 && defaults.max_tokens == 256 &&

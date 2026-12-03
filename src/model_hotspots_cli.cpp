@@ -5,13 +5,13 @@
 #include "model_cli.hpp"
 #include "model_runner.hpp"
 #include "model_weights.hpp"
+#include "terminal.hpp"
 #include "tokenizer.hpp"
 
 #include <algorithm>
 #include <array>
 #include <iostream>
 #include <optional>
-#include <unistd.h>
 
 namespace zero {
 namespace {
@@ -45,7 +45,7 @@ Result<Options> parse(int argc, char** argv) {
 }
 
 Status audit(const Options& options) {
-  LoadingBar loading(std::cerr,isatty(STDERR_FILENO));
+  LoadingBar loading(std::cerr, is_terminal(stderr));
   ZERO_ASSIGN(file, GgufFile::open(options.gguf));
   ZERO_ASSIGN(tokenizer, Tokenizer::create(file));
   ZERO_ASSIGN(chat, model_cli_detail::InklingChat::create(file, tokenizer));

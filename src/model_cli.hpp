@@ -1,5 +1,5 @@
 #pragma once
-#include "status.hpp"
+#include "jinja_template.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -28,9 +28,15 @@ struct KernelTotal {
 std::vector<KernelTotal> kernel_totals(const ModelProfile& profile);
 class InklingChat {
  public:
-  [[nodiscard]] static Result<InklingChat> create(const GgufFile& file, const Tokenizer& tokenizer);
+  [[nodiscard]] static Result<InklingChat> create(const GgufFile& file, const Tokenizer& tokenizer,
+                                                 std::string_view jinja_dir = {});
   [[nodiscard]] Result<std::vector<int32_t>> prompt(std::string_view user_text, double effort = 0) const;
   [[nodiscard]] Result<std::vector<int32_t>> begin_answer(std::string_view user_text);
+  [[nodiscard]] Result<ChatRequest> request(std::string_view json) const;
+  [[nodiscard]] Result<ChatRequest> apply_template(std::string_view json) const {
+    return format_.encode_request(tokenizer_, json);
+  }
+  [[nodiscard]] Result<std::string> reply(const ChatRequest& request, std::span<const int32_t> ids) const;
   // One message of a conversation, ending in the open answer segment. Only the
   // first renders the optional system message and the effort preamble.
   [[nodiscard]] Result<std::vector<int32_t>> turn(std::string_view user_text,
@@ -42,10 +48,12 @@ class InklingChat {
   [[nodiscard]] Result<std::string> finish();
 
  private:
-  explicit InklingChat(const Tokenizer& tokenizer) : tokenizer_(tokenizer) {}
+  InklingChat(const Tokenizer& tokenizer, JinjaTemplate format)
+      : tokenizer_(tokenizer), format_(std::move(format)) {}
   enum class Content { outside, model_header, text };
   const Tokenizer& tokenizer_;
-  int32_t system_{}, user_{}, model_{}, text_{}, end_{}, stop_{};
+  JinjaTemplate format_;
+  int32_t model_{}, text_{}, end_{}, stop_{};
   Content content_ = Content::outside;
   std::string pending_utf8_;
 };
