@@ -48,6 +48,15 @@ void check_good_file() {
   test_require(test_value(moved.find("a"))->bytes[0] == 1, "moved mapping");
 }
 
+void check_native_fp8() {
+  const TempFile temp(image(
+      "{\"weight\":{\"dtype\":\"F8_E4M3\",\"shape\":[1,2],\"data_offsets\":[0,2]}}", 2));
+  const auto file=test_value(SafeTensorsFile::open(temp.path));
+  const auto* tensor=test_value(file.find("weight"));
+  test_require(tensor->dtype=="F8_E4M3" && tensor->elements()==2 && tensor->bytes.size()==2,
+               "native FP8 byte view");
+}
+
 void check_rejected(std::string_view name, const std::vector<uint8_t>& bytes) {
   const TempFile temp(bytes);
   const auto result = SafeTensorsFile::open(temp.path);
@@ -88,6 +97,7 @@ void check_bad_files() {
 
 bool run_safetensors_tests() {
   check_good_file();
+  check_native_fp8();
   check_bad_files();
   std::cout << "PASS safetensors\n";
   return true;
