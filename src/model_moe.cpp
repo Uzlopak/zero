@@ -420,10 +420,10 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   const uint32_t fallback = xmx ? uint32_t(INKLING_MOE_FALLBACK) : 0u;
   pipeline.weight_format = gate_up_.specialization | fallback;
   const char* gate_shader = "inkling_moe_gate";
+  const bool decode_shape = s.hidden == 2304 && s.intermediate == 1152;
   if (rows == 1 && packed_simd8_) {
-    if (q8_) gate_shader = "inkling_moe_gate_virtual16";
-    else if (s.hidden == 2304 && s.intermediate == 1152 && t.top == 8)
-      gate_shader = "inkling_moe_gate_decode";
+    if (decode_shape && t.top == 8) gate_shader = "inkling_moe_gate_decode";
+    else if (q8_) gate_shader = "inkling_moe_gate_virtual16";
   }
   if (!fused)
     ZERO_CHECK(batch.add("moe_gate_up", gate_shader, pipeline, {groups(s.intermediate,kProjectionRows),routes,1},
@@ -463,9 +463,8 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   pipeline.weight_format = down_.specialization | fallback;
   // Keep the split projection for reduced draft routing and devices without
   // the measured workgroup layout. A full top-eight group reduces locally.
-  const bool parallel_down = !q8_ && s.hidden == 2304 && s.intermediate == 1152 &&
-      s.top == 8 && down_.specialization == INKLING_MOE_PACKED;
-  const bool local_down = parallel_down && t.top == 8 && down_decode_;
+  const bool parallel_down = !q8_ && decode_shape && s.top == 8 && down_.specialization == INKLING_MOE_PACKED;
+  const bool local_down = decode_shape && s.top == 8 && t.top == 8 && down_decode_;
   if (rows == 1 && (!parallel_down || local_down) && (!epilogue || (epilogue->tap_count <= INKLING_DOWN_EPILOGUE_MASK &&
                                 epilogue->ring_frames <= INKLING_DOWN_EPILOGUE_MASK))) {
     // One workgroup owns eight complete columns, including every selected

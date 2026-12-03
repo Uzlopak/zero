@@ -15,21 +15,29 @@
 namespace zero {
 namespace {
 constexpr float canary=-713.25f;
-void check_production_decode(VkDeviceContext& ctx,uint32_t frames) {
+void check_production_decode(VkDeviceContext& ctx,uint32_t frames,bool q8=false) {
   constexpr uint32_t h=2304,k=1152,experts=8,top=8,taps=4,guards=16;
   const ModelMoeSpec spec{h,k,experts,top,4.f,25.f,1.f};
-  const auto raw=[](size_t bytes,uint32_t seed) {
-    std::vector<uint8_t> data(bytes);
-    for(size_t b=0;b<bytes/36;++b) {
+  const auto raw=[q8](size_t blocks,uint32_t seed) {
+    std::vector<uint8_t> data(blocks*(q8?68:36));
+    if (q8) {
+      const std::array<uint16_t,4> scales{0u,0x2110u,0x9800u,0x1a00u};
+      for (size_t b=0;b<blocks*2;++b) {
+        std::memcpy(data.data()+b*34,&scales[(b+seed)%4],2);
+        for (uint32_t j=0;j<32;++j) data[b*34+2+j]=uint8_t(b*53+j*37+seed);
+      }
+      return data;
+    }
+    for(size_t b=0;b<blocks;++b) {
       for(uint32_t s=0;s<4;++s)data[b*36+s]=uint8_t(24+(b+s+seed)%9);
       for(uint32_t j=0;j<32;++j)data[b*36+4+j]=uint8_t(b*31+j*17+seed);
     }
     return data;
   };
-  const auto gate=raw(size_t(experts)*2*k*(h/64)*36,3);
-  const auto down=raw(size_t(experts)*h*(k/64)*36,7);
+  const auto gate=raw(size_t(experts)*2*k*(h/64),3);
+  const auto down=raw(size_t(experts)*h*(k/64),7);
   const std::vector<float> router(size_t(experts)*h),bias(experts),scales(experts,1.f);
-  auto weights=test_value(ModelMoeWeights::create(ctx,spec,{gate,down,router,bias,scales,scales}));
+  auto weights=test_value(ModelMoeWeights::create(ctx,spec,{gate,down,router,bias,scales,scales,q8}));
   auto scratch=test_value(ModelMoeScratch::create(ctx,spec));
   const auto routing=test_value(weights.routing(scratch,nullptr));
   for(uint32_t s=0;s<top;++s)routing.routes->data<ModelMoeRoute>()[s]={uint32_t((s*3+7)%experts),float(s+1)/36.f};
@@ -49,21 +57,25 @@ void check_production_decode(VkDeviceContext& ctx,uint32_t frames) {
   test_ok(weights.record(production,input,out,scratch,&step,nullptr,&epilogue,true));
   test_ok(production.prepare());
   const auto& graph=*test_value(production.recorded_graph());
-  test_require(graph.dispatches.size()==2 && graph.dispatches[1].shader=="inkling_moe_down_decode" &&
+  test_require(graph.dispatches.size()==2 && graph.dispatches[0].shader=="inkling_moe_gate_decode" &&
+      graph.dispatches[0].subgroup==8 && graph.dispatches[1].subgroup==8 &&
+      graph.dispatches[1].shader=="inkling_moe_down_decode" &&
       graph.dispatches[1].grid==std::array{h/8,1u,1u},
-      "production packed NVFP4 M1 must reduce routed experts without a global partials buffer");
+      "production packed M1 must use the SIMD8 gate and local Down reduction");
   auto packed_gate=test_value(kernel_buffer(ctx,gate.size())),packed_down=test_value(kernel_buffer(ctx,down.size()));
-  pack_xmx_nvfp4(gate,packed_gate.data<uint8_t>(),k,h/64,experts,true);
-  pack_xmx_nvfp4(down,packed_down.data<uint8_t>(),h,k/64,experts,false);
+  const auto pack=q8?pack_xmx_q8:pack_xmx_nvfp4;
+  pack(gate,packed_gate.data<uint8_t>(),k,h/64,experts,true);
+  pack(down,packed_down.data<uint8_t>(),h,k/64,experts,false);
   auto handoff=test_value(kernel_buffer(ctx,size_t(top)*k*sizeof(float)));
   auto scale=test_value(kernel_upload<float>(ctx,scales));
   auto params=test_value(kernel_upload<float>(ctx,std::array{spec.beta,spec.linear_beta,spec.route_scale}));
   auto reference=test_value(KernelBatch::create(ctx));
-  test_ok(reference.add("reference Gate/Up","inkling_moe_gate",{1,h,k,experts,INKLING_MOE_PACKED},{k/8,top,1},
+  const uint32_t format=INKLING_MOE_PACKED|(q8?uint32_t(INKLING_MOE_Q8_FORMAT):0u);
+  test_ok(reference.add("reference Gate/Up","inkling_moe_gate",{1,h,k,experts,format},{k/8,top,1},
       {{0,input},{1,packed_gate},{2,packed_gate},{3,packed_gate},{4,packed_gate},{6,handoff,true},
        {8,params},{9,*routing.routes},{10,scale},{11,step}}));
   test_ok(reference.add("reference Down owner","inkling_moe_down_output",
-      {1,h,k,taps|(frames<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED},{h/8,1,1},
+      {1,h,k,taps|(frames<<INKLING_DOWN_EPILOGUE_SHIFT),format},{h/8,1,1},
       {{1,packed_down},{2,packed_down},{3,packed_down},{4,packed_down},{5,expected,true},{6,handoff},
        {9,*routing.routes},{10,step},{11,scale},{12,old_state,true},{13,residual},{14,conv}}));
   for(uint32_t replay=0;replay<6;++replay) {
@@ -95,9 +107,10 @@ void check_production_decode(VkDeviceContext& ctx,uint32_t frames) {
   test_ok(weights.record(draft,input,out,draft_scratch,&step,nullptr,&epilogue));
   test_ok(draft.prepare());
   const auto* draft_graph=test_value(draft.recorded_graph());
-  test_require(std::ranges::any_of(draft_graph->dispatches,[](const auto& d) {
-        return d.shader=="inkling_moe_down" && d.grid[1]==2;
-      }),"top-two draft Down lost its two-slot projection");
+  test_require(std::ranges::any_of(draft_graph->dispatches,[q8](const auto& d) {
+        return q8 ? d.shader=="inkling_moe_down_output_virtual16" :
+                    d.shader=="inkling_moe_down" && d.grid[1]==2;
+      }),"top-two draft Down lost its original projection");
   step.data<uint32_t>()[1]=0;
   const std::vector<uint32_t> saved(state.data<uint32_t>(),state.data<uint32_t>()+state.size()/4);
   std::fill_n(out.data<float>(),h+guards,canary);test_ok(production.run());
@@ -253,6 +266,7 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
 bool run_fused_moe_down_tests() {
   auto ctx = test_value(VkDeviceContext::create());
   for(uint32_t frames:{11u,259u})check_production_decode(ctx,frames);
+  check_production_decode(ctx,11,true);
   uint32_t registers=0;
   for (bool epi : {false,true}) for (uint32_t top : {1u,3u,8u})
     for (uint32_t mode=0;mode<6;++mode)

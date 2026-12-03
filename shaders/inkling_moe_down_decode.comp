@@ -15,7 +15,6 @@ layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE=1152u;
 layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint EPILOGUE=1u;
 const uint TAPS=EPILOGUE & INKLING_DOWN_EPILOGUE_MASK;
 const uint FRAMES=EPILOGUE >> INKLING_DOWN_EPILOGUE_SHIFT;
-layout(std430,binding=1) readonly buffer Payload { uvec2 pairs[]; };
 layout(std430,binding=5) writeonly buffer Output { float output_value[]; };
 layout(std430,binding=6) readonly buffer Handoff { vec4 handoff[]; };
 layout(std430,binding=9) readonly buffer Routing { MoeRoute routes[]; };
@@ -27,7 +26,7 @@ layout(std430,binding=14) readonly buffer ConvTaps { float weights[]; };
 
 shared float sums[8][4][8];
 
-#include "inkling_packed_dot.glsl"
+#include "inkling_moe_decode_tile.glsl"
 
 void main() {
     if (FRAMES != 0u && step.y == 0u) return;
@@ -36,24 +35,22 @@ void main() {
     uint part = gl_SubgroupID % 4u;
     uint expert = routes[slot].expert;
     uint tile = (expert * (HIDDEN / 8u) + gl_WorkGroupID.x) * (INTERMEDIATE / 64u);
-    uint header = (tile + part / 2u) * 72u;
+    uint header = (tile + part / 2u) * TILE_WORDS;
     uint first_pair = (part % 2u) * 2u;
-    uint payload = header / 2u + 4u + first_pair * 8u + lane;
+    uint payload = (header + 8u) / COLUMN_WORDS + first_pair * 8u + lane;
     uint quad = slot * (INTERMEDIATE / 4u) + part * 8u;
     vec2 accum[2] = {vec2(0), vec2(0)};
-    // Four SIMD8s split sixteen K chains per expert. Lane l owns column l
-    // of the eight-row tile, so each payload load covers 64 contiguous bytes.
+    // Four SIMD8 subgroups split sixteen K chains per expert.
     [[dont_unroll]] for (uint k = part / 2u; k < INTERMEDIATE / 64u; k += 2u) {
         uint scales = words0[header + lane];
         [[unroll]] for (uint j = 0u; j < 2u; ++j) {
-            uvec2 bits = pairs[payload + j * 8u];
-            float scale = decode_ue4m3_half_scale((scales >> ((first_pair + j) * 8u)) & 255u);
+            float scale = tile_scale(scales, first_pair + j);
             uint x = quad + j * 4u;
-            vec2 product = dot_k16_pair(handoff[x], handoff[x + 1u], handoff[x + 2u], handoff[x + 3u], bits);
+            vec2 product = tile_dot(payload + j * 8u, handoff[x], handoff[x + 1u], handoff[x + 2u], handoff[x + 3u]);
             accum[j] = fma(product, vec2(scale), accum[j]);
         }
-        header += 144u;
-        payload += 72u;
+        header += 2u * TILE_WORDS;
+        payload += 2u * TILE_WORDS / COLUMN_WORDS;
         quad += 32u;
     }
     // Fold each lane's four K accumulators in reference order. SIMD8 lane l

@@ -35,6 +35,8 @@ int main() {
       {"inkling_moe_gate", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 59,0},
       {"inkling_moe_gate_decode", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 24,512},
       {"inkling_moe_down_decode", {1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED,true,16}, 32,1024},
+      {"inkling_moe_gate_decode", {1,2304,1152,128,INKLING_MOE_PACKED|INKLING_MOE_Q8_FORMAT,true,16}, 32,512},
+      {"inkling_moe_down_decode", {1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED|INKLING_MOE_Q8_FORMAT,true,16}, 36,1024},
       {"inkling_moe_down", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 53,5184},
       {"inkling_moe_gate_virtual16", {1,2304,1152,128,INKLING_MOE_PACKED|INKLING_MOE_Q8_FORMAT,true,16}, 38,0},
       {"inkling_moe_down_output", {1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED,true,16}, 60,5184},
