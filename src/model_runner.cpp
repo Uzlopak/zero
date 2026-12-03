@@ -324,7 +324,8 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
     // Direct SIMD8 bindings save static weight-pack space on memory-constrained runs.
     const char* setting=std::getenv("ZERO_COMPACT_SLIDING_DECODE");
     const bool compact=graph.width==1 && setting && std::string_view(setting)=="1";
-    ZERO_ASSIGN(values,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv,compact));
+    ZERO_ASSIGN(values,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv,
+        compact?DecodeProjectionWeights::compact:DecodeProjectionWeights::reuse_immutable));
     projections=values;
   } else {
     const auto n = config.taps * a.kv_heads;

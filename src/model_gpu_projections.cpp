@@ -29,39 +29,25 @@ Status ModelGpu::validate_attention_matrix(ModelMatrix w, uint32_t width) {
   return {};
 }
 
-Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<const Buffer*,3> input,
-    ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
-    uint32_t q_rows, uint32_t kv_rows, bool compact_decode_weights) {
-  StartupScope startup("Pack attention auxiliary weights and projection metadata");
-  if (!q_rows || !kv_rows || qkv.n != uint64_t(q_rows)+2ull*kv_rows ||
-      !c_.hidden || !model_batch_width(m_))
-    return failure("invalid attention projection dimensions");
-  const std::array auxiliary{gate,sink,relative};
-  const bool xmx=m_>=8 && !staged_projections_ && c_.hidden%32==0 &&
-      ctx_.xmx_moe_supported() && ctx_.xmx_anv_accumulator_layout();
-  ZERO_CHECK(validate_attention_matrix(qkv,c_.hidden));
-  for (const auto& w : auxiliary) ZERO_CHECK(validate_attention_matrix(w,c_.hidden));
-  for (const auto* x : input)
-    if (!x || x->size() < size_t(m_)*c_.hidden*4)
-      return failure("invalid attention projection input");
-
-  if (compact_decode_weights && m_==1 && !staged_projections_ && c_.hidden==2304 && q_rows==3072 && kv_rows==1024 &&
-      gate.n==q_rows && sink.n==24 && relative.n==384 && qkv.type==GgufType::Q8_0 &&
-      gate.type==GgufType::Q8_0 && relative.type==GgufType::Q8_0 && sink.type==GgufType::BF16 &&
-      ctx_.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx_.subgroup_support(),8,true))
-    return sliding_decode_projections(input,qkv,gate,sink,relative,q_rows,kv_rows);
-
+Result<ModelGpu::AttentionAuxiliaryPack> ModelGpu::attention_auxiliary_pack(
+    const std::array<ModelMatrix,3>& auxiliary, bool reuse) {
+  // The runner revisits immutable physical layers while their ModelWeights and
+  // this graph remain alive. Standalone recordings can snapshot mutable inputs.
+  if (reuse) {
+    for (const auto& [source,pack] : immutable_auxiliary_)
+      if (source==auxiliary) return pack;
+  }
   // Static graph construction only: auxiliary payload bases are padded to
   // 16 bytes; scales start on a uint32 word, preserving each tensor's original
   // low/high FP16 block parity. Inference performs no copy or mapped readback.
-  std::array<uint32_t,3> payload_offset{}, scale_offset{};
+  AttentionAuxiliaryPack pack;
   size_t payload_size = 0, scale_size = 0;
   for (uint32_t i = 0; i < 3; ++i) {
     payload_size = (payload_size+15)&~size_t(15);
-    payload_offset[i] = uint32_t(payload_size/4);
+    pack.payload_offset[i] = uint32_t(payload_size/4);
     ZERO_ASSIGN(bytes, payload_bytes(auxiliary[i]));
     payload_size += bytes;
-    scale_offset[i] = uint32_t(scale_size/4);
+    pack.scale_offset[i] = uint32_t(scale_size/4);
     if (auxiliary[i].type == GgufType::Q8_0)
       scale_size += ((size_t(c_.hidden)*auxiliary[i].n/32+1)/2)*4;
   }
@@ -75,15 +61,45 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
   ZERO_ASSIGN(uploaded_buffer_2, kernel_buffer(ctx_,std::max(size_t(4),scale_size)));
   storage_.push_back(std::move(uploaded_buffer_2));
   const auto& scales = storage_.back();
+  pack.payload=&packed; pack.scales=&scales;
   std::memset(packed.mapped(),0,packed.size());
   std::memset(scales.mapped(),0,scales.size());
   for (uint32_t i = 0; i < 3; ++i) {
     ZERO_ASSIGN(bytes, payload_bytes(auxiliary[i]));
-    std::memcpy(packed.data<uint8_t>()+4ull*payload_offset[i],auxiliary[i].payload->mapped(),bytes);
+    if (!auxiliary[i].payload->mapped() || (auxiliary[i].type==GgufType::Q8_0 && !auxiliary[i].scales->mapped()))
+      return failure("attention auxiliary weights must be mapped");
+    std::memcpy(packed.data<uint8_t>()+4ull*pack.payload_offset[i],auxiliary[i].payload->mapped(),bytes);
     if (auxiliary[i].type == GgufType::Q8_0)
-      std::memcpy(scales.data<uint32_t>()+scale_offset[i],auxiliary[i].scales->mapped(),
+      std::memcpy(scales.data<uint32_t>()+pack.scale_offset[i],auxiliary[i].scales->mapped(),
           ((size_t(c_.hidden)*auxiliary[i].n/32+1)/2)*4);
   }
+  if (reuse) immutable_auxiliary_.emplace_back(auxiliary,pack);
+  return pack;
+}
+
+Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<const Buffer*,3> input,
+    ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
+    uint32_t q_rows, uint32_t kv_rows, DecodeProjectionWeights policy) {
+  StartupScope startup("Pack attention auxiliary weights and projection metadata");
+  if (!q_rows || !kv_rows || qkv.n != uint64_t(q_rows)+2ull*kv_rows ||
+      !c_.hidden || !model_batch_width(m_))
+    return failure("invalid attention projection dimensions");
+  const std::array auxiliary{gate,sink,relative};
+  const bool xmx=m_>=8 && !staged_projections_ && c_.hidden%32==0 &&
+      ctx_.xmx_moe_supported() && ctx_.xmx_anv_accumulator_layout();
+  ZERO_CHECK(validate_attention_matrix(qkv,c_.hidden));
+  for (const auto& w : auxiliary) ZERO_CHECK(validate_attention_matrix(w,c_.hidden));
+  for (const auto* x : input)
+    if (!x || x->size() < size_t(m_)*c_.hidden*4)
+      return failure("invalid attention projection input");
+
+  if (policy==DecodeProjectionWeights::compact && m_==1 && !staged_projections_ && c_.hidden==2304 && q_rows==3072 && kv_rows==1024 &&
+      gate.n==q_rows && sink.n==24 && relative.n==384 && qkv.type==GgufType::Q8_0 &&
+      gate.type==GgufType::Q8_0 && relative.type==GgufType::Q8_0 && sink.type==GgufType::BF16 &&
+      ctx_.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx_.subgroup_support(),8,true))
+    return sliding_decode_projections(input,qkv,gate,sink,relative,q_rows,kv_rows);
+
+  ZERO_ASSIGN(aux_pack,attention_auxiliary_pack(auxiliary,m_==1 && policy==DecodeProjectionWeights::reuse_immutable));
   const std::array rows{q_rows,kv_rows,kv_rows,gate.n,sink.n,relative.n};
   std::array<const Buffer*,6> output;
   for (uint32_t role = 0; role < 6; ++role) {
@@ -114,8 +130,8 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
     if (grid > ctx_.properties().limits.maxComputeWorkGroupCount[0])
       return failure("attention projection flattened grid exceeds device limit");
     const uint32_t first = role == 1 ? q_rows : role == 2 ? q_rows+kv_rows : 0u;
-    const auto record = std::array{rows[role],first,role < 3 ? 0u : payload_offset[role-3],
-        role < 3 ? 0u : scale_offset[role-3],row_groups,uint32_t(grid),mode,0u};
+    const auto record = std::array{rows[role],first,role < 3 ? 0u : aux_pack.payload_offset[role-3],
+        role < 3 ? 0u : aux_pack.scale_offset[role-3],row_groups,uint32_t(grid),mode,0u};
     std::ranges::copy(record,metadata.begin()+role*8);
   }
   ZERO_ASSIGN(uploaded_buffer_3, kernel_upload<uint32_t>(ctx_,metadata));
@@ -128,7 +144,7 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
         {{0,*input[0]},{1,*input[1]},{2,*input[2]},{10,step_},{15,*parts,true}}));
     ZERO_CHECK(batch_.add("attention_projections","fused_attention_proj_xmx",{m_,c_.hidden,q_rows,kv_rows,format},
         {uint32_t(grid),1,1},{{0,*input[0]},{1,*input[1]},{2,*input[2]},
-          {3,*qkv.payload},{4,qkv.scales?*qkv.scales:*qkv.payload},{5,packed},{6,scales},
+          {3,*qkv.payload},{4,qkv.scales?*qkv.scales:*qkv.payload},{5,*aux_pack.payload},{6,*aux_pack.scales},
           {7,*output[0],true},{8,*output[1],true},{9,*output[2],true},{10,step_},
           {11,*output[3],true},{12,*output[4],true},{13,*output[5],true},{14,*meta},{15,*parts}},
           0,nullptr,0,{.auxiliary_rows={gate.n,sink.n,relative.n}}));
@@ -141,7 +157,7 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
   // four five-bit type fields are followed by four staged-range enable bits.
   ZERO_CHECK(batch_.add("attention_projections","fused_attention_proj",{m_,c_.hidden,q_rows,kv_rows,format},
       {uint32_t(grid),1,1},{{0,*input[0]},{1,*input[1]},{2,*input[2]},
-       {3,*qkv.payload},{4,qkv.scales ? *qkv.scales : *qkv.payload},{5,packed},{6,scales},
+       {3,*qkv.payload},{4,qkv.scales ? *qkv.scales : *qkv.payload},{5,*aux_pack.payload},{6,*aux_pack.scales},
        {7,*output[0],true},{8,*output[1],true},{9,*output[2],true},{10,step_},
        {11,*output[3],true},{12,*output[4],true},{13,*output[5],true},{14,storage_.back()}},
       0,nullptr,0,{.auxiliary_rows={gate.n,sink.n,relative.n}}));

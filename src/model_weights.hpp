@@ -29,6 +29,7 @@ struct ModelMatrix {
   const Buffer* scales;
   uint32_t k, n;
   GgufType type;
+  bool operator==(const ModelMatrix&) const = default;
 };
 inline bool dense_host_readable(std::string_view name) {
   return name.ends_with(".attn_gate.weight") || name.ends_with(".attn_sink_proj.weight") ||

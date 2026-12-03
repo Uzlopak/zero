@@ -27,6 +27,8 @@ struct ModelLoopProjection {
   const Buffer* rank;
 };
 
+enum class DecodeProjectionWeights { snapshot, reuse_immutable, compact };
+
 class ModelGpu {
  public:
   [[nodiscard]] static Result<ModelGpu> create(VkDeviceContext&, KernelBatch&, const ModelConfig&, const Buffer& step, uint32_t batch,
@@ -43,7 +45,7 @@ class ModelGpu {
   // Q/K/V can have distinct normalized inputs; auxiliary projections use Q.
   [[nodiscard]] Result<std::array<const Buffer*,6>> attention_projections(std::array<const Buffer*,3> input,
       ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
-      uint32_t q_rows, uint32_t kv_rows, bool compact_decode_weights = false);
+      uint32_t q_rows, uint32_t kv_rows, DecodeProjectionWeights weights = DecodeProjectionWeights::snapshot);
   [[nodiscard]] Result<std::array<const Buffer*,8>> full_attention_projections(std::array<const Buffer*,3> input,
       ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative, uint32_t q_rows,
       uint32_t kv_rows, ModelMatrix key_taps, ModelMatrix value_taps);
@@ -108,6 +110,12 @@ class ModelGpu {
   [[nodiscard]] Result<const Buffer*> op(std::string, uint32_t mode, const Buffer&, uint32_t width,
                    const Buffer* operand, uint32_t aux = 1);
   [[nodiscard]] Result<Buffer*> parameters(float epsilon, float threshold = 0.0f, float cap = 0.0f);
+  struct AttentionAuxiliaryPack {
+    const Buffer *payload=nullptr, *scales=nullptr;
+    std::array<uint32_t,3> payload_offset{}, scale_offset{};
+  };
+  std::vector<std::pair<std::array<ModelMatrix,3>,AttentionAuxiliaryPack>> immutable_auxiliary_;
+  [[nodiscard]] Result<AttentionAuxiliaryPack> attention_auxiliary_pack(const std::array<ModelMatrix,3>&, bool reuse);
   [[nodiscard]] Result<std::array<const Buffer*,6>> sliding_decode_projections(
       std::array<const Buffer*,3>, ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink,
       ModelMatrix relative, uint32_t q, uint32_t kv);

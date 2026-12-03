@@ -47,6 +47,33 @@ struct FixtureMatrix {
 };
 uint32_t groups(uint32_t n, uint32_t tile) { return (n+tile-1)/tile; }
 
+void check_repeated_projection_weights(VkDeviceContext& ctx, ModelConfig cfg) {
+  cfg.hidden=64;
+  auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u}));
+  auto input=test_value(kernel_buffer(ctx,64*sizeof(float)));
+  auto batch=test_value(KernelBatch::create(ctx));
+  auto gpu=test_value(ModelGpu::create(ctx,batch,cfg,step,1));
+  FixtureMatrix qkv(ctx,64,24,GgufType::Q8_0,1),gate(ctx,64,8,GgufType::Q8_0,2);
+  FixtureMatrix sink(ctx,64,1,GgufType::BF16,3),rel(ctx,64,4,GgufType::Q8_0,4);
+  FixtureMatrix other(ctx,64,4,GgufType::Q8_0,5);
+  for (const auto* relative : {&rel,&rel,&other})
+    test_value(gpu.attention_projections({&input,&input,&input},qkv.matrix,gate.matrix,sink.matrix,
+        relative->matrix,8,8,DecodeProjectionWeights::reuse_immutable));
+  test_value(gpu.attention_projections({&input,&input,&input},qkv.matrix,gate.matrix,sink.matrix,rel.matrix,8,8));
+  test_ok(batch.prepare());
+  const auto& d=test_value(batch.recorded_graph())->dispatches;
+  test_require(d.size()==4,"each visit must produce its own projections");
+  for (uint32_t binding : {5u,6u}) {
+    const auto id=[&](size_t i) {
+      auto entry=std::ranges::find(d[i].buffers,binding,&DispatchBufferUse::binding);
+      test_require(entry!=d[i].buffers.end(),"missing packed projection binding");
+      return entry->buffer;
+    };
+    test_require(id(0)==id(1) && id(0)!=id(2) && id(0)!=id(3),
+        "only identical immutable projection weights may share an auxiliary pack");
+  }
+}
+
 uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
     bool staged, bool even_qkv, uint32_t formats, bool real_shape = false,
     GgufType qkv_type = GgufType::Q8_0, bool compact_decode_weights = true) {
@@ -93,7 +120,8 @@ uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,
       &(*test_value(legacy.dense("legacy gate",inputs[0],gate.matrix))),
       &(*test_value(legacy.dense("legacy sink",inputs[0],sink.matrix))),
       &(*test_value(legacy.dense("legacy relative",inputs[0],relative.matrix)))};
-  const auto actual = test_value(candidate.attention_projections(in,weights.matrix,gate.matrix,sink.matrix,relative.matrix,q,kv,compact_decode_weights));
+  const auto actual = test_value(candidate.attention_projections(in,weights.matrix,gate.matrix,sink.matrix,relative.matrix,q,kv,
+      compact_decode_weights?DecodeProjectionWeights::compact:DecodeProjectionWeights::snapshot));
   const bool xmx=m>=8 && !staged && k%32==0 && ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout();
   test_require(fused.measurements().size()==(xmx?2u:1u),"attention projection preparation/dispatch count changed");
   test_ok(fused.prepare());
@@ -233,6 +261,7 @@ bool run_attention_projection_tests() {
   auto cfg = test_value(ModelConfig::create(file));
   cfg.hidden = 160; // Odd Q8 block count exercises scale parity at row boundaries.
   auto ctx = test_value(VkDeviceContext::create());
+  check_repeated_projection_weights(ctx,cfg);
   uint32_t maximum = 0;
   for (uint32_t m : {1u,4u,8u,64u}) for (bool staged : {false,true})
     for (bool even : {false,true}) for (uint32_t formats : {0u,1u,2u,4u})
