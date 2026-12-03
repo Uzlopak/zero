@@ -4,6 +4,8 @@
 #include "model_moe.hpp"
 #include "specialization_ids.hpp"
 
+#include <mutex>
+
 namespace zero {
 struct ModelState {
   Buffer keys, values, position;
@@ -27,6 +29,22 @@ struct ModelLoopProjection {
   const Buffer* rank;
 };
 
+// One model owns its immutable source matrices for the cache lifetime.
+class ModelAttentionWeightCache {
+ public:
+  explicit ModelAttentionWeightCache(const VkDeviceContext& ctx) : device_(ctx.device()) {}
+ private:
+  friend class ModelGpu;
+  struct Pack {
+    const Buffer *payload=nullptr, *scales=nullptr;
+    std::array<uint32_t,3> payload_offset{}, scale_offset{};
+  };
+  VkDevice device_;
+  std::mutex mutex_;
+  std::deque<Buffer> storage_;
+  std::vector<std::pair<std::array<ModelMatrix,3>,Pack>> entries_;
+};
+
 enum class DecodeProjectionWeights { snapshot, reuse_immutable, compact };
 
 class ModelGpu {
@@ -45,10 +63,11 @@ class ModelGpu {
   // Q/K/V can have distinct normalized inputs; auxiliary projections use Q.
   [[nodiscard]] Result<std::array<const Buffer*,6>> attention_projections(std::array<const Buffer*,3> input,
       ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
-      uint32_t q_rows, uint32_t kv_rows, DecodeProjectionWeights weights = DecodeProjectionWeights::snapshot);
+      uint32_t q_rows, uint32_t kv_rows, DecodeProjectionWeights weights = DecodeProjectionWeights::snapshot,
+      ModelAttentionWeightCache* cache = nullptr);
   [[nodiscard]] Result<std::array<const Buffer*,8>> full_attention_projections(std::array<const Buffer*,3> input,
       ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative, uint32_t q_rows,
-      uint32_t kv_rows, ModelMatrix key_taps, ModelMatrix value_taps);
+      uint32_t kv_rows, ModelMatrix key_taps, ModelMatrix value_taps, ModelAttentionWeightCache* cache = nullptr);
   [[nodiscard]] Result<std::array<const Buffer*,3>> qkv(std::array<const Buffer*, 3>, ModelMatrix,
                                    uint32_t q, uint32_t kv);
   [[nodiscard]] Result<const Buffer*> embed(const Buffer& step, const Buffer& greedy, ModelMatrix);
@@ -110,12 +129,9 @@ class ModelGpu {
   [[nodiscard]] Result<const Buffer*> op(std::string, uint32_t mode, const Buffer&, uint32_t width,
                    const Buffer* operand, uint32_t aux = 1);
   [[nodiscard]] Result<Buffer*> parameters(float epsilon, float threshold = 0.0f, float cap = 0.0f);
-  struct AttentionAuxiliaryPack {
-    const Buffer *payload=nullptr, *scales=nullptr;
-    std::array<uint32_t,3> payload_offset{}, scale_offset{};
-  };
-  std::vector<std::pair<std::array<ModelMatrix,3>,AttentionAuxiliaryPack>> immutable_auxiliary_;
-  [[nodiscard]] Result<AttentionAuxiliaryPack> attention_auxiliary_pack(const std::array<ModelMatrix,3>&, bool reuse);
+  std::unique_ptr<ModelAttentionWeightCache> local_attention_weights_;
+  [[nodiscard]] Result<ModelAttentionWeightCache::Pack> attention_auxiliary_pack(
+      const std::array<ModelMatrix,3>&, bool reuse, ModelAttentionWeightCache*);
   [[nodiscard]] Result<std::array<const Buffer*,6>> sliding_decode_projections(
       std::array<const Buffer*,3>, ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink,
       ModelMatrix relative, uint32_t q, uint32_t kv);

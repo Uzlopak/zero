@@ -36,6 +36,7 @@ struct ModelRunner::Impl {
   VkDeviceContext& context;
   ModelConfig config;
   ModelWeights weights;
+  ModelAttentionWeightCache projection_weights{context};
   ModelMoeSpec moe_spec;
   std::vector<std::unique_ptr<ModelMoeWeights>> experts;
   std::vector<ModelState> states, draft_states;
@@ -325,14 +326,14 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
     const char* setting=std::getenv("ZERO_COMPACT_SLIDING_DECODE");
     const bool compact=graph.width==1 && setting && std::string_view(setting)=="1";
     ZERO_ASSIGN(values,gpu.attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,q,kv,
-        compact?DecodeProjectionWeights::compact:DecodeProjectionWeights::reuse_immutable));
+        compact?DecodeProjectionWeights::compact:DecodeProjectionWeights::reuse_immutable,&projection_weights));
     projections=values;
   } else {
     const auto n = config.taps * a.kv_heads;
     ZERO_ASSIGN(k_weights,matrix("attn_k_conv_proj",h,n));
     ZERO_ASSIGN(v_weights,matrix("attn_v_conv_proj",h,n));
     ZERO_ASSIGN(values,gpu.full_attention_projections(normalized,qkv,gate_weights,sink_weights,relative_weights,
-        q,kv,k_weights,v_weights));
+        q,kv,k_weights,v_weights,&projection_weights));
     std::copy_n(values.begin(),projections.size(),projections.begin());
     k_dynamic=values[6]; v_dynamic=values[7];
   }

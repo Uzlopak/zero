@@ -33,7 +33,7 @@ Result<std::array<const Buffer*,6>> ModelGpu::sliding_decode_projections(
 
 Result<std::array<const Buffer*,8>> ModelGpu::full_attention_projections(std::array<const Buffer*,3> input,
     ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative, uint32_t q,
-    uint32_t kv, ModelMatrix key, ModelMatrix value) {
+    uint32_t kv, ModelMatrix key, ModelMatrix value, ModelAttentionWeightCache* cache) {
   std::array<const Buffer*,8> out{};
   const auto k=c_.hidden;
   // This Arc 140T kernel specializes the Q8/BF16 layout used in full-attention layers.
@@ -44,7 +44,8 @@ Result<std::array<const Buffer*,8>> ModelGpu::full_attention_projections(std::ar
       key.payload->mapped() && value.payload->mapped() && ctx_.xmx_anv_accumulator_layout() &&
       require_kernel_subgroup(ctx_.subgroup_support(),8,true).has_value();
   if (!fused_decode) {
-    ZERO_ASSIGN(six,attention_projections(input,qkv,gate,sink,relative,q,kv));
+    ZERO_ASSIGN(six,attention_projections(input,qkv,gate,sink,relative,q,kv,
+        cache?DecodeProjectionWeights::reuse_immutable:DecodeProjectionWeights::snapshot,cache));
     std::ranges::copy(six,out.begin());
     ZERO_ASSIGN(kt,dense("key_dynamic_taps",*input[1],key));
     ZERO_ASSIGN(vt,dense("value_dynamic_taps",*input[2],value));

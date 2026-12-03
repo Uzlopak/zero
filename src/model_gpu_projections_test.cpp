@@ -2,6 +2,7 @@
 #include "model_gpu.hpp"
 #include "model_runner_test_fixture.hpp"
 #include "q8_codec.hpp"
+#include "startup_trace.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -72,6 +73,27 @@ void check_repeated_projection_weights(VkDeviceContext& ctx, ModelConfig cfg) {
     test_require(id(0)==id(1) && id(0)!=id(2) && id(0)!=id(3),
         "only identical immutable projection weights may share an auxiliary pack");
   }
+  ModelAttentionWeightCache shared(ctx);
+  StartupTrace trace;
+  for (uint32_t width : {1u,4u,8u}) {
+    auto replay=test_value(KernelBatch::create(ctx));
+    auto header=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,width,0u,0u}));
+    auto x=test_value(kernel_upload<float>(ctx,std::vector<float>(width*64,0.25f)));
+    auto builder=test_value(ModelGpu::create(ctx,replay,cfg,header,width));
+    const auto run=[&](DecodeProjectionWeights policy) {
+      return test_value(builder.attention_projections({&x,&x,&x},qkv.matrix,gate.matrix,sink.matrix,
+          rel.matrix,8,8,policy,&shared));
+    };
+    const auto reused=run(DecodeProjectionWeights::reuse_immutable), control=run(DecodeProjectionWeights::snapshot);
+    test_ok(replay.run());
+    for (size_t role=0;role<reused.size();++role)
+      test_require(!std::memcmp(reused[role]->mapped(),control[role]->mapped(),reused[role]->size()),
+          "shared weight pack changed graph output");
+  }
+  uint64_t builds=0;
+  for (const auto& entry : trace.entries()) if (entry.name=="Build attention auxiliary pack") builds+=entry.calls;
+  test_require(builds==4,"three independent snapshots and one shared pack for three graph lifetimes");
+
 }
 
 uint32_t check_case(VkDeviceContext& ctx, const ModelConfig& cfg, uint32_t m,

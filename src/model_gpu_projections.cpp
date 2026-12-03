@@ -29,18 +29,24 @@ Status ModelGpu::validate_attention_matrix(ModelMatrix w, uint32_t width) {
   return {};
 }
 
-Result<ModelGpu::AttentionAuxiliaryPack> ModelGpu::attention_auxiliary_pack(
-    const std::array<ModelMatrix,3>& auxiliary, bool reuse) {
-  // The runner revisits immutable physical layers while their ModelWeights and
-  // this graph remain alive. Standalone recordings can snapshot mutable inputs.
+Result<ModelAttentionWeightCache::Pack> ModelGpu::attention_auxiliary_pack(
+    const std::array<ModelMatrix,3>& auxiliary, bool reuse, ModelAttentionWeightCache* cache) {
+  std::unique_lock<std::mutex> lock;
   if (reuse) {
-    for (const auto& [source,pack] : immutable_auxiliary_)
+    if (!cache) {
+      if (!local_attention_weights_) local_attention_weights_=std::make_unique<ModelAttentionWeightCache>(ctx_);
+      cache=local_attention_weights_.get();
+    }
+    if (cache->device_!=ctx_.device()) return failure("attention weight cache belongs to another device");
+    lock=std::unique_lock(cache->mutex_);
+    for (const auto& [source,pack] : cache->entries_)
       if (source==auxiliary) return pack;
   }
+  StartupScope startup("Build attention auxiliary pack");
   // Static graph construction only: auxiliary payload bases are padded to
   // 16 bytes; scales start on a uint32 word, preserving each tensor's original
   // low/high FP16 block parity. Inference performs no copy or mapped readback.
-  AttentionAuxiliaryPack pack;
+  ModelAttentionWeightCache::Pack pack;
   size_t payload_size = 0, scale_size = 0;
   for (uint32_t i = 0; i < 3; ++i) {
     payload_size = (payload_size+15)&~size_t(15);
@@ -55,13 +61,10 @@ Result<ModelGpu::AttentionAuxiliaryPack> ModelGpu::attention_auxiliary_pack(
   if (payload_size > ctx_.properties().limits.maxStorageBufferRange ||
       scale_size > ctx_.properties().limits.maxStorageBufferRange)
     return failure("attention auxiliary pack exceeds storage range");
-  ZERO_ASSIGN(uploaded_buffer_1, kernel_buffer(ctx_,payload_size));
-  storage_.push_back(std::move(uploaded_buffer_1));
-  const auto& packed = storage_.back();
-  ZERO_ASSIGN(uploaded_buffer_2, kernel_buffer(ctx_,std::max(size_t(4),scale_size)));
-  storage_.push_back(std::move(uploaded_buffer_2));
-  const auto& scales = storage_.back();
-  pack.payload=&packed; pack.scales=&scales;
+  ZERO_ASSIGN(payload, kernel_buffer(ctx_,payload_size));
+  ZERO_ASSIGN(scale_buffer, kernel_buffer(ctx_,std::max(size_t(4),scale_size)));
+  const auto& packed=payload;
+  const auto& scales=scale_buffer;
   std::memset(packed.mapped(),0,packed.size());
   std::memset(scales.mapped(),0,scales.size());
   for (uint32_t i = 0; i < 3; ++i) {
@@ -73,13 +76,18 @@ Result<ModelGpu::AttentionAuxiliaryPack> ModelGpu::attention_auxiliary_pack(
       std::memcpy(scales.data<uint32_t>()+pack.scale_offset[i],auxiliary[i].scales->mapped(),
           ((size_t(c_.hidden)*auxiliary[i].n/32+1)/2)*4);
   }
-  if (reuse) immutable_auxiliary_.emplace_back(auxiliary,pack);
+  // Cached buffers may outlive the graph which first recorded them. Snapshots
+  // stay local and can represent source data changed between recordings.
+  auto& storage=reuse?cache->storage_:storage_;
+  pack.payload=&storage.emplace_back(std::move(payload));
+  pack.scales=&storage.emplace_back(std::move(scale_buffer));
+  if (reuse) cache->entries_.emplace_back(auxiliary,pack);
   return pack;
 }
 
 Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<const Buffer*,3> input,
     ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
-    uint32_t q_rows, uint32_t kv_rows, DecodeProjectionWeights policy) {
+    uint32_t q_rows, uint32_t kv_rows, DecodeProjectionWeights policy, ModelAttentionWeightCache* cache) {
   StartupScope startup("Pack attention auxiliary weights and projection metadata");
   if (!q_rows || !kv_rows || qkv.n != uint64_t(q_rows)+2ull*kv_rows ||
       !c_.hidden || !model_batch_width(m_))
@@ -99,7 +107,7 @@ Result<std::array<const Buffer*,6>> ModelGpu::attention_projections(std::array<c
       ctx_.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx_.subgroup_support(),8,true))
     return sliding_decode_projections(input,qkv,gate,sink,relative,q_rows,kv_rows);
 
-  ZERO_ASSIGN(aux_pack,attention_auxiliary_pack(auxiliary,m_==1 && policy==DecodeProjectionWeights::reuse_immutable));
+  ZERO_ASSIGN(aux_pack,attention_auxiliary_pack(auxiliary,policy==DecodeProjectionWeights::reuse_immutable,cache));
   const std::array rows{q_rows,kv_rows,kv_rows,gate.n,sink.n,relative.n};
   std::array<const Buffer*,6> output;
   for (uint32_t role = 0; role < 6; ++role) {
