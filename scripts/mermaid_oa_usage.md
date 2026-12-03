@@ -49,6 +49,12 @@ difference is unresolved. Keep the API and measurement scope with bandwidth
 estimates and validate the counter against the workload before interpreting it
 as device-wide DRAM traffic.
 
+The captures recorded at `5c69447` contain two invalid Vulkan L3 Byte Read
+samples. They affected the mean and P95 for D642 in the decode view and D728
+in the expert-prefill view. Both P95 values are near 2^64 bytes. Those graphs
+retain only the aggregates, so a fresh capture is needed to recompute the
+statistics from valid samples.
+
 ## Startup window
 
 Startup retains one initialization per process: no prompt, warmup or inference.
