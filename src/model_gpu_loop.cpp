@@ -25,6 +25,8 @@ Result<const Buffer*> ModelGpu::control_norm(const Buffer& input, const Buffer& 
   }
   ZERO_ASSIGN(y_buffer, allocate(size_t(m_) * c_.hidden));
   const auto& y = *y_buffer;
+  ZERO_ASSIGN(compact,record_compact_gate(std::array{LoopGateBranch{&rank,&input,&y,gain,forget,norm}},messages,branch));
+  if (compact) return &y;
   // KernelBatch orders the rank SSBO producer before the fused gate/RMS consumer.
   ZERO_CHECK(batch_.add("loop_gate_norm", "fused_loop_norm", {m_,c_.hidden,c_.rank,branch+1,0}, {m_,1,1},
              {{0,rank},{1,*gain.payload},{2,*forget.payload},{3,input},{4,messages},
@@ -74,6 +76,25 @@ Result<std::array<const Buffer*,3>> ModelGpu::control_qkv_norm(std::array<const 
     ZERO_CHECK(validate(forget[b],r,h,true));
     ZERO_CHECK(validate(norm[b],h,1,true));
   }
+  std::array<const Buffer*,3> rank, output;
+  std::array<LoopGateBranch,3> gates;
+  for (uint32_t b = 0; b < INKLING_LOOP_QKV_BRANCHES; ++b) {
+    rank[b] = supplied_rank[b];
+    if (!supplied) {
+      ZERO_ASSIGN(buffer, allocate(size_t(m_)*c_.rank)); rank[b] = buffer;
+    }
+    ZERO_ASSIGN(buffer, allocate(size_t(m_)*c_.hidden)); output[b] = buffer;
+    gates[b]={rank[b],input[b],output[b],gain[b],forget[b],norm[b]};
+  }
+  // Preserve all three independent rank-row ranges (192 workgroups at rank64)
+  // and bind the original weights directly, without repacking down matrices.
+  if (!supplied) ZERO_CHECK(batch_.add("loop_down_qkv", "loop_down_qkv", {m_,c_.hidden,c_.rank,1,0},
+             {INKLING_LOOP_QKV_BRANCHES*c_.rank,m_,1},
+             {{0,*input[0]},{1,messages},{2,*down[0].payload},{3,*rank[0],true},
+              {4,*input[1]},{5,*input[2]},{6,*down[1].payload},{7,*down[2].payload},
+              {8,*rank[1],true},{9,*rank[2],true}}));
+  ZERO_ASSIGN(compact,record_compact_gate(gates,messages,0));
+  if (compact) return output;
   const auto pack = [&](const std::array<ModelMatrix,3>& matrices, size_t count) -> Result<const Buffer*> {
     ZERO_ASSIGN(packed_buffer, allocate(3 * count,true));
     const auto& packed = *packed_buffer;
@@ -91,21 +112,6 @@ Result<std::array<const Buffer*,3>> ModelGpu::control_qkv_norm(std::array<const 
   const auto& forgets = *forgets_buffer;
   ZERO_ASSIGN(norms_buffer, pack(norm,c_.hidden));
   const auto& norms = *norms_buffer;
-  std::array<const Buffer*,3> rank, output;
-  for (uint32_t b = 0; b < INKLING_LOOP_QKV_BRANCHES; ++b) {
-    rank[b] = supplied_rank[b];
-    if (!supplied) {
-      ZERO_ASSIGN(buffer, allocate(size_t(m_)*c_.rank)); rank[b] = buffer;
-    }
-    ZERO_ASSIGN(buffer, allocate(size_t(m_)*c_.hidden)); output[b] = buffer;
-  }
-  // Preserve all three independent rank-row ranges (192 workgroups at rank64)
-  // and bind the original weights directly, without repacking down matrices.
-  if (!supplied) ZERO_CHECK(batch_.add("loop_down_qkv", "loop_down_qkv", {m_,c_.hidden,c_.rank,1,0},
-             {INKLING_LOOP_QKV_BRANCHES*c_.rank,m_,1},
-             {{0,*input[0]},{1,messages},{2,*down[0].payload},{3,*rank[0],true},
-              {4,*input[1]},{5,*input[2]},{6,*down[1].payload},{7,*down[2].payload},
-              {8,*rank[1],true},{9,*rank[2],true}}));
   // OP1 uses workgroup Y for Q/K/V; KernelBatch acquires all three rank SSBOs.
   ZERO_CHECK(batch_.add("loop_qkv_gate_norm", "fused_loop_norm", {m_,c_.hidden,c_.rank,1,1}, {m_,3,1},
              {{0,*rank[0]},{1,gains},{2,forgets},{3,*input[0]},{4,messages},{5,*output[0],true},

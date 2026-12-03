@@ -15,6 +15,10 @@ int main() {
       {"fused_attention_proj", {1,2304,3072,1024,293128,true,16}, 43,4},
       {"fused_attention_proj_decode", {1,2304,3072,1024,0,true,16}, 24,0},
       {"fused_attention_boundary", {1,2304,4,5,3,true,16}, 41,46348},
+      {"loop_gate_decode", {1,2304,64,4,0,true,16}, 28,64},
+      {"loop_gate_decode", {1,2304,64,1,1,true,16}, 28,64},
+      {"loop_gate_decode", {1,2304,64,4,INKLING_LOOP_GATE_RMS,true,16}, 12,64},
+      {"loop_gate_decode", {1,2304,64,1,1u|INKLING_LOOP_GATE_RMS,true,16}, 12,64},
       {"fused_depth_pair", {1,2304,2,2,1,true,16}, 38,88},
       {"fused_depth_pair", {1,2304,3,2,1,true,16}, 38,132},
       {"fused_depth_pair", {1,2304,4,2,1,true,16}, 38,176},
@@ -37,7 +41,7 @@ int main() {
     auto pipeline = test_value(ComputePipeline::create(ctx,std::string("build/")+c.shader+".spv",c.spec));
     const auto d = test_value(pipeline.diagnostics(false));
     const uint32_t simd = std::string_view(c.shader).ends_with("_virtual16") ||
-        std::string_view(c.shader)=="fused_attention_proj_decode" ||
+        std::string_view(c.shader)=="loop_gate_decode" || std::string_view(c.shader)=="fused_attention_proj_decode" ||
         std::string_view(c.shader)=="inkling_moe_down_decode" || std::string_view(c.shader)=="inkling_moe_gate_decode" || std::string_view(c.shader)=="inkling_greedy" ||
         std::string_view(c.shader).starts_with("loop_down") ? 8u : 16u;
     const bool good = d.register_spill_stats && d.workgroup_memory_stats && d.subgroup_size == simd &&

@@ -109,6 +109,12 @@ class ModelGpu {
                    const Buffer* operand, uint32_t aux = 1);
   [[nodiscard]] Result<Buffer*> parameters(float epsilon, float threshold = 0.0f, float cap = 0.0f);
   [[nodiscard]] static Status validate_attention_matrix(ModelMatrix, uint32_t width);
+  struct LoopGateBranch {
+    const Buffer *rank, *input, *output;
+    ModelMatrix gain, forget, norm;
+  };
+  [[nodiscard]] Result<bool> record_compact_gate(std::span<const LoopGateBranch>,
+      const Buffer& messages, uint32_t slot);
   bool can_stage_q8(uint32_t k, uint32_t n) const;
   [[nodiscard]] Status staged_q8(std::string, const Buffer&, ModelMatrix, const Buffer&,
                  uint32_t width, uint32_t weight_offset = 0);

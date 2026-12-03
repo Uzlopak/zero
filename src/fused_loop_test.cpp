@@ -52,11 +52,13 @@ Values reference(uint32_t m, uint32_t h, uint32_t r, uint32_t branch, float epsi
   return out;
 }
 
-void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, uint32_t r) {
+void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, uint32_t r, bool compact=false) {
   cfg.hidden = h; cfg.rank = r; cfg.epsilon = 3e-5f;
   const auto x = fixture(size_t(m)*h,3), messages = fixture(size_t(m)*4*h,7);
   const auto down = fixture(size_t(2)*h*r,11,0.016f);
-  const auto gain = fixture(size_t(h)*r,17,0.04f), forget = fixture(size_t(h)*r,23,0.05f);
+  auto gain = fixture(size_t(h)*r,17,0.04f), forget = fixture(size_t(h)*r,23,0.05f);
+  if (compact) for (auto* values : {&gain,&forget})
+    for (auto& v : *values) v=std::bit_cast<float>(std::bit_cast<uint32_t>(v)&0xffff0000u);
   auto weight = fixture(h,29);
   for (auto& v : weight) v += 0.75f;
   const auto xb = test_value(kernel_upload<float>(ctx,x)), mb = test_value(kernel_upload<float>(ctx,messages));
@@ -85,10 +87,13 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
                   {{0,rank},{1,gb},{2,fb},{3,xb},{4,mb},{5,fused,true},{6,wb},{7,params}}));
     auto gpu = test_value(ModelGpu::create(ctx,production,cfg,step,m));
     const auto& result = (*test_value(gpu.control_norm(xb,mb,branch,dm,gm,fm,wm)));
-    if (production.measurements().size() != 2)
-      test_require(false, "control_norm must record exactly two dispatches");
+    const bool packed=compact && ctx.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx.subgroup_support(),8,true);
+    if (production.measurements().size() != (packed?3u:2u))
+      test_require(false, "unexpected single-branch loop dispatch count");
     test_ok(production.prepare());
-    const auto& launch=test_value(production.recorded_graph())->dispatches.front();
+    const auto& dispatches=test_value(production.recorded_graph())->dispatches;
+    test_require((dispatches.back().shader=="loop_gate_decode")==packed,"unexpected single-branch compact gate selection");
+    const auto& launch=dispatches.front();
     const bool grouped=m==1 && r==64;
     test_require(launch.shader==(grouped?"loop_down_grouped":"loop_down") &&
         launch.workgroup==std::array{grouped?INKLING_LOOP_DECODE_LOCAL_SIZE:8u,1u,1u} &&
@@ -128,7 +133,7 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
   }
 }
 
-void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, uint32_t r) {
+void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, uint32_t r, bool compact=false, bool last_inexact=false) {
   cfg.hidden = h; cfg.rank = r; cfg.epsilon = 3e-5f;
   const auto messages = fixture(size_t(m)*4*h,31);
   const auto mb = test_value(kernel_upload<float>(ctx,messages));
@@ -145,6 +150,9 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
     down[b] = fixture(size_t(2)*h*r,11+b*3,0.016f);
     gain[b] = fixture(size_t(h)*r,17+b*5,0.04f);
     forget[b] = fixture(size_t(h)*r,23+b*7,0.05f);
+    if (compact) for (auto* values : {&gain[b],&forget[b]})
+      for (auto& v : *values) v=std::bit_cast<float>(std::bit_cast<uint32_t>(v)&0xffff0000u);
+    if (last_inexact && b==2) forget[b].back()=std::bit_cast<float>(std::bit_cast<uint32_t>(forget[b].back())|1u);
     weight[b] = fixture(h,29+b*11);
     for (auto& v : weight[b]) v += 0.75f;
     xb[b] = test_value(kernel_upload<float>(ctx,x[b])); db[b] = test_value(kernel_upload<float>(ctx,down[b]));
@@ -159,15 +167,20 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
     cpu[b] = reference(m,h,r,b,cfg.epsilon,x[b],messages,down[b],gain[b],forget[b],weight[b]);
   }
   const auto result = test_value(gpu.control_qkv_norm(inputs,mb,dm,gm,fm,wm));
-  if (candidate.measurements().size() != 2 || baseline.measurements().size() != 9 ||
+  const bool packed=compact && !last_inexact && ctx.xmx_anv_accumulator_layout() && require_kernel_subgroup(ctx.subgroup_support(),8,true);
+  if (candidate.measurements().size() != (packed?3u:2u) || baseline.measurements().size() != 9 ||
       candidate.measurements().front().name != "loop_down_qkv" ||
       candidate.measurements().back().name != "loop_qkv_gate_norm")
-    test_require(false, "QKV control must record one horizontal down and one gate/RMS dispatch");
+    test_require(false, "unexpected QKV loop dispatches");
   const auto& down_diagnostics = candidate.measurements().front().diagnostics;
   if (!down_diagnostics.register_spill_stats || down_diagnostics.subgroup_size != 8 ||
       down_diagnostics.registers == 0 || down_diagnostics.registers > 45 ||
       down_diagnostics.spills || down_diagnostics.fills)
     test_require(false, "QKV loop down requires SIMD8, <=45 GRFs and zero spills/fills");
+  test_ok(candidate.prepare());
+  const auto& gate_launch=test_value(candidate.recorded_graph())->dispatches.back();
+  test_require((gate_launch.shader=="loop_gate_decode")==packed &&
+      (!packed || (gate_launch.subgroup==8 && gate_launch.requested_subgroup==8)),"unexpected QKV compact gate selection");
   const auto& diagnostics = candidate.measurements().back().diagnostics;
   if (!diagnostics.register_spill_stats || diagnostics.registers == 0 || diagnostics.registers > 50 ||
       diagnostics.spills || diagnostics.fills)
@@ -263,6 +276,11 @@ bool run_fused_loop_tests() {
     check_qkv(ctx,cfg,m,32,8);
     check_qkv(ctx,cfg,m,2304,64);
   }
+  // Every coefficient here is exactly representable in BF16. The normal
+  // dispatch must retain FP32 results for the compact decode path as well.
+  check_shape(ctx,cfg,1,2304,64,true);
+  check_qkv(ctx,cfg,1,2304,64,true);
+  check_qkv(ctx,cfg,1,2304,64,true,true);
   // Uniform quad loops must retain scalar ranks, masked final quads and
   // multiple iterations; each lane's original FP32 accumulation order holds.
   for (uint32_t r : {7u,68u,128u}) {

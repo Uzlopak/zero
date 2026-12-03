@@ -42,6 +42,7 @@ void test_families() {
        {"attention_boundary", "GQA + O-proj + attention boundary"},
        {"depth_mix_pair", "Rank-64 loop gates"}, {"loop_down_qkv", "Rank-64 loop gates"},
        {"loop_qkv_gate_norm", "Rank-64 loop gates"}, {"loop_down", "Rank-64 loop gates"},
+       {"loop_gate_blend", "Rank-64 loop gates"}, {"loop_qkv_gate_blend", "Rank-64 loop gates"},
        {"loop_gate_norm", "Rank-64 loop gates"}, {"depth_mix", "Depth mix (outside the pairs)"},
        {"depth_mix_norm", "Depth mix (outside the pairs)"}, {"moe router+route", "MoE route"},
        {"moe compact", "MoE route"}, {"moe_gate_up", "MoE Gate/Up"}, {"xmx gate and up", "MoE Gate/Up"},
