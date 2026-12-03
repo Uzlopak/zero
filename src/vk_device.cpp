@@ -285,7 +285,7 @@ Status VkDeviceContext::initialize(bool report_capabilities,bool cache_counters)
   subgroup_support_={subgroup.subgroupSize,subgroup_control.minSubgroupSize,
       subgroup_control.maxSubgroupSize,subgroup_control.maxComputeWorkgroupSubgroups,
       subgroup.supportedStages,subgroup_control.requiredSubgroupSizeStages,
-      subgroup_size_control,full_subgroups};
+      subgroup_size_control,full_subgroups,subgroup.supportedOperations};
   ZERO_CHECK(require_kernel_subgroup(subgroup_support_,kLegacySubgroupSize,false));
   constexpr auto required_shuffle = VK_SUBGROUP_FEATURE_SHUFFLE_BIT |
                                     VK_SUBGROUP_FEATURE_SHUFFLE_RELATIVE_BIT;

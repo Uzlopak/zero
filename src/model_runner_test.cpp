@@ -941,6 +941,13 @@ bool run_model_runner_tests() {
   test_require(handoffs.size()==1 && partials.size()==1,
                "expert-prefill graph must share FP32 intermediates across layers");
   const auto& recorded = (*test_value(expert_prefill.recorded_graph()));
+  handoffs.clear();
+  for (const auto& d : recorded.dispatches) {
+    if (d.name != "moe_gate_up") continue;
+    for (const auto& use : d.buffers)
+      if (use.writes && use.binding == 6) handoffs.emplace(use.buffer,use.bytes);
+  }
+  test_require(handoffs.size()==1,"single-token blocks must reuse the Gate/Up handoff buffer");
   for (const auto* shader : {"fused_depth", "fused_qkv_post", "fused_loop_norm", "inkling_moe_down_output",
                              "fused_attention_proj", "loop_down_qkv"})
     if (std::ranges::none_of(recorded.dispatches,[&](const auto& d) {

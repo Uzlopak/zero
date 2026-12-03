@@ -299,6 +299,11 @@ Status ModelMoeWeights::initialize(VkDeviceContext& ctx, ModelMoeSpec s, ModelMo
   // Unsupported subgroup capabilities retain the existing SIMD16 path.
   const auto narrow = require_kernel_subgroup(ctx.subgroup_support(),8,true);
   packed_simd8_ = xmx_layout_ && narrow.has_value();
+  constexpr uint32_t down_lanes = INKLING_MOE_DOWN_DECODE_LOCAL_SIZE;
+  down_decode_ = packed_simd8_ && (ctx.subgroup_support().operations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT) &&
+      ctx.properties().limits.maxComputeWorkGroupInvocations >= down_lanes &&
+      ctx.properties().limits.maxComputeWorkGroupSize[0] >= down_lanes &&
+      ctx.subgroup_support().max_workgroup_subgroups >= down_lanes/8;
   ZERO_CHECK(gate_up_.upload(ctx, inputs.gate_up, s.hidden, size_t(s.intermediate) * 2, s.experts,
                   inputs.q8, xmx_layout_, true,inputs.repack));
   ZERO_CHECK(down_.upload(ctx, inputs.down, s.intermediate, s.hidden, s.experts, inputs.q8, xmx_layout_, false,inputs.repack));
@@ -469,12 +474,12 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
           0,&scratch.xmx_launch_,INKLING_MOE_LAUNCH_DOWN2*sizeof(VkDispatchIndirectCommand)));
   }
   pipeline.weight_format = down_.specialization | fallback;
-  // The measured packed NVFP4 decode shape distributes the eight selected
-  // experts across workgroups. The existing partials consumer below preserves
-  // routing-order FP32 reduction and owns the ShortConv/history/residual tail.
+  // Keep the split projection for reduced draft routing and devices without
+  // the measured workgroup layout. A full top-eight group reduces locally.
   const bool parallel_down = !q8_ && s.hidden == 2304 && s.intermediate == 1152 &&
       s.top == 8 && down_.specialization == INKLING_MOE_PACKED;
-  if (rows == 1 && !parallel_down && (!epilogue || (epilogue->tap_count <= INKLING_DOWN_EPILOGUE_MASK &&
+  const bool local_down = parallel_down && t.top == 8 && down_decode_;
+  if (rows == 1 && (!parallel_down || local_down) && (!epilogue || (epilogue->tap_count <= INKLING_DOWN_EPILOGUE_MASK &&
                                 epilogue->ring_frames <= INKLING_DOWN_EPILOGUE_MASK))) {
     // One workgroup owns eight complete columns, including every selected
     // expert. Routing-order FP32 additions precede the optional stateful tail;
@@ -482,6 +487,7 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
     pipeline.experts = epilogue ? epilogue->tap_count |
         (epilogue->ring_frames << INKLING_DOWN_EPILOGUE_SHIFT) : 1u;
     const char* down_shader = q8_ && packed_simd8_ ? "inkling_moe_down_output_virtual16" : "inkling_moe_down_output";
+    if (local_down) down_shader = "inkling_moe_down_decode";
     if (epilogue)
       ZERO_CHECK(batch.add("moe_down_reduce_post_residual", down_shader, pipeline,
           {groups(s.hidden,kProjectionRows),1,1},

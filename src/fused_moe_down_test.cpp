@@ -4,6 +4,7 @@
 #include "non_moe_gpu.hpp"
 #include "q8_codec.hpp"
 #include "specialization_ids.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -14,7 +15,7 @@
 namespace zero {
 namespace {
 constexpr float canary=-713.25f;
-void check_production_split(VkDeviceContext& ctx,uint32_t frames) {
+void check_production_decode(VkDeviceContext& ctx,uint32_t frames) {
   constexpr uint32_t h=2304,k=1152,experts=8,top=8,taps=4,guards=16;
   const ModelMoeSpec spec{h,k,experts,top,4.f,25.f,1.f};
   const auto raw=[](size_t bytes,uint32_t seed) {
@@ -48,9 +49,9 @@ void check_production_split(VkDeviceContext& ctx,uint32_t frames) {
   test_ok(weights.record(production,input,out,scratch,&step,nullptr,&epilogue,true));
   test_ok(production.prepare());
   const auto& graph=*test_value(production.recorded_graph());
-  test_require(graph.dispatches.size()==3 && graph.dispatches[1].shader=="inkling_moe_down" &&
-      graph.dispatches[1].grid==std::array{h/8,top,1u} && graph.dispatches[2].shader=="fused_moe_output",
-      "production packed NVFP4 M1 must project experts in parallel then reduce in routing order");
+  test_require(graph.dispatches.size()==2 && graph.dispatches[1].shader=="inkling_moe_down_decode" &&
+      graph.dispatches[1].grid==std::array{h/8,1u,1u},
+      "production packed NVFP4 M1 must reduce routed experts without a global partials buffer");
   auto packed_gate=test_value(kernel_buffer(ctx,gate.size())),packed_down=test_value(kernel_buffer(ctx,down.size()));
   pack_xmx_nvfp4(gate,packed_gate.data<uint8_t>(),k,h/64,experts,true);
   pack_xmx_nvfp4(down,packed_down.data<uint8_t>(),h,k/64,experts,false);
@@ -75,6 +76,28 @@ void check_production_split(VkDeviceContext& ctx,uint32_t frames) {
         !std::memcmp(state.mapped(),old_state.mapped(),state.size()),
         "production expert-parallel Down changed output, ring, replay or guard bits");
   }
+  // The standalone projection publishes the same ordered sum saved by the
+  // stateful epilogue at this position. Reduced draft routing uses its own grid.
+  auto bare=test_value(KernelBatch::create(ctx));
+  test_ok(weights.record(bare,input,out,scratch,nullptr,nullptr,nullptr,true));
+  test_ok(bare.prepare());
+  test_require(test_value(bare.recorded_graph())->dispatches.back().shader=="inkling_moe_down_decode",
+      "standalone top-eight Down did not use the local reduction");
+  test_ok(bare.run());
+  const auto last_frame=step.data<uint32_t>()[0]%frames;
+  test_require(!std::memcmp(out.mapped(),old_state.data<float>()+size_t(last_frame)*h,h*sizeof(float)),
+      "standalone Down changed the routed sum");
+
+  auto draft_spec=spec;
+  draft_spec.top=2;
+  auto draft_scratch=test_value(ModelMoeScratch::create(ctx,draft_spec));
+  auto draft=test_value(KernelBatch::create(ctx));
+  test_ok(weights.record(draft,input,out,draft_scratch,&step,nullptr,&epilogue));
+  test_ok(draft.prepare());
+  const auto* draft_graph=test_value(draft.recorded_graph());
+  test_require(std::ranges::any_of(draft_graph->dispatches,[](const auto& d) {
+        return d.shader=="inkling_moe_down" && d.grid[1]==2;
+      }),"top-two draft Down lost its two-slot projection");
   step.data<uint32_t>()[1]=0;
   const std::vector<uint32_t> saved(state.data<uint32_t>(),state.data<uint32_t>()+state.size()/4);
   std::fill_n(out.data<float>(),h+guards,canary);test_ok(production.run());
@@ -229,7 +252,7 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
 }
 bool run_fused_moe_down_tests() {
   auto ctx = test_value(VkDeviceContext::create());
-  for(uint32_t frames:{11u,259u})check_production_split(ctx,frames);
+  for(uint32_t frames:{11u,259u})check_production_decode(ctx,frames);
   uint32_t registers=0;
   for (bool epi : {false,true}) for (uint32_t top : {1u,3u,8u})
     for (uint32_t mode=0;mode<6;++mode)

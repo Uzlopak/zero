@@ -92,6 +92,9 @@ void experts() {
   expect(d,2*(128*36+128*64*4)+128*(3+1)*4,2*128*4,{1,0});
   d.specialization[3]=1;
   expect(d,2*(128*36+128*64*4),128*4,{1,20});
+  auto decode=projection("inkling_moe_down_decode",{1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED},{288,1,1});
+  decode.tensor_shape.moe_top_k=8; decode.tensor_shape.moe_experts=128;
+  expect(decode,8ull*2304*(1152/64*36+1152*4)+2304*(3+4+1)*4,2*2304*4,{1,200});
   d.shader="inkling_moe_down_output_virtual16";
   expect(d,2*(128*36+128*64*4),128*4,{1,20});
   d.shader="inkling_moe_down_output";

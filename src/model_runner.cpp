@@ -72,7 +72,7 @@ struct ModelRunner::Impl {
         // Packed and FP32 projection intermediates have no cross-layer state.
         // One workspace per graph owns them; shared buffer hazards order each
         // producer after prior readers, including the routing-order reduction.
-        const auto* share = (width>=INKLING_EXPERT_PREFILL_BATCH || packed_prefill) && !graph->scratch.empty()
+        const auto* share = (width==1 || width>=INKLING_EXPERT_PREFILL_BATCH || packed_prefill) && !graph->scratch.empty()
             ? &graph->scratch.front() : nullptr;
         ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width,share,packed_prefill));
         graph->scratch.push_back(std::move(scratch));
