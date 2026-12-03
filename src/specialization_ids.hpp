@@ -58,9 +58,6 @@
 // Current grouped-loop ABI: four physical SIMD8 subgroups own four rows.
 #define INKLING_LOOP_DECODE_LOCAL_SIZE 32
 #define INKLING_LOOP_DECODE_ROWS (INKLING_LOOP_DECODE_LOCAL_SIZE / 8)
-// SLM candidates stage one four-row tile with four physical SIMD8 subgroups.
-#define INKLING_LOOP_SLM_LOCAL_SIZE 32
-#define INKLING_LOOP_SLM_ROWS (INKLING_LOOP_SLM_LOCAL_SIZE / 8)
 #define INKLING_DOWN_EPILOGUE_SHIFT 16
 #define INKLING_DOWN_EPILOGUE_MASK 65535
 #define INKLING_MOE_PACKED 0x40000000
