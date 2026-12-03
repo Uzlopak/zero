@@ -94,6 +94,10 @@
 // Gather mode flags: input rows are tokens; short XMX operands initialize padding in registers.
 #define INKLING_MOE_PACK_BY_TOKEN 1
 #define INKLING_MOE_PACK_TIGHT_ROWS 2
+// The packed 256-row Top-8 graph supplies an inverse canonical-row index per route.
+#define INKLING_MOE_PACK_SCATTER 4
+#define INKLING_MOE_SCATTER_TOP 8u
+#define INKLING_MOE_SCATTER_SHAPE(rows, top) ((rows) == INKLING_DEFAULT_PREFILL_BATCH && (top) == INKLING_MOE_SCATTER_TOP)
 // Token sampler: vocabulary tokens per workgroup and histogram bins per pass.
 #define INKLING_SAMPLE_CHUNK 4096
 #define INKLING_SAMPLE_BINS 64

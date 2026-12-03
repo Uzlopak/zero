@@ -372,11 +372,14 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   const auto& down_fallback = xmx ? scratch.down_fallback_ : bias_;
   const auto pack = [&](const char* name, const Buffer& source, const Buffer& parts,
                         const Buffer& flags, uint32_t width, uint32_t count, bool by_token) -> Status {
-    if (gathered)
-      return batch.add(name,"inkling_moe_gather_pack",{rows,width,1,1,(by_token ? uint32_t(INKLING_MOE_PACK_BY_TOKEN) : 0u) |
-              (fused ? uint32_t(INKLING_MOE_PACK_TIGHT_ROWS) : 0u)}, {},
+    if (gathered) {
+      uint32_t mode=(by_token ? uint32_t(INKLING_MOE_PACK_BY_TOKEN) : 0u) |
+          (fused ? uint32_t(INKLING_MOE_PACK_TIGHT_ROWS) : 0u);
+      if (fused && by_token && INKLING_MOE_SCATTER_SHAPE(rows,t.top)) mode|=INKLING_MOE_PACK_SCATTER;
+      return batch.add(name,"inkling_moe_gather_pack",{rows,width,1,1,mode}, {},
           {{0,source},{1,parts,true},{2,flags,true},{7,scratch.jobs_},{10,active}},0,
           &scratch.xmx_launch_,INKLING_MOE_LAUNCH_GATHER*sizeof(VkDispatchIndirectCommand));
+    }
     return batch.add(name,"inkling_moe_pack",{rows,width,1,1},{count,1,1},
         {{0,source},{1,parts,true},{2,flags,true},{10,active}});
   };

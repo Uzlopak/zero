@@ -221,6 +221,9 @@ if(GLSLC)
     if(kernel STREQUAL "lm_head_q8" OR kernel STREQUAL "lm_head_q8_decode" OR kernel STREQUAL "lm_head_bf16" OR kernel STREQUAL "inkling_greedy" OR kernel STREQUAL "mtp_markov")
       list(APPEND kernel_includes shaders/greedy_reduce.glsl)
     endif()
+    if(kernel STREQUAL "inkling_moe_pack")
+      list(APPEND kernel_includes shaders/inkling_fp16_parts.glsl)
+    endif()
     if(kernel STREQUAL "fused_attention_proj")
       list(APPEND kernel_includes shaders/fused_attention_prefill.glsl)
     endif()
@@ -299,7 +302,7 @@ if(GLSLC)
     COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_GATHER_PACK
       -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_pack.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_gather_pack.spv
-    DEPENDS shaders/inkling_moe_pack.comp src/specialization_ids.hpp)
+    DEPENDS shaders/inkling_moe_pack.comp shaders/inkling_fp16_parts.glsl src/specialization_ids.hpp)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_gather_pack.spv)
   foreach(projection IN ITEMS gate down)
     set(xmx_define)

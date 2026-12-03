@@ -93,7 +93,13 @@ void main() {
 #endif
     for (uint slot=lane; slot<rows*top; slot+=gl_WorkGroupSize.x) {
         uint e=routes[slot].expert;
-        if (e>=EXPERTS) continue;
+        if (e>=EXPERTS) {
+#ifdef INKLING_MOE_EPILOGUE_PACK
+            if (INKLING_MOE_SCATTER_SHAPE(COMPACT_ROWS,top))
+                down_state[2u*uint(routes.length())+slot]=NO_SLOT;
+#endif
+            continue;
+        }
         uint position=atomicAdd(cursor[e],1u);
         uint job=first_job[e]+position/JOB_ROWS, within=position%JOB_ROWS;
         compact.jobs[job*MOE_JOB_WORDS+2u+within]=((slot/top)<<16u)|slot;
@@ -110,7 +116,11 @@ void main() {
 #ifdef INKLING_MOE_GATHER_PACK
         dispatches.gate=uint[3](INTERMEDIATE/32u,full,1u);
         dispatches.down=uint[3](HIDDEN/64u,full,1u);
-        dispatches.gather=uint[3](count*JOB_ROWS,1u,1u);
+        uint gather=count*JOB_ROWS;
+#ifdef INKLING_MOE_EPILOGUE_PACK
+        if (INKLING_MOE_SCATTER_SHAPE(COMPACT_ROWS,top)) gather=max(count,rows);
+#endif
+        dispatches.gather=uint[3](gather,1u,1u);
 #ifdef INKLING_MOE_EPILOGUE_PACK
         dispatches.short_gate=uint[3](INTERMEDIATE/32u,medium,1u);
         dispatches.short_down=uint[3](HIDDEN/64u,medium,1u);
