@@ -1,4 +1,5 @@
 #include "model_gpu.hpp"
+#include "specialization_ids.hpp"
 #include <bit>
 #include <cstring>
 
@@ -6,9 +7,17 @@ namespace zero {
 Result<bool> ModelGpu::record_compact_gate(std::span<const LoopGateBranch> gates,
     const Buffer& messages, uint32_t slot) {
   const size_t h=c_.hidden, r=c_.rank, branches=gates.size();
-  if (m_!=1 || h!=2304 || r!=64 || !ctx_.xmx_anv_accumulator_layout() ||
+  const bool prefill=m_==INKLING_DEFAULT_PREFILL_BATCH;
+  if ((m_!=1 && !prefill) || h!=2304 || r!=64 || !ctx_.xmx_anv_accumulator_layout() ||
       !require_kernel_subgroup(ctx_.subgroup_support(),8,true))
     return false;
+  if (prefill) {
+    const auto& limits=ctx_.properties().limits;
+    if (limits.maxComputeWorkGroupInvocations<INKLING_LOOP_GATE_PREFILL_THREADS ||
+        limits.maxComputeWorkGroupSize[0]<INKLING_LOOP_GATE_PREFILL_THREADS ||
+        ctx_.subgroup_support().max_workgroup_subgroups<INKLING_LOOP_GATE_PREFILL_THREADS/8 ||
+        limits.maxComputeSharedMemorySize<(h+16u)*2u*sizeof(float)) return false;
+  }
   if ((branches!=1 && branches!=3) || slot>=4) return failure("invalid compact loop gate branches");
   for (const auto& gate : gates) {
     if (gate.gain.k!=r || gate.gain.n!=h || gate.forget.k!=r || gate.forget.n!=h ||
@@ -36,6 +45,23 @@ Result<bool> ModelGpu::record_compact_gate(std::span<const LoopGateBranch> gates
   }
   const bool qkv=branches==3;
   const uint32_t roles=qkv?1u:0u;
+  if (prefill) {
+    const PipelineSpec spec{m_,c_.hidden,c_.rank,slot+1,roles};
+    const std::array grid{m_/2u,uint32_t(branches),1u};
+    // The rank producer publishes its FP32 rows to this dispatch. Both tokens
+    // retain their raw normalized outputs for the following projections and repair paths.
+    if (qkv) {
+      ZERO_CHECK(batch_.add("loop_qkv_gate_norm","loop_gate_prefill",spec,grid,
+          {{0,*gates[0].rank},{1,*weights},{3,*gates[0].input},{4,messages},{5,*gates[0].output,true},
+           {7,*norm_parameters_},{8,*gates[1].rank},{9,*gates[2].rank},{10,*gates[1].input},
+           {11,*gates[2].input},{12,*gates[1].output,true},{13,*gates[2].output,true}}));
+    } else {
+      ZERO_CHECK(batch_.add("loop_gate_norm","loop_gate_prefill",spec,grid,
+          {{0,*gates[0].rank},{1,*weights},{3,*gates[0].input},{4,messages},{5,*gates[0].output,true},
+           {7,*norm_parameters_}}));
+    }
+    return true;
+  }
   const PipelineSpec blend{1,c_.hidden,c_.rank,slot+1,roles};
   const std::array grid{qkv?16u:32u,uint32_t(branches),1u};
   if (qkv) {

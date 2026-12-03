@@ -1,0 +1,95 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// vk_pipeline.cpp specializes these declarations with the same shared IDs.
+#include "specialization_ids.hpp"
+layout(local_size_x=INKLING_LOOP_GATE_PREFILL_THREADS) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=256u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint H=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint R=64u;
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint SLOT=1u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint OP=0u;
+layout(std430,binding=0) readonly buffer RankQ { vec4 rank_q[]; };
+layout(std430,binding=1) readonly buffer Weights { uvec4 pairs[]; };
+layout(std430,binding=1) readonly buffer Norm { float norm[]; };
+layout(std430,binding=3) readonly buffer CurrentQ { float cur_q[]; };
+layout(std430,binding=4) readonly buffer Messages { float msg[]; };
+layout(std430,binding=5) writeonly buffer OutQ { float y_q[]; };
+layout(std430,binding=7) readonly buffer Parameters { float epsilon; };
+layout(std430,binding=8) readonly buffer RankK { vec4 rank_k[]; };
+layout(std430,binding=9) readonly buffer RankV { vec4 rank_v[]; };
+layout(std430,binding=10) readonly buffer CurrentK { float cur_k[]; };
+layout(std430,binding=11) readonly buffer CurrentV { float cur_v[]; };
+layout(std430,binding=12) writeonly buffer OutK { float y_k[]; };
+layout(std430,binding=13) writeonly buffer OutV { float y_v[]; };
+shared vec2 blend[H];
+shared vec2 partial[16];
+vec4 ranks(uint b,uint i) {
+    if (b==1u) return rank_k[i];
+    if (b==2u) return rank_v[i];
+    return rank_q[i];
+}
+float current(uint b,uint i) {
+    if (b==1u) return cur_k[i];
+    if (b==2u) return cur_v[i];
+    return cur_q[i];
+}
+void store(uint b,uint i,float v) {
+    if (b==1u) y_k[i]=v;
+    else if (b==2u) y_v[i]=v;
+    else y_q[i]=v;
+}
+void main() {
+    uint token=2u*gl_WorkGroupID.x, b=(OP==1u)?gl_WorkGroupID.y:0u;
+    if (token+1u>=M || b>=3u) return;
+    uint slot=(OP==1u)?b:(SLOT-1u), base=b*H*(R+1u);
+    uint lane=gl_SubgroupInvocationID, tid=gl_LocalInvocationIndex;
+    // A SIMD8 lane loads one rank quad in each half of a 64-coefficient row.
+    // Two tokens use those same packed gain/forget words. Combining the two
+    // eight-lane reductions retains the original sixteen-quad FP32 order.
+    uint ri=token*16u+lane;
+    vec4 lo0=ranks(b,ri),hi0=ranks(b,ri+8u);
+    vec4 lo1=ranks(b,ri+16u),hi1=ranks(b,ri+24u);
+    [[dont_unroll]] for(uint row=gl_SubgroupID;row<H;row+=gl_NumSubgroups) {
+        uint wi=(base+row*R)/4u+lane;
+        uvec4 low=pairs[wi],high=pairs[wi+8u];
+        vec4 glo=uintBitsToFloat(low<<16u),ghi=uintBitsToFloat(high<<16u);
+        vec4 flo=uintBitsToFloat(low & 0xffff0000u),fhi=uintBitsToFloat(high & 0xffff0000u);
+        vec4 lower=subgroupAdd(vec4(dot(lo0,glo),dot(lo0,flo),dot(lo1,glo),dot(lo1,flo)));
+        vec4 upper=subgroupAdd(vec4(dot(hi0,ghi),dot(hi0,fhi),dot(hi1,ghi),dot(hi1,fhi)));
+        vec4 gate=tanh(lower+upper);
+        if (lane==0u) {
+            uint ci=token*H+row,mi=(token*4u+slot)*H+row;
+            vec2 cur=vec2(current(b,ci),current(b,ci+H));
+            // Preserve the two fused multiply-adds of the original scalar blend.
+            blend[row]=fma(gate.xz,vec2(msg[mi],msg[mi+4u*H]),fma(-gate.yw,cur,cur));
+        }
+    }
+    barrier();
+    // The virtual 128 RMS lanes own strided channel sums. Adjacent physical
+    // SIMD8 partials form each of the eight original ordered FP32 partials.
+    vec2 sq=vec2(0.0);
+    if(tid<128u) {
+        [[dont_unroll]] for(uint i=tid;i<H;i+=128u) {
+            vec2 value=blend[i];
+            sq=fma(value,value,sq);
+        }
+        sq=subgroupAdd(sq);
+        if(lane==0u)partial[gl_SubgroupID]=sq;
+    }
+    barrier();
+    vec2 total=vec2(0.0);
+    for(uint g=0u;g<8u;++g) {
+        precise vec2 both=partial[g*2u]+partial[g*2u+1u];
+        total+=both;
+    }
+    vec2 inv=inversesqrt(total/float(H)+epsilon);
+    [[dont_unroll]] for(uint i=tid;i<H;i+=gl_WorkGroupSize.x) {
+        precise vec2 weighted=blend[i]*norm[base+H*R+i];
+        vec2 v=weighted*inv;
+        store(b,token*H+i,v.x);
+        store(b,(token+1u)*H+i,v.y);
+    }
+}

@@ -58,6 +58,19 @@ Buffer compact_down(VkDeviceContext& ctx, const Values& values) {
   return test_value(kernel_upload<uint16_t>(ctx,halves));
 }
 
+void check_prefill_dispatch(VkDeviceContext& ctx, const RecordedDispatch& gate, bool exact_shape, unsigned branches) {
+  const auto& limits=ctx.properties().limits;
+  const bool expected=exact_shape && ctx.xmx_anv_accumulator_layout() &&
+      require_kernel_subgroup(ctx.subgroup_support(),8,true) && ctx.subgroup_support().max_workgroup_subgroups>=64 &&
+      limits.maxComputeWorkGroupInvocations>=512 && limits.maxComputeWorkGroupSize[0]>=512 &&
+      limits.maxComputeSharedMemorySize>=18560;
+  test_require((gate.shader=="loop_gate_prefill")==expected,"unexpected tiled prefill gate selection");
+  if (expected)
+    test_require(gate.grid==std::array{128u,branches,1u} && gate.workgroup==std::array{512u,1u,1u} &&
+        gate.requested_subgroup==8 && gate.subgroup==8 && gate.registers>0 && gate.registers<=48 &&
+        gate.slm_bytes==18560 && gate.spills==0 && gate.fills==0,"tiled prefill gate geometry or resources");
+}
+
 void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, uint32_t r, bool compact=false) {
   cfg.hidden = h; cfg.rank = r; cfg.epsilon = 3e-5f;
   const auto x = fixture(size_t(m)*h,3), messages = fixture(size_t(m)*4*h,7);
@@ -105,6 +118,7 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
     test_ok(production.prepare());
     const auto& dispatches=test_value(production.recorded_graph())->dispatches;
     test_require((dispatches.back().shader=="loop_gate_decode")==packed,"unexpected single-branch compact gate selection");
+    check_prefill_dispatch(ctx,dispatches.back(),m==256 && h==2304 && compact && r==64,1);
     const auto& launch=dispatches.front();
     const bool grouped=!compact && m==1 && r==64;
     const bool tiled=compact && m==256u && r%8u==0;
@@ -223,6 +237,7 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
     test_require(launches.front().workgroup==std::array{32u,1u,1u} &&
         launches.front().grid==std::array{3u*r/8u,m/2u,1u}, "unexpected QKV rank tile geometry");
   const auto& gate_launch=launches.back();
+  check_prefill_dispatch(ctx,gate_launch,m==256 && h==2304 && compact && r==64 && !last_inexact,3);
   test_require((gate_launch.shader=="loop_gate_decode")==packed &&
       (!packed || (gate_launch.subgroup==8 && gate_launch.requested_subgroup==8)),"unexpected QKV compact gate selection");
   const auto& diagnostics = candidate.measurements().back().diagnostics;
@@ -329,6 +344,9 @@ bool run_fused_loop_tests() {
   check_qkv(ctx,cfg,1,2304,64,true,true);
   check_qkv(ctx,cfg,4,2304,64,true,true);
   check_shape(ctx,cfg,4,2304,64,true);
+  check_shape(ctx,cfg,256,2304,64,true);
+  check_qkv(ctx,cfg,256,2304,64,true);
+  check_qkv(ctx,cfg,256,2304,64,true,true);
   check_shape(ctx,cfg,256,32,8,true);
   check_qkv(ctx,cfg,256,32,8,true,true);
   check_qkv(ctx,cfg,256,32,7,true,true);

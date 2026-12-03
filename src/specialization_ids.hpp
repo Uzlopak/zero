@@ -69,6 +69,7 @@
 #define INKLING_LOOP_PREFILL_RANKS (INKLING_LOOP_PREFILL_LOCAL_SIZE / 8 * INKLING_LOOP_PREFILL_RANK_TILE)
 // loop_gate_decode: bit 0 selects QKV, bit 1 normalizes the published blend.
 #define INKLING_LOOP_GATE_RMS 2u
+#define INKLING_LOOP_GATE_PREFILL_THREADS 512
 // Four physical SIMD8 subgroups own four rows in loop_down_grouped.
 #define INKLING_LOOP_DECODE_LOCAL_SIZE 32
 #define INKLING_LOOP_DECODE_ROWS (INKLING_LOOP_DECODE_LOCAL_SIZE / 8)
