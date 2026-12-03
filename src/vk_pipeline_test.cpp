@@ -11,6 +11,10 @@ void vk_pipeline_test(const ComputePipeline& pipeline, uint32_t expected_width) 
   const auto d = test_value(pipeline.diagnostics());
   test_require(d.subgroup_size == expected_width,"pipeline executable width differs from its contract");
   if (d.available) {
+    test_require(d.register_spill_stats && d.live_register_stats && d.spill_stats && d.fill_stats,
+                 "pipeline register/spill/fill statistics were not recognized");
+    test_require(d.instruction_count > 0 && d.send_count > 0 && d.cycle_count > 0,
+                 "pipeline compiler counters were not recognized");
     test_require(d.spills == 0 && d.fills == 0,"pipeline spilled");
     if (d.registers) test_require(d.registers <= kXmxInt8RegisterLimit,"pipeline register budget exceeded");
   }

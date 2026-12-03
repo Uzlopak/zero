@@ -217,20 +217,21 @@ Result<PipelineDiagnostics> query_diagnostics(VkDevice device, VkPipeline pipeli
       if (name == "max live registers") {
         result.registers = std::max(result.registers, narrow);
         has_registers = narrow > 0;
-      } else if (name == "spill count") {
+      // Mesa exposes both the older "... count" names and newer plural names.
+      } else if (name == "spill count" || name == "spills") {
         result.spills = std::max(result.spills, narrow);
         has_spills = true;
-      } else if (name == "fill count") {
+      } else if (name == "fill count" || name == "fills") {
         result.fills = std::max(result.fills, narrow);
         has_fills = true;
       } else if (name.find("workgroup memory") != std::string::npos || name.find("slm") != std::string::npos) {
         result.slm_bytes = std::max(result.slm_bytes, narrow);
         has_slm = true;
-      } else if (name == "send count") {
+      } else if (name == "send count" || name == "sends") {
         result.send_count = std::max(result.send_count, *value);
-      } else if (name == "cycle count") {
+      } else if (name == "cycle count" || name == "cycles") {
         result.cycle_count = std::max(result.cycle_count, *value);
-      } else if (name == "instruction count") {
+      } else if (name == "instruction count" || name == "instructions") {
         result.instruction_count = std::max(result.instruction_count, *value);
       }
     }
