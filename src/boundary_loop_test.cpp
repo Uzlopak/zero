@@ -141,11 +141,13 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t 
     test_ok(old.run()); test_ok(candidate.run()); test_ok(production.run()); // Only with the orchestrator's GPU lease.
     exact(actual,expected,h+guards,"boundary loop mixed/guard differs from old boundary");
     exact(residual,oldresidual,h+guards,"boundary loop residual/guard differs from old boundary");
-    exact(actual_rank,expected_rank,rank+guards,"boundary loop rank/guard differs from old loop down");
+    test_ok(require_kernel_accuracy("boundary loop old-rank FP64",
+        test_value(kernel_max_error({expected_rank.data<float>(),rank},cpu_rank)),2e-5f));
     exact(state,oldstate,state.size()/4,"boundary loop full history/guard differs");
     exact(*result[0],oldresidual,h,"production boundary residual differs");
     exact(*result[1],expected,h,"production boundary mix differs");
-    exact(prank,expected_rank,rank+guards,"production boundary rank/guard differs");
+    test_ok(require_kernel_accuracy("production boundary rank FP64",
+        test_value(kernel_max_error({prank.data<float>(),rank},cpu_rank)),2e-5f));
     exact(pstate,oldstate,pstate.size()/4,"production boundary history differs");
     if (std::memcmp(state.mapped(),cpu_state.data(),state.size())) test_require(false, "CPU boundary ring mismatch");
     test_ok(require_kernel_accuracy("boundary loop CPU residual",test_value(kernel_max_error({residual.data<float>(),h},cpu_residual)),3e-6f));

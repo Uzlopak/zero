@@ -195,12 +195,12 @@ if(GLSLC)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
-  foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down loop_down_grouped shortconv_gqa block_ops inkling_greedy
+  foreach(kernel IN ITEMS lm_head_q8 dense_proj dense_prefill loop_gate loop_down loop_down_grouped loop_down_grouped_slm loop_down_qkv_grouped shortconv_gqa block_ops inkling_greedy
                           inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
                           inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
                           fused_depth fused_qkv_post fused_gqa_output fused_moe_output fused_loop_norm
-                          fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj loop_down_qkv
+                          fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj loop_down_qkv loop_down_qkv_slm
                           inkling_moe_down_output embedding_norm fused_gqa_decode
                           fused_boundary_route boundary_loop_down depth_loop_down fused_depth_pair
                           inkling_sample mtp_dense mtp_ops mtp_qk mtp_attention mtp_markov)

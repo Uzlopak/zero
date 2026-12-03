@@ -6,7 +6,7 @@
 
 // Shared specialization IDs are also used in src/vk_pipeline.cpp.
 #include "specialization_ids.hpp"
-layout(local_size_x = 16) in;
+layout(local_size_x = 8) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint H = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint RANK = 64u;
@@ -43,7 +43,7 @@ void process(uint role) {
     const uint quads = H/4u, lane = gl_SubgroupInvocationID;
     vec2 current_sum = vec2(0.0);
     vec2 message_sum = vec2(0.0);
-    // Keep loop_down.comp's vec4 dots, accumulation, SIMD16 sums and final
+    // Keep loop_down.comp's vec4 dots, accumulation, SIMD8 sums and final
     // scale/dot expressions unchanged. Each role retains RANK independent WGs.
     [[dont_unroll]] for (uint i = lane; i < quads; i += gl_SubgroupSize) {
         vec4 c = current_value(role,token*quads+i);

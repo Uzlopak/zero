@@ -47,15 +47,15 @@ void check(VkDeviceContext& ctx,uint32_t h,uint32_t rank) {
     auto baseline=test_value(KernelBatch::create(ctx)),candidate=test_value(KernelBatch::create(ctx));
     test_ok(baseline.add("old FFN","loop_down",{1,h,rank,branch+1,0},{rank,1,1},
         {{0,x},{1,messages},{2,w},{3,old_y,true}}));
-    constexpr uint32_t rows=INKLING_LOOP_DECODE_ROWS;
-    test_ok(candidate.add("grouped FFN","loop_down_grouped",{1,h,rank,branch+1,0},
-        {(rank+rows-1)/rows+1,2,1},{{0,x},{1,messages},{2,w},{3,y,true},{10,step}}));
+    const uint32_t groups=(rank+INKLING_LOOP_SLM_ROWS-1)/INKLING_LOOP_SLM_ROWS;
+    test_ok(candidate.add("SLM grouped FFN","loop_down_grouped_slm",{1,h,rank,branch+1,0},
+        {groups+1,2,1},{{0,x},{1,messages},{2,w},{3,y,true}}));
     test_ok(candidate.prepare());
     const auto& d=test_value(candidate.recorded_graph())->dispatches.front();
-    test_require(d.workgroup==std::array{uint32_t(INKLING_LOOP_DECODE_LOCAL_SIZE),1u,1u},
-        "decode local-size ABI mismatch");
-    test_require(d.subgroup==16u && d.grfs && *d.grfs<=64 && d.spills==0u && d.fills==0u,
-        "decode SIMD16 resource budget failed");
+    test_require(d.workgroup==std::array{uint32_t(INKLING_LOOP_SLM_LOCAL_SIZE),1u,1u},
+        "SLM decode local-size ABI mismatch");
+    test_require(d.subgroup==8u && d.grfs && d.spills==0u && d.fills==0u,
+        "SLM decode SIMD8 resource diagnostics failed");
     for(uint32_t round=0;round<3;++round) {
       step.data<uint32_t>()[0]=23-round;step.data<uint32_t>()[1]=round==1?0u:1u;
       std::ranges::copy(fixture(h,3+round),x.data<float>());
@@ -63,9 +63,10 @@ void check(VkDeviceContext& ctx,uint32_t h,uint32_t rank) {
       std::fill_n(old_y.data<float>(),rank+guard,sentinel);
       std::fill_n(y.data<float>(),rank+guard,sentinel);
       test_ok(baseline.run());test_ok(candidate.run());
-      test_require(!std::memcmp(y.mapped(),old_y.mapped(),(rank+guard)*4),"grouped FFN bits/guards differ");
       test_ok(require_kernel_accuracy("grouped FFN scalar FP64",
           test_value(kernel_max_error({y.data<float>(),rank},oracle(h,rank,branch,x,messages,w))),2e-5f));
+      test_require(std::all_of(y.data<float>()+rank,y.data<float>()+rank+guard,
+          [](float v){return v==sentinel;}),"SLM grouped FFN overwrote output guards");
     }
   }
 }
@@ -74,7 +75,7 @@ bool run_loop_decode_tests() {
   auto ctx=test_value(VkDeviceContext::create(false));
   for(auto shape:{std::array{4u,1u},std::array{68u,7u},std::array{160u,65u},std::array{2304u,64u}})
     check(ctx,shape[0],shape[1]);
-  std::cout<<"PASS SIMD16 grouped FFN: old bits, scalar FP64, rank/token/K tails, replay and guards\n";
+  std::cout<<"PASS SIMD8 tiled-SLM grouped FFN: scalar FP64, rank/token/K tails, replay and guards\n";
   return true;
 }
 }

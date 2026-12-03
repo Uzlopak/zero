@@ -91,9 +91,9 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
     const auto& launch=test_value(production.recorded_graph())->dispatches.front();
     const bool grouped=m==1 && r==64;
     test_require(launch.shader==(grouped?"loop_down_grouped":"loop_down") &&
-        launch.workgroup==std::array{grouped?64u:16u,1u,1u} &&
+        launch.workgroup==std::array{grouped?INKLING_LOOP_DECODE_LOCAL_SIZE:8u,1u,1u} &&
         launch.grid==std::array{grouped?r/4:r,m,1u},
-        "rank64 decode must use WG64; other batch/rank paths must retain their launch");
+        "rank64 decode SIMD8 launch geometry changed");
     const auto cpu = reference(m,h,r,branch,cfg.epsilon,x,messages,down,gain,forget,weight);
     // Cursor rewind and partial active counts must not mask padded loop rows.
     // Ring storage is owned by the runner; this kernel must remain state independent.
@@ -164,10 +164,10 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
       candidate.measurements().back().name != "loop_qkv_gate_norm")
     test_require(false, "QKV control must record one horizontal down and one gate/RMS dispatch");
   const auto& down_diagnostics = candidate.measurements().front().diagnostics;
-  if (!down_diagnostics.register_spill_stats || down_diagnostics.subgroup_size != 16 ||
+  if (!down_diagnostics.register_spill_stats || down_diagnostics.subgroup_size != 8 ||
       down_diagnostics.registers == 0 || down_diagnostics.registers > 45 ||
       down_diagnostics.spills || down_diagnostics.fills)
-    test_require(false, "QKV loop down requires SIMD16, <=45 GRFs and zero spills/fills");
+    test_require(false, "QKV loop down requires SIMD8, <=45 GRFs and zero spills/fills");
   const auto& diagnostics = candidate.measurements().back().diagnostics;
   if (!diagnostics.register_spill_stats || diagnostics.registers == 0 || diagnostics.registers > 50 ||
       diagnostics.spills || diagnostics.fills)

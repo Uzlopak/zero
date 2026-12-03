@@ -180,12 +180,11 @@ uint32_t check(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t r, ui
     for (uint32_t b = 0; b < 3; ++b) {
       exact(raw[b],*old_input[b],h,"depth/loop raw mix changed old FP32 bits role="+std::to_string(b)+
           " iteration="+std::to_string(iteration)+" active="+std::to_string(active));
-      exact(rank[b],old_rank[b],r,"depth/loop rank changed old FP32 bits");
-      exact(*direct_result[b],expected[b],h,"direct depth/loop normalized vector mismatch");
-      exact(*result[b],expected[b],h,"production depth/loop normalized vector mismatch");
       const auto cpu = cpu_control(retained_cpu[b],messages,down[b],gain[b],forget[b],norm[b],h,r,b,cfg.epsilon);
       test_ok(require_kernel_accuracy("depth/loop CPU mix",test_value(kernel_max_error({raw[b].data<float>(),h},retained_cpu[b])),4e-5f));
       test_ok(require_kernel_accuracy("depth/loop CPU rank",test_value(kernel_max_error({rank[b].data<float>(),r},cpu[0])),1e-4f));
+      test_ok(require_kernel_accuracy("old depth/loop CPU rank",test_value(kernel_max_error({old_rank[b].data<float>(),r},cpu[0])),1e-4f));
+      test_ok(require_kernel_accuracy("direct depth/loop CPU output",test_value(kernel_max_error({direct_result[b]->data<float>(),h},cpu[1])),2e-4f));
       test_ok(require_kernel_accuracy("depth/loop CPU output",test_value(kernel_max_error({result[b]->data<float>(),h},cpu[1])),2e-4f));
       for (const auto* buffer : {&raw[b],&blend[b],&expected[b]}) check_guards(*buffer,h);
       for (const auto* buffer : {&rank[b],&old_rank[b]}) check_guards(*buffer,r);

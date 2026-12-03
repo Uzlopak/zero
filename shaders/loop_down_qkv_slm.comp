@@ -1,0 +1,66 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+layout(local_size_x=INKLING_LOOP_SLM_LOCAL_SIZE) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint H=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint RANK=64u;
+layout(std430,binding=0) readonly buffer CurrentQ { vec4 current_q[]; };
+layout(std430,binding=1) readonly buffer Messages { vec4 message[]; };
+layout(std430,binding=2) readonly buffer DownQ { vec4 down_q[]; };
+layout(std430,binding=3) writeonly buffer OutputQ { float output_q[]; };
+layout(std430,binding=4) readonly buffer CurrentK { vec4 current_k[]; };
+layout(std430,binding=5) readonly buffer CurrentV { vec4 current_v[]; };
+layout(std430,binding=6) readonly buffer DownK { vec4 down_k[]; };
+layout(std430,binding=7) readonly buffer DownV { vec4 down_v[]; };
+layout(std430,binding=8) writeonly buffer OutputK { float output_k[]; };
+layout(std430,binding=9) writeonly buffer OutputV { float output_v[]; };
+
+shared vec4 current_cache[H/4u];
+shared vec4 message_cache[H/4u];
+
+vec4 load_current(uint role,uint i) {
+    if(role==0u) return current_q[i];
+    if(role==1u) return current_k[i];
+    return current_v[i];
+}
+vec4 load_weight(uint role,uint i) {
+    if(role==0u) return down_q[i];
+    if(role==1u) return down_k[i];
+    return down_v[i];
+}
+void main() {
+    uint token=gl_WorkGroupID.y;
+    if(token>=M || H%4u!=0u || RANK==0u) return;
+    uint row_groups=(RANK+INKLING_LOOP_SLM_ROWS-1u)/INKLING_LOOP_SLM_ROWS;
+    uint role=gl_WorkGroupID.x/row_groups;
+    uint row_base=(gl_WorkGroupID.x%row_groups)*INKLING_LOOP_SLM_ROWS;
+    if(role>=INKLING_LOOP_QKV_BRANCHES) return;
+    uint lane=gl_SubgroupInvocationID,subgroup=gl_SubgroupID,quads=H/4u;
+    for(uint i=gl_LocalInvocationIndex;i<quads;i+=gl_WorkGroupSize.x) {
+        current_cache[i]=load_current(role,token*quads+i);
+        message_cache[i]=message[(token*4u+role)*quads+i];
+    }
+    barrier();
+    for(uint row=row_base+subgroup;row<RANK && row<row_base+INKLING_LOOP_SLM_ROWS;
+        row+=INKLING_LOOP_SLM_ROWS) {
+        vec2 cs=vec2(0.0),ms=vec2(0.0);
+        [[dont_unroll]] for(uint i=lane;i<quads;i+=gl_SubgroupSize) {
+            vec4 c=current_cache[i],m=message_cache[i];
+            cs+=vec2(dot(c,c),dot(c,load_weight(role,2u*row*quads+i)));
+            ms+=vec2(dot(m,m),dot(m,load_weight(role,(2u*row+1u)*quads+i)));
+        }
+        cs=subgroupAdd(cs);ms=subgroupAdd(ms);
+        if(lane==0u) {
+            vec2 scale=inversesqrt(vec2(cs.x,ms.x)/float(H)+vec2(1e-6));
+            float value=dot(vec2(cs.y,ms.y),scale);
+            uint out_index=token*RANK+row;
+            if(role==0u) output_q[out_index]=value;
+            else if(role==1u) output_k[out_index]=value;
+            else output_v[out_index]=value;
+        }
+    }
+}

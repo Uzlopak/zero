@@ -22,7 +22,7 @@ void main() {
     const uint quads=H/4u;
     vec2 current_sum=vec2(0),message_sum=vec2(0);
     // Four K steps expose more independent loads while preserving the original
-    // two FP32 chains and SIMD16 reduction tree; masked tails add no terms.
+    // two FP32 chains and SIMD8 reduction tree; masked tails add no terms.
     [[dont_unroll]] for(uint base=lane;base<quads;base+=gl_SubgroupSize*4u) {
         {
             uint i=base+0u*gl_SubgroupSize;

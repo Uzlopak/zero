@@ -28,6 +28,10 @@ bool run_vk_subgroup_tests() {
       "dense cooperative prefill and input packing require SIMD8");
   for (auto module : {"inkling_moe_gate_virtual16","inkling_moe_down_output_virtual16"})
     test_require(kernel_subgroup_size(module)==8,"virtual SIMD16 decode must use physical SIMD8");
+  for (auto module : {"loop_down_grouped_slm", "loop_down_qkv_slm", "loop_down_qkv_grouped"})
+    test_require(kernel_subgroup_size(module)==8,"loop SLM candidate must use physical SIMD8");
+  for (auto module : {"loop_down", "loop_down_grouped", "loop_down_qkv"})
+    test_require(kernel_subgroup_size(module)==8,"loop down path must use physical SIMD8");
   for (auto module : {"dense_prefill_simd", "dense_prefill_fallback", "loop_gate", "unknown.spv", "moe_gate_up"})
     test_require(kernel_subgroup_size(module)==16,"unported shader lost its width contract");
   for (uint32_t mode : {2u,3u,4u,6u,7u,10u,11u})

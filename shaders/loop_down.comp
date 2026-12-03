@@ -7,7 +7,7 @@
 // Specialization IDs are shared with vk_pipeline.cpp through this header.
 #include "specialization_ids.hpp"
 
-layout(local_size_x = 16) in;
+layout(local_size_x = 8) in;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint H = 2304u;
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint RANK = 64u;
