@@ -41,13 +41,9 @@ void main() {
     vec2 sum = vec2(0.0);
     [[dont_unroll]] for (uint p = panel; p < HIDDEN / 8u; p += 16u) {
         uvec2 bits = pairs[payload];
-        float product = dot_panel(x[quad], x[quad + 2u],
-                                  packed_gemv_fp4(bits.x), packed_gemv_fp4(bits.y));
-        float scale = nvfp4_scale((words0[header + lane] >> scale_shift) & 255u);
-        sum.x = fma(product, scale, sum.x);
-        product = dot_panel(x[quad + 1u], x[quad + 3u],
-                            packed_gemv_fp4(bits.x >> 16u), packed_gemv_fp4(bits.y >> 16u));
-        sum.y = fma(product, scale, sum.y);
+        vec2 product = dot_k16_pair(x[quad], x[quad + 1u], x[quad + 2u], x[quad + 3u], bits);
+        float scale = decode_ue4m3_half_scale((words0[header + lane] >> scale_shift) & 255u);
+        sum = fma(product, vec2(scale), sum);
         header += 144u;
         payload += 72u;
         quad += 32u;

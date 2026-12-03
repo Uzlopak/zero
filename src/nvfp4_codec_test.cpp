@@ -1,14 +1,42 @@
 #include "test_support.hpp"
 #include "nvfp4_codec.hpp"
+#include "non_moe_gpu.hpp"
 #include "vk_buffer.hpp"
 #include "vk_pipeline.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 
 namespace zero {
+
+static void check_packed_gemv_values(VkDeviceContext& ctx) {
+  constexpr std::array magnitude{0.f, 1.f, 2.f, 3.f, 4.f, 6.f, 8.f, 12.f};
+  std::array<uint32_t, 256> words;
+  for (uint32_t i = 0; i < words.size(); ++i)
+    words[i] = 0x96a053c0u | (i & 15u) | ((i >> 4) << 16);
+  auto input = test_value(kernel_upload<uint32_t>(ctx, words));
+  auto output = test_value(kernel_buffer(ctx, words.size() * 3 * sizeof(float)));
+  auto batch = test_value(KernelBatch::create(ctx));
+  test_ok(batch.add("packed E2M1 and UE4M3", "packed_nvfp4_test", {}, {32,1,1},
+      {{0,input}, {1,output,true}}));
+  test_ok(batch.run());
+  for (uint32_t i = 0; i < words.size(); ++i) {
+    for (uint32_t chain = 0; chain < 2; ++chain) {
+      const auto nibble = (words[i] >> (16 * chain)) & 15u;
+      const float expected = nibble < 8 ? magnitude[nibble] : -magnitude[nibble-8];
+      test_require(output.data<uint32_t>()[3*i+chain] == std::bit_cast<uint32_t>(expected),
+          "packed FP4 decode changed magnitude or sign");
+    }
+    const int exponent = (i >> 3) & 15u;
+    const float mantissa = float(i & 7u) / 8.f;
+    const float expected = i == 127 ? 0.f : exponent == 0 ? std::ldexp(mantissa,-7)
+                                                           : std::ldexp(1.f+mantissa,exponent-8);
+    test_require(output.data<float>()[3*i+2] == expected, "packed UE4M3 half-scale changed");
+  }
+}
 
 bool nvfp4_gpu_tests() {
   BlockNVFP4 block{{127, 128, 126, 129}, {}};
@@ -18,6 +46,7 @@ bool nvfp4_gpu_tests() {
   std::memcpy(words, &block, sizeof(block));
 
   auto ctx = test_value(VkDeviceContext::create());
+  check_packed_gemv_values(ctx);
   auto pipeline = test_value(ComputePipeline::create(ctx, "build/nvfp4_decode_test.spv", PipelineSpec{}));
   test_require(pipeline.subgroup_size()==8,"NVFP4 decoder must use SIMD8");
   auto input = test_value(Buffer::create(ctx, sizeof(words), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));

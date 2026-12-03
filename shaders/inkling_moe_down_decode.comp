@@ -47,13 +47,10 @@ void main() {
         uint scales = words0[header + lane];
         [[unroll]] for (uint j = 0u; j < 2u; ++j) {
             uvec2 bits = pairs[payload + j * 8u];
-            float scale = nvfp4_scale((scales >> ((first_pair + j) * 8u)) & 255u);
+            float scale = decode_ue4m3_half_scale((scales >> ((first_pair + j) * 8u)) & 255u);
             uint x = quad + j * 4u;
-            float lo = dot_panel(handoff[x], handoff[x + 2u],
-                                 packed_gemv_fp4(bits.x), packed_gemv_fp4(bits.y));
-            float hi = dot_panel(handoff[x + 1u], handoff[x + 3u],
-                                 packed_gemv_fp4(bits.x >> 16u), packed_gemv_fp4(bits.y >> 16u));
-            accum[j] = fma(vec2(lo, hi), vec2(scale), accum[j]);
+            vec2 product = dot_k16_pair(handoff[x], handoff[x + 1u], handoff[x + 2u], handoff[x + 3u], bits);
+            accum[j] = fma(product, vec2(scale), accum[j]);
         }
         header += 144u;
         payload += 72u;

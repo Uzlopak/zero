@@ -24,7 +24,7 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
       "inkling_moe_compact", "inkling_moe_compact_prefill", "inkling_moe_compact_gather",
       "inkling_moe_compact_epilogue", "inkling_moe_fallback", "inkling_moe_fallback_down_pack",
       "inkling_moe_pack", "inkling_moe_gather_pack", "inkling_moe_route", "inkling_greedy",
-      "mtp_markov", "mtp_dense", "q4k_decode_test", "nvfp4_decode_test", "xmx_nvfp4_test",
+      "mtp_markov", "mtp_dense", "q4k_decode_test", "nvfp4_decode_test", "packed_nvfp4_test", "xmx_nvfp4_test",
       "inkling_moe_prefill2_gate_pack", "inkling_moe_prefill2_down_pack",
       "inkling_moe_prefill2_gate_q8_pack", "inkling_moe_prefill2_down_q8_pack",
       "inkling_moe_prefill8_gate_q8_pack", "inkling_moe_prefill8_down_q8_pack",
