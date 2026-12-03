@@ -425,9 +425,10 @@ void check_decode_projection_budget(VkDeviceContext& ctx) {
   for (const auto* shader : {"inkling_moe_gate", "inkling_moe_down"}) {
     const auto pipeline = test_value(ComputePipeline::create(ctx, "build/" + std::string(shader) + ".spv", spec));
     const auto d = test_value(pipeline.diagnostics(false));
-    if (!d.available || !d.register_spill_stats || d.subgroup_size != 16 ||
-        d.registers == 0 || d.registers > (std::string_view(shader)=="inkling_moe_gate"?59u:53u) || d.spills || d.fills)
-      test_require(false, std::string(shader) + " exceeded the M=1 SIMD16 register budget (" +
+    const bool gate = std::string_view(shader)=="inkling_moe_gate";
+    if (!d.available || !d.register_spill_stats || d.subgroup_size != (gate ? 8u : 16u) ||
+        d.registers == 0 || d.registers > (gate ? 28u : 53u) || d.spills || d.fills)
+      test_require(false, std::string(shader) + " exceeded the M=1 projection register budget (" +
                                std::to_string(d.registers) + " live registers)");
   }
 }
@@ -613,10 +614,10 @@ void check_full_eight_budget(VkDeviceContext& ctx) {
     const auto d = test_value(pipeline.diagnostics(false));
     std::cout << "full_eight shader=" << shader << " simd=" << d.subgroup_size << " registers=" << d.registers
               << " spills=" << d.spills << " fills=" << d.fills << " slm=" << d.slm_bytes << '\n';
-    const uint32_t expected_width=std::string_view(shader)=="inkling_moe_gate_pack" ? 16u : 8u;
+    const uint32_t slm_budget=std::string_view(shader)=="inkling_moe_gate_pack" ? 64u : 0u;
     valid &= d.available && d.register_spill_stats && d.workgroup_memory_stats &&
-        d.subgroup_size == expected_width && d.registers > 0 && d.registers <= 64 &&
-        !d.spills && !d.fills && !d.slm_bytes;
+        d.subgroup_size == 8u && d.registers > 0 && d.registers <= 64 &&
+        !d.spills && !d.fills && d.slm_bytes <= slm_budget;
   }
   test_require(valid, "full eight-token projection resource budget exceeded");
 }

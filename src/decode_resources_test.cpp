@@ -34,7 +34,7 @@ int main() {
       {"inkling_route_top8", {1,2304,1152,128,1,true,16}, 40,1024},
       {"fused_moe_route_parallel", {1,2304,1152,128,1,true,16}, 40,1028},
       {"embedding_norm", {1,2304,201024,1,0,true,16}, 24,64},
-      {"inkling_moe_gate", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 59,0},
+      {"inkling_moe_gate", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 28,512},
       {"inkling_moe_gate_decode", {1,2304,1152,128,INKLING_MOE_PACKED,true,16}, 24,512},
       {"inkling_moe_down_decode", {1,2304,1152,4u|(259u<<INKLING_DOWN_EPILOGUE_SHIFT),INKLING_MOE_PACKED,true,16}, 32,1024},
       {"inkling_moe_gate_decode", {1,2304,1152,128,INKLING_MOE_PACKED|INKLING_MOE_Q8_FORMAT,true,16}, 32,512},
