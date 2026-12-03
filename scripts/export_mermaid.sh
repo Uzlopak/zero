@@ -9,7 +9,7 @@ usage() {
   echo '  --mermaid-profile startup  one measured initialization; no prompt, warmup or inference' >&2
   echo '  --expert-prefill --mermaid-samples N --mermaid-warmup N' >&2
   echo '  --mermaid-cache-counters  collect GPU cache bytes in separate fixed-workload runs' >&2
-  echo '  --mermaid-global-metrics  optional GPU-wide Level Zero OA synchronized workload captures' >&2
+  echo '  --mermaid-global-metrics  optional GPU-wide Level Zero OA startup/decode/prefill captures' >&2
   echo '  --mermaid-hot-pct N --mermaid-warm-pct N --mermaid-hot-blocks N --mermaid-fusion-grf-limit N' >&2
   echo '  --mermaid-block-hot-pct N --mermaid-block-warm-pct N' >&2
   exit "${1:-2}"
@@ -41,8 +41,8 @@ while (($#)); do
     *) echo "Unknown option: $1" >&2; usage ;;
   esac
 done
-if ((global_metrics)) && [[ $profile_mode != decode && $profile_mode != prefill ]]; then
-  echo '--mermaid-global-metrics requires decode or prefill' >&2; exit 2
+if ((global_metrics)) && [[ $profile_mode != startup && $profile_mode != decode && $profile_mode != prefill ]]; then
+  echo '--mermaid-global-metrics requires startup, decode or prefill' >&2; exit 2
 fi
 if [[ -z $output ]]; then
   name=${profile_mode:-static}
@@ -92,7 +92,7 @@ if ((global_metrics)); then
     if [[ $option == --mermaid-samples ]]; then skip=1; continue; fi
     [[ $option == --mermaid-cache-counters ]] || replay+=("$option")
   done
-  replay+=(--mermaid-samples 2)
+  if [[ $profile_mode != startup ]]; then replay+=(--mermaid-samples 2); fi
   (cd -- "$repo" && "$repo/scripts/mermaid_oa_export.sh" "$output" "$profile_mode" \
     "$repo/build/zero" --gguf "$model" --dump-mermaid "$output" "${replay[@]}")
 fi

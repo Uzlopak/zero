@@ -1,12 +1,13 @@
 # GPU metrics in Mermaid exports
 
-The all-views export collects Intel Level Zero OA metrics by default for decode,
-prefill and expert prefill. Each of these views uses one primary capture and
+The all-views export collects Intel Level Zero OA metrics by default for startup,
+decode, prefill and expert prefill. Each of these views uses one primary capture and
 five additional workload replays. Use `--no-mermaid-global-metrics` to skip
 the replays. Single-view exports enable them with `--mermaid-global-metrics`.
 
 ```sh
 scripts/export_mermaid_all.sh --prompt-file prompts/qa200.txt
+scripts/export_mermaid_startup.sh --mermaid-global-metrics
 scripts/export_mermaid_decode.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
 scripts/export_mermaid_prefill.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
 scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
@@ -14,7 +15,7 @@ scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt --merma
 
 ## Reading a graph
 
-The primary export records dispatch timestamps and the requested Vulkan
+The primary inference export records dispatch timestamps and the requested Vulkan
 byte counters. The separate `global_oa` section describes the whole profiled
 workload. Each replay uses the same model, prompt, mode and warmup and measures
 one forward or prefill. The CLI sample count controls the primary export and
@@ -37,15 +38,47 @@ Hits and misses come from different replays. A measured hit rate would require
 comparable events and a common observation interval. Attributing stalls to a
 specific dispatch or to DRAM requires additional measurements.
 
+## Startup window
+
+Startup retains one initialization per process: no prompt, warmup or inference.
+The first normal capture supplies the primary `startup_wall_ms`; the five
+instrumented initializations run in separate processes and never replace that
+time. Static export does not capture OA metrics.
+
+For each startup replay, START/ACK precedes GGUF opening and the root
+`StartupTrace` scope. END/ACK follows the initialized runner, synchronized
+one-shot weight preparation and the completed root scope, before graph
+serialization or teardown. The tiny handshake-to-trace gaps and the OA sampling
+period limit boundary precision. Each group shows its OA window, report count,
+sampling period and separate instrumented `Replay startup_wall_ms`.
+
+Startup identity compares the model path, file size, tensor and vocabulary
+counts, revision/tree state, device, context capacity, prefill batch and
+`expert_prefill` configuration. It excludes the independently observed wall
+time. There is no inference graph or invented dispatch identity to match.
+
+CPU loading, file I/O and GPU-idle intervals may dominate startup wall time.
+`GpuTime` sums the intervals reported by OA, not GPU busy time; valid zero events
+are retained. The metrics include GPU preparation where present and unrelated
+GPU clients can contribute throughout this window. These are repeated starts
+with OS page caches and driver caches left intact, **not cold-start measurements**.
+
 ## Reproducing the capture
 
 The optional collector requires a C++23 compiler, Level Zero development headers
 (`level_zero/ze_api.h` and `zet_api.h`), `libze_loader` and runtime access to the
-time-based metric groups. The exporter checks the workload, graph, vendor and
-device identifiers against the primary capture. Missing dependencies, ambiguous
+time-based metric groups. The exporter checks the inference workload/graph or
+startup identity, plus vendor/device identifiers, against the primary capture. Missing dependencies, ambiguous
 device selection, dropped reports, API warnings and protocol failures produce an
 unavailable entry in the diagram. A collector/child boundary has a 120-second
 timeout.
+
+Each group must provide its complete named schema: eight hit banks for Ext6,
+eight miss banks for Ext236, four queue probes for Ext13 or Ext14, and the exact
+XeCore0/XVE0/Thread0 SEND probe for Ext173. Units, sample counts, weighted durations
+and successful/non-dropped child status must agree. A partial or different schema
+is unavailable. A rerun removes previous per-group evidence before attempting a
+new capture, including when the optional collector build fails.
 
 The export scripts acquire `/tmp/zero-arc140t-gpu-$UID.lock` before configuring
 or compiling and hold it through the primary capture and all OA replays. An outer
@@ -57,7 +90,8 @@ jobs. Set `CMAKE_BUILD_PARALLEL_LEVEL` to select an explicit job count.
 The `.mmd` renders on its own. Each export also writes an adjacent
 `OUTPUT.mmd.oa/` directory. Git ignores these directories under `mermaid/`.
 
-- `Ext*.identity` records the workload and graph identifiers after a successful match.
+- `Ext*.identity` records the inference workload/graph or startup identity after a successful match.
+- `Ext*.startup.mmd` preserves each successful additional startup trace, separate from the primary startup time.
 - `Ext*.log` records the API values, units, sample counts, sampling period and dropped-report status.
 - `provenance.txt` records the replay command, effective sample count, Git revision and hashes of the tools, model, prompt and primary graph.
 - `Ext*.stderr`, `Ext*.mmd` and `build.log` retain diagnostics and intermediate output.

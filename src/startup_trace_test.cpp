@@ -28,7 +28,7 @@ int main() {
   const auto graph=test_value(trace.mermaid(meta));
   for(auto text:{"flowchart TD","mode=startup","inference_dispatches=0","cumulative_allocated_bytes=32",
                  "mapped_virtual_bytes=4096","model&lt;&amp;&quot;.gguf","calls=2","self_ms=",
-                 "read_bytes=12","preparation_dispatches=3","preparation_submissions=1"})
+                 "read_bytes=12","preparation_dispatches=3","preparation_submissions=1","expert_prefill=0"})
     test_require(graph.find(text)!=graph.npos,"startup export missing measured field or escaping");
   StartupTrace overflow;
   StartupScope large("overflow");

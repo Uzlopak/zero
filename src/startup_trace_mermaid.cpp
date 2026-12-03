@@ -31,6 +31,7 @@ Result<std::string> StartupTrace::mermaid(const StartupMetadata& m) const {
      <<"<br/>device="<<mermaid_escape(m.device)<<"<br/>startup_wall_ms="<<total_ms
      <<"<br/>file_bytes="<<m.file_bytes<<" tensors="<<m.tensors<<" vocabulary="<<m.vocabulary
      <<"<br/>context_capacity="<<m.context<<" prefill_batch="<<m.prefill_batch
+     <<" expert_prefill="<<m.expert_prefill
      <<"<br/>inference_dispatches=0; no warmup or inference; teardown excluded"
      <<"<br/>one observed startup; OS page cache and driver cache are not reset\"]\n"
      <<"  memory[\"Memory accounting<br/>mapped_virtual_bytes="<<mapped

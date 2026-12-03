@@ -26,6 +26,7 @@ struct StartupMetadata {
   std::string model, revision, working_tree, device;
   uint64_t file_bytes=0, tensors=0, vocabulary=0;
   uint32_t context=0, prefill_batch=0;
+  bool expert_prefill=false;
 };
 class StartupScope;
 // One opt-in recorder per calling thread. Disabled scopes do not sample time

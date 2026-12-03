@@ -33,7 +33,7 @@ echo "oa $(basename -- "$1")" >>"$TRACE"
 STUB
 chmod +x "$tmp/bin/cmake" "$tmp/build/zero" "$tmp/scripts/mermaid_oa_export.sh"
 all="$tmp/scripts/export_mermaid_all.sh"
-[[ $("$all" --dry-run | grep -c -- '--mermaid-global-metrics') == 3 ]]
+[[ $("$all" --dry-run | grep -c -- '--mermaid-global-metrics') == 4 ]]
 quick=$("$all" --no-mermaid-global-metrics --dry-run)
 [[ $quick != *--mermaid-global-metrics* ]]
 script="$tmp/scripts/export_mermaid.sh"
@@ -41,5 +41,5 @@ script="$tmp/scripts/export_mermaid.sh"
 # An external benchmark queue may already hold this exact open file description.
 flock -x "$TEST_GPU_LOCK" timeout 5 "$script" --output "$tmp/nested.mmd" >/dev/null
 "$all" --prompt-file "$tmp/prompt" --output-dir "$tmp/graphs" >/dev/null
-[[ $(wc -l <"$TRACE") == 24 ]]
-diff -u <(printf 'oa %s.mmd\n' decode prefill expert_prefill) <(grep '^oa ' "$TRACE")
+[[ $(wc -l <"$TRACE") == 25 ]]
+diff -u <(printf 'oa %s.mmd\n' startup decode prefill expert_prefill) <(grep '^oa ' "$TRACE")

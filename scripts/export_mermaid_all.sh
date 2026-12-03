@@ -12,7 +12,7 @@ usage() {
   echo 'usage: export_mermaid_all.sh [--gguf FILE] [--prompt-file FILE] [--output-dir DIR] [--no-mermaid-global-metrics] [--dry-run]'
   echo 'Writes startup, static, decode, prefill and expert_prefill .mmd files to ./mermaid/.'
   echo 'Decode/prefill exports execute inference; startup/static only initialize the model.'
-  echo 'Inference views collect Level Zero GPU-wide workload metrics by default (five additional replays per view).'
+  echo 'Startup and inference views collect Level Zero GPU-wide metrics by default (five additional replays per view).'
 }
 while (($#)); do
   case $1 in
@@ -42,7 +42,7 @@ for mode in startup static decode prefill expert_prefill; do
     decode|prefill) command+=(--mermaid-profile "$mode" --mermaid-cache-counters --prompt-file "$prompt_file") ;;
     expert_prefill) command+=(--mermaid-profile prefill --expert-prefill --mermaid-cache-counters --prompt-file "$prompt_file") ;;
   esac
-  if [[ $mode == decode || $mode == prefill || $mode == expert_prefill ]]; then command+=("${global_metrics[@]}"); fi
+  if [[ $mode != static ]]; then command+=("${global_metrics[@]}"); fi
   if ((dry_run)); then printf '%q ' "${command[@]}"; printf '\n'
   else "${command[@]}"; fi
 done
