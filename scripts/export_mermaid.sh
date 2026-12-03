@@ -9,6 +9,7 @@ usage() {
   echo '  --mermaid-profile startup  one measured initialization; no prompt, warmup or inference' >&2
   echo '  --expert-prefill --mermaid-samples N --mermaid-warmup N' >&2
   echo '  --mermaid-cache-counters  collect GPU cache bytes in separate fixed-workload runs' >&2
+  echo '  --mermaid-global-metrics  optional GPU-wide Level Zero OA synchronized workload captures' >&2
   echo '  --mermaid-hot-pct N --mermaid-warm-pct N --mermaid-hot-blocks N --mermaid-fusion-grf-limit N' >&2
   echo '  --mermaid-block-hot-pct N --mermaid-block-warm-pct N' >&2
   exit "${1:-2}"
@@ -18,9 +19,11 @@ model=${ZERO_GGUF:-$HOME/models/Inkling-2-Mini-UD-Q4_K_XL.gguf}
 output=
 capture=()
 profile_mode=
+global_metrics=0
 while (($#)); do
   case $1 in
     --help|-h) usage 0 ;;
+    --mermaid-global-metrics) global_metrics=1; shift ;;
     --gguf|--output)
       (($# >= 2)) && [[ -n $2 ]] || usage
       if [[ $1 == --gguf ]]; then model=$2; else output=$2; fi
@@ -38,6 +41,9 @@ while (($#)); do
     *) echo "Unknown option: $1" >&2; usage ;;
   esac
 done
+if ((global_metrics)) && [[ $profile_mode != decode && $profile_mode != prefill ]]; then
+  echo '--mermaid-global-metrics requires decode or prefill' >&2; exit 2
+fi
 if [[ -z $output ]]; then
   name=${profile_mode:-static}
   if [[ $profile_mode == prefill && " ${capture[*]} " == *' --expert-prefill '* ]]; then name=expert_prefill; fi
@@ -63,7 +69,21 @@ cmake --build "$repo/build" --parallel --target zero
 
 # Shader paths are relative to the repository root. The binary also prints the
 # graph to stdout, which the file already holds.
+exec 9>/tmp/zero-arc140t-gpu-1000.lock
+flock -x 9
 (cd -- "$repo" && ./build/zero --gguf "$model" --dump-mermaid "$output" "${capture[@]}" > /dev/null)
+if ((global_metrics)); then
+  replay=()
+  skip=0
+  for option in "${capture[@]}"; do
+    if ((skip)); then skip=0; continue; fi
+    if [[ $option == --mermaid-samples ]]; then skip=1; continue; fi
+    [[ $option == --mermaid-cache-counters ]] || replay+=("$option")
+  done
+  replay+=(--mermaid-samples 2)
+  (cd -- "$repo" && "$repo/scripts/mermaid_oa_export.sh" "$output" "$profile_mode" \
+    "$repo/build/zero" --gguf "$model" --dump-mermaid "$output" "${replay[@]}")
+fi
 
 if [[ $profile_mode == startup ]]; then
   grep -m1 -o 'startup_wall_ms=[0-9.]*' "$output"
