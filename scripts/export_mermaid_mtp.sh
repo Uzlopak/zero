@@ -7,31 +7,40 @@ draft=${ZERO_MTP_WEIGHTS:-$HOME/models/inkling-2-mini-dspark/mtp.safetensors}
 prompt=$repo/prompts/qa200.txt
 output=$repo/mermaid
 samples=2
+rows=0
+cache_args=()
 dry=0
 usage() {
-  echo 'usage: export_mermaid_mtp.sh [--gguf FILE] [--mtp FILE] [--prompt-file FILE] [--output-dir DIR] [--samples 2..16] [--dry-run]'
+  echo 'usage: export_mermaid_mtp.sh [--gguf FILE] [--mtp FILE] [--prompt-file FILE] [--output-dir DIR] [--samples 2..16] [--rows 1|2|4|8] [--no-cache-counters] [--dry-run]'
   echo 'Writes mtp_m1.mmd, mtp_m2.mmd, mtp_m4.mmd and mtp_m8.mmd; M means active target rows.'
-  echo 'Target-only timestamps/resources; draft work, acceptance and emitted-token throughput are excluded.'
+  echo 'Target-only timestamps/resources plus separate hardware L1/L3/GPU byte counter replays by default.'
+  echo 'Draft work, acceptance, emitted-token throughput and OA stall metrics are excluded.'
   exit "${1:-2}"
 }
 while (($#)); do
   case $1 in
     --help|-h) usage 0 ;;
     --dry-run) dry=1;shift ;;
-    --gguf|--mtp|--prompt-file|--output-dir|--samples)
+    --no-cache-counters) cache_args=(--no-cache-counters);shift ;;
+    --gguf|--mtp|--prompt-file|--output-dir|--samples|--rows)
       (($#>=2)) && [[ -n $2 ]] || usage
       case $1 in
         --gguf) model=$2 ;; --mtp) draft=$2 ;; --prompt-file) prompt=$2 ;;
         --output-dir) output=$2 ;; --samples) samples=$2 ;;
+        --rows) [[ $2 =~ ^(1|2|4|8)$ ]] || usage;rows=$2 ;;
       esac
       shift 2 ;;
     *) usage ;;
   esac
 done
 [[ $samples =~ ^([2-9]|1[0-6])$ ]] || usage
+variants=(1 2 4 8)
+if ((rows)); then variants=("$rows");fi
 if ((dry)); then
-  printf '%q ' "$repo/build/mtp_graph_capture" "$model" "$draft" "$prompt" "$output" "$samples"
-  printf '\n'
+  for variant in "${variants[@]}"; do
+    printf '%q ' "$repo/build/mtp_graph_capture" "$model" "$draft" "$prompt" "$output" "$samples" --rows "$variant" "${cache_args[@]}"
+    printf '\n'
+  done
   exit 0
 fi
 for path in "$model" "$draft" "$prompt"; do
@@ -58,9 +67,14 @@ fi
 cmake "${configure[@]}"
 cmake --build "$repo/build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}" --target mtp_graph_capture
 mkdir -p "$repo/build/mtp-mermaid"
-log=$repo/build/mtp-mermaid/capture-$(date -u +%Y%m%dT%H%M%SZ).log
-status=0
-(cd -- "$repo" && bash scripts/benchmark_gpu_guard.sh mtp-mermaid "$log" \
-  ./build/mtp_graph_capture "$model" "$draft" "$prompt" "$output" "$samples") || status=$?
-cat "$log"
-exit "$status"
+# Keep the existing per-process time/memory limits as counter replays add work.
+# Each variant receives its own guard and complete model/context initialization.
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+for variant in "${variants[@]}"; do
+  log=$repo/build/mtp-mermaid/capture-$stamp-m$variant.log
+  status=0
+  (cd -- "$repo" && bash scripts/benchmark_gpu_guard.sh "mtp-mermaid-m$variant" "$log" \
+    ./build/mtp_graph_capture "$model" "$draft" "$prompt" "$output" "$samples" --rows "$variant" "${cache_args[@]}") || status=$?
+  cat "$log"
+  ((status==0)) || exit "$status"
+done

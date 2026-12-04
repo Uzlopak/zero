@@ -11,164 +11,177 @@ flowchart TD
   classDef timeHot fill:#f8a18b
   classDef timeWarm fill:#ffdc97
   classDef timeCool fill:#e4f1f5
-  capture["revision=805372dcb2dbe1be9f919e9509643365d673f7ca tree=dirty:3f874e10a2c6<br/>device=Intel(R) Graphics (ARL) vendorID=32902 deviceID=32081 driverVersion=109064193 apiVersion=4211051 queueFamily=1<br/>mode=decode prompt_tokens=200 context=200..201<br/>active_batches=1 <br/>hardware reference=Arc 140T; hardware counters and sustainable bandwidth not measured in this capture<br/>workload=mtp-target-active1-capacity1:5439897983670572359 graph=781144593111658597<br/>scope=MTP target-only; active_rows=1 graph_capacity=1; fixed greedy proposals; ordinary8 prefill and M8 drafter/M1 Markov heads excluded; MTP context update included; acceptance and rollback excluded; no emitted-token throughput; cache counters unavailable warmup_excluded=1<br/>gpu_pass_ms mean=72.709 median=72.709 p95=73.103 n=2<br/>decode_wall_ms mean=73.327 median=73.327 p95=73.489 n=2<br/>summed_dispatch_us mean=71651.352 median=71651.352 p95=72035.571 n=2<br/>observed_positive_gaps_us mean=1049.792 median=1049.792 p95=1058.802 n=2<br/>overlapping_interval_us mean=0.000 median=0.000 p95=0.000 n=2<br/>dispatch_us: instrumented timestamp intervals; pct_gpu=sum(dispatch_us)/sum(gpu_pass_us)*100<br/>GPU pass sum excludes host time between submissions; gaps are within submissions<br/>heat thresholds pct_gpu: dispatch hot=0.850 warm=0.350; block hot=2.300 warm=1.800; shader hot=10.000 warm=2.000; mode-aware defaults or explicit overrides; display thresholds; compiler resource budget 64 GRFs; no fusion is performed by export<br/>modeled_effective_gbs: algorithmic tensor traffic, not a hardware DRAM counter<br/>compiler resources are not runtime occupancy; traffic/counters omitted unless available"]
+  capture["revision=971fa80f9a3acd467d8f0cc4d8027e97fc6a7c79 tree=dirty:ff5755e37f9e<br/>device=Intel(R) Graphics (ARL) vendorID=32902 deviceID=32081 driverVersion=109064193 apiVersion=4211051 queueFamily=0<br/>mode=decode prompt_tokens=200 context=200..201<br/>active_batches=1 <br/>hardware reference=Arc 140T; sustainable bandwidth and runtime occupancy not measured<br/>workload=mtp-target-active1-capacity1:5439897983670572359 graph=781144593111658597<br/>scope=MTP target-only; active_rows=1 graph_capacity=1; fixed greedy proposals; ordinary8 prefill and M8 drafter/M1 Markov heads excluded; MTP context update included; acceptance and rollback excluded; no emitted-token throughput; hardware cache bytes in separate fixed-input replays; no OA stall counters warmup_excluded=1<br/>gpu_pass_ms mean=71.395 median=71.395 p95=71.460 n=2<br/>decode_wall_ms mean=71.944 median=71.944 p95=72.063 n=2<br/>summed_dispatch_us mean=70311.795 median=70311.795 p95=70375.102 n=2<br/>observed_positive_gaps_us mean=1075.339 median=1075.339 p95=1076.458 n=2<br/>overlapping_interval_us mean=0.000 median=0.000 p95=0.000 n=2<br/>dispatch_us: instrumented timestamp intervals; pct_gpu=sum(dispatch_us)/sum(gpu_pass_us)*100<br/>GPU pass sum excludes host time between submissions; gaps are within submissions<br/>heat thresholds pct_gpu: dispatch hot=0.850 warm=0.350; block hot=2.300 warm=1.800; shader hot=10.000 warm=2.000; mode-aware defaults or explicit overrides; display thresholds; compiler resource budget 64 GRFs; no fusion is performed by export<br/>modeled_effective_gbs: algorithmic tensor traffic, not a hardware DRAM counter<br/>compiler resources are not runtime occupancy; traffic/counters omitted unless available"]
   subgraph cache_profile["GPU cache counters"]
-    cache_status["L1/L2/L3 cache counters unavailable: no hardware-counter capture<br/>Enable --mermaid-cache-counters for decode or prefill"]
+    cache_status["VK_KHR_performance_query; command-scope hardware byte counters<br/>2 single-pass groups; 2 samples/group; fixed-workload captures separate from timing samples<br/>Counters cover the dispatch; per-SSBO cache attribution unavailable<br/>Measured zero is retained; hit/miss rates and residency unavailable<br/>Invalid byte samples are quarantined individually; statistics use valid n; rejected raw values are retained, never corrected<br/>L3 preserves the GPU driver's label; CPU cache counters unavailable"]
+    cache_metric0["Memory / GPU Memory Byte Read<br/>Number of device local memory (HBM, GDDR, LPDDR, etc.) read bytes Unit: bytes."]
+    cache_status ~~~ cache_metric0
+    cache_metric1["Memory / GPU Memory Byte Write<br/>Number of device local memory (HBM, GDDR, LPDDR, etc.) write bytes Unit: bytes."]
+    cache_status ~~~ cache_metric1
+    cache_metric2["L3Cache / L3 Byte Read<br/>Number of bytes read from L3 Unit: bytes."]
+    cache_status ~~~ cache_metric2
+    cache_metric3["L3Cache / L3 Byte Write<br/>Number of bytes written to L3 Unit: bytes."]
+    cache_status ~~~ cache_metric3
+    cache_metric4["L1Cache / Load Store Cache Byte Read<br/>Number of bytes read out of the Load Store Cache, excluding SLM accesses. Unit: bytes."]
+    cache_status ~~~ cache_metric4
+    cache_metric5["L1Cache / Load Store Cache Byte Write<br/>Number of bytes written to the Load Store Cache, excluding SLM accesses. Unit: bytes."]
+    cache_status ~~~ cache_metric5
+    cache_missing_L2["L2 counters unavailable: not exposed by driver"]
   end
   subgraph overview["Logical builder scopes - 48 logical blocks; 48 scope instances"]
-    s1["Q8_0 Embedding + RMSNorm<br/>1 dispatches; max GRF=10<br/>dispatch_us mean=33.854 median=33.854 p95=34.583 n=2<br/>pct_gpu=0.047"]
+    s1["Q8_0 Embedding + RMSNorm<br/>1 dispatches; max GRF=10<br/>dispatch_us mean=33.672 median=33.672 p95=33.750 n=2<br/>pct_gpu=0.047"]
     class s1 timeCool
-    s2["Block 0 / logical 0<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1344.818 median=1344.818 p95=1561.406 n=2<br/>pct_gpu=1.850"]
-    class s2 timeWarm
+    s2["Block 0 / logical 0<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1109.297 median=1109.297 p95=1109.687 n=2<br/>pct_gpu=1.554"]
+    class s2 timeCool
     s1 -.-> s2
-    s3["Block 1 / logical 1<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1141.615 median=1141.615 p95=1146.510 n=2<br/>pct_gpu=1.570"]
+    s3["Block 1 / logical 1<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1126.094 median=1126.094 p95=1128.542 n=2<br/>pct_gpu=1.577"]
     class s3 timeCool
     s2 -.-> s3
-    s4["Block 2 / logical 2<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1127.344 median=1127.344 p95=1131.823 n=2<br/>pct_gpu=1.550"]
+    s4["Block 2 / logical 2<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1120.807 median=1120.807 p95=1121.042 n=2<br/>pct_gpu=1.570"]
     class s4 timeCool
     s3 -.-> s4
-    s5["Block 3 / logical 3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1135.000 median=1135.000 p95=1138.594 n=2<br/>pct_gpu=1.561"]
+    s5["Block 3 / logical 3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1121.120 median=1121.120 p95=1122.604 n=2<br/>pct_gpu=1.570"]
     class s5 timeCool
     s4 -.-> s5
-    s6["Block 4 / logical 4<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1132.604 median=1132.604 p95=1134.323 n=2<br/>pct_gpu=1.558"]
+    s6["Block 4 / logical 4<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1120.703 median=1120.703 p95=1121.823 n=2<br/>pct_gpu=1.570"]
     class s6 timeCool
     s5 -.-> s6
-    s7["Block 5 / logical 5<br/>12 dispatches; max GRF=57<br/>dispatch_us mean=1232.917 median=1232.917 p95=1234.115 n=2<br/>pct_gpu=1.696"]
+    s7["Block 5 / logical 5<br/>12 dispatches; max GRF=57<br/>dispatch_us mean=1223.333 median=1223.333 p95=1225.312 n=2<br/>pct_gpu=1.713"]
     class s7 timeCool
     s6 -.-> s7
-    s8["Block 6 / logical 6 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1150.651 median=1150.651 p95=1164.010 n=2<br/>pct_gpu=1.583"]
+    s8["Block 6 / logical 6 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1138.255 median=1138.255 p95=1139.948 n=2<br/>pct_gpu=1.594"]
     class s8 timeCool
     s7 -.-> s8
-    s9["Block 7 / logical 7 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1160.703 median=1160.703 p95=1165.937 n=2<br/>pct_gpu=1.596"]
+    s9["Block 7 / logical 7 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1135.833 median=1135.833 p95=1138.229 n=2<br/>pct_gpu=1.591"]
     class s9 timeCool
     s8 -.-> s9
-    s10["Block 8 / logical 8 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1151.927 median=1151.927 p95=1163.750 n=2<br/>pct_gpu=1.584"]
+    s10["Block 8 / logical 8 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1132.214 median=1132.214 p95=1135.260 n=2<br/>pct_gpu=1.586"]
     class s10 timeCool
     s9 -.-> s10
-    s11["Block 9 / logical 9 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1144.375 median=1144.375 p95=1149.167 n=2<br/>pct_gpu=1.574"]
+    s11["Block 9 / logical 9 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1133.437 median=1133.437 p95=1137.812 n=2<br/>pct_gpu=1.588"]
     class s11 timeCool
     s10 -.-> s11
-    s12["Block 10 / logical 10 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1146.667 median=1146.667 p95=1147.552 n=2<br/>pct_gpu=1.577"]
+    s12["Block 10 / logical 10 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1131.042 median=1131.042 p95=1131.094 n=2<br/>pct_gpu=1.584"]
     class s12 timeCool
     s11 -.-> s12
-    s13["Block 11 / logical 11 / core pass 1/3<br/>12 dispatches; max GRF=57<br/>dispatch_us mean=1245.026 median=1245.026 p95=1245.573 n=2<br/>pct_gpu=1.712"]
+    s13["Block 11 / logical 11 / core pass 1/3<br/>12 dispatches; max GRF=57<br/>dispatch_us mean=1242.370 median=1242.370 p95=1247.240 n=2<br/>pct_gpu=1.740"]
     class s13 timeCool
     s12 -.-> s13
-    s14["Block 12 / logical 12 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1151.016 median=1151.016 p95=1154.115 n=2<br/>pct_gpu=1.583"]
+    s14["Block 12 / logical 12 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1139.896 median=1139.896 p95=1142.552 n=2<br/>pct_gpu=1.597"]
     class s14 timeCool
     s13 -.-> s14
-    s15["Block 13 / logical 13 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1167.266 median=1167.266 p95=1175.260 n=2<br/>pct_gpu=1.605"]
+    s15["Block 13 / logical 13 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1150.807 median=1150.807 p95=1154.844 n=2<br/>pct_gpu=1.612"]
     class s15 timeCool
     s14 -.-> s15
-    s16["Block 14 / logical 14 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1158.698 median=1158.698 p95=1162.969 n=2<br/>pct_gpu=1.594"]
+    s16["Block 14 / logical 14 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1154.245 median=1154.245 p95=1160.469 n=2<br/>pct_gpu=1.617"]
     class s16 timeCool
     s15 -.-> s16
-    s17["Block 15 / logical 15 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1157.865 median=1157.865 p95=1163.229 n=2<br/>pct_gpu=1.592"]
+    s17["Block 15 / logical 15 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1145.417 median=1145.417 p95=1146.823 n=2<br/>pct_gpu=1.604"]
     class s17 timeCool
     s16 -.-> s17
-    s18["Block 16 / logical 16 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1153.333 median=1153.333 p95=1153.646 n=2<br/>pct_gpu=1.586"]
+    s18["Block 16 / logical 16 / core pass 1/3<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1148.672 median=1148.672 p95=1148.958 n=2<br/>pct_gpu=1.609"]
     class s18 timeCool
     s17 -.-> s18
-    s19["Block 17 / logical 17 / core pass 1/3<br/>12 dispatches; max GRF=57<br/>dispatch_us mean=1268.203 median=1268.203 p95=1272.292 n=2<br/>pct_gpu=1.744"]
+    s19["Block 17 / logical 17 / core pass 1/3<br/>12 dispatches; max GRF=57<br/>dispatch_us mean=1263.281 median=1263.281 p95=1269.427 n=2<br/>pct_gpu=1.769"]
     class s19 timeCool
     s18 -.-> s19
-    s20["Block 6 / logical 18 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1325.078 median=1325.078 p95=1336.458 n=2<br/>pct_gpu=1.822"]
+    s20["Block 6 / logical 18 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1295.130 median=1295.130 p95=1296.094 n=2<br/>pct_gpu=1.814"]
     class s20 timeWarm
     s19 -.-> s20
-    s21["Block 7 / logical 19 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1304.635 median=1304.635 p95=1308.333 n=2<br/>pct_gpu=1.794"]
-    class s21 timeCool
+    s21["Block 7 / logical 19 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1375.495 median=1375.495 p95=1451.250 n=2<br/>pct_gpu=1.927"]
+    class s21 timeWarm
     s20 -.-> s21
-    s22["Block 8 / logical 20 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1303.906 median=1303.906 p95=1310.052 n=2<br/>pct_gpu=1.793"]
-    class s22 timeCool
+    s22["Block 8 / logical 20 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1455.573 median=1455.573 p95=1606.562 n=2<br/>pct_gpu=2.039"]
+    class s22 timeWarm
     s21 -.-> s22
-    s23["Block 9 / logical 21 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1292.005 median=1292.005 p95=1295.417 n=2<br/>pct_gpu=1.777"]
-    class s23 timeCool
+    s23["Block 9 / logical 21 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1301.250 median=1301.250 p95=1306.771 n=2<br/>pct_gpu=1.823"]
+    class s23 timeWarm
     s22 -.-> s23
-    s24["Block 10 / logical 22 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1302.526 median=1302.526 p95=1316.094 n=2<br/>pct_gpu=1.791"]
-    class s24 timeCool
+    s24["Block 10 / logical 22 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1293.828 median=1293.828 p95=1299.740 n=2<br/>pct_gpu=1.812"]
+    class s24 timeWarm
     s23 -.-> s24
-    s25["Block 11 / logical 23 / core pass 2/3 / rank-64 gates<br/>18 dispatches; max GRF=57<br/>dispatch_us mean=1415.443 median=1415.443 p95=1431.094 n=2<br/>pct_gpu=1.947"]
+    s25["Block 11 / logical 23 / core pass 2/3 / rank-64 gates<br/>18 dispatches; max GRF=57<br/>dispatch_us mean=1607.943 median=1607.943 p95=1837.969 n=2<br/>pct_gpu=2.252"]
     class s25 timeWarm
     s24 -.-> s25
-    s26["Block 12 / logical 24 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1396.641 median=1396.641 p95=1476.406 n=2<br/>pct_gpu=1.921"]
+    s26["Block 12 / logical 24 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1326.094 median=1326.094 p95=1341.458 n=2<br/>pct_gpu=1.857"]
     class s26 timeWarm
     s25 -.-> s26
-    s27["Block 13 / logical 25 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1582.031 median=1582.031 p95=1838.177 n=2<br/>pct_gpu=2.176"]
+    s27["Block 13 / logical 25 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1305.911 median=1305.911 p95=1309.167 n=2<br/>pct_gpu=1.829"]
     class s27 timeWarm
     s26 -.-> s27
-    s28["Block 14 / logical 26 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1396.849 median=1396.849 p95=1468.958 n=2<br/>pct_gpu=1.921"]
+    s28["Block 14 / logical 26 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1299.036 median=1299.036 p95=1300.937 n=2<br/>pct_gpu=1.819"]
     class s28 timeWarm
     s27 -.-> s28
-    s29["Block 15 / logical 27 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1574.062 median=1574.062 p95=1824.219 n=2<br/>pct_gpu=2.165"]
+    s29["Block 15 / logical 27 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1304.714 median=1304.714 p95=1306.615 n=2<br/>pct_gpu=1.827"]
     class s29 timeWarm
     s28 -.-> s29
-    s30["Block 16 / logical 28 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1326.875 median=1326.875 p95=1340.260 n=2<br/>pct_gpu=1.825"]
+    s30["Block 16 / logical 28 / core pass 2/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1310.937 median=1310.937 p95=1319.740 n=2<br/>pct_gpu=1.836"]
     class s30 timeWarm
     s29 -.-> s30
-    s31["Block 17 / logical 29 / core pass 2/3 / rank-64 gates<br/>18 dispatches; max GRF=57<br/>dispatch_us mean=1418.307 median=1418.307 p95=1422.865 n=2<br/>pct_gpu=1.951"]
+    s31["Block 17 / logical 29 / core pass 2/3 / rank-64 gates<br/>18 dispatches; max GRF=57<br/>dispatch_us mean=1408.880 median=1408.880 p95=1413.281 n=2<br/>pct_gpu=1.973"]
     class s31 timeWarm
     s30 -.-> s31
-    s32["Block 6 / logical 30 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1303.854 median=1303.854 p95=1305.052 n=2<br/>pct_gpu=1.793"]
+    s32["Block 6 / logical 30 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1284.479 median=1284.479 p95=1284.792 n=2<br/>pct_gpu=1.799"]
     class s32 timeCool
     s31 -.-> s32
-    s33["Block 7 / logical 31 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1304.375 median=1304.375 p95=1305.937 n=2<br/>pct_gpu=1.794"]
-    class s33 timeCool
+    s33["Block 7 / logical 31 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1289.714 median=1289.714 p95=1292.969 n=2<br/>pct_gpu=1.806"]
+    class s33 timeWarm
     s32 -.-> s33
-    s34["Block 8 / logical 32 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1296.745 median=1296.745 p95=1300.885 n=2<br/>pct_gpu=1.783"]
+    s34["Block 8 / logical 32 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1284.036 median=1284.036 p95=1290.521 n=2<br/>pct_gpu=1.798"]
     class s34 timeCool
     s33 -.-> s34
-    s35["Block 9 / logical 33 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1299.583 median=1299.583 p95=1304.479 n=2<br/>pct_gpu=1.787"]
+    s35["Block 9 / logical 33 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1282.161 median=1282.161 p95=1288.385 n=2<br/>pct_gpu=1.796"]
     class s35 timeCool
     s34 -.-> s35
-    s36["Block 10 / logical 34 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1321.589 median=1321.589 p95=1323.542 n=2<br/>pct_gpu=1.818"]
-    class s36 timeWarm
+    s36["Block 10 / logical 34 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1280.703 median=1280.703 p95=1282.187 n=2<br/>pct_gpu=1.794"]
+    class s36 timeCool
     s35 -.-> s36
-    s37["Block 11 / logical 35 / core pass 3/3 / rank-64 gates<br/>18 dispatches; max GRF=57<br/>dispatch_us mean=1414.427 median=1414.427 p95=1418.073 n=2<br/>pct_gpu=1.945"]
+    s37["Block 11 / logical 35 / core pass 3/3 / rank-64 gates<br/>18 dispatches; max GRF=57<br/>dispatch_us mean=1380.755 median=1380.755 p95=1381.094 n=2<br/>pct_gpu=1.934"]
     class s37 timeWarm
     s36 -.-> s37
-    s38["Block 12 / logical 36 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1331.120 median=1331.120 p95=1338.594 n=2<br/>pct_gpu=1.831"]
+    s38["Block 12 / logical 36 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1296.953 median=1296.953 p95=1297.552 n=2<br/>pct_gpu=1.817"]
     class s38 timeWarm
     s37 -.-> s38
-    s39["Block 13 / logical 37 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1324.271 median=1324.271 p95=1328.698 n=2<br/>pct_gpu=1.821"]
+    s39["Block 13 / logical 37 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1301.172 median=1301.172 p95=1303.542 n=2<br/>pct_gpu=1.822"]
     class s39 timeWarm
     s38 -.-> s39
-    s40["Block 14 / logical 38 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1312.969 median=1312.969 p95=1318.021 n=2<br/>pct_gpu=1.806"]
+    s40["Block 14 / logical 38 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1291.146 median=1291.146 p95=1291.615 n=2<br/>pct_gpu=1.808"]
     class s40 timeWarm
     s39 -.-> s40
-    s41["Block 15 / logical 39 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1327.604 median=1327.604 p95=1347.500 n=2<br/>pct_gpu=1.826"]
+    s41["Block 15 / logical 39 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1303.021 median=1303.021 p95=1304.427 n=2<br/>pct_gpu=1.825"]
     class s41 timeWarm
     s40 -.-> s41
-    s42["Block 16 / logical 40 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1325.781 median=1325.781 p95=1336.979 n=2<br/>pct_gpu=1.823"]
+    s42["Block 16 / logical 40 / core pass 3/3 / rank-64 gates<br/>16 dispatches; max GRF=57<br/>dispatch_us mean=1298.724 median=1298.724 p95=1302.500 n=2<br/>pct_gpu=1.819"]
     class s42 timeWarm
     s41 -.-> s42
-    s43["Block 17 / logical 41 / core pass 3/3 / rank-64 gates<br/>18 dispatches; max GRF=57<br/>dispatch_us mean=1419.635 median=1419.635 p95=1423.281 n=2<br/>pct_gpu=1.952"]
+    s43["Block 17 / logical 41 / core pass 3/3 / rank-64 gates<br/>18 dispatches; max GRF=57<br/>dispatch_us mean=1400.833 median=1400.833 p95=1405.104 n=2<br/>pct_gpu=1.962"]
     class s43 timeWarm
     s42 -.-> s43
-    s44["Block 18 / logical 42<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1190.573 median=1190.573 p95=1197.083 n=2<br/>pct_gpu=1.637"]
+    s44["Block 18 / logical 42<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1247.760 median=1247.760 p95=1329.010 n=2<br/>pct_gpu=1.748"]
     class s44 timeCool
     s43 -.-> s44
-    s45["Block 19 / logical 43<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1199.844 median=1199.844 p95=1208.958 n=2<br/>pct_gpu=1.650"]
+    s45["Block 19 / logical 43<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1179.766 median=1179.766 p95=1188.437 n=2<br/>pct_gpu=1.652"]
     class s45 timeCool
     s44 -.-> s45
-    s46["Block 20 / logical 44<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1650.312 median=1650.312 p95=1658.021 n=2<br/>pct_gpu=2.270"]
-    class s46 timeWarm
+    s46["Block 20 / logical 44<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1774.245 median=1774.245 p95=1915.885 n=2<br/>pct_gpu=2.485"]
+    class s46 timeHot
     s45 -.-> s46
-    s47["Block 21 / logical 45<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1640.104 median=1640.104 p95=1657.031 n=2<br/>pct_gpu=2.256"]
-    class s47 timeWarm
+    s47["Block 21 / logical 45<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1657.083 median=1657.083 p95=1687.812 n=2<br/>pct_gpu=2.321"]
+    class s47 timeHot
     s46 -.-> s47
-    s48["Block 22 / logical 46<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1657.474 median=1657.474 p95=1662.344 n=2<br/>pct_gpu=2.280"]
-    class s48 timeWarm
+    s48["Block 22 / logical 46<br/>10 dispatches; max GRF=57<br/>dispatch_us mean=1852.448 median=1852.448 p95=2084.323 n=2<br/>pct_gpu=2.595"]
+    class s48 timeHot
     s47 -.-> s48
-    s49["Block 23 / logical 47<br/>12 dispatches; max GRF=57<br/>dispatch_us mean=2103.281 median=2103.281 p95=2459.844 n=2<br/>pct_gpu=2.893"]
+    s49["Block 23 / logical 47<br/>12 dispatches; max GRF=57<br/>dispatch_us mean=1740.338 median=1740.338 p95=1745.208 n=2<br/>pct_gpu=2.438"]
     class s49 timeHot
     s48 -.-> s49
-    s50["OutputNorm + depth mix<br/>1 dispatches; max GRF=38<br/>dispatch_us mean=75.547 median=75.547 p95=76.771 n=2<br/>pct_gpu=0.104"]
+    s50["OutputNorm + depth mix<br/>1 dispatches; max GRF=38<br/>dispatch_us mean=72.240 median=72.240 p95=72.396 n=2<br/>pct_gpu=0.101"]
     class s50 timeCool
     s49 -.-> s50
-    s51["MTP context<br/>10 dispatches; max GRF=44<br/>dispatch_us mean=1098.411 median=1098.411 p95=1236.458 n=2<br/>pct_gpu=1.511"]
+    s51["MTP context<br/>10 dispatches; max GRF=44<br/>dispatch_us mean=931.302 median=931.302 p95=936.510 n=2<br/>pct_gpu=1.304"]
     class s51 timeCool
     s50 -.-> s51
-    s52["Q8_0 LM Head + softcap / greedy<br/>2 dispatches; max GRF=24<br/>dispatch_us mean=7211.614 median=7211.614 p95=7276.562 n=2<br/>pct_gpu=9.919"]
+    s52["Q8_0 LM Head + softcap / greedy<br/>2 dispatches; max GRF=24<br/>dispatch_us mean=7107.630 median=7107.630 p95=7112.864 n=2<br/>pct_gpu=9.955"]
     class s52 timeHot
     s51 -.-> s52
     entry{{"cmd 0 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>previous submission / recurrent state"}}:::sync
@@ -184,287 +197,287 @@ flowchart TD
     f4["Block 5 / logical 5<br/>D54 attention_projections -> D55 qkv_post<br/>GRF 23 + 18; barrier cmd 108"]:::fusion
   end
   subgraph shader_totals["Shader totals - aggregate each complete sample before statistics"]
-    shader0["inkling_moe_gate_decode invocations=96 invocations/sample=48<br/>dispatch_us mean=18122.838 median=18122.838 p95=18223.437 n=2<br/>pct_gpu=24.925"]
+    shader0["inkling_moe_gate_decode invocations=96 invocations/sample=48<br/>dispatch_us mean=17727.578 median=17727.578 p95=17901.406 n=2<br/>pct_gpu=24.830"]
     class shader0 timeHot
-    shader1["fused_attention_proj invocations=80 invocations/sample=40<br/>dispatch_us mean=14071.302 median=14071.302 p95=14124.791 n=2<br/>pct_gpu=19.353"]
+    shader1["fused_attention_proj invocations=80 invocations/sample=40<br/>dispatch_us mean=13824.453 median=13824.453 p95=13904.270 n=2<br/>pct_gpu=19.363"]
     class shader1 timeHot
     shader0 ~~~ shader1
-    shader2["inkling_moe_down_decode invocations=96 invocations/sample=48<br/>dispatch_us mean=9373.073 median=9373.073 p95=9480.364 n=2<br/>pct_gpu=12.891"]
+    shader2["inkling_moe_down_decode invocations=96 invocations/sample=48<br/>dispatch_us mean=9354.010 median=9354.010 p95=9411.302 n=2<br/>pct_gpu=13.102"]
     class shader2 timeHot
     shader1 ~~~ shader2
-    shader3["lm_head_q8_decode invocations=2 invocations/sample=1<br/>dispatch_us mean=7198.750 median=7198.750 p95=7261.875 n=2<br/>pct_gpu=9.901"]
+    shader3["lm_head_q8_decode invocations=2 invocations/sample=1<br/>dispatch_us mean=7097.526 median=7097.526 p95=7102.864 n=2<br/>pct_gpu=9.941"]
     class shader3 timeWarm
     shader2 ~~~ shader3
-    shader4["dense_proj invocations=96 invocations/sample=48<br/>dispatch_us mean=5446.354 median=5446.354 p95=5459.010 n=2<br/>pct_gpu=7.491"]
+    shader4["dense_proj invocations=96 invocations/sample=48<br/>dispatch_us mean=5384.401 median=5384.401 p95=5390.364 n=2<br/>pct_gpu=7.542"]
     class shader4 timeWarm
     shader3 ~~~ shader4
-    shader5["fused_attention_proj_decode invocations=16 invocations/sample=8<br/>dispatch_us mean=2913.724 median=2913.724 p95=2924.062 n=2<br/>pct_gpu=4.007"]
+    shader5["fused_attention_proj_decode invocations=16 invocations/sample=8<br/>dispatch_us mean=2989.557 median=2989.557 p95=3095.625 n=2<br/>pct_gpu=4.187"]
     class shader5 timeWarm
     shader4 ~~~ shader5
-    shader6["fused_gqa_decode invocations=96 invocations/sample=48<br/>dispatch_us mean=2346.667 median=2346.667 p95=2348.073 n=2<br/>pct_gpu=3.227"]
+    shader6["fused_gqa_decode invocations=96 invocations/sample=48<br/>dispatch_us mean=2310.365 median=2310.365 p95=2314.323 n=2<br/>pct_gpu=3.236"]
     class shader6 timeWarm
     shader5 ~~~ shader6
-    shader7["loop_down_bf16 invocations=96 invocations/sample=48<br/>dispatch_us mean=2233.984 median=2233.984 p95=2387.969 n=2<br/>pct_gpu=3.073"]
+    shader7["loop_down_bf16 invocations=96 invocations/sample=48<br/>dispatch_us mean=2018.255 median=2018.255 p95=2018.385 n=2<br/>pct_gpu=2.827"]
     class shader7 timeWarm
     shader6 ~~~ shader7
-    shader8["fused_depth invocations=80 invocations/sample=40<br/>dispatch_us mean=2027.995 median=2027.995 p95=2031.667 n=2<br/>pct_gpu=2.789"]
+    shader8["fused_depth invocations=80 invocations/sample=40<br/>dispatch_us mean=1980.104 median=1980.104 p95=1983.750 n=2<br/>pct_gpu=2.773"]
     class shader8 timeWarm
     shader7 ~~~ shader8
-    shader9["loop_gate_decode invocations=192 invocations/sample=96<br/>dispatch_us mean=1830.677 median=1830.677 p95=1834.323 n=2<br/>pct_gpu=2.518"]
+    shader9["loop_gate_decode invocations=192 invocations/sample=96<br/>dispatch_us mean=1783.698 median=1783.698 p95=1785.937 n=2<br/>pct_gpu=2.498"]
     class shader9 timeWarm
     shader8 ~~~ shader9
-    shader10["fused_attention_boundary invocations=96 invocations/sample=48<br/>dispatch_us mean=1686.719 median=1686.719 p95=1772.865 n=2<br/>pct_gpu=2.320"]
+    shader10["fused_attention_boundary invocations=96 invocations/sample=48<br/>dispatch_us mean=1627.604 median=1627.604 p95=1688.385 n=2<br/>pct_gpu=2.280"]
     class shader10 timeWarm
     shader9 ~~~ shader10
-    shader11["fused_depth_pair invocations=48 invocations/sample=24<br/>dispatch_us mean=1259.062 median=1259.062 p95=1259.792 n=2<br/>pct_gpu=1.732"]
+    shader11["fused_depth_pair invocations=48 invocations/sample=24<br/>dispatch_us mean=1238.594 median=1238.594 p95=1244.427 n=2<br/>pct_gpu=1.735"]
     class shader11 timeCool
     shader10 ~~~ shader11
-    shader12["inkling_router_bf16 invocations=96 invocations/sample=48<br/>dispatch_us mean=1047.656 median=1047.656 p95=1051.562 n=2<br/>pct_gpu=1.441"]
+    shader12["inkling_router_bf16 invocations=96 invocations/sample=48<br/>dispatch_us mean=1142.370 median=1142.370 p95=1278.021 n=2<br/>pct_gpu=1.600"]
     class shader12 timeCool
     shader11 ~~~ shader12
-    shader13["mtp_dense invocations=6 invocations/sample=3<br/>dispatch_us mean=996.667 median=996.667 p95=1135.312 n=2<br/>pct_gpu=1.371"]
+    shader13["mtp_dense invocations=6 invocations/sample=3<br/>dispatch_us mean=830.312 median=830.312 p95=834.271 n=2<br/>pct_gpu=1.163"]
     class shader13 timeCool
     shader12 ~~~ shader13
-    shader14["inkling_route_top8 invocations=96 invocations/sample=48<br/>dispatch_us mean=545.495 median=545.495 p95=601.927 n=2<br/>pct_gpu=0.750"]
+    shader14["inkling_route_top8 invocations=96 invocations/sample=48<br/>dispatch_us mean=469.453 median=469.453 p95=470.573 n=2<br/>pct_gpu=0.658"]
     class shader14 timeCool
     shader13 ~~~ shader14
-    shader15["fused_qkv_post_decode invocations=96 invocations/sample=48<br/>dispatch_us mean=389.453 median=389.453 p95=394.948 n=2<br/>pct_gpu=0.536"]
+    shader15["fused_qkv_post_decode invocations=96 invocations/sample=48<br/>dispatch_us mean=376.354 median=376.354 p95=377.708 n=2<br/>pct_gpu=0.527"]
     class shader15 timeCool
     shader14 ~~~ shader15
-    shader16["mtp_ops invocations=8 invocations/sample=4<br/>dispatch_us mean=79.375 median=79.375 p95=80.417 n=2<br/>pct_gpu=0.109"]
+    shader16["mtp_ops invocations=8 invocations/sample=4<br/>dispatch_us mean=80.807 median=80.807 p95=81.875 n=2<br/>pct_gpu=0.113"]
     class shader16 timeCool
     shader15 ~~~ shader16
-    shader17["embedding_norm invocations=2 invocations/sample=1<br/>dispatch_us mean=33.854 median=33.854 p95=34.583 n=2<br/>pct_gpu=0.047"]
+    shader17["embedding_norm invocations=2 invocations/sample=1<br/>dispatch_us mean=33.672 median=33.672 p95=33.750 n=2<br/>pct_gpu=0.047"]
     class shader17 timeCool
     shader16 ~~~ shader17
-    shader18["mtp_qk invocations=6 invocations/sample=3<br/>dispatch_us mean=22.370 median=22.370 p95=22.812 n=2<br/>pct_gpu=0.031"]
+    shader18["mtp_qk invocations=6 invocations/sample=3<br/>dispatch_us mean=20.182 median=20.182 p95=20.365 n=2<br/>pct_gpu=0.028"]
     class shader18 timeCool
     shader17 ~~~ shader18
-    shader19["inkling_greedy invocations=2 invocations/sample=1<br/>dispatch_us mean=12.865 median=12.865 p95=14.687 n=2<br/>pct_gpu=0.018"]
+    shader19["block_ops invocations=2 invocations/sample=1<br/>dispatch_us mean=12.396 median=12.396 p95=12.448 n=2<br/>pct_gpu=0.017"]
     class shader19 timeCool
     shader18 ~~~ shader19
-    shader20["block_ops invocations=2 invocations/sample=1<br/>dispatch_us mean=12.474 median=12.474 p95=12.708 n=2<br/>pct_gpu=0.017"]
+    shader20["inkling_greedy invocations=2 invocations/sample=1<br/>dispatch_us mean=10.104 median=10.104 p95=10.208 n=2<br/>pct_gpu=0.014"]
     class shader20 timeCool
     shader19 ~~~ shader20
   end
   subgraph block_totals["Logical block totals across all captured chunks"]
-    logical0["logical 0 invocations=20 invocations/sample=10<br/>dispatch_us mean=1344.818 median=1344.818 p95=1561.406 n=2<br/>pct_gpu=1.850"]
-    class logical0 timeWarm
-    logical1["logical 1 invocations=20 invocations/sample=10<br/>dispatch_us mean=1141.615 median=1141.615 p95=1146.510 n=2<br/>pct_gpu=1.570"]
+    logical0["logical 0 invocations=20 invocations/sample=10<br/>dispatch_us mean=1109.297 median=1109.297 p95=1109.687 n=2<br/>pct_gpu=1.554"]
+    class logical0 timeCool
+    logical1["logical 1 invocations=20 invocations/sample=10<br/>dispatch_us mean=1126.094 median=1126.094 p95=1128.542 n=2<br/>pct_gpu=1.577"]
     logical0 ~~~ logical1
     class logical1 timeCool
-    logical2["logical 2 invocations=20 invocations/sample=10<br/>dispatch_us mean=1127.344 median=1127.344 p95=1131.823 n=2<br/>pct_gpu=1.550"]
+    logical2["logical 2 invocations=20 invocations/sample=10<br/>dispatch_us mean=1120.807 median=1120.807 p95=1121.042 n=2<br/>pct_gpu=1.570"]
     logical1 ~~~ logical2
     class logical2 timeCool
-    logical3["logical 3 invocations=20 invocations/sample=10<br/>dispatch_us mean=1135.000 median=1135.000 p95=1138.594 n=2<br/>pct_gpu=1.561"]
+    logical3["logical 3 invocations=20 invocations/sample=10<br/>dispatch_us mean=1121.120 median=1121.120 p95=1122.604 n=2<br/>pct_gpu=1.570"]
     logical2 ~~~ logical3
     class logical3 timeCool
-    logical4["logical 4 invocations=20 invocations/sample=10<br/>dispatch_us mean=1132.604 median=1132.604 p95=1134.323 n=2<br/>pct_gpu=1.558"]
+    logical4["logical 4 invocations=20 invocations/sample=10<br/>dispatch_us mean=1120.703 median=1120.703 p95=1121.823 n=2<br/>pct_gpu=1.570"]
     logical3 ~~~ logical4
     class logical4 timeCool
-    logical5["logical 5 invocations=24 invocations/sample=12<br/>dispatch_us mean=1232.917 median=1232.917 p95=1234.115 n=2<br/>pct_gpu=1.696"]
+    logical5["logical 5 invocations=24 invocations/sample=12<br/>dispatch_us mean=1223.333 median=1223.333 p95=1225.312 n=2<br/>pct_gpu=1.713"]
     logical4 ~~~ logical5
     class logical5 timeCool
-    logical6["logical 6 invocations=20 invocations/sample=10<br/>dispatch_us mean=1150.651 median=1150.651 p95=1164.010 n=2<br/>pct_gpu=1.583"]
+    logical6["logical 6 invocations=20 invocations/sample=10<br/>dispatch_us mean=1138.255 median=1138.255 p95=1139.948 n=2<br/>pct_gpu=1.594"]
     logical5 ~~~ logical6
     class logical6 timeCool
-    logical7["logical 7 invocations=20 invocations/sample=10<br/>dispatch_us mean=1160.703 median=1160.703 p95=1165.937 n=2<br/>pct_gpu=1.596"]
+    logical7["logical 7 invocations=20 invocations/sample=10<br/>dispatch_us mean=1135.833 median=1135.833 p95=1138.229 n=2<br/>pct_gpu=1.591"]
     logical6 ~~~ logical7
     class logical7 timeCool
-    logical8["logical 8 invocations=20 invocations/sample=10<br/>dispatch_us mean=1151.927 median=1151.927 p95=1163.750 n=2<br/>pct_gpu=1.584"]
+    logical8["logical 8 invocations=20 invocations/sample=10<br/>dispatch_us mean=1132.214 median=1132.214 p95=1135.260 n=2<br/>pct_gpu=1.586"]
     logical7 ~~~ logical8
     class logical8 timeCool
-    logical9["logical 9 invocations=20 invocations/sample=10<br/>dispatch_us mean=1144.375 median=1144.375 p95=1149.167 n=2<br/>pct_gpu=1.574"]
+    logical9["logical 9 invocations=20 invocations/sample=10<br/>dispatch_us mean=1133.437 median=1133.437 p95=1137.812 n=2<br/>pct_gpu=1.588"]
     logical8 ~~~ logical9
     class logical9 timeCool
-    logical10["logical 10 invocations=20 invocations/sample=10<br/>dispatch_us mean=1146.667 median=1146.667 p95=1147.552 n=2<br/>pct_gpu=1.577"]
+    logical10["logical 10 invocations=20 invocations/sample=10<br/>dispatch_us mean=1131.042 median=1131.042 p95=1131.094 n=2<br/>pct_gpu=1.584"]
     logical9 ~~~ logical10
     class logical10 timeCool
-    logical11["logical 11 invocations=24 invocations/sample=12<br/>dispatch_us mean=1245.026 median=1245.026 p95=1245.573 n=2<br/>pct_gpu=1.712"]
+    logical11["logical 11 invocations=24 invocations/sample=12<br/>dispatch_us mean=1242.370 median=1242.370 p95=1247.240 n=2<br/>pct_gpu=1.740"]
     logical10 ~~~ logical11
     class logical11 timeCool
-    logical12["logical 12 invocations=20 invocations/sample=10<br/>dispatch_us mean=1151.016 median=1151.016 p95=1154.115 n=2<br/>pct_gpu=1.583"]
+    logical12["logical 12 invocations=20 invocations/sample=10<br/>dispatch_us mean=1139.896 median=1139.896 p95=1142.552 n=2<br/>pct_gpu=1.597"]
     logical11 ~~~ logical12
     class logical12 timeCool
-    logical13["logical 13 invocations=20 invocations/sample=10<br/>dispatch_us mean=1167.266 median=1167.266 p95=1175.260 n=2<br/>pct_gpu=1.605"]
+    logical13["logical 13 invocations=20 invocations/sample=10<br/>dispatch_us mean=1150.807 median=1150.807 p95=1154.844 n=2<br/>pct_gpu=1.612"]
     logical12 ~~~ logical13
     class logical13 timeCool
-    logical14["logical 14 invocations=20 invocations/sample=10<br/>dispatch_us mean=1158.698 median=1158.698 p95=1162.969 n=2<br/>pct_gpu=1.594"]
+    logical14["logical 14 invocations=20 invocations/sample=10<br/>dispatch_us mean=1154.245 median=1154.245 p95=1160.469 n=2<br/>pct_gpu=1.617"]
     logical13 ~~~ logical14
     class logical14 timeCool
-    logical15["logical 15 invocations=20 invocations/sample=10<br/>dispatch_us mean=1157.865 median=1157.865 p95=1163.229 n=2<br/>pct_gpu=1.592"]
+    logical15["logical 15 invocations=20 invocations/sample=10<br/>dispatch_us mean=1145.417 median=1145.417 p95=1146.823 n=2<br/>pct_gpu=1.604"]
     logical14 ~~~ logical15
     class logical15 timeCool
-    logical16["logical 16 invocations=20 invocations/sample=10<br/>dispatch_us mean=1153.333 median=1153.333 p95=1153.646 n=2<br/>pct_gpu=1.586"]
+    logical16["logical 16 invocations=20 invocations/sample=10<br/>dispatch_us mean=1148.672 median=1148.672 p95=1148.958 n=2<br/>pct_gpu=1.609"]
     logical15 ~~~ logical16
     class logical16 timeCool
-    logical17["logical 17 invocations=24 invocations/sample=12<br/>dispatch_us mean=1268.203 median=1268.203 p95=1272.292 n=2<br/>pct_gpu=1.744"]
+    logical17["logical 17 invocations=24 invocations/sample=12<br/>dispatch_us mean=1263.281 median=1263.281 p95=1269.427 n=2<br/>pct_gpu=1.769"]
     logical16 ~~~ logical17
     class logical17 timeCool
-    logical18["logical 18 invocations=32 invocations/sample=16<br/>dispatch_us mean=1325.078 median=1325.078 p95=1336.458 n=2<br/>pct_gpu=1.822"]
+    logical18["logical 18 invocations=32 invocations/sample=16<br/>dispatch_us mean=1295.130 median=1295.130 p95=1296.094 n=2<br/>pct_gpu=1.814"]
     logical17 ~~~ logical18
     class logical18 timeWarm
-    logical19["logical 19 invocations=32 invocations/sample=16<br/>dispatch_us mean=1304.635 median=1304.635 p95=1308.333 n=2<br/>pct_gpu=1.794"]
+    logical19["logical 19 invocations=32 invocations/sample=16<br/>dispatch_us mean=1375.495 median=1375.495 p95=1451.250 n=2<br/>pct_gpu=1.927"]
     logical18 ~~~ logical19
-    class logical19 timeCool
-    logical20["logical 20 invocations=32 invocations/sample=16<br/>dispatch_us mean=1303.906 median=1303.906 p95=1310.052 n=2<br/>pct_gpu=1.793"]
+    class logical19 timeWarm
+    logical20["logical 20 invocations=32 invocations/sample=16<br/>dispatch_us mean=1455.573 median=1455.573 p95=1606.562 n=2<br/>pct_gpu=2.039"]
     logical19 ~~~ logical20
-    class logical20 timeCool
-    logical21["logical 21 invocations=32 invocations/sample=16<br/>dispatch_us mean=1292.005 median=1292.005 p95=1295.417 n=2<br/>pct_gpu=1.777"]
+    class logical20 timeWarm
+    logical21["logical 21 invocations=32 invocations/sample=16<br/>dispatch_us mean=1301.250 median=1301.250 p95=1306.771 n=2<br/>pct_gpu=1.823"]
     logical20 ~~~ logical21
-    class logical21 timeCool
-    logical22["logical 22 invocations=32 invocations/sample=16<br/>dispatch_us mean=1302.526 median=1302.526 p95=1316.094 n=2<br/>pct_gpu=1.791"]
+    class logical21 timeWarm
+    logical22["logical 22 invocations=32 invocations/sample=16<br/>dispatch_us mean=1293.828 median=1293.828 p95=1299.740 n=2<br/>pct_gpu=1.812"]
     logical21 ~~~ logical22
-    class logical22 timeCool
-    logical23["logical 23 invocations=36 invocations/sample=18<br/>dispatch_us mean=1415.443 median=1415.443 p95=1431.094 n=2<br/>pct_gpu=1.947"]
+    class logical22 timeWarm
+    logical23["logical 23 invocations=36 invocations/sample=18<br/>dispatch_us mean=1607.943 median=1607.943 p95=1837.969 n=2<br/>pct_gpu=2.252"]
     logical22 ~~~ logical23
     class logical23 timeWarm
-    logical24["logical 24 invocations=32 invocations/sample=16<br/>dispatch_us mean=1396.641 median=1396.641 p95=1476.406 n=2<br/>pct_gpu=1.921"]
+    logical24["logical 24 invocations=32 invocations/sample=16<br/>dispatch_us mean=1326.094 median=1326.094 p95=1341.458 n=2<br/>pct_gpu=1.857"]
     logical23 ~~~ logical24
     class logical24 timeWarm
-    logical25["logical 25 invocations=32 invocations/sample=16<br/>dispatch_us mean=1582.031 median=1582.031 p95=1838.177 n=2<br/>pct_gpu=2.176"]
+    logical25["logical 25 invocations=32 invocations/sample=16<br/>dispatch_us mean=1305.911 median=1305.911 p95=1309.167 n=2<br/>pct_gpu=1.829"]
     logical24 ~~~ logical25
     class logical25 timeWarm
-    logical26["logical 26 invocations=32 invocations/sample=16<br/>dispatch_us mean=1396.849 median=1396.849 p95=1468.958 n=2<br/>pct_gpu=1.921"]
+    logical26["logical 26 invocations=32 invocations/sample=16<br/>dispatch_us mean=1299.036 median=1299.036 p95=1300.937 n=2<br/>pct_gpu=1.819"]
     logical25 ~~~ logical26
     class logical26 timeWarm
-    logical27["logical 27 invocations=32 invocations/sample=16<br/>dispatch_us mean=1574.062 median=1574.062 p95=1824.219 n=2<br/>pct_gpu=2.165"]
+    logical27["logical 27 invocations=32 invocations/sample=16<br/>dispatch_us mean=1304.714 median=1304.714 p95=1306.615 n=2<br/>pct_gpu=1.827"]
     logical26 ~~~ logical27
     class logical27 timeWarm
-    logical28["logical 28 invocations=32 invocations/sample=16<br/>dispatch_us mean=1326.875 median=1326.875 p95=1340.260 n=2<br/>pct_gpu=1.825"]
+    logical28["logical 28 invocations=32 invocations/sample=16<br/>dispatch_us mean=1310.937 median=1310.937 p95=1319.740 n=2<br/>pct_gpu=1.836"]
     logical27 ~~~ logical28
     class logical28 timeWarm
-    logical29["logical 29 invocations=36 invocations/sample=18<br/>dispatch_us mean=1418.307 median=1418.307 p95=1422.865 n=2<br/>pct_gpu=1.951"]
+    logical29["logical 29 invocations=36 invocations/sample=18<br/>dispatch_us mean=1408.880 median=1408.880 p95=1413.281 n=2<br/>pct_gpu=1.973"]
     logical28 ~~~ logical29
     class logical29 timeWarm
-    logical30["logical 30 invocations=32 invocations/sample=16<br/>dispatch_us mean=1303.854 median=1303.854 p95=1305.052 n=2<br/>pct_gpu=1.793"]
+    logical30["logical 30 invocations=32 invocations/sample=16<br/>dispatch_us mean=1284.479 median=1284.479 p95=1284.792 n=2<br/>pct_gpu=1.799"]
     logical29 ~~~ logical30
     class logical30 timeCool
-    logical31["logical 31 invocations=32 invocations/sample=16<br/>dispatch_us mean=1304.375 median=1304.375 p95=1305.937 n=2<br/>pct_gpu=1.794"]
+    logical31["logical 31 invocations=32 invocations/sample=16<br/>dispatch_us mean=1289.714 median=1289.714 p95=1292.969 n=2<br/>pct_gpu=1.806"]
     logical30 ~~~ logical31
-    class logical31 timeCool
-    logical32["logical 32 invocations=32 invocations/sample=16<br/>dispatch_us mean=1296.745 median=1296.745 p95=1300.885 n=2<br/>pct_gpu=1.783"]
+    class logical31 timeWarm
+    logical32["logical 32 invocations=32 invocations/sample=16<br/>dispatch_us mean=1284.036 median=1284.036 p95=1290.521 n=2<br/>pct_gpu=1.798"]
     logical31 ~~~ logical32
     class logical32 timeCool
-    logical33["logical 33 invocations=32 invocations/sample=16<br/>dispatch_us mean=1299.583 median=1299.583 p95=1304.479 n=2<br/>pct_gpu=1.787"]
+    logical33["logical 33 invocations=32 invocations/sample=16<br/>dispatch_us mean=1282.161 median=1282.161 p95=1288.385 n=2<br/>pct_gpu=1.796"]
     logical32 ~~~ logical33
     class logical33 timeCool
-    logical34["logical 34 invocations=32 invocations/sample=16<br/>dispatch_us mean=1321.589 median=1321.589 p95=1323.542 n=2<br/>pct_gpu=1.818"]
+    logical34["logical 34 invocations=32 invocations/sample=16<br/>dispatch_us mean=1280.703 median=1280.703 p95=1282.187 n=2<br/>pct_gpu=1.794"]
     logical33 ~~~ logical34
-    class logical34 timeWarm
-    logical35["logical 35 invocations=36 invocations/sample=18<br/>dispatch_us mean=1414.427 median=1414.427 p95=1418.073 n=2<br/>pct_gpu=1.945"]
+    class logical34 timeCool
+    logical35["logical 35 invocations=36 invocations/sample=18<br/>dispatch_us mean=1380.755 median=1380.755 p95=1381.094 n=2<br/>pct_gpu=1.934"]
     logical34 ~~~ logical35
     class logical35 timeWarm
-    logical36["logical 36 invocations=32 invocations/sample=16<br/>dispatch_us mean=1331.120 median=1331.120 p95=1338.594 n=2<br/>pct_gpu=1.831"]
+    logical36["logical 36 invocations=32 invocations/sample=16<br/>dispatch_us mean=1296.953 median=1296.953 p95=1297.552 n=2<br/>pct_gpu=1.817"]
     logical35 ~~~ logical36
     class logical36 timeWarm
-    logical37["logical 37 invocations=32 invocations/sample=16<br/>dispatch_us mean=1324.271 median=1324.271 p95=1328.698 n=2<br/>pct_gpu=1.821"]
+    logical37["logical 37 invocations=32 invocations/sample=16<br/>dispatch_us mean=1301.172 median=1301.172 p95=1303.542 n=2<br/>pct_gpu=1.822"]
     logical36 ~~~ logical37
     class logical37 timeWarm
-    logical38["logical 38 invocations=32 invocations/sample=16<br/>dispatch_us mean=1312.969 median=1312.969 p95=1318.021 n=2<br/>pct_gpu=1.806"]
+    logical38["logical 38 invocations=32 invocations/sample=16<br/>dispatch_us mean=1291.146 median=1291.146 p95=1291.615 n=2<br/>pct_gpu=1.808"]
     logical37 ~~~ logical38
     class logical38 timeWarm
-    logical39["logical 39 invocations=32 invocations/sample=16<br/>dispatch_us mean=1327.604 median=1327.604 p95=1347.500 n=2<br/>pct_gpu=1.826"]
+    logical39["logical 39 invocations=32 invocations/sample=16<br/>dispatch_us mean=1303.021 median=1303.021 p95=1304.427 n=2<br/>pct_gpu=1.825"]
     logical38 ~~~ logical39
     class logical39 timeWarm
-    logical40["logical 40 invocations=32 invocations/sample=16<br/>dispatch_us mean=1325.781 median=1325.781 p95=1336.979 n=2<br/>pct_gpu=1.823"]
+    logical40["logical 40 invocations=32 invocations/sample=16<br/>dispatch_us mean=1298.724 median=1298.724 p95=1302.500 n=2<br/>pct_gpu=1.819"]
     logical39 ~~~ logical40
     class logical40 timeWarm
-    logical41["logical 41 invocations=36 invocations/sample=18<br/>dispatch_us mean=1419.635 median=1419.635 p95=1423.281 n=2<br/>pct_gpu=1.952"]
+    logical41["logical 41 invocations=36 invocations/sample=18<br/>dispatch_us mean=1400.833 median=1400.833 p95=1405.104 n=2<br/>pct_gpu=1.962"]
     logical40 ~~~ logical41
     class logical41 timeWarm
-    logical42["logical 42 invocations=20 invocations/sample=10<br/>dispatch_us mean=1190.573 median=1190.573 p95=1197.083 n=2<br/>pct_gpu=1.637"]
+    logical42["logical 42 invocations=20 invocations/sample=10<br/>dispatch_us mean=1247.760 median=1247.760 p95=1329.010 n=2<br/>pct_gpu=1.748"]
     logical41 ~~~ logical42
     class logical42 timeCool
-    logical43["logical 43 invocations=20 invocations/sample=10<br/>dispatch_us mean=1199.844 median=1199.844 p95=1208.958 n=2<br/>pct_gpu=1.650"]
+    logical43["logical 43 invocations=20 invocations/sample=10<br/>dispatch_us mean=1179.766 median=1179.766 p95=1188.437 n=2<br/>pct_gpu=1.652"]
     logical42 ~~~ logical43
     class logical43 timeCool
-    logical44["logical 44 invocations=20 invocations/sample=10<br/>dispatch_us mean=1650.312 median=1650.312 p95=1658.021 n=2<br/>pct_gpu=2.270"]
+    logical44["logical 44 invocations=20 invocations/sample=10<br/>dispatch_us mean=1774.245 median=1774.245 p95=1915.885 n=2<br/>pct_gpu=2.485"]
     logical43 ~~~ logical44
-    class logical44 timeWarm
-    logical45["logical 45 invocations=20 invocations/sample=10<br/>dispatch_us mean=1640.104 median=1640.104 p95=1657.031 n=2<br/>pct_gpu=2.256"]
+    class logical44 timeHot
+    logical45["logical 45 invocations=20 invocations/sample=10<br/>dispatch_us mean=1657.083 median=1657.083 p95=1687.812 n=2<br/>pct_gpu=2.321"]
     logical44 ~~~ logical45
-    class logical45 timeWarm
-    logical46["logical 46 invocations=20 invocations/sample=10<br/>dispatch_us mean=1657.474 median=1657.474 p95=1662.344 n=2<br/>pct_gpu=2.280"]
+    class logical45 timeHot
+    logical46["logical 46 invocations=20 invocations/sample=10<br/>dispatch_us mean=1852.448 median=1852.448 p95=2084.323 n=2<br/>pct_gpu=2.595"]
     logical45 ~~~ logical46
-    class logical46 timeWarm
-    logical47["logical 47 invocations=24 invocations/sample=12<br/>dispatch_us mean=2103.281 median=2103.281 p95=2459.844 n=2<br/>pct_gpu=2.893"]
+    class logical46 timeHot
+    logical47["logical 47 invocations=24 invocations/sample=12<br/>dispatch_us mean=1740.338 median=1740.338 p95=1745.208 n=2<br/>pct_gpu=2.438"]
     logical46 ~~~ logical47
     class logical47 timeHot
   end
   subgraph top_consumers["Top dispatch contributors and observed gaps"]
-    top0["D652 lm_head_softcap_argmax<br/>lm_head_q8_decode<br/>dispatch_us mean=7198.750 median=7198.750 p95=7261.875 n=2<br/>pct_gpu=9.901<br/>modeled_bytes_read=506585088 modeled_bytes_written=816600<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=70.485 (not DRAM counter)"]
+    top0["D652 lm_head_softcap_argmax<br/>lm_head_q8_decode<br/>dispatch_us mean=7097.526 median=7097.526 p95=7102.864 n=2<br/>pct_gpu=9.941<br/>modeled_bytes_read=506585088 modeled_bytes_written=816600<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=71.490 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=123053184.0 median=123053184.0 p95=123055040.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=234304.0 median=234304.0 p95=235584.0 n=2<br/>HW L3 Byte Read bytes: mean=499255520.0 median=499255520.0 p95=500780992.0 n=2<br/>HW L3 Byte Write bytes: mean=927264.0 median=927264.0 p95=927296.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=255509760.0 median=255509760.0 p95=255833600.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=415808.0 median=415808.0 p95=417984.0 n=2"]
     class top0 timeHot
-    top1["D639 moe_gate_up<br/>inkling_moe_gate_decode<br/>dispatch_us mean=835.599 median=835.599 p95=1025.990 n=2<br/>pct_gpu=1.149<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=155.688 (not DRAM counter)"]
+    top1["D627 moe_gate_up<br/>inkling_moe_gate_decode<br/>dispatch_us mean=793.698 median=793.698 p95=942.500 n=2<br/>pct_gpu=1.112<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=163.908 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=11290656.0 median=11290656.0 p95=11291008.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=28416.0 median=28416.0 p95=28480.0 n=2<br/>HW L3 Byte Read bytes: mean=45559456.0 median=45559456.0 p95=45605376.0 n=2<br/>HW L3 Byte Write bytes: mean=591040.0 median=591040.0 p95=591040.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=35120256.0 median=35120256.0 p95=35121152.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=19072.0 median=19072.0 p95=20736.0 n=2"]
     class top1 timeHot
     top0 ~~~ top1
-    top2["D627 moe_gate_up<br/>inkling_moe_gate_decode<br/>dispatch_us mean=651.510 median=651.510 p95=653.750 n=2<br/>pct_gpu=0.896<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=199.679 (not DRAM counter)"]
+    top2["D617 moe_gate_up<br/>inkling_moe_gate_decode<br/>dispatch_us mean=652.943 median=652.943 p95=668.177 n=2<br/>pct_gpu=0.915<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=199.241 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=11290880.0 median=11290880.0 p95=11290944.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=33568.0 median=33568.0 p95=33792.0 n=2<br/>HW L3 Byte Read bytes: mean=45572800.0 median=45572800.0 p95=45574336.0 n=2<br/>HW L3 Byte Write bytes: mean=590912.0 median=590912.0 p95=590912.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=34976000.0 median=34976000.0 p95=34978048.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=19456.0 median=19456.0 p95=20736.0 n=2"]
     class top2 timeHot
     top1 ~~~ top2
-    top3["D607 moe_gate_up<br/>inkling_moe_gate_decode<br/>dispatch_us mean=650.443 median=650.443 p95=657.292 n=2<br/>pct_gpu=0.895<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=200.007 (not DRAM counter)"]
+    top3["D607 moe_gate_up<br/>inkling_moe_gate_decode<br/>dispatch_us mean=649.844 median=649.844 p95=650.885 n=2<br/>pct_gpu=0.910<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=200.191 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=11292352.0 median=11292352.0 p95=11292800.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=30816.0 median=30816.0 p95=31232.0 n=2<br/>HW L3 Byte Read bytes: mean=45490080.0 median=45490080.0 p95=45529536.0 n=2<br/>HW L3 Byte Write bytes: mean=591424.0 median=591424.0 p95=591424.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=35064960.0 median=35064960.0 p95=35105792.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=18176.0 median=18176.0 p95=19200.0 n=2"]
     class top3 timeHot
     top2 ~~~ top3
-    top4["D617 moe_gate_up<br/>inkling_moe_gate_decode<br/>dispatch_us mean=643.646 median=643.646 p95=646.979 n=2<br/>pct_gpu=0.885<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=202.119 (not DRAM counter)"]
+    top4["D639 moe_gate_up<br/>inkling_moe_gate_decode<br/>dispatch_us mean=639.792 median=639.792 p95=639.948 n=2<br/>pct_gpu=0.896<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=203.337 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=11290816.0 median=11290816.0 p95=11290880.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=31744.0 median=31744.0 p95=32000.0 n=2<br/>HW L3 Byte Read bytes: mean=45528384.0 median=45528384.0 p95=45568128.0 n=2<br/>HW L3 Byte Write bytes: mean=591552.0 median=591552.0 p95=591552.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=35091456.0 median=35091456.0 p95=35206400.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=15616.0 median=15616.0 p95=16128.0 n=2"]
     class top4 timeHot
     top3 ~~~ top4
-    gap0["D639 to D640<br/>inter_dispatch_gap_us mean=3.828 median=3.828 p95=4.740 n=2<br/>observed boundary gap"]
+    gap0["D284 to D285<br/>inter_dispatch_gap_us mean=3.906 median=3.906 p95=6.198 n=2<br/>observed boundary gap"]
     top4 ~~~ gap0
-    gap1["D638 to D639<br/>inter_dispatch_gap_us mean=3.646 median=3.646 p95=5.833 n=2<br/>observed boundary gap"]
+    gap1["D211 to D212<br/>inter_dispatch_gap_us mean=3.828 median=3.828 p95=5.833 n=2<br/>observed boundary gap"]
     gap0 ~~~ gap1
-    gap2["D302 to D303<br/>inter_dispatch_gap_us mean=3.594 median=3.594 p95=5.573 n=2<br/>observed boundary gap"]
+    gap2["D273 to D274<br/>inter_dispatch_gap_us mean=3.620 median=3.620 p95=5.573 n=2<br/>observed boundary gap"]
     gap1 ~~~ gap2
   end
   subgraph v0_detail["Block 0 / logical 0 - recorded detail"]
-    v0_b2{{"cmd 2 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D0 to D1 boundary (not isolated barrier cost)"}}:::sync
-    v0_d1["cmd 3 D1 rms<br/>block_ops<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=7 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=12.474 median=12.474 p95=12.708 n=2<br/>pct_gpu=0.017<br/>start_us median=36.875 end_us median=49.349 (within submission)<br/>modeled_bytes_read=27648 modeled_bytes_written=9216<br/>traffic model: shaders/block_ops.comp algorithmic tensor accesses; includes norm weights and repeated RMS reads; excludes scalar control<br/>modeled_effective_gbs=2.955 (not DRAM counter)<br/>SSBO writes: B858@b3"]
+    v0_b2{{"cmd 2 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D0 to D1 boundary (not isolated barrier cost)"}}:::sync
+    v0_d1["cmd 3 D1 rms<br/>block_ops<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=7 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=12.396 median=12.396 p95=12.448 n=2<br/>pct_gpu=0.017<br/>start_us median=36.484 end_us median=48.880 (within submission)<br/>modeled_bytes_read=27648 modeled_bytes_written=9216<br/>traffic model: shaders/block_ops.comp algorithmic tensor accesses; includes norm weights and repeated RMS reads; excludes scalar control<br/>modeled_effective_gbs=2.974 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=2752.0 median=2752.0 p95=2752.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=256.0 median=256.0 p95=256.0 n=2<br/>HW L3 Byte Read bytes: mean=21760.0 median=21760.0 p95=21760.0 n=2<br/>HW L3 Byte Write bytes: mean=1152.0 median=1152.0 p95=1152.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B858@b3"]
     class v0_d1 timeCool
     v0_b2 -.-> v0_d1
-    v0_b4{{"cmd 4 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D1 to D2 boundary (not isolated barrier cost)"}}:::sync
+    v0_b4{{"cmd 4 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D1 to D2 boundary (not isolated barrier cost)"}}:::sync
     v0_d1 -.-> v0_b4
-    v0_d2["cmd 5 D2 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1)<br/>workgroups=1075 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=46 SLM_bytes=4 spills=0 fills=0<br/>dispatch_us mean=465.521 median=465.521 p95=585.052 n=2<br/>pct_gpu=0.640<br/>start_us median=50.937 end_us median=516.458 (within submission)<br/>modeled_bytes_read=100362240 modeled_bytes_written=34400<br/>traffic model: algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and direct M1 QKV reads per output row; excludes scalar metadata<br/>modeled_effective_gbs=215.665 (not DRAM counter)<br/>SSBO writes: B837@b7 B1525@b8 B1138@b9 B17@b11 B1569@b12 B1566@b13"]
+    v0_d2["cmd 5 D2 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1)<br/>workgroups=1075 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=46 SLM_bytes=4 spills=0 fills=0<br/>dispatch_us mean=337.161 median=337.161 p95=338.854 n=2<br/>pct_gpu=0.472<br/>start_us median=50.495 end_us median=387.656 (within submission)<br/>modeled_bytes_read=100362240 modeled_bytes_written=34400<br/>traffic model: algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and direct M1 QKV reads per output row; excludes scalar metadata<br/>modeled_effective_gbs=297.770 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=5290752.0 median=5290752.0 p95=5290752.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=13216.0 median=13216.0 p95=13248.0 n=2<br/>HW L3 Byte Read bytes: mean=21676192.0 median=21676192.0 p95=21700352.0 n=2<br/>HW L3 Byte Write bytes: mean=551488.0 median=551488.0 p95=551488.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=48818304.0 median=48818304.0 p95=48996864.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=16000.0 median=16000.0 p95=16384.0 n=2<br/>SSBO writes: B837@b7 B1525@b8 B1138@b9 B17@b11 B1569@b12 B1566@b13"]
     class v0_d2 timeWarm
     v0_b4 -.-> v0_d2
-    v0_b6{{"cmd 6 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=2.708 median=2.708 p95=3.802 n=2<br/>D2 to D3 boundary (not isolated barrier cost)"}}:::sync
+    v0_b6{{"cmd 6 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D2 to D3 boundary (not isolated barrier cost)"}}:::sync
     v0_d2 -.-> v0_b6
-    v0_d3["cmd 7 D3 qkv_post<br/>fused_qkv_post_decode<br/>vkCmdDispatch grid=(43,1,1)<br/>workgroups=43 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=10.807 median=10.807 p95=11.146 n=2<br/>pct_gpu=0.015<br/>start_us median=519.167 end_us median=529.974 (within submission)<br/>SSBO writes: B21@b4 B22@b5 B837@b6 B1525@b7 B1138@b8 B1566@b9"]
+    v0_d3["cmd 7 D3 qkv_post<br/>fused_qkv_post_decode<br/>vkCmdDispatch grid=(43,1,1)<br/>workgroups=43 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=9.792 median=9.792 p95=9.792 n=2<br/>pct_gpu=0.014<br/>start_us median=389.323 end_us median=399.115 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=25760.0 median=25760.0 p95=25792.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=512.0 median=512.0 p95=576.0 n=2<br/>HW L3 Byte Read bytes: mean=209664.0 median=209664.0 p95=209664.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=47104.0 median=47104.0 p95=47104.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=16384.0 median=16384.0 p95=16384.0 n=2<br/>SSBO writes: B21@b4 B22@b5 B837@b6 B1525@b7 B1138@b8 B1566@b9"]
     class v0_d3 timeCool
     v0_b6 -.-> v0_d3
-    v0_b8{{"cmd 8 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.536 median=1.536 p95=1.562 n=2<br/>D3 to D4 boundary (not isolated barrier cost)"}}:::sync
+    v0_b8{{"cmd 8 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D3 to D4 boundary (not isolated barrier cost)"}}:::sync
     v0_d3 -.-> v0_b8
-    v0_d4["cmd 9 D4 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=57 SLM_bytes=6144 spills=0 fills=0<br/>dispatch_us mean=53.151 median=53.151 p95=53.802 n=2<br/>pct_gpu=0.073<br/>start_us median=531.510 end_us median=584.661 (within submission)<br/>SSBO writes: B24@b3 B25@b4 B26@b5 B28@b9"]
+    v0_d4["cmd 9 D4 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=57 SLM_bytes=6144 spills=0 fills=0<br/>dispatch_us mean=50.495 median=50.495 p95=51.198 n=2<br/>pct_gpu=0.071<br/>start_us median=400.729 end_us median=451.224 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=423936.0 median=423936.0 p95=424192.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1792.0 median=1792.0 p95=1856.0 n=2<br/>HW L3 Byte Read bytes: mean=1947520.0 median=1947520.0 p95=1947520.0 n=2<br/>HW L3 Byte Write bytes: mean=143744.0 median=143744.0 p95=145152.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=2152192.0 median=2152192.0 p95=2152192.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=34816.0 median=34816.0 p95=34816.0 n=2<br/>SSBO writes: B24@b3 B25@b4 B26@b5 B28@b9"]
     class v0_d4 timeCool
     v0_b8 -.-> v0_d4
-    v0_b10{{"cmd 10 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.536 median=1.536 p95=1.562 n=2<br/>D4 to D5 boundary (not isolated barrier cost)"}}:::sync
+    v0_b10{{"cmd 10 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D4 to D5 boundary (not isolated barrier cost)"}}:::sync
     v0_d4 -.-> v0_b10
-    v0_d5["cmd 11 D5 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=39 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=115.391 median=115.391 p95=117.031 n=2<br/>pct_gpu=0.159<br/>start_us median=586.198 end_us median=701.589 (within submission)<br/>modeled_bytes_read=35831808 modeled_bytes_written=9216<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=310.606 (not DRAM counter)<br/>SSBO writes: B858@b3"]:::fusion
+    v0_d5["cmd 11 D5 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=39 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=113.698 median=113.698 p95=115.573 n=2<br/>pct_gpu=0.159<br/>start_us median=452.786 end_us median=566.484 (within submission)<br/>modeled_bytes_read=35831808 modeled_bytes_written=9216<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=315.230 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=1882944.0 median=1882944.0 p95=1883072.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=17344.0 median=17344.0 p95=17536.0 n=2<br/>HW L3 Byte Read bytes: mean=7814784.0 median=7814784.0 p95=7817152.0 n=2<br/>HW L3 Byte Write bytes: mean=149120.0 median=149120.0 p95=149120.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=18040320.0 median=18040320.0 p95=18911232.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=4352.0 median=4352.0 p95=4352.0 n=2<br/>SSBO writes: B858@b3"]:::fusion
     class v0_d5 timeCool
     v0_b10 -.-> v0_d5
-    v0_b12{{"cmd 12 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D5 to D6 boundary (not isolated barrier cost)"}}:::sync
+    v0_b12{{"cmd 12 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D5 to D6 boundary (not isolated barrier cost)"}}:::sync
     v0_d5 -.-> v0_b12
-    v0_d6["cmd 13 D6 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=24 SLM_bytes=27872 spills=0 fills=0<br/>dispatch_us mean=118.828 median=118.828 p95=203.906 n=2<br/>pct_gpu=0.163<br/>start_us median=703.203 end_us median=822.031 (within submission)<br/>SSBO writes: B17@b7 B39@b13 B24@b14"]:::fusion
+    v0_d6["cmd 13 D6 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=24 SLM_bytes=27872 spills=0 fills=0<br/>dispatch_us mean=31.797 median=31.797 p95=31.823 n=2<br/>pct_gpu=0.045<br/>start_us median=568.151 end_us median=599.948 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=26272.0 median=26272.0 p95=26304.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1088.0 median=1088.0 p95=1216.0 n=2<br/>HW L3 Byte Read bytes: mean=115968.0 median=115968.0 p95=115968.0 n=2<br/>HW L3 Byte Write bytes: mean=1152.0 median=1152.0 p95=1152.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B17@b7 B39@b13 B24@b14"]:::fusion
     class v0_d6 timeCool
     v0_b12 -.-> v0_d6
-    v0_b14{{"cmd 14 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=3.437 median=3.437 p95=5.000 n=2<br/>D6 to D7 boundary (not isolated barrier cost)"}}:::sync
+    v0_b14{{"cmd 14 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.901 median=1.901 p95=1.927 n=2<br/>D6 to D7 boundary (not isolated barrier cost)"}}:::sync
     v0_d6 -.-> v0_b14
-    v0_d7["cmd 15 D7 moe router<br/>inkling_router_bf16<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=24.141 median=24.141 p95=25.521 n=2<br/>pct_gpu=0.033<br/>start_us median=825.469 end_us median=849.609 (within submission)<br/>SSBO writes: B41@b7"]:::fusion
+    v0_d7["cmd 15 D7 moe router<br/>inkling_router_bf16<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=21.979 median=21.979 p95=22.187 n=2<br/>pct_gpu=0.031<br/>start_us median=601.849 end_us median=623.828 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=147712.0 median=147712.0 p95=147712.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=7040.0 median=7040.0 p95=7104.0 n=2<br/>HW L3 Byte Read bytes: mean=683584.0 median=683584.0 p95=683584.0 n=2<br/>HW L3 Byte Write bytes: mean=9280.0 median=9280.0 p95=9280.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=884736.0 median=884736.0 p95=884736.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B41@b7"]:::fusion
     class v0_d7 timeCool
     v0_b14 -.-> v0_d7
-    v0_b16{{"cmd 16 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.562 n=2<br/>D7 to D8 boundary (not isolated barrier cost)"}}:::sync
+    v0_b16{{"cmd 16 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D7 to D8 boundary (not isolated barrier cost)"}}:::sync
     v0_d7 -.-> v0_b16
-    v0_d8["cmd 17 D8 moe route<br/>inkling_route_top8<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=12.552 median=12.552 p95=12.552 n=2<br/>pct_gpu=0.017<br/>start_us median=851.120 end_us median=863.672 (within submission)<br/>SSBO writes: B43@b0 B45@b9"]:::fusion
+    v0_d8["cmd 17 D8 moe route<br/>inkling_route_top8<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=11.953 median=11.953 p95=12.083 n=2<br/>pct_gpu=0.017<br/>start_us median=625.391 end_us median=637.344 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=2368.0 median=2368.0 p95=2368.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=320.0 median=320.0 p95=384.0 n=2<br/>HW L3 Byte Read bytes: mean=10944.0 median=10944.0 p95=10944.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B43@b0 B45@b9"]:::fusion
     class v0_d8 timeCool
     v0_b16 -.-> v0_d8
-    v0_b18{{"cmd 18 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.432 median=1.432 p95=1.458 n=2<br/>D8 to D9 boundary (not isolated barrier cost)"}}:::sync
+    v0_b18{{"cmd 18 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D8 to D9 boundary (not isolated barrier cost)"}}:::sync
     v0_d8 -.-> v0_b18
-    v0_d9["cmd 19 D9 moe_gate_up<br/>inkling_moe_gate_decode<br/>vkCmdDispatch grid=(144,8,1)<br/>workgroups=1152 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=20 SLM_bytes=512 spills=0 fills=0<br/>dispatch_us mean=344.635 median=344.635 p95=348.646 n=2<br/>pct_gpu=0.474<br/>start_us median=865.104 end_us median=1209.740 (within submission)<br/>modeled_bytes_read=108822528 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=315.868 (not DRAM counter)<br/>SSBO writes: B47@b6"]:::fusion
+    v0_d9["cmd 19 D9 moe_gate_up<br/>inkling_moe_gate_decode<br/>vkCmdDispatch grid=(144,8,1)<br/>workgroups=1152 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=20 SLM_bytes=512 spills=0 fills=0<br/>dispatch_us mean=338.828 median=338.828 p95=339.635 n=2<br/>pct_gpu=0.475<br/>start_us median=638.854 end_us median=977.682 (within submission)<br/>modeled_bytes_read=108822528 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=321.282 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=5981824.0 median=5981824.0 p95=5982016.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=22400.0 median=22400.0 p95=22720.0 n=2<br/>HW L3 Byte Read bytes: mean=24065888.0 median=24065888.0 p95=24072320.0 n=2<br/>HW L3 Byte Write bytes: mean=591616.0 median=591616.0 p95=591616.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=24046720.0 median=24046720.0 p95=24090368.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=18432.0 median=18432.0 p95=19456.0 n=2<br/>SSBO writes: B47@b6"]:::fusion
     class v0_d9 timeWarm
     v0_b18 -.-> v0_d9
-    v0_b20{{"cmd 20 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D9 to D10 boundary (not isolated barrier cost)"}}:::sync
+    v0_b20{{"cmd 20 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D9 to D10 boundary (not isolated barrier cost)"}}:::sync
     v0_d9 -.-> v0_b20
-    v0_d10["cmd 21 D10 moe_down_reduce_post_residual<br/>inkling_moe_down_decode<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(256,1,1) threads_per_workgroup=256 subgroup=8 (compiler)<br/>GRF=29 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=187.318 median=187.318 p95=192.187 n=2<br/>pct_gpu=0.258<br/>start_us median=1211.328 end_us median=1398.646 (within submission)<br/>modeled_bytes_read=96952320 modeled_bytes_written=18432<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars; includes valid ShortConv history, taps, residual and history publication<br/>modeled_effective_gbs=517.681 (not DRAM counter)<br/>SSBO writes: B858@b5 B52@b12"]:::fusion
+    v0_d10["cmd 21 D10 moe_down_reduce_post_residual<br/>inkling_moe_down_decode<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(256,1,1) threads_per_workgroup=256 subgroup=8 (compiler)<br/>GRF=29 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=181.198 median=181.198 p95=181.771 n=2<br/>pct_gpu=0.254<br/>start_us median=979.349 end_us median=1160.547 (within submission)<br/>modeled_bytes_read=96952320 modeled_bytes_written=18432<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars; includes valid ShortConv history, taps, residual and history publication<br/>modeled_effective_gbs=535.165 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=3016064.0 median=3016064.0 p95=3016704.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=5088.0 median=5088.0 p95=5120.0 n=2<br/>HW L3 Byte Read bytes: mean=12701344.0 median=12701344.0 p95=12705920.0 n=2<br/>HW L3 Byte Write bytes: mean=296576.0 median=296576.0 p95=296576.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=11163264.0 median=11163264.0 p95=11228160.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=7936.0 median=7936.0 p95=8192.0 n=2<br/>SSBO writes: B858@b5 B52@b12"]:::fusion
     class v0_d10 timeCool
     v0_b20 -.-> v0_d10
-    v0_b22{{"cmd 22 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.641 median=1.641 p95=1.667 n=2<br/>D10 to D11 boundary (not isolated barrier cost)"}}:::sync
+    v0_b22{{"cmd 22 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D10 to D11 boundary (not isolated barrier cost)"}}:::sync
     v0_d10 -.-> v0_b22
     v0_in4d0["B4 from D0<br/>Q8_0 Embedding + RMSNorm"]:::external
     v0_b10 -->|"SSBO B24"| v0_d5
@@ -492,86 +505,86 @@ flowchart TD
     v0_in4d0 -->|"SSBO B4"| v0_b2
   end
   subgraph v1_detail["Block 6 / logical 18 / core pass 2/3 / rank-64 gates - recorded detail"]
-    v1_b368{{"cmd 368 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D186 to D187 boundary (not isolated barrier cost)"}}:::sync
-    v1_d187["cmd 369 D187 depth_mix_pair<br/>fused_depth_pair<br/>vkCmdDispatch grid=(1,5,1)<br/>workgroups=5 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=16 (compiler)<br/>GRF=36 SLM_bytes=88 spills=0 fills=0<br/>dispatch_us mean=45.208 median=45.208 p95=45.417 n=2<br/>pct_gpu=0.062<br/>start_us median=21501.484 end_us median=21546.692 (within submission)<br/>SSBO writes: B858@b12 B837@b13"]:::fusion
+    v1_b368{{"cmd 368 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D186 to D187 boundary (not isolated barrier cost)"}}:::sync
+    v1_d187["cmd 369 D187 depth_mix_pair<br/>fused_depth_pair<br/>vkCmdDispatch grid=(1,5,1)<br/>workgroups=5 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=16 (compiler)<br/>GRF=36 SLM_bytes=88 spills=0 fills=0<br/>dispatch_us mean=43.802 median=43.802 p95=43.958 n=2<br/>pct_gpu=0.061<br/>start_us median=21076.249 end_us median=21120.052 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=22720.0 median=22720.0 p95=22848.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=608.0 median=608.0 p95=832.0 n=2<br/>HW L3 Byte Read bytes: mean=192480.0 median=192480.0 p95=192512.0 n=2<br/>HW L3 Byte Write bytes: mean=1216.0 median=1216.0 p95=1280.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=150080.0 median=150080.0 p95=150080.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=18432.0 median=18432.0 p95=18432.0 n=2<br/>SSBO writes: B858@b12 B837@b13"]:::fusion
     class v1_d187 timeCool
     v1_b368 -.-> v1_d187
-    v1_b370{{"cmd 370 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D187 to D188 boundary (not isolated barrier cost)"}}:::sync
+    v1_b370{{"cmd 370 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D187 to D188 boundary (not isolated barrier cost)"}}:::sync
     v1_d187 -.-> v1_b370
-    v1_d188["cmd 371 D188 loop_down_qkv<br/>loop_down_bf16<br/>vkCmdDispatch grid=(192,1,1)<br/>workgroups=192 <br/>wg=(8,1,1) threads_per_workgroup=8 subgroup=8 (compiler)<br/>GRF=22 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=45.937 median=45.937 p95=46.198 n=2<br/>pct_gpu=0.063<br/>start_us median=21548.281 end_us median=21594.218 (within submission)<br/>SSBO writes: B1569@b3 B1566@b8 B1525@b9"]:::fusion
+    v1_d188["cmd 371 D188 loop_down_qkv<br/>loop_down_bf16<br/>vkCmdDispatch grid=(192,1,1)<br/>workgroups=192 <br/>wg=(8,1,1) threads_per_workgroup=8 subgroup=8 (compiler)<br/>GRF=22 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=45.104 median=45.104 p95=45.312 n=2<br/>pct_gpu=0.063<br/>start_us median=21121.718 end_us median=21166.822 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=444384.0 median=444384.0 p95=444416.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1952.0 median=1952.0 p95=2112.0 n=2<br/>HW L3 Byte Read bytes: mean=2134848.0 median=2134848.0 p95=2134848.0 n=2<br/>HW L3 Byte Write bytes: mean=14016.0 median=14016.0 p95=14016.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=2613248.0 median=2613248.0 p95=2613248.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=256.0 median=256.0 p95=256.0 n=2<br/>SSBO writes: B1569@b3 B1566@b8 B1525@b9"]:::fusion
     class v1_d188 timeCool
     v1_b370 -.-> v1_d188
-    v1_b372{{"cmd 372 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D188 to D189 boundary (not isolated barrier cost)"}}:::sync
+    v1_b372{{"cmd 372 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D188 to D189 boundary (not isolated barrier cost)"}}:::sync
     v1_d188 -.-> v1_b372
-    v1_d189["cmd 373 D189 loop_qkv_gate_blend<br/>loop_gate_decode<br/>vkCmdDispatch grid=(16,3,1)<br/>workgroups=48 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=24 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=35.833 median=35.833 p95=37.500 n=2<br/>pct_gpu=0.049<br/>start_us median=21595.807 end_us median=21631.640 (within submission)<br/>SSBO writes: B28@b5 B846@b12 B847@b13"]:::fusion
+    v1_d189["cmd 373 D189 loop_qkv_gate_blend<br/>loop_gate_decode<br/>vkCmdDispatch grid=(16,3,1)<br/>workgroups=48 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=24 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=34.010 median=34.010 p95=34.219 n=2<br/>pct_gpu=0.048<br/>start_us median=21168.489 end_us median=21202.499 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=449792.0 median=449792.0 p95=450176.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1632.0 median=1632.0 p95=1664.0 n=2<br/>HW L3 Byte Read bytes: mean=1871296.0 median=1871296.0 p95=1871296.0 n=2<br/>HW L3 Byte Write bytes: mean=443968.0 median=443968.0 p95=443968.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=977920.0 median=977920.0 p95=977920.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=13824.0 median=13824.0 p95=13824.0 n=2<br/>SSBO writes: B28@b5 B846@b12 B847@b13"]:::fusion
     class v1_d189 timeCool
     v1_b372 -.-> v1_d189
-    v1_b374{{"cmd 374 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D189 to D190 boundary (not isolated barrier cost)"}}:::sync
+    v1_b374{{"cmd 374 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.641 median=1.641 p95=1.667 n=2<br/>D189 to D190 boundary (not isolated barrier cost)"}}:::sync
     v1_d189 -.-> v1_b374
-    v1_d190["cmd 375 D190 loop_qkv_gate_norm<br/>loop_gate_decode<br/>vkCmdDispatch grid=(1,3,1)<br/>workgroups=3 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=10 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=16.510 median=16.510 p95=16.562 n=2<br/>pct_gpu=0.023<br/>start_us median=21633.229 end_us median=21649.739 (within submission)<br/>SSBO writes: B28@b5 B846@b12 B847@b13"]
+    v1_d190["cmd 375 D190 loop_qkv_gate_norm<br/>loop_gate_decode<br/>vkCmdDispatch grid=(1,3,1)<br/>workgroups=3 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=10 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=16.042 median=16.042 p95=16.042 n=2<br/>pct_gpu=0.022<br/>start_us median=21204.140 end_us median=21220.182 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=7584.0 median=7584.0 p95=7616.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=256.0 median=256.0 p95=256.0 n=2<br/>HW L3 Byte Read bytes: mean=65600.0 median=65600.0 p95=65600.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B28@b5 B846@b12 B847@b13"]
     class v1_d190 timeCool
     v1_b374 -.-> v1_d190
-    v1_b376{{"cmd 376 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D190 to D191 boundary (not isolated barrier cost)"}}:::sync
+    v1_b376{{"cmd 376 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D190 to D191 boundary (not isolated barrier cost)"}}:::sync
     v1_d190 -.-> v1_b376
-    v1_d191["cmd 377 D191 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1)<br/>workgroups=1075 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=46 SLM_bytes=4 spills=0 fills=0<br/>dispatch_us mean=352.005 median=352.005 p95=357.031 n=2<br/>pct_gpu=0.484<br/>start_us median=21651.328 end_us median=22003.333 (within submission)<br/>modeled_bytes_read=100362240 modeled_bytes_written=34400<br/>traffic model: algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and direct M1 QKV reads per output row; excludes scalar metadata<br/>modeled_effective_gbs=285.214 (not DRAM counter)<br/>SSBO writes: B24@b7 B1525@b8 B1138@b9 B17@b11 B1569@b12 B1566@b13"]
+    v1_d191["cmd 377 D191 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1)<br/>workgroups=1075 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=46 SLM_bytes=4 spills=0 fills=0<br/>dispatch_us mean=346.536 median=346.536 p95=347.656 n=2<br/>pct_gpu=0.485<br/>start_us median=21221.848 end_us median=21568.385 (within submission)<br/>modeled_bytes_read=100362240 modeled_bytes_written=34400<br/>traffic model: algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and direct M1 QKV reads per output row; excludes scalar metadata<br/>modeled_effective_gbs=289.715 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=5291072.0 median=5291072.0 p95=5291200.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=28000.0 median=28000.0 p95=28288.0 n=2<br/>HW L3 Byte Read bytes: mean=21899648.0 median=21899648.0 p95=21903040.0 n=2<br/>HW L3 Byte Write bytes: mean=551616.0 median=551616.0 p95=551616.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=50665088.0 median=50665088.0 p95=50857728.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=17664.0 median=17664.0 p95=18944.0 n=2<br/>SSBO writes: B24@b7 B1525@b8 B1138@b9 B17@b11 B1569@b12 B1566@b13"]
     class v1_d191 timeWarm
     v1_b376 -.-> v1_d191
-    v1_b378{{"cmd 378 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=2.812 median=2.812 p95=4.010 n=2<br/>D191 to D192 boundary (not isolated barrier cost)"}}:::sync
+    v1_b378{{"cmd 378 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D191 to D192 boundary (not isolated barrier cost)"}}:::sync
     v1_d191 -.-> v1_b378
-    v1_d192["cmd 379 D192 qkv_post<br/>fused_qkv_post_decode<br/>vkCmdDispatch grid=(43,1,1)<br/>workgroups=43 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=8.750 median=8.750 p95=9.844 n=2<br/>pct_gpu=0.012<br/>start_us median=22006.145 end_us median=22014.895 (within submission)<br/>SSBO writes: B855@b4 B856@b5 B24@b6 B1525@b7 B1138@b8 B1566@b9"]
+    v1_d192["cmd 379 D192 qkv_post<br/>fused_qkv_post_decode<br/>vkCmdDispatch grid=(43,1,1)<br/>workgroups=43 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=7.318 median=7.318 p95=7.760 n=2<br/>pct_gpu=0.010<br/>start_us median=21570.052 end_us median=21577.369 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=23424.0 median=23424.0 p95=23424.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=576.0 median=576.0 p95=576.0 n=2<br/>HW L3 Byte Read bytes: mean=128320.0 median=128320.0 p95=128448.0 n=2<br/>HW L3 Byte Write bytes: mean=1152.0 median=1152.0 p95=1152.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=46848.0 median=46848.0 p95=46848.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=15360.0 median=15360.0 p95=15360.0 n=2<br/>SSBO writes: B855@b4 B856@b5 B24@b6 B1525@b7 B1138@b8 B1566@b9"]
     class v1_d192 timeCool
     v1_b378 -.-> v1_d192
-    v1_b380{{"cmd 380 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.536 median=1.536 p95=1.562 n=2<br/>D192 to D193 boundary (not isolated barrier cost)"}}:::sync
+    v1_b380{{"cmd 380 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D192 to D193 boundary (not isolated barrier cost)"}}:::sync
     v1_d192 -.-> v1_b380
-    v1_d193["cmd 381 D193 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=57 SLM_bytes=6144 spills=0 fills=0<br/>dispatch_us mean=48.464 median=48.464 p95=48.854 n=2<br/>pct_gpu=0.067<br/>start_us median=22016.432 end_us median=22064.895 (within submission)<br/>SSBO writes: B858@b3 B859@b4 B860@b5 B28@b9"]
+    v1_d193["cmd 381 D193 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=57 SLM_bytes=6144 spills=0 fills=0<br/>dispatch_us mean=47.786 median=47.786 p95=47.865 n=2<br/>pct_gpu=0.067<br/>start_us median=21578.932 end_us median=21626.718 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=420000.0 median=420000.0 p95=420096.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=2304.0 median=2304.0 p95=2304.0 n=2<br/>HW L3 Byte Read bytes: mean=1865856.0 median=1865856.0 p95=1865856.0 n=2<br/>HW L3 Byte Write bytes: mean=143040.0 median=143040.0 p95=143936.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=2153216.0 median=2153216.0 p95=2153216.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=33792.0 median=33792.0 p95=33792.0 n=2<br/>SSBO writes: B858@b3 B859@b4 B860@b5 B28@b9"]
     class v1_d193 timeCool
     v1_b380 -.-> v1_d193
-    v1_b382{{"cmd 382 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D193 to D194 boundary (not isolated barrier cost)"}}:::sync
+    v1_b382{{"cmd 382 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D193 to D194 boundary (not isolated barrier cost)"}}:::sync
     v1_d193 -.-> v1_b382
-    v1_d194["cmd 383 D194 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=39 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=116.198 median=116.198 p95=117.240 n=2<br/>pct_gpu=0.160<br/>start_us median=22066.406 end_us median=22182.604 (within submission)<br/>modeled_bytes_read=35831808 modeled_bytes_written=9216<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=308.448 (not DRAM counter)<br/>SSBO writes: B847@b3"]:::fusion
+    v1_d194["cmd 383 D194 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=39 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=111.354 median=111.354 p95=112.292 n=2<br/>pct_gpu=0.156<br/>start_us median=21628.307 end_us median=21739.661 (within submission)<br/>modeled_bytes_read=35831808 modeled_bytes_written=9216<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=321.865 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=1882432.0 median=1882432.0 p95=1882496.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=17088.0 median=17088.0 p95=17472.0 n=2<br/>HW L3 Byte Read bytes: mean=7800032.0 median=7800032.0 p95=7800192.0 n=2<br/>HW L3 Byte Write bytes: mean=149056.0 median=149056.0 p95=149056.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=17326080.0 median=17326080.0 p95=18288640.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=4736.0 median=4736.0 p95=4864.0 n=2<br/>SSBO writes: B847@b3"]:::fusion
     class v1_d194 timeCool
     v1_b382 -.-> v1_d194
-    v1_b384{{"cmd 384 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D194 to D195 boundary (not isolated barrier cost)"}}:::sync
+    v1_b384{{"cmd 384 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D194 to D195 boundary (not isolated barrier cost)"}}:::sync
     v1_d194 -.-> v1_b384
-    v1_d195["cmd 385 D195 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=22 SLM_bytes=37168 spills=0 fills=0<br/>dispatch_us mean=32.057 median=32.057 p95=34.167 n=2<br/>pct_gpu=0.044<br/>start_us median=22184.218 end_us median=22216.275 (within submission)<br/>SSBO writes: B858@b7 B867@b13 B846@b14"]:::fusion
+    v1_d195["cmd 385 D195 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=22 SLM_bytes=37168 spills=0 fills=0<br/>dispatch_us mean=29.687 median=29.687 p95=30.417 n=2<br/>pct_gpu=0.042<br/>start_us median=21741.328 end_us median=21771.015 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=25760.0 median=25760.0 p95=25792.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1952.0 median=1952.0 p95=1984.0 n=2<br/>HW L3 Byte Read bytes: mean=113920.0 median=113920.0 p95=113920.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B858@b7 B867@b13 B846@b14"]:::fusion
     class v1_d195 timeCool
     v1_b384 -.-> v1_d195
-    v1_b386{{"cmd 386 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.823 median=1.823 p95=1.823 n=2<br/>D195 to D196 boundary (not isolated barrier cost)"}}:::sync
+    v1_b386{{"cmd 386 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.875 median=1.875 p95=1.875 n=2<br/>D195 to D196 boundary (not isolated barrier cost)"}}:::sync
     v1_d195 -.-> v1_b386
-    v1_d196["cmd 387 D196 loop_down<br/>loop_down_bf16<br/>vkCmdDispatch grid=(64,1,1)<br/>workgroups=64 <br/>wg=(8,1,1) threads_per_workgroup=8 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=40.651 median=40.651 p95=41.250 n=2<br/>pct_gpu=0.056<br/>start_us median=22218.098 end_us median=22258.749 (within submission)<br/>SSBO writes: B1569@b3"]:::fusion
+    v1_d196["cmd 387 D196 loop_down<br/>loop_down_bf16<br/>vkCmdDispatch grid=(64,1,1)<br/>workgroups=64 <br/>wg=(8,1,1) threads_per_workgroup=8 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=38.958 median=38.958 p95=39.062 n=2<br/>pct_gpu=0.055<br/>start_us median=21772.890 end_us median=21811.848 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=150400.0 median=150400.0 p95=150400.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=6112.0 median=6112.0 p95=6336.0 n=2<br/>HW L3 Byte Read bytes: mean=766784.0 median=766784.0 p95=766784.0 n=2<br/>HW L3 Byte Write bytes: mean=5312.0 median=5312.0 p95=5312.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=876544.0 median=876544.0 p95=876544.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=128.0 median=128.0 p95=128.0 n=2<br/>SSBO writes: B1569@b3"]:::fusion
     class v1_d196 timeCool
     v1_b386 -.-> v1_d196
-    v1_b388{{"cmd 388 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D196 to D197 boundary (not isolated barrier cost)"}}:::sync
+    v1_b388{{"cmd 388 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D196 to D197 boundary (not isolated barrier cost)"}}:::sync
     v1_d196 -.-> v1_b388
-    v1_d197["cmd 389 D197 loop_gate_blend<br/>loop_gate_decode<br/>vkCmdDispatch grid=(32,1,1)<br/>workgroups=32 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=14.635 median=14.635 p95=15.104 n=2<br/>pct_gpu=0.020<br/>start_us median=22260.260 end_us median=22274.895 (within submission)<br/>SSBO writes: B847@b5"]:::fusion
+    v1_d197["cmd 389 D197 loop_gate_blend<br/>loop_gate_decode<br/>vkCmdDispatch grid=(32,1,1)<br/>workgroups=32 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=13.880 median=13.880 p95=14.062 n=2<br/>pct_gpu=0.019<br/>start_us median=21813.411 end_us median=21827.291 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=148160.0 median=148160.0 p95=148224.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1376.0 median=1376.0 p95=1472.0 n=2<br/>HW L3 Byte Read bytes: mean=638848.0 median=638848.0 p95=638848.0 n=2<br/>HW L3 Byte Write bytes: mean=148608.0 median=148608.0 p95=148608.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=369152.0 median=369152.0 p95=369152.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=4608.0 median=4608.0 p95=4608.0 n=2<br/>SSBO writes: B847@b5"]:::fusion
     class v1_d197 timeCool
     v1_b388 -.-> v1_d197
-    v1_b390{{"cmd 390 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.484 median=1.484 p95=1.510 n=2<br/>D197 to D198 boundary (not isolated barrier cost)"}}:::sync
+    v1_b390{{"cmd 390 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D197 to D198 boundary (not isolated barrier cost)"}}:::sync
     v1_d197 -.-> v1_b390
-    v1_d198["cmd 391 D198 loop_gate_norm<br/>loop_gate_decode<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=8 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=14.427 median=14.427 p95=14.427 n=2<br/>pct_gpu=0.020<br/>start_us median=22276.380 end_us median=22290.807 (within submission)<br/>SSBO writes: B847@b5"]:::fusion
+    v1_d198["cmd 391 D198 loop_gate_norm<br/>loop_gate_decode<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=8 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=14.089 median=14.089 p95=14.167 n=2<br/>pct_gpu=0.020<br/>start_us median=21828.854 end_us median=21842.942 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=2976.0 median=2976.0 p95=3008.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=288.0 median=288.0 p95=320.0 n=2<br/>HW L3 Byte Read bytes: mean=22400.0 median=22400.0 p95=22400.0 n=2<br/>HW L3 Byte Write bytes: mean=1664.0 median=1664.0 p95=1664.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B847@b5"]:::fusion
     class v1_d198 timeCool
     v1_b390 -.-> v1_d198
-    v1_b392{{"cmd 392 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D198 to D199 boundary (not isolated barrier cost)"}}:::sync
+    v1_b392{{"cmd 392 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D198 to D199 boundary (not isolated barrier cost)"}}:::sync
     v1_d198 -.-> v1_b392
-    v1_d199["cmd 393 D199 moe router<br/>inkling_router_bf16<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=21.589 median=21.589 p95=22.344 n=2<br/>pct_gpu=0.030<br/>start_us median=22292.369 end_us median=22313.958 (within submission)<br/>SSBO writes: B872@b7"]:::fusion
+    v1_d199["cmd 393 D199 moe router<br/>inkling_router_bf16<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=20.026 median=20.026 p95=20.104 n=2<br/>pct_gpu=0.028<br/>start_us median=21844.557 end_us median=21864.583 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=147808.0 median=147808.0 p95=147840.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=608.0 median=608.0 p95=896.0 n=2<br/>HW L3 Byte Read bytes: mean=671680.0 median=671680.0 p95=671680.0 n=2<br/>HW L3 Byte Write bytes: mean=9920.0 median=9920.0 p95=9920.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=901120.0 median=901120.0 p95=901120.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=512.0 median=512.0 p95=512.0 n=2<br/>SSBO writes: B872@b7"]:::fusion
     class v1_d199 timeCool
     v1_b392 -.-> v1_d199
-    v1_b394{{"cmd 394 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D199 to D200 boundary (not isolated barrier cost)"}}:::sync
+    v1_b394{{"cmd 394 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D199 to D200 boundary (not isolated barrier cost)"}}:::sync
     v1_d199 -.-> v1_b394
-    v1_d200["cmd 395 D200 moe route<br/>inkling_route_top8<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=10.026 median=10.026 p95=12.031 n=2<br/>pct_gpu=0.014<br/>start_us median=22315.468 end_us median=22325.494 (within submission)<br/>SSBO writes: B43@b0 B873@b9"]:::fusion
+    v1_d200["cmd 395 D200 moe route<br/>inkling_route_top8<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=8.359 median=8.359 p95=8.542 n=2<br/>pct_gpu=0.012<br/>start_us median=21866.145 end_us median=21874.505 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=512.0 median=512.0 p95=512.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=288.0 median=288.0 p95=320.0 n=2<br/>HW L3 Byte Read bytes: mean=3904.0 median=3904.0 p95=3904.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B43@b0 B873@b9"]:::fusion
     class v1_d200 timeCool
     v1_b394 -.-> v1_d200
-    v1_b396{{"cmd 396 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.458 median=1.458 p95=1.458 n=2<br/>D200 to D201 boundary (not isolated barrier cost)"}}:::sync
+    v1_b396{{"cmd 396 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D200 to D201 boundary (not isolated barrier cost)"}}:::sync
     v1_d200 -.-> v1_b396
-    v1_d201["cmd 397 D201 moe_gate_up<br/>inkling_moe_gate_decode<br/>vkCmdDispatch grid=(144,8,1)<br/>workgroups=1152 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=20 SLM_bytes=512 spills=0 fills=0<br/>dispatch_us mean=342.214 median=342.214 p95=343.906 n=2<br/>pct_gpu=0.471<br/>start_us median=22326.953 end_us median=22669.166 (within submission)<br/>modeled_bytes_read=108822528 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=318.104 (not DRAM counter)<br/>SSBO writes: B47@b6"]:::fusion
+    v1_d201["cmd 397 D201 moe_gate_up<br/>inkling_moe_gate_decode<br/>vkCmdDispatch grid=(144,8,1)<br/>workgroups=1152 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=20 SLM_bytes=512 spills=0 fills=0<br/>dispatch_us mean=339.609 median=339.609 p95=341.250 n=2<br/>pct_gpu=0.476<br/>start_us median=21876.015 end_us median=22215.624 (within submission)<br/>modeled_bytes_read=108822528 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=320.543 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=5981120.0 median=5981120.0 p95=5981184.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=20832.0 median=20832.0 p95=21056.0 n=2<br/>HW L3 Byte Read bytes: mean=24050432.0 median=24050432.0 p95=24062464.0 n=2<br/>HW L3 Byte Write bytes: mean=590784.0 median=590784.0 p95=590784.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=24352640.0 median=24352640.0 p95=24363008.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=19200.0 median=19200.0 p95=19456.0 n=2<br/>SSBO writes: B47@b6"]:::fusion
     class v1_d201 timeWarm
     v1_b396 -.-> v1_d201
-    v1_b398{{"cmd 398 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D201 to D202 boundary (not isolated barrier cost)"}}:::sync
+    v1_b398{{"cmd 398 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.641 median=1.641 p95=1.667 n=2<br/>D201 to D202 boundary (not isolated barrier cost)"}}:::sync
     v1_d201 -.-> v1_b398
-    v1_d202["cmd 399 D202 moe_down_reduce_post_residual<br/>inkling_moe_down_decode<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(256,1,1) threads_per_workgroup=256 subgroup=8 (compiler)<br/>GRF=29 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=180.573 median=180.573 p95=181.406 n=2<br/>pct_gpu=0.248<br/>start_us median=22670.781 end_us median=22851.354 (within submission)<br/>modeled_bytes_read=96952320 modeled_bytes_written=18432<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars; includes valid ShortConv history, taps, residual and history publication<br/>modeled_effective_gbs=537.017 (not DRAM counter)<br/>SSBO writes: B847@b5 B875@b12"]:::fusion
+    v1_d202["cmd 399 D202 moe_down_reduce_post_residual<br/>inkling_moe_down_decode<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(256,1,1) threads_per_workgroup=256 subgroup=8 (compiler)<br/>GRF=29 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=178.568 median=178.568 p95=179.062 n=2<br/>pct_gpu=0.250<br/>start_us median=22217.265 end_us median=22395.833 (within submission)<br/>modeled_bytes_read=96952320 modeled_bytes_written=18432<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars; includes valid ShortConv history, taps, residual and history publication<br/>modeled_effective_gbs=543.048 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=3014912.0 median=3014912.0 p95=3014976.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=4288.0 median=4288.0 p95=4352.0 n=2<br/>HW L3 Byte Read bytes: mean=12661568.0 median=12661568.0 p95=12668544.0 n=2<br/>HW L3 Byte Write bytes: mean=296064.0 median=296064.0 p95=296064.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=11228544.0 median=11228544.0 p95=11305472.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=8064.0 median=8064.0 p95=8448.0 n=2<br/>SSBO writes: B847@b5 B875@b12"]:::fusion
     class v1_d202 timeCool
     v1_b398 -.-> v1_d202
-    v1_b400{{"cmd 400 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D202 to D203 boundary (not isolated barrier cost)"}}:::sync
+    v1_b400{{"cmd 400 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D202 to D203 boundary (not isolated barrier cost)"}}:::sync
     v1_d202 -.-> v1_b400
     v1_in4d0["B4 from D0<br/>Q8_0 Embedding + RMSNorm"]:::external
     v1_in281d62["B281 from D62<br/>Block 5 / logical 5"]:::external
@@ -617,193 +630,181 @@ flowchart TD
     v1_in516d124 -->|"SSBO B516"| v1_b368
     v1_in791d186 -->|"SSBO B791"| v1_b368
   end
-  subgraph v2_detail["Block 23 / logical 47 - recorded detail"]
-    v2_b1244{{"cmd 1244 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D628 to D629 boundary (not isolated barrier cost)"}}:::sync
-    v2_d629["cmd 1245 D629 depth_mix_norm<br/>fused_depth<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=16 (compiler)<br/>GRF=38 SLM_bytes=9468 spills=0 fills=0<br/>dispatch_us mean=76.615 median=76.615 p95=77.656 n=2<br/>pct_gpu=0.105<br/>start_us median=62170.337 end_us median=62246.952 (within submission)<br/>SSBO writes: B846@b7"]
-    class v2_d629 timeCool
-    v2_b1244 -.-> v2_d629
-    v2_d630["cmd 1246 D630 depth_mix_norm<br/>fused_depth<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=16 (compiler)<br/>GRF=38 SLM_bytes=9468 spills=0 fills=0<br/>dispatch_us mean=44.036 median=44.036 p95=44.375 n=2<br/>pct_gpu=0.061<br/>start_us median=62248.150 end_us median=62292.186 (within submission)<br/>SSBO writes: B791@b7"]
-    class v2_d630 timeCool
-    v2_d629 -.-> v2_d630
-    v2_d631["cmd 1247 D631 depth_mix_norm<br/>fused_depth<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=16 (compiler)<br/>GRF=38 SLM_bytes=9468 spills=0 fills=0<br/>dispatch_us mean=44.036 median=44.036 p95=44.427 n=2<br/>pct_gpu=0.061<br/>start_us median=62293.384 end_us median=62337.420 (within submission)<br/>SSBO writes: B516@b7"]:::fusion
-    class v2_d631 timeCool
-    v2_d630 -.-> v2_d631
-    v2_b1248{{"cmd 1248 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.823 median=1.823 p95=1.823 n=2<br/>D631 to D632 boundary (not isolated barrier cost)"}}:::sync
-    v2_d631 -.-> v2_b1248
-    v2_d632["cmd 1249 D632 attention_projections<br/>fused_attention_proj_decode<br/>vkCmdDispatch grid=(1083,1,1)<br/>workgroups=1083 <br/>wg=(64,1,1) threads_per_workgroup=64 subgroup=8 (compiler)<br/>GRF=23 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=367.187 median=367.187 p95=374.219 n=2<br/>pct_gpu=0.505<br/>start_us median=62339.243 end_us median=62706.431 (within submission)<br/>modeled_bytes_read=101246976 modeled_bytes_written=34656<br/>traffic model: algorithmic attention decode: direct activation and packed weight reads per dispatched output row<br/>modeled_effective_gbs=275.831 (not DRAM counter)<br/>SSBO writes: B858@b7 B1566@b8 B837@b9 B24@b11 B1310@b12 B1569@b13 B17@b14 B28@b15"]:::fusion
-    class v2_d632 timeWarm
-    v2_b1248 -.-> v2_d632
-    v2_b1250{{"cmd 1250 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D632 to D633 boundary (not isolated barrier cost)"}}:::sync
-    v2_d632 -.-> v2_b1250
-    v2_d633["cmd 1251 D633 qkv_post<br/>fused_qkv_post_decode<br/>vkCmdDispatch grid=(43,1,1)<br/>workgroups=43 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=7.891 median=7.891 p95=7.917 n=2<br/>pct_gpu=0.011<br/>start_us median=62708.045 end_us median=62715.936 (within submission)<br/>SSBO writes: B2019@b4 B2020@b5 B858@b6 B1566@b7 B837@b8 B1569@b9"]:::fusion
-    class v2_d633 timeCool
-    v2_b1250 -.-> v2_d633
-    v2_b1252{{"cmd 1252 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D633 to D634 boundary (not isolated barrier cost)"}}:::sync
-    v2_d633 -.-> v2_b1252
-    v2_d634["cmd 1253 D634 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=57 SLM_bytes=6144 spills=0 fills=0<br/>dispatch_us mean=48.776 median=48.776 p95=48.854 n=2<br/>pct_gpu=0.067<br/>start_us median=62717.446 end_us median=62766.222 (within submission)<br/>SSBO writes: B17@b3 B2023@b4 B2024@b5 B28@b9"]
-    class v2_d634 timeCool
-    v2_b1252 -.-> v2_d634
-    v2_b1254{{"cmd 1254 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D634 to D635 boundary (not isolated barrier cost)"}}:::sync
-    v2_d634 -.-> v2_b1254
-    v2_d635["cmd 1255 D635 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=39 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=115.130 median=115.130 p95=117.708 n=2<br/>pct_gpu=0.158<br/>start_us median=62767.733 end_us median=62882.863 (within submission)<br/>modeled_bytes_read=35831808 modeled_bytes_written=9216<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=311.309 (not DRAM counter)<br/>SSBO writes: B846@b3"]:::fusion
-    class v2_d635 timeCool
-    v2_b1254 -.-> v2_d635
-    v2_b1256{{"cmd 1256 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D635 to D636 boundary (not isolated barrier cost)"}}:::sync
-    v2_d635 -.-> v2_b1256
-    v2_d636["cmd 1257 D636 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=24 SLM_bytes=46560 spills=0 fills=0<br/>dispatch_us mean=49.818 median=49.818 p95=50.052 n=2<br/>pct_gpu=0.069<br/>start_us median=62884.478 end_us median=62934.295 (within submission)<br/>SSBO writes: B516@b7 B2037@b13 B791@b14"]:::fusion
-    class v2_d636 timeCool
-    v2_b1256 -.-> v2_d636
-    v2_b1258{{"cmd 1258 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.823 median=1.823 p95=1.823 n=2<br/>D636 to D637 boundary (not isolated barrier cost)"}}:::sync
-    v2_d636 -.-> v2_b1258
-    v2_d637["cmd 1259 D637 moe router<br/>inkling_router_bf16<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=20.729 median=20.729 p95=20.833 n=2<br/>pct_gpu=0.029<br/>start_us median=62936.118 end_us median=62956.847 (within submission)<br/>SSBO writes: B2039@b7"]:::fusion
-    class v2_d637 timeCool
-    v2_b1258 -.-> v2_d637
-    v2_b1260{{"cmd 1260 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D637 to D638 boundary (not isolated barrier cost)"}}:::sync
-    v2_d637 -.-> v2_b1260
-    v2_d638["cmd 1261 D638 moe route<br/>inkling_route_top8<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=69.401 median=69.401 p95=129.115 n=2<br/>pct_gpu=0.095<br/>start_us median=62958.358 end_us median=63027.759 (within submission)<br/>SSBO writes: B43@b0 B2042@b9"]:::fusion
-    class v2_d638 timeCool
-    v2_b1260 -.-> v2_d638
-    v2_b1262{{"cmd 1262 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=3.646 median=3.646 p95=5.833 n=2<br/>D638 to D639 boundary (not isolated barrier cost)"}}:::sync
-    v2_d638 -.-> v2_b1262
-    v2_d639["cmd 1263 D639 moe_gate_up<br/>inkling_moe_gate_decode<br/>vkCmdDispatch grid=(144,8,1)<br/>workgroups=1152 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=25 SLM_bytes=512 spills=0 fills=0<br/>dispatch_us mean=835.599 median=835.599 p95=1025.990 n=2<br/>pct_gpu=1.149<br/>start_us median=63031.405 end_us median=63867.004 (within submission)<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=155.688 (not DRAM counter)<br/>SSBO writes: B47@b6"]:::fusion
-    class v2_d639 timeHot
-    v2_b1262 -.-> v2_d639
-    v2_b1264{{"cmd 1264 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=3.828 median=3.828 p95=4.740 n=2<br/>D639 to D640 boundary (not isolated barrier cost)"}}:::sync
-    v2_d639 -.-> v2_b1264
-    v2_d640["cmd 1265 D640 moe_down_reduce_post_residual<br/>inkling_moe_down_decode<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(256,1,1) threads_per_workgroup=256 subgroup=8 (compiler)<br/>GRF=32 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=424.062 median=424.062 p95=522.448 n=2<br/>pct_gpu=0.583<br/>start_us median=63870.832 end_us median=64294.894 (within submission)<br/>modeled_bytes_read=107569152 modeled_bytes_written=18432<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars; includes valid ShortConv history, taps, residual and history publication<br/>modeled_effective_gbs=253.707 (not DRAM counter)<br/>SSBO writes: B1054@b5 B2048@b12"]:::fusion
-    class v2_d640 timeWarm
-    v2_b1264 -.-> v2_d640
-    v2_b1266{{"cmd 1266 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=3.177 median=3.177 p95=4.792 n=2<br/>D640 to D641 boundary (not isolated barrier cost)"}}:::sync
-    v2_d640 -.-> v2_b1266
+  subgraph v2_detail["Block 22 / logical 46 - recorded detail"]
+    v2_b1224{{"cmd 1224 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.641 median=1.641 p95=1.667 n=2<br/>D618 to D619 boundary (not isolated barrier cost)"}}:::sync
+    v2_d619["cmd 1225 D619 depth_mix_norm<br/>fused_depth<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=16 (compiler)<br/>GRF=38 SLM_bytes=9468 spills=0 fills=0<br/>dispatch_us mean=71.979 median=71.979 p95=72.396 n=2<br/>pct_gpu=0.101<br/>start_us median=59628.098 end_us median=59700.077 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=15360.0 median=15360.0 p95=15488.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=352.0 median=352.0 p95=384.0 n=2<br/>HW L3 Byte Read bytes: mean=68672.0 median=68672.0 p95=68672.0 n=2<br/>HW L3 Byte Write bytes: mean=1664.0 median=1664.0 p95=1664.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B846@b7"]
+    class v2_d619 timeCool
+    v2_b1224 -.-> v2_d619
+    v2_b1226{{"cmd 1226 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D619 to D620 boundary (not isolated barrier cost)"}}:::sync
+    v2_d619 -.-> v2_b1226
+    v2_d620["cmd 1227 D620 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1)<br/>workgroups=1075 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=46 SLM_bytes=4 spills=0 fills=0<br/>dispatch_us mean=407.214 median=407.214 p95=479.375 n=2<br/>pct_gpu=0.570<br/>start_us median=59701.691 end_us median=60108.905 (within submission)<br/>modeled_bytes_read=100362240 modeled_bytes_written=34400<br/>traffic model: algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and direct M1 QKV reads per output row; excludes scalar metadata<br/>modeled_effective_gbs=246.545 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=5285792.0 median=5285792.0 p95=5285824.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=12256.0 median=12256.0 p95=12480.0 n=2<br/>HW L3 Byte Read bytes: mean=21626176.0 median=21626176.0 p95=21652928.0 n=2<br/>HW L3 Byte Write bytes: mean=552000.0 median=552000.0 p95=552000.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=51694592.0 median=51694592.0 p95=52841984.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=18432.0 median=18432.0 p95=18944.0 n=2<br/>SSBO writes: B858@b7 B1566@b8 B791@b9 B24@b11 B1310@b12 B1569@b13"]
+    class v2_d620 timeWarm
+    v2_b1226 -.-> v2_d620
+    v2_b1228{{"cmd 1228 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=3.490 median=3.490 p95=5.312 n=2<br/>D620 to D621 boundary (not isolated barrier cost)"}}:::sync
+    v2_d620 -.-> v2_b1228
+    v2_d621["cmd 1229 D621 qkv_post<br/>fused_qkv_post_decode<br/>vkCmdDispatch grid=(43,1,1)<br/>workgroups=43 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=8.750 median=8.750 p95=10.052 n=2<br/>pct_gpu=0.012<br/>start_us median=60112.394 end_us median=60121.144 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=23488.0 median=23488.0 p95=23552.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=448.0 median=448.0 p95=512.0 n=2<br/>HW L3 Byte Read bytes: mean=127488.0 median=127488.0 p95=127488.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=45824.0 median=45824.0 p95=45824.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=14848.0 median=14848.0 p95=14848.0 n=2<br/>SSBO writes: B1969@b4 B1970@b5 B858@b6 B1566@b7 B791@b8 B1569@b9"]
+    class v2_d621 timeCool
+    v2_b1228 -.-> v2_d621
+    v2_b1230{{"cmd 1230 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D621 to D622 boundary (not isolated barrier cost)"}}:::sync
+    v2_d621 -.-> v2_b1230
+    v2_d622["cmd 1231 D622 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=57 SLM_bytes=6144 spills=0 fills=0<br/>dispatch_us mean=49.531 median=49.531 p95=51.302 n=2<br/>pct_gpu=0.069<br/>start_us median=60122.707 end_us median=60172.238 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=421376.0 median=421376.0 p95=421760.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1248.0 median=1248.0 p95=1344.0 n=2<br/>HW L3 Byte Read bytes: mean=1867712.0 median=1867712.0 p95=1867712.0 n=2<br/>HW L3 Byte Write bytes: mean=142720.0 median=142720.0 p95=143616.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=1996032.0 median=1996032.0 p95=1996032.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=34816.0 median=34816.0 p95=34816.0 n=2<br/>SSBO writes: B17@b3 B1973@b4 B1974@b5 B28@b9"]
+    class v2_d622 timeCool
+    v2_b1230 -.-> v2_d622
+    v2_b1232{{"cmd 1232 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.536 median=1.536 p95=1.562 n=2<br/>D622 to D623 boundary (not isolated barrier cost)"}}:::sync
+    v2_d622 -.-> v2_b1232
+    v2_d623["cmd 1233 D623 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=39 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=111.745 median=111.745 p95=112.969 n=2<br/>pct_gpu=0.157<br/>start_us median=60173.775 end_us median=60285.519 (within submission)<br/>modeled_bytes_read=35831808 modeled_bytes_written=9216<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=320.740 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=1881504.0 median=1881504.0 p95=1881536.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=15840.0 median=15840.0 p95=15872.0 n=2<br/>HW L3 Byte Read bytes: mean=7814464.0 median=7814464.0 p95=7819712.0 n=2<br/>HW L3 Byte Write bytes: mean=148544.0 median=148544.0 p95=148544.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=18164736.0 median=18164736.0 p95=18413568.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=5120.0 median=5120.0 p95=5888.0 n=2<br/>SSBO writes: B846@b3"]:::fusion
+    class v2_d623 timeCool
+    v2_b1232 -.-> v2_d623
+    v2_b1234{{"cmd 1234 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.693 median=1.693 p95=1.719 n=2<br/>D623 to D624 boundary (not isolated barrier cost)"}}:::sync
+    v2_d623 -.-> v2_b1234
+    v2_d624["cmd 1235 D624 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=24 SLM_bytes=46560 spills=0 fills=0<br/>dispatch_us mean=49.219 median=49.219 p95=50.781 n=2<br/>pct_gpu=0.069<br/>start_us median=60287.212 end_us median=60336.431 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=33024.0 median=33024.0 p95=33024.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1312.0 median=1312.0 p95=1472.0 n=2<br/>HW L3 Byte Read bytes: mean=143616.0 median=143616.0 p95=143616.0 n=2<br/>HW L3 Byte Write bytes: mean=1664.0 median=1664.0 p95=1664.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B516@b7 B1987@b13 B791@b14"]:::fusion
+    class v2_d624 timeCool
+    v2_b1234 -.-> v2_d624
+    v2_b1236{{"cmd 1236 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.875 median=1.875 p95=1.875 n=2<br/>D624 to D625 boundary (not isolated barrier cost)"}}:::sync
+    v2_d624 -.-> v2_b1236
+    v2_d625["cmd 1237 D625 moe router<br/>inkling_router_bf16<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=21.875 median=21.875 p95=23.281 n=2<br/>pct_gpu=0.031<br/>start_us median=60338.306 end_us median=60360.181 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=147712.0 median=147712.0 p95=147712.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=8736.0 median=8736.0 p95=9024.0 n=2<br/>HW L3 Byte Read bytes: mean=671104.0 median=671104.0 p95=671104.0 n=2<br/>HW L3 Byte Write bytes: mean=9856.0 median=9856.0 p95=9856.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=901120.0 median=901120.0 p95=901120.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=512.0 median=512.0 p95=512.0 n=2<br/>SSBO writes: B1989@b7"]:::fusion
+    class v2_d625 timeCool
+    v2_b1236 -.-> v2_d625
+    v2_b1238{{"cmd 1238 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D625 to D626 boundary (not isolated barrier cost)"}}:::sync
+    v2_d625 -.-> v2_b1238
+    v2_d626["cmd 1239 D626 moe route<br/>inkling_route_top8<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=10.443 median=10.443 p95=11.354 n=2<br/>pct_gpu=0.015<br/>start_us median=60361.769 end_us median=60372.212 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=352.0 median=352.0 p95=384.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=288.0 median=288.0 p95=320.0 n=2<br/>HW L3 Byte Read bytes: mean=3072.0 median=3072.0 p95=3072.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B43@b0 B1992@b9"]:::fusion
+    class v2_d626 timeCool
+    v2_b1238 -.-> v2_d626
+    v2_b1240{{"cmd 1240 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D626 to D627 boundary (not isolated barrier cost)"}}:::sync
+    v2_d626 -.-> v2_b1240
+    v2_d627["cmd 1241 D627 moe_gate_up<br/>inkling_moe_gate_decode<br/>vkCmdDispatch grid=(144,8,1)<br/>workgroups=1152 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=25 SLM_bytes=512 spills=0 fills=0<br/>dispatch_us mean=793.698 median=793.698 p95=942.500 n=2<br/>pct_gpu=1.112<br/>start_us median=60373.722 end_us median=61167.420 (within submission)<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=163.908 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=11290656.0 median=11290656.0 p95=11291008.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=28416.0 median=28416.0 p95=28480.0 n=2<br/>HW L3 Byte Read bytes: mean=45559456.0 median=45559456.0 p95=45605376.0 n=2<br/>HW L3 Byte Write bytes: mean=591040.0 median=591040.0 p95=591040.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=35120256.0 median=35120256.0 p95=35121152.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=19072.0 median=19072.0 p95=20736.0 n=2<br/>SSBO writes: B47@b6"]:::fusion
+    class v2_d627 timeHot
+    v2_b1240 -.-> v2_d627
+    v2_b1242{{"cmd 1242 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=3.437 median=3.437 p95=5.208 n=2<br/>D627 to D628 boundary (not isolated barrier cost)"}}:::sync
+    v2_d627 -.-> v2_b1242
+    v2_d628["cmd 1243 D628 moe_down_reduce_post_residual<br/>inkling_moe_down_decode<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(256,1,1) threads_per_workgroup=256 subgroup=8 (compiler)<br/>GRF=32 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=327.995 median=327.995 p95=331.146 n=2<br/>pct_gpu=0.459<br/>start_us median=61170.858 end_us median=61498.853 (within submission)<br/>modeled_bytes_read=107569152 modeled_bytes_written=18432<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars; includes valid ShortConv history, taps, residual and history publication<br/>modeled_effective_gbs=328.016 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=5673696.0 median=5673696.0 p95=5673920.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=5920.0 median=5920.0 p95=5952.0 n=2<br/>HW L3 Byte Read bytes: mean=24167136.0 median=24167136.0 p95=24195136.0 n=2<br/>HW L3 Byte Write bytes: mean=296000.0 median=296000.0 p95=296000.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=16984576.0 median=16984576.0 p95=17236224.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=8576.0 median=8576.0 p95=10240.0 n=2<br/>SSBO writes: B1054@b5 B1998@b12"]:::fusion
+    class v2_d628 timeWarm
+    v2_b1242 -.-> v2_d628
+    v2_b1244{{"cmd 1244 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.641 median=1.641 p95=1.667 n=2<br/>D628 to D629 boundary (not isolated barrier cost)"}}:::sync
+    v2_d628 -.-> v2_b1244
     v2_in4d0["B4 from D0<br/>Q8_0 Embedding + RMSNorm"]:::external
     v2_in281d62["B281 from D62<br/>Block 5 / logical 5"]:::external
-    v2_in1054d628["B1054 from D628<br/>Block 22 / logical 46"]:::external
+    v2_in1054d618["B1054 from D618<br/>Block 21 / logical 45"]:::external
     v2_in1138d578["B1138 from D578<br/>Block 17 / logical 41 / core pass 3/3 / rank-64 gates"]:::external
     v2_in1525d480["B1525 from D480<br/>Block 11 / logical 35 / core pass 3/3 / rank-64 gates"]:::external
-    v2_b1244 -->|"SSBO B4,B281,B1054,B1138,B1525"| v2_d629
-    v2_b1244 -->|"SSBO B4,B281,B1054,B1138,B1525"| v2_d630
-    v2_b1244 -->|"SSBO B4,B281,B1054,B1138,B1525"| v2_d631
-    v2_b1248 -->|"SSBO B516,B791,B846"| v2_d632
-    v2_b1250 -->|"SSBO B17,B28"| v2_d633
-    v2_b1252 -->|"SSBO B24,B837,B858,B1310,B1566,B1569"| v2_d634
-    v2_b1254 -->|"SSBO B17"| v2_d635
-    v2_b1256 -->|"SSBO B4,B281,B846,B1054,B1138,B1525"| v2_d636
-    v2_b1258 -->|"SSBO B516"| v2_d637
-    v2_b1260 -->|"SSBO B2039"| v2_d638
-    v2_b1262 -->|"SSBO B516,B2042"| v2_d639
-    v2_b1264 -->|"SSBO B47,B791,B2042"| v2_d640
-    v2_d629 -->|"SSBO B846"| v2_b1248
-    v2_d630 -->|"SSBO B791"| v2_b1248
-    v2_d631 -->|"SSBO B516"| v2_b1248
-    v2_d632 -->|"SSBO B17,B28"| v2_b1250
-    v2_d632 -->|"SSBO B24,B1310"| v2_b1252
-    v2_d633 -->|"SSBO B837,B858,B1566,B1569"| v2_b1252
-    v2_d634 -->|"SSBO B17"| v2_b1254
-    v2_d635 -->|"SSBO B846"| v2_b1256
-    v2_d636 -->|"SSBO B516"| v2_b1258
-    v2_d636 -->|"SSBO B516"| v2_b1262
-    v2_d636 -->|"SSBO B791"| v2_b1264
-    v2_d637 -->|"SSBO B2039"| v2_b1260
-    v2_d638 -->|"SSBO B2042"| v2_b1262
-    v2_d638 -->|"SSBO B2042"| v2_b1264
-    v2_d639 -->|"SSBO B47"| v2_b1264
-    v2_in1054d628 -->|"SSBO B1054"| v2_b1244
-    v2_in1054d628 -->|"SSBO B1054"| v2_b1256
-    v2_in1138d578 -->|"SSBO B1138"| v2_b1244
-    v2_in1138d578 -->|"SSBO B1138"| v2_b1256
-    v2_in1525d480 -->|"SSBO B1525"| v2_b1244
-    v2_in1525d480 -->|"SSBO B1525"| v2_b1256
-    v2_in281d62 -->|"SSBO B281"| v2_b1244
-    v2_in281d62 -->|"SSBO B281"| v2_b1256
-    v2_in4d0 -->|"SSBO B4"| v2_b1244
-    v2_in4d0 -->|"SSBO B4"| v2_b1256
+    v2_b1224 -->|"SSBO B4,B281,B1054,B1138,B1525"| v2_d619
+    v2_b1226 -->|"SSBO B846"| v2_d620
+    v2_b1230 -->|"SSBO B24,B791,B858,B1310,B1566,B1569"| v2_d622
+    v2_b1232 -->|"SSBO B17"| v2_d623
+    v2_b1234 -->|"SSBO B4,B281,B846,B1054,B1138,B1525"| v2_d624
+    v2_b1236 -->|"SSBO B516"| v2_d625
+    v2_b1238 -->|"SSBO B1989"| v2_d626
+    v2_b1240 -->|"SSBO B516,B1992"| v2_d627
+    v2_b1242 -->|"SSBO B47,B791,B1992"| v2_d628
+    v2_d619 -->|"SSBO B846"| v2_b1226
+    v2_d620 -->|"SSBO B24,B1310"| v2_b1230
+    v2_d621 -->|"SSBO B791,B858,B1566,B1569"| v2_b1230
+    v2_d622 -->|"SSBO B17"| v2_b1232
+    v2_d623 -->|"SSBO B846"| v2_b1234
+    v2_d624 -->|"SSBO B516"| v2_b1236
+    v2_d624 -->|"SSBO B516"| v2_b1240
+    v2_d624 -->|"SSBO B791"| v2_b1242
+    v2_d625 -->|"SSBO B1989"| v2_b1238
+    v2_d626 -->|"SSBO B1992"| v2_b1240
+    v2_d626 -->|"SSBO B1992"| v2_b1242
+    v2_d627 -->|"SSBO B47"| v2_b1242
+    v2_in1054d618 -->|"SSBO B1054"| v2_b1224
+    v2_in1054d618 -->|"SSBO B1054"| v2_b1234
+    v2_in1138d578 -->|"SSBO B1138"| v2_b1224
+    v2_in1138d578 -->|"SSBO B1138"| v2_b1234
+    v2_in1525d480 -->|"SSBO B1525"| v2_b1224
+    v2_in1525d480 -->|"SSBO B1525"| v2_b1234
+    v2_in281d62 -->|"SSBO B281"| v2_b1224
+    v2_in281d62 -->|"SSBO B281"| v2_b1234
+    v2_in4d0 -->|"SSBO B4"| v2_b1224
+    v2_in4d0 -->|"SSBO B4"| v2_b1234
   end
-  subgraph v3_detail["Block 22 / logical 46 - recorded detail"]
-    v3_b1224{{"cmd 1224 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D618 to D619 boundary (not isolated barrier cost)"}}:::sync
-    v3_d619["cmd 1225 D619 depth_mix_norm<br/>fused_depth<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=16 (compiler)<br/>GRF=38 SLM_bytes=9468 spills=0 fills=0<br/>dispatch_us mean=74.453 median=74.453 p95=74.583 n=2<br/>pct_gpu=0.102<br/>start_us median=60497.290 end_us median=60571.743 (within submission)<br/>SSBO writes: B846@b7"]
-    class v3_d619 timeCool
-    v3_b1224 -.-> v3_d619
-    v3_b1226{{"cmd 1226 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.536 median=1.536 p95=1.562 n=2<br/>D619 to D620 boundary (not isolated barrier cost)"}}:::sync
-    v3_d619 -.-> v3_b1226
-    v3_d620["cmd 1227 D620 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1)<br/>workgroups=1075 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=46 SLM_bytes=4 spills=0 fills=0<br/>dispatch_us mean=346.641 median=346.641 p95=351.146 n=2<br/>pct_gpu=0.477<br/>start_us median=60573.280 end_us median=60919.920 (within submission)<br/>modeled_bytes_read=100362240 modeled_bytes_written=34400<br/>traffic model: algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and direct M1 QKV reads per output row; excludes scalar metadata<br/>modeled_effective_gbs=289.627 (not DRAM counter)<br/>SSBO writes: B858@b7 B1566@b8 B791@b9 B24@b11 B1310@b12 B1569@b13"]
-    class v3_d620 timeWarm
-    v3_b1226 -.-> v3_d620
-    v3_b1228{{"cmd 1228 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D620 to D621 boundary (not isolated barrier cost)"}}:::sync
-    v3_d620 -.-> v3_b1228
-    v3_d621["cmd 1229 D621 qkv_post<br/>fused_qkv_post_decode<br/>vkCmdDispatch grid=(43,1,1)<br/>workgroups=43 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=7.422 median=7.422 p95=7.448 n=2<br/>pct_gpu=0.010<br/>start_us median=60921.483 end_us median=60928.905 (within submission)<br/>SSBO writes: B1969@b4 B1970@b5 B858@b6 B1566@b7 B791@b8 B1569@b9"]
-    class v3_d621 timeCool
-    v3_b1228 -.-> v3_d621
-    v3_b1230{{"cmd 1230 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D621 to D622 boundary (not isolated barrier cost)"}}:::sync
-    v3_d621 -.-> v3_b1230
-    v3_d622["cmd 1231 D622 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=57 SLM_bytes=6144 spills=0 fills=0<br/>dispatch_us mean=49.583 median=49.583 p95=49.583 n=2<br/>pct_gpu=0.068<br/>start_us median=60930.415 end_us median=60979.999 (within submission)<br/>SSBO writes: B17@b3 B1973@b4 B1974@b5 B28@b9"]
-    class v3_d622 timeCool
-    v3_b1230 -.-> v3_d622
-    v3_b1232{{"cmd 1232 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.458 median=1.458 p95=1.458 n=2<br/>D622 to D623 boundary (not isolated barrier cost)"}}:::sync
-    v3_d622 -.-> v3_b1232
-    v3_d623["cmd 1233 D623 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=39 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=113.958 median=113.958 p95=116.406 n=2<br/>pct_gpu=0.157<br/>start_us median=60981.457 end_us median=61095.415 (within submission)<br/>modeled_bytes_read=35831808 modeled_bytes_written=9216<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=314.510 (not DRAM counter)<br/>SSBO writes: B846@b3"]:::fusion
-    class v3_d623 timeCool
-    v3_b1232 -.-> v3_d623
-    v3_b1234{{"cmd 1234 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D623 to D624 boundary (not isolated barrier cost)"}}:::sync
-    v3_d623 -.-> v3_b1234
-    v3_d624["cmd 1235 D624 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=24 SLM_bytes=46560 spills=0 fills=0<br/>dispatch_us mean=48.490 median=48.490 p95=48.750 n=2<br/>pct_gpu=0.067<br/>start_us median=61097.030 end_us median=61145.519 (within submission)<br/>SSBO writes: B516@b7 B1987@b13 B791@b14"]:::fusion
-    class v3_d624 timeCool
-    v3_b1234 -.-> v3_d624
-    v3_b1236{{"cmd 1236 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.823 median=1.823 p95=1.823 n=2<br/>D624 to D625 boundary (not isolated barrier cost)"}}:::sync
-    v3_d624 -.-> v3_b1236
-    v3_d625["cmd 1237 D625 moe router<br/>inkling_router_bf16<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=22.240 median=22.240 p95=22.396 n=2<br/>pct_gpu=0.031<br/>start_us median=61147.342 end_us median=61169.582 (within submission)<br/>SSBO writes: B1989@b7"]:::fusion
-    class v3_d625 timeCool
-    v3_b1236 -.-> v3_d625
-    v3_b1238{{"cmd 1238 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.510 median=1.510 p95=1.510 n=2<br/>D625 to D626 boundary (not isolated barrier cost)"}}:::sync
-    v3_d625 -.-> v3_b1238
-    v3_d626["cmd 1239 D626 moe route<br/>inkling_route_top8<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=10.234 median=10.234 p95=10.312 n=2<br/>pct_gpu=0.014<br/>start_us median=61171.092 end_us median=61181.327 (within submission)<br/>SSBO writes: B43@b0 B1992@b9"]:::fusion
-    class v3_d626 timeCool
-    v3_b1238 -.-> v3_d626
-    v3_b1240{{"cmd 1240 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.406 median=1.406 p95=1.406 n=2<br/>D626 to D627 boundary (not isolated barrier cost)"}}:::sync
-    v3_d626 -.-> v3_b1240
-    v3_d627["cmd 1241 D627 moe_gate_up<br/>inkling_moe_gate_decode<br/>vkCmdDispatch grid=(144,8,1)<br/>workgroups=1152 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=25 SLM_bytes=512 spills=0 fills=0<br/>dispatch_us mean=651.510 median=651.510 p95=653.750 n=2<br/>pct_gpu=0.896<br/>start_us median=61182.733 end_us median=61834.243 (within submission)<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=199.679 (not DRAM counter)<br/>SSBO writes: B47@b6"]:::fusion
-    class v3_d627 timeHot
-    v3_b1240 -.-> v3_d627
-    v3_b1242{{"cmd 1242 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D627 to D628 boundary (not isolated barrier cost)"}}:::sync
-    v3_d627 -.-> v3_b1242
-    v3_d628["cmd 1243 D628 moe_down_reduce_post_residual<br/>inkling_moe_down_decode<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(256,1,1) threads_per_workgroup=256 subgroup=8 (compiler)<br/>GRF=32 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=332.943 median=332.943 p95=337.812 n=2<br/>pct_gpu=0.458<br/>start_us median=61835.806 end_us median=62168.748 (within submission)<br/>modeled_bytes_read=107569152 modeled_bytes_written=18432<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars; includes valid ShortConv history, taps, residual and history publication<br/>modeled_effective_gbs=323.141 (not DRAM counter)<br/>SSBO writes: B1054@b5 B1998@b12"]:::fusion
-    class v3_d628 timeWarm
-    v3_b1242 -.-> v3_d628
-    v3_b1244{{"cmd 1244 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D628 to D629 boundary (not isolated barrier cost)"}}:::sync
-    v3_d628 -.-> v3_b1244
+  subgraph v3_detail["Block 20 / logical 44 - recorded detail"]
+    v3_b1184{{"cmd 1184 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.615 median=1.615 p95=1.615 n=2<br/>D598 to D599 boundary (not isolated barrier cost)"}}:::sync
+    v3_d599["cmd 1185 D599 depth_mix_norm<br/>fused_depth<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=16 (compiler)<br/>GRF=38 SLM_bytes=9468 spills=0 fills=0<br/>dispatch_us mean=69.974 median=69.974 p95=70.052 n=2<br/>pct_gpu=0.098<br/>start_us median=56162.421 end_us median=56232.394 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=14752.0 median=14752.0 p95=14784.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=384.0 median=384.0 p95=384.0 n=2<br/>HW L3 Byte Read bytes: mean=69120.0 median=69120.0 p95=69120.0 n=2<br/>HW L3 Byte Write bytes: mean=1216.0 median=1216.0 p95=1216.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B846@b7"]
+    class v3_d599 timeCool
+    v3_b1184 -.-> v3_d599
+    v3_b1186{{"cmd 1186 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.589 median=1.589 p95=1.615 n=2<br/>D599 to D600 boundary (not isolated barrier cost)"}}:::sync
+    v3_d599 -.-> v3_b1186
+    v3_d600["cmd 1187 D600 attention_projections<br/>fused_attention_proj<br/>vkCmdDispatch grid=(1075,1,1)<br/>workgroups=1075 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=46 SLM_bytes=4 spills=0 fills=0<br/>dispatch_us mean=337.891 median=337.891 p95=338.437 n=2<br/>pct_gpu=0.473<br/>start_us median=56233.983 end_us median=56571.874 (within submission)<br/>modeled_bytes_read=100362240 modeled_bytes_written=34400<br/>traffic model: algorithmic fused attention: six explicit matrix shapes/types; quantized blocks per token tile; masked output tails, padded tile input reads and direct M1 QKV reads per output row; excludes scalar metadata<br/>modeled_effective_gbs=297.128 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=5285696.0 median=5285696.0 p95=5285824.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=14656.0 median=14656.0 p95=14976.0 n=2<br/>HW L3 Byte Read bytes: mean=21636096.0 median=21636096.0 p95=21679296.0 n=2<br/>HW L3 Byte Write bytes: mean=551424.0 median=551424.0 p95=551424.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=51528832.0 median=51528832.0 p95=51897344.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=17280.0 median=17280.0 p95=18176.0 n=2<br/>SSBO writes: B858@b7 B1566@b8 B791@b9 B24@b11 B1310@b12 B1569@b13"]
+    class v3_d600 timeWarm
+    v3_b1186 -.-> v3_d600
+    v3_b1188{{"cmd 1188 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.641 median=1.641 p95=1.667 n=2<br/>D600 to D601 boundary (not isolated barrier cost)"}}:::sync
+    v3_d600 -.-> v3_b1188
+    v3_d601["cmd 1189 D601 qkv_post<br/>fused_qkv_post_decode<br/>vkCmdDispatch grid=(43,1,1)<br/>workgroups=43 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=64 spills=0 fills=0<br/>dispatch_us mean=7.656 median=7.656 p95=7.865 n=2<br/>pct_gpu=0.011<br/>start_us median=56573.514 end_us median=56581.170 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=23296.0 median=23296.0 p95=23424.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=448.0 median=448.0 p95=448.0 n=2<br/>HW L3 Byte Read bytes: mean=127616.0 median=127616.0 p95=127616.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=61184.0 median=61184.0 p95=61184.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=14848.0 median=14848.0 p95=14848.0 n=2<br/>SSBO writes: B1879@b4 B1880@b5 B858@b6 B1566@b7 B791@b8 B1569@b9"]
+    class v3_d601 timeCool
+    v3_b1188 -.-> v3_d601
+    v3_b1190{{"cmd 1190 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.562 median=1.562 p95=1.562 n=2<br/>D601 to D602 boundary (not isolated barrier cost)"}}:::sync
+    v3_d601 -.-> v3_b1190
+    v3_d602["cmd 1191 D602 gqa_decode<br/>fused_gqa_decode<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=57 SLM_bytes=6144 spills=0 fills=0<br/>dispatch_us mean=47.370 median=47.370 p95=47.396 n=2<br/>pct_gpu=0.066<br/>start_us median=56582.733 end_us median=56630.103 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=421088.0 median=421088.0 p95=421312.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=1696.0 median=1696.0 p95=1728.0 n=2<br/>HW L3 Byte Read bytes: mean=1867776.0 median=1867776.0 p95=1867776.0 n=2<br/>HW L3 Byte Write bytes: mean=143264.0 median=143264.0 p95=143680.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=1996032.0 median=1996032.0 p95=1996032.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=34816.0 median=34816.0 p95=34816.0 n=2<br/>SSBO writes: B17@b3 B1883@b4 B1884@b5 B28@b9"]
+    class v3_d602 timeCool
+    v3_b1190 -.-> v3_d602
+    v3_b1192{{"cmd 1192 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.536 median=1.536 p95=1.562 n=2<br/>D602 to D603 boundary (not isolated barrier cost)"}}:::sync
+    v3_d602 -.-> v3_b1192
+    v3_d603["cmd 1193 D603 attention_project<br/>dense_proj<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=16 (compiler)<br/>GRF=39 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=114.531 median=114.531 p95=114.896 n=2<br/>pct_gpu=0.160<br/>start_us median=56631.639 end_us median=56746.170 (within submission)<br/>modeled_bytes_read=35831808 modeled_bytes_written=9216<br/>traffic model: algorithmic Q8_0 (34 bytes/32 weights), F32/F16/BF16 matrix reads per token tile; FP32 inputs per output row including padded tile rows; staged four-row or tiled decode input reuse; excludes scalar control and compiler word-load duplication<br/>modeled_effective_gbs=312.937 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=1881600.0 median=1881600.0 p95=1881600.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=16384.0 median=16384.0 p95=16448.0 n=2<br/>HW L3 Byte Read bytes: mean=7812224.0 median=7812224.0 p95=7813632.0 n=2<br/>HW L3 Byte Write bytes: mean=149120.0 median=149120.0 p95=149120.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=17667072.0 median=17667072.0 p95=17667072.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=4224.0 median=4224.0 p95=4352.0 n=2<br/>SSBO writes: B846@b3"]:::fusion
+    class v3_d603 timeCool
+    v3_b1192 -.-> v3_d603
+    v3_b1194{{"cmd 1194 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.641 median=1.641 p95=1.667 n=2<br/>D603 to D604 boundary (not isolated barrier cost)"}}:::sync
+    v3_d603 -.-> v3_b1194
+    v3_d604["cmd 1195 D604 attention_boundary<br/>fused_attention_boundary<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(1024,1,1) threads_per_workgroup=1024 subgroup=8 (compiler)<br/>GRF=24 SLM_bytes=46560 spills=0 fills=0<br/>dispatch_us mean=47.865 median=47.865 p95=48.542 n=2<br/>pct_gpu=0.067<br/>start_us median=56747.811 end_us median=56795.676 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=33024.0 median=33024.0 p95=33024.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=544.0 median=544.0 p95=576.0 n=2<br/>HW L3 Byte Read bytes: mean=143680.0 median=143680.0 p95=143680.0 n=2<br/>HW L3 Byte Write bytes: mean=1088.0 median=1088.0 p95=1088.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B516@b7 B1897@b13 B791@b14"]:::fusion
+    class v3_d604 timeCool
+    v3_b1194 -.-> v3_d604
+    v3_b1196{{"cmd 1196 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.849 median=1.849 p95=1.875 n=2<br/>D604 to D605 boundary (not isolated barrier cost)"}}:::sync
+    v3_d604 -.-> v3_b1196
+    v3_d605["cmd 1197 D605 moe router<br/>inkling_router_bf16<br/>vkCmdDispatch grid=(8,1,1)<br/>workgroups=8 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=21 SLM_bytes=0 spills=0 fills=0<br/>dispatch_us mean=158.880 median=158.880 p95=295.833 n=2<br/>pct_gpu=0.223<br/>start_us median=56797.525 end_us median=56956.405 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=147712.0 median=147712.0 p95=147712.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=6272.0 median=6272.0 p95=6400.0 n=2<br/>HW L3 Byte Read bytes: mean=671040.0 median=671040.0 p95=671040.0 n=2<br/>HW L3 Byte Write bytes: mean=9280.0 median=9280.0 p95=9280.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=901120.0 median=901120.0 p95=901120.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B1899@b7"]:::fusion
+    class v3_d605 timeCool
+    v3_b1196 -.-> v3_d605
+    v3_b1198{{"cmd 1198 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=3.490 median=3.490 p95=5.417 n=2<br/>D605 to D606 boundary (not isolated barrier cost)"}}:::sync
+    v3_d605 -.-> v3_b1198
+    v3_d606["cmd 1199 D606 moe route<br/>inkling_route_top8<br/>vkCmdDispatch grid=(1,1,1)<br/>workgroups=1 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=18 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=12.344 median=12.344 p95=14.844 n=2<br/>pct_gpu=0.017<br/>start_us median=56959.894 end_us median=56972.238 (within submission)<br/>HW GPU Memory Byte Read bytes: mean=416.0 median=416.0 p95=448.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=320.0 median=320.0 p95=320.0 n=2<br/>HW L3 Byte Read bytes: mean=3200.0 median=3200.0 p95=3200.0 n=2<br/>HW L3 Byte Write bytes: mean=1408.0 median=1408.0 p95=1408.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=0.0 median=0.0 p95=0.0 n=2<br/>SSBO writes: B43@b0 B1902@b9"]:::fusion
+    class v3_d606 timeCool
+    v3_b1198 -.-> v3_d606
+    v3_b1200{{"cmd 1200 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.458 median=1.458 p95=1.458 n=2<br/>D606 to D607 boundary (not isolated barrier cost)"}}:::sync
+    v3_d606 -.-> v3_b1200
+    v3_d607["cmd 1201 D607 moe_gate_up<br/>inkling_moe_gate_decode<br/>vkCmdDispatch grid=(144,8,1)<br/>workgroups=1152 <br/>wg=(128,1,1) threads_per_workgroup=128 subgroup=8 (compiler)<br/>GRF=25 SLM_bytes=512 spills=0 fills=0<br/>dispatch_us mean=649.844 median=649.844 p95=650.885 n=2<br/>pct_gpu=0.910<br/>start_us median=56973.697 end_us median=57623.540 (within submission)<br/>modeled_bytes_read=130056192 modeled_bytes_written=36864<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars<br/>modeled_effective_gbs=200.191 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=11292352.0 median=11292352.0 p95=11292800.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=30816.0 median=30816.0 p95=31232.0 n=2<br/>HW L3 Byte Read bytes: mean=45490080.0 median=45490080.0 p95=45529536.0 n=2<br/>HW L3 Byte Write bytes: mean=591424.0 median=591424.0 p95=591424.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=35064960.0 median=35064960.0 p95=35105792.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=18176.0 median=18176.0 p95=19200.0 n=2<br/>SSBO writes: B47@b6"]:::fusion
+    class v3_d607 timeHot
+    v3_b1200 -.-> v3_d607
+    v3_b1202{{"cmd 1202 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.667 median=1.667 p95=1.667 n=2<br/>D607 to D608 boundary (not isolated barrier cost)"}}:::sync
+    v3_d607 -.-> v3_b1202
+    v3_d608["cmd 1203 D608 moe_down_reduce_post_residual<br/>inkling_moe_down_decode<br/>vkCmdDispatch grid=(288,1,1)<br/>workgroups=288 <br/>wg=(256,1,1) threads_per_workgroup=256 subgroup=8 (compiler)<br/>GRF=32 SLM_bytes=1024 spills=0 fills=0<br/>dispatch_us mean=327.891 median=327.891 p95=329.427 n=2<br/>pct_gpu=0.459<br/>start_us median=57625.207 end_us median=57953.098 (within submission)<br/>modeled_bytes_read=107569152 modeled_bytes_written=18432<br/>traffic model: algorithmic MoE: one quantized matrix per active token/expert pair, includes Q8_0 FP16 scales or NVFP4 scale bytes; FP32 activations per output row; no cross-route cache assumption; excludes routing/control/global-scale scalars; includes valid ShortConv history, taps, residual and history publication<br/>modeled_effective_gbs=328.120 (not DRAM counter)<br/>HW GPU Memory Byte Read bytes: mean=5673792.0 median=5673792.0 p95=5673984.0 n=2<br/>HW GPU Memory Byte Write bytes: mean=4832.0 median=4832.0 p95=5120.0 n=2<br/>HW L3 Byte Read bytes: mean=24176640.0 median=24176640.0 p95=24220608.0 n=2<br/>HW L3 Byte Write bytes: mean=296576.0 median=296576.0 p95=296576.0 n=2<br/>HW Load Store Cache Byte Read bytes: mean=16815488.0 median=16815488.0 p95=16937216.0 n=2<br/>HW Load Store Cache Byte Write bytes: mean=8832.0 median=8832.0 p95=8960.0 n=2<br/>SSBO writes: B1054@b5 B1908@b12"]:::fusion
+    class v3_d608 timeWarm
+    v3_b1202 -.-> v3_d608
+    v3_b1204{{"cmd 1204 vkCmdPipelineBarrier2<br/>CS:write -> CS:write/read<br/>compute dependency<br/>inter_dispatch_gap_us mean=1.641 median=1.641 p95=1.667 n=2<br/>D608 to D609 boundary (not isolated barrier cost)"}}:::sync
+    v3_d608 -.-> v3_b1204
     v3_in4d0["B4 from D0<br/>Q8_0 Embedding + RMSNorm"]:::external
     v3_in281d62["B281 from D62<br/>Block 5 / logical 5"]:::external
-    v3_in1054d618["B1054 from D618<br/>Block 21 / logical 45"]:::external
+    v3_in1054d598["B1054 from D598<br/>Block 19 / logical 43"]:::external
     v3_in1138d578["B1138 from D578<br/>Block 17 / logical 41 / core pass 3/3 / rank-64 gates"]:::external
     v3_in1525d480["B1525 from D480<br/>Block 11 / logical 35 / core pass 3/3 / rank-64 gates"]:::external
-    v3_b1224 -->|"SSBO B4,B281,B1054,B1138,B1525"| v3_d619
-    v3_b1226 -->|"SSBO B846"| v3_d620
-    v3_b1230 -->|"SSBO B24,B791,B858,B1310,B1566,B1569"| v3_d622
-    v3_b1232 -->|"SSBO B17"| v3_d623
-    v3_b1234 -->|"SSBO B4,B281,B846,B1054,B1138,B1525"| v3_d624
-    v3_b1236 -->|"SSBO B516"| v3_d625
-    v3_b1238 -->|"SSBO B1989"| v3_d626
-    v3_b1240 -->|"SSBO B516,B1992"| v3_d627
-    v3_b1242 -->|"SSBO B47,B791,B1992"| v3_d628
-    v3_d619 -->|"SSBO B846"| v3_b1226
-    v3_d620 -->|"SSBO B24,B1310"| v3_b1230
-    v3_d621 -->|"SSBO B791,B858,B1566,B1569"| v3_b1230
-    v3_d622 -->|"SSBO B17"| v3_b1232
-    v3_d623 -->|"SSBO B846"| v3_b1234
-    v3_d624 -->|"SSBO B516"| v3_b1236
-    v3_d624 -->|"SSBO B516"| v3_b1240
-    v3_d624 -->|"SSBO B791"| v3_b1242
-    v3_d625 -->|"SSBO B1989"| v3_b1238
-    v3_d626 -->|"SSBO B1992"| v3_b1240
-    v3_d626 -->|"SSBO B1992"| v3_b1242
-    v3_d627 -->|"SSBO B47"| v3_b1242
-    v3_in1054d618 -->|"SSBO B1054"| v3_b1224
-    v3_in1054d618 -->|"SSBO B1054"| v3_b1234
-    v3_in1138d578 -->|"SSBO B1138"| v3_b1224
-    v3_in1138d578 -->|"SSBO B1138"| v3_b1234
-    v3_in1525d480 -->|"SSBO B1525"| v3_b1224
-    v3_in1525d480 -->|"SSBO B1525"| v3_b1234
-    v3_in281d62 -->|"SSBO B281"| v3_b1224
-    v3_in281d62 -->|"SSBO B281"| v3_b1234
-    v3_in4d0 -->|"SSBO B4"| v3_b1224
-    v3_in4d0 -->|"SSBO B4"| v3_b1234
+    v3_b1184 -->|"SSBO B4,B281,B1054,B1138,B1525"| v3_d599
+    v3_b1186 -->|"SSBO B846"| v3_d600
+    v3_b1190 -->|"SSBO B24,B791,B858,B1310,B1566,B1569"| v3_d602
+    v3_b1192 -->|"SSBO B17"| v3_d603
+    v3_b1194 -->|"SSBO B4,B281,B846,B1054,B1138,B1525"| v3_d604
+    v3_b1196 -->|"SSBO B516"| v3_d605
+    v3_b1198 -->|"SSBO B1899"| v3_d606
+    v3_b1200 -->|"SSBO B516,B1902"| v3_d607
+    v3_b1202 -->|"SSBO B47,B791,B1902"| v3_d608
+    v3_d599 -->|"SSBO B846"| v3_b1186
+    v3_d600 -->|"SSBO B24,B1310"| v3_b1190
+    v3_d601 -->|"SSBO B791,B858,B1566,B1569"| v3_b1190
+    v3_d602 -->|"SSBO B17"| v3_b1192
+    v3_d603 -->|"SSBO B846"| v3_b1194
+    v3_d604 -->|"SSBO B516"| v3_b1196
+    v3_d604 -->|"SSBO B516"| v3_b1200
+    v3_d604 -->|"SSBO B791"| v3_b1202
+    v3_d605 -->|"SSBO B1899"| v3_b1198
+    v3_d606 -->|"SSBO B1902"| v3_b1200
+    v3_d606 -->|"SSBO B1902"| v3_b1202
+    v3_d607 -->|"SSBO B47"| v3_b1202
+    v3_in1054d598 -->|"SSBO B1054"| v3_b1184
+    v3_in1054d598 -->|"SSBO B1054"| v3_b1194
+    v3_in1138d578 -->|"SSBO B1138"| v3_b1184
+    v3_in1138d578 -->|"SSBO B1138"| v3_b1194
+    v3_in1525d480 -->|"SSBO B1525"| v3_b1184
+    v3_in1525d480 -->|"SSBO B1525"| v3_b1194
+    v3_in281d62 -->|"SSBO B281"| v3_b1184
+    v3_in281d62 -->|"SSBO B281"| v3_b1194
+    v3_in4d0 -->|"SSBO B4"| v3_b1184
+    v3_in4d0 -->|"SSBO B4"| v3_b1194
   end

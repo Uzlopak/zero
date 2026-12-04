@@ -23,15 +23,24 @@ namespace {
   metadata.prompt_tokens=uint32_t(prompt.size());metadata.context_begin=uint32_t(prompt.size());
   metadata.context_end=uint32_t(prompt.size())+rows;metadata.warmup_samples=1;
   metadata.workload_id="mtp-target-active"+std::to_string(rows)+"-capacity"+std::to_string(capacity);
-  metadata.hardware_reference="Arc 140T; hardware counters and sustainable bandwidth not measured in this capture";
+  metadata.hardware_reference="Arc 140T; sustainable bandwidth and runtime occupancy not measured";
   metadata.timing_scope="MTP target-only; active_rows="+std::to_string(rows)+" graph_capacity="+std::to_string(capacity)+
       "; fixed greedy proposals; ordinary8 prefill and M8 drafter/M1 Markov heads excluded; MTP context update included; "
-      "acceptance and rollback excluded; no emitted-token throughput; cache counters unavailable";
+      "acceptance and rollback excluded; no emitted-token throughput; "+
+      std::string(options.cache_counters ? "hardware cache bytes in separate fixed-input replays; no OA stall counters" : "cache counters disabled");
   DispatchGraph graph;
-  std::vector<GraphTimingSample> samples;
+  std::vector<GraphTimingSample> samples,cache_samples;
   std::vector<uint32_t> fixed_input;
   std::vector<float> fixed_logits;
-  for (uint32_t round=0;round<options.samples+1;++round) {
+  const auto groups=runner.cache_counter_groups();
+  if (options.cache_counters && !groups) return failure("MTP cache capture found no hardware counter groups",ErrorCode::unsupported);
+  // Counter groups repeat identical target inputs after timestamps finish.
+  // Setup and draft execution never collect queries; timing heat maps retain
+  // only timestamp samples, independently of performance-query overhead.
+  for (uint32_t phase=0;phase<=groups;++phase) {
+   const auto warmup=phase ? 0u : 1u;
+   for (uint32_t round=0;round<options.samples+warmup;++round) {
+    ZERO_CHECK(runner.set_cache_counter_group({}));
     runner.enable_profile(false);runner.clear_profile();ZERO_CHECK(runner.reset());
     ZERO_CHECK(runner.prefill(prompt));
     const auto selected=runner.greedy_tokens(vocab);
@@ -49,6 +58,7 @@ namespace {
       for (auto token:input) {hash^=token;hash*=1099511628211ull;}
       metadata.workload_id+=":"+std::to_string(hash);
     } else if (input!=fixed_input) return failure("capture target input changed across reset");
+    ZERO_CHECK(runner.set_cache_counter_group(phase ? std::optional(phase-1) : std::nullopt));
     runner.enable_profile();runner.clear_profile();
     const auto started=std::chrono::steady_clock::now();
     auto execution=rows==1?runner.forward(input.front()):runner.verify(input);
@@ -63,7 +73,7 @@ namespace {
           logits.begin()+ptrdiff_t(row*runner.logits_stride()+vocab));
     if (fixed_logits.empty()) fixed_logits=std::move(visible);
     else if (visible!=fixed_logits) return failure("capture active visible logits changed across reset");
-    if (!round) continue;
+    if (round<warmup) continue;
     const auto profile=runner.profile();
     // Zero completed tokens suppresses the generic wall_tok/s field: these
     // are tentative verification rows, not accepted/emitted model tokens.
@@ -75,11 +85,17 @@ namespace {
       ZERO_ASSIGN(identity,graph_identity(graph));
       if (identity!=captured.sample.graph_id) return failure("capture graph changed across reset");
     }
-    samples.push_back(std::move(captured.sample));
+    if (phase) cache_samples.push_back(std::move(captured.sample));
+    else samples.push_back(std::move(captured.sample));
+    std::cerr<<"MTP capture active_rows="<<rows<<" capacity="<<capacity<<" cache_group="<<phase<<'/'<<groups
+        <<" sample="<<round-warmup+1<<'/'<<options.samples<<" dispatches="<<profile.entries.size()<<'\n';
+   }
   }
+  ZERO_CHECK(runner.set_cache_counter_group({}));
   AnalyticsOptions analytics_options;
   analytics_options.threshold_provenance="display thresholds; compiler resource budget 64 GRFs; no fusion is performed by export";
   ZERO_ASSIGN(analytics,analyze_dispatches(graph,metadata,samples,analytics_options));
+  if (options.cache_counters) ZERO_CHECK(attach_cache_profiles(analytics,graph,cache_samples,options.samples));
   std::vector<uint32_t> details;
   for (uint32_t i=0;i<graph.scopes.size();++i)
     if (graph.scopes[i].block==0 || (graph.scopes[i].block==int32_t(config.loop_start) && graph.scopes[i].pass==1))
@@ -92,7 +108,7 @@ namespace {
   output.close();if (!output) return failure("writing MTP graph failed",ErrorCode::io);
   std::cout<<"file="<<path<<" active_rows="<<rows<<" graph_capacity="<<capacity
       <<" gpu_ms="<<analytics.gpu_pass_us.mean/1000<<" wall_ms="<<analytics.wall_ms.mean
-      <<" samples="<<options.samples<<" emitted_tok_s=unavailable\n";
+      <<" samples="<<options.samples<<" counter_groups="<<analytics.cache_capture_groups<<" emitted_tok_s=unavailable\n";
   return {};
 }
 [[nodiscard]] Status run(const MtpGraphOptions& options) {
@@ -105,10 +121,12 @@ namespace {
     return failure("MTP capture prompt exceeds one sliding-window context");
   ZERO_ASSIGN(draft,MtpModel::open(options.draft));
   ZERO_ASSIGN(runner,ModelRunner::create(file,uint32_t(prompt.size()+8),ModelRunner::Speculation::mtp,
-      8,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),false,{},&draft,7));
+      8,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),false,{},&draft,7,
+      INKLING_DEFAULT_PREFILL_BATCH,options.cache_counters));
   std::error_code error;std::filesystem::create_directories(options.output,error);
   if (error) return failure("cannot create MTP graph directory: "+error.message(),ErrorCode::io);
-  for (uint32_t rows:{1u,2u,4u,8u}) ZERO_CHECK(capture(runner,config,prompt,uint32_t(tokenizer.size()),rows,options));
+  for (uint32_t rows:{1u,2u,4u,8u})
+    if (!options.rows || rows==options.rows) ZERO_CHECK(capture(runner,config,prompt,uint32_t(tokenizer.size()),rows,options));
   return {};
 }
 }

@@ -146,6 +146,8 @@ measure user-visible throughput.
 
 `./scripts/export_mermaid_mtp.sh` exports the actual target graphs for 1, 2, 4
 and 8 active rows. Two active rows use verifier capacity M4. These captures
-include target timestamps and compiler resources; they do not collect OA
-counters or emitted-token throughput. See [the scope and measured variants](../docs/mtp-mermaid.md)
+include target timestamps, compiler resources and separate per-dispatch L1/L3/GPU
+byte-counter replays by default. Use `--no-cache-counters` for timing-only output.
+They do not collect GPU-wide Level Zero OA counters or emitted-token throughput.
+See [the scope and measured variants](../docs/mtp-mermaid.md)
 and [the MTP overview](../mermaid/mtp_variants.mmd).
