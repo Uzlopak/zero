@@ -1,10 +1,235 @@
 # Q8_0 decode using INT8 XMX
 
 Status: M1 remains a numerical/native-kernel experiment without a demonstrated
-speedup. An experimental M4/M8 production-graph path is now selectable with
-`ZERO_Q8_HEAD_INT8=1`; its implementation and measurements are documented in
+speedup. Eligible M4/M8 heads use INT8 XMX by default with MTP;
+`ZERO_Q8_HEAD_INT8=0` retains their reference. Implementation and measurements are documented in
 [Q8 batched INT8 head](q8-int8-batch.md). This work follows the explicit request
 to focus on Q8_0; the NVFP4/FP16 candidate remains unchanged.
+
+## Review of the proposed M1 memory optimizations
+
+The December 4 feedback refers to D730 in the historical `mermaid/decode.mmd`,
+not a fresh measurement of every current mode. That capture uses driver
+109064193, has five samples and records **7306.427 us mean, 7160.729 us median**
+for the head. The quoted 7.31 ms is the mean, not the median. Its 9.52% share
+also uses aggregate means. Whole-workload OA stalls cannot be assigned to this
+dispatch; the SENDWR probe observes a particular XeCore/XVE/thread, not all GPU
+threads or a fraction of whole-model time lost to DRAM.
+
+| Proposed change | Current implementation | Consequence |
+| --- | --- | --- |
+| Split 34-byte Q8 blocks into payload and scales | `q8_codec.cpp`, GPU `split_q8_dense`, and `lm_head_q8_decode` already do this losslessly | File layout is not the shader's runtime load layout |
+| Aligned vector payload loads | Shader binding 1 is `uvec4[]`; binding 2 contains two original FP16 scales per uint | No interleaved 34-byte row/block stride in the payload loads |
+| Reuse the activation in SLM | The tiled M1 shader loads K2304 FP32 values once per workgroup and reuses them for 128 vocabulary rows | 254 MB of load-store-cache counter bytes cannot be labeled activation traffic |
+| Fuse softcap and local argmax | Both already run in the head; only one pair per visible output tile is published for the merge | The next dispatch does not rescan all logits |
+| Reuse weights across tokens | The staged M4/M8 reference already shares a four-output-row weight tile through SLM; the eligible INT8 head retains B across token pairs | Batched reuse exists and has a separate numerical/production gate |
+
+The source is [lm_head_q8_decode.comp](../shaders/lm_head_q8_decode.comp), with
+host selection/descriptors in [model_gpu_head.cpp](../src/model_gpu_head.cpp).
+For padded N201024, visible N200058, K2304 and M1 the actual configuration is:
+
+```text
+PipelineSpec = {batch=1, hidden=2304, intermediate=201024,
+                experts=1, weight_format=INKLING_Q8_HEAD_EPILOGUE}
+workgroup = (128,1,1); logical subgroup = 8
+dispatch = (1571,1,1); vocabulary tile = 128 rows
+binding 0: FP32 activation; 1: aligned INT8 payload as uvec4
+binding 2: packed FP16 scales; 3: FP32 logits
+binding 4: softcap/visible vocabulary/partial count; 5: tile winners
+```
+
+Each SIMD8 subgroup's lanes read eight consecutive 16-byte payload panels,
+a contiguous 128-byte span. Row stride is 2304 bytes, divisible by 128;
+the next K iteration advances sixteen panels. This is a coalesced source-level
+mapping, not a proof of the compiler's send widths, cache policy or runtime
+occupancy. Scale-word accesses can repeat across lanes; inspect generated
+messages and calibrated counters before treating that as physical DRAM traffic.
+
+The activation is 9216 bytes, or 9 KiB. Once per each of 1571 workgroups gives
+14,478,336 logical global activation bytes before cache reuse. Weight payload
+is 463,159,296 bytes and original scales add 28,947,456 bytes. Their sum is
+492,106,752 bytes. The approximate 506.59 MB modeled read count largely comes
+from these weights plus workgroup-level activation loads; the model explicitly
+excludes compiler load duplication and is not a hardware transaction counter.
+
+The reported `GPU Memory Byte Read` value of about 123.05 MB must remain an
+**API-native counter observation**, not an established 123 MB DRAM transfer.
+The [earlier calibration](../scripts/mermaid_oa_usage.md#reading-a-graph)
+found a fourfold difference between Mesa 26.0.8 and Intel Metrics Discovery,
+with independent CPU memory-controller measurements consistent with roughly
+492 MB read per head. The feedback's capture uses Mesa 26.3.1: that driver
+requires its own calibration, and this report does not silently multiply it.
+The native unit/scope/description come from the Vulkan performance-counter
+metadata; they do not independently validate a driver's counter equation.
+L3/LSC/DRAM counter ratios therefore establish neither cache hit rate nor
+amplification from misaligned loads. Different levels and replays need matching
+definitions and calibration. In particular, 123.05 MB / 7.31 ms does not prove
+that the shader leaves most DRAM bandwidth unused.
+
+The 816,600 modeled output bytes are **804,096 bytes of padded FP32 logits**
+plus **12,504 bytes of tile winners**, not 816 KB of temporary reduction data.
+The greedy merge consumes 1563 winner pairs. Its approximately 8.7 us plus
+3.7 us observed gap is about 0.016% of the 76.79 ms GPU pass. Even eliminating
+that whole interval cannot materially accelerate the model. A cross-workgroup
+last-arrival fusion adds publication/arrival costs and still needs parallel
+head work; a single workgroup loses the existing 1571-workgroup distribution.
+Omitting logits requires a distinct output contract because the current API
+exposes them and sampling consumes them. Tie, NaN and visible-vocabulary
+semantics also remain required; monotonic real-valued softcap alone does not
+justify changing floating-point tie handling.
+
+DP4A additionally needs integer activations. Keeping the original Q8 weights
+does not make a single INT8 activation quantization numerically equivalent.
+Residual planes, per-K32 original scales and numerical gates are necessary;
+the existing INT8/XMX experiments below already investigate that cost.
+Independent future tokens are required for batched reuse: speculative target
+verification or batched sequences provide them, ordinary autoregressive M1
+does not know its next input token yet. The batch path retains the full roughly
+492 MB logical Q8 weight matrix, not a proven 123 MB physical matrix.
+
+The strongest existing check is the same-allocation read-stream comparison
+below: both the M1 vector head and a payload-only checksum stream deliver
+roughly 69 GB/s of known useful bytes. That supports the weight-streaming
+hypothesis, without establishing a hardware limit. At this snapshot's 9.52%
+head share, a hypothetical 20% head latency reduction would reduce whole-pass
+latency by only about 1.90%. A new precision-preserving head experiment should
+therefore compare with the byte-normalized stream reference and establish a
+repeatable improvement over the head control in unprofiled paired runs;
+counter normalization, send/cache policy and work distribution are hypotheses
+to measure, not another implementation of the already-present layout/SLM
+optimizations. No new GPU run or head speedup is claimed by this review.
+
+## Low-level follow-up: source-matched ISA and bounded trials
+
+The revised feedback correctly moves past layout/SLM/argmax features already
+present. Its hypotheses still need per-head evidence. In particular, M1 uses
+FP32 dot/FMA with signed-byte weight conversion, not DP4A. A small live-register
+count does not establish available hardware threads, outstanding SEND capacity
+or low occupancy.
+
+The existing Mesa ANV dump in `build/q8-int8-profile/isa.log` contains the M1
+control as well as the INT8 experiment. Its frozen `lm_head_q8_decode.spv` and
+the current built module have identical SHA256:
+`b23fe18e4916d872154125a56b2055af76ecf9a533ff6964a93559b42a8ecd82`.
+The source-specific inner loop is preserved in the maintained
+[ISA excerpt](experiments/lm-head-q8-m1-loop.isa). This is an existing capture,
+not a newly profiled run. The matching dump reports 353 static instructions,
+two loops, 37 static SEND instructions and zero spills/fills. Its 128-GRF
+allocation mode is separate from the reported live-register usage. Compiler
+cycle estimates and static SEND counts are not measured latency or dynamic
+in-flight request counts.
+
+### Memory-level parallelism
+
+The inner K loop issues one `load.ugm.d32x4` payload load, one scalar
+`load.ugm.d32` scale load and four `load.slm.d32x4` activation loads. Some of
+these independent accesses are already issued before consumption. However,
+the next iteration's payload is not explicitly loaded ahead: the loop ends
+with the current panel's FP32 multiply/accumulate sequence before looping.
+`[[dont_unroll]]` also remains in the source. These are concrete reasons to
+test software pipelining, not proof that insufficient MLP is the bottleneck.
+
+One bounded variant keeps the next payload and scale in registers while the
+current panel is calculated. It must preserve the order of the FP32 additions,
+the original per-K32 scales and the final low/high reduction. Each lane handles
+nine K16 panels at K2304, so a two-step unroll has a real one-panel epilogue;
+it must not read a tenth panel. Inspect ISA to ensure that the compiler really
+issues the next loads early rather than moving them back or adding spills.
+Increasing live registers or SEND pressure can make this slower. Intel's
+[prefetch discussion](https://www.intel.com/content/www/us/en/docs/oneapi/optimization-guide-gpu/2025-0/prefetch.html)
+supports latency-hiding experiments, but its SYCL/Max-specific intrinsics and
+cache controls are not portable GLSL capabilities or evidence of ARL support.
+The proposed GLSL experiment uses ordinary future loads into registers.
+
+Logical subgroup16 is a separate candidate, not a host-only switch. The current
+mapping assigns two subgroup8 reductions to each output row. A subgroup16
+variant must change ownership, SLM stores, winner merge and the reduction tree
+together. Required subgroup/features, guards, numerical outputs, compiler
+resources and spills/fills must be checked before its paired benchmark.
+
+### SLM addresses and traffic
+
+For `panel = 16*t + 8*h + lane` and component-vector `j` in 0..3, the current
+activation address simplifies exactly to:
+
+```text
+cache_index(4*panel + j) = 64*t + 16*j + 8*h + lane  (vec4 units)
+word address for component c = 256*t + 64*j + 32*h + 4*lane + c
+```
+
+The lanes read adjacent vec4 records, not one identical address, so this is not
+a broadcast within the subgroup. Other subgroups reuse the same activation
+addresses, but Vulkan does not promise a single combined cross-subgroup read.
+With four vector loads per inner iteration, the complete tile logically reads
+1,179,648 activation bytes from SLM. Across 1571 full tiles, including the last
+tile's duplicated dummy rows, that is 1,853,227,008 logical SLM bytes. This is
+neither measured transaction traffic nor the 253.90 MB LSC counter. It makes
+SLM/dataport service a hypothesis worth separating from global-load latency.
+
+The [Intel SLM guide](https://www.intel.com/content/www/us/en/docs/oneapi/optimization-guide-gpu/2025-0/shared-local-memory.html)
+states that bank count is device-dependent and illustrates sixteen banks at
+four-byte granularity. Assuming a universal 32-bank layout would be unjustified.
+For a hypothetical bank count B, the source address maps to
+`(256*t + 64*j + 32*h + 4*lane + c) mod B`. Under sixteen banks, scalar components
+repeat banks between lanes separated by four; this alone does not establish
+the serialization cost of the hardware's vector-message phases. Compare actual
+vector sends with a component-major SLM layout before calling it a measured
+bank conflict. Component-major storage may improve bank distribution while
+increasing the number of SENDs, so both correctness and timing are required.
+
+A lower-risk source experiment first factors out the common vec4 address:
+
+```glsl
+uint base = (panel / 16u) * 64u + panel % 16u;
+// For tiled mode, the four existing vectors are at these locations:
+// activation_tile[base], [base+16], [base+32], [base+48].
+```
+
+All 576 valid panel/vector combinations were independently enumerated on CPU
+and match the existing expression, with maximum index 575. The existing ISA
+still has multiple masks/shifts for the general indexing expressions. Explicit
+factoring may simplify address generation without changing layout or arithmetic;
+only recompilation/ISA comparison can establish that the generated code changes.
+
+### L3 banks and work distribution
+
+M1 launches 1571 workgroups of 128 invocations, with sixteen logical subgroup8
+instances each. There is substantial total work; the question is resident work
+and request overlap, not a shortage of launch groups. Each workgroup covers
+294,912 payload bytes and 18,432 scale bytes for a full 128-row tile.
+Payload row stride is 2304 bytes (36 cache lines of 64 bytes); workgroup payload
+stride is 294,912 bytes (4608 lines). Both are coalesced at the subgroup loads.
+
+Even under a deliberately simplified bank model `line_address mod 8`, row
+starts alternate by four banks, but the two half-subgroups of adjacent rows
+cover all eight banks. Workgroups starting at the same modulo-eight phase
+do not establish bank imbalance. The real hash, physical allocation and
+workgroup placement are not derived from this arithmetic. L3 duplication and
+a factor-four counter equation are also not distinguishable from this address
+pattern. Recalibrate current-driver bytes independently, and capture per-bank
+traffic/queue observations around the isolated head before testing row padding
+or workgroup permutations. Whole-model OA percentages cannot answer this.
+
+### Multi-token and trial order
+
+A standalone M2 vector specialization could stage two 9-KiB activations and
+reuse each loaded payload/scale for two FP32 accumulators. It would also double
+activation SLM, add accumulation state and change reduction/winner ownership;
+it is not just changing `active_batches`. For production MTP, capacity M4/M8
+and its staged/INT8 head already supply a validated batched path, including
+inactive-row handling. A separate M2 path must beat that actual selected path,
+not an artificial baseline that calls M1 twice. It also needs real independent
+token rows; ordinary serial decode cannot amortize future unknown tokens.
+
+The bounded order is: (1) factor SLM address generation and compare ISA;
+(2) independently test one-panel-ahead register pipelining;
+(3) test subgroup16 with its matching ABI/mapping;
+(4) examine alternate SLM layouts or bank-sensitive ordering only if isolated
+evidence supports them. Each trial retains the independent FP64/raw-Q8 oracle,
+all logits and greedy/tie/NaN/guard tests, no-spill gate, and fixed real activation
+fixtures. Compare unprofiled paired head timings before model throughput;
+collect cache/OA/ISA diagnostics separately. No production shader was changed
+and no new performance gain or counter calibration is claimed by this audit.
 
 ## Computation and numerical contract
 

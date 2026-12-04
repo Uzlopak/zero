@@ -1,0 +1,109 @@
+# Archived Mesa ANV SIMD8 M1 LM-head inner loop, driverVersion 109064193.
+# Current and frozen lm_head_q8_decode.spv SHA256:
+# b23fe18e4916d872154125a56b2055af76ecf9a533ff6964a93559b42a8ecd82
+# Source: build/q8-int8-profile/isa.log; src_hash 0x4c4da4599633776a.
+# Static compiler summary: 353 instructions, 2 loops, 37 sends, 0:0 spills:fills.
+# GRF allocation mode: 128. This is separate from the live-register diagnostic.
+# Only labels L4..L5 are reproduced; compiler cycle estimates are not timings.
+L4:
+        cmp (8)        (ge)f0.0   null          r7                0x00000090      {I@2}
+(f0.0)  break (8)                             jip:L5              uip:L5
+        shl (8)                   r54:d         r7:d              0x00000002      {$11.src}
+        shl (8)                   r63:d         r8:d              0x00000004      {I@4}
+        shr (8)                   r125          r8                0x00000001      {Compacted}
+        and (8)                   r127          r8                0xfffffffc      {$12.src}
+        add (8)                   r7:d          r7:d              16:d            {Compacted}
+        add (8)                   r8:d          r8:d              16:d            {Compacted}
+        add (8)                   r55:d         r54:d             1:d             {Compacted,I@6}
+        and (8)                   r74           r54               0x00000003      {Compacted}
+        and (8)                   r76           r54               0xffffffc0
+        and (8)                   r77           r54               0x0000003f      {Compacted}
+        add (8)                   r91:d         r54:d             2:d             {Compacted}
+        add (8)                   r108:d        r54:d             3:d             {Compacted}
+        send.ugm (8)              r64     r63    null:0  0x02000000  0x62403500   {$13}  // wr:1+0, rd:4; load.ugm.d32x4.a32.bti[2]
+        shl (8)                   r126:d        r125:d            0x00000004      {I@7}
+(W)     sync.nop (1)                            null                              {Compacted,I@7}
+        send.ugm (8)              r1      r127   null:0  0x03000000  0x62100500   {$12}  // wr:1+0, rd:1; load.ugm.d32.a32.bti[3]
+        and (8)                   r56           r55               0x0000003f      {Compacted,I@7}
+        and (8)                   r58           r55               0xffffffc0
+        shl (8)                   r75:d         r74:d             0x00000004      {I@7}
+        shr (8)                   r78           r77               0x00000002      {Compacted,I@7}
+        and (8)                   r92           r91               0x0000003f      {Compacted,I@7}
+        and (8)                   r94           r91               0xffffffc0
+        and (8)                   r109          r108              0x0000003f      {Compacted,I@7}
+        and (8)                   r111          r108              0xffffffc0
+        shr (8)                   r57           r56               0x00000002      {Compacted,I@7}
+        add3 (8)                  r79:d         r76:d             r75:d             r78:d {I@6}
+        shr (8)                   r93           r92               0x00000002      {Compacted,I@6}
+        shr (8)                   r110          r109              0x00000002      {Compacted,I@5}
+        add (8)                   r59:d         r58:d             r57:d           {Compacted,I@4}
+(W)     sync.nop (1)                            null                              {Compacted,$14.src}
+        shl (8)                   r80:d         r79:d             0x00000004      {I@4}
+        add (8)                   r95:d         r94:d             r93:d           {Compacted,I@4}
+        add (8)                   r112:d        r111:d            r110:d          {Compacted,I@4}
+        shl (8)                   r60:d         r59:d             0x00000004      {I@4}
+        shl (8)                   r96:d         r95:d             0x00000004      {I@3}
+        shl (8)                   r113:d        r112:d            0x00000004      {I@3}
+(W)     sync.nop (1)                            null                              {Compacted,$15.src}
+        add (8)                   r61:d         r60:d             256:d           {Compacted,I@3}
+(W)     sync.nop (1)                            null                              {Compacted,$0.src}
+        add (8)                   r97:d         r96:d             512:d           {Compacted,I@3}
+(W)     sync.nop (1)                            null                              {Compacted,$1.src}
+        add (8)                   r114:d        r113:d            768:d           {Compacted,I@3}
+        mov (8)                   r68:d         r65.3<4>:b                        {$13.dst}
+        mov (8)                   r69:d         r65.2<4>:b
+        mov (8)                   r71:d         r65.1<4>:b
+        mov (8)                   r73:f         r65<4>:b
+        mov (8)                   r82:d         r64.3<4>:b
+        mov (8)                   r86:d         r64.2<4>:b
+        mov (8)                   r88:d         r64.1<4>:b
+        mov (8)                   r90:f         r64<4>:b
+        mov (8)                   r99:d         r66.3<4>:b                        {F@7}
+        mov (8)                   r103:d        r66.2<4>:b
+        mov (8)                   r105:d        r66.1<4>:b
+        mov (8)                   r107:f        r66<4>:b
+        mov (8)                   r116:d        r67.3<4>:b                        {F@6}
+        mov (8)                   r120:d        r67.2<4>:b
+        mov (8)                   r122:d        r67.1<4>:b
+        mov (8)                   r124:f        r67<4>:b
+        shr (8)                   r2            r1                r126            {Compacted,$12.dst}
+(W)     sync.nop (1)                            null                              {Compacted,A@3}
+        send.slm (8)              r62     r61    null:0  0x00000000  0x02403500   {$15}  // wr:1+0, rd:4; load.slm.d32x4.a32
+        mov (8)                   acc0:f        r68:d
+        mov (8)                   r70:f         r69:d                             {Compacted}
+        mov (8)                   r72:f         r71:d                             {Compacted}
+        mov (8)                   r85:f         r82:d                             {Compacted,I@7}
+        mov (8)                   r87:f         r86:d                             {Compacted,I@7}
+        mov (8)                   r89:f         r88:d                             {Compacted,I@7}
+        mov (8)                   r102:f        r99:d                             {Compacted,I@7}
+        mov (8)                   r104:f        r103:d                            {Compacted,I@6}
+        mov (8)                   r106:f        r105:d                            {Compacted,I@5}
+        mov (8)                   r119:f        r116:d                            {Compacted,I@4}
+        mov (8)                   r121:f        r120:d                            {Compacted,I@3}
+(W)     sync.nop (1)                            null                              {Compacted,F@7}
+        send.slm (8)              r81     r80    null:0  0x00000000  0x02403500   {$14}  // wr:1+0, rd:4; load.slm.d32x4.a32
+        mov (8)                   r123:f        r122:d                            {Compacted,I@2}
+        mov (8)                   r6:f          r2<2>:hf                          {I@1}
+(W)     sync.nop (1)                            null                              {Compacted,F@7}
+        send.slm (8)              r98     r97    null:0  0x00000000  0x02403500   {$0}  // wr:1+0, rd:4; load.slm.d32x4.a32
+(W)     sync.nop (1)                            null                              {Compacted,F@4}
+        send.slm (8)              r115    r114   null:0  0x00000000  0x02403500   {$1}  // wr:1+0, rd:4; load.slm.d32x4.a32
+        mul (8)                   acc0:f        acc0:f            r65:f           {$15.dst}
+        mac (8)                   acc0:f        r64:f             r70:f           {Compacted}
+        mac (8)                   acc0:f        r63:f             r72:f           {Compacted}
+        mac (8)                   acc0:f        r62:f             r73:f           {Compacted}
+        mac (8)                   acc0:f        r84:f             r85:f           {Compacted,$14.dst}
+        mac (8)                   acc0:f        r83:f             r87:f           {Compacted}
+        mac (8)                   acc0:f        r82:f             r89:f           {Compacted}
+        mac (8)                   acc0:f        r81:f             r90:f           {Compacted}
+        mac (8)                   acc0:f        r101:f            r102:f          {Compacted,$0.dst}
+        mac (8)                   acc0:f        r100:f            r104:f          {Compacted}
+        mac (8)                   acc0:f        r99:f             r106:f          {Compacted}
+        mac (8)                   acc0:f        r98:f             r107:f          {Compacted}
+        mac (8)                   acc0:f        r118:f            r119:f          {Compacted,$1.dst}
+        mac (8)                   acc0:f        r117:f            r121:f          {Compacted}
+        mac (8)                   acc0:f        r116:f            r123:f          {Compacted}
+        mac (8)                   acc0:f        r115:f            r124:f          {Compacted}
+        mad (8)                   r9:f          r9:f              acc0:f            r6:f {F@1}
+
+L5:
