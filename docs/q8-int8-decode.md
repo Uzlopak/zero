@@ -101,6 +101,10 @@ optimizations. No new GPU run or head speedup is claimed by this review.
 
 ## Low-level follow-up: source-matched ISA and bounded trials
 
+These hypotheses have since been tested in the [M1 tuning report](q8-head-m1-tuning.md),
+including actual SWSB scheduling, a Xe-Forge external trial and separate VTune
+collection. None establishes a production gain; the original M1 shader remains.
+
 The revised feedback correctly moves past layout/SLM/argmax features already
 present. Its hypotheses still need per-head evidence. In particular, M1 uses
 FP32 dot/FMA with signed-byte weight conversion, not DP4A. A small live-register

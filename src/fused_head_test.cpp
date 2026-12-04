@@ -12,7 +12,7 @@
 
 namespace zero {
 namespace {
-enum class Pattern { general, saturated_tie, padded_nan, valid_nan, negative_infinity };
+enum class Pattern { general, saturated_tie, padded_nan, valid_nan, negative_infinity, k_edges };
 void check_invalid(VkDeviceContext& ctx, const ModelConfig& cfg) {
   auto input=test_value(kernel_buffer(ctx,4*64*sizeof(float))), data=test_value(kernel_buffer(ctx,64*16));
   auto scales=test_value(kernel_buffer(ctx,16*sizeof(uint32_t)));
@@ -82,6 +82,8 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
   for (size_t i=0;i<x.size();++i)
     x[i]=pattern==Pattern::general || pattern==Pattern::padded_nan || pattern==Pattern::valid_nan
         ? float(int((i*11+i/k*7)%37)-18)/37.f : 1.f;
+  if (pattern==Pattern::k_edges) for (uint32_t j=0;j<k;++j)
+    x[j]=(j%256<4 || j%256>=252)?float(int(j%13)-6)*0.125f:0.f;
   auto input=test_value(kernel_upload<float>(ctx,x));
   auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,m,0u,0u}));
   const ModelMatrix matrix{&payload,type == GgufType::Q8_0 ? &scales : nullptr,k,n,type};
@@ -101,6 +103,13 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
   constexpr float canary=-12345.f;
   uint32_t replay=0;
   for (uint32_t active : {m,m>1?m-1:m,0u,m}) {
+    if (pattern==Pattern::k_edges && replay++!=0) {
+      // Isolate first/last K16 panels and then zero, exercising the odd nine-
+      // iteration K stripe without depending on the shader's address mapping.
+      for (uint32_t j=0;j<k;++j)
+        x[j]=((replay==2 && j<16) || (replay==3 && j>=k-16))?float(int(j%9)-4)*0.25f:0.f;
+      std::ranges::copy(x,input.data<float>());
+    }
     // Reuse the M1 graph with changed and zero FP32 inputs. The uncapped
     // case below exposes low-bit arithmetic differences hidden by saturation.
     if (m==1 && pattern==Pattern::general && replay++!=0) {
@@ -136,7 +145,7 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
         if (pattern==Pattern::saturated_tie && winner!=0)
           test_require(false, "Saturation fixture did not tie after softcap");
       }
-      if (pattern!=Pattern::general && pattern!=Pattern::saturated_tie) continue;
+      if (pattern!=Pattern::general && pattern!=Pattern::saturated_tie && pattern!=Pattern::k_edges) continue;
       std::vector<float> decoded(k);
       for (uint32_t row=0;row<n;++row) {
         test_ok(q8_decode_row(std::span(raw).subspan(size_t(row)*test_value(q8_row_bytes(k)),test_value(q8_row_bytes(k))),decoded));
@@ -189,6 +198,8 @@ bool run_fused_head_tests() {
   check(1,2304,259,251,0.f,Pattern::general);
   check(1,2304,257,129,1.4f,Pattern::padded_nan);
   check(1,2304,137,0,0.f,Pattern::general);
+  check(1,2304,129,129,0.f,Pattern::k_edges);
+  check(1,2304,257,251,1.4f,Pattern::k_edges);
   check(1,2304,13,9,1.4f,Pattern::padded_nan);
   check(1,2304,13,9,1.4f,Pattern::saturated_tie);
   for (uint32_t m : {1u,4u,8u,64u}) {

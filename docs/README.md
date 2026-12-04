@@ -66,6 +66,11 @@ The [logical subgroup 16 Gate/Up comparison](vector-sg16.md) also establishes no
 E2E gain. `ZERO_MOE_DECODE_GATE_SUBGROUP=16` retains the tested opt-in variant;
 the default remains 8. Both NVFP4 and Q8 numerical checks pass without spills.
 
+The [M1 Q8 head tuning measurements](q8-head-m1-tuning.md) test address factoring,
+prefetch/epilogue scheduling, unrolling and two-row SLM reuse, including a native
+Xe-Forge trial. None establishes a production gain; the original head remains
+selected. Concurrent-YouTube timings are excluded explicitly.
+
 Raw captures, binaries, model files and profiler outputs remain ignored.
 Maintained CPU oracles, regression tests, capture/benchmark tools and commands
 reproduce the experiments; the reports retain negative results and stop rules.
