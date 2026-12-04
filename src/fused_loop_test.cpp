@@ -151,8 +151,8 @@ void check_shape(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, 
       test_ok(baseline.run()); test_ok(candidate.run()); test_ok(production.run());
       for (size_t i = 0; i < count; ++i) {
         if (!std::isfinite(fused.data<float>()[i]) ||
-            std::bit_cast<uint32_t>(fused.data<float>()[i]) != std::bit_cast<uint32_t>(old.data<float>()[i]) ||
-            std::bit_cast<uint32_t>(result.data<float>()[i]) != std::bit_cast<uint32_t>(old.data<float>()[i]))
+            !test_fp32_close(fused.data<float>()[i],old.data<float>()[i]) ||
+            !test_fp32_close(result.data<float>()[i],old.data<float>()[i]))
           test_require(false, "fused loop differs from baseline: M="+std::to_string(m)+
               " H="+std::to_string(h)+" branch="+std::to_string(branch)+" index="+std::to_string(i));
       }
@@ -252,8 +252,7 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
     for (uint32_t b = 0; b < 3; ++b) {
       for (size_t i = 0; i < size_t(m)*h; ++i)
         if (!std::isfinite(result[b]->data<float>()[i]) ||
-            std::bit_cast<uint32_t>(result[b]->data<float>()[i]) !=
-            std::bit_cast<uint32_t>(expected[b]->data<float>()[i]))
+            !test_fp32_close(result[b]->data<float>()[i],expected[b]->data<float>()[i]))
           test_require(false, "QKV fused loop baseline mismatch M="+std::to_string(m)+
               " H="+std::to_string(h)+" branch="+std::to_string(b)+" index="+std::to_string(i));
       test_ok(require_kernel_accuracy("QKV fused loop independent CPU",

@@ -169,7 +169,10 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
         d.registers == 0 || d.registers > 64 || d.spills || d.fills)
       return failure(name + " executable gate failed (SIMD=" +
           std::to_string(d.subgroup_size) + ", registers=" + std::to_string(d.registers) +
-          ", spills=" + std::to_string(d.spills) + ", fills=" + std::to_string(d.fills) + ")", ErrorCode::validation);
+          ", spills=" + std::to_string(d.spills) + ", fills=" + std::to_string(d.fills) +
+          ", shader=" + std::string(shader) + ", M=" + std::to_string(spec.batch_m) +
+          ", hidden=" + std::to_string(spec.hidden) +
+          ", config=" + std::to_string(spec.weight_format) + ")", ErrorCode::validation);
     selected = program.get();
     programs_.push_back(std::move(program));
   }

@@ -50,7 +50,9 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
     test_require(d.registers && d.registers<=64 && d.spills==0 && d.fills==0 && d.slm_bytes==0,
         "dense XMX exceeded register/spill/SLM gates");
     test_require(graph.dispatches.back().shader=="dense_prefill_fallback" &&
-        graph.dispatches.back().subgroup==16,"nonrepresentable input fallback lost SIMD16");
+        graph.dispatches.back().subgroup==16 &&
+        graph.dispatches.back().workgroup==std::array{128u,1u,1u},
+        "nonrepresentable input fallback lost logical subgroup16 mapping");
   } else if (m==1) {
     const auto& d=graph.dispatches.front();
     test_require(d.shader=="dense_proj" && d.subgroup==16 &&
@@ -59,9 +61,15 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
     test_require(d.registers && d.registers<=41u && d.spills==0 && d.fills==0 && d.slm_bytes==0,
         "dense decode exceeded its register/spill/SLM budget: K="+std::to_string(k)+
         " N="+std::to_string(n)+" GRF="+std::to_string(d.registers));
+  } else {
+    const auto& d=graph.dispatches.front();
+    test_require(d.shader=="dense_prefill" && d.subgroup==16 &&
+        d.workgroup==std::array{128u,1u,1u},"scalar dense prefill lost logical subgroup16 mapping");
+    test_require(d.registers && d.registers<=64 && d.spills==0 && d.fills==0,
+        "scalar dense prefill exceeded register/spill gates");
   }
   auto reference=test_value(kernel_buffer(ctx,size_t(m)*n*4));
-  // Frozen four-token SIMD16 arithmetic is the differential reference for wide
+  // Four-token scalar arithmetic is the differential reference for wide
   // graphs. Decode/verification retain their existing production dispatches.
   const char* old_shader=m>=64?"dense_prefill_simd":m>1?"dense_prefill":"dense_proj";
   const uint32_t tile=m>=64?4:m>1?2:1;
@@ -73,7 +81,7 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
     for (size_t i=0;i<x.size();++i)
       x[i]=float(int((i*11+replay*17)%47)-23)*0.0137f*(1.f+float(i%5)*0.017f);
     if (m==1 && replay==4) std::ranges::fill(x,0.f);
-    // Tiny subnormals force the exact SIMD16 fallback; combine one with a
+    // Tiny subnormals force the exact FP32 fallback; combine one with a
     // value outside FP16 range to cover the full FP32 source without rounding.
     if (replay%2) {
       x[k-1]=std::ldexp(1.f,-140);
@@ -90,7 +98,7 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
       test_require(std::isfinite(actual) && std::abs(double(actual)-expected)<=2e-5+2e-5*std::abs(expected),
           "dense prefill independent FP64 oracle mismatch");
       if (m==1 || (replay%2 && t<2)) test_require(std::memcmp(&actual,reference.data<float>()+size_t(t)*n+r,4)==0,
-          "nonrepresentable dense input changed the SIMD16 arithmetic");
+          "nonrepresentable dense input changed the SIMD8 arithmetic");
       else test_require(std::abs(actual-reference.data<float>()[size_t(t)*n+r])<=2e-5,
           "dense XMX differs from the original projection");
     }

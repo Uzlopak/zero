@@ -20,11 +20,11 @@ Use [task.md](task.md) for milestone details only when the user has declared a m
 - Keep the CPU reference independent of the GPU implementation. Share the production C++ modules, dispatch recording, queue submission, and mapped readback between the test and benchmark executables.
 - Document these four contracts in brief comments at the points of use. Omit comments that restate individual statements.
   1. At the Q4_K decoder, explain block offsets, packed scale/min bits, nibble selection, and index units. At FP16 SLM packing, explain `channel / 2` as the word index and `channel & 1` as the half selector.
-  2. At packed SLM loads, record the physical SIMD8 lane-to-word mapping and the stride that keeps accesses contiguous across banks.
+  2. At packed SLM loads, record the logical subgroup lane-to-word mapping, its relationship to the hardware execution width, and the stride that keeps accesses contiguous across banks.
   3. At the SwiGLU handoff, name the SSBO and barrier state. Explain how workgroup synchronization orders producer writes before device-scope publication and propagates the acquire to consumer lanes. Record the uniform abort condition.
   4. Use the macros from `src/specialization_ids.hpp` for both the GLSL declarations and the host specialization entries in `src/vk_pipeline.cpp`. Refer to the shared header at both sites.
 
-- Arc 140T production compute kernels use physical SIMD8. New or modified kernels must request SIMD8; do not copy legacy SIMD16 contracts. If an algorithm needs a wider logical lane mapping, implement it explicitly on SIMD8 and document it at the use site.
+- Distinguish Arc 140T hardware execution width from Vulkan logical subgroup size. Logical subgroup 16 is supported and may improve performance; do not force subgroup 8 globally. Select the subgroup size per kernel and mode, keep host requests consistent with shader lane mappings, and validate correctness, register usage, and zero spills/fills. Retain subgroup 8 where needed to control register pressure; use comparable benchmark evidence for performance claims.
 
 ## Build and tests
 

@@ -25,6 +25,9 @@ Buffer guarded(VkDeviceContext& ctx, size_t count, uint32_t seed) {
 void exact(const Buffer& a, const Buffer& b, size_t count, const char* what) {
   if (std::memcmp(a.mapped(),b.mapped(),count*sizeof(float))) test_require(false, what);
 }
+void close_mix(const Buffer& a, const Buffer& b, size_t count, const char* what) {
+  for (size_t i=0;i<count;++i) test_require(test_fp32_close(a.data<float>()[i],b.data<float>()[i]),what);
+}
 // Independent FP64 boundary reference: scalar chronological convolution,
 // scalar L2/query sums and source-ordered depth mixing, without SIMD emulation.
 std::array<Values,2> boundary_reference(uint32_t h, uint32_t taps, uint32_t frames, uint32_t past,
@@ -121,9 +124,11 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t 
       (*test_value(production.recorded_graph())).dispatches.front().grid != std::array{rank,1u,1u})
     test_require(false, "boundary/FFN loop down must retain one rank-row grid");
   const auto& d = candidate.measurements().front().diagnostics;
-  if (!d.register_spill_stats || d.subgroup_size != 16 || !d.registers || d.registers > 56 ||
+  test_require((*test_value(production.recorded_graph())).dispatches.front().workgroup==std::array{8u,1u,1u},
+      "boundary loop must keep one subgroup8 per workgroup");
+  if (!d.register_spill_stats || d.subgroup_size != 8 || !d.registers || d.registers > 56 ||
       d.spills || d.fills || !d.workgroup_memory_stats || d.slm_bytes > 64)
-    test_require(false, "boundary loop exceeds SIMD16/56-GRF/zero-spill/tiny-SLM budget");
+    test_require(false, "boundary loop exceeds SIMD8/56-GRF/zero-spill/tiny-SLM budget");
   Values cpu_mixed(expected.data<float>(),expected.data<float>()+h);
   Values cpu_residual(oldresidual.data<float>(),oldresidual.data<float>()+h);
   const std::array steps{std::array{0u,0u},std::array{0u,1u},std::array{1u,0u},std::array{frames-1,1u},
@@ -139,13 +144,15 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t 
     if (active) std::copy_n(projected.data<float>(),h,cpu_state.data()+(past%frames)*h);
     for (const auto* b : {&actual_rank,&expected_rank,&prank}) std::fill_n(b->data<float>(),rank+guards,sentinel);
     test_ok(old.run()); test_ok(candidate.run()); test_ok(production.run()); // Only with the orchestrator's GPU lease.
-    exact(actual,expected,h+guards,"boundary loop mixed/guard differs from old boundary");
+    close_mix(actual,expected,h,"boundary loop mixed differs from old boundary");
+    for (size_t i=h;i<h+guards;++i)
+      test_require(actual.data<float>()[i]==expected.data<float>()[i],"boundary loop wrote guard");
     exact(residual,oldresidual,h+guards,"boundary loop residual/guard differs from old boundary");
     test_ok(require_kernel_accuracy("boundary loop old-rank FP64",
         test_value(kernel_max_error({expected_rank.data<float>(),rank},cpu_rank)),2e-5f));
     exact(state,oldstate,state.size()/4,"boundary loop full history/guard differs");
     exact(*result[0],oldresidual,h,"production boundary residual differs");
-    exact(*result[1],expected,h,"production boundary mix differs");
+    close_mix(*result[1],expected,h,"production boundary mix differs");
     test_ok(require_kernel_accuracy("production boundary rank FP64",
         test_value(kernel_max_error({prank.data<float>(),rank},cpu_rank)),2e-5f));
     exact(pstate,oldstate,pstate.size()/4,"production boundary history differs");

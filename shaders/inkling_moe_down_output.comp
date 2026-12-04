@@ -4,11 +4,12 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #include "specialization_ids.hpp"
+#define INKLING_MOE_NATIVE8
 #define INKLING_MOE_PROJECTION
 #include "inkling_moe.glsl"
 #include "nvfp4_down_values.glsl"
 
-layout(local_size_x=128) in;
+layout(local_size_x=64) in;
 // The host uses the same SpecIds from src/specialization_ids.hpp. This M=1
 // output owner encodes tap count/ring frames in the unused expert-count field.
 layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
@@ -33,13 +34,14 @@ shared uvec4 weight_tile[CACHED?QUADS_PER_TILE:1u];
 float cached_row(uint slot) {
     uint expert=routes[slot].expert;
     uint tile=expert*(HIDDEN/8u)+gl_WorkGroupID.x;
-    for (uint i=gl_LocalInvocationIndex;i<QUADS_PER_TILE;i+=128u)
+    for (uint i=gl_LocalInvocationIndex;i<QUADS_PER_TILE;i+=gl_WorkGroupSize.x)
         weight_tile[i]=weight_quads[tile*QUADS_PER_TILE+i];
     barrier();
     uint col=gl_SubgroupID, lane=gl_SubgroupInvocationID;
     float partial=0.0;
-    // Preserve inkling_moe_down's contiguous SIMD16 panel mapping and FMA
-    // sequence. A column's routing-order partials stay in its owning lane.
+    // SIMD8 lanes start at panels 0..7 and advance one K64 block per step.
+    // Lane pair 2*n/2*n+1 shares block+2+4*n+col/2, selecting opposite halves.
+    // A column's routing-order expert partials stay in its owning lane.
     [[dont_unroll]] for (uint panel=lane;panel<INTERMEDIATE/8u;panel+=MOE_LANES) {
         uint quad=moe_input_quad(panel);
         vec4 front=handoff[slot*(INTERMEDIATE/4u)+quad];

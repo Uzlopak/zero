@@ -11,15 +11,15 @@ const uint RMS_GROUPS = 8u;
 #endif
 shared float source_partials[SOURCES][RMS_GROUPS];
 
-// The first 128 lanes retain the strided RMS chains. Distinct per-source
+// The first RMS_GROUPS subgroups own the strided RMS chains. Distinct per-source
 // slots remove the per-source barriers: publish once after every partial is
 // written, then let one subgroup finish each source and its query projection.
 void source_rms_prepare() {
-    // Only the first 128 invocations own the logical reduction lanes. Wider
+    // Only the first RMS_GROUPS subgroups own reduction lanes. Wider
     // workgroups keep that tree; their other subgroups just join the barrier.
     if (gl_SubgroupID < RMS_GROUPS) [[dont_unroll]] for (uint s = 0u; s < SOURCE_COUNT; ++s) {
         float squares = 0.0;
-        [[dont_unroll]] for (uint i = gl_LocalInvocationIndex; i < WIDTH; i += 128u) {
+        [[dont_unroll]] for (uint i = gl_LocalInvocationIndex; i < WIDTH; i += RMS_GROUPS*gl_SubgroupSize) {
             float v = source(s,i);
             squares = fma(v,v,squares);
         }

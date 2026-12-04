@@ -18,7 +18,7 @@ void check(const Buffer& a, const Buffer& b, size_t n, bool exact = false) {
   for (size_t i = 0; i < n; ++i) {
     const float x = a.data<float>()[i], y = b.data<float>()[i];
     if (!std::isfinite(x) || !std::isfinite(y) ||
-        (exact ? std::bit_cast<uint32_t>(x)!=std::bit_cast<uint32_t>(y) : std::abs(x-y) > 3e-6f))
+        (exact ? !test_fp32_close(x,y) : std::abs(x-y) > 3e-6f))
       test_require(false, "fused QKV mismatch at " + std::to_string(i));
   }
 }

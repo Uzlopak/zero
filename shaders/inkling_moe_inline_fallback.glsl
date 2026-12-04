@@ -1,6 +1,5 @@
 // Rare nonrepresentable FP32 rows stay in their canonical expert job. Each
-// SIMD8 lane carries two logical SIMD16 K8 accumulators. ANV reduces each
-// contiguous half first, then adds the half sums; retain that FP32 order.
+// SIMD8 lane streams panels lane+8*j, with one native reduction per projection.
 // The common XMX path never enters this loop or needs a fallback launch/list.
 #include "q8_dequant.glsl"
 
@@ -73,11 +72,8 @@ void direct_rows(uint tile, uint job, uint base, uint count, uint expert, uint r
             const uint projection=0u;
             {
 #endif
-            vec2 partial=vec2(0.0);
-            [[dont_unroll]] for (uint panel=gl_SubgroupInvocationID;panel<K/8u;panel+=16u) {
-            [[unroll]] for (uint half_lane=0u;half_lane<2u;++half_lane) {
-                uint p=panel+half_lane*8u;
-                if (p>=K/8u) continue;
+            float partial=0.0;
+            [[dont_unroll]] for (uint p=gl_SubgroupInvocationID;p<K/8u;p+=8u) {
 #ifdef INKLING_MOE_Q8
                 uint quad=2u*p, distance=1u;
 #else
@@ -91,11 +87,9 @@ void direct_rows(uint tile, uint job, uint base, uint count, uint expert, uint r
                 vec4 front=direct_handoff(quad), back=direct_handoff(quad+distance);
 #endif
                 vec2 a=direct_panel(tile,c+projection*4u,p,front,back);
-                partial[half_lane]=fma(a.x,a.y,partial[half_lane]);
+                partial=fma(a.x,a.y,partial);
             }
-            }
-            vec2 reduced=subgroupAdd(partial);
-            sum[projection]=reduced.x+reduced.y;
+            sum[projection]=subgroupAdd(partial);
             }
             if (gl_SubgroupInvocationID!=0u) continue;
             uint row=r_tile*ROWS_PER_SUBGROUP+c;

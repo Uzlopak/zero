@@ -160,8 +160,9 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t width, uint32_t s
     const Buffer& oldmix = weighted ? expected : mixed;
     if (std::memcmp(actual_residual.mapped(),current.mapped(),active_bytes))
       test_require(false, label+" residual differs from old convolution/residual");
-    if (std::memcmp(actual.mapped(),oldmix.mapped(),active_bytes))
-      test_require(false, label+" depth differs from old chain");
+    for (size_t i=0;i<active_bytes/sizeof(float);++i)
+      test_require(test_fp32_close(actual.data<float>()[i],oldmix.data<float>()[i]),
+          label+" depth differs from old chain");
     if (std::memcmp(state.mapped(),oldstate.mapped(),state.size()) ||
         std::memcmp(state.mapped(),cpu_ring.data(),state.size()))
       test_require(false, label+" full ring differs after wrap/rewind");

@@ -16,7 +16,11 @@ bool run_vk_subgroup_tests() {
   test_require(kernel_subgroup_size("fused_attention_proj",INKLING_ATTENTION_SIMD8)==8,
       "ported prefill projection must request SIMD8");
   test_require(kernel_subgroup_size("fused_attention_proj",0)==16 &&
-      kernel_subgroup_size("fused_attention_proj")==16,"legacy projection width changed");
+      kernel_subgroup_size("fused_attention_proj")==16,"decode projection must retain logical subgroup16");
+  for (auto module : {"dense_proj", "fused_depth", "fused_depth_pair", "fused_depth_prefill", "fused_depth_pair_prefill"})
+    test_require(kernel_subgroup_size(module)==16,"low-register kernels must retain logical subgroup16");
+  for (auto module : {"dense_prefill", "dense_prefill_simd", "dense_prefill_fallback"})
+    test_require(kernel_subgroup_size(module)==16,"scalar dense prefill must retain logical subgroup16");
   for (auto module : {"fused_attention_boundary","fused_attention_boundary_prefill","fused_qkv_post",
                       "embedding_norm","inkling_sample"})
     test_require(kernel_subgroup_size(module)==8,std::string(module)+" must use physical SIMD8");
@@ -35,6 +39,11 @@ bool run_vk_subgroup_tests() {
     test_require(kernel_subgroup_size(module)==8,"virtual SIMD16 decode must use physical SIMD8");
   test_require(kernel_subgroup_size("loop_down_qkv_grouped")==8,
       "grouped QKV diagnostic must use physical SIMD8");
+  test_require(kernel_subgroup_size("fused_gqa_decode")==8,
+      "fused decode GQA must request physical SIMD8");
+  for (auto module : {"fused_loop_norm", "inkling_moe_down_output", "mtp_attention",
+                      "boundary_loop_down", "depth_loop_down"})
+    test_require(kernel_subgroup_size(module)==8,"Mesa regression kernels require physical SIMD8");
   for (auto module : {"loop_down", "loop_down_grouped", "loop_down_qkv"})
     test_require(kernel_subgroup_size(module)==8,"loop down path must use physical SIMD8");
   for (auto module : {"moe_gate_up","moe_down","moe_route","moe_route_finalize",

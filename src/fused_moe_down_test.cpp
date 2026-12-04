@@ -15,6 +15,13 @@
 namespace zero {
 namespace {
 constexpr float canary=-713.25f;
+bool same_values(const void* a,const void* b,size_t bytes) {
+  const auto* actual=static_cast<const float*>(a);
+  const auto* expected=static_cast<const float*>(b);
+  for (size_t i=0;i<bytes/sizeof(float);++i)
+    if (expected[i]==canary ? actual[i]!=canary : !test_fp32_close(actual[i],expected[i])) return false;
+  return true;
+}
 void check_production_decode(VkDeviceContext& ctx,uint32_t frames,bool q8=false) {
   constexpr uint32_t h=2304,k=1152,experts=8,top=8,taps=4,guards=16;
   const ModelMoeSpec spec{h,k,experts,top,4.f,25.f,1.f};
@@ -84,8 +91,8 @@ void check_production_decode(VkDeviceContext& ctx,uint32_t frames,bool q8=false)
     for(uint32_t j=0;j<h;++j)input.data<float>()[j]=float(int((j*19+replay*23)%61)-30)*0.0125f;
     for(auto* o:{&out,&expected})std::fill_n(o->data<float>(),h+guards,canary);
     test_ok(reference.run());test_ok(production.run());
-    test_require(!std::memcmp(out.mapped(),expected.mapped(),out.size()) &&
-        !std::memcmp(state.mapped(),old_state.mapped(),state.size()),
+    test_require(same_values(out.mapped(),expected.mapped(),out.size()) &&
+        same_values(state.mapped(),old_state.mapped(),state.size()),
         "production expert-parallel Down changed output, ring, replay or guard bits");
   }
   // The standalone projection publishes the same ordered sum saved by the
@@ -97,7 +104,7 @@ void check_production_decode(VkDeviceContext& ctx,uint32_t frames,bool q8=false)
       "standalone top-eight Down did not use the local reduction");
   test_ok(bare.run());
   const auto last_frame=step.data<uint32_t>()[0]%frames;
-  test_require(!std::memcmp(out.mapped(),old_state.data<float>()+size_t(last_frame)*h,h*sizeof(float)),
+  test_require(same_values(out.mapped(),old_state.data<float>()+size_t(last_frame)*h,h*sizeof(float)),
       "standalone Down changed the routed sum");
 
   auto draft_spec=spec;
@@ -219,12 +226,12 @@ uint32_t check(VkDeviceContext& ctx, uint32_t h, uint32_t k, uint32_t top,
     if (virtual_batch) {
       std::fill_n(virtual_out.data<float>(),h+guards,canary);
       test_ok(virtual_batch->run());
-      test_require(!std::memcmp(virtual_out.mapped(),expected.mapped(),expected.size()) &&
-                   !std::memcmp(virtual_state.mapped(),old_state.mapped(),old_state.size()),
+      test_require(same_values(virtual_out.mapped(),expected.mapped(),expected.size()) &&
+                   same_values(virtual_state.mapped(),old_state.mapped(),old_state.size()),
                    "physical SIMD8 changed virtual SIMD16 Down output/ring bits");
     }
-    if (std::memcmp(out.mapped(),expected.mapped(),out.size()) ||
-        std::memcmp(state.mapped(),old_state.mapped(),state.size()))
+    if (!same_values(out.mapped(),expected.mapped(),out.size()) ||
+        !same_values(state.mapped(),old_state.mapped(),state.size()))
       test_require(false, "Down owner changed old output/state bits H="+std::to_string(h)+
           " K="+std::to_string(k)+" packed="+std::to_string(packed)+" q8="+std::to_string(q8));
     std::vector<float> reference=cpu;

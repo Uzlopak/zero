@@ -116,9 +116,11 @@ uint32_t check_case(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t 
     for (size_t i=0;i<size_t(rows)*n;++i) {
       const float actual=head.logits->data<float>()[i], expected=old_logits.data<float>()[i];
       if (!(std::isnan(actual)&&std::isnan(expected)) &&
-          (type == GgufType::Q8_0 ? std::bit_cast<uint32_t>(actual)!=std::bit_cast<uint32_t>(expected)
-                                 : !(actual==expected || std::abs(actual-expected)<=2e-5f)))
+          !test_fp32_close(actual,expected)) {
+        std::cerr << "head type=" << uint32_t(type) << " cap=" << cap
+                  << " actual=" << actual << " expected=" << expected << '\n';
         test_require(false, "Fused head changed old logit bits M="+std::to_string(m)+" at "+std::to_string(i));
+      }
     }
     for (size_t i=size_t(rows)*n;i<size_t(m)*n;++i)
       if (head.logits->data<float>()[i]!=canary) test_require(false, "Head wrote inactive row");

@@ -14,7 +14,8 @@ int main() {
       {"lm_head_q8_decode", {1,2304,201024,1,INKLING_Q8_HEAD_EPILOGUE,true,16}, 25,10500},
       {"fused_gqa_decode", {1,128,24,8,1,true,16}, 63,6144},
       {"dense_proj", {1,3072,2304,1,8,true,16}, 41,0},
-      {"fused_attention_proj", {1,2304,3072,1024,293128,true,16}, 43,4},
+      // Mesa 26.3 uses 46 GRFs for logical subgroup16; retain a bounded no-spill budget.
+      {"fused_attention_proj", {1,2304,3072,1024,293128,true,16}, 48,4},
       {"fused_attention_proj_decode", {1,2304,3072,1024,0,true,16}, 24,0},
       {"fused_attention_boundary", {1,2304,4,5,3,true,16}, 24,46560},
       {"loop_gate_decode", {1,2304,64,4,0,true,16}, 28,64},

@@ -5,7 +5,7 @@
 #extension GL_KHR_shader_subgroup_arithmetic : require
 // Same five specialization IDs as the host entries in src/vk_pipeline.cpp.
 #include "specialization_ids.hpp"
-layout(local_size_x = 16) in;
+layout(local_size_x = 8) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS = 4u;

@@ -49,7 +49,7 @@ void project_dense(uint role,uint type,uint group,uint token) {
     uint row=group*8u+gl_SubgroupID;
     if (row>=matrix_rows(role) || token>=min(M,step.y)) return;
     float sum=0.0;
-    for (uint c=gl_SubgroupInvocationID;c<K/4u;c+=8u)
+    [[dont_unroll]] for (uint c=gl_SubgroupInvocationID;c<K/4u;c+=8u)
         sum+=dot(activation(role,token*(K/4u)+c),float_quad(role,type,(weight_row_base(role)+row)*(K/4u)+c));
     sum=subgroupAdd(sum);
     if (gl_SubgroupInvocationID==0u) store_value(role,token,row,sum);

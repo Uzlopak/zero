@@ -28,12 +28,14 @@ layout(std430,binding=11) readonly buffer Parameters {
     uint past, capacity, window, relative_width, relative_extent, chunk_stride;
 };
 layout(std430,binding=12) readonly buffer Gate { float gates[]; };
-const uint SIMD = 16u, VIRTUAL_SIZE = 128u, SUBGROUPS = VIRTUAL_SIZE/SIMD;
+// Native SIMD8: sixteen subgroups cover a chunk's 128 channels directly.
+// Dot products and softmax use eight-lane reductions and eight-element strides.
+const uint SIMD = 8u, SUBGROUPS = INKLING_GQA_HEAD_WIDTH/SIMD;
 const uint GROUPS = 8u, CHUNK = INKLING_GQA_CHUNK;
 const uint GROUP_HEADS = INKLING_GQA_GROUP_HEADS, HEAD_VECTORS = INKLING_GQA_HEAD_WIDTH/4u;
 const uint STRIDE = INKLING_GQA_PARTIAL_STRIDE;
-// Keep each three-head tuple contiguous. SIMD16 value lanes consume the same
-// tuple; softmax lanes stride by three words across distances in shared memory.
+// Physical lane l loads word 3*i+h for head h; softmax lanes stride three
+// words across distances. Value lanes broadcast each contiguous head tuple.
 shared float coeff[GROUPS][CHUNK][GROUP_HEADS];
 uint row_at(uint distance, uint next_slot) {
     if (distance == 0u) return 0u;
@@ -44,34 +46,37 @@ uint key_count() {
     uint count = min(step_past+1u,capacity);
     return window != 0u ? min(count,window) : count;
 }
+vec3 lane_score(uint distance, uint lane) {
+    uint kv = gl_WorkGroupID.x, query = kv*GROUP_HEADS;
+    uint next_slot = step_past%max(capacity,1u);
+    uint base = (row_at(distance,next_slot)*KV_HEADS+kv)*HEAD_VECTORS+lane;
+    vec3 score = vec3(0.0);
+    [[dont_unroll]] for (uint d = 0u; d < HEAD_VECTORS; d += SIMD) {
+        vec4 key = distance > 0u ? ck4[base+d] : k4[base+d];
+        [[unroll]] for (uint h = 0u; h < GROUP_HEADS; ++h)
+            score[h] += dot(key,q4[(query+h)*HEAD_VECTORS+lane+d]);
+    }
+    score *= inversesqrt(float(INKLING_GQA_HEAD_WIDTH));
+    if (distance < relative_extent) {
+        uint pos = distance*relative_width;
+        for (uint k = lane; k < relative_width; k += SIMD) {
+            uint r = query*relative_width+k;
+            float b = relative_bias[pos+k];
+            score = fma(vec3(relative[r],relative[r+relative_width],relative[r+2u*relative_width]),vec3(b),score);
+        }
+    }
+    return score;
+}
 void chunk_scores(uint chunk) {
     const uint group = gl_SubgroupID/SUBGROUPS;
     const uint subgroup = gl_SubgroupID%SUBGROUPS, lane = gl_SubgroupInvocationID;
     const uint kv = gl_WorkGroupID.x, query = kv*GROUP_HEADS;
     uint count = key_count(), from = chunk*CHUNK;
     uint count_here = min(CHUNK,count-min(count,from));
-    uint next_slot = step_past%max(capacity,1u);
-        // Eight virtual old 128-invocation groups retain their SIMD16 mapping,
-        // dot order and distance stripes; inactive virtual groups still synchronize.
+        // Inactive logical groups still reach every workgroup barrier.
         [[dont_unroll]] for (uint i = subgroup; i < count_here; i += SUBGROUPS) {
             uint distance = from+i;
-            uint base = (row_at(distance,next_slot)*KV_HEADS+kv)*HEAD_VECTORS+lane;
-            vec3 score = vec3(0.0);
-            [[unroll]] for (uint d = 0u; d < HEAD_VECTORS; d += SIMD) {
-                vec4 key = distance > 0u ? ck4[base+d] : k4[base+d];
-                [[unroll]] for (uint h = 0u; h < GROUP_HEADS; ++h)
-                    score[h] += dot(key,q4[(query+h)*HEAD_VECTORS+lane+d]);
-            }
-            score *= inversesqrt(float(INKLING_GQA_HEAD_WIDTH));
-            if (distance < relative_extent) {
-                uint pos = distance*relative_width;
-                for (uint k = lane; k < relative_width; k += SIMD) {
-                    uint r = query*relative_width+k;
-                    float b = relative_bias[pos+k];
-                    score = fma(vec3(relative[r],relative[r+relative_width],relative[r+2u*relative_width]),vec3(b),score);
-                }
-            }
-            score = subgroupAdd(score);
+            vec3 score = subgroupAdd(lane_score(distance,lane));
             if (lane == 0u) {
                 [[unroll]] for (uint h = 0u; h < GROUP_HEADS; ++h) coeff[group][i][h] = score[h];
             }
@@ -112,16 +117,16 @@ void chunk_values(uint chunk) {
     uint next_slot = step_past%max(capacity,1u), tid = subgroup*SIMD+lane;
         float ax = 0.0, ay = 0.0, az = 0.0;
         uint i = 0u;
-        // Prefetch eight distances, then retain each head's original FMA order.
+        // Prefetch two distances to bound the live operand set on Mesa 26.3.
         // Positive j always selects cached values; only distance zero is current.
-        [[dont_unroll]] for (; i+7u < count_here; i += 8u) {
-            float rows[8];
-            [[unroll]] for (uint j = 0u; j < 8u; ++j) {
+        [[dont_unroll]] for (; i+1u < count_here; i += 2u) {
+            float rows[2];
+            [[unroll]] for (uint j = 0u; j < 2u; ++j) {
                 uint distance = from+i+j;
                 uint index = (row_at(distance,next_slot)*KV_HEADS+kv)*WIDTH+tid;
                 rows[j] = j != 0u || distance != 0u ? cached_values[index] : values[index];
             }
-            [[unroll]] for (uint j = 0u; j < 8u; ++j) {
+            [[unroll]] for (uint j = 0u; j < 2u; ++j) {
                 ax = fma(coeff[group][i+j][0],rows[j],ax);
                 ay = fma(coeff[group][i+j][1],rows[j],ay);
                 az = fma(coeff[group][i+j][2],rows[j],az);

@@ -75,7 +75,7 @@ void main() {
     float sum[TOKENS];
     [[unroll]] for (uint t = 0u; t < TOKENS; ++t) sum[t] = 0.0;
     const uint panels = K / 16u;
-    // Each SIMD16 lane loads one adjacent 16-byte panel and reuses its decoded
+    // Each logical subgroup16 lane loads one adjacent 16-byte panel and reuses its decoded
     // coefficients across prompt rows. Each row keeps the decode dot order.
     [[dont_unroll]] for (uint panel = lane; panel < panels; panel += 16u) {
         uint index = (offset + row) * panels + panel;

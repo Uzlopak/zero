@@ -127,8 +127,13 @@ target_link_libraries(zero_core PUBLIC Vulkan::Vulkan PRIVATE simdjson Threads::
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 if(GLSLC)
   foreach(shader IN ITEMS attention_input_pack fused_attention_proj_xmx dense_input_pack dense_prefill_xmx)
+    set(shader_optimization)
+    # SPIR-V optimization keeps the full 16-token attention tile within 64 GRFs.
+    if(shader STREQUAL "fused_attention_proj_xmx")
+      set(shader_optimization -O)
+    endif()
     add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
-      COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      COMMAND ${GLSLC} --target-env=vulkan1.3 ${shader_optimization} -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}.comp -o ${CMAKE_CURRENT_BINARY_DIR}/${shader}.spv
       DEPENDS shaders/${shader}.comp shaders/attention_xmx_io.glsl shaders/attention_xmx_tiles.glsl
         shaders/inkling_fp16_parts.glsl shaders/q8_dequant.glsl src/specialization_ids.hpp)
@@ -392,6 +397,9 @@ if(GLSLC)
       endif()
       if(q8_projection STREQUAL "gate")
         list(APPEND q8_defines -DXMX_GATE)
+      endif()
+      if(q8_rows EQUAL 8 AND q8_projection STREQUAL "down")
+        list(APPEND q8_defines -O)
       endif()
       set(q8_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_prefill${q8_rows}_${q8_projection}_q8_pack.spv)
       add_custom_command(OUTPUT ${q8_output}

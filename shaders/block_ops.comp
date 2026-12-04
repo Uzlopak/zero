@@ -1,5 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #include "specialization_ids.hpp"
 
@@ -50,7 +51,7 @@ float row_value(uint row, uint column) {
 
 void normalize(uint row, uint lane) {
     float sum = 0.0;
-    for (uint i = lane; i < WIDTH; i += 128u) {
+    [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) {
         const float v = row_value(row, i);
         sum = fma(v, v, sum);
     }
@@ -67,7 +68,7 @@ void normalize(uint row, uint lane) {
         scale = inversesqrt(total / float(WIDTH) + p[0]);
     }
     const uint output_row = OP == 8u ? gl_WorkGroupID.y * ROWS + row : row;
-    for (uint i = lane; i < WIDTH; i += 128u) {
+    [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) {
         float v = row_value(row, i);
         if (OP == 0u && USE_WEIGHT == 1u) v *= operand[i];
         y[output_row * WIDTH + i] = v * scale;

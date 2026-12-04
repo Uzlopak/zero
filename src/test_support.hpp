@@ -1,10 +1,17 @@
 #pragma once
 #include "status.hpp"
 #include <cstdlib>
+#include <cmath>
 #include <iostream>
 #include <string_view>
 
 namespace zero {
+// Native subgroup reductions may round differently. Inactive rows and guards
+// still use exact checks at call sites; live FP32 values use this bounded check.
+inline bool test_fp32_close(float actual, float expected) {
+  return actual == expected || (std::isfinite(actual) && std::isfinite(expected) &&
+      std::abs(actual-expected) <= 2e-6f+1e-5f*std::abs(expected));
+}
 // Assertion failure ends the test process. Expected input errors are inspected
 // through their Result, so production error handling is exercised directly.
 inline void test_require(bool valid, std::string_view message) {

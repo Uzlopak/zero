@@ -6,9 +6,9 @@
 #include <string_view>
 
 namespace zero {
-// Unported reduction trees and fragment mappings retain their SIMD16 ABI.
+// Logical subgroup16 is valid independently of the hardware execution width.
 inline constexpr uint32_t kLegacySubgroupSize = 16;
-// Only explicitly ported shaders/modes use SIMD8. Unknown modules retain 16.
+// Shader lane mappings determine the request: explicit modes use 8, others 16.
 uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation=UINT32_MAX);
 struct ComputeSubgroupSupport {
   uint32_t default_size=0, min_size=0, max_size=0, max_workgroup_subgroups=0;

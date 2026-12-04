@@ -4,6 +4,7 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #include "specialization_ids.hpp"
+#define INKLING_MOE_NATIVE8
 #define INKLING_MOE_PROJECTION
 #include "inkling_moe.glsl"
 
@@ -32,7 +33,6 @@ float direct_row(uint slot,uint row) {
     uint tile=(local_expert*(HIDDEN/8u)+row/8u)*(INTERMEDIATE/64u);
     uint x_base=slot*(INTERMEDIATE/4u), lane=gl_SubgroupInvocationID;
     float partial=0.0;
-    float upper=0.0;
     [[dont_unroll]] for (uint base=0u;base<INTERMEDIATE/8u;base+=MOE_LANES) {
         uint panel=base+lane;
         uint quad=x_base+moe_input_quad(panel);
@@ -40,20 +40,8 @@ float direct_row(uint slot,uint row) {
         vec2 v=PACKED?packed_dot(shard,tile,row&7u,panel,front,back)
                      :moe_dot_panel(shard,weight_row,panel,front,back);
         partial=fma(v.x,v.y,partial);
-        panel+=INKLING_MOE_VIRTUAL16_LANES;
-        if (INTERMEDIATE%128u==0u || panel<INTERMEDIATE/8u) {
-            quad=x_base+moe_input_quad(panel);
-            front=handoff[quad];back=handoff[quad+INPUT_QUAD_DISTANCE];
-            v=PACKED?packed_dot(shard,tile,row&7u,panel,front,back)
-                    :moe_dot_panel(shard,weight_row,panel,front,back);
-            upper=fma(v.x,v.y,upper);
-        }
     }
-    // On the target ISA, SIMD16 adds the two consecutive eight-lane trees.
-    // Keep each virtual lane's K stride at 16; combine only after both trees.
-    precise float low_sum=subgroupAdd(partial);
-    precise float high_sum=subgroupAdd(upper);
-    return low_sum+high_sum;
+    return subgroupAdd(partial);
 }
 void main() {
     // Hidden is a multiple of64, hence every live workgroup owns all8 rows.

@@ -7,14 +7,14 @@
 // Specialization IDs are shared with the host in specialization_ids.hpp.
 #include "specialization_ids.hpp"
 
-layout(local_size_x = 128) in;
+layout(local_size_x = 64) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint H = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint R = 64u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint MESSAGE_SLOT = 1u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint OP = 0u;
 
-const uint LANES = 16u, SUBGROUPS = 8u;
+const uint LANES = 8u, SUBGROUPS = 8u;
 const uint THREADS = LANES * SUBGROUPS;
 
 // The operation selects which tensor each binding holds. The scalar and

@@ -5,7 +5,7 @@
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #include "specialization_ids.hpp"
 
-layout(local_size_x=16) in;
+layout(local_size_x=8) in;
 // Same five IDs as src/specialization_ids.hpp and the host specialization map.
 layout(constant_id=SPEC_ID_BATCH_M) const uint M=1u;
 layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint WIDTH=2304u;

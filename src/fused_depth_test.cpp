@@ -134,7 +134,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t k, GgufType type,
     for (size_t i = 0; i < count; ++i) {
       const uint32_t got = std::bit_cast<uint32_t>(actual.data<float>()[i]);
       const uint32_t expected_bits = std::bit_cast<uint32_t>(old->data<float>()[i]);
-      if (got != expected_bits) {
+      if (!test_fp32_close(actual.data<float>()[i],old->data<float>()[i])) {
         std::ostringstream message;
         message << label << " changed baseline FP32 order at " << i
                 << " active=" << active << std::setprecision(9)

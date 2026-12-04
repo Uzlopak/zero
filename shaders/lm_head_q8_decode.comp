@@ -51,23 +51,15 @@ float accumulate_panel(float sum, uvec4 bits, uint scale_word, uint index, uint 
 }
 
 float project(uint row, uint lane, uint half_index) {
-    // Two physical SIMD8 subgroups keep their original eight K16 panel chains.
-    // Fetch the next weights and scale while the current panel is live. The
-    // final dot is outside the loop so the lookahead stays within this row.
+    // Two physical SIMD8 subgroups own disjoint eight-panel K stripes.
+    // Keep only the current panel live to stay inside the register budget.
     uint panel=lane+half_index*8u;
     uint index=row*(K/16u)+panel;
-    uvec4 bits=weights[index];
-    uint scale_word=scales[index/4u];
     float sum=0.0;
-    [[dont_unroll]] for (;panel+16u<K/16u;panel+=16u) {
-        uvec4 next_bits=weights[index+16u];
-        uint next_scale=scales[(index+16u)/4u];
-        sum=accumulate_panel(sum,bits,scale_word,index,panel);
-        bits=next_bits;
-        scale_word=next_scale;
+    [[dont_unroll]] for (;panel<K/16u;panel+=16u) {
+        sum=accumulate_panel(sum,weights[index],scales[index/4u],index,panel);
         index+=16u;
     }
-    sum=accumulate_panel(sum,bits,scale_word,index,panel);
     return subgroupAdd(sum);
 }
 

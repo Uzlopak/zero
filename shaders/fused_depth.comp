@@ -92,7 +92,7 @@ float rms_scale(float sum, float epsilon) {
     sum = subgroupAdd(sum);
     if (subgroupElect() && gl_SubgroupID < 8u) partial[gl_SubgroupID] = sum;
     barrier();
-    // block_ops.comp: 128 strided FMAs, SIMD16 add, eight sequential partials.
+    // 128 strided FMA chains, logical subgroup16 add, eight sequential partials.
     float total = 0.0;
     for (uint s = 0u; s < 8u; ++s) total += partial[s];
     return inversesqrt(total / float(WIDTH) + epsilon);
@@ -150,7 +150,7 @@ void main() {
     if (token >= M || token >= step.y) return;
     uint lane = gl_LocalInvocationID.x;
     uint query = SELECT ? (FORMAT >> 10u) & 3u : output_query;
-    // All eight subgroups prepare each source's original strided-128 RMS
+    // The first eight subgroups prepare each source's strided-128 RMS
     // partials, then publish them once. Every WG lane must enter prepare.
     if (TYPE == 0u) {
         source_rms_prepare();
@@ -209,7 +209,7 @@ void main() {
     }
     float inv = 1.0;
     if (RMS) {
-        // RMS follows block_ops' strided-128 channel order on the logical lanes.
+        // RMS uses 128 strided channel chains on the logical lanes.
         barrier();
         float squares = 0.0;
         if (lane < 128u) [[dont_unroll]] for (uint i = lane; i < WIDTH; i += 128u) {

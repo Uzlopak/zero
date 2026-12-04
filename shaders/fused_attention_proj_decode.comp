@@ -71,7 +71,7 @@ float quantized(uint role,uint row) {
         uint bits=role<3u?qs[block/2u]:scales[(role==5u?REL_SCALES/4u:0u)+block/2u];
 #endif
         float scale=q8_block_scale(bits,block);
-        [[unroll]] for(uint j=0u;j<2u;++j) {
+        [[dont_unroll]] for(uint j=0u;j<2u;++j) {
             uint x=(p+j)*4u;
             uvec4 w=role<3u?qkv[index+j]:role==3u?gate[index+j]:rel[REL_BYTES/16u+index+j];
             vec4 a=activation(role,x), b=activation(role,x+1u);

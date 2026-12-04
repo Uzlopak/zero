@@ -145,13 +145,22 @@ void check(VkDeviceContext& ctx, bool q8) {
       params.data<float>()[1]=replay ? std::ldexp(1.f,-33) : 25.f;
       input.data<float>()[1]=float(replay+1u)/7.f;
       test_ok(batch.run());
-      for (uint32_t index=0; index<count*intermediate; ++index)
-        test_require(std::bit_cast<uint32_t>(unpack_handoff(fused.data<uint16_t>(),raw_words,index))==
-            std::bit_cast<uint32_t>(original.data<float>()[index]),"packed handoff lost FP32 Gate/Up value");
+      for (uint32_t index=0; index<count*intermediate; ++index) {
+        const float actual=unpack_handoff(fused.data<uint16_t>(),raw_words,index);
+        const float expected=original.data<float>()[index];
+        // Both producers use native SIMD8. Check the packed escape path bit
+        // for bit, including values too small for all three FP16 planes.
+        if (std::bit_cast<uint32_t>(actual)!=std::bit_cast<uint32_t>(expected)) {
+          std::cerr << "handoff q8=" << q8 << " count=" << count << " replay=" << replay
+                    << " index=" << index << " actual=" << actual << " expected=" << expected << '\n';
+          test_require(false,"packed handoff lost FP32 Gate/Up value");
+        }
+      }
       if (replay)
         test_require(state.data<uint32_t>()[capacity]!=0,"tiny Gate values did not trigger Down repair");
-      test_require(std::memcmp(old_down.mapped(),new_down.mapped(),count*h*4)==0,
-          "inline Down fallback changed SIMD16 arithmetic");
+      for (uint32_t index=0;index<count*h;++index)
+        test_require(test_fp32_close(old_down.data<float>()[index],new_down.data<float>()[index]),
+            "inline native SIMD8 Down fallback lost accuracy");
     }
   }
 }

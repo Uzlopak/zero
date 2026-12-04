@@ -1,9 +1,9 @@
 #ifndef ZERO_FUSED_MIX_SUBGROUP_GLSL
 #define ZERO_FUSED_MIX_SUBGROUP_GLSL
-// One SIMD16 workgroup owns a rank row. It recomputes the immutable producer
+// One logical subgroup per workgroup owns a rank row and recomputes its producer
 // locally, retaining the original rank-row grid without a cross-WG spin wait.
-// The embedding/depth RMS tree is exactly eight virtual SIMD16 subgroups,
-// each with a strided-128 FMA chain, then eight sequential partial additions.
+// Subgroup-width stripes retain strided-128 FMA chains, followed by sequential
+// subgroup partial additions; the host request must match the workgroup width.
 // Callers supply WIDTH/SOURCES, mix_source_scalar/quad, mix_query_quad, epsilon.
 shared float mix_inverse[SOURCES], mix_scores[SOURCES], mix_probability[SOURCES];
 vec4 mix_sg_normalized(uint s, uint q, float inv) {
@@ -17,9 +17,9 @@ void mix_sg_prepare() {
     const uint lane=gl_SubgroupInvocationID;
     [[dont_unroll]] for (uint s=0u;s<SOURCES;++s) {
         float total=0.0;
-        [[dont_unroll]] for (uint group=0u;group<8u;++group) {
+        [[dont_unroll]] for (uint group=0u;group<128u/gl_SubgroupSize;++group) {
             float squares=0.0;
-            [[dont_unroll]] for (uint c=group*16u+lane;c<WIDTH;c+=128u) {
+            [[dont_unroll]] for (uint c=group*gl_SubgroupSize+lane;c<WIDTH;c+=128u) {
                 float value=mix_source_scalar(s,c);
                 squares=fma(value,value,squares);
             }
@@ -27,7 +27,7 @@ void mix_sg_prepare() {
         }
         float inv=inversesqrt(total/float(WIDTH)+mix_epsilon());
         float score=0.0;
-        [[dont_unroll]] for (uint q=lane;q<WIDTH/4u;q+=16u) {
+        [[dont_unroll]] for (uint q=lane;q<WIDTH/4u;q+=gl_SubgroupSize) {
             vec4 normalized=mix_sg_normalized(s,q,inv);
             score+=dot(normalized,mix_query_quad(q));
         }

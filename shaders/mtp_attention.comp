@@ -17,7 +17,7 @@ layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint RATIO = 3u;          // quer
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint KV_HEADS = 8u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint CAPACITY = 1032u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint WINDOW = 0u;      // 0: every earlier position
-const uint D = 128u, QUADS = D / 4u, LANES = 16u;
+const uint D = 128u, QUADS = D / 4u, LANES = 8u;
 const uint QUERIES = BLOCK * RATIO;
 const uint KV_QUADS = KV_HEADS * QUADS;
 const float SCALE = 0.08838834764831845;                                 // 128^-0.5
@@ -28,7 +28,7 @@ layout(std430, binding = 2) readonly buffer Values { vec4 values[]; };
 layout(std430, binding = 3) writeonly buffer Output { vec4 result[]; };    // [BLOCK][heads][D]
 layout(std430, binding = 10) readonly buffer Params { uint past; } params;
 
-// One chunk of sixteen keys, indexed [key][quad], and the running softmax.
+// One native eight-key chunk, indexed [key][quad], and the running softmax.
 shared vec4 chunk_keys[LANES * QUADS];
 shared vec4 chunk_values[LANES * QUADS];
 shared vec4 query[QUERIES * QUADS];
@@ -53,15 +53,17 @@ void accumulate(uint j, uint first, uint end) {
     float decay = exp(peak[j] - highest);
     float amount = exp(score - highest);
     float sum = total[j] * decay + subgroupAdd(amount);
-    uint at = j * QUADS + lane * 2u;
-    vec4 low = accumulated[at] * decay, high = accumulated[at + 1u] * decay;
-    [[dont_unroll]] for (uint key = 0u; key < LANES; ++key) {
-        float w = subgroupShuffle(amount, key);
-        low += w * chunk_values[key * QUADS + lane * 2u];
-        high += w * chunk_values[key * QUADS + lane * 2u + 1u];
+    // Native SIMD8 lanes own four quads each. Process one quad at a time to
+    // bound the live value tile while all eight lanes participate in shuffles.
+    [[dont_unroll]] for (uint quad = lane; quad < QUADS; quad += LANES) {
+        uint at = j * QUADS + quad;
+        vec4 value = accumulated[at] * decay;
+        [[dont_unroll]] for (uint key = 0u; key < LANES; ++key) {
+            float w = subgroupShuffle(amount, key);
+            value += w * chunk_values[key * QUADS + quad];
+        }
+        accumulated[at] = value;
     }
-    accumulated[at] = low;
-    accumulated[at + 1u] = high;
     subgroupBarrier();
     if (subgroupElect()) {
         peak[j] = highest;
@@ -98,10 +100,8 @@ void main() {
     }
     barrier();
     [[dont_unroll]] for (uint j = gl_SubgroupID; j < QUERIES; j += gl_NumSubgroups) {
-        uint at = j * QUADS + gl_SubgroupInvocationID * 2u;
         float inverse = 1.0 / total[j];
-        uint base = query_base(j) + gl_SubgroupInvocationID * 2u;
-        result[base] = accumulated[at] * inverse;
-        result[base + 1u] = accumulated[at + 1u] * inverse;
+        for (uint quad = gl_SubgroupInvocationID; quad < QUADS; quad += LANES)
+            result[query_base(j)+quad] = accumulated[j*QUADS+quad] * inverse;
     }
 }

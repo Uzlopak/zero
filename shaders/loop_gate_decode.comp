@@ -65,20 +65,21 @@ void main() {
     }
     // Rebuild the 128 strided square sums, then the eight ordered FP32 partials.
     float sum=0.0;
-    for(uint i=tid;i<H;i+=128u) {
+    [[dont_unroll]] for(uint i=tid;i<H;i+=128u) {
         float value=blend_at(b,i);
         sum=fma(value,value,sum);
     }
     sum=subgroupAdd(sum);
     if(lane==0u) partial[gl_SubgroupID]=sum;
     barrier();
-    float total=0.0;
-    for(uint g=0u;g<8u;++g) {
-        precise float both=partial[g*2u]+partial[g*2u+1u];
-        total+=both;
+    if(tid==0u) {
+        float total=0.0;
+        [[dont_unroll]] for(uint g=0u;g<16u;++g) total+=partial[g];
+        partial[0]=inversesqrt(total/float(H)+epsilon);
     }
-    float inv=inversesqrt(total/float(H)+epsilon);
-    for(uint i=tid;i<H;i+=128u) {
+    barrier();
+    float inv=partial[0];
+    [[dont_unroll]] for(uint i=tid;i<H;i+=128u) {
         precise float weighted=blend_at(b,i)*norm[base+H*R+i];
         store(b,i,weighted*inv);
     }

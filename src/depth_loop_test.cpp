@@ -79,7 +79,7 @@ std::array<Values,2> cpu_control(const Values& x, const Values& message, const V
 void exact(const Buffer& actual, const Buffer& expected, uint32_t count, const std::string& name) {
   for (uint32_t i = 0; i < count; ++i) {
     const float a = actual.data<float>()[i], e = expected.data<float>()[i];
-    if (std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(e)) continue;
+    if (test_fp32_close(a,e)) continue;
     std::ostringstream message;
     message << name << " index=" << i << " actual=" << std::hexfloat << a << " expected=" << e
             << " actual_bits=0x" << std::hex << std::bit_cast<uint32_t>(a)
@@ -159,6 +159,9 @@ uint32_t check(VkDeviceContext& ctx, ModelConfig cfg, uint32_t h, uint32_t r, ui
   if ((*test_value(production.recorded_graph())).dispatches[0].grid != std::array{3*r,1u,1u})
     test_require(false, "depth/loop collapsed rank-row workgroups");
   uint32_t maximum = 0;
+  test_require(production.measurements().front().diagnostics.subgroup_size==8 &&
+      (*test_value(production.recorded_graph())).dispatches.front().workgroup==std::array{8u,1u,1u},
+      "depth loop must use one logical subgroup8 per workgroup");
   for (const auto& measurement : production.measurements()) {
     const auto& d = measurement.diagnostics;
     if (!d.register_spill_stats || d.registers > 56 || d.spills || d.fills)

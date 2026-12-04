@@ -6,8 +6,8 @@
 
 // The five host/shader specialization IDs come from src/specialization_ids.hpp.
 #include "specialization_ids.hpp"
-// A fused gate owns the whole row: keep all 64 SIMD16 subgroups productive
-// during projection without changing the virtual 128-lane RMS below.
+// A fused gate owns the whole row. Native SIMD8 subgroups split projection
+// channels; the first 64 invocations produce eight RMS partials.
 layout(local_size_x = 1024) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint H = 2304u;
@@ -56,8 +56,8 @@ void main() {
         if (R % 4u == 0u) {
             const uint quads = R / 4u;
             // A uniform base removes the rank-64 loop state without keeping
-            // a partially active SIMD16 loop live through both projections.
-            for (uint base = 0u; base < quads; base += 16u) {
+            // a partially active lane loop live through both projections.
+            for (uint base = 0u; base < quads; base += 8u) {
                 const uint q = base + lane;
                 if (q >= quads) continue;
                 uint ri = token * quads + q;
@@ -69,7 +69,7 @@ void main() {
                 sum += vec2(dot(v, gain4[wi]), dot(v, forget4[wi]));
             }
         } else {
-            [[dont_unroll]] for (uint r = lane; r < R; r += 16u) {
+            [[dont_unroll]] for (uint r = lane; r < R; r += 8u) {
                 uint ri = token * R + r;
                 float v;
                 if (branch == 0u) v = rank_input[ri];
@@ -91,19 +91,19 @@ void main() {
                          gates.x * msg[(token * 4u + message_slot) * H + row];
         }
     }
-    // Publish all channel blends before the block_ops strided-128 reduction.
+    // Publish all channel blends before the strided-64 RMS reduction.
     barrier();
     float sum = 0.0;
-    // Preserve the old virtual 128-lane RMS reduction exactly. Extra subgroups
-    // increase gate-projection concurrency but contribute no RMS partials.
-    [[dont_unroll]] for (uint i = tid; tid < 128u && i < H; i += 128u) {
+    // Extra subgroups increase gate-projection concurrency but contribute no
+    // RMS partials. Eight SIMD8 sums keep the existing 32-byte SLM budget.
+    [[dont_unroll]] for (uint i = tid; tid < 64u && i < H; i += 64u) {
         float v = blend[i];
         sum = fma(v, v, sum);
     }
     sum = subgroupAdd(sum);
     if (lane == 0u && gl_SubgroupID < 8u) partial[gl_SubgroupID] = sum;
     barrier();
-    // block_ops adds its eight subgroup partials in this sequential FP32 order.
+    // Finish the eight native subgroup partials in sequential FP32 order.
     float total = 0.0;
     for (uint i = 0u; i < 8u; ++i) total += partial[i];
     float inv = inversesqrt(total / float(H) + p[0]);

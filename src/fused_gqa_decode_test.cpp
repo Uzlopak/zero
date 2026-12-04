@@ -21,6 +21,15 @@ Buffer blank(VkDeviceContext& ctx, size_t count) {
 void exact(const Buffer& a, const Buffer& b, size_t count, const char* what) {
   if (std::memcmp(a.mapped(),b.mapped(),count*sizeof(float))) test_require(false, what);
 }
+void close(const Buffer& a, const Buffer& b, size_t count, const char* what) {
+  // Native SIMD8 changes the sum tree. Guards and unwritten chunks stay exact;
+  // written values must agree within FP32 rounding, independently checked in FP64 below.
+  for (size_t i = 0; i < count; ++i) {
+    const float actual = a.data<float>()[i], expected = b.data<float>()[i];
+    test_require(expected == sentinel ? actual == sentinel :
+        std::isfinite(actual) && std::abs(actual-expected) <= 2e-6f*(1+std::abs(expected)),what);
+  }
+}
 // Scalar FP64 reference uses bounded causal distances and direct ring modulo;
 // it shares neither vec4/subgroup products nor the shader's chunk softmax tree.
 std::vector<float> reference(uint32_t past, uint32_t capacity, uint32_t window, uint32_t heads,
@@ -99,10 +108,13 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
   if (production.measurements().size() != 1 ||
       (*test_value(production.recorded_graph())).dispatches.front().grid != std::array{kv,1u,1u})
     test_require(false, "M1 grouped GQA must record one dispatch per KV-head grid");
+  test_ok(candidate.prepare());
   const auto& diag = candidate.measurements().front().diagnostics;
-  if (!diag.register_spill_stats || diag.subgroup_size != 16 || !diag.registers || diag.registers > 64 ||
+  test_require((*test_value(candidate.recorded_graph())).dispatches.front().workgroup == std::array{1024u,1u,1u},
+      "native SIMD8 GQA must cover each chunk's 128 channels directly");
+  if (!diag.register_spill_stats || diag.subgroup_size != 8 || !diag.registers || diag.registers > 64 ||
       diag.spills || diag.fills || !diag.workgroup_memory_stats || diag.slm_bytes > 32768)
-    test_require(false, "decode GQA exceeds SIMD16/GRF/spill/SLM budget");
+    test_require(false, "decode GQA exceeds SIMD8/GRF/spill/SLM budget");
   std::vector<uint32_t> positions{0,1,62,63,64,126,127,128,191,192,255,256,
       510,511,512,569,570,571,575,576,1022,1023};
   if (capacity > 1024 && window == 0) positions.insert(positions.end(),{1024,2047,2048});
@@ -119,16 +131,17 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
     std::fill_n(scratch.data<float>(),partials+guards,sentinel);
     std::fill_n(fscratch.data<float>(),partials+guards,sentinel);
     test_ok(old.run()); test_ok(candidate.run()); test_ok(production.run()); // Only under an orchestrator GPU lease.
-    exact(actual,expected,n+guards,"decode GQA differs from old merge/gate or wrote output guard");
-    exact(fscratch,scratch,partials+guards,"decode GQA changed chunk partials or scratch guard");
+    close(actual,expected,n+guards,"decode GQA differs from old merge/gate or wrote output guard");
+    close(fscratch,scratch,partials+guards,"decode GQA changed chunk partials or scratch guard");
     exact(fk,ck,ring+guards,"decode GQA changed key ring/guard");
     exact(fv,cv,ring+guards,"decode GQA changed value ring/guard");
-    exact(result,expected,n,"production decode output differs");
+    exact(result,actual,n,"production decode output differs");
     exact(state.keys,ck,ring,"production key ring differs"); exact(state.values,cv,ring,"production value ring differs");
     if (std::memcmp(fk.mapped(),cpu_k.data(),fk.size()) || std::memcmp(fv.mapped(),cpu_v.data(),fv.size()))
       test_require(false, "decode GQA disagrees with CPU cache append");
     test_ok(require_kernel_accuracy("decode GQA independent FP64",test_value(kernel_max_error({actual.data<float>(),n},cpu)),2e-6f));
   }
+  const std::vector<float> inactive_scratch(fscratch.data<float>(),fscratch.data<float>()+partials+guards);
   step.data<uint32_t>()[1] = 0;
   std::fill_n(actual.data<float>(),n+guards,sentinel);
   std::fill_n(result.data<float>(),n,sentinel);
@@ -138,7 +151,8 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
   for (uint32_t i = 0; i < n; ++i)
     if (result.data<float>()[i] != sentinel) test_require(false, "inactive production decode wrote output");
   exact(fk,ck,ring+guards,"inactive decode changed key ring"); exact(fv,cv,ring+guards,"inactive decode changed value ring");
-  exact(fscratch,scratch,partials+guards,"inactive decode changed scratch");
+  test_require(std::memcmp(fscratch.mapped(),inactive_scratch.data(),fscratch.size()) == 0,
+      "inactive decode changed scratch");
   exact(state.keys,ck,ring,"inactive production key ring changed"); exact(state.values,cv,ring,"inactive production value ring changed");
   return diag.registers;
 }
@@ -156,7 +170,7 @@ bool run_fused_gqa_decode_tests() {
   for (uint32_t capacity : {640u,641u})
     registers = std::max(registers,check_case(ctx,capacity,0,8,true));
   registers = std::max(registers,check_case(ctx,4161,0,1,true));
-  std::cout << "PASS fused decode GQA: old chunk/output bits, FP64, chunk edges, rings/rewind, guards; max GRFs="
+  std::cout << "PASS native SIMD8 decode GQA: old chunk/output accuracy, FP64, chunk edges, rings/rewind, guards; max GRFs="
             << registers << '\n';
   return true;
 }

@@ -1,7 +1,11 @@
 #ifndef ZERO_INKLING_MOE_GLSL
 #define ZERO_INKLING_MOE_GLSL
 
+#ifdef INKLING_MOE_NATIVE8
+const uint MOE_LANES = 8u;
+#else
 const uint MOE_LANES = 16u;
+#endif
 
 struct MoeRoute {
     uint expert;
