@@ -1,5 +1,9 @@
 # Inkling-2-Mini strategy after reviewing Basalt
 
+For the later source-to-zero comparison and next experiments, see
+[the follow-up audit](basalt-followup.md). Historical measurements below retain
+their original scope; several proposed DSpark changes have since been implemented.
+
 Inspected on 2026-12-04. Basalt is cloned, with full history and a clean
 checkout, at `/home/aras/workspace/granit`. Origin is
 `https://github.com/jesdga95/basalt.git`; inspected HEAD is
