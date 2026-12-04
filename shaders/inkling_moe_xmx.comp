@@ -34,7 +34,11 @@ const uint K = HIDDEN;
 const uint ROWS_PER_SUBGROUP = 4u;
 #else
 layout(std430, binding = 6) readonly buffer SituHandoff { f16vec2 activations[]; };
+#ifdef INKLING_MOE_WINDOW_FINISH
+layout(std430, binding = 5) nonprivate buffer Partials { float partials[]; };
+#else
 layout(std430, binding = 5) writeonly buffer Partials { float partials[]; };
+#endif
 layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
 layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
 layout(std430, binding = 10) readonly buffer PackingFlags { uint invalid[]; };
@@ -47,6 +51,9 @@ const uint ROWS_PER_SUBGROUP = 8u;
 #define Acc coopmat<float, gl_ScopeSubgroup, 8, 8, gl_MatrixUseAccumulator>
 
 #include "inkling_moe_xmx_nvfp4.glsl"
+#ifdef INKLING_MOE_WINDOW_FINISH
+#include "inkling_moe_window_finish.glsl"
+#endif
 
 vec2 dot_rows(MatB b, uvec2 indices) {
     uint plane = uint(activations.length()) / 3u;
@@ -128,4 +135,10 @@ void main() {
             partials[route * HIDDEN + row] = (sum[i] * down_scale[expert]) * routes[route].weight;
 #endif
     }
+#ifdef INKLING_MOE_WINDOW_FINISH
+    uint completed=0u;
+    for (uint i=0u;i<4u;++i)
+        if (token_rows[i]<count && invalid[slots[i]&0xffffu]==0u) ++completed;
+    window_complete(gl_WorkGroupID.x,completed*8u);
+#endif
 }

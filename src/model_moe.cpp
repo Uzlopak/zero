@@ -110,6 +110,13 @@ Result<ModelMoeScratch> ModelMoeScratch::create(VkDeviceContext& ctx, ModelMoeSp
 Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch,
                                   const ModelMoeScratch* share_workspace,bool packed_prefill) {
   ZERO_ASSIGN(spec, validate(ctx,s,batch)); spec_ = spec; batch_ = batch;
+  uint32_t window_finish=0;
+  if (batch==4 || batch==8) {
+    if (const char* setting=std::getenv("ZERO_MOE_WINDOW_FINISH")) {
+      ZERO_ASSIGN(value,parse_number<uint32_t>(setting,"ZERO_MOE_WINDOW_FINISH"));window_finish=value;
+      if (value>1) return failure("ZERO_MOE_WINDOW_FINISH must be 0 or 1");
+    }
+  }
   if (batch==1) {
     if (const char* setting=std::getenv("ZERO_MOE_DECODE_GATE_SUBGROUP")) {
       ZERO_ASSIGN(value,parse_number<uint32_t>(setting,"ZERO_MOE_DECODE_GATE_SUBGROUP"));
@@ -186,6 +193,10 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
   full_step[1] = batch;
   ZERO_ASSIGN(step, kernel_upload<uint32_t>(ctx,full_step)); full_step_ = std::move(step);
   if (ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout()) {
+    if (window_finish && s.hidden%64==0) {
+      ZERO_ASSIGN(tickets,kernel_buffer(ctx,size_t(s.hidden/64)*sizeof(uint32_t)));
+      window_tickets_=std::move(tickets);
+    }
     const auto routes = batch * s.top;
     const bool bucketed=batch>=INKLING_EXPERT_PREFILL_BATCH ||
         (batch==INKLING_PREFILL_BATCH && (packed_prefill || (share_workspace && share_workspace->gathered_)));
@@ -417,6 +428,8 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   const bool xmx = rows > 1 && xmx_layout_ && (!q8_ || (expert_prefill && scratch.gathered_ && scratch.fused_packing_));
   const bool gathered = expert_prefill && scratch.gathered_;
   const bool fused = xmx && gathered && scratch.fused_packing_;
+  const bool window_finish=xmx && !expert_prefill && epilogue && scratch.window_tickets_.handle() &&
+      epilogue->tap_count<=8 && epilogue->ring_frames<=INKLING_DOWN_EPILOGUE_MASK;
   if (rows>INKLING_EXPERT_PREFILL_BATCH && !fused)
     return failure("large prefill requires supported packed XMX projections",ErrorCode::unsupported);
   scratch.inline_fallback_ = fused;
@@ -455,7 +468,11 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
         {{0,source},{1,parts,true},{2,flags,true},{10,active}});
   };
   if (xmx) {
-    if (fused)
+    if (window_finish)
+      ZERO_CHECK(batch.add("moe compact","inkling_moe_compact_finish",pipeline,{1,1,1},
+          {{7,scratch.jobs_,true},{8,scratch.xmx_launch_,true},{9,scratch.routes_},{10,active},
+           {12,scratch.window_tickets_,true}}));
+    else if (fused)
       ZERO_CHECK(batch.add("moe compact",compact_shader,xmx_pipeline,{1,1,1},
           {{7,scratch.jobs_,true},{8,scratch.xmx_launch_,true},{9,scratch.routes_},{10,active},
            {13,scratch.invalid_input_,true}}));
@@ -521,6 +538,8 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
       ZERO_CHECK(pack("split expert handoff",scratch.workspace_->gate_output,down_parts,down_flags,s.intermediate,routes,false));
     if (!fused) ZERO_CHECK(batch.add("compact down fallback", "inkling_moe_fallback",
               {rows, s.hidden, 1, 1}, {1, 1, 1},{{2,down_flags},{7,down_fallback,true},{10,active}}));
+    if (window_finish)
+      return record_window_down(batch,output,scratch,active,down_parts,down_flags,*epilogue);
     PipelineSpec down_xmx = expert_prefill ? xmx_pipeline : pipeline;
     if (fused) down_xmx.weight_format = xmx_pipeline.weight_format;
     ZERO_CHECK(batch.add("xmx down", down_xmx_shader, down_xmx, {},

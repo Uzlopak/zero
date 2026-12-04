@@ -315,7 +315,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/model_gpu_dense.cpp
   src/model_gpu_boundary_route.cpp src/model_gpu_boundary_loop.cpp src/model_gpu_mix_loop.cpp
   src/model_gpu_mix_pair.cpp
-  src/model_moe.cpp src/model_moe_routing.cpp src/model_cli.cpp src/model_graph_cli.cpp
+  src/model_moe.cpp src/model_moe_routing.cpp src/model_moe_window.cpp src/model_cli.cpp src/model_graph_cli.cpp
   src/model_chat_turns.cpp src/model_chat_loop.cpp src/model_chat_cli.cpp src/model_chat_draft.cpp
   src/model_sampler.cpp
   src/model_hotspots.cpp src/model_hotspots_report.cpp src/model_hotspots_cli.cpp
@@ -593,6 +593,25 @@ if(GLSLC)
       ${CMAKE_CURRENT_SOURCE_DIR}/shaders/inkling_moe_pack.comp -o ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_gather_pack.spv
     DEPENDS shaders/inkling_moe_pack.comp shaders/inkling_fp16_parts.glsl src/specialization_ids.hpp)
   list(APPEND non_moe_shader_outputs ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_gather_pack.spv)
+  foreach(window_kernel IN ITEMS compact xmx_down down)
+    if(window_kernel STREQUAL "xmx_down")
+      set(window_source inkling_moe_xmx)
+    elseif(window_kernel STREQUAL "down")
+      set(window_source inkling_moe_down)
+    else()
+      set(window_source inkling_moe_compact)
+    endif()
+    set(window_output ${CMAKE_CURRENT_BINARY_DIR}/inkling_moe_${window_kernel}_finish.spv)
+    add_custom_command(OUTPUT ${window_output}
+      COMMAND ${GLSLC} --target-env=vulkan1.3 -DINKLING_MOE_WINDOW_FINISH
+        -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+        ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${window_source}.comp -o ${window_output}
+      DEPENDS shaders/${window_source}.comp shaders/inkling_moe_window_finish.glsl
+        shaders/inkling_moe.glsl shaders/inkling_moe_xmx_nvfp4.glsl
+        shaders/inkling_moe_decode_tile.glsl shaders/inkling_packed_dot.glsl
+        shaders/q8_dequant.glsl src/specialization_ids.hpp)
+    list(APPEND non_moe_shader_outputs ${window_output})
+  endforeach()
   foreach(projection IN ITEMS gate down)
     set(xmx_define)
     if(projection STREQUAL "gate")
@@ -798,8 +817,13 @@ add_test(NAME vk_validation_runtime COMMAND vk_validation_test --runtime)
 set_tests_properties(vk_validation_runtime PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 add_executable(fused_moe_output_test src/fused_moe_output_test.cpp)
 target_link_libraries(fused_moe_output_test PRIVATE zero_core)
+add_executable(moe_window_finish_test src/moe_window_finish_test.cpp)
+target_link_libraries(moe_window_finish_test PRIVATE zero_core)
+add_test(NAME moe_window_finish COMMAND moe_window_finish_test)
+set_tests_properties(moe_window_finish PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 if(TARGET shaders)
   add_dependencies(fused_moe_output_test shaders)
+  add_dependencies(moe_window_finish_test shaders)
 endif()
 add_test(NAME fused_moe_output COMMAND fused_moe_output_test)
 set_tests_properties(fused_moe_output PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
@@ -1053,6 +1077,8 @@ if(GLSLC)
   add_dependencies(nvfp4_scalar_test shaders)
   add_test(NAME moe_handoff_memory_model COMMAND "${CMAKE_COMMAND}" "-Dcompiler=${GLSLC}"
       "-Droot=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/cmake/MoeHandoffTest.cmake")
+  add_test(NAME moe_window_memory_model COMMAND "${CMAKE_COMMAND}" "-Dcompiler=${GLSLC}"
+      "-Droot=${CMAKE_SOURCE_DIR}" -P "${CMAKE_SOURCE_DIR}/cmake/MoeWindowMemoryModelTest.cmake")
 endif()
 add_test(NAME nvfp4_scalar COMMAND nvfp4_scalar_test)
 set_tests_properties(nvfp4_scalar PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" RUN_SERIAL TRUE)

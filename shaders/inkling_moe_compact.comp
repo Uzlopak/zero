@@ -37,6 +37,9 @@ const uint MOE_JOB_WORDS = 2u + JOB_ROWS;
 
 layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint EXPERTS = 128u;
+#ifdef INKLING_MOE_WINDOW_FINISH
+layout(std430,binding=12) writeonly buffer WindowTickets { uint window_tickets[]; };
+#endif
 layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
 #ifdef INKLING_MOE_EPILOGUE_PACK
 // One buffer: input flags, Down flags, then route -> packed-row indices.
@@ -52,6 +55,11 @@ shared uint job_count;
 
 void main() {
     uint lane = gl_LocalInvocationIndex;
+#ifdef INKLING_MOE_WINDOW_FINISH
+    // Existing compact publication resets every channel ticket before either
+    // Down producer. Zero active rows still clear tickets without state writes.
+    for (uint tile=lane;tile<HIDDEN/64u;tile+=gl_WorkGroupSize.x) window_tickets[tile]=0u;
+#endif
     uint rows = min(step.y, COMPACT_ROWS);
     uint top = uint(routes.length()) / COMPACT_ROWS;
 #ifndef INKLING_MOE_BUCKET_COMPACT

@@ -121,5 +121,67 @@ specific specialization; the rejected rank/single-branch changes are not enabled
 Raw evidence is in `build/basalt-ports/controller-selected/`, with final gate
 logs `controller-selected-{configure,build,ctest}.log` in its parent directory.
 
-The Down/finish fusion remains a separate work package. Neither preceding
-measurement qualifies that fusion or establishes the original 10% goal.
+## Down/finish fusion: implemented, slower, default off
+
+The candidate is implemented for eligible nongathered NVFP4 M4/M8 XMX windows.
+`ZERO_MOE_WINDOW_FINISH=1` selects it for comparison; unset/zero retains the
+faster separate finish. Invalid settings fail explicitly. This is a negative
+experiment, not a gain hidden behind an opt-in. The two positive specializations
+above remain automatic. M1, Q8 experts, large/gathered prefill and unsupported
+epilogues keep their existing paths.
+
+The existing compact dispatch resets one completion ticket per 64 channels.
+An XMX producer contributes eight completion units per valid route; each FP32
+repair producer contributes one per eight-channel tile. The terminal positive
+arrival owns all 64 channels for every active token. Zero-work producers cannot
+elect a second consumer. Routing-order sums remain stored FP32 values; no float
+atomics or cross-workgroup polling are used. The tail reads old history before
+appending current values and handles cursor wrap. Eligible ticket storage is
+144 bytes per H2304 scratch, allocated only when the experiment is requested.
+
+Device-scope release/acquire publication covers the Partials SSBO and the
+completion atomic. The post-election workgroup barrier propagates the acquire
+to consumer lanes. Non-private accesses preserve inter-invocation ordering;
+explicit barriers provide availability/visibility. This follows the
+[Khronos memory-scope specification](https://github.com/KhronosGroup/GLSL/blob/main/extensions/khr/GL_KHR_memory_scope_semantics.txt),
+also consulted through Vulkan Docs MCP. Arithmetic/error handling is unchanged.
+
+Independent tests use top-eight routing from 128 experts, FP64 dots on original
+NVFP4 rows, CPU sigmoid/selection/convolution, all M4/M8 active counts, shared
+and distinct expert groups, short jobs, input and handoff repair, changed-input
+replay, inactive outputs, state/guard preservation and cursor wrap. Selection
+tests cover default-off, explicit one/zero and invalid flags. A SPIR-V test
+checks both compiled producers' handoff loads/stores are non-private. This
+structural check supplements numerical checks; numerical agreement alone cannot
+prove synchronization. The initial fixture incorrectly used the M1-only routing
+interface; it was corrected to exercise real multi-row routing before the
+missing-shader red screen and subsequent green implementation.
+
+| H2304/K1152 shader, M4 and M8 | Registers | SLM bytes | Spills / fills |
+| --- | ---: | ---: | --- |
+| XMX Down plus finish | 54 | 4 | Zero |
+| FP32 repair plus finish | 25 | 260 | Zero |
+
+The first fusion saves 44 finish dispatches in M4, but the separate profiles
+show Down+finish costs increase. Frozen QA200/64-token ABBA wall times are:
+
+| Version | Control tok/s | Candidate tok/s | Meaning |
+| --- | --- | --- | --- |
+| Initial terminal atomic reloads | 13.262 / 13.240 | 12.974 / 13.033 | Approximately 1.9% slower by means |
+| Acquire propagated by WG barrier | 12.970 / 12.600 | 12.905 / 12.812 | Large process drift; no gain established |
+| Explicit nonprivate handoff/history | 13.015 / 12.645 | 12.815 / 12.784 | No win; separate profiles also regress |
+
+For the last trial, instrumented M4 whole verification changes from 154.293121
+to 157.594912 ms, and M8 from 239.386407 to 259.698952 ms. Unchanged M1 is
+68.584888 versus 68.713807 ms in those profile processes. These timings are
+separate from live MTP. Reducing dispatch count did not offset the publication,
+finish and changed kernel resource costs. Occupancy was not measured, so the
+register count alone is not claimed to explain the regression.
+
+Every four-process greedy comparison preserves all 64 target IDs. Evidence,
+frozen binaries/shaders, launchers and guard records are in `window-perf/`,
+`window-barrier/` and `window-nonprivate/` under `build/basalt-ports/`. The
+default-off selector was then regression-tested: configure/build and CTest pass,
+166 passes and one unavailable runtime-validation skip, 167 registered, 63.54
+seconds. Final logs are `window-final-default-{configure,build,ctest}.log`.
+No complete-model 10% gain or MTP advantage over ordinary decode is established.

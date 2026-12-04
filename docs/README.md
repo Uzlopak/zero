@@ -26,6 +26,8 @@ the complete MTP pilot remains close and does not establish a broad E2E gain.
 The eligible M4 QKV controller also shares packed weights across token pairs
 automatically; the rank projection and single-branch controller retain their
 prior selection after the broader trial regressed those stages.
+The implemented Down/finish fusion is slower and remains a comparison option
+via `ZERO_MOE_WINDOW_FINISH=1`; normal MTP retains the separate finish.
 
 ## What the measurements establish
 
@@ -67,7 +69,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-The checked checkpoint has 165 registered tests: 164 pass and the unavailable
+The checked checkpoint has 167 registered tests: 166 pass and the unavailable
 runtime-validation test skips. Serialize GPU benchmarks with both repository
 locks and `scripts/benchmark_gpu_guard.sh`. Freeze binaries, shaders, fixtures
 and the launcher before a comparison; run profiling separately from timing.

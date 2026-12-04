@@ -3,6 +3,10 @@
 #extension GL_EXT_control_flow_attributes : require
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
+#ifdef INKLING_MOE_WINDOW_FINISH
+#extension GL_KHR_memory_scope_semantics : require
+#pragma use_vulkan_memory_model
+#endif
 
 // SpecIds are shared with the host map in vk_pipeline.cpp.
 #include "specialization_ids.hpp"
@@ -15,12 +19,19 @@ layout(std430, binding = 10) readonly buffer Step { uvec4 step; };
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
 
+#ifdef INKLING_MOE_WINDOW_FINISH
+layout(std430, binding = 5) nonprivate buffer Partials { float partials[]; };
+#else
 layout(std430, binding = 5) writeonly buffer Partials { float partials[]; };
+#endif
 layout(std430, binding = 6) readonly buffer SituHandoff { vec4 handoff[]; };
 layout(std430, binding = 9) readonly buffer Routing { MoeRoute routes[]; };
 layout(std430, binding = 11) readonly buffer DownScale { float down_scale[]; };
 
 layout(std430, binding = 7) readonly buffer FallbackRows { uint grid[3]; uint slots[]; } fallback;
+#ifdef INKLING_MOE_WINDOW_FINISH
+#include "inkling_moe_window_finish.glsl"
+#endif
 
 const bool TILED = PACKED && EXPERTS_PER_SHARD == 0u && HIDDEN % 8u == 0u;
 // For packed weights, subgroup s writes 8 contiguous words at offset 8*s.
@@ -98,4 +109,7 @@ void main() {
     if (gl_WorkGroupID.x * 8u >= HIDDEN) return;
     if (TILED) project_tile();
     else write_direct_rows();
+#ifdef INKLING_MOE_WINDOW_FINISH
+    window_complete(gl_WorkGroupID.x/8u,1u);
+#endif
 }

@@ -80,6 +80,7 @@ struct ModelMoeScratch {
   std::shared_ptr<Workspace> workspace_;
   Buffer jobs_, invalid_input_, invalid_handoff_;
   Buffer xmx_launch_, gate_fallback_, down_fallback_;
+  Buffer window_tickets_;
   mutable std::vector<uint32_t> gate_direct_, down_direct_;
 };
 
@@ -101,6 +102,8 @@ class ModelMoeWeights {
   bool decode_xmx_enabled(const ModelMoeScratch&) const;
   [[nodiscard]] Status record_router(KernelBatch&, const Buffer& input, ModelMoeScratch&,
       const Buffer& active, const Buffer* error) const;
+  [[nodiscard]] Status record_window_down(KernelBatch&,const Buffer& output,ModelMoeScratch&,
+      const Buffer& active,const Buffer& packed,const Buffer& flags,const ModelMoeEpilogue&) const;
   [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, ModelMoeInputs);
   struct Projection {
     std::array<Buffer, 4> buffers;
