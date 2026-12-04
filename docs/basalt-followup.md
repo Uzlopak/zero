@@ -1,5 +1,8 @@
 # Basalt follow-up: remaining transferable decode work
 
+Implementation and local results are tracked in [Basalt ports](basalt-ports.md).
+The audit below preserves the pre-implementation comparison.
+
 Reviewed 2026-12-04 against zero `1cb72dc`. Fetching Basalt moved `origin/main`
 from `368e620c09b328626211f55bedc9c1b0ab60d281` to
 `3db02816c6ee9dabe6ce3cea2dab15481bfd0eb3`.

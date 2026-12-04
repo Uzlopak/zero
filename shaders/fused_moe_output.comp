@@ -10,6 +10,8 @@ layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint TAPS = 4u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint RING_FRAMES = 11u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
+const uint TOKEN_TILE=(MODE>>INKLING_MOE_OUTPUT_TOKEN_SHIFT)==0u ?
+    INKLING_MOE_OUTPUT_TOKEN_TILE : MODE>>INKLING_MOE_OUTPUT_TOKEN_SHIFT;
 layout(std430, binding = 1) readonly restrict buffer Weights { float weights[]; };
 layout(std430, binding = 4) restrict buffer State { float state[]; };
 layout(std430, binding = 5) readonly restrict buffer Partials { float partials[]; };
@@ -96,9 +98,9 @@ void main() {
     // uint32 cursor wrap could overlap old/current slots across token jobs.
     bool safe=RING_FRAMES>=TAPS-1u+BATCH_M && step_past<=0xffffffffu-(BATCH_M-1u);
     if (TAPS>0u && TAPS<=8u && (MODE&INKLING_MOE_OUTPUT_LEGACY)==0u && safe) {
-        uint first=gl_WorkGroupID.y*INKLING_MOE_OUTPUT_TOKEN_TILE;
+        uint first=gl_WorkGroupID.y*TOKEN_TILE;
         // Existing direct one-Y launches retain their full-sequence contract.
-        uint last=gl_NumWorkGroups.y==1u?active_tokens:min(active_tokens,first+INKLING_MOE_OUTPUT_TOKEN_TILE);
+        uint last=gl_NumWorkGroups.y==1u?active_tokens:min(active_tokens,first+TOKEN_TILE);
         if (first<active_tokens)
             cached_output(channel,first,last);
     } else if (gl_WorkGroupID.y==0u) generic_output(channel,active_tokens);

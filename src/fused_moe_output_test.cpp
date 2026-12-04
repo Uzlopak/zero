@@ -14,7 +14,7 @@ constexpr uint32_t guard=17;
 Buffer make(VkDeviceContext& ctx,size_t count) {
   return test_value(kernel_upload<float>(ctx,std::vector<float>(count,canary)));
 }
-void fixture(VkDeviceContext& ctx,uint32_t m,uint32_t taps,uint32_t top,bool small_ring=false) {
+void fixture(VkDeviceContext& ctx,uint32_t m,uint32_t taps,uint32_t top,bool small_ring=false,uint32_t token_tile=32) {
   constexpr uint32_t h=193;
   const uint32_t frames=small_ring?taps+2:taps-1+std::max(8u,m)+7u;
   auto partials=make(ctx,size_t(m)*top*h),weights=make(ctx,h*taps),residual=make(ctx,size_t(m)*h);
@@ -24,8 +24,9 @@ void fixture(VkDeviceContext& ctx,uint32_t m,uint32_t taps,uint32_t top,bool sma
   for (size_t i=0;i<size_t(frames)*h;++i) state.data<float>()[i]=float(int((i*13)%41)-20)*0.0071f;
   std::memcpy(old_state.mapped(),state.mapped(),state.size());
   auto candidate=test_value(KernelBatch::create(ctx)),old=test_value(KernelBatch::create(ctx));
-  test_ok(candidate.add("fused MoE output","fused_moe_output",{m,h,taps,frames,0},
-      {(h+127)/128,taps<=8?(m+INKLING_MOE_OUTPUT_TOKEN_TILE-1)/INKLING_MOE_OUTPUT_TOKEN_TILE:1u,1},
+  const uint32_t mode=token_tile==32?0u:token_tile<<INKLING_MOE_OUTPUT_TOKEN_SHIFT;
+  test_ok(candidate.add("fused MoE output","fused_moe_output",{m,h,taps,frames,mode},
+      {(h+127)/128,taps<=8?(m+token_tile-1)/token_tile:1u,1},
       {{1,weights},{4,state,true},{5,partials},{6,residual},{7,output,true},{10,step}}));
   test_ok(old.add("original fused arithmetic","fused_moe_output",
       {m,h,taps,frames,INKLING_MOE_OUTPUT_LEGACY},{(h+127)/128,1,1},
@@ -34,10 +35,11 @@ void fixture(VkDeviceContext& ctx,uint32_t m,uint32_t taps,uint32_t top,bool sma
   test_require(d.register_spill_stats && d.workgroup_memory_stats && d.subgroup_size==8 &&
       d.registers && d.registers<=64 && !d.spills && !d.fills && !d.slm_bytes,
       "MoE output compiler resource gate failed");
-  const std::array counts{m,m-1,1u,0u,std::min(m,17u),std::min(m,7u),std::min(m,17u)};
+  std::vector<uint32_t> counts{m,m-1,1u,0u,std::min(m,17u),std::min(m,7u),std::min(m,17u)};
+  if (m<=8) for (uint32_t count=0;count<=m;++count) counts.push_back(count);
   const std::array positions{0u,2u,frames-1,frames+1,frames+3,2*frames+5,0xfffffffdu};
   for (uint32_t replay=0;replay<counts.size();++replay) {
-    const uint32_t count=counts[replay],past=positions[replay];
+    const uint32_t count=counts[replay],past=positions[replay%positions.size()];
     step.data<uint32_t>()[0]=past;step.data<uint32_t>()[1]=count;
     for (size_t i=0;i<partials.size()/4;++i)
       partials.data<float>()[i]=float(int((i*17+replay*23)%53)-26)*0.00637f;
@@ -96,6 +98,11 @@ int main() {
   for (uint32_t taps:{1u,2u,7u,8u,9u,17u}) fixture(ctx,64,taps,3);
   fixture(ctx,8,4,1);
   fixture(ctx,64,4,8,true);
+  for (uint32_t m:{4u,8u}) for (uint32_t tile:{1u,2u,4u,32u}) {
+    fixture(ctx,m,4,8,false,tile);
+    fixture(ctx,m,4,8,true,tile);
+    fixture(ctx,m,9,3,false,tile);
+  }
   for (uint32_t m:{4u,8u,64u,128u,256u,512u,768u,1024u}) {
     auto pipeline=test_value(ComputePipeline::create(ctx,"build/fused_moe_output.spv",
         {m,2304,4,std::max(m,256u)+3u,0,true,16}));

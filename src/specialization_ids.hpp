@@ -42,6 +42,8 @@
 // fused_moe_output SPEC_ID_WEIGHT_FORMAT: retain generic original arithmetic.
 #define INKLING_MOE_OUTPUT_LEGACY 1
 #define INKLING_MOE_OUTPUT_TOKEN_TILE 32
+#define INKLING_MOE_OUTPUT_TOKEN_SHIFT 8
+#define INKLING_MOE_OUTPUT_TILE(rows) (((rows)==4u || (rows)==8u) ? (rows)/2u : INKLING_MOE_OUTPUT_TOKEN_TILE)
 #define INKLING_Q8_STAGED_OP 4
 #define INKLING_Q8_STAGED_ROWS 4
 #define INKLING_Q8_HEAD_EPILOGUE 0x100

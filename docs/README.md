@@ -20,6 +20,10 @@ Explicit counts up to seven remain available and choose a sufficient verifier
 width automatically. Seven has not outperformed the two-draft configuration.
 Ordinary decode remains the default without `--mtp`.
 
+M4/M8 now split the MoE finish into two token jobs automatically. The
+[Basalt-port measurements](basalt-ports.md) show a warm operator improvement;
+the complete MTP pilot remains close and does not establish a broad E2E gain.
+
 ## What the measurements establish
 
 The QA200/64-token pilot improved the prior MTP-2/M4 control by 5.84% for greedy
