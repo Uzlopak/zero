@@ -75,6 +75,51 @@ flock /tmp/zero-gpu-benchmark.lock \
   bash scripts/benchmark_gpu_guard.sh finish build/finish.log ./build/moe_output_bench
 ```
 
-The Down/finish fusion and M4 controller specialization remain separate work
-packages; their tests, resource results and production measurements follow here
-when implemented. The finish result does not qualify either of those changes.
+## Compact M4 QKV controller
+
+Implemented and enabled automatically for the existing eligible H2304/R64
+three-branch controller. It reuses the tested two-token `loop_gate_prefill`
+kernel at M4: two token pairs per branch share exact packed BF16 gain/forget
+coefficients. The shader still produces FP32 results with the original reduction
+and weighted-RMS order. Arbitrary F32 coefficients, unsupported capabilities,
+other dimensions and the single-branch M4 controller retain their prior path.
+No runtime opt-in is required. The rank projection stays unchanged.
+
+The first wider trial also tiled the M4 rank projection and single-branch gate.
+Those changes were removed: separate profiles showed their costs increase,
+while QKV gate time decreased. Its raw evidence is under the historical launcher
+directory `build/basalt-ports/controller-controller-perf/` (the doubled name is
+literal). It is not the selected variant.
+
+The selection test first failed on the old dispatch. Independent CPU and original
+GPU reference comparisons now include exact compact M4 QKV, changed branch
+weights and the nonrepresentable-coefficient fallback. Geometry checks require
+two workgroups per branch, 512 threads, logical subgroup eight, 18,560 bytes SLM,
+at most 48 registers and zero spills/fills. Configure/build and all 165 registered
+CTest gates pass (164 passes, one runtime-validation skip, 63.19 seconds).
+
+Separate instrumented full-model runs, eight samples each, show aggregate M4
+QKV gate time across 24 calls changing from 2.255286 to 1.608789 ms. M4 whole
+verification changes from 154.801266 to 154.221923 ms; unchanged M1 changes from
+68.675435 to 68.623306 ms. These are profiles with the `model_fusion_bench` raw
+eight-token prefix, not live MTP throughput. They support localizing the change
+to the QKV controller, not attributing the entire model time to that kernel.
+
+A separate frozen QA200/64-token live MTP ABBA comparison uses the same settings
+as the finish experiment, with the selected finish present in both arms:
+
+| Arm | First process, tok/s | Second process, tok/s |
+| --- | ---: | ---: |
+| Original M4 QKV gate | 13.045 | 13.151 |
+| Compact M4 QKV gate | 13.194 | 13.214 |
+
+All 64 IDs agree across all four processes; the launcher and all six guarded
+processes, including the separate profiles, exit zero. The mean throughput
+difference is approximately +0.8%, still a small pilot rather than a statistical
+E2E acceptance claim. Source tests and phase evidence support enabling this
+specific specialization; the rejected rank/single-branch changes are not enabled.
+Raw evidence is in `build/basalt-ports/controller-selected/`, with final gate
+logs `controller-selected-{configure,build,ctest}.log` in its parent directory.
+
+The Down/finish fusion remains a separate work package. Neither preceding
+measurement qualifies that fusion or establishes the original 10% goal.

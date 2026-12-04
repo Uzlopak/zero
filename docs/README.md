@@ -23,6 +23,9 @@ Ordinary decode remains the default without `--mtp`.
 M4/M8 now split the MoE finish into two token jobs automatically. The
 [Basalt-port measurements](basalt-ports.md) show a warm operator improvement;
 the complete MTP pilot remains close and does not establish a broad E2E gain.
+The eligible M4 QKV controller also shares packed weights across token pairs
+automatically; the rank projection and single-branch controller retain their
+prior selection after the broader trial regressed those stages.
 
 ## What the measurements establish
 

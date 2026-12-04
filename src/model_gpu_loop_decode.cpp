@@ -7,7 +7,7 @@ namespace zero {
 Result<bool> ModelGpu::record_compact_gate(std::span<const LoopGateBranch> gates,
     const Buffer& messages, uint32_t slot) {
   const size_t h=c_.hidden, r=c_.rank, branches=gates.size();
-  const bool prefill=m_==INKLING_DEFAULT_PREFILL_BATCH;
+  const bool prefill=m_==INKLING_DEFAULT_PREFILL_BATCH || (m_==INKLING_SMALL_VERIFY_BATCH && branches==3);
   if ((m_!=1 && !prefill) || h!=2304 || r!=64 || !ctx_.xmx_anv_accumulator_layout() ||
       !require_kernel_subgroup(ctx_.subgroup_support(),8,true))
     return false;

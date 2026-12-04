@@ -66,7 +66,7 @@ void check_prefill_dispatch(VkDeviceContext& ctx, const RecordedDispatch& gate, 
       limits.maxComputeSharedMemorySize>=18560;
   test_require((gate.shader=="loop_gate_prefill")==expected,"unexpected tiled prefill gate selection");
   if (expected)
-    test_require(gate.grid==std::array{128u,branches,1u} && gate.workgroup==std::array{512u,1u,1u} &&
+    test_require(gate.grid==std::array{gate.specialization[0]/2u,branches,1u} && gate.workgroup==std::array{512u,1u,1u} &&
         gate.requested_subgroup==8 && gate.subgroup==8 && gate.registers>0 && gate.registers<=48 &&
         gate.slm_bytes==18560 && gate.spills==0 && gate.fills==0,"tiled prefill gate geometry or resources");
 }
@@ -237,7 +237,7 @@ void check_qkv(VkDeviceContext& ctx, ModelConfig cfg, uint32_t m, uint32_t h, ui
     test_require(launches.front().workgroup==std::array{32u,1u,1u} &&
         launches.front().grid==std::array{3u*r/8u,m/2u,1u}, "unexpected QKV rank tile geometry");
   const auto& gate_launch=launches.back();
-  check_prefill_dispatch(ctx,gate_launch,m==256 && h==2304 && compact && r==64 && !last_inexact,3);
+  check_prefill_dispatch(ctx,gate_launch,(m==4 || m==256) && h==2304 && compact && r==64 && !last_inexact,3);
   test_require((gate_launch.shader=="loop_gate_decode")==packed &&
       (!packed || (gate_launch.subgroup==8 && gate_launch.requested_subgroup==8)),"unexpected QKV compact gate selection");
   const auto& diagnostics = candidate.measurements().back().diagnostics;
@@ -369,6 +369,7 @@ bool run_fused_loop_tests() {
   check_qkv(ctx,cfg,1,2304,64,true);
   check_qkv(ctx,cfg,1,2304,64,true,true);
   check_qkv(ctx,cfg,4,2304,64,true,true);
+  check_qkv(ctx,cfg,4,2304,64,true);
   check_shape(ctx,cfg,4,2304,64,true);
   check_shape(ctx,cfg,256,2304,64,true);
   check_qkv(ctx,cfg,256,2304,64,true);
