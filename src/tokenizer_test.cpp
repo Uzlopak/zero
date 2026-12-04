@@ -155,6 +155,24 @@ void test_gpt2() {
         "decode rejects IDs past the vocabulary");
 }
 
+void test_inkling_lookup() {
+  auto fixture = gpt2("gpt2", "inkling2");
+  fixture.strings("merges", {});
+  const auto file = test_value(fixture.open());
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  check(encode(tokenizer, "ab\nabcd\nab") == Ids{kAb, '\n', 'a', 'b', 'c', 'd', '\n', kAb},
+        "Inkling whole-piece lookup and byte fallback keep piece boundaries");
+  check(encode(tokenizer, "bcd") == Ids{kBcd}, "Inkling ignores missing merges for whole tokens");
+  fixture.id("padding_token_id", kBcd);
+  const auto special_file = test_value(fixture.open());
+  const auto special = test_value(Tokenizer::create(special_file));
+  check(encode(special, "bcd") == Ids{'b', 'c', 'd'},
+        "a metadata control ID is excluded even when its vocabulary type is normal");
+  std::string bytes;
+  for (int i = 0; i < 256; ++i) bytes += char(i);
+  check(decode(tokenizer, encode(tokenizer, bytes)) == bytes, "Inkling preserves all byte values");
+}
+
 enum LlamaId : int32_t { kUnknown, kSpace, kA, kB, kC, kLlamaAb, kLlamaBc, kPrefixA, kByteC3, kByteBC, kUser };
 
 Fixture llama(std::optional<bool> prefix, const std::vector<float>& scores) {
@@ -240,6 +258,7 @@ void test_invalid_metadata() {
 
 bool run_tokenizer_tests() {
   test_gpt2();
+  test_inkling_lookup();
   test_llama();
   test_invalid_metadata();
   return true;
