@@ -48,8 +48,8 @@ current experimental flag combination. Profiling reproduction is described in
 The [MTP variant guide](mtp-mermaid.md) links separate measured target graphs
 for 1, 2, 4 and 8 active rows and a draft/verification/acceptance overview.
 Two active rows use capacity M4; the default two drafts use three active rows.
-These captures include separate L1/L3/GPU byte-counter replays and measure target
-processing, not end-to-end emitted-token throughput.
+These captures include separate L1/L3/GPU byte-counter replays and GPU-wide OA
+stall replays. They measure target processing, not end-to-end emitted-token throughput.
 
 A subsequent [vector Gate/Up preload experiment](vector-prefetch.md) passed
 numerical checks but did not improve complete decode. Its production shader
@@ -75,7 +75,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-The checked checkpoint has 169 registered tests: 168 pass and the unavailable
+The checked checkpoint has 170 registered tests: 169 pass and the unavailable
 runtime-validation test skips. Serialize GPU benchmarks with both repository
 locks and `scripts/benchmark_gpu_guard.sh`. Freeze binaries, shaders, fixtures
 and the launcher before a comparison; run profiling separately from timing.

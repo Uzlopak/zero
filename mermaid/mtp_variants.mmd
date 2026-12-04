@@ -6,10 +6,10 @@ flowchart TD
   policy["Choose proposal count<br/>greedy may trim a computed prefix<br/>sampling keeps all drawn proposals"]
   pending --> draft --> heads --> policy
   pending -. "zero proposals / remaining output budget" .-> m1
-  policy --> m1["1 active row: pending only<br/>target capacity M1; 0 draft tokens<br/>GPU 71.39 ms; wall 71.94 ms<br/>Head-only counters, MB read/write:<br/>L1 255.51 / 0.42<br/>L3 499.26 / 0.93<br/>GPU memory 123.05 / 0.23"]
-  policy --> m2["2 active rows: pending + 1 draft<br/>target capacity M4; no native M2 verifier<br/>GPU 121.97 ms; wall 122.91 ms<br/>Head-only counters, MB read/write:<br/>L1 622.64 / 0.80<br/>L3 499.44 / 1.65<br/>GPU memory 123.17 / 0.47"]
-  policy --> m4["4 active rows: pending + 3 drafts<br/>target capacity M4<br/>GPU 163.86 ms; wall 164.55 ms<br/>Head-only counters, MB read/write:<br/>L1 622.57 / 1.60<br/>L3 499.25 / 3.30<br/>GPU memory 123.17 / 0.88"]
-  policy --> m8["8 active rows: pending + 7 drafts<br/>target capacity M8<br/>GPU 256.49 ms; wall 257.35 ms<br/>Head-only counters, MB read/write:<br/>L1 988.06 / 3.21<br/>L3 571.98 / 6.60<br/>GPU memory 123.07 / 1.69"]
+  policy --> m1["1 active row: pending only<br/>target capacity M1; 0 draft tokens<br/>GPU 72.23 ms; wall 72.67 ms<br/>Head-only counters, MB read/write:<br/>L1 254.86 / 0.40<br/>L3 500.21 / 0.93<br/>GPU memory 123.05 / 0.23"]
+  policy --> m2["2 active rows: pending + 1 draft<br/>target capacity M4; no native M2 verifier<br/>GPU 121.38 ms; wall 122.45 ms<br/>Head-only counters, MB read/write:<br/>L1 621.93 / 0.81<br/>L3 499.55 / 1.65<br/>GPU memory 123.17 / 0.47"]
+  policy --> m4["4 active rows: pending + 3 drafts<br/>target capacity M4<br/>GPU 165.97 ms; wall 166.94 ms<br/>Head-only counters, MB read/write:<br/>L1 620.60 / 1.63<br/>L3 499.59 / 3.30<br/>GPU memory 123.16 / 0.88"]
+  policy --> m8["8 active rows: pending + 7 drafts<br/>target capacity M8<br/>GPU 254.00 ms; wall 255.02 ms<br/>Head-only counters, MB read/write:<br/>L1 985.97 / 3.20<br/>L3 571.08 / 6.61<br/>GPU memory 123.07 / 1.69"]
   policy -. "default maximum 2 drafts" .-> default["3 active rows use capacity M4<br/>not the 2-row capture; not separately timed here"]
   m1 --> target["Target forward / verification + MTP context update"]
   m2 --> target
@@ -23,11 +23,22 @@ flowchart TD
   bonus --> rewind
   rewind --> next["Replacement / bonus becomes next pending token"]
   next --> pending
-  scope["Timing scope: target only, QA200 at context 200<br/>one warmup excluded, two measured samples per variant<br/>drafter, acceptance and rollback excluded<br/>separate L1/L3/GPU byte-counter replays<br/>no emitted tok/s or OA stall counters"]
+  scope["Timing scope: target only, QA200 at context 200<br/>one warmup excluded, two measured samples per variant<br/>drafter, acceptance and rollback excluded<br/>separate L1/L3/GPU byte-counter replays<br/>separate GPU-wide OA stall replays<br/>no emitted tok/s"]
   counter_scope["Counter means: two samples per single-pass group<br/>head values above cover only the target LM-head dispatch<br/>decimal MB; driver labels, no inferred hit rates<br/>full per-dispatch counters in the four captured graphs<br/>counter-capable queue family 0"]
   counter_scope -.-> target
   defaults["Enabled defaults: tiled M4/M8 MoE finish<br/>compact paired-token M4 QKV controller<br/>Down-finish fusion remains off: measured regression"]
   scope -.-> target
   defaults -.-> target
+  subgraph oa_stalls["Target stalls: separate GPU-wide OA replays"]
+    oa_m1["1 active rows<br/>SENDWR thread probe: 68.54%<br/>L3 queue-wait bank range: 14.29 to 16.90%"]
+    oa_m2["2 active rows<br/>SENDWR thread probe: 56.79%<br/>L3 queue-wait bank range: 6.79 to 8.65%"]
+    oa_m4["4 active rows<br/>SENDWR thread probe: 59.76%<br/>L3 queue-wait bank range: 6.29 to 7.96%"]
+    oa_m8["8 active rows<br/>SENDWR thread probe: 65.34%<br/>L3 queue-wait bank range: 5.15 to 6.39%"]
+    oa_legend["SENDWR: XeCore0/XVE0/Thread0 only<br/>L3 range across 8 banks in two separate replays<br/>GpuTime-weighted API means; no per-kernel attribution<br/>not lost-time shares, occupancy or DRAM saturation"]
+  end
+  oa_m1 -.-> m1
+  oa_m2 -.-> m2
+  oa_m4 -.-> m4
+  oa_m8 -.-> m8
   classDef measured fill:#e4f1f5,stroke:#526da8
   class m1,m2,m4,m8 measured

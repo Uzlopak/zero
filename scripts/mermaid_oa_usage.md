@@ -147,7 +147,10 @@ measure user-visible throughput.
 `./scripts/export_mermaid_mtp.sh` exports the actual target graphs for 1, 2, 4
 and 8 active rows. Two active rows use verifier capacity M4. These captures
 include target timestamps, compiler resources and separate per-dispatch L1/L3/GPU
-byte-counter replays by default. Use `--no-cache-counters` for timing-only output.
-They do not collect GPU-wide Level Zero OA counters or emitted-token throughput.
+byte-counter replays by default. `--no-cache-counters` disables those byte queries.
+Each variant also runs three separate GPU-wide Level Zero OA stall captures
+(Ext13, Ext14 and Ext173) by default. `--no-mermaid-global-metrics` skips these;
+combine it with `--no-cache-counters` for timing-only output. OA percentages
+have no per-dispatch attribution. Emitted-token throughput is not measured.
 See [the scope and measured variants](../docs/mtp-mermaid.md)
 and [the MTP overview](../mermaid/mtp_variants.mmd).

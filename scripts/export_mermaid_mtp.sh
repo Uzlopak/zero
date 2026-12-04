@@ -9,12 +9,14 @@ output=$repo/mermaid
 samples=2
 rows=0
 cache_args=()
+global_metrics=1
 dry=0
 usage() {
-  echo 'usage: export_mermaid_mtp.sh [--gguf FILE] [--mtp FILE] [--prompt-file FILE] [--output-dir DIR] [--samples 2..16] [--rows 1|2|4|8] [--no-cache-counters] [--dry-run]'
+  echo 'usage: export_mermaid_mtp.sh [--gguf FILE] [--mtp FILE] [--prompt-file FILE] [--output-dir DIR] [--samples 2..16] [--rows 1|2|4|8] [--no-cache-counters] [--no-mermaid-global-metrics] [--dry-run]'
   echo 'Writes mtp_m1.mmd, mtp_m2.mmd, mtp_m4.mmd and mtp_m8.mmd; M means active target rows.'
   echo 'Target-only timestamps/resources plus separate hardware L1/L3/GPU byte counter replays by default.'
-  echo 'Draft work, acceptance, emitted-token throughput and OA stall metrics are excluded.'
+  echo 'Separate GPU-wide OA L3-queue and XVE SENDWR stall replays are enabled by default.'
+  echo 'Draft work, acceptance and emitted-token throughput are excluded.'
   exit "${1:-2}"
 }
 while (($#)); do
@@ -22,6 +24,8 @@ while (($#)); do
     --help|-h) usage 0 ;;
     --dry-run) dry=1;shift ;;
     --no-cache-counters) cache_args=(--no-cache-counters);shift ;;
+    --mermaid-global-metrics) global_metrics=1;shift ;;
+    --no-mermaid-global-metrics) global_metrics=0;shift ;;
     --gguf|--mtp|--prompt-file|--output-dir|--samples|--rows)
       (($#>=2)) && [[ -n $2 ]] || usage
       case $1 in
@@ -40,6 +44,10 @@ if ((dry)); then
   for variant in "${variants[@]}"; do
     printf '%q ' "$repo/build/mtp_graph_capture" "$model" "$draft" "$prompt" "$output" "$samples" --rows "$variant" "${cache_args[@]}"
     printf '\n'
+    if ((global_metrics));then
+      printf '%q ' "$repo/scripts/mermaid_mtp_oa_export.sh" "$output/mtp_m$variant.mmd" "$variant" "$model" "$draft" "$prompt"
+      printf '\n'
+    fi
   done
   exit 0
 fi
@@ -77,4 +85,7 @@ for variant in "${variants[@]}"; do
     ./build/mtp_graph_capture "$model" "$draft" "$prompt" "$output" "$samples" --rows "$variant" "${cache_args[@]}") || status=$?
   cat "$log"
   ((status==0)) || exit "$status"
+  if ((global_metrics));then
+    "$repo/scripts/mermaid_mtp_oa_export.sh" "$output/mtp_m$variant.mmd" "$variant" "$model" "$draft" "$prompt"
+  fi
 done

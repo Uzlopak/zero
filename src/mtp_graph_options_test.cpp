@@ -26,6 +26,17 @@ int main() {
   const std::array<std::string_view,8> combined{"m","d","p","o","--no-cache-counters","--rows","2","4"};
   const auto custom=test_value(parse_mtp_graph_options(combined));
   test_require(custom.samples==4 && custom.rows==2 && !custom.cache_counters,"combined capture overrides lost");
+  test_require(!effective_mtp_capture_options(options,true),"OA accepted multiple variants and Vulkan queries");
+  test_require(!effective_mtp_capture_options(test_value(parse_mtp_graph_options(timestamp_only)),true),
+      "OA accepted an unspecified target variant");
+  const std::array<std::string_view,8> replay_args{"m","d","p","o","--no-cache-counters","--rows","2","--counter-queue"};
+  const auto replay=test_value(effective_mtp_capture_options(test_value(parse_mtp_graph_options(replay_args)),true));
+  test_require(replay.samples==1 && replay.rows==2 && !replay.cache_counters && replay.counter_queue,
+      "OA must measure one exact variant and retain the primary counter queue without queries");
+  const auto ordinary=test_value(effective_mtp_capture_options(custom,false));
+  test_require(ordinary.samples==4 && !ordinary.counter_queue,"ordinary timing count or queue overridden");
+  const std::array<std::string_view,5> invalid_queue{"m","d","p","o","--counter-queue"};
+  test_require(!parse_mtp_graph_options(invalid_queue),"counter queue override requires explicit query opt-out");
   test_require(!parse_mtp_graph_options({}),"missing capture paths accepted");
   for (size_t field=0;field<base.size();++field) {
     auto invalid=base;invalid[field]="";

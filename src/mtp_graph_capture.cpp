@@ -6,6 +6,7 @@
 #include "tokenizer.hpp"
 #include "file_read.hpp"
 #include "source_identity.hpp"
+#include "mermaid_oa_window.hpp"
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -15,7 +16,7 @@
 namespace zero {
 namespace {
 [[nodiscard]] Status capture(ModelRunner& runner,const ModelConfig& config,std::span<const uint32_t> prompt,
-    uint32_t vocab,uint32_t rows,const MtpGraphOptions& options) {
+    uint32_t vocab,uint32_t rows,const MtpGraphOptions& options,const MermaidOaWindow& oa) {
   ZERO_ASSIGN(capacity,mtp_graph_capacity(rows));
   CaptureMetadata metadata;
   metadata.revision=ZERO_SOURCE_REVISION;metadata.working_tree=ZERO_SOURCE_TREE;
@@ -27,12 +28,13 @@ namespace {
   metadata.timing_scope="MTP target-only; active_rows="+std::to_string(rows)+" graph_capacity="+std::to_string(capacity)+
       "; fixed greedy proposals; ordinary8 prefill and M8 drafter/M1 Markov heads excluded; MTP context update included; "
       "acceptance and rollback excluded; no emitted-token throughput; "+
-      std::string(options.cache_counters ? "hardware cache bytes in separate fixed-input replays; no OA stall counters" : "cache counters disabled");
+      std::string(options.cache_counters ? "hardware cache bytes in separate fixed-input replays" : "Vulkan cache queries disabled")+
+      "; OA metrics, when present, are separate GPU-wide replays";
   DispatchGraph graph;
   std::vector<GraphTimingSample> samples,cache_samples;
   std::vector<uint32_t> fixed_input;
   std::vector<float> fixed_logits;
-  const auto groups=runner.cache_counter_groups();
+  const auto groups=options.cache_counters ? runner.cache_counter_groups() : 0u;
   if (options.cache_counters && !groups) return failure("MTP cache capture found no hardware counter groups",ErrorCode::unsupported);
   // Counter groups repeat identical target inputs after timestamps finish.
   // Setup and draft execution never collect queries; timing heat maps retain
@@ -60,9 +62,12 @@ namespace {
     } else if (input!=fixed_input) return failure("capture target input changed across reset");
     ZERO_CHECK(runner.set_cache_counter_group(phase ? std::optional(phase-1) : std::nullopt));
     runner.enable_profile();runner.clear_profile();
+    const bool oa_sample=oa.active() && !phase && round==warmup;
+    if (oa_sample) {ZERO_CHECK(runner.synchronize());ZERO_CHECK(oa.signal('S'));}
     const auto started=std::chrono::steady_clock::now();
     auto execution=rows==1?runner.forward(input.front()):runner.verify(input);
     const double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+    if (oa_sample) {ZERO_CHECK(runner.synchronize());ZERO_CHECK(oa.signal('E'));}
     if (!execution) return std::unexpected(execution.error());
     if (runner.last_batch_width()!=capacity) return failure("actual verifier capacity differs from capture label");
     const auto logits=*execution;
@@ -111,7 +116,9 @@ namespace {
       <<" samples="<<options.samples<<" counter_groups="<<analytics.cache_capture_groups<<" emitted_tok_s=unavailable\n";
   return {};
 }
-[[nodiscard]] Status run(const MtpGraphOptions& options) {
+[[nodiscard]] Status run(const MtpGraphOptions& requested) {
+  ZERO_ASSIGN(oa,MermaidOaWindow::create());
+  ZERO_ASSIGN(options,effective_mtp_capture_options(requested,oa.active()));
   std::ifstream source(options.prompt);ZERO_ASSIGN(text,read_text(source,options.prompt));
   ZERO_ASSIGN(file,GgufFile::open(options.model));ZERO_ASSIGN(config,ModelConfig::create(file));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));ZERO_ASSIGN(chat,model_cli_detail::InklingChat::create(file,tokenizer));
@@ -122,11 +129,11 @@ namespace {
   ZERO_ASSIGN(draft,MtpModel::open(options.draft));
   ZERO_ASSIGN(runner,ModelRunner::create(file,uint32_t(prompt.size()+8),ModelRunner::Speculation::mtp,
       8,ModelRunner::DraftRouting::top_two,uint32_t(tokenizer.size()),false,{},&draft,7,
-      INKLING_DEFAULT_PREFILL_BATCH,options.cache_counters));
+      INKLING_DEFAULT_PREFILL_BATCH,options.cache_counters || options.counter_queue));
   std::error_code error;std::filesystem::create_directories(options.output,error);
   if (error) return failure("cannot create MTP graph directory: "+error.message(),ErrorCode::io);
   for (uint32_t rows:{1u,2u,4u,8u})
-    if (!options.rows || rows==options.rows) ZERO_CHECK(capture(runner,config,prompt,uint32_t(tokenizer.size()),rows,options));
+    if (!options.rows || rows==options.rows) ZERO_CHECK(capture(runner,config,prompt,uint32_t(tokenizer.size()),rows,options,oa));
   return {};
 }
 }
