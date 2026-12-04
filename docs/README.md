@@ -13,6 +13,7 @@ performance goal achieved. Ordinary decode remains the fastest tested option.
 | Sampling | Top-p one automatically omits nucleus search while preserving the original sum order; other nuclei retain the general path | [Full-distribution follow-up](mtp-adaptive.md#top-p-one-follow-up) |
 | NVFP4 M1 XMX | Experimental, defaults off; `ZERO_MOE_DECODE_XMX` selects K splits, not a universal speed setting | [RFC](rfc-arc140t-xmx-decode.md), [Tuning audit](xmx-decode-tuning.md) |
 | Batched Q8 head | Eligible MTP M4/M8 heads default to guarded INT8 XMX; `ZERO_Q8_HEAD_INT8=0` opts out. M1 retains vector computation and unsupported cases retain the reference | [Q8 batch experiment](q8-int8-batch.md), [M1 investigation](q8-int8-decode.md) |
+| Small-window Q8 MoE | Eligible M8 target graphs automatically select token-input FP16 XMX; M4 retains vector after inconclusive trials | [Selection, tests and 3.87% M8 pilot](q8-small-verifier.md) |
 | Adaptive DSpark | `--mtp` defaults to staged proposals, p/q verification when sampling and eligible Q2 screening with original Q8 selected-row rescoring; explicit zero flags retain the controls | [Implementation, flags and benchmarks](mtp-adaptive.md) |
 
 MTP remains opt-in via `--mtp`, which defaults to two drafts and M4 verification.
@@ -75,7 +76,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-The checked checkpoint has 170 registered tests: 169 pass and the unavailable
+The checked checkpoint has 171 registered tests: 170 pass and the unavailable
 runtime-validation test skips. Serialize GPU benchmarks with both repository
 locks and `scripts/benchmark_gpu_guard.sh`. Freeze binaries, shaders, fixtures
 and the launcher before a comparison; run profiling separately from timing.

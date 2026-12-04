@@ -101,15 +101,18 @@ void upload_q8_pairs(std::span<const uint8_t> raw, uint8_t* destination) {
 }
 
 Result<ModelMoeScratch> ModelMoeScratch::create(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch,
-                                             const ModelMoeScratch* share_workspace,bool packed_prefill) {
+                                             const ModelMoeScratch* share_workspace,bool packed_prefill,InputPacking input_packing) {
   ModelMoeScratch scratch;
-  ZERO_CHECK(scratch.initialize(ctx,s,batch,share_workspace,packed_prefill));
+  ZERO_CHECK(scratch.initialize(ctx,s,batch,share_workspace,packed_prefill,input_packing));
   return scratch;
 }
 
 Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch,
-                                  const ModelMoeScratch* share_workspace,bool packed_prefill) {
+                                  const ModelMoeScratch* share_workspace,bool packed_prefill,InputPacking input_packing) {
   ZERO_ASSIGN(spec, validate(ctx,s,batch)); spec_ = spec; batch_ = batch;
+  const bool small_token_input=input_packing==InputPacking::tokens;
+  if (small_token_input && (!packed_prefill || (batch!=4 && batch!=8) || s.top!=8))
+    return failure("token-indexed small MoE input requires packed M4/M8 Top-8");
   uint32_t window_finish=0;
   if (batch==4 || batch==8) {
     if (const char* setting=std::getenv("ZERO_MOE_WINDOW_FINISH")) {
@@ -199,7 +202,8 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
     }
     const auto routes = batch * s.top;
     const bool bucketed=batch>=INKLING_EXPERT_PREFILL_BATCH ||
-        (batch==INKLING_PREFILL_BATCH && (packed_prefill || (share_workspace && share_workspace->gathered_)));
+        ((batch==INKLING_SMALL_VERIFY_BATCH || batch==INKLING_PREFILL_BATCH) &&
+         (packed_prefill || (share_workspace && share_workspace->gathered_)));
     const uint32_t job_rows = bucketed ? INKLING_PREFILL_BATCH : batch;
     // Each expert contributes at most seven padding rows across its eight-row jobs.
     const uint32_t bounded_jobs = (routes + 7u * std::min(s.experts,routes)) / 8u;
@@ -216,7 +220,7 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
       ZERO_ASSIGN(supported,full_eight_supported(ctx,s));
       gathered_ = supported;
       if (gathered_) {
-        if (INKLING_MOE_SCATTER_SHAPE(batch,s.top)) {
+        if (INKLING_MOE_SCATTER_SHAPE(batch,s.top) || small_token_input) {
           ZERO_ASSIGN(supported_input,epilogue_supported(ctx,s,batch,true));
           token_input_=supported_input;
         }
@@ -456,7 +460,7 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
     if (gathered) {
       uint32_t mode=(by_token ? uint32_t(INKLING_MOE_PACK_BY_TOKEN) : 0u) |
           (fused ? uint32_t(INKLING_MOE_PACK_TIGHT_ROWS) : 0u);
-      if (fused && by_token && INKLING_MOE_SCATTER_SHAPE(rows,t.top)) {
+      if (fused && by_token && (INKLING_MOE_SCATTER_SHAPE(rows,t.top) || scratch.token_input_)) {
         mode|=INKLING_MOE_PACK_SCATTER;
         if (scratch.token_input_) mode|=INKLING_MOE_PACK_TOKEN_INPUT;
       }

@@ -50,10 +50,12 @@ struct ModelMoeRouting {
 };
 
 struct ModelMoeScratch {
+  enum class InputPacking { automatic, tokens };
   // Projection intermediates are temporary within a KernelBatch. A compatible
   // scratch shares their ownership; buffer hazards order producers and consumers.
   [[nodiscard]] static Result<ModelMoeScratch> create(VkDeviceContext&, ModelMoeSpec, uint32_t batch = 1,
-      const ModelMoeScratch* share_workspace = nullptr,bool packed_prefill = false);
+      const ModelMoeScratch* share_workspace = nullptr,bool packed_prefill = false,
+      InputPacking input_packing = InputPacking::automatic);
   uint32_t active_experts() const { return spec_.top; }
   // Mapped [batch][top] routes are readable after completion. Inactive rows
   // have expert UINT32_MAX and zero weight.
@@ -66,7 +68,7 @@ struct ModelMoeScratch {
 
  private:
   ModelMoeScratch() = default;
-  [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, uint32_t, const ModelMoeScratch*,bool);
+  [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, uint32_t, const ModelMoeScratch*,bool,InputPacking);
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
@@ -87,6 +89,7 @@ struct ModelMoeScratch {
 class ModelMoeWeights {
  public:
   [[nodiscard]] static Result<ModelMoeWeights> create(VkDeviceContext&, ModelMoeSpec, ModelMoeInputs);
+  bool q8() const { return q8_; }
   // Input and output are [batch][hidden] FP32. Batched execution reads the
   // active count from std430 step word 1, or uses every row when step is null.
   // Only active output rows are written. Keep the buffers alive through the batch.

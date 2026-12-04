@@ -625,8 +625,9 @@ void check_expert_bucket_prefill(VkDeviceContext& ctx, bool q8=false,uint32_t to
             << batch.compute_barriers() << '\n';
 }
 
-void check_token_prefill(VkDeviceContext& ctx,bool q8) {
-  constexpr uint32_t rows=INKLING_DEFAULT_PREFILL_BATCH, width=64;
+void check_token_prefill(VkDeviceContext& ctx,bool q8,uint32_t rows=INKLING_DEFAULT_PREFILL_BATCH) {
+  constexpr uint32_t width=64;
+  const uint32_t capacity=std::max(rows,uint32_t(INKLING_EXPERT_PREFILL_BATCH));
   const ModelMoeSpec spec{width,width,12,8,0.7f,1.25f,1.75f};
   const auto make=q8 ? q8_fixture : fixture;
   const auto gate=make(2*width*spec.experts,19),down=make(width*spec.experts,23);
@@ -635,19 +636,21 @@ void check_token_prefill(VkDeviceContext& ctx,bool q8) {
   auto model_spec=spec;
   model_spec.top=10; // Routing capacity belongs to the scratch, including reduced Top-K.
   const auto weights=test_value(ModelMoeWeights::create(ctx,model_spec,{gate,down,router,bias,scale,scale,q8}));
-  const auto input=test_value(kernel_buffer(ctx,rows*width*sizeof(float)));
-  for (uint32_t i=0;i<rows*width;++i) input.data<float>()[i]=float(int((i*7+i/5)%251)-125)/251.f;
+  const auto input=test_value(kernel_buffer(ctx,capacity*width*sizeof(float)));
+  for (uint32_t i=0;i<capacity*width;++i) input.data<float>()[i]=float(int((i*7+i/5)%251)-125)/251.f;
   input.data<float>()[width+7]=std::ldexp(1.f,-80);
   const auto step=test_value(kernel_upload<uint32_t>(ctx,std::array<uint32_t,20>{}));
   auto canonical=test_value(ModelMoeScratch::create(ctx,spec,INKLING_EXPERT_PREFILL_BATCH));
-  auto tokens=test_value(ModelMoeScratch::create(ctx,spec,rows));
-  const size_t words=rows*width+1u;
+  const auto packing=rows<=8 ? ModelMoeScratch::InputPacking::tokens : ModelMoeScratch::InputPacking::automatic;
+  auto tokens=test_value(ModelMoeScratch::create(ctx,spec,rows,nullptr,rows<=8,packing));
+  const size_t words=capacity*width+1u;
   auto old_out=test_value(kernel_buffer(ctx,words*sizeof(float)));
   auto new_out=test_value(kernel_buffer(ctx,words*sizeof(float)));
   auto batch=test_value(KernelBatch::create(ctx));
   test_ok(weights.record(batch,input,old_out,canonical,&step));
   test_ok(weights.record(batch,input,new_out,tokens,&step));
-  for (uint32_t active : {0u,9u,41u,3u,1u}) {
+  for (uint32_t active : {0u,1u,2u,3u,4u,5u,7u,8u,9u,41u,3u,1u}) {
+    if (active>rows) continue;
     step.data<uint32_t>()[1]=active;
     std::fill_n(old_out.data<float>(),words,1234.f);
     std::fill_n(new_out.data<float>(),words,1234.f);
@@ -716,6 +719,8 @@ bool run_model_moe_tests() {
   check_full_eight_budget(context);
   check_token_prefill(context,false);
   check_token_prefill(context,true);
+  check_token_prefill(context,true,4);
+  check_token_prefill(context,true,8);
   check_narrow_route_selection(context);
   check_activation_components(context);
   check_packed_decode_gate(context,1152);
@@ -733,6 +738,9 @@ bool run_model_moe_tests() {
   check_expert_bucket_prefill(context,true);
   check_expert_bucket_prefill(context,false,INKLING_PREFILL_BATCH);
   check_expert_bucket_prefill(context,true,INKLING_PREFILL_BATCH);
+  // Q8 M4 verification must retain K32 scales and inline FP32 repair for
+  // every active tail, including zero, rather than the ordinary vector path.
+  check_expert_bucket_prefill(context,true,INKLING_SMALL_VERIFY_BATCH);
   check_decode_projection_budget(context);
   return true;
 }

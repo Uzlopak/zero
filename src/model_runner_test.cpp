@@ -634,6 +634,22 @@ void check_four_row_verifier_and_full_draft() {
   auto serial = test_value(ModelRunner::create(file, speculative_context));
   auto runner = test_value(ModelRunner::create(file, speculative_context, Speculation::batched, 4, DraftRouting::full));
   auto reduced = test_value(ModelRunner::create(file, speculative_context, Speculation::batched, 4));
+  auto wide=test_value(ModelRunner::create(file,speculative_context,Speculation::batched,8,DraftRouting::full));
+  for (const auto* selected:{&runner,&wide}) {
+    const auto* verifier=test_value(selected->verification_graph());
+    size_t q8_jobs=0,scalar_jobs=0;
+    for (const auto& d:verifier->dispatches) {
+      if (verifier->scopes[d.scope].block<20) continue;
+      scalar_jobs+=d.name=="moe_gate_up" || d.name=="moe_down";
+      if (d.shader.ends_with("_q8_pack")) {
+        ++q8_jobs;
+        test_require(d.subgroup==8 && d.grfs && *d.grfs<=64 && d.spills==0 && d.fills==0,
+            "Q8 verifier exceeded the XMX resource contract");
+      }
+    }
+    test_require(selected==&runner ? q8_jobs==0 && scalar_jobs==8 : q8_jobs==24 && scalar_jobs==0,
+        "Q8 verifier must retain the measured M4 control and select packed M8");
+  }
   if (runner.draft_top_k() != experts || reduced.draft_top_k() != 2)
     test_require(false, "Early exit did not preserve the model's full routing width");
   const auto pending = test_value(model_cli_detail::greedy_token(test_value(serial.prefill(prefix))));

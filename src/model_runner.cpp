@@ -68,7 +68,8 @@ struct ModelRunner::Impl {
           all_logits(row_logits),states(graph_states),batch(std::move(value)) {}
     static Result<std::unique_ptr<Graph>> create(VkDeviceContext& ctx,const ModelConfig& config,
         ModelMoeSpec moe,const Buffer& step,uint32_t width,std::vector<ModelState>& states,
-        bool draft=false,bool all_logits=false,bool packed_prefill=false,bool mtp_heads=false) {
+        bool draft=false,bool all_logits=false,bool packed_prefill=false,bool mtp_heads=false,
+        std::span<const std::unique_ptr<ModelMoeWeights>> projections={}) {
       StartupScope startup("Allocate graph M="+std::to_string(width));
       if (states.size() > (UINT32_MAX-16u)/64u) return failure("model graph capacity exceeds the Vulkan range");
       ZERO_ASSIGN(batch,KernelBatch::create(ctx,64u*uint32_t(states.size())+16u));
@@ -78,14 +79,27 @@ struct ModelRunner::Impl {
       ZERO_ASSIGN(gpu,ModelGpu::create(ctx,graph->batch,config,step,width,all_logits,true,mtp_heads));
       graph->gpu.emplace(std::move(gpu));
       graph->scratch.reserve(states.size());
+      const ModelMoeScratch* q8_workspace=nullptr;
       for (size_t i=0;i<states.size();++i) {
+        const uint32_t core=config.loop_end-config.loop_start;
+        if (i>=config.blocks && !core) return failure("repeated MoE slot has no core layers");
+        const size_t physical=i<config.blocks ? i : config.loop_start+(i-config.blocks)%core;
+        if (!projections.empty() && (physical>=projections.size() || !projections[physical]))
+          return failure("missing verifier expert projection");
+        // M4 trials did not improve complete MTP. M8 has enough shared expert
+        // rows to amortize the gathered projections; retain M4's vector control.
+        const bool q8_window=!draft && all_logits && width==INKLING_PREFILL_BATCH &&
+            !projections.empty() && projections[physical]->q8();
         // Packed and FP32 projection intermediates have no cross-layer state.
         // One workspace per graph owns them; shared buffer hazards order each
         // producer after prior readers, including the routing-order reduction.
-        const auto* share = (width==1 || width>=INKLING_EXPERT_PREFILL_BATCH || packed_prefill) && !graph->scratch.empty()
+        const auto* share = q8_window ? q8_workspace :
+            (width==1 || width>=INKLING_EXPERT_PREFILL_BATCH || packed_prefill) && !graph->scratch.empty()
             ? &graph->scratch.front() : nullptr;
-        ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width,share,packed_prefill));
+        const auto packing=q8_window && moe.top==8 ? ModelMoeScratch::InputPacking::tokens : ModelMoeScratch::InputPacking::automatic;
+        ZERO_ASSIGN(scratch,ModelMoeScratch::create(ctx,moe,width,share,packed_prefill || q8_window,packing));
         graph->scratch.push_back(std::move(scratch));
+        if (q8_window && !q8_workspace) q8_workspace=&graph->scratch.back();
       }
       return graph;
     }
@@ -241,7 +255,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   if (needs_prompt) {
     ZERO_ASSIGN(p,Graph::create(context,config,moe_spec,step,
           expert_prefill ? prefill_width : INKLING_PREFILL_BATCH,states,
-                                    false,batched && !small_batch && !expert_prefill,false,bool(drafter))); prompt=std::move(p);
+                                    false,batched && !small_batch && !expert_prefill,false,bool(drafter),experts)); prompt=std::move(p);
     ZERO_CHECK(record(*prompt));
     if (expert_prefill) {
       ZERO_ASSIGN(tail,Graph::create(context,config,moe_spec,step,INKLING_PREFILL_BATCH,states,false,false,true,bool(drafter)));
@@ -250,11 +264,11 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     }
   }
   if (small_batch || (batched && expert_prefill)) {
-    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,verification_width,states,false,true,false,bool(drafter))); small_verifier=std::move(v);
+    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,verification_width,states,false,true,false,bool(drafter),experts)); small_verifier=std::move(v);
     ZERO_CHECK(record(*small_verifier));
   }
   if (drafter && drafter->staged() && verification_width==INKLING_PREFILL_BATCH) {
-    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,INKLING_SMALL_VERIFY_BATCH,states,false,true,false,true));
+    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,INKLING_SMALL_VERIFY_BATCH,states,false,true,false,true,experts));
     adaptive_verifier=std::move(v);
     ZERO_CHECK(record(*adaptive_verifier));
   }
