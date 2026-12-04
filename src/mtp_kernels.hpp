@@ -10,11 +10,10 @@ namespace zero {
 // rows of high values followed by low values, x = high + low. Every function
 // validates shapes against buffer sizes before it records anything.
 
-// MODE values of mtp_ops.comp and mtp_markov.comp.
+// MODE values of mtp_ops.comp; value 5 belonged to the removed FP16 head fold.
 enum class MtpOp : uint32_t {
-  mix = 0, input = 1, add_norm = 2, final_norm = 3, swiglu = 4, fold = 5, split = 6
+  mix = 0, input = 1, add_norm = 2, final_norm = 3, swiglu = 4, split = 6
 };
-enum class MtpMarkov : uint32_t { recur = 0, score = 1, pick = 2 };
 
 // Host-written before each draft submission; mirrored by the shaders. The
 // first two words match ModelStep, which the context update reads instead.
@@ -68,9 +67,6 @@ struct MtpFinal {
     uint32_t rows, uint32_t width);
 [[nodiscard]] Status mtp_split(KernelBatch&, const Buffer& x, const Buffer& out_split,
     uint32_t rows, uint32_t width);
-// folded[token][params.word0 + row] = FP16(scores[row][token]) for eight rows.
-[[nodiscard]] Status mtp_fold(KernelBatch&, const Buffer& scores, const Buffer& folded,
-    const Buffer& params, uint32_t vocab, uint32_t rank);
 
 // mtp_qk.comp over rows below params.count at positions params.past + row.
 // Block rows hold [Q | K | V] heads; context rows hold [K | V].
@@ -85,15 +81,14 @@ struct MtpFinal {
 [[nodiscard]] Status mtp_attention(KernelBatch&, MtpHeads, const Buffer& queries, MtpCache,
     const Buffer& out, const Buffer& params, uint32_t block, uint32_t window);
 
-// mtp_markov.comp: the three dispatches of draft step `step` (a block row >= 1).
-struct MtpMarkovStep {
-  const Buffer &context, &sparse, &bias, &embedding, &state_in, &state_out, &latent, &drafts,
-      &base, &folded, &params, &partials;
-};
+// mtp_markov.comp advances the recurrence for draft row `step` (1..7).
 struct MtpMarkovShape {
   uint32_t rank, vocab, visible;  // logits per row and the drafted vocabulary
 };
-[[nodiscard]] Status mtp_markov(KernelBatch&, const MtpMarkovStep&, MtpMarkovShape, uint32_t step);
+struct MtpMarkovState {
+  const Buffer &context,&sparse,&bias,&embedding,&state_in,&state_out,&latent,&drafts,&params;
+};
+[[nodiscard]] Status mtp_markov_state(KernelBatch&,const MtpMarkovState&,MtpMarkovShape,uint32_t step);
 
 bool run_mtp_dense_tests();
 bool run_mtp_ops_tests();

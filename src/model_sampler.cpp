@@ -44,7 +44,8 @@ Status GpuSampler::record(KernelBatch& batch, const Buffer& logits, const Buffer
       (where.argmax && where.argmax->size() < (row + 1) * sizeof(int32_t)))
     return failure("invalid sampling buffers");
   const auto spec = [&](Pass pass) {
-    return PipelineSpec{where.row + 1, vocab_, uint32_t(stride), where.argmax ? 2u : 1u, uint32_t(pass)};
+    return PipelineSpec{where.row + 1, vocab_, uint32_t(stride),
+        (where.argmax ? 2u : 1u) | (where.full_distribution ? INKLING_SAMPLE_FULL_DISTRIBUTION : 0u),uint32_t(pass)};
   };
   const std::array<uint32_t, 3> each{chunks(vocab_), 1, 1}, once{1, 1, 1};
   if (where.argmax)
@@ -53,7 +54,7 @@ Status GpuSampler::record(KernelBatch& batch, const Buffer& logits, const Buffer
   else
     ZERO_CHECK(batch.add("sample init", "inkling_sample", spec(Pass::initialize), once,
         {{0, logits}, {1, state_, true}, {3, params}}));
-  for (uint32_t pass = 0; pass < kNarrowPasses; ++pass) {
+  for (uint32_t pass = 0; !where.full_distribution && pass < kNarrowPasses; ++pass) {
     ZERO_CHECK(batch.add("sample histogram", "inkling_sample", spec(Pass::histogram), each,
         {{0, logits}, {1, state_}, {2, partials_, true}, {3, params}}));
     ZERO_CHECK(batch.add("sample narrow", "inkling_sample", spec(Pass::narrow), once,

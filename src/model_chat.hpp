@@ -77,6 +77,7 @@ struct ChatOptions {
   bool prefill_fallback = true;
   std::optional<std::string> mtp;  // DSpark speculator weights
   uint32_t mtp_drafts = 7;
+  uint32_t mtp_verify_width = INKLING_PREFILL_BATCH;
   bool ngram = false;  // draft history n-grams (--ngram-draft)
 };
 [[nodiscard]] Result<ChatOptions> parse_chat_options(int argc, const char* const* argv);

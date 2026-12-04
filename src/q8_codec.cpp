@@ -67,6 +67,13 @@ Result<Q8PackedRows> pack_q8_rows(std::span<const uint8_t> raw) {
   return packed;
 }
 
+bool q8_scales_are_finite(std::span<const uint8_t> raw) {
+  if (raw.size()%kBlockBytes) return false;
+  for (size_t block=0;block<raw.size();block+=kBlockBytes)
+    if ((scale_bits(raw.data()+block)&0x7c00u)==0x7c00u) return false;
+  return true;
+}
+
 Result<std::size_t> q8_row_bytes(uint32_t k) {
   if (k % kBlockValues != 0)
     return failure("Q8_0 row width must be a multiple of 32");

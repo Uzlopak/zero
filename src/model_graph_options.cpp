@@ -50,8 +50,8 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
   if (!o.prompt.empty() && !o.prompt_file.empty()) return failure("choose --prompt or --prompt-file");
   if (o.mode.empty() && (o.expert_prefill || !o.prompt.empty() || !o.prompt_file.empty() || seen.contains("--mermaid-samples") || seen.contains("--mermaid-warmup")))
     return failure("capture options require --mermaid-profile decode|prefill");
-  if (o.expert_prefill && o.mode != "prefill" && o.mode != "startup")
-    return failure("--expert-prefill requires --mermaid-profile prefill or startup");
+  if (o.expert_prefill && o.mode != "decode" && o.mode != "prefill" && o.mode != "startup")
+    return failure("--expert-prefill requires decode, prefill or startup profiling");
   if (o.cache_counters && o.mode!="decode" && o.mode!="prefill")
     return failure("--mermaid-cache-counters requires decode or prefill profiling");
   if (o.mode == "startup" && (!o.prompt.empty() || !o.prompt_file.empty() ||
@@ -60,8 +60,8 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
   if (!o.mode.empty() && o.mode != "startup" && o.prompt.empty() && o.prompt_file.empty())
     return failure("profiling requires --prompt TEXT or --prompt-file FILE");
   if (o.mode=="prefill") o.expert_prefill=true;
-  if (seen.contains("--prefill-batch") && o.mode!="prefill" && o.mode!="startup")
-    return failure("--prefill-batch requires prefill or startup profiling");
+  if (seen.contains("--prefill-batch") && o.mode!="decode" && o.mode!="prefill" && o.mode!="startup")
+    return failure("--prefill-batch requires decode, prefill or startup profiling");
   if (seen.contains("--prefill-batch")) o.expert_prefill=true;
   ZERO_CHECK(resolve_heat_policy(o.analytics,o.mode));
   return o;

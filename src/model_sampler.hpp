@@ -16,6 +16,9 @@ struct SampleParams {
 struct GpuSampleRow {
   uint32_t row = 0, stride = 0;
   const Buffer* argmax = nullptr;
+  // Recorded contract: every replay supplies top_p == 1. A mismatched replay
+  // produces -1, rather than silently drawing from the wrong distribution.
+  bool full_distribution = false;
 };
 
 // Temperature and top-p token selection on the GPU. An argmax pass over the same

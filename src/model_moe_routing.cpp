@@ -4,6 +4,11 @@
 #include <bit>
 
 namespace zero {
+bool ModelMoeWeights::decode_xmx_enabled(const ModelMoeScratch& scratch) const {
+  return scratch.batch_==1 && scratch.decode_xmx_splits_ && !q8_ && packed_simd8_ &&
+      xmx_layout_ && spec_.hidden==2304 && spec_.intermediate==1152 && scratch.spec_.top==8 &&
+      gate_up_.specialization==INKLING_MOE_PACKED;
+}
 Status ModelMoeWeights::prepare_router(VkDeviceContext& ctx, std::span<const float> values) {
   constexpr auto ops=VK_SUBGROUP_FEATURE_SHUFFLE_BIT|VK_SUBGROUP_FEATURE_BALLOT_BIT|VK_SUBGROUP_FEATURE_VOTE_BIT;
   if (ctx.xmx_anv_accumulator_layout() && (ctx.subgroup_support().operations&ops)==ops &&
@@ -33,6 +38,12 @@ Status ModelMoeWeights::record_router(KernelBatch& batch,const Buffer& input,Mod
         projection_bytes+scratch.logits_.size()));
     // KernelBatch publishes all logits before selection. Drafts that choose fewer
     // experts consume the same projection with the generic top-k selector.
+    if (decode_xmx_enabled(scratch) && scratch.decode_route_pack_)
+      return batch.add("moe route and activation pack","inkling_route_top8_pack",spec,{1,1,1},
+          {{0,flag,error!=nullptr},{1,bias_},{6,input},{7,scratch.logits_},{8,params_},
+           {9,scratch.routes_,true},{10,active},{11,scratch.workspace_->input,true},
+           {12,scratch.invalid_input_,true}},
+          scratch.logits_.size()+bias_.size()+scratch.routes_.size()+input.size());
     return batch.add("moe route",scratch.spec_.top==8?"inkling_route_top8":"inkling_moe_route",spec,{rows,1,1},
         {{0,flag,error!=nullptr},{1,bias_},{7,scratch.logits_},{8,params_},{9,scratch.routes_,true},{10,active}},
         scratch.logits_.size()+bias_.size()+scratch.routes_.size());

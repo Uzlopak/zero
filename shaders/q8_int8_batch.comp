@@ -1,0 +1,94 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_control_flow_attributes : require
+#include "specialization_ids.hpp"
+// Shared IDs are also used by q8_int8_batch.cpp and vk_pipeline.cpp.
+layout(local_size_x_id=SPEC_ID_LOCAL_SIZE_X) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint ROWS=4u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N=201024u;
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint SPLITS=8u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint FORMAT=Q8_INT8_HEAD_TILED;
+layout(std430,binding=0) readonly buffer Activation { uint activation[]; };
+layout(std430,binding=1) readonly buffer Scale { float scale[]; };
+layout(std430,binding=2) readonly buffer Weights { uint weights[]; };
+layout(std430,binding=2) readonly buffer WeightQuads { uvec4 quads[]; };
+layout(std430,binding=3) readonly buffer Params { float cap; };
+layout(std430,binding=4) writeonly buffer Logits { float logits[]; };
+layout(std430,binding=5) readonly buffer Step { uvec4 step; };
+layout(std430,binding=6) readonly buffer WeightScales { uint weight_scales[]; };
+#define MatA coopmat<int8_t,gl_ScopeSubgroup,8,32,gl_MatrixUseA>
+#define MatB coopmat<int8_t,gl_ScopeSubgroup,32,8,gl_MatrixUseB>
+#define Acc coopmat<int,gl_ScopeSubgroup,8,8,gl_MatrixUseAccumulator>
+shared vec4 partials[(gl_WorkGroupSize.x/8u+3u)/4u][ROWS][8];
+#define PART(i) partials[(gl_SubgroupID+(i))/4u][row][lane][(gl_SubgroupID+(i))&3u]
+#define SUM2(i) (PART(i)+PART((i)+1u))
+float sum4(vec4 x) { return (x.x+x.y)+(x.z+x.w); }
+#define SUM4(i) sum4(partials[(gl_SubgroupID+(i))/4u][row][lane])
+#define SUM8(i) (SUM4(i)+SUM4((i)+4u))
+#define SUM16(i) (SUM8(i)+SUM8((i)+8u))
+void main() {
+    uint active_rows=min(ROWS,step.y);
+    if (active_rows==0u) return; // Uniform abort: no lane reaches a later barrier.
+    uint lane=gl_SubgroupInvocationID,part=gl_SubgroupID%SPLITS;
+    uint first=(gl_WorkGroupID.x*(gl_WorkGroupSize.x/8u/SPLITS)+gl_SubgroupID/SPLITS)*8u;
+    uint source=first<N?first:0u;
+    vec3 sum[ROWS];
+    [[unroll]] for (uint r=0u;r<ROWS;++r) sum[r]=vec3(0.0);
+    [[dont_unroll]] for (uint g=part;g<K/32u;g+=SPLITS) {
+        // Existing N8/K64 layout. SIMD8 lane l owns B column l and component
+        // j owns K position j. Offsets count uint words or uvec4s as named.
+        MatB b;
+        float weight;
+        if ((FORMAT&Q8_INT8_HEAD_TILED)!=0u) {
+            uint base=(source/8u*(K/64u)+g/2u)*136u;
+            uint quad=base/4u+2u+(g&1u)*16u+lane;
+            uvec4 low=quads[quad],high=quads[quad+8u];
+            [[unroll]] for (uint j=0u;j<32u;++j)
+                b[j]=int8_t((j<16u?low[j/4u]:high[(j-16u)/4u])>>(8u*(j&3u)));
+            weight=unpackHalf2x16(weights[base+lane]>>((g&1u)*16u)).x;
+        } else {
+            coopMatLoad(b,weights,(source*K+g*32u)/4u,K/4u,gl_CooperativeMatrixLayoutColumnMajor);
+            uint block=(source+lane)*(K/32u)+g;
+            weight=unpackHalf2x16(weight_scales[block/2u]>>((block&1u)*16u)).x;
+        }
+        [[unroll]] for (uint pair=0u;pair<ROWS/2u;++pair) {
+            MatA a=MatA(0);
+            // Lane l supplies four consecutive K coefficients per matrix
+            // row. Two tokens use rows 0..2 and 4..6; rows 3/7 remain zero.
+            [[unroll]] for (uint t=0u;t<2u;++t) {
+                [[unroll]] for (uint p=0u;p<3u;++p) {
+                    uint word=activation[(pair*(K/32u)+g)*64u+t*32u+p*8u+lane];
+                    [[unroll]] for (uint j=0u;j<4u;++j) a[t*16u+p*4u+j]=int8_t(word>>(8u*j));
+                }
+            }
+            Acc product=coopMatMulAdd(a,b,Acc(0));
+            sum[2u*pair]=fma(vec3(product[0],product[1],product[2]),
+                vec3(weight*scale[(2u*pair)*(K/32u)+g]),sum[2u*pair]);
+            sum[2u*pair+1u]=fma(vec3(product[4],product[5],product[6]),
+                vec3(weight*scale[(2u*pair+1u)*(K/32u)+g]),sum[2u*pair+1u]);
+        }
+    }
+    [[unroll]] for (uint row=0u;row<ROWS;++row) {
+        float value=fma(sum[row].y,1.0/128.0,sum[row].x);
+        value=fma(sum[row].z,1.0/16384.0,value);
+        // Four consecutive K partitions share one vec4. Lane l's vector
+        // occupies words 4*l..4*l+3, contiguous across SLM banks.
+        if (SPLITS>1u) PART(0u)=value;
+        else if (row<active_rows && first+lane<N) logits[row*N+first+lane]=cap>0.0?cap*tanh(value/cap):value;
+    }
+    if (SPLITS>1u) {
+        barrier();
+        if (part==0u) {
+            [[unroll]] for (uint row=0u;row<ROWS;++row) {
+                float value=SPLITS==2u?SUM2(0u):SPLITS==4u?SUM4(0u):SPLITS==8u?SUM8(0u):SUM16(0u);
+                if (row<active_rows && first+lane<N) logits[row*N+first+lane]=cap>0.0?cap*tanh(value/cap):value;
+            }
+        }
+    }
+    // KernelBatch publishes the logits SSBO before mapped readback.
+}

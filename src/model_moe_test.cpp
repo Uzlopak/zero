@@ -60,7 +60,7 @@ Reference reference(ModelMoeSpec s, ModelMoeInputs weights, std::span<const floa
   order.resize(s.top);
   float sum = 0.0f;
   for (uint32_t e : order) sum += probabilities[e];
-  const float denominator = std::max(sum, 6.103515625e-5f);
+  const float denominator = sum + 1e-20f;
 
   Reference result{std::vector<float>(s.hidden), {}};
   std::vector<float> activation(s.intermediate);
@@ -208,8 +208,8 @@ void check_model_moe(VkDeviceContext& ctx, bool q8) {
   const ModelMoeInputs inputs{gate, down, router, bias, gate_scale, down_scale, q8};
   const auto expected = reference(spec, inputs, x);
   if (expected.routes[0].expert != 1 || expected.routes[1].expert != 3 ||
-      expected.routes[0].weight + expected.routes[1].weight >= spec.route_scale)
-    test_require(false, "Inkling MoE fixture missed biased top-k or the small-sum clamp");
+      !test_fp32_close(expected.routes[0].weight + expected.routes[1].weight,spec.route_scale))
+    test_require(false, "Inkling MoE fixture missed biased top-k or small-sum normalization");
 
   const auto weights = test_value(ModelMoeWeights::create(ctx, spec, inputs));
   auto scratch = test_value(ModelMoeScratch::create(ctx, spec));

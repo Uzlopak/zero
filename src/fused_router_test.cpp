@@ -56,7 +56,7 @@ void cpu_check(const Buffer& input, const Buffer& router, const Buffer& bias,
       std::stable_sort(order.begin(),order.end(),[&](uint32_t a,uint32_t b) { return scores[a]>scores[b]; });
       float sum = 0;
       for (uint32_t i = 0; i < top; ++i) sum += probabilities[order[i]];
-      const float denominator = std::isnan(sum) ? sum : std::max(sum,6.103515625e-5f);
+      const float denominator = sum + 1e-20f;
       for (uint32_t i = 0; i < top; ++i) {
         const auto actual = routes.data<ModelMoeRoute>()[t*top+i];
         const float weight = (probabilities[order[i]]/denominator)*scale;

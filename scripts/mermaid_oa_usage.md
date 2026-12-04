@@ -13,6 +13,12 @@ scripts/export_mermaid_prefill.sh --prompt-file prompts/qa200.txt --mermaid-glob
 scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
 ```
 
+Decode exports can match a production packed-prefill prelude explicitly, for
+example `--prefill-batch 64`. This selects the context preparation outside the
+decode timing window; the recorded workload identity includes that selection.
+Without it, the existing ordinary eight-row prelude is retained. The wrapper
+forwards this option to both the primary capture and any OA replay.
+
 ## Reading a graph
 
 The primary inference export records dispatch timestamps and the requested Vulkan

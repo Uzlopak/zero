@@ -1,0 +1,44 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_control_flow_attributes : require
+#include "specialization_ids.hpp"
+layout(local_size_x=8) in;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=64u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint MODE=0u;
+layout(std430,binding=1) readonly buffer PackedWeights { uvec2 weight_pairs[]; };
+layout(std430,binding=1) readonly buffer PackedWeightHeaders { uint weight_words[]; };
+layout(std430,binding=6) writeonly buffer Output { float values[]; };
+#define MatB coopmat<float16_t,gl_ScopeSubgroup,16,8,gl_MatrixUseB>
+#include "inkling_moe_m1_weights.glsl"
+#define MatA coopmat<float16_t,gl_ScopeSubgroup,8,16,gl_MatrixUseA>
+#define Acc coopmat<float,gl_ScopeSubgroup,8,8,gl_MatrixUseAccumulator>
+#define INKLING_MOE_M1_POST_SCALE
+#define weight_tile raw_weight_tile
+#include "inkling_moe_m1_weights.glsl"
+#undef weight_tile
+void main() {
+    uint tile=gl_WorkGroupID.x;
+    uint panel=gl_WorkGroupID.y;
+    uint column=gl_SubgroupInvocationID;
+    float scale;
+    MatB b=weight_tile(tile,panel,column,scale);
+    if (MODE==0u) {
+        for (uint k=0u;k<16u;++k)
+            values[(tile*8u+column)*64u+panel*16u+k]=float(b[k]);
+    } else {
+        MatB raw=raw_weight_tile(tile,panel,column,scale);
+        // Target SIMD8 fragment mapping: lane l owns A's K positions 2*l
+        // and 2*l+1 in row zero, and accumulator column l.
+        for (uint k=0u;k<16u;++k) {
+            MatA a=MatA(float16_t(0.0));
+            a[0]=float16_t(2u*column==k?1.0:0.0);
+            a[1]=float16_t(2u*column+1u==k?1.0:0.0);
+            Acc result=coopMatMulAdd(a,raw,Acc(0.0));
+            values[(tile*8u+column)*64u+panel*16u+k]=result[0]*scale;
+        }
+    }
+}

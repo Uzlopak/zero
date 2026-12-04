@@ -7,6 +7,11 @@
 #define SPEC_ID_WEIGHT_FORMAT 4
 #define SPEC_ID_PHASE 5
 #define SPEC_ID_LOCAL_SIZE_X 6
+#define Q8_INT8_HEAD_TILED 1
+#define Q2_HEAD_SCORE_WG 128
+#define Q2_HEAD_SCORE_SUBGROUP 16
+#define Q2_HEAD_SCORE_ROWS 32
+#define INKLING_SAMPLE_FULL_DISTRIBUTION 4u
 #define MOE_PHASE_ROUTE 0
 #define MOE_PHASE_GATE_UP 1
 #define MOE_PHASE_DOWN 2
@@ -76,6 +81,13 @@
 #define INKLING_DOWN_EPILOGUE_SHIFT 16
 #define INKLING_DOWN_EPILOGUE_MASK 65535
 #define INKLING_MOE_PACKED 0x40000000
+// M1 XMX mode: low byte K splits, next byte workgroup size (zero means 32).
+#define INKLING_MOE_M1_WG_SHIFT 8
+#define INKLING_MOE_M1_WG_MASK 255u
+// Keep the eight-bit mode field: codes 1/2 denote WG256/WG512.
+#define INKLING_MOE_M1_WG_CODE(n) ((n)==256u ? 1u : (n)==512u ? 2u : (n))
+#define INKLING_MOE_M1_WG_SIZE(n) ((n)==1u ? 256u : (n)==2u ? 512u : (n)==0u ? 32u : (n))
+#define INKLING_MOE_M1_TILES_SHIFT 16
 #define INKLING_MOE_FALLBACK 0x20000000
 #define INKLING_MOE_Q8_FORMAT 0x80000000
 // Eight output columns: two FP16 scales per column, then four K16 panels.

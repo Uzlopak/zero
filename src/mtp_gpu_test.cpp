@@ -13,7 +13,6 @@
 
 namespace zero {
 namespace {
-using mtp_test::half_value;
 using mtp_test::read;
 constexpr uint32_t kPositions = 64, kWindow = 16;
 
@@ -46,6 +45,7 @@ struct Harness {
   std::array<Buffer, kMtpTaps> taps;
   Buffer step;
   std::mt19937 rng{29};
+  std::vector<float> hidden_projection,hidden_bias;
 
   // One target submission of random tapped features on both sides.
   void ingest(uint32_t start, uint32_t rows) {
@@ -92,15 +92,17 @@ struct Harness {
     const auto raw = tensor("output.weight");
     const size_t row = test_value(q8_row_bytes(gpu.config().hidden));
     // The head has 201024 rows; every core scores its own range of tokens.
-    return [raw, row](std::span<const float> x) {
+    return [raw, row,cap=target.softcap](std::span<const float> x) {
       std::vector<float> logits(raw.size() / row);
       const size_t workers = std::max(1u, std::thread::hardware_concurrency());
       const size_t share = (logits.size() + workers - 1) / workers;
       std::vector<std::jthread> threads;
       for (size_t first = 0; first < logits.size(); first += share)
         threads.emplace_back([&, first] {
-          for (size_t token = first; token < std::min(logits.size(), first + share); ++token)
-            logits[token] = test_value(q8_dot_row(raw.subspan(token * row, row), x));
+          for (size_t token = first; token < std::min(logits.size(), first + share); ++token) {
+            const float value=test_value(q8_dot_row(raw.subspan(token * row, row), x));
+            logits[token]=cap>0?float(double(cap)*std::tanh(double(value)/cap)):value;
+          }
         });
       threads.clear();
       return logits;
@@ -125,31 +127,36 @@ void check_first_draft(Harness& h) {
   const auto drafted = test_value(h.gpu.draft(anchor, past, 5));
   const std::vector<int32_t> tokens(drafted.begin(), drafted.end());
   const auto hidden = test_value(h.cpu.forward(h.embedding(anchor), past));
-  require_close("hidden", worst_error(read(h.gpu.hidden(), hidden.size()), hidden));
+  const auto gpu_hidden=read(h.gpu.hidden(),hidden.size());
+  require_close("hidden", worst_error(gpu_hidden, hidden));
   const auto steps = test_value(h.cpu.rollout(hidden, anchor, past, h.head()));
-  float state = 0, latent = 0, logits = 0;
-  // Device memory reads are uncached on this GPU: copy each result buffer once.
-  const auto base = read(h.gpu.base_logits(), size_t(c.block) * c.vocab);
-  std::vector<uint16_t> packed(size_t(c.vocab) * c.rank);
-  std::memcpy(packed.data(), h.gpu.folded().mapped(), packed.size() * sizeof(uint16_t));
-  std::vector<float> folded(packed.size());
-  std::ranges::transform(packed, folded.begin(), half_value);
+  float state = 0, latent = 0, logits = 0,head_input=0,isolated_input=0;
   for (uint32_t i = 1; i < c.block; ++i) {
     const auto& step = steps[i - 1];
     const auto gpu_latent = read(h.gpu.latent(i), c.rank);
     state = std::max(state, worst_error(read(h.gpu.state(i), c.rank), step.state));
     latent = std::max(latent, worst_error(gpu_latent, step.latent));
-    // The GPU scores base + F * latent; the reference applies the head once.
-    std::vector<float> scores(base.begin() + ptrdiff_t(size_t(i) * c.vocab),
-                              base.begin() + ptrdiff_t(size_t(i + 1) * c.vocab));
-    for (size_t token = 0; token < scores.size(); ++token)
-      for (uint32_t r = 0; r < c.rank; ++r) scores[token] += folded[token * c.rank + r] * gpu_latent[r];
+    const auto combined=read(*test_value(h.gpu.step_head_input(i)),c.hidden);
+    head_input=std::max(head_input,worst_error(combined,step.head_input));
+    std::vector<float> expected_input(c.hidden);
+    // Isolate head math from backbone/recurrence drift: decode the original
+    // row-major projection on the exact hidden and latent values read from GPU.
+    for (uint32_t j=0;j<c.hidden;++j) {
+      double correction=0;
+      for (uint32_t r=0;r<c.rank;++r)
+        correction+=double(h.hidden_projection[size_t(j)*c.rank+r])*gpu_latent[r];
+      expected_input[j]=float(correction)+(gpu_hidden[size_t(i)*c.hidden+j]+h.hidden_bias[j]);
+    }
+    isolated_input=std::max(isolated_input,worst_error(combined,expected_input));
+    const auto scores=read(*test_value(h.gpu.step_logits(i)),c.vocab);
     logits = std::max(logits, worst_error(scores, step.logits));
     test_require(uint32_t(tokens[i - 1]) == step.token, "draft token " + std::to_string(i) + " gpu=" +
                  std::to_string(tokens[i - 1]) + " cpu=" + std::to_string(step.token));
   }
   require_close("markov state", state);
   require_close("markov latent", latent);
+  require_close("unfolded head input",head_input);
+  require_close("head input on identical GPU intermediates",isolated_input,2e-5f);
   require_close("logits", logits);
 }
 
@@ -172,11 +179,25 @@ void check_drafter(VkDeviceContext& ctx, const std::string& gguf, const std::str
   const auto embedding = test_value(matrices.matrix("token_embd.weight", c.hidden, c.vocab));
   const auto norm = test_value(matrices.matrix("token_embd_norm.weight", c.hidden, 1));
   const auto head = test_value(matrices.matrix("output.weight", c.hidden, c.vocab));
+  {
+    auto partial=test_value(MtpDrafter::create(ctx,model,target,embedding,norm,head,kPositions,c.vocab,3));
+    const auto& recorded=partial->batch().measurements();
+    test_require(std::ranges::count(recorded,"mtp direct lm head",&KernelMeasurement::name)==3 &&
+        std::ranges::count(recorded,"mtp lm head",&KernelMeasurement::name)==0 &&
+        !partial->step_logits(0) && !partial->step_logits(4),
+        "three requested drafts computed an unused LM-head row");
+  }
   auto gpu = test_value(MtpDrafter::create(ctx, model, target, embedding, norm, head, kPositions, c.vocab,
                                            c.block - 1));
+  const auto& dispatches=gpu->batch().measurements();
+  test_require(std::ranges::count(dispatches,"mtp direct lm head",&KernelMeasurement::name)==c.block-1 &&
+      std::ranges::count(dispatches,"mtp lm head",&KernelMeasurement::name)==0,
+      "draft production graph still computes a folded or unused eight-row LM head");
   auto cpu = test_value(MtpReference::create(test_value(model.weights()), kPositions));
   Harness h{ctx, file, target, *gpu, cpu, test_value(KernelBatch::create(ctx)), {},
             test_value(kernel_buffer(ctx, 16))};
+  h.hidden_projection=test_value(model.floats("markov_head.hidden_out.weight",{c.hidden,c.rank}));
+  h.hidden_bias=test_value(model.floats("markov_head.hidden_out.bias",{c.hidden}));
   std::vector<const Buffer*> taps;
   for (auto& tap : h.taps) {
     tap = test_value(kernel_buffer(ctx, size_t(8) * c.hidden * 4));
@@ -201,6 +222,34 @@ void check_drafter(VkDeviceContext& ctx, const std::string& gguf, const std::str
   test_require(gpu->state_clear(), "reset left draft state");
   test_require(!gpu->draft(1, 0, 0) && !gpu->draft(c.vocab, 3, 0) && !gpu->draft(1, kPositions + 1, 0),
                "invalid draft request accepted");
+  auto staged=test_value(MtpDrafter::create(ctx,model,target,embedding,norm,head,kPositions,c.vocab,7,true));
+  auto oracle=test_value(MtpReference::create(test_value(model.weights()),kPositions));
+  Harness split{ctx,file,target,*staged,oracle,test_value(KernelBatch::create(ctx)),{},
+      test_value(kernel_buffer(ctx,16))};
+  std::vector<const Buffer*> split_taps;
+  for (auto& tap:split.taps) {
+    tap=test_value(kernel_buffer(ctx,size_t(8)*c.hidden*4)); split_taps.push_back(&tap);
+  }
+  test_ok(staged->record_context(split.batch,split_taps,split.step,8));
+  test_ok(split.batch.prepare(0,true));
+  split.ingest(0,3);
+  const auto reference_hidden=test_value(oracle.forward(split.embedding(1000),3));
+  const auto reference=test_value(oracle.rollout(reference_hidden,1000,3,[](std::span<const float>) {
+    std::vector<float> logits(64); logits[17]=1; return logits;
+  }));
+  for (const bool extend:{false,true}) {
+    unsigned picked=0,decisions=0;
+    const auto tokens=test_value(staged->staged_draft(1000,3,2,7,
+        [&](uint32_t step,std::span<const float> logits)->Result<int32_t> {
+          test_require(step==++picked && logits.size()==c.vocab,"staged head ordering"); return 17;
+        },[&]{++decisions;return extend;}));
+    test_require(tokens.size()==(extend?7u:3u) && decisions==1 && picked==tokens.size(),
+        "tail was computed despite a negative extension decision");
+    for (unsigned i=0;i<tokens.size();++i) {
+      test_require(tokens[i]==17,"sampled token was overwritten by greedy selection");
+      require_close("staged forced-token recurrence",worst_error(read(staged->state(i+1),c.rank),reference[i].state));
+    }
+  }
 }
 }
 

@@ -406,6 +406,8 @@ void test_speculator_options() {
   auto short_draft = base;
   short_draft.insert(short_draft.end(), {"--mtp", "/zero-absent.safetensors", "--mtp-drafts", "3"});
   test_require(run(short_draft) == 1, "--mtp-drafts rejected");
+  short_draft.insert(short_draft.end(), {"--mtp-verify-width", "4"});
+  test_require(run(short_draft) == 1, "four-row MTP verification rejected");
 }
 
 bool run_model_cli_tests() {

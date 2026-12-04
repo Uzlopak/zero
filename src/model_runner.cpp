@@ -11,6 +11,9 @@
 #include "gpu_submission_diagnostics.hpp"
 #include "model_sampler.hpp"
 #include "mtp_gpu.hpp"
+#include "mtp_window.hpp"
+#include "model_sampling.hpp"
+#include "q2_head_proxy.hpp"
 #include "specialization_ids.hpp"
 
 #include <cstdlib>
@@ -18,6 +21,7 @@
 #include <cstring>
 #include <optional>
 #include <random>
+#include <chrono>
 
 namespace zero {
 namespace {
@@ -50,6 +54,10 @@ struct ModelRunner::Impl {
     KernelBatch batch;
     std::optional<ModelGpu> gpu;
     const Buffer* logits = nullptr;
+    const Buffer* captured_input = nullptr;
+    const Buffer* captured_head_input = nullptr;
+    bool captured_head_ready=false;
+    uint32_t logical_moe=0,captured_slot=0,captured_physical=0,captured_context=0,captured_token=0;
     std::optional<GpuSampler> sampler;
     // A sampled batch draws every row into `sampled`.
     std::vector<GpuSampler> row_samplers;
@@ -87,10 +95,14 @@ struct ModelRunner::Impl {
   std::mt19937_64 sample_rng;
   const MtpModel* speculator = nullptr;  // borrowed during initialization only
   uint32_t mtp_drafts = 0;
+  MtpWindow mtp_window;
+  bool mtp_capture_ready=false;
+  uint32_t mtp_capture_past=0;
+  std::array<uint32_t,INKLING_PREFILL_BATCH> mtp_capture_tokens{};
   std::unique_ptr<MtpDrafter> drafter;
   // Positions whose features the latest target submission gave the drafter.
   uint32_t context_start = 0, context_rows = 0;
-  std::unique_ptr<Graph> decode, prompt, prompt_tail, small_verifier, draft_decode, draft_prompt;
+  std::unique_ptr<Graph> decode, prompt, prompt_tail, small_verifier, adaptive_verifier, draft_decode, draft_prompt;
   const Graph* submitted = nullptr;
   size_t greedy_count = 0;
   uint32_t greedy_vocab;
@@ -105,6 +117,8 @@ struct ModelRunner::Impl {
   uint32_t draft_past = 0, draft_rewind_floor = 0, logit_stride = 0;
   std::optional<uint32_t> target_rewind_floor;
   std::optional<Error> execution_error;
+  std::optional<uint32_t> capture_moe_layer;
+  bool capture_head=false;
   uint64_t routed = 0;
 
   Impl(std::unique_ptr<VkDeviceContext> owner,ModelConfig c,ModelWeights w,uint32_t positions,
@@ -189,8 +203,27 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     ZERO_ASSIGN(embedding,weights.matrix("token_embd.weight",config.hidden,draft.vocab));
     ZERO_ASSIGN(embedding_norm,weights.matrix("token_embd_norm.weight",config.hidden,1));
     ZERO_ASSIGN(head,weights.matrix("output.weight",config.hidden,draft.vocab));
+    uint32_t adaptive=0,screen=0,short_drafts=3;
+    if (const char* setting=std::getenv("ZERO_MTP_ADAPTIVE")) {
+      ZERO_ASSIGN(parsed,parse_number<uint32_t>(setting,"ZERO_MTP_ADAPTIVE"));adaptive=parsed;
+    }
+    if (const char* setting=std::getenv("ZERO_MTP_HEAD_PROXY")) {
+      ZERO_ASSIGN(parsed,parse_number<uint32_t>(setting,"ZERO_MTP_HEAD_PROXY"));screen=parsed;
+    }
+    if (const char* setting=std::getenv("ZERO_MTP_SHORT_DRAFTS")) {
+      ZERO_ASSIGN(parsed,parse_number<uint32_t>(setting,"ZERO_MTP_SHORT_DRAFTS"));short_drafts=parsed;
+    }
+    if (short_drafts!=2 && short_drafts!=3) return failure("ZERO_MTP_SHORT_DRAFTS must be 2 or 3");
+    if (adaptive>1 || screen>1 || (screen && !adaptive))
+      return failure("ZERO_MTP_ADAPTIVE and ZERO_MTP_HEAD_PROXY must be 0/1; proxy needs adaptive");
+    std::optional<Q2HeadProxy> proxy;
+    if (screen) {
+      ZERO_ASSIGN(raw,weights.raw("output.weight",GgufType::Q8_0,{config.hidden,draft.vocab}));
+      ZERO_ASSIGN(value,make_q2_head_proxy(raw,config.hidden,draft.vocab));
+      proxy=std::move(value);
+    }
     ZERO_ASSIGN(value,MtpDrafter::create(context,*speculator,config,embedding,embedding_norm,head,
-                                         max_positions,greedy_vocab,mtp_drafts));
+        max_positions,greedy_vocab,mtp_drafts,adaptive==1,proxy?&*proxy:nullptr,short_drafts));
     drafter=std::move(value);
     speculator=nullptr;
   }
@@ -212,6 +245,11 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   if (small_batch || (batched && expert_prefill)) {
     ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,verification_width,states,false,true)); small_verifier=std::move(v);
     ZERO_CHECK(record(*small_verifier));
+  }
+  if (drafter && drafter->staged() && verification_width==INKLING_PREFILL_BATCH) {
+    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,INKLING_SMALL_VERIFY_BATCH,states,false,true));
+    adaptive_verifier=std::move(v);
+    ZERO_CHECK(record(*adaptive_verifier));
   }
   if (speculation == Speculation::batched || speculation == Speculation::scalar) {
     draft_states.reserve(config.blocks);
@@ -368,6 +406,12 @@ Result<const Buffer*> ModelRunner::Impl::record_block(Graph& graph, uint32_t p, 
   if (messages) {
     ZERO_ASSIGN(value,record_control(gpu,prefix,*boundary[1],*messages,3,norm)); normalized_ffn=value;
   }
+  const uint32_t logical=graph.logical_moe++;
+  if (graph.width==1 && !graph.draft && capture_moe_layer && logical==*capture_moe_layer) {
+    graph.captured_input=normalized_ffn;
+    graph.captured_slot=slot;
+    graph.captured_physical=p;
+  }
   ZERO_ASSIGN(expert_out,gpu.allocate(size_t(graph.width)*h));
   boundary_phase.finish();
   StartupScope moe_phase("Build MoE expert dispatches");
@@ -474,6 +518,7 @@ Status ModelRunner::Impl::record(Graph& graph) {
   ZERO_CHECK(batch.set_scope({std::string(gguf_type_name(w.type))+" LM Head + softcap / greedy"}));
   const Buffer* head_input=normalized;
   if (!graph.all_logits) { ZERO_ASSIGN(last,gpu.last_row(*normalized)); head_input=last; }
+  if (capture_head && graph.width==1 && !graph.draft) graph.captured_head_input=head_input;
   const auto head_rows = graph.all_logits ? graph.width : 1;
   ZERO_ASSIGN(head,gpu.lm_head(*head_input,w,head_rows,greedy_vocab));
   graph.logits = head.logits;
@@ -498,12 +543,17 @@ Status ModelRunner::Impl::record(Graph& graph) {
                {2,graph.sampler ? graph.sampler->argmax() : token_bank,true},{10,step}}));
   // The draw overwrites the token bank, which the next embedding may reuse.
   if (graph.sampler)
-    ZERO_CHECK(graph.sampler->record(batch,*graph.logits,sample_buffer,token_bank));
+    ZERO_CHECK(graph.sampler->record(batch,*graph.logits,sample_buffer,token_bank,
+        {0,0,nullptr,sampling->top_p==1}));
   for (uint32_t row = 0; row < graph.row_samplers.size(); ++row)
     ZERO_CHECK(graph.row_samplers[row].record(batch,*graph.logits,sample_buffer,graph.sampled,
-                                              {row,logit_stride,&token_bank}));
+                                              {row,logit_stride,&token_bank,sampling->top_p==1}));
   // Activations die with the submission; only the logits are read by the host.
-  const std::array<const Buffer*,1> host_read{graph.logits};
+  // Diagnostic captures preserve one normalized FFN row through arena aliasing;
+  // this adds no dispatch, and its readback stays outside performance acceptance.
+  std::vector<const Buffer*> host_read{graph.logits};
+  if (graph.captured_input) host_read.push_back(graph.captured_input);
+  if (graph.captured_head_input) host_read.push_back(graph.captured_head_input);
   ZERO_CHECK(batch.alias_transient(gpu.transient(host_read),graph.width==1));
   ZERO_CHECK(gpu.materialize());
   return batch.prepare(batch.measurements().size()-head_start,true);
@@ -574,6 +624,11 @@ Result<std::span<const float>> ModelRunner::Impl::advance(Graph& graph, std::spa
   next_row = uint32_t(greedy_count);
   if (*route_error.data<uint32_t>())
     ZERO_CHECK(check_execution(Status(failure("GPU produced an invalid MoE route",ErrorCode::validation))));
+  if (graph.captured_input || graph.captured_head_input) {
+    graph.captured_context=position;
+    graph.captured_token=tokens.front();
+    graph.captured_head_ready=need_logits;
+  }
   if (!graph.draft) routed += uint64_t(s.count) * graph.top * graph.states.size();
   if (drafter && !graph.draft) {
     context_start = position;
@@ -621,10 +676,13 @@ void ModelRunner::Impl::rewind_target(uint32_t position) {
 Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positions,Speculation speculation,
                          uint32_t verification_width, DraftRouting draft_routing, uint32_t greedy_vocab,
                          bool expert_prefill, std::optional<ModelSampling> sampling,
-                         const MtpModel* speculator, uint32_t mtp_drafts,uint32_t prefill_width,bool cache_counters)
+                         const MtpModel* speculator, uint32_t mtp_drafts,uint32_t prefill_width,bool cache_counters,
+                         std::optional<uint32_t> capture_moe_layer,bool capture_head)
 {
   StartupScope startup("Create model runner");
   ZERO_ASSIGN(config,ModelConfig::create(file));
+  if (capture_moe_layer && *capture_moe_layer>=config.state_slots())
+    return failure("captured MoE layer exceeds the logical model depth");
   if (!max_positions || max_positions>config.context) return failure("Invalid model context length");
   if (!packed_prefill_width(prefill_width)) return failure("prefill width must be a multiple of 64 from 64 through 1024");
   if (verification_width!=INKLING_SMALL_VERIFY_BATCH && verification_width!=INKLING_PREFILL_BATCH)
@@ -632,10 +690,10 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
   if (greedy_vocab>config.vocab) return failure("Greedy vocabulary exceeds model vocabulary");
   const bool mtp = speculation==Speculation::mtp;
   if (mtp != (speculator!=nullptr) ||
-      (mtp && (verification_width!=INKLING_PREFILL_BATCH || !greedy_vocab || expert_prefill ||
+      (mtp && (!greedy_vocab || expert_prefill ||
                !mtp_drafts || mtp_drafts>=verification_width)))
-    return failure("DSpark speculation needs its weights, one to seven drafts, eight verifier "
-                   "rows, a visible vocabulary and ordinary prefill");
+    return failure("DSpark speculation needs its weights, a visible vocabulary, ordinary prefill "
+                   "and one to seven drafts fitting the verifier width minus one");
   if (sampling) {
     if (!greedy_vocab || (speculation!=Speculation::disabled && speculation!=Speculation::ngram && !mtp))
       return failure("GPU sampling needs a visible vocabulary and a GPU verifier or no speculation");
@@ -664,6 +722,8 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
     impl->speculator=speculator;
     impl->mtp_drafts=mtp_drafts;
     impl->prefill_width=prefill_width;
+    impl->capture_moe_layer=capture_moe_layer;
+    impl->capture_head=capture_head;
     initialized=impl->initialize(speculation,verification_width,draft_routing);
     // Recorded inference owns its final weights; preparation slots and command
     // resources can retire once initialization has completed successfully.
@@ -677,16 +737,58 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
   ModelRunner runner(std::move(impl));
   if (expert_prefill && speculation!=Speculation::mtp) {
     runner.recreate_=[&file,max_positions,speculation,verification_width,draft_routing,greedy_vocab,
-        expert_prefill,sampling,mtp_drafts,cache_counters](uint32_t width)->Result<std::unique_ptr<Impl>> {
+        expert_prefill,sampling,mtp_drafts,cache_counters,capture_moe_layer,capture_head](uint32_t width)->Result<std::unique_ptr<Impl>> {
       ZERO_ASSIGN(rebuilt,ModelRunner::create(file,max_positions,speculation,verification_width,
-          draft_routing,greedy_vocab,expert_prefill,sampling,nullptr,mtp_drafts,width,cache_counters));
+          draft_routing,greedy_vocab,expert_prefill,sampling,nullptr,mtp_drafts,width,cache_counters,capture_moe_layer,capture_head));
       return std::move(rebuilt.impl_);
     };
   }
   return runner;
 }
 ModelRunner::ModelRunner(std::unique_ptr<Impl> impl):impl_(std::move(impl)) {}
+Result<ModelHeadCapture> ModelRunner::captured_head() const {
+  ZERO_CHECK(ready());ZERO_CHECK(impl_->healthy());
+  const auto& graph=*impl_->decode;
+  if (!impl_->capture_head || impl_->submitted!=&graph || !graph.captured_head_ready ||
+      !graph.captured_head_input || !graph.captured_head_input->mapped() || !graph.logits || !graph.logits->mapped())
+    return failure("head capture needs an explicitly retained, completed M1 head submission");
+  const auto input=std::span(graph.captured_head_input->data<float>(),impl_->config.hidden);
+  const auto logits=std::span(graph.logits->data<float>(),impl_->logit_stride);
+  return ModelHeadCapture{graph.captured_context,graph.captured_token,0,
+      {input.begin(),input.end()},{logits.begin(),logits.end()}};
+}
 ModelRunner::~ModelRunner() = default;
+Result<ModelHeadCapture> ModelRunner::captured_mtp_head(uint32_t step) const {
+  ZERO_CHECK(ready());ZERO_CHECK(impl_->healthy());
+  if (!impl_->drafter || !impl_->mtp_capture_ready || !step || step>impl_->mtp_drafts ||
+      step>=impl_->mtp_capture_tokens.size())
+    return failure("MTP head capture needs a completed draft and a valid one-based step");
+  ZERO_ASSIGN(input,impl_->drafter->step_head_input(step));
+  ZERO_ASSIGN(logits,impl_->drafter->step_logits(step));
+  const auto k=impl_->config.hidden,n=impl_->drafter->config().vocab;
+  if (!input->mapped() || !logits->mapped() || input->size()/4<k || logits->size()/4<n)
+    return failure("MTP head capture buffers are unavailable",ErrorCode::internal);
+  // MtpDrafter's synchronous batch publishes its mapped outputs before return.
+  // Copying preserves this snapshot across subsequent drafts and resets.
+  const std::span a(input->data<float>(),k),b(logits->data<float>(),n);
+  return ModelHeadCapture{impl_->mtp_capture_past,impl_->mtp_capture_tokens[step-1],0,
+      {a.begin(),a.end()},{b.begin(),b.end()}};
+}
+Result<ModelMoeCapture> ModelRunner::captured_moe() const {
+  ZERO_CHECK(ready());
+  ZERO_CHECK(impl_->healthy());
+  const auto& graph=*impl_->decode;
+  if (!impl_->capture_moe_layer || impl_->submitted!=&graph || !graph.captured_input ||
+      !graph.captured_input->mapped() || graph.captured_slot>=graph.scratch.size())
+    return failure("MoE capture needs an explicitly retained, completed M1 submission");
+  const auto routes=graph.scratch[graph.captured_slot].routes();
+  const auto input=std::span(graph.captured_input->data<float>(),impl_->config.hidden);
+  for (const auto& route:routes)
+    if (route.expert>=impl_->config.experts || !std::isfinite(route.weight))
+      return failure("captured MoE route is invalid",ErrorCode::validation);
+  return ModelMoeCapture{impl_->config.experts,graph.captured_context,*impl_->capture_moe_layer,
+      graph.captured_physical,graph.captured_token,{input.begin(),input.end()},{routes.begin(),routes.end()}};
+}
 ModelRunner::ModelRunner(ModelRunner&&) noexcept=default;
 ModelRunner& ModelRunner::operator=(ModelRunner&&) noexcept=default;
 Status ModelRunner::ready() const {
@@ -827,8 +929,10 @@ Status ModelRunner::warmup(uint32_t token) {
   const std::span<const uint32_t> ids(&token,1);
   ZERO_CHECK(impl_->validate(ids,0));
   const bool profiling = std::exchange(impl_->profile_enabled,false);
+  const auto sampling_state=impl_->sample_rng;
   auto warmed = impl_->advance(impl_->prompt?*impl_->prompt:*impl_->decode,ids,true);
   impl_->profile_enabled = profiling;
+  impl_->sample_rng=sampling_state;
   ZERO_CHECK(warmed);
   // At position zero, attention and ShortConv ignore the tentative cache row.
   impl_->rewind_target(0);
@@ -858,6 +962,8 @@ Result<std::span<const float>> ModelRunner::draft_forward(uint32_t token, bool l
 Result<std::span<const float>> ModelRunner::verify(std::span<const uint32_t> tokens) {
   ZERO_CHECK(ready());
   auto* graph = impl_->verifier();
+  if (impl_->adaptive_verifier && tokens.size()<=INKLING_SMALL_VERIFY_BATCH)
+    graph=impl_->adaptive_verifier.get();
   if (!graph) return failure("Verification graph was not requested");
   if (tokens.size()>graph->width) return failure("Verification batch exceeds the recorded width");
   ZERO_CHECK(impl_->validate(tokens,impl_->past));
@@ -879,6 +985,7 @@ Status ModelRunner::rewind(uint32_t position) {
 Result<std::span<const int32_t>> ModelRunner::mtp_draft(uint32_t pending) {
   ZERO_CHECK(ready());
   ZERO_CHECK(impl_->healthy());
+  impl_->mtp_capture_ready=false;
   if (!impl_->drafter) return failure("DSpark speculation was not requested");
   const auto past = impl_->past, start = impl_->context_start;
   if (pending >= impl_->config.vocab || !past || past <= start || past - start > impl_->context_rows)
@@ -897,7 +1004,110 @@ Result<std::span<const int32_t>> ModelRunner::mtp_draft(uint32_t pending) {
       profile.entries.push_back({entry.name, entry.gpu_ms, entry.modeled_bytes, entry.start_ms,
                                  entry.dispatch, entry.runtime_grid});
   }
+  if (drafted->empty() || drafted->size()!=impl_->mtp_drafts ||
+      drafted->size()>=impl_->mtp_capture_tokens.size())
+    return failure("draft token count exceeds capture metadata",ErrorCode::internal);
+  impl_->mtp_capture_past=past;
+  impl_->mtp_capture_tokens[0]=pending;
+  for (size_t i=0;i<drafted->size();++i) impl_->mtp_capture_tokens[i+1]=uint32_t((*drafted)[i]);
+  impl_->mtp_capture_ready=true;
   return drafted;
+}
+
+bool ModelRunner::mtp_adaptive() const {
+  return impl_ && impl_->drafter && impl_->drafter->staged();
+}
+bool ModelRunner::mtp_head_proxy() const {
+  return impl_ && impl_->drafter && impl_->drafter->head_proxy();
+}
+uint32_t ModelRunner::mtp_short_drafts() const {
+  return impl_ && impl_->drafter ? impl_->drafter->short_drafts() : 0;
+}
+
+uint32_t ModelRunner::last_batch_width() const {
+  return impl_ && impl_->submitted ? impl_->submitted->width : 0;
+}
+
+Result<SpeculativeRound> ModelRunner::mtp_round(uint32_t pending,uint32_t maximum,size_t vocab) {
+  using namespace model_cli_detail;
+  using Clock=std::chrono::steady_clock;
+  const auto elapsed=[](auto start) { return std::chrono::duration<double,std::milli>(Clock::now()-start).count(); };
+  ZERO_CHECK(ready());
+  ZERO_CHECK(impl_->healthy());
+  if (!mtp_adaptive() || maximum>impl_->mtp_drafts || !vocab || vocab!=impl_->greedy_vocab ||
+      pending>=impl_->config.vocab || !impl_->past || impl_->past<=impl_->context_start ||
+      impl_->past-impl_->context_start>impl_->context_rows)
+    return failure("invalid adaptive MTP round");
+  if (impl_->profile_enabled)
+    return failure("adaptive MTP dispatch profiling is not supported",ErrorCode::unsupported);
+  impl_->mtp_capture_ready=false;
+  const auto started=Clock::now();
+  const auto distribution=[&](std::span<const float> logits)->Result<SamplingDistribution> {
+    std::vector<float> scaled(logits.begin(),logits.end());
+    const double temperature=impl_->sampling ? impl_->sampling->temperature : 1;
+    for (auto& x:scaled) x=float(double(x)/temperature);
+    return nucleus(scaled,impl_->sampling ? impl_->sampling->top_p : 1);
+  };
+  std::vector<SamplingDistribution> q;
+  std::vector<double> chances;
+  std::vector<uint32_t> proposals;
+  const auto pick=[&](uint32_t step,std::span<const float> logits)->Result<int32_t> {
+    ZERO_ASSIGN(confidence,impl_->drafter->step_confidence(step));
+    chances.push_back(confidence);
+    if (!impl_->sampling) return impl_->drafter->step_token(step);
+    ZERO_ASSIGN(probabilities,distribution(logits));
+    ZERO_ASSIGN(token,probabilities.draw(impl_->sample_rng));
+    q.push_back(std::move(probabilities)); return token;
+  };
+  if (maximum) {
+    auto drafted=impl_->drafter->staged_draft(pending,impl_->past,
+        impl_->past-1-impl_->context_start,maximum,pick,
+        [&] { return impl_->mtp_window.extend(chances,maximum,elapsed(started),
+            impl_->drafter->head_ms()/double(chances.size())*double(maximum-chances.size())); });
+    if (!drafted) {
+      ZERO_CHECK(impl_->check_execution(Status(std::unexpected(drafted.error()))));
+      return std::unexpected(drafted.error());
+    }
+    proposals.assign(drafted->begin(),drafted->end());
+  }
+  SpeculativeRound result;
+  result.draft_ms=elapsed(started);
+  const auto computed=uint32_t(proposals.size());
+  result.computed_drafts=computed;
+  // Sampled proposals must not be censored after seeing their draws: that
+  // would change q. Every computed prefix is verified; tail eligibility is
+  // decided before drawing its next row. Greedy prefixes may be shortened freely.
+  const auto selected=impl_->sampling ? computed : impl_->mtp_window.choose(chances,result.draft_ms);
+  proposals.resize(std::min<size_t>(selected,proposals.size()));
+  result.proposed=proposals.size();
+  const auto verify_start=Clock::now();
+  std::vector<uint32_t> input{pending};
+  input.insert(input.end(),proposals.begin(),proposals.end());
+  ZERO_ASSIGN(logits,input.size()==1 ? forward(pending) : verify(input));
+  result.target_width=last_batch_width();
+  if (logits.size()<(input.size()-1)*logits_stride()+vocab)
+    return failure("adaptive verifier did not publish every logit row",ErrorCode::internal);
+  for (size_t row=0;row<input.size();++row) {
+    const auto scores=logits.subspan(row*logits_stride(),vocab);
+    if (impl_->sampling) {
+      ZERO_ASSIGN(p,distribution(scores));
+      if (row<proposals.size()) {
+        ZERO_ASSIGN(replacement,reject_draft(int32_t(proposals[row]),p,q[row],impl_->sample_rng));
+        if (replacement) { result.tokens.push_back(*replacement); break; }
+        result.tokens.push_back(int32_t(proposals[row]));
+      } else {
+        ZERO_ASSIGN(token,p.draw(impl_->sample_rng)); result.tokens.push_back(token);
+      }
+    } else {
+      ZERO_ASSIGN(token,greedy_token(scores,*this,row)); result.tokens.push_back(token);
+      if (row<proposals.size() && uint32_t(token)!=proposals[row]) break;
+    }
+  }
+  result.accepted=result.tokens.size()-1;
+  result.verify_ms=elapsed(verify_start);
+  impl_->mtp_window.observe(uint32_t(result.proposed),uint32_t(result.accepted),result.verify_ms,
+      std::span(chances).first(result.proposed));
+  return result;
 }
 
 std::span<const float> ModelRunner::mtp_hidden() const {
@@ -918,6 +1128,8 @@ Status ModelRunner::reset() {
                                  &state.convolution[2], &state.convolution[3]})
         std::memset(ring->mapped(), 0, ring->size());
   if (impl_->drafter) impl_->drafter->reset();
+  impl_->mtp_window.reset();
+  impl_->mtp_capture_ready=false;
   impl_->context_start = impl_->context_rows = 0;
   impl_->past = impl_->draft_past = impl_->draft_rewind_floor = 0;
   impl_->target_history.clear(); impl_->draft_history.clear();

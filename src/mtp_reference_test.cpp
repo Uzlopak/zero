@@ -109,7 +109,7 @@ void check_rollout() {
   test_require(steps.size() == 3 && seen.size() == 3, "draft steps");
   for (size_t i = 0; i < steps.size(); ++i) {
     const auto& s = steps[i];
-    // The head reads hidden row i + 1 plus the folded latent.
+    // The head reads hidden row i + 1 plus the projected latent and bias.
     for (size_t j = 0; j < 8; ++j) {
       float expected = hidden[(i + 1) * 8 + j] + weights.hidden_out_bias[j];
       for (size_t k = 0; k < 3; ++k) expected += weights.hidden_out[j * 3 + k] * s.latent[k];

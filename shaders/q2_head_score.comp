@@ -1,0 +1,41 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_EXT_control_flow_attributes : require
+#include "specialization_ids.hpp"
+// q2_head_gpu.cpp and vk_pipeline.cpp use these shared specialization IDs.
+layout(local_size_x=Q2_HEAD_SCORE_WG) in;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N=200058u;
+layout(std430,binding=0) readonly buffer Input { float x[]; };
+layout(std430,binding=1) readonly buffer Payload { uint codes[]; };
+layout(std430,binding=2) readonly buffer Scales { uint scales[]; };
+layout(std430,binding=3) readonly buffer Parameters { float cap; };
+layout(std430,binding=4) writeonly buffer Output { float scores[]; };
+shared float tile[((K+511u)/512u)*512u];
+uint cached(uint i) { return (i/512u)*512u+(i%32u)*16u+(i%512u)/32u; }
+void main() {
+    for (uint i=gl_LocalInvocationIndex;i<K;i+=Q2_HEAD_SCORE_WG) tile[cached(i)]=x[i];
+    barrier();
+    uint first=gl_WorkGroupID.x*Q2_HEAD_SCORE_ROWS;
+    // Logical subgroup16 lane l owns K32 groups l+16*t. Transposing sixteen
+    // groups puts the same coefficient at consecutive SLM words across lanes,
+    // including each hardware SIMD8 half; the logical width stays sixteen.
+    for (uint row=first+gl_SubgroupID;row<min(first+Q2_HEAD_SCORE_ROWS,N);row+=Q2_HEAD_SCORE_WG/Q2_HEAD_SCORE_SUBGROUP) {
+        float sum=0.0;
+        [[dont_unroll]] for (uint g=gl_SubgroupInvocationID;g<K/32u;g+=Q2_HEAD_SCORE_SUBGROUP) {
+            uint b=row*(K/32u)+g;
+            uvec2 packed=uvec2(codes[b*2u],codes[b*2u+1u]);
+            float d=unpackHalf2x16(scales[b/2u]>>((b&1u)*16u)).x;
+            float dot=0.0;
+            [[unroll]] for (uint j=0u;j<32u;++j) {
+                int level=int((packed[j/16u]>>(2u*(j%16u)))&3u)*2-3;
+                dot=fma(float(level),tile[cached(g*32u+j)],dot);
+            }
+            sum=fma(dot,d,sum);
+        }
+        sum=subgroupAdd(sum);
+        if (subgroupElect()) scores[row]=cap>0.0?cap*tanh(sum/cap):sum;
+    }
+}

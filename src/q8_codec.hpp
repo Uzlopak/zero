@@ -15,6 +15,8 @@ struct Q8PackedRows {
 
 // Pack complete 34-byte blocks. Scale pairs can span row boundaries.
 [[nodiscard]] Result<Q8PackedRows> pack_q8_rows(std::span<const uint8_t> raw);
+// Nonfinite or partial original blocks cannot enter the INT8 head path.
+[[nodiscard]] bool q8_scales_are_finite(std::span<const uint8_t> raw);
 
 // Row widths are multiples of 32. Decode and dot spans describe one exact row.
 [[nodiscard]] Result<std::size_t> q8_row_bytes(uint32_t k);

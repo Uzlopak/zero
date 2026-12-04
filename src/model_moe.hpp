@@ -70,6 +70,9 @@ struct ModelMoeScratch {
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
+  uint32_t decode_xmx_splits_ = 0;
+  uint32_t decode_xmx_workgroup_ = 64;
+  bool decode_route_pack_ = false;
   bool gathered_ = false, fused_packing_ = false, token_input_ = false, inline_fallback_ = false;
   Buffer routes_, full_step_, logits_, routing_arrivals_;
   struct Workspace { VkDevice device{}; Buffer input, handoff, gate_output, partials; };
@@ -94,6 +97,7 @@ class ModelMoeWeights {
  private:
   ModelMoeWeights() = default;
   [[nodiscard]] Status prepare_router(VkDeviceContext&, std::span<const float>);
+  bool decode_xmx_enabled(const ModelMoeScratch&) const;
   [[nodiscard]] Status record_router(KernelBatch&, const Buffer& input, ModelMoeScratch&,
       const Buffer& active, const Buffer* error) const;
   [[nodiscard]] Status initialize(VkDeviceContext&, ModelMoeSpec, ModelMoeInputs);

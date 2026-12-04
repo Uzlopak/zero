@@ -59,7 +59,8 @@ class ModelGpu {
   // live only within one submission.
   std::vector<Buffer*> transient(std::span<const Buffer* const> keep) const;
   [[nodiscard]] Result<const Buffer*> dense(std::string, const Buffer&, ModelMatrix, uint32_t m = 0, bool lm_head = false);
-  [[nodiscard]] Result<ModelHeadResult> lm_head(const Buffer&, ModelMatrix, uint32_t rows, uint32_t visible_vocab = 0);
+  [[nodiscard]] Result<ModelHeadResult> lm_head(const Buffer&, ModelMatrix, uint32_t rows,
+      uint32_t visible_vocab = 0,std::string_view name = {});
   // Q/K/V can have distinct normalized inputs; auxiliary projections use Q.
   [[nodiscard]] Result<std::array<const Buffer*,6>> attention_projections(std::array<const Buffer*,3> input,
       ModelMatrix qkv, ModelMatrix gate, ModelMatrix sink, ModelMatrix relative,
@@ -146,6 +147,9 @@ class ModelGpu {
   [[nodiscard]] Result<bool> record_compact_gate(std::span<const LoopGateBranch>,
       const Buffer& messages, uint32_t slot);
   bool can_stage_q8(uint32_t k, uint32_t n) const;
+  [[nodiscard]] Result<ModelHeadResult> lm_head_reference(const Buffer&,ModelMatrix,uint32_t,
+      uint32_t,std::string_view,const Buffer& step);
+  [[nodiscard]] Result<ModelHeadResult> int8_batch_head(const Buffer&,ModelMatrix,uint32_t,uint32_t);
   [[nodiscard]] Status staged_q8(std::string, const Buffer&, ModelMatrix, const Buffer&,
                  uint32_t width, uint32_t weight_offset = 0);
   [[nodiscard]] Status dense_xmx(std::string, const Buffer&, ModelMatrix, const Buffer&);

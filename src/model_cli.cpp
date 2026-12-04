@@ -184,9 +184,11 @@ struct Options {
   uint32_t prefill_batch=INKLING_DEFAULT_PREFILL_BATCH;
   bool prefill_fallback=true;
   std::string mtp{};  // DSpark speculator weights
+  uint32_t mtp_verify_width=INKLING_PREFILL_BATCH;
 };
 
 Result<Options> parse_options(int argc, char** argv) {
+  std::optional<std::string_view> verify_width;
   std::optional<std::string_view> file, prompt, limit, p, seed, draft, mtp_drafts, prefill;
   std::optional<Drafter> drafter;
   bool trace_ids = false;
@@ -232,6 +234,7 @@ Result<Options> parse_options(int argc, char** argv) {
     auto* value = flag == "--gguf" ? &file : flag == "--prompt" ? &prompt :
                   flag == "--max-tokens" ? &limit : flag == "--top-p" ? &p :
                   flag == "--seed" ? &seed : flag == "--draft-tokens" ? &draft :
+                  flag == "--mtp-verify-width" ? &verify_width :
                   flag == "--mtp-drafts" ? &mtp_drafts : flag == "--prefill-batch" ? &prefill : nullptr;
     if (!value) return failure("unknown option " + std::string(flag));
     if (value->has_value() || i == argc - 1)
@@ -292,6 +295,13 @@ Result<Options> parse_options(int argc, char** argv) {
     } else if (options.draft_tokens == 0 || options.draft_tokens >= INKLING_PREFILL_BATCH) {
       return failure("--draft-tokens must be between 1 and 7");
     }
+  }
+  if (verify_width) {
+    if (options.drafter!=Drafter::mtp) return failure("--mtp-verify-width needs --mtp");
+    ZERO_ASSIGN(width,parse_number<uint32_t>(*verify_width,"--mtp-verify-width"));
+    if ((width!=INKLING_SMALL_VERIFY_BATCH && width!=INKLING_PREFILL_BATCH) || options.draft_tokens>=width)
+      return failure("--mtp-verify-width must be 4 or 8 and exceed --draft-tokens");
+    options.mtp_verify_width=width;
   }
   return options;
 }
@@ -382,7 +392,8 @@ Result<int> generate(const Options& options) {
                          : ngram && !options.top_p ? Speculation::ngram
                          : !model_draft ? Speculation::disabled
                          : options.top_p ? Speculation::scalar : Speculation::batched;
-  const uint32_t width = !mtp && options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
+  const uint32_t width = mtp ? options.mtp_verify_width
+                        : options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
                    ? INKLING_SMALL_VERIFY_BATCH : INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner, ModelRunner::create(file, static_cast<uint32_t>(positions), speculation, width,
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
@@ -433,6 +444,7 @@ Result<int> generate(const Options& options) {
   std::array<size_t, 4> accepted_hist{};
   std::array<size_t, INKLING_PREFILL_BATCH> draft_hist{};
   double draft_ms = 0, verify_ms = 0, matched_verify_ms = 0;
+  size_t computed_drafts=0,tail_rounds=0,m4_rounds=0,m8_rounds=0;
   Seconds decode_time{};
   std::vector<double> decode_gpu_ms;
   const auto emit = [&](int32_t next, bool decoding) -> Status {
@@ -465,6 +477,7 @@ Result<int> generate(const Options& options) {
       const auto k = std::min(options.draft_tokens, options.max_tokens - generated - 1);
       ZERO_ASSIGN(round, ([&]() -> Result<SpeculativeRound> {
         if (mtp) {
+          if (runner.mtp_adaptive()) return speculate_mtp(runner,uint32_t(token),k,tokenizer.size());
           std::vector<uint32_t> proposals;
           if (k) {
             ZERO_ASSIGN(drafted, runner.mtp_draft(uint32_t(token)));
@@ -484,6 +497,10 @@ Result<int> generate(const Options& options) {
       ++rounds;
       matches += round.proposed != 0;
       proposed += round.proposed;
+      computed_drafts+=round.computed_drafts;
+      tail_rounds+=round.computed_drafts>runner.mtp_short_drafts() && runner.mtp_adaptive();
+      m4_rounds+=round.target_width==4;
+      m8_rounds+=round.target_width==8;
       accepted += round.accepted;
       ++accepted_hist[std::min<size_t>(round.accepted, accepted_hist.size() - 1)];
       ++draft_hist[std::min<size_t>(round.accepted, draft_hist.size() - 1)];
@@ -533,6 +550,9 @@ Result<int> generate(const Options& options) {
               << " verify_ms=" << (rounds ? verify_ms / double(rounds) : 0.0)
               << " matched_verify_ms=" << (matches ? matched_verify_ms / double(matches) : 0.0);
     if (mtp) {
+      if (runner.mtp_adaptive()) std::cerr << " adaptive=1 computed_drafts=" << computed_drafts
+          << " tail_rounds=" << tail_rounds << " m4_rounds=" << m4_rounds << " m8_rounds=" << m8_rounds
+          << " head_proxy=" << runner.mtp_head_proxy() << " short_drafts=" << runner.mtp_short_drafts();
       std::cerr << " accepted_histogram=";
       for (size_t i = 0; i < draft_hist.size(); ++i) std::cerr << (i ? "," : "") << draft_hist[i];
     }

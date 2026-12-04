@@ -8,6 +8,7 @@ usage() {
   echo '  --mermaid-profile decode|prefill --prompt TEXT|--prompt-file FILE' >&2
   echo '  --mermaid-profile startup  one measured initialization; no prompt, warmup or inference' >&2
   echo '  --expert-prefill --mermaid-samples N --mermaid-warmup N' >&2
+  echo '  --prefill-batch N  packed prefill size (also selects decode profiling prelude)' >&2
   echo '  --mermaid-cache-counters  collect GPU cache bytes in separate fixed-workload runs' >&2
   echo '  --mermaid-global-metrics  optional GPU-wide Level Zero OA startup/decode/prefill captures' >&2
   echo '  --mermaid-hot-pct N --mermaid-warm-pct N --mermaid-hot-blocks N --mermaid-fusion-grf-limit N' >&2
@@ -29,7 +30,7 @@ while (($#)); do
       if [[ $1 == --gguf ]]; then model=$2; else output=$2; fi
       shift 2 ;;
     --expert-prefill|--mermaid-cache-counters) capture+=("$1"); shift ;;
-    --mermaid-profile|--prompt|--prompt-file|--mermaid-samples|--mermaid-warmup|--mermaid-hot-pct|--mermaid-warm-pct|--mermaid-block-hot-pct|--mermaid-block-warm-pct|--mermaid-hot-blocks|--mermaid-fusion-grf-limit)
+    --mermaid-profile|--prompt|--prompt-file|--prefill-batch|--mermaid-samples|--mermaid-warmup|--mermaid-hot-pct|--mermaid-warm-pct|--mermaid-block-hot-pct|--mermaid-block-warm-pct|--mermaid-hot-blocks|--mermaid-fusion-grf-limit)
       (($# >= 2)) && [[ -n $2 ]] || usage
       [[ $1 != --mermaid-profile ]] || profile_mode=$2
       if [[ $1 == --prompt-file ]]; then

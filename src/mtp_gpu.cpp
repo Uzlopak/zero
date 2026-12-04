@@ -1,8 +1,11 @@
 #include "mtp_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "q2_head_proxy.hpp"
 
 #include <algorithm>
 #include <cstring>
+#include <chrono>
+#include <cmath>
 
 namespace zero {
 namespace {
@@ -25,13 +28,23 @@ MtpDrafter::MtpDrafter(VkDeviceContext& ctx, MtpConfig config, KernelBatch batch
 
 Result<std::unique_ptr<MtpDrafter>> MtpDrafter::create(VkDeviceContext& ctx, const MtpModel& model,
     const ModelConfig& target, ModelMatrix embedding, ModelMatrix embedding_norm, ModelMatrix head,
-    uint32_t positions, uint32_t vocab, uint32_t drafts) {
+    uint32_t positions, uint32_t vocab, uint32_t drafts, bool staged,const Q2HeadProxy* proxy,uint32_t short_drafts) {
   const auto& c = model.config();
   if (c.block != INKLING_PREFILL_BATCH || !positions || positions > target.context ||
-      !vocab || vocab > c.vocab || c.q_heads % c.kv_heads || !drafts || drafts >= c.block)
+      !vocab || vocab > c.vocab || c.q_heads % c.kv_heads || !drafts || drafts >= c.block ||
+      (short_drafts!=2 && short_drafts!=3))
     return failure("unsupported DSpark block size, context or vocabulary", ErrorCode::unsupported);
   ZERO_ASSIGN(batch, KernelBatch::create(ctx, 96));
   std::unique_ptr<MtpDrafter> out(new MtpDrafter(ctx, c, std::move(batch), positions, vocab, drafts));
+  out->staged_=staged;
+  out->short_drafts_=short_drafts;
+  if (proxy) {
+    if (!staged || head.type!=GgufType::Q8_0 || proxy->k!=head.k || proxy->n!=head.n)
+      return failure("Q2 head proxy needs staged Q8 drafting",ErrorCode::unsupported);
+    ZERO_ASSIGN(payload,kernel_upload<uint32_t>(ctx,proxy->payload));
+    ZERO_ASSIGN(scales,kernel_upload<uint32_t>(ctx,proxy->scales));
+    out->proxy_payload_=std::move(payload);out->proxy_scales_=std::move(scales);
+  }
   ZERO_ASSIGN(weights, MtpGpuWeights::create(ctx, model, target, head, positions + c.block));
   out->weights_ = std::move(weights);
   ZERO_CHECK(out->allocate_state());
@@ -97,6 +110,10 @@ Status MtpDrafter::record_context(KernelBatch& batch, std::span<const Buffer* co
 
 Result<std::span<const int32_t>> MtpDrafter::draft(uint32_t anchor, uint32_t past, uint32_t f_row,
                                                   bool profile) {
+  if (staged_) {
+    if (profile) return failure("staged MTP per-dispatch profiling is not supported",ErrorCode::unsupported);
+    return staged_draft(anchor,past,f_row,drafts_,{},{});
+  }
   if (!past || past > positions_ || f_row >= kTargetRows || anchor >= config_.vocab)
     return failure("draft anchor needs a committed target context");
   *params_.data<MtpParams>() = {past, config_.block, f_row, anchor};
@@ -112,10 +129,63 @@ Result<std::span<const int32_t>> MtpDrafter::draft(uint32_t anchor, uint32_t pas
   return tokens;
 }
 
+Result<std::span<const int32_t>> MtpDrafter::staged_draft(uint32_t anchor,uint32_t past,
+    uint32_t f_row,uint32_t maximum,const Pick& pick,const Extend& extend) {
+  if (!staged_ || !maximum || maximum>drafts_ || !past || past>positions_ ||
+      f_row>=kTargetRows || anchor>=config_.vocab)
+    return failure("invalid staged MTP request");
+  *params_.data<MtpParams>()={past,config_.block,f_row,anchor};
+  auto* step=step_.data<uint32_t>();
+  step[0]=past;step[1]=config_.block;step[2]=0;
+  std::fill_n(step+4,INKLING_EXPERT_PREFILL_BATCH,anchor);
+  ZERO_CHECK(batch_.run());
+  head_ms_=0;
+  uint32_t count=0;
+  for (;count<maximum;++count) {
+    if (count==short_drafts_ && extend && !extend()) break;
+    const auto started=std::chrono::steady_clock::now();
+    ZERO_CHECK(head_batches_[count]->run());
+    if (pick) {
+      ZERO_ASSIGN(token,pick(count+1,{step_logits_[count+1]->data<float>(),vocab_}));
+      if (token<0 || uint32_t(token)>=vocab_) return failure("sampled draft is outside vocabulary");
+      // The completed submission published mapped logits. The next submission
+      // acquires this host-written token before its recurrent Markov read.
+      draft_tokens_.data<int32_t>()[count]=token;
+    }
+    head_ms_+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+  }
+  const std::span<const int32_t> tokens{draft_tokens_.data<int32_t>(),count};
+  if (std::ranges::any_of(tokens,[&](int32_t t){return t<0 || uint32_t(t)>=vocab_;}))
+    return failure("staged GPU draft produced an invalid token",ErrorCode::validation);
+  return tokens;
+}
+
+Result<double> MtpDrafter::step_confidence(uint32_t step) const {
+  if (!staged_ || !confidences_ || !step || step>drafts_) return failure("invalid draft confidence step");
+  const double value=confidences_->data<float>()[step-1];
+  if (!std::isfinite(value) || value<=0 || value>1) return failure("invalid draft confidence",ErrorCode::validation);
+  return value;
+}
+Result<int32_t> MtpDrafter::step_token(uint32_t step) const {
+  if (!step || step>drafts_) return failure("invalid draft token step");
+  const auto token=draft_tokens_.data<int32_t>()[step-1];
+  if (token<0 || uint32_t(token)>=vocab_) return failure("invalid draft token",ErrorCode::validation);
+  return token;
+}
+
 void MtpDrafter::reset() {
   for (auto& cache : caches_)
     for (const Buffer* ring : {&cache.keys, &cache.values}) std::memset(ring->mapped(), 0, ring->size());
   std::memset(markov_context_.mapped(), 0, markov_context_.size());
+}
+
+Result<const Buffer*> MtpDrafter::step_logits(uint32_t step) const {
+  if (step>=step_logits_.size() || !step_logits_[step]) return failure("invalid draft logit step");
+  return step_logits_[step];
+}
+Result<const Buffer*> MtpDrafter::step_head_input(uint32_t step) const {
+  if (step>=head_inputs_.size() || !head_inputs_[step]) return failure("invalid draft head-input step");
+  return head_inputs_[step];
 }
 
 bool MtpDrafter::state_clear() const {

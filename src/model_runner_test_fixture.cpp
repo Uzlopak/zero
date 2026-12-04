@@ -52,7 +52,24 @@ struct Metadata {
   }
 };
 
-Metadata metadata(uint32_t positions, uint32_t expert_top) {
+struct IntegerOverride {std::string_view key;uint32_t type;uint64_t bits;bool array;};
+
+void integer_entry(Metadata& m,std::string_view key,uint32_t value,bool layer,
+                   const IntegerOverride* replacement) {
+  const bool replace=replacement && replacement->key==key;
+  const bool array=replace?replacement->array:layer;
+  const uint32_t type=replace?replacement->type:layer?5u:4u;
+  const uint64_t bits=replace?replacement->bits:value;
+  const uint32_t width=type<=1?1u:type<=3?2u:type<=5?4u:(type==10 || type==11)?8u:0u;
+  test_require(width!=0,"integer fixture requires an integer metadata type");
+  m.model_key(key,array?Array:static_cast<MetadataType>(type));
+  if (array) {append(m.bytes,type);append(m.bytes,uint64_t(layers));}
+  for (uint32_t element=0;element<(array?layers:1u);++element)
+    for (uint32_t byte=0;byte<width;++byte) m.bytes.push_back(uint8_t(bits>>(8u*byte)));
+}
+
+Metadata metadata(uint32_t positions, uint32_t expert_top,float route_scale,
+                  const IntegerOverride* replacement) {
   Metadata m;
   m.key("general.architecture", String);
   append_string(m.bytes, "inkling2_loop");
@@ -71,8 +88,7 @@ Metadata metadata(uint32_t positions, uint32_t expert_top) {
            {"attention.value_length_swa", head_dim}, {"attention.sliding_window", window},
            {"attention.relative_length", relative_width}, {"attention.relative_extent", relative_extent},
            {"attention.log_scale_floor", log_floor}, {"rope.dimension_count", 0}}) {
-    m.model_key(key, U32);
-    append(m.bytes, value);
+    integer_entry(m,key,value,false,replacement);
   }
 
   using Real = std::pair<std::string_view, float>;
@@ -80,19 +96,18 @@ Metadata metadata(uint32_t positions, uint32_t expert_top) {
            Real{"attention.layer_norm_rms_epsilon", epsilon}, {"attention.qk_clip", qk_clip},
            {"attention.relative_clip", relative_clip}, {"attention.log_scale_alpha", log_alpha},
            {"activation.situ_beta", situ_beta}, {"activation.situ_linear_beta", situ_linear_beta},
-           {"expert_weights_scale", expert_scale}, {"final_logit_softcapping", logit_cap}}) {
+           {"expert_weights_scale", route_scale}, {"final_logit_softcapping", logit_cap}}) {
     m.model_key(key, F32);
-    append(m.bytes, std::bit_cast<uint32_t>(value));
+    const uint32_t bits=replacement && replacement->key==key?
+        uint32_t(replacement->bits):std::bit_cast<uint32_t>(value);
+    append(m.bytes, bits);
   }
 
   m.model_key("loop.varying", Bool);
   m.bytes.push_back(0);
   for (const auto& [key, value] : {Integer{"attention.head_count", heads},
                                  {"attention.head_count_kv", kv_heads}}) {
-    m.model_key(key, Array);
-    append(m.bytes, uint32_t(I32));
-    append(m.bytes, uint64_t(layers));
-    for (uint32_t layer = 0; layer < layers; ++layer) append(m.bytes, value);
+    integer_entry(m,key,value,true,replacement);
   }
   m.model_key("attention.sliding_window_pattern", Array);
   append(m.bytes, uint32_t(Bool));
@@ -224,7 +239,8 @@ void add_layer(Tensors& tensors, uint32_t layer, bool bf16_dense) {
   }
 }
 
-Bytes file_bytes(uint32_t positions, uint32_t expert_top, bool bf16_dense) {
+Bytes file_bytes(uint32_t positions, uint32_t expert_top, bool bf16_dense,float route_scale,
+                 std::string_view extra_scale,const IntegerOverride* replacement=nullptr) {
   Tensors tensors;
   const auto dense_type = bf16_dense ? GgufType::BF16 : GgufType::Q8_0;
   tensors.add("token_embd.weight", dense_type, {hidden, vocab}, 0.15f);
@@ -233,7 +249,8 @@ Bytes file_bytes(uint32_t positions, uint32_t expert_top, bool bf16_dense) {
   tensors.add("output_norm.weight", GgufType::F32, {hidden}, 0.19f, 1.0f);
   tensors.add("output.weight", dense_type, {hidden, vocab}, 0.15f);
   for (uint32_t layer = 0; layer < layers; ++layer) add_layer(tensors, layer, bf16_dense);
-  const auto m = metadata(positions, expert_top);
+  if (!extra_scale.empty()) tensors.add(std::string(extra_scale),GgufType::F32,{1},0.f,2.f);
+  const auto m = metadata(positions, expert_top,route_scale,replacement);
   Bytes bytes{'G', 'G', 'U', 'F'};
   append(bytes, uint32_t(3));
   append(bytes, tensors.count);
@@ -290,8 +307,9 @@ GgufFile open_bytes(const Bytes& bytes) {
 
 }  // namespace
 
-GgufFile open_fixture(uint32_t positions,uint32_t expert_top,bool missing_router,bool bf16_dense) {
-  auto bytes = file_bytes(positions, expert_top, bf16_dense);
+GgufFile open_fixture(uint32_t positions,uint32_t expert_top,bool missing_router,bool bf16_dense,
+                     float route_scale,std::string_view extra_scale) {
+  auto bytes = file_bytes(positions, expert_top, bf16_dense,route_scale,extra_scale);
   if (missing_router) {
     constexpr std::string_view name="blk.0.ffn_gate_inp.weight";
     const auto found=std::search(bytes.begin(),bytes.end(),name.begin(),name.end());
@@ -313,6 +331,16 @@ GgufFile open_loop_down_fixture() {
   align(bytes);
   bytes.insert(bytes.end(),tensors.data.begin(),tensors.data.end());
   return open_bytes(bytes);
+}
+
+GgufFile open_integer_fixture(std::string_view key,uint32_t type,uint64_t bits,bool layer_array) {
+  const IntegerOverride replacement{key,type,bits,layer_array};
+  return open_bytes(file_bytes(16,top,false,expert_scale,{},&replacement));
+}
+
+GgufFile open_float_fixture(std::string_view key,float value) {
+  const IntegerOverride replacement{key,6,std::bit_cast<uint32_t>(value),false};
+  return open_bytes(file_bytes(16,top,false,expert_scale,{},&replacement));
 }
 
 std::vector<float> decode_fixture_tensor(const GgufFile& file, const GgufTensor& tensor) {

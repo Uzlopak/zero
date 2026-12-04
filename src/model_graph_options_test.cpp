@@ -12,6 +12,18 @@ int main() {
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph"})),"static export requires inference");
   test_require(bool(parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-profile","decode",
       "--prompt","fixed","--mermaid-cache-counters"})),"cache counter capture rejected");
+  const auto ordinary_decode=test_value(parse({"test","--gguf","model","--dump-mermaid","graph",
+      "--mermaid-profile","decode","--prompt","fixed"}));
+  test_require(!ordinary_decode.expert_prefill,"legacy decode profiling prelude changed implicitly");
+  const auto packed_decode=test_value(parse({"test","--gguf","model","--dump-mermaid","graph",
+      "--mermaid-profile","decode","--prompt","fixed","--prefill-batch","64"}));
+  test_require(packed_decode.mode=="decode" && packed_decode.expert_prefill && packed_decode.prefill_batch==64,
+      "decode profiling cannot match the production benchmark's packed prefill prelude");
+  test_require(test_value(parse({"test","--gguf","model","--dump-mermaid","graph",
+      "--mermaid-profile","decode","--prompt","fixed","--expert-prefill"})).expert_prefill,
+      "explicit packed prelude was rejected for decode profiling");
+  test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--prefill-batch","64"}),
+      "static export accepted a prefill-prelude selection");
   test_require(!parse({"test","--gguf","model","--dump-mermaid","graph","--mermaid-cache-counters"}),
       "static export accepted cache capture");
   for (const char* mode : {"static","startup"})

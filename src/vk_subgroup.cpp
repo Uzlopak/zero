@@ -8,6 +8,9 @@ namespace zero {
 uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
   module.remove_prefix(module.find_last_of("/\\")+1);
   if (module.ends_with(".spv")) module.remove_suffix(4);
+  if (module=="q2_head_score") return Q2_HEAD_SCORE_SUBGROUP;
+  if (module=="q2_head_select" || module=="q8_head_rescore" || module=="mtp_head_confidence")
+    return Q2_HEAD_SCORE_SUBGROUP;
   if (module=="fused_attention_proj" && operation!=UINT32_MAX &&
       (operation&INKLING_ATTENTION_SIMD8)) return 8;
   constexpr std::string_view narrow[] = {
@@ -37,8 +40,14 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
       "xmx_int8_simd8_map",
       "native_quant_nvfp4", "native_quant_mxfp8",
       "moe_xmx_megakernel_int8",
+      "inkling_moe_m1_pack", "inkling_moe_m1_xmx", "inkling_moe_m1_xmx_fallback", "xmx_decode_coefficients",
+      "xmx_decode_inactive_rows",
+      "q8_int8_head",
+      "q8_int8_batch",
+      "q8_int8_batch_prepare",
+      "inkling_moe_m1_xmx_global", "inkling_moe_m1_reduce",
       "inkling_moe_down_decode", "inkling_moe_gate_decode", "inkling_moe_gate_virtual16", "inkling_moe_down_output_virtual16",
-      "inkling_router_bf16", "inkling_route_top8", "loop_down", "loop_down_bf16", "loop_down_bf16_prefill", "loop_down_grouped", "loop_down_qkv", "loop_down_qkv_grouped"};
+      "inkling_router_bf16", "inkling_route_top8", "inkling_route_top8_pack", "loop_down", "loop_down_bf16", "loop_down_bf16_prefill", "loop_down_grouped", "loop_down_qkv", "loop_down_qkv_grouped"};
   return std::ranges::find(narrow,module)!=std::end(narrow) ? 8 : kLegacySubgroupSize;
 }
 Status require_kernel_subgroup(const ComputeSubgroupSupport& support, uint32_t requested, bool full) {

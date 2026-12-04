@@ -1,27 +1,15 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-#extension GL_KHR_shader_subgroup_basic : require
-#extension GL_KHR_shader_subgroup_arithmetic : require
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
-#extension GL_EXT_shader_16bit_storage : require
 #extension GL_EXT_control_flow_attributes : require
 
 #include "specialization_ids.hpp"
-#include "greedy_reduce.glsl"
 
-// One greedy step of the recurrent (rnn_hidden) Markov head. RECUR advances the
-// state from the previous token; SCORE adds the folded head F * latent to the
-// step's base logits and takes partial maxima; PICK merges them.
+// Recurrent state and latent for one draft step. The output head is evaluated
+// separately from the combined FP32 hidden vector, without weight folding.
 layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint STEP = 1u;               // block row 1..7
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint RANK = 256u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint STRIDE = 201024u; // logits per row
-layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint VISIBLE = 201024u;
-layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
-// Matches MtpMarkov in mtp_gpu.hpp.
-const uint RECUR = 0u, SCORE = 1u, PICK = 2u;
-const uint CHUNK = 1024u;
-const uint GROUPS = (VISIBLE + CHUNK - 1u) / CHUNK;
 const uint SPARSE = 2u * RANK;                       // [state, previous embedding]
 
 layout(std430, binding = 0) readonly buffer Context { float context[]; };  // [row][3 RANK]
@@ -34,15 +22,10 @@ layout(std430, binding = 5) writeonly buffer StateOut { float state_out[]; };
 layout(std430, binding = 6) buffer Latent { float latent[]; };
 // Drafted tokens of this block; step i writes drafts[i - 1].
 layout(std430, binding = 7) buffer Drafts { int drafts[]; };
-layout(std430, binding = 8) readonly buffer Base { float base_logits[]; };  // [row][STRIDE]
-layout(std430, binding = 9) readonly buffer Folded { f16vec4 folded[]; };   // [STRIDE][RANK]
-layout(std430, binding = 11) buffer Partials { uvec2 partials[]; };
 // Mirrors MtpParams in mtp_gpu.hpp.
 layout(std430, binding = 10) readonly buffer Params { uint past, count, f_row, anchor; } params;
 
-shared vec4 recurrent_input[MODE == RECUR ? SPARSE / 4u : 1u];
-shared vec4 latent_quads[MODE == SCORE ? RANK / 4u : 1u];
-shared uvec2 subgroup_best[gl_WorkGroupSize.x / 8u];
+shared vec4 recurrent_input[SPARSE / 4u];
 
 void recur() {
     uint lane = gl_LocalInvocationIndex;
@@ -78,48 +61,4 @@ void recur() {
     latent[r] = tanh(raw[2]);
 }
 
-void score() {
-    uint lane = gl_LocalInvocationIndex;
-    for (uint i = lane; i < RANK / 4u; i += gl_WorkGroupSize.x)
-        latent_quads[i] = vec4(latent[i * 4u], latent[i * 4u + 1u], latent[i * 4u + 2u], latent[i * 4u + 3u]);
-    barrier();
-    uint first = gl_WorkGroupID.x * CHUNK, end = min(first + CHUNK, VISIBLE);
-    uvec2 best = EMPTY;
-    uint best_key = score_key(EMPTY.y);
-    [[dont_unroll]] for (uint id = first + lane; id < end; id += gl_WorkGroupSize.x) {
-        float sum = base_logits[STEP * STRIDE + id];
-        [[dont_unroll]] for (uint i = 0u; i < RANK / 4u; ++i)
-            sum += dot(vec4(folded[id * (RANK / 4u) + i]), latent_quads[i]);
-        consider(best, best_key, logit_candidate(id, floatBitsToUint(sum)));
-    }
-    best = reduce_subgroup(best);
-    if (subgroupElect()) subgroup_best[gl_SubgroupID] = best;
-    barrier();
-    if (lane != 0u) return;
-    best = EMPTY;
-    best_key = score_key(EMPTY.y);
-    for (uint s = 0u; s < gl_NumSubgroups; ++s) consider(best, best_key, subgroup_best[s]);
-    partials[gl_WorkGroupID.x] = best;
-}
-
-void pick() {
-    uint lane = gl_LocalInvocationIndex;
-    uvec2 best = EMPTY;
-    uint best_key = score_key(EMPTY.y);
-    [[dont_unroll]] for (uint i = lane; i < GROUPS; i += gl_WorkGroupSize.x)
-        consider(best, best_key, partials[i]);
-    best = reduce_subgroup(best);
-    if (subgroupElect()) subgroup_best[gl_SubgroupID] = best;
-    barrier();
-    if (lane != 0u) return;
-    best = EMPTY;
-    best_key = score_key(EMPTY.y);
-    for (uint s = 0u; s < gl_NumSubgroups; ++s) consider(best, best_key, subgroup_best[s]);
-    drafts[STEP - 1u] = best.x == NO_TOKEN ? -1 : int(best.x);
-}
-
-void main() {
-    if (MODE == RECUR) recur();
-    else if (MODE == SCORE) score();
-    else pick();
-}
+void main() { recur(); }

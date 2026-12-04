@@ -19,7 +19,8 @@ layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
 // uses its own params and result entry.
 layout(constant_id = SPEC_ID_BATCH_M) const uint ROW_PLUS_ONE = 1u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint STRIDE = 1u;
-// 1: a greedy merge wrote state.argmax; 2: INIT takes it from row_argmax.
+// Low bits: 1 takes state.argmax; 2 takes row_argmax. The shared full-distribution
+// flag omits nucleus search on the host while retaining the same mass sum order.
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint ARGMAX_SOURCE = 1u;
 const uint ROW = ROW_PLUS_ONE - 1u;
 const uint INIT = 0u, HISTOGRAM = 1u, NARROW = 2u, MASS = 3u, CHOOSE = 4u, PICK = 5u;
@@ -76,11 +77,13 @@ uint distance_bits(uint id) {
     return floatBitsToUint(ldexp(fraction, exponent));
 }
 float mass(uint bits) { return exp(-uintBitsToFloat(bits)); }
-bool keep_all() { return params[ROW].top_p >= 1.0; }
+const bool FULL_DISTRIBUTION=(ARGMAX_SOURCE & INKLING_SAMPLE_FULL_DISTRIBUTION)!=0u;
+bool keep_all() { return FULL_DISTRIBUTION || params[ROW].top_p >= 1.0; }
 
 void initialize() {
     if (gl_LocalInvocationIndex != 0u) return;
-    if (ARGMAX_SOURCE == 2u) state.argmax = row_argmax[ROW];
+    if ((ARGMAX_SOURCE & 3u) == 2u) state.argmax = row_argmax[ROW];
+    if (FULL_DISTRIBUTION && params[ROW].top_p != 1.0) state.argmax = -1;
     state.peak = state.argmax < 0 ? 0.0 : logits[ROW * STRIDE + uint(state.argmax)];
     state.lo = 0u;
     state.shift = FIRST_SHIFT;

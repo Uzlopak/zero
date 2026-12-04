@@ -104,6 +104,14 @@ void check_bad_shapes() {
 } // namespace
 
 bool run_q8_codec_tests() {
+  check(q8_scales_are_finite(kRaw),"finite signed/subnormal Q8 scales rejected");
+  for (uint16_t bits:{uint16_t(0),uint16_t(0x8000),uint16_t(0x7bff),uint16_t(0xfbff),
+       uint16_t(0x7c00),uint16_t(0xfc00),uint16_t(0x7e01),uint16_t(0xfe01)}) {
+    auto raw=kRaw;raw[34]=uint8_t(bits);raw[35]=uint8_t(bits>>8);
+    const bool expected=(bits&0x7c00)!=0x7c00;
+    check(q8_scales_are_finite(raw)==expected,"wrong finite-scale classification");
+  }
+  check(!q8_scales_are_finite(std::span(kRaw).first(101)),"partial Q8 block classified finite");
   check_decode_and_dot();
   check_packing();
   check_bad_shapes();

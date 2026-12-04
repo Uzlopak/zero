@@ -11,6 +11,10 @@ bool run_vk_subgroup_tests() {
   test_ok(require_kernel_subgroup(supported,16,true));
   test_ok(require_kernel_subgroup(supported,8,true));
   test_ok(require_kernel_subgroup(supported,32,true));
+  test_require(kernel_subgroup_size("q2_head_score")==Q2_HEAD_SCORE_SUBGROUP,
+      "Q2 score lane mapping requires its explicit logical subgroup size");
+  for (auto module:{"q2_head_select","q8_head_rescore","mtp_head_confidence"})
+    test_require(kernel_subgroup_size(module)==16,"draft head subgroup selection changed");
   for (auto module : {"embedding_norm_bf16", "lm_head_bf16"})
     test_require(kernel_subgroup_size(module)==8,"BF16 model kernels require physical SIMD8");
   test_require(kernel_subgroup_size("fused_attention_proj",INKLING_ATTENTION_SIMD8)==8,
@@ -35,6 +39,9 @@ bool run_vk_subgroup_tests() {
     test_require(kernel_subgroup_size(module)==8,"ported shader did not select SIMD8");
   test_require(kernel_subgroup_size("dense_prefill_xmx")==8 && kernel_subgroup_size("dense_input_pack")==8,
       "dense cooperative prefill and input packing require SIMD8");
+  test_require(kernel_subgroup_size("xmx_decode_inactive_rows")==8,
+      "inactive-row matrix probe must use its explicit SIMD8 fragment mapping");
+  test_require(kernel_subgroup_size("q8_int8_head")==8,"integer Q8 head requires its checked SIMD8 mapping");
   for (auto module : {"inkling_moe_gate_virtual16","inkling_moe_down_output_virtual16"})
     test_require(kernel_subgroup_size(module)==8,"virtual SIMD16 decode must use physical SIMD8");
   test_require(kernel_subgroup_size("loop_down_qkv_grouped")==8,

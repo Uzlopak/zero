@@ -6,7 +6,6 @@
 
 namespace zero {
 namespace {
-constexpr uint32_t kFoldRows = 8;
 
 Result<Buffer> norm_weights(VkDeviceContext& ctx, const std::vector<float>& weight, float epsilon) {
   auto values = weight;
@@ -14,29 +13,6 @@ Result<Buffer> norm_weights(VkDeviceContext& ctx, const std::vector<float>& weig
   return kernel_upload<float>(ctx, values);
 }
 
-// F = head * hidden_out, computed by the target's Q8_0 head on the columns of
-// hidden_out, eight at a time.
-Status fold(VkDeviceContext& ctx, const ModelConfig& config, ModelMatrix head,
-            const std::vector<float>& hidden_out, uint32_t rank, const Buffer& folded) {
-  const uint32_t h = head.k;
-  ZERO_ASSIGN(batch, KernelBatch::create(ctx, 4));
-  ZERO_ASSIGN(step, kernel_upload<uint32_t>(ctx, std::array<uint32_t, 8>{0, kFoldRows}));
-  // The first rank column of the current eight, read by the transpose.
-  ZERO_ASSIGN(params, kernel_upload<uint32_t>(ctx, std::array<uint32_t, 4>{}));
-  ZERO_ASSIGN(columns, kernel_buffer(ctx, size_t(kFoldRows) * h * sizeof(float)));
-  ZERO_ASSIGN(gpu, ModelGpu::create(ctx, batch, config, step, kFoldRows, true));
-  ZERO_ASSIGN(scores, gpu.dense("mtp fold head", columns, head, kFoldRows, true));
-  ZERO_CHECK(mtp_fold(batch, *scores, folded, params, head.n, rank));
-  ZERO_CHECK(batch.prepare());
-  for (uint32_t first = 0; first < rank; first += kFoldRows) {
-    for (uint32_t row = 0; row < kFoldRows; ++row)
-      for (uint32_t k = 0; k < h; ++k)
-        columns.data<float>()[size_t(row) * h + k] = hidden_out[size_t(k) * rank + first + row];
-    params.data<uint32_t>()[0] = first;
-    ZERO_CHECK(batch.run());
-  }
-  return {};
-}
 }
 
 Result<std::unique_ptr<MtpGpuWeights>> MtpGpuWeights::create(VkDeviceContext& ctx, const MtpModel& model,
@@ -129,10 +105,9 @@ Result<std::unique_ptr<MtpGpuWeights>> MtpGpuWeights::create(VkDeviceContext& ct
     std::memcpy(rope.data<float>() + size_t(position) * d, row.data(), sizeof(row));
   }
   out->rope = std::move(rope);
-  ZERO_ASSIGN(folded, kernel_buffer(ctx, size_t(c.vocab) * r * sizeof(uint16_t)));
-  out->folded = std::move(folded);
   ZERO_ASSIGN(hidden_out, model.floats("markov_head.hidden_out.weight", {h, r}));
-  ZERO_CHECK(fold(ctx, config, head, hidden_out, r, out->folded));
+  ZERO_ASSIGN(projection,kernel_upload<float>(ctx,hidden_out));
+  out->hidden_out=std::move(projection);
   return out;
 }
 }

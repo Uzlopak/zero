@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 
 namespace zero {
@@ -189,7 +190,7 @@ void check_chat_rounds(const GgufFile& file, const MtpModel& speculator) {
   }
 }
 
-void check_sampling(const GgufFile& file, const MtpModel& speculator) {
+void check_sampling(const GgufFile& file, const MtpModel& speculator, uint32_t width=8) {
   const ModelSampling sampling{1.5, 0.95, 11};
   const auto sampled = [&](ModelRunner& runner) {
     return converse(runner, UINT32_MAX, [&](uint32_t token, uint32_t limit) {
@@ -199,8 +200,12 @@ void check_sampling(const GgufFile& file, const MtpModel& speculator) {
       return verify_selected(runner, token, drafts, unpadded_vocab);
     });
   };
-  auto first = create(file, &speculator, sampling);
-  auto second = create(file, &speculator, sampling);
+  const auto make = [&] {
+    return test_value(ModelRunner::create(file,kContext,Speculation::mtp,width,
+        ModelRunner::DraftRouting::top_two,unpadded_vocab,false,sampling,&speculator,width-1));
+  };
+  auto first = make();
+  auto second = make();
   const auto a = sampled(first);
   test_require(a == sampled(second), "sampled speculation is not reproducible");
   test_ok(first.reset());
@@ -209,41 +214,64 @@ void check_sampling(const GgufFile& file, const MtpModel& speculator) {
   test_ok(second.reset());
   test_value(second.prefill(kPrompt));
   const std::vector<uint32_t> inputs{7, 1, 2, 3, 4, 5, 6, 7};
-  test_value(second.verify(inputs));
+  test_value(second.verify(std::span(inputs).first(width)));
   const auto rows = second.greedy_tokens(unpadded_vocab);
-  test_require(rows.size() == 8 && std::ranges::all_of(rows,
+  test_require(rows.size() == width && std::ranges::all_of(rows,
                [](int32_t t) { return t >= 0 && uint32_t(t) < unpadded_vocab; }), "sampled rows");
 }
 
 // A runner asked for fewer drafts records only those Markov steps, and they
 // equal the first tokens of the full rollout.
-void check_short_rollout(const GgufFile& file, const MtpModel& speculator) {
+void check_short_rollout(const GgufFile& file, const MtpModel& speculator, uint32_t count) {
   const auto history = greedy_history(file, 24);
   auto full = create(file, &speculator);
-  auto brief = test_value(ModelRunner::create(file, kContext, Speculation::mtp, INKLING_PREFILL_BATCH,
-      ModelRunner::DraftRouting::top_two, unpadded_vocab, false, {}, &speculator, 3));
+  auto brief = test_value(ModelRunner::create(file, kContext, Speculation::mtp, INKLING_SMALL_VERIFY_BATCH,
+      ModelRunner::DraftRouting::top_two, unpadded_vocab, false, {}, &speculator, count));
+  test_require(brief.verification_width()==4 && full.verification_width()==8,
+               "short MTP rollout did not select the four-row verifier");
+  test_require(!brief.captured_mtp_head(1),"captured an unexecuted draft head");
   for (auto* runner : {&full, &brief}) test_value(runner->prefill(kPrompt));
+  test_require(!brief.captured_mtp_head(1),"prefill exposed stale draft logits");
   brief.enable_profile();
   size_t position = kPrompt.size();
   for (uint32_t round = 0; round < 4; ++round) {
     const auto pending = history[position];
     const auto long_draft = test_value(full.mtp_draft(pending));
-    const std::vector<int32_t> expected(long_draft.begin(), long_draft.begin() + 3);
+    const std::vector<int32_t> expected(long_draft.begin(), long_draft.begin() + count);
     brief.clear_profile();
     const auto drafted = test_value(brief.mtp_draft(pending));
     test_require(std::ranges::equal(drafted, expected), "short rollout differs from the full one");
+    test_require(!brief.captured_mtp_head(0) && !brief.captured_mtp_head(count+1),"invalid capture step");
+    for (uint32_t step=1;step<=count;++step) {
+      const auto capture=test_value(brief.captured_mtp_head(step));
+      test_require(capture.context_begin==position && capture.token==(step==1?pending:uint32_t(drafted[step-2])) &&
+          capture.input.size()==hidden && capture.logits.size()>=unpadded_vocab,
+          "draft capture geometry or provenance");
+      const auto top=std::max_element(capture.logits.begin(),capture.logits.begin()+unpadded_vocab);
+      test_require(uint32_t(top-capture.logits.begin())==uint32_t(drafted[step-1]) &&
+          std::ranges::all_of(capture.input,[](float x){return std::isfinite(x);}),"draft capture winner or input");
+    }
     const auto profile = brief.profile();
     test_require(std::ranges::count_if(profile.entries, [](const ModelProfileEntry& e) {
-                   return e.name == "mtp markov score";
-                 }) == 3, "the Markov head ran past the requested drafts");
+                   return e.name == "mtp direct lm head";
+                 }) == count, "the Markov head ran past the requested drafts");
     const std::vector<uint32_t> proposals(drafted.begin(), drafted.end());
     for (auto* runner : {&full, &brief}) {
       const auto selected = test_value(verify_selected(*runner, pending, proposals, unpadded_vocab));
+      test_require(std::ranges::equal(selected,
+          std::span(history).subspan(position+1,selected.size()),{},{},
+          [](uint32_t token) { return int32_t(token); }),
+          "short MTP verifier diverged from serial target tokens");
       test_ok(runner->rewind(uint32_t(position + selected.size())));
     }
     position = full.position();
     test_require(brief.position() == position, "runners diverged");
   }
+  const auto saved=test_value(brief.captured_mtp_head(1));
+  test_require(!brief.mtp_draft(UINT32_MAX) && !brief.captured_mtp_head(1),"failed attempt exposed stale capture");
+  test_ok(brief.reset());
+  test_require(!brief.captured_mtp_head(1),"reset exposed stale draft head capture");
+  test_require(!saved.input.empty() && std::isfinite(saved.input[0]),"owned capture lost after reset");
 }
 
 void check_rejections(const GgufFile& file, const MtpModel& speculator) {
@@ -262,11 +290,16 @@ void check_rejections(const GgufFile& file, const MtpModel& speculator) {
     test_require(!ModelRunner::create(file, kContext, Speculation::mtp, INKLING_PREFILL_BATCH,
                  ModelRunner::DraftRouting::top_two, unpadded_vocab, false, {}, &speculator, drafts),
                  "invalid draft count accepted");
+  for (const uint32_t drafts : {0u,4u,7u})
+    test_require(!ModelRunner::create(file,kContext,Speculation::mtp,4,
+        ModelRunner::DraftRouting::top_two,unpadded_vocab,false,{},&speculator,drafts),
+        "four-row verifier accepted too many or zero drafts");
 }
 
 void check_logical_vocabulary_bounds(const GgufFile& file) {
   auto runner=test_value(ModelRunner::create(file,kContext,Speculation::ngram,INKLING_PREFILL_BATCH,
       ModelRunner::DraftRouting::top_two,unpadded_vocab));
+  test_require(!runner.captured_mtp_head(1),"non-MTP runner exposed a draft head");
   const auto cfg=test_value(ModelConfig::create(file));
   const size_t invalid_vocab=size_t(cfg.vocab)+1;
   test_require(invalid_vocab<=runner.logits_stride(),"fixture must expose padded head rows");
@@ -303,12 +336,64 @@ bool run_model_mtp_tests() {
   const auto file = open_fixture(kContext);
   const mtp_test::SyntheticSpeculator weights({hidden, vocab});
   const auto speculator = test_value(MtpModel::open(weights.path()));
+  for (const bool sampled : {false,true}) for (const bool proxy:{false,true}) for (const uint32_t short_count:{2u,3u}) {
+    setenv("ZERO_MTP_ADAPTIVE","1",1);
+    setenv("ZERO_MTP_HEAD_PROXY",proxy?"1":"0",1);
+    setenv("ZERO_MTP_SHORT_DRAFTS",short_count==2?"2":"3",1);
+    auto adaptive=create(file,&speculator,sampled ? std::optional<ModelSampling>{{0.7,0.9,42}} : std::nullopt);
+    unsetenv("ZERO_MTP_ADAPTIVE");
+    unsetenv("ZERO_MTP_HEAD_PROXY");
+    unsetenv("ZERO_MTP_SHORT_DRAFTS");
+    test_require(adaptive.mtp_adaptive(),"adaptive production graph not selected");
+    test_require(adaptive.mtp_head_proxy()==proxy,"Q2 proxy not selected in production graph");
+    test_require(adaptive.mtp_short_drafts()==short_count,"short draft configuration ignored");
+    std::vector<int32_t> first;
+    for (unsigned repeat=0;repeat<2;++repeat) {
+      test_ok(adaptive.reset());
+      test_value(adaptive.prefill(kPrompt));
+      const auto pending=last_selected(adaptive);
+      test_require(!adaptive.mtp_round(pending,8,unpadded_vocab),"adaptive accepted eight drafts");
+      const auto result=test_value(adaptive.mtp_round(pending,7,unpadded_vocab));
+      test_require(!result.tokens.empty() && result.tokens.size()<=result.proposed+1 &&
+          result.accepted==result.tokens.size()-1,"adaptive round geometry");
+      if (!sampled) {
+        auto serial=create(file,nullptr);
+        test_value(serial.prefill(kPrompt));
+        uint32_t previous=pending;
+        for (const auto token:result.tokens) {
+          test_value(serial.forward(previous));
+          test_require(uint32_t(token)==last_selected(serial),"adaptive greedy output differs from serial target");
+          previous=uint32_t(token);
+        }
+      }
+      if (!repeat) first=result.tokens;
+      else test_require(first==result.tokens,"adaptive reset did not restart seeded policy and sampling");
+    }
+    test_ok(adaptive.reset()); test_value(adaptive.prefill(kPrompt));
+    uint32_t pending=last_selected(adaptive);
+    auto serial=create(file,nullptr); test_value(serial.prefill(kPrompt));
+    for (unsigned round=0;round<5;++round) {
+      const auto past=adaptive.position();
+      const auto result=test_value(speculate_mtp(adaptive,pending,7,unpadded_vocab));
+      test_require(adaptive.position()==past+result.tokens.size(),"CLI MTP retained rejected verifier rows");
+      test_require(adaptive.last_batch_width()==(result.proposed==0?1:result.proposed<=3?4:8),
+          "short adaptive window still launched the M8 target graph");
+      for (const auto token:result.tokens) {
+        if (!sampled) {
+          test_value(serial.forward(pending));
+          test_require(uint32_t(token)==last_selected(serial),"multi-round adaptive target divergence");
+        }
+        pending=uint32_t(token);
+      }
+    }
+  }
   check_logical_vocabulary_bounds(file);
   check_rejections(file, speculator);
   check_lossless_rounds(file, speculator);
   check_chat_rounds(file, speculator);
   check_sampling(file, speculator);
-  check_short_rollout(file, speculator);
+  check_sampling(file, speculator,4);
+  for (uint32_t count : {1u,2u,3u}) check_short_rollout(file, speculator,count);
   // A window longer than the context, as with the released weights and a
   // short prompt: the local caches never wrap.
   mtp_test::SyntheticSpeculator::Shape shape{hidden, vocab};

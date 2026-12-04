@@ -1,4 +1,5 @@
 #include "model_weights.hpp"
+#include "model_weight_scales.hpp"
 #include "startup_trace.hpp"
 #include "q8_codec.hpp"
 
@@ -16,7 +17,13 @@ Status require(bool valid, std::string_view detail) {
 Result<uint32_t> integer(const GgufMetadata& m) {
   const bool scalar = m.type == 0 || m.type == 1 || m.type == 2 ||
                       m.type == 3 || m.type == 4 || m.type == 5;
-  ZERO_CHECK(require(scalar && m.integer <= UINT32_MAX, "expected a 32-bit integer"));
+  ZERO_CHECK(require(scalar, "expected a 32-bit integer"));
+  if (m.type == 1 || m.type == 3 || m.type == 5) {
+    ZERO_CHECK(require(m.signed_integer >= 0, "negative integer metadata value"));
+    ZERO_CHECK(require(m.signed_integer <= int64_t(UINT32_MAX), "expected a 32-bit integer"));
+    return uint32_t(m.signed_integer);
+  }
+  ZERO_CHECK(require(m.integer <= UINT32_MAX, "expected a 32-bit integer"));
   return uint32_t(m.integer);
 }
 
@@ -24,6 +31,12 @@ Result<uint32_t> layer_value(const GgufMetadata& m, size_t i) {
   if (m.type != 9) return integer(m);
   ZERO_CHECK(require(i < m.array_size && (m.array_type == 4 || m.array_type == 5) &&
                      i < m.array_bytes.size()/sizeof(uint32_t), "invalid layer array"));
+  if (m.array_type == 5) {
+    int32_t value;
+    std::memcpy(&value, m.array_bytes.data() + i * sizeof(value), sizeof(value));
+    ZERO_CHECK(require(value >= 0, "negative layer-array value"));
+    return uint32_t(value);
+  }
   uint32_t value;
   std::memcpy(&value, m.array_bytes.data() + i * sizeof(value), sizeof(value));
   return value;
@@ -34,6 +47,7 @@ Result<ModelConfig> ModelConfig::create(const GgufFile& file) {
   StartupScope startup("Validate model configuration");
   ModelConfig config{};
   ZERO_CHECK(config.initialize(file));
+  ZERO_CHECK(validate_model_projection_scales(file));
   return config;
 }
 
@@ -76,9 +90,11 @@ Status ModelConfig::initialize(const GgufFile& file) {
   ZERO_ASSIGN(value_qk_clip, f32("attention.qk_clip")); qk_clip = value_qk_clip;
   ZERO_ASSIGN(value_rel_clip, f32("attention.relative_clip")); rel_clip = value_rel_clip;
   ZERO_ASSIGN(value_log_alpha, f32("attention.log_scale_alpha")); log_alpha = value_log_alpha;
+  ZERO_CHECK(require(log_alpha>=0.f,"attention.log_scale_alpha must be nonnegative"));
   ZERO_ASSIGN(value_situ_beta, f32("activation.situ_beta")); situ_beta = value_situ_beta;
   ZERO_ASSIGN(value_situ_linear_beta, f32("activation.situ_linear_beta")); situ_linear_beta = value_situ_linear_beta;
-  ZERO_ASSIGN(value_route_scale, f32("expert_weights_scale")); route_scale = value_route_scale;
+  ZERO_ASSIGN(value_route_scale, f32("expert_weights_scale"));
+  route_scale = value_route_scale==0.f?1.f:value_route_scale;
   ZERO_ASSIGN(value_softcap, f32("final_logit_softcapping")); softcap = value_softcap;
   const auto vocab_entry = meta.find("inkling2_loop.vocab_size_unpadded");
   ZERO_ASSIGN(vocab_value, vocab_entry == meta.end() ? u32("vocab_size") : integer(vocab_entry->second));
@@ -106,6 +122,8 @@ Status ModelConfig::initialize(const GgufFile& file) {
     ZERO_ASSIGN(heads, layer_value(*head_count,i));
     ZERO_ASSIGN(kv, layer_value(*kv_count,i));
     ZERO_ASSIGN(dim, u32(sliding ? "attention.key_length_swa" : "attention.key_length"));
+    ZERO_ASSIGN(value_dim,u32(sliding ? "attention.value_length_swa" : "attention.value_length"));
+    ZERO_CHECK(require(dim==value_dim,"attention key/value head widths must match"));
     ZERO_CHECK(require(heads && kv && heads % kv == 0 && dim && uint64_t(heads)*dim <= UINT32_MAX &&
                        (uint64_t(heads)*dim) % 32 == 0, "unsupported attention shape"));
     attention.push_back({heads,kv,dim,sliding});
@@ -119,6 +137,7 @@ uint32_t ModelConfig::state_slots() const {
 
 Result<ModelWeights> ModelWeights::create(VkDeviceContext& ctx, const GgufFile& file) {
   StartupScope startup("Index borrowed model tensor views");
+  ZERO_CHECK(validate_model_projection_scales(file));
   ModelWeights weights(ctx,file);
   ZERO_ASSIGN(repack,WeightRepack::create(ctx,file));
   weights.repack_=std::move(repack);
@@ -213,6 +232,7 @@ Result<ModelMatrix> ModelWeights::matrix(const std::string& name, uint32_t k, ui
     const bool cpu_readable=dense_host_readable(name);
     ZERO_ASSIGN(uploaded, upload_q8(std::array{bytes},k,n,cpu_readable));
     w = uploaded;
+    if (name=="output.weight") w.q8_scales_finite=q8_scales_are_finite(bytes);
   } else {
     ZERO_CHECK(require(t->type == GgufType::F32 || t->type == GgufType::BF16 || t->type == GgufType::F16,
             "unsupported matrix " + name));

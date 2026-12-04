@@ -9,6 +9,9 @@
 layout(local_size_x = 128) in;
 layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 8u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 2304u;
+#ifdef INKLING_MOE_M1_INTERLEAVED
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE=1152u;
+#endif
 layout(std430, binding = 0) readonly buffer Input { vec2 x[]; };
 layout(std430, binding = 1) writeonly buffer Components { uint parts[]; };
 layout(std430, binding = 2) buffer Flags { uint invalid[]; };
@@ -24,9 +27,18 @@ shared uint subgroup_flags[gl_WorkGroupSize.x / 8u];
 #include "inkling_fp16_parts.glsl"
 
 void store_parts(uint plane, uint id, uvec3 bits) {
+#ifdef INKLING_MOE_M1_INTERLEAVED
+    // M1: id is channel/2, each record holds high/middle/low words.
+    // A word's low/high FP16 half is selected by channel&1, as in the
+    // original planes. Only record placement changes; all three bits survive.
+    parts[3u*id]=bits.x;
+    parts[3u*id+1u]=bits.y;
+    parts[3u*id+2u]=bits.z;
+#else
     parts[id] = bits.x;
     parts[plane + id] = bits.y;
     parts[2u * plane + id] = bits.z;
+#endif
 }
 
 void publish_subgroup_flags(uint bad) {
@@ -144,6 +156,13 @@ void main() {
         if (present) invalid[slot & 65535u] = bad;
 #else
         invalid[row] = bad;
+#ifdef INKLING_MOE_M1_INTERLEAVED
+        // One M1 workgroup publishes the flag and fallback command together.
+        // KernelBatch acquires both compute reads and DRAW_INDIRECT args.
+        invalid[1]=bad==0u ? 0u : INTERMEDIATE/8u;
+        invalid[2]=8u;
+        invalid[3]=1u;
+#endif
 #endif
     }
 }

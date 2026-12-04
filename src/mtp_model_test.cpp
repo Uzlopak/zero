@@ -65,12 +65,20 @@ void check_config_file(const std::string& path) {
   for (const std::string_view bad : {"{", "{}", "{\"mtp_config\":{\"hidden_size\":64}}",
            "{\"mtp_config\":{\"markov_head_type\":\"gated\"}}",
            "{\"mtp_config\":{\"sliding_window_size\":\"wide\"}}",
-           "{\"mtp_config\":{\"target_layer_ids\":[5,23,48]}}"}) {
+           "{\"mtp_config\":{\"target_layer_ids\":[5,23,48]}}",
+           "{\"mtp_config\":{\"sample_from_anchor\":true}}",
+           "{\"mtp_config\":{\"sample_from_anchor\":\"false\"}}",
+           "{\"mtp_config\":{\"has_markov_context\":false}}",
+           "{\"mtp_config\":{\"has_markov_context\":\"true\"}}",
+           "{\"mtp_config\":{\"local_layer_ids\":[3,999]}}",
+           "{\"mtp_config\":{\"local_layer_ids\":[0,0]}}"}) {
     write(bad);
     const auto rejected = MtpModel::open(link);
     test_require(!rejected && rejected.error().code == ErrorCode::validation,
                  "bad config accepted: " + std::string(bad));
   }
+  write("{\"mtp_config\":{\"sample_from_anchor\":false,\"has_markov_context\":true,\"local_layer_ids\":[0,2]}}");
+  test_require(MtpModel::open(link).has_value(),"supported mask-row Markov variant was rejected");
   std::error_code ignored;
   std::filesystem::remove_all(directory, ignored);
 }

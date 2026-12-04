@@ -17,6 +17,12 @@ float moe_sigmoid(float x) {
     return (x < 0.0 ? exponential : 1.0) / (1.0 + exponential);
 }
 
+float moe_route_denominator(float selected_probability_sum) {
+    // Inkling Gate.forward adds an FP32 epsilon to the selected sigmoid sum.
+    // Selection bias does not enter this sum; a binary16 floor changes weights.
+    return selected_probability_sum + 1e-20;
+}
+
 #ifdef INKLING_MOE_PROJECTION
 #include "q8_dequant.glsl"
 

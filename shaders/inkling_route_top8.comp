@@ -19,6 +19,41 @@ layout(std430,binding=8) readonly buffer Params { float beta, linear_beta, route
 layout(std430,binding=9) writeonly buffer Routes { MoeRoute routes[]; };
 layout(std430,binding=10) readonly buffer Step { uvec4 step; };
 shared uvec2 sorted[128];
+#ifdef INKLING_MOE_M1_ROUTE_PACK
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint HIDDEN=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE=1152u;
+layout(std430,binding=6) readonly buffer Input { vec2 input_pairs[]; };
+layout(std430,binding=11) writeonly buffer Components { uint parts[]; };
+layout(std430,binding=12) writeonly buffer PackingFlags { uint packing_flags[]; };
+shared uint subgroup_flags[16];
+#include "inkling_fp16_parts.glsl"
+
+void pack_activation() {
+    uint bad=0u;
+    for (uint i=gl_LocalInvocationIndex;i<HIDDEN/2u;i+=gl_WorkGroupSize.x) {
+        bool loses_bits;
+        uvec3 bits=inkling_split_parts(input_pairs[i],loses_bits);
+        bad|=uint(loses_bits);
+        // channel/2 selects the three-word pair; channel&1 selects its FP16
+        // half. SIMD8 lane l writes the adjacent pair of the same record run.
+        parts[3u*i]=bits.x;parts[3u*i+1u]=bits.y;parts[3u*i+2u]=bits.z;
+    }
+    bad=subgroupOr(bad);
+    if (subgroupElect()) subgroup_flags[gl_SubgroupID]=bad;
+}
+
+void publish_packing_flag() {
+    if (gl_LocalInvocationIndex!=0u) return;
+    uint bad=0u;
+    for (uint i=0u;i<gl_NumSubgroups;++i) bad|=subgroup_flags[i];
+    // The existing workgroup barrier acquires every subgroup's flag. The
+    // following KernelBatch dependency publishes planes and DRAW_INDIRECT
+    // arguments. Candidate and fallback uniformly select complementary writers.
+    packing_flags[0]=bad;
+    packing_flags[1]=bad==0u?0u:INTERMEDIATE/8u;
+    packing_flags[2]=8u;packing_flags[3]=1u;
+}
+#endif
 
 uint score_key(float score) {
     // All NaNs tie with -infinity. Both signed zeros compare equal.
@@ -50,7 +85,13 @@ void main() {
     }
     // Lane l writes two words at 2*(8*subgroup+l), so all eight records are contiguous.
     sorted[expert]=item;
+#ifdef INKLING_MOE_M1_ROUTE_PACK
+    pack_activation();
+#endif
     barrier();
+#ifdef INKLING_MOE_M1_ROUTE_PACK
+    publish_packing_flag();
+#endif
     if (gl_SubgroupID!=0u) return;
 
     // Merge sixteen ordered lists. Each lane advances only the list that won.
@@ -70,7 +111,7 @@ void main() {
     float p=moe_sigmoid(logits[base+chosen]), sum=0.0;
     // Every lane reproduces the scalar denominator in selection order.
     [[unroll]] for (uint slot=0u;slot<8u;++slot) sum+=subgroupBroadcast(p,slot);
-    float weight=(p/max(sum,6.103515625e-5))*route_scale;
+    float weight=(p/moe_route_denominator(sum))*route_scale;
     routes[token*8u+lane]=MoeRoute(chosen,weight);
     bool invalid=subgroupAny(isnan(weight) || isinf(weight));
     if (CHECK_WEIGHTS!=0u && invalid && lane==0u) atomicOr(route_error,1u);

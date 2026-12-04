@@ -51,6 +51,11 @@ Result<std::string> capture_mermaid(const ModelGraphOptions& requested) {
   uint64_t token_hash = 14695981039346656037ull;
   for (auto token : tokens) { token_hash ^= token; token_hash *= 1099511628211ull; }
   metadata.workload_id = options.mode+":"+std::to_string(token_hash);
+  if (options.mode=="decode") {
+    const auto prelude=options.expert_prefill?"packed"+std::to_string(options.prefill_batch):"ordinary8";
+    metadata.workload_id+=":prefill="+prelude;
+    metadata.timing_scope+="; prefill prelude="+prelude+" outside measurement";
+  }
   DispatchGraph graph;
   std::vector<GraphTimingSample> samples,cache_samples;
   std::vector<float> expected_logits;

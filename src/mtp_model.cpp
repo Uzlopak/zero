@@ -88,6 +88,17 @@ Status MtpModel::read_config(const std::string& path) {
   if (root["mtp_config"].get_object().get(mtp)) return invalid(beside + " has no mtp_config");
   config_file_ = true;
   auto& c = config_;
+  const auto supported_bool=[&](std::string_view key,bool expected)->Status {
+    simdjson::dom::element field;
+    const auto error=mtp[key].get(field);
+    if (error==simdjson::NO_SUCH_FIELD) return {};
+    bool value=false;
+    if (error || field.get_bool().get(value)) return invalid("invalid boolean "+std::string(key));
+    if (value!=expected) return invalid("unsupported "+std::string(key));
+    return {};
+  };
+  ZERO_CHECK(supported_bool("sample_from_anchor",false));
+  ZERO_CHECK(supported_bool("has_markov_context",true));
   // An absent key keeps the default; a present one must have the right type.
   const auto integer = [&](std::string_view key) -> Result<std::optional<uint32_t>> {
     simdjson::dom::element value;
@@ -156,6 +167,11 @@ Result<MtpModel> MtpModel::open(const std::string& path) {
   ZERO_CHECK(model.shapes());
   ZERO_CHECK(model.read_config(path));
   const auto& c = model.config_;
+  for (size_t i=0;i<c.local_layers.size();++i) {
+    if (c.local_layers[i]>=c.layers) return invalid("local_layer_ids contains an out-of-range layer");
+    if (std::find(c.local_layers.begin(),c.local_layers.begin()+ptrdiff_t(i),c.local_layers[i])!=
+        c.local_layers.begin()+ptrdiff_t(i)) return invalid("local_layer_ids contains a duplicate layer");
+  }
   if (c.block < 2 || !c.window || !(c.rope_theta > 1) || !(c.epsilon > 0) || c.head_dim % 2 ||
       !std::ranges::is_sorted(c.target_layers) || !c.target_layers.front())
     return invalid("unsupported mtp_config");

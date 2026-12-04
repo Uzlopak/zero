@@ -1,0 +1,25 @@
+#version 460
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+layout(local_size_x=16) in;
+layout(std430,binding=0) readonly buffer Input { float16_t x[]; };
+layout(std430,binding=1) readonly buffer Initial { float c[]; };
+layout(std430,binding=2) writeonly buffer Output { float y[]; };
+void main() {
+    coopmat<float16_t,gl_ScopeSubgroup,8,16,gl_MatrixUseA> a;
+    coopmat<float16_t,gl_ScopeSubgroup,16,8,gl_MatrixUseB> b;
+    coopmat<float,gl_ScopeSubgroup,8,8,gl_MatrixUseAccumulator> initial;
+    coopMatLoad(a,x,0,16,gl_CooperativeMatrixLayoutRowMajor);
+    coopMatLoad(b,x,128,8,gl_CooperativeMatrixLayoutRowMajor);
+    coopMatLoad(initial,c,0,8,gl_CooperativeMatrixLayoutRowMajor);
+    uint at=64u+gl_SubgroupInvocationID*64u;
+    y[at]=float(a.length());y[at+1u]=float(b.length());y[at+2u]=float(initial.length());
+    for (uint i=0u;i<uint(a.length());++i) y[at+4u+i]=float(a[i]);
+    for (uint i=0u;i<uint(b.length());++i) y[at+20u+i]=float(b[i]);
+    for (uint i=0u;i<uint(initial.length());++i) y[at+36u+i]=initial[i];
+    coopmat<float,gl_ScopeSubgroup,8,8,gl_MatrixUseAccumulator> result=coopMatMulAdd(a,b,initial);
+    coopMatStore(result,y,0,8,gl_CooperativeMatrixLayoutRowMajor);
+}

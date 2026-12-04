@@ -157,7 +157,7 @@ uint32_t check(VkDeviceContext& ctx,ModelConfig cfg,uint32_t h,uint32_t sources,
     double den=0; for (uint32_t s=0;s<top;++s) den+=p[order[s]];
     for (uint32_t s=0;s<top;++s) {
       const auto r=routes.data<ModelMoeRoute>()[s];
-      if (r.expert!=order[s] || std::abs(r.weight-p[order[s]]/std::max(den,6.103515625e-5)*1.7f)>3e-6)
+      if (r.expert!=order[s] || std::abs(r.weight-p[order[s]]/(den+1e-20)*1.7f)>3e-6)
         test_require(false, "Boundary router CPU Top8 mismatch");
     }
   }

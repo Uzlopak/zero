@@ -22,8 +22,9 @@ class MtpReference {
   struct Step {
     std::vector<float> state, latent, logits;
     uint32_t token = 0;
+    std::vector<float> head_input;
   };
-  // The shared output head: raw logits of one hidden vector.
+  // The shared output head, including the caller's prescribed logit epilogue.
   using Head = std::function<std::vector<float>(std::span<const float>)>;
   // block - 1 greedy draft steps over the hidden states of the last forward.
   [[nodiscard]] Result<std::vector<Step>> rollout(std::span<const float> hidden, uint32_t anchor,

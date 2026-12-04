@@ -265,7 +265,15 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   // panel across token accumulators in registers.
   const bool narrow_attention = module.ends_with("fused_attention_proj.spv") &&
       (spec.weight_format&INKLING_ATTENTION_SIMD8);
-  const uint32_t local_size_x = narrow_attention ? INKLING_ATTENTION_PREFILL_WORKGROUP : 128u;
+  const uint32_t m1_wg=(spec.weight_format>>INKLING_MOE_M1_WG_SHIFT)&INKLING_MOE_M1_WG_MASK;
+  const bool m1_xmx=module.ends_with("q8_int8_batch.spv") || module.ends_with("q8_int8_head.spv") || module.ends_with("inkling_moe_m1_xmx.spv") ||
+      module.ends_with("inkling_moe_m1_xmx_global.spv");
+  const uint32_t local_size_x = m1_xmx ? INKLING_MOE_M1_WG_SIZE(m1_wg)
+      : narrow_attention ? INKLING_ATTENTION_PREFILL_WORKGROUP : 128u;
+  if (m1_xmx && (local_size_x>limits.maxComputeWorkGroupSize[0] ||
+      local_size_x>limits.maxComputeWorkGroupInvocations || local_size_x%requested ||
+      local_size_x/requested>ctx.subgroup_support().max_workgroup_subgroups))
+    return failure("M1 XMX workgroup exceeds device limits",ErrorCode::unsupported);
   const std::array<std::pair<uint32_t,uint32_t>,6> geometry_spec{std::pair{SPEC_ID_BATCH_M,spec.batch_m},
       std::pair{SPEC_ID_HIDDEN_DIM,spec.hidden},std::pair{SPEC_ID_MOE_INTERMEDIATE_DIM,spec.intermediate},
       std::pair{SPEC_ID_NUM_EXPERTS,spec.experts},std::pair{SPEC_ID_WEIGHT_FORMAT,spec.weight_format},

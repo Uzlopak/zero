@@ -13,6 +13,9 @@
 
 #include "specialization_ids.hpp"
 #include "gpu_cache.hpp"
+#include "model_moe_capture.hpp"
+#include "model_head_capture.hpp"
+#include "model_speculative.hpp"
 
 namespace zero {
 class GgufFile;
@@ -65,7 +68,7 @@ struct ModelSampling {
 // recreate it before inference/rewind because rolling GPU history may be changed.
 class ModelRunner {
  public:
-  // mtp drafts with a DSpark speculator and verifies on the eight-row graph.
+  // mtp retains the eight-row DSpark backbone and verifies on a four/eight-row target graph.
   enum class Speculation { disabled, batched, scalar, ngram, mtp };
   enum class DraftRouting { top_two, full };
   // Prefill capacities are multiples of 64 up to 1024. Explicit M512+ runs
@@ -75,10 +78,23 @@ class ModelRunner {
               uint32_t greedy_vocab = 0, bool expert_prefill = false,
               std::optional<ModelSampling> = {}, const MtpModel* speculator = nullptr,
               uint32_t mtp_drafts = INKLING_PREFILL_BATCH - 1,
-              uint32_t prefill_width = INKLING_DEFAULT_PREFILL_BATCH, bool cache_counters = false);
+              uint32_t prefill_width = INKLING_DEFAULT_PREFILL_BATCH, bool cache_counters = false,
+              std::optional<uint32_t> capture_moe_layer = {},bool capture_head = false);
+  // Diagnostic copy of one logical layer from the last completed M1 submission.
+  // Capture is opt-in at construction and excluded from performance acceptance.
+  [[nodiscard]] Result<ModelMoeCapture> captured_moe() const;
+  [[nodiscard]] Result<ModelHeadCapture> captured_head() const;
+  // Owning copy of a one-based head step from the last successful MTP draft.
+  // Reset or a failed draft attempt invalidates access; caller sets weight_identity.
+  [[nodiscard]] Result<ModelHeadCapture> captured_mtp_head(uint32_t step) const;
   // Speculation::mtp only: tokens drafted behind the pending token, from the
   // context that the target submissions recorded. The span borrows the runner.
   [[nodiscard]] Result<std::span<const int32_t>> mtp_draft(uint32_t pending);
+  bool mtp_adaptive() const;
+  bool mtp_head_proxy() const;
+  uint32_t mtp_short_drafts() const;
+  // Adaptive 3->7 rollout, with p/q coupling when sampling is enabled.
+  [[nodiscard]] Result<SpeculativeRound> mtp_round(uint32_t pending,uint32_t maximum,size_t vocab);
   // The draft's mapped output hidden states (block x hidden) after mtp_draft.
   std::span<const float> mtp_hidden() const;
   ~ModelRunner();
@@ -113,6 +129,7 @@ class ModelRunner {
   size_t logits_stride() const;
   size_t vocabulary_size() const;
   uint32_t verification_width() const;
+  uint32_t last_batch_width() const;
   uint32_t draft_top_k() const;
   // Returns the active selection rows when this vocabulary was recorded: the
   // argmax tokens, or the drawn tokens when sampling.

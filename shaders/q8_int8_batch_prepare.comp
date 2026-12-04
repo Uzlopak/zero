@@ -1,0 +1,65 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_vote : require
+#extension GL_EXT_control_flow_attributes : require
+#include "specialization_ids.hpp"
+// Host specialization uses the shared IDs in q8_int8_batch_prepare.cpp.
+layout(local_size_x=128) in;
+layout(constant_id=SPEC_ID_BATCH_M) const uint ROWS=4u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=2304u;
+layout(std430,binding=0) readonly buffer Input { float x[]; };
+layout(std430,binding=1) writeonly buffer Coefficients { uint coefficients[]; };
+layout(std430,binding=2) writeonly buffer Scales { float scales[]; };
+layout(std430,binding=3) readonly buffer Step { uvec4 step; };
+layout(std430,binding=4) writeonly buffer Admitted { uvec4 admitted; };
+layout(std430,binding=5) writeonly buffer Fallback { uvec4 fallback; };
+shared uint rejected;
+float power2(int exponent) { return uintBitsToFloat(uint(exponent+127)<<23u); }
+void main() {
+    uint lane=gl_SubgroupInvocationID;
+    if (gl_LocalInvocationIndex==0u) rejected=0u;
+    barrier();
+    bool bad=false;
+    for (uint unit=gl_SubgroupID;unit<ROWS*(K/32u);unit+=gl_NumSubgroups) {
+        uint row=unit/(K/32u),group=unit%(K/32u);
+        vec4 value=vec4(0.0);
+        if (row<min(ROWS,step.y)) {
+            uint first=row*K+group*32u+lane*4u;
+            value=vec4(x[first],x[first+1u],x[first+2u],x[first+3u]);
+        }
+        bool invalid=subgroupAny(any(isnan(value)) || any(isinf(value)));
+        if (invalid) value=vec4(0.0);
+        vec4 magnitude=abs(value);
+        float peak=subgroupMax(max(max(magnitude.x,magnitude.y),max(magnitude.z,magnitude.w)));
+        int exponent=peak==0.0?0:int((floatBitsToUint(peak)>>23u)&255u)-133;
+        // The numerical domain keeps every residual scale normal. Reject
+        // unsupported exponents before constructing powers or converting q.
+        bool outside=peak!=0.0 && (exponent<-81 || exponent>80);
+        if (!outside && peak!=0.0 && peak>127.0*power2(exponent)) ++exponent;
+        outside=outside || exponent<-80 || exponent>80;
+        invalid=invalid || outside;
+        if (invalid) { value=vec4(0.0);exponent=0;bad=true; }
+        if (lane==0u) scales[unit]=power2(exponent);
+        uint base=((row/2u)*(K/32u)+group)*64u+(row&1u)*32u+lane;
+        [[unroll]] for (uint p=0u;p<3u;++p) {
+            int e=exponent-7*int(p);
+            vec4 q=roundEven(value*power2(-e));
+            uvec4 bytes=uvec4(ivec4(q))&255u;
+            coefficients[base+p*8u]=bytes.x|(bytes.y<<8u)|(bytes.z<<16u)|(bytes.w<<24u);
+            value-=q*power2(e);
+        }
+        coefficients[base+24u]=0u;
+    }
+    if (bad) atomicOr(rejected,1u);
+    // Workgroup synchronization publishes every subgroup's rejection before
+    // lane zero selects exactly one path. KernelBatch's device barrier then
+    // publishes coefficients, scales and both step SSBOs to the consumers.
+    barrier();
+    if (gl_LocalInvocationIndex==0u) {
+        admitted=step;fallback=step;
+        admitted.y=rejected==0u?step.y:0u;
+        fallback.y=rejected!=0u?step.y:0u;
+    }
+}

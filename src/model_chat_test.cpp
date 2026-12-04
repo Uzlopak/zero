@@ -45,6 +45,9 @@ void test_options() {
   check(test_value(parse({"--chat", "--gguf", "m", "--ngram-draft"})).ngram, "opt-in n-gram chat");
   const auto drafted = test_value(parse({"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "3"}));
   check(drafted.mtp == "w" && drafted.mtp_drafts == 3, "speculator draft count");
+  const auto compact = test_value(parse({"--chat", "--gguf", "m", "--mtp", "w",
+      "--mtp-drafts", "3", "--mtp-verify-width", "4"}));
+  check(compact.mtp_verify_width==4, "compact MTP verifier selection");
   check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w"})).mtp_drafts == 7, "default draft count");
   check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w.safetensors"})).mtp == "w.safetensors",
         "chat speculator path");
@@ -60,6 +63,9 @@ void test_options() {
       {"--chat", "--gguf", "m", "--mtp"}, {"--chat", "--gguf", "m", "--mtp", ""},
       {"--chat", "--gguf", "m", "--mtp", "a", "--mtp", "b"},
       {"--chat", "--gguf", "m", "--mtp-drafts", "3"},
+      {"--chat", "--gguf", "m", "--mtp-verify-width", "4"},
+      {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-verify-width", "4"},
+      {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "3", "--mtp-verify-width", "2"},
       {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "0"},
       {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "8"},
       {"--chat", "--gguf", "m", "--mtp", "w", "--no-speculative"},

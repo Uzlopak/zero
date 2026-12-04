@@ -11,6 +11,7 @@ struct ModelConfig {
   uint32_t hidden, blocks, loop_start, loop_end, passes, rank, block_span;
   uint32_t intermediate, experts, top, taps, window, relative, extent, log_floor;
   uint32_t vocab, context;
+  // route_scale is the effective factor: metadata zero means identity (one).
   float epsilon, qk_clip, rel_clip, log_alpha, situ_beta, situ_linear_beta, route_scale, softcap;
 
   struct Attention {
@@ -29,6 +30,9 @@ struct ModelMatrix {
   const Buffer* scales;
   uint32_t k, n;
   GgufType type;
+  // Only checked immutable Q8 source scales permit the INT8 head. Unknown
+  // or nonfinite scales retain the reference's infinity/NaN arithmetic.
+  bool q8_scales_finite=false;
   bool operator==(const ModelMatrix&) const = default;
 };
 inline bool dense_host_readable(std::string_view name) {

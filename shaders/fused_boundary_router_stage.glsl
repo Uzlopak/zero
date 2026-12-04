@@ -38,7 +38,7 @@ void router_stage() {
         if (lane==0u) { route_selected[slot]=expert; sum+=route_probability[expert]; }
     }
     if (lane==0u) {
-        float den=max(sum,6.103515625e-5);
+        float den=moe_route_denominator(sum);
         bool invalid=false;
         for (uint slot=0u;slot<top;++slot) {
             uint expert=route_selected[slot];

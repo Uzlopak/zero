@@ -34,6 +34,14 @@ Status verify_greedy(ModelRunner& runner, std::span<const uint32_t> inputs, size
 }
 }
 
+Result<SpeculativeRound> speculate_mtp(ModelRunner& runner,uint32_t pending,uint32_t maximum,size_t vocab) {
+  const auto past=runner.position();
+  ZERO_ASSIGN(result,runner.mtp_round(pending,maximum,vocab));
+  const auto kept=past+uint32_t(result.tokens.size());
+  if (runner.position()>kept) ZERO_CHECK(runner.rewind(kept));
+  return result;
+}
+
 Result<SpeculativeRound> speculate(ModelRunner& runner, uint32_t pending, uint32_t draft_tokens,
                            size_t vocab, std::optional<double> top_p, std::mt19937_64& rng) {
   using namespace model_cli_detail;

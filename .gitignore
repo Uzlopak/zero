@@ -1,6 +1,10 @@
+# Build outputs and model artifacts.
 build/
 *.spv
 *.gguf
 *.bin
+
+# Local benchmark captures and profiler output.
+/evidence/
 /mermaid/*.mmd.oa/
 

@@ -17,14 +17,24 @@ layout(std430, binding=6) writeonly buffer SituHandoff { float handoff[]; };
 layout(std430, binding=8) readonly buffer Params { float beta, linear_beta, route_scale; };
 layout(std430, binding=9) readonly buffer Routing { MoeRoute routes[]; };
 layout(std430, binding=10) readonly buffer GateScale { float gate_scale[]; };
+#ifdef INKLING_MOE_M1_XMX_FALLBACK
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint EXPERTS=8u;
+layout(std430, binding=11) readonly buffer PackingFlags { uint invalid[]; };
+#endif
 
 shared float sums[16][8];
 
 #include "inkling_moe_decode_tile.glsl"
 
 void main() {
+#ifdef INKLING_MOE_M1_XMX_FALLBACK
+    if (invalid[0]==0u) return;
+#endif
     uint slot = gl_WorkGroupID.y;
     uint expert = routes[slot].expert;
+#ifdef INKLING_MOE_M1_XMX_FALLBACK
+    if (expert>=EXPERTS) return;
+#endif
     uint lane = gl_SubgroupInvocationID;
     uint sg = gl_SubgroupID;
     // Each SIMD8 reads four gate columns and four up columns, accumulating

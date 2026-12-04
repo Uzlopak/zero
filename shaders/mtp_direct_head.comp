@@ -1,0 +1,35 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+#include "greedy_reduce.glsl"
+layout(local_size_x=128) in;
+// Host specialization uses the same shared IDs in mtp_direct_head.cpp.
+layout(constant_id=SPEC_ID_BATCH_M) const uint STEP=1u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint WIDTH=2304u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint PARTIALS=1u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint MODE=0u;
+layout(std430,binding=0) readonly buffer HiddenBias { float hidden_bias[]; };
+layout(std430,binding=1) readonly buffer Correction { float correction[]; };
+layout(std430,binding=2) writeonly buffer Combined { float combined[]; };
+layout(std430,binding=3) readonly buffer Partials { uvec2 partials[]; };
+layout(std430,binding=4) writeonly buffer Drafts { int drafts[]; };
+shared uvec2 winners[16];
+void main() {
+    if (MODE==0u) {
+        uint i=gl_GlobalInvocationID.x;
+        if (i<WIDTH) combined[i]=correction[i]+hidden_bias[STEP*WIDTH+i];
+        return;
+    }
+    uvec2 best=EMPTY;
+    uint key=score_key(EMPTY.y);
+    for (uint i=gl_LocalInvocationIndex;i<PARTIALS;i+=128u) consider(best,key,partials[i]);
+    best=reduce_subgroup(best);
+    if (subgroupElect()) winners[gl_SubgroupID]=best;
+    barrier();
+    if (gl_LocalInvocationIndex!=0u) return;
+    best=EMPTY;key=score_key(EMPTY.y);
+    for (uint i=0u;i<gl_NumSubgroups;++i) consider(best,key,winners[i]);
+    drafts[STEP-1u]=best.x==NO_TOKEN?-1:int(best.x);
+}

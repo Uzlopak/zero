@@ -22,6 +22,7 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
   bool chat = false, plain = false, ngram = false, strict_prefill = false;
   std::optional<std::string_view> file, system, request, temperature, top_p, seed, limit, speculator, drafts, prefill;
   std::optional<std::string_view> jinja_dir;
+  std::optional<std::string_view> verify_width;
   bool apply_template = false;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
@@ -50,6 +51,7 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
                   flag == "--temp" ? &temperature : flag == "--top-p" ? &top_p :
                   flag == "--seed" ? &seed : flag == "--max-tokens" ? &limit :
                   flag == "--mtp" ? &speculator : flag == "--mtp-drafts" ? &drafts :
+                  flag == "--mtp-verify-width" ? &verify_width :
                   flag == "--prefill-batch" ? &prefill : nullptr;
     if (!value) return failure("unknown chat option " + std::string(flag));
     if (value->has_value() || i == argc - 1)
@@ -59,11 +61,12 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
   if (!chat || !file || file->empty())
     return failure("usage: zero --chat --gguf FILE [--system TEXT | --chat-request FILE|-] [--temp T] "
                    "[--apply-chat-template] [--jinja-dir DIR] [--top-p P] [--seed N] [--max-tokens N] [--prefill-batch N] [--no-prefill-fallback] "
-                   "[--no-speculative | --ngram-draft | --mtp FILE [--mtp-drafts K]]");
+                   "[--no-speculative | --ngram-draft | --mtp FILE [--mtp-drafts K] [--mtp-verify-width 4|8]]");
   if (speculator && speculator->empty()) return failure("--mtp needs a SafeTensors file");
   if (int(plain) + int(ngram) + int(speculator.has_value()) > 1)
     return failure("select only one chat decoding mode");
   if (drafts && !speculator) return failure("--mtp-drafts needs --mtp");
+  if (verify_width && !speculator) return failure("--mtp-verify-width needs --mtp");
   if (prefill && speculator) return failure("--prefill-batch cannot be combined with --mtp");
   ChatOptions options;
   if (apply_template && !request) return failure("--apply-chat-template requires --chat-request");
@@ -87,6 +90,12 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
     ZERO_ASSIGN(count, parse_number<uint32_t>(*drafts, "--mtp-drafts"));
     if (!count || count >= INKLING_PREFILL_BATCH) return failure("--mtp-drafts must be between 1 and 7");
     options.mtp_drafts = count;
+  }
+  if (verify_width) {
+    ZERO_ASSIGN(width,parse_number<uint32_t>(*verify_width,"--mtp-verify-width"));
+    if ((width!=INKLING_SMALL_VERIFY_BATCH && width!=INKLING_PREFILL_BATCH) || options.mtp_drafts>=width)
+      return failure("--mtp-verify-width must be 4 or 8 and exceed --mtp-drafts");
+    options.mtp_verify_width=width;
   }
   if (temperature) {
     ZERO_ASSIGN(parsed, parse_number<double>(*temperature, "--temp"));
@@ -177,7 +186,8 @@ Status chat(const ChatOptions& options) {
   using Speculation = ModelRunner::Speculation;
   const auto speculation = speculator ? Speculation::mtp
                            : options.ngram ? Speculation::ngram : Speculation::disabled;
-  const uint32_t width = speculation == Speculation::ngram ? INKLING_SMALL_VERIFY_BATCH
+  const uint32_t width = speculator ? options.mtp_verify_width
+                         : speculation == Speculation::ngram ? INKLING_SMALL_VERIFY_BATCH
                                                            : INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner, ModelRunner::create(file, context, speculation, width,
       ModelRunner::DraftRouting::top_two, vocab, !speculator, sampling,

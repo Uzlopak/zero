@@ -139,24 +139,6 @@ void check_activations(VkDeviceContext& ctx, uint32_t rows, uint32_t width) {
   require_near("split", join_rows(halves, rows, size_t(2) * width), values, 1.6e-5f);
 }
 
-void check_fold(VkDeviceContext& ctx) {
-  constexpr uint32_t vocab = 300, rank = 24, first = 8;
-  const auto scores = normal_values(size_t(8) * vocab, 5.0f, 60);
-  const auto s = upload(ctx, scores);
-  const auto params = upload(ctx, std::vector<uint32_t>{first, 0, 0, 0});
-  const auto folded = upload(ctx, std::vector<uint16_t>(size_t(vocab) * rank, half_bits(-7.0f)));
-  auto batch = make_batch(ctx);
-  test_ok(mtp_fold(batch, s, folded, params, vocab, rank));
-  run(batch);
-  for (uint32_t token = 0; token < vocab; ++token)
-    for (uint32_t r = 0; r < rank; ++r) {
-      const bool written = r >= first && r < first + 8;
-      const float expected = written ? half_value(half_bits(scores[size_t(r - first) * vocab + token])) : -7.0f;
-      test_require(half_value(folded.data<uint16_t>()[size_t(token) * rank + r]) == expected,
-                   "fold transpose");
-    }
-  test_require(!mtp_fold(batch, s, folded, params, vocab, 20), "unaligned rank accepted");
-}
 }
 
 bool run_mtp_ops_tests() {
@@ -167,7 +149,6 @@ bool run_mtp_ops_tests() {
   check_final_norm(ctx, 192);
   check_activations(ctx, 8, 9216);
   check_activations(ctx, 2, 200);
-  check_fold(ctx);
   std::cout << "PASS mtp_ops\n";
   return true;
 }

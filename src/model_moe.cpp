@@ -4,9 +4,13 @@
 #include "weight_repack.hpp"
 #include "non_moe_gpu.hpp"
 #include "specialization_ids.hpp"
+#include "xmx_decode_record.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <charconv>
+#include <cstdlib>
+#include <string_view>
 
 namespace zero {
 namespace {
@@ -130,7 +134,44 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
   // its grid width and identifies the last arrival modulo that width.
   ZERO_ASSIGN(arrivals, kernel_upload<uint32_t>(ctx,std::vector<uint32_t>(batch, 0u)));
   routing_arrivals_ = std::move(arrivals);
-  if (batch == 1) return {};
+  if (batch == 1) {
+    if (const char* setting=std::getenv("ZERO_MOE_DECODE_XMX")) {
+      const std::string_view text(setting);
+      uint32_t splits=0;
+      const auto parsed=std::from_chars(text.data(),text.data()+text.size(),splits);
+      if (parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size() ||
+          (splits!=0 && splits!=1 && splits!=2 && splits!=4 && splits!=8 && splits!=16))
+        return failure("ZERO_MOE_DECODE_XMX must be 0, 1, 2, 4, 8 or 16");
+      if (splits && s.hidden==2304 && s.intermediate==1152 && s.top==8 &&
+          ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout()) {
+        decode_xmx_splits_=splits;
+        if (const char* value=std::getenv("ZERO_MOE_DECODE_XMX_WG")) {
+          const std::string_view text(value);
+          const auto parsed=std::from_chars(text.data(),text.data()+text.size(),decode_xmx_workgroup_);
+          if (parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size() ||
+              (decode_xmx_workgroup_!=32 && decode_xmx_workgroup_!=64 && decode_xmx_workgroup_!=128))
+            return failure("ZERO_MOE_DECODE_XMX_WG must be 32, 64 or 128");
+        }
+        if ((decode_xmx_workgroup_/8u)%splits)
+          return failure("M1 XMX workgroup must contain complete K split chains");
+        if (const char* value=std::getenv("ZERO_MOE_DECODE_XMX_ROUTE_PACK")) {
+          const std::string_view text(value);
+          if (text!="0" && text!="1") return failure("ZERO_MOE_DECODE_XMX_ROUTE_PACK must be 0 or 1");
+          decode_route_pack_=text=="1";
+        }
+        if (!workspace_->input.handle()) {
+          ZERO_ASSIGN(planes,kernel_buffer(ctx,3u*s.hidden*sizeof(uint16_t)));
+          workspace_->input=std::move(planes);
+        }
+        ZERO_ASSIGN(flag,Buffer::create(ctx,4*sizeof(uint32_t),kIndirectUsage));
+        invalid_input_=std::move(flag);
+        const std::array<uint32_t,4> one_row{0,1,0,0};
+        ZERO_ASSIGN(step,kernel_upload<uint32_t>(ctx,one_row));
+        full_step_=std::move(step);
+      }
+    }
+    return {};
+  }
   std::array<uint32_t, kStepWords> full_step{};
   full_step[1] = batch;
   ZERO_ASSIGN(step, kernel_upload<uint32_t>(ctx,full_step)); full_step_ = std::move(step);
@@ -444,7 +485,14 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
     if (decode_shape && t.top == 8) gate_shader = "inkling_moe_gate_decode";
     else if (q8_) gate_shader = "inkling_moe_gate_virtual16";
   }
-  if (!fused)
+  const bool decode_xmx = decode_xmx_enabled(scratch);
+  if (decode_xmx)
+    ZERO_CHECK(record_xmx_decode_candidate(batch,s.experts,
+        {input,gate_up_.binding(0),params_,scratch.routes_,gate_scale_,scratch.full_step_,
+         scratch.workspace_->input,scratch.invalid_input_,scratch.workspace_->gate_output},
+        scratch.decode_xmx_splits_,true,scratch.decode_xmx_workgroup_,1,
+        !routing_ready && router_bf16_ && scratch.decode_route_pack_));
+  else if (!fused)
     ZERO_CHECK(batch.add("moe_gate_up", gate_shader, pipeline, {groups(s.intermediate,kProjectionRows),routes,1},
             {{0,input},{1,gate_up_.binding(0)},{2,gate_up_.binding(1)},
              {3,gate_up_.binding(2)},{4,gate_up_.binding(3)},{6,scratch.workspace_->gate_output,true},

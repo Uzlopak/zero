@@ -70,7 +70,7 @@ void main() {
         }
     }
     if (lane == 0u) {
-        float denominator = max(sum, 6.103515625e-5);
+        float denominator = moe_route_denominator(sum);
         bool invalid = false;
         for (uint slot = 0u; slot < top; ++slot) {
             uint expert = selected[slot];

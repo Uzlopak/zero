@@ -21,6 +21,11 @@ ChatControls ChatDrafting::attach(ChatControls controls) {
 Result<std::vector<int32_t>> ChatDrafting::advance(uint32_t token, uint32_t limit) {
   // The pending token takes one of the limit's positions.
   const size_t count = std::min<size_t>(drafts_, limit ? limit - 1 : 0);
+  if (source_==Source::mtp && runner_.mtp_adaptive()) {
+    ZERO_ASSIGN(round,runner_.mtp_round(token,uint32_t(count),vocab_));
+    ++rounds_; accepted_+=round.accepted;
+    return round.tokens;
+  }
   std::vector<uint32_t> proposals;
   if (count && source_ == Source::mtp) {
     ZERO_ASSIGN(drafted, runner_.mtp_draft(token));

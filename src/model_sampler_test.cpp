@@ -20,7 +20,7 @@ struct Harness {
   KernelBatch batch;
   uint32_t registers = 0;
 
-  static Harness create(VkDeviceContext& ctx, std::span<const float> visible) {
+  static Harness create(VkDeviceContext& ctx, std::span<const float> visible,bool full = false) {
     const auto vocab = uint32_t(visible.size()), stride = vocab + 7;
     // Padded values beyond the vocabulary must never be drawn or counted.
     std::vector<float> row(stride, 1000.0f);
@@ -34,7 +34,9 @@ struct Harness {
         {{0, h.logits}, {1, h.partials, true}, {10, h.step}}));
     test_ok(h.batch.add("argmax merge", "inkling_greedy", {1, stride, vocab, 1, 1}, {1, 1, 1},
         {{1, h.partials}, {2, h.sampler.argmax(), true}, {10, h.step}}));
-    test_ok(h.sampler.record(h.batch, h.logits, h.params, h.output));
+    test_ok(h.sampler.record(h.batch, h.logits, h.params, h.output,{0,0,nullptr,full}));
+    test_require(std::ranges::count(h.batch.measurements(),"sample histogram",&KernelMeasurement::name)==(full?0:6),
+        "full-distribution sampler still records nucleus histogram passes");
     for (const auto& m : h.batch.measurements()) {
       test_require(m.diagnostics.registers <= 64 && !m.diagnostics.spills && !m.diagnostics.fills,
                    "sampler exceeded 64 GRFs or spilled");
@@ -90,7 +92,7 @@ std::vector<float> scores(uint32_t vocab, uint32_t seed) {
 
 // Eight samplers over one batched logits buffer, each with its own row, params,
 // greedy token and result, as the verification graph records them.
-void check_rows(VkDeviceContext& ctx) {
+void check_rows(VkDeviceContext& ctx,bool full_rows=false) {
   constexpr uint32_t rows = 8, vocab = 9000, stride = vocab + 5;
   std::vector<float> logits(size_t(rows) * stride, 1000.0f);  // padding must never be drawn
   std::vector<int32_t> peaks;
@@ -108,7 +110,7 @@ void check_rows(VkDeviceContext& ctx) {
   for (uint32_t row = 0; row < rows; ++row)
     samplers.push_back(test_value(GpuSampler::create(ctx, vocab)));
   for (uint32_t row = 0; row < rows; ++row)
-    test_ok(samplers[row].record(batch, buffer, params, output, {row, stride, &bank}));
+    test_ok(samplers[row].record(batch, buffer, params, output, {row, stride, &bank,full_rows && row%2==1}));
   test_require(!samplers[0].record(batch, buffer, params, output, {rows, stride, &bank}) &&
                !samplers[0].record(batch, buffer, params, output, {1, vocab - 1, &bank}),
                "invalid sampling row accepted");
@@ -119,7 +121,7 @@ void check_rows(VkDeviceContext& ctx) {
   for (int round = 0; round < 3; ++round) {
     std::array<int32_t, rows> expected{};
     for (uint32_t row = 0; row < rows; ++row) {
-      const double temperature = 0.3 + 0.2 * row, top_p = row % 2 ? 0.6 : 0.95;
+      const double temperature = 0.3 + 0.2 * row, top_p = row % 2 ? (full_rows?1.0:0.6) : 0.95;
       const std::span visible{logits.data() + size_t(row) * stride, size_t(vocab)};
       const auto probabilities = reference_probabilities(visible, temperature, top_p);
       // The midpoint of the (round + row)th kept token's interval.
@@ -140,6 +142,22 @@ void check_rows(VkDeviceContext& ctx) {
           std::to_string(expected[row]));
   }
   test_require(std::ranges::equal(std::span(bank.data<int32_t>(), rows), peaks), "greedy bank changed");
+}
+
+void check_full_distribution(VkDeviceContext& ctx) {
+  for (const uint32_t vocab:{1u,29u,4097u,200058u}) {
+    auto logits=scores(vocab,17);
+    if (vocab>1) logits[0]=masked;
+    auto slow=Harness::create(ctx,logits),fast=Harness::create(ctx,logits,true);
+    for (const double temperature:{0.05,0.7,2.5,1e-300,1e300})
+      for (const double draw:{0.0,0.01,0.25,0.5,0.9,1.0-1e-12})
+        test_require(fast.draw(temperature,1,draw)==slow.draw(temperature,1,draw),
+            "full-distribution fast path changed a seeded draw");
+    test_require(fast.draw(0.7,0.9,0.5)==-1,"specialized sampler silently accepted a different nucleus");
+    test_require(fast.draw(0.7,1,0.5)==slow.draw(0.7,1,0.5),"full sampler did not recover on replay");
+    std::fill_n(fast.logits.data<float>(),vocab,masked);
+    test_require(fast.draw(0.7,1,0.5)==-1,"full sampler accepted masked logits");
+  }
 }
 }
 
@@ -191,6 +209,8 @@ bool run_gpu_sampler_tests() {
     test_require(h.draw(0.7, 0.9, 0.5) == -1, "sampler drew from fully masked logits");
   }
   check_rows(ctx);
+  check_rows(ctx,true);
+  check_full_distribution(ctx);
   std::cout << "PASS gpu_sampler matches the CPU nucleus; max GRFs=" << registers
             << ", zero spills/fills\n";
   return true;

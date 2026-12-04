@@ -1,0 +1,58 @@
+# Inkling decode checkpoint
+
+This checkpoint consolidates model-correctness fixes, Arc 140T experiments and
+the measured DSpark/Q8 follow-up. It does not declare the original complete-model
+performance goal achieved. Ordinary decode remains the fastest tested option.
+
+## Runtime behavior
+
+| Area | Behavior at this checkpoint | Details |
+| --- | --- | --- |
+| GGUF and routing | Correct signed metadata reads, additive router epsilon and zero-scale semantics; reject unsupported projection/activation scales, K/V width mismatch and negative log-scale alpha | [Correctness corrections](inkling-model-correctness.md) |
+| DSpark correctness | Validate supported configuration and layer IDs; retain FP32 hidden correction and apply the original shared head without an FP16 folded table; preserve RNG through warmup | [Correctness corrections](inkling-model-correctness.md), [MTP measurements](mtp-draft-benchmark.md) |
+| Sampling | Top-p one automatically omits nucleus search while preserving the original sum order; other nuclei retain the general path | [Full-distribution follow-up](mtp-adaptive.md#top-p-one-follow-up) |
+| NVFP4 M1 XMX | Experimental, defaults off; `ZERO_MOE_DECODE_XMX` selects K splits, not a universal speed setting | [RFC](rfc-arc140t-xmx-decode.md), [Tuning audit](xmx-decode-tuning.md) |
+| Batched Q8 head | `ZERO_Q8_HEAD_INT8=1` opts into eligible M4/M8 INT8 XMX; M1 retains vector computation and unsupported cases retain the reference | [Q8 batch experiment](q8-int8-batch.md), [M1 investigation](q8-int8-decode.md) |
+| Adaptive DSpark | `ZERO_MTP_ADAPTIVE=1` enables staged proposals and p/q verification when sampling; optional Q2 screening uses original Q8 selected-row rescoring | [Implementation, flags and benchmarks](mtp-adaptive.md) |
+
+MTP remains opt-in via `--mtp`. The useful measured follow-up caps drafting at
+two and verifies on M4. Extension through seven is implemented but has not
+outperformed that configuration. These choices do not change the default
+ordinary-decode path.
+
+## What the measurements establish
+
+The QA200/64-token pilot improved the prior MTP-2/M4 control by 5.84% for greedy
+decode and approximately 9.3% at temperature 0.7. Those results are complete
+decode-step wall times, excluding loading and prefill. They are two-process
+observations per arm on one prompt, not the full corpus/paired acceptance gate.
+Ordinary decode remains faster, and no faster total-request latency is claimed.
+
+The [llama.cpp diagnostic](llama-mtp-vulkan.md) and
+[Basalt source investigation](basalt-inkling-strategy.md) distinguish reference
+comparisons, source-derived ideas and measurements actually made on this GPU.
+The historical Mermaid capture in `mermaid/decode.mmd` retains its captured
+revision, workload and instrumentation; it is not a measurement of every
+current experimental flag combination. Profiling reproduction is described in
+[the OA/export guide](../scripts/mermaid_oa_usage.md).
+
+Raw captures, binaries, model files and profiler outputs remain ignored.
+Maintained CPU oracles, regression tests, capture/benchmark tools and commands
+reproduce the experiments; the reports retain negative results and stop rules.
+The rejected [bitonic shortlist shader](experiments/q2-head-select-bitonic.comp)
+is archived for reproduction and is not part of the production shader build.
+
+## Verification
+
+From the repository root:
+
+```sh
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+The checked checkpoint has 165 registered tests: 164 pass and the unavailable
+runtime-validation test skips. Serialize GPU benchmarks with both repository
+locks and `scripts/benchmark_gpu_guard.sh`. Freeze binaries, shaders, fixtures
+and the launcher before a comparison; run profiling separately from timing.

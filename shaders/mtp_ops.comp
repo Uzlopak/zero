@@ -17,8 +17,7 @@ layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 921
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint BLOCK = 8u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint MODE = 0u;
 // Matches MtpOp in mtp_gpu.hpp.
-const uint MIX = 0u, INPUT = 1u, ADD_NORM = 2u, FINAL = 3u, SWIGLU = 4u, FOLD = 5u, SPLIT = 6u;
-const float HALF_MAX = 65504.0;  // bounds the FP16 folded head
+const uint MIX = 0u, INPUT = 1u, ADD_NORM = 2u, FINAL = 3u, SWIGLU = 4u, SPLIT = 6u;
 // XMX activations are BF16 bits: a row of high values followed by a row of low
 // values, which mtp_dense.comp adds back.
 
@@ -32,8 +31,6 @@ layout(std430, binding = 4) readonly buffer Alpha { float alpha[]; };
 layout(std430, binding = 5) readonly buffer Norm { float weight[]; };
 layout(std430, binding = 6) buffer Residual { float residual[]; };
 layout(std430, binding = 7) writeonly buffer Split { uint16_t split_out[]; };
-// FOLD writes the FP16 folded head instead.
-layout(std430, binding = 7) writeonly buffer Folded { float16_t folded[]; };
 layout(std430, binding = 8) writeonly buffer Hidden { float hidden_out[]; };
 layout(std430, binding = 9) writeonly buffer HeadInput { float head_input[]; };
 // The Markov head's context: the mixed features of the last committed position.
@@ -107,25 +104,15 @@ void swiglu() {
     split(row * 2u * INTERMEDIATE + i, INTERMEDIATE, gate / (1.0 + exp(-gate)) * up);
 }
 
-// Stores FP32 rows of INTERMEDIATE values as split FP16 rows.
+// Stores FP32 rows of INTERMEDIATE values as split BF16 rows.
 void split_rows() {
     uint row = gl_WorkGroupID.y;
     uint i = gl_GlobalInvocationID.x;
     if (i < INTERMEDIATE) split(row * 2u * INTERMEDIATE + i, INTERMEDIATE, a0[row * INTERMEDIATE + i]);
 }
 
-// Transposes eight rows of head scores into columns params.past.. of the folded
-// [vocab][rank] matrix. INTERMEDIATE is the vocabulary, H the rank.
-void fold_columns() {
-    uint token = gl_GlobalInvocationID.x;
-    if (token >= INTERMEDIATE) return;
-    for (uint row = 0u; row < 8u; ++row)
-        folded[token * H + params.past + row] = float16_t(clamp(a0[row * INTERMEDIATE + token], -HALF_MAX, HALF_MAX));
-}
-
 void main() {
     if (MODE == SWIGLU) swiglu();
-    else if (MODE == FOLD) fold_columns();
     else if (MODE == SPLIT) split_rows();
     else normalize_row();
 }

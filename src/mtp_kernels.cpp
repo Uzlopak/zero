@@ -116,15 +116,6 @@ Status mtp_split(KernelBatch& batch, const Buffer& x, const Buffer& out, uint32_
       {groups(width, 128), rows, 1}, {{0, x}, {7, out, true}});
 }
 
-Status mtp_fold(KernelBatch& batch, const Buffer& scores, const Buffer& folded, const Buffer& params,
-                uint32_t vocab, uint32_t rank) {
-  if (!vocab || !rank || rank % 8 || !holds(scores, uint64_t(vocab) * 8) ||
-      !holds(folded, uint64_t(vocab) * rank, 2) || !holds(params, 4, 4))
-    return failure("invalid draft head fold");
-  return batch.add("mtp fold", "mtp_ops", {1, rank, vocab, 1, uint32_t(MtpOp::fold)},
-      {groups(vocab, 128), 1, 1}, {{0, scores}, {7, folded, true}, {10, params}});
-}
-
 namespace {
 bool cache_shapes(MtpHeads heads, MtpCache cache) {
   const uint64_t values = uint64_t(cache.capacity) * heads.kv * heads.dim;
@@ -167,27 +158,5 @@ Status mtp_attention(KernelBatch& batch, MtpHeads heads, const Buffer& queries, 
   return batch.add("mtp attention", "mtp_attention",
       {block, heads.query / heads.kv, heads.kv, cache.capacity, window}, {heads.kv, 1, 1},
       {{0, queries}, {1, cache.keys}, {2, cache.values}, {3, out, true}, {10, params}});
-}
-
-Status mtp_markov(KernelBatch& batch, const MtpMarkovStep& b, MtpMarkovShape shape, uint32_t step) {
-  const uint64_t rank = shape.rank, vocab = shape.vocab;
-  if (!step || step >= kBlock || !rank || rank % 4 || !shape.visible || shape.visible > vocab ||
-      !holds(b.context, (step + 1) * 3 * rank) || !holds(b.sparse, 3 * rank * 2 * rank) ||
-      !holds(b.bias, 3 * rank) || !holds(b.embedding, vocab * rank, 2) || !holds(b.state_in, rank) ||
-      !holds(b.state_out, rank) || !holds(b.latent, rank) || !holds(b.drafts, step, 4) ||
-      !holds(b.base, (step + 1) * vocab) || !holds(b.folded, vocab * rank, 2) ||
-      !holds(b.params, 4, 4) || !holds(b.partials, uint64_t(groups(shape.visible, 1024)) * 2, 4))
-    return failure("invalid draft Markov step");
-  const auto spec = [&](MtpMarkov mode) {
-    return PipelineSpec{step, shape.rank, shape.vocab, shape.visible, uint32_t(mode)};
-  };
-  ZERO_CHECK(batch.add("mtp markov state", "mtp_markov", spec(MtpMarkov::recur),
-      {groups(shape.rank, 128), 1, 1}, {{0, b.context}, {1, b.sparse}, {2, b.bias}, {3, b.embedding},
-      {4, b.state_in}, {5, b.state_out, true}, {6, b.latent, true}, {7, b.drafts}, {10, b.params}}));
-  ZERO_CHECK(batch.add("mtp markov score", "mtp_markov", spec(MtpMarkov::score),
-      {groups(shape.visible, 1024), 1, 1}, {{6, b.latent}, {8, b.base}, {9, b.folded},
-      {11, b.partials, true}}, b.folded.size()));
-  return batch.add("mtp markov pick", "mtp_markov", spec(MtpMarkov::pick), {1, 1, 1},
-      {{7, b.drafts, true}, {11, b.partials}});
 }
 }

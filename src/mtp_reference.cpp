@@ -231,7 +231,7 @@ Result<std::vector<MtpReference::Step>> MtpReference::rollout(std::span<const fl
     std::copy_n(row, h, input.begin() + ptrdiff_t(2 * r));
     std::copy_n(f, h, input.begin() + ptrdiff_t(2 * r + h));
     multiply(weights_.rnn, input, raw);
-    Step step{std::vector<float>(r), std::vector<float>(r), {}, 0};
+    Step step{std::vector<float>(r), std::vector<float>(r), {}, 0, {}};
     for (size_t j = 0; j < r; ++j) {
       const float gate = sigmoid(raw[j] + weights_.rnn_bias[j]);
       const float candidate = std::tanh(raw[r + j] + weights_.rnn_bias[r + j]);
@@ -241,6 +241,7 @@ Result<std::vector<MtpReference::Step>> MtpReference::rollout(std::span<const fl
     step.state = state;
     multiply(weights_.hidden_out, step.latent, combined);
     for (size_t j = 0; j < h; ++j) combined[j] += row[j] + weights_.hidden_out_bias[j];
+    step.head_input=combined;
     step.logits = head(combined);
     if (step.logits.empty() || step.logits.size() > c.vocab)
       return failure("DSpark output head returned an invalid vocabulary");
