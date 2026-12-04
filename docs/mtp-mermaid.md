@@ -1,5 +1,11 @@
 # MTP graph variants
 
+The separate [router-fusion comparison](router-fusion.md) and its
+[measured diagram](../mermaid/router-fusion/summary.mmd) compare the actual
+selected candidate with split routing for active M2/capacity M4 and active M8.
+Those fresh timestamp captures intentionally mark cache/stall counters as
+unavailable; they do not inherit counters from the historical variants below.
+
 [Overview](../mermaid/mtp_variants.mmd) shows the draft, target and acceptance
 stages. Four separate captures show the actual selected target dispatch graphs,
 including per-dispatch timestamps, L1/L3 and GPU memory byte counters, workgroups,

@@ -1,0 +1,43 @@
+flowchart TD
+  %% Actual recorded workload: 2 dispatches, 2 vkCmdPipelineBarrier2 calls.
+  %% D ids are registration ids; cmd numbers are actual recording positions.
+  %% Solid edges: declared SSBO RAW flow. Dotted edges: recorded order; other scopes omitted.
+  %% B ids are stable VkBuffer identities; @b gives the bound descriptor index.
+  %% Read-only weights/uniforms are omitted from focused dataflow. No fusion is performed.
+  classDef fusion stroke:#a66b00,stroke-width:2px
+  classDef sync fill:#e8efff,stroke:#526da8
+  classDef external fill:#f4f4f4,stroke:#999
+  classDef timeHot fill:#f8a18b
+  classDef timeWarm fill:#ffdc97
+  classDef timeCool fill:#e4f1f5
+  capture["revision=a1257243161fdb6563c081daa452b0284c989558 tree=dirty:4a7aba5bbe2d<br/>device=Intel(R) Graphics (ARL)<br/>mode=decode prompt_tokens=0 context=0..0<br/>active_batches=3 <br/>hardware reference=Arc 140T; runtime occupancy and DRAM bandwidth not measured<br/>workload=bf16-router-h2304-e128-m4-active3 graph=17618364488136542770<br/>scope=Synthetic router only; timestamp profiles separate from throughput; 8 balanced pairs; no cache/OA counters; no emitted-token throughput warmup_excluded=2<br/>gpu_pass_ms mean=0.084 median=0.083 p95=0.088 n=8<br/>decode_wall_ms mean=0.292 median=0.185 p95=0.551 n=8<br/>summed_dispatch_us mean=71.172 median=70.234 p95=74.271 n=8<br/>observed_positive_gaps_us mean=3.750 median=3.698 p95=3.906 n=8<br/>overlapping_interval_us mean=0.000 median=0.000 p95=0.000 n=8<br/>dispatch_us: instrumented timestamp intervals; pct_gpu=sum(dispatch_us)/sum(gpu_pass_us)*100<br/>GPU pass sum excludes host time between submissions; gaps are within submissions<br/>heat thresholds pct_gpu: dispatch hot=0.850 warm=0.350; block hot=2.300 warm=1.800; shader hot=10.000 warm=2.000; mode-aware defaults or explicit overrides; Display thresholds; experimental register budget 64 GRFs<br/>modeled_effective_gbs: algorithmic tensor traffic, not a hardware DRAM counter<br/>compiler resources are not runtime occupancy; traffic/counters omitted unless available"]
+  subgraph cache_profile["GPU cache counters"]
+    cache_status["L1/L2/L3 cache counters unavailable: no hardware-counter capture<br/>Enable --mermaid-cache-counters for decode or prefill"]
+  end
+  subgraph overview["Logical builder scopes - 0 logical blocks; 0 scope instances"]
+    s1["BF16 router + Top8<br/>2 dispatches; max GRF=21<br/>dispatch_us mean=71.172 median=70.234 p95=74.271 n=8<br/>pct_gpu=84.698"]
+    class s1 timeHot
+    exit{{"cmd 3 vkCmdPipelineBarrier2<br/>CS:write -> HOST:host-read<br/>host readback"}}:::sync
+    s1 -.-> exit
+  end
+  subgraph proposals["Potential fusion pairs - adjacent RAW, both GRF &lt;= 45 (candidate, not a cost diagnosis)"]
+    f0["BF16 router + Top8<br/>D0 projection -> D1 selection<br/>GRF 21 + 18; barrier cmd 1"]:::fusion
+  end
+  subgraph shader_totals["Shader totals - aggregate each complete sample before statistics"]
+    shader0["inkling_router_bf16 invocations=8 invocations/sample=1<br/>dispatch_us mean=48.509 median=47.865 p95=50.521 n=8<br/>pct_gpu=57.728"]
+    class shader0 timeHot
+    shader1["inkling_route_top8 invocations=8 invocations/sample=1<br/>dispatch_us mean=22.663 median=22.422 p95=23.750 n=8<br/>pct_gpu=26.970"]
+    class shader1 timeHot
+    shader0 ~~~ shader1
+  end
+  subgraph block_totals["Logical block totals across all captured chunks"]
+  end
+  subgraph top_consumers["Top dispatch contributors and observed gaps"]
+    top0["D0 projection<br/>inkling_router_bf16<br/>dispatch_us mean=48.509 median=47.865 p95=50.521 n=8<br/>pct_gpu=57.728"]
+    class top0 timeHot
+    top1["D1 selection<br/>inkling_route_top8<br/>dispatch_us mean=22.663 median=22.422 p95=23.750 n=8<br/>pct_gpu=26.970"]
+    class top1 timeHot
+    top0 ~~~ top1
+    gap0["D0 to D1<br/>inter_dispatch_gap_us mean=3.750 median=3.698 p95=3.906 n=8<br/>observed boundary gap"]
+    top1 ~~~ gap0
+  end

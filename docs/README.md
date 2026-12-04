@@ -30,6 +30,12 @@ prior selection after the broader trial regressed those stages.
 The implemented Down/finish fusion is slower and remains a comparison option
 via `ZERO_MOE_WINDOW_FINISH=1`; normal MTP retains the separate finish.
 
+The [BF16 router/Top8 fusion investigation](router-fusion.md) removes 48
+dispatches and API barriers in actual M4/M8 trial graphs, but establishes no
+repeatable E2E gain. Split routing remains the production selection; the
+[new comparison diagram](../mermaid/router-fusion/summary.mmd) accounts for
+the measured routing intervals and gaps rather than assuming a barrier cost.
+
 ## What the measurements establish
 
 The QA200/64-token pilot improved the prior MTP-2/M4 control by 5.84% for greedy
@@ -76,7 +82,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-The checked checkpoint has 171 registered tests: 170 pass and the unavailable
+The checked checkpoint has 172 registered tests: 171 pass and the unavailable
 runtime-validation test skips. Serialize GPU benchmarks with both repository
 locks and `scripts/benchmark_gpu_guard.sh`. Freeze binaries, shaders, fixtures
 and the launcher before a comparison; run profiling separately from timing.

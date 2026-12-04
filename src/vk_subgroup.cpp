@@ -49,7 +49,7 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
       "q8_int8_batch_prepare",
       "inkling_moe_m1_xmx_global", "inkling_moe_m1_reduce",
       "inkling_moe_down_decode", "inkling_moe_gate_decode", "inkling_moe_gate_virtual16", "inkling_moe_down_output_virtual16",
-      "inkling_router_bf16", "inkling_route_top8", "inkling_route_top8_pack", "loop_down", "loop_down_bf16", "loop_down_bf16_prefill", "loop_down_grouped", "loop_down_qkv", "loop_down_qkv_grouped"};
+      "inkling_router_bf16", "inkling_router_top8_bf16", "inkling_route_top8", "inkling_route_top8_pack", "loop_down", "loop_down_bf16", "loop_down_bf16_prefill", "loop_down_grouped", "loop_down_qkv", "loop_down_qkv_grouped"};
   return std::ranges::find(narrow,module)!=std::end(narrow) ? 8 : kLegacySubgroupSize;
 }
 Status require_kernel_subgroup(const ComputeSubgroupSupport& support, uint32_t requested, bool full) {
