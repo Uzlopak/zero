@@ -1,7 +1,8 @@
 # Q8_0 INT8 XMX for batched head projection
 
-Status: opt-in production-graph experiment. `ZERO_Q8_HEAD_INT8=1` selects the
-INT8 path only for eligible four/eight-row Q8_0 heads. Default/unset/zero keeps
+Status: enabled by default for eligible four/eight-row Q8_0 target heads when
+MTP is requested. `ZERO_Q8_HEAD_INT8=0` retains the reference;
+`ZERO_Q8_HEAD_INT8=1` also enables it outside MTP. Without MTP, unset retains
 the existing implementation. M1 remains vector under this flag; the independent
 `ZERO_MOE_DECODE_XMX` setting controls the earlier MoE candidate.
 

@@ -12,13 +12,13 @@ performance goal achieved. Ordinary decode remains the fastest tested option.
 | DSpark correctness | Validate supported configuration and layer IDs; retain FP32 hidden correction and apply the original shared head without an FP16 folded table; preserve RNG through warmup | [Correctness corrections](inkling-model-correctness.md), [MTP measurements](mtp-draft-benchmark.md) |
 | Sampling | Top-p one automatically omits nucleus search while preserving the original sum order; other nuclei retain the general path | [Full-distribution follow-up](mtp-adaptive.md#top-p-one-follow-up) |
 | NVFP4 M1 XMX | Experimental, defaults off; `ZERO_MOE_DECODE_XMX` selects K splits, not a universal speed setting | [RFC](rfc-arc140t-xmx-decode.md), [Tuning audit](xmx-decode-tuning.md) |
-| Batched Q8 head | `ZERO_Q8_HEAD_INT8=1` opts into eligible M4/M8 INT8 XMX; M1 retains vector computation and unsupported cases retain the reference | [Q8 batch experiment](q8-int8-batch.md), [M1 investigation](q8-int8-decode.md) |
-| Adaptive DSpark | `ZERO_MTP_ADAPTIVE=1` enables staged proposals and p/q verification when sampling; optional Q2 screening uses original Q8 selected-row rescoring | [Implementation, flags and benchmarks](mtp-adaptive.md) |
+| Batched Q8 head | Eligible MTP M4/M8 heads default to guarded INT8 XMX; `ZERO_Q8_HEAD_INT8=0` opts out. M1 retains vector computation and unsupported cases retain the reference | [Q8 batch experiment](q8-int8-batch.md), [M1 investigation](q8-int8-decode.md) |
+| Adaptive DSpark | `--mtp` defaults to staged proposals, p/q verification when sampling and eligible Q2 screening with original Q8 selected-row rescoring; explicit zero flags retain the controls | [Implementation, flags and benchmarks](mtp-adaptive.md) |
 
-MTP remains opt-in via `--mtp`. The useful measured follow-up caps drafting at
-two and verifies on M4. Extension through seven is implemented but has not
-outperformed that configuration. These choices do not change the default
-ordinary-decode path.
+MTP remains opt-in via `--mtp`, which defaults to two drafts and M4 verification.
+Explicit counts up to seven remain available and choose a sufficient verifier
+width automatically. Seven has not outperformed the two-draft configuration.
+Ordinary decode remains the default without `--mtp`.
 
 ## What the measurements establish
 

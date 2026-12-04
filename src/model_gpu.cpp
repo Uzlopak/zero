@@ -65,13 +65,13 @@ Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c
 }
 
 ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
-                   const Buffer& step, uint32_t width, bool staged_projections, bool deferred_activations)
+                   const Buffer& step, uint32_t width, bool staged_projections, bool deferred_activations, bool int8_head_default)
     : ctx_(ctx), batch_(batch), c_(cfg), step_(step), m_(width),
-      staged_projections_(staged_projections), deferred_activations_(deferred_activations) {}
+      staged_projections_(staged_projections), deferred_activations_(deferred_activations), int8_head_default_(int8_head_default) {}
 
 Result<ModelGpu> ModelGpu::create(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,
-                                  const Buffer& step, uint32_t width, bool staged_projections, bool deferred_activations) {
-  ModelGpu gpu(ctx,batch,cfg,step,width,staged_projections,deferred_activations);
+                                  const Buffer& step, uint32_t width, bool staged_projections, bool deferred_activations, bool int8_head_default) {
+  ModelGpu gpu(ctx,batch,cfg,step,width,staged_projections,deferred_activations,int8_head_default);
   ZERO_ASSIGN(norm, gpu.parameters(cfg.epsilon)); gpu.norm_parameters_ = norm;
   // Both depth kernels read the source RMS epsilon, and weighted depth reads
   // the model RMS epsilon from the second word.

@@ -50,7 +50,7 @@ enum class DecodeProjectionWeights { snapshot, reuse_immutable, compact };
 class ModelGpu {
  public:
   [[nodiscard]] static Result<ModelGpu> create(VkDeviceContext&, KernelBatch&, const ModelConfig&, const Buffer& step, uint32_t batch,
-           bool staged_projections = false, bool deferred_activations = false);
+           bool staged_projections = false, bool deferred_activations = false, bool int8_head_default = false);
   // Host-initialized static packs are bound immediately and excluded from
   // transient aliasing. GPU-produced activations can defer backing allocation.
   [[nodiscard]] Result<const Buffer*> allocate(size_t values, bool host_initialized = false);
@@ -118,7 +118,7 @@ class ModelGpu {
                            ModelState&, uint32_t physical, const Buffer* gate = nullptr);
   [[nodiscard]] Result<const Buffer*> last_row(const Buffer&);
  private:
-  ModelGpu(VkDeviceContext&, KernelBatch&, const ModelConfig&, const Buffer&, uint32_t, bool, bool);
+  ModelGpu(VkDeviceContext&, KernelBatch&, const ModelConfig&, const Buffer&, uint32_t, bool, bool, bool);
   [[nodiscard]] Result<std::array<const Buffer*,2>> boundary_route(std::span<const Buffer* const> earlier,
       const Buffer& input, const Buffer& projected, ModelMatrix taps, Buffer& state,
       ModelMatrix queries, const ModelMatrix* norm, bool add_residual, const ModelMoeRouting&);
@@ -162,6 +162,7 @@ class ModelGpu {
   const uint32_t m_;
   const bool staged_projections_;
   const bool deferred_activations_;
+  const bool int8_head_default_;
   const Buffer* norm_parameters_ = nullptr;
   const Buffer* mix_parameters_ = nullptr;
 };

@@ -336,6 +336,45 @@ bool run_model_mtp_tests() {
   const auto file = open_fixture(kContext);
   const mtp_test::SyntheticSpeculator weights({hidden, vocab});
   const auto speculator = test_value(MtpModel::open(weights.path()));
+  for (const char* key:{"ZERO_MTP_ADAPTIVE","ZERO_MTP_HEAD_PROXY","ZERO_MTP_SHORT_DRAFTS"})
+    test_require(unsetenv(key)==0,"clear MTP defaults");
+  for (const bool sampled:{false,true}) {
+    const auto sampling=sampled?std::optional<ModelSampling>{{0.7,0.9,42}}:std::nullopt;
+    auto defaults=create(file,&speculator,sampling);
+    test_require(defaults.mtp_adaptive() && defaults.mtp_head_proxy() && defaults.mtp_short_drafts()==2,
+        "MTP must enable adaptive drafting, Q2 screening and the two-draft prefix by default");
+    auto ordinary=create(file,nullptr);
+    test_require(!ordinary.mtp_adaptive() && !ordinary.mtp_head_proxy(),"MTP defaults leaked into ordinary decode");
+    test_require(setenv("ZERO_MTP_ADAPTIVE","1",1)==0 && setenv("ZERO_MTP_HEAD_PROXY","1",1)==0 &&
+        setenv("ZERO_MTP_SHORT_DRAFTS","2",1)==0,"select explicit improved MTP control");
+    auto explicit_mode=create(file,&speculator,sampling);
+    for (const char* key:{"ZERO_MTP_ADAPTIVE","ZERO_MTP_HEAD_PROXY","ZERO_MTP_SHORT_DRAFTS"})
+      test_require(unsetenv(key)==0,"restore implicit MTP selection");
+    for (unsigned repeat=0;repeat<2;++repeat) {
+      test_ok(defaults.reset());test_ok(explicit_mode.reset());
+      test_value(defaults.prefill(kPrompt));test_value(explicit_mode.prefill(kPrompt));
+      uint32_t pending=last_selected(defaults);
+      for (unsigned round=0;round<2;++round) {
+        const auto actual=test_value(speculate_mtp(defaults,pending,2,unpadded_vocab));
+        const auto expected=test_value(speculate_mtp(explicit_mode,pending,2,unpadded_vocab));
+        test_require(actual.tokens==expected.tokens && actual.accepted==expected.accepted &&
+            defaults.position()==explicit_mode.position(),"default MTP differs from explicit improved configuration");
+        pending=uint32_t(actual.tokens.back());
+      }
+    }
+  }
+  {
+    const auto bf16=open_fixture(kContext,top,false,true);
+    test_require(!ModelRunner::create(bf16,kContext,Speculation::mtp,INKLING_PREFILL_BATCH,
+        ModelRunner::DraftRouting::top_two,unpadded_vocab,false,{},&speculator),
+        "defaults must not bypass the DSpark original-Q8-head contract");
+  }
+  test_require(setenv("ZERO_MTP_ADAPTIVE","0",1)==0,"disable adaptive MTP");
+  {
+    auto legacy=create(file,&speculator);
+    test_require(!legacy.mtp_adaptive() && !legacy.mtp_head_proxy(),"legacy override must also disable default screening");
+  }
+  test_require(unsetenv("ZERO_MTP_ADAPTIVE")==0,"restore adaptive default");
   for (const bool sampled : {false,true}) for (const bool proxy:{false,true}) for (const uint32_t short_count:{2u,3u}) {
     setenv("ZERO_MTP_ADAPTIVE","1",1);
     setenv("ZERO_MTP_HEAD_PROXY",proxy?"1":"0",1);
@@ -389,6 +428,9 @@ bool run_model_mtp_tests() {
   }
   check_logical_vocabulary_bounds(file);
   check_rejections(file, speculator);
+  // The following diagnostics intentionally inspect the retained recorded
+  // full-head control, including its per-dispatch profiling and captures.
+  test_require(setenv("ZERO_MTP_ADAPTIVE","0",1)==0,"select recorded MTP control");
   check_lossless_rounds(file, speculator);
   check_chat_rounds(file, speculator);
   check_sampling(file, speculator);
@@ -400,6 +442,7 @@ bool run_model_mtp_tests() {
   shape.window = 1024;
   const mtp_test::SyntheticSpeculator wide(shape);
   check_lossless_rounds(file, test_value(MtpModel::open(wide.path())));
+  test_require(unsetenv("ZERO_MTP_ADAPTIVE")==0,"restore MTP default");
   std::cout << "PASS model_mtp lossless rounds, rewinds, chat limits and sampled rows\n";
   return true;
 }

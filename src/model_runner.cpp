@@ -68,14 +68,14 @@ struct ModelRunner::Impl {
           all_logits(row_logits),states(graph_states),batch(std::move(value)) {}
     static Result<std::unique_ptr<Graph>> create(VkDeviceContext& ctx,const ModelConfig& config,
         ModelMoeSpec moe,const Buffer& step,uint32_t width,std::vector<ModelState>& states,
-        bool draft=false,bool all_logits=false,bool packed_prefill=false) {
+        bool draft=false,bool all_logits=false,bool packed_prefill=false,bool mtp_heads=false) {
       StartupScope startup("Allocate graph M="+std::to_string(width));
       if (states.size() > (UINT32_MAX-16u)/64u) return failure("model graph capacity exceeds the Vulkan range");
       ZERO_ASSIGN(batch,KernelBatch::create(ctx,64u*uint32_t(states.size())+16u));
       auto graph=std::make_unique<Graph>(ctx,std::move(batch),config,moe,width,states,draft,all_logits);
       BufferArena::Scope arena_scope(graph->arena);
       // Place the graph before creating objects that borrow its batch address.
-      ZERO_ASSIGN(gpu,ModelGpu::create(ctx,graph->batch,config,step,width,all_logits,true));
+      ZERO_ASSIGN(gpu,ModelGpu::create(ctx,graph->batch,config,step,width,all_logits,true,mtp_heads));
       graph->gpu.emplace(std::move(gpu));
       graph->scratch.reserve(states.size());
       for (size_t i=0;i<states.size();++i) {
@@ -203,10 +203,15 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     ZERO_ASSIGN(embedding,weights.matrix("token_embd.weight",config.hidden,draft.vocab));
     ZERO_ASSIGN(embedding_norm,weights.matrix("token_embd_norm.weight",config.hidden,1));
     ZERO_ASSIGN(head,weights.matrix("output.weight",config.hidden,draft.vocab));
-    uint32_t adaptive=0,screen=0,short_drafts=3;
+    uint32_t adaptive=1,short_drafts=2;
     if (const char* setting=std::getenv("ZERO_MTP_ADAPTIVE")) {
       ZERO_ASSIGN(parsed,parse_number<uint32_t>(setting,"ZERO_MTP_ADAPTIVE"));adaptive=parsed;
     }
+    // Disabling adaptive drafting also disables implicit screening. An explicit
+    // request still validates its prerequisites instead of silently changing mode.
+    const bool screen_explicit=std::getenv("ZERO_MTP_HEAD_PROXY")!=nullptr;
+    uint32_t screen=adaptive && head.type==GgufType::Q8_0 && head.k<=4096 &&
+        require_kernel_subgroup(context.subgroup_support(),16,true).has_value();
     if (const char* setting=std::getenv("ZERO_MTP_HEAD_PROXY")) {
       ZERO_ASSIGN(parsed,parse_number<uint32_t>(setting,"ZERO_MTP_HEAD_PROXY"));screen=parsed;
     }
@@ -219,8 +224,10 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     std::optional<Q2HeadProxy> proxy;
     if (screen) {
       ZERO_ASSIGN(raw,weights.raw("output.weight",GgufType::Q8_0,{config.hidden,draft.vocab}));
-      ZERO_ASSIGN(value,make_q2_head_proxy(raw,config.hidden,draft.vocab));
-      proxy=std::move(value);
+      auto value=make_q2_head_proxy(raw,config.hidden,draft.vocab);
+      if (value) proxy=std::move(*value);
+      else if (screen_explicit || value.error().code!=ErrorCode::unsupported)
+        return std::unexpected(value.error());
     }
     ZERO_ASSIGN(value,MtpDrafter::create(context,*speculator,config,embedding,embedding_norm,head,
         max_positions,greedy_vocab,mtp_drafts,adaptive==1,proxy?&*proxy:nullptr,short_drafts));
@@ -228,26 +235,26 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     speculator=nullptr;
   }
   LoadingProgress::stage("Finishing setup");
-  ZERO_ASSIGN(d,Graph::create(context,config,moe_spec,step,1,states)); decode=std::move(d);
+  ZERO_ASSIGN(d,Graph::create(context,config,moe_spec,step,1,states,false,false,false,bool(drafter))); decode=std::move(d);
   ZERO_CHECK(record(*decode));
   const bool small_batch = batched && verification_width == INKLING_SMALL_VERIFY_BATCH;
   if (needs_prompt) {
     ZERO_ASSIGN(p,Graph::create(context,config,moe_spec,step,
           expert_prefill ? prefill_width : INKLING_PREFILL_BATCH,states,
-                                    false,batched && !small_batch && !expert_prefill)); prompt=std::move(p);
+                                    false,batched && !small_batch && !expert_prefill,false,bool(drafter))); prompt=std::move(p);
     ZERO_CHECK(record(*prompt));
     if (expert_prefill) {
-      ZERO_ASSIGN(tail,Graph::create(context,config,moe_spec,step,INKLING_PREFILL_BATCH,states,false,false,true));
+      ZERO_ASSIGN(tail,Graph::create(context,config,moe_spec,step,INKLING_PREFILL_BATCH,states,false,false,true,bool(drafter)));
       prompt_tail=std::move(tail);
       ZERO_CHECK(record(*prompt_tail));
     }
   }
   if (small_batch || (batched && expert_prefill)) {
-    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,verification_width,states,false,true)); small_verifier=std::move(v);
+    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,verification_width,states,false,true,false,bool(drafter))); small_verifier=std::move(v);
     ZERO_CHECK(record(*small_verifier));
   }
   if (drafter && drafter->staged() && verification_width==INKLING_PREFILL_BATCH) {
-    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,INKLING_SMALL_VERIFY_BATCH,states,false,true));
+    ZERO_ASSIGN(v,Graph::create(context,config,moe_spec,step,INKLING_SMALL_VERIFY_BATCH,states,false,true,false,true));
     adaptive_verifier=std::move(v);
     ZERO_CHECK(record(*adaptive_verifier));
   }

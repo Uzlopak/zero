@@ -23,17 +23,18 @@ int main() {
   test_require(q8_scales_are_finite(raw),"invalid finite-scale fixture");
   const ModelMatrix weights{&payload,&scales,k,n,GgufType::Q8_0,true};
   ModelConfig config;config.hidden=k;config.softcap=2.f;
-  for (uint32_t rows:{4u,8u}) for (bool deferred:{false,true}) {
+  for (uint32_t rows:{4u,8u}) for (bool deferred:{false,true}) for (bool automatic:{false,true}) {
     std::vector<float> x(size_t(rows)*k);
     for (uint32_t r=0;r<rows;++r) for (uint32_t j=0;j<k;++j) x[r*k+j]=float(int((j*7+r*13)%41)-20)/127.f;
     const auto input=test_value(kernel_upload<float>(ctx,x));
     const auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,rows,0u,0u}));
     auto baseline=test_value(KernelBatch::create(ctx)),candidate=test_value(KernelBatch::create(ctx));
-    auto control=test_value(ModelGpu::create(ctx,baseline,config,step,rows));
-    auto gpu=test_value(ModelGpu::create(ctx,candidate,config,step,rows,false,deferred));
+    auto control=test_value(ModelGpu::create(ctx,baseline,config,step,rows,false,false,true));
+    auto gpu=test_value(ModelGpu::create(ctx,candidate,config,step,rows,false,deferred,automatic));
     test_require(setenv("ZERO_Q8_HEAD_INT8","0",1)==0,"cannot select head control");
     const auto expected=test_value(control.lm_head(input,weights,rows,vocab));
-    test_require(setenv("ZERO_Q8_HEAD_INT8","1",1)==0,"cannot select INT8 head");
+    test_require((automatic?unsetenv("ZERO_Q8_HEAD_INT8"):setenv("ZERO_Q8_HEAD_INT8","1",1))==0,
+        "cannot select default or explicit INT8 head");
     const auto actual=test_value(gpu.lm_head(input,weights,rows,vocab));
     const auto a_ids=test_value(kernel_buffer(ctx,rows*4)),b_ids=test_value(kernel_buffer(ctx,rows*4));
     test_require(actual.partials && actual.partial_count,"INT8 head lost greedy partial contract");
@@ -47,6 +48,8 @@ int main() {
       test_ok(gpu.materialize());
     }
     test_ok(baseline.prepare());test_ok(candidate.prepare());
+    for (const auto& d:test_value(baseline.recorded_graph())->dispatches)
+      test_require(d.shader!="q8_int8_batch","explicit zero did not override the INT8 default");
     const auto graph=test_value(candidate.recorded_graph());
     bool prepare=false,integer=false,fallback=false;
     for (const auto& d:graph->dispatches) {

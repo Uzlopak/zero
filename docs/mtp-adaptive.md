@@ -7,9 +7,14 @@ The original Q8_0 LM head and FP32 hidden correction remain in use.
 
 ## Production selection
 
-`ZERO_MTP_ADAPTIVE=1` selects the staged production MTP path for both `--prompt`
-and `--chat`. Without the variable, the existing recorded greedy drafter and
-verification behavior remain the control. Use `--mtp-drafts 7` and verification
+`--mtp` selects the staged adaptive/stochastic MTP path for both `--prompt`
+and `--chat` by default. `ZERO_MTP_ADAPTIVE=0` retains the recorded greedy
+drafter as an explicit control and also disables implicit Q2 screening.
+The prompt/chat CLI defaults to two draft tokens and M4 verification, the best
+measured Arc pilot configuration. Explicit counts one through three select M4;
+four through seven select M8, unless `--mtp-verify-width` explicitly overrides
+that choice. The runner API retains its explicit width/count contract.
+Use `--mtp-drafts 7` and verification
 width eight to allow extension through all seven proposals. Smaller requested
 counts remain upper bounds; the eight backbone rows are always retained.
 Short verification windows use the separately recorded M4 target graph;
@@ -17,15 +22,64 @@ windows with four through seven proposals use M8. An empty proposal uses M1.
 `verification_width=8` denotes capacity, while the prompt footer's `m4_rounds`,
 `m8_rounds`, `computed_drafts` and `tail_rounds` report actual production choices.
 
-`ZERO_MTP_HEAD_PROXY=1` additionally selects the complete GPU Q2 screening
-path. It requires `ZERO_MTP_ADAPTIVE=1` and an original Q8_0 head. Both flags
-accept only zero or one. The prompt footer reports `head_proxy=1` when selected.
-Neither experimental flag changes the default path.
+GPU Q2 screening and original Q8 selected-row rescoring are enabled by default
+for eligible adaptive Q8_0 drafting. `ZERO_MTP_HEAD_PROXY=0` retains the full
+draft head. An explicit `=1` still requires adaptive drafting and a supported
+Q8_0 head. Both boolean flags accept only zero or one. Implicit screening keeps
+the full head for unsupported geometry/subgroup support or an unsupported Q2
+scale domain; explicit requests report their errors. The prompt footer reports
+the actual choice as `head_proxy=1`. This approximate shortlist applies to
+draft proposals; target verification retains the original full head.
 
-`ZERO_MTP_SHORT_DRAFTS=2|3` controls the initial rollout (default three, matching
-the source strategy). Two is an Arc-specific tuning candidate motivated by the
-previous MTP-2/M4 control. Both settings may extend through seven, subject to
+`ZERO_MTP_SHORT_DRAFTS=2|3` controls the initial rollout (default two, following
+the Arc measurements). Both settings may extend through seven, subject to
 the requested draft/token budget. The footer records `short_drafts`.
+
+Eligible M4/M8 target Q8 heads also use the existing guarded INT8 XMX path by
+default when MTP is selected. `ZERO_Q8_HEAD_INT8=0` overrides that choice;
+`=1` remains available outside MTP. M1 and unsupported formats/shapes retain
+their reference implementation. The head's finite-weight and activation guards
+remain in effect. Ordinary decoding without MTP retains its existing default.
+
+These defaults were promoted by explicit user request. Historical measurements
+below describe their original opt-in runs and do not become broader statistical
+acceptance claims. Reset, seeded sampling, rollback and opt-out behavior are
+covered by regression tests before the default change.
+
+For full-head diagnostic captures or per-dispatch drafter profiling, explicitly
+select the retained control with `ZERO_MTP_ADAPTIVE=0 ZERO_MTP_HEAD_PROXY=0`.
+Also set `ZERO_Q8_HEAD_INT8=0` when the target-head reference arithmetic is
+required. This applies to `mtp_head_capture` reference/recall campaigns as well
+as command-line profiling; staged per-dispatch profiling remains unsupported.
+
+### Default-selection verification
+
+The default regression first failed with the old selection. Tests then cover
+implicit versus explicit adaptive/Q2/two-prefix selection, greedy and sampled
+rounds, reset, position/rollback agreement, the legacy opt-out, ordinary decoding
+without MTP, and the unchanged original-Q8-head requirement. Chat parsing checks
+two drafts/M4 by default, automatic M8 for seven explicit drafts and explicit
+width overrides. Q8 head production tests exercise implicit and explicit INT8
+selection plus explicit-zero precedence, active rows, nonfinite-input fallback
+and deferred allocations. Final configure/build/CTest passes: 164 pass and one
+runtime-validation skip out of 165 registered tests (62.45 seconds).
+
+A same-binary real-model smoke comparison uses QA200, 64 generated tokens and
+the original checkpoint/drafter. It compares bare `--mtp FILE` against explicit
+`ZERO_MTP_ADAPTIVE=1 ZERO_MTP_HEAD_PROXY=1 ZERO_MTP_SHORT_DRAFTS=2
+ZERO_Q8_HEAD_INT8=1`, `--mtp-drafts 2 --mtp-verify-width 4`. Greedy runs agree on
+all 64 token IDs, reporting 12.966 tok/s implicit and 13.053 explicit. Chat at
+temperature 0.7, top-p one and seed 42 agrees on rendered output in these two
+runs, reporting 11.9 and 11.8 tok/s respectively. Timing-dependent policy choices
+are still allowed to consume different draws in other independent processes.
+The default greedy footer confirms `adaptive=1`, `head_proxy=1`,
+`short_drafts=2` and verifier width four. This is selection/output verification,
+not a new speedup or a full paired performance-acceptance campaign.
+
+All four guarded processes and the frozen launcher exit zero. The immutable
+launcher, executable/shaders, prompt, source-independent hashes, outputs, ID
+traces and guard records are under ignored `build/mtp-defaults/production/`;
+red/green and final gate logs are in its parent directory.
 
 At temperature zero the target verifies greedy proposals. At positive chat
 temperature, each draft is drawn from its temperature-scaled nucleus, and that

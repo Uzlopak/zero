@@ -17,7 +17,7 @@ Result<ModelHeadResult> ModelGpu::lm_head(const Buffer& input, ModelMatrix matri
       matrix.payload->size()<uint64_t(matrix.k)*matrix.n*(q8?1u:2u) ||
       (q8 && matrix.scales->size()<((uint64_t(matrix.k)*matrix.n/32+1)/2)*sizeof(uint32_t)))
     return failure("invalid fused Q8_0/BF16 LM-head input or vocabulary");
-  uint32_t integer_batch=0;
+  uint32_t integer_batch=int8_head_default_?1u:0u;
   if (const char* setting=std::getenv("ZERO_Q8_HEAD_INT8")) {
     ZERO_ASSIGN(value,parse_number<uint32_t>(setting,"ZERO_Q8_HEAD_INT8"));integer_batch=value;
     if (integer_batch>1) return failure("ZERO_Q8_HEAD_INT8 must be zero or one");

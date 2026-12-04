@@ -91,6 +91,7 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
     if (!count || count >= INKLING_PREFILL_BATCH) return failure("--mtp-drafts must be between 1 and 7");
     options.mtp_drafts = count;
   }
+  options.mtp_verify_width=options.mtp_drafts<INKLING_SMALL_VERIFY_BATCH?INKLING_SMALL_VERIFY_BATCH:INKLING_PREFILL_BATCH;
   if (verify_width) {
     ZERO_ASSIGN(width,parse_number<uint32_t>(*verify_width,"--mtp-verify-width"));
     if ((width!=INKLING_SMALL_VERIFY_BATCH && width!=INKLING_PREFILL_BATCH) || options.mtp_drafts>=width)

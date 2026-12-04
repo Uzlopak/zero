@@ -283,7 +283,7 @@ Result<Options> parse_options(int argc, char** argv) {
     return failure("--draft-tokens requires a draft mode");
   if (options.drafter != Drafter::none) {
     const auto default_count = options.drafter == Drafter::model ? 5u
-                             : options.drafter == Drafter::mtp ? INKLING_PREFILL_BATCH - 1u : 3u;
+                             : options.drafter == Drafter::mtp ? 2u : 3u;
     options.draft_tokens = default_count;
     if (draft) {
       ZERO_ASSIGN(count, parse_number<uint32_t>(*draft, "--draft-tokens"));
@@ -296,6 +296,8 @@ Result<Options> parse_options(int argc, char** argv) {
       return failure("--draft-tokens must be between 1 and 7");
     }
   }
+  if (options.drafter==Drafter::mtp)
+    options.mtp_verify_width=options.draft_tokens<INKLING_SMALL_VERIFY_BATCH?INKLING_SMALL_VERIFY_BATCH:INKLING_PREFILL_BATCH;
   if (verify_width) {
     if (options.drafter!=Drafter::mtp) return failure("--mtp-verify-width needs --mtp");
     ZERO_ASSIGN(width,parse_number<uint32_t>(*verify_width,"--mtp-verify-width"));

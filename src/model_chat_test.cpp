@@ -48,7 +48,12 @@ void test_options() {
   const auto compact = test_value(parse({"--chat", "--gguf", "m", "--mtp", "w",
       "--mtp-drafts", "3", "--mtp-verify-width", "4"}));
   check(compact.mtp_verify_width==4, "compact MTP verifier selection");
-  check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w"})).mtp_drafts == 7, "default draft count");
+  const auto mtp_defaults=test_value(parse({"--chat", "--gguf", "m", "--mtp", "w"}));
+  check(mtp_defaults.mtp_drafts==2 && mtp_defaults.mtp_verify_width==4,"default MTP must use two drafts and M4");
+  check(test_value(parse({"--chat","--gguf","m","--mtp","w","--mtp-drafts","7"})).mtp_verify_width==8,
+      "seven explicit drafts must select M8");
+  check(test_value(parse({"--chat","--gguf","m","--mtp","w","--mtp-verify-width","8"})).mtp_verify_width==8,
+      "explicit verifier override ignored");
   check(test_value(parse({"--chat", "--gguf", "m", "--mtp", "w.safetensors"})).mtp == "w.safetensors",
         "chat speculator path");
   const std::vector<std::vector<const char*>> invalid{
@@ -64,7 +69,7 @@ void test_options() {
       {"--chat", "--gguf", "m", "--mtp", "a", "--mtp", "b"},
       {"--chat", "--gguf", "m", "--mtp-drafts", "3"},
       {"--chat", "--gguf", "m", "--mtp-verify-width", "4"},
-      {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-verify-width", "4"},
+      {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "7", "--mtp-verify-width", "4"},
       {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "3", "--mtp-verify-width", "2"},
       {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "0"},
       {"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "8"},
