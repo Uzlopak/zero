@@ -141,3 +141,11 @@ five samples per Vulkan counter group, one excluded warmup and five validated OA
 replays. No OA reports were dropped. The decode GPU pass median was 72.634 ms.
 This is an instrumented graph baseline. Use alternating uninstrumented runs to
 measure user-visible throughput.
+
+## MTP target variants
+
+`./scripts/export_mermaid_mtp.sh` exports the actual target graphs for 1, 2, 4
+and 8 active rows. Two active rows use verifier capacity M4. These captures
+include target timestamps and compiler resources; they do not collect OA
+counters or emitted-token throughput. See [the scope and measured variants](../docs/mtp-mermaid.md)
+and [the MTP overview](../mermaid/mtp_variants.mmd).
