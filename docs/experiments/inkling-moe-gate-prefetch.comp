@@ -1,0 +1,103 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Shared with the specialization entries in src/vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#define INKLING_MOE_PROJECTION
+#include "inkling_moe.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+layout(std430, binding=0) readonly buffer Input { vec4 x[]; };
+layout(std430, binding=6) writeonly buffer SituHandoff { float handoff[]; };
+layout(std430, binding=8) readonly buffer Params { float beta, linear_beta, route_scale; };
+layout(std430, binding=9) readonly buffer Routing { MoeRoute routes[]; };
+layout(std430, binding=10) readonly buffer GateScale { float gate_scale[]; };
+#ifdef INKLING_MOE_M1_XMX_FALLBACK
+layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint EXPERTS=8u;
+layout(std430, binding=11) readonly buffer PackingFlags { uint invalid[]; };
+#endif
+
+shared float sums[16][8];
+
+#include "inkling_moe_decode_tile.glsl"
+
+uvec4 load_panel(uint payload) {
+    if (Q8) return q8_panels[payload];
+    return uvec4(fp4_panels[payload],0u,0u);
+}
+
+vec2 loaded_dot(uvec4 bits,vec4 a,vec4 b,vec4 c,vec4 d) {
+    if (Q8) return vec2(q8_dot_word(bits.x,a)+q8_dot_word(bits.y,b),
+                        q8_dot_word(bits.z,c)+q8_dot_word(bits.w,d));
+    return dot_k16_pair(a,b,c,d,bits.xy);
+}
+
+void main() {
+#ifdef INKLING_MOE_M1_XMX_FALLBACK
+    if (invalid[0]==0u) return;
+#endif
+    uint slot = gl_WorkGroupID.y;
+    uint expert = routes[slot].expert;
+#ifdef INKLING_MOE_M1_XMX_FALLBACK
+    if (expert>=EXPERTS) return;
+#endif
+    uint lane = gl_SubgroupInvocationID;
+    uint sg = gl_SubgroupID;
+    // Each SIMD8 reads four gate columns and four up columns, accumulating
+    // two of the sixteen K chains with one K16 scale and payload per lane.
+    uint panel = 2u * (sg % 8u);
+    uint row_tile = gl_WorkGroupID.x * 2u + sg / 8u;
+    uint tile = (expert * (INTERMEDIATE / 4u) + row_tile) * (HIDDEN / 64u);
+    uint header = (tile + panel / 8u) * TILE_WORDS;
+    uint k16 = panel % 8u / 2u;
+    uint payload = (header + 8u) / COLUMN_WORDS + k16 * 8u + lane;
+    uint quad = 2u * panel;
+    vec2 sum = vec2(0.0);
+    uvec4 current=uvec4(0u);
+    uint current_scale=0u;
+    // Empty K chains must still join the reduction barrier, without reading
+    // a nonexistent first panel. Future loads are guarded before issuing them.
+    if (panel<HIDDEN/8u) {
+        current=load_panel(payload);
+        current_scale=words0[header+lane];
+    }
+    [[dont_unroll]] for (uint p = panel; p < HIDDEN / 8u; p += 16u) {
+        uvec4 next=uvec4(0u);
+        uint next_scale=0u;
+        if (p+16u<HIDDEN/8u) {
+            next=load_panel(payload+2u*TILE_WORDS/COLUMN_WORDS);
+            next_scale=words0[header+2u*TILE_WORDS+lane];
+        }
+        vec2 product = loaded_dot(current, x[quad], x[quad + 1u], x[quad + 2u], x[quad + 3u]);
+        float scale = tile_scale(current_scale, k16);
+        sum = fma(product, vec2(scale), sum);
+        current=next;
+        current_scale=next_scale;
+        header += 2u * TILE_WORDS;
+        payload += 2u * TILE_WORDS / COLUMN_WORDS;
+        quad += 32u;
+    }
+    // The logical SIMD16 tree first adds adjacent K chains. Each physical
+    // SIMD8 already owns both terms, so only eight pair sums per column
+    // cross subgroups. Lane l writes word 8*sg+l, contiguous across banks.
+    precise float pair_sum = sum.x + sum.y;
+    sums[sg][lane] = pair_sum;
+    barrier();
+    if (sg >= 8u) return;
+    // Consumer lane l reads K pair l at a stride of eight FP32 words.
+    uint k = (sg / 4u) * 8u + lane;
+    uint col = sg % 4u;
+    vec2 projected = subgroupAdd(vec2(sums[k][col], sums[k][col + 4u]));
+    if (lane == 0u) {
+        vec2 scaled = projected * gate_scale[expert];
+        float gate = beta * tanh(scaled.x / beta) * moe_sigmoid(scaled.x);
+        float up = linear_beta * tanh(scaled.y / linear_beta);
+        // KernelBatch publishes SituHandoff to Down at the compute barrier.
+        handoff[slot * INTERMEDIATE + gl_WorkGroupID.x * 8u + sg] = gate * up;
+    }
+}

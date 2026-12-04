@@ -9,6 +9,7 @@ uint32_t kernel_subgroup_size(std::string_view module, uint32_t operation) {
   module.remove_prefix(module.find_last_of("/\\")+1);
   if (module.ends_with(".spv")) module.remove_suffix(4);
   if (module=="q2_head_score") return Q2_HEAD_SCORE_SUBGROUP;
+  if (module=="inkling_moe_gate_decode16") return 16;
   if (module=="q2_head_select" || module=="q8_head_rescore" || module=="mtp_head_confidence")
     return Q2_HEAD_SCORE_SUBGROUP;
   if (module=="fused_attention_proj" && operation!=UINT32_MAX &&

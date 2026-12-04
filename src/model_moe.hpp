@@ -70,6 +70,7 @@ struct ModelMoeScratch {
   friend class ModelMoeWeights;
   ModelMoeSpec spec_;
   uint32_t batch_;
+  uint32_t decode_gate_subgroup_ = 8;
   uint32_t decode_xmx_splits_ = 0;
   uint32_t decode_xmx_workgroup_ = 64;
   bool decode_route_pack_ = false;

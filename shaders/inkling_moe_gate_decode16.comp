@@ -1,0 +1,71 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// Shared with the specialization entries in src/vk_pipeline.cpp.
+#include "specialization_ids.hpp"
+#define INKLING_MOE_PROJECTION
+#include "inkling_moe.glsl"
+
+layout(local_size_x = 128) in;
+layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint HIDDEN = 2304u;
+layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint INTERMEDIATE = 1152u;
+layout(std430, binding=0) readonly buffer Input { vec4 x[]; };
+layout(std430, binding=6) writeonly buffer SituHandoff { float handoff[]; };
+layout(std430, binding=8) readonly buffer Params { float beta, linear_beta, route_scale; };
+layout(std430, binding=9) readonly buffer Routing { MoeRoute routes[]; };
+layout(std430, binding=10) readonly buffer GateScale { float gate_scale[]; };
+
+shared float sums[16][9];
+
+#include "inkling_moe_decode_tile.glsl"
+
+void main() {
+    uint slot = gl_WorkGroupID.y;
+    uint expert = routes[slot].expert;
+    uint lane = gl_SubgroupInvocationID & 7u;
+    uint tile_half = gl_SubgroupInvocationID / 8u;
+    uint sg = gl_SubgroupID;
+    // Logical subgroup16 covers two adjacent four-row tiles. Its SIMD8 halves
+    // share K positions/input coefficients and load independent output columns.
+    uint panel = 2u * sg;
+    uint row_tile = gl_WorkGroupID.x * 2u + tile_half;
+    uint tile = (expert * (INTERMEDIATE / 4u) + row_tile) * (HIDDEN / 64u);
+    uint header = (tile + panel / 8u) * TILE_WORDS;
+    uint k16 = panel % 8u / 2u;
+    uint payload = (header + 8u) / COLUMN_WORDS + k16 * 8u + lane;
+    uint quad = 2u * panel;
+    vec2 sum = vec2(0.0);
+    [[dont_unroll]] for (uint p = panel; p < HIDDEN / 8u; p += 16u) {
+        vec2 product = tile_dot(payload, x[quad], x[quad + 1u], x[quad + 2u], x[quad + 3u]);
+        float scale = tile_scale(words0[header + lane], k16);
+        sum = fma(product, vec2(scale), sum);
+        header += 2u * TILE_WORDS;
+        payload += 2u * TILE_WORDS / COLUMN_WORDS;
+        quad += 32u;
+    }
+    // Half h, lane l writes word 9*(8*h+sg)+l. Each execution half writes
+    // adjacent words; stride nine gives the sixteen consumer lanes distinct
+    // banks, including across the two physical SIMD8 execution halves.
+    precise float pair_sum = sum.x + sum.y;
+    sums[8u*tile_half+sg][lane] = pair_sum;
+    barrier();
+    if (sg >= 4u) return;
+    uint k = tile_half*8u + lane;
+    vec2 projected = vec2(sums[k][sg], sums[k][sg + 4u]);
+    // XOR distances below eight reduce each half independently; values never
+    // cross output tiles. The two elected lanes publish distinct output rows.
+    projected += subgroupShuffleXor(projected,4u);
+    projected += subgroupShuffleXor(projected,2u);
+    projected += subgroupShuffleXor(projected,1u);
+    if (lane == 0u) {
+        vec2 scaled = projected * gate_scale[expert];
+        float gate = beta * tanh(scaled.x / beta) * moe_sigmoid(scaled.x);
+        float up = linear_beta * tanh(scaled.y / linear_beta);
+        // KernelBatch publishes SituHandoff to Down at the compute barrier.
+        handoff[slot * INTERMEDIATE + gl_WorkGroupID.x * 8u + sg + tile_half*4u] = gate * up;
+    }
+}

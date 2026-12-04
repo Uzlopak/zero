@@ -480,7 +480,7 @@ if(GLSLC)
   add_dependencies(shaders moe_phase_shaders)
   foreach(kernel IN ITEMS lm_head_q8 lm_head_q8_decode dense_proj dense_prefill loop_gate loop_down loop_down_bf16 loop_down_grouped loop_down_qkv_grouped shortconv_gqa block_ops inkling_greedy
                           inkling_router_bf16 inkling_route_top8 inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
-                          inkling_moe_gate_decode inkling_moe_down_decode packed_nvfp4_test inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
+                          inkling_moe_gate_decode inkling_moe_gate_decode16 inkling_moe_down_decode packed_nvfp4_test inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
                           fused_depth fused_qkv_post fused_qkv_post_decode fused_gqa_output fused_moe_output fused_loop_norm loop_gate_decode loop_gate_prefill
                           fused_attention_boundary fused_moe_route fused_moe_route_parallel fused_attention_proj fused_attention_proj_decode loop_down_qkv
@@ -511,7 +511,7 @@ if(GLSLC)
       list(APPEND kernel_includes shaders/fused_attention_prefill.glsl)
     endif()
     if(kernel STREQUAL "inkling_moe_gate" OR kernel STREQUAL "inkling_moe_down" OR
-       kernel STREQUAL "inkling_moe_gate_decode" OR kernel STREQUAL "inkling_moe_down_decode")
+       kernel STREQUAL "inkling_moe_gate_decode" OR kernel STREQUAL "inkling_moe_gate_decode16" OR kernel STREQUAL "inkling_moe_down_decode")
       list(APPEND kernel_includes shaders/inkling_moe_decode_tile.glsl shaders/inkling_packed_dot.glsl)
     elseif(kernel STREQUAL "packed_nvfp4_test")
       list(APPEND kernel_includes shaders/inkling_packed_dot.glsl)

@@ -15,6 +15,8 @@ bool run_vk_subgroup_tests() {
       "Q2 score lane mapping requires its explicit logical subgroup size");
   for (auto module:{"q2_head_select","q8_head_rescore","mtp_head_confidence"})
     test_require(kernel_subgroup_size(module)==16,"draft head subgroup selection changed");
+  test_require(kernel_subgroup_size("inkling_moe_gate_decode16")==16 &&
+      kernel_subgroup_size("inkling_moe_gate_decode")==8,"gate widths must be selected independently");
   for (auto module : {"embedding_norm_bf16", "lm_head_bf16"})
     test_require(kernel_subgroup_size(module)==8,"BF16 model kernels require physical SIMD8");
   test_require(kernel_subgroup_size("fused_attention_proj",INKLING_ATTENTION_SIMD8)==8,

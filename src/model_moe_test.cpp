@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <limits>
 #include <numeric>
 #include <iostream>
@@ -345,16 +346,22 @@ void check_prefill_moe(VkDeviceContext& ctx, bool q8) {
   check(all_rows, tokens);
 }
 
-void check_decode_gate_selection(VkDeviceContext& ctx, const Buffer& input, std::span<const uint8_t> gate) {
+void check_decode_gate_selection(VkDeviceContext& ctx, const Buffer& input, std::span<const uint8_t> gate,bool q8=false) {
   if (!ctx.xmx_moe_supported() || !ctx.xmx_anv_accumulator_layout()) return;
   ModelMoeSpec spec{2304,1152,8,8,0.7f,1.25f,1.f};
   const std::vector<float> router(size_t(spec.hidden)*spec.experts);
   const std::vector<float> ones(spec.experts,1.f);
-  const ModelMoeInputs inputs{gate,gate.first(gate.size()/2),router,ones,ones,ones,false};
+  const ModelMoeInputs inputs{gate,gate.first(gate.size()/2),router,ones,ones,ones,q8};
   const auto weights=test_value(ModelMoeWeights::create(ctx,spec,inputs));
   auto output=test_value(kernel_buffer(ctx,input.size()));
   // Draft scratch can select fewer experts using the same physical weights.
-  for (uint32_t top : {8u,2u}) {
+  const char* setting=std::getenv("ZERO_MOE_DECODE_GATE_SUBGROUP");
+  const std::optional<std::string> original=setting?std::optional<std::string>(setting):std::nullopt;
+  for (const uint32_t width:{8u,16u}) {
+    if (!require_kernel_subgroup(ctx.subgroup_support(),width,true) ||
+        (width==16 && !(ctx.subgroup_support().operations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT))) continue;
+    test_require(setenv("ZERO_MOE_DECODE_GATE_SUBGROUP",width==8?"8":"16",1)==0,"select gate width");
+    for (uint32_t top : {8u,2u}) {
     spec.top=top;
     auto scratch=test_value(ModelMoeScratch::create(ctx,spec));
     auto batch=test_value(KernelBatch::create(ctx));
@@ -363,16 +370,26 @@ void check_decode_gate_selection(VkDeviceContext& ctx, const Buffer& input, std:
     const auto& dispatches=test_value(batch.recorded_graph())->dispatches;
     const auto gate_up=std::ranges::find(dispatches,"moe_gate_up",&RecordedDispatch::name);
     test_require(gate_up!=dispatches.end() && gate_up->grid==std::array{144u,top,1u} &&
-                 gate_up->shader==(top==8 ? "inkling_moe_gate_decode" : "inkling_moe_gate"),
+                 gate_up->shader==(top==8 ? (width==8?"inkling_moe_gate_decode":"inkling_moe_gate_decode16") :
+                    q8?"inkling_moe_gate_virtual16":"inkling_moe_gate"),
                  "decode gate must select the measured kernel for top-eight scratch only");
   }
+  }
+  for (const char* invalid:{"12","wide"}) {
+    test_require(setenv("ZERO_MOE_DECODE_GATE_SUBGROUP",invalid,1)==0,"select invalid gate width");
+    test_require(!ModelMoeScratch::create(ctx,spec),"invalid gate subgroup accepted");
+  }
+  test_require((original?setenv("ZERO_MOE_DECODE_GATE_SUBGROUP",original->c_str(),1):unsetenv("ZERO_MOE_DECODE_GATE_SUBGROUP"))==0,
+      "restore gate width setting");
 }
 
-void check_packed_decode_gate(VkDeviceContext& ctx,uint32_t rows,uint32_t hidden=2304) {
+void check_packed_decode_gate(VkDeviceContext& ctx,uint32_t rows,uint32_t hidden=2304,bool q8=false) {
   constexpr uint32_t experts=8,top=8,guards=16;
-  const auto raw=fixture(size_t(experts)*2*rows*(hidden/64),37);
+  const auto raw=(q8?q8_fixture:fixture)(size_t(experts)*2*rows*(hidden/64),37);
   auto packed=test_value(kernel_buffer(ctx,raw.size()));
-  pack_xmx_nvfp4(raw,packed.data<uint8_t>(),rows,hidden/64,experts,true);
+  if (q8) pack_xmx_q8(raw,packed.data<uint8_t>(),rows,hidden/64,experts,true);
+  else pack_xmx_nvfp4(raw,packed.data<uint8_t>(),rows,hidden/64,experts,true);
+  const uint32_t format=INKLING_MOE_PACKED|(q8?uint32_t(INKLING_MOE_Q8_FORMAT):0u);
   std::vector<float> input(hidden),scales(experts),output(size_t(top)*rows+guards,1234.f);
   std::array<ModelMoeRoute,top> routes{};
   for(uint32_t slot=0;slot<top;++slot) {
@@ -386,13 +403,23 @@ void check_packed_decode_gate(VkDeviceContext& ctx,uint32_t rows,uint32_t hidden
   auto params=test_value(kernel_upload<float>(ctx,std::array{0.7f,1.25f,1.75f}));
   auto step=test_value(kernel_upload<uint32_t>(ctx,std::array{0u,1u,0u,0u}));
   auto batch=test_value(KernelBatch::create(ctx));
-  test_ok(batch.add("packed decode gate","inkling_moe_gate",{1,hidden,rows,experts,INKLING_MOE_PACKED},
+  test_ok(batch.add("packed decode gate","inkling_moe_gate",{1,hidden,rows,experts,format},
       {(rows+7)/8,top,1},{{0,xb},{1,packed},{2,packed},{3,packed},{4,packed},{6,yb,true},
        {8,params},{9,rb},{10,sb},{11,step}}));
   auto tiled=test_value(kernel_upload<float>(ctx,output));
+  auto wide=test_value(kernel_upload<float>(ctx,output));
   if (rows%8==0)
-    test_ok(batch.add("SIMD8 decode gate","inkling_moe_gate_decode",{1,hidden,rows,experts,INKLING_MOE_PACKED},
+    test_ok(batch.add("SIMD8 decode gate","inkling_moe_gate_decode",{1,hidden,rows,experts,format},
         {rows/8,top,1},{{0,xb},{1,packed},{6,tiled,true},{8,params},{9,rb},{10,sb}}));
+  const bool wide_supported=require_kernel_subgroup(ctx.subgroup_support(),16,true).has_value() &&
+      (ctx.subgroup_support().operations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
+  if (rows%8==0 && wide_supported)
+    test_ok(batch.add("SIMD16 decode gate","inkling_moe_gate_decode16",{1,hidden,rows,experts,format},
+        {rows/8,top,1},{{0,xb},{1,packed},{6,wide,true},{8,params},{9,rb},{10,sb}}));
+  for (const auto& m:batch.measurements())
+    if (m.name=="SIMD8 decode gate" || m.name=="SIMD16 decode gate")
+      std::cout<<"decode_gate hidden="<<hidden<<" rows="<<rows<<" grf="<<m.diagnostics.registers
+          <<" subgroup="<<m.diagnostics.subgroup_size<<" spills="<<m.diagnostics.spills<<" fills="<<m.diagnostics.fills<<'\n';
   // Distinct expert order and a final short tile exercise scheduling without
   // sharing the GPU's packed addressing, subgroup products or FP32 reduction.
   for(uint32_t replay=0;replay<3;++replay) {
@@ -403,19 +430,29 @@ void check_packed_decode_gate(VkDeviceContext& ctx,uint32_t rows,uint32_t hidden
     if (rows%8==0)
       test_require(std::memcmp(tiled.mapped(),yb.mapped(),yb.size())==0,
                    "SIMD8 decode changed Gate/Up outputs or guards");
+    if (rows%8==0 && wide_supported) {
+      for (size_t j=0;j<size_t(top)*rows;++j)
+        test_require(std::isfinite(wide.data<float>()[j]) &&
+            std::abs(wide.data<float>()[j]-yb.data<float>()[j])<=2e-5f,"SIMD16 full handoff differs from vector control");
+      for (size_t j=size_t(top)*rows;j<output.size();++j)
+        test_require(wide.data<float>()[j]==1234.f,"SIMD16 decode overwrote output guard");
+    }
     for(uint32_t slot=0;slot<top;++slot)for(uint32_t row:{0u,1u,3u,4u,7u,8u,15u,rows/2,rows-8,rows-1}) {
       const auto expert=routes[slot].expert;
       const auto first=size_t(expert)*2*rows+row;
-      const float gate=reference_dot(raw,first,input,false)*scales[expert];
-      const float up=reference_dot(raw,first+rows,input,false)*scales[expert];
+      const float gate=reference_dot(raw,first,input,q8)*scales[expert];
+      const float up=reference_dot(raw,first+rows,input,q8)*scales[expert];
       const float expected=(0.7f*std::tanh(gate/0.7f)*sigmoid(gate))*(1.25f*std::tanh(up/1.25f));
       test_ok(require_kernel_accuracy("packed decode Gate/Up independent FP64",
           std::abs(yb.data<float>()[size_t(slot)*rows+row]-expected),2e-5f));
+      if (rows%8==0 && wide_supported)
+        test_ok(require_kernel_accuracy("SIMD16 Gate/Up independent FP64",
+            std::abs(wide.data<float>()[size_t(slot)*rows+row]-expected),2e-5f));
     }
     for(size_t j=size_t(top)*rows;j<output.size();++j)
       test_require(yb.data<float>()[j]==1234.f,"packed decode Gate/Up wrote output guard");
   }
-  if (rows==1152 && hidden==2304) check_decode_gate_selection(ctx,xb,raw);
+  if (rows==1152 && hidden==2304) check_decode_gate_selection(ctx,xb,raw,q8);
   std::cout<<"PASS packed decode Gate/Up: rows="<<rows<<" independent FP64, expert order, replay and guards\n";
 }
 
@@ -682,6 +719,10 @@ bool run_model_moe_tests() {
   check_narrow_route_selection(context);
   check_activation_components(context);
   check_packed_decode_gate(context,1152);
+  check_packed_decode_gate(context,64,64); // Half the K chains are empty; no speculative load may touch them.
+  check_packed_decode_gate(context,1152,2304,true);
+  check_packed_decode_gate(context,64,64,true);
+  check_packed_decode_gate(context,64,192,true);
   check_packed_decode_gate(context,64,192); // Odd K64 tile count leaves eight K chains shorter.
   check_packed_decode_gate(context,1156);
   check_model_moe(context, false);

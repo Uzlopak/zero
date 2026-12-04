@@ -110,6 +110,16 @@ Result<ModelMoeScratch> ModelMoeScratch::create(VkDeviceContext& ctx, ModelMoeSp
 Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_t batch,
                                   const ModelMoeScratch* share_workspace,bool packed_prefill) {
   ZERO_ASSIGN(spec, validate(ctx,s,batch)); spec_ = spec; batch_ = batch;
+  if (batch==1) {
+    if (const char* setting=std::getenv("ZERO_MOE_DECODE_GATE_SUBGROUP")) {
+      ZERO_ASSIGN(value,parse_number<uint32_t>(setting,"ZERO_MOE_DECODE_GATE_SUBGROUP"));
+      if (value!=8 && value!=16) return failure("ZERO_MOE_DECODE_GATE_SUBGROUP must be 8 or 16");
+      ZERO_CHECK(require_kernel_subgroup(ctx.subgroup_support(),value,true));
+      if (value==16 && !(ctx.subgroup_support().operations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT))
+        return failure("SIMD16 gate needs subgroup shuffle",ErrorCode::unsupported);
+      decode_gate_subgroup_=value;
+    }
+  }
   if (share_workspace && (share_workspace->batch_!=batch || share_workspace->spec_.hidden!=s.hidden ||
       share_workspace->spec_.intermediate!=s.intermediate || share_workspace->spec_.experts!=s.experts ||
       share_workspace->spec_.top!=s.top ||
@@ -482,7 +492,8 @@ Status ModelMoeWeights::record(KernelBatch& batch, const Buffer& input, const Bu
   const char* gate_shader = "inkling_moe_gate";
   const bool decode_shape = s.hidden == 2304 && s.intermediate == 1152;
   if (rows == 1 && packed_simd8_) {
-    if (decode_shape && t.top == 8) gate_shader = "inkling_moe_gate_decode";
+    if (decode_shape && t.top == 8)
+      gate_shader = scratch.decode_gate_subgroup_==16 ? "inkling_moe_gate_decode16" : "inkling_moe_gate_decode";
     else if (q8_) gate_shader = "inkling_moe_gate_virtual16";
   }
   const bool decode_xmx = decode_xmx_enabled(scratch);

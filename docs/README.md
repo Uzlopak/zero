@@ -36,6 +36,14 @@ revision, workload and instrumentation; it is not a measurement of every
 current experimental flag combination. Profiling reproduction is described in
 [the OA/export guide](../scripts/mermaid_oa_usage.md).
 
+A subsequent [vector Gate/Up preload experiment](vector-prefetch.md) passed
+numerical checks but did not improve complete decode. Its production shader
+change was rejected; the empty-K-chain regression and trial evidence remain.
+
+The [logical subgroup 16 Gate/Up comparison](vector-sg16.md) also establishes no
+E2E gain. `ZERO_MOE_DECODE_GATE_SUBGROUP=16` retains the tested opt-in variant;
+the default remains 8. Both NVFP4 and Q8 numerical checks pass without spills.
+
 Raw captures, binaries, model files and profiler outputs remain ignored.
 Maintained CPU oracles, regression tests, capture/benchmark tools and commands
 reproduce the experiments; the reports retain negative results and stop rules.
