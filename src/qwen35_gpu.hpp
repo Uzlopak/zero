@@ -27,6 +27,10 @@ struct Qwen35Options {
   // Tokens the draft block proposes per step; 0 disables drafting. Checking
   // are checked in exact FP32, whatever `int8` says.
   uint32_t draft=0;
+  // As in llama.cpp: stop drafting before a proposal whose probability is below
+  // draft_p_min (0: never), and drop drafts fewer than draft_min.
+  float draft_p_min=0.f;
+  uint32_t draft_min=0;
   // Draft proposals rank rows with a 2-bit copy of the output head and rescore
   // the close ones exactly. Devices without integer dot products use the head.
   bool screen=true;
@@ -80,6 +84,8 @@ class Qwen35Gpu {
     std::unique_ptr<KernelBatch> owned;
     KernelBatch* batch=nullptr;  // `owned`, or the batch of an earlier stage
     const Buffer *step=nullptr, *stream=nullptr, *logits=nullptr;
+    // Screen scores of a screened draft head.
+    const Buffer *screen=nullptr;
     // Output-normed rows; `joined` is the draft block's input.
     const Buffer *hidden=nullptr, *joined=nullptr;
     bool deferred=false, exact=false, every_row=false;
@@ -116,6 +122,8 @@ class Qwen35Gpu {
   [[nodiscard]] Status append_follow(Graph& trunk);
   // Probe graph and the one-submission drafting step.
   [[nodiscard]] Status record_drafting();
+  // Appends the probability of a draft and the decision to run the next step.
+  [[nodiscard]] Status append_gate(Graph&, uint32_t draft, const Buffer& proposal, uint32_t mode);
   // Packs the screen once; the second appends a screened greedy proposal.
   [[nodiscard]] Status record_screen();
   [[nodiscard]] Status append_screened_argmax(Graph&, const Buffer& partials, const Buffer& result);
@@ -142,6 +150,10 @@ class Qwen35Gpu {
   Graph verify_, redo_;
   std::vector<Graph> chain_;
   const Buffer *screen_codes_=nullptr, *screen_steps_=nullptr;
+  // Draft stopping, recorded when draft_p_min is set: gates_[i] holds the
+  // dispatch arguments of draft step i.
+  std::deque<KernelGate> gates_;
+  const Buffer *gate_state_=nullptr, *gate_partials_=nullptr;
   const Buffer *commit_step_=nullptr, *redo_step_=nullptr, *checked_=nullptr;
   const Buffer* check_draws_=nullptr;      // SampleParams per checked row
   std::vector<GpuSampler> check_samplers_;  // one per checked row

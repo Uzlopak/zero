@@ -27,7 +27,7 @@ Status Qwen35Gpu::append_screened_argmax(Graph& g, const Buffer& partials, const
   ZERO_ASSIGN(output,matrix(c_.output_weight,c_.hidden,c_.vocab));
   const uint32_t blocks=c_.hidden/32, tiles=(c_.vocab+15)/16;
   ZERO_ASSIGN(activation,zeros(blocks+c_.hidden/4));
-  ZERO_ASSIGN(approx,zeros(c_.vocab));
+  ZERO_ASSIGN(approx,zeros(c_.vocab)); g.screen=approx;
   ZERO_ASSIGN(exact,zeros(c_.vocab)); g.logits=exact;
   ZERO_ASSIGN(coarse,zeros(1));
   ZERO_CHECK(g.batch->add("draft pack","qwen35_q8_pack",{1,c_.hidden,1,1,1},{(blocks+127)/128,1,1},

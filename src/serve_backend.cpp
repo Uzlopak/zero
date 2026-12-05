@@ -1,3 +1,4 @@
+#include "draft_length.hpp"
 #include "serve_backend.hpp"
 
 #include "gguf.hpp"
@@ -136,7 +137,9 @@ Result<ServeEngine> load_qwen35(const BackendOptions& options, std::shared_ptr<F
   engine.context = options.context ? options.context : qwen_default_context;
   Qwen35Options gpu_options;
   gpu_options.int8 = !options.exact;
-  gpu_options.draft = options.draft ? 3u : 0u;
+  gpu_options.draft = options.draft ? options.draft_length.value_or(kDefaultDraftLength) : 0u;
+  gpu_options.draft_min = options.draft_min;
+  gpu_options.draft_p_min = options.draft_p_min;
   gpu_options.select = true;
   gpu_options.visible = uint32_t(std::min<size_t>(tokenizer.size(), UINT32_MAX));
   ZERO_ASSIGN(gpu, Qwen35Gpu::create(files->file, engine.context, gpu_options));

@@ -4,6 +4,8 @@
 #include "qwen35_gpu.hpp"
 #include "q8_codec.hpp"
 #include "qwen35_ops.hpp"
+#include "draft_length.hpp"
+#include "qwen35_step.hpp"
 #include "qwen35_screen.hpp"
 #include "vk_device.hpp"
 #include "specialization_ids.hpp"
@@ -426,10 +428,74 @@ void draft_screen(VkDeviceContext& ctx, const Buffer& step) {
   test_require(result.data<int32_t>()[0]==int32_t(hit),"rescored argmax");
 }
 
+
+// Draft stopping: the proposal's probability, the gate over the next step's
+// dispatches and the minimum draft length.
+void draft_gate(VkDeviceContext& ctx) {
+  constexpr uint32_t rows=3000, width=128, tiles=(rows+1023)/1024;
+  auto approx=noise(rows,70,3.f);
+  std::vector<float> exact(rows,-INFINITY);
+  exact[1234]=9.f; exact[2000]=7.f;  // rescored rows replace their screen scores
+  double total=0.0;
+  for (uint32_t r=0;r<rows;++r) total+=std::exp(double(std::isfinite(exact[r])?exact[r]:approx[r])-9.0);
+  const float probability=float(1.0/total);
+  Buffer ga=upload(ctx,approx), ge=upload(ctx,exact);
+  const int32_t best_row=1234;
+  Buffer best=test_value(kernel_upload(ctx,std::span<const int32_t>(&best_row,1)));
+  Buffer from=upload(ctx,noise(width,71));
+  const Step one{0,1,0.f,0.f};
+  Buffer live=test_value(kernel_upload(ctx,std::span<const Step>(&one,1)));
+  for (const bool stop:{false,true}) {
+    Buffer partials=zeros(ctx,tiles), carry=zeros(ctx,width), verify=zeros(ctx,4), ids=zeros(ctx,8);
+    auto gate=test_value(KernelGate::create(ctx));
+    Qwen35DraftGate state{};
+    state.p_min=stop?probability*1.01f:probability*0.99f;
+    state.n_min=1;
+    Buffer gs=test_value(kernel_upload(ctx,std::span<const Qwen35DraftGate>(&state,1)));
+    auto batch=test_value(KernelBatch::create(ctx,4));
+    const auto pass=[&](const char* name, uint32_t mode, uint32_t grid) {
+      test_value(batch.add(name,"qwen35_draft_gate",{1,KernelGate::kSlots,rows,1,mode},{grid,1,1},
+          {{0,ga},{1,ge},{2,best},{3,partials,true},{4,gs,true},{5,gate.args,true},{6,gate.grids},
+           {7,verify,true},{8,ids,true}}));
+    };
+    pass("probability",0,tiles);
+    pass("decide",1,1);
+    batch.set_gate(&gate);
+    test_value(batch.add("gated copy","qwen35_draft",{1,width,rows,1,2},{1,1,1},
+        {{6,carry,true},{7,from},{10,live}}));
+    batch.set_gate(nullptr);
+    pass("finish",2,1);
+    for (const auto& m:batch.measurements())
+      test_require(!m.diagnostics.spills && !m.diagnostics.fills,"draft gate spilled");
+    run(batch);
+    const auto& after=*gs.data<Qwen35DraftGate>();
+    test_require(std::fabs(after.probability[0]-probability)<=1e-3f*probability,"draft probability");
+    test_require(after.count==(stop?0u:1u) && after.stopped==(stop?1u:0u),"draft gate decision");
+    test_require(verify.data<uint32_t>()[1]==after.count+1 && ids.data<uint32_t>()[1]==after.count+1,
+        "draft row count");
+    test_require((carry.data<float>()[5]==from.data<float>()[5])!=stop,"gated dispatch");
+  }
+  // A draft shorter than the minimum is dropped.
+  Qwen35DraftGate state{};
+  state.count=2; state.n_min=3;
+  Buffer gs=test_value(kernel_upload(ctx,std::span<const Qwen35DraftGate>(&state,1)));
+  Buffer partials=zeros(ctx,tiles), verify=zeros(ctx,4), ids=zeros(ctx,8);
+  auto gate=test_value(KernelGate::create(ctx));
+  auto batch=test_value(KernelBatch::create(ctx,1));
+  test_value(batch.add("finish","qwen35_draft_gate",{1,KernelGate::kSlots,rows,1,2},{1,1,1},
+      {{0,ga},{1,ge},{2,best},{3,partials,true},{4,gs,true},{5,gate.args,true},{6,gate.grids},
+       {7,verify,true},{8,ids,true}}));
+  run(batch);
+  test_require(verify.data<uint32_t>()[1]==1 && ids.data<uint32_t>()[1]==1,"minimum draft length");
+}
 }
 
 int main() {
   test_require(Qwen35Options{}.int8,"Qwen3.5 prompts default to int8");
+  test_require(test_value(parse_draft_length("1"))==1 && test_value(parse_draft_length("7"))==7,"draft length");
+  for (const char* bad:{"0","8","-1","3x",""}) test_require(!parse_draft_length(bad),"accepted a bad draft length");
+  test_require(test_value(parse_draft_minimum("0"))==0 && test_value(parse_draft_probability("0.75"))==0.75f,"draft limits");
+  for (const char* bad:{"1.5","-0.1","nan","x",""}) test_require(!parse_draft_probability(bad),"accepted a bad probability");
   auto context=test_value(VkDeviceContext::create(false));
   const Step first{};
   Buffer step=test_value(kernel_upload(context,std::span<const Step>(&first,1)));
@@ -437,5 +503,6 @@ int main() {
   attention(context,4,13,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
   draft_glue(context); int8_dense(context); bf16_dense(context);
   draft_screen(context,step);
+  draft_gate(context);
   return 0;
 }

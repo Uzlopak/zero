@@ -1,4 +1,5 @@
 // OpenAI-compatible server over one loaded model.
+#include "draft_length.hpp"
 #include "loading_progress.hpp"
 #include "serve_backend.hpp"
 #include "serve_fake.hpp"
@@ -20,7 +21,7 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero-server (--gguf FILE | --fake) [--host ADDRESS] [--port N] [--context N] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [--max-tokens N] [--think] [--exact] [--draft]";
+    "       [--api-key KEY] [--temp T] [--top-p P] [--max-tokens N] [--think] [--exact] [--draft [--spec-draft-n-max N]\n       [--spec-draft-n-min N] [--spec-draft-p-min P]]";
 
 struct Options {
   BackendOptions backend;
@@ -44,6 +45,16 @@ Result<Options> parse(int argc, char** argv) {
     else if (flag == "--host") options.host = value;
     else if (flag == "--alias") options.alias = value;
     else if (flag == "--api-key") options.api.api_key = value;
+    else if (flag == "--spec-draft-n-min") {
+      ZERO_ASSIGN(minimum, parse_draft_minimum(value));
+      options.backend.draft_min = minimum;
+    } else if (flag == "--spec-draft-p-min") {
+      ZERO_ASSIGN(probability, parse_draft_probability(value));
+      options.backend.draft_p_min = probability;
+    } else if (flag == "--spec-draft-n-max") {
+      ZERO_ASSIGN(length, parse_draft_length(value));
+      options.backend.draft_length = length;
+    }
     else if (flag == "--port") {
       ZERO_ASSIGN(port, parse_number<uint16_t>(value, "--port"));
       options.port = port;
@@ -64,6 +75,8 @@ Result<Options> parse(int argc, char** argv) {
     } else return failure("unknown option " + std::string(flag) + "\n" + std::string(usage));
   }
   if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage));
+  if ((options.backend.draft_length || options.backend.draft_min || options.backend.draft_p_min > 0) && !options.backend.draft)
+    return failure("--spec-draft options need --draft");
   options.api.local_only = options.host == "127.0.0.1" || options.host == "::1" || options.host == "localhost";
   if (!options.api.local_only && options.api.api_key.empty())
     return failure("--api-key is required to listen beyond this computer");

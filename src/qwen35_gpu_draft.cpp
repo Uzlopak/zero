@@ -50,7 +50,8 @@ Result<std::vector<uint32_t>> Qwen35Gpu::speculate(uint32_t pending) {
     return failure("Qwen3.5: invalid logits while drafting",ErrorCode::validation);
   }
   position_=start+count;
-  drafted_+=limit; accepted_+=count-1;
+  // Stopping early, the GPU rewrites the checked row count.
+  drafted_+=verify_.step->data<Qwen35Step>()->tokens-1; accepted_+=count-1;
   return std::vector<uint32_t>(checked,checked+count);
 }
 }

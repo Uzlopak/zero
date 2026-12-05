@@ -1,4 +1,5 @@
 // Greedy single-turn generation with the Qwen3.5 ChatML layout (thinking off).
+#include "draft_length.hpp"
 #include "qwen35_gpu.hpp"
 #include "qwen35_prompt.hpp"
 #include "tokenizer.hpp"
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <optional>
 
 namespace {
 using namespace zero;
@@ -25,10 +27,16 @@ Status run(int argc, char** argv) {
   Qwen35Options options;
   double temperature=0;  // 0: greedy; sampling uses top-p 0.9
   uint64_t seed=0;
+  bool draft=false;
+  std::optional<uint32_t> length, minimum;
+  std::optional<float> probability;
   for (;argc>1 && std::string_view(argv[1]).starts_with("--");++argv,--argc) {
     const std::string_view flag=argv[1];
     if (flag=="--exact") options.int8=false;
-    else if (flag=="--draft") options.draft=3;
+    else if (flag=="--draft") draft=true;
+    else if (flag=="--spec-draft-n-max" && argc>2) { ZERO_ASSIGN(value,parse_draft_length(argv[2])); length=value; ++argv; --argc; }
+    else if (flag=="--spec-draft-n-min" && argc>2) { ZERO_ASSIGN(value,parse_draft_minimum(argv[2])); minimum=value; ++argv; --argc; }
+    else if (flag=="--spec-draft-p-min" && argc>2) { ZERO_ASSIGN(value,parse_draft_probability(argv[2])); probability=value; ++argv; --argc; }
     else if ((flag=="--temp" || flag=="--seed") && argc>2) {
       if (flag=="--temp") { ZERO_ASSIGN(value,parse_number<double>(argv[2],"--temp")); temperature=value; }
       else { ZERO_ASSIGN(value,parse_number<uint64_t>(argv[2],"--seed")); seed=value; }
@@ -36,7 +44,11 @@ Status run(int argc, char** argv) {
     }
     else return failure("unknown option: "+std::string(flag));
   }
-  if (argc<3 || argc>4) return failure("usage: qwen35_chat [--exact] [--draft] [--temp T] [--seed N] MODEL PROMPT [MAX_TOKENS]");
+  if (argc<3 || argc>4) return failure("usage: qwen35_chat [--exact] [--draft [--spec-draft-n-max N] [--spec-draft-n-min N] "
+      "[--spec-draft-p-min P]] [--temp T] [--seed N] MODEL PROMPT [MAX_TOKENS]");
+  if ((length || minimum || probability) && !draft) return failure("--spec-draft options need --draft");
+  if (draft) options.draft=length.value_or(kDefaultDraftLength);
+  options.draft_min=minimum.value_or(0); options.draft_p_min=probability.value_or(0.f);
   uint32_t limit=128;
   if (argc==4) { ZERO_ASSIGN(parsed,parse_number<uint32_t>(argv[3],"token limit")); limit=parsed; }
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));

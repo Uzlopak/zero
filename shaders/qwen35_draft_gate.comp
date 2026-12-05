@@ -1,0 +1,82 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+// Draft stopping, as --spec-draft-p-min and --spec-draft-n-min in llama.cpp.
+// PARTIAL: sums exp(logit - best logit) over a tile of rows. A row takes its
+// exact logit where finite and its screen score otherwise.
+// DECIDE: draft DRAFT (from 1) is kept while every probability reached p_min;
+// otherwise the next step's dispatch arguments become zero.
+// FINISH: drops drafts fewer than n_min and writes the checked row count.
+#include "specialization_ids.hpp"
+layout(local_size_x=128) in;
+// Shared specialization IDs are mapped by src/vk_pipeline.cpp.
+layout(constant_id=SPEC_ID_BATCH_M) const uint DRAFT=1u;
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint SLOTS=64u;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N=64u;
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint MODE=0u;
+const uint PARTIAL=0u, DECIDE=1u, TILE=1024u;
+layout(std430,binding=0) readonly buffer Screen { float screen[]; };
+layout(std430,binding=1) readonly buffer Exact { float exact[]; };
+layout(std430,binding=2) readonly buffer Best { int best[]; };
+layout(std430,binding=3) buffer Partials { float partials[]; };
+layout(std430,binding=4) buffer State {
+    uint count, stopped;
+    float p_min;
+    uint n_min;
+    float probability[8];
+};
+layout(std430,binding=5) writeonly buffer Arguments { uint arguments[]; };
+layout(std430,binding=6) readonly buffer Grids { uint grids[]; };
+layout(std430,binding=7) writeonly buffer Step { uint step_position, step_tokens; };
+layout(std430,binding=8) writeonly buffer Ids { uint ids_header, ids_count; };
+shared float subgroup_total[32];
+
+void partial() {
+    const uint tile=gl_WorkGroupID.x, first=tile*TILE;
+    int pick=best[0];
+    float peak=pick<0?0.0:exact[pick];
+    float sum=0.0;
+    [[dont_unroll]] for (uint row=first+gl_LocalInvocationIndex;row<min(first+TILE,N);row+=128u) {
+        float value=exact[row];
+        if (isinf(value) && value<0.0) value=screen[row];
+        sum+=exp(value-peak);
+    }
+    sum=subgroupAdd(sum);
+    if (subgroupElect()) subgroup_total[gl_SubgroupID]=sum;
+    barrier();
+    if (gl_LocalInvocationIndex!=0u) return;
+    float total=0.0;
+    for (uint s=0u;s<gl_NumSubgroups;++s) total+=subgroup_total[s];
+    partials[tile]=total;
+}
+
+void decide() {
+    if (gl_LocalInvocationIndex!=0u) return;
+    if (DRAFT==1u) { count=0u; stopped=0u; }
+    if (stopped==0u) {
+        float total=0.0;
+        [[dont_unroll]] for (uint t=0u;t<(N+TILE-1u)/TILE;++t) total+=partials[t];
+        // A NaN or empty distribution fails the comparison and stops.
+        float p=1.0/total;
+        probability[DRAFT-1u]=p;
+        if (best[0]>=0 && p>=p_min) count=DRAFT;
+        else stopped=1u;
+    }
+    [[dont_unroll]] for (uint i=0u;i<3u*SLOTS;++i) arguments[i]=stopped==0u?grids[i]:0u;
+}
+
+void finish() {
+    if (gl_LocalInvocationIndex!=0u) return;
+    uint kept=count>=n_min?count:0u;
+    // The pending token and the kept drafts.
+    step_tokens=kept+1u;
+    ids_count=kept+1u;
+}
+
+void main() {
+    if (MODE==PARTIAL) partial();
+    else if (MODE==DECIDE) decide();
+    else finish();
+}

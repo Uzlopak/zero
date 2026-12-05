@@ -2,6 +2,7 @@
 #include "model_hotspots.hpp"
 #include "kernel_alias.hpp"
 #include "startup_trace.hpp"
+#include <cstring>
 #include <cmath>
 #include <limits>
 #include <numeric>
@@ -149,6 +150,14 @@ Status KernelBatch::add(std::string name, std::string_view shader, PipelineSpec 
     for (size_t i = 0; i < grid.size(); ++i)
       if (!grid[i] || grid[i] > ctx_.properties().limits.maxComputeWorkGroupCount[i])
         return failure("invalid dispatch grid for " + name);
+  }
+  if (gate_ && !indirect) {
+    if (gate_->used == KernelGate::kSlots) return failure("dispatch gate is full at " + name);
+    indirect_offset = VkDeviceSize(gate_->used) * 12;
+    for (uint32_t i = 0; i < 3; ++i)
+      gate_->args.data<uint32_t>()[gate_->used*3+i] = gate_->grids.data<uint32_t>()[gate_->used*3+i] = grid[i];
+    indirect = &gate_->args;
+    ++gate_->used;
   }
   spec.full_subgroups = true;
   // Fused graph kernels append bindings 12..15; the existing tensor ABI stays
@@ -523,6 +532,16 @@ Result<KernelProfile> KernelBatch::profile() const {
       result.entries.back().runtime_grid = std::array{dispatch.indirect_args[0],dispatch.indirect_args[1],dispatch.indirect_args[2]};
   }
   return result;
+}
+
+Result<KernelGate> KernelGate::create(VkDeviceContext& ctx) {
+  KernelGate gate;
+  ZERO_ASSIGN(args, Buffer::create(ctx, kSlots*12, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT));
+  ZERO_ASSIGN(grids, kernel_buffer(ctx, kSlots*12));
+  gate.args = std::move(args); gate.grids = std::move(grids);
+  std::memset(gate.args.mapped(), 0, gate.args.size());
+  std::memset(gate.grids.mapped(), 0, gate.grids.size());
+  return gate;
 }
 
 Result<Buffer> kernel_buffer(VkDeviceContext& ctx, size_t bytes) {

@@ -45,6 +45,16 @@ struct KernelProfile {
   std::shared_ptr<const DispatchGraph> graph;
 };
 
+// Indirect arguments over a run of dispatches, so that a shader can skip them:
+// each gated dispatch takes the next slot, whose grid is kept in `grids` and
+// copied to or cleared in `args` by the deciding shader.
+struct KernelGate {
+  static constexpr uint32_t kSlots = 64;
+  [[nodiscard]] static Result<KernelGate> create(VkDeviceContext&);
+  Buffer args, grids;
+  uint32_t used = 0;
+};
+
 // Records all dependent dispatches once. Inputs and intermediate buffers must
 // outlive the batch. A submission is complete before mapped outputs are read.
 class KernelBatch {
@@ -84,6 +94,8 @@ class KernelBatch {
   [[nodiscard]] Result<KernelProfile> profile() const;
   const std::vector<KernelMeasurement>& measurements() const { return measurements_; }
   [[nodiscard]] Status set_scope(DispatchScope);
+  // Dispatches added while a gate is set are indirect through it; nullptr ends.
+  void set_gate(KernelGate* gate) { gate_ = gate; }
   [[nodiscard]] Result<const DispatchGraph*> recorded_graph() const;
 
  private:
@@ -113,6 +125,7 @@ class KernelBatch {
   DispatchGraph graph_{{{"Unscoped"}}};
   uint32_t graph_scope_ = 0;
   std::unordered_map<VkBuffer, uint32_t> graph_buffers_;
+  KernelGate* gate_ = nullptr;
   AliasSummary aliases_;
   DispatchGraph prefix_graph_;
   mutable std::array<std::shared_ptr<const DispatchGraph>,2> profile_graphs_;

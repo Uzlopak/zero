@@ -1,5 +1,6 @@
 // Ownership, weights and execution. Graph recording is in qwen35_gpu_record.cpp.
 #include "qwen35_gpu.hpp"
+#include "draft_length.hpp"
 #include "q8_codec.hpp"
 #include "qwen35_step.hpp"
 
@@ -22,7 +23,9 @@ Result<std::unique_ptr<Qwen35Gpu>> Qwen35Gpu::create(const GgufFile& file, uint3
       config.intermediate%128)
     return failure("Qwen3.5 geometry is not supported by the Vulkan kernels",ErrorCode::unsupported);
   if (!max_positions || max_positions>config.context) return failure("invalid context size");
-  if (options.draft>7) return failure("at most seven drafted tokens");
+  if (options.draft>kMaxDraftLength) return failure("at most seven drafted tokens");
+  if (options.draft_min>options.draft || !(options.draft_p_min>=0.f && options.draft_p_min<=1.f))
+    return failure("draft minimum or probability out of range");
   if (!options.prefill_width || (options.prefill_width%16 && options.prefill_width!=1) || options.prefill_width>256)
     return failure("prefill width must be 1 or a multiple of 16 up to 256");
   auto runner=std::unique_ptr<Qwen35Gpu>(new Qwen35Gpu(file,std::move(config),max_positions,options));

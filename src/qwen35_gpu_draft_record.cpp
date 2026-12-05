@@ -2,6 +2,7 @@
 // Pairing follows llama.cpp's driver: draft position p takes token p and the
 // trunk's hidden row p-1.
 #include "qwen35_gpu.hpp"
+#include "qwen35_step.hpp"
 #include "specialization_ids.hpp"
 
 namespace zero {
@@ -85,11 +86,26 @@ Status Qwen35Gpu::record_drafting() {
   ZERO_ASSIGN(proposal,zeros(1));
   ZERO_ASSIGN(partials,zeros(size_t(tiles)*2));
   if (options_.screen) ZERO_CHECK(record_screen());
+  const bool stops=options_.draft_p_min>0.f;
+  if (stops) {
+    ZERO_ASSIGN(state,zeros(sizeof(Qwen35DraftGate)/4));
+    ZERO_ASSIGN(sums,zeros((visible+1023)/1024));
+    gate_state_=state; gate_partials_=sums;
+    auto& limits=*state->data<Qwen35DraftGate>();
+    limits.p_min=options_.draft_p_min; limits.n_min=options_.draft_min;
+    // One past the last step takes the arguments of the final decision.
+    for (uint32_t i=0;i<=limit;++i) {
+      ZERO_ASSIGN(gate,KernelGate::create(*ctx_));
+      gates_.push_back(std::move(gate));
+    }
+  }
   chain_.resize(limit);
   const Buffer* previous=nullptr;
   for (uint32_t i=0;i<limit;++i) {
     Graph& g=chain_[i];
     g.width=1; g.batch=verify_.batch;
+    // The first step always runs.
+    if (stops && i) g.batch->set_gate(&gates_[i]);
     ZERO_ASSIGN(step,zeros(4)); g.step=step;
     ZERO_ASSIGN(joined,zeros(size_t(2)*c_.hidden)); g.joined=joined;
     // The first step reads the real carried row; later ones the previous draft's.
@@ -101,8 +117,14 @@ Status Qwen35Gpu::record_drafting() {
     else ZERO_CHECK(append_argmax(g,*g.logits,1,*partials,*proposal));
     ZERO_CHECK(g.batch->add("draft store","qwen35_draft",{1,c_.hidden,c_.vocab,i+2,1},{1,1,1},
         {{0,*ids,true},{8,*proposal}}));
+    if (stops) {
+      ZERO_CHECK(append_gate(g,i+1,*proposal,0));
+      g.batch->set_gate(nullptr);
+      ZERO_CHECK(append_gate(g,i+1,*proposal,1));
+    }
     previous=g.hidden;
   }
+  if (stops) ZERO_CHECK(append_gate(chain_.back(),limit,*proposal,2));
   ZERO_CHECK(record(verify_,width));
   ZERO_ASSIGN(checked,zeros(width)); checked_=checked;
   ZERO_ASSIGN(check_partials,zeros(size_t(width)*tiles*2));

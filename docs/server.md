@@ -7,7 +7,7 @@ build/zero-server --gguf MODEL.gguf            # Inkling or Qwen3.5, on http://1
 ```
 
 Options: `--host`, `--port`, `--context`, `--alias`, `--api-key`, `--temp`, `--top-p`,
-`--max-tokens`, `--think`, and for Qwen3.5 `--exact` and `--draft`. Qwen3.5 prompts
+`--max-tokens`, `--think`, and for Qwen3.5 `--exact`, `--draft` and the `--spec-draft-*` flags. Qwen3.5 prompts
 use int8 matrix units by default; `--exact` keeps FP32 inputs, which is slower.
 
 ## Routes
@@ -46,6 +46,10 @@ With Qwen3.5 `--draft`, proposing, checking, accepting and committing run in one
 the host reads the resulting tokens. It applies at every temperature: each checked position is
 selected as a plain step would select it, and the step stops at the first that differs from the
 guess. It pays off when many guesses are right, and can be slower than plain decoding otherwise.
+`--spec-draft-n-max N` sets the guesses per step, from 1 to 7 (default 3), as in llama.cpp.
+`--spec-draft-p-min P` (0 to 1, default 0) stops guessing before a token less probable than P,
+and `--spec-draft-n-min N` (default 0) discards fewer than N guesses. Both were slower than the
+defaults in tests on Arc 140T.
 Proposals come from a 2-bit copy of the output head whose close candidates are rescored
 exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 
