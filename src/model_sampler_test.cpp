@@ -183,6 +183,15 @@ bool run_gpu_sampler_tests() {
       for (double top_p : {0.1, 0.5, 0.9, 1.0}) check_distribution(h, logits, temperature, top_p);
     registers = std::max(registers, h.registers);
   }
+  // The server asks for greedy tokens through the sampler: a near-zero top-p
+  // keeps only the best score, ties by lowest ID, whatever the draw.
+  for (uint32_t vocab : {29u, 10000u}) {
+    auto logits = scores(vocab, vocab + 3);
+    logits[vocab / 2] = logits[vocab - 2] = 50.0f;
+    auto h = Harness::create(ctx, logits);
+    for (const double uniform : {0.0, 0.5, 1.0 - 1e-12})
+      test_require(h.draw(1.0, kGreedyTopP, uniform) == int32_t(vocab / 2), "greedy selection through the sampler");
+  }
   // Equal scores keep the lowest IDs, across chunk boundaries as well.
   for (uint32_t vocab : {5u, 10000u}) {
     std::vector<float> flat(vocab, 0.25f);

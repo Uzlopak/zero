@@ -110,18 +110,42 @@ Result<Qwen35Gpu::Matrix> Qwen35Gpu::matrix(const std::string& name, uint32_t k,
 }
 
 Result<std::span<const float>> Qwen35Gpu::advance(Graph& graph, std::span<const uint32_t> tokens) {
-  ZERO_ASSIGN(embedding,tensor("token_embd.weight",GgufType::Q8_0,size_t(c_.hidden)*c_.vocab));
-  const size_t row=size_t(c_.hidden)/32*34;
-  for (size_t i=0;i<tokens.size();++i)
-    ZERO_CHECK(q8_decode_row({file_.data()+embedding->byte_offset+tokens[i]*row,row},
-        {graph.stream->data<float>()+i*c_.hidden,c_.hidden}));
+  uint32_t* ids=graph.ids->data<uint32_t>();
+  ids[1]=uint32_t(tokens.size());
+  std::ranges::copy(tokens,ids+4);
+  selection_=nullptr;
+  if (graph.sampler) {
+    const bool greedy=temperature_==0;
+    const double uniform=double(rng_()>>11)*0x1.0p-53;
+    ZERO_ASSIGN(draw,sample_params(greedy?1.0:temperature_,greedy?kGreedyTopP:top_p_,uniform));
+    *graph.draw->data<SampleParams>()=draw;
+  }
   *graph.step->data<Qwen35Step>()={position_,uint32_t(tokens.size()),c_.epsilon,c_.rope_base};
   failed_=true;
   ZERO_CHECK(graph.batch->run(profiling_));
   if (profiling_) ZERO_CHECK(append_profile(*graph.batch,uint32_t(tokens.size()),position_));
   failed_=false;
+  if (graph.sampler) selection_=&graph;
   if (!graph.deferred) position_+=uint32_t(tokens.size());  // else the caller commits
   return std::span<const float>{graph.logits->data<float>(),c_.vocab};
+}
+
+Status Qwen35Gpu::set_sampling(double temperature, double top_p, uint64_t seed) {
+  if (!options_.select) return failure("Qwen3.5: token selection is disabled");
+  if (temperature!=0) {
+    const auto checked=sample_params(temperature,top_p,0.0);
+    if (!checked) return std::unexpected(checked.error());
+  }
+  temperature_=temperature; top_p_=top_p;
+  rng_.seed(seed);
+  return {};
+}
+
+Result<int32_t> Qwen35Gpu::selected() const {
+  if (!selection_) return failure("Qwen3.5: no selected token");
+  const int32_t token=*selection_->token->data<int32_t>();
+  if (token<0) return failure("Qwen3.5: invalid or empty logits",ErrorCode::validation);
+  return token;
 }
 
 Result<std::span<const float>> Qwen35Gpu::prefill(std::span<const uint32_t> tokens) {
@@ -164,6 +188,7 @@ void Qwen35Gpu::reset() {
   for (const auto& [name,buffer]:shared_)
     if (name.ends_with(".history") || name.ends_with(".state")) std::memset(buffer->mapped(),0,buffer->size());
   position_=draft_position_=0;
+  selection_=nullptr;
   std::ranges::fill(draft_state_,0.f);
   drafted_=accepted_=0;
   failed_=false;

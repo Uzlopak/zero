@@ -37,14 +37,14 @@ struct SlowModel : ServeModel {
   std::unique_ptr<ServeModel> inner;
   std::atomic<int>& calls;
   SlowModel(std::unique_ptr<ServeModel> model, std::atomic<int>& count) : inner(std::move(model)), calls(count) {}
-  void work() {
+  void work() const {
     ++calls;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
-  Result<std::span<const float>> prefill(std::span<const uint32_t> t) override { work(); return inner->prefill(t); }
-  Result<std::span<const float>> forward(uint32_t t) override { work(); return inner->forward(t); }
+  Status configure(const SamplingParams& p) override { return inner->configure(p); }
+  Status feed(std::span<const uint32_t> t) override { work(); return inner->feed(t); }
+  Result<int32_t> select(std::span<const uint32_t> t) override { work(); return inner->select(t); }
   Status rewind(uint32_t position) override { return inner->rewind(position); }
-  size_t vocab() const override { return inner->vocab(); }
   size_t prefill_chunk() const override { return chunk; }
   size_t chunk = 1 << 20;
 };

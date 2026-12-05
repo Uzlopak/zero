@@ -9,6 +9,8 @@
 #include <vector>
 
 namespace zero::serve {
+// Temperatures below this select greedily.
+inline constexpr double greedy_temperature = 1e-4;
 struct SamplingParams {
   double temperature = 0.7, top_p = 0.9;
   uint64_t seed = 0;

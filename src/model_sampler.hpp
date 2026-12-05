@@ -9,6 +9,8 @@ struct SampleParams {
 };
 // Temperature must be positive: zero is the greedy argmax, which needs no draw.
 [[nodiscard]] Result<SampleParams> sample_params(double temperature, double top_p, double uniform);
+// With temperature 1, this top-p keeps only the best score: greedy selection.
+inline constexpr double kGreedyTopP = 1e-30;
 
 // One row of a batched logits buffer: row r starts at r * stride, reads params
 // entry r and writes result entry r. With `argmax`, entry r of that buffer is

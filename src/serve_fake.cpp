@@ -5,40 +5,37 @@
 
 namespace zero::serve {
 namespace {
-constexpr uint32_t end_token = 256, answer_token = 257, fake_vocab = 258;
+constexpr uint32_t end_token = 256, answer_token = 257;
 
 // The reply is a function of the consumed tokens, so any rewind works.
 class EchoModel : public ServeModel {
  public:
-  Result<std::span<const float>> prefill(std::span<const uint32_t> tokens) override {
+  Status configure(const SamplingParams&) override { return {}; }
+  Status feed(std::span<const uint32_t> tokens) override {
     state_.insert(state_.end(), tokens.begin(), tokens.end());
-    return next();
+    return {};
   }
-  Result<std::span<const float>> forward(uint32_t token) override { return prefill({&token, 1}); }
+  Result<int32_t> select(std::span<const uint32_t> tokens) override {
+    ZERO_CHECK(feed(tokens));
+    return int32_t(next());
+  }
   Status rewind(uint32_t position) override {
     if (position > state_.size()) return failure("cannot rewind forward");
     state_.resize(position);
     return {};
   }
-  size_t vocab() const override { return fake_vocab; }
 
  private:
-  std::span<const float> next() {
+  uint32_t next() const {
     // Echo what precedes the last answer marker, back to the previous message.
     const auto marker = std::ranges::find_last(state_, answer_token).begin();
-    uint32_t token = end_token;
-    if (marker != state_.end()) {
-      auto begin = marker;
-      while (begin != state_.begin() && *(begin - 1) != end_token) --begin;
-      const auto done = size_t(state_.end() - marker) - 1;
-      if (done < size_t(marker - begin)) token = *(begin + ptrdiff_t(done));
-    }
-    logits_.assign(fake_vocab, 0.f);
-    logits_[token] = 100.f;
-    return logits_;
+    if (marker == state_.end()) return end_token;
+    auto begin = marker;
+    while (begin != state_.begin() && *(begin - 1) != end_token) --begin;
+    const auto done = size_t(state_.end() - marker) - 1;
+    return done < size_t(marker - begin) ? *(begin + ptrdiff_t(done)) : end_token;
   }
   std::vector<uint32_t> state_;
-  std::vector<float> logits_;
 };
 
 std::vector<int32_t> bytes(std::string_view text) {

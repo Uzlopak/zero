@@ -3,22 +3,23 @@
 #include "status.hpp"
 
 #include <functional>
-#include <random>
 #include <span>
 #include <vector>
 
 namespace zero::serve {
-// One sequence of a loaded model.
+// One sequence of a loaded model. Tokens are selected by the model itself, on
+// the device for real backends.
 class ServeModel {
  public:
   virtual ~ServeModel() = default;
-  // Logits borrow the model until its next call.
-  [[nodiscard]] virtual Result<std::span<const float>> prefill(std::span<const uint32_t>) = 0;
-  [[nodiscard]] virtual Result<std::span<const float>> forward(uint32_t token) = 0;
+  // Sampling for the selections that follow; temperature 0 is greedy.
+  [[nodiscard]] virtual Status configure(const SamplingParams&) = 0;
+  // Consumes prompt tokens that need no selection.
+  [[nodiscard]] virtual Status feed(std::span<const uint32_t>) = 0;
+  // Consumes the tokens and returns the one selected after the last.
+  [[nodiscard]] virtual Result<int32_t> select(std::span<const uint32_t>) = 0;
   // Keeps the first `position` tokens; 0 starts over. May refuse other values.
   [[nodiscard]] virtual Status rewind(uint32_t position) = 0;
-  [[nodiscard]] virtual Result<int32_t> greedy(std::span<const float> logits);
-  virtual size_t vocab() const = 0;
   // Prompt tokens fed between checks that the reply is still wanted.
   virtual size_t prefill_chunk() const { return 256; }
   // Greedy drafting: the most tokens one step can feed beyond its first (0: none).
@@ -49,12 +50,10 @@ class Session {
  private:
   [[nodiscard]] Result<Generation> generate(std::span<const uint32_t>, const SamplingParams&, const TokenSink&,
                                             const std::function<bool()>& wanted);
-  [[nodiscard]] Result<int32_t> select(std::span<const float>, const SamplingParams&, std::mt19937_64&);
   ServeModel& model_;
   const uint32_t context_;
   std::function<bool(int32_t)> is_stop_;
   std::vector<uint32_t> consumed_;  // the tokens the model's state holds
-  std::vector<float> scaled_;
   bool dirty_ = false;
 };
 }

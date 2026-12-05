@@ -1,12 +1,15 @@
 #pragma once
 #include "gguf.hpp"
 #include "model_runner.hpp"
+#include "model_sampler.hpp"
 #include "non_moe_gpu.hpp"
 #include "qwen35_config.hpp"
 #include "weight_repack.hpp"
 #include <deque>
 #include <initializer_list>
 #include <memory>
+#include <optional>
+#include <random>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -22,6 +25,10 @@ struct Qwen35Options {
   // Tokens the draft block proposes per step; 0 disables drafting. Checking
   // are checked in exact FP32, with or without `int8`.
   uint32_t draft=0;
+  // Selects the token after the last row on the GPU; see selected(). `visible`
+  // limits selection to the first token IDs (0: the whole vocabulary).
+  bool select=false;
+  uint32_t visible=0;
 };
 
 // One sequence on Vulkan. The GGUF mapping must outlive the runner.
@@ -41,6 +48,10 @@ class Qwen35Gpu {
   [[nodiscard]] Result<std::span<const float>> probe_draft(uint32_t token);
   uint64_t drafted() const { return drafted_; }
   uint64_t accepted() const { return accepted_; }
+  // Needs options.select. Temperature 0 is greedy; applies from the next call.
+  [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
+  // The token the GPU selected after the last forward() or prefill().
+  [[nodiscard]] Result<int32_t> selected() const;
   // Advances over all tokens in batches; returns the last token's logits.
   [[nodiscard]] Result<std::span<const float>> prefill(std::span<const uint32_t> tokens);
   const Qwen35Config& config() const { return c_; }
@@ -66,6 +77,9 @@ class Qwen35Gpu {
     bool deferred=false, exact=false, every_row=false;
     std::unique_ptr<KernelBatch> commit;  // publishes accepted deferred tokens
     std::unordered_map<uint32_t,const Buffer*> packs;  // by input width
+    const Buffer *ids=nullptr;  // embedding step: a header and the token IDs
+    const Buffer *partials=nullptr, *draw=nullptr, *token=nullptr;
+    std::optional<GpuSampler> sampler;
   };
   Qwen35Gpu(const GgufFile& file, Qwen35Config config, uint32_t positions, Qwen35Options);
   [[nodiscard]] Status initialize();
@@ -79,6 +93,8 @@ class Qwen35Gpu {
   // All projections read the same input and share one packed copy of it.
   [[nodiscard]] Status dense(Graph&, const Buffer& x, std::initializer_list<Projection>);
   [[nodiscard]] Status record(Graph&, uint32_t width);
+  [[nodiscard]] Status record_embedding(Graph&);
+  [[nodiscard]] Status record_selection(Graph&);
   [[nodiscard]] Status record_draft(Graph&, uint32_t width, bool head);
   [[nodiscard]] Status record_commit(Graph&);
   // Runs the draft block at draft_position_ over tokens and their state rows.
@@ -108,6 +124,9 @@ class Qwen35Gpu {
   uint32_t draft_position_=0;
   uint64_t drafted_=0, accepted_=0;
   uint32_t position_=0;
+  double temperature_=0, top_p_=1;
+  std::mt19937_64 rng_;
+  const Graph* selection_=nullptr;  // ran last and selected a token
   bool failed_=false;
   bool profiling_=false;
   ModelProfile profile_;

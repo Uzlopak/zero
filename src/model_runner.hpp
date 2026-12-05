@@ -116,6 +116,10 @@ class ModelRunner {
   [[nodiscard]] Status draft_prefill(std::span<const uint32_t> tokens);
   [[nodiscard]] Result<std::span<const float>> draft_forward(uint32_t token, bool logits = true);
   [[nodiscard]] Result<std::span<const float>> verify(std::span<const uint32_t> tokens);
+  // For a runner created with sampling: changes the draws from the next
+  // submission and restarts their sequence from the seed. A runner recorded
+  // with top-p 1 keeps top-p 1.
+  [[nodiscard]] Status set_sampling(const ModelSampling&);
   [[nodiscard]] Status rewind(uint32_t position);
   [[nodiscard]] Status rewind_draft(uint32_t position);
   // Starts a new sequence on the loaded weights: zeroes every retained KV and

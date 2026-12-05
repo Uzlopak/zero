@@ -4,6 +4,7 @@
 #include "model_cli.hpp"
 #include "model_runner.hpp"
 #include "model_weights.hpp"
+#include "model_sampler.hpp"
 #include "qwen35_gpu.hpp"
 #include "tokenizer.hpp"
 
@@ -23,17 +24,23 @@ class InklingModel : public ServeModel {
  public:
   InklingModel(std::shared_ptr<Files> files, ModelRunner runner)
       : files_(std::move(files)), runner_(std::move(runner)) {}
-  Result<std::span<const float>> prefill(std::span<const uint32_t> tokens) override { return runner_.prefill(tokens); }
-  Result<std::span<const float>> forward(uint32_t token) override { return runner_.forward(token); }
-  Status rewind(uint32_t position) override { return position ? runner_.rewind(position) : runner_.reset(); }
-  Result<int32_t> greedy(std::span<const float> logits) override {
-    // The GPU already selected the argmax over the visible vocabulary.
-    const auto selected = runner_.greedy_tokens(vocab());
-    if (selected.empty()) return ServeModel::greedy(logits.first(std::min(logits.size(), vocab())));
-    if (selected.back() < 0) return failure("the GPU selected no token", ErrorCode::validation);
+  Status configure(const SamplingParams& params) override {
+    const bool greedy = params.temperature < greedy_temperature;
+    return runner_.set_sampling({greedy ? 1.0 : params.temperature, greedy ? kGreedyTopP : params.top_p,
+                                 uint32_t(params.seed)});
+  }
+  Status feed(std::span<const uint32_t> tokens) override {
+    ZERO_CHECK(runner_.prefill(tokens, false));
+    return {};
+  }
+  Result<int32_t> select(std::span<const uint32_t> tokens) override {
+    ZERO_CHECK(runner_.prefill(tokens));
+    // The GPU wrote the selected token; the logits stay unread.
+    const auto selected = runner_.greedy_tokens(files_->tokenizer->size());
+    if (selected.empty() || selected.back() < 0) return failure("the GPU selected no token", ErrorCode::validation);
     return selected.back();
   }
-  size_t vocab() const override { return files_->tokenizer->size(); }
+  Status rewind(uint32_t position) override { return position ? runner_.rewind(position) : runner_.reset(); }
   // Whole prefill batches, so splitting the prompt records no other graphs.
   size_t prefill_chunk() const override {
     const size_t batch = std::max(1u, runner_.prefill_batch());
@@ -48,12 +55,19 @@ class Qwen35Model : public ServeModel {
  public:
   Qwen35Model(std::shared_ptr<Files> files, std::unique_ptr<Qwen35Gpu> gpu, uint32_t draft)
       : files_(std::move(files)), gpu_(std::move(gpu)), draft_(draft) {}
-  Result<std::span<const float>> prefill(std::span<const uint32_t> tokens) override {
-    ZERO_ASSIGN(logits, gpu_->prefill(tokens));
-    position_ += uint32_t(tokens.size());
-    return logits;
+  Status configure(const SamplingParams& params) override {
+    const bool greedy = params.temperature < greedy_temperature;
+    return gpu_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed);
   }
-  Result<std::span<const float>> forward(uint32_t token) override { return prefill({&token, 1}); }
+  Status feed(std::span<const uint32_t> tokens) override {
+    ZERO_CHECK(gpu_->prefill(tokens));
+    position_ += uint32_t(tokens.size());
+    return {};
+  }
+  Result<int32_t> select(std::span<const uint32_t> tokens) override {
+    ZERO_CHECK(feed(tokens));
+    return gpu_->selected();
+  }
   // The recurrent state cannot step back: only keeping everything or nothing works.
   Status rewind(uint32_t position) override {
     if (!position) gpu_->reset();
@@ -67,7 +81,6 @@ class Qwen35Model : public ServeModel {
     position_ += uint32_t(selected.size());
     return selected;
   }
-  size_t vocab() const override { return std::min<size_t>(files_->tokenizer->size(), gpu_->config().vocab); }
  private:
   std::shared_ptr<Files> files_;
   std::unique_ptr<Qwen35Gpu> gpu_;
@@ -90,7 +103,8 @@ Result<ServeEngine> load_inkling(const BackendOptions& options, std::shared_ptr<
   engine.context = options.context ? options.context : std::min(config.window, config.context);
   if (engine.context > config.context) return failure("requested context exceeds the model context");
   ZERO_ASSIGN(runner, ModelRunner::create(files->file, engine.context, ModelRunner::Speculation::disabled,
-      INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, uint32_t(tokenizer.size()), true));
+      INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, uint32_t(tokenizer.size()), true,
+      ModelSampling{1.0, 0.9, 0}));  // GPU sampling; each request sets its own values
   runner.allow_prefill_fallback(true);
   engine.model = std::make_unique<InklingModel>(files, std::move(runner));
   engine.fill_empty_assistant = false;
@@ -123,6 +137,8 @@ Result<ServeEngine> load_qwen35(const BackendOptions& options, std::shared_ptr<F
   Qwen35Options gpu_options;
   gpu_options.int8 = options.int8;
   gpu_options.draft = options.draft ? 3u : 0u;
+  gpu_options.select = true;
+  gpu_options.visible = uint32_t(std::min<size_t>(tokenizer.size(), UINT32_MAX));
   ZERO_ASSIGN(gpu, Qwen35Gpu::create(files->file, engine.context, gpu_options));
   engine.model = std::make_unique<Qwen35Model>(files, std::move(gpu), gpu_options.draft);
   common(engine, files);

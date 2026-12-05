@@ -108,6 +108,7 @@ struct ModelRunner::Impl {
   };
   Buffer step, route_error, target_ids, draft_ids, sample_buffer;
   std::optional<ModelSampling> sampling;
+  bool full_distribution=false;  // recorded without the nucleus search
   std::mt19937_64 sample_rng;
   const MtpModel* speculator = nullptr;  // borrowed during initialization only
   uint32_t mtp_drafts = 0;
@@ -575,10 +576,10 @@ Status ModelRunner::Impl::record(Graph& graph) {
   // The draw overwrites the token bank, which the next embedding may reuse.
   if (graph.sampler)
     ZERO_CHECK(graph.sampler->record(batch,*graph.logits,sample_buffer,token_bank,
-        {0,0,nullptr,sampling->top_p==1}));
+        {0,0,nullptr,full_distribution}));
   for (uint32_t row = 0; row < graph.row_samplers.size(); ++row)
     ZERO_CHECK(graph.row_samplers[row].record(batch,*graph.logits,sample_buffer,graph.sampled,
-                                              {row,logit_stride,&token_bank,sampling->top_p==1}));
+                                              {row,logit_stride,&token_bank,full_distribution}));
   // Activations die with the submission; only the logits are read by the host.
   // Diagnostic captures preserve one normalized FFN row through arena aliasing;
   // this adds no dispatch, and its readback stays outside performance acceptance.
@@ -750,6 +751,7 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
     impl=std::make_unique<Impl>(std::move(context),std::move(config),std::move(weights),
                                max_positions,greedy_vocab,expert_prefill);
     impl->sampling=sampling;
+    impl->full_distribution=sampling && sampling->top_p==1;
     impl->speculator=speculator;
     impl->mtp_drafts=mtp_drafts;
     impl->prefill_width=prefill_width;
@@ -900,6 +902,17 @@ Result<std::span<const float>> ModelRunner::forward(uint32_t token, bool logits)
   impl_->target_rewind_floor.reset();
   return impl_->advance(*impl_->decode,ids,logits);
 }
+Status ModelRunner::set_sampling(const ModelSampling& settings) {
+  ZERO_CHECK(ready());
+  ZERO_CHECK(impl_->healthy());
+  if (!impl_->sampling) return failure("the runner was created without sampling");
+  const auto checked=sample_params(settings.temperature,settings.top_p,0.0);
+  if (!checked) return std::unexpected(checked.error());
+  if (impl_->full_distribution && settings.top_p!=1) return failure("the runner was recorded for top-p 1");
+  impl_->sampling=settings;
+  impl_->sample_rng.seed(settings.seed);
+  return {};
+}
 Result<std::span<const float>> ModelRunner::prefill(std::span<const uint32_t> tokens, bool logits) {
   ZERO_CHECK(ready());
   if (!fallback_enabled_ || !recreate_) return impl_->prefill(tokens,logits);
@@ -909,6 +922,7 @@ Result<std::span<const float>> ModelRunner::prefill(std::span<const uint32_t> to
   const std::vector<uint32_t> requested(tokens.begin(),tokens.end());
   const auto target=impl_->target_history,draft=impl_->draft_history;
   const auto rng=impl_->sample_rng;
+  const auto settings=impl_->sampling;
   const auto callback=impl_->submit_callback;
   const bool profiling=impl_->profile_enabled;
   auto result=impl_->prefill(requested,logits);
@@ -942,6 +956,7 @@ Result<std::span<const float>> ModelRunner::prefill(std::span<const uint32_t> to
       auto prefix=impl_->prefill(target,false);
       if (!prefix) replay=std::unexpected(prefix.error());
     }
+    impl_->sampling=settings;
     impl_->sample_rng=rng;
     impl_->profile_enabled=profiling;
     if (!replay) result=std::unexpected(replay.error());

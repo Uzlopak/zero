@@ -35,6 +35,15 @@ Oslo
 </tool_call>
 ```
 
+## What runs where
+
+Model work runs on the GPU: the token embedding, every layer, and token selection (greedy, or
+temperature and top-p). The host handles HTTP, the chat template, text and token conversion,
+reply parsing, stop strings and the random number behind each draw.
+
+Exception: Qwen3.5 `--draft` still prepares draft inputs and compares draft tokens on the CPU,
+also while processing prompts.
+
 ## Behaviour
 
 - One reply is generated at a time; other requests wait.

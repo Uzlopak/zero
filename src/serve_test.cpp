@@ -142,31 +142,34 @@ void stop_strings() {
   test_require(released == "aE" && !open.stopped(), "partial match is released");
 }
 
-// Logits one-hot on the next token of a script; records what it consumed.
+// A scripted model: selects the next script token and records what it consumed.
 struct ScriptModel : ServeModel {
   std::vector<uint32_t> script, state;
-  std::vector<float> logits = std::vector<float>(16, 0.f);
+  SamplingParams configured;
   uint32_t fed = 0, resets = 0;
   size_t next = 0;
   bool refuse_rewind = false, fail = false;
   size_t chunk = 1024;
   size_t prefill_chunk() const override { return chunk; }
-  Result<std::span<const float>> prefill(std::span<const uint32_t> tokens) override {
+  bool prompting = true;  // until the first selection of a request
+  Status configure(const SamplingParams& params) override {
+    configured = params;
+    prompting = true;
+    next = 0;
+    return {};
+  }
+  Status feed(std::span<const uint32_t> tokens) override {
     if (fail) return failure("device lost", ErrorCode::vulkan);
     state.insert(state.end(), tokens.begin(), tokens.end());
     fed += uint32_t(tokens.size());
-    next = 0;
-    return emit();
+    return {};
   }
-  Result<std::span<const float>> forward(uint32_t token) override {
-    state.push_back(token);
-    return emit();
-  }
-  std::span<const float> emit() {
-    std::ranges::fill(logits, 0.f);
-    logits[next < script.size() ? script[next] : 0] = 100.f;
-    ++next;
-    return logits;
+  Result<int32_t> select(std::span<const uint32_t> tokens) override {
+    if (prompting) fed += uint32_t(tokens.size());
+    prompting = false;
+    if (fail) return failure("device lost", ErrorCode::vulkan);
+    state.insert(state.end(), tokens.begin(), tokens.end());
+    return int32_t(next < script.size() ? script[next++] : 0);
   }
   Status rewind(uint32_t position) override {
     if (refuse_rewind && position) return failure("cannot rewind");
@@ -174,7 +177,6 @@ struct ScriptModel : ServeModel {
     state.resize(position);
     return {};
   }
-  size_t vocab() const override { return logits.size(); }
 };
 
 void sessions() {
@@ -204,7 +206,7 @@ void sessions() {
   params.temperature = 1;
   out.clear();
   done = test_value(session.run(first, params, collect));
-  test_require(out == std::vector<int32_t>{5, 6}, "sampling a one-hot distribution");
+  test_require(out == std::vector<int32_t>{5, 6} && model.configured.temperature == 1, "the model gets the request's sampling");
   test_require(!session.run(std::vector<uint32_t>(32, 1), params, collect), "prompt fills the context");
   model.fail = true;
   const std::vector<uint32_t> fresh{4};

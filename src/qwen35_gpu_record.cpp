@@ -2,6 +2,8 @@
 #include "qwen35_gpu.hpp"
 #include "specialization_ids.hpp"
 
+#include <algorithm>
+
 namespace zero {
 Status Qwen35Gpu::dense(Graph& g, const Buffer& x, std::initializer_list<Projection> projections) {
   const uint32_t m=g.width, q8=uint32_t(GgufType::Q8_0);
@@ -137,7 +139,7 @@ Status Qwen35Gpu::record_feed_forward(Graph& g, const std::string& p, const Buff
 
 Status Qwen35Gpu::record(Graph& g, uint32_t width) {
   g.width=width;
-  ZERO_ASSIGN(batch,KernelBatch::create(*ctx_,48*c_.blocks+8));
+  ZERO_ASSIGN(batch,KernelBatch::create(*ctx_,48*c_.blocks+32));
   g.batch=std::make_unique<KernelBatch>(std::move(batch));
   ZERO_ASSIGN(step,zeros(4)); g.step=step;
   ZERO_ASSIGN(stream,zeros(size_t(width)*c_.hidden)); g.stream=stream;
@@ -151,6 +153,7 @@ Status Qwen35Gpu::record(Graph& g, uint32_t width) {
     g.commit=std::make_unique<KernelBatch>(std::move(commit));
     ZERO_ASSIGN(count,zeros(4)); g.commit_step=count;
   }
+  ZERO_CHECK(record_embedding(g));
   // Each norm adds the previous sublayer's output into the residual stream.
   const Buffer* delta=nullptr;
   for (uint32_t i=0;i<c_.blocks;++i) {
@@ -185,9 +188,38 @@ Status Qwen35Gpu::record(Graph& g, uint32_t width) {
     ZERO_CHECK(lm_head(*x));
     g.hidden=x;
   }
+  if (options_.select && !g.deferred) ZERO_CHECK(record_selection(g));
   ZERO_CHECK(repack_->flush());
   if (g.commit) ZERO_CHECK(g.commit->prepare(0,true));
   return g.batch->prepare(0,true);
+}
+
+// The token embedding, dequantized on the GPU into the residual stream.
+Status Qwen35Gpu::record_embedding(Graph& g) {
+  ZERO_ASSIGN(table,matrix("token_embd.weight",c_.hidden,c_.vocab));
+  // A four-word header, then the row IDs in groups of four.
+  ZERO_ASSIGN(ids,zeros(4+(g.width+3)/4*4)); g.ids=ids;
+  ZERO_ASSIGN(unused,zeros(4));
+  // Format 1 of embedding_norm writes the raw rows.
+  return g.batch->add("token embedding","embedding_norm",{g.width,table.k,table.n,1,1},{g.width,1,1},
+      {{0,*ids},{1,*table.payload},{2,*table.scales},{3,*g.stream,true},{4,*unused},{5,*unused},{11,*unused}});
+}
+
+// Greedy partials and merge, then the temperature/top-p sampler over row 0.
+Status Qwen35Gpu::record_selection(Graph& g) {
+  const uint32_t visible=options_.visible?std::min(options_.visible,c_.vocab):c_.vocab;
+  const uint32_t tiles=(visible+INKLING_GREEDY_CHUNK-1)/INKLING_GREEDY_CHUNK;
+  ZERO_ASSIGN(partials,zeros(size_t(tiles)*2)); g.partials=partials;
+  ZERO_ASSIGN(draw,zeros(sizeof(SampleParams)/4)); g.draw=draw;
+  ZERO_ASSIGN(token,zeros(1)); g.token=token;
+  ZERO_ASSIGN(one,zeros(4));
+  ZERO_ASSIGN(sampler,GpuSampler::create(*ctx_,visible));
+  g.sampler.emplace(std::move(sampler));
+  ZERO_CHECK(g.batch->add("argmax partials","inkling_greedy",{1,c_.vocab,visible,1,0},{tiles,1,1},
+      {{0,*g.logits},{1,*partials,true},{10,*one}}));
+  ZERO_CHECK(g.batch->add("argmax merge","inkling_greedy",{1,c_.vocab,visible,1,1},{1,1,1},
+      {{1,*partials},{2,g.sampler->argmax(),true},{10,*one}}));
+  return g.sampler->record(*g.batch,*g.logits,*draw,*token);
 }
 
 // The block after the trunk predicts the next token from a token and the
