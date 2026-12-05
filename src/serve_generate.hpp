@@ -22,9 +22,9 @@ class ServeModel {
   [[nodiscard]] virtual Status rewind(uint32_t position) = 0;
   // Prompt tokens fed between checks that the reply is still wanted.
   virtual size_t prefill_chunk() const { return 256; }
-  // Greedy drafting: the most tokens one step can feed beyond its first (0: none).
+  // Drafting: the most tokens one step can feed beyond its first (0: none).
   virtual uint32_t draft_width() const { return 0; }
-  // Feeds `pending` and returns the following greedy tokens; every input it
+  // Feeds `pending` and returns the following tokens, selected as configured; every input it
   // consumed is `pending` and all but the last returned token.
   [[nodiscard]] virtual Result<std::vector<uint32_t>> draft(uint32_t pending);
 };

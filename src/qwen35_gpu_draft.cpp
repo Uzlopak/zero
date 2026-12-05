@@ -21,13 +21,9 @@ Result<std::vector<uint32_t>> Qwen35Gpu::speculate(uint32_t pending) {
   if (!options_.draft) return failure("Qwen3.5: drafting is disabled");
   if (!position_) return failure("Qwen3.5: speculate follows a prefill");
   if (pending>=c_.vocab || position_>=positions_) return failure("Qwen3.5: token or position out of range");
-  // Near the context end there is no room to check drafts: take one greedy step.
+  // Near the context end there is no room to check drafts: take one plain step.
   if (positions_-position_-1<options_.draft) {
-    const double temperature=temperature_;
-    temperature_=0;
-    const auto stepped=forward(pending);
-    temperature_=temperature;
-    if (!stepped) return std::unexpected(stepped.error());
+    ZERO_CHECK(forward(pending));
     ZERO_ASSIGN(token,selected());
     return std::vector<uint32_t>{uint32_t(token)};
   }
@@ -36,6 +32,12 @@ Result<std::vector<uint32_t>> Qwen35Gpu::speculate(uint32_t pending) {
   ids[1]=limit+1; ids[4]=pending;
   *verify_.step->data<Qwen35Step>()={start,limit+1,c_.epsilon,c_.rope_base};
   for (uint32_t i=0;i<limit;++i) *chain_[i].step->data<Qwen35Step>()={start+i,1,c_.epsilon,c_.rope_base};
+  const bool greedy=temperature_==0;
+  for (uint32_t row=0;row<=limit;++row) {
+    const double uniform=double(rng_()>>11)*0x1.0p-53;
+    ZERO_ASSIGN(draw,sample_params(greedy?1.0:temperature_,greedy?kGreedyTopP:top_p_,uniform));
+    check_draws_->data<SampleParams>()[row]=draw;
+  }
   selection_=nullptr;
   ZERO_CHECK(submit(verify_,limit+1,start));
   // The accepted drafts, then the check's own token after the last of them.

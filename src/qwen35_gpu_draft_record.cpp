@@ -79,7 +79,7 @@ Status Qwen35Gpu::record_drafting() {
   // decision, the commit and the draft block's redo over accepted tokens.
   const uint32_t limit=options_.draft, width=(limit+4)/4*4, redo_width=(limit+3)/4*4;
   verify_.deferred=verify_.every_row=verify_.exact=true;
-  ZERO_CHECK(open(verify_,width,48*c_.blocks+2*c_.blocks+(limit+1)*32+32));
+  ZERO_CHECK(open(verify_,width,48*c_.blocks+2*c_.blocks+(limit+1)*64+32));
   // The check's ID list is also where proposals are written and read back.
   ZERO_ASSIGN(ids,zeros(4+(width+3)/4*4)); verify_.ids=ids;
   ZERO_ASSIGN(proposal,zeros(1));
@@ -104,7 +104,16 @@ Status Qwen35Gpu::record_drafting() {
   ZERO_CHECK(record(verify_,width));
   ZERO_ASSIGN(checked,zeros(width)); checked_=checked;
   ZERO_ASSIGN(check_partials,zeros(size_t(width)*tiles*2));
-  ZERO_CHECK(append_argmax(verify_,*verify_.logits,width,*check_partials,*checked));
+  // Every checked row is selected with its own draw, as a plain step would.
+  ZERO_ASSIGN(best,zeros(width));
+  ZERO_CHECK(append_argmax(verify_,*verify_.logits,width,*check_partials,*best));
+  ZERO_ASSIGN(draws,zeros(size_t(limit+1)*sizeof(SampleParams)/4)); check_draws_=draws;
+  check_samplers_.reserve(limit+1);
+  for (uint32_t row=0;row<=limit;++row) {
+    ZERO_ASSIGN(sampler,GpuSampler::create(*ctx_,visible));
+    check_samplers_.push_back(std::move(sampler));
+    ZERO_CHECK(check_samplers_.back().record(*verify_.batch,*verify_.logits,*draws,*checked,{row,c_.vocab,best}));
+  }
   ZERO_ASSIGN(commit_step,zeros(4)); commit_step_=commit_step;
   ZERO_ASSIGN(redo_step,zeros(4)); redo_step_=redo_step;
   ZERO_CHECK(verify_.batch->add("draft decide","qwen35_draft",{width,c_.hidden,c_.vocab,1,3},{1,1,1},

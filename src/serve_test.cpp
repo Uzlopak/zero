@@ -150,6 +150,16 @@ struct ScriptModel : ServeModel {
   size_t next = 0;
   bool refuse_rewind = false, fail = false;
   size_t chunk = 1024;
+  uint32_t width = 0, drafts = 0;  // width 0: no drafting
+  uint32_t draft_width() const override { return width; }
+  Result<std::vector<uint32_t>> draft(uint32_t pending) override {
+    ++drafts;
+    state.push_back(pending);
+    std::vector<uint32_t> out;
+    while (out.size() <= width && next < script.size()) out.push_back(uint32_t(script[next++]));
+    state.insert(state.end(), out.begin(), out.end() - 1);
+    return out;
+  }
   size_t prefill_chunk() const override { return chunk; }
   bool prompting = true;  // until the first selection of a request
   Status configure(const SamplingParams& params) override {
@@ -215,6 +225,23 @@ void sessions() {
   const auto resets = model.resets;
   done = test_value(session.run(second, params, collect));
   test_require(!done.cached_tokens && model.resets > resets, "an error discards the history");
+}
+
+// Drafting does not depend on the sampling settings: the model selects every
+// token it returns with them.
+void sampled_drafting() {
+  for (const double temperature : {0.0, 0.7}) {
+    ScriptModel model;
+    model.script = {5, 6, 7, 8, 0};
+    model.width = 3;
+    Session session(model, 32, [](int32_t t) { return t == 0; });
+    std::vector<int32_t> out;
+    const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+    SamplingParams params;
+    params.temperature = temperature;
+    test_value(session.run(std::vector<uint32_t>{1, 2}, params, collect));
+    test_require(model.drafts == 1 && out == std::vector<int32_t>{5, 6, 7, 8}, "drafting at every temperature");
+  }
 }
 
 // Chat templates written for Python Jinja call string methods.
@@ -337,6 +364,7 @@ int main() {
   channel_replies();
   stop_strings();
   sessions();
+  sampled_drafting();
   interrupted_sessions();
   api();
   template_string_methods();

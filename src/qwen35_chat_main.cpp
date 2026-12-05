@@ -23,21 +23,29 @@ size_t incomplete(std::string_view s) {
 
 Status run(int argc, char** argv) {
   Qwen35Options options;
+  double temperature=0;  // 0: greedy; sampling uses top-p 0.9
+  uint64_t seed=0;
   for (;argc>1 && std::string_view(argv[1]).starts_with("--");++argv,--argc) {
     const std::string_view flag=argv[1];
     if (flag=="--exact") options.int8=false;
     else if (flag=="--draft") options.draft=3;
+    else if ((flag=="--temp" || flag=="--seed") && argc>2) {
+      if (flag=="--temp") { ZERO_ASSIGN(value,parse_number<double>(argv[2],"--temp")); temperature=value; }
+      else { ZERO_ASSIGN(value,parse_number<uint64_t>(argv[2],"--seed")); seed=value; }
+      ++argv; --argc;
+    }
     else return failure("unknown option: "+std::string(flag));
   }
-  if (argc<3 || argc>4) return failure("usage: qwen35_chat [--exact] [--draft] MODEL PROMPT [MAX_TOKENS]");
+  if (argc<3 || argc>4) return failure("usage: qwen35_chat [--exact] [--draft] [--temp T] [--seed N] MODEL PROMPT [MAX_TOKENS]");
   uint32_t limit=128;
   if (argc==4) { ZERO_ASSIGN(parsed,parse_number<uint32_t>(argv[3],"token limit")); limit=parsed; }
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(ids,qwen35_prompt(tokenizer,argv[2]));
   if (limit>UINT32_MAX-ids.size()) return failure("token limit too large");
-  options.select=true;  // greedy tokens come from the GPU
+  options.select=true;  // tokens are selected on the GPU
   ZERO_ASSIGN(model,Qwen35Gpu::create(file,uint32_t(ids.size())+limit,options));
+  ZERO_CHECK(model->set_sampling(temperature,0.9,seed));
   const auto stop=tokenizer.special_id("<|im_end|>");
   const auto started=std::chrono::steady_clock::now();
   ZERO_CHECK(model->prefill(ids));

@@ -45,7 +45,6 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     }
     consumed_.insert(consumed_.end(), part.begin(), part.end());
   }
-  const bool greedy = params.temperature < greedy_temperature;
   std::vector<uint32_t> drafted;
   size_t next = 0;
   while (!is_stop_(token)) {
@@ -60,7 +59,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       next = 0;
       const auto width = model_.draft_width();
       consumed_.push_back(uint32_t(token));
-      if (greedy && width && context_ - consumed_.size() > width) {
+      if (width && context_ - consumed_.size() > width) {
         ZERO_ASSIGN(selected, model_.draft(uint32_t(token)));
         if (selected.empty()) return failure("a draft step selected no token", ErrorCode::internal);
         consumed_.insert(consumed_.end(), selected.begin(), selected.end() - 1);

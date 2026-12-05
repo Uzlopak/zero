@@ -43,7 +43,9 @@ temperature and top-p). The host handles HTTP, the chat template, text and token
 reply parsing, stop strings and the random number behind each draw.
 
 With Qwen3.5 `--draft`, proposing, checking, accepting and committing run in one GPU submission;
-the host reads the resulting tokens.
+the host reads the resulting tokens. It applies at every temperature: each checked position is
+selected as a plain step would select it, and the step stops at the first that differs from the
+guess. It pays off when many guesses are right, and can be slower than plain decoding otherwise.
 
 ## Behaviour
 

@@ -41,9 +41,11 @@ class Qwen35Gpu {
   // Logits borrow mapped output until the next call. A failed execution faults
   // the runner because recurrent state may be partially updated.
   [[nodiscard]] Result<std::span<const float>> forward(uint32_t token);
-  // Needs options.draft and a preceding prefill. `pending` is the greedy token
-  // for the current position. Returns the next greedy tokens after it (at least
-  // one); the last is the new pending token.
+  // Needs options.draft and a preceding prefill. `pending` is the selected token
+  // for the current position. Returns the next tokens after it, selected with the
+  // current sampling (at least one); the last is the new pending token. Drafts
+  // are greedy; the check selects each position as a plain step would and stops
+  // at the first that differs.
   [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending);
   // Diagnostic: draft logits for `token` at the next position, after a prefill.
   // Leaves that draft cache row holding this probe; reset() before reuse.
@@ -134,6 +136,8 @@ class Qwen35Gpu {
   Graph verify_, redo_;
   std::vector<Graph> chain_;
   const Buffer *commit_step_=nullptr, *redo_step_=nullptr, *checked_=nullptr;
+  const Buffer* check_draws_=nullptr;      // SampleParams per checked row
+  std::vector<GpuSampler> check_samplers_;  // one per checked row
   uint64_t drafted_=0, accepted_=0;
   uint32_t position_=0;
   double temperature_=0, top_p_=1;
