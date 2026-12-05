@@ -45,6 +45,8 @@ void test_options() {
   check(test_value(parse({"--chat", "--gguf", "m", "--ngram-draft"})).ngram, "opt-in n-gram chat");
   const auto drafted = test_value(parse({"--chat", "--gguf", "m", "--mtp", "w", "--mtp-drafts", "3"}));
   check(drafted.mtp == "w" && drafted.mtp_drafts == 3, "speculator draft count");
+  check(test_value(parse({"--chat","--gguf","m","--mtp","w","--spec-draft-n-max","3"})).mtp_drafts==3,
+      "llama.cpp draft count name");
   const auto compact = test_value(parse({"--chat", "--gguf", "m", "--mtp", "w",
       "--mtp-drafts", "3", "--mtp-verify-width", "4"}));
   check(compact.mtp_verify_width==4, "compact MTP verifier selection");

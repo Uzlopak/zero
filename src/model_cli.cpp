@@ -235,7 +235,8 @@ Result<Options> parse_options(int argc, char** argv) {
                   flag == "--max-tokens" ? &limit : flag == "--top-p" ? &p :
                   flag == "--seed" ? &seed : flag == "--draft-tokens" ? &draft :
                   flag == "--mtp-verify-width" ? &verify_width :
-                  flag == "--mtp-drafts" ? &mtp_drafts : flag == "--prefill-batch" ? &prefill : nullptr;
+                  flag == "--mtp-drafts" || flag == "--spec-draft-n-max" ? &mtp_drafts :
+                  flag == "--prefill-batch" ? &prefill : nullptr;
     if (!value) return failure("unknown option " + std::string(flag));
     if (value->has_value() || i == argc - 1)
       return failure("duplicate option or missing value for " + std::string(flag));

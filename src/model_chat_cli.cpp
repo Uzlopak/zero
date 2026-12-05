@@ -50,7 +50,7 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
                   flag == "--chat-request" ? &request : flag == "--jinja-dir" ? &jinja_dir :
                   flag == "--temp" ? &temperature : flag == "--top-p" ? &top_p :
                   flag == "--seed" ? &seed : flag == "--max-tokens" ? &limit :
-                  flag == "--mtp" ? &speculator : flag == "--mtp-drafts" ? &drafts :
+                  flag == "--mtp" ? &speculator : flag == "--mtp-drafts" || flag == "--spec-draft-n-max" ? &drafts :
                   flag == "--mtp-verify-width" ? &verify_width :
                   flag == "--prefill-batch" ? &prefill : nullptr;
     if (!value) return failure("unknown chat option " + std::string(flag));

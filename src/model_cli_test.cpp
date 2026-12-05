@@ -406,6 +406,9 @@ void test_speculator_options() {
   auto short_draft = base;
   short_draft.insert(short_draft.end(), {"--mtp", "/zero-absent.safetensors", "--mtp-drafts", "3"});
   test_require(run(short_draft) == 1, "--mtp-drafts rejected");
+  auto llama_name = base;
+  llama_name.insert(llama_name.end(), {"--mtp", "/zero-absent.safetensors", "--spec-draft-n-max", "3"});
+  test_require(run(llama_name) == 1, "--spec-draft-n-max rejected");
   short_draft.insert(short_draft.end(), {"--mtp-verify-width", "4"});
   test_require(run(short_draft) == 1, "four-row MTP verification rejected");
 }

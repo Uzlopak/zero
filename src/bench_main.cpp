@@ -1,5 +1,6 @@
 #include "moe_dispatch_status.hpp"
 #include "model_chat.hpp"
+#include "qwen35_cli.hpp"
 #include "mtp_bench.hpp"
 #include "model_hotspots.hpp"
 #include "model_cli.hpp"
@@ -132,7 +133,8 @@ Result<int> run_impl(int argc, char** argv) {
       "--draft-tokens", "--mtp", "--mtp-drafts", "--prefill-batch", "--prompt", "--prompt-file", "--steps",
       "--rounds", "--layer", "--batch", "--grid-workgroups", "--dump-mermaid", "--mermaid-profile",
       "--mermaid-samples", "--mermaid-warmup", "--mermaid-hot-blocks", "--mermaid-fusion-grf-limit",
-      "--mermaid-hot-pct", "--mermaid-warm-pct", "--mermaid-block-hot-pct", "--mermaid-block-warm-pct"
+      "--mermaid-hot-pct", "--mermaid-warm-pct", "--mermaid-block-hot-pct", "--mermaid-block-warm-pct",
+      "--context", "--spec-draft-n-max", "--spec-draft-n-min", "--spec-draft-p-min"
     };
     auto selected = std::end(modes);
     for (int i = 1; i < argc; ++i) {
@@ -144,6 +146,8 @@ Result<int> run_impl(int argc, char** argv) {
       if (*selected == "--dump-mermaid") return zero::run_model_graph_cli(argc, argv);
       if (*selected == "--profile-hotspots") return zero::run_model_hotspots_cli(argc, argv);
       if (*selected == "--bench-mtp") return zero::run_mtp_bench_cli(argc, argv);
+      if ((*selected == "--chat" || *selected == "--prompt") && zero::is_qwen35_command(argc, argv))
+        return zero::run_qwen35_cli(argc, argv);
       if (*selected == "--chat") return zero::run_model_chat_cli(argc, argv);
       return zero::run_model_cli(argc, argv);
     }

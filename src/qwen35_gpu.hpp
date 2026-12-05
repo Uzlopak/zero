@@ -59,6 +59,8 @@ class Qwen35Gpu {
   [[nodiscard]] Result<std::span<const float>> probe_draft(uint32_t token);
   uint64_t drafted() const { return drafted_; }
   uint64_t accepted() const { return accepted_; }
+  // Tokens the sequence holds.
+  uint32_t position() const { return position_; }
   // Needs options.select. Temperature 0 is greedy; applies from the next call.
   [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
   // The token the GPU selected after the last forward() or prefill().
