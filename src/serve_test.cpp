@@ -1,0 +1,311 @@
+// CPU-only tests of the server: no device is opened.
+#include "gguf.hpp"
+#include "inkling_chat_test_fixture.hpp"
+#include "serve_api.hpp"
+#include "serve_fake.hpp"
+#include "serve_json.hpp"
+#include "test_support.hpp"
+#include "tokenizer.hpp"
+
+#include <simdjson.h>
+
+namespace {
+using namespace zero;
+using namespace zero::serve;
+
+struct Recorder : Responder {
+  int status = 0;
+  std::string body;
+  std::vector<std::string> events;
+  size_t alive_events = SIZE_MAX;
+  bool ended = false;
+  bool send(int code, std::string_view, std::string_view text) override { status = code; body = text; return true; }
+  bool begin_stream() override { status = 200; return true; }
+  bool event(std::string_view data) override {
+    if (events.size() >= alive_events) return false;
+    events.emplace_back(data);
+    return true;
+  }
+  void end_stream() override { ended = true; }
+};
+
+bool has(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
+
+void json_strings() {
+  test_require(json_quote("a\"\\\n\x01") == "\"a\\\"\\\\\\n\\u0001\"", "json escapes");
+  test_require(json_quote("\xc3\xa9") == "\"\xc3\xa9\"", "json keeps UTF-8");
+  test_require(json_quote("\xff" "a\xc3") == "\"\xef\xbf\xbd" "a\xef\xbf\xbd\"", "json replaces invalid bytes");
+  test_require(utf8_complete("ab\xe2\x82") == 2 && utf8_complete("ab\xe2\x82\xac") == 5, "utf8 prefix");
+}
+
+void requests() {
+  const RequestDefaults defaults;
+  const auto parsed = test_value(parse_chat_request(R"({"model":"m","messages":[
+      {"role":"developer","content":"be brief"},{"role":"user","content":"hi"},
+      {"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function",
+        "function":{"name":"f","arguments":"{\"n\": 1}"}}]},
+      {"role":"tool","tool_call_id":"c1","content":"ok"}],
+    "tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object",
+      "properties":{"n":{"type":"integer"}}}}}],
+    "temperature":0,"top_p":0.5,"max_completion_tokens":7,"stop":"END","stream":true,
+    "stream_options":{"include_usage":true},"seed":9,"reasoning_effort":"low"})", defaults));
+  test_require(parsed.sampling.temperature == 0 && parsed.sampling.top_p == 0.5 &&
+      parsed.sampling.max_tokens == 7 && parsed.seed == 9u, "sampling fields");
+  test_require(parsed.stream && parsed.include_usage && parsed.thinking && parsed.stop == std::vector<std::string>{"END"},
+      "stream, thinking and stop");
+  test_require(parsed.schemas.at("f").at("n") == "integer", "tool schema");
+  const auto& json = parsed.template_json;
+  test_require(has(json, R"("role":"system")") && !has(json, "developer"), "developer becomes system");
+  test_require(has(json, R"("arguments":{"n":1})"), "tool arguments become an object");
+  test_require(has(json, R"("content":"")"), "empty assistant content");
+  test_require(has(json, R"("add_generation_prompt":true)") && has(json, R"("enable_thinking":true)"), "template flags");
+
+  const auto without = test_value(parse_chat_request(
+      R"({"messages":[{"role":"user","content":"x"}],"tool_choice":"none","tools":[{"function":{"name":"f"}}]})", defaults));
+  test_require(!has(without.template_json, "\"tools\""), "tool_choice none drops the tools");
+  for (const char* bad : {"", "[]", "{}", R"({"messages":[]})", R"({"messages":[{"role":"user","content":"x"}],"n":2})",
+       R"({"messages":[{"role":"user","content":"x"}],"temperature":3})",
+       R"({"messages":[{"role":"user","content":"x"}],"top_p":0})",
+       R"({"messages":[{"role":"user","content":"x"}],"max_tokens":0})",
+       R"({"messages":[{"role":"user","content":"x"}],"tool_choice":"required"})",
+       R"({"messages":[{"role":"user","content":"x"}],"response_format":{"type":"json_object"}})",
+       R"({"messages":[{"role":"user","content":"x"}],"logprobs":true})",
+       R"({"messages":[{"role":"user","content":"x"}],"presence_penalty":1})"})
+    test_require(!parse_chat_request(bad, defaults), std::string("rejects ") + bad);
+  test_require(test_value(parse_completion_request(R"({"prompt":"abc"})", defaults)).prompt == "abc", "completion prompt");
+  test_require(!parse_completion_request(R"({"prompt":[1]})", defaults), "token prompts are unsupported");
+}
+
+// Feeds a reply byte by byte, as the fake engine does.
+ReplyDelta parse_bytes(ReplyParser& parser, std::string_view text) {
+  ReplyDelta all;
+  const auto add = [&](const ReplyDelta& d) {
+    test_require(utf8_complete(d.content) == d.content.size(), "deltas end on UTF-8 boundaries");
+    all.content += d.content;
+    all.reasoning += d.reasoning;
+    all.calls.insert(all.calls.end(), d.calls.begin(), d.calls.end());
+  };
+  for (const char c : text) add(test_value(parser.push(static_cast<unsigned char>(c), std::string_view(&c, 1))));
+  add(test_value(parser.finish()));
+  return all;
+}
+
+void tagged_replies() {
+  auto thinking = tagged_parser({}, true);
+  auto reply = parse_bytes(*thinking, "plan\n</think>\n\nH\xc3\xa9 <b> <thin");
+  test_require(reply.reasoning == "plan" && reply.content == "H\xc3\xa9 <b> <thin", "reasoning then content");
+  const ToolSchemas schemas{{"f", {{"n", "integer"}, {"s", "string"}}}};
+  auto tools = tagged_parser(schemas, false);
+  reply = parse_bytes(*tools, "Ok.\n\n<tool_call>\n<function=f>\n<parameter=n>\n5\n</parameter>\n"
+      "<parameter=s>\n7\nx\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=g>\n</function>\n</tool_call>");
+  test_require(reply.content == "Ok." && reply.calls.size() == 2, "two tool calls");
+  test_require(reply.calls[0].name == "f" && reply.calls[0].arguments == R"({"n":5,"s":"7\nx"})", "typed arguments");
+  test_require(reply.calls[1].name == "g" && reply.calls[1].arguments == "{}", "empty arguments");
+  auto broken = tagged_parser({}, false);
+  test_require(parse_bytes(*broken, "<tool_call>nonsense</tool_call>").content == "<tool_call>nonsense</tool_call>",
+      "a malformed call stays visible");
+}
+
+void channel_replies() {
+  const ChannelIds ids{1, 2, 3, 4, 5, [](int32_t id) { return id < 100; }};
+  const auto feed = [&](ReplyParser& parser, std::initializer_list<std::pair<int32_t, std::string_view>> tokens) {
+    ReplyDelta all;
+    for (const auto& [id, piece] : tokens) {
+      const auto d = test_value(parser.push(id, piece));
+      all.content += d.content;
+      all.reasoning += d.reasoning;
+      all.calls.insert(all.calls.end(), d.calls.begin(), d.calls.end());
+    }
+    return all;
+  };
+  auto parser = channel_parser(ids, 3);
+  const auto reply = feed(*parser, {{100, "why"}, {5, ""}, {1, ""}, {2, ""}, {101, "yes"}, {5, ""},
+      {1, ""}, {102, "f"}, {4, ""}, {103, R"({"name":"f","args":{"a":1}})"}, {5, ""}});
+  test_require(reply.reasoning == "why" && reply.content == "yes", "channels");
+  test_require(reply.calls.size() == 1 && reply.calls[0].name == "f" && reply.calls[0].arguments == R"({"a":1})", "call");
+  auto bad = channel_parser(ids, {});
+  test_require(!bad->push(4, "").has_value() || !bad->push(100, "x").has_value() || !bad->push(5, "").has_value(),
+      "invalid call JSON is an error");
+}
+
+void stop_strings() {
+  StopFilter filter({"END", "xy"});
+  std::string out;
+  for (const char c : std::string_view("abENcENDtail")) out += filter.push(std::string_view(&c, 1));
+  out += filter.finish();
+  test_require(out == "abENc" && filter.stopped(), "stops before the match");
+  StopFilter open({"END"});
+  auto released = open.push("aE");
+  released += open.finish();
+  test_require(released == "aE" && !open.stopped(), "partial match is released");
+}
+
+// Logits one-hot on the next token of a script; records what it consumed.
+struct ScriptModel : ServeModel {
+  std::vector<uint32_t> script, state;
+  std::vector<float> logits = std::vector<float>(16, 0.f);
+  uint32_t fed = 0, resets = 0;
+  size_t next = 0;
+  bool refuse_rewind = false, fail = false;
+  Result<std::span<const float>> prefill(std::span<const uint32_t> tokens) override {
+    if (fail) return failure("device lost", ErrorCode::vulkan);
+    state.insert(state.end(), tokens.begin(), tokens.end());
+    fed += uint32_t(tokens.size());
+    next = 0;
+    return emit();
+  }
+  Result<std::span<const float>> forward(uint32_t token) override {
+    state.push_back(token);
+    return emit();
+  }
+  std::span<const float> emit() {
+    std::ranges::fill(logits, 0.f);
+    logits[next < script.size() ? script[next] : 0] = 100.f;
+    ++next;
+    return logits;
+  }
+  Status rewind(uint32_t position) override {
+    if (refuse_rewind && position) return failure("cannot rewind");
+    if (!position) ++resets;
+    state.resize(position);
+    return {};
+  }
+  size_t vocab() const override { return logits.size(); }
+};
+
+void sessions() {
+  ScriptModel model;
+  model.script = {5, 6, 0};
+  Session session(model, 32, [](int32_t t) { return t == 0; });
+  std::vector<int32_t> out;
+  const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+  SamplingParams params;
+  params.temperature = 0;
+  const std::vector<uint32_t> first{1, 2, 3};
+  auto done = test_value(session.run(first, params, collect));
+  test_require(out == std::vector<int32_t>{5, 6} && done.finish == Finish::stop && done.completion_tokens == 2 &&
+      done.prompt_tokens == 3 && !done.cached_tokens, "greedy reply");
+  const std::vector<uint32_t> second{1, 2, 3, 5, 6, 9};
+  done = test_value(session.run(second, params, collect));
+  test_require(done.cached_tokens == 5 && model.fed == 4, "only new tokens are prefilled");
+  model.refuse_rewind = true;
+  const std::vector<uint32_t> other{1, 2, 7};
+  done = test_value(session.run(other, params, collect));
+  test_require(!done.cached_tokens && model.state.size() >= 3 && model.state[2] == 7, "refused rewind starts over");
+  params.max_tokens = 1;
+  out.clear();
+  done = test_value(session.run(first, params, collect));
+  test_require(done.finish == Finish::length && out.size() == 1, "token limit");
+  params.max_tokens = 0;
+  params.temperature = 1;
+  out.clear();
+  done = test_value(session.run(first, params, collect));
+  test_require(out == std::vector<int32_t>{5, 6}, "sampling a one-hot distribution");
+  test_require(!session.run(std::vector<uint32_t>(32, 1), params, collect), "prompt fills the context");
+  model.fail = true;
+  const std::vector<uint32_t> fresh{4};
+  test_require(!session.run(fresh, params, collect), "model errors propagate");
+  model.fail = false;
+  const auto resets = model.resets;
+  done = test_value(session.run(second, params, collect));
+  test_require(!done.cached_tokens && model.resets > resets, "an error discards the history");
+}
+
+// Chat templates written for Python Jinja call string methods.
+void template_string_methods() {
+  const auto file = inkling_chat_test::fixture();
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  const auto format = test_value(JinjaTemplate::compile(
+      R"({% set s = messages[0].content %}{{ s.startswith("<a>") }},{{ s.endswith("</a>") }},)"
+      R"({{ s.split("</a>")[0].split("<a>")[-1] }},{{ "\n x \n".strip() }},{{ "\n x \n".rstrip("\n") }},)"
+      R"({{ "\n x".lstrip("\n") }},{{ "a  b".split()|length }})"));
+  const auto rendered = test_value(format.encode_request(tokenizer, R"({"messages":[{"role":"user","content":"<a> hi </a>"}]})"));
+  test_require(test_value(tokenizer.decode(rendered.tokens)) == "True,True, hi ,x,\n x , x,2" ||
+      test_value(tokenizer.decode(rendered.tokens)) == "true,true, hi ,x,\n x , x,2", "string methods");
+}
+
+HttpCall post(std::string_view path, std::string_view body) {
+  return {"POST", std::string(path), "", "application/json", "127.0.0.1:8080", std::string(body)};
+}
+
+void api() {
+  ServeApi server(fake_engine(256), {});
+  Recorder health;
+  server.handle({"GET", "/health", "", "", "localhost", ""}, health);
+  test_require(health.status == 200, "health");
+  Recorder models;
+  server.handle({"GET", "/v1/models", "", "", "[::1]:1", ""}, models);
+  test_require(models.status == 200 && has(models.body, "\"zero-fake\""), "models");
+
+  Recorder whole;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"hi there"}]})"), whole);
+  simdjson::dom::parser parser;
+  simdjson::dom::element root;
+  test_require(whole.status == 200 && !parser.parse(whole.body).get(root), "chat reply is JSON");
+  std::string_view content, finish;
+  test_require(!root["choices"].at(0)["message"]["content"].get(content) && content == "hi there", "echo");
+  test_require(!root["choices"].at(0)["finish_reason"].get(finish) && finish == "stop", "finish");
+  uint64_t total = 0;
+  test_require(!root["usage"]["total_tokens"].get(total) && total > 16, "usage");
+
+  Recorder stream;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user",
+      "content":"<think>a</think>b<tool_call>\n<function=f>\n</function>\n</tool_call>"}],
+      "stream":true,"stream_options":{"include_usage":true}})"), stream);
+  test_require(stream.ended && stream.events.size() > 4 && stream.events.back() == "[DONE]", "stream ends");
+  std::string all;
+  for (const auto& e : stream.events) all += e;
+  test_require(has(all, R"("role":"assistant")") && has(all, R"("reasoning_content":"a")") &&
+      has(all, R"("content":"b")") && has(all, R"("name":"f","arguments":"{}")") &&
+      has(all, R"("finish_reason":"tool_calls")") && has(all, R"("completion_tokens")"), "stream parts");
+
+  Recorder stopped;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"one two"}],"stop":" t"})"), stopped);
+  test_require(has(stopped.body, R"("content":"one")") && has(stopped.body, R"("finish_reason":"stop")"), "stop string");
+  Recorder raw;
+  server.handle(post("/v1/completions", R"({"prompt":"abc","max_tokens":2})"), raw);
+  test_require(has(raw.body, R"("text":"ab")") && has(raw.body, R"("finish_reason":"length")"), "completions");
+
+  Recorder gone;
+  gone.alive_events = 2;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"abcdef"}],"stream":true})"), gone);
+  test_require(gone.events.size() == 2, "a closed client ends the reply");
+
+  const auto status = [&](const HttpCall& call) {
+    Recorder r;
+    server.handle(call, r);
+    test_require(r.status == 200 || has(r.body, "\"error\""), "errors have a body");
+    return r.status;
+  };
+  test_require(status(post("/nowhere", "{}")) == 404, "unknown route");
+  test_require(status({"GET", "/v1/chat/completions", "", "", "localhost", ""}) == 405, "method");
+  test_require(status(post("/v1/chat/completions", "{")) == 400, "bad JSON");
+  auto call = post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"x"}]})");
+  call.content_type = "text/plain";
+  test_require(status(call) == 415, "a cross-site form post is refused");
+  call.content_type = "application/json; charset=utf-8";
+  call.host = "attacker.example";
+  test_require(status(call) == 403, "a rebound host name is refused");
+  Recorder overflow;
+  server.handle(post("/v1/completions", "{\"prompt\":\"" + std::string(300, 'a') + "\"}"), overflow);
+  test_require(overflow.status == 400 && has(overflow.body, "context_length_exceeded"), "context overflow");
+
+  ServeApi locked(fake_engine(), {"secret", {}, false, false});
+  Recorder denied, allowed;
+  locked.handle({"GET", "/v1/models", "Bearer nope", "", "box", ""}, denied);
+  locked.handle({"GET", "/v1/models", "Bearer secret", "", "box", ""}, allowed);
+  test_require(denied.status == 401 && allowed.status == 200, "API key");
+}
+}
+
+int main() {
+  json_strings();
+  requests();
+  tagged_replies();
+  channel_replies();
+  stop_strings();
+  sessions();
+  api();
+  template_string_methods();
+  std::cout << "serve tests passed\n";
+}

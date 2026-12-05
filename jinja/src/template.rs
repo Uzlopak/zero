@@ -72,6 +72,7 @@ pub fn compile(source: &str, directory: &str) -> Result<Chat, Error> {
         },
     );
     env.add_filter("tojson", tojson);
+    env.set_unknown_method_callback(crate::pycompat::method);
     env.set_formatter(|out, state, value| {
         if value.is_number() && !value.is_integer() {
             let n = f64::try_from(value.clone())?;

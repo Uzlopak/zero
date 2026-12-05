@@ -1185,3 +1185,22 @@ add_test(NAME qwen35_traffic COMMAND qwen35_traffic_test)
 add_executable(qwen35_graph_options_test src/qwen35_graph_options_test.cpp src/qwen35_graph_options.cpp)
 target_link_libraries(qwen35_graph_options_test PRIVATE zero_core)
 add_test(NAME qwen35_graph_options COMMAND qwen35_graph_options_test)
+
+# OpenAI-compatible server. The core and HTTP layer are testable without a device.
+include(cmake/Civetweb.cmake)
+add_library(zero_serve STATIC src/serve_json.cpp src/serve_request.cpp src/serve_reply.cpp
+  src/serve_reply_channels.cpp src/serve_generate.cpp src/serve_api.cpp src/serve_fake.cpp src/serve_http.cpp)
+target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson)
+add_executable(serve_test src/serve_test.cpp src/inkling_chat_test_fixture.cpp)
+target_link_libraries(serve_test PRIVATE zero_serve simdjson)
+add_test(NAME serve COMMAND serve_test)
+add_executable(serve_http_test src/serve_http_test.cpp)
+target_link_libraries(serve_http_test PRIVATE zero_serve)
+add_test(NAME serve_http COMMAND serve_http_test)
+add_executable(zero-server src/serve_main.cpp src/serve_backend.cpp
+  src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp)
+target_link_libraries(zero-server PRIVATE zero_serve qwen35_reference)
+add_dependencies(zero-server qwen35_kernels)
+if(TARGET shaders)
+  add_dependencies(zero-server shaders)
+endif()

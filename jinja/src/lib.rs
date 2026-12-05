@@ -4,6 +4,7 @@ mod branches;
 mod generation;
 mod request;
 mod tojson;
+mod pycompat;
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind};

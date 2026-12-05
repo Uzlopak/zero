@@ -1,0 +1,152 @@
+#include "serve_backend.hpp"
+
+#include "gguf.hpp"
+#include "model_cli.hpp"
+#include "model_runner.hpp"
+#include "model_weights.hpp"
+#include "qwen35_gpu.hpp"
+#include "tokenizer.hpp"
+
+#include <algorithm>
+
+namespace zero::serve {
+namespace {
+constexpr uint32_t qwen_default_context = 8192;
+
+// Keeps the mapping alive for the tokenizer, template and model that borrow it.
+struct Files {
+  GgufFile file;
+  std::optional<Tokenizer> tokenizer{};
+};
+
+class InklingModel : public ServeModel {
+ public:
+  InklingModel(std::shared_ptr<Files> files, ModelRunner runner)
+      : files_(std::move(files)), runner_(std::move(runner)) {}
+  Result<std::span<const float>> prefill(std::span<const uint32_t> tokens) override { return runner_.prefill(tokens); }
+  Result<std::span<const float>> forward(uint32_t token) override { return runner_.forward(token); }
+  Status rewind(uint32_t position) override { return position ? runner_.rewind(position) : runner_.reset(); }
+  Result<int32_t> greedy(std::span<const float> logits) override {
+    // The GPU already selected the argmax over the visible vocabulary.
+    const auto selected = runner_.greedy_tokens(vocab());
+    if (selected.empty()) return ServeModel::greedy(logits.first(std::min(logits.size(), vocab())));
+    if (selected.back() < 0) return failure("the GPU selected no token", ErrorCode::validation);
+    return selected.back();
+  }
+  size_t vocab() const override { return files_->tokenizer->size(); }
+ private:
+  std::shared_ptr<Files> files_;
+  ModelRunner runner_;
+};
+
+class Qwen35Model : public ServeModel {
+ public:
+  Qwen35Model(std::shared_ptr<Files> files, std::unique_ptr<Qwen35Gpu> gpu, uint32_t draft)
+      : files_(std::move(files)), gpu_(std::move(gpu)), draft_(draft) {}
+  Result<std::span<const float>> prefill(std::span<const uint32_t> tokens) override {
+    ZERO_ASSIGN(logits, gpu_->prefill(tokens));
+    position_ += uint32_t(tokens.size());
+    return logits;
+  }
+  Result<std::span<const float>> forward(uint32_t token) override { return prefill({&token, 1}); }
+  // The recurrent state cannot step back: only keeping everything or nothing works.
+  Status rewind(uint32_t position) override {
+    if (!position) gpu_->reset();
+    else if (position != position_) return failure("Qwen3.5 cannot rewind");
+    position_ = position;
+    return {};
+  }
+  uint32_t draft_width() const override { return draft_; }
+  Result<std::vector<uint32_t>> draft(uint32_t pending) override {
+    ZERO_ASSIGN(selected, gpu_->speculate(pending));
+    position_ += uint32_t(selected.size());
+    return selected;
+  }
+  size_t vocab() const override { return std::min<size_t>(files_->tokenizer->size(), gpu_->config().vocab); }
+ private:
+  std::shared_ptr<Files> files_;
+  std::unique_ptr<Qwen35Gpu> gpu_;
+  const uint32_t draft_;
+  uint32_t position_ = 0;
+};
+
+void common(ServeEngine& engine, const std::shared_ptr<Files>& files) {
+  engine.encode_text = [files](std::string_view text) { return files->tokenizer->encode(text); };
+  engine.piece = [files](int32_t token) { return files->tokenizer->decode(std::span(&token, 1)); };
+}
+
+Result<ServeEngine> load_inkling(const BackendOptions& options, std::shared_ptr<Files> files) {
+  if (options.int8 || options.draft) return failure("--int8 and --draft apply to Qwen3.5 models");
+  const Tokenizer& tokenizer = *files->tokenizer;
+  ZERO_ASSIGN(format, model_cli_detail::InklingChat::create(files->file, tokenizer));
+  auto chat = std::make_shared<model_cli_detail::InklingChat>(std::move(format));
+  ZERO_ASSIGN(config, ModelConfig::create(files->file));
+  ServeEngine engine;
+  engine.context = options.context ? options.context : std::min(config.window, config.context);
+  if (engine.context > config.context) return failure("requested context exceeds the model context");
+  ZERO_ASSIGN(runner, ModelRunner::create(files->file, engine.context, ModelRunner::Speculation::disabled,
+      INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, uint32_t(tokenizer.size()), true));
+  runner.allow_prefill_fallback(true);
+  engine.model = std::make_unique<InklingModel>(files, std::move(runner));
+  engine.fill_empty_assistant = false;
+  common(engine, files);
+  engine.encode_chat = [chat, files](const std::string& json) { return chat->request(json); };
+  engine.is_stop = [chat, files](int32_t token) { return chat->is_stop(token); };
+  const auto id = [&](std::string_view piece) { return tokenizer.special_id(piece).value_or(-1); };
+  ChannelIds ids{id("<|message_model|>"), id("<|content_text|>"), id("<|content_thinking|>"),
+                 id("<|content_invoke_tool_json|>"), chat->end_id(),
+                 [files](int32_t token) { return files->tokenizer->is_special(token); }};
+  engine.parser = [ids](const ChatRequest& request, const ApiRequest&) {
+    return channel_parser(ids, request.open_channel);
+  };
+  return engine;
+}
+
+Result<ServeEngine> load_qwen35(const BackendOptions& options, std::shared_ptr<Files> files) {
+  const Tokenizer& tokenizer = *files->tokenizer;
+  const auto& meta = files->file.metadata();
+  const auto source = meta.find("tokenizer.chat_template");
+  if (source == meta.end() || source->second.text.empty()) return failure("GGUF has no chat template");
+  ZERO_ASSIGN(compiled, JinjaTemplate::compile(source->second.text, {}, tokenizer.named_special_tokens()));
+  auto format = std::make_shared<JinjaTemplate>(std::move(compiled));
+  const auto end = tokenizer.special_id("<|im_end|>");
+  const auto think = tokenizer.special_id("<think>");
+  if (!end) return failure("tokenizer lacks <|im_end|>");
+
+  ServeEngine engine;
+  engine.context = options.context ? options.context : qwen_default_context;
+  Qwen35Options gpu_options;
+  gpu_options.int8 = options.int8;
+  gpu_options.draft = options.draft ? 3u : 0u;
+  ZERO_ASSIGN(gpu, Qwen35Gpu::create(files->file, engine.context, gpu_options));
+  engine.model = std::make_unique<Qwen35Model>(files, std::move(gpu), gpu_options.draft);
+  common(engine, files);
+  engine.encode_chat = [format, files](const std::string& json) {
+    return format->encode_request(*files->tokenizer, json);
+  };
+  engine.is_stop = [files, stop = *end](int32_t token) {
+    return token == stop || token == files->tokenizer->eos_id();
+  };
+  engine.parser = [think](const ChatRequest& request, const ApiRequest& api) {
+    // A thinking prompt ends with the opening marker and a newline.
+    const auto& ids = request.tokens;
+    const bool open = think && ids.size() >= 2 && ids[ids.size() - 2] == *think;
+    return tagged_parser(api.schemas, open);
+  };
+  return engine;
+}
+}
+
+Result<ServeEngine> load_engine(const BackendOptions& options) {
+  ZERO_ASSIGN(file, GgufFile::open(options.gguf));
+  auto files = std::make_shared<Files>(std::move(file));
+  ZERO_ASSIGN(tokenizer, Tokenizer::create(files->file));
+  files->tokenizer.emplace(std::move(tokenizer));
+  const auto& meta = files->file.metadata();
+  const auto found = meta.find("general.architecture");
+  const std::string_view architecture = found == meta.end() ? std::string_view{} : found->second.text;
+  if (architecture == "inkling2_loop") return load_inkling(options, std::move(files));
+  if (architecture.starts_with("qwen35")) return load_qwen35(options, std::move(files));
+  return failure("unsupported model architecture: " + std::string(architecture), ErrorCode::unsupported);
+}
+}

@@ -1,0 +1,112 @@
+// OpenAI-compatible server over one loaded model.
+#include "loading_progress.hpp"
+#include "serve_backend.hpp"
+#include "serve_fake.hpp"
+#include "serve_http.hpp"
+#include "terminal.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <csignal>
+#include <iostream>
+#include <thread>
+
+namespace {
+using namespace zero;
+using namespace zero::serve;
+
+volatile std::sig_atomic_t stop_requested = 0;
+void request_stop(int) { stop_requested = 1; }
+
+constexpr std::string_view usage =
+    "usage: zero-server (--gguf FILE | --fake) [--host ADDRESS] [--port N] [--context N] [--alias NAME]\n"
+    "       [--api-key KEY] [--temp T] [--top-p P] [--max-tokens N] [--think] [--int8] [--draft]";
+
+struct Options {
+  BackendOptions backend;
+  ApiOptions api;
+  std::string host = "127.0.0.1", alias;
+  uint16_t port = 8080;
+  bool fake = false;
+};
+
+Result<Options> parse(int argc, char** argv) {
+  Options options;
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view flag = argv[i];
+    if (flag == "--fake") { options.fake = true; continue; }
+    if (flag == "--think") { options.api.thinking = true; continue; }
+    if (flag == "--int8") { options.backend.int8 = true; continue; }
+    if (flag == "--draft") { options.backend.draft = true; continue; }
+    if (i + 1 == argc) return failure(std::string(usage));
+    const std::string_view value = argv[++i];
+    if (flag == "--gguf") options.backend.gguf = value;
+    else if (flag == "--host") options.host = value;
+    else if (flag == "--alias") options.alias = value;
+    else if (flag == "--api-key") options.api.api_key = value;
+    else if (flag == "--port") {
+      ZERO_ASSIGN(port, parse_number<uint16_t>(value, "--port"));
+      options.port = port;
+    } else if (flag == "--context") {
+      ZERO_ASSIGN(context, parse_number<uint32_t>(value, "--context"));
+      options.backend.context = context;
+    } else if (flag == "--max-tokens") {
+      ZERO_ASSIGN(limit, parse_number<uint32_t>(value, "--max-tokens"));
+      options.api.sampling.max_tokens = limit;
+    } else if (flag == "--temp") {
+      ZERO_ASSIGN(temperature, parse_number<double>(value, "--temp"));
+      if (!(temperature >= 0 && temperature <= 2)) return failure("--temp must be from 0 to 2");
+      options.api.sampling.temperature = temperature;
+    } else if (flag == "--top-p") {
+      ZERO_ASSIGN(top_p, parse_number<double>(value, "--top-p"));
+      if (!(top_p > 0 && top_p <= 1)) return failure("--top-p must be in (0, 1]");
+      options.api.sampling.top_p = top_p;
+    } else return failure("unknown option " + std::string(flag) + "\n" + std::string(usage));
+  }
+  if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage));
+  options.api.local_only = options.host == "127.0.0.1" || options.host == "::1" || options.host == "localhost";
+  if (!options.api.local_only && options.api.api_key.empty())
+    return failure("--api-key is required to listen beyond this computer");
+  return options;
+}
+
+Status run(const Options& options) {
+  ServeEngine engine;
+  if (options.fake) engine = fake_engine(options.backend.context ? options.backend.context : 8192);
+  else {
+    LoadingBar loading(std::cerr, is_terminal(stderr));
+    ZERO_ASSIGN(loaded, load_engine(options.backend));
+    engine = std::move(loaded);
+    const auto name = options.backend.gguf.substr(options.backend.gguf.find_last_of("/\\") + 1);
+    engine.model_id = name.substr(0, name.rfind(".gguf"));
+  }
+  if (!options.alias.empty()) engine.model_id = options.alias;
+  const auto model = engine.model_id;
+  const auto context = engine.context;
+  ServeApi api(std::move(engine), options.api);
+  ZERO_ASSIGN(server, HttpServer::start(api, options.host, options.port));
+  std::signal(SIGINT, request_stop);
+  std::signal(SIGTERM, request_stop);
+  std::cerr << "serving " << model << " (context " << context << ") on http://" << options.host << ':'
+            << server->port() << "/v1" << std::endl;
+  while (!stop_requested) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  // Replies in progress end first; destroying the server joins their threads.
+  api.cancel();
+  server.reset();
+  return {};
+}
+}
+
+int main(int argc, char** argv) {
+  const auto options = parse(argc, argv);
+  if (!options) {
+    std::cerr << "zero-server: " << options.error().message << '\n';
+    return 2;
+  }
+  const auto status = run(*options);
+  if (!status) {
+    std::cerr << "zero-server: " << status.error().message << '\n';
+    return 1;
+  }
+  return 0;
+}

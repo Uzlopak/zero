@@ -1,0 +1,180 @@
+#include "serve_api.hpp"
+#include "serve_json.hpp"
+
+#include <ctime>
+
+namespace zero::serve {
+namespace {
+std::string error_body(std::string_view message, std::string_view type, std::string_view code) {
+  return "{\"error\":{\"message\":" + json_quote(message) + ",\"type\":" + json_quote(type) +
+         ",\"code\":" + (code.empty() ? std::string("null") : json_quote(code)) + "}}";
+}
+void reject(Responder& out, int status, std::string_view message, std::string_view code = {}) {
+  const auto type = status < 500 ? "invalid_request_error" : "server_error";
+  out.send(status, "application/json", error_body(message, type, code));
+}
+bool loopback_host(std::string_view host) {
+  if (host.starts_with('[')) return host.starts_with("[::1]");
+  const auto name = host.substr(0, host.find(':'));
+  return name == "localhost" || name == "127.0.0.1";
+}
+bool same_secret(std::string_view a, std::string_view b) {
+  unsigned difference = a.size() != b.size();
+  for (size_t i = 0; i < a.size() && i < b.size(); ++i) difference |= unsigned(a[i] != b[i]);
+  return !difference;
+}
+std::string tool_call(const ToolCall& call, std::string_view id, std::optional<size_t> index) {
+  std::string out = "{";
+  if (index) out += "\"index\":" + std::to_string(*index) + ",";
+  return out + "\"id\":" + json_quote(id) + ",\"type\":\"function\",\"function\":{\"name\":" + json_quote(call.name) +
+         ",\"arguments\":" + json_quote(call.arguments) + "}}";
+}
+std::string usage(const Generation& g) {
+  return "{\"prompt_tokens\":" + std::to_string(g.prompt_tokens) +
+         ",\"completion_tokens\":" + std::to_string(g.completion_tokens) +
+         ",\"total_tokens\":" + std::to_string(uint64_t(g.prompt_tokens) + g.completion_tokens) +
+         ",\"prompt_tokens_details\":{\"cached_tokens\":" + std::to_string(g.cached_tokens) + "}}";
+}
+}
+
+ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
+    : engine_(std::move(engine)), options_(std::move(options)),
+      session_(*engine_.model, engine_.context, engine_.is_stop) {}
+
+void ServeApi::handle(const HttpCall& call, Responder& out) {
+  // Without CORS headers and with these checks, web pages cannot use a local server.
+  if (options_.local_only && !loopback_host(call.host)) return reject(out, 403, "unexpected Host header");
+  const bool chat = call.path == "/v1/chat/completions", text = call.path == "/v1/completions";
+  const bool health = call.path == "/health", models = call.path == "/v1/models";
+  if (!chat && !text && !health && !models) return reject(out, 404, "unknown route");
+  if (call.method != (chat || text ? "POST" : "GET")) return reject(out, 405, "method not allowed");
+  if (health) {
+    out.send(200, "application/json", "{\"status\":\"ok\"}");
+    return;
+  }
+  if (!options_.api_key.empty() && !same_secret(call.authorization, "Bearer " + options_.api_key))
+    return reject(out, 401, "missing or wrong API key", "invalid_api_key");
+  if (models) {
+    const auto context = std::to_string(engine_.context);
+    out.send(200, "application/json", "{\"object\":\"list\",\"data\":[{\"id\":" + json_quote(engine_.model_id) +
+        ",\"object\":\"model\",\"owned_by\":\"zero\",\"context_length\":" + context +
+        ",\"max_model_len\":" + context + "}]}");
+    return;
+  }
+  if (!call.content_type.starts_with("application/json"))
+    return reject(out, 415, "Content-Type must be application/json");
+  complete(call, out, chat);
+}
+
+void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
+  const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant};
+  auto request = chat ? parse_chat_request(call.body, defaults) : parse_completion_request(call.body, defaults);
+  if (!request) return reject(out, 400, request.error().message);
+
+  // One model, one sequence: tokenizing and generating run one request at a time.
+  const std::lock_guard lock(generating_);
+  if (cancelled_) return reject(out, 503, "the server is shutting down");
+  ChatRequest encoded;
+  if (chat) {
+    auto rendered = engine_.encode_chat(request->template_json);
+    if (!rendered) return reject(out, 400, rendered.error().message);
+    encoded = std::move(*rendered);
+  } else {
+    auto tokens = engine_.encode_text(request->prompt);
+    if (!tokens) return reject(out, 400, tokens.error().message);
+    encoded.tokens = std::move(*tokens);
+  }
+  const std::vector<uint32_t> prompt(encoded.tokens.begin(), encoded.tokens.end());
+  if (prompt.empty()) return reject(out, 400, "the prompt is empty");
+  if (prompt.size() >= engine_.context)
+    return reject(out, 400, "the prompt has " + std::to_string(prompt.size()) + " tokens; the context holds " +
+                  std::to_string(engine_.context), "context_length_exceeded");
+
+  const auto number = ++requests_;
+  const auto created = std::to_string(std::time(nullptr));
+  const std::string id = std::string(chat ? "chatcmpl-" : "cmpl-") + created + "-" + std::to_string(number);
+  request->sampling.seed = request->seed.value_or(uint64_t(std::time(nullptr)) * 0x9e3779b97f4a7c15ULL + number);
+  const auto head = [&](std::string_view object) {
+    return "{\"id\":" + json_quote(id) + ",\"object\":" + json_quote(object) + ",\"created\":" + created +
+           ",\"model\":" + json_quote(engine_.model_id) + ",\"choices\":";
+  };
+  const std::string_view chunk_object = chat ? "chat.completion.chunk" : "text_completion";
+  bool alive = true;
+  const auto chunk = [&](const std::string& delta, std::string_view finish) {
+    const std::string body = chat ? "\"delta\":{" + delta + "}" : "\"text\":" + (delta.empty() ? "\"\"" : delta);
+    alive = alive && out.event(head(chunk_object) + "[{\"index\":0," + body + ",\"finish_reason\":" +
+                               (finish.empty() ? std::string("null") : json_quote(finish)) + "}]}");
+  };
+
+  auto parser = chat ? engine_.parser(encoded, *request) : raw_parser();
+  StopFilter stops(request->stop);
+  ReplyDelta whole;
+  const auto deliver = [&](ReplyDelta delta, bool last) {
+    delta.content = stops.push(delta.content);
+    if (last) delta.content += stops.finish();
+    if (stops.stopped()) delta.calls.clear();
+    if (request->stream) {
+      if (!delta.reasoning.empty()) chunk("\"reasoning_content\":" + json_quote(delta.reasoning), {});
+      if (!delta.content.empty())
+        chunk(chat ? "\"content\":" + json_quote(delta.content) : json_quote(delta.content), {});
+      for (size_t i = 0; i < delta.calls.size(); ++i) {
+        const auto index = whole.calls.size() + i;
+        chunk("\"tool_calls\":[" + tool_call(delta.calls[i], "call_" + std::to_string(number) + "_" +
+              std::to_string(index), index) + "]", {});
+      }
+    }
+    whole.content += delta.content;
+    whole.reasoning += delta.reasoning;
+    for (auto& entry : delta.calls) whole.calls.push_back(std::move(entry));
+  };
+
+  if (request->stream) {
+    if (!out.begin_stream()) return;
+    if (chat) chunk("\"role\":\"assistant\"", {});
+  }
+  auto generation = session_.run(prompt, request->sampling, [&](int32_t token) -> Result<bool> {
+    ZERO_ASSIGN(piece, engine_.piece(token));
+    ZERO_ASSIGN(delta, parser->push(token, piece));
+    deliver(std::move(delta), false);
+    return alive && !cancelled_ && !stops.stopped();
+  });
+  Status status;
+  if (!generation) status = std::unexpected(generation.error());
+  else if (auto rest = parser->finish()) deliver(std::move(*rest), true);
+  else status = std::unexpected(rest.error());
+  if (!status) {
+    if (!request->stream) return reject(out, 500, status.error().message);
+    if (alive) out.event(error_body(status.error().message, "server_error", {}));
+    out.end_stream();
+    return;
+  }
+
+  const std::string_view finish = !whole.calls.empty() ? "tool_calls"
+      : generation->finish == Finish::length && !stops.stopped() ? "length" : "stop";
+  if (request->stream) {
+    chunk({}, finish);
+    if (request->include_usage && alive)
+      alive = out.event(head(chunk_object) + "[],\"usage\":" + usage(*generation) + "}");
+    if (alive) out.event("[DONE]");
+    out.end_stream();
+    return;
+  }
+  std::string choice = "[{\"index\":0,";
+  if (chat) {
+    choice += "\"message\":{\"role\":\"assistant\",\"content\":" + json_quote(whole.content);
+    if (!whole.reasoning.empty()) choice += ",\"reasoning_content\":" + json_quote(whole.reasoning);
+    if (!whole.calls.empty()) {
+      choice += ",\"tool_calls\":[";
+      for (size_t i = 0; i < whole.calls.size(); ++i) {
+        if (i) choice += ',';
+        choice += tool_call(whole.calls[i], "call_" + std::to_string(number) + "_" + std::to_string(i), {});
+      }
+      choice += "]";
+    }
+    choice += "}";
+  } else choice += "\"text\":" + json_quote(whole.content);
+  choice += ",\"finish_reason\":" + json_quote(finish) + "}]";
+  out.send(200, "application/json", head(chat ? "chat.completion" : "text_completion") + choice +
+           ",\"usage\":" + usage(*generation) + "}");
+}
+}
