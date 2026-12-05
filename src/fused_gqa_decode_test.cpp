@@ -99,8 +99,8 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
   auto cfg = test_value(ModelConfig::create(file));
   cfg.relative = rel; cfg.extent = extent; cfg.attention[0] = {heads,kv,width,false};
   auto state = test_value(ModelState::create(ctx,cfg,0,capacity));
-  std::copy_n(ck.data<float>(),ring,state.keys.data<float>());
-  std::copy_n(cv.data<float>(),ring,state.values.data<float>());
+  std::copy_n(ck.data<float>(),ring,state.cache.keys().data<float>());
+  std::copy_n(cv.data<float>(),ring,state.cache.values().data<float>());
   std::copy_n(params.data<uint32_t>(),6,state.position.data<uint32_t>());
   auto gpu = test_value(ModelGpu::create(ctx,production,cfg,step,1));
   const auto& result = (*test_value(gpu.attention(q,k,v,relative,bias,sink,state,0,gated?&gate:nullptr)));
@@ -136,7 +136,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
     exact(fk,ck,ring+guards,"decode GQA changed key ring/guard");
     exact(fv,cv,ring+guards,"decode GQA changed value ring/guard");
     exact(result,actual,n,"production decode output differs");
-    exact(state.keys,ck,ring,"production key ring differs"); exact(state.values,cv,ring,"production value ring differs");
+    exact(state.cache.keys(),ck,ring,"production key ring differs"); exact(state.cache.values(),cv,ring,"production value ring differs");
     if (std::memcmp(fk.mapped(),cpu_k.data(),fk.size()) || std::memcmp(fv.mapped(),cpu_v.data(),fv.size()))
       test_require(false, "decode GQA disagrees with CPU cache append");
     test_ok(require_kernel_accuracy("decode GQA independent FP64",test_value(kernel_max_error({actual.data<float>(),n},cpu)),2e-6f));
@@ -153,7 +153,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t capacity, uint32_t window, ui
   exact(fk,ck,ring+guards,"inactive decode changed key ring"); exact(fv,cv,ring+guards,"inactive decode changed value ring");
   test_require(std::memcmp(fscratch.mapped(),inactive_scratch.data(),fscratch.size()) == 0,
       "inactive decode changed scratch");
-  exact(state.keys,ck,ring,"inactive production key ring changed"); exact(state.values,cv,ring,"inactive production value ring changed");
+  exact(state.cache.keys(),ck,ring,"inactive production key ring changed"); exact(state.cache.values(),cv,ring,"inactive production value ring changed");
   return diag.registers;
 }
 }

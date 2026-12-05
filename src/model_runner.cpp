@@ -1143,9 +1143,9 @@ Status ModelRunner::reset() {
   ZERO_CHECK(impl_->healthy());
   // Submissions are synchronous, so no GPU work reads these mapped rings now.
   // ModelState::position holds fixed attention parameters and stays.
-  for (auto* bank : {&impl_->states, &impl_->draft_states})
-    for (auto& state : *bank)
-      for (const Buffer* ring : {&state.keys, &state.values, &state.convolution[0], &state.convolution[1],
+  for (const auto* bank : {&impl_->states, &impl_->draft_states})
+    for (const auto& state : *bank)
+      for (const Buffer* ring : {&state.cache.keys(), &state.cache.values(), &state.convolution[0], &state.convolution[1],
                                  &state.convolution[2], &state.convolution[3]})
         std::memset(ring->mapped(), 0, ring->size());
   if (impl_->drafter) impl_->drafter->reset();
@@ -1177,7 +1177,7 @@ bool ModelRunner::state_clear() const {
   if (impl_->drafter && !impl_->drafter->state_clear()) return false;
   for (const auto* bank : {&impl_->states, &impl_->draft_states})
     for (const auto& state : *bank)
-      for (const Buffer* ring : {&state.keys, &state.values, &state.convolution[0], &state.convolution[1],
+      for (const Buffer* ring : {&state.cache.keys(), &state.cache.values(), &state.convolution[0], &state.convolution[1],
                                  &state.convolution[2], &state.convolution[3]}) {
         const std::span words(ring->data<uint32_t>(), ring->size() / sizeof(uint32_t));
         if (std::ranges::any_of(words, [](uint32_t word) { return word != 0; })) return false;

@@ -3,12 +3,14 @@
 #include "model_weights.hpp"
 #include "model_moe.hpp"
 #include "specialization_ids.hpp"
+#include "kv_cache.hpp"
 
 #include <mutex>
 
 namespace zero {
 struct ModelState {
-  Buffer keys, values, position;
+  KvCache cache;
+  Buffer position;
   std::array<Buffer, 4> convolution;
   [[nodiscard]] static Result<ModelState> create(VkDeviceContext&, const ModelConfig&, uint32_t physical, uint32_t positions,
       uint32_t maximum_batch=INKLING_EXPERT_PREFILL_BATCH);

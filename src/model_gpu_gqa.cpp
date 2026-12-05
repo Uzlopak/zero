@@ -33,7 +33,7 @@ Result<const Buffer*> ModelGpu::attention_decode(const Buffer& q, const Buffer& 
   };
   if (!valid(q,q_width) || !valid(k,kv_width) || !valid(v,kv_width) || !valid(sink,a.heads) ||
       !valid(relative,uint64_t(a.heads)*rw) || !valid(bias,uint64_t(rw)*extent) ||
-      !valid(state.keys,uint64_t(capacity)*kv_width) || !valid(state.values,uint64_t(capacity)*kv_width) ||
+      !valid(state.cache.keys(),uint64_t(capacity)*kv_width) || !valid(state.cache.values(),uint64_t(capacity)*kv_width) ||
       (gate && !valid(*gate,q_width)) || step_.size() < 2*sizeof(uint32_t))
     return failure("invalid grouped decode GQA buffer sizes");
   ZERO_ASSIGN(y_buffer, allocate(q_width));
@@ -45,7 +45,7 @@ Result<const Buffer*> ModelGpu::attention_decode(const Buffer& q, const Buffer& 
   // These five fields map through src/specialization_ids.hpp in vk_pipeline.cpp.
   // Mark both caches and scratch writable so KernelBatch retains surrounding hazards.
   ZERO_CHECK(batch_.add("gqa_decode","fused_gqa_decode",{1,width,a.heads,a.kv_heads,gate?1u:0u},{a.kv_heads,1,1},
-      {{0,q},{1,k},{2,v},{3,y,true},{4,state.keys,true},{5,state.values,true},{6,relative},{7,bias},
+      {{0,q},{1,k},{2,v},{3,y,true},{4,state.cache.keys(),true},{5,state.cache.values(),true},{6,relative},{7,bias},
        {8,sink},{9,scratch,true},{10,step_},{11,params},{12,gate?*gate:sink}}));
   return &y;
 }

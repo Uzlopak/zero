@@ -16,16 +16,8 @@ Result<Buffer> zeroed(VkDeviceContext& ctx, size_t count) {
   return b;
 }
 
-uint32_t kv_capacity(const ModelConfig& c, uint32_t physical, uint32_t positions,uint32_t batch) {
-  // Keep the oldest key a rejected eight-row write could still need.
-  return c.attention[physical].sliding
-      ? uint32_t(std::min<uint64_t>(positions, uint64_t(c.window) + batch - 1))
-      : positions;
-}
-
-auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t positions,uint32_t batch) {
+auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t positions,uint32_t capacity) {
   const bool sliding = c.attention[physical].sliding;
-  const uint32_t capacity = kv_capacity(c, physical, positions,batch);
   const uint32_t window = sliding ? c.window : 0u;
   const uint32_t extent = sliding ? c.window : c.extent;
   return std::array{0u,capacity,window,c.relative,extent,groups(sliding ? std::min(positions, window) : capacity,
@@ -44,15 +36,15 @@ Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c
   const uint64_t frames = uint64_t(c.taps)-1+maximum_batch;
   const auto max_values = std::min<uint64_t>(SIZE_MAX/sizeof(float),
       ctx.properties().limits.maxStorageBufferRange/sizeof(float));
-  const auto capacity = kv_capacity(c,physical,positions,maximum_batch);
-  if (!kv || !capacity || kv > max_values/capacity || kv > max_values/frames ||
+  ZERO_ASSIGN(layout,plan_kv_cache(c,physical,positions,maximum_batch,
+      ctx.properties().limits.maxStorageBufferRange));
+  if (kv > max_values/frames ||
       c.hidden > max_values/frames)
     return failure("model state exceeds buffer range");
   // The local owner releases every completed allocation if a later one fails.
   ModelState state;
-  ZERO_ASSIGN(keys, zeroed(ctx,size_t(kv)*capacity)); state.keys = std::move(keys);
-  ZERO_ASSIGN(values, zeroed(ctx,state.keys.size()/sizeof(float))); state.values = std::move(values);
-  ZERO_ASSIGN(position, kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions,maximum_batch)));
+  ZERO_ASSIGN(cache, KvCache::create(ctx,layout)); state.cache = std::move(cache);
+  ZERO_ASSIGN(position, kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions,layout.capacity)));
   state.position = std::move(position);
   ZERO_ASSIGN(key_ring, zeroed(ctx,size_t(frames)*kv)); state.convolution[0] = std::move(key_ring);
   ZERO_ASSIGN(value_ring, zeroed(ctx,state.convolution[0].size()/sizeof(float)));
