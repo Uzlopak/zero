@@ -195,7 +195,7 @@ void check_drafter(VkDeviceContext& ctx, const std::string& gguf, const std::str
       "draft production graph still computes a folded or unused eight-row LM head");
   auto cpu = test_value(MtpReference::create(test_value(model.weights()), kPositions));
   Harness h{ctx, file, target, *gpu, cpu, test_value(KernelBatch::create(ctx)), {},
-            test_value(kernel_buffer(ctx, 16))};
+            test_value(kernel_buffer(ctx, 16)), std::mt19937{29}, {}, {}};
   h.hidden_projection=test_value(model.floats("markov_head.hidden_out.weight",{c.hidden,c.rank}));
   h.hidden_bias=test_value(model.floats("markov_head.hidden_out.bias",{c.hidden}));
   std::vector<const Buffer*> taps;
@@ -225,7 +225,7 @@ void check_drafter(VkDeviceContext& ctx, const std::string& gguf, const std::str
   auto staged=test_value(MtpDrafter::create(ctx,model,target,embedding,norm,head,kPositions,c.vocab,7,true));
   auto oracle=test_value(MtpReference::create(test_value(model.weights()),kPositions));
   Harness split{ctx,file,target,*staged,oracle,test_value(KernelBatch::create(ctx)),{},
-      test_value(kernel_buffer(ctx,16))};
+      test_value(kernel_buffer(ctx,16)),std::mt19937{29},{},{}};
   std::vector<const Buffer*> split_taps;
   for (auto& tap:split.taps) {
     tap=test_value(kernel_buffer(ctx,size_t(8)*c.hidden*4)); split_taps.push_back(&tap);

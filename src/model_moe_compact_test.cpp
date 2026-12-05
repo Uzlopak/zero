@@ -71,6 +71,7 @@ void check_large_capacity(VkDeviceContext& ctx,uint32_t rows,uint32_t active,uin
   const uint32_t capacity=rows*top,max_jobs=(capacity+7*experts)/8;
   std::vector<ModelMoeRoute> selected(capacity);
   for (uint32_t slot=0;slot<capacity;++slot) selected[slot]={uint32_t((slot/top*17+slot%top*7)%experts),0.125f};
+  test_require(selected.size()>=3*size_t(top) && selected.size()>9, "fixture needs three tokens of routes");
   if (missing) {
     selected[1].expert=UINT32_MAX;
     selected[9].expert=experts;

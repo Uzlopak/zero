@@ -1211,3 +1211,7 @@ add_dependencies(zero-server qwen35_kernels)
 if(TARGET shaders)
   add_dependencies(zero-server shaders)
 endif()
+
+# GCC reports a false null dereference inside simdjson's inlined array access.
+set_source_files_properties(src/serve_test.cpp src/jinja_template_reference_test.cpp
+  PROPERTIES COMPILE_OPTIONS -Wno-null-dereference)

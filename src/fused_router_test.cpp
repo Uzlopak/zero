@@ -38,6 +38,7 @@ void cpu_check(const Buffer& input, const Buffer& router, const Buffer& bias,
                const Buffer& logits, const Buffer& routes, uint32_t m, uint32_t active,
                uint32_t hidden, uint32_t experts, float scale, Case kind) {
   for (uint32_t t = 0; t < m; ++t) {
+    check(experts>0, "fused router needs experts");
     std::vector<float> probabilities(experts), scores(experts);
     std::vector<uint32_t> order(experts);
     std::iota(order.begin(),order.end(),0u);

@@ -90,7 +90,7 @@ Status Qwen35Gpu::record_delta_net(Graph& g, const std::string& p, const Buffer&
   ZERO_CHECK(g.batch->add(p+"gdn","qwen35_gdn",{m,width,vh,c_.key_heads,flags},{width/8,vh,1},
       {{0,*mixed},{1,*dt},{2,*a},{3,*o,true},{4,*memory,true},{5,*alpha},{6,*beta},{7,*deltas,true},{10,*g.step}}));
   if (g.deferred) {
-    g.commits.push_back([=](KernelBatch& batch, const Buffer& step)->Status {
+    g.commits.push_back([=,this](KernelBatch& batch, const Buffer& step)->Status {
       ZERO_CHECK(batch.add(p+"conv commit","qwen35_conv_commit",{m,width,heads,1,1},{(channels+127)/128,1,1},
           {{0,*qkv},{4,*history,true},{10,step}}));
       return batch.add(p+"gdn commit","qwen35_gdn_commit",{m,width,vh,c_.key_heads,1},{width/8,vh,1},

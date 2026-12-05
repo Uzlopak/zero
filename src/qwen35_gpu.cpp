@@ -22,7 +22,7 @@ Result<std::unique_ptr<Qwen35Gpu>> Qwen35Gpu::create(const GgufFile& file, uint3
     return failure("Qwen3.5 geometry is not supported by the Vulkan kernels",ErrorCode::unsupported);
   if (!max_positions || max_positions>config.context) return failure("invalid context size");
   if (options.draft>7) return failure("at most seven drafted tokens");
-  if (!options.prefill_width || options.prefill_width%16 && options.prefill_width!=1 || options.prefill_width>256)
+  if (!options.prefill_width || (options.prefill_width%16 && options.prefill_width!=1) || options.prefill_width>256)
     return failure("prefill width must be 1 or a multiple of 16 up to 256");
   auto runner=std::unique_ptr<Qwen35Gpu>(new Qwen35Gpu(file,std::move(config),max_positions,options));
   ZERO_CHECK(runner->initialize());

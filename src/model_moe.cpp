@@ -166,18 +166,18 @@ Status ModelMoeScratch::initialize(VkDeviceContext& ctx, ModelMoeSpec s, uint32_
           ctx.xmx_moe_supported() && ctx.xmx_anv_accumulator_layout()) {
         decode_xmx_splits_=splits;
         if (const char* value=std::getenv("ZERO_MOE_DECODE_XMX_WG")) {
-          const std::string_view text(value);
-          const auto parsed=std::from_chars(text.data(),text.data()+text.size(),decode_xmx_workgroup_);
-          if (parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size() ||
+          const std::string_view workgroup_text(value);
+          const auto number=std::from_chars(workgroup_text.data(),workgroup_text.data()+workgroup_text.size(),decode_xmx_workgroup_);
+          if (number.ec!=std::errc{} || number.ptr!=workgroup_text.data()+workgroup_text.size() ||
               (decode_xmx_workgroup_!=32 && decode_xmx_workgroup_!=64 && decode_xmx_workgroup_!=128))
             return failure("ZERO_MOE_DECODE_XMX_WG must be 32, 64 or 128");
         }
         if ((decode_xmx_workgroup_/8u)%splits)
           return failure("M1 XMX workgroup must contain complete K split chains");
         if (const char* value=std::getenv("ZERO_MOE_DECODE_XMX_ROUTE_PACK")) {
-          const std::string_view text(value);
-          if (text!="0" && text!="1") return failure("ZERO_MOE_DECODE_XMX_ROUTE_PACK must be 0 or 1");
-          decode_route_pack_=text=="1";
+          const std::string_view pack_text(value);
+          if (pack_text!="0" && pack_text!="1") return failure("ZERO_MOE_DECODE_XMX_ROUTE_PACK must be 0 or 1");
+          decode_route_pack_=pack_text=="1";
         }
         if (!workspace_->input.handle()) {
           ZERO_ASSIGN(planes,kernel_buffer(ctx,3u*s.hidden*sizeof(uint16_t)));

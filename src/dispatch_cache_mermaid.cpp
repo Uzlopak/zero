@@ -55,9 +55,10 @@ void cache_counter_header(std::ostream& out,const GraphAnalytics& analytics) {
   for (size_t dispatch=0;dispatch<analytics.dispatches.size();++dispatch)
     for (const auto& counter:analytics.dispatches[dispatch].cache_counters) if (!counter.rejected.empty()) {
       DispatchAnalytics isolated;isolated.cache_counters={counter};
-      out << "    cache_rejected_" << rejected_index << "[\"D" << dispatch
+      const auto id=rejected_index++;
+      out << "    cache_rejected_" << id << "[\"D" << dispatch
           << " rejected hardware byte measurements" << cache_counter_label(isolated) << "\"]\n"
-          << "    cache_status ~~~ cache_rejected_" << rejected_index++ << '\n';
+          << "    cache_status ~~~ cache_rejected_" << id << '\n';
     }
   out << "  end\n";
 }

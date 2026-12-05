@@ -1021,10 +1021,9 @@ Result<std::span<const float>> ModelRunner::verify(std::span<const uint32_t> tok
   const auto position = impl_->past;
   impl_->batch_rng = impl_->sample_rng;
   impl_->verifying = true;
-  auto advanced = impl_->advance(*graph,tokens,true);
+  auto logits = impl_->advance(*graph,tokens,true);
   impl_->verifying = false;
-  ZERO_ASSIGN(logits,std::move(advanced));
-  impl_->target_rewind_floor = position;
+  if (logits) impl_->target_rewind_floor = position;
   return logits;
 }
 

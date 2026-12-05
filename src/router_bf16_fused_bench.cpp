@@ -124,5 +124,7 @@ double median(std::vector<double> v) {std::ranges::sort(v);return (v[11]+v[12])*
 int main(int argc,char** argv) {
   if(argc>2) {std::cerr<<"usage: router_bf16_fused_bench [MERMAID_DIRECTORY]\n";return 2;}
   const auto status=zero::run(argc==2?argv[1]:"");
-  if(status)return 0;std::cerr<<status.error().message<<'\n';return 1;
+  if(status)return 0;
+  std::cerr<<status.error().message<<'\n';
+  return 1;
 }

@@ -1,6 +1,5 @@
 use minijinja::machinery::{tokenize, Token};
 use minijinja::{Environment, Error, ErrorKind, Value};
-use std::fmt::Write;
 
 use crate::tojson::tojson;
 

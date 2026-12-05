@@ -77,7 +77,7 @@ uint32_t check_case(VkDeviceContext& ctx, uint32_t m, uint32_t h, uint32_t rank)
   if (!d.register_spill_stats || d.subgroup_size != 8 || !d.registers ||
       d.spills || d.fills)
     test_require(false, "grouped horizontal down requires SIMD8 and zero spills/fills");
-  for (uint32_t active : {m,m-1,0u}) {
+  for (int repeat = 0; repeat < 3; ++repeat) {
     for (uint32_t b = 0; b < branches; ++b) {
       std::fill_n(expected[b].data<float>(),count+guards,canary);
       std::fill_n(actual[b].data<float>(),count+guards,canary);

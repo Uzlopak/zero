@@ -69,7 +69,7 @@ void matrices() {
   // One Q8_0 block with scale 0.5: values 1..32 give weights .5..16.
   std::vector<uint8_t> raw(34);
   raw[0]=0; raw[1]=0x38;
-  for (int i=0;i<32;++i) raw[2+i]=uint8_t(i+1);
+  for (int i=0;i<32;++i) raw[size_t(2+i)]=uint8_t(i+1);
   std::vector<float> x(32,0.f); x[0]=2; x[31]=1;
   std::array<float,1> y{};
   test_value(qwen35_q8_matvec(raw,x,y));

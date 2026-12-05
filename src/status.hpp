@@ -42,9 +42,11 @@ template<class Range> [[nodiscard]] auto checked_at(Range& range, size_t index)
 
 // Explicit propagation retains normal C++ lifetimes on every failed operation.
 // These macros belong only in Status/Result-returning functions.
-#define ZERO_CHECK(expression) do { \
-  auto zero_status_=(expression); \
-  if (!zero_status_) return std::unexpected(std::move(zero_status_.error())); \
+#define ZERO_CHECK(expression) ZERO_CHECK_IMPL(expression, __COUNTER__)
+#define ZERO_CHECK_IMPL(expression, id) ZERO_CHECK_NAMED(expression, id)
+#define ZERO_CHECK_NAMED(expression, id) do { \
+  auto zero_status_##id=(expression); \
+  if (!zero_status_##id) return std::unexpected(std::move(zero_status_##id.error())); \
 } while (false)
 #define ZERO_ASSIGN(name, expression) \
   auto zero_result_##name=(expression); \

@@ -641,9 +641,9 @@ void check_sampled_draw_order(const GgufFile& file) {
   auto batched = make(Speculation::ngram);
   auto single = make(Speculation::disabled);
   const auto selected = [](const ModelRunner& runner) {
-    const auto tokens = runner.greedy_tokens(unpadded_vocab);
-    test_require(!tokens.empty() && tokens.back() >= 0, "sampled runner selected no token");
-    return uint32_t(tokens.back());
+    const auto drawn = runner.greedy_tokens(unpadded_vocab);
+    test_require(!drawn.empty() && drawn.back() >= 0, "sampled runner selected no token");
+    return uint32_t(drawn.back());
   };
   test_value(serial.prefill(prefix));
   test_value(batched.prefill(prefix));
