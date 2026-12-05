@@ -90,10 +90,12 @@ Status Qwen35Gpu::record_delta_net(Graph& g, const std::string& p, const Buffer&
   ZERO_CHECK(g.batch->add(p+"gdn","qwen35_gdn",{m,width,vh,c_.key_heads,flags},{width/8,vh,1},
       {{0,*mixed},{1,*dt},{2,*a},{3,*o,true},{4,*memory,true},{5,*alpha},{6,*beta},{7,*deltas,true},{10,*g.step}}));
   if (g.deferred) {
-    ZERO_CHECK(g.commit->add(p+"conv commit","qwen35_conv_commit",{m,width,heads,1,1},{(channels+127)/128,1,1},
-        {{0,*qkv},{4,*history,true},{10,*g.commit_step}}));
-    ZERO_CHECK(g.commit->add(p+"gdn commit","qwen35_gdn_commit",{m,width,vh,c_.key_heads,1},{width/8,vh,1},
-        {{0,*mixed},{1,*dt},{2,*a},{4,*memory,true},{5,*alpha},{7,*deltas},{10,*g.commit_step}}));
+    g.commits.push_back([=](KernelBatch& batch, const Buffer& step)->Status {
+      ZERO_CHECK(batch.add(p+"conv commit","qwen35_conv_commit",{m,width,heads,1,1},{(channels+127)/128,1,1},
+          {{0,*qkv},{4,*history,true},{10,step}}));
+      return batch.add(p+"gdn commit","qwen35_gdn_commit",{m,width,vh,c_.key_heads,1},{width/8,vh,1},
+          {{0,*mixed},{1,*dt},{2,*a},{4,*memory,true},{5,*alpha},{7,*deltas},{10,step}});
+    });
   }
   ZERO_CHECK(g.batch->add(p+"gdn_out","qwen35_gdn_out",{m,width,vh,1,1},{vh,m,1},
       {{0,*o},{1,*norm},{2,*z},{3,*gated,true},{10,*g.step}}));
@@ -137,25 +139,33 @@ Status Qwen35Gpu::record_feed_forward(Graph& g, const std::string& p, const Buff
   return dense(g,*act,{{p+"down",wdown,&mixed_out}});
 }
 
+Status Qwen35Gpu::open(Graph& g, uint32_t width, uint32_t capacity) {
+  g.width=width;
+  ZERO_ASSIGN(batch,KernelBatch::create(*ctx_,capacity));
+  g.owned=std::make_unique<KernelBatch>(std::move(batch));
+  g.batch=g.owned.get();
+  ZERO_ASSIGN(step,zeros(4)); g.step=step;
+  return {};
+}
+
+Status Qwen35Gpu::close(Graph& g) {
+  ZERO_CHECK(repack_->flush());
+  return g.batch->prepare(0,true);
+}
+
+// Appends the trunk to an open graph. A graph without its own batch shares one.
 Status Qwen35Gpu::record(Graph& g, uint32_t width) {
   g.width=width;
-  ZERO_ASSIGN(batch,KernelBatch::create(*ctx_,48*c_.blocks+32));
-  g.batch=std::make_unique<KernelBatch>(std::move(batch));
-  ZERO_ASSIGN(step,zeros(4)); g.step=step;
+  if (!g.step) { ZERO_ASSIGN(step,zeros(4)); g.step=step; }
   ZERO_ASSIGN(stream,zeros(size_t(width)*c_.hidden)); g.stream=stream;
   ZERO_ASSIGN(x,zeros(size_t(width)*c_.hidden));
   ZERO_ASSIGN(mixed,zeros(size_t(width)*c_.hidden));
   // A deferred graph checks drafts, so it needs logits for every row.
   const uint32_t rows=g.deferred?width:1;
   ZERO_ASSIGN(logits,zeros(size_t(rows)*c_.vocab)); g.logits=logits;
-  if (g.deferred) {
-    ZERO_ASSIGN(commit,KernelBatch::create(*ctx_,2*c_.blocks));
-    g.commit=std::make_unique<KernelBatch>(std::move(commit));
-    ZERO_ASSIGN(count,zeros(4)); g.commit_step=count;
-  }
   ZERO_CHECK(record_embedding(g));
-  // Each norm adds the previous sublayer's output into the residual stream.
   const Buffer* delta=nullptr;
+  // Each norm adds the previous sublayer's output into the residual stream.
   for (uint32_t i=0;i<c_.blocks;++i) {
     const auto p="blk."+std::to_string(i)+".";
     ZERO_CHECK(g.batch->set_scope({p+(c_.recurrent[i]?"GatedDeltaNet":"attention"),int32_t(i),-1,int32_t(2*i)}));
@@ -188,21 +198,19 @@ Status Qwen35Gpu::record(Graph& g, uint32_t width) {
     ZERO_CHECK(lm_head(*x));
     g.hidden=x;
   }
-  if (options_.select && !g.deferred) ZERO_CHECK(record_selection(g));
-  ZERO_CHECK(repack_->flush());
-  if (g.commit) ZERO_CHECK(g.commit->prepare(0,true));
-  return g.batch->prepare(0,true);
+  if (selects() && !g.deferred) ZERO_CHECK(record_selection(g));
+  return {};
 }
 
 // The token embedding, dequantized on the GPU into the residual stream.
 Status Qwen35Gpu::record_embedding(Graph& g) {
   ZERO_ASSIGN(table,matrix("token_embd.weight",c_.hidden,c_.vocab));
   // A four-word header, then the row IDs in groups of four.
-  ZERO_ASSIGN(ids,zeros(4+(g.width+3)/4*4)); g.ids=ids;
+  if (!g.ids) { ZERO_ASSIGN(ids,zeros(4+(g.width+3)/4*4)); g.ids=ids; }
   ZERO_ASSIGN(unused,zeros(4));
   // Format 1 of embedding_norm writes the raw rows.
   return g.batch->add("token embedding","embedding_norm",{g.width,table.k,table.n,1,1},{g.width,1,1},
-      {{0,*ids},{1,*table.payload},{2,*table.scales},{3,*g.stream,true},{4,*unused},{5,*unused},{11,*unused}});
+      {{0,*g.ids},{1,*table.payload},{2,*table.scales},{3,*g.stream,true},{4,*unused},{5,*unused},{11,*unused}});
 }
 
 // Greedy partials and merge, then the temperature/top-p sampler over row 0.
@@ -222,35 +230,4 @@ Status Qwen35Gpu::record_selection(Graph& g) {
   return g.sampler->record(*g.batch,*g.logits,*draw,*token);
 }
 
-// The block after the trunk predicts the next token from a token and the
-// trunk's previous hidden row, with its own attention cache.
-Status Qwen35Gpu::record_draft(Graph& g, uint32_t width, bool head) {
-  g.width=width;
-  ZERO_ASSIGN(batch,KernelBatch::create(*ctx_,64));
-  g.batch=std::make_unique<KernelBatch>(std::move(batch));
-  const auto p="blk."+std::to_string(c_.blocks)+".";
-  ZERO_ASSIGN(step,zeros(4)); g.step=step;
-  ZERO_ASSIGN(joined,zeros(size_t(width)*2*c_.hidden)); g.joined=joined;
-  ZERO_ASSIGN(stream,zeros(size_t(width)*c_.hidden)); g.stream=stream;
-  ZERO_ASSIGN(x,zeros(size_t(width)*c_.hidden));
-  ZERO_ASSIGN(mixed,zeros(size_t(width)*c_.hidden));
-  ZERO_ASSIGN(hidden,zeros(size_t(width)*c_.hidden)); g.hidden=hidden;
-  ZERO_ASSIGN(project,matrix(p+"nextn.eh_proj.weight",2*c_.hidden,c_.hidden));
-  ZERO_CHECK(g.batch->set_scope({"draft block"}));
-  ZERO_CHECK(dense(g,*joined,{{p+"eh_proj",project,stream}}));
-  ZERO_CHECK(record_norm(g,p+"attn_norm.weight",nullptr,*x));
-  ZERO_CHECK(record_attention(g,p,*x,*mixed));
-  ZERO_CHECK(record_norm(g,p+"post_attention_norm.weight",mixed,*x));
-  ZERO_CHECK(record_feed_forward(g,p,*x,*mixed));
-  ZERO_CHECK(record_norm(g,p+"nextn.shared_head_norm.weight",mixed,*hidden));
-  if (head) {
-    if (width!=1) return failure("the draft head takes one row");
-    ZERO_ASSIGN(output,matrix("output.weight",c_.hidden,c_.vocab));
-    ZERO_ASSIGN(logits,zeros(c_.vocab)); g.logits=logits;
-    ZERO_CHECK(g.batch->add("draft lm_head","dense_proj",{1,output.k,output.n,1,uint32_t(GgufType::Q8_0)},
-        {(output.n+7)/8,1,1},{{0,*hidden},{1,*output.payload},{2,*output.scales},{3,*logits,true}}));
-  }
-  ZERO_CHECK(repack_->flush());
-  return g.batch->prepare(0,true);
-}
 }

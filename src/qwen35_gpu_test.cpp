@@ -4,6 +4,7 @@
 #include "test_support.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <cstring>
@@ -211,6 +212,77 @@ void attention(VkDeviceContext& ctx) {
   close(y,want,"gated attention",1e-3f);
 }
 
+// The draft step's glue: join, store, carry and the accept decision.
+void draft_glue(VkDeviceContext& ctx) {
+  constexpr uint32_t width=4096, vocab=16, rows=4, live=3, blocks=width/32;
+  const Step three{7,live,1e-6f,1e7f};  // live rows; also pending + two drafts
+  Buffer step=test_value(kernel_upload(ctx,std::span<const Step>(&three,1)));
+  // Q8_0 embedding rows split into payload and FP16 scales (0.5 or 1).
+  std::mt19937 rng(40);
+  std::vector<uint32_t> payload(size_t(vocab)*width/4), scales((size_t(vocab)*blocks+1)/2);
+  std::vector<float> table(size_t(vocab)*width);
+  auto* bytes=reinterpret_cast<int8_t*>(payload.data());
+  for (size_t i=0;i<table.size();++i) {
+    bytes[i]=int8_t(int(rng()%255)-127);
+    const size_t block=i/32;
+    const float scale=block%3?0.5f:1.f;
+    scales[block/2]|=uint32_t(block%3?0x3800:0x3c00)<<(16*(block&1));
+    table[i]=scale*float(bytes[i]);
+  }
+  const auto enorm=noise(width,41), hnorm=noise(width,42), hidden=noise(rows*width,43), carried=noise(width,44);
+  const std::vector<uint32_t> ids{0,0,0,0, 99,5,2,11};
+  Buffer gp=test_value(kernel_upload<uint32_t>(ctx,payload)),gs=test_value(kernel_upload<uint32_t>(ctx,scales));
+  Buffer gi=test_value(kernel_upload<uint32_t>(ctx,ids)),ge=upload(ctx,enorm),gh=upload(ctx,hnorm);
+  Buffer states=upload(ctx,hidden),carry=upload(ctx,carried);
+  for (uint32_t mode:{0u,1u}) {
+    Buffer joined=zeros(ctx,rows*2*width);
+    auto batch=test_value(KernelBatch::create(ctx,1));
+    // Token IDs start one slot in; mode 0 takes row 0's state from the carry.
+    test_value(batch.add("join","qwen35_draft",{rows,width,vocab,2,mode<<2},{rows,1,1},
+        {{0,gi},{1,gp},{2,gs},{3,joined,true},{4,ge},{5,gh},{6,carry},{7,states},{10,step}}));
+    for (const auto& m:batch.measurements())
+      test_require(!m.diagnostics.spills && !m.diagnostics.fills,"draft join spilled");
+    run(batch);
+    std::vector<float> want(rows*2*width,0.f);
+    for (uint32_t t=0;t<live;++t) {
+      const auto e=std::span(want).subspan(t*2*width,width), s=std::span(want).subspan(t*2*width+width,width);
+      std::copy_n(table.begin()+ids[5+t]*width,width,e.begin());
+      const float* from=mode?hidden.data()+t*width:t?hidden.data()+(t-1)*width:carried.data();
+      std::copy_n(from,width,s.begin());
+      test_value(qwen35_rms_norm(e,enorm,1e-6f));
+      test_value(qwen35_rms_norm(s,hnorm,1e-6f));
+    }
+    close(joined,want,mode?"draft join from rows":"draft join from carry");
+  }
+  // Store a proposal into the ID list, then keep the last live row.
+  const int32_t picked=13;
+  Buffer result=test_value(kernel_upload(ctx,std::span<const int32_t>(&picked,1)));
+  auto batch=test_value(KernelBatch::create(ctx,2));
+  test_value(batch.add("store","qwen35_draft",{1,width,vocab,3,1},{1,1,1},{{0,gi,true},{8,result}}));
+  test_value(batch.add("keep","qwen35_draft",{1,width,vocab,1,2},{(width+127)/128,1,1},
+      {{6,carry,true},{7,states},{10,step}}));
+  run(batch);
+  test_require(gi.data<uint32_t>()[6]==13 && gi.data<uint32_t>()[5]==5,"stored proposal");
+  close(carry,std::span(hidden).subspan((live-1)*width,width),"carried row",0.f);
+  // The decision: proposals ids[5..] against the checked tokens, `tokens-1` drafts.
+  for (const auto& [checked,good]:{std::pair{std::array<int32_t,4>{5,2,8,1},1u},
+       std::pair{std::array<int32_t,4>{4,2,11,1},0u},
+       std::pair{std::array<int32_t,4>{5,13,11,1},2u}, std::pair{std::array<int32_t,4>{5,13,8,1},2u}}) {
+    const std::vector<uint32_t> proposals{0,0,0,0, 99,5,13,11};
+    Buffer gids=test_value(kernel_upload<uint32_t>(ctx,proposals));
+    Buffer results=test_value(kernel_upload(ctx,std::span<const int32_t>(checked)));
+    Buffer commit=zeros(ctx,4),catchup=zeros(ctx,4);
+    auto decide=test_value(KernelBatch::create(ctx,1));
+    test_value(decide.add("decide","qwen35_draft",{rows,width,vocab,1,3},{1,1,1},
+        {{0,gids},{8,results},{9,commit,true},{10,step},{11,catchup,true}}));
+    run(decide);
+    const uint32_t expected=good;
+    const auto* c=commit.data<Step>(); const auto* d=catchup.data<Step>();
+    test_require(c->position==7 && c->count==expected+1 && d->position==8 && d->count==expected &&
+        c->epsilon==1e-6f && d->rope_base==1e7f,"accept decision");
+  }
+}
+
 // One int8 activation plane (a max/127 scale per K32 block) against Q8 weights.
 void int8_dense(VkDeviceContext& ctx) {
   test_require(ctx.xmx_int8_supported() && ctx.xmx_anv_accumulator_layout(),"int8 matrix units unavailable");
@@ -258,6 +330,6 @@ int main() {
   auto context=test_value(VkDeviceContext::create(false));
   const Step first{};
   Buffer step=test_value(kernel_upload(context,std::span<const Step>(&first,1)));
-  norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step); attention(context); int8_dense(context);
+  norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step); attention(context); draft_glue(context); int8_dense(context);
   return 0;
 }

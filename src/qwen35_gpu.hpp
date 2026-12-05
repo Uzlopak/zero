@@ -6,6 +6,7 @@
 #include "qwen35_config.hpp"
 #include "weight_repack.hpp"
 #include <deque>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -70,18 +71,21 @@ class Qwen35Gpu {
   struct Projection { std::string name; Matrix w; const Buffer* y; };
   struct Graph {
     uint32_t width=0;
-    std::unique_ptr<KernelBatch> batch;
+    std::unique_ptr<KernelBatch> owned;
+    KernelBatch* batch=nullptr;  // `owned`, or the batch of an earlier stage
     const Buffer *step=nullptr, *stream=nullptr, *logits=nullptr;
-    // Output-normed rows; `joined` is the draft block's CPU-written input.
-    const Buffer *hidden=nullptr, *joined=nullptr, *commit_step=nullptr;
+    // Output-normed rows; `joined` is the draft block's input.
+    const Buffer *hidden=nullptr, *joined=nullptr;
     bool deferred=false, exact=false, every_row=false;
-    std::unique_ptr<KernelBatch> commit;  // publishes accepted deferred tokens
+    // Deferred stages publish accepted tokens with these, after the decision.
+    std::vector<std::function<Status(KernelBatch&, const Buffer& step)>> commits;
     std::unordered_map<uint32_t,const Buffer*> packs;  // by input width
     const Buffer *ids=nullptr;  // embedding step: a header and the token IDs
     const Buffer *partials=nullptr, *draw=nullptr, *token=nullptr;
     std::optional<GpuSampler> sampler;
   };
   Qwen35Gpu(const GgufFile& file, Qwen35Config config, uint32_t positions, Qwen35Options);
+  bool selects() const { return options_.select || options_.draft; }  // drafting steps need it near the context end
   [[nodiscard]] Status initialize();
   [[nodiscard]] Result<const GgufTensor*> tensor(const std::string&, GgufType, size_t values) const;
   [[nodiscard]] Result<const Buffer*> keep(Result<Buffer>);
@@ -95,13 +99,18 @@ class Qwen35Gpu {
   [[nodiscard]] Status record(Graph&, uint32_t width);
   [[nodiscard]] Status record_embedding(Graph&);
   [[nodiscard]] Status record_selection(Graph&);
-  [[nodiscard]] Status record_draft(Graph&, uint32_t width, bool head);
-  [[nodiscard]] Status record_commit(Graph&);
-  // Runs the draft block at draft_position_ over tokens and their state rows.
-  [[nodiscard]] Status run_draft(Graph&, std::span<const uint32_t> tokens, std::span<const float> states);
-  // Draft attention rows for consumed tokens; rows[i] is the hidden of token i.
-  [[nodiscard]] Status catch_up(std::span<const uint32_t> tokens, const float* rows);
-  [[nodiscard]] Result<std::vector<float>> normed(const std::string& weight, std::span<const float> x);
+  [[nodiscard]] Status open(Graph&, uint32_t width, uint32_t capacity);
+  [[nodiscard]] Status close(Graph&);
+  // Appends the draft block over g.joined; the head also writes g.logits.
+  [[nodiscard]] Status append_draft(Graph&, bool head);
+  [[nodiscard]] Status append_argmax(Graph&, const Buffer& logits, uint32_t rows, const Buffer& partials,
+                                     const Buffer& result);
+  // Draft attention rows for the trunk tokens of this submission, whose
+  // output-normed rows are `trunk.hidden`, then carries the last row.
+  [[nodiscard]] Status append_follow(Graph& trunk);
+  // Probe graph and the one-submission drafting step.
+  [[nodiscard]] Status record_drafting();
+  [[nodiscard]] Status submit(Graph&, uint32_t active_tokens, uint32_t context_begin);
   [[nodiscard]] Status record_delta_net(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
   [[nodiscard]] Status record_attention(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
   [[nodiscard]] Status record_feed_forward(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
@@ -119,9 +128,11 @@ class Qwen35Gpu {
   std::deque<Buffer> buffers_;
   std::unordered_map<std::string,const Buffer*> shared_;
   std::unordered_map<std::string,Matrix> matrices_;
-  Graph decode_, prompt_, verify_, draft_one_, draft_step_, draft_wide_;
-  std::vector<float> draft_state_;  // hidden row of the last consumed position
-  uint32_t draft_position_=0;
+  Graph decode_, prompt_, probe_;
+  // Drafting: proposals, check, decision, commit and redo in one batch.
+  Graph verify_, redo_;
+  std::vector<Graph> chain_;
+  const Buffer *commit_step_=nullptr, *redo_step_=nullptr, *checked_=nullptr;
   uint64_t drafted_=0, accepted_=0;
   uint32_t position_=0;
   double temperature_=0, top_p_=1;

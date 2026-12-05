@@ -42,20 +42,22 @@ Status Qwen35Gpu::initialize() {
     return failure("int8 prompt projections need int8 matrix units",ErrorCode::unsupported);
   ZERO_ASSIGN(repack,WeightRepack::create(*ctx_,file_));
   repack_=std::move(repack);
-  ZERO_CHECK(record(decode_,1));
+  if (options_.draft && !c_.draft_block) return failure("Qwen3.5: the model has no draft block",ErrorCode::unsupported);
+  // Prompt graphs also bring the draft block up to date.
   prompt_.every_row=options_.draft>0;
-  if (options_.prefill_width>1) ZERO_CHECK(record(prompt_,options_.prefill_width));
-  if (options_.draft) {
-    if (!c_.draft_block) return failure("Qwen3.5: the model has no draft block",ErrorCode::unsupported);
-    // Checking is always exact FP32 (dense_prefill_simd, four rows a tile), so
-    // drafting does not change the output; int8 checking was no faster.
-    verify_.deferred=verify_.every_row=verify_.exact=true;
-    ZERO_CHECK(record(verify_,(options_.draft+4)/4*4));
-    ZERO_CHECK(record_draft(draft_one_,1,true));
-    ZERO_CHECK(record_draft(draft_step_,1,false));
-    if (options_.prefill_width>1) ZERO_CHECK(record_draft(draft_wide_,options_.prefill_width,false));
-    draft_state_.assign(c_.hidden,0.f);
+  decode_.every_row=options_.draft>0;
+  const uint32_t extra=options_.draft?32:0;
+  ZERO_CHECK(open(decode_,1,48*c_.blocks+32+extra));
+  ZERO_CHECK(record(decode_,1));
+  if (options_.draft) ZERO_CHECK(append_follow(decode_));
+  ZERO_CHECK(close(decode_));
+  if (options_.prefill_width>1) {
+    ZERO_CHECK(open(prompt_,options_.prefill_width,48*c_.blocks+32+extra));
+    ZERO_CHECK(record(prompt_,options_.prefill_width));
+    if (options_.draft) ZERO_CHECK(append_follow(prompt_));
+    ZERO_CHECK(close(prompt_));
   }
+  if (options_.draft) ZERO_CHECK(record_drafting());
   return {};
 }
 
@@ -121,12 +123,9 @@ Result<std::span<const float>> Qwen35Gpu::advance(Graph& graph, std::span<const 
     *graph.draw->data<SampleParams>()=draw;
   }
   *graph.step->data<Qwen35Step>()={position_,uint32_t(tokens.size()),c_.epsilon,c_.rope_base};
-  failed_=true;
-  ZERO_CHECK(graph.batch->run(profiling_));
-  if (profiling_) ZERO_CHECK(append_profile(*graph.batch,uint32_t(tokens.size()),position_));
-  failed_=false;
+  ZERO_CHECK(submit(graph,uint32_t(tokens.size()),position_));
   if (graph.sampler) selection_=&graph;
-  if (!graph.deferred) position_+=uint32_t(tokens.size());  // else the caller commits
+  position_+=uint32_t(tokens.size());
   return std::span<const float>{graph.logits->data<float>(),c_.vocab};
 }
 
@@ -160,7 +159,6 @@ Result<std::span<const float>> Qwen35Gpu::prefill(std::span<const uint32_t> toke
     const size_t count=batched?std::min<size_t>(tokens.size(),prompt_.width):1;
     Graph& graph=batched?prompt_:decode_;
     ZERO_ASSIGN(out,advance(graph,tokens.first(count)));
-    if (options_.draft) ZERO_CHECK(catch_up(tokens.first(count),graph.hidden->data<float>()));
     logits=out;
     tokens=tokens.subspan(count);
   }
@@ -169,6 +167,15 @@ Result<std::span<const float>> Qwen35Gpu::prefill(std::span<const uint32_t> toke
 
 Result<std::span<const float>> Qwen35Gpu::forward(uint32_t token) {
   return prefill(std::span<const uint32_t>(&token,1));
+}
+
+// A failed submission may have partly updated the recurrent state.
+Status Qwen35Gpu::submit(Graph& graph, uint32_t active, uint32_t begin) {
+  failed_=true;
+  ZERO_CHECK(graph.batch->run(profiling_));
+  if (profiling_) ZERO_CHECK(append_profile(*graph.batch,active,begin));
+  failed_=false;
+  return {};
 }
 
 Status Qwen35Gpu::append_profile(KernelBatch& batch, uint32_t active, uint32_t begin) {
@@ -187,9 +194,8 @@ void Qwen35Gpu::reset() {
   // Attention rows are overwritten before they are read; recurrences are not.
   for (const auto& [name,buffer]:shared_)
     if (name.ends_with(".history") || name.ends_with(".state")) std::memset(buffer->mapped(),0,buffer->size());
-  position_=draft_position_=0;
+  position_=0;
   selection_=nullptr;
-  std::ranges::fill(draft_state_,0.f);
   drafted_=accepted_=0;
   failed_=false;
 }

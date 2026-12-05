@@ -41,8 +41,8 @@ Model work runs on the GPU: the token embedding, every layer, and token selectio
 temperature and top-p). The host handles HTTP, the chat template, text and token conversion,
 reply parsing, stop strings and the random number behind each draw.
 
-Exception: Qwen3.5 `--draft` still prepares draft inputs and compares draft tokens on the CPU,
-also while processing prompts.
+With Qwen3.5 `--draft`, proposing, checking, accepting and committing run in one GPU submission;
+the host reads the resulting tokens.
 
 ## Behaviour
 
