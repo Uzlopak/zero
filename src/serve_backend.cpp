@@ -34,6 +34,11 @@ class InklingModel : public ServeModel {
     return selected.back();
   }
   size_t vocab() const override { return files_->tokenizer->size(); }
+  // Whole prefill batches, so splitting the prompt records no other graphs.
+  size_t prefill_chunk() const override {
+    const size_t batch = std::max(1u, runner_.prefill_batch());
+    return (255 + batch) / batch * batch;
+  }
  private:
   std::shared_ptr<Files> files_;
   ModelRunner runner_;

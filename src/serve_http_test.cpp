@@ -5,6 +5,10 @@
 
 #include <civetweb.h>
 
+#include <atomic>
+#include <chrono>
+#include <thread>
+
 namespace {
 using namespace zero;
 using namespace zero::serve;
@@ -27,6 +31,48 @@ std::string post(const std::string& body) {
   return "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
          "Content-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
 }
+
+// The fake model, slowed so that a client can leave while it works.
+struct SlowModel : ServeModel {
+  std::unique_ptr<ServeModel> inner;
+  std::atomic<int>& calls;
+  SlowModel(std::unique_ptr<ServeModel> model, std::atomic<int>& count) : inner(std::move(model)), calls(count) {}
+  void work() {
+    ++calls;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  Result<std::span<const float>> prefill(std::span<const uint32_t> t) override { work(); return inner->prefill(t); }
+  Result<std::span<const float>> forward(uint32_t t) override { work(); return inner->forward(t); }
+  Status rewind(uint32_t position) override { return inner->rewind(position); }
+  size_t vocab() const override { return inner->vocab(); }
+  size_t prefill_chunk() const override { return chunk; }
+  size_t chunk = 1 << 20;
+};
+
+// Sends a non-streaming request, leaves once the model has started, and
+// returns the model calls made in all.
+int abandoned(size_t chunk) {
+  std::atomic<int> calls{0};
+  auto engine = fake_engine();
+  auto slow = std::make_unique<SlowModel>(std::move(engine.model), calls);
+  slow->chunk = chunk;
+  engine.model = std::move(slow);
+  ServeApi api(std::move(engine), {});
+  auto server = test_value(HttpServer::start(api, "127.0.0.1", 0));
+  char error[256]{};
+  mg_connection* c = mg_connect_client("127.0.0.1", server->port(), 0, error, sizeof error);
+  test_require(c != nullptr, "connect");
+  const auto request = post(R"({"messages":[{"role":"user","content":")" + std::string(1000, 'a') + R"("}]})");
+  test_require(mg_write(c, request.data(), request.size()) == int(request.size()), "write");
+  while (calls < 5) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  mg_close_connection(c);
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  const int seen = calls;
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  test_require(calls == seen, "the model stops after the client leaves");
+  api.cancel();
+  return seen;
+}
 }
 
 int main() {
@@ -42,5 +88,7 @@ int main() {
   std::tie(status, body) = exchange(server->port(), post("{"));
   test_require(status == 400, "error status");
   test_require(!HttpServer::start(api, "127.0.0.1", server->port()), "a taken port is an error");
+  test_require(abandoned(1 << 20) < 200, "during generation");
+  test_require(abandoned(4) < 200, "during the prompt");
   std::cout << "serve http tests passed\n";
 }

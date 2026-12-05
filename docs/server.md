@@ -38,9 +38,12 @@ Oslo
 ## Behaviour
 
 - One reply is generated at a time; other requests wait.
-- A conversation that extends the previous one only processes the new tokens. Inkling can also
-  rewind; Qwen3.5 cannot, so any change to earlier tokens processes the whole prompt again.
-- A client that disconnects ends a streaming reply. A non-streaming reply runs to completion.
+- A conversation that extends the previous one only processes the new tokens. Any change to
+  earlier tokens processes the whole prompt again: neither backend can rewind that far. Qwen3.5's
+  chat template changes the previous reply's header, so its follow-up turns are processed in full.
+- A client that disconnects ends its reply, streaming or not: while queued, between 256-token
+  pieces of a long prompt (larger for larger Inkling prefill batches), or before the next token.
+  A client that only shuts down its sending side counts as disconnected.
 - Listening beyond this computer requires `--api-key`. There are no CORS headers, `POST` requires
   `Content-Type: application/json`, and a loopback server refuses other `Host` names.
 - The HTTP layer is civetweb. The engine itself still builds only on Linux.

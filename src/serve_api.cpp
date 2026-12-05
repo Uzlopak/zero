@@ -74,6 +74,13 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   // One model, one sequence: tokenizing and generating run one request at a time.
   const std::lock_guard lock(generating_);
   if (cancelled_) return reject(out, 503, "the server is shutting down");
+  // A client that left, also while queued, gets no further work or reply.
+  bool gone = false;
+  const auto present = [&] {
+    gone = gone || !out.alive();
+    return !gone;
+  };
+  if (!present()) return;
   ChatRequest encoded;
   if (chat) {
     auto rendered = engine_.encode_chat(request->template_json);
@@ -136,14 +143,17 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     ZERO_ASSIGN(piece, engine_.piece(token));
     ZERO_ASSIGN(delta, parser->push(token, piece));
     deliver(std::move(delta), false);
-    return alive && !cancelled_ && !stops.stopped();
-  });
+    return alive && present() && !cancelled_ && !stops.stopped();
+  }, [&] { return present() && !cancelled_; });
+  if (gone) return;
   Status status;
   if (!generation) status = std::unexpected(generation.error());
+  else if (generation->interrupted) status = failure("the server is shutting down");
   else if (auto rest = parser->finish()) deliver(std::move(*rest), true);
   else status = std::unexpected(rest.error());
   if (!status) {
-    if (!request->stream) return reject(out, 500, status.error().message);
+    const int code = generation && generation->interrupted ? 503 : 500;
+    if (!request->stream) return reject(out, code, status.error().message);
     if (alive) out.event(error_body(status.error().message, "server_error", {}));
     out.end_stream();
     return;

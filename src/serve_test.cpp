@@ -27,6 +27,8 @@ struct Recorder : Responder {
     return true;
   }
   void end_stream() override { ended = true; }
+  size_t alive_calls = SIZE_MAX;  // answers before the client leaves
+  bool alive() override { return alive_calls && alive_calls--; }
 };
 
 bool has(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
@@ -147,6 +149,8 @@ struct ScriptModel : ServeModel {
   uint32_t fed = 0, resets = 0;
   size_t next = 0;
   bool refuse_rewind = false, fail = false;
+  size_t chunk = 1024;
+  size_t prefill_chunk() const override { return chunk; }
   Result<std::span<const float>> prefill(std::span<const uint32_t> tokens) override {
     if (fail) return failure("device lost", ErrorCode::vulkan);
     state.insert(state.end(), tokens.begin(), tokens.end());
@@ -228,6 +232,23 @@ HttpCall post(std::string_view path, std::string_view body) {
   return {"POST", std::string(path), "", "application/json", "127.0.0.1:8080", std::string(body)};
 }
 
+void interrupted_sessions() {
+  ScriptModel model;
+  model.script = {5, 6, 0};
+  model.chunk = 4;
+  Session session(model, 64, [](int32_t t) { return t == 0; });
+  const std::vector<uint32_t> prompt(10, 1);
+  std::vector<int32_t> out;
+  const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+  SamplingParams params;
+  params.temperature = 0;
+  int checks = 2;
+  auto done = test_value(session.run(prompt, params, collect, [&] { return checks-- > 0; }));
+  test_require(done.interrupted && out.empty() && model.fed == 8, "prefill stops between chunks");
+  done = test_value(session.run(prompt, params, collect));
+  test_require(!done.interrupted && done.cached_tokens == 8 && model.fed == 10, "fed chunks are reused");
+}
+
 void api() {
   ServeApi server(fake_engine(256), {});
   Recorder health;
@@ -266,6 +287,15 @@ void api() {
   server.handle(post("/v1/completions", R"({"prompt":"abc","max_tokens":2})"), raw);
   test_require(has(raw.body, R"("text":"ab")") && has(raw.body, R"("finish_reason":"length")"), "completions");
 
+  // A client that left while queued or during the prompt costs no generation.
+  Recorder left;
+  left.alive_calls = 0;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"abc"}]})"), left);
+  test_require(left.status == 0 && left.body.empty(), "nothing is sent to a gone client");
+  Recorder leaving;
+  leaving.alive_calls = 3;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"abcdefgh"}]})"), leaving);
+  test_require(leaving.status == 0, "a reply is abandoned midway");
   Recorder gone;
   gone.alive_events = 2;
   server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"abcdef"}],"stream":true})"), gone);
@@ -305,6 +335,7 @@ int main() {
   channel_replies();
   stop_strings();
   sessions();
+  interrupted_sessions();
   api();
   template_string_methods();
   std::cout << "serve tests passed\n";

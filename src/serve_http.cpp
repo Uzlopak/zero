@@ -1,4 +1,5 @@
 #include "serve_http.hpp"
+#include "civetweb_peer.h"
 
 #include <civetweb.h>
 
@@ -22,6 +23,7 @@ class Connection : public Responder {
     return mg_send_chunk(connection_, block.data(), unsigned(block.size())) > 0;
   }
   void end_stream() override { mg_send_chunk(connection_, "", 0); }
+  bool alive() override { return !zero_mg_peer_closed(connection_); }
   int status() const { return status_; }
 
  private:

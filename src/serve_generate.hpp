@@ -19,6 +19,8 @@ class ServeModel {
   [[nodiscard]] virtual Status rewind(uint32_t position) = 0;
   [[nodiscard]] virtual Result<int32_t> greedy(std::span<const float> logits);
   virtual size_t vocab() const = 0;
+  // Prompt tokens fed between checks that the reply is still wanted.
+  virtual size_t prefill_chunk() const { return 256; }
   // Greedy drafting: the most tokens one step can feed beyond its first (0: none).
   virtual uint32_t draft_width() const { return 0; }
   // Feeds `pending` and returns the following greedy tokens; every input it
@@ -30,6 +32,7 @@ enum class Finish { stop, length };
 struct Generation {
   uint32_t prompt_tokens = 0, cached_tokens = 0, completion_tokens = 0;
   Finish finish = Finish::stop;
+  bool interrupted = false;  // abandoned while the prompt was being processed
 };
 // Returns false to end the reply early.
 using TokenSink = std::function<Result<bool>(int32_t)>;
@@ -39,10 +42,13 @@ class Session {
  public:
   Session(ServeModel& model, uint32_t context, std::function<bool(int32_t)> is_stop)
       : model_(model), context_(context), is_stop_(std::move(is_stop)) {}
-  [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&);
+  // `wanted`, when given, is asked before each prompt chunk.
+  [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&,
+                                       const std::function<bool()>& wanted = {});
   uint32_t context() const { return context_; }
  private:
-  [[nodiscard]] Result<Generation> generate(std::span<const uint32_t>, const SamplingParams&, const TokenSink&);
+  [[nodiscard]] Result<Generation> generate(std::span<const uint32_t>, const SamplingParams&, const TokenSink&,
+                                            const std::function<bool()>& wanted);
   [[nodiscard]] Result<int32_t> select(std::span<const float>, const SamplingParams&, std::mt19937_64&);
   ServeModel& model_;
   const uint32_t context_;

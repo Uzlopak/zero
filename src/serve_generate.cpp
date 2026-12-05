@@ -29,7 +29,7 @@ Result<int32_t> Session::select(std::span<const float> logits, const SamplingPar
 }
 
 Result<Generation> Session::generate(std::span<const uint32_t> prompt, const SamplingParams& params,
-                                     const TokenSink& emit) {
+                                     const TokenSink& emit, const std::function<bool()>& wanted) {
   if (dirty_) {
     ZERO_CHECK(model_.rewind(0));
     consumed_.clear();
@@ -50,8 +50,19 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   result.cached_tokens = uint32_t(common);
   std::mt19937_64 rng(params.seed);
   const auto rest = prompt.subspan(common);
-  ZERO_ASSIGN(logits, model_.prefill(rest));
-  consumed_.insert(consumed_.end(), rest.begin(), rest.end());
+  std::span<const float> logits;
+  const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
+  for (auto left = rest; !left.empty();) {
+    if (wanted && !wanted()) {
+      result.interrupted = true;
+      return result;
+    }
+    const auto part = left.first(std::min(left.size(), chunk));
+    ZERO_ASSIGN(fed, model_.prefill(part));
+    logits = fed;
+    consumed_.insert(consumed_.end(), part.begin(), part.end());
+    left = left.subspan(part.size());
+  }
   ZERO_ASSIGN(token, select(logits, params, rng));
   const bool greedy = params.temperature < greedy_temperature;
   std::vector<uint32_t> drafted;
@@ -84,9 +95,10 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   return result;
 }
 
-Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit) {
+Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit,
+                                const std::function<bool()>& wanted) {
   if (prompt.empty() || prompt.size() >= context_) return failure("the prompt does not fit the context");
-  auto result = generate(prompt, params, emit);
+  auto result = generate(prompt, params, emit, wanted);
   // After a failure the model's state is unknown: start over next time.
   if (!result) dirty_ = true;
   return result;

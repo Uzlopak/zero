@@ -30,6 +30,8 @@ class Responder {
   virtual bool begin_stream() = 0;
   virtual bool event(std::string_view data) = 0;  // one server-sent event
   virtual void end_stream() = 0;
+  // False once the client has left; must not block.
+  virtual bool alive() { return true; }
 };
 struct ApiOptions {
   std::string api_key;
