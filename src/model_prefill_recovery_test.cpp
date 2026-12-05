@@ -102,7 +102,7 @@ void failed_recreation() {
       failed.error().message.contains("recreating with prefill batch 64 failed"),
       "failed recreation masqueraded as an unchanged input rejection");
   test_require(!runner.forward(3) && !runner.prefill(input(8)) && !runner.reset() &&
-      !runner.synchronize() && !runner.prefill_graph() && runner.greedy_tokens(29).empty(),
+      !runner.synchronize() && !runner.state_clear() && !runner.prefill_graph() && runner.greedy_tokens(29).empty(),
       "failed recreation allowed reuse of a missing context");
 }
 }

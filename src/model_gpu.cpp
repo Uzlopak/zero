@@ -1,19 +1,17 @@
 #include "model_gpu.hpp"
 #include "startup_trace.hpp"
 #include "specialization_ids.hpp"
+#include "gpu_state_lifecycle.hpp"
 
-#include <cstring>
 #include <utility>
 
 namespace zero {
 namespace {
 uint32_t groups(uint32_t n, uint32_t size) { return (n + size - 1) / size; }
 
-Result<Buffer> zeroed(VkDeviceContext& ctx, size_t count) {
+Result<Buffer> state_buffer(VkDeviceContext& ctx, size_t count) {
   if (!count || count > SIZE_MAX/sizeof(float)) return failure("invalid model state allocation size");
-  ZERO_ASSIGN(b, kernel_buffer(ctx,count * sizeof(float)));
-  std::memset(b.mapped(),0,b.size());
-  return b;
+  return Buffer::host_uncached(ctx,count * sizeof(float),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
 }
 
 auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t positions,uint32_t capacity) {
@@ -26,7 +24,7 @@ auto attention_parameters(const ModelConfig& c, uint32_t physical, uint32_t posi
 }
 
 Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c,
-                                      uint32_t physical, uint32_t positions,uint32_t maximum_batch) {
+                                      uint32_t physical, uint32_t positions,uint32_t maximum_batch,bool defer_initialization) {
   StartupScope startup("Allocate KV and ShortConv state");
   if (physical >= c.attention.size() || !positions || c.taps < 2 || !c.hidden)
     return failure("invalid model state dimensions or physical layer");
@@ -43,17 +41,28 @@ Result<ModelState> ModelState::create(VkDeviceContext& ctx, const ModelConfig& c
     return failure("model state exceeds buffer range");
   // The local owner releases every completed allocation if a later one fails.
   ModelState state;
-  ZERO_ASSIGN(cache, KvCache::create(ctx,layout)); state.cache = std::move(cache);
+  ZERO_ASSIGN(cache, KvCache::create(ctx,layout,true)); state.cache = std::move(cache);
   ZERO_ASSIGN(position, kernel_upload<uint32_t>(ctx,attention_parameters(c,physical,positions,layout.capacity)));
   state.position = std::move(position);
-  ZERO_ASSIGN(key_ring, zeroed(ctx,size_t(frames)*kv)); state.convolution[0] = std::move(key_ring);
-  ZERO_ASSIGN(value_ring, zeroed(ctx,state.convolution[0].size()/sizeof(float)));
+  ZERO_ASSIGN(key_ring, state_buffer(ctx,size_t(frames)*kv)); state.convolution[0] = std::move(key_ring);
+  ZERO_ASSIGN(value_ring, state_buffer(ctx,state.convolution[0].size()/sizeof(float)));
   state.convolution[1] = std::move(value_ring);
-  ZERO_ASSIGN(attention_ring, zeroed(ctx,size_t(frames)*c.hidden));
+  ZERO_ASSIGN(attention_ring, state_buffer(ctx,size_t(frames)*c.hidden));
   state.convolution[2] = std::move(attention_ring);
-  ZERO_ASSIGN(moe_ring, zeroed(ctx,state.convolution[2].size()/sizeof(float)));
+  ZERO_ASSIGN(moe_ring, state_buffer(ctx,state.convolution[2].size()/sizeof(float)));
   state.convolution[3] = std::move(moe_ring);
+  if (!defer_initialization) {
+    ZERO_ASSIGN(lifecycle,GpuStateLifecycle::create(ctx,state.clear_ranges()));
+    ZERO_CHECK(lifecycle->clear());
+  }
   return state;
+}
+
+std::array<GpuClearRange,6> ModelState::clear_ranges() const {
+  const auto kv=cache.clear_ranges();
+  return {{kv[0],kv[1],{&convolution[0],0,convolution[0].size()},
+      {&convolution[1],0,convolution[1].size()},{&convolution[2],0,convolution[2].size()},
+      {&convolution[3],0,convolution[3].size()}}};
 }
 
 ModelGpu::ModelGpu(VkDeviceContext& ctx, KernelBatch& batch, const ModelConfig& cfg,

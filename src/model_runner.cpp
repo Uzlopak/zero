@@ -5,6 +5,7 @@
 #include "dispatch_analytics.hpp"
 #include "source_identity.hpp"
 #include "model_gpu.hpp"
+#include "gpu_state_lifecycle.hpp"
 #include "model_moe.hpp"
 #include "model_prefill.hpp"
 #include "model_ring.hpp"
@@ -44,6 +45,7 @@ struct ModelRunner::Impl {
   ModelMoeSpec moe_spec;
   std::vector<std::unique_ptr<ModelMoeWeights>> experts;
   std::vector<ModelState> states, draft_states;
+  std::unique_ptr<GpuStateLifecycle> lifecycle;
   struct Graph {
     BufferArena arena;
     uint32_t width;
@@ -205,7 +207,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   for (uint32_t slot = 0; slot < slots; ++slot) {
     const auto physical = slot < config.blocks ? slot :
         config.loop_start + (slot - config.blocks) % (config.loop_end - config.loop_start);
-    ZERO_ASSIGN(state,ModelState::create(context,config,physical,max_positions,target_batch));
+    ZERO_ASSIGN(state,ModelState::create(context,config,physical,max_positions,target_batch,true));
     states.push_back(std::move(state));
   }
   if (speculation == Speculation::mtp) {
@@ -275,7 +277,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
   if (speculation == Speculation::batched || speculation == Speculation::scalar) {
     draft_states.reserve(config.blocks);
     for (uint32_t p=0;p<config.blocks;++p) {
-      ZERO_ASSIGN(state,ModelState::create(context,config,p,max_positions,INKLING_PREFILL_BATCH));
+      ZERO_ASSIGN(state,ModelState::create(context,config,p,max_positions,INKLING_PREFILL_BATCH,true));
       draft_states.push_back(std::move(state));
     }
     auto draft_spec = moe_spec;
@@ -285,6 +287,14 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     ZERO_ASSIGN(dp,Graph::create(context,config,draft_spec,step,INKLING_PREFILL_BATCH,draft_states,true)); draft_prompt=std::move(dp);
     ZERO_CHECK(record(*draft_prompt));
   }
+  StartupScope initialize_state("GPU initialize KV and ShortConv state");
+  std::vector<GpuClearRange> ranges;
+  for (const auto* bank:{&states,&draft_states}) for (const auto& state:*bank) {
+    const auto clear=state.clear_ranges();
+    ranges.insert(ranges.end(),clear.begin(),clear.end());
+  }
+  ZERO_ASSIGN(initialized,GpuStateLifecycle::create(context,ranges));lifecycle=std::move(initialized);
+  ZERO_CHECK(lifecycle->clear());
   return {};
 }
 
@@ -1141,13 +1151,9 @@ std::span<const float> ModelRunner::mtp_hidden() const {
 Status ModelRunner::reset() {
   ZERO_CHECK(ready());
   ZERO_CHECK(impl_->healthy());
-  // Submissions are synchronous, so no GPU work reads these mapped rings now.
-  // ModelState::position holds fixed attention parameters and stays.
-  for (const auto* bank : {&impl_->states, &impl_->draft_states})
-    for (const auto& state : *bank)
-      for (const Buffer* ring : {&state.cache.keys(), &state.cache.values(), &state.convolution[0], &state.convolution[1],
-                                 &state.convolution[2], &state.convolution[3]})
-        std::memset(ring->mapped(), 0, ring->size());
+  // Synchronous submissions finish prior readers; carry-state compute barriers
+  // order the clear and publish it to the next inference submission.
+  ZERO_CHECK(impl_->check_execution(impl_->lifecycle->clear()));
   if (impl_->drafter) impl_->drafter->reset();
   impl_->mtp_window.reset();
   impl_->mtp_capture_ready=false;
@@ -1172,17 +1178,11 @@ Status ModelRunner::synchronize() {
   return {};
 }
 
-bool ModelRunner::state_clear() const {
-  if (!impl_) return false;
-  if (impl_->drafter && !impl_->drafter->state_clear()) return false;
-  for (const auto* bank : {&impl_->states, &impl_->draft_states})
-    for (const auto& state : *bank)
-      for (const Buffer* ring : {&state.cache.keys(), &state.cache.values(), &state.convolution[0], &state.convolution[1],
-                                 &state.convolution[2], &state.convolution[3]}) {
-        const std::span words(ring->data<uint32_t>(), ring->size() / sizeof(uint32_t));
-        if (std::ranges::any_of(words, [](uint32_t word) { return word != 0; })) return false;
-      }
-  return true;
+Result<bool> ModelRunner::state_clear() const {
+  ZERO_CHECK(ready());ZERO_CHECK(impl_->healthy());
+  auto cleared=impl_->lifecycle->zero();
+  if (!cleared) ZERO_CHECK(impl_->check_execution(Status(std::unexpected(cleared.error()))));
+  return *cleared && (!impl_->drafter || impl_->drafter->state_clear());
 }
 
 Status ModelRunner::rewind_draft(uint32_t position) {

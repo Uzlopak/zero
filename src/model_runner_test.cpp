@@ -444,6 +444,9 @@ void check_failed_submission() {
   test_require(!runner.forward(tokens[0]) && !runner.verify(tokens) && !runner.prefill(tokens),
                "faulted target runner allowed inference on mutated cache history");
   test_require(runner.greedy_tokens(vocab).empty(),"faulted runner published stale greedy IDs");
+  const auto invalid_scan=runner.state_clear();
+  test_require(!invalid_scan && invalid_scan.error().message=="injected target callback failure",
+      "state scan hid the original execution failure");
 
   auto draft=test_value(ModelRunner::create(file,32,ModelRunner::Speculation::batched));
   test_ok(draft.draft_prefill(tokens));
@@ -751,9 +754,9 @@ Conversation converse(ModelRunner& runner) {
 void check_multi_turn_state() {
   const auto file = open_fixture(chat_context);
   auto runner = test_value(ModelRunner::create(file, chat_context));
-  test_require(runner.state_clear(), "a new runner holds history");
+  test_require(test_value(runner.state_clear()), "a new runner holds history");
   const auto live = converse(runner);
-  test_require(!runner.state_clear(), "conversation left no retained history");
+  test_require(!test_value(runner.state_clear()), "conversation left no retained history");
 
   // From scratch, token by token, against both references.
   Oracle oracle(file, chat_context);
@@ -799,7 +802,7 @@ void check_multi_turn_state() {
 
   // reset() reuses the same slots and reproduces the whole conversation exactly.
   test_ok(runner.reset());
-  test_require(runner.state_clear() && runner.position() == 0 && runner.mean_active_experts() == 0 &&
+  test_require(test_value(runner.state_clear()) && runner.position() == 0 && runner.mean_active_experts() == 0 &&
                runner.state_slots() == slots, "reset left history behind");
   const auto again = converse(runner);
   test_require(again.fed == live.fed && again.script.sampled == live.script.sampled &&
@@ -828,7 +831,7 @@ void check_chat_limits() {
   check_rejected(runner, [&] { return turns.run(message, 4, script.emit()); }, "turn in a full context");
   test_require(std::ranges::equal(turns.pending(), pending), "rejected turn changed pending history");
   test_ok(turns.reset());
-  test_require(turns.empty() && turns.pending().empty() && runner.position() == 0 && runner.state_clear(),
+  test_require(turns.empty() && turns.pending().empty() && runner.position() == 0 && test_value(runner.state_clear()),
                "chat reset kept history");
   // An answer that already emitted end_message does not close it twice.
   auto controls = script.controls();
@@ -851,7 +854,7 @@ void check_reset_clears_speculation() {
   test_value(runner.verify(tokens));
   test_ok(runner.draft_prefill(tokens));
   test_ok(runner.reset());
-  test_require(runner.state_clear() && !runner.rewind(0), "reset kept speculative history");
+  test_require(test_value(runner.state_clear()) && !runner.rewind(0), "reset kept speculative history");
   const auto draft = test_value(runner.draft_forward(tokens[0]));
   test_require(same_bits(draft, test_value(fresh.draft_forward(tokens[0]))), "reset draft differs from fresh");
   test_require(same_bits(test_value(runner.forward(tokens[0])), test_value(fresh.forward(tokens[0]))),

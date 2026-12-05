@@ -1,5 +1,6 @@
 #include "kv_cache.hpp"
 #include "model_gpu.hpp"
+#include "gpu_state_lifecycle.hpp"
 #include "test_support.hpp"
 #include <algorithm>
 #include <limits>
@@ -73,6 +74,17 @@ void storage_tests() {
   auto other=test_value(ModelState::create(context,config,1,32,8));
   state.cache.keys().data<float>()[0]=3;
   test_require(other.cache.keys().data<float>()[0]==0,"logical layer visits share cache state");
+  const std::array<uint32_t,6> parameters{state.position.data<uint32_t>()[0],state.position.data<uint32_t>()[1],
+      state.position.data<uint32_t>()[2],state.position.data<uint32_t>()[3],state.position.data<uint32_t>()[4],state.position.data<uint32_t>()[5]};
+  for (const auto& range:state.clear_ranges())
+    test_require(!(range.buffer->memory_flags()&VK_MEMORY_PROPERTY_HOST_CACHED_BIT),
+        "retained state uses host-cached memory, which halves GPU clear bandwidth");
+  auto lifecycle=test_value(GpuStateLifecycle::create(context,state.clear_ranges()));
+  test_require(!test_value(lifecycle->zero()),"dirty model state missed by GPU scan");
+  test_ok(lifecycle->clear());
+  test_require(test_value(lifecycle->zero()),"model state GPU reset left retained words");
+  test_require(std::equal(parameters.begin(),parameters.end(),state.position.data<uint32_t>()),
+      "model state reset changed immutable attention parameters");
 }
 }
 

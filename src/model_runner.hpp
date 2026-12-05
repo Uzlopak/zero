@@ -125,7 +125,7 @@ class ModelRunner {
   // explicit boundaries also remain valid if submission becomes asynchronous.
   [[nodiscard]] Status synchronize();
   // True while every retained KV and ShortConv ring holds only zero bits.
-  bool state_clear() const;
+  [[nodiscard]] Result<bool> state_clear() const;
   size_t logits_stride() const;
   size_t vocabulary_size() const;
   uint32_t verification_width() const;

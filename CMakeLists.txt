@@ -75,6 +75,11 @@ set_property(SOURCE
 add_library(zero_core src/vk_device.cpp src/vk_buffer.cpp src/vk_buffer_arena.cpp src/weight_repack.cpp src/vk_pipeline.cpp src/vk_subgroup.cpp src/q4k_codec.cpp src/nvfp4_codec.cpp src/nvfp4_moe_reference.cpp src/moe_reference.cpp src/gguf.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 target_sources(zero_core PRIVATE src/kv_cache.cpp)
+target_sources(zero_core PRIVATE src/gpu_state_lifecycle.cpp)
+add_executable(gpu_state_lifecycle_test src/gpu_state_lifecycle_test.cpp)
+target_link_libraries(gpu_state_lifecycle_test PRIVATE zero_core)
+add_test(NAME gpu_state_lifecycle COMMAND gpu_state_lifecycle_test)
+set_tests_properties(gpu_state_lifecycle PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_executable(kv_cache_test src/kv_cache_test.cpp)
 target_link_libraries(kv_cache_test PRIVATE zero_core)
 add_test(NAME kv_cache COMMAND kv_cache_test)
@@ -486,7 +491,7 @@ if(GLSLC)
   endforeach()
   add_custom_target(moe_phase_shaders DEPENDS ${phase_shader_outputs})
   add_dependencies(shaders moe_phase_shaders)
-  foreach(kernel IN ITEMS lm_head_q8 lm_head_q8_decode dense_proj dense_prefill loop_gate loop_down loop_down_bf16 loop_down_grouped loop_down_qkv_grouped shortconv_gqa block_ops inkling_greedy
+  foreach(kernel IN ITEMS state_clear state_zero_check lm_head_q8 lm_head_q8_decode dense_proj dense_prefill loop_gate loop_down loop_down_bf16 loop_down_grouped loop_down_qkv_grouped shortconv_gqa block_ops inkling_greedy
                           inkling_router_bf16 inkling_router_top8_bf16 inkling_route_top8 inkling_moe_router inkling_moe_route inkling_moe_gate inkling_moe_down inkling_moe_reduce
                           inkling_moe_gate_decode inkling_moe_gate_decode16 inkling_moe_down_decode packed_nvfp4_test inkling_moe_gate_virtual16 inkling_moe_down_output_virtual16
                           inkling_moe_pack inkling_moe_compact inkling_moe_fallback
@@ -750,6 +755,8 @@ if(GLSLC)
   list(APPEND non_moe_shader_outputs ${staged_q8})
   add_custom_target(non_moe_shaders DEPENDS ${non_moe_shader_outputs})
   add_dependencies(shaders non_moe_shaders)
+  add_dependencies(kv_cache_test shaders)
+  add_dependencies(gpu_state_lifecycle_test shaders)
 endif()
 add_executable(engine_tests src/moe_megakernel_test.cpp src/vk_device_test.cpp src/vk_buffer_test.cpp src/vk_pipeline_test.cpp src/q4k_codec_test.cpp src/nvfp4_codec_test.cpp src/xmx_nvfp4_test.cpp src/nvfp4_moe_reference_test.cpp src/moe_reference_test.cpp src/gguf_test.cpp)
 target_sources(engine_tests PRIVATE src/status_test.cpp src/nvfp4_gpu_test.cpp src/tokenizer_test.cpp

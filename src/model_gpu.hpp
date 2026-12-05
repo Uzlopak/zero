@@ -12,8 +12,9 @@ struct ModelState {
   KvCache cache;
   Buffer position;
   std::array<Buffer, 4> convolution;
+  std::array<GpuClearRange,6> clear_ranges() const;
   [[nodiscard]] static Result<ModelState> create(VkDeviceContext&, const ModelConfig&, uint32_t physical, uint32_t positions,
-      uint32_t maximum_batch=INKLING_EXPERT_PREFILL_BATCH);
+      uint32_t maximum_batch=INKLING_EXPERT_PREFILL_BATCH,bool defer_initialization=false);
 };
 
 struct ModelDepthPair {

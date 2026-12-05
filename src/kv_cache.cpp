@@ -1,8 +1,8 @@
 #include "kv_cache.hpp"
 #include "model_weights.hpp"
 #include "specialization_ids.hpp"
+#include "gpu_state_lifecycle.hpp"
 #include <algorithm>
-#include <cstring>
 
 namespace zero {
 namespace {
@@ -31,18 +31,20 @@ Result<KvCacheLayout> plan_kv_cache(const ModelConfig& config, uint32_t physical
   return geometry(capacity,attention.kv_heads,attention.dim,limit);
 }
 
-Result<KvCache> KvCache::create(VkDeviceContext& context, const KvCacheLayout& layout) {
+Result<KvCache> KvCache::create(VkDeviceContext& context, const KvCacheLayout& layout,bool defer_initialization) {
   ZERO_ASSIGN(checked,geometry(layout.capacity,layout.kv_heads,layout.head_dim,
       context.properties().limits.maxStorageBufferRange));
   if (checked!=layout) return failure("inconsistent FP32 KV cache layout");
   KvCache cache;
   cache.layout_=checked;
-  ZERO_ASSIGN(keys,Buffer::create(context,checked.bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+  ZERO_ASSIGN(keys,Buffer::host_uncached(context,checked.bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
   cache.keys_=std::move(keys);
-  ZERO_ASSIGN(values,Buffer::create(context,checked.bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+  ZERO_ASSIGN(values,Buffer::host_uncached(context,checked.bytes,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
   cache.values_=std::move(values);
-  std::memset(cache.keys_.mapped(),0,cache.keys_.size());
-  std::memset(cache.values_.mapped(),0,cache.values_.size());
+  if (!defer_initialization) {
+    ZERO_ASSIGN(lifecycle,GpuStateLifecycle::create(context,cache.clear_ranges()));
+    ZERO_CHECK(lifecycle->clear());
+  }
   return cache;
 }
 }

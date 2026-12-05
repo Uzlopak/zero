@@ -112,7 +112,7 @@ void check_lossless_rounds(const GgufFile& file, const MtpModel& speculator) {
   test_value(verify_selected(runner, history[position], {}, unpadded_vocab));
   test_value(runner.mtp_draft(history[position + 1]));
   test_ok(runner.reset());
-  test_require(runner.state_clear() && !runner.mtp_draft(1), "reset kept draft context");
+  test_require(test_value(runner.state_clear()) && !runner.mtp_draft(1), "reset kept draft context");
   test_value(runner.prefill(kPrompt));
   const auto again = test_value(runner.mtp_draft(history[kPrompt.size()]));
   auto other = create(file, &speculator);
@@ -304,7 +304,7 @@ void check_logical_vocabulary_bounds(const GgufFile& file) {
   const size_t invalid_vocab=size_t(cfg.vocab)+1;
   test_require(invalid_vocab<=runner.logits_stride(),"fixture must expose padded head rows");
   test_ok(runner.reset());
-  test_require(runner.position()==0 && runner.state_clear(),"vocabulary test needs a fresh state");
+  test_require(runner.position()==0 && test_value(runner.state_clear()),"vocabulary test needs a fresh state");
   unsigned submissions=0;
   // Stop a vulnerable implementation before its returned short row reaches
   // first(vocab). Rejection itself must happen before this submission callback.
@@ -315,7 +315,7 @@ void check_logical_vocabulary_bounds(const GgufFile& file) {
   const auto rejected = [&](const auto& result) {
     test_require(!result && result.error().code==ErrorCode::invalid_argument,
                  "speculation accepted a vocabulary larger than the logical model vocabulary");
-    test_require(submissions==0 && runner.position()==0 && runner.state_clear(),
+    test_require(submissions==0 && runner.position()==0 && test_value(runner.state_clear()),
                  "invalid speculative vocabulary changed position or state");
   };
   rejected(verify_selected(runner,7,{},invalid_vocab));

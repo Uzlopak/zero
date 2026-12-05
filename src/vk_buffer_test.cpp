@@ -1,4 +1,5 @@
 #include "vk_buffer.hpp"
+#include "vk_buffer_arena.hpp"
 #include "test_support.hpp"
 #include <array>
 #include <cstdint>
@@ -38,6 +39,16 @@ void run_vk_buffer_tests() {
   b = std::move(moved);
   test_require(!moved.handle() && b.data<uint32_t>()[7] == 0x12345678u,"buffer move assignment lost contents");
   std::array<uint32_t,1025> host{};
+  // Retained GPU state stays mapped but avoids CPU-cache coherency traffic.
+  BufferArena arena(ctx,65536,32768);
+  BufferArena::Scope active(arena);
+  auto uncached = test_value(Buffer::host_uncached(ctx,64,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+  test_require(uncached.mapped() && !uncached.pooled() &&
+      !(uncached.memory_flags() & VK_MEMORY_PROPERTY_HOST_CACHED_BIT),"uncached buffer used cached memory");
+  uncached.data<uint32_t>()[3] = 7;
+  auto moved_uncached = std::move(uncached);
+  test_require(!uncached.memory_flags() && moved_uncached.memory_flags() && moved_uncached.data<uint32_t>()[3] == 7,
+      "uncached buffer move lost ownership");
   auto imported = test_value(HostImportedBuffer::create(ctx,host.data()+1,4096));
   test_require(imported.handle() && imported.size() == 4096,"host import/fallback failed");
   if (!imported.imported()) test_require(!imported.fallback_reason().empty(),"missing host fallback reason");

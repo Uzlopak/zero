@@ -1,0 +1,22 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "specialization_ids.hpp"
+layout(local_size_x=128) in;
+// Shared host specialization entries are in src/vk_pipeline.cpp.
+layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint WORDS=1;
+layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint OFFSET_PLUS_ONE=1;
+layout(std430,binding=0) readonly buffer State { uint words[]; };
+layout(std430,binding=1) buffer Result { uint nonzero; };
+shared uint found;
+void main() {
+    if (gl_LocalInvocationIndex==0) found=0;
+    barrier();
+    uint bits=0;
+    for (uint i=gl_GlobalInvocationID.x;i<WORDS;i+=gl_NumWorkGroups.x*128u)
+        bits|=words[OFFSET_PLUS_ONE-1u+i];
+    bits=subgroupOr(bits);
+    if (gl_SubgroupInvocationID==0 && bits!=0) atomicOr(found,1);
+    barrier();
+    if (gl_LocalInvocationIndex==0 && found!=0) atomicOr(nonzero,1);
+}

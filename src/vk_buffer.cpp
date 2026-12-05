@@ -27,9 +27,12 @@ Result<Buffer> Buffer::create(VkDeviceContext& ctx, VkDeviceSize size, VkBufferU
 Result<Buffer> Buffer::device_local(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage) {
   return allocate(ctx,size,usage,false);
 }
-Result<Buffer> Buffer::allocate(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage, bool mapped) {
+Result<Buffer> Buffer::host_uncached(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage) {
+  return allocate(ctx,size,usage,true,false);
+}
+Result<Buffer> Buffer::allocate(VkDeviceContext& ctx, VkDeviceSize size, VkBufferUsageFlags usage, bool mapped,bool cached) {
   ZERO_ASSIGN(buffer,deferred(ctx,size,usage));
-  ZERO_CHECK(buffer.bind_memory(ctx,mapped));
+  ZERO_CHECK(buffer.bind_memory(ctx,mapped,cached));
   buffer.pending_context_=nullptr;
   return buffer;
 }
@@ -50,7 +53,7 @@ Status Buffer::materialize() {
   pending_context_=nullptr;
   return {};
 }
-Status Buffer::bind_memory(VkDeviceContext& ctx, bool mapped) {
+Status Buffer::bind_memory(VkDeviceContext& ctx, bool mapped, bool cached) {
   StartupScope startup(mapped?"Allocate coherent Vulkan buffer memory":"Allocate device-local weight memory");
   auto& buffer=*this;
   const auto size=size_;
@@ -60,7 +63,8 @@ Status Buffer::bind_memory(VkDeviceContext& ctx, bool mapped) {
   vkGetBufferMemoryRequirements2(buffer.device_,&query,&requirements2);
   const auto& requirements=requirements2.memoryRequirements;
   auto* arena=mapped?BufferArena::current_:BufferArena::device_current_;
-  if (arena && arena->ctx_.device()==ctx.device() && size<=arena->small_ &&
+  // Arena blocks are cached memory.
+  if (cached && arena && arena->ctx_.device()==ctx.device() && size<=arena->small_ &&
       !dedicated.requiresDedicatedAllocation) {
     ZERO_CHECK(arena->bind(buffer,requirements));
     startup.add({.buffer_bytes=size});
@@ -69,7 +73,7 @@ Status Buffer::bind_memory(VkDeviceContext& ctx, bool mapped) {
   const VkMemoryPropertyFlags flags=(mapped?kHostMemory:0u)|VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
   // Graph builders read auxiliary weights back on the CPU. Prefer cached UMA
   // memory so those reads do not serialize through a write-combined mapping.
-  auto selected=ctx.memory_type(requirements.memoryTypeBits,flags|(mapped?VK_MEMORY_PROPERTY_HOST_CACHED_BIT:0));
+  auto selected=ctx.memory_type(requirements.memoryTypeBits,flags|(mapped && cached?VK_MEMORY_PROPERTY_HOST_CACHED_BIT:0));
   if (!selected) selected=ctx.memory_type(requirements.memoryTypeBits,flags);
   if (!selected) return std::unexpected(std::move(selected.error()));
   const auto type=*selected;
@@ -80,6 +84,7 @@ Status Buffer::bind_memory(VkDeviceContext& ctx, bool mapped) {
   ZERO_CHECK(check(vkAllocateMemory(buffer.device_,&allocation,nullptr,&buffer.memory_),"vkAllocateMemory"));
   ZERO_CHECK(check(vkBindBufferMemory(buffer.device_,buffer.buffer_,buffer.memory_,0),"vkBindBufferMemory"));
   if (mapped) ZERO_CHECK(check(vkMapMemory(buffer.device_,buffer.memory_,0,size,0,&buffer.mapped_),"vkMapMemory"));
+  memory_flags_=ctx.memory_properties().memoryTypes[type].propertyFlags;
   startup.add({.buffer_bytes=size,.allocated_bytes=requirements.size,.allocations=1});
   return {};
 }
@@ -95,6 +100,7 @@ void Buffer::swap(Buffer& other) noexcept {
   swap(mapped_,other.mapped_); swap(size_,other.size_);
   swap(arena_memory_,other.arena_memory_); swap(memory_offset_,other.memory_offset_);
   swap(pending_context_,other.pending_context_);
+  swap(memory_flags_,other.memory_flags_);
 }
 Buffer::Buffer(Buffer&& other) noexcept { swap(other); }
 Buffer& Buffer::operator=(Buffer&& other) noexcept {
