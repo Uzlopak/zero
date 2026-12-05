@@ -1,0 +1,14 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Applies the first `tokens` inputs of a deferred qwen35_conv run to the
+// history [channel][3] of N heads of WIDTH channels.
+#include "qwen35_common.glsl"
+layout(std430, binding = 0) readonly buffer Input { float x[]; };
+layout(std430, binding = 4) buffer History { float history[]; };
+void main() {
+    const uint c = gl_GlobalInvocationID.x;
+    if (c >= N * WIDTH) return;
+    vec3 past = vec3(history[3u * c], history[3u * c + 1u], history[3u * c + 2u]);
+    for (uint t = 0u; t < tokens; ++t) past = vec3(past.yz, x[t * N * WIDTH + c]);
+    history[3u * c] = past.x; history[3u * c + 1u] = past.y; history[3u * c + 2u] = past.z;
+}

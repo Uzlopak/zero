@@ -57,7 +57,7 @@ primary_device=$(grep -o 'vendorID=[0-9]* deviceID=[0-9]*' "$output" | head -1)
   fi
   printf 'command='; printf '%q ' "$@"; printf '\n'
   git -C "$repo" rev-parse HEAD
-  sha256sum "$repo/build/zero"
+  sha256sum -- "$1"
   sha256sum "$repo/scripts/mermaid_oa_capture.cpp" "$repo/scripts/mermaid_oa_render.awk" \
     "$repo/src/model_graph_measure.cpp" "$repo/src/model_startup_capture.cpp" "$repo/src/mermaid_oa_window.hpp"
   sha256sum "$output"

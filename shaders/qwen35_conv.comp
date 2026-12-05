@@ -1,0 +1,32 @@
+#version 460
+// Depthwise causal conv + SiLU over N heads of WIDTH=128 channels; tokens run in
+// order and update history [channel][3]. The first EXTRA heads (GDN Q and K) are
+// also L2 normalized.
+#include "qwen35_common.glsl"
+layout(std430, binding = 0) readonly buffer Input { float x[]; };
+layout(std430, binding = 1) readonly buffer Kernel { float w[]; };
+layout(std430, binding = 3) writeonly buffer Output { float y[]; };
+layout(std430, binding = 4) buffer History { float history[]; };
+shared float partial_sum[128];
+void main() {
+    const uint head = gl_WorkGroupID.x, c = head * WIDTH + gl_LocalInvocationIndex;
+    vec3 past = vec3(history[3u * c], history[3u * c + 1u], history[3u * c + 2u]);
+    const vec4 taps = vec4(w[4u * c], w[4u * c + 1u], w[4u * c + 2u], w[4u * c + 3u]);
+    for (uint t = 0u; t < tokens; ++t) {
+        const float value = x[t * N * WIDTH + c];
+        float mixed = silu(dot(vec4(past, value), taps));
+        past = vec3(past.yz, value);
+        if (head < EXTRA) {
+            const float sum = subgroupAdd(mixed * mixed);
+            barrier();
+            if (subgroupElect()) partial_sum[gl_SubgroupID] = sum;
+            barrier();
+            float total = epsilon;
+            for (uint s = 0u; s < gl_NumSubgroups; ++s) total += partial_sum[s];
+            mixed *= inversesqrt(total);
+        }
+        y[t * N * WIDTH + c] = mixed;
+    }
+    if ((FLAGS & 2u) != 0u) return; // Deferred: qwen35_conv_commit publishes it.
+    history[3u * c] = past.x; history[3u * c + 1u] = past.y; history[3u * c + 2u] = past.z;
+}

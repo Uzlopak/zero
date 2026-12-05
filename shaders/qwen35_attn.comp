@@ -1,0 +1,47 @@
+#version 460
+// Causal grouped-query attention with the per-channel output gate. WIDTH=256,
+// N query heads, EXTRA KV heads. Lane L holds channels L, L+16, ...; each
+// subgroup streams every eighth position, then the eight partials are merged.
+#include "qwen35_common.glsl"
+#extension GL_EXT_control_flow_attributes : require
+layout(std430, binding = 0) readonly buffer Query { float q[]; };
+layout(std430, binding = 1) readonly buffer QueryGate { float qg[]; };
+layout(std430, binding = 3) writeonly buffer Output { float y[]; };
+layout(std430, binding = 6) readonly buffer KeyCache { float keys[]; };
+layout(std430, binding = 7) readonly buffer ValueCache { float values[]; };
+const uint PARTS = 16u, LANES = 16u;
+shared float partial_out[8u * 256u];
+shared float partial_max[8];
+shared float partial_total[8];
+void main() {
+    const uint head = gl_WorkGroupID.x, token = gl_WorkGroupID.y, lane = gl_SubgroupInvocationID;
+    if (token >= tokens) return;
+    const uint sg = gl_SubgroupID, count = position + token + 1u;
+    const uint kv = head / (N / EXTRA), q_at = (token * N + head) * WIDTH;
+    float acc[PARTS];
+    [[dont_unroll]] for (uint p = 0u; p < PARTS; ++p)  acc[p] = 0.0;
+    const float scale = inversesqrt(float(WIDTH));
+    float peak = -3.4e38, total = 0.0;
+    for (uint pos = sg; pos < count; pos += gl_NumSubgroups) {
+        const uint at = (pos * EXTRA + kv) * WIDTH + lane;
+        float product = 0.0;
+        [[dont_unroll]] for (uint p = 0u; p < PARTS; ++p) product += q[q_at + p * LANES + lane] * keys[at + p * LANES];
+        const float score = subgroupAdd(product) * scale;
+        const float next = max(peak, score), keep = exp(peak - next), weight = exp(score - next);
+        peak = next;
+        total = total * keep + weight;
+        [[dont_unroll]] for (uint p = 0u; p < PARTS; ++p) acc[p] = acc[p] * keep + weight * values[at + p * LANES];
+    }
+    [[dont_unroll]] for (uint p = 0u; p < PARTS; ++p) partial_out[sg * WIDTH + p * LANES + lane] = acc[p];
+    if (subgroupElect()) { partial_max[sg] = peak; partial_total[sg] = total; }
+    barrier();
+    float best = -3.4e38, sum = 0.0;
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) best = max(best, partial_max[s]);
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) sum += partial_total[s] * exp(partial_max[s] - best);
+    for (uint i = gl_LocalInvocationIndex; i < WIDTH; i += 128u) {
+        float merged = 0.0;
+        for (uint s = 0u; s < gl_NumSubgroups; ++s)
+            merged += partial_out[s * WIDTH + i] * exp(partial_max[s] - best);
+        y[q_at + i] = merged / sum * sigmoid(qg[(token * N + head) * 2u * WIDTH + WIDTH + i]);
+    }
+}

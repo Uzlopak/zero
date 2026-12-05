@@ -6,6 +6,7 @@
 namespace zero {
 Result<std::optional<ModeledTraffic>> modeled_tensor_traffic(const RecordedDispatch& d,TrafficContext context) {
   if(d.indirect_buffer || d.workgroup[1]!=1 || d.workgroup[2]!=1) return std::optional<ModeledTraffic>{};
+  if(d.shader.starts_with("qwen35_")) return traffic_detail::qwen35(d,context);
   if(d.shader=="dense_proj" || d.shader=="dense_prefill" || d.shader=="dense_prefill_simd" ||
       d.shader=="lm_head_q8" || d.shader=="lm_head_q8_decode" || d.shader=="lm_head_q8_staged") return traffic_detail::dense(d,context);
   if(d.shader=="fused_attention_proj" || d.shader=="fused_attention_proj_decode" ||

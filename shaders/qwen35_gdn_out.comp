@@ -1,0 +1,19 @@
+#version 460
+// Per head of WIDTH=128: RMSNorm(o) * w * SiLU(z). Grid is (heads, tokens).
+#include "qwen35_common.glsl"
+layout(std430, binding = 0) readonly buffer Input { float x[]; };
+layout(std430, binding = 1) readonly buffer Weight { float w[]; };
+layout(std430, binding = 2) readonly buffer Gate { float z[]; };
+layout(std430, binding = 3) writeonly buffer Output { float y[]; };
+shared float partial_sum[128];
+void main() {
+    if (gl_WorkGroupID.y >= tokens) return;
+    const uint at = (gl_WorkGroupID.y * N + gl_WorkGroupID.x) * WIDTH + gl_LocalInvocationIndex;
+    const float value = x[at];
+    const float sum = subgroupAdd(value * value);
+    if (subgroupElect()) partial_sum[gl_SubgroupID] = sum;
+    barrier();
+    float total = 0.0;
+    for (uint s = 0u; s < gl_NumSubgroups; ++s) total += partial_sum[s];
+    y[at] = value * inversesqrt(total / float(WIDTH) + epsilon) * w[gl_LocalInvocationIndex] * silu(z[at]);
+}

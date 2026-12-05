@@ -61,4 +61,5 @@ struct Model {
 [[nodiscard]] Result<std::optional<ModeledTraffic>> dense(const RecordedDispatch&,TrafficContext);
 [[nodiscard]] Result<std::optional<ModeledTraffic>> attention(const RecordedDispatch&,TrafficContext);
 [[nodiscard]] Result<std::optional<ModeledTraffic>> moe(const RecordedDispatch&,TrafficContext);
+[[nodiscard]] Result<std::optional<ModeledTraffic>> qwen35(const RecordedDispatch&,TrafficContext);
 }

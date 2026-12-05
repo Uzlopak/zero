@@ -1,0 +1,263 @@
+// Each Qwen3.5 kernel against the independent CPU ops, over several tokens.
+#include "non_moe_gpu.hpp"
+#include "qwen35_ops.hpp"
+#include "test_support.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <cstring>
+#include <random>
+#include <vector>
+
+namespace {
+using namespace zero;
+// Graphs are wider than the live token count; padding rows must not touch state.
+constexpr uint32_t kTokens=3, kWidth=5;
+struct Step { uint32_t position=0,count=kTokens; float epsilon=1e-6f, rope_base=1e7f; };
+
+std::vector<float> noise(size_t count, uint32_t seed, float scale=1.f) {
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<float> uniform(-scale,scale);
+  std::vector<float> values(count);
+  for (float& v:values) v=uniform(rng);
+  return values;
+}
+Buffer upload(VkDeviceContext& ctx, const std::vector<float>& values) {
+  return test_value(kernel_upload(ctx,std::span<const float>(values)));
+}
+Buffer zeros(VkDeviceContext& ctx, size_t count) { return upload(ctx,std::vector<float>(count,0.f)); }
+
+void close(const Buffer& actual, std::span<const float> expected, const char* what, float limit=2e-4f) {
+  const std::span<const float> got(actual.data<float>(),expected.size());
+  for (size_t i=0;i<expected.size();++i)
+    if (!(std::fabs(got[i]-expected[i])<=limit*std::max(1.f,std::fabs(expected[i])))) {
+      std::cerr<<what<<" element "<<i<<": "<<got[i]<<" expected "<<expected[i]<<'\n';
+      std::exit(1);
+    }
+}
+
+void run(KernelBatch& batch) { test_value(batch.prepare()); test_value(batch.run()); }
+
+void norm(VkDeviceContext& ctx, const Buffer& step) {
+  constexpr uint32_t width=4096;  // the production hidden size, for register gates
+  auto h=noise(kWidth*width,1), delta=noise(kWidth*width,2);
+  const auto w=noise(width,3);
+  Buffer gh=upload(ctx,h),gd=upload(ctx,delta),gw=upload(ctx,w),y=zeros(ctx,h.size());
+  auto batch=test_value(KernelBatch::create(ctx,1));
+  test_value(batch.add("norm","qwen35_norm",{kWidth,width,1,1,1},{kWidth,1,1},
+      {{0,gd},{1,gw},{3,y,true},{4,gh,true},{10,step}}));
+  run(batch);
+  for (size_t i=0;i<kTokens*width;++i) h[i]+=delta[i];
+  close(gh,h,"residual stream");
+  std::vector<float> normalized(h.size(),0.f);
+  std::copy_n(h.begin(),kTokens*width,normalized.begin());
+  for (uint32_t t=0;t<kTokens;++t) test_value(qwen35_rms_norm(std::span(normalized).subspan(t*width,width),w,1e-6f));
+  close(y,normalized,"RMS norm");
+}
+
+void last_row(VkDeviceContext& ctx, const Buffer& step) {
+  constexpr uint32_t width=4096;
+  auto h=noise(kWidth*width,23);
+  const auto w=noise(width,24);
+  Buffer gh=upload(ctx,h),gw=upload(ctx,w),y=zeros(ctx,2*width);
+  auto batch=test_value(KernelBatch::create(ctx,1));
+  test_value(batch.add("last norm","qwen35_norm",{kWidth,width,1,1,4},{1,1,1},{{0,gh},{1,gw},{3,y,true},{4,gh},{10,step}}));
+  run(batch);
+  std::vector<float> want(2*width,0.f);
+  std::copy_n(h.begin()+(kTokens-1)*width,width,want.begin());
+  test_value(qwen35_rms_norm(std::span(want).first(width),w,1e-6f));
+  close(y,want,"last-row norm");
+}
+
+void recurrent(VkDeviceContext& ctx, const Buffer& step) {
+  constexpr uint32_t width=128,key_heads=2,value_heads=4,heads=2*key_heads+value_heads,channels=heads*width;
+  constexpr uint32_t inner=value_heads*width;
+  const auto x=noise(kWidth*channels,4), taps=noise(channels*4,5), dt=noise(value_heads,6);
+  auto rate=noise(value_heads,7); for (float& v:rate) v=-std::fabs(v);
+  const auto alpha=noise(kWidth*value_heads,8), beta=noise(kWidth*value_heads,9);
+  const auto w=noise(width,10), z=noise(kWidth*inner,11);
+  auto history=noise(channels*3,12), state=noise(value_heads*width*width,13,.05f);
+  Buffer gx=upload(ctx,x),gtaps=upload(ctx,taps),ghist=upload(ctx,history),mixed=zeros(ctx,x.size());
+  Buffer gdt=upload(ctx,dt),ga=upload(ctx,rate),galpha=upload(ctx,alpha),gbeta=upload(ctx,beta),gstate=upload(ctx,state);
+  Buffer out=zeros(ctx,kWidth*inner),gw=upload(ctx,w),gz=upload(ctx,z),normed=zeros(ctx,kWidth*inner);
+  auto batch=test_value(KernelBatch::create(ctx,3));
+  test_value(batch.add("conv","qwen35_conv",{kWidth,width,heads,2*key_heads,0+1},{heads,1,1},
+      {{0,gx},{1,gtaps},{3,mixed,true},{4,ghist,true},{10,step}}));
+  test_value(batch.add("gdn","qwen35_gdn",{kWidth,width,value_heads,key_heads,1},{width/8,value_heads,1},
+      {{0,mixed},{1,gdt},{2,ga},{3,out,true},{4,gstate,true},{5,galpha},{6,gbeta},{10,step}}));
+  test_value(batch.add("gdn out","qwen35_gdn_out",{kWidth,width,value_heads,1,1},{value_heads,kWidth,1},
+      {{0,out},{1,gw},{2,gz},{3,normed,true},{10,step}}));
+  run(batch);
+  std::vector<float> want_mixed(x.size()),want_out(kWidth*inner),want_normed(kWidth*inner);
+  for (uint32_t t=0;t<kTokens;++t) {
+    const auto m=std::span(want_mixed).subspan(t*channels,channels);
+    test_value(qwen35_conv_step(history,taps,std::span(x).subspan(t*channels,channels),m));
+    for (uint32_t h=0;h<2*key_heads;++h) qwen35_l2_norm(m.subspan(h*width,width),1e-6f);
+    for (uint32_t h=0;h<value_heads;++h) {
+      const float biased=alpha[t*value_heads+h]+dt[h];
+      const auto o=std::span(want_out).subspan(t*inner+h*width,width);
+      test_value(qwen35_delta_step(std::span(state).subspan(h*width*width,width*width),
+          m.subspan((h%key_heads)*width,width),m.subspan((key_heads+h%key_heads)*width,width),
+          m.subspan((2*key_heads+h)*width,width),std::log1p(std::exp(biased))*rate[h],
+          1.f/(1.f+std::exp(-beta[t*value_heads+h])),o));
+      const auto n=std::span(want_normed).subspan(t*inner+h*width,width);
+      std::ranges::copy(o,n.begin());
+      test_value(qwen35_rms_norm(n,w,1e-6f));
+      for (uint32_t i=0;i<width;++i) {
+        const float gate=z[t*inner+h*width+i];
+        n[i]*=gate/(1.f+std::exp(-gate));
+      }
+    }
+  }
+  close(mixed,want_mixed,"convolution");
+  close(ghist,history,"convolution history");
+  close(out,want_out,"delta rule");
+  close(gstate,state,"delta-rule state");
+  close(normed,want_normed,"gated head norm");
+  // Deferred run: same outputs, no state change. Committing two of the three
+  // tokens then equals processing exactly those two.
+  const auto old_history=noise(channels*3,12), old_state=noise(value_heads*width*width,13,.05f);
+  Buffer dhist=upload(ctx,old_history),dstate=upload(ctx,old_state),dmixed=zeros(ctx,x.size());
+  Buffer dout=zeros(ctx,kWidth*inner),deltas=zeros(ctx,kWidth*inner);
+  auto verify=test_value(KernelBatch::create(ctx,2));
+  test_value(verify.add("conv","qwen35_conv",{kWidth,width,heads,2*key_heads,1+2},{heads,1,1},
+      {{0,gx},{1,gtaps},{3,dmixed,true},{4,dhist,true},{10,step}}));
+  test_value(verify.add("gdn","qwen35_gdn",{kWidth,width,value_heads,key_heads,1+2},{width/8,value_heads,1},
+      {{0,dmixed},{1,gdt},{2,ga},{3,dout,true},{4,dstate,true},{5,galpha},{6,gbeta},{7,deltas,true},{10,step}}));
+  run(verify);
+  close(dhist,old_history,"deferred convolution history",0.f);
+  close(dstate,old_state,"deferred delta-rule state",0.f);
+  close(dmixed,want_mixed,"deferred convolution");
+  close(dout,want_out,"deferred delta rule");
+  constexpr uint32_t accepted=2;
+  const Step two{0,accepted,1e-6f,1e7f};
+  Buffer commit_step=test_value(kernel_upload(ctx,std::span<const Step>(&two,1)));
+  auto commit=test_value(KernelBatch::create(ctx,2));
+  test_value(commit.add("conv commit","qwen35_conv_commit",{kWidth,width,heads,1,1},{channels/128,1,1},
+      {{0,gx},{4,dhist,true},{10,commit_step}}));
+  test_value(commit.add("gdn commit","qwen35_gdn_commit",{kWidth,width,value_heads,key_heads,1},
+      {width/8,value_heads,1},{{0,dmixed},{1,gdt},{2,ga},{4,dstate,true},{5,galpha},{6,gbeta},{7,deltas},{10,commit_step}}));
+  run(commit);
+  auto h2=old_history, s2=old_state;
+  std::vector<float> m2(channels), o2(width);
+  for (uint32_t t=0;t<accepted;++t) {
+    test_value(qwen35_conv_step(h2,taps,std::span(x).subspan(t*channels,channels),m2));
+    const std::span<float> m(m2);
+    for (uint32_t h=0;h<2*key_heads;++h) qwen35_l2_norm(m.subspan(h*width,width),1e-6f);
+    for (uint32_t h=0;h<value_heads;++h)
+      test_value(qwen35_delta_step(std::span(s2).subspan(h*width*width,width*width),
+          m.subspan((h%key_heads)*width,width),m.subspan((key_heads+h%key_heads)*width,width),
+          m.subspan((2*key_heads+h)*width,width),std::log1p(std::exp(alpha[t*value_heads+h]+dt[h]))*rate[h],
+          1.f/(1.f+std::exp(-beta[t*value_heads+h])),o2));
+  }
+  close(dhist,h2,"committed convolution history");
+  close(dstate,s2,"committed delta-rule state");
+}
+
+void feed_forward(VkDeviceContext& ctx, const Buffer& step) {
+  constexpr uint32_t n=384;
+  const auto g=noise(kWidth*n,14,4), u=noise(kWidth*n,15);
+  Buffer gg=upload(ctx,g),gu=upload(ctx,u),y=zeros(ctx,g.size());
+  auto batch=test_value(KernelBatch::create(ctx,1));
+  test_value(batch.add("swiglu","qwen35_swiglu",{kWidth,1,n,1,1},{2,1,1},{{0,gg},{1,gu},{3,y,true},{10,step}}));
+  run(batch);
+  std::vector<float> want(g.size());
+  for (size_t i=0;i<kTokens*n;++i) want[i]=g[i]/(1.f+std::exp(-g[i]))*u[i];
+  close(y,want,"SwiGLU");
+}
+
+void attention(VkDeviceContext& ctx) {
+  constexpr uint32_t d=256,heads=4,kv=2,rope=64,first=13,positions=first+kWidth;
+  const Step at{first,kTokens,1e-6f,1e7f};
+  Buffer step=test_value(kernel_upload(ctx,std::span<const Step>(&at,1)));
+  const auto qg=noise(kWidth*heads*2*d,16), k=noise(kWidth*kv*d,17), v=noise(kWidth*kv*d,18);
+  const auto qw=noise(d,19), kw=noise(d,20);
+  auto keys=noise(positions*kv*d,21), values=noise(positions*kv*d,22);
+  Buffer gqg=upload(ctx,qg),gk=upload(ctx,k),gv=upload(ctx,v),gqw=upload(ctx,qw),gkw=upload(ctx,kw);
+  Buffer gkeys=upload(ctx,keys),gvalues=upload(ctx,values),q=zeros(ctx,kWidth*heads*d),y=zeros(ctx,kWidth*heads*d);
+  auto batch=test_value(KernelBatch::create(ctx,2));
+  test_value(batch.add("prep","qwen35_attn_prep",{kWidth,d,heads,kv,rope},{heads+kv,kWidth,1},
+      {{0,gqg},{1,gqw},{2,gkw},{3,q,true},{4,gk},{5,gv},{6,gkeys,true},{7,gvalues,true},{10,step}}));
+  test_value(batch.add("attention","qwen35_attn",{kWidth,d,heads,kv,1},{heads,kWidth,1},
+      {{0,q},{1,gqg},{3,y,true},{6,gkeys},{7,gvalues},{10,step}}));
+  run(batch);
+  std::vector<float> want_q(kWidth*heads*d),want(kWidth*heads*d);
+  for (uint32_t t=0;t<kTokens;++t) {
+    for (uint32_t h=0;h<heads;++h) {
+      const auto head=std::span(want_q).subspan((t*heads+h)*d,d);
+      std::copy_n(qg.begin()+(t*heads+h)*2*d,d,head.begin());
+      test_value(qwen35_rms_norm(head,qw,1e-6f));
+      test_value(qwen35_rope(head,first+t,rope,1e7f));
+    }
+    for (uint32_t h=0;h<kv;++h) {
+      const auto head=std::span(keys).subspan(((first+t)*kv+h)*d,d);
+      std::copy_n(k.begin()+(t*kv+h)*d,d,head.begin());
+      test_value(qwen35_rms_norm(head,kw,1e-6f));
+      test_value(qwen35_rope(head,first+t,rope,1e7f));
+      std::copy_n(v.begin()+(t*kv+h)*d,d,values.begin()+((first+t)*kv+h)*d);
+    }
+  }
+  close(q,want_q,"rotary query");
+  close(gkeys,keys,"key cache");
+  close(gvalues,values,"value cache");
+  for (uint32_t t=0;t<kTokens;++t) {
+    const size_t count=size_t(first+t+1)*kv*d;
+    const auto out=std::span(want).subspan(t*heads*d,heads*d);
+    test_value(qwen35_attend(std::span(want_q).subspan(t*heads*d,heads*d),std::span(keys).first(count),
+        std::span(values).first(count),heads,kv,d,out));
+    for (uint32_t i=0;i<heads*d;++i) out[i]/=1.f+std::exp(-qg[(t*heads+i/d)*2*d+d+i%d]);
+  }
+  close(y,want,"gated attention",1e-3f);
+}
+
+// One int8 activation plane (a max/127 scale per K32 block) against Q8 weights.
+void int8_dense(VkDeviceContext& ctx) {
+  test_require(ctx.xmx_int8_supported() && ctx.xmx_anv_accumulator_layout(),"int8 matrix units unavailable");
+  constexpr uint32_t m=40, live=35, k=96, n=72, blocks=k/32;
+  const Step at{0,live,0.f,0.f};
+  Buffer step=test_value(kernel_upload(ctx,std::span<const Step>(&at,1)));
+  const auto x=noise(size_t(m)*k,30,3.f);
+  std::mt19937 rng(31);
+  std::vector<int8_t> w(size_t(n)*k);
+  for (auto& v:w) v=int8_t(int(rng()%255)-127);
+  std::vector<uint32_t> payload(w.size()/4), scales((size_t(n)*blocks+1)/2);
+  std::memcpy(payload.data(),w.data(),w.size());
+  std::vector<float> ws(size_t(n)*blocks);
+  for (size_t i=0;i<ws.size();++i) {
+    ws[i]=i%3?0.5f:1.f;  // FP16 0x3800 and 0x3c00
+    scales[i/2]|=uint32_t(i%3?0x3800:0x3c00)<<(16*(i&1));
+  }
+  Buffer gx=upload(ctx,x),y=zeros(ctx,size_t(m)*n),pack=zeros(ctx,size_t(m)*(blocks+k/4));
+  Buffer gw=test_value(kernel_upload(ctx,std::span<const uint32_t>(payload)));
+  Buffer gs=test_value(kernel_upload(ctx,std::span<const uint32_t>(scales)));
+  auto batch=test_value(KernelBatch::create(ctx,2));
+  test_value(batch.add("pack","qwen35_q8_pack",{m,k,1,1,1},{(m*blocks+127)/128,1,1},
+      {{0,gx},{3,pack,true},{10,step}}));
+  test_value(batch.add("int8","qwen35_q8_xmx",{m,k,n,1,1},{(m+15)/16,(n+63)/64,1},
+      {{0,pack},{1,gw},{2,gs},{3,y,true},{10,step}}));
+  run(batch);
+  std::vector<float> want(size_t(m)*n);
+  for (uint32_t t=0;t<live;++t) for (uint32_t b=0;b<blocks;++b) {
+    float peak=0.f;
+    for (uint32_t i=0;i<32;++i) peak=std::max(peak,std::fabs(x[size_t(t)*k+b*32+i]));
+    const float scale=peak/127.f;
+    int32_t q[32];
+    for (uint32_t i=0;i<32;++i) q[i]=int32_t(std::nearbyint(x[size_t(t)*k+b*32+i]/scale));
+    for (uint32_t r=0;r<n;++r) {
+      int32_t sum=0;
+      for (uint32_t i=0;i<32;++i) sum+=q[i]*w[size_t(r)*k+b*32+i];
+      want[size_t(t)*n+r]+=float(sum)*(scale*ws[size_t(r)*blocks+b]);
+    }
+  }
+  close(y,want,"int8 dense",1e-4f);
+}
+}
+
+int main() {
+  auto context=test_value(VkDeviceContext::create(false));
+  const Step first{};
+  Buffer step=test_value(kernel_upload(context,std::span<const Step>(&first,1)));
+  norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step); attention(context); int8_dense(context);
+  return 0;
+}

@@ -1,0 +1,115 @@
+#pragma once
+#include "gguf.hpp"
+#include "model_runner.hpp"
+#include "non_moe_gpu.hpp"
+#include "qwen35_config.hpp"
+#include "weight_repack.hpp"
+#include <deque>
+#include <initializer_list>
+#include <memory>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace zero {
+struct Qwen35Options {
+  uint32_t prefill_width=64;  // 1 disables the batched prompt graph
+  bool xmx=true;              // matrix-unit prompt projections where supported
+  // Prompt projections round their input to int8 per K32 block, as llama.cpp
+  // does. Faster, but not bit-exact with the default path.
+  bool int8=false;
+  bool cache_counters=false;  // device supports Vulkan byte-counter replays
+  // Tokens the draft block proposes per step; 0 disables drafting. Checking
+  // are checked in exact FP32, with or without `int8`.
+  uint32_t draft=0;
+};
+
+// One sequence on Vulkan. The GGUF mapping must outlive the runner.
+class Qwen35Gpu {
+ public:
+  [[nodiscard]] static Result<std::unique_ptr<Qwen35Gpu>> create(const GgufFile&, uint32_t max_positions,
+                                                                 Qwen35Options={});
+  // Logits borrow mapped output until the next call. A failed execution faults
+  // the runner because recurrent state may be partially updated.
+  [[nodiscard]] Result<std::span<const float>> forward(uint32_t token);
+  // Needs options.draft and a preceding prefill. `pending` is the greedy token
+  // for the current position. Returns the next greedy tokens after it (at least
+  // one); the last is the new pending token.
+  [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending);
+  // Diagnostic: draft logits for `token` at the next position, after a prefill.
+  // Leaves that draft cache row holding this probe; reset() before reuse.
+  [[nodiscard]] Result<std::span<const float>> probe_draft(uint32_t token);
+  uint64_t drafted() const { return drafted_; }
+  uint64_t accepted() const { return accepted_; }
+  // Advances over all tokens in batches; returns the last token's logits.
+  [[nodiscard]] Result<std::span<const float>> prefill(std::span<const uint32_t> tokens);
+  const Qwen35Config& config() const { return c_; }
+  std::string device_description() const;
+  // Forgets the sequence; weights, graphs and profiles are kept.
+  void reset();
+  // While enabled, every submission is timestamped and appended to profile().
+  void enable_profile(bool on) { profiling_=on; }
+  const ModelProfile& profile() const { return profile_; }
+  void clear_profile() { profile_={}; }
+  uint32_t cache_counter_groups() const;
+  [[nodiscard]] Status set_cache_counter_group(std::optional<uint32_t>);
+  [[nodiscard]] Result<const DispatchGraph*> recorded_graph(bool batched=false) const;
+ private:
+  struct Matrix { const Buffer *payload, *scales; uint32_t k, n; };
+  struct Projection { std::string name; Matrix w; const Buffer* y; };
+  struct Graph {
+    uint32_t width=0;
+    std::unique_ptr<KernelBatch> batch;
+    const Buffer *step=nullptr, *stream=nullptr, *logits=nullptr;
+    // Output-normed rows; `joined` is the draft block's CPU-written input.
+    const Buffer *hidden=nullptr, *joined=nullptr, *commit_step=nullptr;
+    bool deferred=false, exact=false, every_row=false;
+    std::unique_ptr<KernelBatch> commit;  // publishes accepted deferred tokens
+    std::unordered_map<uint32_t,const Buffer*> packs;  // by input width
+  };
+  Qwen35Gpu(const GgufFile& file, Qwen35Config config, uint32_t positions, Qwen35Options);
+  [[nodiscard]] Status initialize();
+  [[nodiscard]] Result<const GgufTensor*> tensor(const std::string&, GgufType, size_t values) const;
+  [[nodiscard]] Result<const Buffer*> keep(Result<Buffer>);
+  [[nodiscard]] Result<const Buffer*> zeros(size_t values);
+  // Weights and sequence state are created once and shared by both graphs.
+  [[nodiscard]] Result<const Buffer*> state(const std::string&, size_t values);
+  [[nodiscard]] Result<const Buffer*> floats(const std::string&, size_t count);
+  [[nodiscard]] Result<Matrix> matrix(const std::string&, uint32_t k, uint32_t n);
+  // All projections read the same input and share one packed copy of it.
+  [[nodiscard]] Status dense(Graph&, const Buffer& x, std::initializer_list<Projection>);
+  [[nodiscard]] Status record(Graph&, uint32_t width);
+  [[nodiscard]] Status record_draft(Graph&, uint32_t width, bool head);
+  [[nodiscard]] Status record_commit(Graph&);
+  // Runs the draft block at draft_position_ over tokens and their state rows.
+  [[nodiscard]] Status run_draft(Graph&, std::span<const uint32_t> tokens, std::span<const float> states);
+  // Draft attention rows for consumed tokens; rows[i] is the hidden of token i.
+  [[nodiscard]] Status catch_up(std::span<const uint32_t> tokens, const float* rows);
+  [[nodiscard]] Result<std::vector<float>> normed(const std::string& weight, std::span<const float> x);
+  [[nodiscard]] Status record_delta_net(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
+  [[nodiscard]] Status record_attention(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
+  [[nodiscard]] Status record_feed_forward(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
+  [[nodiscard]] Status record_norm(Graph&, const std::string& weight, const Buffer* delta, const Buffer& out,
+                                   bool last_row=false);
+  [[nodiscard]] Result<std::span<const float>> advance(Graph&, std::span<const uint32_t> tokens);
+  [[nodiscard]] Status append_profile(KernelBatch&, uint32_t active_tokens, uint32_t context_begin);
+  const GgufFile& file_;
+  const Qwen35Config c_;
+  const uint32_t positions_;
+  const Qwen35Options options_;
+  std::unordered_map<std::string,const GgufTensor*> tensors_;
+  std::unique_ptr<VkDeviceContext> ctx_;
+  std::unique_ptr<WeightRepack> repack_;
+  std::deque<Buffer> buffers_;
+  std::unordered_map<std::string,const Buffer*> shared_;
+  std::unordered_map<std::string,Matrix> matrices_;
+  Graph decode_, prompt_, verify_, draft_one_, draft_step_, draft_wide_;
+  std::vector<float> draft_state_;  // hidden row of the last consumed position
+  uint32_t draft_position_=0;
+  uint64_t drafted_=0, accepted_=0;
+  uint32_t position_=0;
+  bool failed_=false;
+  bool profiling_=false;
+  ModelProfile profile_;
+};
+}

@@ -1,0 +1,50 @@
+#version 460
+// Gated delta rule. State is [value head][value row][key column]; rows are
+// independent, so one subgroup owns a row for all M tokens: lane L holds columns
+// L, L+16, ... L+112 (WIDTH=128, subgroup 16). N value heads, EXTRA key heads.
+#include "qwen35_common.glsl"
+#extension GL_EXT_control_flow_attributes : require
+layout(std430, binding = 0) readonly buffer Mixed { float x[]; };
+layout(std430, binding = 1) readonly buffer Bias { float dt[]; };
+layout(std430, binding = 2) readonly buffer Rate { float a[]; };
+layout(std430, binding = 3) writeonly buffer Output { float y[]; };
+layout(std430, binding = 4) buffer State { float state[]; };
+layout(std430, binding = 5) readonly buffer Alpha { float alpha[]; };
+layout(std430, binding = 6) readonly buffer Beta { float beta[]; };
+layout(std430, binding = 7) writeonly buffer Deltas { float deltas[]; };
+const uint PARTS = 8u, ROWS = 8u;
+void main() {
+    const uint head = gl_WorkGroupID.y, row = gl_WorkGroupID.x * ROWS + gl_SubgroupID;
+    const uint lane = gl_SubgroupInvocationID;
+    const uint channels = (2u * EXTRA + N) * WIDTH, key = (head % EXTRA) * WIDTH;
+    const uint base = (head * WIDTH + row) * WIDTH + lane;
+    float s[PARTS];
+    for (uint p = 0u; p < PARTS; ++p) s[p] = state[base + p * 16u];
+    const float scale = inversesqrt(float(WIDTH));
+    for (uint t = 0u; t < tokens; ++t) {
+        const float biased = alpha[t * N + head] + dt[head];
+        const float softplus = biased > 20.0 ? biased : log(1.0 + exp(biased));
+        const float decay = exp(softplus * a[head]), gate = sigmoid(beta[t * N + head]);
+        const uint q_at = t * channels + key + lane, k_at = q_at + EXTRA * WIDTH;
+        // K is reloaded for the update: holding it beside the row exceeds 64 GRFs.
+        float product = 0.0;
+        [[dont_unroll]] for (uint p = 0u; p < PARTS; ++p) {
+            s[p] *= decay;
+            product += s[p] * x[k_at + p * 16u];
+        }
+        const float value = x[t * channels + (2u * EXTRA + head) * WIDTH + row];
+        const float delta = (value - subgroupAdd(product)) * gate;
+        const bool deferred = (FLAGS & 2u) != 0u;
+        if (deferred && lane == 0u) deltas[(t * N + head) * WIDTH + row] = delta;
+        float answer = 0.0;
+        [[dont_unroll]] for (uint p = 0u; p < PARTS; ++p) {
+            s[p] += x[k_at + p * 16u] * delta;
+            answer += s[p] * x[q_at + p * 16u];
+        }
+        answer = subgroupAdd(answer);
+        if (lane == 0u) y[(t * N + head) * WIDTH + row] = answer * scale;
+    }
+    // Deferred runs keep the state; qwen35_gdn_commit applies accepted tokens.
+    if ((FLAGS & 2u) == 0u)
+        for (uint p = 0u; p < PARTS; ++p) state[base + p * 16u] = s[p];
+}

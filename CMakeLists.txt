@@ -300,7 +300,7 @@ target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/vk_buffer_reserve.cpp
   src/dispatch_graph.cpp src/dispatch_graph_mermaid.cpp src/dispatch_identity.cpp src/dispatch_analytics.cpp
   src/dispatch_analytics_mermaid.cpp src/spirv_geometry.cpp
-  src/dispatch_cache.cpp src/dispatch_cache_mermaid.cpp
+  src/dispatch_cache.cpp src/dispatch_cache_mermaid.cpp src/dispatch_traffic_qwen35.cpp
   src/model_graph_capture.cpp src/model_graph_options.cpp src/model_graph_measure.cpp
   src/startup_trace.cpp src/startup_trace_mermaid.cpp src/model_startup_capture.cpp
   src/dispatch_traffic.cpp src/dispatch_traffic_dense.cpp src/dispatch_traffic_attention.cpp src/dispatch_traffic_moe.cpp
@@ -1133,3 +1133,50 @@ if(GLSLC)
   set_tests_properties(native_quant_gpu PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 endif()
 include(cmake/TestRuntime.cmake)
+
+# Qwen3.5 CPU reference: independent of Vulkan and zero_core.
+add_library(qwen35_reference STATIC src/qwen35_ops.cpp src/qwen35_config.cpp src/qwen35_reference.cpp src/q8_codec.cpp src/gguf.cpp src/gguf_read.cpp src/gguf_pages.cpp src/startup_trace.cpp)
+target_include_directories(qwen35_reference PUBLIC src)
+target_link_libraries(qwen35_reference PUBLIC Threads::Threads)
+add_dependencies(qwen35_reference no_exceptions_policy)
+add_executable(qwen35_reference_test src/qwen35_reference_test.cpp)
+target_link_libraries(qwen35_reference_test PRIVATE qwen35_reference)
+add_test(NAME qwen35_reference COMMAND qwen35_reference_test)
+add_executable(qwen35_check src/qwen35_check_main.cpp)
+target_sources(qwen35_check PRIVATE src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp)
+target_link_libraries(qwen35_check PRIVATE zero_core qwen35_reference)
+set(qwen35_shaders)
+foreach(kernel IN ITEMS norm conv conv_commit gdn gdn_commit gdn_out swiglu attn_prep attn q8_pack q8_xmx)
+  set(spv ${CMAKE_CURRENT_BINARY_DIR}/qwen35_${kernel}.spv)
+  add_custom_command(OUTPUT ${spv}
+    COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders
+      ${CMAKE_CURRENT_SOURCE_DIR}/shaders/qwen35_${kernel}.comp -o ${spv}
+    DEPENDS shaders/qwen35_${kernel}.comp shaders/qwen35_common.glsl shaders/q8_dequant.glsl src/specialization_ids.hpp VERBATIM)
+  list(APPEND qwen35_shaders ${spv})
+endforeach()
+add_custom_target(qwen35_kernels ALL DEPENDS ${qwen35_shaders})
+add_executable(qwen35_gpu_test src/qwen35_gpu_test.cpp)
+target_link_libraries(qwen35_gpu_test PRIVATE zero_core qwen35_reference)
+add_dependencies(qwen35_gpu_test qwen35_kernels)
+add_test(NAME qwen35_gpu COMMAND qwen35_gpu_test)
+set_tests_properties(qwen35_gpu PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+add_dependencies(qwen35_check qwen35_kernels shaders attention_xmx_shaders)
+add_executable(qwen35_chat src/qwen35_chat_main.cpp src/qwen35_prompt.cpp src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp)
+target_link_libraries(qwen35_chat PRIVATE zero_core qwen35_reference)
+add_dependencies(qwen35_chat qwen35_kernels shaders)
+add_executable(qwen35_tokenizer_test src/qwen35_tokenizer_test.cpp)
+target_link_libraries(qwen35_tokenizer_test PRIVATE zero_core)
+add_test(NAME qwen35_tokenizer COMMAND qwen35_tokenizer_test)
+add_executable(qwen35_config_test src/qwen35_config_test.cpp)
+target_link_libraries(qwen35_config_test PRIVATE qwen35_reference)
+add_test(NAME qwen35_config COMMAND qwen35_config_test)
+add_executable(qwen35_graph src/qwen35_graph_main.cpp src/qwen35_prompt.cpp src/qwen35_graph_options.cpp src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp)
+target_link_libraries(qwen35_graph PRIVATE zero_core qwen35_reference)
+target_include_directories(qwen35_graph PRIVATE ${CMAKE_BINARY_DIR})
+add_dependencies(qwen35_graph qwen35_kernels shaders source_identity)
+add_executable(qwen35_traffic_test src/qwen35_traffic_test.cpp)
+target_link_libraries(qwen35_traffic_test PRIVATE zero_core)
+add_test(NAME qwen35_traffic COMMAND qwen35_traffic_test)
+add_executable(qwen35_graph_options_test src/qwen35_graph_options_test.cpp src/qwen35_graph_options.cpp)
+target_link_libraries(qwen35_graph_options_test PRIVATE zero_core)
+add_test(NAME qwen35_graph_options COMMAND qwen35_graph_options_test)
