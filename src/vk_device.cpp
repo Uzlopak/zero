@@ -255,6 +255,7 @@ Status VkDeviceContext::initialize(bool report_capabilities,bool cache_counters)
   vulkan13_features.subgroupSizeControl = subgroup_size_control ? VK_TRUE : VK_FALSE;
   vulkan13_features.computeFullSubgroups = full_subgroups ? VK_TRUE : VK_FALSE;
   vulkan13_features.synchronization2 = supported_vulkan13.synchronization2;
+  vulkan13_features.shaderIntegerDotProduct = supported_vulkan13.shaderIntegerDotProduct;
   if (!available.features.shaderInt16 || !supported_vulkan13.maintenance4)
     return failure("shaders require Int16 and maintenance4",ErrorCode::unsupported);
   vulkan13_features.maintenance4 = VK_TRUE;
@@ -316,6 +317,7 @@ Status VkDeviceContext::initialize(bool report_capabilities,bool cache_counters)
   ZERO_CHECK(check(vkCreateDevice(physical_, &di, nullptr, &device_), "vkCreateDevice"));
   external_memory_host_ = external_memory_host;
   synchronization2_supported_ = vulkan13_features.synchronization2;
+  integer_dot_supported_ = vulkan13_features.shaderIntegerDotProduct;
   timeline_semaphore_supported_ = vulkan12_features.timelineSemaphore;
   const bool full_kernel_subgroups=bool(require_kernel_subgroup(subgroup_support_,kLegacySubgroupSize,true));
   xmx_moe_supported_ = cooperative_matrix_feature && matching_matrix && atomic_float_feature &&
@@ -405,6 +407,7 @@ void VkDeviceContext::swap(VkDeviceContext& other) noexcept {
   swap(synchronization2_supported_,other.synchronization2_supported_);
   swap(timeline_semaphore_supported_,other.timeline_semaphore_supported_); swap(submit_fence_,other.submit_fence_);
   swap(xmx_bfloat16_supported_,other.xmx_bfloat16_supported_);
+  swap(integer_dot_supported_,other.integer_dot_supported_);
   swap(cache_catalog_,other.cache_catalog_);swap(cache_group_,other.cache_group_);swap(cache_lock_,other.cache_lock_);
   swap(validation_,other.validation_);
 }

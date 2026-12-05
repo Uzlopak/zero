@@ -84,6 +84,7 @@ Status Qwen35Gpu::record_drafting() {
   ZERO_ASSIGN(ids,zeros(4+(width+3)/4*4)); verify_.ids=ids;
   ZERO_ASSIGN(proposal,zeros(1));
   ZERO_ASSIGN(partials,zeros(size_t(tiles)*2));
+  if (options_.screen) ZERO_CHECK(record_screen());
   chain_.resize(limit);
   const Buffer* previous=nullptr;
   for (uint32_t i=0;i<limit;++i) {
@@ -95,8 +96,9 @@ Status Qwen35Gpu::record_drafting() {
     ZERO_CHECK(g.batch->add("draft join","qwen35_draft",{1,c_.hidden,c_.vocab,i+1,i?4u:0u},{1,1,1},
         {{0,*ids},{1,*table.payload},{2,*table.scales},{3,*joined,true},{4,*enorm},{5,*hnorm},
          {6,*carry},{7,previous?*previous:*carry},{10,*step}}));
-    ZERO_CHECK(append_draft(g,true));
-    ZERO_CHECK(append_argmax(g,*g.logits,1,*partials,*proposal));
+    ZERO_CHECK(append_draft(g,!options_.screen));
+    if (options_.screen) ZERO_CHECK(append_screened_argmax(g,*partials,*proposal));
+    else ZERO_CHECK(append_argmax(g,*g.logits,1,*partials,*proposal));
     ZERO_CHECK(g.batch->add("draft store","qwen35_draft",{1,c_.hidden,c_.vocab,i+2,1},{1,1,1},
         {{0,*ids,true},{8,*proposal}}));
     previous=g.hidden;

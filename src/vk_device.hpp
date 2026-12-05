@@ -31,6 +31,8 @@ class VkDeviceContext {
   bool external_memory_host() const { return external_memory_host_; }
   bool xmx_moe_supported() const { return xmx_moe_supported_; }
   bool xmx_int8_supported() const { return xmx_int8_supported_; }
+  // 4x8-bit packed integer dot products are enabled.
+  bool integer_dot_supported() const { return integer_dot_supported_; }
   bool xmx_anv_accumulator_layout() const { return xmx_anv_accumulator_layout_; }
   // VK_KHR_shader_bfloat16 with cooperative matrices and an 8x8x16 BF16 tile.
   bool xmx_bfloat16_supported() const { return xmx_bfloat16_supported_; }
@@ -53,6 +55,7 @@ class VkDeviceContext {
   bool external_memory_host_{};
   bool xmx_moe_supported_{};
   bool xmx_int8_supported_{};
+  bool integer_dot_supported_{};
   bool xmx_anv_accumulator_layout_{};
   bool xmx_bfloat16_supported_{};
   bool synchronization2_supported_{};

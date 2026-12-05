@@ -46,6 +46,8 @@ With Qwen3.5 `--draft`, proposing, checking, accepting and committing run in one
 the host reads the resulting tokens. It applies at every temperature: each checked position is
 selected as a plain step would select it, and the step stops at the first that differs from the
 guess. It pays off when many guesses are right, and can be slower than plain decoding otherwise.
+Proposals come from a 2-bit copy of the output head whose close candidates are rescored
+exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 
 ## Behaviour
 

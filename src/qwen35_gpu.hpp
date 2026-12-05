@@ -27,6 +27,9 @@ struct Qwen35Options {
   // Tokens the draft block proposes per step; 0 disables drafting. Checking
   // are checked in exact FP32, whatever `int8` says.
   uint32_t draft=0;
+  // Draft proposals rank rows with a 2-bit copy of the output head and rescore
+  // the close ones exactly. Devices without integer dot products use the head.
+  bool screen=true;
   // Selects the token after the last row on the GPU; see selected(). `visible`
   // limits selection to the first token IDs (0: the whole vocabulary).
   bool select=false;
@@ -113,6 +116,9 @@ class Qwen35Gpu {
   [[nodiscard]] Status append_follow(Graph& trunk);
   // Probe graph and the one-submission drafting step.
   [[nodiscard]] Status record_drafting();
+  // Packs the screen once; the second appends a screened greedy proposal.
+  [[nodiscard]] Status record_screen();
+  [[nodiscard]] Status append_screened_argmax(Graph&, const Buffer& partials, const Buffer& result);
   [[nodiscard]] Status submit(Graph&, uint32_t active_tokens, uint32_t context_begin);
   [[nodiscard]] Status record_delta_net(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
   [[nodiscard]] Status record_attention(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
@@ -135,6 +141,7 @@ class Qwen35Gpu {
   // Drafting: proposals, check, decision, commit and redo in one batch.
   Graph verify_, redo_;
   std::vector<Graph> chain_;
+  const Buffer *screen_codes_=nullptr, *screen_steps_=nullptr;
   const Buffer *commit_step_=nullptr, *redo_step_=nullptr, *checked_=nullptr;
   const Buffer* check_draws_=nullptr;      // SampleParams per checked row
   std::vector<GpuSampler> check_samplers_;  // one per checked row

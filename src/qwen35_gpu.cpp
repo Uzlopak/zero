@@ -40,6 +40,7 @@ Status Qwen35Gpu::initialize() {
   ZERO_ASSIGN(device,VkDeviceContext::create(false,options_.cache_counters));
   ctx_=std::make_unique<VkDeviceContext>(std::move(device));
   options_.int8=options_.int8 && ctx_->xmx_int8_supported() && ctx_->xmx_anv_accumulator_layout();
+  options_.screen=options_.screen && options_.draft && ctx_->integer_dot_supported();
   ZERO_ASSIGN(repack,WeightRepack::create(*ctx_,file_));
   repack_=std::move(repack);
   if (options_.draft && !c_.draft_block) return failure("Qwen3.5: the model has no draft block",ErrorCode::unsupported);

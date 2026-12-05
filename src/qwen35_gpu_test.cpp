@@ -2,7 +2,10 @@
 #include "non_moe_gpu.hpp"
 #include "gguf.hpp"
 #include "qwen35_gpu.hpp"
+#include "q8_codec.hpp"
 #include "qwen35_ops.hpp"
+#include "qwen35_screen.hpp"
+#include "vk_device.hpp"
 #include "specialization_ids.hpp"
 #include "test_support.hpp"
 
@@ -367,6 +370,62 @@ void int8_dense(VkDeviceContext& ctx) {
   }
   close(y,want,"int8 dense",1e-4f);
 }
+
+// The draft screen kernels against the CPU reference and the exact Q8_0 head.
+void draft_screen(VkDeviceContext& ctx, const Buffer& step) {
+  test_require(ctx.integer_dot_supported(),"integer dot products unavailable");
+  constexpr uint32_t k=2048, rows=200, hit=173, blocks=k/32, tiles=(rows+15)/16, margin=5;
+  std::mt19937 rng(51);
+  const auto x=noise(k,50,1.f);
+  std::vector<uint8_t> raw(size_t(rows)*blocks*34);
+  for (size_t b=0;b<size_t(rows)*blocks;++b) {
+    const uint16_t scale=b%3?0x2000:0x2200;  // small FP16 steps
+    std::memcpy(raw.data()+b*34,&scale,2);
+    for (uint32_t i=0;i<32;++i) raw[b*34+2+i]=uint8_t(int8_t(int(rng()%255)-127));
+  }
+  for (uint32_t i=0;i<k;++i)
+    raw[size_t(hit)*blocks*34+i/32*34+2+i%32]=uint8_t(int8_t(std::nearbyint(x[i]*127.f)));
+  const auto packed=test_value(pack_q8_rows(raw));
+  Buffer gx=upload(ctx,x);
+  Buffer gw=test_value(kernel_upload(ctx,std::span<const uint32_t>(packed.payload)));
+  Buffer gs=test_value(kernel_upload(ctx,std::span<const uint32_t>(packed.scales)));
+  Buffer codes=zeros(ctx,size_t(tiles)*blocks*32), steps=zeros(ctx,size_t(tiles)*blocks*8);
+  Buffer activation=zeros(ctx,blocks+k/4), approx=zeros(ctx,rows), exact=zeros(ctx,rows);
+  Buffer partials=zeros(ctx,2), coarse=zeros(ctx,1), result=zeros(ctx,1), one=zeros(ctx,4);
+  auto batch=test_value(KernelBatch::create(ctx,8));
+  test_value(batch.add("screen pack","qwen35_screen_pack",{1,k,rows,1,1},{blocks*8/128,tiles,1},
+      {{1,gw},{2,gs},{3,codes,true},{4,steps,true}}));
+  test_value(batch.add("pack","qwen35_q8_pack",{1,k,1,1,1},{1,1,1},{{0,gx},{3,activation,true},{10,step}}));
+  test_value(batch.add("screen","qwen35_screen",{1,k,rows,1,1},{(tiles+7)/8,1,1},
+      {{0,activation},{1,codes},{2,steps},{3,approx,true}}));
+  const auto argmax=[&](const Buffer& from, const Buffer& into) {
+    test_value(batch.add("partials","inkling_greedy",{1,rows,rows,1,0},{1,1,1},{{0,from},{1,partials,true},{10,one}}));
+    test_value(batch.add("merge","inkling_greedy",{1,rows,rows,1,1},{1,1,1},{{1,partials},{2,into,true},{10,one}}));
+  };
+  argmax(approx,coarse);
+  test_value(batch.add("rescore","qwen35_screen_rescore",{1,k,rows,margin,1},{(rows+7)/8,1,1},
+      {{0,gx},{1,gw},{2,gs},{3,exact,true},{4,approx},{5,coarse}}));
+  argmax(exact,result);
+  for (const auto& m:batch.measurements())
+    test_require(!m.diagnostics.spills && !m.diagnostics.fills,"draft screen spilled");
+  run(batch);
+  std::vector<float> want(rows);
+  test_value(qwen35_screen_scores(raw,x,want));
+  close(approx,want,"screen scores",2e-3f);
+  test_require(coarse.data<int32_t>()[0]==int32_t(hit),"screen argmax");
+  uint32_t kept=0;
+  for (uint32_t r=0;r<rows;++r) {
+    const float got=exact.data<float>()[r];
+    const bool keep=approx.data<float>()[r]>=approx.data<float>()[hit]-float(margin);
+    if (!keep) { test_require(std::isinf(got) && got<0.f,"screened row not masked"); continue; }
+    ++kept;
+    const float full=test_value(q8_dot_row(std::span<const uint8_t>(raw).subspan(size_t(r)*blocks*34,blocks*34),x));
+    test_require(std::fabs(got-full)<=1e-4f*std::max(1.f,std::fabs(full)),"rescored logit");
+  }
+  test_require(kept>=1 && kept<rows,"screen kept everything or nothing");
+  test_require(result.data<int32_t>()[0]==int32_t(hit),"rescored argmax");
+}
+
 }
 
 int main() {
@@ -377,5 +436,6 @@ int main() {
   norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step);
   attention(context,4,13,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
   draft_glue(context); int8_dense(context); bf16_dense(context);
+  draft_screen(context,step);
   return 0;
 }
