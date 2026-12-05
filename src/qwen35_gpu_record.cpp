@@ -41,8 +41,8 @@ Status Qwen35Gpu::dense(Graph& g, const Buffer& x, std::initializer_list<Project
       ZERO_CHECK(g.batch->add(p.name,"dense_prefill_simd",spec,{(p.w.n+7)/8,(m+3)/4,1},
           {{0,x},{1,*p.w.payload},{2,*p.w.scales},{3,*p.y,true},{10,*g.step}}));
     } else {
-      // Order 2: token tiles on x, so neighbouring groups read the same weights.
-      ZERO_CHECK(g.batch->add(p.name,"dense_prefill_xmx",{m,p.w.k,p.w.n,2,q8},
+      // Token tiles are dispatch x, so neighbouring groups read the same weights.
+      ZERO_CHECK(g.batch->add(p.name,"dense_prefill_xmx",spec,
           {(m+INKLING_DENSE_XMX_TOKENS-1)/INKLING_DENSE_XMX_TOKENS,
            (p.w.n+INKLING_DENSE_XMX_ROWS-1)/INKLING_DENSE_XMX_ROWS,1},
           {{1,*p.w.payload},{2,*p.w.scales},{3,*p.y,true},{10,*g.step},{15,*pack}}));

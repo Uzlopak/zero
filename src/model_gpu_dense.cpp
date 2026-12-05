@@ -14,8 +14,8 @@ Status ModelGpu::dense_xmx(std::string name,const Buffer& input,ModelMatrix w,co
   ZERO_CHECK(batch_.add(name+" [pack]","dense_input_pack",spec,{m_,1,1},
       {{0,input},{10,step_},{15,*packed,true}}));
   ZERO_CHECK(batch_.add(name,"dense_prefill_xmx",spec,
-      {(w.n+INKLING_DENSE_XMX_ROWS-1)/INKLING_DENSE_XMX_ROWS,
-       (m_+INKLING_DENSE_XMX_TOKENS-1)/INKLING_DENSE_XMX_TOKENS,1},
+      {(m_+INKLING_DENSE_XMX_TOKENS-1)/INKLING_DENSE_XMX_TOKENS,
+       (w.n+INKLING_DENSE_XMX_ROWS-1)/INKLING_DENSE_XMX_ROWS,1},
       {{1,*w.payload},{2,*w.scales},{3,output,true},{10,step_},{15,*packed}}));
   const auto& d=batch_.measurements().back().diagnostics;
   if (!d.workgroup_memory_stats || d.slm_bytes)

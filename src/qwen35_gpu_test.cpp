@@ -291,9 +291,9 @@ void draft_glue(VkDeviceContext& ctx) {
   }
 }
 
-// The BF16 prompt multiply against FP32 sums, with row tiles on dispatch x
-// (order 1) or token tiles on x (order 2). The two grids differ in both extents.
-void bf16_dense(VkDeviceContext& ctx, uint32_t order) {
+// The BF16 prompt multiply against FP32 sums. Token tiles are dispatch x; the
+// two grid extents differ so a transposed grid fails.
+void bf16_dense(VkDeviceContext& ctx) {
   test_require(ctx.xmx_bfloat16_supported() && ctx.xmx_anv_accumulator_layout(),"BF16 matrix units unavailable");
   constexpr uint32_t m=40, live=35, k=96, n=320, blocks=k/32, q8=uint32_t(GgufType::Q8_0);
   const Step at{0,live,0.f,0.f};
@@ -316,14 +316,13 @@ void bf16_dense(VkDeviceContext& ctx, uint32_t order) {
   constexpr uint32_t tokens=(m+INKLING_DENSE_XMX_TOKENS-1)/INKLING_DENSE_XMX_TOKENS;
   auto batch=test_value(KernelBatch::create(ctx,3));
   test_value(batch.add("pack","dense_input_pack",{m,k,1,1,q8},{m,1,1},{{0,gx},{10,step},{15,pack,true}}));
-  test_value(batch.add("bf16","dense_prefill_xmx",{m,k,n,order,q8},
-      order==2?std::array<uint32_t,3>{tokens,rows,1}:std::array<uint32_t,3>{rows,tokens,1},
+  test_value(batch.add("bf16","dense_prefill_xmx",{m,k,n,1,q8},{tokens,rows,1},
       {{1,gw},{2,gs},{3,y,true},{10,step},{15,pack}}));
   run(batch);
   std::vector<float> want(size_t(m)*n,0.f);
   for (uint32_t t=0;t<live;++t) for (uint32_t r=0;r<n;++r) for (uint32_t i=0;i<k;++i)
     want[size_t(t)*n+r]+=x[size_t(t)*k+i]*float(w[size_t(r)*k+i])*ws[size_t(r)*blocks+i/32];
-  close(y,want,order==2?"BF16 dense, tokens on x":"BF16 dense, rows on x",1e-3f);
+  close(y,want,"BF16 dense",1e-3f);
 }
 
 // One int8 activation plane (a max/127 scale per K32 block) against Q8 weights.
@@ -375,6 +374,6 @@ int main() {
   Buffer step=test_value(kernel_upload(context,std::span<const Step>(&first,1)));
   norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step);
   attention(context,4,13,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
-  draft_glue(context); int8_dense(context); bf16_dense(context,1); bf16_dense(context,2);
+  draft_glue(context); int8_dense(context); bf16_dense(context);
   return 0;
 }

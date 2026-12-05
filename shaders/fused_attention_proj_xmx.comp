@@ -16,7 +16,9 @@ layout(local_size_x=64) in;
 void range(uint role,uint type,uint id) {
     uint local=id-(role==0u?0u:meta[(role-1u)*8u+5u]),groups=meta[role*8u+4u];
     uint group=local%groups,token=local/groups;
-    if (type==8u) project_xmx(role,group,token*TOKENS);
+    // Token tiles run fastest, so neighbouring groups share weight rows.
+    const uint tiles=(M+TOKENS-1u)/TOKENS;
+    if (type==8u) project_xmx(role,local/tiles,(local%tiles)*TOKENS);
     else project_dense(role,type,group,token);
 }
 void main() {

@@ -14,9 +14,6 @@ layout(local_size_x=64) in;
 layout(constant_id=SPEC_ID_BATCH_M) const uint M=64u;
 layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=3072u;
 layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N=2304u;
-// 1: output-row tiles on dispatch x. 2: token tiles on x, so groups that run
-// together share weight rows. The host grid in each recorder must match.
-layout(constant_id=SPEC_ID_NUM_EXPERTS) const uint ORDER=1u;
 layout(std430,binding=1) readonly buffer Weights { uvec4 weights[]; };
 layout(std430,binding=2) readonly buffer Scales { uint scales[]; };
 layout(std430,binding=3) writeonly buffer Output { float y[]; };
@@ -56,9 +53,9 @@ mat2x4 dot_tile(MatB b,uint token,uint panel) {
     return sum;
 }
 void main() {
-    const uvec2 tile=ORDER==2u?gl_WorkGroupID.yx:gl_WorkGroupID.xy;
-    uint first=tile.x*INKLING_DENSE_XMX_ROWS+gl_SubgroupID*8u;
-    uint row=first+gl_SubgroupInvocationID,token=tile.y*TOKENS;
+    // Token tiles are dispatch x, so groups that run together share weight rows.
+    uint first=gl_WorkGroupID.y*INKLING_DENSE_XMX_ROWS+gl_SubgroupID*8u;
+    uint row=first+gl_SubgroupInvocationID,token=gl_WorkGroupID.x*TOKENS;
     // Uniform subgroup guards precede cooperative operations. The packer
     // zero-fills inactive tokens; masked output columns use zero coefficients.
     if (first>=N || token>=min(M,step.y)) return;

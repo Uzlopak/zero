@@ -45,7 +45,7 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
   if (xmx) {
     const auto& d=graph.dispatches[1];
     test_require(d.shader=="dense_prefill_xmx" && d.subgroup==8 &&
-        d.workgroup==std::array{64u,1u,1u} && d.grid==std::array{(n+63u)/64u,(m+15u)/16u,1u},
+        d.workgroup==std::array{64u,1u,1u} && d.grid==std::array{(m+15u)/16u,(n+63u)/64u,1u},
         "dense prefill did not select SIMD8 cooperative tiles");
     test_require(d.registers && d.registers<=64 && d.spills==0 && d.fills==0 && d.slm_bytes==0,
         "dense XMX exceeded register/spill/SLM gates");
