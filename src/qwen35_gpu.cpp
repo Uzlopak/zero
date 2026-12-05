@@ -18,6 +18,7 @@ Result<std::unique_ptr<Qwen35Gpu>> Qwen35Gpu::create(const GgufFile& file, uint3
   ZERO_ASSIGN(config,Qwen35Config::create(file));
   // Kernel row mappings assume these widths.
   if (config.state_size!=128 || config.head_dim!=256 || config.conv_taps!=4 || config.hidden%128 ||
+      config.heads>4*config.kv_heads ||
       config.intermediate%128)
     return failure("Qwen3.5 geometry is not supported by the Vulkan kernels",ErrorCode::unsupported);
   if (!max_positions || max_positions>config.context) return failure("invalid context size");

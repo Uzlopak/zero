@@ -1,6 +1,8 @@
 // Each Qwen3.5 kernel against the independent CPU ops, over several tokens.
 #include "non_moe_gpu.hpp"
+#include "gguf.hpp"
 #include "qwen35_ops.hpp"
+#include "specialization_ids.hpp"
 #include "test_support.hpp"
 
 #include <algorithm>
@@ -168,22 +170,28 @@ void feed_forward(VkDeviceContext& ctx, const Buffer& step) {
   close(y,want,"SwiGLU");
 }
 
-void attention(VkDeviceContext& ctx) {
-  constexpr uint32_t d=256,heads=4,kv=2,rope=64,first=13,positions=first+kWidth;
+// Keys are split into `segments` runs of 64-key chunks that a second kernel
+// merges. `first` places the live rows deep enough to cross chunks and segments.
+void attention(VkDeviceContext& ctx, uint32_t heads, uint32_t first, uint32_t segments) {
+  constexpr uint32_t d=256,kv=2,rope=64;
+  const uint32_t positions=first+kWidth;
   const Step at{first,kTokens,1e-6f,1e7f};
   Buffer step=test_value(kernel_upload(ctx,std::span<const Step>(&at,1)));
   const auto qg=noise(kWidth*heads*2*d,16), k=noise(kWidth*kv*d,17), v=noise(kWidth*kv*d,18);
   const auto qw=noise(d,19), kw=noise(d,20);
-  auto keys=noise(positions*kv*d,21), values=noise(positions*kv*d,22);
+  auto keys=noise(size_t(positions)*kv*d,21,.25f), values=noise(size_t(positions)*kv*d,22);
   Buffer gqg=upload(ctx,qg),gk=upload(ctx,k),gv=upload(ctx,v),gqw=upload(ctx,qw),gkw=upload(ctx,kw);
   Buffer gkeys=upload(ctx,keys),gvalues=upload(ctx,values),q=zeros(ctx,kWidth*heads*d),y=zeros(ctx,kWidth*heads*d);
-  auto batch=test_value(KernelBatch::create(ctx,2));
+  Buffer parts=zeros(ctx,size_t(kWidth)*heads*segments*(d+2));
+  auto batch=test_value(KernelBatch::create(ctx,3));
   test_value(batch.add("prep","qwen35_attn_prep",{kWidth,d,heads,kv,rope},{heads+kv,kWidth,1},
       {{0,gqg},{1,gqw},{2,gkw},{3,q,true},{4,gk},{5,gv},{6,gkeys,true},{7,gvalues,true},{10,step}}));
-  test_value(batch.add("attention","qwen35_attn",{kWidth,d,heads,kv,1},{heads,kWidth,1},
-      {{0,q},{1,gqg},{3,y,true},{6,gkeys},{7,gvalues},{10,step}}));
+  test_value(batch.add("attention","qwen35_attn",{kWidth,d,heads,kv,1},{kv,kWidth,segments},
+      {{0,q},{3,parts,true},{6,gkeys},{7,gvalues},{10,step}}));
+  test_value(batch.add("merge","qwen35_attn_merge",{kWidth,d,heads,kv,segments},{heads,kWidth,1},
+      {{0,parts},{1,gqg},{3,y,true},{10,step}}));
   run(batch);
-  std::vector<float> want_q(kWidth*heads*d),want(kWidth*heads*d);
+  std::vector<float> want_q(kWidth*heads*d),want(kWidth*heads*d,0.f);
   for (uint32_t t=0;t<kTokens;++t) {
     for (uint32_t h=0;h<heads;++h) {
       const auto head=std::span(want_q).subspan((t*heads+h)*d,d);
@@ -192,11 +200,11 @@ void attention(VkDeviceContext& ctx) {
       test_value(qwen35_rope(head,first+t,rope,1e7f));
     }
     for (uint32_t h=0;h<kv;++h) {
-      const auto head=std::span(keys).subspan(((first+t)*kv+h)*d,d);
+      const auto head=std::span(keys).subspan(size_t((first+t)*kv+h)*d,d);
       std::copy_n(k.begin()+(t*kv+h)*d,d,head.begin());
       test_value(qwen35_rms_norm(head,kw,1e-6f));
       test_value(qwen35_rope(head,first+t,rope,1e7f));
-      std::copy_n(v.begin()+(t*kv+h)*d,d,values.begin()+((first+t)*kv+h)*d);
+      std::copy_n(v.begin()+(t*kv+h)*d,d,values.begin()+size_t((first+t)*kv+h)*d);
     }
   }
   close(q,want_q,"rotary query");
@@ -209,7 +217,7 @@ void attention(VkDeviceContext& ctx) {
         std::span(values).first(count),heads,kv,d,out));
     for (uint32_t i=0;i<heads*d;++i) out[i]/=1.f+std::exp(-qg[(t*heads+i/d)*2*d+d+i%d]);
   }
-  close(y,want,"gated attention",1e-3f);
+  close(y,want,"gated attention",1e-3f);  // padding rows stay zero
 }
 
 // The draft step's glue: join, store, carry and the accept decision.
@@ -283,6 +291,41 @@ void draft_glue(VkDeviceContext& ctx) {
   }
 }
 
+// The BF16 prompt multiply against FP32 sums, with row tiles on dispatch x
+// (order 1) or token tiles on x (order 2). The two grids differ in both extents.
+void bf16_dense(VkDeviceContext& ctx, uint32_t order) {
+  test_require(ctx.xmx_bfloat16_supported() && ctx.xmx_anv_accumulator_layout(),"BF16 matrix units unavailable");
+  constexpr uint32_t m=40, live=35, k=96, n=320, blocks=k/32, q8=uint32_t(GgufType::Q8_0);
+  const Step at{0,live,0.f,0.f};
+  Buffer step=test_value(kernel_upload(ctx,std::span<const Step>(&at,1)));
+  const auto x=noise(size_t(m)*k,50,3.f);
+  std::mt19937 rng(51);
+  std::vector<int8_t> w(size_t(n)*k);
+  for (auto& v:w) v=int8_t(int(rng()%255)-127);
+  std::vector<uint32_t> payload(w.size()/4), scales((size_t(n)*blocks+1)/2);
+  std::memcpy(payload.data(),w.data(),w.size());
+  std::vector<float> ws(size_t(n)*blocks);
+  for (size_t i=0;i<ws.size();++i) {
+    ws[i]=i%3?0.5f:1.f;  // FP16 0x3800 and 0x3c00
+    scales[i/2]|=uint32_t(i%3?0x3800:0x3c00)<<(16*(i&1));
+  }
+  Buffer gx=upload(ctx,x),y=zeros(ctx,size_t(m)*n),pack=zeros(ctx,m+3ull*m*k/2);
+  Buffer gw=test_value(kernel_upload(ctx,std::span<const uint32_t>(payload)));
+  Buffer gs=test_value(kernel_upload(ctx,std::span<const uint32_t>(scales)));
+  constexpr uint32_t rows=(n+INKLING_DENSE_XMX_ROWS-1)/INKLING_DENSE_XMX_ROWS;
+  constexpr uint32_t tokens=(m+INKLING_DENSE_XMX_TOKENS-1)/INKLING_DENSE_XMX_TOKENS;
+  auto batch=test_value(KernelBatch::create(ctx,3));
+  test_value(batch.add("pack","dense_input_pack",{m,k,1,1,q8},{m,1,1},{{0,gx},{10,step},{15,pack,true}}));
+  test_value(batch.add("bf16","dense_prefill_xmx",{m,k,n,order,q8},
+      order==2?std::array<uint32_t,3>{tokens,rows,1}:std::array<uint32_t,3>{rows,tokens,1},
+      {{1,gw},{2,gs},{3,y,true},{10,step},{15,pack}}));
+  run(batch);
+  std::vector<float> want(size_t(m)*n,0.f);
+  for (uint32_t t=0;t<live;++t) for (uint32_t r=0;r<n;++r) for (uint32_t i=0;i<k;++i)
+    want[size_t(t)*n+r]+=x[size_t(t)*k+i]*float(w[size_t(r)*k+i])*ws[size_t(r)*blocks+i/32];
+  close(y,want,order==2?"BF16 dense, tokens on x":"BF16 dense, rows on x",1e-3f);
+}
+
 // One int8 activation plane (a max/127 scale per K32 block) against Q8 weights.
 void int8_dense(VkDeviceContext& ctx) {
   test_require(ctx.xmx_int8_supported() && ctx.xmx_anv_accumulator_layout(),"int8 matrix units unavailable");
@@ -330,6 +373,8 @@ int main() {
   auto context=test_value(VkDeviceContext::create(false));
   const Step first{};
   Buffer step=test_value(kernel_upload(context,std::span<const Step>(&first,1)));
-  norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step); attention(context); draft_glue(context); int8_dense(context);
+  norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step);
+  attention(context,4,13,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
+  draft_glue(context); int8_dense(context); bf16_dense(context,1); bf16_dense(context,2);
   return 0;
 }

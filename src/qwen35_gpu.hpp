@@ -17,7 +17,7 @@
 
 namespace zero {
 struct Qwen35Options {
-  uint32_t prefill_width=64;  // 1 disables the batched prompt graph
+  uint32_t prefill_width=128;  // 1 disables the batched prompt graph
   bool xmx=true;              // matrix-unit prompt projections where supported
   // Prompt projections round their input to int8 per K32 block, as llama.cpp
   // does. Faster, but not bit-exact with the default path.

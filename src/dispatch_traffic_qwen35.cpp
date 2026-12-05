@@ -40,9 +40,14 @@ Result<std::optional<ModeledTraffic>> qwen35(const RecordedDispatch& d,TrafficCo
     ZERO_CHECK(model.require(0,{a,queries,2*w,4})); ZERO_CHECK(model.require(3,{a,queries,w,4}));
   } else if (d.shader=="qwen35_attn") {
     if (!context.context_begin) return std::optional<ModeledTraffic>{};
-    const uint64_t heads=n, visible=a*uint64_t(*context.context_begin)+a*(a+1)/2;
-    read=heads*(visible*w*3+a*w); written=a*heads*w;
-    ZERO_CHECK(model.require(0,{a,heads,w,4})); ZERO_CHECK(model.require(3,{a,heads,w,4}));
+    const uint64_t heads=n, kv=extra, segments=d.grid[2];
+    const uint64_t visible=a*uint64_t(*context.context_begin)+a*(a+1)/2;
+    read=visible*kv*w*2+a*heads*w*segments; written=a*heads*segments*(w+2);
+    ZERO_CHECK(model.require(0,{a,heads,w,4})); ZERO_CHECK(model.require(3,{a,heads,segments,w+2,4}));
+  } else if (d.shader=="qwen35_attn_merge") {
+    const uint64_t heads=n, segments=flags;
+    read=a*heads*(segments*(w+2)+w); written=a*heads*w;
+    ZERO_CHECK(model.require(0,{a,heads,segments,w+2,4})); ZERO_CHECK(model.require(3,{a,heads,w,4}));
   } else if (d.shader=="qwen35_q8_pack") {
     ZERO_CHECK(model.require(0,{a,w,4})); ZERO_CHECK(model.require(3,{m,w/32+w/4,4}));
     ZERO_CHECK(model.read({2,a,w,4}));

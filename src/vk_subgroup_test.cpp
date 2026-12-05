@@ -53,6 +53,7 @@ bool run_vk_subgroup_tests() {
   for (auto module : {"fused_loop_norm", "inkling_moe_down_output", "mtp_attention",
                       "boundary_loop_down", "depth_loop_down"})
     test_require(kernel_subgroup_size(module)==8,"Mesa regression kernels require physical SIMD8");
+  test_require(kernel_subgroup_size("qwen35_attn")==8,"grouped Qwen3.5 attention needs SIMD8 registers");
   for (auto module : {"loop_down", "loop_down_grouped", "loop_down_qkv"})
     test_require(kernel_subgroup_size(module)==8,"loop down path must use physical SIMD8");
   for (auto module : {"moe_gate_up","moe_down","moe_route","moe_route_finalize",

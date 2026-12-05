@@ -1,0 +1,25 @@
+#version 460
+// Joins qwen35_attn's key segments for one (query head, token) and applies the
+// per-channel output gate. FLAGS = segments. An empty segment carries a -inf
+// peak and zero sums, so it contributes nothing.
+#include "qwen35_common.glsl"
+#extension GL_EXT_control_flow_attributes : require
+layout(std430, binding = 0) readonly buffer Partials { float partials[]; };
+layout(std430, binding = 1) readonly buffer QueryGate { float qg[]; };
+layout(std430, binding = 3) writeonly buffer Output { float y[]; };
+void main() {
+    const uint head = gl_WorkGroupID.x, token = gl_WorkGroupID.y;
+    if (token >= tokens) return;
+    const uint query = token * N + head, stride = WIDTH + 2u, base = query * FLAGS * stride;
+    float best = uintBitsToFloat(0xff800000u);
+    [[dont_unroll]] for (uint s = 0u; s < FLAGS; ++s) best = max(best, partials[base + s * stride + WIDTH]);
+    float sum = 0.0;
+    [[dont_unroll]] for (uint s = 0u; s < FLAGS; ++s)
+        sum += partials[base + s * stride + WIDTH + 1u] * exp(partials[base + s * stride + WIDTH] - best);
+    [[dont_unroll]] for (uint i = gl_LocalInvocationIndex; i < WIDTH; i += 128u) {
+        float merged = 0.0;
+        [[dont_unroll]] for (uint s = 0u; s < FLAGS; ++s)
+            merged += partials[base + s * stride + i] * exp(partials[base + s * stride + WIDTH] - best);
+        y[query * WIDTH + i] = merged / sum * sigmoid(qg[query * 2u * WIDTH + WIDTH + i]);
+    }
+}

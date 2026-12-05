@@ -34,10 +34,13 @@ int main() {
   // Rotary prep: 4 query and 2 KV heads of 256, 64 rotary dims read their partner.
   expect(kernel("qwen35_attn_prep",{64,256,4,2,64}),
       5*4*(2*(256+64)+256)*4+5*2*(2*(256+64)+256+256)*4, 5*(4*256+2*2*256)*4,five);
-  // Attention: positions 20..24 see 21..25 keys; Q, K and V are read per position.
-  expect(kernel("qwen35_attn",{64,256,4,2,1}),(4*(21+22+23+24+25)*256*3+5*4*256)*4,5*4*256*4,five);
-  test_require(!test_value(modeled_tensor_traffic(kernel("qwen35_attn",{64,256,4,2,1}),{5,{}})),
-      "attention traffic needs the context position");
+  // Attention, three key segments: positions 20..24 see 21..25 keys. Each K and V
+  // is read once per KV head, queries once per segment; partials carry two extras.
+  auto attend=kernel("qwen35_attn",{64,256,4,2,1});
+  attend.grid={2,64,3};
+  expect(attend,((21+22+23+24+25)*2*256*2+5*4*256*3)*4,5*4*3*258*4,five);
+  test_require(!test_value(modeled_tensor_traffic(attend,{5,{}})),"attention traffic needs the context position");
+  expect(kernel("qwen35_attn_merge",{64,256,4,2,3}),5*4*(3*258+256)*4,5*4*256*4,five);
   // Pack: live rows twice; every row of scales and int8 written.
   expect(kernel("qwen35_q8_pack",{64,96,1,1,1}),5*96*2*4,64*3*4+64*96,five);
   // int8 multiply: 20 live tokens are two 16-token tiles; each re-reads the weights.

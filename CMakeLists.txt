@@ -1158,7 +1158,7 @@ add_executable(qwen35_check src/qwen35_check_main.cpp)
 target_sources(qwen35_check PRIVATE src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp)
 target_link_libraries(qwen35_check PRIVATE zero_core qwen35_reference)
 set(qwen35_shaders)
-foreach(kernel IN ITEMS norm conv conv_commit gdn gdn_commit gdn_out swiglu attn_prep attn q8_pack q8_xmx draft)
+foreach(kernel IN ITEMS norm conv conv_commit gdn gdn_commit gdn_out swiglu attn_prep attn attn_merge q8_pack q8_xmx draft)
   set(spv ${CMAKE_CURRENT_BINARY_DIR}/qwen35_${kernel}.spv)
   add_custom_command(OUTPUT ${spv}
     COMMAND ${GLSLC} --target-env=vulkan1.3 -I${CMAKE_CURRENT_SOURCE_DIR}/src -I${CMAKE_CURRENT_SOURCE_DIR}/shaders

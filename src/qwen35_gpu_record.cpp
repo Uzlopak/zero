@@ -41,9 +41,10 @@ Status Qwen35Gpu::dense(Graph& g, const Buffer& x, std::initializer_list<Project
       ZERO_CHECK(g.batch->add(p.name,"dense_prefill_simd",spec,{(p.w.n+7)/8,(m+3)/4,1},
           {{0,x},{1,*p.w.payload},{2,*p.w.scales},{3,*p.y,true},{10,*g.step}}));
     } else {
-      ZERO_CHECK(g.batch->add(p.name,"dense_prefill_xmx",spec,
-          {(p.w.n+INKLING_DENSE_XMX_ROWS-1)/INKLING_DENSE_XMX_ROWS,
-           (m+INKLING_DENSE_XMX_TOKENS-1)/INKLING_DENSE_XMX_TOKENS,1},
+      // Order 2: token tiles on x, so neighbouring groups read the same weights.
+      ZERO_CHECK(g.batch->add(p.name,"dense_prefill_xmx",{m,p.w.k,p.w.n,2,q8},
+          {(m+INKLING_DENSE_XMX_TOKENS-1)/INKLING_DENSE_XMX_TOKENS,
+           (p.w.n+INKLING_DENSE_XMX_ROWS-1)/INKLING_DENSE_XMX_ROWS,1},
           {{1,*p.w.payload},{2,*p.w.scales},{3,*p.y,true},{10,*g.step},{15,*pack}}));
       // Rows the BF16 split cannot represent exactly keep FP32 arithmetic.
       ZERO_CHECK(g.batch->add(p.name+" fallback","dense_prefill_fallback",spec,{(p.w.n+7)/8,(m+3)/4,1},
@@ -120,8 +121,13 @@ Status Qwen35Gpu::record_attention(Graph& g, const std::string& p, const Buffer&
   ZERO_CHECK(dense(g,x,{{p+"qg",wq,qg},{p+"k",wk,k},{p+"v",wv,v}}));
   ZERO_CHECK(g.batch->add(p+"prep","qwen35_attn_prep",{m,d,heads,kv,c_.rope_dims},{heads+kv,m,1},
       {{0,*qg},{1,*q_norm},{2,*k_norm},{3,*q,true},{4,*k},{5,*v},{6,*keys,true},{7,*values,true},{10,*g.step}}));
-  ZERO_CHECK(g.batch->add(p+"attention","qwen35_attn",{m,d,heads,kv,1},{heads,m,1},
-      {{0,*q},{1,*qg},{3,*out,true},{6,*keys},{7,*values},{10,*g.step}}));
+  // Narrow graphs split the keys so a single token still fills the device.
+  const uint32_t segments=std::clamp(128u/(kv*m),1u,32u);
+  ZERO_ASSIGN(parts,zeros(size_t(m)*heads*segments*(d+2)));
+  ZERO_CHECK(g.batch->add(p+"attention","qwen35_attn",{m,d,heads,kv,1},{kv,m,segments},
+      {{0,*q},{3,*parts,true},{6,*keys},{7,*values},{10,*g.step}}));
+  ZERO_CHECK(g.batch->add(p+"attention merge","qwen35_attn_merge",{m,d,heads,kv,segments},{heads,m,1},
+      {{0,*parts},{1,*qg},{3,*out,true},{10,*g.step}}));
   return dense(g,*out,{{p+"o",wo,&mixed_out}});
 }
 
