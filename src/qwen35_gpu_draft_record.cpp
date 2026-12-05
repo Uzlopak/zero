@@ -24,7 +24,7 @@ Status Qwen35Gpu::append_draft(Graph& g, bool head) {
   ZERO_CHECK(record_norm(g,p+"nextn.shared_head_norm.weight",mixed,*hidden));
   if (!head) return {};
   if (g.width!=1) return failure("the draft head takes one row");
-  ZERO_ASSIGN(output,matrix("output.weight",c_.hidden,c_.vocab));
+  ZERO_ASSIGN(output,matrix(c_.output_weight,c_.hidden,c_.vocab));
   ZERO_ASSIGN(logits,zeros(c_.vocab)); g.logits=logits;
   return g.batch->add("draft lm_head","dense_proj",{1,output.k,output.n,1,uint32_t(GgufType::Q8_0)},
       {(output.n+7)/8,1,1},{{0,*hidden},{1,*output.payload},{2,*output.scales},{3,*logits,true}});

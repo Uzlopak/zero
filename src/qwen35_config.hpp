@@ -2,6 +2,7 @@
 #include "gguf.hpp"
 #include "status.hpp"
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace zero {
@@ -13,6 +14,8 @@ struct Qwen35Config {
   float epsilon, rope_base;
   std::vector<bool> recurrent;  // one entry per trunk block
   bool draft_block=false;       // block `blocks` predicts the next token
+  // Tied models carry no output matrix and project with the token embedding.
+  std::string output_weight="token_embd.weight";
   [[nodiscard]] static Result<Qwen35Config> create(const GgufFile&);
 };
 }

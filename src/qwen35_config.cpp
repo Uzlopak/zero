@@ -51,6 +51,8 @@ Result<Qwen35Config> Qwen35Config::create(const GgufFile& file) {
   if (tokens==file.metadata().end() || !tokens->second.array_size || tokens->second.array_size>UINT32_MAX)
     return failure("Qwen3.5 GGUF: missing vocabulary");
   c.vocab=uint32_t(tokens->second.array_size);
+  for (const auto& tensor:file.tensors())
+    if (tensor.name=="output.weight") c.output_weight=tensor.name;
   uint32_t draft=0;
   if (file.metadata().contains("qwen35.nextn_predict_layers")) {
     ZERO_ASSIGN(count,integer(file,"nextn_predict_layers")); draft=count;

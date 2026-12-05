@@ -159,7 +159,7 @@ Result<std::span<const float>> Qwen35Reference::forward(uint32_t token, bool log
   hidden_=std::move(last);
   logits_.clear();
   if (logits) {
-    ZERO_ASSIGN(out,mul("output.weight",hidden_,c_.vocab));
+    ZERO_ASSIGN(out,mul(c_.output_weight,hidden_,c_.vocab));
     logits_=std::move(out);
   }
   ++position_;
@@ -188,7 +188,7 @@ Result<std::span<const float>> Qwen35Reference::draft(uint32_t token, std::span<
   add(ffn);
   ZERO_ASSIGN(last,norm(h,p+"nextn.shared_head_norm.weight"));
   draft_hidden_=std::move(last);
-  ZERO_ASSIGN(out,mul("output.weight",draft_hidden_,c_.vocab));
+  ZERO_ASSIGN(out,mul(c_.output_weight,draft_hidden_,c_.vocab));
   draft_logits_=std::move(out);
   ++draft_position_;
   return std::span<const float>(draft_logits_);

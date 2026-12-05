@@ -177,7 +177,7 @@ Status Qwen35Gpu::record(Graph& g, uint32_t width) {
     delta=mixed;
   }
   ZERO_CHECK(g.batch->set_scope({"output norm + LM head"}));
-  ZERO_ASSIGN(head,matrix("output.weight",c_.hidden,c_.vocab));
+  ZERO_ASSIGN(head,matrix(c_.output_weight,c_.hidden,c_.vocab));
   const auto lm_head=[&](const Buffer& in)->Status {
     return g.batch->add("lm_head","dense_proj",{1,head.k,head.n,1,uint32_t(GgufType::Q8_0)},{(head.n+7)/8,1,1},
         {{0,in},{1,*head.payload},{2,*head.scales},{3,*logits,true}});
