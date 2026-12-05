@@ -57,6 +57,10 @@ case $group in
   Ext13) for bank in {0..3}; do percent "L3_SUPERQ_FULL_L3BANK$bank"; done ;;
   Ext14) for bank in {4..7}; do percent "L3_SUPERQ_FULL_L3BANK$bank"; done ;;
   Ext173) percent XVE_STALL_SENDWR_XECORE0_XVE0_THREAD0 ;;
+  ComputeOverview)
+    for name in L3_BYTE_READ L3_BYTE_WRITE GPU_MEMORY_BYTE_READ GPU_MEMORY_BYTE_WRITE; do
+      printf 'metric=%s unit=bytes count=4 sum=0 description=Bytes\n' "$name"
+    done ;;
 esac
 STUB
 chmod +x "$tmp/build/zero" "$tmp/bin/c++" "$tmp/collector"
@@ -79,19 +83,20 @@ for scenario in valid missing invalid empty identity schema; do
   grep -q 'not a cold-start' "$output"
   ! grep -q 'after regular warmup\|workload=\|graph=' "$output"
   if [[ $scenario == valid ]]; then
-    [[ $(grep -c 'oa_Ext.*GPU-wide synchronized workload window' "$output") == 5 ]]
+    [[ $(grep -c 'oa_[A-Za-z0-9]*\["[A-Za-z0-9]*; GPU-wide synchronized workload window' "$output") == 6 ]]
     grep -q 'L3_HIT_L3BANK0: 0 events' "$output"
+    grep -q 'GPU_MEMORY_BYTE_READ: 0 bytes' "$output"
     grep -q 'Replay startup_wall_ms=2.000' "$output"
     grep -q 'startup_wall_ms=2.000' "$output.oa/Ext6.startup.mmd"
     grep -q 'effective_oa_initializations=1' "$output.oa/provenance.txt"
   elif [[ $scenario == missing ]]; then
     grep -q 'optional collector could not be built' "$output"
   else
-    [[ $(grep -c 'unavailable or invalid' "$output") == 5 ]]
-    ! grep -q 'oa_Ext.*GPU-wide synchronized workload window' "$output"
+    [[ $(grep -c 'unavailable or invalid' "$output") == 6 ]]
+    ! grep -q 'oa_[A-Za-z0-9]*\["[A-Za-z0-9]*; GPU-wide synchronized workload window' "$output"
   fi
   if [[ $scenario != valid ]]; then
-    for group in Ext6 Ext236 Ext13 Ext14 Ext173; do
+    for group in Ext6 Ext236 Ext13 Ext14 Ext173 ComputeOverview; do
       [[ ! -e $output.oa/$group.identity && ! -e $output.oa/$group.mmd && ! -e $output.oa/$group.startup.mmd ]]
     done
   fi

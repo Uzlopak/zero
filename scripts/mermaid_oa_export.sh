@@ -7,7 +7,7 @@ mode=$2
 shift 2
 logs=$output.oa
 mkdir -p -- "$logs"
-groups=(Ext6 Ext236 Ext13 Ext14 Ext173)
+groups=(Ext6 Ext236 Ext13 Ext14 Ext173 ComputeOverview)
 # A failed rerun must not inherit successful evidence from a previous capture,
 # including when the optional collector cannot be built at all this time.
 for group in "${groups[@]}"; do
@@ -45,6 +45,7 @@ primary_device=$(grep -o 'vendorID=[0-9]* deviceID=[0-9]*' "$output" | head -1)
   echo '      <br/>No dispatch attribution, L2 relabeling, cross-group hit ratio or miss-to-stall causal claim'
   echo '      <br/>Separate groups; Vulkan cache queries disabled in OA replays; Ext13/14 banks 0-3/4-7, Ext173 XeCore0/XVE0/Thread0 only'
   echo '      <br/>Percent values are GpuTime-weighted API means, not lost nanoseconds'
+  echo '      <br/>ComputeOverview: window byte totals; Vulkan per-dispatch GPU Memory Byte Read has measured about 4x low on Arc 140T'
   echo '      <br/>SUPERQ_FULL: request queue slots waiting for response; SENDWR: sampled thread waiting for SEND to write GRF'
   printf '      <br/>%s; mode=%s; exact replay command and SHA256 provenance in companion .mmd.oa directory"]\n' "$primary_identity" "$mode"
 } > "$section"

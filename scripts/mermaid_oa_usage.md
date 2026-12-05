@@ -2,7 +2,7 @@
 
 The all-views export collects Intel Level Zero OA metrics by default for startup,
 decode, prefill and expert prefill. Each of these views uses one primary capture and
-five additional workload replays. Use `--no-mermaid-global-metrics` to skip
+six additional workload replays. Use `--no-mermaid-global-metrics` to skip
 the replays. Single-view exports enable them with `--mermaid-global-metrics`.
 
 ```sh
@@ -33,6 +33,7 @@ has a minimum of two.
 | Ext236 | L3 miss events | Individual banks 0–7 and their sum in a separate replay |
 | Ext13 / Ext14 | Time with all L3 request queue slots waiting for responses | Banks 0–3 / 4–7, per bank |
 | Ext173 | XVE stalls with a thread waiting for a SEND to write a GRF | XeCore0/XVE0/Thread0 probe |
+| ComputeOverview | L3 and memory bytes read and written | GPU-wide window totals; its XVE percentages read zero on Arc 140T and are omitted |
 
 The collector waits until model initialization, uploads, warmup and decode's
 prompt prefill have completed. Synchronized START/ACK and END/ACK surround
@@ -77,7 +78,7 @@ statistics from valid samples.
 ## Startup window
 
 Startup retains one initialization per process: no prompt, warmup or inference.
-The first normal capture supplies the primary `startup_wall_ms`; the five
+The first normal capture supplies the primary `startup_wall_ms`; the six
 instrumented initializations run in separate processes and never replace that
 time. Static export does not capture OA metrics.
 
@@ -111,7 +112,8 @@ timeout.
 
 Each group must provide its complete named schema: eight hit banks for Ext6,
 eight miss banks for Ext236, four queue probes for Ext13 or Ext14, and the exact
-XeCore0/XVE0/Thread0 SEND probe for Ext173. Units, sample counts, weighted durations
+XeCore0/XVE0/Thread0 SEND probe for Ext173, and the four L3/memory byte totals
+for ComputeOverview. Units, sample counts, weighted durations
 and successful/non-dropped child status must agree. A partial or different schema
 is unavailable. A rerun removes previous per-group evidence before attempting a
 new capture, including when the optional collector build fails.

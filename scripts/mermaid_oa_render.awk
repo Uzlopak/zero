@@ -15,6 +15,11 @@ BEGIN {
     for(i=first;i<first+4;i++) { names[++required]="L3_SUPERQ_FULL_L3BANK" i; expected[names[required]]=1 }
   } else if(group=="Ext173") {
     kind="percent"; names[++required]="XVE_STALL_SENDWR_XECORE0_XVE0_THREAD0"; expected[names[required]]=1
+  } else if(group=="ComputeOverview") {
+    # Whole-window byte totals. Its XVE percentages read zero on Arc 140T and are not reported.
+    kind="bytes"
+    split("L3_BYTE_READ L3_BYTE_WRITE GPU_MEMORY_BYTE_READ GPU_MEMORY_BYTE_WRITE", list, " ")
+    for(i=1;i<=4;i++) { names[++required]=list[i]; expected[list[i]]=1 }
   } else bad=1
 }
 /^candidate=/ { if(candidate++ || field("candidate")!=group)bad=1 }
@@ -51,6 +56,8 @@ END {
       delta=weighted_duration[name]-duration
       if(weighted[name]!=1 || !numeric(weighted_duration[name]) || duration+0<=0 || delta>1 || delta< -1)exit 1
       rows=rows "<br/>" name ": " mean[name] " percent (GpuTime-weighted API mean)"
+    } else if(kind=="bytes") {
+      rows=rows "<br/>" name ": " sprintf("%.0f bytes (%.3f GB)",value[name],value[name]/1e9) "; samples=" samples
     } else {
       total+=value[name]
       rows=rows "<br/>" name ": " value[name] " events; samples=" samples
