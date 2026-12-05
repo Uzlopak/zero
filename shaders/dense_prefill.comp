@@ -12,6 +12,7 @@ layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint K = 2304u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N = 3072u;
 layout(constant_id = SPEC_ID_NUM_EXPERTS) const uint KV_ROWS = 1024u;
 layout(constant_id = SPEC_ID_WEIGHT_FORMAT) const uint FORMAT = 8u;
+layout(constant_id = SPEC_ID_BATCH_M) const uint BATCH_M = 64u;
 
 layout(std430,binding=0) readonly buffer Inputs { vec4 x[]; };
 layout(std430,binding=1) readonly buffer Payload { uvec4 weights[]; };
@@ -81,6 +82,22 @@ void project(uint token) {
         uint block = index / 2u;
         float scale = q8_block_scale(scales[block / 2u],block);
         uvec4 packed = weights[index];
+#if defined(INKLING_DENSE_PREFILL_SIMD)
+        if (BATCH_M <= TOKENS) {
+            // One tile (the draft check): unpack each weight word once for all
+            // rows; every row adds its word dots in the same order. Wider
+            // graphs keep the loop below, which stays within 64 registers.
+            float partial[TOKENS];
+            [[unroll]] for (uint t = 0u; t < TOKENS; ++t) partial[t] = 0.0;
+            [[dont_unroll]] for (uint w = 0u; w < 4u; ++w) {
+                vec4 q = q8_values(packed[w]);
+                [[unroll]] for (uint t = 0u; t < TOKENS; ++t)
+                    partial[t] += dot(q,activation(role,(token + t) * (K / 4u) + panel * 4u + w));
+            }
+            [[unroll]] for (uint t = 0u; t < TOKENS; ++t) sum[t] = fma(partial[t],scale,sum[t]);
+            continue;
+        }
+#endif
 #if defined(INKLING_DENSE_PREFILL_SIMD) || defined(INKLING_DENSE_FP32_FALLBACK)
         [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
 #ifdef INKLING_DENSE_FP32_FALLBACK
