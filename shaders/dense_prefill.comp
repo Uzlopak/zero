@@ -47,7 +47,7 @@ vec4 q8_values(uint word) {
                 q8_word_value(word,2u),q8_word_value(word,3u));
 }
 
-void main() {
+void project(uint token) {
     uint group = gl_WorkGroupID.x;
     uint role = 0u;
     uint size = N;
@@ -62,8 +62,7 @@ void main() {
         offset = N + (role - 1u) * KV_ROWS;
     }
     uint row = group * ROWS + gl_SubgroupID;
-    uint token = gl_WorkGroupID.y * TOKENS;
-    if (row >= size || token >= step.y) return;
+    if (row >= size || token >= step.y) return;  // Uniform per subgroup.
 
     const uint count = min(TOKENS,step.y - token);
 #ifdef INKLING_DENSE_FP32_FALLBACK
@@ -116,4 +115,17 @@ void main() {
             else y[dst] = v;
         }
     }
+}
+
+void main() {
+#ifdef INKLING_DENSE_FP32_FALLBACK
+    // Flagged rows are rare, so one group per row block covers every token tile.
+    // Lanes test all flags together; usually nothing is set.
+    uint marked=0u;
+    for (uint t=gl_SubgroupInvocationID;t<step.y;t+=gl_SubgroupSize) marked|=flags[t];
+    if (subgroupOr(marked)==0u) return;
+    [[dont_unroll]] for (uint token=0u;token<step.y;token+=TOKENS) project(token);
+#else
+    project(gl_WorkGroupID.y * TOKENS);
+#endif
 }

@@ -47,7 +47,7 @@ Status Qwen35Gpu::dense(Graph& g, const Buffer& x, std::initializer_list<Project
            (p.w.n+INKLING_DENSE_XMX_ROWS-1)/INKLING_DENSE_XMX_ROWS,1},
           {{1,*p.w.payload},{2,*p.w.scales},{3,*p.y,true},{10,*g.step},{15,*pack}}));
       // Rows the BF16 split cannot represent exactly keep FP32 arithmetic.
-      ZERO_CHECK(g.batch->add(p.name+" fallback","dense_prefill_fallback",spec,{(p.w.n+7)/8,(m+3)/4,1},
+      ZERO_CHECK(g.batch->add(p.name+" fallback","dense_prefill_fallback",spec,{(p.w.n+7)/8,1,1},
           {{0,x},{1,*p.w.payload},{2,*p.w.scales},{3,*p.y,true},{10,*g.step},{15,*pack}}));
     }
   }
@@ -124,7 +124,7 @@ Status Qwen35Gpu::record_attention(Graph& g, const std::string& p, const Buffer&
   // Narrow graphs split the keys so a single token still fills the device.
   const uint32_t segments=std::clamp(128u/(kv*m),1u,32u);
   ZERO_ASSIGN(parts,zeros(size_t(m)*heads*segments*(d+2)));
-  ZERO_CHECK(g.batch->add(p+"attention","qwen35_attn",{m,d,heads,kv,1},{kv,m,segments},
+  ZERO_CHECK(g.batch->add(p+"attention","qwen35_attn",{m,d,heads,kv,1},{m,kv,segments},
       {{0,*q},{3,*parts,true},{6,*keys},{7,*values},{10,*g.step}}));
   ZERO_CHECK(g.batch->add(p+"attention merge","qwen35_attn_merge",{m,d,heads,kv,segments},{heads,m,1},
       {{0,*parts},{1,*qg},{3,*out,true},{10,*g.step}}));

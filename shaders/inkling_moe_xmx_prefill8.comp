@@ -194,6 +194,14 @@ ResultTile dot_tile(MatB b,uint job,uint panel,uint count,uint token_base) {
 #endif
 
 void main() {
+    // Full 8-token Gate groups cycle jobs fastest: jobs of one expert then run
+    // together and share its weights. Down and the short kernels are slower this way.
+#if defined(XMX_GATE) && !defined(SHORT_JOBS) && !defined(TINY_JOBS)
+    const uint flat_group=gl_WorkGroupID.y*gl_NumWorkGroups.x+gl_WorkGroupID.x;
+    const uint row_group=flat_group/gl_NumWorkGroups.y,job_group=flat_group%gl_NumWorkGroups.y;
+#else
+    const uint row_group=gl_WorkGroupID.x,job_group=gl_WorkGroupID.y;
+#endif
     uint list = compact.count * (2u + BATCH_M);
     uint full = compact.jobs[list];
 #ifdef INKLING_MOE_EPILOGUE_PACK
@@ -204,14 +212,14 @@ void main() {
     uint medium=compact.count-full;
 #endif
 #ifdef TINY_JOBS
-    if (gl_WorkGroupID.y>=compact.count-full-medium) return;
-    uint job=compact.jobs[list+headers+full+medium+gl_WorkGroupID.y];
+    if (job_group>=compact.count-full-medium) return;
+    uint job=compact.jobs[list+headers+full+medium+job_group];
 #elif defined(SHORT_JOBS)
-    if (gl_WorkGroupID.y>=medium) return;
-    uint job=compact.jobs[list+headers+full+gl_WorkGroupID.y];
+    if (job_group>=medium) return;
+    uint job=compact.jobs[list+headers+full+job_group];
 #else
-    if (gl_WorkGroupID.y>=full) return;
-    uint job=compact.jobs[list+headers+gl_WorkGroupID.y];
+    if (job_group>=full) return;
+    uint job=compact.jobs[list+headers+job_group];
 #endif
     if (job >= compact.count) return;
     uint base = job * (2u + BATCH_M);
@@ -224,7 +232,7 @@ void main() {
     // ANV SIMD8 maps lane to output column; each lane owns all eight token rows.
     uint lane = gl_SubgroupInvocationID;
     uint column = lane;
-    uint r_tile = gl_WorkGroupID.x * 8u + gl_SubgroupID;
+    uint r_tile = row_group * 8u + gl_SubgroupID;
     // Separate indirect grids index disjoint canonical job lists. Keep the
     // uniform count guard as a defensive check before any matrix operations.
 #ifdef TINY_JOBS

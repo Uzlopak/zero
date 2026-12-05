@@ -21,7 +21,7 @@ Status ModelGpu::dense_xmx(std::string name,const Buffer& input,ModelMatrix w,co
   if (!d.workgroup_memory_stats || d.slm_bytes)
     return failure("dense XMX projection requires zero SLM",ErrorCode::unsupported);
   ZERO_CHECK(batch_.add(name+" [FP32 fallback]","dense_prefill_fallback",spec,
-      {(w.n+7)/8,(m_+3)/4,1},
+      {(w.n+7)/8,1,1},
       {{0,input},{1,*w.payload},{2,*w.scales},{3,output,true},{10,step_},{15,*packed}}));
   return {};
 }

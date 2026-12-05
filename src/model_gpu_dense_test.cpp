@@ -51,7 +51,8 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
         "dense XMX exceeded register/spill/SLM gates");
     test_require(graph.dispatches.back().shader=="dense_prefill_fallback" &&
         graph.dispatches.back().subgroup==16 &&
-        graph.dispatches.back().workgroup==std::array{128u,1u,1u},
+        graph.dispatches.back().workgroup==std::array{128u,1u,1u} &&
+        graph.dispatches.back().grid==std::array{(n+7u)/8u,1u,1u},
         "nonrepresentable input fallback lost logical subgroup16 mapping");
   } else if (m==1) {
     const auto& d=graph.dispatches.front();
@@ -86,6 +87,8 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
     if (replay%2) {
       x[k-1]=std::ldexp(1.f,-140);
       if (m>1) {x[k]=std::ldexp(1.f,-140);x[2*k-1]=70000.f;}
+      // A flagged row in the last token tile as well as in the first.
+      if (count>2) x[size_t(count)*k-1]=std::ldexp(1.f,-140);
     }
     std::ranges::copy(x,input.data<float>());
     std::fill_n(output->data<float>(),size_t(m)*n,canary);
@@ -97,7 +100,7 @@ void check(VkDeviceContext& ctx,uint32_t m,uint32_t k,uint32_t n,bool deferred=f
       const float actual=output->data<float>()[size_t(t)*n+r];
       test_require(std::isfinite(actual) && std::abs(double(actual)-expected)<=2e-5+2e-5*std::abs(expected),
           "dense prefill independent FP64 oracle mismatch");
-      if (m==1 || (replay%2 && t<2)) test_require(std::memcmp(&actual,reference.data<float>()+size_t(t)*n+r,4)==0,
+      if (m==1 || (replay%2 && (t<2 || t+1==count))) test_require(std::memcmp(&actual,reference.data<float>()+size_t(t)*n+r,4)==0,
           "nonrepresentable dense input changed the SIMD8 arithmetic");
       else test_require(std::abs(actual-reference.data<float>()[size_t(t)*n+r])<=2e-5,
           "dense XMX differs from the original projection");

@@ -2,7 +2,8 @@
 // Causal grouped-query attention over one segment of the keys. A workgroup owns
 // one KV head, one token and the N/EXTRA query heads that share that KV head, so
 // every key and value is loaded once for all of them. WIDTH=256, EXTRA KV heads,
-// at most four query heads per KV head. gl_WorkGroupID.z picks a contiguous run
+// at most four query heads per KV head. Tokens are dispatch x, so groups that run
+// together read the same keys; y is the KV head. gl_WorkGroupID.z picks a contiguous run
 // of 64-key chunks; qwen35_attn_merge joins the runs and applies the gate.
 #include "qwen35_common.glsl"
 #extension GL_EXT_control_flow_attributes : require
@@ -17,7 +18,7 @@ shared float coeff[CHUNK][HEADS];
 shared float peak[HEADS], total[HEADS], keep[HEADS];
 
 void main() {
-    const uint kv = gl_WorkGroupID.x, token = gl_WorkGroupID.y, segment = gl_WorkGroupID.z;
+    const uint token = gl_WorkGroupID.x, kv = gl_WorkGroupID.y, segment = gl_WorkGroupID.z;
     if (token >= tokens) return;
     const uint tid = gl_LocalInvocationIndex, lane = gl_SubgroupInvocationID;
     const uint group = N / EXTRA, first_head = token * N + kv * group;

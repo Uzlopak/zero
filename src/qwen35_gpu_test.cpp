@@ -186,7 +186,7 @@ void attention(VkDeviceContext& ctx, uint32_t heads, uint32_t first, uint32_t se
   auto batch=test_value(KernelBatch::create(ctx,3));
   test_value(batch.add("prep","qwen35_attn_prep",{kWidth,d,heads,kv,rope},{heads+kv,kWidth,1},
       {{0,gqg},{1,gqw},{2,gkw},{3,q,true},{4,gk},{5,gv},{6,gkeys,true},{7,gvalues,true},{10,step}}));
-  test_value(batch.add("attention","qwen35_attn",{kWidth,d,heads,kv,1},{kv,kWidth,segments},
+  test_value(batch.add("attention","qwen35_attn",{kWidth,d,heads,kv,1},{kWidth,kv,segments},
       {{0,q},{3,parts,true},{6,gkeys},{7,gvalues},{10,step}}));
   test_value(batch.add("merge","qwen35_attn_merge",{kWidth,d,heads,kv,segments},{heads,kWidth,1},
       {{0,parts},{1,gqg},{3,y,true},{10,step}}));
