@@ -69,6 +69,7 @@ Result<std::string> capture(const Qwen35GraphOptions& o) {
   Qwen35Options options;
   options.int8=o.int8; options.cache_counters=o.cache_counters;
   options.draft=drafting?3:0;
+  options.select=true;  // the pending token is selected on the GPU
   ZERO_ASSIGN(model,Qwen35Gpu::create(file,uint32_t(tokens.size())+(drafting?8:1),options));
 
   CaptureMetadata metadata;
@@ -106,8 +107,9 @@ Result<std::string> capture(const Qwen35GraphOptions& o) {
       model->reset(); model->enable_profile(false); model->clear_profile();
       uint32_t pending=0;
       if (decode || drafting) {
-        ZERO_ASSIGN(out,model->prefill(tokens));
-        pending=uint32_t(std::ranges::max_element(out)-out.begin());
+        ZERO_CHECK(model->prefill(tokens));
+        ZERO_ASSIGN(selected,model->selected());
+        pending=uint32_t(selected);
       }
       model->enable_profile(true);
       const bool oa_sample=oa.active() && !phase && round==warmup;

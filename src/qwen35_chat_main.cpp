@@ -36,16 +36,16 @@ Status run(int argc, char** argv) {
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(ids,qwen35_prompt(tokenizer,argv[2]));
   if (limit>UINT32_MAX-ids.size()) return failure("token limit too large");
+  options.select=true;  // greedy tokens come from the GPU
   ZERO_ASSIGN(model,Qwen35Gpu::create(file,uint32_t(ids.size())+limit,options));
   const auto stop=tokenizer.special_id("<|im_end|>");
-  std::span<const float> logits;
   const auto started=std::chrono::steady_clock::now();
-  { ZERO_ASSIGN(out,model->prefill(ids)); logits=out; }
+  ZERO_CHECK(model->prefill(ids));
   const auto prompted=std::chrono::steady_clock::now();
   std::vector<int32_t> answer;
   size_t printed=0;
-  const auto argmax=[](std::span<const float> v) { return uint32_t(std::ranges::max_element(v)-v.begin()); };
-  std::vector<uint32_t> next{argmax(logits)};
+  ZERO_ASSIGN(first,model->selected());
+  std::vector<uint32_t> next{uint32_t(first)};
   for (bool ended=false;!ended && answer.size()<limit;) {
     for (const uint32_t token:next) {
       if (int32_t(token)==stop || int32_t(token)==tokenizer.eos_id()) { ended=true; break; }
@@ -60,8 +60,9 @@ Status run(int argc, char** argv) {
       ZERO_ASSIGN(tokens,model->speculate(next.back()));
       next=std::move(tokens);
     } else {
-      ZERO_ASSIGN(out,model->forward(next.back()));
-      next={argmax(out)};
+      ZERO_CHECK(model->forward(next.back()));
+      ZERO_ASSIGN(token,model->selected());
+      next={uint32_t(token)};
     }
   }
   const auto done=std::chrono::steady_clock::now();

@@ -17,6 +17,7 @@ Use [task.md](task.md) for milestone details only when the user has declared a m
 - Mark fallible `Result`/`Status` APIs `[[nodiscard]]`. The build treats ignored
   results as errors so a failed operation cannot silently disappear at a call site.
 - Keep each implementation file focused on one responsibility. Aim for roughly 60–180 lines where appropriate and keep small interfaces concise. Place `*_test.cpp` beside its C++ module in `src/`. Keep shader sources in `shaders/` and generated SPIR-V and executables in `build/`.
+- Per-token model work (embedding, sampling and argmax, draft preparation and acceptance) runs on the GPU. CPU implementations are only for references and tests; ask before adding any other.
 - Keep the CPU reference independent of the GPU implementation. Share the production C++ modules, dispatch recording, queue submission, and mapped readback between the test and benchmark executables.
 - Document these four contracts in brief comments at the points of use. Omit comments that restate individual statements.
   1. At the Q4_K decoder, explain block offsets, packed scale/min bits, nibble selection, and index units. At FP16 SLM packing, explain `channel / 2` as the word index and `channel & 1` as the half selector.

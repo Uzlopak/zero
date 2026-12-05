@@ -110,6 +110,8 @@ struct ModelRunner::Impl {
   std::optional<ModelSampling> sampling;
   bool full_distribution=false;  // recorded without the nucleus search
   std::mt19937_64 sample_rng;
+  std::mt19937_64 batch_rng;  // sample_rng before the tentative verification batch
+  bool verifying=false;  // every row of this submission may be kept
   const MtpModel* speculator = nullptr;  // borrowed during initialization only
   uint32_t mtp_drafts = 0;
   MtpWindow mtp_window;
@@ -275,7 +277,7 @@ Status ModelRunner::Impl::initialize(Speculation speculation,uint32_t verificati
     adaptive_verifier=std::move(v);
     ZERO_CHECK(record(*adaptive_verifier));
   }
-  if (speculation == Speculation::batched || speculation == Speculation::scalar) {
+  if (speculation == Speculation::batched) {
     draft_states.reserve(config.blocks);
     for (uint32_t p=0;p<config.blocks;++p) {
       ZERO_ASSIGN(state,ModelState::create(context,config,p,max_positions,INKLING_PREFILL_BATCH,true));
@@ -555,8 +557,10 @@ Status ModelRunner::Impl::record(Graph& graph) {
   ZERO_ASSIGN(head,gpu.lm_head(*head_input,w,head_rows,greedy_vocab));
   graph.logits = head.logits;
   const auto& token_bank = graph.draft ? draft_ids : target_ids;
-  const bool sample_rows = sampling && graph.all_logits;
-  if (sampling && !sample_rows) {
+  // Draft graphs stay greedy: the top token is the guess the target's draw most
+  // often matches.
+  const bool sample_rows = sampling && graph.all_logits && !graph.draft;
+  if (sampling && !sample_rows && !graph.draft) {
     ZERO_ASSIGN(sampler,GpuSampler::create(context,greedy_vocab));
     graph.sampler.emplace(std::move(sampler));
   }
@@ -637,11 +641,12 @@ Result<std::span<const float>> ModelRunner::Impl::advance(Graph& graph, std::spa
         std::log(std::max(1.0f,float(position+t+1)/float(config.log_floor)));
   *step.data<ModelStep>() = s;
   *route_error.data<uint32_t>() = 0u;
-  if (sampling && need_logits) {
+  if (sampling && need_logits && !graph.draft) {
     // One draw per selected row, from the same stream a CPU sampler uses.
     const uint32_t draws = graph.row_samplers.empty() ? 1 : s.count;
     for (uint32_t row = 0; row < draws; ++row) {
-      const double uniform = double(sample_rng() >> 11) * 0x1.0p-53;
+      // A prompt keeps only its last row's token, so only that row takes a draw.
+      const double uniform = verifying || row+1==draws ? double(sample_rng() >> 11) * 0x1.0p-53 : 0.0;
       ZERO_ASSIGN(params,sample_params(sampling->temperature,sampling->top_p,uniform));
       sample_buffer.data<SampleParams>()[row] = params;
     }
@@ -727,8 +732,8 @@ Result<ModelRunner> ModelRunner::create(const GgufFile& file,uint32_t max_positi
     return failure("DSpark speculation needs its weights, a visible vocabulary, ordinary prefill "
                    "and one to seven drafts fitting the verifier width minus one");
   if (sampling) {
-    if (!greedy_vocab || (speculation!=Speculation::disabled && speculation!=Speculation::ngram && !mtp))
-      return failure("GPU sampling needs a visible vocabulary and a GPU verifier or no speculation");
+    if (!greedy_vocab)
+      return failure("GPU sampling needs a visible vocabulary");
     // Reject bad settings before loading any weights.
     const auto checked=sample_params(sampling->temperature,sampling->top_p,0.0);
     if (!checked) return std::unexpected(checked.error());
@@ -1014,7 +1019,11 @@ Result<std::span<const float>> ModelRunner::verify(std::span<const uint32_t> tok
   if (tokens.size()>graph->width) return failure("Verification batch exceeds the recorded width");
   ZERO_CHECK(impl_->validate(tokens,impl_->past));
   const auto position = impl_->past;
-  ZERO_ASSIGN(logits,impl_->advance(*graph,tokens,true));
+  impl_->batch_rng = impl_->sample_rng;
+  impl_->verifying = true;
+  auto advanced = impl_->advance(*graph,tokens,true);
+  impl_->verifying = false;
+  ZERO_ASSIGN(logits,std::move(advanced));
   impl_->target_rewind_floor = position;
   return logits;
 }
@@ -1024,7 +1033,14 @@ Status ModelRunner::rewind(uint32_t position) {
   ZERO_CHECK(impl_->healthy());
   if (!impl_->target_rewind_floor || position < *impl_->target_rewind_floor || position > impl_->past)
     return failure("Target rewind is outside the tentative batch");
+  const uint32_t batch_start = *impl_->target_rewind_floor;
   impl_->rewind_target(position);
+  // Rejected rows give their draws back: draw n belongs to the nth kept token,
+  // however the tokens were batched.
+  if (impl_->sampling) {
+    impl_->sample_rng = impl_->batch_rng;
+    impl_->sample_rng.discard(position - batch_start);
+  }
   return {};
 }
 
@@ -1075,7 +1091,6 @@ uint32_t ModelRunner::last_batch_width() const {
 }
 
 Result<SpeculativeRound> ModelRunner::mtp_round(uint32_t pending,uint32_t maximum,size_t vocab) {
-  using namespace model_cli_detail;
   using Clock=std::chrono::steady_clock;
   const auto elapsed=[](auto start) { return std::chrono::duration<double,std::milli>(Clock::now()-start).count(); };
   ZERO_CHECK(ready());
@@ -1088,22 +1103,14 @@ Result<SpeculativeRound> ModelRunner::mtp_round(uint32_t pending,uint32_t maximu
     return failure("adaptive MTP dispatch profiling is not supported",ErrorCode::unsupported);
   impl_->mtp_capture_ready=false;
   const auto started=Clock::now();
-  const auto distribution=[&](std::span<const float> logits)->Result<SamplingDistribution> {
-    std::vector<float> scaled(logits.begin(),logits.end());
-    const double temperature=impl_->sampling ? impl_->sampling->temperature : 1;
-    for (auto& x:scaled) x=float(double(x)/temperature);
-    return nucleus(scaled,impl_->sampling ? impl_->sampling->top_p : 1);
-  };
-  std::vector<SamplingDistribution> q;
   std::vector<double> chances;
   std::vector<uint32_t> proposals;
-  const auto pick=[&](uint32_t step,std::span<const float> logits)->Result<int32_t> {
+  // Proposals are the drafter's greedy GPU tokens, also when sampling: the
+  // target's GPU draw decides acceptance, so the output keeps its distribution.
+  const auto pick=[&](uint32_t step,std::span<const float>)->Result<int32_t> {
     ZERO_ASSIGN(confidence,impl_->drafter->step_confidence(step));
     chances.push_back(confidence);
-    if (!impl_->sampling) return impl_->drafter->step_token(step);
-    ZERO_ASSIGN(probabilities,distribution(logits));
-    ZERO_ASSIGN(token,probabilities.draw(impl_->sample_rng));
-    q.push_back(std::move(probabilities)); return token;
+    return impl_->drafter->step_token(step);
   };
   if (maximum) {
     auto drafted=impl_->drafter->staged_draft(pending,impl_->past,
@@ -1120,10 +1127,7 @@ Result<SpeculativeRound> ModelRunner::mtp_round(uint32_t pending,uint32_t maximu
   result.draft_ms=elapsed(started);
   const auto computed=uint32_t(proposals.size());
   result.computed_drafts=computed;
-  // Sampled proposals must not be censored after seeing their draws: that
-  // would change q. Every computed prefix is verified; tail eligibility is
-  // decided before drawing its next row. Greedy prefixes may be shortened freely.
-  const auto selected=impl_->sampling ? computed : impl_->mtp_window.choose(chances,result.draft_ms);
+  const auto selected=impl_->mtp_window.choose(chances,result.draft_ms);
   proposals.resize(std::min<size_t>(selected,proposals.size()));
   result.proposed=proposals.size();
   const auto verify_start=Clock::now();
@@ -1133,21 +1137,12 @@ Result<SpeculativeRound> ModelRunner::mtp_round(uint32_t pending,uint32_t maximu
   result.target_width=last_batch_width();
   if (logits.size()<(input.size()-1)*logits_stride()+vocab)
     return failure("adaptive verifier did not publish every logit row",ErrorCode::internal);
+  const auto rows=greedy_tokens(vocab);
+  if (rows.size()!=input.size()) return failure("the GPU selected no token",ErrorCode::validation);
   for (size_t row=0;row<input.size();++row) {
-    const auto scores=logits.subspan(row*logits_stride(),vocab);
-    if (impl_->sampling) {
-      ZERO_ASSIGN(p,distribution(scores));
-      if (row<proposals.size()) {
-        ZERO_ASSIGN(replacement,reject_draft(int32_t(proposals[row]),p,q[row],impl_->sample_rng));
-        if (replacement) { result.tokens.push_back(*replacement); break; }
-        result.tokens.push_back(int32_t(proposals[row]));
-      } else {
-        ZERO_ASSIGN(token,p.draw(impl_->sample_rng)); result.tokens.push_back(token);
-      }
-    } else {
-      ZERO_ASSIGN(token,greedy_token(scores,*this,row)); result.tokens.push_back(token);
-      if (row<proposals.size() && uint32_t(token)!=proposals[row]) break;
-    }
+    if (rows[row]<0) return failure("Invalid or empty model logits",ErrorCode::validation);
+    result.tokens.push_back(rows[row]);
+    if (row<proposals.size() && uint32_t(rows[row])!=proposals[row]) break;
   }
   result.accepted=result.tokens.size()-1;
   result.verify_ms=elapsed(verify_start);

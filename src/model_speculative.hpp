@@ -3,8 +3,6 @@
 
 #include <cstdint>
 #include <cstddef>
-#include <optional>
-#include <random>
 #include <span>
 #include <vector>
 
@@ -20,9 +18,12 @@ struct SpeculativeRound {
 };
 
 // The two caches contain the same committed prefix. pending is the last
-// emitted token and has not been consumed by either cache yet.
+// emitted token and has not been consumed by either cache yet. Here and below
+// the GPU selects every token, greedy or drawn as the runner samples: a draft
+// is accepted when it equals that selection, which keeps sampled output
+// distributed as the target model's. The runner needs a greedy vocabulary.
 [[nodiscard]] Result<SpeculativeRound> speculate(ModelRunner&, uint32_t pending, uint32_t draft_tokens,
-                           size_t vocab, std::optional<double> top_p, std::mt19937_64&);
+                           size_t vocab);
 // Commits only the accepted inputs, matching speculate()/verify_ngram().
 // Chat uses mtp_round() directly so it can also stop inside accepted prefixes.
 [[nodiscard]] Result<SpeculativeRound> speculate_mtp(ModelRunner&,uint32_t pending,
@@ -33,5 +34,8 @@ struct SpeculativeRound {
 [[nodiscard]] Result<std::vector<int32_t>> verify_selected(ModelRunner&, uint32_t pending,
     std::span<const uint32_t> proposals, size_t vocab);
 [[nodiscard]] Result<SpeculativeRound> verify_ngram(ModelRunner&, uint32_t pending, std::span<const uint32_t> proposals,
-                              size_t vocab, std::optional<double> top_p, std::mt19937_64&);
+                              size_t vocab);
+// Same tokens, checked one submission at a time; for sampled guesses, which rarely hit.
+[[nodiscard]] Result<SpeculativeRound> verify_ngram_serial(ModelRunner&, uint32_t pending,
+    std::span<const uint32_t> proposals, size_t vocab);
 }

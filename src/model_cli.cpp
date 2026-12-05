@@ -392,15 +392,17 @@ Result<int> generate(const Options& options) {
   }
   const auto speculation = mtp ? Speculation::mtp
                          : ngram && !options.top_p ? Speculation::ngram
-                         : !model_draft ? Speculation::disabled
-                         : options.top_p ? Speculation::scalar : Speculation::batched;
+                         : model_draft ? Speculation::batched : Speculation::disabled;
+  // The GPU selects every token: argmax, or with --top-p a draw at temperature 1.
+  std::optional<ModelSampling> sampling;
+  if (options.top_p) sampling = ModelSampling{1.0, *options.top_p, uint32_t(options.seed)};
   const uint32_t width = mtp ? options.mtp_verify_width
                         : options.draft_tokens < INKLING_SMALL_VERIFY_BATCH
                    ? INKLING_SMALL_VERIFY_BATCH : INKLING_PREFILL_BATCH;
   ZERO_ASSIGN(runner, ModelRunner::create(file, static_cast<uint32_t>(positions), speculation, width,
                      early_exit ? DraftRouting::full : DraftRouting::top_two,
-                     options.top_p ? 0u : uint32_t(tokenizer.size()), options.expert_prefill,
-                     std::nullopt, speculator ? &*speculator : nullptr,
+                     uint32_t(tokenizer.size()), options.expert_prefill,
+                     sampling, speculator ? &*speculator : nullptr,
                      mtp ? options.draft_tokens : INKLING_PREFILL_BATCH - 1,options.prefill_batch));
   runner.allow_prefill_fallback(options.prefill_fallback,[](uint32_t from,uint32_t to)->Status {
     std::cerr<<"GPU device lost during prefill at batch "<<from<<"; reloading and replaying at batch "<<to<<".\n";
@@ -413,18 +415,16 @@ Result<int> generate(const Options& options) {
   if (model_draft && options.max_tokens > 1) ZERO_CHECK(runner.draft_prefill(prompt_ids));
   NgramDraft history;
   if (ngram) history.append(prompt_ids);
-  ZERO_ASSIGN(prefill_logits, runner.prefill(prompt_ids));
+  ZERO_CHECK(runner.prefill(prompt_ids));
   const auto prefill_end = Clock::now();
   const auto prefill_profile = runner.profile();
   if (options.profile_e2e) runner.clear_profile();
 
-  std::mt19937_64 rng(options.seed);
-  const auto draw = [&](std::span<const float> logits) -> Result<int32_t> {
-    // The checkpoint pads the LM head beyond the tokenizer's vocabulary.
-    if (logits.size() < tokenizer.size()) return failure("LM head is smaller than the vocabulary", ErrorCode::validation);
-    const auto visible = logits.first(tokenizer.size());
-    return options.top_p ? model_cli_detail::sample(visible, options.top_p, rng)
-                         : model_cli_detail::greedy_token(visible, runner);
+  const auto draw = [&]() -> Result<int32_t> {
+    // Read back one token ID; the logits stay on the GPU.
+    const auto selected = runner.greedy_tokens(tokenizer.size());
+    if (selected.empty() || selected.back() < 0) return failure("the GPU selected no token", ErrorCode::validation);
+    return selected.back();
   };
   std::string pending_text;
   std::string pending_trace;
@@ -440,7 +440,7 @@ Result<int> generate(const Options& options) {
   };
   runner.on_submit(flush);
 
-  ZERO_ASSIGN(token, draw(prefill_logits));
+  ZERO_ASSIGN(token, draw());
   uint32_t generated = 0;
   size_t decode_steps = 0, rounds = 0, proposed = 0, accepted = 0, matches = 0;
   std::array<size_t, 4> accepted_hist{};
@@ -486,14 +486,16 @@ Result<int> generate(const Options& options) {
             proposals.assign(drafted.begin(), drafted.begin() + k);
           }
           const double drafting = Milliseconds(Clock::now() - start).count();
-          ZERO_ASSIGN(verified, verify_ngram(runner, uint32_t(token), proposals, tokenizer.size(), std::nullopt, rng));
+          ZERO_ASSIGN(verified, verify_ngram(runner, uint32_t(token), proposals, tokenizer.size()));
           verified.draft_ms = drafting;
           return verified;
         }
-        if (!ngram) return speculate(runner, uint32_t(token), k, tokenizer.size(), options.top_p, rng);
+        if (!ngram) return speculate(runner, uint32_t(token), k, tokenizer.size());
         const auto proposals = history.propose(k);
         draft_ms += Milliseconds(Clock::now() - start).count();
-        return verify_ngram(runner, uint32_t(token), proposals, tokenizer.size(), options.top_p, rng);
+        // Sampled guesses rarely hit: a verification batch would mostly be wasted.
+        if (options.top_p) return verify_ngram_serial(runner, uint32_t(token), proposals, tokenizer.size());
+        return verify_ngram(runner, uint32_t(token), proposals, tokenizer.size());
       })());
       decode_time += Clock::now() - start;
       ++rounds;
@@ -515,8 +517,8 @@ Result<int> generate(const Options& options) {
         if (chat.is_stop(token)) break;
       }
     } else {
-      ZERO_ASSIGN(logits, runner.forward(uint32_t(token)));
-      ZERO_ASSIGN(next, draw(logits));
+      ZERO_CHECK(runner.forward(uint32_t(token)));
+      ZERO_ASSIGN(next, draw());
       decode_time += Clock::now() - start;
       ZERO_ASSIGN(gpu_ms, runner.last_gpu_ms());
       decode_gpu_ms.push_back(gpu_ms);

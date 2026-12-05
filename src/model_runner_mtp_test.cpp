@@ -90,8 +90,7 @@ void check_lossless_rounds(const GgufFile& file, const MtpModel& speculator) {
                                     history.begin() + ptrdiff_t(position + 8));
     if (correct < proposals.size()) proposals[correct] = (proposals[correct] + 1) % unpadded_vocab;
     if (rounds % 2) {
-      std::mt19937_64 rng(1);
-      const auto round = test_value(verify_ngram(runner, pending, proposals, unpadded_vocab, std::nullopt, rng));
+      const auto round = test_value(verify_ngram(runner, pending, proposals, unpadded_vocab));
       test_require(round.accepted == correct && round.tokens.size() == correct + 1 &&
                    std::ranges::equal(round.tokens, std::span(history).subspan(position + 1, correct + 1),
                                       {}, {}, [](uint32_t id) { return int32_t(id); }), "lossless round");
@@ -321,14 +320,9 @@ void check_logical_vocabulary_bounds(const GgufFile& file) {
   rejected(verify_selected(runner,7,{},invalid_vocab));
   const std::array<uint32_t,1> proposals{13};
   rejected(verify_selected(runner,7,proposals,invalid_vocab));
-  std::mt19937_64 rng(13);
-  const auto initial_rng=rng;
-  for (const auto top_p : {std::optional<double>{},std::optional<double>{0.8}}) {
-    rejected(speculate(runner,7,0,invalid_vocab,top_p,rng));
-    rejected(verify_ngram(runner,7,{},invalid_vocab,top_p,rng));
-    rejected(verify_ngram(runner,7,proposals,invalid_vocab,top_p,rng));
-    test_require(rng==initial_rng,"invalid speculative vocabulary consumed RNG state");
-  }
+  rejected(speculate(runner,7,0,invalid_vocab));
+  rejected(verify_ngram(runner,7,{},invalid_vocab));
+  rejected(verify_ngram(runner,7,proposals,invalid_vocab));
 }
 }
 

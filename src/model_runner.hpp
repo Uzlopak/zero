@@ -69,7 +69,7 @@ struct ModelSampling {
 class ModelRunner {
  public:
   // mtp retains the eight-row DSpark backbone and verifies on a four/eight-row target graph.
-  enum class Speculation { disabled, batched, scalar, ngram, mtp };
+  enum class Speculation { disabled, batched, ngram, mtp };
   enum class DraftRouting { top_two, full };
   // Prefill capacities are multiples of 64 up to 1024. Explicit M512+ runs
   // can exceed the target Xe driver's default five-second job timeout.

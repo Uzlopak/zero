@@ -1,4 +1,5 @@
 #include "test_support.hpp"
+#include "model_sampler.hpp"
 #include "model_runner.hpp"
 #include "model_gpu.hpp"
 #include "model_runner_test_fixture.hpp"
@@ -540,20 +541,20 @@ void check_speculative_rollback(const GgufFile& file) {
   check_routes(runner, "speculative rollback after warmup");
 }
 
-void check_speculative_rounds(const GgufFile& file, std::optional<double> top_p) {
+// A sampling runner draws every token on the GPU. A near-zero top-p keeps only the
+// best score, so its output stays comparable with the greedy serial runner.
+void check_speculative_rounds(const GgufFile& file, bool sampled) {
   constexpr uint32_t generated = 9;
   const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
-  std::mt19937_64 rng(37);
   using Speculation = ModelRunner::Speculation;
   auto serial = test_value(ModelRunner::create(file, speculative_context));
-  auto runner = test_value(ModelRunner::create(file, speculative_context, top_p ? Speculation::scalar : Speculation::batched,
-                     INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, top_p ? 0u : unpadded_vocab));
+  auto runner = test_value(ModelRunner::create(file, speculative_context, Speculation::batched,
+                     INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, unpadded_vocab, false,
+                     sampled ? std::optional(ModelSampling{1.0, kGreedyTopP, 37}) : std::nullopt));
   const auto expected_prompt = test_value(serial.prefill(prefix));
   const auto actual_prompt = test_value(runner.prefill(prefix));
-  if (top_p && !std::ranges::equal(expected_prompt, actual_prompt))
-    test_require(false, "Sampled speculative prefill changed the scalar-head logits");
   check_logits(actual_prompt, expected_prompt, "speculative prompt parity");
-  if (!top_p && test_value(model_cli_detail::greedy_token(actual_prompt, runner)) !=
+  if (test_value(model_cli_detail::greedy_token(actual_prompt, runner)) !=
                     test_value(model_cli_detail::greedy_token(expected_prompt)))
     test_require(false, "Speculative prompt stored the wrong GPU token");
   runner.enable_profile();
@@ -565,7 +566,7 @@ void check_speculative_rounds(const GgufFile& file, std::optional<double> top_p)
   auto pending = uint32_t(test_value(model_cli_detail::greedy_token(expected_prompt)));
   for (uint32_t count = 1; count < generated;) {
     const auto k = std::min(5u, generated - count - 1);
-    const auto round = test_value(speculate(runner, pending, k, unpadded_vocab, top_p, rng));
+    const auto round = test_value(speculate(runner, pending, k, unpadded_vocab));
     if (round.proposed != k || round.accepted > k || round.tokens.size() != round.accepted + 1)
       test_require(false, "Speculative round returned an invalid prefix");
     for (const auto token : round.tokens) {
@@ -578,55 +579,92 @@ void check_speculative_rounds(const GgufFile& file, std::optional<double> top_p)
   }
 }
 
-void check_ngram_verification(const GgufFile& file, std::optional<double> top_p) {
+void check_ngram_verification(const GgufFile& file, bool sampled) {
   using Speculation = ModelRunner::Speculation;
+  using model_cli_detail::greedy_token;
   const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
-  std::mt19937_64 serial_rng(194), ngram_rng(194);
   auto serial = test_value(ModelRunner::create(file, speculative_context));
-  auto runner = test_value(ModelRunner::create(file, speculative_context, top_p ? Speculation::disabled : Speculation::ngram,
-                    INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, top_p ? 0u : unpadded_vocab));
+  auto runner = test_value(ModelRunner::create(file, speculative_context, Speculation::ngram,
+      INKLING_PREFILL_BATCH, ModelRunner::DraftRouting::top_two, unpadded_vocab, false,
+      sampled ? std::optional(ModelSampling{1.0, kGreedyTopP, 194}) : std::nullopt));
+  const auto next_serial = [&](int32_t token) {
+    return test_value(greedy_token(test_value(serial.forward(uint32_t(token))).first(unpadded_vocab)));
+  };
   size_t submissions = 0;
   runner.on_submit([&] { ++submissions; return Status{}; });
-  const auto pending = test_value(model_cli_detail::sample(test_value(serial.prefill(prefix)), top_p, serial_rng));
-  const auto logits = test_value(runner.prefill(prefix));
-  const auto first = top_p ? test_value(model_cli_detail::sample(logits, top_p, ngram_rng))
-                           : test_value(model_cli_detail::greedy_token(logits, runner));
-  if (first != pending) test_require(false, "N-gram setup diverged from serial prefill");
+  const auto pending = test_value(greedy_token(test_value(serial.prefill(prefix)).first(unpadded_vocab)));
+  test_value(runner.prefill(prefix));
+  const auto first = runner.greedy_tokens(unpadded_vocab);
+  if (first.empty() || first.back() != pending) test_require(false, "N-gram setup diverged from serial prefill");
   std::array<int32_t, 4> expected{};
   auto token = pending;
-  for (auto& next : expected) {
-    next = test_value(model_cli_detail::sample(test_value(serial.forward(uint32_t(token))), top_p, serial_rng));
-    token = next;
-  }
+  for (auto& next : expected) { next = next_serial(token); token = next; }
   const std::array<uint32_t, 5> proposals{uint32_t(expected[0]), uint32_t(expected[1]), uint32_t(expected[2]),
                                         (uint32_t(expected[3]) + 1) % unpadded_vocab, 0};
-  const auto round = test_value(verify_ngram(runner, uint32_t(pending), proposals, unpadded_vocab, top_p, ngram_rng));
-  if (round.accepted != 3 || !std::ranges::equal(round.tokens, expected) || ngram_rng != serial_rng)
+  const auto round = test_value(verify_ngram(runner, uint32_t(pending), proposals, unpadded_vocab));
+  if (round.accepted != 3 || !std::ranges::equal(round.tokens, expected))
     test_require(false, "N-gram verification changed the accepted prefix or replacement");
   check_position(runner, serial.position(), "n-gram rollback");
-  const auto no_proposal = test_value(verify_ngram(runner, uint32_t(token), {}, unpadded_vocab, top_p, ngram_rng));
-  if (no_proposal.tokens.size() != 1 ||
-      no_proposal.tokens.front() != test_value(model_cli_detail::sample(test_value(serial.forward(uint32_t(token))), top_p, serial_rng)))
+  const auto no_proposal = test_value(verify_ngram(runner, uint32_t(token), {}, unpadded_vocab));
+  const auto next = next_serial(token);
+  if (no_proposal.tokens.size() != 1 || no_proposal.tokens.front() != next)
     test_require(false, "N-gram decode with no match diverged from serial");
-  const size_t expected_submissions = top_p ? 6u : 3u;
-  if (submissions != expected_submissions)
-    test_require(false, "Submission callback did not run once per graph");
-  if (top_p) return;
+  // The prefill and each verification are one submission, sampled or not.
+  if (submissions != 3u) test_require(false, "Submission callback did not run once per graph");
 
   // Accept one proposal, then use the correction as the next input. The
   // correction is in an earlier GPU result row than the rejected suffix.
-  const auto next = uint32_t(no_proposal.tokens.front());
-  const auto first_accepted = test_value(model_cli_detail::greedy_token(test_value(serial.forward(next)).first(unpadded_vocab)));
-  const auto correction = test_value(model_cli_detail::greedy_token(test_value(serial.forward(uint32_t(first_accepted))).first(unpadded_vocab)));
+  const auto first_accepted = next_serial(next);
+  const auto correction = next_serial(first_accepted);
   const std::array<uint32_t, 3> partial{uint32_t(first_accepted), (uint32_t(correction) + 1) % unpadded_vocab, 0};
-  const auto rejected = test_value(verify_ngram(runner, next, partial, unpadded_vocab, top_p, ngram_rng));
+  const auto rejected = test_value(verify_ngram(runner, uint32_t(next), partial, unpadded_vocab));
   if (rejected.accepted != 1 || !std::ranges::equal(rejected.tokens, std::array{first_accepted, correction}) ||
       runner.position() != serial.position())
     test_require(false, "N-gram partial acceptance failed to rewind to the correction");
-  const auto expected_next = test_value(model_cli_detail::greedy_token(test_value(serial.forward(uint32_t(correction))).first(unpadded_vocab)));
-  const auto chained = test_value(verify_ngram(runner, uint32_t(correction), {}, unpadded_vocab, top_p, ngram_rng));
+  const auto expected_next = next_serial(correction);
+  const auto chained = test_value(verify_ngram(runner, uint32_t(correction), {}, unpadded_vocab));
   if (!std::ranges::equal(chained.tokens, std::array{expected_next}))
     test_require(false, "N-gram correction did not feed the next embedding");
+}
+
+// One random number per kept token: rejected rows of a verification batch must
+// not shift later draws, or the output depends on how tokens were batched.
+void check_sampled_draw_order(const GgufFile& file) {
+  using Speculation = ModelRunner::Speculation;
+  const std::array<uint32_t, 4> prefix{7, 13, 4, 19};
+  const ModelSampling sampling{4.0, 1.0, 11};
+  const auto make = [&](Speculation speculation) {
+    return test_value(ModelRunner::create(file, speculative_context, speculation, INKLING_PREFILL_BATCH,
+        ModelRunner::DraftRouting::top_two, unpadded_vocab, false, sampling));
+  };
+  auto serial = make(Speculation::disabled);
+  auto batched = make(Speculation::ngram);
+  auto single = make(Speculation::disabled);
+  const auto selected = [](const ModelRunner& runner) {
+    const auto tokens = runner.greedy_tokens(unpadded_vocab);
+    test_require(!tokens.empty() && tokens.back() >= 0, "sampled runner selected no token");
+    return uint32_t(tokens.back());
+  };
+  test_value(serial.prefill(prefix));
+  test_value(batched.prefill(prefix));
+  uint32_t expected = selected(serial), pending = selected(batched);
+  test_value(single.prefill(prefix));
+  uint32_t single_pending = selected(single);
+  for (uint32_t round = 0; round < 4; ++round) {  // fits the 13-row fixture context
+    test_require(pending == expected, "sampled draws depend on rejected rows");
+    // Mostly wrong guesses, so every round discards rows.
+    const std::array<uint32_t, 3> proposals{1, 2, 3};
+    const auto result = test_value(verify_ngram(batched, pending, proposals, unpadded_vocab));
+    const auto stepped = test_value(verify_ngram_serial(single, single_pending, proposals, unpadded_vocab));
+    test_require(stepped.tokens == result.tokens, "one-at-a-time verification changed the sampled tokens");
+    single_pending = uint32_t(stepped.tokens.back());
+    for (const auto token : result.tokens) {
+      test_value(serial.forward(expected));
+      expected = selected(serial);
+      test_require(uint32_t(token) == expected, "sampled draws depend on rejected rows");
+      pending = uint32_t(token);
+    }
+  }
 }
 
 void check_four_row_verifier_and_full_draft() {
@@ -635,7 +673,8 @@ void check_four_row_verifier_and_full_draft() {
   using Speculation = ModelRunner::Speculation;
   using DraftRouting = ModelRunner::DraftRouting;
   auto serial = test_value(ModelRunner::create(file, speculative_context));
-  auto runner = test_value(ModelRunner::create(file, speculative_context, Speculation::batched, 4, DraftRouting::full));
+  auto runner = test_value(ModelRunner::create(file, speculative_context, Speculation::batched, 4, DraftRouting::full,
+                                              unpadded_vocab));  // speculation reads GPU-selected tokens
   auto reduced = test_value(ModelRunner::create(file, speculative_context, Speculation::batched, 4));
   auto wide=test_value(ModelRunner::create(file,speculative_context,Speculation::batched,8,DraftRouting::full));
   for (const auto* selected:{&runner,&wide}) {
@@ -662,8 +701,7 @@ void check_four_row_verifier_and_full_draft() {
   const std::array<uint32_t, 5> too_wide{7, 13, 4, 19, 8};
   check_rejected(runner, [&] { return runner.verify(too_wide); }, "M=4 oversized verify");
 
-  std::mt19937_64 rng(37);
-  const auto round = test_value(speculate(runner, uint32_t(pending), 3, unpadded_vocab, std::nullopt, rng));
+  const auto round = test_value(speculate(runner, uint32_t(pending), 3, unpadded_vocab));
   auto current = pending;
   for (const auto token : round.tokens) {
     current = test_value(model_cli_detail::greedy_token(test_value(serial.forward(uint32_t(current)))));
@@ -1102,11 +1140,12 @@ bool run_model_runner_tests() {
 bool run_model_speculative_tests() {
   const auto file = open_fixture(speculative_context);
   check_speculative_rollback(file);
-  check_speculative_rounds(file, std::nullopt);
+  check_speculative_rounds(file, false);
   // The one-token nucleus gives a deterministic end-to-end top-p check.
-  check_speculative_rounds(file, 1e-6);
-  check_ngram_verification(file, std::nullopt);
-  check_ngram_verification(file, 0.9);
+  check_speculative_rounds(file, true);
+  check_ngram_verification(file, false);
+  check_ngram_verification(file, true);
+  check_sampled_draw_order(file);
   check_four_row_verifier_and_full_draft();
   std::cout << "PASS model_runner speculative verification and rollback\n";
   return true;
