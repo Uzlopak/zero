@@ -6,7 +6,7 @@ Result<Qwen35GraphOptions> parse_qwen35_graph_options(int argc, const char* cons
   Qwen35GraphOptions o;
   for (int i=1;i<argc;++i) {
     const std::string_view flag=argv[i];
-    if (flag=="--int8") { o.int8=true; continue; }
+    if (flag=="--exact") { o.exact=true; continue; }
     if (flag=="--mermaid-cache-counters") { o.cache_counters=true; continue; }
     if (i+1>=argc) return failure("missing value or unknown option: "+std::string(flag));
     const std::string value=argv[++i];

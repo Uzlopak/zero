@@ -20,11 +20,12 @@ struct Qwen35Options {
   uint32_t prefill_width=128;  // 1 disables the batched prompt graph
   bool xmx=true;              // matrix-unit prompt projections where supported
   // Prompt projections round their input to int8 per K32 block, as llama.cpp
-  // does. Faster, but not bit-exact with the default path.
-  bool int8=false;
+  // does for Q8_0 weights. Clearing it keeps FP32 inputs. Devices without int8
+  // matrix units take the FP32 path.
+  bool int8=true;
   bool cache_counters=false;  // device supports Vulkan byte-counter replays
   // Tokens the draft block proposes per step; 0 disables drafting. Checking
-  // are checked in exact FP32, with or without `int8`.
+  // are checked in exact FP32, whatever `int8` says.
   uint32_t draft=0;
   // Selects the token after the last row on the GPU; see selected(). `visible`
   // limits selection to the first token IDs (0: the whole vocabulary).
@@ -121,7 +122,7 @@ class Qwen35Gpu {
   const GgufFile& file_;
   const Qwen35Config c_;
   const uint32_t positions_;
-  const Qwen35Options options_;
+  Qwen35Options options_;  // initialize() clears what the device cannot do
   std::unordered_map<std::string,const GgufTensor*> tensors_;
   std::unique_ptr<VkDeviceContext> ctx_;
   std::unique_ptr<WeightRepack> repack_;

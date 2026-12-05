@@ -1,6 +1,7 @@
 // Each Qwen3.5 kernel against the independent CPU ops, over several tokens.
 #include "non_moe_gpu.hpp"
 #include "gguf.hpp"
+#include "qwen35_gpu.hpp"
 #include "qwen35_ops.hpp"
 #include "specialization_ids.hpp"
 #include "test_support.hpp"
@@ -369,6 +370,7 @@ void int8_dense(VkDeviceContext& ctx) {
 }
 
 int main() {
+  test_require(Qwen35Options{}.int8,"Qwen3.5 prompts default to int8");
   auto context=test_value(VkDeviceContext::create(false));
   const Step first{};
   Buffer step=test_value(kernel_upload(context,std::span<const Step>(&first,1)));

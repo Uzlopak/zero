@@ -94,7 +94,7 @@ void common(ServeEngine& engine, const std::shared_ptr<Files>& files) {
 }
 
 Result<ServeEngine> load_inkling(const BackendOptions& options, std::shared_ptr<Files> files) {
-  if (options.int8 || options.draft) return failure("--int8 and --draft apply to Qwen3.5 models");
+  if (options.exact || options.draft) return failure("--exact and --draft apply to Qwen3.5 models");
   const Tokenizer& tokenizer = *files->tokenizer;
   ZERO_ASSIGN(format, model_cli_detail::InklingChat::create(files->file, tokenizer));
   auto chat = std::make_shared<model_cli_detail::InklingChat>(std::move(format));
@@ -135,7 +135,7 @@ Result<ServeEngine> load_qwen35(const BackendOptions& options, std::shared_ptr<F
   ServeEngine engine;
   engine.context = options.context ? options.context : qwen_default_context;
   Qwen35Options gpu_options;
-  gpu_options.int8 = options.int8;
+  gpu_options.int8 = !options.exact;
   gpu_options.draft = options.draft ? 3u : 0u;
   gpu_options.select = true;
   gpu_options.visible = uint32_t(std::min<size_t>(tokenizer.size(), UINT32_MAX));

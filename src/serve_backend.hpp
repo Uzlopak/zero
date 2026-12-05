@@ -5,7 +5,7 @@ namespace zero::serve {
 struct BackendOptions {
   std::string gguf;
   uint32_t context = 0;  // 0: the architecture's default
-  bool int8 = false;     // Qwen3.5: int8 prompt path
+  bool exact = false;    // Qwen3.5: FP32 prompt inputs instead of int8
   bool draft = false;    // Qwen3.5: draft block for greedy requests
 };
 // Loads a GGUF of either supported architecture onto the GPU.

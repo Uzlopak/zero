@@ -20,7 +20,7 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero-server (--gguf FILE | --fake) [--host ADDRESS] [--port N] [--context N] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [--max-tokens N] [--think] [--int8] [--draft]";
+    "       [--api-key KEY] [--temp T] [--top-p P] [--max-tokens N] [--think] [--exact] [--draft]";
 
 struct Options {
   BackendOptions backend;
@@ -36,7 +36,7 @@ Result<Options> parse(int argc, char** argv) {
     const std::string_view flag = argv[i];
     if (flag == "--fake") { options.fake = true; continue; }
     if (flag == "--think") { options.api.thinking = true; continue; }
-    if (flag == "--int8") { options.backend.int8 = true; continue; }
+    if (flag == "--exact") { options.backend.exact = true; continue; }
     if (flag == "--draft") { options.backend.draft = true; continue; }
     if (i + 1 == argc) return failure(std::string(usage));
     const std::string_view value = argv[++i];

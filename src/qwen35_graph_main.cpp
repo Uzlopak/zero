@@ -42,7 +42,7 @@ Result<std::string> startup(const Qwen35GraphOptions& o) {
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   meta.vocabulary=tokenizer.size();
   Qwen35Options options;
-  options.int8=o.int8;
+  options.int8=!o.exact;
   meta.context=4096; meta.prefill_batch=options.prefill_width;
   ZERO_ASSIGN(model,Qwen35Gpu::create(file,meta.context,options));
   meta.device=model->device_description();
@@ -67,7 +67,7 @@ Result<std::string> capture(const Qwen35GraphOptions& o) {
   ZERO_ASSIGN(tokens,qwen35_prompt(tokenizer,text));
   const bool decode=o.mode=="decode", drafting=o.mode=="draft";
   Qwen35Options options;
-  options.int8=o.int8; options.cache_counters=o.cache_counters;
+  options.int8=!o.exact; options.cache_counters=o.cache_counters;
   options.draft=drafting?3:0;
   options.select=true;  // the pending token is selected on the GPU
   ZERO_ASSIGN(model,Qwen35Gpu::create(file,uint32_t(tokens.size())+(drafting?8:1),options));
@@ -76,7 +76,7 @@ Result<std::string> capture(const Qwen35GraphOptions& o) {
   metadata.revision=ZERO_SOURCE_REVISION; metadata.working_tree=ZERO_SOURCE_TREE;
   metadata.device=model->device_description();
   metadata.mode=o.mode.empty()?"decode (static)":o.mode;
-  const std::string kind=o.int8?"int8 prompt projections":"default projections";
+  const std::string kind=o.exact?"FP32 prompt projections":"int8 prompt projections";
   DispatchGraph graph;
   if (o.mode.empty()) {
     ZERO_ASSIGN(recorded,model->recorded_graph());
@@ -93,7 +93,7 @@ Result<std::string> capture(const Qwen35GraphOptions& o) {
       "; wall includes submission/readback; GPU pass spans ALL_COMMANDS timestamps";
   uint64_t hash=14695981039346656037ull;
   for (auto token:tokens) { hash^=token; hash*=1099511628211ull; }
-  metadata.workload_id=o.mode+(o.int8?"-int8:":":")+std::to_string(hash);
+  metadata.workload_id=o.mode+(o.exact?"-exact:":":")+std::to_string(hash);
 
   std::vector<GraphTimingSample> samples,cache_samples;
   std::vector<float> expected;

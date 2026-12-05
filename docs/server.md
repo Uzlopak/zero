@@ -7,7 +7,8 @@ build/zero-server --gguf MODEL.gguf            # Inkling or Qwen3.5, on http://1
 ```
 
 Options: `--host`, `--port`, `--context`, `--alias`, `--api-key`, `--temp`, `--top-p`,
-`--max-tokens`, `--think`, and for Qwen3.5 `--int8` and `--draft`.
+`--max-tokens`, `--think`, and for Qwen3.5 `--exact` and `--draft`. Qwen3.5 prompts
+use int8 matrix units by default; `--exact` keeps FP32 inputs, which is slower.
 
 ## Routes
 

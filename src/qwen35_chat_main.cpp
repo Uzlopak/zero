@@ -25,11 +25,11 @@ Status run(int argc, char** argv) {
   Qwen35Options options;
   for (;argc>1 && std::string_view(argv[1]).starts_with("--");++argv,--argc) {
     const std::string_view flag=argv[1];
-    if (flag=="--int8") options.int8=true;
+    if (flag=="--exact") options.int8=false;
     else if (flag=="--draft") options.draft=3;
     else return failure("unknown option: "+std::string(flag));
   }
-  if (argc<3 || argc>4) return failure("usage: qwen35_chat [--int8] [--draft] MODEL PROMPT [MAX_TOKENS]");
+  if (argc<3 || argc>4) return failure("usage: qwen35_chat [--exact] [--draft] MODEL PROMPT [MAX_TOKENS]");
   uint32_t limit=128;
   if (argc==4) { ZERO_ASSIGN(parsed,parse_number<uint32_t>(argv[3],"token limit")); limit=parsed; }
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));

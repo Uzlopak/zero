@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Export every Qwen3.5 Mermaid view: static, startup, decode, prefill and int8
-# prefill. Decode and prefill carry byte counters; startup, decode and prefill
-# also get the GPU-wide Level Zero OA replays.
+# Export every Qwen3.5 Mermaid view: static, startup, decode, prefill and FP32
+# prefill (int8 is the default). Decode and prefill carry byte counters; startup,
+# decode and prefill also get the GPU-wide Level Zero OA replays.
 set -euo pipefail
 usage() {
   echo 'usage: export_mermaid_qwen35.sh [--gguf FILE] [--prompt-file FILE] [--out-dir DIR]' >&2
-  echo '       [--views "static startup decode prefill prefill-int8 draft"] [--no-cache-counters] [--no-mermaid-global-metrics]' >&2
+  echo '       [--views "static startup decode prefill prefill-exact draft"] [--no-cache-counters] [--no-mermaid-global-metrics]' >&2
   exit "${1:-2}"
 }
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 model=${ZERO_QWEN35_GGUF:-$HOME/models/Qwen3.5-9B-Heretic/Qwen3.5-9B-Heretic-Q8_0.gguf}
 prompt=$repo/prompts/qa200.txt
 out=$repo/mermaid/qwen35
-views='static startup decode prefill prefill-int8 draft'
+views='static startup decode prefill prefill-exact draft'
 counters=1
 global=1
 while (($#)); do
@@ -45,9 +45,9 @@ mkdir -p -- "$out"
 cd -- "$repo"
 for view in $views; do
   output=$out/$view.mmd
-  mode=${view%-int8}
+  mode=${view%-exact}
   args=(--gguf "$model")
-  [[ $view == "$mode" ]] || args+=(--int8)
+  [[ $view == "$mode" ]] || args+=(--exact)
   case $mode in
     static) ;;
     startup) args+=(--mermaid-profile startup) ;;

@@ -39,8 +39,7 @@ std::string Qwen35Gpu::device_description() const {
 Status Qwen35Gpu::initialize() {
   ZERO_ASSIGN(device,VkDeviceContext::create(false,options_.cache_counters));
   ctx_=std::make_unique<VkDeviceContext>(std::move(device));
-  if (options_.int8 && !(ctx_->xmx_int8_supported() && ctx_->xmx_anv_accumulator_layout()))
-    return failure("int8 prompt projections need int8 matrix units",ErrorCode::unsupported);
+  options_.int8=options_.int8 && ctx_->xmx_int8_supported() && ctx_->xmx_anv_accumulator_layout();
   ZERO_ASSIGN(repack,WeightRepack::create(*ctx_,file_));
   repack_=std::move(repack);
   if (options_.draft && !c_.draft_block) return failure("Qwen3.5: the model has no draft block",ErrorCode::unsupported);
