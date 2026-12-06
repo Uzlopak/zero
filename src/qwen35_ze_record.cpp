@@ -32,7 +32,7 @@ Status Qwen35Ze::dense(Graph& g, const ZeBuffer& x, std::initializer_list<Projec
       {x,up?*up:x,*cached,*g.step,ZeArg::u32(m),ZeArg::u32(k),ZeArg::u32(up?3u:1u)}));
   for (const auto& p:projections) {
     if (k%64 || p.w.n%8) return failure("unsupported int8 projection shape: "+p.name);
-    ZERO_CHECK(g.batch->add(p.name,k_.q8_xmx,{(m+15)/16,(p.w.n+63)/64,1},{64,1,1},
+    ZERO_CHECK(g.batch->add(p.name,k_.q8_xmx,{(m+15)/16,(p.w.n+127)/128,1},{64,1,1},
         {*cached,*p.w.payload,*p.w.scales,*p.y,*g.step,ZeArg::u32(m),ZeArg::u32(k),ZeArg::u32(p.w.n)}));
   }
   return {};

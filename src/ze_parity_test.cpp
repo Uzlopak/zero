@@ -344,7 +344,7 @@ void q8_xmx(const Both& both) {
                        {{0, packed_vk}, {1, weights_vk}, {2, scales_vk}, {3, y.vk, true}, {10, vk_step}}));
     test_ok(vulkan.prepare()); test_ok(vulkan.run());
     auto level_zero = test_value(ZeBatch::create(both.ze, 1));
-    test_ok(level_zero.add("xmx", kernel, {(m + 15) / 16, (n + 63) / 64, 1}, {64, 1, 1},
+    test_ok(level_zero.add("xmx", kernel, {(m + 15) / 16, (n + 127) / 128, 1}, {64, 1, 1},
                            {packed_ze, weights_ze, scales_ze, y.ze, ze_step, ZeArg::u32(m), ZeArg::u32(k), ZeArg::u32(n)}));
     test_ok(level_zero.prepare()); test_ok(level_zero.run());
     test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "q8_xmx: Level Zero output differs from Vulkan");

@@ -21,6 +21,8 @@ double median(std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v
 int main(int argc, char** argv) {
   test_require(argc >= 2, "usage: ze_xmx_bench <module directory> [tokens k n]");
   const uint32_t m = argc > 2 ? std::atoi(argv[2]) : 1024, k = argc > 3 ? std::atoi(argv[3]) : 4096, n = argc > 4 ? std::atoi(argv[4]) : 4096;
+  // Optional argv[5..6]: output rows and tokens one Level Zero group covers (tile experiments; default 128 and 16).
+  const uint32_t rows_per_group = argc > 5 ? std::atoi(argv[5]) : 128, tokens_per_group = argc > 6 ? std::atoi(argv[6]) : 16;
   auto vk = test_value(VkDeviceContext::create(false));
   auto ze = test_value(ZeContext::create());
   auto module = test_value(ZeModule::load(*ze, std::string(argv[1]) + "/q8_xmx.bin"));
@@ -47,7 +49,7 @@ int main(int argc, char** argv) {
                      {{0, vp}, {1, vw}, {2, vs}, {3, vy, true}, {10, vk_step}}));
   test_ok(vulkan.prepare());
   auto level_zero = test_value(ZeBatch::create(*ze, 1));
-  test_ok(level_zero.add("xmx", kernel, {(m + 15) / 16, (n + 63) / 64, 1}, {64, 1, 1}, {zp, zw, zs, zy, zstep, ZeArg::u32(m), ZeArg::u32(k), ZeArg::u32(n)}));
+  test_ok(level_zero.add("xmx", kernel, {(m + tokens_per_group - 1) / tokens_per_group, (n + rows_per_group - 1) / rows_per_group, 1}, {64, 1, 1}, {zp, zw, zs, zy, zstep, ZeArg::u32(m), ZeArg::u32(k), ZeArg::u32(n)}));
   test_ok(level_zero.prepare());
   std::vector<double> vk_ms, ze_ms;
   for (int i = 0; i < 25; ++i) {
@@ -56,8 +58,9 @@ int main(int argc, char** argv) {
     vk_ms.push_back(test_value(vulkan.timings()).dispatch_ms[0]);
     ze_ms.push_back(test_value(level_zero.timings()).dispatch_ms[0]);
   }
+  const bool same = std::memcmp(vy.mapped(), zy.mapped(), size_t(m) * n * 4) == 0;
   const double ops = 2.0 * m * k * n;
   std::cout << "int8 matmul m=" << m << " k=" << k << " n=" << n << "\n"
             << "  Vulkan      " << median(vk_ms) << " ms  " << ops / median(vk_ms) / 1e9 << " Tops/s\n"
-            << "  Level Zero  " << median(ze_ms) << " ms  " << ops / median(ze_ms) / 1e9 << " Tops/s\n";
+            << "  Level Zero  " << median(ze_ms) << " ms  " << ops / median(ze_ms) / 1e9 << " Tops/s  (outputs " << (same ? "identical" : "DIFFER") << ")\n";
 }

@@ -11,8 +11,10 @@ source="$here/shaders/ze/$name.cl"; target="$here/shaders/ze/$name"
 [ ! -e "$target" ] || { echo "$target exists; edit its .asm instead of regenerating" >&2; exit 1; }
 work=${TMPDIR:-/tmp}/ze_bootstrap_$name
 mkdir -p "$work"
-# Stateless 64-bit addressing: weights and caches go past 4 GB.
-ocloc compile -file "$source" -device "$device" -options "-cl-intel-greater-than-4GB-buffer-required" -out_dir "$work" > /dev/null
+# Default: stateless 64-bit addressing. A "// ze-options: FLAGS" line in the source replaces the flags
+# (empty FLAGS selects stateful 32-bit surface offsets, which every buffer must then fit in: under 4 GB).
+if grep -q "^// ze-options:" "$source"; then options=$(sed -n "s#^// ze-options: *##p" "$source" | head -n 1); else options="-cl-intel-greater-than-4GB-buffer-required"; fi
+ocloc compile -file "$source" -device "$device" -options "$options" -out_dir "$work" > /dev/null
 ocloc disasm -file "$work/${name}_${device%%-*}.bin" -device "$device" -dump "$target" > /dev/null
 # The disassembler prints immediates with limited digits; the reassembled code must still equal
 # the compiler's code byte for byte, or the baseline silently changes numerics.

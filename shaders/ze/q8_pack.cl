@@ -1,3 +1,5 @@
+// ze-options:
+// Stateful addressing: every buffer this kernel reads or writes is under 4 GB, and 32-bit surface offsets make its loads much cheaper.
 // Int8 activation pack (port of shaders/qwen35_q8_pack.comp): one work-item packs one block of 32
 // floats of one token. Output words: m * (k / 32) block scales stored [block][token], then
 // m * k / 4 words of four int8. flags bit 1: the input is SiLU(x) * up. Rows past step.tokens are

@@ -30,6 +30,7 @@ class Qwen35Ze {
   // While enabled, each submission's per-dispatch GPU times are summed by name into profile().
   void enable_profile(bool on) { profiling_=on; }
   const std::unordered_map<std::string,double>& profile() const { return profile_; }
+  void clear_profile() { profile_.clear(); }
 
  private:
   struct Matrix { const ZeBuffer *payload, *scales; uint32_t k, n; };
