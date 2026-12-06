@@ -9,18 +9,6 @@ using namespace zero::parity;
 
 constexpr uint32_t kWidth = 256, kVocab = 40, kTokens = 3;
 
-struct Words {  // the same words in a Vulkan and a Level Zero buffer
-  Buffer vk;
-  ZeBuffer ze;
-  Words(const Both& both, const std::vector<uint32_t>& values)
-      : vk(test_value(kernel_upload(both.vk, std::span<const uint32_t>(values)))),
-        ze(test_value(ZeBuffer::create(both.ze, values.size() * 4))) {
-    std::memcpy(ze.mapped(), values.data(), values.size() * 4);
-  }
-  void same(const char* what) const {
-    test_require(std::memcmp(vk.mapped(), ze.mapped(), vk.size()) == 0, std::string("draft ") + what + ": Level Zero differs from Vulkan");
-  }
-};
 std::vector<uint32_t> bits(const std::vector<float>& values) {
   std::vector<uint32_t> words(values.size());
   std::memcpy(words.data(), values.data(), values.size() * 4);
@@ -63,14 +51,14 @@ void draft(const Both& both, uint32_t flags, bool matching) {
   };
   dispatch(0, kTokens, {{0, run.ids.vk}, {1, pay.vk}, {2, sc.vk}, {3, run.joined.vk, true}, {4, token_weight.vk},
                         {5, state_weight.vk}, {6, run.carry.vk}, {7, rows.vk}, {10, vk_step}});
-  run.joined.same("join");
+  run.joined.same("draft join");
   dispatch(1, 1, {{0, run.ids.vk, true}, {8, res.vk}, {10, vk_step}});
-  run.ids.same("store");
+  run.ids.same("draft store");
   dispatch(2, (kWidth + 127) / 128, {{6, run.carry.vk, true}, {7, rows.vk}, {10, vk_step}});
-  run.carry.same("keep");
+  run.carry.same("draft keep");
   dispatch(3, 1, {{0, run.ids.vk}, {8, res.vk}, {9, run.commit.vk, true}, {10, vk_step}, {11, run.catch_up.vk, true}});
-  run.commit.same("commit");
-  run.catch_up.same("redo step");
+  run.commit.same("draft commit");
+  run.catch_up.same("draft redo step");
 }
 }
 

@@ -7,16 +7,6 @@ namespace {
 using namespace zero;
 using namespace zero::parity;
 
-struct Words {  // the same words in a Vulkan and a Level Zero buffer
-  Buffer vk;
-  ZeBuffer ze;
-  Words(const Both& both, const std::vector<uint32_t>& values)
-      : vk(test_value(kernel_upload(both.vk, std::span<const uint32_t>(values)))),
-        ze(test_value(ZeBuffer::create(both.ze, values.size() * 4))) {
-    std::memcpy(ze.mapped(), values.data(), values.size() * 4);
-  }
-};
-
 void screen(const Both& both) {
   constexpr uint32_t k = 2048, n = 100, blocks = k / 32, tiles = (n + 15) / 16;
   auto module = both.module("screen");
