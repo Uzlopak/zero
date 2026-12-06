@@ -23,9 +23,6 @@ std::string markdown(std::string_view value) {
   }
   return out;
 }
-constexpr std::string_view logits="last prompt token and every generation step; full padded FP32 LM head and softcap; "
-    "host-visible coherent mapped output, host barrier and fence, no staging copy or CPU logit scan; depth has no logits";
-constexpr std::string_view synchronization="fence per physical submission; queue idle before timing, after every generation step and at end";
 }
 void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
     const InferenceBenchMetadata& m,std::span<const InferenceBenchResult> results) {
@@ -34,13 +31,13 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
        <<",\n  \"model_name\": "<<quote(m.model_name)<<",\n  \"architecture\": "<<quote(m.architecture)
        <<",\n  \"model_type\": "<<quote(m.model_type)<<",\n  \"model_size_bytes\": "<<m.size_bytes
        <<",\n  \"model_params\": "<<m.n_params<<",\n  \"n_gpu_layers\": -1"
-       <<",\n  \"quantization\": "<<quote(m.quantization)<<",\n  \"backend\": \"Vulkan\",\n  \"device\": "<<quote(m.device)
+       <<",\n  \"quantization\": "<<quote(m.quantization)<<",\n  \"backend\": "<<quote(m.backend)<<",\n  \"device\": "<<quote(m.device)
        <<",\n  \"build\": "<<quote(m.build)<<",\n  \"batch_size\": "<<o.batch<<",\n  \"ubatch_size\": "<<o.ubatch
        <<",\n  \"context_depth\": "<<o.depth<<",\n  \"context_capacity\": "<<m.context_capacity
        <<",\n  \"repetitions\": "<<o.repetitions<<",\n  \"seed\": "<<o.seed<<",\n  \"vocab_size\": "<<m.vocab
        <<",\n  \"bos_token_id\": "<<(m.bos?std::to_string(*m.bos):"null")
-       <<",\n  \"state_precision\": \"FP32 KV and ShortConv\",\n  \"logits\": "<<quote(logits)
-       <<",\n  \"synchronization\": "<<quote(synchronization)
+       <<",\n  \"state_precision\": "<<quote(m.state)<<",\n  \"logits\": "<<quote(m.logits)
+       <<",\n  \"synchronization\": "<<quote(m.synchronization)
        <<",\n  \"runtime\": {\"speculation\": false, \"sampling\": false, \"profiling\": false, \"packed_prefill\": true";
     for (const auto& [key,value]:m.settings) out<<", "<<quote(key)<<": "<<quote(value);
     out<<"},\n  \"results\": [";
@@ -71,7 +68,7 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
   std::string model=m.model_name;
   if (!m.model_type.empty() && model.find(m.model_type)==model.npos) model+=' '+m.model_type;
   for (const auto& r:results) {
-    out<<"| "<<markdown(model)<<" | "<<double(m.size_bytes)/1073741824.0<<" GiB | "<<double(m.n_params)/1e9<<" B | Vulkan | -1 |";
+    out<<"| "<<markdown(model)<<" | "<<double(m.size_bytes)/1073741824.0<<" GiB | "<<double(m.n_params)/1e9<<" B | "<<markdown(m.backend)<<" | -1 |";
     if (batch) out<<' '<<o.batch<<" |";
     if (ubatch) out<<' '<<o.ubatch<<" |";
     if (depth) out<<' '<<o.depth<<" |";
@@ -79,7 +76,7 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
   }
   out<<"\nseed: "<<o.seed<<"; repetitions: "<<o.repetitions<<"; batch: "<<o.batch
      <<"; ubatch: "<<o.ubatch<<"; depth: "<<o.depth<<"; context capacity: "<<m.context_capacity
-     <<"; state: FP32 KV/ShortConv; packed prefill; speculation/sampling/profiling off.\n"
+     <<"; state: "<<markdown(m.state)<<"; packed prefill; speculation/sampling/profiling off.\n"
      <<"\nDevice: "<<markdown(m.device)<<"\n\nBuild: "<<markdown(m.build)<<"\n";
   for (const auto& [key,value]:m.settings)
     if (value!="<unset>") out<<"\n"<<markdown(key)<<": "<<markdown(value)<<"\n";

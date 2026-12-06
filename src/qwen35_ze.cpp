@@ -205,6 +205,10 @@ void Qwen35Ze::reset() {
 }
 
 namespace zero {
+std::string Qwen35Ze::device_description() const {
+  return ctx_->name()+" deviceID="+std::to_string(ctx_->device_id());
+}
+
 std::string qwen35_ze_kernel_directory() {
   if (const char* env=std::getenv("ZERO_KERNELS")) return env;
   std::error_code error;

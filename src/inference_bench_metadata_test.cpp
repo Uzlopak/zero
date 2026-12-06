@@ -83,6 +83,11 @@ void compact_markdown() {
   write_inference_bench(configured,o,meta,rows);
   test_require(configured.str().starts_with("| model | size | params | backend | ngl | b | ub | depth | test | t/s |\n"),
                "nondefault settings must be visible as columns");
+  meta.backend="Level Zero"; meta.state="FP32 test state";
+  std::ostringstream other;
+  write_inference_bench(other,o,meta,rows);
+  test_require(other.str().find("| Level Zero |")!=std::string::npos && other.str().find("state: FP32 test state")!=std::string::npos,
+               "report ignored the backend or its state description");
   meta.model_name="a|b\nname"; meta.model_type="NVFP4/Q8_0";
   std::ostringstream escaped;
   write_inference_bench(escaped,o,meta,rows);

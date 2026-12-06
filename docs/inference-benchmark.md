@@ -40,10 +40,24 @@ independent tests too. Both values in `-pg` must be positive.
 | `-pg P,G` | explicit combined prompt and generation test | none |
 | `-d`, `--n-depth` | untimed context tokens before each test | 0 |
 | `-b`, `--batch-size` | logical prompt batch limit | 2048 |
-| `-ub`, `--ubatch-size` | maximum physical prefill graph capacity | 512 |
+| `-ub`, `--ubatch-size` | maximum physical prefill graph capacity | 512 (Qwen3.5: 256) |
+| `--backend` | `auto`, `level-zero` (Qwen3.5 only) or `vulkan` | auto |
 | `-r`, `--repetitions` | positive measured repetition count | 5 |
 | `--seed` | unsigned 64-bit synthetic input seed | 0 |
 | `-o`, `--output` | `markdown` or `json`, written to stdout | markdown |
+
+## Qwen3.5
+
+A GGUF whose architecture starts with `qwen35` runs the same tests on the
+Qwen3.5 runner. `--backend auto` (default) uses Level Zero when its kernels are
+next to the executable and Vulkan otherwise; `level-zero` and `vulkan` force one.
+`-ub` is 1 or a multiple of 16 up to 256 (default 256). Unlike Inkling, the GPU
+also selects a greedy token after the last prompt token of each logical batch and
+every generation step, and depth batches run the output head (untimed).
+
+```sh
+./build/zero-bench -m /home/aras/models/Qwen3.5-2B-Heretic/Qwen3.5-2B-Heretic-Q8_0.gguf
+```
 
 ## Default output
 

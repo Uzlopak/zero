@@ -47,6 +47,7 @@ class Qwen35Ze {
   // Temperature 0 is greedy (the default); applies from the next call. Draws are seeded and reproducible.
   [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
   const Qwen35Config& config() const { return c_; }
+  std::string device_description() const;
   // Forgets the sequence; weights and graphs are kept.
   void reset();
   // While enabled, each submission's per-dispatch GPU times are summed by name into profile().

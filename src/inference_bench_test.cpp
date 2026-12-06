@@ -87,6 +87,14 @@ void execution() {
   test_require(!run_inference_bench(o,{0,{}},f),"empty vocabulary accepted");
   test_require(!run_inference_bench(o,{3,3},f),"invalid BOS accepted");
 }
+void qwen_options() {
+  const auto defaults=parse({"-m","m"});
+  test_require(defaults.backend=="auto" && !defaults.ubatch_set,"backend/ubatch must default to the architecture choice");
+  const auto o=parse({"-m","m","--backend","vulkan","-ub","16"});
+  test_require(o.backend=="vulkan" && o.ubatch==16 && o.ubatch_set,"backend or Qwen ubatch lost");
+  test_require(parse({"-m","m","--backend","level-zero"}).backend=="level-zero","level-zero rejected");
+  test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--backend","cuda"}),"unknown backend accepted");
+}
 void depth_and_combined() {
   const auto o=parse({"-m","m","-pg","7,3","-d","4","-b","3","-r","2"});
   Fake f;
@@ -148,4 +156,4 @@ void statistics_and_failures() {
   test_require(!reset_failed && reset_failed.error().message=="reset failure","reset failure swallowed");
 }
 }
-int main() { options(); execution(); depth_and_combined(); statistics_and_failures(); }
+int main() { options(); qwen_options(); execution(); depth_and_combined(); statistics_and_failures(); }

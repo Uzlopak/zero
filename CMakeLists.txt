@@ -295,7 +295,7 @@ add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
   src/inference_bench.cpp src/inference_bench_options.cpp src/inference_bench_report.cpp
-  src/inference_bench_model.cpp src/inference_bench_cli.cpp
+  src/inference_bench_model.cpp
   src/inference_bench_model_info.cpp
   src/gpu_submission_diagnostics.cpp
   src/gpu_cache.cpp src/gpu_cache_query.cpp src/vk_device_cache.cpp src/kernel_cache.cpp
@@ -801,8 +801,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/tokenizer_bench.cpp")
 else()
   message(STATUS "Optional tokenizer_bench unavailable: source file is absent")
 endif()
-add_executable(zero-bench src/inference_bench_main.cpp)
-target_link_libraries(zero-bench PRIVATE zero_core)
+# The CLI also drives the Qwen3.5 runners, which are not part of zero_core.
+add_executable(zero-bench src/inference_bench_main.cpp src/inference_bench_cli.cpp src/inference_bench_qwen35.cpp
+  src/qwen35_ze.cpp src/qwen35_ze_record.cpp src/qwen35_ze_draft.cpp src/qwen35_ze_verify.cpp src/qwen35_ze_screen.cpp
+  src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp
+  src/qwen35_gpu_screen_record.cpp src/qwen35_gpu_gate_record.cpp)
+target_include_directories(zero-bench PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries(zero-bench PRIVATE zero_core qwen35_reference zero_ze)
+target_compile_definitions(zero-bench PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
+add_dependencies(zero-bench source_identity)
 if(TARGET shaders)
   add_dependencies(zero-bench shaders)
 endif()
@@ -1177,6 +1184,7 @@ add_dependencies(qwen35_gpu_test qwen35_kernels)
 add_test(NAME qwen35_gpu COMMAND qwen35_gpu_test)
 set_tests_properties(qwen35_gpu PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_dependencies(qwen35_check qwen35_kernels shaders attention_xmx_shaders)
+add_dependencies(zero-bench qwen35_kernels)
 # `zero --prompt` and `zero --chat` dispatch Qwen3.5 models to this front end.
 target_sources(zero PRIVATE src/qwen35_ze.cpp src/qwen35_ze_record.cpp src/qwen35_ze_draft.cpp src/qwen35_ze_verify.cpp src/qwen35_ze_screen.cpp src/qwen35_cli.cpp src/qwen35_cli_options.cpp src/qwen35_prompt.cpp
   src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp

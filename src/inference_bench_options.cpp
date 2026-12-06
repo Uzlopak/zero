@@ -1,5 +1,4 @@
 #include "inference_bench.hpp"
-#include "model_prefill.hpp"
 #include <algorithm>
 #include <set>
 
@@ -11,8 +10,9 @@ std::string InferenceBenchCase::name() const {
 }
 Result<std::vector<InferenceBenchCase>> inference_bench_cases(const InferenceBenchOptions& o) {
   if (!o.batch || !o.repetitions) return failure("batch size and repetitions must be positive");
-  if (!packed_prefill_width(o.ubatch))
-    return failure("--ubatch-size must be a multiple of 64 from 64 through 1024",ErrorCode::unsupported);
+  // The union of what the architectures accept; each runner checks its own range.
+  if (o.ubatch!=1 && (!o.ubatch || o.ubatch%16 || o.ubatch>1024))
+    return failure("--ubatch-size must be 1 or a multiple of 16 up to 1024",ErrorCode::unsupported);
   std::vector<InferenceBenchCase> cases;
   if (o.prompt) cases.push_back({o.prompt,0});
   if (o.generation) cases.push_back({0,o.generation});
@@ -47,6 +47,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (flag=="-b" || flag=="--batch-size") key="batch";
     else if (flag=="-ub" || flag=="--ubatch-size") key="ubatch";
     else if (flag=="-r" || flag=="--repetitions") key="repetitions";
+    else if (flag=="--backend") key="backend";
     else if (flag=="--seed") key="seed";
     else if (flag=="-o" || flag=="--output") key="output";
     else return failure("unknown benchmark option: "+std::string(flag));
@@ -54,6 +55,10 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
       return failure("duplicate option or missing value: "+std::string(flag));
     const auto value=args[i];
     if (key=="model") { o.model=value; continue; }
+    if (key=="backend") {
+      if (value!="auto" && value!="level-zero" && value!="vulkan") return failure("--backend must be auto, level-zero or vulkan");
+      o.backend=value; continue;
+    }
     if (key=="output") {
       if (value!="markdown" && value!="json") return failure("--output must be markdown or json");
       o.json=value=="json"; continue;
@@ -71,7 +76,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (key=="generation") { o.generation=n; explicit_gen=true; }
     else if (key=="depth") o.depth=n;
     else if (key=="batch") o.batch=n;
-    else if (key=="ubatch") o.ubatch=n;
+    else if (key=="ubatch") { o.ubatch=n; o.ubatch_set=true; }
     else if (key=="repetitions") o.repetitions=n;
   }
   if (o.help) return o;

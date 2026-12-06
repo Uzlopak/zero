@@ -22,6 +22,8 @@ struct InferenceBenchOptions {
   uint64_t seed=0;
   std::optional<InferenceBenchCase> combined;
   bool json=false, help=false;
+  bool ubatch_set=false;       // otherwise each architecture picks its own
+  std::string backend="auto";  // auto, level-zero or vulkan
 };
 struct InferenceBenchTokens { uint32_t vocab; std::optional<uint32_t> bos; };
 struct InferenceBenchSample { double seconds, tokens_per_second; };
@@ -48,6 +50,12 @@ struct InferenceBenchMetadata {
   std::vector<std::pair<std::string,std::string>> settings{};
   uint64_t size_bytes=0, n_params=0;
   std::string model_type{};
+  // How the measured runner works, as printed in the report; defaults describe Inkling.
+  std::string backend="Vulkan";
+  std::string state="FP32 KV and ShortConv";
+  std::string logits="last prompt token and every generation step; full padded FP32 LM head and softcap; "
+      "host-visible coherent mapped output, host barrier and fence, no staging copy or CPU logit scan; depth has no logits";
+  std::string synchronization="fence per physical submission; queue idle before timing, after every generation step and at end";
 };
 struct InferenceBenchModelInfo {
   uint64_t size_bytes=0, n_params=0;
