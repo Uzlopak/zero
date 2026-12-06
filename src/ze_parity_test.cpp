@@ -273,6 +273,41 @@ void gdn_commit(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step
   }
 }
 
+// Gated delta rule: state [value head][row][key column], one subgroup per row over all live tokens.
+// FLAGS bit 1 defers the state write and records the deltas.
+void gdn(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t width = 128, key_heads = 2, value_heads = 4, channels = (2 * key_heads + value_heads) * width, inner = value_heads * width;
+  auto module = both.module("gdn");
+  auto kernel = test_value(module.kernel("gdn"));
+  test_require(kernel.info().spill_bytes == 0, "gdn spills");
+  for (uint32_t seed = 0; seed < 4; ++seed) for (uint32_t flags : {1u, 3u}) {
+    const auto state0 = noise(value_heads * width * width, 140 + seed, .05f);
+    auto rate = noise(value_heads, 141 + seed);
+    for (float& v : rate) v = -std::fabs(v);
+    Pair mixed(both, noise(kWidth * channels, 142 + seed)), dt(both, noise(value_heads, 143 + seed)), a(both, rate),
+        alpha(both, noise(kWidth * value_heads, 144 + seed, 30.f)), beta(both, noise(kWidth * value_heads, 145 + seed, 3.f)),
+        y(both, std::vector<float>(kWidth * inner, 0.f)), deltas(both, std::vector<float>(kWidth * inner, 0.f)),
+        s_vk(both, state0), s_ze(both, state0);
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("gdn", "qwen35_gdn", {kWidth, width, value_heads, key_heads, flags}, {width / 16, value_heads, 1},
+                       {{0, mixed.vk}, {1, dt.vk}, {2, a.vk}, {3, y.vk, true}, {4, s_vk.vk, true}, {5, alpha.vk}, {6, beta.vk},
+                        {7, deltas.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("gdn", kernel, {width / 16, value_heads, 1}, {128, 1, 1},
+                           {mixed.ze, dt.ze, a.ze, y.ze, s_ze.ze, alpha.ze, beta.ze, deltas.ze, ze_step, ZeArg::u32(value_heads),
+                            ZeArg::u32(key_heads), ZeArg::u32(flags)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "gdn: output differs from Vulkan");
+    test_require(std::memcmp(deltas.vk.mapped(), deltas.ze.mapped(), deltas.vk.size()) == 0, "gdn: deltas differ from Vulkan");
+    test_require(std::memcmp(s_vk.vk.mapped(), s_ze.ze.mapped(), s_vk.vk.size()) == 0, "gdn: state differs from Vulkan");
+    const bool deferred = (flags & 2) != 0;
+    test_require((std::memcmp(s_ze.ze.mapped(), state0.data(), state0.size() * 4) == 0) == deferred,
+                 "gdn: state must change exactly when the update is not deferred");
+    test_require(y.ze.data<float>()[0] != 0.f, "gdn wrote no output");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -323,4 +358,5 @@ int main(int argc, char** argv) {
   attn_merge(both, vk_step, ze_step);
   attn_prep(both);
   gdn_commit(both, vk_step, ze_step);
+  gdn(both, vk_step, ze_step);
 }
