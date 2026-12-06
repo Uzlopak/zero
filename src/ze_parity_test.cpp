@@ -5,6 +5,7 @@
 #include "vk_device.hpp"
 #include "ze_batch.hpp"
 #include "test_support.hpp"
+#include <limits>
 #include <cstring>
 #include <random>
 #include <string>
@@ -172,6 +173,42 @@ void gdn_out(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   }
 }
 
+// Joins attention key segments per (query head, token) and applies the output gate. Segment layout:
+// WIDTH values, then the peak and the sum. An empty segment has a -inf peak and zero sums.
+void attn_merge(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t d = 256, heads = 4, segments = 3, stride = d + 2;
+  auto module = both.module("attn_merge");
+  auto kernel = test_value(module.kernel("attn_merge"));
+  test_require(kernel.info().spill_bytes == 0, "attn_merge spills");
+  for (uint32_t seed = 0; seed < 6; ++seed) {
+    auto parts = noise(kWidth * heads * segments * stride, 110 + seed, 2.f);
+    const auto peaks = noise(kWidth * heads * segments, 111 + seed, 3.f), sums = noise(kWidth * heads * segments, 112 + seed);
+    for (uint32_t q = 0; q < kWidth * heads; ++q) {
+      for (uint32_t s = 0; s < segments; ++s) {
+        const uint32_t at = (q * segments + s) * stride;
+        const bool empty = (q + s + seed) % 5 == 0 && s != 0;  // segment 0 stays populated: a query is never empty
+        parts[at + d] = empty ? -std::numeric_limits<float>::infinity() : peaks[q * segments + s];
+        parts[at + d + 1] = empty ? 0.f : std::fabs(sums[q * segments + s]) + 0.25f;
+        if (empty) std::fill_n(parts.begin() + at, d, 0.f);
+      }
+    }
+    Pair partials(both, parts), gate(both, noise(kWidth * heads * 2 * d, 113 + seed, 3.f)), y(both, std::vector<float>(kWidth * heads * d, 0.f));
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("merge", "qwen35_attn_merge", {kWidth, d, heads, 1, segments}, {heads, kWidth, 1},
+                       {{0, partials.vk}, {1, gate.vk}, {3, y.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("merge", kernel, {heads, kWidth, 1}, {128, 1, 1},
+                           {partials.ze, gate.ze, y.ze, ze_step, ZeArg::u32(heads), ZeArg::u32(d), ZeArg::u32(segments)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "attn_merge: Level Zero output differs from Vulkan");
+    bool written = true, padding = true;
+    for (uint32_t i = 0; i < kLive * heads * d; ++i) written = written && y.ze.data<float>()[i] != 0.f;
+    for (uint32_t i = kLive * heads * d; i < kWidth * heads * d; ++i) padding = padding && y.ze.data<float>()[i] == 0.f;
+    test_require(written && padding, "attn_merge left live rows empty or wrote into padding rows");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -219,4 +256,5 @@ int main(int argc, char** argv) {
   conv(both, vk_step, ze_step);
   conv_commit(both, vk_step, ze_step);
   gdn_out(both, vk_step, ze_step);
+  attn_merge(both, vk_step, ze_step);
 }
