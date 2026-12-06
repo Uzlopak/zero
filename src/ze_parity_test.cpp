@@ -247,6 +247,32 @@ void attn_prep(const Both& both) {
   }
 }
 
+// Applies the first `tokens` updates of a deferred delta-rule run: state = state * decay + delta * k per head, 128 x 128 state.
+void gdn_commit(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t width = 128, key_heads = 2, value_heads = 4, channels = (2 * key_heads + value_heads) * width;
+  auto module = both.module("gdn_commit");
+  auto kernel = test_value(module.kernel("gdn_commit"));
+  test_require(kernel.info().spill_bytes == 0, "gdn_commit spills");
+  for (uint32_t seed = 0; seed < 4; ++seed) {
+    const auto state0 = noise(value_heads * width * width, 130 + seed, .5f);
+    auto rate = noise(value_heads, 131 + seed);
+    for (float& v : rate) v = -std::fabs(v);
+    Pair mixed(both, noise(kWidth * channels, 132 + seed)), dt(both, noise(value_heads, 133 + seed)), a(both, rate),
+        alpha(both, noise(kWidth * value_heads, 134 + seed, 30.f)),  // large values take the softplus > 20 branch
+        deltas(both, noise(kWidth * value_heads * width, 135 + seed)), s_vk(both, state0), s_ze(both, state0);
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("commit", "qwen35_gdn_commit", {kWidth, width, value_heads, key_heads, 1}, {width / 8, value_heads, 1},
+                       {{0, mixed.vk}, {1, dt.vk}, {2, a.vk}, {4, s_vk.vk, true}, {5, alpha.vk}, {7, deltas.vk}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("commit", kernel, {width / 8, value_heads, 1}, {128, 1, 1},
+                           {mixed.ze, dt.ze, a.ze, s_ze.ze, alpha.ze, deltas.ze, ze_step, ZeArg::u32(value_heads), ZeArg::u32(key_heads)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(s_vk.vk.mapped(), s_ze.ze.mapped(), s_vk.vk.size()) == 0, "gdn_commit: state differs from Vulkan");
+    test_require(std::memcmp(s_ze.ze.mapped(), state0.data(), state0.size() * 4) != 0, "gdn_commit left the state unchanged");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -296,4 +322,5 @@ int main(int argc, char** argv) {
   gdn_out(both, vk_step, ze_step);
   attn_merge(both, vk_step, ze_step);
   attn_prep(both);
+  gdn_commit(both, vk_step, ze_step);
 }
