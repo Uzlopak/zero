@@ -60,6 +60,7 @@ class ZeBatch {
   };
   [[nodiscard]] Result<Times> timings() const;
   size_t size() const { return names_.size(); }
+  const std::string& name(size_t i) const { return names_[i]; }
 
  private:
   struct State;

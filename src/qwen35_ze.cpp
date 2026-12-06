@@ -1,0 +1,157 @@
+// Ownership, weights and execution of the Level Zero Qwen3.5 runner. Graph recording is in qwen35_ze_record.cpp.
+#include "qwen35_ze.hpp"
+#include "qwen35_step.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+namespace zero {
+Qwen35Ze::Qwen35Ze(const GgufFile& file, Qwen35Config config, uint32_t positions, std::string kernels)
+    : file_(file), c_(std::move(config)), positions_(positions), dir_(std::move(kernels)) {
+  for (const auto& t:file.tensors()) tensors_.emplace(t.name,&t);
+}
+
+Result<std::unique_ptr<Qwen35Ze>> Qwen35Ze::create(const GgufFile& file, uint32_t max_positions,
+    const std::string& kernels, uint32_t prefill_width) {
+  ZERO_ASSIGN(config,Qwen35Config::create(file));
+  // The kernels' row mappings assume these widths.
+  if (config.state_size!=128 || config.head_dim!=256 || config.conv_taps!=4 || config.hidden%128 ||
+      config.heads>4*config.kv_heads || config.intermediate%128)
+    return failure("Qwen3.5 geometry is not supported by the Level Zero kernels",ErrorCode::unsupported);
+  if (!max_positions || max_positions>config.context) return failure("invalid context size");
+  if (!prefill_width || (prefill_width%16 && prefill_width!=1) || prefill_width>256)
+    return failure("prefill width must be 1 or a multiple of 16 up to 256");
+  auto runner=std::unique_ptr<Qwen35Ze>(new Qwen35Ze(file,std::move(config),max_positions,kernels));
+  ZERO_CHECK(runner->initialize(prefill_width));
+  return runner;
+}
+
+Result<ZeKernel> Qwen35Ze::load(const std::string& name) {
+  ZERO_ASSIGN(module,ZeModule::load(*ctx_,dir_+"/"+name+".bin"));
+  modules_.push_back(std::move(module));
+  return modules_.back().kernel(name);
+}
+
+Status Qwen35Ze::initialize(uint32_t prefill_width) {
+  ZERO_ASSIGN(context,ZeContext::create());
+  ctx_=std::move(context);
+#define ZERO_LOAD(field,name) { ZERO_ASSIGN(loaded,load(name)); k_.field=std::move(loaded); }
+  ZERO_LOAD(swiglu,"swiglu") ZERO_LOAD(q8_pack,"q8_pack") ZERO_LOAD(norm,"norm") ZERO_LOAD(conv,"conv")
+  ZERO_LOAD(gdn,"gdn") ZERO_LOAD(gdn_out,"gdn_out") ZERO_LOAD(attn_prep,"attn_prep") ZERO_LOAD(attn1,"attn1")
+  ZERO_LOAD(attn4,"attn4") ZERO_LOAD(attn_merge,"attn_merge") ZERO_LOAD(q8_xmx,"q8_xmx")
+  ZERO_LOAD(dense,"dense_proj_q8") ZERO_LOAD(embedding,"embedding") ZERO_LOAD(greedy,"greedy")
+#undef ZERO_LOAD
+  ZERO_CHECK(open(decode_,1));
+  ZERO_CHECK(record(decode_));
+  ZERO_CHECK(decode_.batch->prepare());
+  if (prefill_width>1) {
+    ZERO_CHECK(open(prompt_,prefill_width));
+    ZERO_CHECK(record(prompt_));
+    ZERO_CHECK(prompt_.batch->prepare());
+  }
+  return {};
+}
+
+Result<const GgufTensor*> Qwen35Ze::tensor(const std::string& name, GgufType type, size_t values) const {
+  const auto found=tensors_.find(name);
+  if (found==tensors_.end()) return failure("Qwen3.5: missing tensor "+name);
+  const auto& t=*found->second;
+  const size_t bytes=type==GgufType::Q8_0?values/32*34:values*4;
+  if (t.type!=type || t.byte_size!=bytes || t.byte_offset>file_.mapped_size() || bytes>file_.mapped_size()-t.byte_offset)
+    return failure("Qwen3.5: invalid tensor "+name);
+  return &t;
+}
+
+Result<const ZeBuffer*> Qwen35Ze::zeros(size_t values) {
+  ZERO_ASSIGN(buffer,ZeBuffer::create(*ctx_,values*4));
+  buffers_.push_back(std::move(buffer));
+  return &buffers_.back();
+}
+
+Result<const ZeBuffer*> Qwen35Ze::state(const std::string& name, size_t values) {
+  if (const auto found=shared_.find(name); found!=shared_.end()) return found->second;
+  ZERO_ASSIGN(buffer,zeros(values));
+  shared_.emplace(name,buffer);
+  return buffer;
+}
+
+Result<const ZeBuffer*> Qwen35Ze::floats(const std::string& name, size_t count) {
+  if (const auto found=shared_.find(name); found!=shared_.end()) return found->second;
+  ZERO_ASSIGN(t,tensor(name,GgufType::F32,count));
+  ZERO_ASSIGN(buffer,state(name,count));
+  std::memcpy(buffer->mapped(),file_.data()+t->byte_offset,count*4);
+  return buffer;
+}
+
+// A Q8_0 matrix is split from its 34-byte blocks (half scale, 32 int8) into the int8 payload and
+// the scales, two halves per dword with the even block in the low half.
+Result<Qwen35Ze::Matrix> Qwen35Ze::matrix(const std::string& name, uint32_t k, uint32_t n) {
+  if (const auto found=matrices_.find(name); found!=matrices_.end()) return found->second;
+  ZERO_ASSIGN(t,tensor(name,GgufType::Q8_0,size_t(k)*n));
+  const size_t blocks=size_t(n)*(k/32);
+  ZERO_ASSIGN(payload,zeros(blocks*32/4));
+  ZERO_ASSIGN(scales,zeros((blocks+1)/2));
+  const uint8_t* source=file_.data()+t->byte_offset;
+  auto* bytes=payload->data<uint8_t>();
+  auto* halves=scales->data<uint16_t>();
+  for (size_t b=0;b<blocks;++b) {
+    std::memcpy(&halves[b],source+b*34,2);
+    std::memcpy(bytes+b*32,source+b*34+2,32);
+  }
+  const Matrix m{payload,scales,k,n};
+  matrices_.emplace(name,m);
+  return m;
+}
+
+Result<std::span<const float>> Qwen35Ze::advance(Graph& graph, std::span<const uint32_t> tokens, bool last) {
+  if (graph.head_gate) { if (last) graph.head_gate->open(); else graph.head_gate->close(); }
+  std::ranges::copy(tokens,graph.ids->data<uint32_t>());
+  *graph.step->data<Qwen35Step>()={position_,uint32_t(tokens.size()),c_.epsilon,c_.rope_base};
+  failed_=true;  // a failed submission may have partly updated the recurrent state
+  ZERO_CHECK(graph.batch->run(profiling_));
+  if (profiling_) {
+    ZERO_ASSIGN(times,graph.batch->timings());
+    for (size_t i=0;i<times.dispatch_ms.size();++i) profile_[graph.batch->name(i)]+=times.dispatch_ms[i];
+  }
+  failed_=false;
+  ran_=&graph;
+  position_+=uint32_t(tokens.size());
+  return std::span<const float>{graph.logits->data<float>(),c_.vocab};
+}
+
+Result<std::span<const float>> Qwen35Ze::prefill(std::span<const uint32_t> tokens) {
+  if (failed_) return failure("Qwen3.5: an earlier step failed; recreate the runner");
+  // Validate the whole request first so a rejected call leaves the cursor intact.
+  if (tokens.empty() || tokens.size()>positions_-position_ ||
+      std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
+    return failure("Qwen3.5: tokens or positions out of range");
+  std::span<const float> logits;
+  while (!tokens.empty()) {
+    const bool batched=prompt_.batch && tokens.size()>1;
+    const size_t count=batched?std::min<size_t>(tokens.size(),prompt_.width):1;
+    ZERO_ASSIGN(out,advance(batched?prompt_:decode_,tokens.first(count),tokens.size()==count));
+    logits=out;
+    tokens=tokens.subspan(count);
+  }
+  return logits;
+}
+
+Result<std::span<const float>> Qwen35Ze::forward(uint32_t token) { return prefill(std::span<const uint32_t>(&token,1)); }
+
+Result<int32_t> Qwen35Ze::selected() const {
+  if (!ran_) return failure("Qwen3.5: no selected token");
+  const auto& graph=*ran_;
+  const int32_t token=*graph.result->data<int32_t>();
+  if (token<0) return failure("Qwen3.5: invalid or empty logits",ErrorCode::validation);
+  return token;
+}
+
+void Qwen35Ze::reset() {
+  // Attention rows are overwritten before they are read; recurrences are not.
+  for (const auto& [name,buffer]:shared_)
+    if (name.ends_with(".history") || name.ends_with(".state")) std::memset(buffer->mapped(),0,buffer->size());
+  position_=0;
+  ran_=nullptr;
+  failed_=false;
+}
+}
