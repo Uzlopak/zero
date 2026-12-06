@@ -355,6 +355,33 @@ void q8_xmx(const Both& both) {
   }
 }
 
+// Causal grouped-query attention over a run of key chunks per segment; the partials (sums, peak, total) must match exactly.
+// `tokens` per group is 1 (128 work-items) or 4 (256); `first` places the live rows deep enough to cross chunks and segments.
+void attn(const Both& both, const char* name, uint32_t per_group, uint32_t segments, uint32_t first, uint32_t heads) {
+  constexpr uint32_t d = 256, kv = 2;
+  const Step at{first, kLive, 1e-6f, 1e7f};
+  const Buffer vk_step = test_value(kernel_upload(both.vk, std::span<const Step>(&at, 1)));
+  auto ze_step = test_value(ZeBuffer::create(both.ze, sizeof at));
+  std::memcpy(ze_step.mapped(), &at, sizeof at);
+  auto module = both.module(name);
+  auto kernel = test_value(module.kernel(name));
+  test_require(kernel.info().spill_bytes == 0, std::string(name) + " spills");
+  const uint32_t positions = first + kWidth;
+  Pair q(both, noise(kWidth * heads * d, 160 + first, 2.f)), keys(both, noise(size_t(positions) * kv * d, 161 + first, .5f)),
+      values(both, noise(size_t(positions) * kv * d, 162 + first)), parts(both, std::vector<float>(size_t(kWidth) * heads * segments * (d + 2), 0.f));
+  auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+  test_ok(vulkan.add("attention", "qwen35_attn", {kWidth, d, heads, kv, per_group}, {(kWidth + per_group - 1) / per_group, kv, segments},
+                     {{0, q.vk}, {3, parts.vk, true}, {6, keys.vk}, {7, values.vk}, {10, vk_step}}));
+  test_ok(vulkan.prepare()); test_ok(vulkan.run());
+  auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+  test_ok(level_zero.add("attention", kernel, {(kWidth + per_group - 1) / per_group, kv, segments}, {per_group == 4 ? 256u : 128u, 1, 1},
+                         {q.ze, parts.ze, keys.ze, values.ze, ze_step, ZeArg::u32(heads), ZeArg::u32(kv)}));
+  test_ok(level_zero.prepare()); test_ok(level_zero.run());
+  test_require(std::memcmp(parts.vk.mapped(), parts.ze.mapped(), parts.vk.size()) == 0,
+               std::string(name) + ": partials differ from Vulkan (first " + std::to_string(first) + ", segments " + std::to_string(segments) + ")");
+  test_require(parts.ze.data<float>()[d] != 0.f, "attention wrote no peak");
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -407,4 +434,7 @@ int main(int argc, char** argv) {
   gdn_commit(both, vk_step, ze_step);
   gdn(both, vk_step, ze_step);
   q8_xmx(both);
+  for (uint32_t first : {0u, 63u, 130u}) for (uint32_t heads : {2u, 4u, 8u}) {
+    attn(both, "attn1", 1, 1, first, heads); attn(both, "attn1", 1, 3, first, heads); attn(both, "attn4", 4, 1, first, heads);
+  }
 }
