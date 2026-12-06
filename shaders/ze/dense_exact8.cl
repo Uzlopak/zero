@@ -1,7 +1,7 @@
 // Eight-token variant of dense_exact, for the wide draft checks: batched Q8_0 projection in FP32 (port of shaders/dense_prefill.comp, INKLING_DENSE_PREFILL_SIMD): the "exact" path that checks drafts, so that
 // One subgroup of 16 per output row, eight rows per workgroup of 128, eight tokens per
 // group (grid ((n + 7) / 8, (m + 7) / 8)); each lane takes 16-weight panels (lane, lane + 16, ...), and a token's panel dot adds its four word dots
-// in order into a zero start, then sum = fma(dot, scale, sum). Tokens beyond step[1] (the live count) are skipped.
+// in order into a zero start, then sum = fma(dot, scale, sum). Every token of the group is computed (rows past step[1] read the padded activation rows and are never stored).
 // x: m rows of k floats; y: [token][n]. Weights/scales as dense_proj_q8.
 #pragma OPENCL FP_CONTRACT OFF
 float sum16(float v) {
@@ -34,7 +34,6 @@ kernel void dense_exact8(global const float4* x4, global const uint* q8_words, g
       const uint bits = packed[w];
       #pragma unroll
       for (uint t = 0; t < TOKENS; ++t) {
-        if (t >= count) continue;  // uniform: the live count is per group
         const float4 a = x4[(token + t) * (k / 4) + panel * 4 + w];
         float p = partial[t];
         p = fma((float)((int)bits >> 24), a.w, p);
