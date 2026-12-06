@@ -45,10 +45,24 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create() {
 
   ze_context_desc_t description{ZE_STRUCTURE_TYPE_CONTEXT_DESC};
   ZERO_CHECK(ze_check(zeContextCreate(self->driver_,&description,&self->context_),"zeContextCreate"));
+  ze_command_queue_desc_t queue{ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC};
+  queue.ordinal=self->compute_ordinal_;
+  queue.mode=ZE_COMMAND_QUEUE_MODE_SYNCHRONOUS;
+  ZERO_CHECK(ze_check(zeCommandListCreateImmediate(self->context_,self->device_,&queue,&self->immediate_),"zeCommandListCreateImmediate"));
   return self;
 }
 
+Status ZeContext::fill_zero(void* destination, size_t bytes) {
+  const uint8_t zero=0;
+  return ze_check(zeCommandListAppendMemoryFill(immediate_,destination,&zero,1,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryFill");
+}
+
+Status ZeContext::copy(void* destination, const void* source, size_t bytes) {
+  return ze_check(zeCommandListAppendMemoryCopy(immediate_,destination,source,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryCopy");
+}
+
 ZeContext::~ZeContext() {
+  if (immediate_) zeCommandListDestroy(immediate_);
   if (context_) zeContextDestroy(context_);
 }
 }

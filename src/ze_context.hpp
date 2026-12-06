@@ -34,11 +34,15 @@ class ZeContext {
   uint32_t max_workgroup_size() const { return max_workgroup_size_; }
   uint32_t shared_local_memory_bytes() const { return slm_bytes_; }
   double timer_resolution_ns() const { return timer_resolution_ns_; }
+  // Device-resident memory cannot be mapped: fills and copies go through a synchronous command list.
+  [[nodiscard]] Status fill_zero(void* destination, size_t bytes);
+  [[nodiscard]] Status copy(void* destination, const void* source, size_t bytes);
   uint32_t timestamp_valid_bits() const { return timestamp_bits_; }
 
  private:
   ZeContext() = default;
   ze_driver_handle_t driver_{};
+  ze_command_list_handle_t immediate_{};
   ze_device_handle_t device_{};
   ze_context_handle_t context_{};
   uint32_t compute_ordinal_{}, device_id_{}, simd_width_{}, max_workgroup_size_{}, slm_bytes_{}, timestamp_bits_{};

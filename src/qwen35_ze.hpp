@@ -49,7 +49,9 @@ class Qwen35Ze {
   [[nodiscard]] Status initialize(uint32_t prefill_width);
   [[nodiscard]] Result<ZeKernel> load(const std::string& name);
   [[nodiscard]] Result<const GgufTensor*> tensor(const std::string&, GgufType, size_t values) const;
+  // Zero-filled GPU-only buffer; `host` buffers are shared with the CPU (step, ids, logits, result).
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t values);
+  [[nodiscard]] Result<const ZeBuffer*> host(size_t values);
   [[nodiscard]] Result<const ZeBuffer*> state(const std::string&, size_t values);
   [[nodiscard]] Result<const ZeBuffer*> floats(const std::string&, size_t count);
   [[nodiscard]] Result<Matrix> matrix(const std::string&, uint32_t k, uint32_t n);

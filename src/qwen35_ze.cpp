@@ -63,6 +63,12 @@ Result<const GgufTensor*> Qwen35Ze::tensor(const std::string& name, GgufType typ
 }
 
 Result<const ZeBuffer*> Qwen35Ze::zeros(size_t values) {
+  ZERO_ASSIGN(buffer,ZeBuffer::create(*ctx_,values*4,ZeMemory::device));
+  buffers_.push_back(std::move(buffer));
+  return &buffers_.back();
+}
+
+Result<const ZeBuffer*> Qwen35Ze::host(size_t values) {
   ZERO_ASSIGN(buffer,ZeBuffer::create(*ctx_,values*4));
   buffers_.push_back(std::move(buffer));
   return &buffers_.back();
@@ -79,7 +85,7 @@ Result<const ZeBuffer*> Qwen35Ze::floats(const std::string& name, size_t count) 
   if (const auto found=shared_.find(name); found!=shared_.end()) return found->second;
   ZERO_ASSIGN(t,tensor(name,GgufType::F32,count));
   ZERO_ASSIGN(buffer,state(name,count));
-  std::memcpy(buffer->mapped(),file_.data()+t->byte_offset,count*4);
+  ZERO_CHECK(ctx_->copy(buffer->mapped(),file_.data()+t->byte_offset,count*4));
   return buffer;
 }
 
@@ -92,12 +98,14 @@ Result<Qwen35Ze::Matrix> Qwen35Ze::matrix(const std::string& name, uint32_t k, u
   ZERO_ASSIGN(payload,zeros(blocks*32/4));
   ZERO_ASSIGN(scales,zeros((blocks+1)/2));
   const uint8_t* source=file_.data()+t->byte_offset;
-  auto* bytes=payload->data<uint8_t>();
-  auto* halves=scales->data<uint16_t>();
+  std::vector<uint8_t> bytes(blocks*32);
+  std::vector<uint16_t> halves((blocks+1)/2*2);
   for (size_t b=0;b<blocks;++b) {
     std::memcpy(&halves[b],source+b*34,2);
-    std::memcpy(bytes+b*32,source+b*34+2,32);
+    std::memcpy(bytes.data()+b*32,source+b*34+2,32);
   }
+  ZERO_CHECK(ctx_->copy(payload->mapped(),bytes.data(),bytes.size()));
+  ZERO_CHECK(ctx_->copy(scales->mapped(),halves.data(),halves.size()*2));
   const Matrix m{payload,scales,k,n};
   matrices_.emplace(name,m);
   return m;
@@ -148,10 +156,11 @@ Result<int32_t> Qwen35Ze::selected() const {
 
 void Qwen35Ze::reset() {
   // Attention rows are overwritten before they are read; recurrences are not.
+  bool cleared=true;
   for (const auto& [name,buffer]:shared_)
-    if (name.ends_with(".history") || name.ends_with(".state")) std::memset(buffer->mapped(),0,buffer->size());
+    if (name.ends_with(".history") || name.ends_with(".state")) cleared=bool(ctx_->fill_zero(buffer->mapped(),buffer->size()))&&cleared;
   position_=0;
   ran_=nullptr;
-  failed_=false;
+  failed_=!cleared;  // a failed clear leaves stale recurrences: the runner must be recreated
 }
 }

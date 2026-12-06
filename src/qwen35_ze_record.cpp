@@ -9,8 +9,8 @@ Status Qwen35Ze::open(Graph& g, uint32_t width) {
   g.width=width;
   ZERO_ASSIGN(batch,ZeBatch::create(*ctx_,48*c_.blocks+32));
   g.batch.emplace(std::move(batch));
-  ZERO_ASSIGN(step,zeros(4)); g.step=step;
-  ZERO_ASSIGN(ids,zeros(width)); g.ids=ids;
+  ZERO_ASSIGN(step,host(4)); g.step=step;
+  ZERO_ASSIGN(ids,host(width)); g.ids=ids;
   return {};
 }
 
@@ -126,10 +126,10 @@ Status Qwen35Ze::record_feed_forward(Graph& g, const std::string& p, const ZeBuf
 Status Qwen35Ze::record_head(Graph& g, const ZeBuffer* delta) {
   ZERO_ASSIGN(head,matrix(c_.output_weight,c_.hidden,c_.vocab));
   ZERO_ASSIGN(x,zeros(size_t(g.width)*c_.hidden));
-  ZERO_ASSIGN(logits,zeros(c_.vocab)); g.logits=logits;
+  ZERO_ASSIGN(logits,host(c_.vocab)); g.logits=logits;
   const uint32_t tiles=(c_.vocab+1023)/1024;
   ZERO_ASSIGN(partials,zeros(size_t(tiles)*2)); g.partials=partials;
-  ZERO_ASSIGN(result,zeros(1)); g.result=result;
+  ZERO_ASSIGN(result,host(1)); g.result=result;
   if (g.width>1) { ZERO_ASSIGN(gate,ZeGate::create(*ctx_)); g.head_gate.emplace(std::move(gate)); g.batch->set_gate(&*g.head_gate); }
   ZERO_CHECK(record_norm(g,"output_norm.weight",delta,*x,true));
   ZERO_CHECK(g.batch->add("lm_head",k_.dense,{(head.n+7)/8,1,1},{128,1,1},

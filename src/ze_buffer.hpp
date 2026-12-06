@@ -4,12 +4,16 @@
 #include <utility>
 
 namespace zero {
-// Shared USM: one allocation both the CPU and the GPU address, zero-filled,
-// 64-byte aligned. On this integrated GPU it is ordinary system memory.
+// Zero-filled, 64-byte aligned USM. On this integrated GPU both kinds are system memory, but they carry
+// different caching attributes.
+// shared: one allocation both the CPU and the GPU address. device: GPU-only memory with full GPU caching
+// (no CPU mapping; mapped() is null); fill and copy it through ZeContext.
+enum class ZeMemory { shared, device };
+
 class ZeBuffer {
  public:
   ZeBuffer() = default;
-  [[nodiscard]] static Result<ZeBuffer> create(ZeContext&, size_t bytes);
+  [[nodiscard]] static Result<ZeBuffer> create(ZeContext&, size_t bytes, ZeMemory memory = ZeMemory::shared);
   ~ZeBuffer();
   ZeBuffer(const ZeBuffer&) = delete;
   ZeBuffer& operator=(const ZeBuffer&) = delete;

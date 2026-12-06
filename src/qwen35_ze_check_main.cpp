@@ -55,8 +55,16 @@ zero::Status run(int argc, char** argv) {
     ZERO_CHECK(level_zero->prefill(tokens)); level_zero->reset();
   }
   auto begin=Clock::now();
+  vulkan->enable_profile(std::getenv("ZERO_ZE_PROFILE")!=nullptr);
   ZERO_ASSIGN(vk_logits,vulkan->prefill(tokens));
   const double vk_prefill=ms(begin);
+  vulkan->enable_profile(false);
+  if (std::getenv("ZERO_ZE_PROFILE")) {
+    std::unordered_map<std::string,double> times;
+    for (const auto& e:vulkan->profile().entries) times[e.name]+=e.gpu_ms;
+    std::cerr<<"Vulkan profile entries "<<vulkan->profile().entries.size()<<"\n";
+    report("Vulkan prefill",times);
+  }
   begin=Clock::now();
   level_zero->enable_profile(std::getenv("ZERO_ZE_PROFILE")!=nullptr);
   ZERO_ASSIGN(ze_logits,level_zero->prefill(tokens));
