@@ -129,6 +129,49 @@ void conv(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   }
 }
 
+// Applies the first `tokens` inputs of a deferred conv run to the history [channel][3].
+void conv_commit(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t heads = 8, channels = heads * 128;
+  auto module = both.module("conv_commit");
+  auto kernel = test_value(module.kernel("conv_commit"));
+  test_require(kernel.info().spill_bytes == 0, "conv_commit spills");
+  const auto history0 = noise(channels * 3, 90);
+  Pair x(both, noise(kWidth * channels, 91)), h_vk(both, history0), h_ze(both, history0);
+  auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+  test_ok(vulkan.add("commit", "qwen35_conv_commit", {kWidth, 128, heads, 1, 1}, {channels / 128, 1, 1},
+                     {{0, x.vk}, {4, h_vk.vk, true}, {10, vk_step}}));
+  test_ok(vulkan.prepare()); test_ok(vulkan.run());
+  auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+  test_ok(level_zero.add("commit", kernel, {channels / 128, 1, 1}, {128, 1, 1}, {x.ze, h_ze.ze, ze_step, ZeArg::u32(channels)}));
+  test_ok(level_zero.prepare()); test_ok(level_zero.run());
+  test_require(std::memcmp(h_vk.vk.mapped(), h_ze.ze.mapped(), h_vk.vk.size()) == 0, "conv_commit: history differs from Vulkan");
+  test_require(std::memcmp(h_ze.ze.mapped(), history0.data(), history0.size() * 4) != 0, "conv_commit left the history unchanged");
+}
+
+// Per head of 128: y = RMSNorm(o) * w * SiLU(z); grid (heads, tokens); tokens past step.tokens stay zero.
+void gdn_out(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t heads = 8, inner = heads * 128;
+  auto module = both.module("gdn_out");
+  auto kernel = test_value(module.kernel("gdn_out"));
+  test_require(kernel.info().spill_bytes == 0, "gdn_out spills");
+  for (uint32_t seed = 0; seed < 8; ++seed) {
+    Pair x(both, noise(kWidth * inner, 100 + seed, 3.f)), w(both, noise(128, 101 + seed)), z(both, noise(kWidth * inner, 102 + seed, 3.f)),
+        y(both, std::vector<float>(kWidth * inner, 0.f));
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("out", "qwen35_gdn_out", {kWidth, 128, heads, 1, 1}, {heads, kWidth, 1},
+                       {{0, x.vk}, {1, w.vk}, {2, z.vk}, {3, y.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("out", kernel, {heads, kWidth, 1}, {128, 1, 1}, {x.ze, w.ze, z.ze, y.ze, ze_step, ZeArg::u32(heads)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "gdn_out: Level Zero output differs from Vulkan");
+    bool written = true, padding = true;
+    for (uint32_t i = 0; i < kLive * inner; ++i) written = written && y.ze.data<float>()[i] != 0.f;
+    for (uint32_t i = kLive * inner; i < kWidth * inner; ++i) padding = padding && y.ze.data<float>()[i] == 0.f;
+    test_require(written && padding, "gdn_out left live rows empty or wrote into padding rows");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -174,4 +217,6 @@ int main(int argc, char** argv) {
   q8_pack(both, vk_step, ze_step);
   norm(both, vk_step, ze_step);
   conv(both, vk_step, ze_step);
+  conv_commit(both, vk_step, ze_step);
+  gdn_out(both, vk_step, ze_step);
 }
