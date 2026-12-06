@@ -44,6 +44,10 @@ int main() {
   auto pair=kernel("qwen35_attn",{64,256,4,2,2});
   pair.grid={3,64,1};
   expect(pair,((22+24+25)*2*256*2+5*4*256*1)*4,5*4*1*258*4,five);
+  // Four tokens per workgroup: groups (21..24) and (25) read 24 and 25 keys.
+  auto quad=kernel("qwen35_attn",{64,256,4,2,4});
+  quad.grid={2,64,1};
+  expect(quad,((24+25)*2*256*2+5*4*256*1)*4,5*4*1*258*4,five);
   expect(kernel("qwen35_attn_merge",{64,256,4,2,3}),5*4*(3*258+256)*4,5*4*256*4,five);
   // Pack: live rows twice; every row of scales and int8 written.
   expect(kernel("qwen35_q8_pack",{64,96,1,1,1}),5*96*2*4,64*3*4+64*96,five);

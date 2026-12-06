@@ -268,7 +268,10 @@ Result<ComputePipeline> ComputePipeline::create(VkDeviceContext& ctx, const std:
   const uint32_t m1_wg=(spec.weight_format>>INKLING_MOE_M1_WG_SHIFT)&INKLING_MOE_M1_WG_MASK;
   const bool m1_xmx=module.ends_with("q8_int8_batch.spv") || module.ends_with("q8_int8_head.spv") || module.ends_with("inkling_moe_m1_xmx.spv") ||
       module.ends_with("inkling_moe_m1_xmx_global.spv");
+  // qwen35_attn with four tokens per workgroup (FLAGS) runs 256 invocations, one channel each.
+  const bool wide_qwen_attention = module.ends_with("qwen35_attn.spv") && spec.weight_format==4;
   const uint32_t local_size_x = m1_xmx ? INKLING_MOE_M1_WG_SIZE(m1_wg)
+      : wide_qwen_attention ? 256u
       : narrow_attention ? INKLING_ATTENTION_PREFILL_WORKGROUP : 128u;
   if (m1_xmx && (local_size_x>limits.maxComputeWorkGroupSize[0] ||
       local_size_x>limits.maxComputeWorkGroupInvocations || local_size_x%requested ||

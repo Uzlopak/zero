@@ -235,6 +235,16 @@ void attention(VkDeviceContext& ctx, uint32_t heads, uint32_t first, uint32_t se
     run(pairs);
     test_require(std::memcmp(y.data<float>(),y2.data<float>(),y.size())==0,"paired attention differs from one token per group");
   }
+  if (segments==1) {
+    Buffer parts4=zeros(ctx,size_t(kWidth)*heads*(d+2)),y4=zeros(ctx,kWidth*heads*d);
+    auto quads=test_value(KernelBatch::create(ctx,2));
+    test_value(quads.add("attention quads","qwen35_attn",{kWidth,d,heads,kv,4},{(kWidth+3)/4,kv,1},
+        {{0,q},{3,parts4,true},{6,gkeys},{7,gvalues},{10,step}}));
+    test_value(quads.add("merge quads","qwen35_attn_merge",{kWidth,d,heads,kv,1},{heads,kWidth,1},
+        {{0,parts4},{1,gqg},{3,y4,true},{10,step}}));
+    run(quads);
+    test_require(std::memcmp(y.data<float>(),y4.data<float>(),y.size())==0,"four-token attention differs from one token per group");
+  }
 }
 
 // The draft step's glue: join, store, carry and the accept decision.
@@ -587,7 +597,7 @@ int main() {
   const Step first{};
   Buffer step=test_value(kernel_upload(context,std::span<const Step>(&first,1)));
   norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step);
-  attention(context,4,13,1); attention(context,4,62,1); attention(context,4,63,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
+  attention(context,4,13,1); attention(context,4,62,1); attention(context,4,63,1); attention(context,8,13,1); attention(context,8,63,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
   draft_glue(context); int8_dense(context); bf16_dense(context);
   draft_screen(context,step);
   host_gate(context);

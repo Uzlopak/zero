@@ -1,21 +1,27 @@
 #version 460
 // Causal grouped-query attention over one segment of the keys. A workgroup owns
-// one KV head, TOKENS consecutive tokens (FLAGS) and the N/EXTRA query heads that
+// one KV head, TOKENS (1, 2 or 4, from FLAGS) consecutive tokens and the N/EXTRA query heads that
 // share that KV head, so every key and value is loaded once for all of them.
 // WIDTH=256, EXTRA KV heads, at most four query heads per KV head. Token groups are
 // dispatch x, so groups that run together read the same keys; y is the KV head.
 // gl_WorkGroupID.z picks a contiguous run of 64-key chunks; qwen35_attn_merge joins
-// the runs and applies the gate. With TOKENS=2 there is a single run (z = 1): each
+// the runs and applies the gate. With TOKENS>1 (up to 4) there is a single run (z = 1): each
 // token keeps its own key count, peak and sums, so results equal TOKENS=1 bit for bit.
+#define QWEN35_WORKGROUP_SPEC  // the workgroup size is a specialization constant, set below
 #include "qwen35_common.glsl"
 #extension GL_EXT_control_flow_attributes : require
 layout(std430, binding = 0) readonly buffer Query { vec4 q4[]; };
 // Per (token, query head, segment): WIDTH sums, then the peak score and total.
 layout(std430, binding = 3) writeonly buffer Partials { float partials[]; };
 layout(std430, binding = 6) readonly buffer KeyCache { vec4 keys[]; };
+// The same cache as channel pairs (128 invocations) or as single channels (256).
 layout(std430, binding = 7) readonly buffer ValueCache { vec2 values[]; };
+layout(std430, binding = 7) readonly buffer ValueScalars { float scalars[]; };
+layout(local_size_x_id = SPEC_ID_LOCAL_SIZE_X) in;
+// Channels per invocation: two for 128 invocations, one for 256.
+const uint CHANNELS = WIDTH / gl_WorkGroupSize.x;
 const uint LANES = 8u, CHUNK = 64u, HEADS = 4u, QUADS = 64u, PARTS = QUADS / LANES, PAIRS = 128u;
-const uint TOKENS = FLAGS, SLOTS = 2u * HEADS;  // a slot is one (token, head)
+const uint TOKENS = FLAGS, SLOTS = 4u * HEADS;  // a slot is one (token, head)
 shared vec4 query[SLOTS * QUADS];
 shared float coeff[CHUNK][SLOTS];
 shared float peak[SLOTS], total[SLOTS], keep[SLOTS];
@@ -26,15 +32,17 @@ void main() {
     const uint tid = gl_LocalInvocationIndex, lane = gl_SubgroupInvocationID;
     const uint group = N / EXTRA;
     // Keys each token sees; a token past the live rows sees none.
-    const uint count0 = first_token < tokens ? position + first_token + 1u : 0u;
-    const uint count1 = TOKENS > 1u && first_token + 1u < tokens ? count0 + 1u : 0u;
-    const uint count = max(count0, count1), chunks = (count + CHUNK - 1u) / CHUNK;
+    const uint last = min(first_token + TOKENS, tokens);
+    uint count_of[4];
+    [[unroll]] for (uint t = 0u; t < 4u; ++t)
+        count_of[t] = t < TOKENS && first_token + t < tokens ? position + first_token + t + 1u : 0u;
+    const uint count = position + last, chunks = (count + CHUNK - 1u) / CHUNK;
     const uint per = (chunks + gl_NumWorkGroups.z - 1u) / gl_NumWorkGroups.z;
     const uint begin = segment * per, end = min(chunks, begin + per);
     const float negative_inf = uintBitsToFloat(0xff800000u);
     [[dont_unroll]] for (uint i = tid; i < SLOTS * QUADS; i += gl_WorkGroupSize.x) {
         const uint slot = i / QUADS, t = slot / HEADS, h = slot % HEADS;
-        query[i] = t < TOKENS && (t == 0u ? count0 : count1) != 0u && h < group
+        query[i] = t < TOKENS && count_of[t] != 0u && h < group
             ? q4[((first_token + t) * N + kv * group + h) * QUADS + i % QUADS] : vec4(0.0);
     }
     if (tid < SLOTS) {
@@ -51,20 +59,18 @@ void main() {
         // so one load covers 32 adjacent floats. Subgroups take distinct keys.
         [[dont_unroll]] for (uint i = gl_SubgroupID; i < here; i += gl_NumSubgroups) {
             const uint base = ((from + i) * EXTRA + kv) * QUADS + lane;
-            vec4 score[2] = vec4[2](vec4(0.0), vec4(0.0));
             // One pass per token keeps four query vectors live beside the accumulators;
-            // the second pass re-reads the key from cache.
+            // later passes re-read the key from cache.
             [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
+                vec4 score = vec4(0.0);
                 [[dont_unroll]] for (uint part = 0u; part < PARTS; ++part) {
                     const vec4 key = keys[base + part * LANES];
                     [[unroll]] for (uint h = 0u; h < HEADS; ++h)
-                        score[t][h] += dot(key, query[(t * HEADS + h) * QUADS + part * LANES + lane]);
+                        score[h] += dot(key, query[(t * HEADS + h) * QUADS + part * LANES + lane]);
                 }
-            }
-            [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
-                const vec4 sum = subgroupAdd(score[t]) * inversesqrt(float(WIDTH));
+                score = subgroupAdd(score) * inversesqrt(float(WIDTH));
                 if (lane == 0u) {
-                    [[unroll]] for (uint h = 0u; h < HEADS; ++h) coeff[i][t * HEADS + h] = sum[h];
+                    [[unroll]] for (uint h = 0u; h < HEADS; ++h) coeff[i][t * HEADS + h] = score[h];
                 }
             }
         }
@@ -73,7 +79,7 @@ void main() {
         // whose keys end before this chunk keeps its peak and gets zero weights.
         const uint slot = gl_SubgroupID;
         if (slot < SLOTS && slot % HEADS < group && slot / HEADS < TOKENS) {
-            const uint seen = slot < HEADS ? count0 : count1;
+            const uint seen = count_of[slot / HEADS];
             const uint mine = seen > from ? min(CHUNK, seen - from) : 0u;
             if (mine > 0u) {
                 float local_peak = negative_inf;
@@ -101,9 +107,10 @@ void main() {
         // Invocation T owns channels 2T and 2T+1 for every slot; the pairs are
         // adjacent across lanes. Weights are uniform across a subgroup.
         [[unroll]] for (uint s = 0u; s < TOKENS * HEADS; ++s) acc[s] *= keep[s];
-        const uint base = (from * EXTRA + kv) * PAIRS + tid;
+        const uint base = (from * EXTRA + kv) * PAIRS + tid, scalar_base = (from * EXTRA + kv) * WIDTH + tid;
         [[dont_unroll]] for (uint i = 0u; i < here; ++i) {
-            const vec2 value = values[base + i * EXTRA * PAIRS];
+            const vec2 value = CHANNELS == 2u ? values[base + i * EXTRA * PAIRS]
+                                              : vec2(scalars[scalar_base + i * EXTRA * WIDTH], 0.0);
             [[unroll]] for (uint s = 0u; s < TOKENS * HEADS; ++s) acc[s] = fma(vec2(coeff[i][s]), value, acc[s]);
         }
         // Every weight is consumed before the next chunk reuses the SLM.
@@ -111,13 +118,13 @@ void main() {
     }
     const uint stride = WIDTH + 2u;
     [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
-        if ((t == 0u ? count0 : count1) == 0u) continue;
+        if (count_of[t] == 0u) continue;
         const uint first_head = (first_token + t) * N + kv * group;
         [[unroll]] for (uint h = 0u; h < HEADS; ++h) {
             if (h >= group) continue;
             const uint base = ((first_head + h) * gl_NumWorkGroups.z + segment) * stride;
-            partials[base + 2u * tid] = acc[t * HEADS + h].x;
-            partials[base + 2u * tid + 1u] = acc[t * HEADS + h].y;
+            partials[base + CHANNELS * tid] = acc[t * HEADS + h].x;
+            if (CHANNELS == 2u) partials[base + 2u * tid + 1u] = acc[t * HEADS + h].y;
         }
         if (tid < group) {
             const uint base = ((first_head + tid) * gl_NumWorkGroups.z + segment) * stride;

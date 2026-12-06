@@ -3,7 +3,9 @@
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #include "specialization_ids.hpp"
+#ifndef QWEN35_WORKGROUP_SPEC
 layout(local_size_x = 128) in;
+#endif
 layout(constant_id = SPEC_ID_BATCH_M) const uint M = 1u;
 layout(constant_id = SPEC_ID_HIDDEN_DIM) const uint WIDTH = 128u;
 layout(constant_id = SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N = 1u;

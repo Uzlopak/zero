@@ -126,8 +126,8 @@ Status Qwen35Gpu::record_attention(Graph& g, const std::string& p, const Buffer&
   // Narrow graphs split the keys so a single token still fills the device.
   const uint32_t segments=std::clamp(128u/(kv*m),1u,32u);
   ZERO_ASSIGN(parts,zeros(size_t(m)*heads*segments*(d+2)));
-  // With one segment, two tokens share each key and value read (same arithmetic per token).
-  const uint32_t tokens_per_group=segments==1?2u:1u;
+  // With one segment, four tokens share each key and value read (same arithmetic per token).
+  const uint32_t tokens_per_group=segments==1?4u:1u;
   ZERO_CHECK(g.batch->add(p+"attention","qwen35_attn",{m,d,heads,kv,tokens_per_group},{(m+tokens_per_group-1)/tokens_per_group,kv,segments},
       {{0,*q},{3,*parts,true},{6,*keys},{7,*values},{10,*g.step}}));
   ZERO_CHECK(g.batch->add(p+"attention merge","qwen35_attn_merge",{m,d,heads,kv,segments},{heads,m,1},
