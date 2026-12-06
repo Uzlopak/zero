@@ -1218,8 +1218,9 @@ add_executable(serve_http_test src/serve_http_test.cpp)
 target_link_libraries(serve_http_test PRIVATE zero_serve)
 add_test(NAME serve_http COMMAND serve_http_test)
 add_executable(zero-server src/serve_main.cpp src/serve_backend.cpp
+  src/qwen35_ze.cpp src/qwen35_ze_record.cpp
   src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp src/qwen35_gpu_screen_record.cpp src/qwen35_gpu_gate_record.cpp)
-target_link_libraries(zero-server PRIVATE zero_serve qwen35_reference)
+target_link_libraries(zero-server PRIVATE zero_serve qwen35_reference zero_ze)
 add_dependencies(zero-server qwen35_kernels)
 if(TARGET shaders)
   add_dependencies(zero-server shaders)
@@ -1305,4 +1306,5 @@ add_test(NAME ze_parity_sample COMMAND ze_parity_sample_test ${CMAKE_CURRENT_BIN
 set_tests_properties(ze_parity_sample PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 # The zero CLI runs Qwen3.5 on Level Zero by default; the kernels are assembled next to it in build/ze.
 target_link_libraries(zero PRIVATE zero_ze)
+add_dependencies(zero-server ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_norm ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn1 ze_kernel_attn4 ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy ze_kernel_sample)
 add_dependencies(zero ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_norm ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn1 ze_kernel_attn4 ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy ze_kernel_sample)

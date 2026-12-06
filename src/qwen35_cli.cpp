@@ -102,19 +102,6 @@ Status write(std::string_view text) {
   return {};
 }
 
-// Where the assembled Level Zero kernels live: next to the executable (build/ze), or ZERO_KERNELS.
-std::string kernel_directory() {
-  if (const char* env=std::getenv("ZERO_KERNELS")) return env;
-  std::error_code error;
-  const auto exe=std::filesystem::read_symlink("/proc/self/exe",error);
-  return error?std::string("build/ze"):(exe.parent_path()/"ze").string();
-}
-bool use_level_zero(const Qwen35CliOptions& o) {
-  if (o.backend!="auto") return o.backend=="level-zero";
-  // Drafting and the exact (non-int8) prompt path exist only on Vulkan.
-  return !o.gpu.draft && o.gpu.int8 && std::filesystem::exists(kernel_directory()+"/sample.bin");
-}
-
 template <class Model>
 Status converse(const Qwen35CliOptions& options, const Tokenizer& tokenizer, Model& model, uint32_t context) {
   ZERO_CHECK(model.set_sampling(options.temperature,options.top_p,options.seed));
@@ -150,8 +137,8 @@ Status generate(const Qwen35CliOptions& options) {
     if (options.max_tokens>UINT32_MAX-1-ids.size()) return failure("token limit too large");
     context=uint32_t(ids.size())+options.max_tokens;
   }
-  if (use_level_zero(options)) {
-    ZERO_ASSIGN(model,Qwen35Ze::create(file,context,kernel_directory()));
+  if (qwen35_use_level_zero(options.backend,bool(options.gpu.draft),options.gpu.int8)) {
+    ZERO_ASSIGN(model,Qwen35Ze::create(file,context,qwen35_ze_kernel_directory()));
     return converse(options,tokenizer,*model,context);
   }
   Qwen35Options gpu=options.gpu;

@@ -21,7 +21,7 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero-server (--gguf FILE | --fake) [--host ADDRESS] [--port N] [--context N] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [--max-tokens N] [--think] [--exact] [--draft [--spec-draft-n-max N]\n       [--spec-draft-n-min N] [--spec-draft-p-min P]]";
+    "       [--api-key KEY] [--temp T] [--top-p P] [--max-tokens N] [--think] [--backend auto|level-zero|vulkan] [--exact] [--draft [--spec-draft-n-max N]\n       [--spec-draft-n-min N] [--spec-draft-p-min P]]";
 
 struct Options {
   BackendOptions backend;
@@ -42,6 +42,10 @@ Result<Options> parse(int argc, char** argv) {
     if (i + 1 == argc) return failure(std::string(usage));
     const std::string_view value = argv[++i];
     if (flag == "--gguf") options.backend.gguf = value;
+    else if (flag == "--backend") {
+      if (value != "auto" && value != "level-zero" && value != "vulkan") return failure("--backend is auto, level-zero or vulkan");
+      options.backend.backend = std::string(value);
+    }
     else if (flag == "--host") options.host = value;
     else if (flag == "--alias") options.alias = value;
     else if (flag == "--api-key") options.api.api_key = value;

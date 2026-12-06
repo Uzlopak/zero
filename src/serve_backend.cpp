@@ -7,6 +7,7 @@
 #include "model_weights.hpp"
 #include "model_sampler.hpp"
 #include "qwen35_gpu.hpp"
+#include "qwen35_ze.hpp"
 #include "tokenizer.hpp"
 
 #include <algorithm>
@@ -52,9 +53,11 @@ class InklingModel : public ServeModel {
   ModelRunner runner_;
 };
 
+// Qwen3.5 on either runner (Qwen35Gpu or Qwen35Ze); only the Vulkan one drafts.
+template <class Runner>
 class Qwen35Model : public ServeModel {
  public:
-  Qwen35Model(std::shared_ptr<Files> files, std::unique_ptr<Qwen35Gpu> gpu, uint32_t draft)
+  Qwen35Model(std::shared_ptr<Files> files, std::unique_ptr<Runner> gpu, uint32_t draft)
       : files_(std::move(files)), gpu_(std::move(gpu)), draft_(draft) {}
   Status configure(const SamplingParams& params) override {
     const bool greedy = params.temperature < greedy_temperature;
@@ -78,13 +81,17 @@ class Qwen35Model : public ServeModel {
   }
   uint32_t draft_width() const override { return draft_; }
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
-    ZERO_ASSIGN(selected, gpu_->speculate(pending));
-    position_ += uint32_t(selected.size());
-    return selected;
+    if constexpr (requires { gpu_->speculate(pending); }) {
+      ZERO_ASSIGN(selected, gpu_->speculate(pending));
+      position_ += uint32_t(selected.size());
+      return selected;
+    } else {
+      return failure("drafting needs the Vulkan backend", ErrorCode::unsupported);
+    }
   }
  private:
   std::shared_ptr<Files> files_;
-  std::unique_ptr<Qwen35Gpu> gpu_;
+  std::unique_ptr<Runner> gpu_;
   const uint32_t draft_;
   uint32_t position_ = 0;
 };
@@ -142,8 +149,13 @@ Result<ServeEngine> load_qwen35(const BackendOptions& options, std::shared_ptr<F
   gpu_options.draft_p_min = options.draft_p_min;
   gpu_options.select = true;
   gpu_options.visible = uint32_t(std::min<size_t>(tokenizer.size(), UINT32_MAX));
-  ZERO_ASSIGN(gpu, Qwen35Gpu::create(files->file, engine.context, gpu_options));
-  engine.model = std::make_unique<Qwen35Model>(files, std::move(gpu), gpu_options.draft);
+  if (qwen35_use_level_zero(options.backend, options.draft, !options.exact)) {
+    ZERO_ASSIGN(ze, Qwen35Ze::create(files->file, engine.context, qwen35_ze_kernel_directory()));
+    engine.model = std::make_unique<Qwen35Model<Qwen35Ze>>(files, std::move(ze), 0u);
+  } else {
+    ZERO_ASSIGN(gpu, Qwen35Gpu::create(files->file, engine.context, gpu_options));
+    engine.model = std::make_unique<Qwen35Model<Qwen35Gpu>>(files, std::move(gpu), gpu_options.draft);
+  }
   common(engine, files);
   engine.encode_chat = [format, files](const std::string& json) {
     return format->encode_request(*files->tokenizer, json);

@@ -15,6 +15,12 @@
 namespace zero {
 // One Qwen3.5 sequence on Level Zero, running the natively loaded kernels of shaders/ze
 // (greedy selection, no drafting). The GGUF mapping must outlive the runner.
+// Where the assembled kernels live: ZERO_KERNELS, else `ze` next to the executable.
+std::string qwen35_ze_kernel_directory();
+// "level-zero" and "vulkan" are explicit; "auto" takes Level Zero unless drafting or the exact prompt path (Vulkan only)
+// is wanted or the kernels are missing.
+bool qwen35_use_level_zero(const std::string& backend, bool draft, bool int8);
+
 class Qwen35Ze {
  public:
   // `kernels` is the directory holding the assembled <name>.bin files (build/ze).

@@ -12,6 +12,7 @@ struct BackendOptions {
   std::optional<uint32_t> draft_length;  // tokens per draft step
   uint32_t draft_min = 0;
   float draft_p_min = 0;
+  std::string backend = "auto";  // Qwen3.5: auto, level-zero or vulkan
 };
 // Loads a GGUF of either supported architecture onto the GPU.
 [[nodiscard]] Result<ServeEngine> load_engine(const BackendOptions&);

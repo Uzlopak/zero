@@ -3,9 +3,12 @@
 #include "qwen35_step.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 
 namespace zero {
+
 Qwen35Ze::Qwen35Ze(const GgufFile& file, Qwen35Config config, uint32_t positions, std::string kernels)
     : file_(file), c_(std::move(config)), positions_(positions), dir_(std::move(kernels)) {
   for (const auto& t:file.tensors()) tensors_.emplace(t.name,&t);
@@ -185,5 +188,19 @@ void Qwen35Ze::reset() {
   position_=0;
   ran_=nullptr;
   failed_=!cleared;  // a failed clear leaves stale recurrences: the runner must be recreated
+}
+}
+
+namespace zero {
+std::string qwen35_ze_kernel_directory() {
+  if (const char* env=std::getenv("ZERO_KERNELS")) return env;
+  std::error_code error;
+  const auto exe=std::filesystem::read_symlink("/proc/self/exe",error);
+  return error?std::string("build/ze"):(exe.parent_path()/"ze").string();
+}
+
+bool qwen35_use_level_zero(const std::string& backend, bool draft, bool int8) {
+  if (backend!="auto") return backend=="level-zero";
+  return !draft && int8 && std::filesystem::exists(qwen35_ze_kernel_directory()+"/sample.bin");
 }
 }
