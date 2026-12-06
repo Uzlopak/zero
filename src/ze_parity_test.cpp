@@ -5,6 +5,7 @@
 #include "vk_device.hpp"
 #include "ze_batch.hpp"
 #include "test_support.hpp"
+#include <bit>
 #include <limits>
 #include <cstring>
 #include <random>
@@ -308,6 +309,52 @@ void gdn(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   }
 }
 
+// Int8 matmul on the matrix engine: packed activations (scales [block][token], then int8 rows) times int8 weight rows with
+// half-pair block scales; y[token][row] = sum over blocks of dot_int8 * (token scale * weight scale), accumulated in float.
+void q8_xmx(const Both& both) {
+  constexpr uint32_t m = 40, k = 1024, n = 128, blocks = k / 32, live = 21;
+  const Step at{0, live, 1e-6f, 1e7f};
+  const Buffer vk_step = test_value(kernel_upload(both.vk, std::span<const Step>(&at, 1)));
+  auto ze_step = test_value(ZeBuffer::create(both.ze, sizeof at));
+  std::memcpy(ze_step.mapped(), &at, sizeof at);
+  auto module = both.module("q8_xmx");
+  auto kernel = test_value(module.kernel("q8_xmx"));
+  test_require(kernel.info().spill_bytes == 0, "q8_xmx spills");
+  for (uint32_t seed = 0; seed < 3; ++seed) {
+    std::mt19937 rng(150 + seed);
+    std::vector<uint32_t> packed(m * blocks + m * k / 4), weights(n * k / 4), scales(n * blocks / 2);
+    const auto small = noise(m * blocks, 151 + seed, 0.05f);
+    for (uint32_t i = 0; i < m * blocks; ++i) packed[i] = std::bit_cast<uint32_t>(std::fabs(small[i]) + 0.001f);
+    for (uint32_t i = m * blocks; i < packed.size(); ++i) packed[i] = rng();
+    for (auto& word : weights) word = rng();
+    auto half = [&] { return uint32_t(rng() & 0x8000u) | ((8u + rng() % 8u) << 10) | (rng() & 0x3FFu); };  // finite halves
+    for (auto& word : scales) word = half() | (half() << 16);
+    auto upload = [&](const std::vector<uint32_t>& v) {
+      auto vk = test_value(kernel_upload(both.vk, std::span<const uint32_t>(v)));
+      auto ze = test_value(ZeBuffer::create(both.ze, v.size() * 4));
+      std::memcpy(ze.mapped(), v.data(), v.size() * 4);
+      return std::make_pair(std::move(vk), std::move(ze));
+    };
+    auto [packed_vk, packed_ze] = upload(packed);
+    auto [weights_vk, weights_ze] = upload(weights);
+    auto [scales_vk, scales_ze] = upload(scales);
+    Pair y(both, std::vector<float>(m * n, 0.f));
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("xmx", "qwen35_q8_xmx", {m, k, n, 1, 1}, {(m + 15) / 16, (n + 63) / 64, 1},
+                       {{0, packed_vk}, {1, weights_vk}, {2, scales_vk}, {3, y.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("xmx", kernel, {(m + 15) / 16, (n + 63) / 64, 1}, {64, 1, 1},
+                           {packed_ze, weights_ze, scales_ze, y.ze, ze_step, ZeArg::u32(m), ZeArg::u32(k), ZeArg::u32(n)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "q8_xmx: Level Zero output differs from Vulkan");
+    bool written = true, padding = true;
+    for (uint32_t i = 0; i < live * n; ++i) written = written && y.ze.data<float>()[i] != 0.f;
+    for (uint32_t i = live * n; i < m * n; ++i) padding = padding && y.ze.data<float>()[i] == 0.f;
+    test_require(written && padding, "q8_xmx left live rows empty or wrote into padding rows");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -359,4 +406,5 @@ int main(int argc, char** argv) {
   attn_prep(both);
   gdn_commit(both, vk_step, ze_step);
   gdn(both, vk_step, ze_step);
+  q8_xmx(both);
 }
