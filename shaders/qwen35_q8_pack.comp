@@ -6,11 +6,17 @@ layout(local_size_x=128) in;
 // Shared specialization IDs are mapped by src/vk_pipeline.cpp.
 layout(constant_id=SPEC_ID_BATCH_M) const uint M=64u;
 layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=4096u;
+// FLAGS bit 1: the input is SiLU(gate) * up, with gate at binding 0 and up at
+// binding 1, computed here with qwen35_swiglu's expression.
+layout(constant_id=SPEC_ID_WEIGHT_FORMAT) const uint FLAGS=0u;
 layout(std430,binding=0) readonly buffer Input { vec4 x[]; };
+layout(std430,binding=1) readonly buffer Up { vec4 up[]; };
 // M*(K/32) block scales (float bits) stored [block][token], so the eight tokens of
 // a matrix tile are adjacent words, then M rows of K int8, four per word.
 layout(std430,binding=3) writeonly buffer Packed { uint words[]; };
 layout(std430,binding=10) readonly buffer Step { uvec4 step; };
+vec4 silu(vec4 v) { return vec4(v.x/(1.0+exp(-v.x)),v.y/(1.0+exp(-v.y)),v.z/(1.0+exp(-v.z)),v.w/(1.0+exp(-v.w))); }
+vec4 load(uint at) { return (FLAGS&2u)!=0u ? silu(x[at])*up[at] : x[at]; }
 void main() {
     uint unit=gl_GlobalInvocationID.x,blocks=K/32u;
     if (unit>=M*blocks) return;
@@ -18,13 +24,13 @@ void main() {
     // Read twice rather than hold a block: that exceeds the register gate.
     float peak=0.0;
     [[dont_unroll]] for (uint i=0u;i<8u;++i) {
-        vec4 a=abs(live?x[unit*8u+i]:vec4(0.0));
+        vec4 a=abs(live?load(unit*8u+i):vec4(0.0));
         peak=max(peak,max(max(a.x,a.y),max(a.z,a.w)));
     }
     float scale=peak/127.0,inverse=peak>0.0?127.0/peak:0.0;
     words[(unit%blocks)*M+unit/blocks]=floatBitsToUint(scale);
     [[dont_unroll]] for (uint i=0u;i<8u;++i) {
-        vec4 value=live?x[unit*8u+i]:vec4(0.0);
+        vec4 value=live?load(unit*8u+i):vec4(0.0);
         uvec4 q=uvec4(ivec4(clamp(roundEven(value*inverse),vec4(-127.0),vec4(127.0))))&255u;
         words[M*blocks+unit*8u+i]=q.x|(q.y<<8u)|(q.z<<16u)|(q.w<<24u);
     }

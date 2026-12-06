@@ -5,15 +5,16 @@
 #include <algorithm>
 
 namespace zero {
-Status Qwen35Gpu::dense(Graph& g, const Buffer& x, std::initializer_list<Projection> projections) {
+Status Qwen35Gpu::dense(Graph& g, const Buffer& x, std::initializer_list<Projection> projections, const Buffer* up) {
   const uint32_t m=g.width, q8=uint32_t(GgufType::Q8_0);
   const uint32_t k=projections.begin()->w.k;
   if (m>1 && !g.exact && options_.int8) {
     // M*(K/32) scale words, [block][token], then M*K/4 words of int8.
     auto& cached=g.packs[k];
     if (!cached) { ZERO_ASSIGN(buffer,zeros(size_t(m)*(k/32+k/4))); cached=buffer; }
-    ZERO_CHECK(g.batch->add(projections.begin()->name+" pack","qwen35_q8_pack",{m,k,1,1,1},
-        {(m*(k/32)+127)/128,1,1},{{0,x},{3,*cached,true},{10,*g.step}}));
+    ZERO_CHECK(g.batch->add(projections.begin()->name+" pack","qwen35_q8_pack",{m,k,1,1,up?3u:1u},
+        {(m*(k/32)+127)/128,1,1},
+        {{0,x},{1,up?*up:x},{3,*cached,true},{10,*g.step}}));
     for (const auto& p:projections) {
       if (p.w.k!=k || k%64 || p.w.n%8) return failure("unsupported int8 projection shape: "+p.name);
       ZERO_CHECK(g.batch->add(p.name,"qwen35_q8_xmx",{m,k,p.w.n,1,1},{(m+15)/16,(p.w.n+63)/64,1},
@@ -21,6 +22,7 @@ Status Qwen35Gpu::dense(Graph& g, const Buffer& x, std::initializer_list<Project
     }
     return {};
   }
+  if (up) return failure("SwiGLU folding needs the int8 prompt path");
   const bool xmx=m>1 && !g.exact && options_.xmx && ctx_->xmx_bfloat16_supported() && ctx_->xmx_anv_accumulator_layout();
   const Buffer* pack=nullptr;
   if (xmx) {
@@ -138,8 +140,10 @@ Status Qwen35Gpu::record_feed_forward(Graph& g, const std::string& p, const Buff
   ZERO_ASSIGN(wdown,matrix(p+"ffn_down.weight",c_.intermediate,c_.hidden));
   ZERO_ASSIGN(gate,zeros(size_t(m)*c_.intermediate));
   ZERO_ASSIGN(up,zeros(size_t(m)*c_.intermediate));
-  ZERO_ASSIGN(act,zeros(size_t(m)*c_.intermediate));
   ZERO_CHECK(dense(g,x,{{p+"gate",wgate,gate},{p+"up",wup,up}}));
+  // The int8 prompt path folds SiLU(gate) * up into the pack of the down projection's input.
+  if (g.width>1 && !g.exact && options_.int8) return dense(g,*gate,{{p+"down",wdown,&mixed_out}},up);
+  ZERO_ASSIGN(act,zeros(size_t(m)*c_.intermediate));
   ZERO_CHECK(g.batch->add(p+"swiglu","qwen35_swiglu",{m,1,c_.intermediate,1,1},{(m*c_.intermediate+127)/128,1,1},
       {{0,*gate},{1,*up},{3,*act,true},{10,*g.step}}));
   return dense(g,*act,{{p+"down",wdown,&mixed_out}});

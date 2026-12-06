@@ -111,7 +111,8 @@ class Qwen35Gpu {
   [[nodiscard]] Result<const Buffer*> floats(const std::string&, size_t count);
   [[nodiscard]] Result<Matrix> matrix(const std::string&, uint32_t k, uint32_t n);
   // All projections read the same input and share one packed copy of it.
-  [[nodiscard]] Status dense(Graph&, const Buffer& x, std::initializer_list<Projection>);
+  // With `up`, the input is SiLU(x) * up, folded into the int8 pack (prompt graphs only).
+  [[nodiscard]] Status dense(Graph&, const Buffer& x, std::initializer_list<Projection>, const Buffer* up=nullptr);
   [[nodiscard]] Status record(Graph&, uint32_t width);
   [[nodiscard]] Status record_embedding(Graph&);
   [[nodiscard]] Status record_selection(Graph&);

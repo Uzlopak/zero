@@ -519,6 +519,28 @@ void gdn_tiles(VkDeviceContext& ctx) {
   close(gstate,state,"delta-rule state over tiles");
   for (size_t i=tokens*inner;i<batch*inner;++i) test_require(out.data<float>()[i]==0.f,"padding rows written");
 }
+// SwiGLU folded into the activation pack gives the packed words of the two kernels run in turn.
+void swiglu_pack(VkDeviceContext& ctx) {
+  constexpr uint32_t m=40, live=35, k=1024, blocks=k/32;
+  const Step at{0,live,0.f,0.f};
+  Buffer step=test_value(kernel_upload(ctx,std::span<const Step>(&at,1)));
+  Buffer gate=upload(ctx,noise(size_t(m)*k,60,4.f)), up=upload(ctx,noise(size_t(m)*k,61,2.f));
+  Buffer act=zeros(ctx,size_t(m)*k), separate=zeros(ctx,size_t(m)*(blocks+k/4)), fused=zeros(ctx,size_t(m)*(blocks+k/4));
+  auto unfused=test_value(KernelBatch::create(ctx,2));
+  test_value(unfused.add("swiglu","qwen35_swiglu",{m,1,k,1,1},{(m*k+127)/128,1,1},
+      {{0,gate},{1,up},{3,act,true},{10,step}}));
+  test_value(unfused.add("pack","qwen35_q8_pack",{m,k,1,1,1},{(m*blocks+127)/128,1,1},{{0,act},{3,separate,true},{10,step}}));
+  run(unfused);
+  auto folded=test_value(KernelBatch::create(ctx,1));
+  test_value(folded.add("swiglu pack","qwen35_q8_pack",{m,k,1,1,3},{(m*blocks+127)/128,1,1},
+      {{0,gate},{1,up},{3,fused,true},{10,step}}));
+  for (const auto& measurement:folded.measurements())
+    test_require(!measurement.diagnostics.spills && !measurement.diagnostics.fills,"swiglu pack spilled");
+  run(folded);
+  test_require(std::memcmp(separate.data<uint32_t>(),fused.data<uint32_t>(),separate.size())==0,
+      "folded SwiGLU pack differs from SwiGLU then pack");
+}
+
 // The host opens and closes a gate between submissions of one recording.
 void host_gate(VkDeviceContext& ctx) {
   constexpr uint32_t rows=3000, width=128;
@@ -558,6 +580,7 @@ int main() {
   draft_glue(context); int8_dense(context); bf16_dense(context);
   draft_screen(context,step);
   host_gate(context);
+  swiglu_pack(context);
   gdn_tiles(context);
   draft_gate(context);
   return 0;
