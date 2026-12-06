@@ -70,6 +70,34 @@ void swiglu(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   test_require(kernel.info().spill_bytes == 0, "swiglu spills");
 }
 
+// y = RMSNorm(h (+ delta)) * w per token; FLAGS bit 0 adds delta into h, bit 2 takes the last live row.
+void norm(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t width = 1024;
+  auto module = both.module("norm");
+  auto kernel = test_value(module.kernel("norm"));
+  test_require(kernel.info().spill_bytes == 0, "norm spills");
+  for (uint32_t flags : {0u, 1u, 5u}) {
+    const auto h0 = noise(kWidth * width, 70 + flags, 3.f);
+    Pair h_vk(both, h0), h_ze(both, h0), delta(both, noise(kWidth * width, 71)), w(both, noise(width, 72)),
+        y(both, std::vector<float>(kWidth * width, 0.f));
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("norm", "qwen35_norm", {kWidth, width, 1, 1, flags}, {kWidth, 1, 1},
+                       {{0, delta.vk}, {1, w.vk}, {3, y.vk, true}, {4, h_vk.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("norm", kernel, {kWidth, 1, 1}, {128, 1, 1},
+                           {delta.ze, w.ze, y.ze, h_ze.ze, ze_step, ZeArg::u32(width), ZeArg::u32(flags)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "norm: Level Zero output differs from Vulkan");
+    test_require(std::memcmp(h_vk.vk.mapped(), h_ze.ze.mapped(), h_vk.vk.size()) == 0,
+                 "norm: Level Zero residual stream differs from Vulkan");
+    bool written = true, padding = true;
+    for (uint32_t i = 0; i < kLive * width; ++i) written = written && y.ze.data<float>()[i] != 0.f;
+    for (uint32_t i = kLive * width; i < kWidth * width; ++i) padding = padding && y.ze.data<float>()[i] == 0.f;
+    test_require(written && padding, "norm left live rows empty or wrote into padding rows");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -113,4 +141,5 @@ int main(int argc, char** argv) {
   std::memcpy(ze_step.mapped(), &step, sizeof step);
   swiglu(both, vk_step, ze_step);
   q8_pack(both, vk_step, ze_step);
+  norm(both, vk_step, ze_step);
 }
