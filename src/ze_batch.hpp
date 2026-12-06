@@ -1,0 +1,72 @@
+#pragma once
+#include "ze_buffer.hpp"
+#include "ze_module.hpp"
+#include <array>
+#include <bit>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace zero {
+// One kernel argument: a buffer's address or a 32-bit word. The value is captured when
+// the dispatch is added; buffers must outlive the batch.
+class ZeArg {
+ public:
+  ZeArg(const ZeBuffer& buffer) : buffer_(&buffer) {}
+  [[nodiscard]] static ZeArg u32(uint32_t value) { return ZeArg(value); }
+  [[nodiscard]] static ZeArg f32(float value) { return ZeArg(std::bit_cast<uint32_t>(value)); }
+  const ZeBuffer* buffer() const { return buffer_; }
+  uint32_t word() const { return word_; }
+ private:
+  explicit ZeArg(uint32_t word) : word_(word) {}
+  const ZeBuffer* buffer_{};
+  uint32_t word_{};
+};
+
+// Indirect launch arguments over a run of dispatches, so the host (or a kernel) can skip
+// them: each gated dispatch takes the next slot, whose grid is kept in `grids` and copied
+// to or cleared in `args`. A zero grid launches no work.
+struct ZeGate {
+  static constexpr uint32_t kSlots = 64, kStrideBytes = 16;
+  [[nodiscard]] static Result<ZeGate> create(ZeContext&);
+  ZeBuffer args, grids;
+  uint32_t used = 0;
+  void open() const;   // between submissions: the gated dispatches run
+  void close() const;  // ... or are skipped
+};
+
+// Records dependent dispatches once into a command list and runs it as often as needed.
+// Every dispatch waits for the one before it.
+class ZeBatch {
+ public:
+  [[nodiscard]] static Result<ZeBatch> create(ZeContext&, uint32_t capacity);
+  ~ZeBatch();
+  ZeBatch(ZeBatch&&) noexcept;
+  ZeBatch& operator=(ZeBatch&&) noexcept;
+  ZeBatch(const ZeBatch&) = delete;
+  ZeBatch& operator=(const ZeBatch&) = delete;
+
+  [[nodiscard]] Status add(std::string name, const ZeKernel&, std::array<uint32_t,3> grid,
+                           std::array<uint32_t,3> group, std::initializer_list<ZeArg>);
+  // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
+  void set_gate(ZeGate* gate) { gate_ = gate; }
+  [[nodiscard]] Status prepare();
+  // Returns when the GPU is done. With profiling the per-dispatch timestamps are kept.
+  [[nodiscard]] Status run(bool profile = false);
+  struct Times {
+    std::vector<double> dispatch_ms, dispatch_start_ms;
+    double total_ms = 0.0;
+  };
+  [[nodiscard]] Result<Times> timings() const;
+  size_t size() const { return names_.size(); }
+
+ private:
+  struct State;
+  ZeBatch() = default;
+  std::unique_ptr<State> state_;
+  std::vector<std::string> names_;
+  ZeGate* gate_ = nullptr;
+  bool prepared_ = false, profiled_ = false;
+};
+}

@@ -1,0 +1,75 @@
+// Native modules and recorded dispatch batches, run against shaders/ze/add (c = a + b).
+// argv[1] is the assembled module.
+#include "ze_batch.hpp"
+#include "ze_buffer.hpp"
+#include "ze_context.hpp"
+#include "ze_module.hpp"
+#include "test_support.hpp"
+#include <cstring>
+
+namespace {
+using namespace zero;
+constexpr uint32_t kCount=64;
+float* floats(ZeBuffer& buffer) { return buffer.data<float>(); }
+void fill(ZeBuffer& buffer, float first, float step) {
+  for (uint32_t i=0;i<kCount;++i) floats(buffer)[i]=first+step*float(i);
+}
+}
+
+int main(int argc, char** argv) {
+  using namespace zero;
+  test_require(argc==2,"usage: ze_batch_test add.bin");
+  auto ctx=test_value(ZeContext::create());
+
+  const auto missing=ZeModule::load(*ctx,"/nonexistent/module.bin");
+  test_require(!missing && missing.error().code==ErrorCode::io,"a missing module file must be an I/O error");
+  auto module=test_value(ZeModule::load(*ctx,argv[1]));
+  const auto unknown=module.kernel("no_such_kernel");
+  test_require(!unknown && unknown.error().code==ErrorCode::invalid_argument,"unknown kernel was found");
+  auto add=test_value(module.kernel("add"));
+  test_require(add.info().name=="add" && add.info().spill_bytes==0,"kernel metadata is wrong or the kernel spills");
+  test_require(add.info().required_subgroup_size==8,"add must be pinned to subgroup size 8");
+
+  auto a=test_value(ZeBuffer::create(*ctx,kCount*4)), b=test_value(ZeBuffer::create(*ctx,kCount*4)),
+       c=test_value(ZeBuffer::create(*ctx,kCount*4)), d=test_value(ZeBuffer::create(*ctx,kCount*4)),
+       e=test_value(ZeBuffer::create(*ctx,kCount*4));
+  fill(a,0.f,1.f); fill(b,10.f,0.f);
+  for (uint32_t i=0;i<kCount;++i) floats(e)[i]=-1.f;
+
+  auto batch=test_value(ZeBatch::create(*ctx,8));
+  const std::array<uint32_t,3> grid{kCount/8,1,1}, group{8,1,1};
+  test_ok(batch.add("c=a+b",add,grid,group,{a,b,c}));
+  test_ok(batch.add("d=c+b",add,grid,group,{c,b,d}));  // reads what the first dispatch wrote
+  const auto few=batch.add("bad",add,grid,group,{a,b});
+  test_require(!few && few.error().code==ErrorCode::invalid_argument,"too few kernel arguments were accepted");
+  const auto early=batch.run();
+  test_require(!early,"run() before prepare() must fail");
+
+  // The third dispatch is gated, so the host decides between submissions whether it runs.
+  auto gate=test_value(ZeGate::create(*ctx));
+  batch.set_gate(&gate);
+  test_ok(batch.add("e=a+b gated",add,grid,group,{a,b,e}));
+  batch.set_gate(nullptr);
+  test_ok(batch.prepare());
+  const auto late=batch.add("late",add,grid,group,{a,b,c});
+  test_require(!late,"add() after prepare() must fail");
+
+  gate.close();
+  test_ok(batch.run(true));
+  for (uint32_t i=0;i<kCount;++i) {
+    test_require(floats(c)[i]==float(i)+10.f,"c=a+b is wrong");
+    test_require(floats(d)[i]==float(i)+20.f,"d=c+b is wrong: the barrier between dispatches did not order them");
+    test_require(floats(e)[i]==-1.f,"a closed gate must skip the gated dispatch");
+  }
+  const auto times=test_value(batch.timings());
+  test_require(times.dispatch_ms.size()==3,"one timing per dispatch");
+  test_require(times.dispatch_ms[0]>=0.0 && times.dispatch_ms[1]>=0.0 && times.total_ms>0.0,"timings are not positive");
+
+  gate.open();
+  fill(a,100.f,2.f);  // a batch can be run again after its inputs change
+  test_ok(batch.run());
+  for (uint32_t i=0;i<kCount;++i) {
+    test_require(floats(c)[i]==100.f+2.f*float(i)+10.f,"re-run did not see new inputs");
+    test_require(floats(e)[i]==100.f+2.f*float(i)+10.f,"an open gate must run the gated dispatch");
+  }
+}

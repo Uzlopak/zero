@@ -1,0 +1,116 @@
+// Level Zero kernels against the Vulkan kernels they replace: the same inputs must give the
+// same bits. Scaffolding for the port; it goes once the Vulkan path does. argv[1] is the
+// directory of assembled Level Zero modules.
+#include "non_moe_gpu.hpp"
+#include "vk_device.hpp"
+#include "ze_batch.hpp"
+#include "test_support.hpp"
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace zero;
+// Graphs are wider than the live token count; padding rows must stay untouched.
+constexpr uint32_t kLive = 3, kWidth = 5;
+struct Step { uint32_t position = 0, count = kLive; float epsilon = 1e-6f, rope_base = 1e7f; };
+
+std::vector<float> noise(size_t count, uint32_t seed, float scale = 1.f) {
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<float> uniform(-scale, scale);
+  std::vector<float> values(count);
+  for (float& value : values) value = uniform(rng);
+  return values;
+}
+
+struct Both {
+  VkDeviceContext& vk;
+  ZeContext& ze;
+  std::string modules;
+  ZeModule module(const char* name) const { return test_value(ZeModule::load(ze, modules + "/" + name + ".bin")); }
+};
+
+struct Pair {  // the same floats in a Vulkan and a Level Zero buffer
+  Buffer vk;
+  ZeBuffer ze;
+  Pair(const Both& both, const std::vector<float>& values)
+      : vk(test_value(kernel_upload(both.vk, std::span<const float>(values)))),
+        ze(test_value(ZeBuffer::create(both.ze, values.size() * 4))) {
+    std::memcpy(ze.mapped(), values.data(), values.size() * 4);
+  }
+};
+
+void same_bits(const Pair& pair, size_t count, const char* what) {
+  test_require(std::memcmp(pair.vk.mapped(), pair.ze.mapped(), count * 4) == 0,
+               std::string(what) + ": Level Zero differs from Vulkan");
+}
+
+// y = SiLU(gate) * up over the live tokens; padding rows stay zero.
+void swiglu(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t n = 384;
+  Pair gate(both, noise(kWidth * n, 14, 4.f)), up(both, noise(kWidth * n, 15)), y(both, std::vector<float>(kWidth * n, 0.f));
+  auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+  test_ok(vulkan.add("swiglu", "qwen35_swiglu", {kWidth, 1, n, 1, 1}, {2, 1, 1},
+                     {{0, gate.vk}, {1, up.vk}, {3, y.vk, true}, {10, vk_step}}));
+  test_ok(vulkan.prepare()); test_ok(vulkan.run());
+
+  auto module = both.module("swiglu");
+  auto kernel = test_value(module.kernel("swiglu"));
+  auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+  test_ok(level_zero.add("swiglu", kernel, {(kWidth * n + 127) / 128, 1, 1}, {128, 1, 1},
+                         {gate.ze, up.ze, y.ze, ze_step, ZeArg::u32(n)}));
+  test_ok(level_zero.prepare()); test_ok(level_zero.run());
+  same_bits(y, kWidth * n, "swiglu");
+  // Not vacuous: live rows were written (and differ from the input), padding rows stayed zero.
+  bool written = true, untouched = true;
+  for (uint32_t i = 0; i < kLive * n; ++i) written = written && y.ze.data<float>()[i] != 0.f;
+  for (uint32_t i = kLive * n; i < kWidth * n; ++i) untouched = untouched && y.ze.data<float>()[i] == 0.f;
+  test_require(written && untouched, "swiglu left live rows empty or wrote into padding rows");
+  test_require(kernel.info().spill_bytes == 0, "swiglu spills");
+}
+
+// Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
+// are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
+void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t m = 40, k = 1024, blocks = k / 32;
+  auto module = both.module("q8_pack");
+  auto kernel = test_value(module.kernel("q8_pack"));
+  test_require(kernel.info().spill_bytes == 0, "q8_pack spills");
+  for (uint32_t flags : {1u, 3u}) {
+    Pair x(both, noise(m * k, 60 + flags, 4.f)), up(both, noise(m * k, 61, 2.f));
+    const std::vector<float> empty(m * (blocks + k / 4), 0.f);
+    Pair packed(both, empty);
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("pack", "qwen35_q8_pack", {m, k, 1, 1, flags}, {(m * blocks + 127) / 128, 1, 1},
+                       {{0, x.vk}, {1, up.vk}, {3, packed.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("pack", kernel, {(m * blocks + 127) / 128, 1, 1}, {128, 1, 1},
+                           {x.ze, up.ze, packed.ze, ze_step, ZeArg::u32(m), ZeArg::u32(k), ZeArg::u32(flags)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    same_bits(packed, empty.size(), flags == 1 ? "q8_pack" : "q8_pack with SwiGLU");
+    // Live rows carry scales and int8 words; rows past the live count are zero.
+    const auto* words = packed.ze.data<uint32_t>();
+    bool scaled = true, empty_rows = true;
+    for (uint32_t block = 0; block < blocks; ++block) {
+      for (uint32_t token = 0; token < m; ++token)
+        (token < kLive ? scaled = scaled && words[block * m + token] != 0 : empty_rows = empty_rows && words[block * m + token] == 0);
+    }
+    test_require(scaled && empty_rows, "pack scales: live rows must be set and padding rows zero");
+  }
+}
+}
+
+int main(int argc, char** argv) {
+  test_require(argc == 2, "usage: ze_parity_test <module directory>");
+  auto vk = test_value(VkDeviceContext::create(false));
+  auto ze = test_value(ZeContext::create());
+  const Both both{vk, *ze, argv[1]};
+  const Step step;
+  const Buffer vk_step = test_value(kernel_upload(vk, std::span<const Step>(&step, 1)));
+  auto ze_step = test_value(ZeBuffer::create(*ze, sizeof step));
+  std::memcpy(ze_step.mapped(), &step, sizeof step);
+  swiglu(both, vk_step, ze_step);
+  q8_pack(both, vk_step, ze_step);
+}

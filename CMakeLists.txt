@@ -1228,3 +1228,47 @@ endif()
 # GCC reports a false null dereference inside simdjson's inlined array access.
 set_source_files_properties(src/serve_test.cpp src/jinja_template_reference_test.cpp
   PROPERTIES COMPILE_OPTIONS -Wno-null-dereference)
+
+# Level Zero backend. Kernels are Xe assembly kept in shaders/ze/<name>/ (an `ocloc disasm`
+# dump whose .text.<name>.asm is hand-commented) and assembled to build/ze/<name>.bin;
+# no SPIR-V and no GPU compiler are involved at run time.
+find_library(ZERO_ZE_LOADER ze_loader REQUIRED)
+find_program(ZERO_OCLOC ocloc REQUIRED)
+set(ZERO_ZE_DEVICE arl-h CACHE STRING "ocloc device name of the Level Zero target (Arc 140T)")
+# Level Zero descriptors are initialised by sType, like the Vulkan ones above.
+set_property(SOURCE src/ze_context.cpp src/ze_buffer.cpp src/ze_module.cpp src/ze_batch.cpp
+  APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
+add_library(zero_ze src/ze_context.cpp src/ze_buffer.cpp src/ze_module.cpp src/ze_batch.cpp)
+target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER})
+add_dependencies(zero_ze no_exceptions_policy)
+function(zero_ze_kernel name)
+  set(source ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ze/${name})
+  set(work ${CMAKE_CURRENT_BINARY_DIR}/ze/${name})
+  set(binary ${CMAKE_CURRENT_BINARY_DIR}/ze/${name}.bin)
+  file(GLOB parts LIST_DIRECTORIES false ${source}/* ${source}/.*)
+  add_custom_command(OUTPUT ${binary}
+    COMMAND ${CMAKE_COMMAND} -E remove_directory ${work}
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${source} ${work}
+    COMMAND ${ZERO_OCLOC} asm -file ${name}.bin -dump ${work} -device ${ZERO_ZE_DEVICE}
+    COMMAND ${CMAKE_COMMAND} -E copy ${work}/${name}.bin ${binary}
+    DEPENDS ${parts} VERBATIM)
+  add_custom_target(ze_kernel_${name} ALL DEPENDS ${binary})
+  add_test(NAME ze_asm_${name} COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_asm.sh
+    ${source} ${ZERO_OCLOC} ${ZERO_ZE_DEVICE} ${CMAKE_BINARY_DIR}/ze_check)
+endfunction()
+zero_ze_kernel(add)
+add_executable(ze_context_test src/ze_context_test.cpp)
+target_link_libraries(ze_context_test PRIVATE zero_ze)
+add_test(NAME ze_context COMMAND ze_context_test)
+add_executable(ze_batch_test src/ze_batch_test.cpp)
+target_link_libraries(ze_batch_test PRIVATE zero_ze)
+add_dependencies(ze_batch_test ze_kernel_add)
+add_test(NAME ze_batch COMMAND ze_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze/add.bin)
+set_tests_properties(ze_context ze_batch PROPERTIES RUN_SERIAL TRUE)
+zero_ze_kernel(swiglu)
+zero_ze_kernel(q8_pack)
+add_executable(ze_parity_test src/ze_parity_test.cpp)
+target_link_libraries(ze_parity_test PRIVATE zero_core zero_ze)
+add_dependencies(ze_parity_test qwen35_kernels ze_kernel_swiglu ze_kernel_q8_pack)
+add_test(NAME ze_parity COMMAND ze_parity_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(ze_parity PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)

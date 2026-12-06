@@ -1,0 +1,147 @@
+#include "ze_batch.hpp"
+#include <algorithm>
+#include <cstring>
+#include <limits>
+#include <utility>
+
+namespace zero {
+struct ZeBatch::State {
+  ZeContext* ctx{};
+  uint32_t capacity{};
+  ze_event_pool_handle_t pool{};
+  ze_command_list_handle_t list{};
+  ze_command_queue_handle_t queue{};
+  std::vector<ze_event_handle_t> events;
+  ~State() {
+    for (auto event : events) zeEventDestroy(event);
+    if (queue) zeCommandQueueDestroy(queue);
+    if (list) zeCommandListDestroy(list);
+    if (pool) zeEventPoolDestroy(pool);
+  }
+};
+
+Result<ZeGate> ZeGate::create(ZeContext& ctx) {
+  ZeGate gate;
+  ZERO_ASSIGN(args,ZeBuffer::create(ctx,size_t(kSlots)*kStrideBytes));
+  ZERO_ASSIGN(grids,ZeBuffer::create(ctx,size_t(kSlots)*kStrideBytes));
+  gate.args=std::move(args);
+  gate.grids=std::move(grids);
+  return gate;
+}
+void ZeGate::open() const { std::memcpy(args.mapped(),grids.mapped(),args.size()); }
+void ZeGate::close() const { std::memset(args.mapped(),0,args.size()); }
+
+Result<ZeBatch> ZeBatch::create(ZeContext& ctx, uint32_t capacity) {
+  if (!capacity) return failure("batch capacity is zero");
+  ZeBatch batch;
+  batch.state_=std::make_unique<State>();
+  State& state=*batch.state_;
+  state.ctx=&ctx;
+  state.capacity=capacity;
+  ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
+  pool.flags=ZE_EVENT_POOL_FLAG_HOST_VISIBLE|ZE_EVENT_POOL_FLAG_KERNEL_TIMESTAMP;
+  pool.count=capacity;
+  ze_device_handle_t device=ctx.device();
+  ZERO_CHECK(ze_check(zeEventPoolCreate(ctx.context(),&pool,1,&device,&state.pool),"zeEventPoolCreate"));
+  ze_command_list_desc_t list{ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC};
+  list.commandQueueGroupOrdinal=ctx.compute_ordinal();
+  ZERO_CHECK(ze_check(zeCommandListCreate(ctx.context(),device,&list,&state.list),"zeCommandListCreate"));
+  ze_command_queue_desc_t queue{ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC};
+  queue.ordinal=ctx.compute_ordinal();
+  queue.mode=ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS;
+  ZERO_CHECK(ze_check(zeCommandQueueCreate(ctx.context(),device,&queue,&state.queue),"zeCommandQueueCreate"));
+  return batch;
+}
+
+ZeBatch::~ZeBatch() = default;
+ZeBatch::ZeBatch(ZeBatch&&) noexcept = default;
+ZeBatch& ZeBatch::operator=(ZeBatch&&) noexcept = default;
+
+Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_t,3> grid,
+                    std::array<uint32_t,3> group, std::initializer_list<ZeArg> arguments) {
+  if (prepared_) return failure("batch is already prepared");
+  State& state=*state_;
+  if (names_.size()>=state.capacity) return failure("batch capacity exceeded");
+  if (arguments.size()!=kernel.info().argument_count)
+    return failure(name+": kernel "+kernel.info().name+" takes "+std::to_string(kernel.info().argument_count)+
+                   " arguments, got "+std::to_string(arguments.size()));
+  if (gate_ && gate_->used>=ZeGate::kSlots) return failure("gate has no free slot");
+  ZERO_CHECK(ze_check(zeKernelSetGroupSize(kernel.handle(),group[0],group[1],group[2]),"zeKernelSetGroupSize"));
+  uint32_t index=0;
+  for (const ZeArg& argument : arguments) {
+    if (argument.buffer()) {
+      const void* pointer=argument.buffer()->mapped();
+      ZERO_CHECK(ze_check(zeKernelSetArgumentValue(kernel.handle(),index,sizeof pointer,&pointer),"zeKernelSetArgumentValue"));
+    } else {
+      const uint32_t word=argument.word();
+      ZERO_CHECK(ze_check(zeKernelSetArgumentValue(kernel.handle(),index,sizeof word,&word),"zeKernelSetArgumentValue"));
+    }
+    ++index;
+  }
+  ze_event_handle_t event{};
+  ze_event_desc_t description{ZE_STRUCTURE_TYPE_EVENT_DESC};
+  description.index=uint32_t(names_.size());
+  description.signal=ZE_EVENT_SCOPE_FLAG_HOST;
+  ZERO_CHECK(ze_check(zeEventCreate(state.pool,&description,&event),"zeEventCreate"));
+  state.events.push_back(event);
+  if (gate_) {
+    const size_t offset=size_t(gate_->used++)*ZeGate::kStrideBytes;
+    std::memcpy(static_cast<char*>(gate_->grids.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
+    std::memcpy(static_cast<char*>(gate_->args.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
+    const auto* count=reinterpret_cast<const ze_group_count_t*>(static_cast<const char*>(gate_->args.mapped())+offset);
+    ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernelIndirect(state.list,kernel.handle(),count,event,0,nullptr),
+                        "zeCommandListAppendLaunchKernelIndirect"));
+  } else {
+    const ze_group_count_t count{grid[0],grid[1],grid[2]};
+    ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernel(state.list,kernel.handle(),&count,event,0,nullptr),
+                        "zeCommandListAppendLaunchKernel"));
+  }
+  ZERO_CHECK(ze_check(zeCommandListAppendBarrier(state.list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
+  names_.push_back(std::move(name));
+  return {};
+}
+
+Status ZeBatch::prepare() {
+  if (prepared_) return failure("batch is already prepared");
+  if (names_.empty()) return failure("batch has no dispatches");
+  ZERO_CHECK(ze_check(zeCommandListClose(state_->list),"zeCommandListClose"));
+  prepared_=true;
+  return {};
+}
+
+Status ZeBatch::run(bool profile) {
+  if (!prepared_) return failure("batch is not prepared");
+  State& state=*state_;
+  for (auto event : state.events) ZERO_CHECK(ze_check(zeEventHostReset(event),"zeEventHostReset"));
+  ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(state.queue,1,&state.list,nullptr),"zeCommandQueueExecuteCommandLists"));
+  ZERO_CHECK(ze_check(zeCommandQueueSynchronize(state.queue,std::numeric_limits<uint64_t>::max()),"zeCommandQueueSynchronize"));
+  profiled_=profile;
+  return {};
+}
+
+Result<ZeBatch::Times> ZeBatch::timings() const {
+  if (!profiled_) return failure("the last run was not profiled");
+  const ZeContext& ctx=*state_->ctx;
+  const uint32_t bits=ctx.timestamp_valid_bits();
+  const uint64_t mask=bits>=64 ? ~uint64_t(0) : (uint64_t(1)<<bits)-1;
+  const double to_ms=ctx.timer_resolution_ns()*1e-6;
+  Times times;
+  uint64_t first=std::numeric_limits<uint64_t>::max(), last=0;
+  std::vector<std::pair<uint64_t,uint64_t>> spans;
+  for (auto event : state_->events) {
+    ze_kernel_timestamp_result_t stamp{};
+    ZERO_CHECK(ze_check(zeEventQueryKernelTimestamp(event,&stamp),"zeEventQueryKernelTimestamp"));
+    spans.emplace_back(stamp.global.kernelStart&mask,stamp.global.kernelEnd&mask);
+  }
+  for (const auto& [start,end] : spans) {
+    if (end>start) { first=std::min(first,start); last=std::max(last,end); }
+  }
+  for (const auto& [start,end] : spans) {
+    const bool ran=end>start;  // a skipped dispatch reports an empty span
+    times.dispatch_ms.push_back(ran ? double((end-start)&mask)*to_ms : 0.0);
+    times.dispatch_start_ms.push_back(ran ? double((start-first)&mask)*to_ms : 0.0);
+  }
+  times.total_ms=last>first ? double((last-first)&mask)*to_ms : 0.0;
+  return times;
+}
+}
