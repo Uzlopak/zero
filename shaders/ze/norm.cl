@@ -1,3 +1,5 @@
+// ze-options:
+// Stateful addressing: every buffer this kernel touches is under 4 GB, and 32-bit surface offsets make its loads cheaper.
 // RMSNorm (port of shaders/qwen35_norm.comp): one 128-work-item group per token.
 // flags bit 0: h += delta first (written back); bit 2: every group reads the last live row.
 // y = h * rsqrt(sum(h^2) / width + epsilon) * w. The sum is reduced as Vulkan does at logical
