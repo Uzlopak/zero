@@ -1293,3 +1293,7 @@ add_executable(qwen35_ze_check src/qwen35_ze_check_main.cpp src/qwen35_ze.cpp sr
 target_sources(qwen35_ze_check PRIVATE src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp src/qwen35_gpu_screen_record.cpp src/qwen35_gpu_gate_record.cpp)
 target_link_libraries(qwen35_ze_check PRIVATE zero_core zero_ze qwen35_reference)
 add_dependencies(qwen35_ze_check qwen35_kernels shaders attention_xmx_shaders ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_norm ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn1 ze_kernel_attn4 ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy)
+zero_ze_kernel(read_bw)
+add_executable(ze_bandwidth src/ze_bandwidth.cpp)
+target_link_libraries(ze_bandwidth PRIVATE zero_core zero_ze)
+add_dependencies(ze_bandwidth ze_kernel_read_bw)
