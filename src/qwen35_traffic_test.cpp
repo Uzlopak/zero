@@ -40,6 +40,10 @@ int main() {
   attend.grid={2,64,3};
   expect(attend,((21+22+23+24+25)*2*256*2+5*4*256*3)*4,5*4*3*258*4,five);
   test_require(!test_value(modeled_tensor_traffic(attend,{5,{}})),"attention traffic needs the context position");
+  // Two tokens per workgroup read each key once for both: pairs (21,22), (23,24), (25).
+  auto pair=kernel("qwen35_attn",{64,256,4,2,2});
+  pair.grid={3,64,1};
+  expect(pair,((22+24+25)*2*256*2+5*4*256*1)*4,5*4*1*258*4,five);
   expect(kernel("qwen35_attn_merge",{64,256,4,2,3}),5*4*(3*258+256)*4,5*4*256*4,five);
   // Pack: live rows twice; every row of scales and int8 written.
   expect(kernel("qwen35_q8_pack",{64,96,1,1,1}),5*96*2*4,64*3*4+64*96,five);

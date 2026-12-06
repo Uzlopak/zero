@@ -1,10 +1,12 @@
 #version 460
 // Causal grouped-query attention over one segment of the keys. A workgroup owns
-// one KV head, one token and the N/EXTRA query heads that share that KV head, so
-// every key and value is loaded once for all of them. WIDTH=256, EXTRA KV heads,
-// at most four query heads per KV head. Tokens are dispatch x, so groups that run
-// together read the same keys; y is the KV head. gl_WorkGroupID.z picks a contiguous run
-// of 64-key chunks; qwen35_attn_merge joins the runs and applies the gate.
+// one KV head, TOKENS consecutive tokens (FLAGS) and the N/EXTRA query heads that
+// share that KV head, so every key and value is loaded once for all of them.
+// WIDTH=256, EXTRA KV heads, at most four query heads per KV head. Token groups are
+// dispatch x, so groups that run together read the same keys; y is the KV head.
+// gl_WorkGroupID.z picks a contiguous run of 64-key chunks; qwen35_attn_merge joins
+// the runs and applies the gate. With TOKENS=2 there is a single run (z = 1): each
+// token keeps its own key count, peak and sums, so results equal TOKENS=1 bit for bit.
 #include "qwen35_common.glsl"
 #extension GL_EXT_control_flow_attributes : require
 layout(std430, binding = 0) readonly buffer Query { vec4 q4[]; };
@@ -13,28 +15,35 @@ layout(std430, binding = 3) writeonly buffer Partials { float partials[]; };
 layout(std430, binding = 6) readonly buffer KeyCache { vec4 keys[]; };
 layout(std430, binding = 7) readonly buffer ValueCache { vec2 values[]; };
 const uint LANES = 8u, CHUNK = 64u, HEADS = 4u, QUADS = 64u, PARTS = QUADS / LANES, PAIRS = 128u;
-shared vec4 query[HEADS * QUADS];
-shared float coeff[CHUNK][HEADS];
-shared float peak[HEADS], total[HEADS], keep[HEADS];
+const uint TOKENS = FLAGS, SLOTS = 2u * HEADS;  // a slot is one (token, head)
+shared vec4 query[SLOTS * QUADS];
+shared float coeff[CHUNK][SLOTS];
+shared float peak[SLOTS], total[SLOTS], keep[SLOTS];
 
 void main() {
-    const uint token = gl_WorkGroupID.x, kv = gl_WorkGroupID.y, segment = gl_WorkGroupID.z;
-    if (token >= tokens) return;
+    const uint first_token = gl_WorkGroupID.x * TOKENS, kv = gl_WorkGroupID.y, segment = gl_WorkGroupID.z;
+    if (first_token >= tokens) return;
     const uint tid = gl_LocalInvocationIndex, lane = gl_SubgroupInvocationID;
-    const uint group = N / EXTRA, first_head = token * N + kv * group;
-    const uint count = position + token + 1u, chunks = (count + CHUNK - 1u) / CHUNK;
+    const uint group = N / EXTRA;
+    // Keys each token sees; a token past the live rows sees none.
+    const uint count0 = first_token < tokens ? position + first_token + 1u : 0u;
+    const uint count1 = TOKENS > 1u && first_token + 1u < tokens ? count0 + 1u : 0u;
+    const uint count = max(count0, count1), chunks = (count + CHUNK - 1u) / CHUNK;
     const uint per = (chunks + gl_NumWorkGroups.z - 1u) / gl_NumWorkGroups.z;
     const uint begin = segment * per, end = min(chunks, begin + per);
     const float negative_inf = uintBitsToFloat(0xff800000u);
-    [[dont_unroll]] for (uint i = tid; i < HEADS * QUADS; i += gl_WorkGroupSize.x)
-        query[i] = i / QUADS < group ? q4[(first_head + i / QUADS) * QUADS + i % QUADS] : vec4(0.0);
-    if (tid < HEADS) {
+    [[dont_unroll]] for (uint i = tid; i < SLOTS * QUADS; i += gl_WorkGroupSize.x) {
+        const uint slot = i / QUADS, t = slot / HEADS, h = slot % HEADS;
+        query[i] = t < TOKENS && (t == 0u ? count0 : count1) != 0u && h < group
+            ? q4[((first_token + t) * N + kv * group + h) * QUADS + i % QUADS] : vec4(0.0);
+    }
+    if (tid < SLOTS) {
         peak[tid] = negative_inf;
         total[tid] = 0.0;
         keep[tid] = 1.0;
     }
-    vec2 acc[HEADS];
-    [[unroll]] for (uint h = 0u; h < HEADS; ++h) acc[h] = vec2(0.0);
+    vec2 acc[SLOTS];
+    [[unroll]] for (uint s = 0u; s < SLOTS; ++s) acc[s] = vec2(0.0);
     barrier();
     [[dont_unroll]] for (uint chunk = begin; chunk < end; ++chunk) {
         const uint from = chunk * CHUNK, here = min(CHUNK, count - from);
@@ -42,59 +51,78 @@ void main() {
         // so one load covers 32 adjacent floats. Subgroups take distinct keys.
         [[dont_unroll]] for (uint i = gl_SubgroupID; i < here; i += gl_NumSubgroups) {
             const uint base = ((from + i) * EXTRA + kv) * QUADS + lane;
-            vec4 score = vec4(0.0);
-            [[dont_unroll]] for (uint part = 0u; part < PARTS; ++part) {
-                const vec4 key = keys[base + part * LANES];
-                [[unroll]] for (uint h = 0u; h < HEADS; ++h)
-                    score[h] += dot(key, query[h * QUADS + part * LANES + lane]);
+            vec4 score[2] = vec4[2](vec4(0.0), vec4(0.0));
+            // One pass per token keeps four query vectors live beside the accumulators;
+            // the second pass re-reads the key from cache.
+            [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
+                [[dont_unroll]] for (uint part = 0u; part < PARTS; ++part) {
+                    const vec4 key = keys[base + part * LANES];
+                    [[unroll]] for (uint h = 0u; h < HEADS; ++h)
+                        score[t][h] += dot(key, query[(t * HEADS + h) * QUADS + part * LANES + lane]);
+                }
             }
-            score = subgroupAdd(score) * inversesqrt(float(WIDTH));
-            if (lane == 0u) {
-                [[unroll]] for (uint h = 0u; h < HEADS; ++h) coeff[i][h] = score[h];
-            }
-        }
-        barrier();
-        // One subgroup per head: rescale to the running peak (online softmax).
-        const uint head = gl_SubgroupID;
-        if (head < group) {
-            float local_peak = negative_inf;
-            for (uint i = lane; i < here; i += LANES) local_peak = max(local_peak, coeff[i][head]);
-            const float next = max(peak[head], subgroupMax(local_peak));
-            float sum = 0.0;
-            for (uint i = lane; i < here; i += LANES) {
-                const float weight = exp(coeff[i][head] - next);
-                coeff[i][head] = weight;
-                sum += weight;
-            }
-            sum = subgroupAdd(sum);
-            if (lane == 0u) {
-                const float decay = exp(peak[head] - next);
-                keep[head] = decay;
-                total[head] = total[head] * decay + sum;
-                peak[head] = next;
+            [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
+                const vec4 sum = subgroupAdd(score[t]) * inversesqrt(float(WIDTH));
+                if (lane == 0u) {
+                    [[unroll]] for (uint h = 0u; h < HEADS; ++h) coeff[i][t * HEADS + h] = sum[h];
+                }
             }
         }
         barrier();
-        // Invocation T owns channels 2T and 2T+1 for every head; the pairs are
+        // One subgroup per slot: rescale to the running peak (online softmax). A token
+        // whose keys end before this chunk keeps its peak and gets zero weights.
+        const uint slot = gl_SubgroupID;
+        if (slot < SLOTS && slot % HEADS < group && slot / HEADS < TOKENS) {
+            const uint seen = slot < HEADS ? count0 : count1;
+            const uint mine = seen > from ? min(CHUNK, seen - from) : 0u;
+            if (mine > 0u) {
+                float local_peak = negative_inf;
+                [[dont_unroll]] for (uint i = lane; i < mine; i += LANES) local_peak = max(local_peak, coeff[i][slot]);
+                const float next = max(peak[slot], subgroupMax(local_peak));
+                float sum = 0.0;
+                [[dont_unroll]] for (uint i = lane; i < mine; i += LANES) {
+                    const float weight = exp(coeff[i][slot] - next);
+                    coeff[i][slot] = weight;
+                    sum += weight;
+                }
+                sum = subgroupAdd(sum);
+                if (lane == 0u) {
+                    const float decay = exp(peak[slot] - next);
+                    keep[slot] = decay;
+                    total[slot] = total[slot] * decay + sum;
+                    peak[slot] = next;
+                }
+            } else if (lane == 0u) {
+                keep[slot] = 1.0;
+            }
+            [[dont_unroll]] for (uint i = mine + lane; i < here; i += LANES) coeff[i][slot] = 0.0;
+        }
+        barrier();
+        // Invocation T owns channels 2T and 2T+1 for every slot; the pairs are
         // adjacent across lanes. Weights are uniform across a subgroup.
-        [[unroll]] for (uint h = 0u; h < HEADS; ++h) acc[h] *= keep[h];
+        [[unroll]] for (uint s = 0u; s < TOKENS * HEADS; ++s) acc[s] *= keep[s];
         const uint base = (from * EXTRA + kv) * PAIRS + tid;
         [[dont_unroll]] for (uint i = 0u; i < here; ++i) {
             const vec2 value = values[base + i * EXTRA * PAIRS];
-            [[unroll]] for (uint h = 0u; h < HEADS; ++h) acc[h] = fma(vec2(coeff[i][h]), value, acc[h]);
+            [[unroll]] for (uint s = 0u; s < TOKENS * HEADS; ++s) acc[s] = fma(vec2(coeff[i][s]), value, acc[s]);
         }
         // Every weight is consumed before the next chunk reuses the SLM.
         barrier();
     }
     const uint stride = WIDTH + 2u;
-    [[dont_unroll]] for (uint h = 0u; h < group; ++h) {
-        const uint base = ((first_head + h) * gl_NumWorkGroups.z + segment) * stride;
-        partials[base + 2u * tid] = acc[h].x;
-        partials[base + 2u * tid + 1u] = acc[h].y;
-    }
-    if (tid < group) {
-        const uint base = ((first_head + tid) * gl_NumWorkGroups.z + segment) * stride;
-        partials[base + WIDTH] = peak[tid];
-        partials[base + WIDTH + 1u] = total[tid];
+    [[unroll]] for (uint t = 0u; t < TOKENS; ++t) {
+        if ((t == 0u ? count0 : count1) == 0u) continue;
+        const uint first_head = (first_token + t) * N + kv * group;
+        [[unroll]] for (uint h = 0u; h < HEADS; ++h) {
+            if (h >= group) continue;
+            const uint base = ((first_head + h) * gl_NumWorkGroups.z + segment) * stride;
+            partials[base + 2u * tid] = acc[t * HEADS + h].x;
+            partials[base + 2u * tid + 1u] = acc[t * HEADS + h].y;
+        }
+        if (tid < group) {
+            const uint base = ((first_head + tid) * gl_NumWorkGroups.z + segment) * stride;
+            partials[base + WIDTH] = peak[t * HEADS + tid];
+            partials[base + WIDTH + 1u] = total[t * HEADS + tid];
+        }
     }
 }

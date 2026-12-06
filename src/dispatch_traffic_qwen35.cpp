@@ -41,7 +41,10 @@ Result<std::optional<ModeledTraffic>> qwen35(const RecordedDispatch& d,TrafficCo
   } else if (d.shader=="qwen35_attn") {
     if (!context.context_begin) return std::optional<ModeledTraffic>{};
     const uint64_t heads=n, kv=extra, segments=d.grid[2];
-    const uint64_t visible=a*uint64_t(*context.context_begin)+a*(a+1)/2;
+    // With FLAGS tokens per workgroup the keys are read once per group, for its last token.
+    const uint64_t group=std::max<uint64_t>(flags,1), begin=*context.context_begin;
+    uint64_t visible=0;
+    for (uint64_t first=0;first<a;first+=group) visible+=begin+std::min(first+group,a);
     read=visible*kv*w*2+a*heads*w*segments; written=a*heads*segments*(w+2);
     ZERO_CHECK(model.require(0,{a,heads,w,4})); ZERO_CHECK(model.require(3,{a,heads,segments,w+2,4}));
   } else if (d.shader=="qwen35_attn_merge") {

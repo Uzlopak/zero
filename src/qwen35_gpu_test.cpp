@@ -224,6 +224,17 @@ void attention(VkDeviceContext& ctx, uint32_t heads, uint32_t first, uint32_t se
     for (uint32_t i=0;i<heads*d;++i) out[i]/=1.f+std::exp(-qg[(t*heads+i/d)*2*d+d+i%d]);
   }
   close(y,want,"gated attention",1e-3f);  // padding rows stay zero
+  if (segments==1) {
+    // Two tokens per workgroup share each key and value read, with the same arithmetic.
+    Buffer parts2=zeros(ctx,size_t(kWidth)*heads*(d+2)),y2=zeros(ctx,kWidth*heads*d);
+    auto pairs=test_value(KernelBatch::create(ctx,2));
+    test_value(pairs.add("attention pairs","qwen35_attn",{kWidth,d,heads,kv,2},{(kWidth+1)/2,kv,1},
+        {{0,q},{3,parts2,true},{6,gkeys},{7,gvalues},{10,step}}));
+    test_value(pairs.add("merge pairs","qwen35_attn_merge",{kWidth,d,heads,kv,1},{heads,kWidth,1},
+        {{0,parts2},{1,gqg},{3,y2,true},{10,step}}));
+    run(pairs);
+    test_require(std::memcmp(y.data<float>(),y2.data<float>(),y.size())==0,"paired attention differs from one token per group");
+  }
 }
 
 // The draft step's glue: join, store, carry and the accept decision.
@@ -576,7 +587,7 @@ int main() {
   const Step first{};
   Buffer step=test_value(kernel_upload(context,std::span<const Step>(&first,1)));
   norm(context,step); last_row(context,step); recurrent(context,step); feed_forward(context,step);
-  attention(context,4,13,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
+  attention(context,4,13,1); attention(context,4,62,1); attention(context,4,63,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
   draft_glue(context); int8_dense(context); bf16_dense(context);
   draft_screen(context,step);
   host_gate(context);
