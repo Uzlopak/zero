@@ -1,11 +1,13 @@
 #pragma once
 #include "gguf.hpp"
 #include "qwen35_config.hpp"
+#include "model_sampler.hpp"
 #include "ze_batch.hpp"
 #include <deque>
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -18,12 +20,16 @@ class Qwen35Ze {
   // `kernels` is the directory holding the assembled <name>.bin files (build/ze).
   [[nodiscard]] static Result<std::unique_ptr<Qwen35Ze>> create(const GgufFile&, uint32_t max_positions,
                                                                 const std::string& kernels, uint32_t prefill_width=256);
-  // Logits borrow mapped output until the next call; only the last chunk's logits are computed.
-  [[nodiscard]] Result<std::span<const float>> prefill(std::span<const uint32_t> tokens);
-  [[nodiscard]] Result<std::span<const float>> forward(uint32_t token);
-  // The token the GPU selected (greedy) after the last prefill() or forward().
+  // Advances over the tokens; the selected token and the logits of the last one are then available.
+  [[nodiscard]] Status prefill(std::span<const uint32_t> tokens);
+  [[nodiscard]] Status forward(uint32_t token);
+  // Copies the last step's logits to the host; the span is valid until the next call.
+  [[nodiscard]] Result<std::span<const float>> logits();
+  // The token the GPU selected (greedy or sampled) after the last prefill() or forward().
   [[nodiscard]] Result<int32_t> selected() const;
   uint32_t position() const { return position_; }
+  // Temperature 0 is greedy (the default); applies from the next call. Draws are seeded and reproducible.
+  [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
   const Qwen35Config& config() const { return c_; }
   // Forgets the sequence; weights and graphs are kept.
   void reset();
@@ -38,12 +44,15 @@ class Qwen35Ze {
   struct Graph {
     uint32_t width=0;
     std::optional<ZeBatch> batch;
-    const ZeBuffer *step=nullptr, *stream=nullptr, *logits=nullptr, *ids=nullptr, *partials=nullptr, *result=nullptr;
+    // `state` holds the greedy token (word 0) and the sampler state; `token` the sampled one; `params` the draw.
+    const ZeBuffer *step=nullptr, *stream=nullptr, *logits=nullptr, *ids=nullptr, *partials=nullptr, *state=nullptr,
+        *params=nullptr, *token=nullptr, *sample_partials=nullptr;
     std::unordered_map<uint32_t,const ZeBuffer*> packs;  // int8 activation packs by input width
     std::optional<ZeGate> head_gate;                      // prompt chunks run the head after the last one
+    std::optional<ZeGate> sample_gate;                    // the sampler runs only at temperature above zero
   };
   struct Kernels {
-    ZeKernel swiglu, q8_pack, norm, conv, gdn, gdn_out, attn_prep, attn1, attn4, attn_merge, q8_xmx, dense, embedding, greedy;
+    ZeKernel swiglu, q8_pack, norm, conv, gdn, gdn_out, attn_prep, attn1, attn4, attn_merge, q8_xmx, dense, embedding, greedy, sample;
   };
   Qwen35Ze(const GgufFile&, Qwen35Config, uint32_t positions, std::string kernels);
   [[nodiscard]] Status initialize(uint32_t prefill_width);
@@ -63,7 +72,7 @@ class Qwen35Ze {
   [[nodiscard]] Status record_attention(Graph&, const std::string& prefix, const ZeBuffer& x, const ZeBuffer& mixed);
   [[nodiscard]] Status record_feed_forward(Graph&, const std::string& prefix, const ZeBuffer& x, const ZeBuffer& mixed);
   [[nodiscard]] Status record_head(Graph&, const ZeBuffer* delta);
-  [[nodiscard]] Result<std::span<const float>> advance(Graph&, std::span<const uint32_t> tokens, bool last);
+  [[nodiscard]] Status advance(Graph&, std::span<const uint32_t> tokens, bool last);
 
   const GgufFile& file_;
   const Qwen35Config c_;
@@ -78,7 +87,11 @@ class Qwen35Ze {
   std::unordered_map<std::string,Matrix> matrices_;
   Graph decode_, prompt_;
   uint32_t position_=0;
+  double temperature_=0, top_p_=1;
+  std::mt19937_64 rng_;
   const Graph* ran_=nullptr;  // the graph of the last submission
+  const ZeBuffer* staging_=nullptr;  // host copy of the logits for logits()
+  bool sampled_=false;               // the last step drew its token (selected() reads `token`)
   bool failed_=false, profiling_=false;
   std::unordered_map<std::string,double> profile_;
 };

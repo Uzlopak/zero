@@ -69,6 +69,12 @@ zero::Status run(int argc, char** argv) {
   zero::Qwen35Options options; options.select=true;
   ZERO_ASSIGN(vulkan,zero::Qwen35Gpu::create(file,positions,options));
   ZERO_ASSIGN(level_zero,zero::Qwen35Ze::create(file,positions,argv[2]));
+  if (const char* temperature=std::getenv("ZERO_ZE_TEMP")) {
+    // Both runners draw from the same seeded generator: sampled tokens must match too.
+    const double t=std::atof(temperature), p=std::getenv("ZERO_ZE_TOP_P")?std::atof(std::getenv("ZERO_ZE_TOP_P")):1.0;
+    ZERO_CHECK(vulkan->set_sampling(t,p,1234));
+    ZERO_CHECK(level_zero->set_sampling(t,p,1234));
+  }
   uint32_t bad=0;
   // A first run pays for page faults on fresh buffers and cold caches in both runners; time the second.
   if (!std::getenv("ZERO_ZE_COLD")) {
@@ -88,11 +94,12 @@ zero::Status run(int argc, char** argv) {
   }
   begin=Clock::now();
   level_zero->enable_profile(std::getenv("ZERO_ZE_PROFILE")!=nullptr);
-  ZERO_ASSIGN(ze_logits,level_zero->prefill(tokens));
+  ZERO_CHECK(level_zero->prefill(tokens));
   level_zero->enable_profile(false);
   if (std::getenv("ZERO_ZE_PROFILE")) { report("Level Zero prefill",level_zero->profile()); level_zero->clear_profile(); }
   const double ze_prefill=ms(begin);
   std::cout<<"prefill "<<tokens.size()<<" tokens: Vulkan "<<vk_prefill<<" ms, Level Zero "<<ze_prefill<<" ms\n";
+  ZERO_ASSIGN(ze_logits,level_zero->logits());
   ZERO_CHECK(compare("prefill",vk_logits,ze_logits,bad));
   ZERO_ASSIGN(first,vulkan->selected());
   ZERO_ASSIGN(ze_first,level_zero->selected());
@@ -105,7 +112,8 @@ zero::Status run(int argc, char** argv) {
     ZERO_ASSIGN(a,vulkan->forward(uint32_t(token)));
     vk_total+=ms(begin);
     begin=Clock::now();
-    ZERO_ASSIGN(b,level_zero->forward(uint32_t(token)));
+    ZERO_CHECK(level_zero->forward(uint32_t(token)));
+    ZERO_ASSIGN(b,level_zero->logits());
     ze_total+=ms(begin);
     uint32_t before=bad;
     ZERO_CHECK(compare("decode",a,b,bad));

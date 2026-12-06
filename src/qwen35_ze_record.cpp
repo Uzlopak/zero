@@ -1,6 +1,7 @@
 // The per-width dispatch graph of the Level Zero runner. Layer order follows the Vulkan graph and the CPU reference.
 #include "qwen35_ze.hpp"
 #include "qwen35_step.hpp"
+#include "specialization_ids.hpp"
 
 #include <algorithm>
 
@@ -129,18 +130,31 @@ Status Qwen35Ze::record_feed_forward(Graph& g, const std::string& p, const ZeBuf
 Status Qwen35Ze::record_head(Graph& g, const ZeBuffer* delta) {
   ZERO_ASSIGN(head,matrix(c_.output_weight,c_.hidden,c_.vocab));
   ZERO_ASSIGN(x,zeros(size_t(g.width)*c_.hidden));
-  ZERO_ASSIGN(logits,host(c_.vocab)); g.logits=logits;
-  const uint32_t tiles=(c_.vocab+1023)/1024;
+  ZERO_ASSIGN(logits,zeros(c_.vocab)); g.logits=logits;
+  const uint32_t tiles=(c_.vocab+1023)/1024, chunks=(c_.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK;
   ZERO_ASSIGN(partials,zeros(size_t(tiles)*2)); g.partials=partials;
-  ZERO_ASSIGN(result,host(1)); g.result=result;
+  ZERO_ASSIGN(state,host(16)); g.state=state;
+  ZERO_ASSIGN(params,host(sizeof(SampleParams)/4)); g.params=params;
+  ZERO_ASSIGN(token,host(1)); g.token=token;
+  ZERO_ASSIGN(sample_partials,zeros(size_t(chunks)*INKLING_SAMPLE_BINS)); g.sample_partials=sample_partials;
   if (g.width>1) { ZERO_ASSIGN(gate,ZeGate::create(*ctx_)); g.head_gate.emplace(std::move(gate)); g.batch->set_gate(&*g.head_gate); }
   ZERO_CHECK(record_norm(g,"output_norm.weight",delta,*x,true));
   ZERO_CHECK(g.batch->add("lm_head",k_.dense,{(head.n+7)/8,1,1},{128,1,1},
       {*x,*head.payload,*head.scales,*logits,ZeArg::u32(head.k),ZeArg::u32(head.n)}));
   ZERO_CHECK(g.batch->add("argmax partials",k_.greedy,{tiles,1,1},{128,1,1},
-      {*logits,*partials,*result,ZeArg::u32(c_.vocab),ZeArg::u32(0),ZeArg::u32(tiles)}));
+      {*logits,*partials,*state,ZeArg::u32(c_.vocab),ZeArg::u32(0),ZeArg::u32(tiles)}));
   ZERO_CHECK(g.batch->add("argmax merge",k_.greedy,{1,1,1},{128,1,1},
-      {*logits,*partials,*result,ZeArg::u32(c_.vocab),ZeArg::u32(1),ZeArg::u32(tiles)}));
+      {*logits,*partials,*state,ZeArg::u32(c_.vocab),ZeArg::u32(1),ZeArg::u32(tiles)}));
+  // Temperature and top-p sampling over the same logits, skipped while the temperature is zero.
+  ZERO_ASSIGN(sample_gate,ZeGate::create(*ctx_)); g.sample_gate.emplace(std::move(sample_gate));
+  g.batch->set_gate(&*g.sample_gate);
+  const auto pass=[&](uint32_t mode,uint32_t groups)->Status {
+    return g.batch->add("sample",k_.sample,{groups,1,1},{128,1,1},
+        {*logits,*state,*sample_partials,*params,*token,ZeArg::u32(c_.vocab),ZeArg::u32(mode)});
+  };
+  ZERO_CHECK(pass(0,1));
+  for (int narrowing=0;narrowing<6;++narrowing) { ZERO_CHECK(pass(1,chunks)); ZERO_CHECK(pass(2,1)); }
+  ZERO_CHECK(pass(3,chunks)); ZERO_CHECK(pass(4,1)); ZERO_CHECK(pass(5,1));
   g.batch->set_gate(nullptr);
   return {};
 }

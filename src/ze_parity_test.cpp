@@ -1,10 +1,7 @@
 // Level Zero kernels against the Vulkan kernels they replace: the same inputs must give the
 // same bits. Scaffolding for the port; it goes once the Vulkan path does. argv[1] is the
 // directory of assembled Level Zero modules.
-#include "non_moe_gpu.hpp"
-#include "vk_device.hpp"
-#include "ze_batch.hpp"
-#include "test_support.hpp"
+#include "ze_parity.hpp"
 #include <bit>
 #include <limits>
 #include <cstring>
@@ -14,39 +11,7 @@
 
 namespace {
 using namespace zero;
-// Graphs are wider than the live token count; padding rows must stay untouched.
-constexpr uint32_t kLive = 3, kWidth = 5;
-struct Step { uint32_t position = 0, count = kLive; float epsilon = 1e-6f, rope_base = 1e7f; };
-
-std::vector<float> noise(size_t count, uint32_t seed, float scale = 1.f) {
-  std::mt19937 rng(seed);
-  std::uniform_real_distribution<float> uniform(-scale, scale);
-  std::vector<float> values(count);
-  for (float& value : values) value = uniform(rng);
-  return values;
-}
-
-struct Both {
-  VkDeviceContext& vk;
-  ZeContext& ze;
-  std::string modules;
-  ZeModule module(const char* name) const { return test_value(ZeModule::load(ze, modules + "/" + name + ".bin")); }
-};
-
-struct Pair {  // the same floats in a Vulkan and a Level Zero buffer
-  Buffer vk;
-  ZeBuffer ze;
-  Pair(const Both& both, const std::vector<float>& values)
-      : vk(test_value(kernel_upload(both.vk, std::span<const float>(values)))),
-        ze(test_value(ZeBuffer::create(both.ze, values.size() * 4))) {
-    std::memcpy(ze.mapped(), values.data(), values.size() * 4);
-  }
-};
-
-void same_bits(const Pair& pair, size_t count, const char* what) {
-  test_require(std::memcmp(pair.vk.mapped(), pair.ze.mapped(), count * 4) == 0,
-               std::string(what) + ": Level Zero differs from Vulkan");
-}
+using namespace zero::parity;
 
 // y = SiLU(gate) * up over the live tokens; padding rows stay zero.
 void swiglu(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {

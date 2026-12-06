@@ -39,7 +39,7 @@ Status Qwen35Ze::initialize(uint32_t prefill_width) {
   ZERO_LOAD(swiglu,"swiglu") ZERO_LOAD(q8_pack,"q8_pack") ZERO_LOAD(norm,"norm") ZERO_LOAD(conv,"conv")
   ZERO_LOAD(gdn,"gdn") ZERO_LOAD(gdn_out,"gdn_out") ZERO_LOAD(attn_prep,"attn_prep") ZERO_LOAD(attn1,"attn1")
   ZERO_LOAD(attn4,"attn4") ZERO_LOAD(attn_merge,"attn_merge") ZERO_LOAD(q8_xmx,"q8_xmx")
-  ZERO_LOAD(dense,"dense_proj_q8") ZERO_LOAD(embedding,"embedding") ZERO_LOAD(greedy,"greedy")
+  ZERO_LOAD(dense,"dense_proj_q8") ZERO_LOAD(embedding,"embedding") ZERO_LOAD(greedy,"greedy") ZERO_LOAD(sample,"sample")
 #undef ZERO_LOAD
   ZERO_CHECK(open(decode_,1));
   ZERO_CHECK(record(decode_));
@@ -111,8 +111,17 @@ Result<Qwen35Ze::Matrix> Qwen35Ze::matrix(const std::string& name, uint32_t k, u
   return m;
 }
 
-Result<std::span<const float>> Qwen35Ze::advance(Graph& graph, std::span<const uint32_t> tokens, bool last) {
+Status Qwen35Ze::advance(Graph& graph, std::span<const uint32_t> tokens, bool last) {
   if (graph.head_gate) { if (last) graph.head_gate->open(); else graph.head_gate->close(); }
+  sampled_=temperature_>0;
+  if (sampled_) {
+    const double uniform=double(rng_()>>11)*0x1.0p-53;
+    ZERO_ASSIGN(draw,sample_params(temperature_,top_p_,uniform));
+    *graph.params->data<SampleParams>()=draw;
+    graph.sample_gate->open();
+  } else {
+    graph.sample_gate->close();
+  }
   std::ranges::copy(tokens,graph.ids->data<uint32_t>());
   *graph.step->data<Qwen35Step>()={position_,uint32_t(tokens.size()),c_.epsilon,c_.rope_base};
   failed_=true;  // a failed submission may have partly updated the recurrent state
@@ -124,32 +133,46 @@ Result<std::span<const float>> Qwen35Ze::advance(Graph& graph, std::span<const u
   failed_=false;
   ran_=&graph;
   position_+=uint32_t(tokens.size());
-  return std::span<const float>{graph.logits->data<float>(),c_.vocab};
+  return {};
 }
 
-Result<std::span<const float>> Qwen35Ze::prefill(std::span<const uint32_t> tokens) {
+Status Qwen35Ze::prefill(std::span<const uint32_t> tokens) {
   if (failed_) return failure("Qwen3.5: an earlier step failed; recreate the runner");
   // Validate the whole request first so a rejected call leaves the cursor intact.
   if (tokens.empty() || tokens.size()>positions_-position_ ||
       std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
     return failure("Qwen3.5: tokens or positions out of range");
-  std::span<const float> logits;
   while (!tokens.empty()) {
     const bool batched=prompt_.batch && tokens.size()>1;
     const size_t count=batched?std::min<size_t>(tokens.size(),prompt_.width):1;
-    ZERO_ASSIGN(out,advance(batched?prompt_:decode_,tokens.first(count),tokens.size()==count));
-    logits=out;
+    ZERO_CHECK(advance(batched?prompt_:decode_,tokens.first(count),tokens.size()==count));
     tokens=tokens.subspan(count);
   }
-  return logits;
+  return {};
 }
 
-Result<std::span<const float>> Qwen35Ze::forward(uint32_t token) { return prefill(std::span<const uint32_t>(&token,1)); }
+Status Qwen35Ze::forward(uint32_t token) { return prefill(std::span<const uint32_t>(&token,1)); }
+
+Result<std::span<const float>> Qwen35Ze::logits() {
+  if (!ran_) return failure("Qwen3.5: no logits yet");
+  if (!staging_) { ZERO_ASSIGN(staging,host(c_.vocab)); staging_=staging; }
+  ZERO_CHECK(ctx_->copy(staging_->mapped(),ran_->logits->mapped(),size_t(c_.vocab)*4));
+  return std::span<const float>{staging_->data<float>(),c_.vocab};
+}
+
+Status Qwen35Ze::set_sampling(double temperature, double top_p, uint64_t seed) {
+  if (temperature!=0) {
+    const auto checked=sample_params(temperature,top_p,0.0);
+    if (!checked) return std::unexpected(checked.error());
+  }
+  temperature_=temperature; top_p_=top_p;
+  rng_.seed(seed);
+  return {};
+}
 
 Result<int32_t> Qwen35Ze::selected() const {
   if (!ran_) return failure("Qwen3.5: no selected token");
-  const auto& graph=*ran_;
-  const int32_t token=*graph.result->data<int32_t>();
+  const int32_t token=sampled_?*ran_->token->data<int32_t>():*ran_->state->data<int32_t>();
   if (token<0) return failure("Qwen3.5: invalid or empty logits",ErrorCode::validation);
   return token;
 }
