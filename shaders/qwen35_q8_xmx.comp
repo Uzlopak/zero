@@ -13,7 +13,7 @@ layout(local_size_x=64) in;
 layout(constant_id=SPEC_ID_BATCH_M) const uint M=64u;
 layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=4096u;
 layout(constant_id=SPEC_ID_MOE_INTERMEDIATE_DIM) const uint N=4096u;
-// Layout written by qwen35_q8_pack.comp.
+// Layout written by qwen35_q8_pack.comp: scales [block][token], then int8 rows.
 layout(std430,binding=0) readonly buffer Packed { uint words[]; };
 layout(std430,binding=1) readonly buffer Weights { uint weights[]; };
 layout(std430,binding=2) readonly buffer Scales { uint scales[]; };
@@ -31,21 +31,25 @@ void main() {
     if (first>=N || token>=live) return; // Uniform per subgroup.
     float sums[TILES*8u];
     [[unroll]] for (uint i=0u;i<TILES*8u;++i) sums[i]=0.0;
-    [[dont_unroll]] for (uint g=0u;g<blocks;++g) {
-        MatB b;
-        // Word offset and stride: N rows of K int8 weights.
-        coopMatLoad(b,weights,(first*K+g*32u)/4u,K/4u,gl_CooperativeMatrixLayoutColumnMajor);
+    // Two blocks per pass: one word holds both weight scales (blocks is even).
+    [[dont_unroll]] for (uint g=0u;g<blocks;g+=2u) {
         uint block=row*blocks+g;
-        float weight=q8_block_scale(scales[block/2u],block);
-        [[unroll]] for (uint t=0u;t<TILES;++t) {
-            // The packer zero-fills padding tokens inside the batch.
-            uint base=token+t*8u;
-            if (base>=M) continue;
-            MatA a;
-            coopMatLoad(a,words,M*blocks+base*(K/4u)+g*8u,K/4u,gl_CooperativeMatrixLayoutRowMajor);
-            Acc product=coopMatMulAdd(a,b,Acc(0));
-            [[unroll]] for (uint i=0u;i<8u;++i)
-                sums[t*8u+i]=fma(float(product[i]),uintBitsToFloat(words[(base+i)*blocks+g])*weight,sums[t*8u+i]);
+        vec2 pair=unpackHalf2x16(scales[block/2u]);
+        [[unroll]] for (uint u=0u;u<2u;++u) {
+            MatB b;
+            // Word offset and stride: N rows of K int8 weights.
+            coopMatLoad(b,weights,(first*K+(g+u)*32u)/4u,K/4u,gl_CooperativeMatrixLayoutColumnMajor);
+            float weight=u==0u?pair.x:pair.y;
+            [[unroll]] for (uint t=0u;t<TILES;++t) {
+                // The packer zero-fills padding tokens inside the batch.
+                uint base=token+t*8u;
+                if (base>=M) continue;
+                MatA a;
+                coopMatLoad(a,words,M*blocks+base*(K/4u)+(g+u)*8u,K/4u,gl_CooperativeMatrixLayoutRowMajor);
+                Acc product=coopMatMulAdd(a,b,Acc(0));
+                [[unroll]] for (uint i=0u;i<8u;++i)
+                    sums[t*8u+i]=fma(float(product[i]),uintBitsToFloat(words[(g+u)*M+base+i])*weight,sums[t*8u+i]);
+            }
         }
     }
     [[unroll]] for (uint i=0u;i<TILES*8u;++i)

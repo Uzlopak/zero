@@ -7,7 +7,8 @@ layout(local_size_x=128) in;
 layout(constant_id=SPEC_ID_BATCH_M) const uint M=64u;
 layout(constant_id=SPEC_ID_HIDDEN_DIM) const uint K=4096u;
 layout(std430,binding=0) readonly buffer Input { vec4 x[]; };
-// M*(K/32) block scales (float bits), then M rows of K int8, four per word.
+// M*(K/32) block scales (float bits) stored [block][token], so the eight tokens of
+// a matrix tile are adjacent words, then M rows of K int8, four per word.
 layout(std430,binding=3) writeonly buffer Packed { uint words[]; };
 layout(std430,binding=10) readonly buffer Step { uvec4 step; };
 void main() {
@@ -21,7 +22,7 @@ void main() {
         peak=max(peak,max(max(a.x,a.y),max(a.z,a.w)));
     }
     float scale=peak/127.0,inverse=peak>0.0?127.0/peak:0.0;
-    words[unit]=floatBitsToUint(scale);
+    words[(unit%blocks)*M+unit/blocks]=floatBitsToUint(scale);
     [[dont_unroll]] for (uint i=0u;i<8u;++i) {
         vec4 value=live?x[unit*8u+i]:vec4(0.0);
         uvec4 q=uvec4(ivec4(clamp(roundEven(value*inverse),vec4(-127.0),vec4(127.0))))&255u;

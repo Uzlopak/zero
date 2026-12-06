@@ -9,13 +9,13 @@ Status Qwen35Gpu::dense(Graph& g, const Buffer& x, std::initializer_list<Project
   const uint32_t m=g.width, q8=uint32_t(GgufType::Q8_0);
   const uint32_t k=projections.begin()->w.k;
   if (m>1 && !g.exact && options_.int8) {
-    // M*(K/32) scale words, then M*K/4 words of int8.
+    // M*(K/32) scale words, [block][token], then M*K/4 words of int8.
     auto& cached=g.packs[k];
     if (!cached) { ZERO_ASSIGN(buffer,zeros(size_t(m)*(k/32+k/4))); cached=buffer; }
     ZERO_CHECK(g.batch->add(projections.begin()->name+" pack","qwen35_q8_pack",{m,k,1,1,1},
         {(m*(k/32)+127)/128,1,1},{{0,x},{3,*cached,true},{10,*g.step}}));
     for (const auto& p:projections) {
-      if (p.w.k!=k || k%32 || p.w.n%8) return failure("unsupported int8 projection shape: "+p.name);
+      if (p.w.k!=k || k%64 || p.w.n%8) return failure("unsupported int8 projection shape: "+p.name);
       ZERO_CHECK(g.batch->add(p.name,"qwen35_q8_xmx",{m,k,p.w.n,1,1},{(m+15)/16,(p.w.n+63)/64,1},
           {{0,*cached},{1,*p.w.payload},{2,*p.w.scales},{3,*p.y,true},{10,*g.step}}));
     }
@@ -88,7 +88,7 @@ Status Qwen35Gpu::record_delta_net(Graph& g, const std::string& p, const Buffer&
   ZERO_ASSIGN(deltas,zeros(g.deferred?size_t(m)*c_.inner:1));
   ZERO_CHECK(g.batch->add(p+"conv","qwen35_conv",{m,width,heads,2*c_.key_heads,flags},{heads,1,1},
       {{0,*qkv},{1,*kernel},{3,*mixed,true},{4,*history,true},{10,*g.step}}));
-  ZERO_CHECK(g.batch->add(p+"gdn","qwen35_gdn",{m,width,vh,c_.key_heads,flags},{width/8,vh,1},
+  ZERO_CHECK(g.batch->add(p+"gdn","qwen35_gdn",{m,width,vh,c_.key_heads,flags},{width/16,vh,1},
       {{0,*mixed},{1,*dt},{2,*a},{3,*o,true},{4,*memory,true},{5,*alpha},{6,*beta},{7,*deltas,true},{10,*g.step}}));
   if (g.deferred) {
     g.commits.push_back([=,this](KernelBatch& batch, const Buffer& step)->Status {
@@ -184,7 +184,10 @@ Status Qwen35Gpu::record(Graph& g, uint32_t width) {
   }
   ZERO_CHECK(g.batch->set_scope({"output norm + LM head"}));
   ZERO_ASSIGN(head,matrix(c_.output_weight,c_.hidden,c_.vocab));
+  // A prompt graph runs the head and selection for its last chunk only.
+  if (width>1 && !g.deferred) { ZERO_ASSIGN(gate,KernelGate::create(*ctx_)); g.head_gate.emplace(std::move(gate)); }
   const auto lm_head=[&](const Buffer& in)->Status {
+    if (g.head_gate) g.batch->set_gate(&*g.head_gate);
     return g.batch->add("lm_head","dense_proj",{1,head.k,head.n,1,uint32_t(GgufType::Q8_0)},{(head.n+7)/8,1,1},
         {{0,in},{1,*head.payload},{2,*head.scales},{3,*logits,true}});
   };
@@ -205,6 +208,7 @@ Status Qwen35Gpu::record(Graph& g, uint32_t width) {
     g.hidden=x;
   }
   if (selects() && !g.deferred) ZERO_CHECK(record_selection(g));
+  g.batch->set_gate(nullptr);
   return {};
 }
 

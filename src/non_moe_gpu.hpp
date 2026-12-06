@@ -5,6 +5,7 @@
 #include "vk_pipeline.hpp"
 #include "dispatch_graph.hpp"
 #include "gpu_cache_query.hpp"
+#include <cstring>
 #include <algorithm>
 #include <string_view>
 #include <initializer_list>
@@ -52,6 +53,9 @@ struct KernelGate {
   static constexpr uint32_t kSlots = 64;
   [[nodiscard]] static Result<KernelGate> create(VkDeviceContext&);
   Buffer args, grids;
+  // Between submissions the host lets the gated dispatches run or skips them.
+  void open() { std::memcpy(args.mapped(), grids.mapped(), args.size()); }
+  void close() { std::memset(args.mapped(), 0, args.size()); }
   uint32_t used = 0;
 };
 

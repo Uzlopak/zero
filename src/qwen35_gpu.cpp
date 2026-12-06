@@ -115,7 +115,8 @@ Result<Qwen35Gpu::Matrix> Qwen35Gpu::matrix(const std::string& name, uint32_t k,
   return m;
 }
 
-Result<std::span<const float>> Qwen35Gpu::advance(Graph& graph, std::span<const uint32_t> tokens) {
+Result<std::span<const float>> Qwen35Gpu::advance(Graph& graph, std::span<const uint32_t> tokens, bool last) {
+  if (graph.head_gate) { if (last) graph.head_gate->open(); else graph.head_gate->close(); }
   uint32_t* ids=graph.ids->data<uint32_t>();
   ids[1]=uint32_t(tokens.size());
   std::ranges::copy(tokens,ids+4);
@@ -162,7 +163,7 @@ Result<std::span<const float>> Qwen35Gpu::prefill(std::span<const uint32_t> toke
     const bool batched=prompt_.batch && tokens.size()>1;
     const size_t count=batched?std::min<size_t>(tokens.size(),prompt_.width):1;
     Graph& graph=batched?prompt_:decode_;
-    ZERO_ASSIGN(out,advance(graph,tokens.first(count)));
+    ZERO_ASSIGN(out,advance(graph,tokens.first(count),tokens.size()==count));
     logits=out;
     tokens=tokens.subspan(count);
   }

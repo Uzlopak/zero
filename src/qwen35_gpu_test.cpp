@@ -93,7 +93,7 @@ void recurrent(VkDeviceContext& ctx, const Buffer& step) {
   auto batch=test_value(KernelBatch::create(ctx,3));
   test_value(batch.add("conv","qwen35_conv",{kWidth,width,heads,2*key_heads,0+1},{heads,1,1},
       {{0,gx},{1,gtaps},{3,mixed,true},{4,ghist,true},{10,step}}));
-  test_value(batch.add("gdn","qwen35_gdn",{kWidth,width,value_heads,key_heads,1},{width/8,value_heads,1},
+  test_value(batch.add("gdn","qwen35_gdn",{kWidth,width,value_heads,key_heads,1},{width/16,value_heads,1},
       {{0,mixed},{1,gdt},{2,ga},{3,out,true},{4,gstate,true},{5,galpha},{6,gbeta},{10,step}}));
   test_value(batch.add("gdn out","qwen35_gdn_out",{kWidth,width,value_heads,1,1},{value_heads,kWidth,1},
       {{0,out},{1,gw},{2,gz},{3,normed,true},{10,step}}));
@@ -132,7 +132,7 @@ void recurrent(VkDeviceContext& ctx, const Buffer& step) {
   auto verify=test_value(KernelBatch::create(ctx,2));
   test_value(verify.add("conv","qwen35_conv",{kWidth,width,heads,2*key_heads,1+2},{heads,1,1},
       {{0,gx},{1,gtaps},{3,dmixed,true},{4,dhist,true},{10,step}}));
-  test_value(verify.add("gdn","qwen35_gdn",{kWidth,width,value_heads,key_heads,1+2},{width/8,value_heads,1},
+  test_value(verify.add("gdn","qwen35_gdn",{kWidth,width,value_heads,key_heads,1+2},{width/16,value_heads,1},
       {{0,dmixed},{1,gdt},{2,ga},{3,dout,true},{4,dstate,true},{5,galpha},{6,gbeta},{7,deltas,true},{10,step}}));
   run(verify);
   close(dhist,old_history,"deferred convolution history",0.f);
@@ -334,7 +334,7 @@ void bf16_dense(VkDeviceContext& ctx) {
 // One int8 activation plane (a max/127 scale per K32 block) against Q8 weights.
 void int8_dense(VkDeviceContext& ctx) {
   test_require(ctx.xmx_int8_supported() && ctx.xmx_anv_accumulator_layout(),"int8 matrix units unavailable");
-  constexpr uint32_t m=40, live=35, k=96, n=72, blocks=k/32;
+  constexpr uint32_t m=40, live=35, k=128, n=72, blocks=k/32;  // k is a multiple of 64: the kernel takes two blocks per pass
   const Step at{0,live,0.f,0.f};
   Buffer step=test_value(kernel_upload(ctx,std::span<const Step>(&at,1)));
   const auto x=noise(size_t(m)*k,30,3.f);
@@ -488,6 +488,60 @@ void draft_gate(VkDeviceContext& ctx) {
   run(batch);
   test_require(verify.data<uint32_t>()[1]==1 && ids.data<uint32_t>()[1]==1,"minimum draft length");
 }
+
+// Many tokens through the delta rule alone: several staging tiles and a ragged tail.
+void gdn_tiles(VkDeviceContext& ctx) {
+  constexpr uint32_t width=128,key_heads=2,value_heads=4,heads=2*key_heads+value_heads,channels=heads*width;
+  constexpr uint32_t inner=value_heads*width,tokens=37,batch=40;
+  auto x=noise(batch*channels,31,.5f);
+  const auto dt=noise(value_heads,32);
+  auto rate=noise(value_heads,33); for (float& v:rate) v=-std::fabs(v);
+  const auto alpha=noise(batch*value_heads,34), beta=noise(batch*value_heads,35);
+  auto state=noise(value_heads*width*width,36,.05f);
+  const Step live{0,tokens,1e-6f,1e7f};
+  Buffer step=test_value(kernel_upload(ctx,std::span<const Step>(&live,1)));
+  Buffer gx=upload(ctx,x),gdt=upload(ctx,dt),ga=upload(ctx,rate),galpha=upload(ctx,alpha),gbeta=upload(ctx,beta);
+  Buffer gstate=upload(ctx,state),out=zeros(ctx,batch*inner);
+  auto kernels=test_value(KernelBatch::create(ctx,1));
+  test_value(kernels.add("gdn tiles","qwen35_gdn",{batch,width,value_heads,key_heads,1},{width/16,value_heads,1},
+      {{0,gx},{1,gdt},{2,ga},{3,out,true},{4,gstate,true},{5,galpha},{6,gbeta},{10,step}}));
+  run(kernels);
+  std::vector<float> want(tokens*inner);
+  for (uint32_t t=0;t<tokens;++t) {
+    const auto m=std::span(x).subspan(t*channels,channels);
+    for (uint32_t h=0;h<value_heads;++h)
+      test_value(qwen35_delta_step(std::span(state).subspan(h*width*width,width*width),
+          m.subspan((h%key_heads)*width,width),m.subspan((key_heads+h%key_heads)*width,width),
+          m.subspan((2*key_heads+h)*width,width),std::log1p(std::exp(alpha[t*value_heads+h]+dt[h]))*rate[h],
+          1.f/(1.f+std::exp(-beta[t*value_heads+h])),std::span(want).subspan(t*inner+h*width,width)));
+  }
+  close(out,want,"delta rule over tiles");
+  close(gstate,state,"delta-rule state over tiles");
+  for (size_t i=tokens*inner;i<batch*inner;++i) test_require(out.data<float>()[i]==0.f,"padding rows written");
+}
+// The host opens and closes a gate between submissions of one recording.
+void host_gate(VkDeviceContext& ctx) {
+  constexpr uint32_t rows=3000, width=128;
+  Buffer from=upload(ctx,noise(width,71)), carry=zeros(ctx,width);
+  const Step one{0,1,0.f,0.f};
+  Buffer live=test_value(kernel_upload(ctx,std::span<const Step>(&one,1)));
+  auto gate=test_value(KernelGate::create(ctx));
+  auto batch=test_value(KernelBatch::create(ctx,1));
+  batch.set_gate(&gate);
+  test_value(batch.add("gated copy","qwen35_draft",{1,width,rows,1,2},{1,1,1},{{6,carry,true},{7,from},{10,live}}));
+  batch.set_gate(nullptr);
+  test_value(batch.prepare());
+  gate.close();
+  test_value(batch.run());
+  test_require(carry.data<float>()[5]!=from.data<float>()[5],"closed gate ran");
+  gate.open();
+  test_value(batch.run());
+  test_require(carry.data<float>()[5]==from.data<float>()[5],"open gate skipped");
+  gate.close();
+  std::fill_n(carry.data<float>(),width,0.f);
+  test_value(batch.run());
+  test_require(carry.data<float>()[5]!=from.data<float>()[5],"reclosed gate ran");
+}
 }
 
 int main() {
@@ -503,6 +557,8 @@ int main() {
   attention(context,4,13,1); attention(context,8,13,5); attention(context,8,300,3); attention(context,4,1000,16);
   draft_glue(context); int8_dense(context); bf16_dense(context);
   draft_screen(context,step);
+  host_gate(context);
+  gdn_tiles(context);
   draft_gate(context);
   return 0;
 }

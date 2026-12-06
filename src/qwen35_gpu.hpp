@@ -17,7 +17,7 @@
 
 namespace zero {
 struct Qwen35Options {
-  uint32_t prefill_width=128;  // 1 disables the batched prompt graph
+  uint32_t prefill_width=256;  // 1 disables the batched prompt graph
   bool xmx=true;              // matrix-unit prompt projections where supported
   // Prompt projections round their input to int8 per K32 block, as llama.cpp
   // does for Q8_0 weights. Clearing it keeps FP32 inputs. Devices without int8
@@ -97,6 +97,8 @@ class Qwen35Gpu {
     const Buffer *ids=nullptr;  // embedding step: a header and the token IDs
     const Buffer *partials=nullptr, *draw=nullptr, *token=nullptr;
     std::optional<GpuSampler> sampler;
+    // Prompt chunks: the output head and selection run only after the last chunk.
+    std::optional<KernelGate> head_gate;
   };
   Qwen35Gpu(const GgufFile& file, Qwen35Config config, uint32_t positions, Qwen35Options);
   bool selects() const { return options_.select || options_.draft; }  // drafting steps need it near the context end
@@ -135,7 +137,7 @@ class Qwen35Gpu {
   [[nodiscard]] Status record_feed_forward(Graph&, const std::string& prefix, const Buffer& x, const Buffer& mixed);
   [[nodiscard]] Status record_norm(Graph&, const std::string& weight, const Buffer* delta, const Buffer& out,
                                    bool last_row=false);
-  [[nodiscard]] Result<std::span<const float>> advance(Graph&, std::span<const uint32_t> tokens);
+  [[nodiscard]] Result<std::span<const float>> advance(Graph&, std::span<const uint32_t> tokens, bool last);
   [[nodiscard]] Status append_profile(KernelBatch&, uint32_t active_tokens, uint32_t context_begin);
   const GgufFile& file_;
   const Qwen35Config c_;
