@@ -75,7 +75,7 @@ class Qwen35Ze {
   };
   struct Kernels {
     ZeKernel swiglu, q8_pack, norm, conv, gdn, gdn_out, attn_prep, attn1, attn4, attn_merge, q8_xmx, dense, embedding, greedy, sample,
-        dense_exact, draft, draft_gate, conv_commit, gdn_commit, screen, screen_rescore, dense_pack, dense_xmx, dense_fallback;
+        dense_exact, dense_exact8, draft, draft_gate, conv_commit, gdn_commit, screen, screen_rescore, dense_pack, dense_xmx, dense_fallback;
   };
   Qwen35Ze(const GgufFile&, Qwen35Config, uint32_t positions, std::string kernels, Qwen35ZeDraft, bool exact_prompt);
   [[nodiscard]] Status initialize(uint32_t prefill_width);

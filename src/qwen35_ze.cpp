@@ -46,7 +46,7 @@ Status Qwen35Ze::initialize(uint32_t prefill_width) {
   if (draft_.length) {
     if (draft_.length>8 || draft_.minimum>draft_.length || !(draft_.p_min>=0 && draft_.p_min<=1))
       return failure("invalid draft limits");
-    ZERO_LOAD(dense_exact,"dense_exact") ZERO_LOAD(draft,"draft") ZERO_LOAD(draft_gate,"draft_gate")
+    ZERO_LOAD(dense_exact,"dense_exact") ZERO_LOAD(dense_exact8,"dense_exact8") ZERO_LOAD(draft,"draft") ZERO_LOAD(draft_gate,"draft_gate")
     ZERO_LOAD(conv_commit,"conv_commit") ZERO_LOAD(gdn_commit,"gdn_commit")
     if (draft_.screen) { ZERO_LOAD(screen,"screen") ZERO_LOAD(screen_rescore,"screen_rescore") }
     decode_.every_row=prompt_.every_row=true;

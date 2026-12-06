@@ -51,7 +51,8 @@ Status Qwen35Ze::dense(Graph& g, const ZeBuffer& x, std::initializer_list<Projec
     // FP32 projections, four tokens per group: the draft check computes every row as a decode step would.
     for (const auto& p:projections) {
       if (up) return failure("SwiGLU folding needs the int8 path");
-      ZERO_CHECK(g.batch->add(p.name,k_.dense_exact,{(p.w.n+7)/8,(m+3)/4,1},{128,1,1},
+      // Up to four tokens per group keeps the arithmetic of the 4-token kernel cheap; wider checks read each weight once per eight.
+      ZERO_CHECK(g.batch->add(p.name,m<=4?k_.dense_exact:k_.dense_exact8,{(p.w.n+7)/8,m<=4?(m+3)/4:(m+7)/8,1},{128,1,1},
           {x,*p.w.payload,*p.w.scales,*p.y,*g.step,ZeArg::u32(k),ZeArg::u32(p.w.n)}));
     }
     return {};
