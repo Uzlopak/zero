@@ -382,6 +382,40 @@ void attn(const Both& both, const char* name, uint32_t per_group, uint32_t segme
   test_require(parts.ze.data<float>()[d] != 0.f, "attention wrote no peak");
 }
 
+// Single-token Q8_0 projection (decode and output head): one subgroup of 16 per output row, int8 panels of 16 with a half scale per two panels.
+void dense_proj_q8(const Both& both) {
+  constexpr uint32_t k = 2048, n = 100, panels = k / 16;
+  auto module = both.module("dense_proj_q8");
+  auto kernel = test_value(module.kernel("dense_proj_q8"));
+  test_require(kernel.info().spill_bytes == 0, "dense_proj_q8 spills");
+  for (uint32_t seed = 0; seed < 6; ++seed) {
+    std::mt19937 rng(170 + seed);
+    std::vector<uint32_t> words(size_t(n) * panels * 4), scales(size_t(n) * panels / 4);
+    for (auto& w : words) w = rng();
+    auto half = [&] { return uint32_t(rng() & 0x8000u) | ((8u + rng() % 8u) << 10) | (rng() & 0x3FFu); };
+    for (auto& s : scales) s = half() | (half() << 16);
+    Pair x(both, noise(k, 171 + seed, 3.f)), y(both, std::vector<float>(n, 0.f));
+    auto vk_words = test_value(kernel_upload(both.vk, std::span<const uint32_t>(words)));
+    auto vk_scales = test_value(kernel_upload(both.vk, std::span<const uint32_t>(scales)));
+    auto ze_words = test_value(ZeBuffer::create(both.ze, words.size() * 4));
+    auto ze_scales = test_value(ZeBuffer::create(both.ze, scales.size() * 4));
+    std::memcpy(ze_words.mapped(), words.data(), words.size() * 4);
+    std::memcpy(ze_scales.mapped(), scales.data(), scales.size() * 4);
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("proj", "dense_proj", {1, k, n, 1, 8}, {(n + 7) / 8, 1, 1},
+                       {{0, x.vk}, {1, vk_words}, {2, vk_scales}, {3, y.vk, true}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("proj", kernel, {(n + 7) / 8, 1, 1}, {128, 1, 1},
+                           {x.ze, ze_words, ze_scales, y.ze, ZeArg::u32(k), ZeArg::u32(n)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "dense_proj_q8: Level Zero output differs from Vulkan");
+    bool written = true;
+    for (uint32_t i = 0; i < n; ++i) written = written && y.ze.data<float>()[i] != 0.f;
+    test_require(written, "dense_proj_q8 left rows empty");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -434,6 +468,7 @@ int main(int argc, char** argv) {
   gdn_commit(both, vk_step, ze_step);
   gdn(both, vk_step, ze_step);
   q8_xmx(both);
+  dense_proj_q8(both);
   for (uint32_t first : {0u, 63u, 130u}) for (uint32_t heads : {2u, 4u, 8u}) {
     attn(both, "attn1", 1, 1, first, heads); attn(both, "attn1", 1, 3, first, heads); attn(both, "attn4", 4, 1, first, heads);
   }
