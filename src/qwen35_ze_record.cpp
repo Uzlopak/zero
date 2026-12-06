@@ -26,7 +26,7 @@ Status Qwen35Ze::dense(Graph& g, const ZeBuffer& x, std::initializer_list<Projec
     // The projections read one input and write separate outputs: only the last waits.
     size_t left=projections.size();
     for (const auto& p:projections)
-      ZERO_CHECK(g.batch->add(p.name,k_.dense,{(p.w.n+7)/8,1,1},{128,1,1},
+      ZERO_CHECK(g.batch->add(p.name,k_.dense,{(p.w.n+15)/16,1,1},{128,1,1},
           {x,*p.w.payload,*p.w.scales,*p.y,ZeArg::u32(k),ZeArg::u32(p.w.n)},--left==0));
     return {};
   }
@@ -189,7 +189,7 @@ Status Qwen35Ze::record_head(Graph& g, const ZeBuffer* delta) {
   ZERO_ASSIGN(sample_partials,zeros(size_t(chunks)*INKLING_SAMPLE_BINS)); g.sample_partials=sample_partials;
   if (g.width>1) { ZERO_ASSIGN(gate,ZeGate::create(*ctx_)); g.head_gate.emplace(std::move(gate)); g.batch->set_gate(&*g.head_gate); }
   ZERO_CHECK(record_norm(g,"output_norm.weight",delta,*x,true));
-  ZERO_CHECK(g.batch->add("lm_head",k_.dense,{(head.n+7)/8,1,1},{128,1,1},
+  ZERO_CHECK(g.batch->add("lm_head",k_.dense,{(head.n+15)/16,1,1},{128,1,1},
       {*x,*head.payload,*head.scales,*logits,ZeArg::u32(head.k),ZeArg::u32(head.n)}));
   ZERO_CHECK(g.batch->add("argmax partials",k_.greedy,{tiles,1,1},{128,1,1},
       {*logits,*partials,*state,ZeArg::u32(c_.vocab),ZeArg::u32(0),ZeArg::u32(tiles)}));

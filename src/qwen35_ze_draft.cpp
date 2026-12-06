@@ -40,7 +40,7 @@ Status Qwen35Ze::append_draft(Graph& g, bool head) {
   if (g.width!=1) return failure("the draft head takes one row");
   ZERO_ASSIGN(output,matrix(c_.output_weight,c_.hidden,c_.vocab));
   ZERO_ASSIGN(logits,zeros(c_.vocab)); g.logits=logits;
-  return g.batch->add("draft lm_head",k_.dense,{(output.n+7)/8,1,1},{128,1,1},
+  return g.batch->add("draft lm_head",k_.dense,{(output.n+15)/16,1,1},{128,1,1},
       {*hidden,*output.payload,*output.scales,*logits,ZeArg::u32(output.k),ZeArg::u32(output.n)});
 }
 

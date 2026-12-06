@@ -350,7 +350,7 @@ void attn(const Both& both, const char* name, uint32_t per_group, uint32_t segme
 
 // Single-token Q8_0 projection (decode and output head): one subgroup of 16 per output row, int8 panels of 16 with a half scale per two panels.
 void dense_proj_q8(const Both& both) {
-  constexpr uint32_t k = 2048, n = 100, panels = k / 16;
+  constexpr uint32_t k = 2048, n = 101, panels = k / 16;  // odd n: the last subgroup has one row
   auto module = both.module("dense_proj_q8");
   auto kernel = test_value(module.kernel("dense_proj_q8"));
   test_require(kernel.info().spill_bytes == 0, "dense_proj_q8 spills");
@@ -372,7 +372,7 @@ void dense_proj_q8(const Both& both) {
                        {{0, x.vk}, {1, vk_words}, {2, vk_scales}, {3, y.vk, true}}));
     test_ok(vulkan.prepare()); test_ok(vulkan.run());
     auto level_zero = test_value(ZeBatch::create(both.ze, 1));
-    test_ok(level_zero.add("proj", kernel, {(n + 7) / 8, 1, 1}, {128, 1, 1},
+    test_ok(level_zero.add("proj", kernel, {(n + 15) / 16, 1, 1}, {128, 1, 1},  // two rows per subgroup
                            {x.ze, ze_words, ze_scales, y.ze, ZeArg::u32(k), ZeArg::u32(n)}));
     test_ok(level_zero.prepare()); test_ok(level_zero.run());
     test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "dense_proj_q8: Level Zero output differs from Vulkan");
