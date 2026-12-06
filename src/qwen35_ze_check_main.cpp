@@ -7,7 +7,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <iostream>
+#include <map>
 
 namespace {
 using Clock=std::chrono::steady_clock;
@@ -40,7 +42,9 @@ zero::Status run(int argc, char** argv) {
   ZERO_ASSIGN(vk_logits,vulkan->prefill(tokens));
   const double vk_prefill=ms(begin);
   begin=Clock::now();
+  level_zero->enable_profile(std::getenv("ZERO_ZE_PROFILE")!=nullptr);
   ZERO_ASSIGN(ze_logits,level_zero->prefill(tokens));
+  level_zero->enable_profile(false);
   const double ze_prefill=ms(begin);
   std::cout<<"prefill "<<tokens.size()<<" tokens: Vulkan "<<vk_prefill<<" ms, Level Zero "<<ze_prefill<<" ms\n";
   ZERO_CHECK(compare("prefill",vk_logits,ze_logits,bad));
@@ -65,6 +69,16 @@ zero::Status run(int argc, char** argv) {
     token=next;
   }
   if (decode) std::cout<<"decode "<<decode<<" tokens: Vulkan "<<1000.0*decode/vk_total<<" tok/s, Level Zero "<<1000.0*decode/ze_total<<" tok/s\n";
+  if (std::getenv("ZERO_ZE_PROFILE")) {
+    // Sum GPU time over layers: "blk.N.name" becomes "name".
+    std::map<std::string,double> by_kind;
+    for (const auto& [name,time]:level_zero->profile()) by_kind[name.starts_with("blk.")?name.substr(name.find('.',4)+1):name]+=time;
+    std::vector<std::pair<std::string,double>> rows(by_kind.begin(),by_kind.end());
+    std::ranges::sort(rows,[](auto& a,auto& b){return a.second>b.second;});
+    double total=0; for (auto& r:rows) total+=r.second;
+    std::cout<<"Level Zero GPU time by dispatch (all submissions), total "<<total<<" ms\n";
+    for (size_t i=0;i<std::min<size_t>(rows.size(),14);++i) std::cout<<"  "<<rows[i].second<<" ms  "<<rows[i].first<<'\n';
+  }
   return bad?zero::failure("Level Zero output differs from Vulkan"):zero::Status{};
 }
 }
