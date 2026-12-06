@@ -36,7 +36,7 @@ Write the colocated tests first and use red–green–refactor. After building a
 
 ```sh
 cmake -S . -B build
-cmake --build build --parallel
+cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ```
 
