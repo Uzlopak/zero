@@ -76,8 +76,8 @@ void norm(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   auto module = both.module("norm");
   auto kernel = test_value(module.kernel("norm"));
   test_require(kernel.info().spill_bytes == 0, "norm spills");
-  for (uint32_t flags : {0u, 1u, 5u}) {
-    const auto h0 = noise(kWidth * width, 70 + flags, 3.f);
+  for (uint32_t seed = 0; seed < 8; ++seed) for (uint32_t flags : {0u, 1u, 5u}) {
+    const auto h0 = noise(kWidth * width, 70 + flags + 10 * seed, 3.f);
     Pair h_vk(both, h0), h_ze(both, h0), delta(both, noise(kWidth * width, 71)), w(both, noise(width, 72)),
         y(both, std::vector<float>(kWidth * width, 0.f));
     auto vulkan = test_value(KernelBatch::create(both.vk, 1));
@@ -98,6 +98,37 @@ void norm(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   }
 }
 
+// Depthwise causal conv + SiLU over N heads of 128 channels, history [channel][3]; the first EXTRA heads
+// are L2 normalized. FLAGS bit 1 defers the history update to conv_commit (history must stay untouched).
+void conv(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
+  constexpr uint32_t heads = 8, extra = 6, channels = heads * 128;
+  auto module = both.module("conv");
+  auto kernel = test_value(module.kernel("conv"));
+  test_require(kernel.info().spill_bytes == 0, "conv spills");
+  for (uint32_t seed = 0; seed < 8; ++seed) for (uint32_t flags : {1u, 3u}) {
+    const auto history0 = noise(channels * 3, 80 + flags + 10 * seed);
+    Pair x(both, noise(kWidth * channels, 81 + 10 * seed, 3.f)), taps(both, noise(channels * 4, 82)),
+        y(both, std::vector<float>(kWidth * channels, 0.f)), h_vk(both, history0), h_ze(both, history0);
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("conv", "qwen35_conv", {kWidth, 128, heads, extra, flags}, {heads, 1, 1},
+                       {{0, x.vk}, {1, taps.vk}, {3, y.vk, true}, {4, h_vk.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("conv", kernel, {heads, 1, 1}, {128, 1, 1},
+                           {x.ze, taps.ze, y.ze, h_ze.ze, ze_step, ZeArg::u32(heads), ZeArg::u32(extra), ZeArg::u32(flags)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "conv: Level Zero output differs from Vulkan");
+    test_require(std::memcmp(h_vk.vk.mapped(), h_ze.ze.mapped(), h_vk.vk.size()) == 0, "conv: Level Zero history differs from Vulkan");
+    const bool deferred = (flags & 2) != 0;
+    test_require((std::memcmp(h_ze.ze.mapped(), history0.data(), history0.size() * 4) == 0) == deferred,
+                 "conv: history must change exactly when the update is not deferred");
+    bool written = true, padding = true;
+    for (uint32_t i = 0; i < kLive * channels; ++i) written = written && y.ze.data<float>()[i] != 0.f;
+    for (uint32_t i = kLive * channels; i < kWidth * channels; ++i) padding = padding && y.ze.data<float>()[i] == 0.f;
+    test_require(written && padding, "conv left live rows empty or wrote into padding rows");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -105,7 +136,7 @@ void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   auto module = both.module("q8_pack");
   auto kernel = test_value(module.kernel("q8_pack"));
   test_require(kernel.info().spill_bytes == 0, "q8_pack spills");
-  for (uint32_t flags : {1u, 3u}) {
+  for (uint32_t seed = 0; seed < 8; ++seed) for (uint32_t flags : {1u, 3u}) {
     Pair x(both, noise(m * k, 60 + flags, 4.f)), up(both, noise(m * k, 61, 2.f));
     const std::vector<float> empty(m * (blocks + k / 4), 0.f);
     Pair packed(both, empty);
@@ -142,4 +173,5 @@ int main(int argc, char** argv) {
   swiglu(both, vk_step, ze_step);
   q8_pack(both, vk_step, ze_step);
   norm(both, vk_step, ze_step);
+  conv(both, vk_step, ze_step);
 }
