@@ -39,7 +39,7 @@ Result<Qwen35CliOptions> parse_qwen35_cli(int argc, const char* const* argv) {
                    "       [--spec-draft-n-min N] [--spec-draft-p-min P]]");
   if (context && !o.chat) return failure("--context applies to --chat");
   if (!o.max_tokens) return failure("--max-tokens must be positive");
-  if (o.backend=="level-zero" && (draft || !o.gpu.int8)) return failure("Level Zero supports neither --draft nor --exact");
+  if (o.backend=="level-zero" && !o.gpu.int8) return failure("Level Zero does not support --exact");
   if ((length || minimum || probability) && !draft) return failure("--spec-draft options need --draft");
   if (draft) o.gpu.draft=length.value_or(kDefaultDraftLength);
   o.gpu.draft_min=minimum.value_or(0); o.gpu.draft_p_min=probability.value_or(0.f);

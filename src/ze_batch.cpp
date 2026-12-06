@@ -70,7 +70,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   uint32_t index=0;
   for (const ZeArg& argument : arguments) {
     if (argument.buffer()) {
-      const void* pointer=argument.buffer()->mapped();
+      const void* pointer=static_cast<const char*>(argument.buffer()->mapped())+argument.offset();
       ZERO_CHECK(ze_check(zeKernelSetArgumentValue(kernel.handle(),index,sizeof pointer,&pointer),"zeKernelSetArgumentValue"));
     } else {
       const uint32_t word=argument.word();

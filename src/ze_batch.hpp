@@ -14,13 +14,17 @@ namespace zero {
 class ZeArg {
  public:
   ZeArg(const ZeBuffer& buffer) : buffer_(&buffer) {}
+  // The address `byte_offset` bytes into the buffer (e.g. past an id list header).
+  ZeArg(const ZeBuffer& buffer, size_t byte_offset) : buffer_(&buffer), offset_(byte_offset) {}
   [[nodiscard]] static ZeArg u32(uint32_t value) { return ZeArg(value); }
   [[nodiscard]] static ZeArg f32(float value) { return ZeArg(std::bit_cast<uint32_t>(value)); }
   const ZeBuffer* buffer() const { return buffer_; }
   uint32_t word() const { return word_; }
+  size_t offset() const { return offset_; }
  private:
   explicit ZeArg(uint32_t word) : word_(word) {}
   const ZeBuffer* buffer_{};
+  size_t offset_{};
   uint32_t word_{};
 };
 

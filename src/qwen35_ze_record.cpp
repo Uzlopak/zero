@@ -6,12 +6,14 @@
 #include <algorithm>
 
 namespace zero {
-Status Qwen35Ze::open(Graph& g, uint32_t width) {
+Status Qwen35Ze::open(Graph& g, uint32_t width, uint32_t capacity) {
   g.width=width;
-  ZERO_ASSIGN(batch,ZeBatch::create(*ctx_,48*c_.blocks+32));
-  g.batch.emplace(std::move(batch));
+  ZERO_ASSIGN(batch,ZeBatch::create(*ctx_,capacity?capacity:48*c_.blocks+32+(draft_.length?256:0)));
+  g.owned.emplace(std::move(batch));
+  g.batch=&*g.owned;
   ZERO_ASSIGN(step,host(4)); g.step=step;
-  ZERO_ASSIGN(ids,host(width)); g.ids=ids;
+  // The draft check keeps the four-word header of the id list: its join and decide kernels address ids after it.
+  ZERO_ASSIGN(ids,host(g.deferred?4+(width+3)/4*4:width)); g.ids=ids;
   return {};
 }
 
@@ -26,6 +28,15 @@ Status Qwen35Ze::dense(Graph& g, const ZeBuffer& x, std::initializer_list<Projec
     for (const auto& p:projections)
       ZERO_CHECK(g.batch->add(p.name,k_.dense,{(p.w.n+7)/8,1,1},{128,1,1},
           {x,*p.w.payload,*p.w.scales,*p.y,ZeArg::u32(k),ZeArg::u32(p.w.n)},--left==0));
+    return {};
+  }
+  if (g.exact) {
+    // FP32 projections, four tokens per group: the draft check computes every row as a decode step would.
+    for (const auto& p:projections) {
+      if (up) return failure("SwiGLU folding needs the int8 path");
+      ZERO_CHECK(g.batch->add(p.name,k_.dense_exact,{(p.w.n+7)/8,(m+3)/4,1},{128,1,1},
+          {x,*p.w.payload,*p.w.scales,*p.y,*g.step,ZeArg::u32(k),ZeArg::u32(p.w.n)}));
+    }
     return {};
   }
   // M*(K/32) scale words, [block][token], then M*K/4 words of int8.
@@ -71,12 +82,22 @@ Status Qwen35Ze::record_delta_net(Graph& g, const std::string& p, const ZeBuffer
   ZERO_ASSIGN(mixed,zeros(size_t(m)*channels));
   ZERO_ASSIGN(o,zeros(size_t(m)*c_.inner));
   ZERO_ASSIGN(gated,zeros(size_t(m)*c_.inner));
-  ZERO_ASSIGN(deltas,zeros(1));  // only drafting keeps per-token deltas
+  const uint32_t flags=g.deferred?3u:1u;
+  ZERO_ASSIGN(deltas,zeros(g.deferred?size_t(m)*c_.inner:1));  // only the draft check keeps per-token deltas
   ZERO_CHECK(dense(g,x,{{p+"qkv",wqkv,qkv},{p+"z",wz,z},{p+"alpha",walpha,alpha},{p+"beta",wbeta,beta}}));
   ZERO_CHECK(g.batch->add(p+"conv",k_.conv,{heads,1,1},{128,1,1},
-      {*qkv,*kernel,*mixed,*history,*g.step,ZeArg::u32(heads),ZeArg::u32(2*c_.key_heads),ZeArg::u32(1)}));
+      {*qkv,*kernel,*mixed,*history,*g.step,ZeArg::u32(heads),ZeArg::u32(2*c_.key_heads),ZeArg::u32(flags)}));
   ZERO_CHECK(g.batch->add(p+"gdn",k_.gdn,{width/16,vh,1},{128,1,1},
-      {*mixed,*dt,*a,*o,*memory,*alpha,*beta,*deltas,*g.step,ZeArg::u32(vh),ZeArg::u32(c_.key_heads),ZeArg::u32(1)}));
+      {*mixed,*dt,*a,*o,*memory,*alpha,*beta,*deltas,*g.step,ZeArg::u32(vh),ZeArg::u32(c_.key_heads),ZeArg::u32(flags)}));
+  if (g.deferred) {
+    // After the check, the accepted rows (the commit step) advance the convolution history and the state.
+    g.commits.push_back([=,this](ZeBatch& batch, const ZeBuffer& commit)->Status {
+      ZERO_CHECK(batch.add(p+"conv commit",k_.conv_commit,{(channels+127)/128,1,1},{128,1,1},
+          {*qkv,*history,commit,ZeArg::u32(channels)}));
+      return batch.add(p+"gdn commit",k_.gdn_commit,{width/8,vh,1},{128,1,1},
+          {*mixed,*dt,*a,*memory,*alpha,*deltas,commit,ZeArg::u32(vh),ZeArg::u32(c_.key_heads)});
+    });
+  }
   ZERO_CHECK(g.batch->add(p+"gdn_out",k_.gdn_out,{vh,m,1},{128,1,1},{*o,*norm,*z,*gated,*g.step,ZeArg::u32(vh)}));
   return dense(g,*gated,{{p+"ssm_out",wout,&mixed_out}});
 }
@@ -119,8 +140,8 @@ Status Qwen35Ze::record_feed_forward(Graph& g, const std::string& p, const ZeBuf
   ZERO_ASSIGN(up,zeros(size_t(m)*c_.intermediate));
   ZERO_CHECK(dense(g,x,{{p+"gate",wgate,gate},{p+"up",wup,up}}));
   // Batches fold SiLU(gate) * up into the int8 pack of the down projection's input.
-  if (m>1) return dense(g,*gate,{{p+"down",wdown,&mixed_out}},up);
-  ZERO_ASSIGN(act,zeros(c_.intermediate));
+  if (m>1 && !g.exact) return dense(g,*gate,{{p+"down",wdown,&mixed_out}},up);
+  ZERO_ASSIGN(act,zeros(size_t(m)*c_.intermediate));
   ZERO_CHECK(g.batch->add(p+"swiglu",k_.swiglu,{(m*c_.intermediate+127)/128,1,1},{128,1,1},
       {*gate,*up,*act,*g.step,ZeArg::u32(c_.intermediate)}));
   return dense(g,*act,{{p+"down",wdown,&mixed_out}});
@@ -130,6 +151,18 @@ Status Qwen35Ze::record_feed_forward(Graph& g, const std::string& p, const ZeBuf
 Status Qwen35Ze::record_head(Graph& g, const ZeBuffer* delta) {
   ZERO_ASSIGN(head,matrix(c_.output_weight,c_.hidden,c_.vocab));
   ZERO_ASSIGN(x,zeros(size_t(g.width)*c_.hidden));
+  if (g.every_row) {
+    // Drafting needs each row's hidden state; this norm also closes the stream.
+    ZERO_ASSIGN(hidden,zeros(size_t(g.width)*c_.hidden)); g.hidden=hidden;
+    ZERO_CHECK(record_norm(g,"output_norm.weight",delta,*hidden));
+    delta=nullptr;
+    if (g.deferred) {  // the draft check needs logits for every row
+      ZERO_ASSIGN(rows,zeros(size_t(g.width)*c_.vocab)); g.logits=rows;
+      return dense(g,*hidden,{{"lm_head",head,rows}});
+    }
+  } else {
+    g.hidden=x;
+  }
   ZERO_ASSIGN(logits,zeros(c_.vocab)); g.logits=logits;
   const uint32_t tiles=(c_.vocab+1023)/1024, chunks=(c_.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK;
   ZERO_ASSIGN(partials,zeros(size_t(tiles)*2)); g.partials=partials;
@@ -165,7 +198,7 @@ Status Qwen35Ze::record(Graph& g) {
   ZERO_ASSIGN(mixed,zeros(size_t(g.width)*c_.hidden));
   ZERO_ASSIGN(table,matrix("token_embd.weight",c_.hidden,c_.vocab));
   ZERO_CHECK(g.batch->add("token embedding",k_.embedding,{g.width,1,1},{128,1,1},
-      {*g.ids,*table.payload,*table.scales,*stream,ZeArg::u32(g.width),ZeArg::u32(c_.hidden),ZeArg::u32(c_.vocab)}));
+      {ZeArg(*g.ids,g.deferred?16:0),*table.payload,*table.scales,*stream,ZeArg::u32(g.width),ZeArg::u32(c_.hidden),ZeArg::u32(c_.vocab)}));
   const ZeBuffer* delta=nullptr;
   // Each norm adds the previous sublayer's output into the residual stream.
   for (uint32_t i=0;i<c_.blocks;++i) {

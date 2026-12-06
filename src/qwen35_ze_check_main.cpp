@@ -45,6 +45,59 @@ zero::Status run(int argc, char** argv) {
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) { ZERO_ASSIGN(token,zero::parse_number<uint32_t>(argv[i],"token")); tokens.push_back(token); }
   const uint32_t positions=uint32_t(tokens.size())+decode+16;
+  if (const char* length=std::getenv("ZERO_ZE_DRAFT")) {
+    // Drafting on both runners (unscreened on Vulkan, as Level Zero has no screen yet): every step must return the same tokens.
+    ZERO_ASSIGN(n,zero::parse_number<uint32_t>(length,"ZERO_ZE_DRAFT"));
+    const float p_min=std::getenv("ZERO_ZE_P_MIN")?float(std::atof(std::getenv("ZERO_ZE_P_MIN"))):0.f;
+    const uint32_t n_min=std::getenv("ZERO_ZE_N_MIN")?uint32_t(std::atoi(std::getenv("ZERO_ZE_N_MIN"))):0u;
+    zero::Qwen35Options options; options.select=true; options.draft=n; options.screen=std::getenv("ZERO_ZE_SCREEN")!=nullptr; options.draft_p_min=p_min; options.draft_min=n_min;
+    if (std::getenv("ZERO_ZE_ONLY")) {  // Level Zero alone: its steady drafting speed without Vulkan keeping the GPU busy
+      ZERO_ASSIGN(solo,zero::Qwen35Ze::create(file,positions,argv[2],256,{n,n_min,p_min,std::getenv("ZERO_ZE_SCREEN")!=nullptr}));
+      ZERO_CHECK(solo->prefill(tokens));
+      ZERO_ASSIGN(start,solo->selected());
+      uint32_t pending=uint32_t(start), generated=0;
+      const auto begin=Clock::now();
+      while (generated<decode) { ZERO_ASSIGN(out,solo->speculate(pending)); generated+=uint32_t(out.size()); pending=out.back(); }
+      std::cout<<"Level Zero alone: "<<generated<<" tokens, "<<1000.0*generated/ms(begin)<<" tok/s, accepted "<<solo->accepted()<<"/"<<solo->drafted()<<"\n";
+      return {};
+    }
+    ZERO_ASSIGN(vulkan,zero::Qwen35Gpu::create(file,positions,options));
+    ZERO_ASSIGN(level_zero,zero::Qwen35Ze::create(file,positions,argv[2],256,{n,n_min,p_min,std::getenv("ZERO_ZE_SCREEN")!=nullptr}));
+    if (const char* temperature=std::getenv("ZERO_ZE_TEMP")) {
+      const double t=std::atof(temperature);
+      ZERO_CHECK(vulkan->set_sampling(t,1.0,1234));
+      ZERO_CHECK(level_zero->set_sampling(t,1.0,1234));
+    }
+    ZERO_CHECK(vulkan->prefill(tokens)); ZERO_CHECK(level_zero->prefill(tokens));
+    level_zero->enable_profile(std::getenv("ZERO_ZE_PROFILE_DECODE")!=nullptr);
+    ZERO_ASSIGN(first,vulkan->selected());
+    ZERO_ASSIGN(ze_first,level_zero->selected());
+    if (first!=ze_first) return zero::failure("selected token differs after the prefill");
+    uint32_t pending=uint32_t(first), generated=0, steps=0;
+    double vk_total=0, ze_total=0;
+    while (generated<decode) {
+      auto begin=Clock::now();
+      ZERO_ASSIGN(a,vulkan->speculate(pending));
+      vk_total+=ms(begin);
+      begin=Clock::now();
+      ZERO_ASSIGN(b,level_zero->speculate(pending));
+      ze_total+=ms(begin);
+      if (a!=b) {
+        std::cout<<"step "<<steps<<": Vulkan";
+        for (auto id:a) std::cout<<' '<<id;
+        std::cout<<"; Level Zero";
+        for (auto id:b) std::cout<<' '<<id;
+        std::cout<<'\n';
+        return zero::failure("drafted tokens differ");
+      }
+      generated+=uint32_t(a.size()); ++steps; pending=a.back();
+    }
+    if (std::getenv("ZERO_ZE_PROFILE_DECODE")) report("Level Zero drafting",level_zero->profile());
+    std::cout<<"drafted "<<generated<<" tokens in "<<steps<<" steps: accepted Vulkan "<<vulkan->accepted()<<"/"<<vulkan->drafted()
+        <<", Level Zero "<<level_zero->accepted()<<"/"<<level_zero->drafted()<<"; "<<1000.0*generated/vk_total<<" tok/s Vulkan, "
+        <<1000.0*generated/ze_total<<" tok/s Level Zero\n";
+    return {};
+  }
   if (std::getenv("ZERO_ZE_ONLY")) {
     // Level Zero alone (a model too large to hold twice): time a warm prefill and greedy decode, print the tokens.
     ZERO_ASSIGN(level_zero,zero::Qwen35Ze::create(file,positions,argv[2]));

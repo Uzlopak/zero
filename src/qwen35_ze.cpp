@@ -9,13 +9,13 @@
 
 namespace zero {
 
-Qwen35Ze::Qwen35Ze(const GgufFile& file, Qwen35Config config, uint32_t positions, std::string kernels)
-    : file_(file), c_(std::move(config)), positions_(positions), dir_(std::move(kernels)) {
+Qwen35Ze::Qwen35Ze(const GgufFile& file, Qwen35Config config, uint32_t positions, std::string kernels, Qwen35ZeDraft draft)
+    : file_(file), c_(std::move(config)), positions_(positions), dir_(std::move(kernels)), draft_(draft) {
   for (const auto& t:file.tensors()) tensors_.emplace(t.name,&t);
 }
 
 Result<std::unique_ptr<Qwen35Ze>> Qwen35Ze::create(const GgufFile& file, uint32_t max_positions,
-    const std::string& kernels, uint32_t prefill_width) {
+    const std::string& kernels, uint32_t prefill_width, Qwen35ZeDraft draft) {
   ZERO_ASSIGN(config,Qwen35Config::create(file));
   // The kernels' row mappings assume these widths.
   if (config.state_size!=128 || config.head_dim!=256 || config.conv_taps!=4 || config.hidden%128 ||
@@ -24,7 +24,7 @@ Result<std::unique_ptr<Qwen35Ze>> Qwen35Ze::create(const GgufFile& file, uint32_
   if (!max_positions || max_positions>config.context) return failure("invalid context size");
   if (!prefill_width || (prefill_width%16 && prefill_width!=1) || prefill_width>256)
     return failure("prefill width must be 1 or a multiple of 16 up to 256");
-  auto runner=std::unique_ptr<Qwen35Ze>(new Qwen35Ze(file,std::move(config),max_positions,kernels));
+  auto runner=std::unique_ptr<Qwen35Ze>(new Qwen35Ze(file,std::move(config),max_positions,kernels,draft));
   ZERO_CHECK(runner->initialize(prefill_width));
   return runner;
 }
@@ -42,16 +42,27 @@ Status Qwen35Ze::initialize(uint32_t prefill_width) {
   ZERO_LOAD(swiglu,"swiglu") ZERO_LOAD(q8_pack,"q8_pack") ZERO_LOAD(norm,"norm") ZERO_LOAD(conv,"conv")
   ZERO_LOAD(gdn,"gdn") ZERO_LOAD(gdn_out,"gdn_out") ZERO_LOAD(attn_prep,"attn_prep") ZERO_LOAD(attn1,"attn1")
   ZERO_LOAD(attn4,"attn4") ZERO_LOAD(attn_merge,"attn_merge") ZERO_LOAD(q8_xmx,"q8_xmx")
+  if (draft_.length) {
+    if (draft_.length>8 || draft_.minimum>draft_.length || !(draft_.p_min>=0 && draft_.p_min<=1))
+      return failure("invalid draft limits");
+    ZERO_LOAD(dense_exact,"dense_exact") ZERO_LOAD(draft,"draft") ZERO_LOAD(draft_gate,"draft_gate")
+    ZERO_LOAD(conv_commit,"conv_commit") ZERO_LOAD(gdn_commit,"gdn_commit")
+    if (draft_.screen) { ZERO_LOAD(screen,"screen") ZERO_LOAD(screen_rescore,"screen_rescore") }
+    decode_.every_row=prompt_.every_row=true;
+  }
   ZERO_LOAD(dense,"dense_proj_q8") ZERO_LOAD(embedding,"embedding") ZERO_LOAD(greedy,"greedy") ZERO_LOAD(sample,"sample")
 #undef ZERO_LOAD
   ZERO_CHECK(open(decode_,1));
   ZERO_CHECK(record(decode_));
+  if (draft_.length) ZERO_CHECK(append_follow(decode_));
   ZERO_CHECK(decode_.batch->prepare());
   if (prefill_width>1) {
     ZERO_CHECK(open(prompt_,prefill_width));
     ZERO_CHECK(record(prompt_));
+    if (draft_.length) ZERO_CHECK(append_follow(prompt_));
     ZERO_CHECK(prompt_.batch->prepare());
   }
+  if (draft_.length) ZERO_CHECK(record_drafting());
   return {};
 }
 
@@ -199,8 +210,8 @@ std::string qwen35_ze_kernel_directory() {
   return error?std::string("build/ze"):(exe.parent_path()/"ze").string();
 }
 
-bool qwen35_use_level_zero(const std::string& backend, bool draft, bool int8) {
+bool qwen35_use_level_zero(const std::string& backend, bool int8) {
   if (backend!="auto") return backend=="level-zero";
-  return !draft && int8 && std::filesystem::exists(qwen35_ze_kernel_directory()+"/sample.bin");
+  return int8 && std::filesystem::exists(qwen35_ze_kernel_directory()+"/sample.bin");
 }
 }

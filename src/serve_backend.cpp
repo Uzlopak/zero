@@ -53,7 +53,7 @@ class InklingModel : public ServeModel {
   ModelRunner runner_;
 };
 
-// Qwen3.5 on either runner (Qwen35Gpu or Qwen35Ze); only the Vulkan one drafts.
+// Qwen3.5 on either runner (Qwen35Gpu or Qwen35Ze).
 template <class Runner>
 class Qwen35Model : public ServeModel {
  public:
@@ -81,13 +81,9 @@ class Qwen35Model : public ServeModel {
   }
   uint32_t draft_width() const override { return draft_; }
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
-    if constexpr (requires { gpu_->speculate(pending); }) {
-      ZERO_ASSIGN(selected, gpu_->speculate(pending));
-      position_ += uint32_t(selected.size());
-      return selected;
-    } else {
-      return failure("drafting needs the Vulkan backend", ErrorCode::unsupported);
-    }
+    ZERO_ASSIGN(selected, gpu_->speculate(pending));
+    position_ += uint32_t(selected.size());
+    return selected;
   }
  private:
   std::shared_ptr<Files> files_;
@@ -149,9 +145,10 @@ Result<ServeEngine> load_qwen35(const BackendOptions& options, std::shared_ptr<F
   gpu_options.draft_p_min = options.draft_p_min;
   gpu_options.select = true;
   gpu_options.visible = uint32_t(std::min<size_t>(tokenizer.size(), UINT32_MAX));
-  if (qwen35_use_level_zero(options.backend, options.draft, !options.exact)) {
-    ZERO_ASSIGN(ze, Qwen35Ze::create(files->file, engine.context, qwen35_ze_kernel_directory()));
-    engine.model = std::make_unique<Qwen35Model<Qwen35Ze>>(files, std::move(ze), 0u);
+  if (qwen35_use_level_zero(options.backend, !options.exact)) {
+    ZERO_ASSIGN(ze, Qwen35Ze::create(files->file, engine.context, qwen35_ze_kernel_directory(), 256,
+        {gpu_options.draft, gpu_options.draft_min, gpu_options.draft_p_min}));
+    engine.model = std::make_unique<Qwen35Model<Qwen35Ze>>(files, std::move(ze), gpu_options.draft);
   } else {
     ZERO_ASSIGN(gpu, Qwen35Gpu::create(files->file, engine.context, gpu_options));
     engine.model = std::make_unique<Qwen35Model<Qwen35Gpu>>(files, std::move(gpu), gpu_options.draft);
