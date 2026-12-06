@@ -37,7 +37,7 @@ struct ZeGate {
 };
 
 // Records dependent dispatches once into a command list and runs it as often as needed.
-// Every dispatch waits for the one before it.
+// A dispatch waits for the one before it unless that one was added with wait = false (independent work).
 class ZeBatch {
  public:
   [[nodiscard]] static Result<ZeBatch> create(ZeContext&, uint32_t capacity);
@@ -48,7 +48,7 @@ class ZeBatch {
   ZeBatch& operator=(const ZeBatch&) = delete;
 
   [[nodiscard]] Status add(std::string name, const ZeKernel&, std::array<uint32_t,3> grid,
-                           std::array<uint32_t,3> group, std::initializer_list<ZeArg>);
+                           std::array<uint32_t,3> group, std::initializer_list<ZeArg>, bool wait = true);
   // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
   void set_gate(ZeGate* gate) { gate_ = gate; }
   [[nodiscard]] Status prepare();

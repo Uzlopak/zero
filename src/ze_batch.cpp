@@ -58,7 +58,7 @@ ZeBatch::ZeBatch(ZeBatch&&) noexcept = default;
 ZeBatch& ZeBatch::operator=(ZeBatch&&) noexcept = default;
 
 Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_t,3> grid,
-                    std::array<uint32_t,3> group, std::initializer_list<ZeArg> arguments) {
+                    std::array<uint32_t,3> group, std::initializer_list<ZeArg> arguments, bool wait) {
   if (prepared_) return failure("batch is already prepared");
   State& state=*state_;
   if (names_.size()>=state.capacity) return failure("batch capacity exceeded");
@@ -96,7 +96,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernel(state.list,kernel.handle(),&count,event,0,nullptr),
                         "zeCommandListAppendLaunchKernel"));
   }
-  ZERO_CHECK(ze_check(zeCommandListAppendBarrier(state.list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
+  if (wait) ZERO_CHECK(ze_check(zeCommandListAppendBarrier(state.list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
   names_.push_back(std::move(name));
   return {};
 }

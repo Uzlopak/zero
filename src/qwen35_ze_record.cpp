@@ -20,9 +20,11 @@ Status Qwen35Ze::dense(Graph& g, const ZeBuffer& x, std::initializer_list<Projec
   for (const auto& p:projections) if (p.w.k!=k) return failure("projections with one input need one width");
   if (m==1) {
     if (up) return failure("SwiGLU folding needs the batched path");
+    // The projections read one input and write separate outputs: only the last waits.
+    size_t left=projections.size();
     for (const auto& p:projections)
       ZERO_CHECK(g.batch->add(p.name,k_.dense,{(p.w.n+7)/8,1,1},{128,1,1},
-          {x,*p.w.payload,*p.w.scales,*p.y,ZeArg::u32(k),ZeArg::u32(p.w.n)}));
+          {x,*p.w.payload,*p.w.scales,*p.y,ZeArg::u32(k),ZeArg::u32(p.w.n)},--left==0));
     return {};
   }
   // M*(K/32) scale words, [block][token], then M*K/4 words of int8.
@@ -30,10 +32,11 @@ Status Qwen35Ze::dense(Graph& g, const ZeBuffer& x, std::initializer_list<Projec
   if (!cached) { ZERO_ASSIGN(buffer,zeros(size_t(m)*(k/32+k/4))); cached=buffer; }
   ZERO_CHECK(g.batch->add(projections.begin()->name+" pack",k_.q8_pack,{(m*(k/32)+127)/128,1,1},{128,1,1},
       {x,up?*up:x,*cached,*g.step,ZeArg::u32(m),ZeArg::u32(k),ZeArg::u32(up?3u:1u)}));
+  size_t left=projections.size();
   for (const auto& p:projections) {
     if (k%64 || p.w.n%8) return failure("unsupported int8 projection shape: "+p.name);
     ZERO_CHECK(g.batch->add(p.name,k_.q8_xmx,{(m+15)/16,(p.w.n+127)/128,1},{64,1,1},
-        {*cached,*p.w.payload,*p.w.scales,*p.y,*g.step,ZeArg::u32(m),ZeArg::u32(k),ZeArg::u32(p.w.n)}));
+        {*cached,*p.w.payload,*p.w.scales,*p.y,*g.step,ZeArg::u32(m),ZeArg::u32(k),ZeArg::u32(p.w.n)},--left==0));
   }
   return {};
 }

@@ -45,6 +45,27 @@ zero::Status run(int argc, char** argv) {
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) { ZERO_ASSIGN(token,zero::parse_number<uint32_t>(argv[i],"token")); tokens.push_back(token); }
   const uint32_t positions=uint32_t(tokens.size())+decode+16;
+  if (std::getenv("ZERO_ZE_ONLY")) {
+    // Level Zero alone (a model too large to hold twice): time a warm prefill and greedy decode, print the tokens.
+    ZERO_ASSIGN(level_zero,zero::Qwen35Ze::create(file,positions,argv[2]));
+    ZERO_CHECK(level_zero->prefill(tokens)); level_zero->reset();
+    auto begin=Clock::now();
+    ZERO_CHECK(level_zero->prefill(tokens));
+    std::cout<<"prefill "<<tokens.size()<<" tokens: Level Zero "<<ms(begin)<<" ms\n";
+    ZERO_ASSIGN(token,level_zero->selected());
+    level_zero->enable_profile(std::getenv("ZERO_ZE_PROFILE_DECODE")!=nullptr);
+    begin=Clock::now();
+    std::cout<<"tokens: "<<token;
+    for (uint32_t step=0;step<decode;++step) {
+      ZERO_CHECK(level_zero->forward(uint32_t(token)));
+      ZERO_ASSIGN(next,level_zero->selected());
+      std::cout<<' '<<next; token=next;
+    }
+    std::cout<<'\n';
+    if (std::getenv("ZERO_ZE_PROFILE_DECODE")) report("Level Zero decode",level_zero->profile());
+    if (decode) std::cout<<"decode "<<decode<<" tokens: Level Zero "<<1000.0*decode/ms(begin)<<" tok/s\n";
+    return {};
+  }
   zero::Qwen35Options options; options.select=true;
   ZERO_ASSIGN(vulkan,zero::Qwen35Gpu::create(file,positions,options));
   ZERO_ASSIGN(level_zero,zero::Qwen35Ze::create(file,positions,argv[2]));
