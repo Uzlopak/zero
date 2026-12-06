@@ -120,8 +120,10 @@ zero::Status run(int argc, char** argv) {
     return {};
   }
   zero::Qwen35Options options; options.select=true;
+  const bool exact=std::getenv("ZERO_ZE_EXACT")!=nullptr;  // --exact: FP32 prompt inputs on both runners
+  options.int8=!exact;
   ZERO_ASSIGN(vulkan,zero::Qwen35Gpu::create(file,positions,options));
-  ZERO_ASSIGN(level_zero,zero::Qwen35Ze::create(file,positions,argv[2]));
+  ZERO_ASSIGN(level_zero,zero::Qwen35Ze::create(file,positions,argv[2],256,{},exact));
   if (const char* temperature=std::getenv("ZERO_ZE_TEMP")) {
     // Both runners draw from the same seeded generator: sampled tokens must match too.
     const double t=std::atof(temperature), p=std::getenv("ZERO_ZE_TOP_P")?std::atof(std::getenv("ZERO_ZE_TOP_P")):1.0;

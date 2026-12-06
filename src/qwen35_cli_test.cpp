@@ -26,7 +26,6 @@ int main() {
   test_require(limits.gpu.draft==5 && limits.gpu.draft_min==2 && limits.gpu.draft_p_min==0.5f &&
       limits.temperature==1 && limits.seed==4 && limits.top_p==0.5,"draft limits");
   test_require(plain.backend=="auto" && test_value(parse({"--gguf","m","--prompt","x","--backend","vulkan"})).backend=="vulkan","backend option");
-  test_require(!parse({"--gguf","m","--prompt","x","--backend","level-zero","--exact"}),"accepted --exact on Level Zero");
   test_require(!parse({"--gguf","m","--prompt","x","--backend","cuda"}),"accepted an unknown backend");
   test_require(!parse({"--gguf","m"}),"accepted no mode");
   test_require(!parse({"--prompt","x"}),"accepted no model");

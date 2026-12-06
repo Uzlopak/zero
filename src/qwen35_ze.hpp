@@ -17,9 +17,9 @@
 namespace zero {
 // Where the assembled kernels live: ZERO_KERNELS, else `ze` next to the executable.
 std::string qwen35_ze_kernel_directory();
-// "level-zero" and "vulkan" are explicit; "auto" takes Level Zero unless the exact prompt path (Vulkan only)
-// is wanted or the kernels are missing.
-bool qwen35_use_level_zero(const std::string& backend, bool int8);
+// "level-zero" and "vulkan" are explicit; "auto" takes Level Zero unless
+// the kernels are missing.
+bool qwen35_use_level_zero(const std::string& backend);
 
 // Drafting: `length` proposals per step from the draft block, checked by the trunk in one submission.
 struct Qwen35ZeDraft { uint32_t length=0, minimum=0; float p_min=0; bool screen=true; };  // screen: rank proposals with a 2-bit head
@@ -30,7 +30,7 @@ class Qwen35Ze {
  public:
   // `kernels` is the directory holding the assembled <name>.bin files (build/ze).
   [[nodiscard]] static Result<std::unique_ptr<Qwen35Ze>> create(const GgufFile&, uint32_t max_positions,
-      const std::string& kernels, uint32_t prefill_width=256, Qwen35ZeDraft draft={});
+      const std::string& kernels, uint32_t prefill_width=256, Qwen35ZeDraft draft={}, bool exact_prompt=false);
   // Advances over the tokens; the selected token and the logits of the last one are then available.
   [[nodiscard]] Status prefill(std::span<const uint32_t> tokens);
   [[nodiscard]] Status forward(uint32_t token);
@@ -70,13 +70,14 @@ class Qwen35Ze {
     // deferred: recurrences only record per-row deltas until a commit applies the accepted rows;
     // exact: FP32 projections; every_row: logits or hidden rows for every token (the draft check).
     bool deferred=false, exact=false, every_row=false;
+    bool split=false;  // batched projections on the BF16-split matrix-engine path (dense_pack, dense_xmx, dense_fallback)
     std::vector<std::function<Status(ZeBatch&, const ZeBuffer& step)>> commits;
   };
   struct Kernels {
     ZeKernel swiglu, q8_pack, norm, conv, gdn, gdn_out, attn_prep, attn1, attn4, attn_merge, q8_xmx, dense, embedding, greedy, sample,
-        dense_exact, draft, draft_gate, conv_commit, gdn_commit, screen, screen_rescore;
+        dense_exact, draft, draft_gate, conv_commit, gdn_commit, screen, screen_rescore, dense_pack, dense_xmx, dense_fallback;
   };
-  Qwen35Ze(const GgufFile&, Qwen35Config, uint32_t positions, std::string kernels, Qwen35ZeDraft);
+  Qwen35Ze(const GgufFile&, Qwen35Config, uint32_t positions, std::string kernels, Qwen35ZeDraft, bool exact_prompt);
   [[nodiscard]] Status initialize(uint32_t prefill_width);
   [[nodiscard]] Result<ZeKernel> load(const std::string& name);
   [[nodiscard]] Result<const GgufTensor*> tensor(const std::string&, GgufType, size_t values) const;
@@ -112,6 +113,7 @@ class Qwen35Ze {
   const uint32_t positions_;
   const std::string dir_;
   const Qwen35ZeDraft draft_;
+  const bool exact_prompt_;  // prompt projections keep FP32 inputs (BF16 split on the matrix engine), as --exact on Vulkan
   std::unordered_map<std::string,const GgufTensor*> tensors_;
   std::unique_ptr<ZeContext> ctx_;
   std::deque<ZeModule> modules_;

@@ -137,8 +137,8 @@ Status generate(const Qwen35CliOptions& options) {
     if (options.max_tokens>UINT32_MAX-1-ids.size()) return failure("token limit too large");
     context=uint32_t(ids.size())+options.max_tokens;
   }
-  if (qwen35_use_level_zero(options.backend,options.gpu.int8)) {
-    ZERO_ASSIGN(model,Qwen35Ze::create(file,context,qwen35_ze_kernel_directory(),256,{options.gpu.draft,options.gpu.draft_min,options.gpu.draft_p_min}));
+  if (qwen35_use_level_zero(options.backend)) {
+    ZERO_ASSIGN(model,Qwen35Ze::create(file,context,qwen35_ze_kernel_directory(),256,{options.gpu.draft,options.gpu.draft_min,options.gpu.draft_p_min},!options.gpu.int8));
     return converse(options,tokenizer,*model,context);
   }
   Qwen35Options gpu=options.gpu;

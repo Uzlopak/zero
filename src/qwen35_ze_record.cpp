@@ -30,6 +30,23 @@ Status Qwen35Ze::dense(Graph& g, const ZeBuffer& x, std::initializer_list<Projec
           {x,*p.w.payload,*p.w.scales,*p.y,ZeArg::u32(k),ZeArg::u32(p.w.n)},--left==0));
     return {};
   }
+  if (g.split) {
+    // BF16 split: dense_pack writes the row flags and three BF16 planes of the input once; dense_xmx projects every unflagged row on the
+    // matrix engine and dense_fallback recomputes flagged rows in FP32 (the Vulkan --exact prompt path, bit for bit).
+    if (up) return failure("SwiGLU folding needs the int8 path");
+    auto& planes=g.packs[k];
+    if (!planes) { ZERO_ASSIGN(buffer,zeros(size_t(m)+3*size_t(m)*(k/2))); planes=buffer; }
+    ZERO_CHECK(g.batch->add(projections.begin()->name+" pack",k_.dense_pack,{m,1,1},{128,1,1},
+        {x,*planes,*g.step,ZeArg::u32(m),ZeArg::u32(k)}));
+    for (const auto& p:projections) {
+      if (k%16 || p.w.n%8) return failure("unsupported projection shape: "+p.name);
+      ZERO_CHECK(g.batch->add(p.name,k_.dense_xmx,{(m+15)/16,(p.w.n+127)/128,1},{64,1,1},
+          {*planes,*p.w.payload,*p.w.scales,*p.y,*g.step,ZeArg::u32(m),ZeArg::u32(k),ZeArg::u32(p.w.n)}));
+      ZERO_CHECK(g.batch->add(p.name+" fallback",k_.dense_fallback,{(p.w.n+7)/8,1,1},{128,1,1},
+          {x,*p.w.payload,*p.w.scales,*p.y,*g.step,*planes,ZeArg::u32(k),ZeArg::u32(p.w.n)}));
+    }
+    return {};
+  }
   if (g.exact) {
     // FP32 projections, four tokens per group: the draft check computes every row as a decode step would.
     for (const auto& p:projections) {
@@ -140,7 +157,7 @@ Status Qwen35Ze::record_feed_forward(Graph& g, const std::string& p, const ZeBuf
   ZERO_ASSIGN(up,zeros(size_t(m)*c_.intermediate));
   ZERO_CHECK(dense(g,x,{{p+"gate",wgate,gate},{p+"up",wup,up}}));
   // Batches fold SiLU(gate) * up into the int8 pack of the down projection's input.
-  if (m>1 && !g.exact) return dense(g,*gate,{{p+"down",wdown,&mixed_out}},up);
+  if (m>1 && !g.exact && !g.split) return dense(g,*gate,{{p+"down",wdown,&mixed_out}},up);
   ZERO_ASSIGN(act,zeros(size_t(m)*c_.intermediate));
   ZERO_CHECK(g.batch->add(p+"swiglu",k_.swiglu,{(m*c_.intermediate+127)/128,1,1},{128,1,1},
       {*gate,*up,*act,*g.step,ZeArg::u32(c_.intermediate)}));

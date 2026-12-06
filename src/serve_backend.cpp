@@ -145,9 +145,9 @@ Result<ServeEngine> load_qwen35(const BackendOptions& options, std::shared_ptr<F
   gpu_options.draft_p_min = options.draft_p_min;
   gpu_options.select = true;
   gpu_options.visible = uint32_t(std::min<size_t>(tokenizer.size(), UINT32_MAX));
-  if (qwen35_use_level_zero(options.backend, !options.exact)) {
+  if (qwen35_use_level_zero(options.backend)) {
     ZERO_ASSIGN(ze, Qwen35Ze::create(files->file, engine.context, qwen35_ze_kernel_directory(), 256,
-        {gpu_options.draft, gpu_options.draft_min, gpu_options.draft_p_min}));
+        {gpu_options.draft, gpu_options.draft_min, gpu_options.draft_p_min}, options.exact));
     engine.model = std::make_unique<Qwen35Model<Qwen35Ze>>(files, std::move(ze), gpu_options.draft);
   } else {
     ZERO_ASSIGN(gpu, Qwen35Gpu::create(files->file, engine.context, gpu_options));
