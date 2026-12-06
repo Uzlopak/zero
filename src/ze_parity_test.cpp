@@ -209,6 +209,44 @@ void attn_merge(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step
   }
 }
 
+// RMSNorm + rotary over 256-wide heads: the first `heads` groups take queries from the interleaved [query][gate]
+// projection, the next `kv` normalize keys into the cache [position][kv head][256] and append values.
+void attn_prep(const Both& both) {
+  constexpr uint32_t d = 256, heads = 4, kv = 2, rope = 64, first = 37;
+  const Step at{first, kLive, 1e-6f, 1e7f};
+  const Buffer vk_step = test_value(kernel_upload(both.vk, std::span<const Step>(&at, 1)));
+  auto ze_step = test_value(ZeBuffer::create(both.ze, sizeof at));
+  std::memcpy(ze_step.mapped(), &at, sizeof at);
+  auto module = both.module("attn_prep");
+  auto kernel = test_value(module.kernel("attn_prep"));
+  test_require(kernel.info().spill_bytes == 0, "attn_prep spills");
+  for (uint32_t seed = 0; seed < 6; ++seed) {
+    const uint32_t positions = first + kWidth;
+    Pair qg(both, noise(kWidth * heads * 2 * d, 120 + seed, 2.f)), qw(both, noise(d, 121 + seed)), kw(both, noise(d, 122 + seed)),
+        k(both, noise(kWidth * kv * d, 123 + seed, 2.f)), v(both, noise(kWidth * kv * d, 124 + seed)),
+        q(both, std::vector<float>(kWidth * heads * d, 0.f)), keys(both, std::vector<float>(size_t(positions) * kv * d, 0.f)),
+        values(both, std::vector<float>(size_t(positions) * kv * d, 0.f));
+    auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+    test_ok(vulkan.add("prep", "qwen35_attn_prep", {kWidth, d, heads, kv, rope}, {heads + kv, kWidth, 1},
+                       {{0, qg.vk}, {1, qw.vk}, {2, kw.vk}, {3, q.vk, true}, {4, k.vk}, {5, v.vk}, {6, keys.vk, true},
+                        {7, values.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+    test_ok(level_zero.add("prep", kernel, {heads + kv, kWidth, 1}, {128, 1, 1},
+                           {qg.ze, qw.ze, kw.ze, q.ze, k.ze, v.ze, keys.ze, values.ze, ze_step, ZeArg::u32(heads), ZeArg::u32(kv),
+                            ZeArg::u32(d), ZeArg::u32(rope)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(q.vk.mapped(), q.ze.mapped(), q.vk.size()) == 0, "attn_prep: queries differ from Vulkan");
+    test_require(std::memcmp(keys.vk.mapped(), keys.ze.mapped(), keys.vk.size()) == 0, "attn_prep: key cache differs from Vulkan");
+    test_require(std::memcmp(values.vk.mapped(), values.ze.mapped(), values.vk.size()) == 0, "attn_prep: value cache differs from Vulkan");
+    bool written = true, padding = true;
+    for (uint32_t i = 0; i < kLive * heads * d; ++i) written = written && q.ze.data<float>()[i] != 0.f;
+    for (uint32_t i = kLive * heads * d; i < kWidth * heads * d; ++i) padding = padding && q.ze.data<float>()[i] == 0.f;
+    for (uint32_t i = 0; i < first * kv * d; ++i) padding = padding && keys.ze.data<float>()[i] == 0.f;  // rows before position
+    test_require(written && padding, "attn_prep left live rows empty or wrote outside its rows");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -257,4 +295,5 @@ int main(int argc, char** argv) {
   conv_commit(both, vk_step, ze_step);
   gdn_out(both, vk_step, ze_step);
   attn_merge(both, vk_step, ze_step);
+  attn_prep(both);
 }
