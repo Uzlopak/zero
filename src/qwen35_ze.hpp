@@ -124,6 +124,7 @@ class Qwen35Ze {
   Graph decode_, prompt_, verify_, redo_;
   std::vector<Graph> chain_;
   std::deque<ZeGate> gates_;
+  std::vector<ZeGate*> greedy_gates_, sample_gates_;  // per checked row: argmax token (temperature 0) or sampler passes
   const ZeBuffer *carry_=nullptr, *commit_step_=nullptr, *redo_step_=nullptr, *checked_=nullptr, *draws_=nullptr,
       *gate_state_=nullptr, *gate_partials_=nullptr, *screen_codes_=nullptr, *screen_steps_=nullptr;
   uint32_t drafted_=0, accepted_=0;

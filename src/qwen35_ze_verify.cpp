@@ -21,6 +21,13 @@ Status Qwen35Ze::record_check_rows() {
     const ZeArg logits(*verify_.logits,logits_at);
     ZERO_CHECK(verify_.batch->add("argmax partials",k_.greedy,{tiles,1,1},{128,1,1},
         {logits,*partials,*selection,ZeArg::u32(c_.vocab),ZeArg::u32(0),ZeArg::u32(tiles)}));
+    // Greedy steps (temperature 0) take the argmax as the checked token; the sampler passes run only when sampling.
+    ZERO_ASSIGN(greedy_gate,ZeGate::create(*ctx_)); gates_.push_back(std::move(greedy_gate)); greedy_gates_.push_back(&gates_.back());
+    ZERO_ASSIGN(sample_gate,ZeGate::create(*ctx_)); gates_.push_back(std::move(sample_gate)); sample_gates_.push_back(&gates_.back());
+    verify_.batch->set_gate(greedy_gates_.back());
+    ZERO_CHECK(verify_.batch->add("argmax merge",k_.greedy,{1,1,1},{128,1,1},
+        {logits,*partials,ZeArg(*checked,size_t(row)*4),ZeArg::u32(c_.vocab),ZeArg::u32(1),ZeArg::u32(tiles)}));
+    verify_.batch->set_gate(sample_gates_.back());
     ZERO_CHECK(verify_.batch->add("argmax merge",k_.greedy,{1,1,1},{128,1,1},
         {logits,*partials,*selection,ZeArg::u32(c_.vocab),ZeArg::u32(1),ZeArg::u32(tiles)}));
     const auto pass=[&](uint32_t mode,uint32_t groups)->Status {
@@ -31,6 +38,7 @@ Status Qwen35Ze::record_check_rows() {
     ZERO_CHECK(pass(0,1));
     for (int narrowing=0;narrowing<6;++narrowing) { ZERO_CHECK(pass(1,chunks)); ZERO_CHECK(pass(2,1)); }
     ZERO_CHECK(pass(3,chunks)); ZERO_CHECK(pass(4,1)); ZERO_CHECK(pass(5,1));
+    verify_.batch->set_gate(nullptr);
   }
   return {};
 }
@@ -116,6 +124,8 @@ Result<std::vector<uint32_t>> Qwen35Ze::speculate(uint32_t pending) {
   *verify_.step->data<Qwen35Step>()={start,limit+1,c_.epsilon,c_.rope_base};
   for (uint32_t i=0;i<limit;++i) *chain_[i].step->data<Qwen35Step>()={start+i,1,c_.epsilon,c_.rope_base};
   const bool greedy=temperature_==0;
+  for (const ZeGate* gate:greedy_gates_) { if (greedy) gate->open(); else gate->close(); }
+  for (const ZeGate* gate:sample_gates_) { if (greedy) gate->close(); else gate->open(); }
   for (uint32_t row=0;row<=limit;++row) {
     const double uniform=double(rng_()>>11)*0x1.0p-53;
     ZERO_ASSIGN(draw,sample_params(greedy?1.0:temperature_,greedy?kGreedyTopP:top_p_,uniform));
