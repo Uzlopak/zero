@@ -416,6 +416,69 @@ void dense_proj_q8(const Both& both) {
   }
 }
 
+// Token embedding: y[token] = dequantized Q8_0 row ids[token] of the table (row-major int8, half scale per 32-weight block).
+// The Level Zero kernel takes a plain array of token ids; the Vulkan kernel needs its four-word header before them.
+void embedding(const Both& both) {
+  constexpr uint32_t m = 6, k = 1024, n = 300, blocks = k / 32;
+  auto module = both.module("embedding");
+  auto kernel = test_value(module.kernel("embedding"));
+  test_require(kernel.info().spill_bytes == 0, "embedding spills");
+  std::mt19937 rng(180);
+  std::vector<uint32_t> words(size_t(n) * k / 4), scales(size_t(n) * blocks / 2), ids(m), header(4 + 4 * ((m + 3) / 4), 0);
+  for (auto& w : words) w = rng();
+  auto half = [&] { return uint32_t(rng() & 0x8000u) | ((8u + rng() % 8u) << 10) | (rng() & 0x3FFu); };
+  for (auto& s : scales) s = half() | (half() << 16);
+  for (uint32_t i = 0; i < m; ++i) header[4 + i] = ids[i] = rng() % n;
+  auto vk_header = test_value(kernel_upload(both.vk, std::span<const uint32_t>(header)));
+  auto vk_words = test_value(kernel_upload(both.vk, std::span<const uint32_t>(words)));
+  auto vk_scales = test_value(kernel_upload(both.vk, std::span<const uint32_t>(scales)));
+  const std::vector<float> unused(4, 0.f);
+  auto vk_unused = test_value(kernel_upload(both.vk, std::span<const float>(unused)));
+  auto make = [&](const std::vector<uint32_t>& v) { auto b = test_value(ZeBuffer::create(both.ze, v.size() * 4)); std::memcpy(b.mapped(), v.data(), v.size() * 4); return b; };
+  auto ze_ids = make(ids), ze_words = make(words), ze_scales = make(scales);
+  Pair y(both, std::vector<float>(m * k, 0.f));
+  auto vulkan = test_value(KernelBatch::create(both.vk, 1));
+  test_ok(vulkan.add("embed", "embedding_norm", {m, k, n, 1, 1}, {m, 1, 1},
+                     {{0, vk_header}, {1, vk_words}, {2, vk_scales}, {3, y.vk, true}, {4, vk_unused}, {5, vk_unused}, {11, vk_unused}}));
+  test_ok(vulkan.prepare()); test_ok(vulkan.run());
+  auto level_zero = test_value(ZeBatch::create(both.ze, 1));
+  test_ok(level_zero.add("embed", kernel, {m, 1, 1}, {128, 1, 1}, {ze_ids, ze_words, ze_scales, y.ze, ZeArg::u32(m), ZeArg::u32(k), ZeArg::u32(n)}));
+  test_ok(level_zero.prepare()); test_ok(level_zero.run());
+  test_require(std::memcmp(y.vk.mapped(), y.ze.mapped(), y.vk.size()) == 0, "embedding: Level Zero output differs from Vulkan");
+  test_require(y.ze.data<float>()[0] != 0.f && y.ze.data<float>()[(m - 1) * k + 5] != 0.f, "embedding left rows empty");
+}
+
+// Greedy selection over logits in two passes: per-tile best (id, bits) pairs, then the merge into one token id (-1: none or poisoned).
+void greedy(const Both& both) {
+  constexpr uint32_t vocab = 5000, tiles = (vocab + 1023) / 1024;
+  auto module = both.module("greedy");
+  auto kernel = test_value(module.kernel("greedy"));
+  test_require(kernel.info().spill_bytes == 0, "greedy spills");
+  const std::vector<float> one(4, 0.f);
+  auto vk_step = test_value(kernel_upload(both.vk, std::span<const float>(one)));
+  for (uint32_t scenario = 0; scenario < 6; ++scenario) {
+    auto logits = noise(vocab, 190 + scenario, 5.f);
+    if (scenario == 1) for (uint32_t i = 0; i < vocab; i += 3) logits[i] = -std::numeric_limits<float>::infinity();
+    if (scenario == 2) { logits[4000] = 9.f; logits[1500] = 9.f; logits[3] = 9.f; }                        // ties keep the lowest id
+    if (scenario == 3) std::fill(logits.begin(), logits.end(), -std::numeric_limits<float>::infinity());  // nothing selectable
+    if (scenario == 4) logits[2222] = std::numeric_limits<float>::quiet_NaN();                             // poisons the row
+    if (scenario == 5) { logits[10] = 0.f; logits[11] = -0.f; std::fill(logits.begin() + 12, logits.end(), -1.f); logits[0] = -1.f; }  // zero signs tie
+    Pair l(both, logits), partial(both, std::vector<float>(tiles * 2, 0.f)), result(both, std::vector<float>(1, 0.f));
+    auto vulkan = test_value(KernelBatch::create(both.vk, 2));
+    test_ok(vulkan.add("partials", "inkling_greedy", {1, vocab, vocab, 1, 0}, {tiles, 1, 1}, {{0, l.vk}, {1, partial.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.add("merge", "inkling_greedy", {1, vocab, vocab, 1, 1}, {1, 1, 1}, {{1, partial.vk}, {2, result.vk, true}, {10, vk_step}}));
+    test_ok(vulkan.prepare()); test_ok(vulkan.run());
+    auto level_zero = test_value(ZeBatch::create(both.ze, 2));
+    test_ok(level_zero.add("partials", kernel, {tiles, 1, 1}, {128, 1, 1},
+                           {l.ze, partial.ze, result.ze, ZeArg::u32(vocab), ZeArg::u32(0), ZeArg::u32(tiles)}));
+    test_ok(level_zero.add("merge", kernel, {1, 1, 1}, {128, 1, 1},
+                           {l.ze, partial.ze, result.ze, ZeArg::u32(vocab), ZeArg::u32(1), ZeArg::u32(tiles)}));
+    test_ok(level_zero.prepare()); test_ok(level_zero.run());
+    test_require(std::memcmp(partial.vk.mapped(), partial.ze.mapped(), partial.vk.size()) == 0, "greedy: tile partials differ from Vulkan");
+    test_require(std::memcmp(result.vk.mapped(), result.ze.mapped(), result.vk.size()) == 0, "greedy: selected token differs from Vulkan");
+  }
+}
+
 // Int8 activation pack: block scales [block][token], then four int8 per word; padding rows
 // are zero-filled. FLAGS 3 folds SiLU(x) * up into the pack.
 void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
@@ -469,6 +532,8 @@ int main(int argc, char** argv) {
   gdn(both, vk_step, ze_step);
   q8_xmx(both);
   dense_proj_q8(both);
+  embedding(both);
+  greedy(both);
   for (uint32_t first : {0u, 63u, 130u}) for (uint32_t heads : {2u, 4u, 8u}) {
     attn(both, "attn1", 1, 1, first, heads); attn(both, "attn1", 1, 3, first, heads); attn(both, "attn4", 4, 1, first, heads);
   }
