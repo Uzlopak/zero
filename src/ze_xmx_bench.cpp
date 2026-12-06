@@ -3,6 +3,7 @@
 #include "non_moe_gpu.hpp"
 #include "vk_device.hpp"
 #include "ze_batch.hpp"
+#include "ze_parity.hpp"
 #include "test_support.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -32,6 +33,8 @@ int main(int argc, char** argv) {
   std::vector<uint32_t> packed(size_t(m) * blocks + size_t(m) * k / 4), weights(size_t(n) * k / 4), scales(size_t(n) * blocks / 2);
   for (size_t i = 0; i < size_t(m) * blocks; ++i) packed[i] = 0x3c000000u | (rng() & 0x7fffffu);
   for (size_t i = size_t(m) * blocks; i < packed.size(); ++i) packed[i] = rng();
+  if (const char* only = std::getenv("ZE_XMX_ONLY"))  // debugging aid: keep only this block's contribution (token scales of the others are zero)
+    for (uint32_t b = 0; b < blocks; ++b) if (b != uint32_t(std::atoi(only))) for (uint32_t t = 0; t < m; ++t) packed[size_t(b) * m + t] = 0;
   for (auto& w : weights) w = rng();
   for (auto& s : scales) s = 0x30003000u | (rng() & 0x03ff03ffu);
   const Step step{0, m, 1e-6f, 1e7f};
@@ -41,7 +44,7 @@ int main(int argc, char** argv) {
   std::vector<float> zeros(size_t(m) * n, 0.f);
   Buffer vy = test_value(kernel_upload(vk, std::span<const float>(zeros)));
   auto make = [&](const auto& v) { auto b = test_value(ZeBuffer::create(*ze, v.size() * 4)); std::memcpy(b.mapped(), v.data(), v.size() * 4); return b; };
-  auto zp = make(packed), zw = make(weights), zs = make(scales), zy = make(zeros), zstep = test_value(ZeBuffer::create(*ze, sizeof step));
+  auto zp = make(std::getenv("ZE_XMX_TILED") ? parity::tile_packed(packed, m, k) : packed), zw = make(weights), zs = make(scales), zy = make(zeros), zstep = test_value(ZeBuffer::create(*ze, sizeof step));
   std::memcpy(zstep.mapped(), &step, sizeof step);
 
   auto vulkan = test_value(KernelBatch::create(vk, 1));
@@ -58,8 +61,31 @@ int main(int argc, char** argv) {
     vk_ms.push_back(test_value(vulkan.timings()).dispatch_ms[0]);
     ze_ms.push_back(test_value(level_zero.timings()).dispatch_ms[0]);
   }
+  if (std::getenv("ZE_XMX_DIFF")) {  // debugging aid: did the kernel write outside its output buffer?
+    const auto same_as = [](const auto& buf, const auto& host) { return std::memcmp(buf.mapped(), host.data(), host.size() * 4) == 0; };
+    const auto tiled = std::getenv("ZE_XMX_TILED") ? parity::tile_packed(packed, m, k) : packed;
+    std::cout << "  inputs intact: activations " << same_as(zp, tiled) << " weights " << same_as(zw, weights) << " scales " << same_as(zs, scales) << "\n";
+  }
   const bool same = std::memcmp(vy.mapped(), zy.mapped(), size_t(m) * n * 4) == 0;
   const double ops = 2.0 * m * k * n;
+  if (!same && std::getenv("ZE_XMX_DIFF")) {  // debugging aid: first differing outputs (row = token, column = weight row)
+    const float *a = static_cast<const float*>(vy.mapped()), *b = static_cast<const float*>(zy.mapped());
+    size_t count = 0, shown = 0;
+    for (size_t i = 0; i < size_t(m) * n; ++i) if (std::memcmp(a + i, b + i, 4) != 0) { ++count; if (shown++ < 200000) std::cout << "  [" << i / n << "][" << i % n << "] vulkan " << a[i] << " ze " << b[i] << "\n"; }
+    size_t cell[4] = {0, 0, 0, 0};  // differing outputs by token tile (rows 0-7, 8-15, ...) parity and column tile
+    for (size_t i = 0; i < size_t(m) * n; ++i) if (std::memcmp(a + i, b + i, 4) != 0) ++cell[((i / n / 8) % 2) * 2 + (i % n / 8) % 2];
+    if (std::getenv("ZE_XMX_ROW")) { size_t r = std::atoi(std::getenv("ZE_XMX_ROW")); for (size_t c = 0; c < 16; ++c) std::cout << "  row " << r << " col " << c << " vulkan " << a[r * n + c] << " ze " << b[r * n + c] << "\n"; }
+    if (const char* only = std::getenv("ZE_XMX_ONLY"); only && std::getenv("ZE_XMX_ROW")) {  // host dot of the kept block for the printed row
+      const size_t r = std::atoi(std::getenv("ZE_XMX_ROW")), blk = std::atoi(only);
+      for (size_t c = 0; c < 16; ++c) {
+        long dot = 0;
+        for (size_t i = 0; i < 32; ++i) dot += long(int8_t(reinterpret_cast<const uint8_t*>(&packed[size_t(m) * blocks + r * k / 4])[blk * 32 + i])) * long(int8_t(reinterpret_cast<const uint8_t*>(&weights[c * k / 4])[blk * 32 + i]));
+        std::cout << "  host dot row " << r << " col " << c << " = " << dot << "\n";
+      }
+    }
+    std::cout << "  differing by (t,c): t0c0 " << cell[0] << " t0c1 " << cell[1] << " t1c0 " << cell[2] << " t1c1 " << cell[3] << "\n";
+    std::cout << "  " << count << " of " << size_t(m) * n << " outputs differ\n";
+  }
   std::cout << "int8 matmul m=" << m << " k=" << k << " n=" << n << "\n"
             << "  Vulkan      " << median(vk_ms) << " ms  " << ops / median(vk_ms) / 1e9 << " Tops/s\n"
             << "  Level Zero  " << median(ze_ms) << " ms  " << ops / median(ze_ms) / 1e9 << " Tops/s  (outputs " << (same ? "identical" : "DIFFER") << ")\n";

@@ -2,7 +2,7 @@
 // Stateful addressing: every buffer this kernel reads or writes is under 4 GB, and 32-bit surface offsets make its loads much cheaper.
 // Int8 activation pack (port of shaders/qwen35_q8_pack.comp): one work-item packs one block of 32
 // floats of one token. Output words: m * (k / 32) block scales stored [block][token], then
-// m * k / 4 words of four int8. flags bit 1: the input is SiLU(x) * up. Rows past step.tokens are
+// m * k / 4 words of four int8. flags bit 1: the input is SiLU(x) * up; bit 2: write the int8 words in the matmul's tiled order (below). Rows past step.tokens are
 // zero-filled. Arithmetic is lowered as the Vulkan compiler lowers it: x / c = x * (1 / c) with the
 // reciprocal of a constant folded, c / x = c * rcp(x) on the native unit, exp(x) = exp2(x * log2 e).
 __attribute__((intel_reqd_sub_group_size(8)))
@@ -38,6 +38,10 @@ kernel void q8_pack(global const float4* x, global const float4* up, global uint
                         native_recip(1.0f + e.w))) * up[unit * 8 + i];
     }
     const int4 q = convert_int4(clamp(rint(v * inverse), -127.0f, 127.0f));
-    words[m * blocks + unit * 8 + i] = ((uint)q.x & 255u) | (((uint)q.y & 255u) << 8) | (((uint)q.z & 255u) << 16) | ((uint)q.w << 24);
+    // Linear: block unit's word i. Tiled (flags bit 2): tiles of 8 tokens, [token tile][block][word i][token % 8], so that one lane of q8_xmx
+    // loads the eight rows' word i of a block with a single 32-byte read.
+    const uint token = unit / blocks, block = unit % blocks;
+    const uint at = (flags & 4) ? ((token / 8 * blocks + block) * 8 + i) * 8 + token % 8 : unit * 8 + i;
+    words[m * blocks + at] = ((uint)q.x & 255u) | (((uint)q.y & 255u) << 8) | (((uint)q.z & 255u) << 16) | ((uint)q.w << 24);
   }
 }

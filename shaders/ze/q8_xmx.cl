@@ -8,6 +8,8 @@
 // matrix engine computes C[token i][column lane] = A (8 tokens x 32 bytes) * B (32 bytes x 8 columns) exactly in integers.
 // Each A tile is loaded once and used by both column tiles (the Vulkan kernel's 8-column tiles reload it), which halves the
 // loads per matrix multiply. 64 work-items per group = 8 subgroups = 128 rows; grid (token tiles of 16, n / 128).
+// Activations are tiled: [token tile of 8][block][word][token % 8] (q8_pack flag 4). shaders/ze/q8_xmx/ holds the hand-written
+// software-pipelined assembly of this kernel; this file is its OpenCL C baseline with the same arithmetic.
 // step = {position, tokens, epsilon, rope_base}.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #define CT 2  // column tiles per subgroup
@@ -37,10 +39,9 @@ kernel void q8_xmx(global const uint* words, global const uint* weights, global 
       for (uint t = 0; t < TT; ++t) {
         const uint base = token + t * 8;
         if (base >= m) continue;
-        // A is distributed by k: component r of lane l is word l (bytes 4l..4l+3) of the row of token base + r.
-        const global uint* rows = words + m * blocks + base * (k / 4) + (g + u) * 8 + lane;
-        const int8 a = (int8)(rows[0], rows[k / 4], rows[2 * (k / 4)], rows[3 * (k / 4)], rows[4 * (k / 4)], rows[5 * (k / 4)],
-                              rows[6 * (k / 4)], rows[7 * (k / 4)]);
+        // A is distributed by k: component r of lane l is word l (bytes 4l..4l+3) of the row of token base + r. The pack stores tiles of 8 tokens
+        // as [token tile][block][word][token % 8], so a lane reads its eight components with one 32-byte load.
+        const int8 a = as_int8(vload8(0, words + m * blocks + (((base / 8) * blocks + g + u) * 8 + lane) * 8));
         float scale[8];
         #pragma unroll
         for (uint i = 0; i < 8; ++i) scale[i] = as_float(words[(g + u) * m + base + i]);

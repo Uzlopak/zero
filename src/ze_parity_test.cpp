@@ -301,6 +301,7 @@ void q8_xmx(const Both& both) {
       return std::make_pair(std::move(vk), std::move(ze));
     };
     auto [packed_vk, packed_ze] = upload(packed);
+    std::memcpy(packed_ze.mapped(), tile_packed(packed, m, k).data(), packed.size() * 4);  // Level Zero reads the tiled order
     auto [weights_vk, weights_ze] = upload(weights);
     auto [scales_vk, scales_ze] = upload(scales);
     Pair y(both, std::vector<float>(m * n, 0.f));
@@ -451,19 +452,23 @@ void q8_pack(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   auto module = both.module("q8_pack");
   auto kernel = test_value(module.kernel("q8_pack"));
   test_require(kernel.info().spill_bytes == 0, "q8_pack spills");
-  for (uint32_t seed = 0; seed < 8; ++seed) for (uint32_t flags : {1u, 3u}) {
+  for (uint32_t seed = 0; seed < 8; ++seed) for (uint32_t flags : {1u, 3u, 5u, 7u}) {  // bit 4: the matmul's tiled word order
     Pair x(both, noise(m * k, 60 + flags, 4.f)), up(both, noise(m * k, 61, 2.f));
     const std::vector<float> empty(m * (blocks + k / 4), 0.f);
     Pair packed(both, empty);
     auto vulkan = test_value(KernelBatch::create(both.vk, 1));
-    test_ok(vulkan.add("pack", "qwen35_q8_pack", {m, k, 1, 1, flags}, {(m * blocks + 127) / 128, 1, 1},
+    test_ok(vulkan.add("pack", "qwen35_q8_pack", {m, k, 1, 1, flags & 3u}, {(m * blocks + 127) / 128, 1, 1},
                        {{0, x.vk}, {1, up.vk}, {3, packed.vk, true}, {10, vk_step}}));
     test_ok(vulkan.prepare()); test_ok(vulkan.run());
     auto level_zero = test_value(ZeBatch::create(both.ze, 1));
     test_ok(level_zero.add("pack", kernel, {(m * blocks + 127) / 128, 1, 1}, {128, 1, 1},
                            {x.ze, up.ze, packed.ze, ze_step, ZeArg::u32(m), ZeArg::u32(k), ZeArg::u32(flags)}));
     test_ok(level_zero.prepare()); test_ok(level_zero.run());
-    same_bits(packed, empty.size(), flags == 1 ? "q8_pack" : "q8_pack with SwiGLU");
+    if (flags & 4u) {  // Vulkan packs linearly: the Level Zero words must be those, tiled
+      const std::vector<uint32_t> linear(packed.vk.data<uint32_t>(), packed.vk.data<uint32_t>() + empty.size());
+      test_require(tile_packed(linear, m, k) == std::vector<uint32_t>(packed.ze.data<uint32_t>(), packed.ze.data<uint32_t>() + empty.size()),
+                   "q8_pack tiled: Level Zero differs from the tiled Vulkan words");
+    } else same_bits(packed, empty.size(), flags == 1 ? "q8_pack" : "q8_pack with SwiGLU");
     // Live rows carry scales and int8 words; rows past the live count are zero.
     const auto* words = packed.ze.data<uint32_t>();
     bool scaled = true, empty_rows = true;

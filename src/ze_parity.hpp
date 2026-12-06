@@ -53,6 +53,19 @@ struct Words {  // the same words in a Vulkan and a Level Zero buffer
   }
 };
 
+// The int8 pack in the matmul's tiled order (see shaders/ze/q8_pack.cl): after the m * k / 32 scale words, tiles of 8 tokens
+// stored [token tile][block][word][token % 8]. m must be a multiple of 8.
+inline std::vector<uint32_t> tile_packed(const std::vector<uint32_t>& packed, uint32_t m, uint32_t k) {
+  const uint32_t blocks = k / 32;
+  std::vector<uint32_t> tiled(packed);
+  for (uint32_t token = 0; token < m; ++token)
+    for (uint32_t block = 0; block < blocks; ++block)
+      for (uint32_t word = 0; word < 8; ++word)
+        tiled[size_t(m) * blocks + ((size_t(token / 8) * blocks + block) * 8 + word) * 8 + token % 8] =
+            packed[size_t(m) * blocks + (size_t(token) * blocks + block) * 8 + word];
+  return tiled;
+}
+
 inline void same_bits(const Pair& pair, size_t count, const char* what) {
   test_require(std::memcmp(pair.vk.mapped(), pair.ze.mapped(), count * 4) == 0,
                std::string(what) + ": Level Zero differs from Vulkan");
