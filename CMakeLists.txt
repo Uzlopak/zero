@@ -1178,7 +1178,7 @@ add_test(NAME qwen35_gpu COMMAND qwen35_gpu_test)
 set_tests_properties(qwen35_gpu PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_dependencies(qwen35_check qwen35_kernels shaders attention_xmx_shaders)
 # `zero --prompt` and `zero --chat` dispatch Qwen3.5 models to this front end.
-target_sources(zero PRIVATE src/qwen35_cli.cpp src/qwen35_cli_options.cpp src/qwen35_prompt.cpp
+target_sources(zero PRIVATE src/qwen35_ze.cpp src/qwen35_ze_record.cpp src/qwen35_cli.cpp src/qwen35_cli_options.cpp src/qwen35_prompt.cpp
   src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp
   src/qwen35_gpu_screen_record.cpp src/qwen35_gpu_gate_record.cpp)
 target_link_libraries(zero PRIVATE qwen35_reference)
@@ -1303,3 +1303,6 @@ target_link_libraries(ze_parity_sample_test PRIVATE zero_core zero_ze)
 add_dependencies(ze_parity_sample_test qwen35_kernels ze_kernel_greedy ze_kernel_sample)
 add_test(NAME ze_parity_sample COMMAND ze_parity_sample_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(ze_parity_sample PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+# The zero CLI runs Qwen3.5 on Level Zero by default; the kernels are assembled next to it in build/ze.
+target_link_libraries(zero PRIVATE zero_ze)
+add_dependencies(zero ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_norm ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn1 ze_kernel_attn4 ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy ze_kernel_sample)

@@ -4,10 +4,12 @@
 #include "model_chat.hpp"
 #include "qwen35_cli_options.hpp"
 #include "qwen35_prompt.hpp"
+#include "qwen35_ze.hpp"
 #include "terminal.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <iostream>
 
 namespace zero {
@@ -25,9 +27,10 @@ size_t incomplete(std::string_view s) {
 double seconds(std::chrono::steady_clock::duration d) { return std::chrono::duration<double>(d).count(); }
 
 // The conversation's tokens; the runner holds a prefix of them, or must restart.
+template <class Model>
 struct Session {
   const Tokenizer& tokenizer;
-  Qwen35Gpu& model;
+  Model& model;
   const Qwen35CliOptions& options;
   uint32_t context;
   std::vector<uint32_t> history{};
@@ -72,10 +75,12 @@ struct Session {
         if (answer.size()==limit) break;
       }
       if (ended || answer.size()==limit) break;
-      if (options.gpu.draft) {
+      if constexpr (requires { model.speculate(0u); }) if (options.gpu.draft) {
         ZERO_ASSIGN(tokens,model.speculate(next.back()));
         next=std::move(tokens);
-      } else {
+        continue;
+      }
+      {
         ZERO_CHECK(model.forward(next.back()));
         ZERO_ASSIGN(token,model.selected());
         next={uint32_t(token)};
@@ -97,26 +102,30 @@ Status write(std::string_view text) {
   return {};
 }
 
-Status generate(const Qwen35CliOptions& options) {
-  ZERO_ASSIGN(file,GgufFile::open(options.gguf));
-  ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
-  uint32_t context=options.context;
-  if (!options.chat) {
-    ZERO_ASSIGN(ids,qwen35_prompt(tokenizer,options.prompt));
-    if (options.max_tokens>UINT32_MAX-1-ids.size()) return failure("token limit too large");
-    context=uint32_t(ids.size())+options.max_tokens;
-  }
-  Qwen35Options gpu=options.gpu;
-  gpu.select=true;  // tokens are selected on the GPU
-  ZERO_ASSIGN(model,Qwen35Gpu::create(file,context,gpu));
-  ZERO_CHECK(model->set_sampling(options.temperature,options.top_p,options.seed));
-  Session session{tokenizer,*model,options,context};
+// Where the assembled Level Zero kernels live: next to the executable (build/ze), or ZERO_KERNELS.
+std::string kernel_directory() {
+  if (const char* env=std::getenv("ZERO_KERNELS")) return env;
+  std::error_code error;
+  const auto exe=std::filesystem::read_symlink("/proc/self/exe",error);
+  return error?std::string("build/ze"):(exe.parent_path()/"ze").string();
+}
+bool use_level_zero(const Qwen35CliOptions& o) {
+  if (o.backend!="auto") return o.backend=="level-zero";
+  // Drafting and the exact (non-int8) prompt path exist only on Vulkan.
+  return !o.gpu.draft && o.gpu.int8 && std::filesystem::exists(kernel_directory()+"/sample.bin");
+}
+
+template <class Model>
+Status converse(const Qwen35CliOptions& options, const Tokenizer& tokenizer, Model& model, uint32_t context) {
+  ZERO_CHECK(model.set_sampling(options.temperature,options.top_p,options.seed));
+  Session<Model> session{tokenizer,model,options,context};
   if (!options.chat) {
     ZERO_ASSIGN(stats,session.turn(options.prompt,write));
     ZERO_CHECK(write("\n"));
     std::cerr<<"prompt "<<stats.prefill_tokens<<" tokens "<<stats.prefill_seconds<<" s; generated "<<stats.generated
         <<" tokens, "<<(stats.decode_seconds>0?double(stats.decode_tokens)/stats.decode_seconds:0.0)<<" tok/s";
-    if (gpu.draft) std::cerr<<"; accepted "<<model->accepted()<<"/"<<model->drafted()<<" drafts";
+    if constexpr (requires { model.accepted(); }) if (options.gpu.draft)
+      std::cerr<<"; accepted "<<model.accepted()<<"/"<<model.drafted()<<" drafts";
     std::cerr<<'\n';
     return {};
   }
@@ -127,9 +136,28 @@ Status generate(const Qwen35CliOptions& options) {
       },
       [&]()->Status {
         session.history.clear();
-        model->reset();
+        model.reset();
         return {};
       }});
+}
+
+Status generate(const Qwen35CliOptions& options) {
+  ZERO_ASSIGN(file,GgufFile::open(options.gguf));
+  ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
+  uint32_t context=options.context;
+  if (!options.chat) {
+    ZERO_ASSIGN(ids,qwen35_prompt(tokenizer,options.prompt));
+    if (options.max_tokens>UINT32_MAX-1-ids.size()) return failure("token limit too large");
+    context=uint32_t(ids.size())+options.max_tokens;
+  }
+  if (use_level_zero(options)) {
+    ZERO_ASSIGN(model,Qwen35Ze::create(file,context,kernel_directory()));
+    return converse(options,tokenizer,*model,context);
+  }
+  Qwen35Options gpu=options.gpu;
+  gpu.select=true;  // tokens are selected on the GPU
+  ZERO_ASSIGN(model,Qwen35Gpu::create(file,context,gpu));
+  return converse(options,tokenizer,*model,context);
 }
 }
 
