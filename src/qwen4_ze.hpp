@@ -24,6 +24,7 @@ struct Qwen4ZeOptions {
   uint32_t layers=0;      // load only the first layers, for checking; no head then
   bool trace=false;       // one submission per layer, so residuals can be read
   bool batched=true;      // prompts in chunks (approximate, see qwen4_ze_prefill.hpp)
+  bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
 };
 class Qwen4Ze {
  public:
@@ -47,6 +48,12 @@ class Qwen4Ze {
   const std::map<std::string,double>& profile() const { return profile_; }
   [[nodiscard]] Result<std::span<const float>> logits();
   [[nodiscard]] Result<std::span<const float>> residual(uint32_t layer) const;
+  // With options.draft: the MTP block on `token` and the residual the last forward() left, its greedy guess at
+  // the token after it. Draft i pairs token i with the residual after position i - 1, so it runs between
+  // forward(token i - 1) and forward(token i); each call is the block's next position (its own KV cache).
+  [[nodiscard]] Status draft(uint32_t token);
+  [[nodiscard]] Result<int32_t> drafted() const;
+  [[nodiscard]] Result<std::span<const float>> draft_logits();
 
  private:
   struct Layer;
@@ -54,6 +61,8 @@ class Qwen4Ze {
   [[nodiscard]] Status initialize(const std::string& directory);
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_head(ZeBatch&);
+  [[nodiscard]] Status initialize_draft(const std::string& directory);
+  [[nodiscard]] Status record_draft(ZeBatch&);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
   [[nodiscard]] Status step(uint32_t token, bool last);
   [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
@@ -62,7 +71,8 @@ class Qwen4Ze {
   // Runs the head on the residual: greedy or sampled token selection.
   [[nodiscard]] Status select();
   [[nodiscard]] Status submit(ZeBatch&);
-  [[nodiscard]] Status collect(const ZeBatch&);   // with profiling: adds the batch's dispatch times
+  // With profiling: adds the batch's dispatch times, under its dispatch names after `prefix`.
+  [[nodiscard]] Status collect(const ZeBatch&, const std::string& prefix={});
   [[nodiscard]] Status read(const ZeBuffer& device, std::vector<float>& out);
   [[nodiscard]] Status keep_residual(uint32_t layer);
 
@@ -80,17 +90,23 @@ class Qwen4Ze {
   std::optional<Qwen4ZePle> ple_;
   std::optional<Qwen4ZeHead> head_;
   std::optional<Qwen4ZeKernel> sample_;
+  std::optional<Qwen4ZeKernel> mtp_join_, dense_q5k_;   // with options.draft
   std::vector<std::unique_ptr<Qwen4ZePrefill>> chunks_;  // widest first; empty when no prompt can fill one
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
+  std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
   std::optional<ZeGate> sample_gate_;
   // Written or read by the host each token.
   ZeBuffer ids_, step_, rows_, state_, params_, token_;
+  ZeBuffer draft_ids_, draft_step_, draft_state_;
+  uint32_t draft_position_=0;
+  bool drafted_=false;
   struct Shared;
   std::shared_ptr<Shared> s_;                   // activation buffers every layer reuses
   std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
   std::vector<uint32_t> tokens_;
   std::vector<float> logits_;
+  std::vector<float> draft_logits_;
   std::vector<std::vector<float>> residuals_;   // with trace
   ZeBuffer staging_;
   std::mt19937_64 rng_;

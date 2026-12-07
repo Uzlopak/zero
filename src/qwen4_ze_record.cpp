@@ -1,21 +1,12 @@
 // The Qwen4 graph: buffers, weights and dispatch order.
 #include "qwen4_ze.hpp"
+#include "qwen4_ze_shared.hpp"
 #include "model_sampler.hpp"
 #include "specialization_ids.hpp"
 
 #include <cstring>
 
 namespace zero {
-struct Qwen4Ze::Shared {
-  const ZeBuffer *residual, *block, *normed, *low, *gate, *mixed, *norms;         // hyper-connections
-  const ZeBuffer *projected, *rates, *conv, *delta, *gated;                       // delta net
-  const ZeBuffer *qg, *k, *v, *q, *partials, *attended;                           // attention
-  const ZeBuffer *output=nullptr;                                                // output matrix
-  const ZeBuffer *logits, *routes, *gate_sum, *e_act, *outputs;   // experts
-  const ZeBuffer *s_gate, *s_up, *s_act, *shared;
-  const ZeBuffer *embedding, *key, *key_normed, *value, *query, *ple_gated, *ple_normed;
-  const ZeBuffer *vocab_logits, *vocab_partials, *sample_partials;
-};
 
 Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
   auto& w=*weights_;
@@ -195,6 +186,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     tail_.emplace(std::move(tail));
     ZERO_CHECK(record_head(*tail_));
     ZERO_CHECK(tail_->prepare());
+    if (options_.draft) ZERO_CHECK(initialize_draft(directory));
   }
   return {};
 }

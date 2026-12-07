@@ -1475,7 +1475,7 @@ endforeach()
 # The whole Qwen4 trunk on Level Zero.
 add_library(qwen4_ze STATIC src/qwen4_ze.cpp src/qwen4_ze_record.cpp src/qwen4_ze_weights.cpp src/qwen4_ze_dense.cpp
   src/qwen4_ze_hc.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_ple.cpp
-  src/qwen4_ze_head.cpp src/qwen4_ze_prefill.cpp src/qwen4_ze_prefill_record.cpp)
+  src/qwen4_ze_head.cpp src/qwen4_ze_prefill.cpp src/qwen4_ze_prefill_record.cpp src/qwen4_ze_draft.cpp)
 target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze)
 add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx

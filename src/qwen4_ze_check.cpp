@@ -2,7 +2,8 @@
 // token and layer by layer. With --layers only the first layers are loaded.
 // With --profile the reference is not run: the GPU time per dispatch name is
 // printed, averaged over the tokens after the first.
-// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] (TOKEN... | --text FILE...)
+// With --draft the MTP block drafts before every token after the first, checked against the reference.
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft] (TOKEN... | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 #include "tokenizer.hpp"
@@ -35,7 +36,8 @@ namespace {
   }
   return scale>0?largest/scale:largest;
 }
-[[nodiscard]] Status report(Qwen4Ze& gpu, std::span<const uint32_t> tokens, bool batched) {
+// With `draft` the MTP block drafts each token before the trunk takes it; its rows start with "draft ".
+[[nodiscard]] Status report(Qwen4Ze& gpu, std::span<const uint32_t> tokens, bool batched, bool draft) {
   if (tokens.size()<2) return failure("--profile needs at least two tokens");
   // Batched: the whole prompt as chunks (its last token goes alone); otherwise one token at a time.
   if (batched) { ZERO_CHECK(gpu.prefill(tokens)); gpu.reset(); }
@@ -43,15 +45,23 @@ namespace {
   gpu.enable_profile(true);
   const auto start=std::chrono::steady_clock::now();
   if (batched) ZERO_CHECK(gpu.prefill(tokens));
-  else for (const uint32_t token:tokens.subspan(1)) ZERO_CHECK(gpu.forward(token));
+  else for (const uint32_t token:tokens.subspan(1)) {
+    if (draft) ZERO_CHECK(gpu.draft(token));
+    ZERO_CHECK(gpu.forward(token));
+  }
   const double count=double(tokens.size()-(batched?0:1));
   const double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/count;
   std::vector<std::pair<double,std::string>> rows;
-  double sum=0;
-  for (const auto& [name,ms]:gpu.profile()) { rows.emplace_back(ms/count,name); sum+=ms/count; }
+  double sum=0, drafting=0;
+  for (const auto& [name,ms]:gpu.profile()) {
+    rows.emplace_back(ms/count,name);
+    sum+=ms/count;
+    if (name.starts_with("draft ")) drafting+=ms/count;
+  }
   std::ranges::sort(rows,std::greater<>());
   std::cout<<std::fixed<<std::setprecision(2);
   for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms "<<std::setw(5)<<100*ms/sum<<"%  "<<name<<'\n';
+  if (draft) std::cout<<"draft "<<drafting<<" ms of the GPU time\n";
   std::cout<<"GPU "<<sum<<" ms, wall "<<wall<<" ms per token\n";
   return {};
 }
@@ -111,7 +121,7 @@ struct Drift { double kl=0; bool same_top=false; };
 [[nodiscard]] Status check(int argc, char** argv) {
   Qwen4ZeOptions options;
   options.trace=true;
-  bool profile=false, batched=false;
+  bool profile=false, batched=false, draft=false;
   std::vector<const char*> texts;
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) {
@@ -122,6 +132,7 @@ struct Drift { double kl=0; bool same_top=false; };
     }
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
+    if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
     if (std::string_view(argv[i])=="--text" && i+1<argc) { texts.push_back(argv[++i]); options.trace=false; continue; }
     ZERO_ASSIGN(token,number(argv[i]));
     tokens.push_back(token);
@@ -132,7 +143,7 @@ struct Drift { double kl=0; bool same_top=false; };
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   // Load the GPU first: its memory check should see the reference's pages as free.
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
-  if (profile) return report(*gpu,tokens,batched);
+  if (profile) return report(*gpu,tokens,batched,draft);
   if (!texts.empty()) {
     for (const char* path:texts) ZERO_CHECK(survey(*gpu,file,path));
     return {};
@@ -142,7 +153,21 @@ struct Drift { double kl=0; bool same_top=false; };
   const uint32_t layers=options.layers?options.layers:config.layers;
   const bool head=layers==config.layers;
   double worst=0;
+  if (draft && !head) return failure("--draft needs every layer");
   for (size_t t=0;t<tokens.size();++t) {
+    // The MTP block pairs token t with the residual after position t - 1, before forward(t) replaces it.
+    if (draft && t) {
+      ZERO_CHECK(gpu->draft(tokens[t]));
+      ZERO_ASSIGN(got,gpu->draft_logits());
+      ZERO_ASSIGN(guess,gpu->drafted());
+      ZERO_ASSIGN(want,reference.draft(tokens[t],reference.residual(layers-1)));
+      ZERO_ASSIGN(error,difference(got,want));
+      const auto best=std::ranges::max_element(want)-want.begin();
+      worst=std::max(worst,error);
+      std::cout<<"draft "<<t<<" ("<<tokens[t]<<"): logits "<<std::scientific<<std::setprecision(2)<<error
+               <<"; greedy gpu "<<guess<<", reference "<<best<<'\n';
+      if (guess!=best) return failure("draft tokens differ");
+    }
     const auto start=std::chrono::steady_clock::now();
     ZERO_CHECK(gpu->forward(tokens[t]));
     const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();

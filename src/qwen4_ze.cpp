@@ -28,8 +28,8 @@ namespace {
 }
 // Weights of the layers to load plus room for state and activations. The driver
 // pins device memory and there may be no swap, so running out kills processes.
-// Returns the bytes of weights that will be read.
-[[nodiscard]] Result<uint64_t> fits(const GgufFile& file, uint32_t layers, bool head) {
+// Returns the bytes of weights that will be read. With `draft`, the MTP block after the layers too.
+[[nodiscard]] Result<uint64_t> fits(const GgufFile& file, uint32_t layers, bool head, bool draft) {
   constexpr uint64_t headroom=uint64_t(3)<<29;  // state, activations and slack
   uint64_t need=headroom;
   for (const auto& t:file.tensors()) {
@@ -37,7 +37,8 @@ namespace {
     if (t.name.starts_with("blk.")) {
       uint32_t layer=0;
       std::from_chars(t.name.data()+4,t.name.data()+t.name.size(),layer);
-      if (layer>=layers) continue;
+      // The MTP block follows the trunk's layers.
+      if (layer>layers || (layer==layers && !draft)) continue;
     } else if (!head && t.name!="token_embd.weight") continue;
     need+=t.byte_size;
   }
@@ -65,7 +66,8 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   model->positions_=options.positions?std::min(options.positions,limit):limit;
   model->layers_=options.layers?options.layers:model->c_.layers;
   if (model->layers_>model->c_.layers) return failure("Qwen4: too many layers requested");
-  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers));
+  if (options.draft && model->layers_!=model->c_.layers) return failure("Qwen4: drafting needs every layer");
+  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft));
   LoadingProgress::begin(bytes);
   if (options.trace) model->residuals_.resize(model->layers_);
   ZERO_CHECK(model->initialize(directory));
@@ -85,6 +87,8 @@ void Qwen4Ze::reset() {
     cleared=bool(context_->fill_zero(buffer->mapped(),buffer->size())) && cleared;
   tokens_.clear();
   selected_=false;
+  draft_position_=0;
+  drafted_=false;
   failed_=!cleared;
 }
 
@@ -104,16 +108,16 @@ Status Qwen4Ze::submit(ZeBatch& batch) {
   return collect(batch);
 }
 
-Status Qwen4Ze::collect(const ZeBatch& batch) {
+Status Qwen4Ze::collect(const ZeBatch& batch, const std::string& prefix) {
   if (!profiling_) return {};
   ZERO_ASSIGN(times,batch.timings());
   double busy=0;
   for (size_t i=0;i<times.dispatch_ms.size();++i) {
-    profile_[batch.name(i)]+=times.dispatch_ms[i];
+    profile_[prefix+batch.name(i)]+=times.dispatch_ms[i];
     busy+=times.dispatch_ms[i];
   }
   // The rest of the batch's span: the GPU between dispatches (barriers, launches, the host-held wait).
-  profile_["(between dispatches)"]+=times.total_ms-busy;
+  profile_[prefix+"(between dispatches)"]+=times.total_ms-busy;
   return {};
 }
 
