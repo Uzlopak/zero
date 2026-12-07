@@ -25,7 +25,7 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     return batch.add(names[k],kernels_[k].kernel,grid,{group,1,1},args);
   };
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  if (s.used>16 || s.experts>512) return failure("Qwen4: unsupported expert count");
+  if (s.used>16 || s.experts>256) return failure("Qwen4: unsupported expert count");  // moe_top
   ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(s.experts)}));
   ZERO_CHECK(batch.add("shared_gate",kernels_[router].kernel,{1,1,1},{128,1,1},{x,w.shared_gate_row,t.gate_sum,u(s.hidden),u(1)}));
   ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)}));

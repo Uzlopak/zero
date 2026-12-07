@@ -10,6 +10,7 @@ kernels:
       grf_count:       128
       has_4gb_buffers: true
       has_no_stateless_write: true
+      indirect_stateless_count: 16
       inline_data_payload_size: 32
       required_work_group_size: [ 16, 1, 1 ]
       simd_size:       16
