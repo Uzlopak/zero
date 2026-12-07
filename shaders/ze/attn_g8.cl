@@ -17,6 +17,15 @@ kernel void attn_g8(global const float4* q4, global float* partials, global cons
   const uint count = step[0] + 1, chunks = (count + CHUNK - 1) / CHUNK;
   const uint per = (chunks + get_num_groups(1) - 1) / get_num_groups(1);
   const uint begin = segment * per, end = min(chunks, begin + per);
+  // A run past the visible keys writes only its peak (-inf) and total (0): attn_merge reads no sums of it.
+  if (begin >= end) {
+    if (tid < HEADS) {
+      const uint base = ((kv * HEADS + tid) * get_num_groups(1) + segment) * 258;
+      partials[base + 256] = -INFINITY;
+      partials[base + 257] = 0.0f;
+    }
+    return;
+  }
   local float4 query[HEADS * 64];
   local float coeff[CHUNK * HEADS];
   local float peak[HEADS], total[HEADS], keep[HEADS];

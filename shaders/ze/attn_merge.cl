@@ -32,7 +32,9 @@ kernel void attn_merge(global const float* partials, global const float* qg, glo
   for (uint i = get_local_id(0); i < width; i += 128) {
     float part[MAX_SEGMENTS];
     #pragma unroll
-    for (uint s = 0; s < MAX_SEGMENTS; ++s) part[s] = partials[base + min(s, segments - 1) * stride + i];
+    // An empty segment (peak -inf) need not have its sums written: it adds 0 * 0, as its zeros did.
+    for (uint s = 0; s < MAX_SEGMENTS; ++s)
+      part[s] = peak[s] == -INFINITY ? 0.0f : partials[base + min(s, segments - 1) * stride + i];
     float merged = 0.0f;
     #pragma unroll
     for (uint s = 0; s < MAX_SEGMENTS; ++s) merged = s < segments ? merged + part[s] * scale[s] : merged;
