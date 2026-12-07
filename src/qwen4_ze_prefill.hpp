@@ -20,7 +20,7 @@ namespace zero {
 class Qwen4ZePrefill {
  public:
   // Chunk sizes, widest first. A prompt takes the widest that still leaves a token over.
-  static constexpr std::array<uint32_t,6> widths{256,128,64,32,16,8};
+  static constexpr std::array<uint32_t,7> widths{512,256,128,64,32,16,8};
   const uint32_t width;  // tokens per chunk, a multiple of 8
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t width,
