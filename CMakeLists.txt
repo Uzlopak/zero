@@ -1424,7 +1424,7 @@ add_test(NAME qwen4_ze_attn COMMAND qwen4_ze_attn_test ${CMAKE_CURRENT_BINARY_DI
 set_tests_properties(qwen4_ze_attn PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 mixture of experts on Level Zero.
-foreach(name moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k)
+foreach(name moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k moe_group moe_iq4xs_xmx moe_q4k_xmx)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_moe_test src/qwen4_ze_moe_test.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_dense.cpp)
@@ -1433,6 +1433,17 @@ add_dependencies(qwen4_ze_moe_test ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kern
   ze_kernel_moe_sum ze_kernel_dense_proj_q8 ze_kernel_swiglu)
 add_test(NAME qwen4_ze_moe COMMAND qwen4_ze_moe_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_moe PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_group_test src/qwen4_ze_group_test.cpp)
+target_link_libraries(qwen4_ze_group_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_group_test ze_kernel_moe_group)
+add_test(NAME qwen4_ze_group COMMAND qwen4_ze_group_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_group PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_group_experts_test src/qwen4_ze_group_experts_test.cpp)
+target_link_libraries(qwen4_ze_group_experts_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_group_experts_test ze_kernel_moe_group ze_kernel_moe_iq4xs_xmx ze_kernel_moe_q4k_xmx
+  ze_kernel_q8_pack)
+add_test(NAME qwen4_ze_group_experts COMMAND qwen4_ze_group_experts_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_group_experts PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 engram input, token embedding and output head on Level Zero.
 foreach(name embed_q5k ple_decode ple_bf16 ple_gate ple_conv)
@@ -1455,10 +1466,11 @@ endforeach()
 # The whole Qwen4 trunk on Level Zero.
 add_library(qwen4_ze STATIC src/qwen4_ze.cpp src/qwen4_ze_record.cpp src/qwen4_ze_weights.cpp src/qwen4_ze_dense.cpp
   src/qwen4_ze_hc.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_ple.cpp
-  src/qwen4_ze_head.cpp)
+  src/qwen4_ze_head.cpp src/qwen4_ze_prefill.cpp src/qwen4_ze_prefill_record.cpp)
 target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze)
 add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
-  ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8)
+  ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
+  ze_kernel_dense_exact8 ze_kernel_moe_group ze_kernel_moe_iq4xs_xmx ze_kernel_moe_q4k_xmx)
 add_executable(qwen4_ze_check src/qwen4_ze_check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
 target_link_libraries(zero PRIVATE qwen4_ze)

@@ -134,6 +134,18 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
   return {};
 }
 
+Status Qwen4Ze::chunk(std::span<const uint32_t> tokens) {
+  const uint32_t start=uint32_t(tokens_.size());
+  std::vector<uint32_t> rows;
+  for (uint32_t t=0;t<tokens.size();++t) {
+    tokens_.push_back(tokens[t]);
+    rows.clear();
+    ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start+t,rows));
+    ZERO_CHECK(engram_.read(rows,chunks_->rows(t)));
+  }
+  return chunks_->run(tokens,start);
+}
+
 Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
   // Validate the whole request first so a rejected call leaves the sequence intact.
@@ -141,7 +153,14 @@ Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
       std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
     return failure("Qwen4: tokens or positions out of range");
   selected_=false;
-  for (size_t i=0;i<tokens.size();++i) {
+  size_t i=0;
+  // Full chunks first; at least one token is left for the one-token path, which selects.
+  while (chunks_ && options_.batched && tokens.size()-i>Qwen4ZePrefill::width) {
+    const Status status=chunk(tokens.subspan(i,Qwen4ZePrefill::width));
+    if (!status) { failed_=true; return status; }
+    i+=Qwen4ZePrefill::width;
+  }
+  for (;i<tokens.size();++i) {
     const Status status=step(tokens[i],i+1==tokens.size());
     if (!status) { failed_=true; return status; }
   }

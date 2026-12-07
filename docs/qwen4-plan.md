@@ -113,6 +113,11 @@ Each step ends with a check against llama.cpp tensor dumps
    greedy token match the CPU reference (5e-6 relative). `zero -m MODEL --ple
    ENGRAM` runs on it at about 12 tok/s. The load check counts `GPUReclaim` as
    free. **`zero bench` done** (`--ple`): pp128 12.3 tok/s, tg64 10.9 tok/s.
+   Batched prompts (decided 2026-12-07) follow Strata: experts grouped over the batch, matrix engine,
+   FP16 or int8 activations, drift measured against the exact result. Grouping kernel `moe_group` done;
+   next the grouped expert products and the batched graph. **Batched graph done** (chunks of 32):
+   pp512 16.9 to 31.9 tok/s. Open: drift (KL 0.03 nats on one 35-token check, from activation
+   rounding), then batched Q5_K and Q6_K.
 7. **QSA**, then longer contexts.
 8. **Speed:** batched prefill, per-kernel profiles. MTP drafting after that.
 9. **Vulkan** port, then Q8_0 KV on both.

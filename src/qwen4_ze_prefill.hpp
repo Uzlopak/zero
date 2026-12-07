@@ -1,0 +1,43 @@
+#pragma once
+// A chunk of prompt tokens through the whole trunk at once. Following Strata, the Q8_0
+// projections and the experts run on the matrix engine with int8 activations, and the experts are
+// grouped over the chunk; results differ slightly from the one-token path. No head: the last
+// tokens of a prompt run one at a time.
+#include "qwen4_config.hpp"
+#include "qwen4_ze_attn.hpp"
+#include "qwen4_ze_kernel.hpp"
+#include "qwen4_ze_weights.hpp"
+#include "ze_batch.hpp"
+
+#include <deque>
+#include <map>
+#include <memory>
+#include <span>
+
+namespace zero {
+class Qwen4ZePrefill {
+ public:
+  static constexpr uint32_t width=32;  // tokens per chunk
+  [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
+      Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes);
+  // Engram rows of the chunk's token t, to be filled by the host before run().
+  std::span<uint8_t> rows(uint32_t t);
+  // Runs `width` tokens starting at `position`.
+  [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position);
+
+ private:
+  Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config)
+      : context_(context), w_(weights), c_(config) {}
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
+  ZeContext& context_;
+  Qwen4ZeWeights& w_;
+  const Qwen4Config& c_;
+  std::map<std::string,Qwen4ZeKernel> kernels_;
+  std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
+  std::deque<ZeBatch> batches_;
+  // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
+  // then one with the routed slots as its token count.
+  ZeBuffer ids_, step_, rows_;
+  size_t row_bytes_=0;
+};
+}

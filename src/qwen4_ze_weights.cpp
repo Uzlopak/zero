@@ -40,14 +40,17 @@ Result<const ZeBuffer*> Qwen4ZeWeights::upload(std::span<const uint8_t> bytes) {
 }
 
 Result<const ZeBuffer*> Qwen4ZeWeights::plain(const std::string& name, GgufType type, size_t rows, size_t width) {
+  if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   ZERO_ASSIGN(raw,source(name,type,rows,width));
   ZERO_ASSIGN(buffer,upload(raw));
   ZERO_CHECK(file_.discard_source_pages(raw));
   LoadingProgress::advance(raw.size());
+  named_[name]=buffer;
   return buffer;
 }
 
 Result<const ZeBuffer*> Qwen4ZeWeights::packed(const std::string& name, GgufType type, size_t rows, size_t width) {
+  if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   ZERO_ASSIGN(raw,source(name,type,rows,width));
   ZERO_ASSIGN(from,qwen4_row_bytes(type,256));
   ZERO_ASSIGN(to,qwen4_ze_block_bytes(type));
@@ -63,10 +66,12 @@ Result<const ZeBuffer*> Qwen4ZeWeights::packed(const std::string& name, GgufType
   }
   ZERO_CHECK(file_.discard_source_pages(raw));
   LoadingProgress::advance(raw.size());
+  named_[name]=buffer;
   return buffer;
 }
 
 Result<Qwen4ZeQ8> Qwen4ZeWeights::q8(const std::string& name, size_t rows, size_t width) {
+  if (const auto it=named_.find(name);it!=named_.end()) return Qwen4ZeQ8{it->second,named_.at(name+"#scales")};
   ZERO_ASSIGN(raw,source(name,GgufType::Q8_0,rows,width));
   ZERO_ASSIGN(split,pack_q8_rows(raw));
   const auto bytes=[](const std::vector<uint32_t>& v) {
@@ -76,15 +81,33 @@ Result<Qwen4ZeQ8> Qwen4ZeWeights::q8(const std::string& name, size_t rows, size_
   ZERO_ASSIGN(scales,upload(bytes(split.scales)));
   ZERO_CHECK(file_.discard_source_pages(raw));
   LoadingProgress::advance(raw.size());
+  named_[name]=words;
+  named_[name+"#scales"]=scales;
   return Qwen4ZeQ8{words,scales};
 }
 
 Result<const ZeBuffer*> Qwen4ZeWeights::widened(const std::string& name, size_t rows, size_t width) {
+  if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   ZERO_ASSIGN(raw,source(name,GgufType::F16,rows,width));
   std::vector<float> values(rows*width);
   ZERO_CHECK(qwen4_decode_row(GgufType::F16,raw,values));
   LoadingProgress::advance(raw.size());
-  return upload({reinterpret_cast<const uint8_t*>(values.data()),values.size()*4});
+  ZERO_ASSIGN(buffer,upload({reinterpret_cast<const uint8_t*>(values.data()),values.size()*4}));
+  named_[name]=buffer;
+  return buffer;
+}
+
+Result<const ZeBuffer*> Qwen4ZeWeights::state(const std::string& name, size_t bytes) {
+  if (const auto it=named_.find(name);it!=named_.end()) return it->second;
+  ZERO_ASSIGN(buffer,zeros(bytes));
+  named_[name]=buffer;
+  return buffer;
+}
+
+Result<const ZeBuffer*> Qwen4ZeWeights::cache(const std::string& name) const {
+  const auto it=named_.find(name);
+  if (it==named_.end()) return failure("Qwen4: no state "+name);
+  return it->second;
 }
 
 Result<const ZeBuffer*> Qwen4ZeWeights::zeros(size_t bytes) {

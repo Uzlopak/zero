@@ -2,7 +2,7 @@
 // token and layer by layer. With --layers only the first layers are loaded.
 // With --profile the reference is not run: the GPU time per dispatch name is
 // printed, averaged over the tokens after the first.
-// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] TOKEN...
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] TOKEN...
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 
@@ -49,10 +49,40 @@ namespace {
   std::cout<<"GPU "<<sum<<" ms, wall "<<wall<<" ms per token\n";
   return {};
 }
+// Logits after the prompt, batched against one token at a time: how far the approximation drifts.
+[[nodiscard]] Status drift(Qwen4Ze& gpu, std::span<const uint32_t> tokens) {
+  const auto run=[&](bool batched, std::vector<float>& out)->Status {
+    gpu.reset();
+    gpu.set_batched(batched);
+    ZERO_CHECK(gpu.prefill(tokens));
+    ZERO_ASSIGN(logits,gpu.logits());
+    out.assign(logits.begin(),logits.end());
+    return {};
+  };
+  std::vector<float> exact, batched;
+  ZERO_CHECK(run(false,exact));
+  ZERO_CHECK(run(true,batched));
+  const auto log_softmax=[](std::span<const float> v) {
+    const double top=*std::ranges::max_element(v);
+    double sum=0;
+    for (float x:v) sum+=std::exp(x-top);
+    std::vector<double> out(v.size());
+    for (size_t i=0;i<v.size();++i) out[i]=v[i]-top-std::log(sum);
+    return out;
+  };
+  const auto p=log_softmax(exact), q=log_softmax(batched);
+  double kl=0;
+  for (size_t i=0;i<p.size();++i) kl+=std::exp(p[i])*(p[i]-q[i]);
+  const auto best=[](const std::vector<float>& v) { return std::ranges::max_element(v)-v.begin(); };
+  ZERO_ASSIGN(error,difference(batched,exact));
+  std::cout<<tokens.size()<<" tokens: KL "<<kl<<" nats, largest relative logit difference "<<error
+           <<"; top token exact "<<best(exact)<<", batched "<<best(batched)<<'\n';
+  return {};
+}
 [[nodiscard]] Status check(int argc, char** argv) {
   Qwen4ZeOptions options;
   options.trace=true;
-  bool profile=false;
+  bool profile=false, batched=false;
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) {
     if (std::string_view(argv[i])=="--layers" && i+1<argc) {
@@ -61,6 +91,7 @@ namespace {
       continue;
     }
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
+    if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
     ZERO_ASSIGN(token,number(argv[i]));
     tokens.push_back(token);
   }
@@ -71,6 +102,7 @@ namespace {
   // Load the GPU first: its memory check should see the reference's pages as free.
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
   if (profile) return report(*gpu,tokens);
+  if (batched) return drift(*gpu,tokens);
   ZERO_ASSIGN(reference,Qwen4Reference::create(file,engram));
   const uint32_t layers=options.layers?options.layers:config.layers;
   const bool head=layers==config.layers;

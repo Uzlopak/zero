@@ -1,0 +1,81 @@
+// Creation and execution of the batched prompt graph.
+#include "qwen4_ze_prefill.hpp"
+
+#include <bit>
+#include <cstring>
+
+namespace zero {
+Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
+    Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes) {
+  auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config));
+  for (const char* name:{"embed_q5k","hc_norm","dense_exact8","hc_silu","hc_up_q6k","hc_mix","hc_combine","dense_q5k",
+       "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_block",
+       "moe_top","moe_group","moe_iq4xs_xmx","moe_q4k_xmx","moe_sum","ple_decode","ple_bf16","ple_gate","ple_conv"}) {
+    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
+    p->kernels_.emplace(name,std::move(kernel));
+  }
+  p->row_bytes_=size_t(config.ple.heads())*row_bytes;
+  const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
+    ZERO_ASSIGN(made,ZeBuffer::create(context,bytes));
+    buffer=std::move(made);
+    return {};
+  };
+  ZERO_CHECK(host(p->ids_,width*4));
+  ZERO_CHECK(host(p->step_,(width+2)*16));
+  ZERO_CHECK(host(p->rows_,width*p->row_bytes_));
+
+  const size_t m=width, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
+  const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner, vh=config.value_heads;
+  const size_t acts=m*config.experts_used*config.expert_width;
+  const auto packed=[&](size_t rows, size_t k) { return rows*(k/32+k/4); };
+  const std::pair<const char*,size_t> sizes[]{
+      {"residual",m*wide},{"block",m*hidden},{"normed",m*wide},{"low",m*(config.hc_rank+16)},{"gate",m*wide},
+      {"mixed",m*hidden},{"qkv",m*channels},{"z",m*config.inner},{"beta",m*vh},{"alpha",m*vh},{"conv",m*channels},
+      {"delta",m*config.inner},{"gated",m*config.inner},{"qg",m*2*d*config.heads},{"k",m*d*config.kv_heads},
+      {"v",m*d*config.kv_heads},{"q",m*d*config.heads},{"partials",m*config.heads*qwen4_attn_segments*(d+2)},
+      {"attended",m*d*config.heads},{"logits",m*config.experts},{"routes",m*2*config.experts_used},
+      {"gate_sum",m*16},{"counts",config.experts},{"order",size_t(config.experts)*m},{"e_gate",acts},{"e_up",acts},
+      {"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},
+      {"shared",m*hidden},{"embedding",m*hidden},{"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},
+      {"query",m*wide},{"ple_gated",m*wide},{"ple_normed",m*wide},
+      // int8 activations: of the layer input (shared by its projections), and of one other matrix input.
+      {"x8",packed(m,hidden)},{"wide8",packed(m,std::max<size_t>(config.inner,d*config.heads))},
+      {"slot8",packed(m*config.experts_used,config.expert_width)}};
+  for (const auto& [name,count]:sizes) {
+    ZERO_ASSIGN(buffer,weights.zeros(count*4));
+    p->buffers_[name]=buffer;
+  }
+
+  ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
+  for (uint32_t i=0;i<layers;++i) {
+    ZERO_ASSIGN(batch,ZeBatch::create(context,40*width+64));
+    p->batches_.push_back(std::move(batch));
+    if (!i)
+      for (uint32_t t=0;t<width;++t)
+        ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,1,1},
+            {128,1,1},{ZeArg(p->ids_,t*4),*table,ZeArg(*p->buffers_.at("residual"),t*wide*4),ZeArg::u32(config.hidden),
+             ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)},t+1==width));
+    ZERO_CHECK(p->record_layer(p->batches_.back(),i));
+    ZERO_CHECK(p->batches_.back().prepare());
+  }
+  const float epsilon=config.epsilon, base=config.rope_base;
+  for (uint32_t at=0;at<width+2;++at) {
+    const uint32_t tokens=at==0?width:at<=width?1:width*config.experts_used;
+    const uint32_t values[4]{0,tokens,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};
+    std::memcpy(p->step_.data<uint8_t>()+at*16,values,sizeof values);
+  }
+  return p;
+}
+
+std::span<uint8_t> Qwen4ZePrefill::rows(uint32_t t) { return {rows_.data<uint8_t>()+t*row_bytes_,row_bytes_}; }
+
+Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position) {
+  if (tokens.size()!=width) return failure("Qwen4: a prompt chunk has a fixed width");
+  std::memcpy(ids_.mapped(),tokens.data(),width*4);
+  uint32_t* step=step_.data<uint32_t>();
+  step[0]=position;
+  for (uint32_t t=0;t<width;++t) step[(t+1)*4]=position+t;
+  for (auto& batch:batches_) ZERO_CHECK(batch.run());
+  return {};
+}
+}

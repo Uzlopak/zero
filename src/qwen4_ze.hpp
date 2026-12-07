@@ -8,6 +8,7 @@
 #include "qwen4_ze_head.hpp"
 #include "qwen4_ze_moe.hpp"
 #include "qwen4_ze_ple.hpp"
+#include "qwen4_ze_prefill.hpp"
 #include "qwen4_ze_weights.hpp"
 
 #include <deque>
@@ -22,6 +23,7 @@ struct Qwen4ZeOptions {
   uint32_t positions=0;   // 0: as many as sparse attention keeps (indexer_top_k)
   uint32_t layers=0;      // load only the first layers, for checking; no head then
   bool trace=false;       // one submission per layer, so residuals can be read
+  bool batched=true;      // prompts in chunks (approximate, see qwen4_ze_prefill.hpp)
 };
 class Qwen4Ze {
  public:
@@ -41,6 +43,7 @@ class Qwen4Ze {
   // residual after `layer` of the last token. Valid until the next call.
   // While enabled, each submission's GPU time per dispatch name is summed into profile().
   void enable_profile(bool on) { profiling_=on; }
+  void set_batched(bool on) { options_.batched=on; }
   const std::map<std::string,double>& profile() const { return profile_; }
   [[nodiscard]] Result<std::span<const float>> logits();
   [[nodiscard]] Result<std::span<const float>> residual(uint32_t layer) const;
@@ -53,6 +56,7 @@ class Qwen4Ze {
   [[nodiscard]] Status record_head(ZeBatch&);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
   [[nodiscard]] Status step(uint32_t token, bool last);
+  [[nodiscard]] Status chunk(std::span<const uint32_t> tokens);
   [[nodiscard]] Status submit(ZeBatch&);
   [[nodiscard]] Status read(const ZeBuffer& device, std::vector<float>& out);
   [[nodiscard]] Status keep_residual(uint32_t layer);
@@ -71,6 +75,7 @@ class Qwen4Ze {
   std::optional<Qwen4ZePle> ple_;
   std::optional<Qwen4ZeHead> head_;
   std::optional<Qwen4ZeKernel> sample_;
+  std::unique_ptr<Qwen4ZePrefill> chunks_;      // null when a prompt cannot fill a chunk
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
   std::optional<ZeGate> sample_gate_;
