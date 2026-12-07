@@ -1,8 +1,9 @@
 #pragma once
 // Qwen4 tensors in Level Zero device memory, repacked once at load into the
-// layouts the kernels read. Owns every buffer it returns.
+// layouts the kernels read. Owns every buffer it returns: views into one arena of 2 MiB-paged
+// device memory (see ze_arena.hpp).
 #include "gguf.hpp"
-#include "ze_buffer.hpp"
+#include "ze_arena.hpp"
 
 #include <deque>
 #include <span>
@@ -35,9 +36,10 @@ class Qwen4ZeWeights {
                                                         size_t width) const;
   [[nodiscard]] Result<const ZeBuffer*> upload(std::span<const uint8_t>);
   ZeContext& context_;
+  ZeArena arena_;
   const GgufFile& file_;
   std::unordered_map<std::string,const GgufTensor*> tensors_;
-  std::deque<ZeBuffer> buffers_;
+  std::deque<ZeBuffer> buffers_;  // views into arena_
   std::unordered_map<std::string,const ZeBuffer*> named_;
   ZeBuffer staging_;
   size_t total_=0;

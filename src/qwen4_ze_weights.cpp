@@ -9,7 +9,8 @@
 #include <vector>
 
 namespace zero {
-Qwen4ZeWeights::Qwen4ZeWeights(ZeContext& context, const GgufFile& file) : context_(context), file_(file) {
+Qwen4ZeWeights::Qwen4ZeWeights(ZeContext& context, const GgufFile& file)
+    : context_(context), arena_(context), file_(file) {
   for (const auto& t:file.tensors()) tensors_.emplace(t.name,&t);
 }
 
@@ -28,7 +29,7 @@ Result<std::span<const uint8_t>> Qwen4ZeWeights::source(const std::string& name,
 Result<const ZeBuffer*> Qwen4ZeWeights::upload(std::span<const uint8_t> bytes) {
   constexpr size_t chunk=64u<<20;
   if (!staging_.size()) { ZERO_ASSIGN(staging,ZeBuffer::create(context_,chunk)); staging_=std::move(staging); }
-  ZERO_ASSIGN(buffer,ZeBuffer::create(context_,bytes.size(),ZeMemory::device));
+  ZERO_ASSIGN(buffer,arena_.take(bytes.size()));
   for (size_t at=0;at<bytes.size();at+=chunk) {
     const size_t count=std::min(chunk,bytes.size()-at);
     std::memcpy(staging_.mapped(),bytes.data()+at,count);
@@ -123,7 +124,7 @@ Result<const ZeBuffer*> Qwen4ZeWeights::cache(const std::string& name) const {
 }
 
 Result<const ZeBuffer*> Qwen4ZeWeights::zeros(size_t bytes) {
-  ZERO_ASSIGN(buffer,ZeBuffer::create(context_,bytes,ZeMemory::device));
+  ZERO_ASSIGN(buffer,arena_.take(bytes));
   total_+=bytes;
   buffers_.push_back(std::move(buffer));
   return &buffers_.back();

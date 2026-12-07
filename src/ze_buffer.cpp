@@ -22,7 +22,15 @@ Result<ZeBuffer> ZeBuffer::create(ZeContext& ctx, size_t bytes, ZeMemory memory)
   return buffer;
 }
 
+Result<ZeBuffer> ZeBuffer::view(const ZeBuffer& owner, size_t offset, size_t bytes) {
+  if (!bytes || offset>owner.size_ || bytes>owner.size_-offset) return failure("view outside its buffer");
+  ZeBuffer buffer;
+  buffer.pointer_=static_cast<char*>(owner.pointer_)+offset;
+  buffer.size_=bytes;
+  return buffer;
+}
+
 ZeBuffer::~ZeBuffer() {
-  if (pointer_) zeMemFree(context_,pointer_);
+  if (pointer_ && context_) zeMemFree(context_,pointer_);
 }
 }
