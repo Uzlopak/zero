@@ -1,5 +1,6 @@
 #include "qwen4_engram.hpp"
 
+#include <span>
 #include <utility>
 
 namespace zero {
@@ -19,5 +20,19 @@ Result<Qwen4Engram> Qwen4Engram::open(const std::string& path, const Qwen4Config
     return engram;
   }
   return failure("--ple: no per_layer_token_embd.weight in "+path,ErrorCode::validation);
+}
+
+Status Qwen4Engram::read(std::span<const uint32_t> rows, std::span<uint8_t> out) const {
+  if (out.size()/row_bytes_<rows.size()) return failure("Qwen4: engram destination too small");
+  // A token's rows are scattered over the table: ask for all their pages first,
+  // so the disk serves them together rather than one page fault at a time.
+  const std::span<const uint8_t> mapping{file_.data(),file_.mapped_size()};
+  for (const uint32_t row:rows) {
+    if (row>=rows_) return failure("Qwen4: engram row out of range");
+    ZERO_CHECK(prefetch_mapped_pages(mapping,mapping.subspan(byte_offset_+uint64_t(row)*row_bytes_,row_bytes_)));
+  }
+  for (size_t i=0;i<rows.size();++i)
+    ZERO_CHECK(file_.read_into(byte_offset_+uint64_t(rows[i])*row_bytes_,out.subspan(i*row_bytes_,row_bytes_)));
+  return {};
 }
 }

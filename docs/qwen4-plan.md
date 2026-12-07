@@ -79,7 +79,8 @@ Each step ends with a check against llama.cpp tensor dumps
    2048 context fit with 2.2 GiB left; a 32768 context stopped about 1 GiB short
    with 20.4 GiB available at the start. Scratch buffers are not counted.
 2. **Loading** (done). `Qwen4Config`, shard 1 alone, `--ple`; reject a wrong or short table.
-3. **Engram on the host.** Hash and row reads. Check indices exactly.
+3. **Engram on the host** (done). Hash and row reads. The dequantized rows of a
+   4-token prompt with an EOS match llama.cpp, in values and total sum.
 4. **CPU reference.** Decoders for IQ4_XS, Q5_K and Q6_K, then one layer of each
    kind, hyper-connections and PLE. Independent of the GPU code, per AGENTS.md.
 5. **Kernels**, in this order: new format decoders, hyper-connections, GDN layer,

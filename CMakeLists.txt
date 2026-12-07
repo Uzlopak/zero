@@ -1363,8 +1363,11 @@ add_test(NAME ze_parity_densexmx COMMAND ze_parity_densexmx_test ${CMAKE_CURRENT
 set_tests_properties(ze_parity_densexmx PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 
 # Qwen4: configuration, tensor check and the on-disk engram table.
-target_sources(zero_core PRIVATE src/qwen4_config.cpp src/qwen4_tensors.cpp src/qwen4_engram.cpp)
+target_sources(zero_core PRIVATE src/qwen4_config.cpp src/qwen4_tensors.cpp src/qwen4_engram.cpp src/qwen4_ple_hash.cpp)
 target_sources(zero PRIVATE src/qwen4_cli.cpp)
 add_executable(qwen4_config_test src/qwen4_config_test.cpp)
 target_link_libraries(qwen4_config_test PRIVATE zero_core)
 add_test(NAME qwen4_config COMMAND qwen4_config_test)
+add_executable(qwen4_engram_test src/qwen4_engram_test.cpp)
+target_link_libraries(qwen4_engram_test PRIVATE zero_core)
+add_test(NAME qwen4_engram COMMAND qwen4_engram_test)
