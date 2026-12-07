@@ -6,9 +6,9 @@
 // full head, or with --screen the screened head (the rows it scores, and the token).
 // With --speculate N the reference is not run: N tokens of greedy decoding after the prompt, one at a time
 // and then with speculate(), must be the same; the drafts accepted are printed. Its draft head is screened
-// unless --full-head.
+// unless --full-head. With --temp T the tokens are sampled (top-p 0.95, the same seed for both runs).
 // usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft [--screen]]
-//        [--speculate N [--full-head]] (TOKEN... | --text FILE...)
+//        [--speculate N [--full-head] [--temp T]] (TOKEN... | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 #include "tokenizer.hpp"
@@ -70,12 +70,14 @@ namespace {
   std::cout<<"GPU "<<sum<<" ms, wall "<<wall<<" ms per token\n";
   return {};
 }
-// Greedy decoding of `count` tokens after the prompt, one token at a time and then speculatively: the same
-// tokens, since every verify row is bit-identical to decoding its token alone.
-[[nodiscard]] Status speculative(Qwen4Ze& gpu, std::span<const uint32_t> prompt, uint32_t count, bool profile) {
+// Decoding of `count` tokens after the prompt, one token at a time and then speculatively: the same tokens,
+// since every verify row is bit-identical to decoding its token alone and, sampled, takes the same draw.
+[[nodiscard]] Status speculative(Qwen4Ze& gpu, std::span<const uint32_t> prompt, uint32_t count, double temperature,
+                                 bool profile) {
   using clock=std::chrono::steady_clock;
   const auto decode=[&](bool speculate, std::vector<uint32_t>& out)->Result<double> {
     gpu.reset();
+    ZERO_CHECK(gpu.set_sampling(temperature,0.95,1));
     ZERO_CHECK(gpu.prefill(prompt));
     ZERO_ASSIGN(first,gpu.selected());
     out={uint32_t(first)};
@@ -101,7 +103,7 @@ namespace {
   const uint32_t drafted=gpu.drafted(), accepted=gpu.accepted();
   ZERO_ASSIGN(fast_ms,decode(true,fast));
   const auto at=std::ranges::mismatch(plain,fast).in1-plain.begin();
-  std::cout<<"greedy:      ";
+  std::cout<<"one by one:  ";
   for (const uint32_t token:plain) std::cout<<' '<<token;
   std::cout<<"\nspeculative: ";
   for (const uint32_t token:fast) std::cout<<' '<<token;
@@ -179,6 +181,7 @@ struct Drift { double kl=0; bool same_top=false; };
   options.trace=true;
   bool profile=false, batched=false, draft=false, screened=false, full_head=false;
   uint32_t speculate=0;
+  double temperature=0;
   std::vector<const char*> texts;
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) {
@@ -192,6 +195,12 @@ struct Drift { double kl=0; bool same_top=false; };
     if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
     if (std::string_view(argv[i])=="--screen") { screened=true; continue; }
     if (std::string_view(argv[i])=="--full-head") { full_head=true; continue; }
+    if (std::string_view(argv[i])=="--temp" && i+1<argc) {
+      const std::string_view text=argv[++i];
+      if (std::from_chars(text.data(),text.data()+text.size(),temperature).ptr!=text.data()+text.size() || temperature<0)
+        return failure("bad --temp");
+      continue;
+    }
     if (std::string_view(argv[i])=="--speculate" && i+1<argc) {
       ZERO_ASSIGN(count,number(argv[++i]));
       speculate=count;
@@ -212,7 +221,8 @@ struct Drift { double kl=0; bool same_top=false; };
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   // Load the GPU first: its memory check should see the reference's pages as free.
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
-  if (speculate) return speculative(*gpu,tokens,speculate,profile);
+  if (temperature!=0 && !speculate) return failure("--temp applies to --speculate");
+  if (speculate) return speculative(*gpu,tokens,speculate,temperature,profile);
   if (profile) return report(*gpu,tokens,batched,draft);
   if (!texts.empty()) {
     for (const char* path:texts) ZERO_CHECK(survey(*gpu,file,path));

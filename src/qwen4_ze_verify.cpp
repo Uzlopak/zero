@@ -1,6 +1,7 @@
 // Creation and execution of the verify trunk and its commit.
 #include "qwen4_ze_verify.hpp"
 #include "qwen4_ze_attn.hpp"
+#include "specialization_ids.hpp"
 
 #include <bit>
 #include <cstring>
@@ -13,7 +14,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m","hc_up_q6k_m","hc_mix","hc_combine","dense_q5k_m",
        "dense_proj_q8_m","dense_q6k_m","conv","gdn","gdn_out_sigmoid","conv_commit","gdn_accept","attn_prep","attn_g8",
        "attn_merge","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k","swiglu","moe_sum","ple_decode","ple_bf16",
-       "ple_gate","ple_conv_m","ple_accept","greedy"}) {
+       "ple_gate","ple_conv_m","ple_accept","greedy","sample"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     v->kernels_.emplace(name,std::move(kernel));
   }
@@ -27,7 +28,11 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   ZERO_CHECK(host(v->step_,(width+1)*16));
   ZERO_CHECK(host(v->commit_step_,16));
   ZERO_CHECK(host(v->rows_,width*v->row_bytes_));
-  ZERO_CHECK(host(v->picks_,width*16));
+  ZERO_CHECK(host(v->picks_,width*64));
+  ZERO_CHECK(host(v->params_,width*16));
+  ZERO_CHECK(host(v->sampled_,width*16));
+  ZERO_ASSIGN(gate,ZeGate::create(context));
+  v->sample_gate_.emplace(std::move(gate));
 
   const size_t m=width, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
   const size_t acts=m*config.experts_used*config.expert_width;
@@ -40,11 +45,13 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"gate_sum",m*16},{"e_act",acts},{"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},
       {"s_up",m*config.shared_width},{"s_act",m*config.shared_width},{"shared",m*hidden},{"embedding",m*hidden},
       {"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},{"query",m*wide},{"ple_gated",m*wide},
-      {"ple_normed",m*wide},{"vocab_logits",m*config.vocab},{"vocab_partials",m*((config.vocab+1023)/1024*2)}};
+      {"ple_normed",m*wide},{"vocab_logits",m*config.vocab},{"vocab_partials",m*((config.vocab+1023)/1024*2)},
+      {"sample_partials",m*((config.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK)*INKLING_SAMPLE_BINS}};
   for (const auto& [name,count]:sizes) ZERO_CHECK(v->scratch(name,count));
 
-  // A layer records at most 40 + 4 * width dispatches; the commit two per delta-net layer and one more.
-  ZERO_ASSIGN(trunk,ZeBatch::create(context,(44+4*width)*config.layers+64));
+  // A layer records at most 40 + 4 * width dispatches, the embeddings and the head under 64, the sampler 16 per
+  // row; the commit two per delta-net layer and one more.
+  ZERO_ASSIGN(trunk,ZeBatch::create(context,(44+4*width)*config.layers+64+16*width));
   v->trunk_.emplace(std::move(trunk));
   ZERO_ASSIGN(commit,ZeBatch::create(context,2*config.layers+8));
   v->commit_.emplace(std::move(commit));
@@ -88,13 +95,22 @@ const void* Qwen4ZeVerify::residual(uint32_t t) const {
 }
 
 int32_t Qwen4ZeVerify::pick(uint32_t t) const {
-  return ran_ && t<width?picks_.data<int32_t>()[t*4]:-1;
+  if (!ran_ || t>=width) return -1;
+  return sampling_?sampled_.data<int32_t>()[t*4]:picks_.data<int32_t>()[t*16];
 }
 
 Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
-                          std::map<std::string,double>* profile) {
+                          std::span<const SampleParams> draws, std::map<std::string,double>* profile) {
   if (tokens.size()!=width) return failure("Qwen4: a verify run has a fixed width");
+  if (!draws.empty() && draws.size()!=width) return failure("Qwen4: a verify run takes one draw per row");
   ran_=false;
+  sampling_=!draws.empty();
+  if (sampling_) {
+    for (uint32_t t=0;t<width;++t) std::memcpy(params_.data<uint8_t>()+t*16,&draws[t],sizeof(SampleParams));
+    sample_gate_->open();
+  } else {
+    sample_gate_->close();
+  }
   std::memcpy(ids_.mapped(),tokens.data(),width*4);
   uint32_t* step=step_.data<uint32_t>();
   for (uint32_t t=0;t<=width;++t) step[t*4]=position+(t?t-1:0);

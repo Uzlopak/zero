@@ -1,6 +1,9 @@
 // One speculative step with the MTP block: the block drafts the token after the selected one, the verify
 // trunk runs both in one pass, and the sequence keeps what one-token decoding would have produced. Each
-// verify row is bit-identical to decoding its token alone, so the output equals greedy decoding's.
+// verify row is bit-identical to decoding its token alone, and with sampling each row takes the draw the token
+// would take one at a time (a rejected draft's row leaves its draw to the next token), so the output equals
+// one-token decoding's for the same seed. With a greedy draft this accepts as often as rejection sampling: with
+// probability p(draft).
 #include "qwen4_ze.hpp"
 #include "qwen4_ze_shared.hpp"
 
@@ -10,8 +13,8 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
   if (pending>=c_.vocab) return failure("Qwen4: token out of range");
   const size_t position=tokens_.size();
-  // Sampling, an empty sequence, or no room for two more tokens: one plain step.
-  if (temperature_!=0 || position==0 || position+2>positions_) {
+  // An empty sequence, or no room for two more tokens: one plain step.
+  if (position==0 || position+2>positions_) {
     ZERO_CHECK(forward(pending));
     ZERO_ASSIGN(token,selected());
     return std::vector<uint32_t>{uint32_t(token)};
@@ -26,6 +29,18 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
   const int32_t guess=*draft_state_.data<int32_t>();
   if (guess<0) ZERO_CHECK(failed(failure("Qwen4: invalid or empty draft logits",ErrorCode::validation)));
   const uint32_t draft=uint32_t(guess), pair[2]{pending,draft};
+  // The draws of the two rows, in sequence order.
+  SampleParams draws[2]{};
+  double row_draw[2]{};
+  std::span<const SampleParams> sampled;
+  if (temperature_!=0) {
+    for (uint32_t t=0;t<2;++t) {
+      row_draw[t]=draw();
+      ZERO_ASSIGN(params,sample_params(temperature_,top_p_,row_draw[t]));
+      draws[t]=params;
+    }
+    sampled=draws;
+  }
   tokens_.push_back(pending);
   tokens_.push_back(draft);
   // Each token's engram rows depend on the tokens before it; the host reads them while the GPU runs the
@@ -39,7 +54,7 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
     }
     return {};
   };
-  if (const Status ran=verify_->run(pair,uint32_t(position),read_rows,profiling_?&profile_:nullptr);!ran) {
+  if (const Status ran=verify_->run(pair,uint32_t(position),read_rows,sampled,profiling_?&profile_:nullptr);!ran) {
     tokens_.resize(position);
     ZERO_CHECK(failed(ran));
   }
@@ -59,8 +74,10 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
     ZERO_CHECK(failed(context_->copy(s_->residual->mapped(),verify_->residual(1),bytes)));
     known={draft,uint32_t(second)};
   } else {
-    // The draft's keys and values stay in the cache until its position comes again.
+    // The draft's keys and values stay in the cache until its position comes again, and its draw is the next
+    // sampled token's.
     tokens_.pop_back();
+    if (temperature_!=0) pending_draw_=row_draw[1];
     ZERO_CHECK(failed(verify_->commit(1,profiling_?&profile_:nullptr)));
     ZERO_CHECK(failed(context_->copy(s_->residual->mapped(),verify_->residual(0),bytes)));
     known={uint32_t(first)};

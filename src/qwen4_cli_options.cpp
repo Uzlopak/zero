@@ -21,7 +21,6 @@ Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv) {
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");
   ZERO_ASSIGN(common,parse_qwen35_cli(int(rest.size()),rest.data()));
   if (common.backend=="vulkan") return failure("Qwen4 runs on Level Zero only");
-  if (o.draft && common.temperature!=0) return failure("Qwen4's --draft is greedy only for now: add --temp 0");
   o.common=std::move(common);
   return o;
 }

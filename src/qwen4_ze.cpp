@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cstring>
 #include <fstream>
+#include <utility>
 
 namespace zero {
 namespace {
@@ -103,7 +104,13 @@ Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed) {
   temperature_=temperature;
   top_p_=top_p;
   rng_.seed(seed);
+  pending_draw_.reset();
   return {};
+}
+
+double Qwen4Ze::draw() {
+  if (pending_draw_) return *std::exchange(pending_draw_,std::nullopt);
+  return double(rng_()>>11)*0x1.0p-53;
 }
 
 Status Qwen4Ze::submit(ZeBatch& batch) {
@@ -163,8 +170,8 @@ Status Qwen4Ze::select() {
   speculated_=false;
   sampled_=temperature_>0;
   if (sampled_) {
-    ZERO_ASSIGN(draw,sample_params(temperature_,top_p_,double(rng_()>>11)*0x1.0p-53));
-    *params_.data<SampleParams>()=draw;
+    ZERO_ASSIGN(params,sample_params(temperature_,top_p_,draw()));
+    *params_.data<SampleParams>()=params;
     sample_gate_->open();
   } else {
     sample_gate_->close();

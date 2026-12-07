@@ -3,6 +3,7 @@
 // The recurrences run deferred and keep, per layer, what their commit needs.
 #include "qwen4_ze_verify.hpp"
 #include "qwen4_ze_attn.hpp"
+#include "specialization_ids.hpp"
 
 namespace zero {
 Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
@@ -197,7 +198,23 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
   for (uint32_t pass=0;pass<2;++pass)
     for (uint32_t t=0;t<m;++t)
       ZERO_CHECK(add("greedy",{pass?1:tiles,1,1},{ZeArg(buffer("vocab_logits"),size_t(t)*c_.vocab*4),
-          ZeArg(buffer("vocab_partials"),size_t(t)*tiles*2*4),ZeArg(picks_,t*16),u(c_.vocab),u(pass),u(tiles)},t+1==m));
+          ZeArg(buffer("vocab_partials"),size_t(t)*tiles*2*4),ZeArg(picks_,t*64),u(c_.vocab),u(pass),u(tiles)},t+1==m));
+  // With draws (the gate open), each row samples after its greedy choice with the passes one-token decoding
+  // runs (Qwen4Ze::record_head): the row's logits, its state after the choice, its partials, its draw and its
+  // token. The rows run each pass side by side.
+  const uint32_t chunks=(c_.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK;
+  const auto pass=[&](uint32_t mode, uint32_t groups)->Status {
+    for (uint32_t t=0;t<m;++t)
+      ZERO_CHECK(add("sample",{groups,1,1},{ZeArg(buffer("vocab_logits"),size_t(t)*c_.vocab*4),ZeArg(picks_,t*64),
+          ZeArg(buffer("sample_partials"),size_t(t)*chunks*INKLING_SAMPLE_BINS*4),ZeArg(params_,t*16),
+          ZeArg(sampled_,t*16),u(c_.vocab),u(mode)},t+1==m));
+    return {};
+  };
+  batch.set_gate(&*sample_gate_);
+  ZERO_CHECK(pass(0,1));
+  for (int narrowing=0;narrowing<6;++narrowing) { ZERO_CHECK(pass(1,chunks)); ZERO_CHECK(pass(2,1)); }
+  ZERO_CHECK(pass(3,chunks)); ZERO_CHECK(pass(4,1)); ZERO_CHECK(pass(5,1));
+  batch.set_gate(nullptr);
   return {};
 }
 }

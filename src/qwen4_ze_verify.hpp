@@ -1,11 +1,13 @@
 #pragma once
 // The verify trunk of speculative decoding: `width` tokens (the next token and the drafts after it) through
 // the whole model and the head in one pass, each computed exactly as one-token decoding computes it (the
-// m-token kernels are bit-identical per token, see qwen4_ze_tokens_test), so row t's greedy choice is the
-// token plain decoding would pick after token t. The recurrent states (the delta nets' conv history and
-// memory, the engram history) are read but not written; commit() applies the first `accepted` tokens.
+// m-token kernels are bit-identical per token, see qwen4_ze_tokens_test), so row t's choice, greedy or sampled
+// with the row's draw, is the token plain decoding would pick after token t with that draw. The recurrent
+// states (the delta nets' conv history and memory, the engram history) are read but not written; commit()
+// applies the first `accepted` tokens.
 // Attention writes every token's keys and values: a rejected token's are overwritten when its position
-// comes again. Greedy only.
+// comes again.
+#include "model_sampler.hpp"
 #include "qwen4_config.hpp"
 #include "qwen4_ze_kernel.hpp"
 #include "qwen4_ze_weights.hpp"
@@ -27,10 +29,12 @@ class Qwen4ZeVerify {
       Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t width);
   // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
   std::span<uint8_t> rows(uint32_t t);
-  // Runs `width` tokens from `position`. With `profile`, adds each dispatch's GPU time under "verify <name>".
+  // Runs `width` tokens from `position`. With `draws` (one per row), each row samples as one-token decoding's
+  // sampler does with that draw; without, each row is greedy. With `profile`, adds each dispatch's GPU time
+  // under "verify <name>".
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
-                           std::map<std::string,double>* profile=nullptr);
-  // After run(): row t's greedy choice, -1 for unusable logits.
+                           std::span<const SampleParams> draws={}, std::map<std::string,double>* profile=nullptr);
+  // After run(): row t's choice, -1 for unusable logits.
   int32_t pick(uint32_t t) const;
   // Applies the recurrent updates of the first `accepted` tokens of the last run, 1 <= accepted <= width.
   [[nodiscard]] Status commit(uint32_t accepted, std::map<std::string,double>* profile=nullptr);
@@ -50,11 +54,13 @@ class Qwen4ZeVerify {
   const Qwen4Config& c_;
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations and per-layer commit inputs, by name
+  std::optional<ZeGate> sample_gate_;              // the sampler passes run only with draws
   std::optional<ZeBatch> trunk_, commit_;
   // step_: the run's {position, tokens, epsilon, rope_base}, then the same for each token alone; commit_step_:
-  // {position, accepted, ...}. picks_: one int per 16 bytes, the greedy rows.
-  ZeBuffer ids_, step_, commit_step_, rows_, picks_;
+  // {position, accepted, ...}. picks_: 64 bytes per row, its greedy choice and then the sampler's state
+  // (sample.cl); params_ and sampled_: 16 bytes per row, its draw (SampleParams) and its sampled token.
+  ZeBuffer ids_, step_, commit_step_, rows_, picks_, params_, sampled_;
   size_t row_bytes_=0;
-  bool ran_=false;
+  bool ran_=false, sampling_=false;
 };
 }

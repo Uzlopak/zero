@@ -88,6 +88,8 @@ class Qwen4Ze {
   [[nodiscard]] Status adopt(const Qwen4ZePrefill&);
   // Runs the head on the residual: greedy or sampled token selection.
   [[nodiscard]] Status select();
+  // The next uniform draw of the sampling sequence.
+  double draw();
   [[nodiscard]] Status submit(ZeBatch&);
   // With profiling: adds the batch's dispatch times, under its dispatch names after `prefix`.
   [[nodiscard]] Status collect(const ZeBatch&, const std::string& prefix={});
@@ -132,6 +134,9 @@ class Qwen4Ze {
   std::vector<std::vector<float>> residuals_;   // with trace
   ZeBuffer staging_;
   std::mt19937_64 rng_;
+  // A draw speculate() took for a rejected draft's next token: the next token sampled uses it, so every
+  // token takes the draw it would take one at a time.
+  std::optional<double> pending_draw_;
   double temperature_=0, top_p_=1;
   bool failed_=false, selected_=false, sampled_=false, profiling_=false;
   std::map<std::string,double> profile_;
