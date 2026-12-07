@@ -72,7 +72,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("hc_norm",{streams*m,1,1},128,
         {buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),u(streams)}));
     // The matrix engine with each activation as FP16 value plus FP16 rounding error: close to FP32. Its
-    // store scales by 1/streams and puts the first `rank` rows through SiLU (hc_silu in the one-token graph).
+    // store scales by 1/streams and puts the first `rank` rows through SiLU, as hc_down_q8 does for one token.
     ZERO_CHECK(halves(buffer("normed"),buffer("normed"),buffer("wide16"),buffer("wide16lo"),m*wide/2,2));
     ZERO_CHECK(add("dense_q8_f16",{(lows+15)/16,(m+7)/8,1},64,
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),

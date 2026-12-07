@@ -1398,12 +1398,12 @@ add_test(NAME qwen4_ze_dense COMMAND qwen4_ze_dense_test ${CMAKE_CURRENT_BINARY_
 set_tests_properties(qwen4_ze_dense PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 hyper-connections on Level Zero.
-foreach(name hc_norm hc_silu hc_mix hc_combine)
+foreach(name hc_norm hc_down_q8 hc_mix hc_combine)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_hc_test src/qwen4_ze_hc_test.cpp src/qwen4_ze_hc.cpp src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_hc_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_silu ze_kernel_hc_mix ze_kernel_hc_combine
+add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_down_q8 ze_kernel_hc_mix ze_kernel_hc_combine
   ze_kernel_dense_proj_q8 ze_kernel_dense_q6k ze_kernel_hc_up_q6k)
 add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
@@ -1460,7 +1460,7 @@ add_executable(qwen4_ze_head_test src/qwen4_ze_head_test.cpp src/qwen4_ze_head.c
   src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_kernel_greedy ze_kernel_hc_norm
-  ze_kernel_dense_proj_q8 ze_kernel_hc_silu ze_kernel_hc_mix ze_kernel_hc_combine ze_kernel_hc_up_q6k)
+  ze_kernel_dense_proj_q8 ze_kernel_hc_down_q8 ze_kernel_hc_mix ze_kernel_hc_combine ze_kernel_hc_up_q6k)
 foreach(name ple head)
   add_test(NAME qwen4_ze_${name} COMMAND qwen4_ze_${name}_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
   set_tests_properties(qwen4_ze_${name} PROPERTIES RUN_SERIAL TRUE)

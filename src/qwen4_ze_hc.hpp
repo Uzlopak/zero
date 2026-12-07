@@ -28,9 +28,10 @@ class Qwen4ZeHc {
                                const ZeBuffer& low) const;
  private:
   using Loaded=Qwen4ZeKernel;
-  Qwen4ZeHc(Loaded n, Loaded d, Loaded s, Loaded u, Loaded m, Loaded c)
-      : norm_(std::move(n)), down_(std::move(d)), silu_(std::move(s)), up_(std::move(u)), mix_(std::move(m)),
+  Qwen4ZeHc(Loaded n, Loaded d, Loaded q, Loaded u, Loaded m, Loaded c)
+      : norm_(std::move(n)), down_(std::move(d)), dense_(std::move(q)), up_(std::move(u)), mix_(std::move(m)),
         combine_(std::move(c)) {}
-  Loaded norm_, down_, silu_, up_, mix_, combine_;
+  // down_: hc_down_q8 with the scale and SiLU; dense_: dense_proj_q8, for a Q8_0 up matrix.
+  Loaded norm_, down_, dense_, up_, mix_, combine_;
 };
 }
