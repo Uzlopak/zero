@@ -10,7 +10,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     const Qwen4ZePrefill* wider) {
   if (!width || width%8 || (wider && wider->width<width)) return failure("Qwen4: unsupported chunk width");
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
-  for (const char* name:{"embed_q5k","hc_norm","dense_q8_f16","hc_up_q6k_batch","hc_mix","hc_combine","dense_q5k_f16",
+  for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16","dense_q8_f16","hc_up_mix_batch","hc_combine","dense_q5k_f16",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
@@ -31,7 +31,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   const size_t acts=m*config.experts_used*config.expert_width;
   const auto packed=[&](size_t rows, size_t k) { return rows*(k/32+k/4); };
   const std::pair<const char*,size_t> sizes[]{
-      {"residual",m*wide},{"block",m*hidden},{"normed",m*wide},{"low",m*(config.hc_rank+16)},{"gate",m*wide},
+      {"residual",m*wide},{"block",m*hidden},{"norms",m*config.hc_count},{"low",m*(config.hc_rank+16)},
       {"mixed",m*hidden},{"qkv",m*channels},{"z",m*config.inner},{"beta",m*vh},{"alpha",m*vh},{"conv",m*channels},
       {"delta",m*config.inner},{"gated",m*config.inner},{"qg",m*2*d*config.heads},{"k",m*d*config.kv_heads},
       {"v",m*d*config.kv_heads},{"q",m*d*config.heads},{"partials",m*config.heads*qwen4_attn_segments*(d+2)},

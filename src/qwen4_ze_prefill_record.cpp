@@ -69,18 +69,18 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256) return failure("Qwen4: the Q6_K up matrix must be one block wide");
-    ZERO_CHECK(add("hc_norm",{streams*m,1,1},128,
-        {buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),u(streams)}));
-    // The matrix engine with each activation as FP16 value plus FP16 rounding error: close to FP32. Its
-    // store scales by 1/streams and puts the first `rank` rows through SiLU, as hc_down_q8 does for one token.
-    ZERO_CHECK(halves(buffer("normed"),buffer("normed"),buffer("wide16"),buffer("wide16lo"),m*wide/2,2));
+    if (streams!=4 || hidden%256) return failure("Qwen4: unsupported batched hyper-connection shape");
+    // The norm writes the matrix engine's operands straight away: each normed value as FP16 value plus
+    // FP16 rounding error (close to FP32), and the per-stream norms for the mix.
+    ZERO_CHECK(add("hc_norm_f16",{streams*m,1,1},128,{buffer("residual"),*norm,buffer("wide16"),buffer("wide16lo"),
+        buffer("norms"),u(hidden),f(c_.epsilon),u(streams),u(2)}));
+    // Its store scales by 1/streams and puts the first `rank` rows through SiLU, as hc_down_q8 does for one token.
     ZERO_CHECK(add("dense_q8_f16",{(lows+15)/16,(m+7)/8,1},64,
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
          f(1.f/float(streams))}));
-    ZERO_CHECK(add("hc_up_q6k_batch",{(wide+127)/128,m/8,1},128,
-        {buffer("low"),*up,buffer("gate"),u(m),u(wide),u(lows),u(wide)}));
-    ZERO_CHECK(add("hc_mix",{m*hidden/128,1,1},128,
-        {buffer("normed"),buffer("gate"),buffer("mixed"),u(hidden),u(streams)}));
+    // The up projection mixes the streams itself, rebuilding the normed values from the residual and norms.
+    ZERO_CHECK(add("hc_up_mix_batch",{hidden/32,m/8,1},128,
+        {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
     ZERO_CHECK(block());
     return add("hc_combine",{m*wide/128,1,1},128,{buffer("residual"),buffer("block"),
         ZeArg(buffer("low"),size_t(rank)*4),u(hidden),u(streams),u(lows)});

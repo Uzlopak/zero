@@ -224,35 +224,6 @@ int main(int argc, char** argv) {
   test_ok(fifth.run());
   test_require(!std::memcmp(apart.mapped(),together.mapped(),apart.size()),"batched moe_top differs");
 
-  // Batched hyper-connection up projection against the CPU in double. Thirteen tokens and 200 rows, so
-  // the token tile and the row group are partly filled; rows 200..207 of each token stay unwritten.
-  const auto up8=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_up_q6k_batch"));
-  constexpr uint32_t hn=200, xs=260, ys=208;
-  const auto blocks212=qwen4_test_blocks(rng,hn,212,{208},0.001f);
-  std::vector<uint8_t> blocks210(size_t(hn)*210);
-  for (uint32_t r=0;r<hn;++r) std::memcpy(blocks210.data()+size_t(r)*210,blocks212.data()+size_t(r)*212,210);
-  const auto hw=qwen4_test_upload(*context,blocks212);
-  const auto hxs=qwen4_test_noise(rng,size_t(m)*xs,1.f);
-  const auto hx=qwen4_test_upload(*context,hxs);
-  auto all_up=test_value(ZeBuffer::create(*context,size_t(m)*ys*4));
-  std::memset(all_up.mapped(),0,all_up.size());
-  auto sixth=test_value(ZeBatch::create(*context,1));
-  test_ok(sixth.add("hc_up_q6k_batch",up8.kernel,{(hn+127)/128,(m+7)/8,1},{128,1,1},
-      {hx,hw,all_up,ZeArg::u32(m),ZeArg::u32(hn),ZeArg::u32(xs),ZeArg::u32(ys)}));
-  test_ok(sixth.prepare());
-  test_ok(sixth.run());
-  double up_largest=0, up_magnitude=0;
-  for (uint32_t t=0;t<m;++t) {
-    const auto up_want=qwen4_test_mul(GgufType::Q6_K,blocks210,std::span(hxs).subspan(size_t(t)*xs,256),hn);
-    for (uint32_t r=0;r<ys;++r) {
-      const float got=all_up.data<float>()[size_t(t)*ys+r];
-      if (r>=hn) { test_require(got==0.f,"batched hc_up wrote past n"); continue; }
-      up_largest=std::max(up_largest,std::abs(double(up_want[r])-got));
-      up_magnitude=std::max(up_magnitude,std::abs(double(up_want[r])));
-    }
-  }
-  test_require(up_largest<=1e-5*up_magnitude,"batched hc_up differs by "+std::to_string(up_largest/up_magnitude));
-
   // Batched BF16 projection against ple_bf16, which sums in another order (SIMD8): equal to rounding.
   // Thirteen tokens and 72 rows.
   const auto bf1=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16"));
