@@ -53,7 +53,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     // The convolution carries history, so the tokens go through the rest of the engram one after another.
     for (uint32_t t=0;t<m;++t) {
       const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out) {
-        return add("hc_norm",{streams,1,1},128,{in,weight,out,u(hidden),f(c_.epsilon)});
+        return add("hc_norm",{streams,1,1},128,{in,weight,out,u(hidden),f(c_.epsilon),u(streams)});
       };
       ZERO_CHECK(normed(row("key",t,wide),*nk,row("key_normed",t,wide)));
       ZERO_CHECK(normed(row("residual",t,wide),*nq,row("query",t,wide)));
@@ -71,10 +71,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256) return failure("Qwen4: the Q6_K up matrix must be one block wide");
-    ZERO_CHECK(each([&](uint32_t t, bool last) {
-      return add("hc_norm",{streams,1,1},128,
-          {row("residual",t,wide),*norm,row("normed",t,wide),u(hidden),f(c_.epsilon)},last);
-    }));
+    ZERO_CHECK(add("hc_norm",{streams*m,1,1},128,
+        {buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),u(streams)}));
     // Not a multiple of eight rows, so FP32 rather than the matrix engine.
     ZERO_CHECK(add("dense_exact8",{(lows+7)/8,(m+7)/8,1},128,
         {buffer("normed"),*down.words,*down.scales,buffer("low"),chunk,u(wide),u(lows)}));

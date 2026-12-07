@@ -25,7 +25,7 @@ Status Qwen4ZePle::record(ZeBatch& batch, const Qwen4ZePleShape& s, const ZeBuff
     return batch.add(names[k],kernels_[k].kernel,{groups,1,1},{128,1,1},args);
   };
   const auto normed=[&](const ZeBuffer& in, const ZeBuffer& weight, const ZeBuffer& out) {
-    return add(norm,s.streams,{in,weight,out,u(s.hidden),ZeArg::f32(s.epsilon)});
+    return add(norm,s.streams,{in,weight,out,u(s.hidden),ZeArg::f32(s.epsilon),u(s.streams)});
   };
   ZERO_CHECK(add(decode,s.hidden/128,{rows,t.embedding,u(s.hidden)}));
   ZERO_CHECK(add(bf16,(wide+31)/32,{t.embedding,w.key,t.key,u(s.hidden),u(wide)}));

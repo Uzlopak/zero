@@ -16,7 +16,7 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
   if (!s.streams || !s.rank || s.width%128) return failure("Qwen4: invalid hyper-connection shape");
   const uint32_t wide=s.width*s.streams, rows=s.rank+(inject?s.streams:0);
   ZERO_CHECK(batch.add("hc_norm",norm_.kernel,{s.streams,1,1},{128,1,1},
-      {residual,w.norm,state.normed,ZeArg::u32(s.width),ZeArg::f32(s.epsilon)}));
+      {residual,w.norm,state.normed,ZeArg::u32(s.width),ZeArg::f32(s.epsilon),ZeArg::u32(s.streams)}));
   ZERO_CHECK(batch.add("hc_down",down_.kernel,{(rows+15)/16,1,1},{128,1,1},
       {state.normed,w.down_words,w.down_scales,state.low,ZeArg::u32(wide),ZeArg::u32(rows)}));
   ZERO_CHECK(batch.add("hc_silu",silu_.kernel,{(rows+63)/64,1,1},{64,1,1},
