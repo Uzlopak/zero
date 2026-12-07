@@ -152,7 +152,7 @@ byte counters and the three OA stall replays are enabled by default.
 disables the Vulkan byte counters; `--no-mermaid-global-metrics` skips OA replays.
 Use both for timestamp/resource-only output.
 Defaults use the local target GGUF and DSpark checkpoint;
-`--gguf`, `--mtp`, `--prompt-file` and `--output-dir` override them. `--dry-run`
+`--model`, `--mtp`, `--file` and `--output-dir` override them. `--dry-run`
 prints the command without loading a model. Raw logs and memory-guard reports
 are written under ignored `build/mtp-mermaid/` and `<output>.mmd.oa/`; graph outputs are maintained in
 `mermaid/`. Open the `.mmd` files in a Mermaid viewer, for example

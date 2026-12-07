@@ -5,15 +5,15 @@ model= prompt= output=
 while (($#)); do
   (($# >= 2)) || { echo 'Missing option value' >&2; exit 2; }
   case $1 in
-    --gguf) model=$2 ;;
-    --prompt-file) prompt=$2 ;;
+    --model) model=$2 ;;
+    --file) prompt=$2 ;;
     --output-dir) output=$2 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
   shift 2
 done
 [[ -f $model && -f $prompt && -n $output ]] || {
-  echo 'usage: profile_gtpin_model.sh --gguf FILE --prompt-file FILE --output-dir DIR' >&2
+  echo 'usage: profile_gtpin_model.sh --model FILE --file FILE --output-dir DIR' >&2
   exit 2
 }
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -31,7 +31,7 @@ mkdir -p -- "$output/work"
 [[ -e $output/work/build ]] || ln -s -- "$repo/build" "$output/work/build"
 [[ $(realpath -- "$output/work/build") == "$repo/build" ]] || exit 2
 command=("$gtpin_bin" -t "$gtpin_tool" --msgon all --msg_file "$output/gtpin.log" --
-         "$repo/build/model_fusion_bench" --gguf "$model" --prompt-file "$prompt" --iterations 1)
+         "$repo/build/model_fusion_bench" --model "$model" --file "$prompt" --iterations 1)
 {
   printf '#!/usr/bin/env bash\nset -euo pipefail\ncd -- %q\n' "$output/work"
   printf '%q ' "${command[@]}"

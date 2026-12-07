@@ -63,7 +63,7 @@ primary_device=$(grep -o 'vendorID=[0-9]* deviceID=[0-9]*' "$output" | head -1)
     "$repo/src/model_graph_measure.cpp" "$repo/src/model_startup_capture.cpp" "$repo/src/mermaid_oa_window.hpp"
   sha256sum "$output"
   for ((i=1;i<=$#;i++)); do
-    if [[ ${!i} == --gguf || ${!i} == --prompt-file ]]; then
+    if [[ ${!i} == --model || ${!i} == --file ]]; then
       j=$((i+1)); sha256sum -- "${!j}"
     fi
   done

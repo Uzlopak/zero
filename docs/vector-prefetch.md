@@ -52,6 +52,6 @@ To reproduce the rejected shader, compile the archived source into an isolated
 `build/inkling_moe_gate_decode.spv` using the project's GLSLC, Vulkan 1.3 target
 and `src/`/`shaders/` include paths. Run the independent `engine_tests
 inkling_moe` gate before timing. Use the same frozen production command in both
-arms (`--no-speculative --prefill-batch 64 --no-prefill-fallback --max-tokens 64
+arms (`--no-speculative --prefill-batch 64 --no-prefill-fallback --predict 64
 --trace-token-ids`), compare every ID, alternate the arms and retain the original
 shader for the default build.

@@ -1,7 +1,7 @@
-# zero-bench inference throughput
+# zero bench inference throughput
 
-Build the engine (`zero`), benchmark (`zero-bench`) and shaders with
-`./scripts/build.sh`, then run `./build/zero-bench --help`. The script defaults
+Build `zero` (engine, `zero bench`, `zero serve`) and shaders with
+`./scripts/build.sh`, then run `./build/zero bench --help`. The script defaults
 to Release and accepts CMake definitions, such as `-DCMAKE_BUILD_TYPE=Debug`.
 Set `CMAKE_BUILD_PARALLEL_LEVEL=4` to limit build jobs. It can be invoked from
 any directory and reuses the repository's `build/` and cached toolchain paths;
@@ -12,16 +12,16 @@ from `build/`.
 
 ```sh
 # pp512 only
-./build/zero-bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -p 512 -n 0
+./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -p 512 -n 0
 
 # tg128 only, starting from an empty sequence
-./build/zero-bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -p 0 -n 128
+./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -p 0 -n 128
 
 # One interval containing prompt and generation
-./build/zero-bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -pg 512,128
+./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -pg 512,128
 
 # Generation after 256 untimed context tokens, reproducible JSON output
-./build/zero-bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   -p 0 -n 128 -d 256 --seed 42 -o json > build/tg128-depth256.json
 ```
 
@@ -34,7 +34,7 @@ independent tests too. Both values in `-pg` must be positive.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
-| `-m`, `--model`, `--gguf` | local GGUF model file | required |
+| `-m`, `--model`, `--model` | local GGUF model file | required |
 | `-p`, `--n-prompt` | independent prompt token count | 512 |
 | `-n`, `--n-gen` | independent single-token forward count | 128 |
 | `-pg P,G` | explicit combined prompt and generation test | none |
@@ -56,7 +56,7 @@ also selects a greedy token after the last prompt token of each logical batch an
 every generation step, and depth batches run the output head (untimed).
 
 ```sh
-./build/zero-bench -m /home/aras/models/Qwen3.5-2B-Heretic/Qwen3.5-2B-Heretic-Q8_0.gguf
+./build/zero bench -m /home/aras/models/Qwen3.5-2B-Heretic/Qwen3.5-2B-Heretic-Q8_0.gguf
 ```
 
 ## Default output

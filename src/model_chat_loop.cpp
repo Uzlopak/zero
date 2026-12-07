@@ -73,7 +73,7 @@ Status run_chat_loop(std::istream& in, std::ostream& out, std::ostream& info,
     }
     info << chat_footer(*reply, terminal.dim) << '\n';
     if (reply->stats.finish == ChatFinish::limit)
-      info << "[reply cut off at --max-tokens]\n";
+      info << "[reply cut off at --predict]\n";
     else if (reply->stats.finish == ChatFinish::context)
       info << "[context full; /reset starts a new conversation]\n";
     info << std::flush;

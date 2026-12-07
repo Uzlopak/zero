@@ -40,6 +40,6 @@ script="$tmp/scripts/export_mermaid.sh"
 "$script" --output "$tmp/direct.mmd" >/dev/null
 # An external benchmark queue may already hold this exact open file description.
 flock -x "$TEST_GPU_LOCK" timeout 5 "$script" --output "$tmp/nested.mmd" >/dev/null
-"$all" --prompt-file "$tmp/prompt" --output-dir "$tmp/graphs" >/dev/null
+"$all" --file "$tmp/prompt" --output-dir "$tmp/graphs" >/dev/null
 [[ $(wc -l <"$TRACE") == 25 ]]
 diff -u <(printf 'oa %s.mmd\n' startup decode prefill expert_prefill) <(grep '^oa ' "$TRACE")

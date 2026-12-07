@@ -15,11 +15,11 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
     if (i+1 == argc || std::string_view(argv[i+1]).starts_with("--")) return failure("missing value for "+std::string(flag));
     const std::string_view value = argv[++i];
     if (value.empty()) return failure("empty value for "+std::string(flag));
-    if (flag == "--gguf") o.model = value;
+    if (flag == "--model") o.model = value;
     else if (flag == "--dump-mermaid") o.destination = value;
     else if (flag == "--mermaid-profile") o.mode = value;
     else if (flag == "--prompt") o.prompt = value;
-    else if (flag == "--prompt-file") o.prompt_file = value;
+    else if (flag == "--file") o.prompt_file = value;
     else if (flag == "--prefill-batch") {
       ZERO_ASSIGN(n,parse_number<uint32_t>(value,flag));
       if (!packed_prefill_width(n)) return failure("prefill batch must be a multiple of 64 from 64 through 1024");
@@ -44,10 +44,10 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
       o.analytics.threshold_provenance = "user-configured display/fusion policy; register budget from task.md";
     } else return failure("unknown graph option: "+std::string(flag));
   }
-  if (o.model.empty() || o.destination.empty()) return failure("--dump-mermaid requires --gguf FILE and an output path");
+  if (o.model.empty() || o.destination.empty()) return failure("--dump-mermaid requires --model FILE and an output path");
   if (!o.mode.empty() && o.mode != "decode" && o.mode != "prefill" && o.mode != "startup")
     return failure("--mermaid-profile must be decode, prefill or startup");
-  if (!o.prompt.empty() && !o.prompt_file.empty()) return failure("choose --prompt or --prompt-file");
+  if (!o.prompt.empty() && !o.prompt_file.empty()) return failure("choose --prompt or --file");
   if (o.mode.empty() && (o.expert_prefill || !o.prompt.empty() || !o.prompt_file.empty() || seen.contains("--mermaid-samples") || seen.contains("--mermaid-warmup")))
     return failure("capture options require --mermaid-profile decode|prefill");
   if (o.expert_prefill && o.mode != "decode" && o.mode != "prefill" && o.mode != "startup")
@@ -58,7 +58,7 @@ Result<ModelGraphOptions> parse_model_graph_options(int argc, char** argv) {
       seen.contains("--mermaid-samples") || seen.contains("--mermaid-warmup")))
     return failure("startup captures one initialization without prompt, samples or warmup");
   if (!o.mode.empty() && o.mode != "startup" && o.prompt.empty() && o.prompt_file.empty())
-    return failure("profiling requires --prompt TEXT or --prompt-file FILE");
+    return failure("profiling requires --prompt TEXT or --file FILE");
   if (o.mode=="prefill") o.expert_prefill=true;
   if (seen.contains("--prefill-batch") && o.mode!="decode" && o.mode!="prefill" && o.mode!="startup")
     return failure("--prefill-batch requires decode, prefill or startup profiling");

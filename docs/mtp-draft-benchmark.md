@@ -21,8 +21,8 @@ The older `--prompt` MTP benchmark path below is greedy and is not the path to
 use for a temperature experiment. For example:
 
 ```sh
-./build/zero --chat --gguf MODEL.gguf --temp 0.7 --top-p 1 --seed 42 \
-  --max-tokens 64 --mtp DRAFT.safetensors --mtp-drafts 7
+./build/zero --conversation --model MODEL.gguf --temp 0.7 --top-p 1 --seed 42 \
+  --predict 64 --mtp DRAFT.safetensors --mtp-drafts 7
 ```
 
 Temperature controls target-token sampling; the recurrent DSpark proposal
@@ -392,7 +392,7 @@ and exceed the requested draft count. Invalid combinations fail before GPU
 initialization. For example:
 
 ```sh
-./build/zero --chat --gguf MODEL.gguf --temp 0 --top-p 1 --seed 42 \
+./build/zero --conversation --model MODEL.gguf --temp 0 --top-p 1 --seed 42 \
   --mtp DRAFT.safetensors --mtp-drafts 3 --mtp-verify-width 4
 ```
 

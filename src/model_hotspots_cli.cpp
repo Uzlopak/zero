@@ -28,12 +28,12 @@ Result<Options> parse(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--profile-hotspots") continue;
-    auto* value = flag == "--gguf" ? &gguf : flag == "--prompt" ? &prompt : flag == "--steps" ? &steps : nullptr;
+    auto* value = flag == "--model" ? &gguf : flag == "--prompt" ? &prompt : flag == "--steps" ? &steps : nullptr;
     if (!value || value->has_value() || i == argc - 1)
-      return failure("usage: zero --profile-hotspots --gguf FILE [--prompt TEXT] [--steps N]");
+      return failure("usage: zero --profile-hotspots --model FILE [--prompt TEXT] [--steps N]");
     *value = argv[++i];
   }
-  if (!gguf || gguf->empty()) return failure("--profile-hotspots requires --gguf FILE");
+  if (!gguf || gguf->empty()) return failure("--profile-hotspots requires --model FILE");
   options.gguf = *gguf;
   if (prompt) options.prompt = *prompt;
   if (steps) {

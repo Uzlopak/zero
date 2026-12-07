@@ -35,7 +35,7 @@ std::string text(const GgufFile& file,const char* key) {
   std::vector<std::string_view> args(argv+1,argv+argc);
   ZERO_ASSIGN(o,parse_inference_bench(args));
   if (o.help) {
-    std::cout<<"Usage: zero-bench --gguf FILE [options]\n"
+    std::cout<<"Usage: zero bench -m FILE [options]\n"
         "  -p, --n-prompt N       independent prefill (default 512; 0 disables)\n"
         "  -n, --n-gen N          independent generation (default 128; 0 disables)\n"
         "  -pg P,G               combined prompt/generation; disables implicit pp/tg\n"

@@ -109,7 +109,7 @@ Generate the diagram from actual XMX model execution, including timing and separ
 
 ```sh
 ZERO_MOE_DECODE_XMX=2 ./scripts/export_mermaid_decode.sh \
-  --prompt-file prompts/qa200.txt --mermaid-global-metrics
+  --file prompts/qa200.txt --mermaid-global-metrics
 ```
 
 The resulting [decode diagram](../mermaid/decode.mmd) must contain `inkling_moe_m1_xmx` dispatches. Timing annotations describe this instrumented production graph; they do not establish a paired unprofiled model speedup or model-quality acceptance. The vector fallback remains a recorded conditional dispatch, so its presence alone does not establish how often packing rejected an input.
@@ -379,7 +379,7 @@ ctest --test-dir build --output-on-failure
 Use the existing [inference benchmark contract](inference-benchmark.md). For example, run each revision from the repository root with the same model, seed, context depth, repetitions, batching, power settings, driver, and output policy:
 
 ```sh
-./build/zero-bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   -p 0 -n 128 -d 256 --seed 42 -r 5 -o json \
   > build/rfc-decode-baseline.json
 ```
@@ -400,11 +400,11 @@ Collect diagnostic traces in separate runs. The existing diagnostic command is:
 
 ```sh
 ./build/zero --profile-hotspots \
-  --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf --steps 32 \
+  --model /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf --steps 32 \
   > build/rfc-decode-hotspots.txt
 ```
 
-Its modeled traffic is not a hardware bandwidth counter, and its profiling workload differs from `zero-bench`. Use it to locate costs, not to substitute for the throughput comparison. [Hotspot measurement implementation](../src/model_hotspots_report.cpp)
+Its modeled traffic is not a hardware bandwidth counter, and its profiling workload differs from `zero bench`. Use it to locate costs, not to substitute for the throughput comparison. [Hotspot measurement implementation](../src/model_hotspots_report.cpp)
 
 Adopt a candidate only after correctness, resource, memory, and paired performance gates pass. Report kernel device time, complete token latency, tokens per second, memory overhead, and setup cost separately. A faster isolated dot product or higher XMX occupancy is insufficient. Preserve rejected and indistinguishable results with their exact scope, rather than turning a local gain into a model-level claim.
 

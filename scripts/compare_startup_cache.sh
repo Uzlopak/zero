@@ -18,7 +18,7 @@ for mode in cold repeat; do
   if [[ $mode == repeat ]]; then
     "$repo/build/gguf_prime" "$model" --resident > "$output/repeat-cache.json"
   fi
-  (cd -- "$repo" && ./build/zero --gguf "$model" \
+  (cd -- "$repo" && ./build/zero --model "$model" \
     --dump-mermaid "$output/$mode.mmd" --mermaid-profile startup \
     > /dev/null 2> "$output/$mode.stderr")
   summarize_startup "$output/$mode.mmd" 0 "$output/$mode.json"

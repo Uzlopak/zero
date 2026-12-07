@@ -227,8 +227,8 @@ per-process memory/time guard. Choose new output paths:
 
 ```sh
 ./build/q8_int8_batch_bench MODEL build/head 8 8 build/batch.csv 128 production
-ZERO_Q8_HEAD_INT8=1 ./build/zero --gguf MODEL --prompt "..." \
-  --mtp MTP_SAFETENSORS --mtp-drafts 7 --max-tokens 64
+ZERO_Q8_HEAD_INT8=1 ./build/zero --model MODEL --prompt "..." \
+  --mtp MTP_SAFETENSORS --mtp-drafts 7 --predict 64
 ```
 
 The benchmark expects three captures named `build/head-step0.bin` through

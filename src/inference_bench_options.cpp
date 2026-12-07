@@ -39,7 +39,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     const auto flag=args[i];
     if (flag=="--help" || flag=="-h") { o.help=true; continue; }
     std::string key;
-    if (flag=="--gguf" || flag=="-m" || flag=="--model") key="model";
+    if (flag=="-m" || flag=="--model") key="model";
     else if (flag=="-p" || flag=="--n-prompt") key="prompt";
     else if (flag=="-n" || flag=="--n-gen") key="generation";
     else if (flag=="-pg") key="combined";
@@ -80,7 +80,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (key=="repetitions") o.repetitions=n;
   }
   if (o.help) return o;
-  if (o.model.empty()) return failure("zero-bench requires --gguf FILE (or -m FILE)");
+  if (o.model.empty()) return failure("zero bench requires -m FILE (or --model FILE)");
   if (o.combined) {
     if (!explicit_prompt) o.prompt=0;
     if (!explicit_gen) o.generation=0;

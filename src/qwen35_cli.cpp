@@ -150,7 +150,7 @@ Status generate(const Qwen35CliOptions& options) {
 
 bool is_qwen35_command(int argc, const char* const* argv) {
   for (int i=1;i+1<argc;++i) {
-    if (std::string_view(argv[i])!="--gguf") continue;
+    if (std::string_view(argv[i])!="--model") continue;
     const auto file=GgufFile::open(argv[i+1]);
     if (!file) return false;
     const auto found=file->metadata().find("general.architecture");

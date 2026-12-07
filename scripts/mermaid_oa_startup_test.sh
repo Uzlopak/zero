@@ -72,12 +72,12 @@ for scenario in valid missing invalid empty identity schema; do
   if [[ $scenario != valid ]]; then
     export OA_CASE=valid
     cp "$tmp/primary.mmd" "$output"
-    "$tmp/scripts/mermaid_oa_export.sh" "$output" startup "$tmp/build/zero" --gguf "$tmp/model.gguf" --dump-mermaid "$output" --mermaid-profile startup
+    "$tmp/scripts/mermaid_oa_export.sh" "$output" startup "$tmp/build/zero" --model "$tmp/model.gguf" --dump-mermaid "$output" --mermaid-profile startup
     [[ -s $output.oa/Ext173.identity && -s $output.oa/Ext173.startup.mmd ]]
   fi
   export OA_CASE=$scenario
   cp "$tmp/primary.mmd" "$output"
-  "$tmp/scripts/mermaid_oa_export.sh" "$output" startup "$tmp/build/zero" --gguf "$tmp/model.gguf" --dump-mermaid "$output" --mermaid-profile startup
+  "$tmp/scripts/mermaid_oa_export.sh" "$output" startup "$tmp/build/zero" --model "$tmp/model.gguf" --dump-mermaid "$output" --mermaid-profile startup
   grep -q 'startup_wall_ms=1.000' "$output"
   grep -q 'CPU and file I/O' "$output"
   grep -q 'not a cold-start' "$output"

@@ -8,7 +8,7 @@ The original Q8_0 LM head and FP32 hidden correction remain in use.
 ## Production selection
 
 `--mtp` selects the staged adaptive/stochastic MTP path for both `--prompt`
-and `--chat` by default. `ZERO_MTP_ADAPTIVE=0` retains the recorded greedy
+and `--conversation` by default. `ZERO_MTP_ADAPTIVE=0` retains the recorded greedy
 drafter as an explicit control and also disables implicit Q2 screening.
 The prompt/chat CLI defaults to two draft tokens and M4 verification, the best
 measured Arc pilot configuration. Explicit counts one through three select M4;
@@ -264,9 +264,9 @@ Production settings for the measured candidate:
 ```sh
 ZERO_MTP_ADAPTIVE=1 ZERO_MTP_HEAD_PROXY=1 ZERO_MTP_SHORT_DRAFTS=2 \
 ZERO_MOE_DECODE_XMX=0 ZERO_MOE_DECODE_XMX_ROUTE_PACK=0 ZERO_Q8_HEAD_INT8=1 \
-./build/zero --chat --gguf MODEL.gguf --mtp mtp.safetensors \
+./build/zero --conversation --model MODEL.gguf --mtp mtp.safetensors \
   --mtp-drafts 2 --mtp-verify-width 4 --temp 0.7 --top-p 1 --seed 42 \
-  --max-tokens 64 --no-prefill-fallback < prompts/qa200.txt
+  --predict 64 --no-prefill-fallback < prompts/qa200.txt
 ```
 
 Evidence: `build/mtp-pr1013/e2e-fixed2/` contains the exact frozen `launcher.sh`,

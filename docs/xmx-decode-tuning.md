@@ -111,7 +111,7 @@ speedup or RFC performance acceptance is claimed.
 
 ## First real-weight operator comparison
 
-The operator harness now also accepts `--gguf FILE --layer 0 --experts 128`.
+The operator harness now also accepts `--model FILE --layer 0 --experts 128`.
 It borrows the original NVFP4 Gate/Up bytes, all 128 outer expert scales and
 the production SiTU parameters from the checkpoint. A test-first loader checks
 the tensor types, shapes, bounds and finite scales, and rejects a Q8 layer or
@@ -183,7 +183,7 @@ guard:
 ```sh
 ZERO_MOE_DECODE_XMX=0 ZERO_MOE_DECODE_XMX_ROUTE_PACK=0 \
   ./build/xmx_decode_capture /path/to/model.gguf prompts/qa200.txt build/qa200-l0 0 3
-./build/xmx_decode_bench --gguf /path/to/model.gguf --layer 0 \
+./build/xmx_decode_bench --model /path/to/model.gguf --layer 0 \
   --capture build/qa200-l0-step0.bin --experts 128 --device-local \
   --splits 8 --workgroup 128 --rounds 24 --samples 16 --csv build/replay.csv
 ```
@@ -284,7 +284,7 @@ a particular stall source or calibrated DRAM bandwidth. Keep API values native:
 the prior calibration in `scripts/mermaid_oa_usage.md` names a different driver
 version and must not silently be applied here.
 
-`xmx_decode_profile` now accepts `--gguf FILE --capture ROW` and uses the same
+`xmx_decode_profile` now accepts `--model FILE --capture ROW` and uses the same
 GPU-local production repacker and replay validation as the timing harness.
 It checks numerical qualification before collecting samples. Its warm phase now
 matches the benchmark's two-second alternating warm phase, rather than only
@@ -326,10 +326,10 @@ Under the usual GPU locks and guard, with separate destinations:
 
 ```sh
 ZERO_MOE_DECODE_XMX=8 ZERO_MOE_DECODE_XMX_WG=128 ZERO_MOE_DECODE_XMX_ROUTE_PACK=0 \
-  ./build/zero --gguf /path/to/model.gguf --dump-mermaid build/decode-xmx.mmd \
-  --mermaid-profile decode --prompt-file prompts/qa200.txt --prefill-batch 64 \
+  ./build/zero --model /path/to/model.gguf --dump-mermaid build/decode-xmx.mmd \
+  --mermaid-profile decode --file prompts/qa200.txt --prefill-batch 64 \
   --mermaid-samples 4 --mermaid-warmup 2
-./build/xmx_decode_profile --counters 8 128 --gguf /path/to/model.gguf \
+./build/xmx_decode_profile --counters 8 128 --model /path/to/model.gguf \
   --capture build/qa200-l0-step0.bin
 ```
 
@@ -362,6 +362,6 @@ the same XMX kernel instead of vector. Raw local trial logs and CSVs are under
 dependencies. The maintained sources and commands above recreate the tests.
 
 For the real-weight run, omit `--route-pack`, use `--splits 8`, and add
-`--gguf /path/to/Inkling-2-Mini-UD-Q4_K_XL.gguf --layer 0 --experts 128
+`--model /path/to/Inkling-2-Mini-UD-Q4_K_XL.gguf --layer 0 --experts 128
 --device-local`. The input row and expert selection remain synthetic as
 described above. `./build/xmx_decode_real_weights_test` verifies the loader.

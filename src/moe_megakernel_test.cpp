@@ -312,8 +312,8 @@ Result<int> run_impl(int argc, char** argv) {
     if (gate == "depth_loop") return zero::run_depth_loop_tests() ? 0 : 1;
     if (gate == "tokenizer") {
       if (argc == 2) return zero::run_tokenizer_tests() ? 0 : 1;
-      if (argc != 4 || std::string_view(argv[2]) != "--gguf")
-        return failure("usage: engine_tests tokenizer [--gguf FILE]");
+      if (argc != 4 || std::string_view(argv[2]) != "--model")
+        return failure("usage: engine_tests tokenizer [--model FILE]");
       return zero::run_tokenizer_model_test(argv[3]) ? 0 : 1;
     }
     if (gate == "--xmx-phases") {
@@ -321,16 +321,16 @@ Result<int> run_impl(int argc, char** argv) {
         ZERO_ASSIGN(passed, xmx_phase_tests());
         return passed ? 0 : 1;
       }
-      if (argc != 4 || std::string(argv[2]) != "--gguf")
-        return failure("usage: engine_tests --xmx-phases [--gguf FILE]");
+      if (argc != 4 || std::string(argv[2]) != "--model")
+        return failure("usage: engine_tests --xmx-phases [--model FILE]");
       const int first = zero::run_real_nvfp4(argv[3], 0, true, false, 0, true);
       const int second = zero::run_real_nvfp4(argv[3], 6, true, false, 0, true);
       return first || second;
     }
     if (gate == "--xmx") {
       if (argc == 2) return zero::nvfp4_xmx_megakernel_test() ? 0 : 1;
-      if (argc != 4 || std::string(argv[2]) != "--gguf")
-        return failure("usage: engine_tests --xmx [--gguf FILE]");
+      if (argc != 4 || std::string(argv[2]) != "--model")
+        return failure("usage: engine_tests --xmx [--model FILE]");
       const int first = zero::run_real_nvfp4(argv[3], 0, true, false);
       const int second = zero::run_real_nvfp4(argv[3], 6, true, false);
       return first || second;

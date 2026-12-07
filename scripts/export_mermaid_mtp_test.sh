@@ -41,7 +41,7 @@ echo "oa $*" >> "$TRACE"
 STUB
 chmod +x "$tmp/scripts/mermaid_mtp_oa_export.sh"
 script="$tmp/scripts/export_mermaid_mtp.sh"
-args=(--prompt-file "$tmp/prompt" --output-dir "$tmp/graphs")
+args=(--file "$tmp/prompt" --output-dir "$tmp/graphs")
 "$script" "${args[@]}" >/dev/null
 [[ $(wc -l < "$TRACE") == 8 ]]
 [[ $(grep -c '^oa ' "$TRACE") == 4 ]]

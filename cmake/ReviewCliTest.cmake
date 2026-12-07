@@ -30,10 +30,10 @@ set(failure "")
 
 if(NOT DEFINED case OR case STREQUAL "prompt_flag_value")
   set(absent "${directory}/nonexistent.gguf")
-  execute_process(COMMAND "${zero}" --gguf "${absent}" --prompt --chat --max-tokens 1
+  execute_process(COMMAND "${zero}" --model "${absent}" --prompt --conversation --predict 1
     OUTPUT_VARIABLE output ERROR_VARIABLE error RESULT_VARIABLE result TIMEOUT 10)
   if(NOT result STREQUAL "1" OR NOT error MATCHES "model CLI: cannot open GGUF:")
-    string(APPEND failure "prompt value --chat dispatched to wrong CLI: exit=${result}; stderr=${error}\n")
+    string(APPEND failure "prompt value --conversation dispatched to wrong CLI: exit=${result}; stderr=${error}\n")
   endif()
   if(EXISTS "${absent}")
     string(APPEND failure "nonexistent model unexpectedly created\n")
@@ -49,7 +49,7 @@ if(NOT DEFINED case OR case STREQUAL "hardlink_alias")
   if(NOT linked STREQUAL "0")
     string(APPEND failure "cannot create required hardlink fixture: ${linked}\n")
   else()
-    execute_process(COMMAND "${zero}" --gguf "${model}" --dump-mermaid "${alias}"
+    execute_process(COMMAND "${zero}" --model "${model}" --dump-mermaid "${alias}"
       OUTPUT_VARIABLE output ERROR_VARIABLE error RESULT_VARIABLE result TIMEOUT 10)
     # This message must precede GGUF parsing and any device or output creation.
     if(NOT result STREQUAL "1" OR NOT error MATCHES "model graph CLI: Mermaid destination must differ from the model file")

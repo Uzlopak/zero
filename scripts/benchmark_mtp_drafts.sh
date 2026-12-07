@@ -55,8 +55,8 @@ for drafts in "${counts[@]}"; do
   printf 'Running %s\n' "$name"
   ZERO_MOE_DECODE_XMX=$target_xmx ZERO_MOE_DECODE_XMX_WG=$target_workgroup \
     bash scripts/benchmark_gpu_guard.sh "mtp-$name" "$prefix.log" \
-      bash "$0" --child "$prefix.txt" "$run_dir/frozen" ./build/zero --gguf "$model" \
-        --prompt "$prompt_text" --max-tokens 64 --trace-token-ids \
+      bash "$0" --child "$prefix.txt" "$run_dir/frozen" ./build/zero --model "$model" \
+        --prompt "$prompt_text" --predict 64 --trace-token-ids \
         --no-prefill-fallback "${mode[@]}"
   sed -n 's/^token_id=//p' "$prefix.log" > "$prefix.ids"
   ids_match=0

@@ -366,8 +366,8 @@ for the layer.
 
 ## Step 11 — Full eight-token FP16 XMX tiles
 
-Benchmark Inkling Layers 0 and 6 with `zero --bench-suite --xmx --gguf MODEL`.
-For a single batch size use `--bench-active --xmx --gguf MODEL` with
+Benchmark Inkling Layers 0 and 6 with `zero --bench-suite --xmx --model MODEL`.
+For a single batch size use `--bench-active --xmx --model MODEL` with
 `--batch 4` or `--batch 8`.
 Both batches use the same deterministic activation sequence. Report the layer
 median, median divided by batch size, and modeled bandwidth from the distinct
@@ -376,7 +376,7 @@ in the real-model harness.
 
 ## Shared-expert NVFP4 bandwidth benchmark
 
-`zero --bench-suite --xmx --gguf MODEL` includes spread and
+`zero --bench-suite --xmx --model MODEL` includes spread and
 shared-expert M=4 rows for Inkling Layers 0 and 6. The shared fixture uses
 correlated synthetic activations with the real router and expects 14 distinct
 experts on each layer. The original spread fixture and M=8 rows remain in the
@@ -394,7 +394,7 @@ capacity and are still streamed.
 
 ## Step 15B — Inkling non-MoE compute kernels
 
-Use the tensor inventory from `zero --inspect-model --gguf MODEL`.
+Use the tensor inventory from `zero --inspect-model --model MODEL`.
 The selected Inkling checkpoint stores embeddings and the LM head as Q8_0
 `[2304, 201024]`. The Q/K/V/O, attention gate, and relative projections are
 Q8_0. The per-head sink and full-attention dynamic K/V convolution taps use
@@ -408,7 +408,7 @@ attention and dynamic K/V taps. None of these selected tensors use Q4_K or Q6_K.
   projections, rank gates, recurrent ShortConv, and NoPE GQA with relative bias,
   per-query sinks, and circular KV state. Require finite results with
   `max_abs_err < 1e-2`, SIMD16, at most 64 live registers, and zero spills/fills.
-- `zero --bench-non-moe --gguf MODEL` benchmarks Layers 0 and 6,
+- `zero --bench-non-moe --model MODEL` benchmarks Layers 0 and 6,
   the embedding lookup, and all 201,024 LM head rows. Use `--layer 17` to verify
   the full-attention path with dynamic K/V taps. These runs use real weights
   with deterministic activations, KV history and previous-pass state. The
@@ -421,7 +421,7 @@ attention and dynamic K/V taps. None of these selected tensors use Q4_K or Q6_K.
 
 ## Step 15C — Non-MoE bottleneck audit
 
-Measure Layer 0 and Layer 6 with `zero --bench-non-moe --gguf
+Measure Layer 0 and Layer 6 with `zero --bench-non-moe --model
 MODEL --layer N`. The benchmark measures the normal dependency-ordered graph
 with two GPU timestamps, then captures a separate per-dispatch series. The
 profiled gap is computed within each submission before taking the median.
@@ -458,9 +458,9 @@ sampling, and UTF-8 streaming.
 Run the live GPU benchmark with:
 
 ```sh
-./build/zero --gguf MODEL \
+./build/zero --model MODEL \
   --prompt "Erkläre in drei kurzen Sätzen, wie ein Mixture-of-Experts Sprachmodell funktioniert." \
-  --max-tokens 64
+  --predict 64
 ```
 
 The CLI formats the user turn using the embedded template and supplies the
@@ -481,7 +481,7 @@ chunks and restricts the merge to populated scratch entries.
 Run the model gate and the full CTest suite. Compare prefill logits and greedy
 IDs with single-token decode on the mixed-quantization mini-model. Also
 compare the exact generated token IDs and visible answer on the real model
-against `82aaa42`. Use the Step 16 prompt and `--max-tokens 97`, and report
+against `82aaa42`. Use the Step 16 prompt and `--predict 97`, and report
 prefill and decode tokens/s with decode GPU median and p95.
 
 The prompt graph shares Q8_0 projection loads across token pairs and dispatches
@@ -514,7 +514,7 @@ sequence differs from plain seeded sampling. A warmup submission runs during
 speculative model loading and resets the target cursor before prefill.
 
 Run CTest, including speculative sampling and rollback. Compare output with
-`1279594` on the Step 16 German prompt with `--max-tokens 97`. Repeat with
+`1279594` on the Step 16 German prompt with `--predict 97`. Repeat with
 `--speculative --draft-tokens 5` and `--speculative --draft-tokens 7`. Report
 accepted proposals divided by attempted proposals, mean draft and verification
 milliseconds per round, and generated tokens per second including both phases.
@@ -560,8 +560,8 @@ The earlier `--speculative` mode retains Top-2 routing.
 
 Compare both n-gram widths, the five-proposal Step 18 default, early exit,
 and `--no-speculative` in a Release build with `--trace-token-ids`. Use the
-Step 16 prompt with `--max-tokens 97` and the following QA input with
-`--max-tokens 200`. This input renders to 200 prompt tokens with the checkpoint
+Step 16 prompt with `--predict 97` and the following QA input with
+`--predict 200`. This input renders to 200 prompt tokens with the checkpoint
 chat template. Compare every generated ID against its M=1 reference.
 Report decode throughput, accepted versus proposed tokens, and matched-round
 verification time. Also report fixed-input M=4 and M=8 times and the mean
@@ -656,17 +656,17 @@ monotonic and that the sum of dispatch intervals fits inside the enclosing
 GPU pass timestamp. Profile both German workloads with:
 
 ```sh
-./build/zero --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
-  --prompt "$(cat build/step19/short-de.txt)" --max-tokens 97 \
+./build/zero --model /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  --prompt "$(cat build/step19/short-de.txt)" --predict 97 \
   --ngram-draft --draft-tokens 3 --profile-e2e
-./build/zero --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
-  --prompt "$(cat build/step19/qa-de.txt)" --max-tokens 200 \
+./build/zero --model /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  --prompt "$(cat build/step19/qa-de.txt)" --predict 200 \
   --ngram-draft --draft-tokens 3 --profile-e2e
 ```
 
 ## Recorded Vulkan graph diagnostics
 
-`zero --gguf FILE --dump-mermaid build/pipeline_graph.mmd` builds
+`zero --model FILE --dump-mermaid build/pipeline_graph.mmd` builds
 the ordinary M=1 decode command buffer and exports its actual dispatch order,
 grids, ANV register counts, and `vkCmdPipelineBarrier2` masks. It writes the
 same Mermaid source to stdout and the requested file, without submitting GPU
@@ -714,13 +714,13 @@ remaining barrier target.
 Use `scripts/compare_model_fusion.sh` for paired real-model runs with exact
 token-ID and output-byte checks, binary/SPIR-V hashes, and retained raw logs.
 Its `--profile` mode is a separate instrumented run, not normal throughput.
-For example, pass `--baseline BASELINE_DIR --trial . --gguf MODEL
---prompt-file build/step19/qa-de.txt --max-tokens 200 --logs build/step26/pair`.
+For example, pass `--baseline BASELINE_DIR --trial . --model MODEL
+--file build/step19/qa-de.txt --predict 200 --logs build/step26/pair`.
 The corrected profile classifies loop gates as Non-MoE; the fused MoE tail is
 charged to Down. Export the final graph to both `build/pipeline_graph_fused.mmd`
 and the requested repository-root `mermaid.mmd`.
 
-For per-operation analysis, run `model_fusion_bench --gguf MODEL --prompt-file
+For per-operation analysis, run `model_fusion_bench --model MODEL --file
 build/step19/qa-de.txt --iterations 3`. It uses the production runner and Vulkan
 timestamps for M=1 decode, M=4 verification with rewind, and M=8 prefill. It
 reports dispatch counts and per-operation mean times; decode register counts
@@ -1607,9 +1607,9 @@ caller when using the script):
 ```sh
 scripts/export_mermaid.sh --output build/static.mmd
 scripts/export_mermaid.sh --output build/decode.mmd --mermaid-profile decode \
-  --prompt-file prompts/qa200.txt --mermaid-samples 5
+  --file prompts/qa200.txt --mermaid-samples 5
 scripts/export_mermaid.sh --output build/prefill.mmd --mermaid-profile prefill \
-  --expert-prefill --prompt-file prompts/qa200.txt --mermaid-samples 5
+  --expert-prefill --file prompts/qa200.txt --mermaid-samples 5
 ```
 
 Captures replay the same chat-formatted prompt, reset the sequence between
@@ -1962,7 +1962,7 @@ and candidate binaries. Keep correctness captures free of timing loops.
 
 After the GPU window is authorized, use the existing
 `scripts/compare_model_fusion.sh` Xe-Forge adapter with identical prompts,
-`--expert-prefill --measure-prefill --max-tokens 1`, reversing arm order for
+`--expert-prefill --measure-prefill --predict 1`, reversing arm order for
 confirmation. Retain all observations, including ties and regressions.
 Separately capture a fresh instrumented QA200 `mode=prefill` diagram, one
 discarded warmup and two retained samples, for both arms. Verify removed
@@ -1973,7 +1973,7 @@ do not infer a speedup from launch counts or compiler resource statistics.
 
 The user subsequently limits performance work to one E2E benchmark because
 full-model runs destabilize the machine. Run the frozen candidate once on
-QA200 with `--expert-prefill --max-tokens 1 --trace-token-ids`, without warmup,
+QA200 with `--expert-prefill --predict 1 --trace-token-ids`, without warmup,
 speculation, profiling or an A/B adapter. That cold run exits successfully:
 200 prompt tokens, prefill 8.016 tok/s (approximately 24.95 seconds), load
 26,727.243 ms, total process wall 52.372 seconds. Its one generated token,
@@ -2164,7 +2164,7 @@ padding/guards, invalid inputs, and pooled-buffer alignment/lifetime.
 ./build/weight_repack_verify /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   > build/startup-weight-parity.tsv
 bash scripts/compare_startup.sh \
-  --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  --model /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   --baseline build/startup-baseline-bench --candidate build/zero \
   --output build/startup-comparison --order candidate-first
 ```
@@ -2437,7 +2437,7 @@ baseline byte-for-byte in 1,658,880 MoE output floats and routing bytes at
 active batches 64/8, including forced nonrepresentable activations.
 
 Uninstrumented QA200 comparison uses the unchanged
-`scripts/compare_model_fusion.sh` harness, `--measure-prefill --max-tokens 1`,
+`scripts/compare_model_fusion.sh` harness, `--measure-prefill --predict 1`,
 without `--expert-prefill` so each arm exercises its frontend default. Both
 arms have the same prompt, excluded verifier warmup, ngram configuration and
 one matching generated token; model loading is excluded. Xe-Forge 0.4.0 at
@@ -2500,8 +2500,8 @@ selection cannot be combined with DSpark MTP, whose existing prefill path is
 unchanged. For example:
 
 ```sh
-./build/zero --chat \
-  --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+./build/zero --conversation \
+  --model /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   --prefill-batch 256
 ```
 
@@ -2531,7 +2531,7 @@ tiles, replay, inactive output guards and nonrepresentable FP32 inputs.
 
 Uninstrumented comparisons use Xe-Forge 0.4.0's external C++/Vulkan adapter and
 `scripts/compare_model_fusion.sh --expert-prefill --measure-prefill
---max-tokens 1 --trial-prefill-batch 256`. The baseline is frozen ae192b0 M64;
+--predict 1 --trial-prefill-batch 256`. The baseline is frozen ae192b0 M64;
 model upload is excluded, both arms use the same prompts, ngram configuration
 and output-byte/token-ID checks. These are two observations, not confidence
 intervals; `--dsl sycl` is adapter metadata, not the execution backend.
@@ -2624,11 +2624,11 @@ chat option parsing, callback-message preservation and synthetic Vulkan-error
 diagnostics. The current production binary repeats the QA200 logit/ID check
 successfully after the host-side diagnostics and chat configuration changes.
 
-## zero-bench synthetic inference benchmark
+## zero bench synthetic inference benchmark
 
 Implement the user's llama-bench-style inference benchmark in a clean worktree
 based on `fb6e78be5006671248aa56b373f20a7aca3a78d7`, excluding the source
-workspace's staged and unstaged work. The executable is `zero-bench`.
+workspace's staged and unstaged work. The executable is `zero bench`.
 Target hardware remains the Intel Arc 140T Vulkan backend described above.
 
 Inspect the production runner, packed prefill scheduler, KV/ShortConv reset,
@@ -2671,7 +2671,7 @@ seed 7, depth 32, batch 7, microbatch 64 and two repetitions of pp17, tg8 and
 pg17,8, with checked exact positions and successful completion. JSON samples
 and statistics were independently checked. These are individual benchmark
 runs, without a baseline performance comparison or per-dispatch profiling.
-Evidence is `build/zero-bench-real.json`, `build/zero-bench-depth.json`, their
+Evidence is `build/zero bench-real.json`, `build/zero bench-depth.json`, their
 stderr files and the CTest logs. The user authorizes committing the validated
 benchmark changes and merging them into master while retaining the source
 workspace's unrelated staged work.
@@ -2746,7 +2746,7 @@ QA200 and stress570 logits plus two subsequent M1 steps to pass the unchanged
 `2e-4 + 2e-5*abs(reference)` bound and greedy-ID parity against the frozen baseline.
 
 Measure uninstrumented matched pairs in both arm orders with
-`scripts/compare_model_fusion.sh --measure-prefill --max-tokens 1 --no-draft`,
+`scripts/compare_model_fusion.sh --measure-prefill --predict 1 --no-draft`,
 identical prompt and default M256 in both arms. Use Xe-Forge's native external
 adapter and retain raw logs. Profile separately, confirm cooperative matrix
 SPIR-V/DPAS lowering and report packing/projection/fallback together. Do not
@@ -2787,7 +2787,7 @@ absolute errors are 0.0000375509 and 0.0000424385; maximum bound ratios are
 binaries byte-for-byte relative to the validated and benchmarked candidate.
 
 Uninstrumented Xe-Forge 0.4.0 comparisons use the existing native C++/Vulkan
-adapter, default M256, `--measure-prefill --max-tokens 1 --no-draft`, identical
+adapter, default M256, `--measure-prefill --predict 1 --no-draft`, identical
 prompts and matching output bytes/IDs. Model upload is excluded. Its
 `--dsl sycl` value is adapter bookkeeping; execution remains Vulkan.
 
@@ -2898,7 +2898,7 @@ was relaxed. The integrated QA200 baseline is also byte-identical to the
 previous accepted dense-projection checkpoint.
 
 Uninstrumented model comparisons use Xe-Forge 0.4.0's native external adapter,
-the same model/prompts and default M256, `--measure-prefill --max-tokens 1
+the same model/prompts and default M256, `--measure-prefill --predict 1
 --no-draft`, with upload excluded, automatic prefill fallback disabled in
 both arms, and identical output bytes/IDs. The adapter's `--dsl sycl` is
 metadata; execution is C++/Vulkan. All observations, including ties, follow:
@@ -3003,13 +3003,13 @@ These are observed paired ratios, not confidence intervals or model speedups.
 
 Uninstrumented Xe-Forge 0.4.0 comparisons use `scripts/compare_model_fusion.sh`,
 the frozen baseline, identical QA200/stress570 prompts, default M256,
-`--max-tokens 33 --no-draft`, strict prefill and matching output bytes/IDs.
+`--predict 33 --no-draft`, strict prefill and matching output bytes/IDs.
 Four earlier combined-candidate comparisons in both arm orders were decode
 ties. The final M1-preserving checkpoint measures QA200 decode 11.921 ->
 12.254 tok/s (baseline first) and stress570 11.329 -> 11.389 (candidate first).
 These single observations do not establish a repeatable model speedup.
 One stress570 prefill observation was 103.008 -> 100.775 tok/s; dedicated
-`--measure-prefill --max-tokens 1` repeats in both arm orders are ties
+`--measure-prefill --predict 1` repeats in both arm orders are ties
 (9924.77 -> 9931.77 and 9942.24 -> 9932.46 us/token). Keep the slower
 observation visible. Profiling/assembly capture is separate from all timing.
 
@@ -3199,7 +3199,7 @@ and loop norm is33–34 GRFs after the already committed first batch.
 
 Uninstrumented Xe-Forge runs use the frozen `353d9e1` binary/shaders and final
 candidate, identical chat-formatted prompts, M256, strict prefill,
-`--max-tokens 33 --no-draft`. Both run orders pass output bytes and all33 greedy
+`--predict 33 --no-draft`. Both run orders pass output bytes and all33 greedy
 IDs. Every comparison is INDISTINGUISHABLE under the2% gate:
 
 | Prompt/order | Baseline decode tok/s | Candidate decode tok/s | Baseline prefill tok/s | Candidate prefill tok/s |
@@ -3256,7 +3256,7 @@ Use the unchanged model logit bound if an intentional XMX operation-order change
 is considered; preserve byte parity for scheduling/storage-only changes.
 
 Use matched ordinary model prefill pairs in both arm orders with
-`scripts/compare_model_fusion.sh --measure-prefill --max-tokens 1 --no-draft`,
+`scripts/compare_model_fusion.sh --measure-prefill --predict 1 --no-draft`,
 strict fallback-disabled M256 and identical prompts. Check decode as a control
 when a shared shader or host selection changes. Collect profiles separately.
 Keep GPU jobs and builds/timing serial, check at least 4 GiB MemAvailable before
@@ -3334,7 +3334,7 @@ passes with1.06236 ratio. Their full quartiles are in `final-native/*.txt` and
 `report.json`; `final-native/boundary2-*` are rejected trials, not selected code.
 
 Uninstrumented model pairs use the frozen5c0abf3 binaries and shaders, identical
-chat-formatted prompts, strict M256, `--measure-prefill --max-tokens 1 --no-draft`.
+chat-formatted prompts, strict M256, `--measure-prefill --predict 1 --no-draft`.
 Every output/ID comparison passes. These are the selected checkpoint's results,
 retained under `pre-remat/measurements/`:
 

@@ -1,3 +1,4 @@
+#include "cli.hpp"
 #include "file_read.hpp"
 #include "dispatch_graph.hpp"
 #include "gguf.hpp"
@@ -22,8 +23,8 @@ Result<Options> parse(int argc, char** argv) {
     const std::string_view arg(argv[i]);
     if (i + 1 == argc) return failure("Missing value for " + std::string(arg));
     const std::string_view value(argv[++i]);
-    if (arg == "--gguf") o.gguf = value;
-    else if (arg == "--prompt-file") o.prompt = value;
+    if (arg == "--model") o.gguf = value;
+    else if (arg == "--file") o.prompt = value;
     else if (arg == "--iterations") {
       ZERO_ASSIGN(iterations, parse_number<uint32_t>(value, "iterations"));
       if (!iterations) return failure("Iterations must be a positive uint32");
@@ -31,7 +32,7 @@ Result<Options> parse(int argc, char** argv) {
     } else return failure("Unknown option: " + std::string(arg));
   }
   if (o.gguf.empty() || o.prompt.empty())
-    return failure("Usage: model_fusion_bench --gguf FILE --prompt-file FILE [--iterations N]");
+    return failure("Usage: model_fusion_bench --model FILE --file FILE [--iterations N]");
   return o;
 }
 
@@ -125,7 +126,8 @@ Status run(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-  const auto result = run(argc, argv);
+  zero::CliArguments arguments(argc, argv);
+  const auto result = run(argc, arguments.argv());
   if (result) return 0;
   std::cerr << "model_fusion_bench: " << result.error().message << '\n';
   return 1;

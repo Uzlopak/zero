@@ -4,7 +4,7 @@
 # decode and prefill also get the GPU-wide Level Zero OA replays.
 set -euo pipefail
 usage() {
-  echo 'usage: export_mermaid_qwen35.sh [--gguf FILE] [--prompt-file FILE] [--out-dir DIR]' >&2
+  echo 'usage: export_mermaid_qwen35.sh [--model FILE] [--file FILE] [--out-dir DIR]' >&2
   echo '       [--views "static startup decode prefill prefill-exact draft"] [--no-cache-counters] [--no-mermaid-global-metrics]' >&2
   exit "${1:-2}"
 }
@@ -20,11 +20,11 @@ while (($#)); do
     --help|-h) usage 0 ;;
     --no-cache-counters) counters=0; shift ;;
     --no-mermaid-global-metrics) global=0; shift ;;
-    --gguf|--prompt-file|--out-dir|--views)
+    --model|--file|--out-dir|--views)
       (($# >= 2)) && [[ -n $2 ]] || usage
       case $1 in
-        --gguf) model=$2 ;;
-        --prompt-file) prompt=$2 ;;
+        --model) model=$2 ;;
+        --file) prompt=$2 ;;
         --out-dir) out=$2 ;;
         --views) views=$2 ;;
       esac
@@ -46,12 +46,12 @@ cd -- "$repo"
 for view in $views; do
   output=$out/$view.mmd
   mode=${view%-exact}
-  args=(--gguf "$model")
+  args=(--model "$model")
   [[ $view == "$mode" ]] || args+=(--exact)
   case $mode in
     static) ;;
     startup) args+=(--mermaid-profile startup) ;;
-    decode|prefill|draft) args+=(--mermaid-profile "$mode" --prompt-file "$prompt") ;;
+    decode|prefill|draft) args+=(--mermaid-profile "$mode" --file "$prompt") ;;
     *) echo "Unknown view: $view" >&2; exit 2 ;;
   esac
   primary=("${args[@]}")

@@ -6,7 +6,7 @@ foreach(i RANGE 0 ${last})
   string(JSON request GET "${cases}" ${i} request)
   string(JSON expected GET "${cases}" ${i} expected)
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/jinja-mask-request.json" "${request}")
-  execute_process(COMMAND "${zero}" --chat --gguf "${model}" --chat-request - --apply-chat-template
+  execute_process(COMMAND "${zero}" --conversation --model "${model}" --chat-request - --apply-chat-template
     INPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/jinja-mask-request.json"
     OUTPUT_VARIABLE actual ERROR_VARIABLE error RESULT_VARIABLE result)
   if(NOT result EQUAL 0)

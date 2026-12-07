@@ -2,10 +2,10 @@
 # Build, then export a static graph or an explicitly requested profiling capture.
 set -euo pipefail
 usage() {
-  echo 'usage: export_mermaid.sh [--gguf FILE] [--output PATH.mmd] [capture options]' >&2
-  echo '  --gguf    model file (default: $ZERO_GGUF, else ~/models/Inkling-2-Mini-UD-Q4_K_XL.gguf)' >&2
+  echo 'usage: export_mermaid.sh [--model FILE] [--output PATH.mmd] [capture options]' >&2
+  echo '  --model    model file (default: $ZERO_GGUF, else ~/models/Inkling-2-Mini-UD-Q4_K_XL.gguf)' >&2
   echo '  --output  destination (default: mermaid/<mode>.mmd in the repository root)' >&2
-  echo '  --mermaid-profile decode|prefill --prompt TEXT|--prompt-file FILE' >&2
+  echo '  --mermaid-profile decode|prefill --prompt TEXT|--file FILE' >&2
   echo '  --mermaid-profile startup  one measured initialization; no prompt, warmup or inference' >&2
   echo '  --expert-prefill --mermaid-samples N --mermaid-warmup N' >&2
   echo '  --prefill-batch N  packed prefill size (also selects decode profiling prelude)' >&2
@@ -25,15 +25,15 @@ while (($#)); do
   case $1 in
     --help|-h) usage 0 ;;
     --mermaid-global-metrics) global_metrics=1; shift ;;
-    --gguf|--output)
+    --model|--output)
       (($# >= 2)) && [[ -n $2 ]] || usage
-      if [[ $1 == --gguf ]]; then model=$2; else output=$2; fi
+      if [[ $1 == --model ]]; then model=$2; else output=$2; fi
       shift 2 ;;
     --expert-prefill|--mermaid-cache-counters) capture+=("$1"); shift ;;
-    --mermaid-profile|--prompt|--prompt-file|--prefill-batch|--mermaid-samples|--mermaid-warmup|--mermaid-hot-pct|--mermaid-warm-pct|--mermaid-block-hot-pct|--mermaid-block-warm-pct|--mermaid-hot-blocks|--mermaid-fusion-grf-limit)
+    --mermaid-profile|--prompt|--file|--prefill-batch|--mermaid-samples|--mermaid-warmup|--mermaid-hot-pct|--mermaid-warm-pct|--mermaid-block-hot-pct|--mermaid-block-warm-pct|--mermaid-hot-blocks|--mermaid-fusion-grf-limit)
       (($# >= 2)) && [[ -n $2 ]] || usage
       [[ $1 != --mermaid-profile ]] || profile_mode=$2
-      if [[ $1 == --prompt-file ]]; then
+      if [[ $1 == --file ]]; then
         capture+=("$1" "$(realpath -- "$2")")
       else
         capture+=("$1" "$2")
@@ -84,7 +84,7 @@ cmake --build "$repo/build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-2}" --targ
 
 # Shader paths are relative to the repository root. The binary also prints the
 # graph to stdout, which the file already holds.
-(cd -- "$repo" && ./build/zero --gguf "$model" --dump-mermaid "$output" "${capture[@]}" > /dev/null)
+(cd -- "$repo" && ./build/zero --model "$model" --dump-mermaid "$output" "${capture[@]}" > /dev/null)
 if ((global_metrics)); then
   replay=()
   skip=0
@@ -95,7 +95,7 @@ if ((global_metrics)); then
   done
   if [[ $profile_mode != startup ]]; then replay+=(--mermaid-samples 2); fi
   (cd -- "$repo" && "$repo/scripts/mermaid_oa_export.sh" "$output" "$profile_mode" \
-    "$repo/build/zero" --gguf "$model" --dump-mermaid "$output" "${replay[@]}")
+    "$repo/build/zero" --model "$model" --dump-mermaid "$output" "${replay[@]}")
 fi
 
 if [[ $profile_mode == startup ]]; then

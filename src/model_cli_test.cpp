@@ -387,7 +387,7 @@ void test_speculator_options() {
     for (auto& argument : arguments) argv.push_back(argument.data());
     return run_model_cli(int(argv.size()), argv.data());
   };
-  const std::vector<std::string> base{"--gguf", "/zero-absent.gguf", "--prompt", "x", "--max-tokens", "4"};
+  const std::vector<std::string> base{"--model", "/zero-absent.gguf", "--prompt", "x", "--predict", "4"};
   for (const std::vector<std::string>& extra : std::vector<std::vector<std::string>>{
            {"--mtp"}, {"--mtp", ""}, {"--mtp", "w", "--mtp", "w"}, {"--mtp", "w", "--ngram-draft"},
            {"--no-speculative", "--mtp", "w"}, {"--mtp", "w", "--top-p", "0.5"},

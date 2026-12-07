@@ -1,5 +1,8 @@
 #include "moe_dispatch_status.hpp"
 #include "model_chat.hpp"
+#include "cli.hpp"
+#include "inference_bench.hpp"
+#include "serve_cli.hpp"
 #include "qwen35_cli.hpp"
 #include "qwen4_cli.hpp"
 #include "mtp_bench.hpp"
@@ -128,14 +131,14 @@ Result<int> active(uint32_t m){
   std::cout<<"projected_48_layer_ms="<<med*48<<" projected_tokens_per_sec="<<(1000.0/(med*48))<<"\n";return med<.65?0:1;
 }
 Result<int> run_impl(int argc, char** argv) {
-    constexpr std::string_view modes[]{"--dump-mermaid", "--profile-hotspots", "--bench-mtp", "--chat", "--prompt"};
+    constexpr std::string_view modes[]{"--dump-mermaid", "--profile-hotspots", "--bench-mtp", "--conversation", "--prompt"};
     constexpr std::string_view value_options[]{
-      "--gguf", "--system", "--chat-request", "--jinja-dir", "--temp", "--top-p", "--seed", "--max-tokens",
-      "--draft-tokens", "--mtp", "--mtp-drafts", "--prefill-batch", "--prompt", "--prompt-file", "--steps",
+      "--model", "--system-prompt", "--chat-request", "--jinja-dir", "--temp", "--top-p", "--seed", "--predict",
+      "--draft-tokens", "--mtp", "--mtp-drafts", "--prefill-batch", "--prompt", "--file", "--steps",
       "--rounds", "--layer", "--batch", "--grid-workgroups", "--dump-mermaid", "--mermaid-profile",
       "--mermaid-samples", "--mermaid-warmup", "--mermaid-hot-blocks", "--mermaid-fusion-grf-limit",
       "--mermaid-hot-pct", "--mermaid-warm-pct", "--mermaid-block-hot-pct", "--mermaid-block-warm-pct",
-      "--context", "--ple", "--spec-draft-n-max", "--spec-draft-n-min", "--spec-draft-p-min"
+      "--ctx-size", "--ple", "--spec-draft-n-max", "--spec-draft-n-min", "--spec-draft-p-min"
     };
     auto selected = std::end(modes);
     for (int i = 1; i < argc; ++i) {
@@ -147,18 +150,18 @@ Result<int> run_impl(int argc, char** argv) {
       if (*selected == "--dump-mermaid") return zero::run_model_graph_cli(argc, argv);
       if (*selected == "--profile-hotspots") return zero::run_model_hotspots_cli(argc, argv);
       if (*selected == "--bench-mtp") return zero::run_mtp_bench_cli(argc, argv);
-      if ((*selected == "--chat" || *selected == "--prompt") && zero::is_qwen35_command(argc, argv))
+      if ((*selected == "--conversation" || *selected == "--prompt") && zero::is_qwen35_command(argc, argv))
         return zero::run_qwen35_cli(argc, argv);
-      if ((*selected == "--chat" || *selected == "--prompt") && zero::is_qwen4_command(argc, argv))
+      if ((*selected == "--conversation" || *selected == "--prompt") && zero::is_qwen4_command(argc, argv))
         return zero::run_qwen4_cli(argc, argv);
-      if (*selected == "--chat") return zero::run_model_chat_cli(argc, argv);
+      if (*selected == "--conversation") return zero::run_model_chat_cli(argc, argv);
       return zero::run_model_cli(argc, argv);
     }
     const std::string mode = argc > 1 ? argv[1] : "--bench-active";
     if (mode == "--bench-non-moe") {
-      if ((argc != 4 && argc != 6) || std::string_view(argv[2]) != "--gguf" ||
+      if ((argc != 4 && argc != 6) || std::string_view(argv[2]) != "--model" ||
           (argc == 6 && std::string_view(argv[4]) != "--layer"))
-        return failure("usage: zero --bench-non-moe --gguf FILE [--layer N]");
+        return failure("usage: zero --bench-non-moe --model FILE [--layer N]");
       if (argc == 6) {
         const std::string_view n = argv[5];
         if (n != "0" && n != "1" && n != "6" && n != "17")
@@ -169,8 +172,8 @@ Result<int> run_impl(int argc, char** argv) {
       return zero::benchmark_non_moe(argv[3]);
     }
     if (mode == "--inspect-model") {
-      if (argc != 4 || std::string_view(argv[2]) != "--gguf")
-        return failure("usage: zero --inspect-model --gguf FILE");
+      if (argc != 4 || std::string_view(argv[2]) != "--model")
+        return failure("usage: zero --inspect-model --model FILE");
       ZERO_CHECK(zero::inspect_gguf(argv[3], true));
       return 0;
     }
@@ -183,7 +186,7 @@ Result<int> run_impl(int argc, char** argv) {
     auto cache = zero::Nvfp4CacheMode::cold;
     for (int i = 2; i < argc; ++i) {
       const std::string arg = argv[i];
-      if (arg == "--gguf" && i + 1 < argc) gguf_path = argv[++i];
+      if (arg == "--model" && i + 1 < argc) gguf_path = argv[++i];
       else if (arg == "--layer" && i + 1 < argc) {
         ZERO_ASSIGN(layer_id, parse_number<uint32_t>(argv[++i], "--layer"));
         layer = layer_id;
@@ -208,19 +211,19 @@ Result<int> run_impl(int argc, char** argv) {
     }
     if (mode != "--bench-active" && mode != "--bench-suite")
       return failure("usage: zero --bench-active|--bench-suite "
-                                  "[--gguf FILE [--layer N] [--xmx|--xmx-single-dispatch] "
+                                  "[--model FILE [--layer N] [--xmx|--xmx-single-dispatch] "
                                   "[--grid-workgroups N] [--batch 4|6|8] [--warm-l2]]\n"
-                                  "       zero --inspect-model|--bench-non-moe --gguf FILE\n"
-                                  "       zero --gguf FILE --dump-mermaid PATH.mmd [--mermaid-profile decode|prefill --prompt TEXT --mermaid-samples N] [--expert-prefill]");
+                                  "       zero --inspect-model|--bench-non-moe --model FILE\n"
+                                  "       zero --model FILE --dump-mermaid PATH.mmd [--mermaid-profile decode|prefill --prompt TEXT --mermaid-samples N] [--expert-prefill]");
     if (xmx && gguf_path.empty())
-      return failure(single_dispatch ? "--xmx-single-dispatch requires --gguf FILE"
-                                                  : "--xmx requires --gguf FILE");
-    if (grid && gguf_path.empty()) return failure("--grid-workgroups requires --gguf FILE");
+      return failure(single_dispatch ? "--xmx-single-dispatch requires --model FILE"
+                                                  : "--xmx requires --model FILE");
+    if (grid && gguf_path.empty()) return failure("--grid-workgroups requires --model FILE");
     const bool phased = xmx && !single_dispatch && !grid;
     if (batch && (gguf_path.empty() || !phased))
-      return failure("--batch requires phase-split --xmx with --gguf FILE");
+      return failure("--batch requires phase-split --xmx with --model FILE");
     if (cache == zero::Nvfp4CacheMode::warm && (!phased || gguf_path.empty()))
-      return failure("--warm-l2 requires phase-split --xmx with --gguf FILE");
+      return failure("--warm-l2 requires phase-split --xmx with --model FILE");
     if (!gguf_path.empty()) {
       using enum zero::Nvfp4RoutingFixture;
       const auto run_batch = [&](uint32_t m, zero::Nvfp4RoutingFixture fixture = spread) {
@@ -249,7 +252,19 @@ Result<int> run_impl(int argc, char** argv) {
 }
 }
 int main(int argc, char** argv) {
-  const auto result = run_impl(argc, argv);
+  // As in llama.cpp, one binary with subcommands. `bench` keeps llama-bench's
+  // meanings of -p and -n, so it parses the arguments untranslated.
+  const std::string_view command = argc > 1 ? argv[1] : "";
+  if (command == "bench") return zero::run_inference_bench_cli(argc - 1, argv + 1);
+  if (command == "help" || command == "--help" || command == "-h") {
+    std::cout << "usage: zero -m FILE (-p TEXT | -cnv) [options]\n"
+                 "       zero serve -m FILE [options]\n"
+                 "       zero bench -m FILE [options]\n";
+    return 0;
+  }
+  zero::CliArguments arguments(argc, argv);
+  if (command == "serve") return zero::run_serve_cli(argc - 1, arguments.argv() + 1);
+  const auto result = run_impl(argc, arguments.argv());
   if (result) return *result;
   std::cerr << "benchmark failure: " << result.error().message << '\n';
   return 1;

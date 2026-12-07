@@ -1,13 +1,13 @@
-# zero-server: OpenAI-compatible endpoint
+# zero serve: OpenAI-compatible endpoint
 
 ```sh
-cmake --build build --parallel --target zero-server
-build/zero-server --fake                       # no weights, no GPU: for client development
-build/zero-server --gguf MODEL.gguf            # Inkling or Qwen3.5, on http://127.0.0.1:8080/v1
+cmake --build build --parallel --target zero
+build/zero serve --fake                       # no weights, no GPU: for client development
+build/zero serve -m MODEL.gguf                 # Inkling or Qwen3.5, on http://127.0.0.1:8080/v1
 ```
 
-Options: `--host`, `--port`, `--context`, `--alias`, `--api-key`, `--temp`, `--top-p`,
-`--max-tokens`, `--think`, and for Qwen3.5 `--exact`, `--draft` and the `--spec-draft-*` flags. Qwen3.5 prompts
+Options: `--host`, `--port`, `-c`, `--alias`, `--api-key`, `--temp`, `--top-p`,
+`-n`, `--think`, and for Qwen3.5 `--exact`, `--draft` and the `--spec-draft-*` flags. Qwen3.5 prompts
 use int8 matrix units by default; `--exact` keeps FP32 inputs, which is slower.
 
 ## Routes

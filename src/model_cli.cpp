@@ -231,8 +231,8 @@ Result<Options> parse_options(int argc, char** argv) {
                 : flag == "--early-exit-draft" ? Drafter::early_exit : Drafter::none;
       continue;
     }
-    auto* value = flag == "--gguf" ? &file : flag == "--prompt" ? &prompt :
-                  flag == "--max-tokens" ? &limit : flag == "--top-p" ? &p :
+    auto* value = flag == "--model" ? &file : flag == "--prompt" ? &prompt :
+                  flag == "--predict" ? &limit : flag == "--top-p" ? &p :
                   flag == "--seed" ? &seed : flag == "--draft-tokens" ? &draft :
                   flag == "--mtp-verify-width" ? &verify_width :
                   flag == "--mtp-drafts" || flag == "--spec-draft-n-max" ? &mtp_drafts :
@@ -243,15 +243,15 @@ Result<Options> parse_options(int argc, char** argv) {
     *value = argv[++i];
   }
   if (!file || file->empty() || !prompt || !limit)
-    return failure("--gguf, --prompt and --max-tokens are required");
-  ZERO_ASSIGN(max_tokens, parse_number<uint32_t>(*limit, "--max-tokens"));
+    return failure("--model, --prompt and --predict are required");
+  ZERO_ASSIGN(max_tokens, parse_number<uint32_t>(*limit, "--predict"));
   uint64_t seed_value = 0;
   if (seed) {
     ZERO_ASSIGN(parsed_seed, parse_number<uint64_t>(*seed, "--seed"));
     seed_value = parsed_seed;
   }
   Options options{std::string(*file), *prompt, max_tokens, std::nullopt, seed_value};
-  if (options.max_tokens == 0) return failure("--max-tokens must be positive");
+  if (options.max_tokens == 0) return failure("--predict must be positive");
   if (p) {
     ZERO_ASSIGN(top_p, parse_number<double>(*p, "--top-p"));
     options.top_p = top_p;
@@ -271,7 +271,7 @@ Result<Options> parse_options(int argc, char** argv) {
   }
   options.mtp = speculator;
   if (options.drafter == Drafter::mtp && options.top_p)
-    return failure("--mtp with --prompt decodes greedily; sample with --chat");
+    return failure("--mtp with --prompt decodes greedily; sample with --conversation");
   if (options.drafter == Drafter::mtp && options.expert_prefill)
     return failure("--mtp does not combine with --expert-prefill");
   if (mtp_drafts) {

@@ -1,5 +1,5 @@
 #pragma once
-// Options of `zero --prompt` and `zero --chat` for Qwen3.5 models.
+// Options of `zero --prompt` and `zero --conversation` for Qwen3.5 models.
 #include "qwen35_gpu.hpp"
 
 #include <string>

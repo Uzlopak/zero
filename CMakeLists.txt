@@ -801,18 +801,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/tokenizer_bench.cpp")
 else()
   message(STATUS "Optional tokenizer_bench unavailable: source file is absent")
 endif()
-# The CLI also drives the Qwen3.5 runners, which are not part of zero_core.
-add_executable(zero-bench src/inference_bench_main.cpp src/inference_bench_cli.cpp src/inference_bench_qwen35.cpp
-  src/qwen35_ze.cpp src/qwen35_ze_record.cpp src/qwen35_ze_draft.cpp src/qwen35_ze_verify.cpp src/qwen35_ze_screen.cpp
-  src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp
-  src/qwen35_gpu_screen_record.cpp src/qwen35_gpu_gate_record.cpp)
-target_include_directories(zero-bench PRIVATE ${CMAKE_BINARY_DIR})
-target_link_libraries(zero-bench PRIVATE zero_core qwen35_reference zero_ze)
-target_compile_definitions(zero-bench PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
-add_dependencies(zero-bench source_identity)
-if(TARGET shaders)
-  add_dependencies(zero-bench shaders)
-endif()
 add_executable(model_fusion_bench src/model_fusion_bench.cpp)
 target_link_libraries(model_fusion_bench PRIVATE zero_core)
 add_executable(moe_output_bench src/moe_output_bench.cpp)
@@ -930,8 +918,8 @@ if(TARGET shaders)
 endif()
 add_test(NAME inference_bench_model COMMAND inference_bench_model_test)
 set_tests_properties(inference_bench_model PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
-add_test(NAME inference_bench_help COMMAND zero-bench --help)
-add_test(NAME inference_bench_invalid_options COMMAND zero-bench --gguf missing.gguf -ub 65)
+add_test(NAME inference_bench_help COMMAND zero bench --help)
+add_test(NAME inference_bench_invalid_options COMMAND zero bench --model missing.gguf -ub 65)
 set_tests_properties(inference_bench_invalid_options PROPERTIES WILL_FAIL TRUE)
 add_executable(gpu_submission_diagnostics_test src/gpu_submission_diagnostics_test.cpp)
 target_link_libraries(gpu_submission_diagnostics_test PRIVATE zero_core)
@@ -1102,8 +1090,8 @@ endforeach()
 add_test(NAME depth_loop COMMAND engine_tests depth_loop)
 set_tests_properties(depth_loop PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_test(NAME mermaid_cli_missing_model COMMAND zero --dump-mermaid missing.mmd)
-add_test(NAME mermaid_cli_missing_path COMMAND zero --gguf missing.gguf --dump-mermaid)
-add_test(NAME mtp_bench_cli_missing_weights COMMAND zero --bench-mtp --gguf missing.gguf)
+add_test(NAME mermaid_cli_missing_path COMMAND zero --model missing.gguf --dump-mermaid)
+add_test(NAME mtp_bench_cli_missing_weights COMMAND zero --bench-mtp --model missing.gguf)
 set_tests_properties(mtp_bench_cli_missing_weights PROPERTIES WILL_FAIL TRUE)
 set_tests_properties(mermaid_cli_missing_model mermaid_cli_missing_path PROPERTIES WILL_FAIL TRUE)
 set_tests_properties(dispatch_graph PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
@@ -1184,8 +1172,7 @@ add_dependencies(qwen35_gpu_test qwen35_kernels)
 add_test(NAME qwen35_gpu COMMAND qwen35_gpu_test)
 set_tests_properties(qwen35_gpu PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 add_dependencies(qwen35_check qwen35_kernels shaders attention_xmx_shaders)
-add_dependencies(zero-bench qwen35_kernels)
-# `zero --prompt` and `zero --chat` dispatch Qwen3.5 models to this front end.
+# `zero --prompt` and `zero --conversation` dispatch Qwen3.5 models to this front end.
 target_sources(zero PRIVATE src/qwen35_ze.cpp src/qwen35_ze_record.cpp src/qwen35_ze_draft.cpp src/qwen35_ze_verify.cpp src/qwen35_ze_screen.cpp src/qwen35_cli.cpp src/qwen35_cli_options.cpp src/qwen35_prompt.cpp
   src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp
   src/qwen35_gpu_screen_record.cpp src/qwen35_gpu_gate_record.cpp)
@@ -1225,14 +1212,6 @@ add_test(NAME serve COMMAND serve_test)
 add_executable(serve_http_test src/serve_http_test.cpp)
 target_link_libraries(serve_http_test PRIVATE zero_serve)
 add_test(NAME serve_http COMMAND serve_http_test)
-add_executable(zero-server src/serve_main.cpp src/serve_backend.cpp
-  src/qwen35_ze.cpp src/qwen35_ze_record.cpp src/qwen35_ze_draft.cpp src/qwen35_ze_verify.cpp src/qwen35_ze_screen.cpp
-  src/qwen35_gpu.cpp src/qwen35_gpu_record.cpp src/qwen35_gpu_draft.cpp src/qwen35_gpu_draft_record.cpp src/qwen35_gpu_screen_record.cpp src/qwen35_gpu_gate_record.cpp)
-target_link_libraries(zero-server PRIVATE zero_serve qwen35_reference zero_ze)
-add_dependencies(zero-server qwen35_kernels)
-if(TARGET shaders)
-  add_dependencies(zero-server shaders)
-endif()
 
 # GCC reports a false null dereference inside simdjson's inlined array access.
 set_source_files_properties(src/serve_test.cpp src/jinja_template_reference_test.cpp
@@ -1334,7 +1313,7 @@ add_test(NAME ze_parity_sample COMMAND ze_parity_sample_test ${CMAKE_CURRENT_BIN
 set_tests_properties(ze_parity_sample PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
 # The zero CLI runs Qwen3.5 on Level Zero by default; the kernels are assembled next to it in build/ze.
 target_link_libraries(zero PRIVATE zero_ze)
-add_dependencies(zero-server ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_norm ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn1 ze_kernel_attn4 ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy ze_kernel_sample ze_kernel_dense_exact ze_kernel_dense_exact8 ze_kernel_draft ze_kernel_draft_gate ze_kernel_conv_commit ze_kernel_gdn_commit ze_kernel_screen ze_kernel_screen_rescore ze_kernel_dense_pack ze_kernel_dense_xmx ze_kernel_dense_fallback)
+add_dependencies(zero ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_norm ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn1 ze_kernel_attn4 ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy ze_kernel_sample ze_kernel_dense_exact ze_kernel_dense_exact8 ze_kernel_draft ze_kernel_draft_gate ze_kernel_conv_commit ze_kernel_gdn_commit ze_kernel_screen ze_kernel_screen_rescore ze_kernel_dense_pack ze_kernel_dense_xmx ze_kernel_dense_fallback)
 add_dependencies(zero ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_norm ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn1 ze_kernel_attn4 ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy ze_kernel_sample ze_kernel_dense_exact ze_kernel_dense_exact8 ze_kernel_draft ze_kernel_draft_gate ze_kernel_conv_commit ze_kernel_gdn_commit ze_kernel_screen ze_kernel_screen_rescore ze_kernel_dense_pack ze_kernel_dense_xmx ze_kernel_dense_fallback)
 add_executable(ze_parity_screen_test src/ze_parity_screen_test.cpp)
 target_link_libraries(ze_parity_screen_test PRIVATE zero_core zero_ze)
@@ -1371,3 +1350,17 @@ add_test(NAME qwen4_config COMMAND qwen4_config_test)
 add_executable(qwen4_engram_test src/qwen4_engram_test.cpp)
 target_link_libraries(qwen4_engram_test PRIVATE zero_core)
 add_test(NAME qwen4_engram COMMAND qwen4_engram_test)
+
+# llama.cpp option names for `zero` and `zero serve`.
+target_sources(zero_core PRIVATE src/cli.cpp)
+add_executable(cli_test src/cli_test.cpp)
+target_link_libraries(cli_test PRIVATE zero_core)
+add_test(NAME cli COMMAND cli_test)
+
+# `zero serve` and `zero bench`.
+target_sources(zero PRIVATE src/serve_cli.cpp src/serve_backend.cpp src/inference_bench_cli.cpp
+  src/inference_bench_qwen35.cpp)
+target_link_libraries(zero PRIVATE zero_serve qwen35_reference zero_ze)
+target_include_directories(zero PRIVATE ${CMAKE_BINARY_DIR})
+target_compile_definitions(zero PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
+add_dependencies(zero source_identity)

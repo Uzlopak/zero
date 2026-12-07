@@ -14,7 +14,7 @@ std::string value(int argc, const char* const* argv, std::string_view flag) {
 [[nodiscard]] Status check(int argc, const char* const* argv) {
   const auto engram=value(argc,argv,"--ple");
   if (engram.empty()) return failure("Qwen4 needs the engram table: --ple FILE");
-  ZERO_ASSIGN(file,GgufFile::open(value(argc,argv,"--gguf")));
+  ZERO_ASSIGN(file,GgufFile::open(value(argc,argv,"--model")));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_CHECK(qwen4_check_tensors(file,config));
   ZERO_ASSIGN(table,Qwen4Engram::open(engram,config));
@@ -24,7 +24,7 @@ std::string value(int argc, const char* const* argv, std::string_view flag) {
 }
 
 bool is_qwen4_command(int argc, const char* const* argv) {
-  const auto file=GgufFile::open(value(argc,argv,"--gguf"));
+  const auto file=GgufFile::open(value(argc,argv,"--model"));
   if (!file) return false;
   const auto found=file->metadata().find("general.architecture");
   return found!=file->metadata().end() && found->second.text=="qwen4exp";

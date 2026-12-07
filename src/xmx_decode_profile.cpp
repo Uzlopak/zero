@@ -1,3 +1,4 @@
+#include "cli.hpp"
 #include "xmx_decode_bench_fixture.hpp"
 #include "xmx_decode_screen.hpp"
 #include "xmx_decode_replay.hpp"
@@ -68,12 +69,14 @@ Status profile(bool counters,uint32_t splits,uint32_t workgroup,bool global,
 }
 }
 int main(int argc,char** argv) {
+  zero::CliArguments arguments(argc,argv);
+  argv=arguments.argv();
   int arg=1;
   const bool counters=arg<argc && std::string_view(argv[arg])=="--counters";
   if (counters) ++arg;
   uint32_t splits=1,workgroup=32;
   bool global=false;
-  if (arg<argc && std::string_view(argv[arg])!="--gguf") {
+  if (arg<argc && std::string_view(argv[arg])!="--model") {
     if (argc-arg<2) {std::cerr<<"K_SPLITS requires WORKGROUP\n";return 1;}
     const auto k=zero::parse_number<uint32_t>(argv[arg++],"K_SPLITS");
     const auto wg=zero::parse_number<uint32_t>(argv[arg++],"WORKGROUP");
@@ -85,8 +88,8 @@ int main(int argc,char** argv) {
   }
   std::string model,capture;
   if (arg<argc) {
-    if (argc-arg!=4 || std::string_view(argv[arg])!="--gguf" || std::string_view(argv[arg+2])!="--capture") {
-      std::cerr<<"usage: xmx_decode_profile [--counters] [K_SPLITS WORKGROUP [global]] [--gguf FILE --capture ROW]\n";return 1;
+    if (argc-arg!=4 || std::string_view(argv[arg])!="--model" || std::string_view(argv[arg+2])!="--capture") {
+      std::cerr<<"usage: xmx_decode_profile [--counters] [K_SPLITS WORKGROUP [global]] [--model FILE --capture ROW]\n";return 1;
     }
     model=argv[arg+1];capture=argv[arg+3];
     if (model.empty() || capture.empty()) {std::cerr<<"empty profile model or capture\n";return 1;}

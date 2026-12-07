@@ -20,9 +20,9 @@ if [[ ${1:-} == --phase-split || ${1:-} == --gate-up || ${1:-} == --down || ${1:
     shader=$(realpath -- "$1")
     arm=$(dirname -- "$(dirname -- "$shader")")
     if [[ "$shader" == "$arm/build/moe_gate_up.spv" ]]; then
-      (cd -- "$arm" && ./build/zero --bench-active --xmx --gguf "$model" --layer "$layer")
+      (cd -- "$arm" && ./build/zero --bench-active --xmx --model "$model" --layer "$layer")
     elif [[ "$mode" == --phase-split && "$shader" == "$arm/build/moe_xmx_megakernel.spv" ]]; then
-      (cd -- "$arm" && ./build/zero --bench-active --xmx --gguf "$model" --layer "$layer" --grid-workgroups 24)
+      (cd -- "$arm" && ./build/zero --bench-active --xmx --model "$model" --layer "$layer" --grid-workgroups 24)
     else
       return 1
     fi
@@ -79,7 +79,7 @@ if [[ ${1:-} == --xmx ]]; then
     if [[ -x "$arm/build/zero" ]]; then
       bin="$arm/build/zero"
     fi
-    (cd -- "$arm" && "$bin" --bench-active --xmx --gguf "$model" --layer "$layer" --grid-workgroups 24)
+    (cd -- "$arm" && "$bin" --bench-active --xmx --model "$model" --layer "$layer" --grid-workgroups 24)
   }
   if ! run_layer "$baseline" >"$logs/baseline.log" 2>&1 ||
      ! run_layer "$trial" >"$logs/trial.log" 2>&1; then

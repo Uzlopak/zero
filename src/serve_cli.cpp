@@ -1,7 +1,9 @@
 // OpenAI-compatible server over one loaded model.
+#include "cli.hpp"
 #include "draft_length.hpp"
 #include "loading_progress.hpp"
 #include "serve_backend.hpp"
+#include "serve_cli.hpp"
 #include "serve_fake.hpp"
 #include "serve_http.hpp"
 #include "terminal.hpp"
@@ -20,8 +22,8 @@ volatile std::sig_atomic_t stop_requested = 0;
 void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
-    "usage: zero-server (--gguf FILE | --fake) [--host ADDRESS] [--port N] [--context N] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [--max-tokens N] [--think] [--backend auto|level-zero|vulkan] [--exact] [--draft [--spec-draft-n-max N]\n       [--spec-draft-n-min N] [--spec-draft-p-min P]]";
+    "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--alias NAME]\n"
+    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--backend auto|level-zero|vulkan] [--exact] [--draft [--spec-draft-n-max N]\n       [--spec-draft-n-min N] [--spec-draft-p-min P]]";
 
 struct Options {
   BackendOptions backend;
@@ -41,7 +43,7 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--draft") { options.backend.draft = true; continue; }
     if (i + 1 == argc) return failure(std::string(usage));
     const std::string_view value = argv[++i];
-    if (flag == "--gguf") options.backend.gguf = value;
+    if (flag == "--model") options.backend.gguf = value;
     else if (flag == "--backend") {
       if (value != "auto" && value != "level-zero" && value != "vulkan") return failure("--backend is auto, level-zero or vulkan");
       options.backend.backend = std::string(value);
@@ -62,11 +64,11 @@ Result<Options> parse(int argc, char** argv) {
     else if (flag == "--port") {
       ZERO_ASSIGN(port, parse_number<uint16_t>(value, "--port"));
       options.port = port;
-    } else if (flag == "--context") {
-      ZERO_ASSIGN(context, parse_number<uint32_t>(value, "--context"));
+    } else if (flag == "--ctx-size") {
+      ZERO_ASSIGN(context, parse_number<uint32_t>(value, "--ctx-size"));
       options.backend.context = context;
-    } else if (flag == "--max-tokens") {
-      ZERO_ASSIGN(limit, parse_number<uint32_t>(value, "--max-tokens"));
+    } else if (flag == "--predict") {
+      ZERO_ASSIGN(limit, parse_number<uint32_t>(value, "--predict"));
       options.api.sampling.max_tokens = limit;
     } else if (flag == "--temp") {
       ZERO_ASSIGN(temperature, parse_number<double>(value, "--temp"));
@@ -114,15 +116,16 @@ Status run(const Options& options) {
 }
 }
 
-int main(int argc, char** argv) {
-  const auto options = parse(argc, argv);
+int zero::run_serve_cli(int argc, char** argv) {
+  zero::CliArguments arguments(argc, argv);
+  const auto options = parse(argc, arguments.argv());
   if (!options) {
-    std::cerr << "zero-server: " << options.error().message << '\n';
+    std::cerr << "zero serve: " << options.error().message << '\n';
     return 2;
   }
   const auto status = run(*options);
   if (!status) {
-    std::cerr << "zero-server: " << status.error().message << '\n';
+    std::cerr << "zero serve: " << status.error().message << '\n';
     return 1;
   }
   return 0;

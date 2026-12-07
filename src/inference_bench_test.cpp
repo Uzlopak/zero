@@ -31,7 +31,7 @@ struct Fake final : InferenceBenchBackend {
     events.push_back("clock"); return time; }
 };
 void options() {
-  const auto defaults=parse({"--gguf","model"});
+  const auto defaults=parse({"--model","model"});
   const auto tests=test_value(inference_bench_cases(defaults));
   test_require(tests.size()==2 && tests[0].name()=="pp512" && tests[1].name()=="tg128",
                "defaults must schedule independent pp and tg");

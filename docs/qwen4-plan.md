@@ -85,8 +85,8 @@ Each step ends with a check against llama.cpp tensor dumps
    kind, hyper-connections and PLE. Independent of the GPU code, per AGENTS.md.
 5. **Kernels**, in this order: new format decoders, hyper-connections, GDN layer,
    attention layer, MoE, PLE, head.
-6. **Whole model, context ≤ 2048.** Greedy tokens match; `zero --prompt/--chat`
-   with the Qwen4 chat template; `zero-bench`.
+6. **Whole model, context ≤ 2048.** Greedy tokens match; `zero --prompt/--conversation`
+   with the Qwen4 chat template; `zero bench`.
 7. **QSA**, then longer contexts.
 8. **Speed:** batched prefill, per-kernel profiles. MTP drafting after that.
 9. **Vulkan** port, then Q8_0 KV on both.
@@ -108,4 +108,4 @@ its codebook-and-sign blocks are awkward to decode on a GPU.
 
 
 Images, MTP drafting in the first version, the Q8_0 and BF16 main-model files,
-and `zero-server` support.
+and `zero serve` support.

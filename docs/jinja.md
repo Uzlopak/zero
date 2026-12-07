@@ -83,7 +83,7 @@ Generation blocks emit their body. The interactive CLI reports a message rejecte
 
 ### Applying a template on the CPU
 
-`zero --chat --gguf MODEL.gguf --chat-request request.json --apply-chat-template` writes a JSON object with the template's `input_ids` to stdout. This mode needs only Inkling tokenizer and template metadata. It adds no inference-only assistant header. Use `--chat-request -` to read the same JSON from stdin.
+`zero --conversation --model MODEL.gguf --chat-request request.json --apply-chat-template` writes a JSON object with the template's `input_ids` to stdout. This mode needs only Inkling tokenizer and template metadata. It adds no inference-only assistant header. Use `--chat-request -` to read the same JSON from stdin.
 
 The JSON request passes `messages`, `tools`, `documents`, `add_generation_prompt`, `reasoning_effort` and extra top-level variables to the template. The defaults are null for tools and documents, false for the generation prompt and zero for effort. Configured GGUF tokens are available under their Hugging Face names, such as `bos_token` and `eos_token`. Request values take precedence. The renderer recognizes configured special-token spellings such as `[MASK]` in template output and encodes the same spelling in user text as ordinary BPE. It evaluates Jinja expressions on the original UTF-8 strings. When an input contains a possible control spelling, a separate render traces which occurrences came from the input. Templates whose control-token sequence changes during this trace can return an alignment error. Historical assistant messages accept `thinking` and `reasoning` as aliases for `reasoning_content`.
 
@@ -93,7 +93,7 @@ Pass `--jinja-dir DIR` to resolve template names such as `{% from "helpers.jinja
 
 ## Inkling tool calling
 
-`zero --chat --gguf MODEL.gguf --chat-request request.json` reads one conversation, generates one complete assistant message and writes it as JSON on stdout. Set `--chat-request -` to read JSON from stdin. Diagnostics go to stderr. Each invocation renders the supplied history from the beginning. Sampling options such as `--temp 0` and `--max-tokens 256` also apply.
+`zero --conversation --model MODEL.gguf --chat-request request.json` reads one conversation, generates one complete assistant message and writes it as JSON on stdout. Set `--chat-request -` to read JSON from stdin. Diagnostics go to stderr. Each invocation renders the supplied history from the beginning. Sampling options such as `--temp 0` and `--predict 256` also apply.
 
 ```json
 {

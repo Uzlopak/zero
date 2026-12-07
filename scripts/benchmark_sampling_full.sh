@@ -35,8 +35,8 @@ for scenario in ordinary-p1 mtp-p1 ordinary-p09; do
       "$output/prompt.txt" "$output/$name.txt" "$frozen" \
       env ZERO_MTP_ADAPTIVE="$adaptive" ZERO_MTP_HEAD_PROXY="$adaptive" ZERO_MTP_SHORT_DRAFTS=2 \
       ZERO_MOE_DECODE_XMX=0 ZERO_MOE_DECODE_XMX_ROUTE_PACK=0 ZERO_Q8_HEAD_INT8=1 \
-      ./build/zero --chat --gguf "$model" --temp 0.7 --top-p "$top_p" --seed 42 \
-      --max-tokens 64 --no-prefill-fallback "${options[@]}"
+      ./build/zero --conversation --model "$model" --temp 0.7 --top-p "$top_p" --seed 42 \
+      --predict 64 --no-prefill-fallback "${options[@]}"
     cmp "$output/$scenario-0-baseline.txt" "$output/$name.txt"
     tail -n 2 "$output/$name.log"
     index=$((index+1))

@@ -35,8 +35,8 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
       if (strict_prefill) return failure("duplicate --no-prefill-fallback");
       strict_prefill=true; continue;
     }
-    if (flag == "--chat") {
-      if (chat) return failure("duplicate --chat");
+    if (flag == "--conversation") {
+      if (chat) return failure("duplicate --conversation");
       chat = true;
       continue;
     }
@@ -46,10 +46,10 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
       mode = true;
       continue;
     }
-    auto* value = flag == "--gguf" ? &file : flag == "--system" ? &system :
+    auto* value = flag == "--model" ? &file : flag == "--system-prompt" ? &system :
                   flag == "--chat-request" ? &request : flag == "--jinja-dir" ? &jinja_dir :
                   flag == "--temp" ? &temperature : flag == "--top-p" ? &top_p :
-                  flag == "--seed" ? &seed : flag == "--max-tokens" ? &limit :
+                  flag == "--seed" ? &seed : flag == "--predict" ? &limit :
                   flag == "--mtp" ? &speculator : flag == "--mtp-drafts" || flag == "--spec-draft-n-max" ? &drafts :
                   flag == "--mtp-verify-width" ? &verify_width :
                   flag == "--prefill-batch" ? &prefill : nullptr;
@@ -59,8 +59,8 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
     *value = argv[++i];
   }
   if (!chat || !file || file->empty())
-    return failure("usage: zero --chat --gguf FILE [--system TEXT | --chat-request FILE|-] [--temp T] "
-                   "[--apply-chat-template] [--jinja-dir DIR] [--top-p P] [--seed N] [--max-tokens N] [--prefill-batch N] [--no-prefill-fallback] "
+    return failure("usage: zero --conversation --model FILE [--system-prompt TEXT | --chat-request FILE|-] [--temp T] "
+                   "[--apply-chat-template] [--jinja-dir DIR] [--top-p P] [--seed N] [--predict N] [--prefill-batch N] [--no-prefill-fallback] "
                    "[--no-speculative | --ngram-draft | --mtp FILE [--mtp-drafts K] [--mtp-verify-width 4|8]]");
   if (speculator && speculator->empty()) return failure("--mtp needs a SafeTensors file");
   if (int(plain) + int(ngram) + int(speculator.has_value()) > 1)
@@ -114,10 +114,10 @@ Result<ChatOptions> parse_chat_options(int argc, const char* const* argv) {
     options.seed = parsed;
   }
   if (limit) {
-    ZERO_ASSIGN(parsed, parse_number<uint32_t>(*limit, "--max-tokens"));
+    ZERO_ASSIGN(parsed, parse_number<uint32_t>(*limit, "--predict"));
     options.max_tokens = parsed;
   }
-  if (!options.max_tokens) return failure("--max-tokens must be positive");
+  if (!options.max_tokens) return failure("--predict must be positive");
   return options;
 }
 

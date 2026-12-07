@@ -6,7 +6,7 @@ usage() {
   cat <<'EOF'
 usage: scripts/build.sh [-DNAME=VALUE ...]
 
-Build zero (engine), zero-bench and shaders in the repository's
+Build zero and shaders in the repository's
 build/ directory. Defaults to Release; -D options override CMake settings.
 The script can be run from any working directory.
 
@@ -42,8 +42,7 @@ if [[ ! -f $repo/build/CMakeCache.txt ]]; then
 fi
 cmake "${configure[@]}" "$@"
 cmake --build "$repo/build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}" \
-  --target shaders zero zero-bench
+  --target shaders zero
 
 printf '\nBuilt engine: %s/build/zero\n' "$repo"
-printf 'Built benchmark: %s/build/zero-bench\n' "$repo"
-printf 'Run both from %s so they can load shaders from build/.\n' "$repo"
+printf 'Run it from %s so it can load shaders from build/.\n' "$repo"

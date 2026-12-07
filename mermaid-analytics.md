@@ -328,9 +328,9 @@ the same prompt and sample settings when comparing captures:
 
 ```bash
 ./scripts/export_mermaid_startup.sh
-./scripts/export_mermaid_decode.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
-./scripts/export_mermaid_prefill.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
-./scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_decode.sh --file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_prefill.sh --file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
+./scripts/export_mermaid_expert_prefill.sh --file prompts/qa200.txt --mermaid-samples 5 --mermaid-warmup 1
 ./scripts/export_mermaid_static.sh
 ```
 
@@ -339,7 +339,7 @@ Tracked workloads live in [prompts/](prompts/README.md): QA200, the longer
 preserve the existing benchmark inputs without depending on files in `build/`.
 
 Run captures sequentially, with no other GPU benchmarks or profiling jobs.
-The three profile scripts require `--prompt TEXT` or `--prompt-file FILE`.
+The three profile scripts require `--prompt TEXT` or `--file FILE`.
 Decode measures one token after the prompt; prefill measures the complete
 prompt with the ordinary graph; expert prefill selects the packed expert path.
 Static export records decode geometry and compiler resources without submitting
@@ -360,14 +360,14 @@ bytes, and process peak RSS describe different memory quantities.
 
 `./scripts/export_mermaid_all.sh` creates all five files sequentially using
 `prompts/qa200.txt` for inference captures. `--dry-run` prints its commands
-without loading the model; `--gguf`, `--prompt-file`, and `--output-dir` override
+without loading the model; `--model`, `--file`, and `--output-dir` override
 the defaults. The destination directory is created automatically. Generation
 runs when explicitly invoked, keeping model loading and inference out of
 ordinary builds. Startup records one run and rejects prompt/sample/warmup flags.
 
 All paths above are relative to the repository root. Each script delegates to
 `scripts/export_mermaid.sh`, supplying the profile mode and expert flag where
-needed. Model/output options (`--gguf FILE`, `--output FILE`), heat thresholds
+needed. Model/output options (`--model FILE`, `--output FILE`), heat thresholds
 and, for profiling, prompt/sample/warmup options pass through unchanged.
 `--output` overrides that script's default; create its parent directory when
 using a custom location. Relative input and output arguments resolve from the

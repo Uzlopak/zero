@@ -1,3 +1,4 @@
+#include "cli.hpp"
 #include "xmx_decode_bench_fixture.hpp"
 #include "xmx_decode_bench_stats.hpp"
 #include "xmx_decode_screen.hpp"
@@ -23,7 +24,7 @@ Result<Options> options(int argc,char** argv) {
     if (i+1>=argc) return failure("benchmark option requires a value");
     const std::string_view value=argv[++i];
     if (flag=="--csv") {out.csv=value;continue;}
-    if (flag=="--gguf") {out.gguf=value;continue;}
+    if (flag=="--model") {out.gguf=value;continue;}
     if (flag=="--capture") {out.capture=value;continue;}
     ZERO_ASSIGN(number,parse_number<uint32_t>(value,flag));
     if (flag=="--banks") out.banks=number;
@@ -47,7 +48,7 @@ Result<Options> options(int argc,char** argv) {
     return failure("require --csv FILE, banks 1..8, even rounds 4..128 and samples 1..128 divisible by banks");
   if (!out.capture.empty() && (out.gguf.empty() || out.experts!=128 || !out.device_local ||
       out.banks!=1 || out.fallback || out.route_pack))
-    return failure("--capture requires --gguf, --experts 128, --device-local and one bank; synthetic fallback/route-pack are incompatible");
+    return failure("--capture requires --model, --experts 128, --device-local and one bank; synthetic fallback/route-pack are incompatible");
   return out;
 }
 struct Sample {double gpu=0,wall=0;};
@@ -136,7 +137,8 @@ Result<bool> run(const Options& o) {
 }
 }
 int main(int argc,char** argv) {
-  const auto o=zero::options(argc,argv);
+  zero::CliArguments arguments(argc,argv);
+  const auto o=zero::options(argc,arguments.argv());
   if (!o) {std::cerr<<o.error().message<<'\n';return 1;}
   const auto result=zero::run(*o);
   if (!result) {std::cerr<<result.error().message<<'\n';return 1;}

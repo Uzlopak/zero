@@ -12,7 +12,7 @@ cache_args=()
 global_metrics=1
 dry=0
 usage() {
-  echo 'usage: export_mermaid_mtp.sh [--gguf FILE] [--mtp FILE] [--prompt-file FILE] [--output-dir DIR] [--samples 2..16] [--rows 1|2|4|8] [--no-cache-counters] [--no-mermaid-global-metrics] [--dry-run]'
+  echo 'usage: export_mermaid_mtp.sh [--model FILE] [--mtp FILE] [--file FILE] [--output-dir DIR] [--samples 2..16] [--rows 1|2|4|8] [--no-cache-counters] [--no-mermaid-global-metrics] [--dry-run]'
   echo 'Writes mtp_m1.mmd, mtp_m2.mmd, mtp_m4.mmd and mtp_m8.mmd; M means active target rows.'
   echo 'Target-only timestamps/resources plus separate hardware L1/L3/GPU byte counter replays by default.'
   echo 'Separate GPU-wide OA L3-queue and XVE SENDWR stall replays are enabled by default.'
@@ -26,10 +26,10 @@ while (($#)); do
     --no-cache-counters) cache_args=(--no-cache-counters);shift ;;
     --mermaid-global-metrics) global_metrics=1;shift ;;
     --no-mermaid-global-metrics) global_metrics=0;shift ;;
-    --gguf|--mtp|--prompt-file|--output-dir|--samples|--rows)
+    --model|--mtp|--file|--output-dir|--samples|--rows)
       (($#>=2)) && [[ -n $2 ]] || usage
       case $1 in
-        --gguf) model=$2 ;; --mtp) draft=$2 ;; --prompt-file) prompt=$2 ;;
+        --model) model=$2 ;; --mtp) draft=$2 ;; --file) prompt=$2 ;;
         --output-dir) output=$2 ;; --samples) samples=$2 ;;
         --rows) [[ $2 =~ ^(1|2|4|8)$ ]] || usage;rows=$2 ;;
       esac

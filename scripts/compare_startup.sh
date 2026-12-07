@@ -36,7 +36,7 @@ main() {
   while (($#)); do
     (($# >= 2)) || { echo "Missing option value" >&2; return 2; }
     case $1 in
-      --gguf) model=$2 ;; --baseline) baseline=$2 ;; --candidate) candidate=$2 ;;
+      --model) model=$2 ;; --baseline) baseline=$2 ;; --candidate) candidate=$2 ;;
       --output) output=$2 ;; --order) order=$2 ;;
       --cache) cache=$2 ;;
       *) echo "Unknown option: $1" >&2; return 2 ;;
@@ -44,7 +44,7 @@ main() {
     shift 2
   done
   [[ -f $model && -x $baseline && -x $candidate && -n $output ]] || {
-    echo "usage: compare_startup.sh --gguf FILE --baseline EXE --candidate EXE --output DIR [--order baseline-first|candidate-first] [--cache warm|cold]" >&2
+    echo "usage: compare_startup.sh --model FILE --baseline EXE --candidate EXE --output DIR [--order baseline-first|candidate-first] [--cache warm|cold]" >&2
     return 2
   }
   command -v jq >/dev/null || { echo "jq is required" >&2; return 2; }
@@ -72,7 +72,7 @@ main() {
     awk '/MemAvailable/ {if ($2 < 4194304) exit 1}' /proc/meminfo || {
       echo "Startup measurement requires 4 GiB MemAvailable" >&2; return 1;
     }
-    (cd -- "$repo" && timeout 180 "$executable" --gguf "$model" --dump-mermaid "$output/$label.mmd" \
+    (cd -- "$repo" && timeout 180 "$executable" --model "$model" --dump-mermaid "$output/$label.mmd" \
       --mermaid-profile startup > /dev/null 2> "$output/$label.stderr")
     summarize_startup "$output/$label.mmd" "$prime" "$output/$label.json"
     jq -r --arg label "$label" '"\($label) \(.startup_wall_ms) ms"' "$output/$label.json"

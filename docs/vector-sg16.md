@@ -56,9 +56,9 @@ memory records. Reproduce with the same model and common command in both arms:
 ```sh
 env ZERO_MOE_DECODE_XMX=0 ZERO_MOE_DECODE_XMX_ROUTE_PACK=0 \
   ZERO_Q8_HEAD_INT8=1 ZERO_MOE_DECODE_GATE_SUBGROUP=8 \
-  ./build/zero --gguf /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+  ./build/zero --model /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
   --prompt "$(cat prompts/qa200.txt)" --no-speculative --prefill-batch 64 \
-  --no-prefill-fallback --max-tokens 64 --trace-token-ids
+  --no-prefill-fallback --predict 64 --trace-token-ids
 ```
 
 Repeat with width 16 in balanced order, freeze inputs first, serialize with both

@@ -3,7 +3,7 @@
 set -euo pipefail
 baseline= trial= model= prompt_file= logs= max_tokens= trial_prefill_batch= profile=0 trial_first=0 expert_prefill=0 measure_prefill=0 draft=1
 usage() {
-  echo 'usage: compare_model_fusion.sh --baseline DIR --trial DIR --gguf FILE --prompt-file FILE --max-tokens N --logs DIR [--profile] [--trial-first] [--expert-prefill] [--measure-prefill] [--no-draft] [--trial-prefill-batch 64..1024, multiple of 64]' >&2
+  echo 'usage: compare_model_fusion.sh --baseline DIR --trial DIR --model FILE --file FILE --predict N --logs DIR [--profile] [--trial-first] [--expert-prefill] [--measure-prefill] [--no-draft] [--trial-prefill-batch 64..1024, multiple of 64]' >&2
   exit 2
 }
 while (($#)); do
@@ -13,11 +13,11 @@ while (($#)); do
     --expert-prefill) expert_prefill=1; shift ;;
     --measure-prefill) measure_prefill=1; shift ;;
     --no-draft) draft=0; shift ;;
-    --baseline|--trial|--gguf|--prompt-file|--max-tokens|--logs|--trial-prefill-batch)
+    --baseline|--trial|--model|--file|--predict|--logs|--trial-prefill-batch)
       (($# >= 2)) || usage
       case $1 in
-        --baseline) baseline=$2 ;; --trial) trial=$2 ;; --gguf) model=$2 ;;
-        --prompt-file) prompt_file=$2 ;; --max-tokens) max_tokens=$2 ;; --logs) logs=$2 ;;
+        --baseline) baseline=$2 ;; --trial) trial=$2 ;; --model) model=$2 ;;
+        --file) prompt_file=$2 ;; --predict) max_tokens=$2 ;; --logs) logs=$2 ;;
         --trial-prefill-batch) trial_prefill_batch=$2 ;;
       esac
       shift 2 ;;
@@ -47,7 +47,7 @@ run_arm() {
   local label=$1 arm=$2 binary
   binary=$arm/build/zero
   [[ -x $binary ]] || fail "missing $label executable"
-  local -a command=("$binary" --gguf "$model" --prompt "$prompt" --max-tokens "$max_tokens"
+  local -a command=("$binary" --model "$model" --prompt "$prompt" --predict "$max_tokens"
                     --trace-token-ids)
   # Older frozen baselines already fail strictly. New binaries must not hide a
   # failed requested shape by timing a successful smaller-batch retry.

@@ -6,11 +6,11 @@ six additional workload replays. Use `--no-mermaid-global-metrics` to skip
 the replays. Single-view exports enable them with `--mermaid-global-metrics`.
 
 ```sh
-scripts/export_mermaid_all.sh --prompt-file prompts/qa200.txt
+scripts/export_mermaid_all.sh --file prompts/qa200.txt
 scripts/export_mermaid_startup.sh --mermaid-global-metrics
-scripts/export_mermaid_decode.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
-scripts/export_mermaid_prefill.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
-scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt --mermaid-global-metrics
+scripts/export_mermaid_decode.sh --file prompts/qa200.txt --mermaid-global-metrics
+scripts/export_mermaid_prefill.sh --file prompts/qa200.txt --mermaid-global-metrics
+scripts/export_mermaid_expert_prefill.sh --file prompts/qa200.txt --mermaid-global-metrics
 ```
 
 Decode exports can match a production packed-prefill prelude explicitly, for

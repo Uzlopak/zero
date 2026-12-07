@@ -1,5 +1,6 @@
 // Mermaid views of Qwen3.5 through Zero's graph analytics: static, startup,
 // decode and prefill, with the same captures as the Inkling export.
+#include "cli.hpp"
 #include "file_read.hpp"
 #include "mermaid_oa_window.hpp"
 #include "model_graph_capture.hpp"
@@ -163,7 +164,8 @@ Status run(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-  const auto status=run(argc,argv);
+  zero::CliArguments arguments(argc,argv);
+  const auto status=run(argc,arguments.argv());
   if (!status) { std::cerr<<"qwen35_graph: "<<status.error().message<<'\n'; return 1; }
   return 0;
 }

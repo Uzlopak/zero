@@ -30,13 +30,13 @@ Result<Options> parse(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--bench-mtp") continue;
-    auto* value = flag == "--gguf" ? &gguf : flag == "--mtp" ? &mtp :
+    auto* value = flag == "--model" ? &gguf : flag == "--mtp" ? &mtp :
                   flag == "--prompt" ? &prompt : flag == "--rounds" ? &rounds : nullptr;
     if (!value || value->has_value() || i == argc - 1)
-      return failure("usage: zero --bench-mtp --gguf FILE --mtp FILE [--prompt TEXT] [--rounds N]");
+      return failure("usage: zero --bench-mtp --model FILE --mtp FILE [--prompt TEXT] [--rounds N]");
     *value = argv[++i];
   }
-  if (!gguf || gguf->empty() || !mtp || mtp->empty()) return failure("--bench-mtp requires --gguf and --mtp");
+  if (!gguf || gguf->empty() || !mtp || mtp->empty()) return failure("--bench-mtp requires --model and --mtp");
   Options options;
   options.gguf = *gguf;
   options.mtp = *mtp;

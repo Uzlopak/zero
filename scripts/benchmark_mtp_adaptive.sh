@@ -39,9 +39,9 @@ for temperature in 0 0.7; do
       if ((draft_limit<=3)); then options+=(--mtp-verify-width 4); fi
     fi
     name=t$temperature-$index-$mode
-    args=(--gguf "$model" --max-tokens 64 --no-prefill-fallback)
+    args=(--model "$model" --predict 64 --no-prefill-fallback)
     if [[ $temperature == 0 ]]; then args+=(--prompt "$prompt" --trace-token-ids);
-    else args+=(--chat --temp "$temperature" --top-p 1 --seed 42); fi
+    else args+=(--conversation --temp "$temperature" --top-p 1 --seed 42); fi
     bash scripts/benchmark_gpu_guard.sh "$name" "$output/$name.log" \
       bash -c 'input=$1; out=$2; frozen=$3; shift 3; cd "$frozen"; exec < "$input" > "$out"; exec "$@"' bash \
       "$PWD/prompts/qa200.txt" "$output/$name.txt" "$frozen" \

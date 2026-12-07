@@ -116,8 +116,8 @@ from its own root with the same fixtures and environment:
 
 ```sh
 ZERO_MTP_ADAPTIVE=0 ZERO_MTP_HEAD_PROXY=0 ZERO_Q8_HEAD_INT8=1 \
-./build/zero --gguf "$MODEL" --mtp "$MTP" --prompt "$(cat prompts/qa200.txt)" \
-  --mtp-drafts 7 --mtp-verify-width 8 --max-tokens 64 \
+./build/zero --model "$MODEL" --mtp "$MTP" --prompt "$(cat prompts/qa200.txt)" \
+  --mtp-drafts 7 --mtp-verify-width 8 --predict 64 \
   --no-prefill-fallback --trace-token-ids
 ```
 

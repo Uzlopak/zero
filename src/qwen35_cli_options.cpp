@@ -12,15 +12,15 @@ Result<Qwen35CliOptions> parse_qwen35_cli(int argc, const char* const* argv) {
   std::optional<double> temperature;
   for (int i=1;i<argc;++i) {
     const std::string_view flag=argv[i];
-    if (flag=="--chat") { o.chat=true; continue; }
+    if (flag=="--conversation") { o.chat=true; continue; }
     if (flag=="--draft") { draft=true; continue; }
     if (flag=="--exact") { o.gpu.int8=false; continue; }
     if (i+1==argc) return failure("missing value or unknown Qwen3.5 option: "+std::string(flag));
     const std::string_view value=argv[++i];
-    if (flag=="--gguf") o.gguf=value;
+    if (flag=="--model") o.gguf=value;
     else if (flag=="--prompt") { o.prompt=value; prompt=true; }
-    else if (flag=="--max-tokens") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"--max-tokens")); o.max_tokens=n; }
-    else if (flag=="--context") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"--context")); context=n; }
+    else if (flag=="--predict") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"--predict")); o.max_tokens=n; }
+    else if (flag=="--ctx-size") { ZERO_ASSIGN(n,parse_number<uint32_t>(value,"--ctx-size")); context=n; }
     else if (flag=="--temp") { ZERO_ASSIGN(n,parse_number<double>(value,"--temp")); temperature=n; }
     else if (flag=="--top-p") { ZERO_ASSIGN(n,parse_number<double>(value,"--top-p")); o.top_p=n; }
     else if (flag=="--backend") {
@@ -34,11 +34,11 @@ Result<Qwen35CliOptions> parse_qwen35_cli(int argc, const char* const* argv) {
     else return failure("unknown Qwen3.5 option: "+std::string(flag));
   }
   if (o.gguf.empty() || prompt==o.chat)
-    return failure("usage: zero --gguf FILE (--prompt TEXT | --chat [--context N]) [--max-tokens N] [--temp T]\n"
-                   "       [--top-p P] [--seed N] [--backend auto|level-zero|vulkan] [--exact] [--draft [--spec-draft-n-max N]\n"
+    return failure("usage: zero -m FILE (-p TEXT | -cnv [-c N]) [-n N] [--temp T]\n"
+                   "       [--top-p P] [-s N] [--backend auto|level-zero|vulkan] [--exact] [--draft [--spec-draft-n-max N]\n"
                    "       [--spec-draft-n-min N] [--spec-draft-p-min P]]");
-  if (context && !o.chat) return failure("--context applies to --chat");
-  if (!o.max_tokens) return failure("--max-tokens must be positive");
+  if (context && !o.chat) return failure("--ctx-size applies to --conversation");
+  if (!o.max_tokens) return failure("--predict must be positive");
   
   if ((length || minimum || probability) && !draft) return failure("--spec-draft options need --draft");
   if (draft) o.gpu.draft=length.value_or(kDefaultDraftLength);
