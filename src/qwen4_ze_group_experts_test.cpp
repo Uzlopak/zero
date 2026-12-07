@@ -6,6 +6,7 @@
 #include "ze_batch.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_group_experts_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto pack=test_value(Qwen4ZeKernel::load(*context,argv[1],"f16_pack"));
+  const auto tile=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_tile_f16"));
   const auto group=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_group"));
   const auto product=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_iq4xs_f16"));
   const auto down=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_q4k_f16"));
@@ -51,17 +53,22 @@ int main(int argc, char** argv) {
   const auto xb=qwen4_test_upload(*context,x);
   const auto wb=qwen4_test_upload(*context,weights);
   const auto rb=qwen4_test_upload(*context,routes);
-  auto packed=test_value(ZeBuffer::create(*context,size_t(capacity)*k*2));
   auto counts=test_value(ZeBuffer::create(*context,experts*4));
   auto order=test_value(ZeBuffer::create(*context,size_t(experts)*capacity*4));
+  auto starts=test_value(ZeBuffer::create(*context,experts*4));
+  // The FP16 activations of every list, each rounded up to whole tiles of 8 entries.
+  auto tiles=test_value(ZeBuffer::create(*context,(size_t(slots)+8*experts)*k*2));
+  const std::array<uint32_t,3> tiling{experts,(capacity+7)/8,1};
   auto y=test_value(ZeBuffer::create(*context,size_t(slots)*n*4));
   std::memset(y.mapped(),0,y.size());
   auto batch=test_value(ZeBatch::create(*context,3));
-  test_ok(batch.add("f16_pack",pack.kernel,{capacity*k/2/16,1,1},{16,1,1},{xb,xb,packed,packed,ZeArg::u32(0)}));
-  test_ok(batch.add("moe_group",group.kernel,{experts/16,1,1},{16,1,1},
-      {rb,counts,order,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
+  test_ok(batch.add("moe_group",group.kernel,{1,1,1},{experts,1,1},
+      {rb,counts,order,starts,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
+  // Each list entry takes its token's row of x.
+  test_ok(batch.add("moe_tile_f16",tile.kernel,tiling,{64,1,1},
+      {xb,xb,counts,order,starts,tiles,ZeArg::u32(k),ZeArg::u32(capacity),ZeArg::u32(used),ZeArg::u32(0)}));
   test_ok(batch.add("moe_iq4xs_f16",product.kernel,{(capacity+15)/16,(n+127)/128,experts},{64,1,1},
-      {packed,wb,counts,order,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(used),ZeArg::u32(capacity)}));
+      {tiles,wb,counts,order,starts,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
   test_ok(batch.prepare());
   test_ok(batch.run());
   // Rows of tokens past the batch stay untouched.
@@ -78,12 +85,13 @@ int main(int argc, char** argv) {
   std::vector<uint8_t> mixed(dw.size());
   test_ok(qwen4_ze_interleave_q4k(dw,size_t(experts)*n,k,mixed));
   const auto dwb=qwen4_test_upload(*context,mixed);
-  auto dpacked=test_value(ZeBuffer::create(*context,size_t(slots)*k*2));
   std::memset(y.mapped(),0,y.size());
   auto second=test_value(ZeBatch::create(*context,2));
-  test_ok(second.add("f16_pack",pack.kernel,{slots*k/2/16,1,1},{16,1,1},{gb,ub,dpacked,dpacked,ZeArg::u32(1)}));
+  // Each list entry takes SiLU(gate) * up of its own slot's rows.
+  test_ok(second.add("moe_tile_f16",tile.kernel,tiling,{64,1,1},
+      {gb,ub,counts,order,starts,tiles,ZeArg::u32(k),ZeArg::u32(capacity),ZeArg::u32(1),ZeArg::u32(1)}));
   test_ok(second.add("moe_q4k_f16",down.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
-      {dpacked,dwb,counts,order,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
+      {tiles,dwb,counts,order,starts,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
   test_ok(second.prepare());
   test_ok(second.run());
   qwen4_test_close("grouped Q4_K experts",{y.data<float>(),size},

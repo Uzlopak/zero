@@ -12,7 +12,7 @@ kernels:
       has_dpas:        true
       has_no_stateless_write: true
       require_disable_eufusion: true
-      indirect_stateless_count: 24
+      indirect_stateless_count: 23
       inline_data_payload_size: 32
       required_work_group_size: [ 64, 1, 1 ]
       simd_size:       8
@@ -54,18 +54,25 @@ kernels:
         addrmode:        stateless
         addrspace:       global
         access_type:     readwrite
-      - arg_type:        arg_byvalue
+      - arg_type:        arg_bypointer
         offset:          40
-        size:            4
+        size:            8
         arg_index:       5
-      - arg_type:        arg_byvalue
-        offset:          44
-        size:            4
-        arg_index:       6
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
       - arg_type:        arg_byvalue
         offset:          48
         size:            4
+        arg_index:       6
+      - arg_type:        arg_byvalue
+        offset:          52
+        size:            4
         arg_index:       7
+      - arg_type:        arg_byvalue
+        offset:          56
+        size:            4
+        arg_index:       8
 kernels_misc_info:
   - name:            moe_q4k_f16
     args_info:
@@ -94,24 +101,30 @@ kernels_misc_info:
         type_name:       'uint*;8'
         type_qualifiers: restrict const
       - index:           4
+        name:            starts
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'uint*;8'
+        type_qualifiers: restrict const
+      - index:           5
         name:            y
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float*;8'
         type_qualifiers: restrict
-      - index:           5
+      - index:           6
         name:            k
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'
         type_qualifiers: NONE
-      - index:           6
+      - index:           7
         name:            n
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'
         type_qualifiers: NONE
-      - index:           7
+      - index:           8
         name:            capacity
         address_qualifier: __private
         access_qualifier: NONE

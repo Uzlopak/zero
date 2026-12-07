@@ -1,7 +1,7 @@
 // A batch's IQ4_XS expert products on the matrix engine, grouped by expert (moe_group), with FP16
-// activations (f16_pack: each token's k values together). The weights stay exact: the engine
-// multiplies the int8 codebook entries, which FP16 holds exactly, and the scale per 32 is applied
-// in FP32. y[id * n + row] for id = token * used + slot.
+// activations tiled per list (moe_tile_f16: list e from entry starts[e], one block read per A operand).
+// The weights stay exact: the engine multiplies the int8 codebook entries, which FP16 holds exactly,
+// and the scale per 32 is applied in FP32. y[id * n + row] for id = token * used + slot, the list entry.
 // One subgroup of 8 takes up to TT tiles of eight tokens of one expert's list and 16 output rows (two
 // column tiles, lane = row), 32 values of k at a time: each decoded weight tile feeds every token tile.
 // Grid: (token tiles of 8 * TT, n / 128, experts). A block of 256 values is 136 bytes: f16 d, the
@@ -19,7 +19,8 @@ float codebook(uint i) {
 }
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
 kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar* restrict weights, global const uint* restrict counts,
-                          global const uint* restrict order, global float* restrict y, uint k, uint n, uint used, uint capacity) {
+                          global const uint* restrict order, global const uint* restrict starts, global float* restrict y, uint k, uint n,
+                          uint capacity) {
   // pairs[i] = the FP16 codebook values of nibbles i & 15 and i >> 4, low half first: two neighbouring
   // nibbles of a row index one entry, which is a ready word of the matrix engine's B operand.
   local uint pairs[256];
@@ -34,11 +35,8 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
   // Token tiles holding a token of the list; uniform across the subgroup.
   const uint tiles = min((count - base + 7) / 8, (uint)TT);
   global const uint* list = order + (size_t)expert * capacity + base;
-  // Lane i: address of the activations of list entry 8t + i at step g (entries past the list repeat its
-  // last). Each step broadcasts one lane per token as the uniform address of a block read.
-  global const uint* at[TT];
-  #pragma unroll
-  for (uint t = 0; t < TT; ++t) at[t] = words + (size_t)(list[min(t * 8 + lane, count - base - 1)] / used) * (k / 2);
+  // The group's tiles: tile t step g holds the A operands lo then hi, 128 dwords.
+  global const uint* tile_at = words + ((size_t)starts[expert] + base) * (k / 2);
   float8 sums[TT][CT];
   #pragma unroll
   for (uint t = 0; t < TT; ++t)
@@ -51,17 +49,9 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
     #pragma unroll
     for (uint t = 0; t < TT; ++t) {
       if (t >= tiles) break;
-      uint lo[8], hi[8];
-      #pragma unroll
-      for (uint i = 0; i < 8; ++i) {
-        // One block read per token: its 16 words of this k range, lane l gets words l and 8 + l.
-        const uint2 v = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)at[t], i));
-        lo[i] = v.x;
-        hi[i] = v.y;
-      }
-      a_lo[t] = as_int8(vload8(0, lo));
-      a_hi[t] = as_int8(vload8(0, hi));
-      at[t] += 16;
+      global const uint* p = tile_at + (size_t)t * 4 * k + g * 128;
+      a_lo[t] = as_int8(intel_sub_group_block_read8(p));
+      a_hi[t] = as_int8(intel_sub_group_block_read8(p + 64));
     }
     const uint j = g % 8;
     #pragma unroll

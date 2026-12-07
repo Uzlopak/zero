@@ -167,17 +167,25 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
         {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)}));
     ZERO_CHECK(add("moe_top",{m,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)}));
-    ZERO_CHECK(add("moe_group",{n/16,1,1},16,{buffer("routes"),buffer("counts"),buffer("order"),u(m),u(used),u(m)}));
-    ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),buffer("x16"),m*hidden/2,0));
+    // One work-group, a work-item per expert: the lists and where each begins in the tiles.
+    if (n>1024) return failure("Qwen4: more experts than one work-group holds");
+    ZERO_CHECK(add("moe_group",{1,1,1},n,{buffer("routes"),buffer("counts"),buffer("order"),buffer("starts"),u(m),u(used),
+        u(m)}));
+    // Each list's FP16 activations in tiles of 8 entries: its tokens' rows of the layer input.
+    const std::array<uint32_t,3> lists{n,(m+7)/8,1};
+    ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),buffer("counts"),buffer("order"),
+        buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)}));
     // moe_iq4xs_f16 takes two tiles of eight tokens per group.
     const std::array<uint32_t,3> tiles{(m+15)/16,(w+127)/128,n};
-    ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16"),*gate,buffer("counts"),buffer("order"),buffer("e_gate"),
-        u(hidden),u(w),u(used),u(m)}));
-    ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16"),*up,buffer("counts"),buffer("order"),buffer("e_up"),
-        u(hidden),u(w),u(used),u(m)}));
-    ZERO_CHECK(halves(buffer("e_gate"),buffer("e_up"),buffer("slot16"),buffer("slot16"),m*used*w/2,1));  // SiLU(gate) * up
-    ZERO_CHECK(add("moe_q4k_f16",{m/8,(hidden+127)/128,n},64,{buffer("slot16"),*down,buffer("counts"),buffer("order"),
-        buffer("outputs"),u(w),u(hidden),u(m)}));
+    ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16_tiles"),*gate,buffer("counts"),buffer("order"),buffer("starts"),
+        buffer("e_gate"),u(hidden),u(w),u(m)}));
+    ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16_tiles"),*up,buffer("counts"),buffer("order"),buffer("starts"),
+        buffer("e_up"),u(hidden),u(w),u(m)}));
+    // SiLU(gate) * up of each entry's own slot, tiled the same way.
+    ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("e_gate"),buffer("e_up"),buffer("counts"),buffer("order"),
+        buffer("starts"),buffer("slot_tiles"),u(w),u(m),u(1),u(1)}));
+    ZERO_CHECK(add("moe_q4k_f16",{m/8,(hidden+127)/128,n},64,{buffer("slot_tiles"),*down,buffer("counts"),buffer("order"),
+        buffer("starts"),buffer("outputs"),u(w),u(hidden),u(m)}));
     ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),buffer("x8"),chunk,m,hidden,5));
     ZERO_CHECK(xmx(buffer("x8"),*sg.words,*sg.scales,buffer("s_gate"),hidden,shared));
     ZERO_CHECK(xmx(buffer("x8"),*su.words,*su.scales,buffer("s_up"),hidden,shared));

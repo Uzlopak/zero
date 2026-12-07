@@ -1,4 +1,4 @@
-// Grouping a batch's routes by expert, against the same grouping on the CPU.
+// Grouping a batch's routes by expert (lists and their tile starts), against the same grouping on the CPU.
 #include "qwen4_ze_kernel.hpp"
 #include "qwen4_ze_test_support.hpp"
 #include "ze_batch.hpp"
@@ -24,12 +24,15 @@ int main(int argc, char** argv) {
   const auto in=qwen4_test_upload(*context,routes);
   auto counts=test_value(ZeBuffer::create(*context,experts*4));
   auto order=test_value(ZeBuffer::create(*context,size_t(experts)*capacity*4));
+  auto starts=test_value(ZeBuffer::create(*context,experts*4));
   for (const uint32_t tokens:{capacity,uint32_t(37),uint32_t(1)}) {
     auto batch=test_value(ZeBatch::create(*context,1));
-    test_ok(batch.add("moe_group",group.kernel,{experts/16,1,1},{16,1,1},
-        {in,counts,order,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
+    // One work-group, a work-item per expert.
+    test_ok(batch.add("moe_group",group.kernel,{1,1,1},{experts,1,1},
+        {in,counts,order,starts,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
+    uint32_t start=0;
     for (uint32_t e=0;e<experts;++e) {
       std::vector<uint32_t> want;
       for (uint32_t t=0;t<tokens;++t)
@@ -38,6 +41,9 @@ int main(int argc, char** argv) {
       test_require(counts.data<uint32_t>()[e]==want.size(),"wrong count for an expert");
       test_require(std::equal(want.begin(),want.end(),order.data<uint32_t>()+size_t(e)*capacity),
           "wrong token list for an expert");
+      // Each list starts where the ones before it end, rounded up to whole tiles of 8.
+      test_require(starts.data<uint32_t>()[e]==start,"wrong tile start for an expert");
+      start+=(uint32_t(want.size())+7)/8*8;
     }
   }
 }

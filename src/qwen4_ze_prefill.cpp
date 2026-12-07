@@ -12,7 +12,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   for (const char* name:{"embed_q5k","hc_norm","dense_q8_f16","hc_up_q6k_batch","hc_mix","hc_combine","dense_q5k_f16",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
-       "moe_top","moe_group","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv"}) {
+       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(kernel));
   }
@@ -42,8 +42,11 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"query",m*wide},{"ple_gated",m*wide},{"ple_normed",m*wide},
       // int8 activations: of the layer input (shared by its projections), and of one other matrix input.
       {"x8",packed(m,hidden)},{"wide8",packed(m,std::max<size_t>(config.inner,d*config.heads))},
-      // FP16 activations for the experts: of the layer input, and of every routed slot.
-      {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"slot16",acts/2},
+      // FP16 activations: of the layer input with their rounding errors; and per expert list (moe_tile_f16),
+      // each list rounded up to tiles of 8 entries, of the layer input and of every routed slot.
+      {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"starts",config.experts},
+      {"x16_tiles",(m*config.experts_used+8*config.experts)*hidden/2},
+      {"slot_tiles",(m*config.experts_used+8*config.experts)*config.expert_width/2},
       // FP16 value and rounding error of the normed residual streams, for hc_down.
       {"wide16",m*wide/2},{"wide16lo",m*wide/2}};
   // Activations are scratch within a chunk, and chunks run one at a time: all widths share them.
