@@ -29,7 +29,9 @@ int main() {
       limits.temperature==1 && limits.seed==4 && limits.top_p==0.5,"draft limits");
   test_require(plain.backend=="auto" && test_value(parse({"--model","m","--prompt","x","--backend","vulkan"})).backend=="vulkan","backend option");
   test_require(!parse({"--model","m","--prompt","x","--backend","cuda"}),"accepted an unknown backend");
-  test_require(!parse({"--model","m"}),"accepted no mode");
+  // As llama-cli: without a prompt, chat.
+  const auto bare=test_value(parse({"--model","m"}));
+  test_require(bare.chat && bare.temperature==0.7 && bare.prompt.empty(),"chat without a prompt");
   test_require(!parse({"--prompt","x"}),"accepted no model");
   test_require(!parse({"--model","m","--prompt","x","--conversation"}),"accepted both modes");
   test_require(!parse({"--model","m","--prompt","x","--spec-draft-p-min","0.5"}),"accepted p-min without --draft");

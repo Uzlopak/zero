@@ -27,6 +27,29 @@ std::vector<std::string> cli_llama_aliases(std::span<const char* const> argument
   }
   return out;
 }
+std::string_view cli_help() {
+  return "usage: zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
+         "       zero serve -m FILE [options]              OpenAI-compatible server (Qwen3.5, Inkling)\n"
+         "       zero bench -m FILE [options]              prompt and generation speed, as llama-bench\n"
+         "\n"
+         "options of zero -m FILE (Qwen3.5 and Qwen4):\n"
+         "  -m,   --model FILE      the GGUF model; for a split model, its first file\n"
+         "        --ple FILE        Qwen4 only, required: the engram table (*-engram-Q8_0.gguf_file)\n"
+         "  -p,   --prompt TEXT     answer TEXT and exit\n"
+         "  -cnv, --conversation    chat in the terminal (the default without -p); /reset clears it, /exit ends it\n"
+         "  -n,   --predict N       at most N tokens per answer (default 256)\n"
+         "  -c,   --ctx-size N      chat context in tokens (default 8192; Qwen4 at most 2048 for now)\n"
+         "        --temp T          temperature (default 0 with -p, 0.7 in chat)\n"
+         "        --top-p P         nucleus sampling (default 0.9)\n"
+         "  -s,   --seed N          sampling seed (default 0)\n"
+         "        --backend B       Qwen3.5: auto, level-zero or vulkan (Qwen4 runs on Level Zero)\n"
+         "        --exact           Qwen3.5: FP32 inputs to the prompt projections instead of int8\n"
+         "        --draft           Qwen3.5: speculative decoding, limited by --spec-draft-n-max N (default 3),\n"
+         "                          --spec-draft-n-min N and --spec-draft-p-min P\n"
+         "\n"
+         "example:\n"
+         "  zero -m Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --ple Qwen4-35B-A3B-engram-Q8_0.gguf_file\n";
+}
 CliArguments::CliArguments(int argc, const char* const* argv)
     : strings_(cli_llama_aliases(std::span<const char* const>(argv,size_t(argc)))) {
   for (auto& argument:strings_) pointers_.push_back(argument.data());

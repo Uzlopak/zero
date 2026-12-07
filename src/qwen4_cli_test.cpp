@@ -14,6 +14,7 @@ int main() {
   test_require(options.engram=="e" && options.common.gguf=="m" && options.common.prompt=="hi" &&
       options.common.max_tokens==5,"options");
   test_require(test_value(parse({"--ple","e","--model","m","--conversation"})).common.chat,"chat");
+  test_require(test_value(parse({"--model","m","--ple","e"})).common.chat,"chat without a prompt");
   test_require(!parse({"--model","m","--prompt","hi"}),"accepted no engram");
   test_require(!parse({"--model","m","--prompt","hi","--ple"}),"accepted --ple without a file");
   test_require(!parse({"--model","m","--ple","e","--prompt","hi","--draft"}),"accepted drafting");

@@ -33,8 +33,9 @@ Result<Qwen35CliOptions> parse_qwen35_cli(int argc, const char* const* argv) {
     else if (flag=="--spec-draft-p-min") { ZERO_ASSIGN(n,parse_draft_probability(value)); probability=n; }
     else return failure("unknown option: "+std::string(flag));
   }
-  if (o.gguf.empty() || prompt==o.chat)
-    return failure("usage: zero -m FILE (-p TEXT | -cnv [-c N]) [-n N] [--temp T]\n"
+  if (!prompt) o.chat=true;  // as llama-cli: without a prompt, chat
+  if (o.gguf.empty() || (prompt && o.chat))
+    return failure("usage: zero -m FILE [-p TEXT | -cnv [-c N]] [-n N] [--temp T]\n"
                    "       [--top-p P] [-s N] [--backend auto|level-zero|vulkan] [--exact] [--draft [--spec-draft-n-max N]\n"
                    "       [--spec-draft-n-min N] [--spec-draft-p-min P]]");
   if (context && !o.chat) return failure("--ctx-size applies to --conversation");

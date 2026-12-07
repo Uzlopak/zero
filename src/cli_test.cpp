@@ -18,4 +18,7 @@ int main() {
        {"zero","--prompt","-n","--system-prompt","-m","--api-key","-c","--draft","--predict","3"});
   maps({"zero","-m"},{"zero","--model"});
   maps({},{});
+  // The help names every option a model run needs, Qwen4's engram table included.
+  for (const char* option:{"-m,","-p,","-cnv,","-n,","-c,","--ple","--temp","--top-p","-s,","serve","bench"})
+    zero::test_require(zero::cli_help().find(option)!=std::string_view::npos,option);
 }

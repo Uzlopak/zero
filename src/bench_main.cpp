@@ -158,6 +158,11 @@ Result<int> run_impl(int argc, char** argv) {
       return zero::run_model_cli(argc, argv);
     }
     const std::string mode = argc > 1 ? argv[1] : "--bench-active";
+    // Without -p or -cnv a Qwen model opens the chat, as llama-cli does; the benchmarks below keep their modes.
+    if (!mode.starts_with("--bench") && mode != "--inspect-model") {
+      if (zero::is_qwen35_command(argc, argv)) return zero::run_qwen35_cli(argc, argv);
+      if (zero::is_qwen4_command(argc, argv)) return zero::run_qwen4_cli(argc, argv);
+    }
     if (mode == "--bench-non-moe") {
       if ((argc != 4 && argc != 6) || std::string_view(argv[2]) != "--model" ||
           (argc == 6 && std::string_view(argv[4]) != "--layer"))
@@ -257,15 +262,17 @@ int main(int argc, char** argv) {
   const std::string_view command = argc > 1 ? argv[1] : "";
   if (command == "bench") return zero::run_inference_bench_cli(argc - 1, argv + 1);
   if (command == "help" || command == "--help" || command == "-h") {
-    std::cout << "usage: zero -m FILE (-p TEXT | -cnv) [options]\n"
-                 "       zero serve -m FILE [options]\n"
-                 "       zero bench -m FILE [options]\n";
+    std::cout << zero::cli_help();
     return 0;
+  }
+  if (command.empty()) {
+    std::cerr << zero::cli_help();
+    return 1;
   }
   zero::CliArguments arguments(argc, argv);
   if (command == "serve") return zero::run_serve_cli(argc - 1, arguments.argv() + 1);
   const auto result = run_impl(argc, arguments.argv());
   if (result) return *result;
-  std::cerr << "benchmark failure: " << result.error().message << '\n';
+  std::cerr << "zero: " << result.error().message << '\n';
   return 1;
 }
