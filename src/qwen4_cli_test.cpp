@@ -17,7 +17,14 @@ int main() {
   test_require(test_value(parse({"--model","m","--ple","e"})).common.chat,"chat without a prompt");
   test_require(!parse({"--model","m","--prompt","hi"}),"accepted no engram");
   test_require(!parse({"--model","m","--prompt","hi","--ple"}),"accepted --ple without a file");
-  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--draft"}),"accepted drafting");
+  test_require(test_value(parse({"--model","m","--ple","e","--prompt","hi","--draft"})).draft,"drafting");
+  test_require(!test_value(parse({"--model","m","--ple","e","--prompt","hi"})).draft,"drafting by default");
+  // The MTP block drafts one token, checked greedily.
+  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--draft","--spec-draft-n-max","2"}),"draft length");
+  test_require(!parse({"--model","m","--ple","e","--draft"}),"drafting in chat at the default temperature");
+  test_require(bool(parse({"--model","m","--ple","e","--draft","--temp","0"})),"greedy drafting in chat");
+  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--draft","--temp","0.5"}),"sampled drafting");
+  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--exact"}),"accepted --exact");
   test_require(!parse({"--model","m","--ple","e","--prompt","hi","--backend","vulkan"}),"accepted Vulkan");
   test_require(bool(parse({"--model","m","--ple","e","--prompt","hi","--backend","level-zero"})),"Level Zero");
 }

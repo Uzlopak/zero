@@ -1382,10 +1382,13 @@ target_link_libraries(qwen4_ops_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_ops COMMAND qwen4_ops_test)
 add_executable(qwen4_check src/qwen4_check.cpp)
 target_link_libraries(qwen4_check PRIVATE qwen4_reference)
-# `zero` runs Qwen4 on the CPU reference until the GPU kernels exist.
+# `zero` on Qwen4: its options, and the chat session it shares with Qwen3.5.
 add_executable(qwen4_cli_test src/qwen4_cli_test.cpp src/qwen4_cli_options.cpp src/qwen35_cli_options.cpp)
 target_link_libraries(qwen4_cli_test PRIVATE zero_core)
 add_test(NAME qwen4_cli COMMAND qwen4_cli_test)
+add_executable(chat_session_test src/chat_session_test.cpp src/chat_session.cpp)
+target_link_libraries(chat_session_test PRIVATE zero_core)
+add_test(NAME chat_session COMMAND chat_session_test)
 
 # Qwen4 K-quant projections on Level Zero.
 foreach(format iq4xs q4k q5k q6k)

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <span>
 
 namespace zero {
 // Encodes a user message with the generation prompt; `first` opens a conversation.
@@ -24,6 +25,8 @@ struct ChatSessionOptions {
 
 // Bytes of a trailing, still incomplete UTF-8 sequence.
 size_t incomplete_utf8(std::string_view);
+// Whether a model that took the first `position` of `held` holds a prefix of `input`.
+bool holds_prefix(std::span<const uint32_t> held, size_t position, std::span<const uint32_t> input);
 [[nodiscard]] Status write_stdout(std::string_view);
 
 // The conversation's tokens; the model holds a prefix of them, or must restart.
@@ -35,6 +38,9 @@ struct ChatSession {
   ChatPrompt prompt;
   uint32_t context;
   std::vector<uint32_t> history{};
+  // The tokens the model was given or returned, in order: it took the first model.position() of them,
+  // which can run past the history into a drafted end token.
+  std::vector<uint32_t> held{};
 
   Result<ChatTurnStats> turn(std::string_view user, const ChatStream& emit) {
     using clock=std::chrono::steady_clock;
@@ -51,8 +57,10 @@ struct ChatSession {
     input.insert(input.end(),message.begin(),message.end());
     if (input.size()>=context) return failure("the message does not fit the context");
     const auto limit=uint32_t(std::min<size_t>(options.max_tokens,context-input.size()));
-    // A turn that drafted past its end left rows that cannot be rewound.
-    if (model.position()>history.size()) model.reset();
+    // A turn that drafted past its end left rows that cannot be rewound, unless they begin this input
+    // (an accepted draft of the end token).
+    if (!holds_prefix(held,model.position(),input)) model.reset();
+    held=input;
     ChatTurnStats stats;
     stats.prefill_tokens=input.size()-model.position();
     const auto started=clock::now();
@@ -64,6 +72,7 @@ struct ChatSession {
     std::vector<uint32_t> next{uint32_t(first)};
     stats.finish=ChatFinish::limit;
     for (bool ended=false;!ended && answer.size()<limit;) {
+      held.insert(held.end(),next.begin(),next.end());
       for (const uint32_t token:next) {
         if (int32_t(token)==*end || int32_t(token)==tokenizer.eos_id()) {
           ended=true; stats.finish=ChatFinish::stop; break;
