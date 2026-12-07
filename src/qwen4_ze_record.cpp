@@ -11,7 +11,7 @@ struct Qwen4Ze::Shared {
   const ZeBuffer *projected, *rates, *conv, *delta, *gated;                       // delta net
   const ZeBuffer *qg, *k, *v, *q, *partials, *attended;                           // attention
   const ZeBuffer *output=nullptr;                                                // output matrix
-  const ZeBuffer *logits, *routes, *gate_sum, *e_gate, *e_up, *e_act, *outputs;   // experts
+  const ZeBuffer *logits, *routes, *gate_sum, *e_act, *outputs;   // experts
   const ZeBuffer *s_gate, *s_up, *s_act, *shared;
   const ZeBuffer *embedding, *key, *key_normed, *value, *query, *ple_gated, *ple_normed;
   const ZeBuffer *vocab_logits, *vocab_partials, *sample_partials;
@@ -89,7 +89,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(sd,w.q8(p+"ffn_down_shexp.weight",c_.hidden,c_.shared_width));
     return moe_->record(batch,{c_.hidden,c_.experts,c_.experts_used,c_.expert_width,c_.shared_width},*s.mixed,*s.block,
         {*router,*shared_row,*gate,*up,*down,{*sg.words,*sg.scales},{*su.words,*su.scales},{*sd.words,*sd.scales}},
-        {*s.logits,*s.routes,*s.gate_sum,*s.e_gate,*s.e_up,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
+        {*s.logits,*s.routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
         step_);
   };
   ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
@@ -159,7 +159,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
       {&s.projected,channels+c_.inner},{&s.rates,2*c_.value_heads+16},{&s.conv,channels},{&s.delta,c_.inner},
       {&s.gated,c_.inner},{&s.qg,2*d*c_.heads},{&s.k,d*c_.kv_heads},{&s.v,d*c_.kv_heads},{&s.q,d*c_.heads},
       {&s.partials,size_t(c_.heads)*qwen4_attn_segments*(d+2)},{&s.attended,d*c_.heads},
-      {&s.logits,c_.experts},{&s.routes,2*c_.experts_used},{&s.gate_sum,16},{&s.e_gate,acts},{&s.e_up,acts},
+      {&s.logits,c_.experts},{&s.routes,2*c_.experts_used},{&s.gate_sum,16},
       {&s.e_act,acts},{&s.outputs,c_.experts_used*hidden},{&s.s_gate,c_.shared_width},{&s.s_up,c_.shared_width},
       {&s.s_act,c_.shared_width},{&s.shared,hidden},{&s.embedding,hidden},{&s.key,wide},{&s.key_normed,wide},
       {&s.value,hidden},{&s.query,wide},{&s.ple_gated,wide},{&s.ple_normed,wide},{&s.vocab_logits,c_.vocab},

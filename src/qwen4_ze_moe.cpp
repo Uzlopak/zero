@@ -29,17 +29,10 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(s.experts)}));
   ZERO_CHECK(batch.add("shared_gate",kernels_[router].kernel,{1,1,1},{128,1,1},{x,w.shared_gate_row,t.gate_sum,u(s.hidden),u(1)}));
   ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)}));
-  const auto expert=[&](Kernel k, const ZeBuffer& in, const ZeBuffer& weights, const ZeBuffer& out, uint32_t inputs,
-                        uint32_t rows, uint32_t stride) {
-    // moe_q4k takes eight rows per subgroup of 8, moe_iq4xs one per subgroup of 16.
-    const uint32_t group=k==q4?128:8;
-    return add(k,{(rows+group-1)/group,s.used,1},128,{in,weights,t.routes,out,u(inputs),u(rows),u(stride)});
-  };
-  ZERO_CHECK(expert(iq4,x,w.gate,t.gate,s.hidden,s.width,0));
-  ZERO_CHECK(expert(iq4,x,w.up,t.up,s.hidden,s.width,0));
-  const uint32_t acts=s.used*s.width;
-  ZERO_CHECK(add(swiglu,{(acts+127)/128,1,1},128,{t.gate,t.up,t.act,step,u(acts)}));
-  ZERO_CHECK(expert(q4,t.act,w.down,t.outputs,s.width,s.hidden,s.width));
+  // moe_iq4xs: gate, up and SiLU, one row per subgroup of 8, 16 rows per group.
+  ZERO_CHECK(add(iq4,{(s.width+15)/16,s.used,1},128,{x,w.gate,w.up,t.routes,t.act,u(s.hidden),u(s.width)}));
+  // moe_q4k: eight rows per subgroup of 8.
+  ZERO_CHECK(add(q4,{(s.hidden+127)/128,s.used,1},128,{t.act,w.down,t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
   const auto dense=[&](const ZeBuffer& in, const Matrix& m, const ZeBuffer& out, uint32_t inputs, uint32_t rows) {
     return add(q8,{(rows+15)/16,1,1},128,{in,m.words,m.scales,out,u(inputs),u(rows)});
   };

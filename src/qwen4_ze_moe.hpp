@@ -15,10 +15,10 @@ class Qwen4ZeMoe {
     const ZeBuffer &gate, &up, &down;           // experts: IQ4_XS, IQ4_XS, Q4_K, packed
     Matrix shared_gate, shared_up, shared_down;
   };
-  // logits: experts; routes: 2 used; gate_sum: 1; gate, up, act: used * width;
+  // logits: experts; routes: 2 used; gate_sum: 1; act: used * width;
   // outputs: used * hidden; shared_gate, shared_up, shared_act: shared_width; shared: hidden.
   struct Scratch {
-    const ZeBuffer &logits, &routes, &gate_sum, &gate, &up, &act, &outputs, &shared_gate, &shared_up, &shared_act,
+    const ZeBuffer &logits, &routes, &gate_sum, &act, &outputs, &shared_gate, &shared_up, &shared_act,
         &shared;
   };
   // `step` is {position, 1, ...}. y receives `hidden` values.

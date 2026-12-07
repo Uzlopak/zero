@@ -87,13 +87,13 @@ int main(int argc, char** argv) {
   const auto router_b=upload(*context,router), shared_row_b=upload(*context,shared_row);
   const auto zeros=[&](size_t n) { return upload(*context,std::vector<float>(n)); };
   const size_t acts=size_t(s.used)*s.width;
-  const auto logits=zeros(s.experts), routes=zeros(2*s.used), gate_sum=zeros(1), g=zeros(acts), u=zeros(acts),
+  const auto logits=zeros(s.experts), routes=zeros(2*s.used), gate_sum=zeros(1),
       act=zeros(acts), outputs=zeros(size_t(s.used)*s.hidden), g_s=zeros(s.shared_width), u_s=zeros(s.shared_width),
       act_s=zeros(s.shared_width), shared=zeros(s.hidden), x_b=zeros(s.hidden), y_b=zeros(s.hidden);
   const auto step=upload(*context,std::vector<uint32_t>{0,1,0,0});
   auto batch=test_value(ZeBatch::create(*context,16));
   test_ok(moe.record(batch,s,x_b,y_b,{router_b,shared_row_b,gate_b,up_b,down_b,{gw,gs},{uw,us},{dw,ds}},
-      {logits,routes,gate_sum,g,u,act,outputs,g_s,u_s,act_s,shared},step));
+      {logits,routes,gate_sum,act,outputs,g_s,u_s,act_s,shared},step));
   test_ok(batch.prepare());
 
   std::set<uint32_t> seen;
