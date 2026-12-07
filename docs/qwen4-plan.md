@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B in zero: plan
 
-Status: proposal, 2026-12-07. Only the tokenizer exists (`e6afed0`).
+Status: steps 1–4 done, 2026-12-07.
 Reference implementation: `src/models/qwen4exp.cpp` in llama.cpp `e07f2c6cb`.
 Files: `UD-IQ4_XS/…-00001-of-00002.gguf` plus the Q8_0 engram passed with `--ple`.
 Shard 2 (an IQ4_NL copy of the engram) is never opened.
@@ -83,6 +83,14 @@ Each step ends with a check against llama.cpp tensor dumps
    4-token prompt with an EOS match llama.cpp, in values and total sum.
 4. **CPU reference.** Decoders for IQ4_XS, Q5_K and Q6_K, then one layer of each
    kind, hyper-connections and PLE. Independent of the GPU code, per AGENTS.md.
+   **Done** for the whole trunk: `build/qwen4_check MODEL ENGRAM TOKEN...
+   [--logits FILE]` compares with `llama-debug --save-logits`. Decoders equal
+   ggml's bit for bit. On prompts of 5, 19 and 24 tokens the likeliest token
+   matches; logits differ by up to 1.8 (rms 0.36) because llama.cpp quantizes
+   activations to 8 bits and the reference stays FP32. With ggml's dot products
+   and F16 K/V substituted in, layers 0–5 were identical for a one-token prompt.
+   llama.cpp used F16 K/V even with `-ctk f32 -ctv f32` in `llama-debug`.
+   Tolerances for later GPU checks must be against this reference, not llama.cpp.
 5. **Kernels**, in this order: new format decoders, hyper-connections, GDN layer,
    attention layer, MoE, PLE, head.
 6. **Whole model, context ≤ 2048.** Greedy tokens match; `zero --prompt/--conversation`

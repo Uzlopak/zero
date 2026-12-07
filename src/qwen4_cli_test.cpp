@@ -1,0 +1,21 @@
+#include "qwen4_cli_options.hpp"
+#include "test_support.hpp"
+#include <vector>
+
+namespace {
+using namespace zero;
+Result<Qwen4CliOptions> parse(std::vector<const char*> arguments) {
+  arguments.insert(arguments.begin(),"zero");
+  return parse_qwen4_cli(int(arguments.size()),arguments.data());
+}
+}
+int main() {
+  const auto options=test_value(parse({"--model","m","--ple","e","--prompt","hi","--predict","5"}));
+  test_require(options.engram=="e" && options.common.gguf=="m" && options.common.prompt=="hi" &&
+      options.common.max_tokens==5,"options");
+  test_require(test_value(parse({"--ple","e","--model","m","--conversation"})).common.chat,"chat");
+  test_require(!parse({"--model","m","--prompt","hi"}),"accepted no engram");
+  test_require(!parse({"--model","m","--prompt","hi","--ple"}),"accepted --ple without a file");
+  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--draft"}),"accepted drafting");
+  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--backend","vulkan"}),"accepted a GPU backend");
+}

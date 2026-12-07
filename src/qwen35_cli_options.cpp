@@ -15,7 +15,7 @@ Result<Qwen35CliOptions> parse_qwen35_cli(int argc, const char* const* argv) {
     if (flag=="--conversation") { o.chat=true; continue; }
     if (flag=="--draft") { draft=true; continue; }
     if (flag=="--exact") { o.gpu.int8=false; continue; }
-    if (i+1==argc) return failure("missing value or unknown Qwen3.5 option: "+std::string(flag));
+    if (i+1==argc) return failure("missing value or unknown option: "+std::string(flag));
     const std::string_view value=argv[++i];
     if (flag=="--model") o.gguf=value;
     else if (flag=="--prompt") { o.prompt=value; prompt=true; }
@@ -31,7 +31,7 @@ Result<Qwen35CliOptions> parse_qwen35_cli(int argc, const char* const* argv) {
     else if (flag=="--spec-draft-n-max") { ZERO_ASSIGN(n,parse_draft_length(value)); length=n; }
     else if (flag=="--spec-draft-n-min") { ZERO_ASSIGN(n,parse_draft_minimum(value)); minimum=n; }
     else if (flag=="--spec-draft-p-min") { ZERO_ASSIGN(n,parse_draft_probability(value)); probability=n; }
-    else return failure("unknown Qwen3.5 option: "+std::string(flag));
+    else return failure("unknown option: "+std::string(flag));
   }
   if (o.gguf.empty() || prompt==o.chat)
     return failure("usage: zero -m FILE (-p TEXT | -cnv [-c N]) [-n N] [--temp T]\n"

@@ -1,0 +1,25 @@
+#include "qwen4_cli_options.hpp"
+
+#include <vector>
+
+namespace zero {
+Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv) {
+  Qwen4CliOptions o;
+  std::vector<const char*> rest;
+  for (int i=0;i<argc;++i) {
+    const std::string_view flag=argv[i];
+    if (flag=="--ple") {
+      if (i+1==argc) return failure("--ple needs a file");
+      o.engram=argv[++i];
+      continue;
+    }
+    if (flag=="--draft" || flag=="--backend" || flag=="--exact" || flag.starts_with("--spec-draft"))
+      return failure(std::string(flag)+" does not apply to Qwen4, which runs on the CPU for now");
+    rest.push_back(argv[i]);
+  }
+  if (o.engram.empty()) return failure("Qwen4 needs the engram table: --ple FILE");
+  ZERO_ASSIGN(common,parse_qwen35_cli(int(rest.size()),rest.data()));
+  o.common=std::move(common);
+  return o;
+}
+}

@@ -1,0 +1,129 @@
+#pragma once
+// One-shot and interactive generation over a model that holds one sequence. The
+// model gives position(), reset(), prefill(), forward(), selected() and
+// set_sampling(), and optionally speculate().
+#include "model_chat.hpp"
+#include "terminal.hpp"
+#include "tokenizer.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <iostream>
+
+namespace zero {
+// Encodes a user message with the generation prompt; `first` opens a conversation.
+using ChatPrompt=Result<std::vector<uint32_t>>(*)(const Tokenizer&, std::string_view user, bool first);
+
+struct ChatSessionOptions {
+  std::string_view prompt;  // unused with chat
+  bool chat=false, draft=false;
+  uint32_t max_tokens=256;
+  double temperature=0, top_p=0.9;
+  uint64_t seed=0;
+};
+
+// Bytes of a trailing, still incomplete UTF-8 sequence.
+size_t incomplete_utf8(std::string_view);
+[[nodiscard]] Status write_stdout(std::string_view);
+
+// The conversation's tokens; the model holds a prefix of them, or must restart.
+template <class Model>
+struct ChatSession {
+  const Tokenizer& tokenizer;
+  Model& model;
+  const ChatSessionOptions& options;
+  ChatPrompt prompt;
+  uint32_t context;
+  std::vector<uint32_t> history{};
+
+  Result<ChatTurnStats> turn(std::string_view user, const ChatStream& emit) {
+    using clock=std::chrono::steady_clock;
+    const auto seconds=[](clock::duration d) { return std::chrono::duration<double>(d).count(); };
+    std::vector<uint32_t> input=history;
+    const auto end=tokenizer.special_id("<|im_end|>");
+    if (!end) return failure("tokenizer lacks <|im_end|>");
+    if (!input.empty()) {
+      input.push_back(uint32_t(*end));
+      ZERO_ASSIGN(newline,tokenizer.encode("\n"));
+      input.insert(input.end(),newline.begin(),newline.end());
+    }
+    ZERO_ASSIGN(message,prompt(tokenizer,user,history.empty()));
+    input.insert(input.end(),message.begin(),message.end());
+    if (input.size()>=context) return failure("the message does not fit the context");
+    const auto limit=uint32_t(std::min<size_t>(options.max_tokens,context-input.size()));
+    // A turn that drafted past its end left rows that cannot be rewound.
+    if (model.position()>history.size()) model.reset();
+    ChatTurnStats stats;
+    stats.prefill_tokens=input.size()-model.position();
+    const auto started=clock::now();
+    ZERO_CHECK(model.prefill(std::span<const uint32_t>(input).subspan(model.position())));
+    const auto prompted=clock::now();
+    std::vector<int32_t> answer;
+    size_t printed=0;
+    ZERO_ASSIGN(first,model.selected());
+    std::vector<uint32_t> next{uint32_t(first)};
+    stats.finish=ChatFinish::limit;
+    for (bool ended=false;!ended && answer.size()<limit;) {
+      for (const uint32_t token:next) {
+        if (int32_t(token)==*end || int32_t(token)==tokenizer.eos_id()) {
+          ended=true; stats.finish=ChatFinish::stop; break;
+        }
+        answer.push_back(int32_t(token));
+        ZERO_ASSIGN(decoded,tokenizer.decode(answer));
+        const size_t complete=decoded.size()-incomplete_utf8(decoded);
+        if (complete>printed) {
+          ZERO_CHECK(emit(std::string_view(decoded).substr(printed,complete-printed)));
+          printed=complete;
+        }
+        if (answer.size()==limit) break;
+      }
+      if (ended || answer.size()==limit) break;
+      if constexpr (requires { model.speculate(0u); }) if (options.draft) {
+        ZERO_ASSIGN(tokens,model.speculate(next.back()));
+        next=std::move(tokens);
+        continue;
+      }
+      {
+        ZERO_CHECK(model.forward(next.back()));
+        ZERO_ASSIGN(token,model.selected());
+        next={uint32_t(token)};
+      }
+    }
+    if (stats.finish==ChatFinish::limit && limit<options.max_tokens) stats.finish=ChatFinish::context;
+    stats.generated=answer.size();
+    stats.decode_tokens=answer.empty()?0:answer.size()-1;
+    stats.prefill_seconds=seconds(prompted-started);
+    stats.decode_seconds=seconds(clock::now()-prompted);
+    history=std::move(input);
+    history.insert(history.end(),answer.begin(),answer.end());
+    return stats;
+  }
+};
+
+template <class Model>
+[[nodiscard]] Status converse(const ChatSessionOptions& options, const Tokenizer& tokenizer, Model& model,
+                              ChatPrompt prompt, uint32_t context) {
+  ZERO_CHECK(model.set_sampling(options.temperature,options.top_p,options.seed));
+  ChatSession<Model> session{tokenizer,model,options,prompt,context};
+  if (!options.chat) {
+    ZERO_ASSIGN(stats,session.turn(options.prompt,write_stdout));
+    ZERO_CHECK(write_stdout("\n"));
+    std::cerr<<"prompt "<<stats.prefill_tokens<<" tokens "<<stats.prefill_seconds<<" s; generated "<<stats.generated
+        <<" tokens, "<<(stats.decode_seconds>0?double(stats.decode_tokens)/stats.decode_seconds:0.0)<<" tok/s";
+    if constexpr (requires { model.accepted(); }) if (options.draft)
+      std::cerr<<"; accepted "<<model.accepted()<<"/"<<model.drafted()<<" drafts";
+    std::cerr<<'\n';
+    return {};
+  }
+  return run_chat_loop(std::cin,std::cout,std::cerr,{is_terminal(stdin),is_terminal(stderr)},{
+      [&](std::string_view user,const ChatStream& stream)->Result<ChatReply> {
+        ZERO_ASSIGN(stats,session.turn(user,stream));
+        return ChatReply{stats,uint32_t(session.history.size()),context,{},"mtp"};
+      },
+      [&]()->Status {
+        session.history.clear();
+        model.reset();
+        return {};
+      }});
+}
+}

@@ -1343,7 +1343,7 @@ set_tests_properties(ze_parity_densexmx PROPERTIES WORKING_DIRECTORY ${CMAKE_SOU
 
 # Qwen4: configuration, tensor check and the on-disk engram table.
 target_sources(zero_core PRIVATE src/qwen4_config.cpp src/qwen4_tensors.cpp src/qwen4_engram.cpp src/qwen4_ple_hash.cpp)
-target_sources(zero PRIVATE src/qwen4_cli.cpp)
+target_sources(zero PRIVATE src/qwen4_cli.cpp src/qwen4_cli_options.cpp src/qwen4_cpu_model.cpp src/chat_session.cpp)
 add_executable(qwen4_config_test src/qwen4_config_test.cpp)
 target_link_libraries(qwen4_config_test PRIVATE zero_core)
 add_test(NAME qwen4_config COMMAND qwen4_config_test)
@@ -1364,3 +1364,23 @@ target_link_libraries(zero PRIVATE zero_serve qwen35_reference zero_ze)
 target_include_directories(zero PRIVATE ${CMAKE_BINARY_DIR})
 target_compile_definitions(zero PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 add_dependencies(zero source_identity)
+
+# Qwen4 CPU reference.
+add_library(qwen4_reference STATIC src/qwen4_decode.cpp src/qwen4_ops.cpp src/qwen4_reference.cpp
+  src/qwen4_reference_layers.cpp)
+target_include_directories(qwen4_reference PUBLIC src)
+target_link_libraries(qwen4_reference PUBLIC qwen35_reference zero_core)
+add_dependencies(qwen4_reference no_exceptions_policy)
+add_executable(qwen4_decode_test src/qwen4_decode_test.cpp)
+target_link_libraries(qwen4_decode_test PRIVATE qwen4_reference)
+add_test(NAME qwen4_decode COMMAND qwen4_decode_test)
+add_executable(qwen4_ops_test src/qwen4_ops_test.cpp)
+target_link_libraries(qwen4_ops_test PRIVATE qwen4_reference)
+add_test(NAME qwen4_ops COMMAND qwen4_ops_test)
+add_executable(qwen4_check src/qwen4_check.cpp)
+target_link_libraries(qwen4_check PRIVATE qwen4_reference)
+# `zero` runs Qwen4 on the CPU reference until the GPU kernels exist.
+target_link_libraries(zero PRIVATE qwen4_reference)
+add_executable(qwen4_cli_test src/qwen4_cli_test.cpp src/qwen4_cli_options.cpp src/qwen35_cli_options.cpp)
+target_link_libraries(qwen4_cli_test PRIVATE zero_core)
+add_test(NAME qwen4_cli COMMAND qwen4_cli_test)
