@@ -2,8 +2,8 @@
 // A chunk of prompt tokens through the whole trunk at once. Following Strata, the Q8_0
 // projections run on the matrix engine with int8 activations and the experts with FP16, the experts
 // grouped over the chunk; the Q5_K projection multiplies FP16 values and their rounding errors.
-// Results differ slightly from the one-token path. No head: the last
-// tokens of a prompt (at most the narrowest chunk) run one at a time.
+// Results differ slightly from the one-token path. No head: Qwen4Ze runs its own on the residual
+// of the chunk's last token (residual()).
 #include "qwen4_config.hpp"
 #include "qwen4_ze_attn.hpp"
 #include "qwen4_ze_kernel.hpp"
@@ -27,6 +27,8 @@ class Qwen4ZePrefill {
       const Qwen4ZePrefill* wider=nullptr);  // wider: lends its activation buffers
   // Engram rows of the chunk's token t, to be filled by the host before run().
   std::span<uint8_t> rows(uint32_t t);
+  // Device address of token t's residual after the last run(), hidden * streams floats.
+  const void* residual(uint32_t t) const;
   // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
                            std::map<std::string,double>* profile=nullptr);

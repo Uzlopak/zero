@@ -209,6 +209,12 @@ Status Qwen4Ze::read(const ZeBuffer& device, std::vector<float>& out) {
 
 Status Qwen4Ze::keep_residual(uint32_t layer) { return read(*s_->residual,residuals_[layer]); }
 
+Status Qwen4Ze::adopt(const Qwen4ZePrefill& graph) {
+  const void* last=graph.residual(graph.width-1);
+  if (!last) return failure("Qwen4: no chunk residual");
+  return context_->copy(s_->residual->mapped(),last,size_t(c_.hidden)*c_.hc_count*4);
+}
+
 Result<std::span<const float>> Qwen4Ze::logits() {
   if (!selected_) return failure("Qwen4: no logits");
   ZERO_CHECK(read(*s_->vocab_logits,logits_));

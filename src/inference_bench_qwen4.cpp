@@ -26,8 +26,8 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   m.state="FP32 attention KV and recurrent state";
   m.logits="greedy token selected on the GPU after the last prompt token of each logical batch and every "
       "generation step; no CPU logit scan";
-  m.synchronization="the host waits for every submission; prompts run in chunks of 128 to 8 tokens, approximate; "
-      "the last 1 to 8 tokens of a batch run one at a time";
+  m.synchronization="the host waits for every submission; prompts run in chunks of 128 to 8 tokens, approximate, the "
+      "last chunk ending at the batch's last token; the first (length mod 8) tokens run one at a time";
   InferenceBenchRunnerBackend backend(*model);
   return run_inference_bench(o,policy,backend);
 }

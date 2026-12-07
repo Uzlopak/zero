@@ -193,6 +193,7 @@ model benchmark runs are performed separately.
 
 Qwen4 also needs `--ple ENGRAM`. It runs on Level Zero only, with at most 2048
 positions. Prompts run in chunks of 128, 64, 32, 16 or 8 tokens (`-ub` is fixed
-at 128); the last 1 to 8 tokens of a batch run one at a time. Chunked results
+at 128), the last chunk ending at the prompt's last token, whose logits come from it;
+only the first (length mod 8) tokens run one at a time. Chunked results
 differ slightly from one-token processing (`qwen4_ze_check --text` measures it).
-A prompt shorter than 9 tokens is never chunked.
+A prompt shorter than 8 tokens is never chunked.

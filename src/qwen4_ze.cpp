@@ -120,7 +120,11 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
     ZERO_CHECK(submit(trunk_[b]));
     if (options_.trace && b) ZERO_CHECK(keep_residual(uint32_t(b-1)));
   }
-  if (!last || !tail_) return {};
+  return last?select():Status{};
+}
+
+Status Qwen4Ze::select() {
+  if (!tail_) return {};
   sampled_=temperature_>0;
   if (sampled_) {
     ZERO_ASSIGN(draw,sample_params(temperature_,top_p_,double(rng_()>>11)*0x1.0p-53));
@@ -153,19 +157,25 @@ Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
       std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
     return failure("Qwen4: tokens or positions out of range");
   selected_=false;
+  const auto failed=[&](Status status) { failed_=!status; return status; };
   size_t i=0;
-  // Chunks first, widest first; at least one token is left for the one-token path, which selects.
-  for (const auto& graph:chunks_) {
-    while (options_.batched && tokens.size()-i>graph->width) {
-      const Status status=chunk(*graph,tokens.subspan(i,graph->width));
-      if (!status) { failed_=true; return status; }
-      i+=graph->width;
-    }
+  // The chunks end at the prompt's end, so the head reads the last token's residual from a chunk;
+  // only the tokens before them, fewer than the narrowest chunk, run one at a time.
+  const uint32_t narrowest=chunks_.empty()?0:chunks_.back()->width;
+  if (options_.batched && narrowest && tokens.size()>=narrowest) {
+    for (;i<tokens.size()%narrowest;++i)
+      if (const Status status=step(tokens[i],false);!status) return failed(status);
+    const Qwen4ZePrefill* last=nullptr;
+    for (const auto& graph:chunks_)
+      for (;tokens.size()-i>=graph->width;i+=graph->width) {
+        if (const Status status=chunk(*graph,tokens.subspan(i,graph->width));!status) return failed(status);
+        last=graph.get();
+      }
+    if (const Status status=adopt(*last);!status) return failed(status);
+    return failed(select());
   }
-  for (;i<tokens.size();++i) {
-    const Status status=step(tokens[i],i+1==tokens.size());
-    if (!status) { failed_=true; return status; }
-  }
+  for (;i<tokens.size();++i)
+    if (const Status status=step(tokens[i],i+1==tokens.size());!status) return failed(status);
   return {};
 }
 

@@ -74,6 +74,12 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
 
 std::span<uint8_t> Qwen4ZePrefill::rows(uint32_t t) { return {rows_.data<uint8_t>()+t*row_bytes_,row_bytes_}; }
 
+const void* Qwen4ZePrefill::residual(uint32_t t) const {
+  const auto it=buffers_.find("residual");
+  if (it==buffers_.end() || t>=width) return nullptr;
+  return static_cast<const char*>(it->second->mapped())+size_t(t)*c_.hidden*c_.hc_count*4;
+}
+
 Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
                            std::map<std::string,double>* profile) {
   if (tokens.size()!=width) return failure("Qwen4: a prompt chunk has a fixed width");

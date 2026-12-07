@@ -57,6 +57,10 @@ class Qwen4Ze {
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
   [[nodiscard]] Status step(uint32_t token, bool last);
   [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
+  // Copies a chunk's last residual into the one-token path's, for the head.
+  [[nodiscard]] Status adopt(const Qwen4ZePrefill&);
+  // Runs the head on the residual: greedy or sampled token selection.
+  [[nodiscard]] Status select();
   [[nodiscard]] Status submit(ZeBatch&);
   [[nodiscard]] Status read(const ZeBuffer& device, std::vector<float>& out);
   [[nodiscard]] Status keep_residual(uint32_t layer);
