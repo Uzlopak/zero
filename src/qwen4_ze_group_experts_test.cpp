@@ -215,8 +215,9 @@ int main(int argc, char** argv) {
   test_ok(fifth.run());
   test_require(!std::memcmp(apart.mapped(),together.mapped(),apart.size()),"batched moe_top differs");
 
-  // Batched hyper-connection up projection: bit-identical to the one-token kernel. Thirteen tokens
-  // and 200 rows, so the token tile and the row group are partly filled.
+  // Batched hyper-connection up projection: FP32 like the one-token kernel but summed in another order,
+  // so close rather than bit-identical. Thirteen tokens and 200 rows, so the token tile and the row
+  // group are partly filled; rows 200..207 of each token stay unwritten.
   const auto up1=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_up_q6k"));
   const auto up8=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_up_q6k_batch"));
   constexpr uint32_t hn=200, xs=260, ys=208;
@@ -235,7 +236,15 @@ int main(int argc, char** argv) {
       {hx,hw,all_up,ZeArg::u32(m),ZeArg::u32(hn),ZeArg::u32(xs),ZeArg::u32(ys)}));
   test_ok(sixth.prepare());
   test_ok(sixth.run());
-  test_require(!std::memcmp(apart_up.mapped(),all_up.mapped(),apart_up.size()),"batched hc_up differs");
+  double up_largest=0, up_magnitude=0;
+  for (uint32_t t=0;t<m;++t)
+    for (uint32_t r=0;r<ys;++r) {
+      const float one=apart_up.data<float>()[size_t(t)*ys+r], all=all_up.data<float>()[size_t(t)*ys+r];
+      if (r>=hn) test_require(all==0.f,"batched hc_up wrote past n");
+      up_largest=std::max(up_largest,std::abs(double(one)-all));
+      up_magnitude=std::max(up_magnitude,std::abs(double(one)));
+    }
+  test_require(up_largest<=1e-5*up_magnitude,"batched hc_up differs by "+std::to_string(up_largest/up_magnitude));
 
   // Batched BF16 projection: bit-identical to ple_bf16. Thirteen tokens and 72 rows.
   const auto bf1=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16"));
