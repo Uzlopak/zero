@@ -13,12 +13,13 @@ Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv) {
       o.engram=argv[++i];
       continue;
     }
-    if (flag=="--draft" || flag=="--backend" || flag=="--exact" || flag.starts_with("--spec-draft"))
-      return failure(std::string(flag)+" does not apply to Qwen4, which runs on the CPU for now");
+    if (flag=="--draft" || flag=="--exact" || flag.starts_with("--spec-draft"))
+      return failure(std::string(flag)+" does not apply to Qwen4 yet");
     rest.push_back(argv[i]);
   }
   if (o.engram.empty()) return failure("Qwen4 needs the engram table: --ple FILE");
   ZERO_ASSIGN(common,parse_qwen35_cli(int(rest.size()),rest.data()));
+  if (common.backend=="vulkan") return failure("Qwen4 runs on Level Zero only");
   o.common=std::move(common);
   return o;
 }

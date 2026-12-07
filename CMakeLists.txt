@@ -1343,7 +1343,7 @@ set_tests_properties(ze_parity_densexmx PROPERTIES WORKING_DIRECTORY ${CMAKE_SOU
 
 # Qwen4: configuration, tensor check and the on-disk engram table.
 target_sources(zero_core PRIVATE src/qwen4_config.cpp src/qwen4_tensors.cpp src/qwen4_engram.cpp src/qwen4_ple_hash.cpp)
-target_sources(zero PRIVATE src/qwen4_cli.cpp src/qwen4_cli_options.cpp src/qwen4_cpu_model.cpp src/chat_session.cpp)
+target_sources(zero PRIVATE src/qwen4_cli.cpp src/qwen4_cli_options.cpp src/chat_session.cpp)
 add_executable(qwen4_config_test src/qwen4_config_test.cpp)
 target_link_libraries(qwen4_config_test PRIVATE zero_core)
 add_test(NAME qwen4_config COMMAND qwen4_config_test)
@@ -1359,7 +1359,7 @@ add_test(NAME cli COMMAND cli_test)
 
 # `zero serve` and `zero bench`.
 target_sources(zero PRIVATE src/serve_cli.cpp src/serve_backend.cpp src/inference_bench_cli.cpp
-  src/inference_bench_qwen35.cpp)
+  src/inference_bench_qwen35.cpp src/inference_bench_qwen4.cpp)
 target_link_libraries(zero PRIVATE zero_serve qwen35_reference zero_ze)
 target_include_directories(zero PRIVATE ${CMAKE_BINARY_DIR})
 target_compile_definitions(zero PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
@@ -1380,7 +1380,6 @@ add_test(NAME qwen4_ops COMMAND qwen4_ops_test)
 add_executable(qwen4_check src/qwen4_check.cpp)
 target_link_libraries(qwen4_check PRIVATE qwen4_reference)
 # `zero` runs Qwen4 on the CPU reference until the GPU kernels exist.
-target_link_libraries(zero PRIVATE qwen4_reference)
 add_executable(qwen4_cli_test src/qwen4_cli_test.cpp src/qwen4_cli_options.cpp src/qwen35_cli_options.cpp)
 target_link_libraries(qwen4_cli_test PRIVATE zero_core)
 add_test(NAME qwen4_cli COMMAND qwen4_cli_test)
@@ -1452,3 +1451,14 @@ foreach(name ple head)
   add_test(NAME qwen4_ze_${name} COMMAND qwen4_ze_${name}_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
   set_tests_properties(qwen4_ze_${name} PROPERTIES RUN_SERIAL TRUE)
 endforeach()
+
+# The whole Qwen4 trunk on Level Zero.
+add_library(qwen4_ze STATIC src/qwen4_ze.cpp src/qwen4_ze_record.cpp src/qwen4_ze_weights.cpp src/qwen4_ze_dense.cpp
+  src/qwen4_ze_hc.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_ple.cpp
+  src/qwen4_ze_head.cpp)
+target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze)
+add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
+  ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8)
+add_executable(qwen4_ze_check src/qwen4_ze_check.cpp)
+target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
+target_link_libraries(zero PRIVATE qwen4_ze)

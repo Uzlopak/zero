@@ -1,5 +1,5 @@
 #pragma once
-// Options of `zero` on Qwen4: the Qwen3.5 ones that apply to a CPU run, and --ple.
+// Options of `zero` on Qwen4: the Qwen3.5 ones that apply, and --ple.
 #include "qwen35_cli_options.hpp"
 
 namespace zero {

@@ -105,9 +105,14 @@ Each step ends with a check against llama.cpp tensor dumps
    **Mixture of experts done** (`src/qwen4_ze_moe.*`): routing on the GPU, expert
    decoders that take the expert from the route buffer. Not yet profiled.
    **Engram input, embedding and head done** (`src/qwen4_ze_ple.*`,
-   `src/qwen4_ze_head.*`). Greedy only; sampling comes with step 6.
+   `src/qwen4_ze_head.*`). Sampling is wired up in the whole-model runner.
 6. **Whole model, context ≤ 2048.** Greedy tokens match; `zero --prompt/--conversation`
    with the Qwen4 chat template; `zero bench`.
+   **Runner done** (`src/qwen4_ze.*`, `build/qwen4_ze_check MODEL ENGRAM build/ze
+   [--layers N] TOKEN...`): on the real weights all 40 layers, the logits and the
+   greedy token match the CPU reference (5e-6 relative). `zero -m MODEL --ple
+   ENGRAM` runs on it at about 12 tok/s. The load check counts `GPUReclaim` as
+   free. **`zero bench` done** (`--ple`): pp128 12.3 tok/s, tg64 10.9 tok/s.
 7. **QSA**, then longer contexts.
 8. **Speed:** batched prefill, per-kernel profiles. MTP drafting after that.
 9. **Vulkan** port, then Q8_0 KV on both.

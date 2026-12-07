@@ -17,5 +17,6 @@ int main() {
   test_require(!parse({"--model","m","--prompt","hi"}),"accepted no engram");
   test_require(!parse({"--model","m","--prompt","hi","--ple"}),"accepted --ple without a file");
   test_require(!parse({"--model","m","--ple","e","--prompt","hi","--draft"}),"accepted drafting");
-  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--backend","vulkan"}),"accepted a GPU backend");
+  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--backend","vulkan"}),"accepted Vulkan");
+  test_require(bool(parse({"--model","m","--ple","e","--prompt","hi","--backend","level-zero"})),"Level Zero");
 }

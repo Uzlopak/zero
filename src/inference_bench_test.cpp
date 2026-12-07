@@ -94,6 +94,7 @@ void qwen_options() {
   test_require(o.backend=="vulkan" && o.ubatch==16 && o.ubatch_set,"backend or Qwen ubatch lost");
   test_require(parse({"-m","m","--backend","level-zero"}).backend=="level-zero","level-zero rejected");
   test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--backend","cuda"}),"unknown backend accepted");
+  test_require(parse({"-m","m","--ple","e"}).engram=="e" && defaults.engram.empty(),"--ple lost");
 }
 void depth_and_combined() {
   const auto o=parse({"-m","m","-pg","7,3","-d","4","-b","3","-r","2"});

@@ -1,31 +1,10 @@
 #include "inference_bench_qwen35.hpp"
+#include "inference_bench_backend.hpp"
 #include "qwen35_gpu.hpp"
 #include "qwen35_ze.hpp"
 #include <cstdlib>
 
 namespace zero {
-namespace {
-// Both runners wait for every submission, so there is nothing left to synchronize.
-template <class Model>
-class Backend final : public InferenceBenchBackend {
- public:
-  explicit Backend(Model& model):model_(model) {}
-  // A failed Level Zero clear faults the runner, which the next step reports.
-  [[nodiscard]] Status reset() override { model_.reset(); return {}; }
-  [[nodiscard]] Status prefill(std::span<const uint32_t> ids,bool) override {
-    ZERO_CHECK(model_.prefill(ids));
-    return {};
-  }
-  [[nodiscard]] Status forward(uint32_t id) override {
-    ZERO_CHECK(model_.forward(id));
-    return {};
-  }
-  [[nodiscard]] Status synchronize() override { return {}; }
-  uint32_t position() const override { return model_.position(); }
- private:
-  Model& model_;
-};
-}
 Result<std::vector<InferenceBenchResult>> run_qwen35_inference_bench(
     const GgufFile& file,InferenceBenchOptions& o,InferenceBenchMetadata& m) {
   if (!o.ubatch_set) o.ubatch=Qwen35Options{}.prefill_width;
@@ -42,7 +21,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen35_inference_bench(
     ZERO_ASSIGN(model,Qwen35Ze::create(file,capacity,qwen35_ze_kernel_directory(),o.ubatch));
     m.backend="Level Zero";
     m.device=model->device_description();
-    Backend backend(*model);
+    InferenceBenchRunnerBackend backend(*model);
     return run_inference_bench(o,policy,backend);
   }
   Qwen35Options gpu;
@@ -50,7 +29,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen35_inference_bench(
   gpu.select=true;
   ZERO_ASSIGN(model,Qwen35Gpu::create(file,capacity,gpu));
   m.device=model->device_description();
-  Backend backend(*model);
+  InferenceBenchRunnerBackend backend(*model);
   return run_inference_bench(o,policy,backend);
 }
 }

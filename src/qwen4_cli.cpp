@@ -1,8 +1,10 @@
-// Qwen4 ChatML with thinking off, run on the CPU.
+// Qwen4 ChatML with thinking off, on Level Zero.
 #include "qwen4_cli.hpp"
 #include "chat_session.hpp"
+#include "loading_progress.hpp"
 #include "qwen4_cli_options.hpp"
-#include "qwen4_cpu_model.hpp"
+#include "qwen35_ze.hpp"
+#include "qwen4_ze.hpp"
 
 namespace zero {
 namespace {
@@ -43,13 +45,15 @@ Status generate(const Qwen4CliOptions& options) {
   ZERO_ASSIGN(file,GgufFile::open(o.gguf));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(options.engram,config));
-  ZERO_ASSIGN(reference,Qwen4Reference::create(file,engram));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
-  // The reference has no sparse attention, which limits the context.
-  const uint32_t context=std::min(config.context,config.indexer_top_k);
-  std::cerr<<"Qwen4 runs on the CPU for now: about a second per token, context "<<context<<'\n';
-  Qwen4CpuModel model(std::move(reference));
-  return converse({o.prompt,o.chat,false,o.max_tokens,o.temperature,o.top_p,o.seed},tokenizer,model,prompt,context);
+  // Sparse attention is not implemented, which limits the context.
+  uint32_t context=std::min(config.context,config.indexer_top_k);
+  if (o.chat) context=std::min(context,o.context);
+  Qwen4ZeOptions gpu;
+  gpu.positions=context;
+  LoadingBar loading(std::cerr,is_terminal(stderr));
+  ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,qwen35_ze_kernel_directory(),gpu));
+  return converse({o.prompt,o.chat,false,o.max_tokens,o.temperature,o.top_p,o.seed},tokenizer,*model,prompt,context);
 }
 }
 

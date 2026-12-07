@@ -1,5 +1,6 @@
 #include "inference_bench_model.hpp"
 #include "inference_bench_qwen35.hpp"
+#include "inference_bench_qwen4.hpp"
 #include "gguf.hpp"
 #include "loading_progress.hpp"
 #include "terminal.hpp"
@@ -44,6 +45,7 @@ std::string text(const GgufFile& file,const char* key) {
         "  -ub, --ubatch-size N   physical graph capacity (Inkling: multiples of 64 up to 1024, default 512;\n"
         "                         Qwen3.5: 1 or multiples of 16 up to 256, default 256)\n"
         "  --backend NAME        auto, level-zero (Qwen3.5 only) or vulkan (default auto)\n"
+        "  --ple FILE            Qwen4 engram table (Qwen4 prefills with -ub 1)\n"
         "  -r, --repetitions N    measured repetitions (default 5)\n"
         "  --seed N              reproducible uint64 seed (default 0)\n"
         "  -o, --output FORMAT    markdown or json (default markdown)\n"
@@ -68,6 +70,9 @@ std::string text(const GgufFile& file,const char* key) {
   std::vector<InferenceBenchResult> results;
   if (metadata.architecture.starts_with("qwen35")) {
     ZERO_ASSIGN(measured,run_qwen35_inference_bench(file,o,metadata));
+    results=std::move(measured);
+  } else if (metadata.architecture=="qwen4exp") {
+    ZERO_ASSIGN(measured,run_qwen4_inference_bench(file,o,metadata));
     results=std::move(measured);
   } else {
     ZERO_ASSIGN(measured,run_inkling(file,o,metadata));

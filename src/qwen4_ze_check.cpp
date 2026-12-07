@@ -1,0 +1,90 @@
+// The Level Zero Qwen4 against the CPU reference on the real model, token by
+// token and layer by layer. With --layers only the first layers are loaded.
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] TOKEN...
+#include "qwen4_reference.hpp"
+#include "qwen4_ze.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+
+namespace zero {
+namespace {
+[[nodiscard]] Result<uint32_t> number(std::string_view text) {
+  uint32_t value=0;
+  const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),value);
+  if (error!=std::errc{} || end!=text.data()+text.size()) return failure("not a number: "+std::string(text));
+  return value;
+}
+// Largest difference relative to the largest reference magnitude.
+[[nodiscard]] Result<double> difference(std::span<const float> got, std::span<const float> want) {
+  if (got.size()<want.size() || want.empty()) return failure("size mismatch");
+  double largest=0, scale=0;
+  for (size_t i=0;i<want.size();++i) {
+    if (!std::isfinite(got[i])) return failure("a GPU value is not finite");
+    largest=std::max(largest,std::abs(double(got[i])-want[i]));
+    scale=std::max(scale,std::abs(double(want[i])));
+  }
+  return scale>0?largest/scale:largest;
+}
+[[nodiscard]] Status check(int argc, char** argv) {
+  Qwen4ZeOptions options;
+  options.trace=true;
+  std::vector<uint32_t> tokens;
+  for (int i=4;i<argc;++i) {
+    if (std::string_view(argv[i])=="--layers" && i+1<argc) {
+      ZERO_ASSIGN(layers,number(argv[++i]));
+      options.layers=layers;
+      continue;
+    }
+    ZERO_ASSIGN(token,number(argv[i]));
+    tokens.push_back(token);
+  }
+  if (tokens.empty()) return failure("no tokens");
+  ZERO_ASSIGN(file,GgufFile::open(argv[1]));
+  ZERO_ASSIGN(config,Qwen4Config::create(file));
+  ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
+  // Load the GPU first: its memory check should see the reference's pages as free.
+  ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
+  ZERO_ASSIGN(reference,Qwen4Reference::create(file,engram));
+  const uint32_t layers=options.layers?options.layers:config.layers;
+  const bool head=layers==config.layers;
+  double worst=0;
+  for (size_t t=0;t<tokens.size();++t) {
+    const auto start=std::chrono::steady_clock::now();
+    ZERO_CHECK(gpu->forward(tokens[t]));
+    const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    ZERO_ASSIGN(want,reference.forward(tokens[t],head));
+    std::cout<<"token "<<t<<" ("<<tokens[t]<<"): gpu "<<std::fixed<<std::setprecision(1)<<ms<<" ms with readback\n"
+             <<std::scientific<<std::setprecision(2);
+    for (uint32_t i=0;i<layers;++i) {
+      ZERO_ASSIGN(got,gpu->residual(i));
+      ZERO_ASSIGN(error,difference(got,reference.residual(i)));
+      worst=std::max(worst,error);
+      std::cout<<"  layer "<<i<<(config.recurrent[i]?" gdn  ":" attn ")<<error<<'\n';
+    }
+    if (!head) continue;
+    ZERO_ASSIGN(got,gpu->logits());
+    ZERO_ASSIGN(error,difference(got,want));
+    ZERO_ASSIGN(chosen,gpu->selected());
+    const auto best=std::ranges::max_element(want)-want.begin();
+    worst=std::max(worst,error);
+    std::cout<<"  logits "<<error<<"; greedy gpu "<<chosen<<", reference "<<best<<'\n';
+    if (chosen!=best) return failure("greedy tokens differ");
+  }
+  std::cout<<"largest relative difference "<<worst<<'\n';
+  if (worst>1e-2) return failure("the GPU and the reference disagree");
+  return {};
+}
+}
+}
+int main(int argc, char** argv) {
+  if (argc<5) { std::cerr<<"usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] TOKEN...\n"; return 2; }
+  const auto status=zero::check(argc,argv);
+  if (status) return 0;
+  std::cerr<<"qwen4_ze_check: "<<status.error().message<<'\n';
+  return 1;
+}

@@ -188,3 +188,8 @@ and a small GPU model test. The GPU test checks physical batches 64/6/5,
 continued decode, complete KV/ShortConv/position reset, and bit-identical replay
 on the same batches. Routine tests contain no performance timing loops. Real
 model benchmark runs are performed separately.
+
+## Qwen4
+
+Qwen4 also needs `--ple ENGRAM`. It runs on Level Zero only and prefills one
+token at a time (`-ub 1`, its default), with at most 2048 positions.

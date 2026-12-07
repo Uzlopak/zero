@@ -1,0 +1,149 @@
+// Creation, the memory check and per-token execution of the Level Zero Qwen4.
+#include "qwen4_ze.hpp"
+#include "loading_progress.hpp"
+#include "model_sampler.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <charconv>
+#include <cstring>
+#include <fstream>
+
+namespace zero {
+namespace {
+// MemAvailable leaves out GPUReclaim, freed GPU pages the driver keeps pooled and
+// gives back under pressure, which can be many gigabytes.
+[[nodiscard]] Result<uint64_t> available_memory() {
+  std::ifstream info("/proc/meminfo");
+  std::string key;
+  uint64_t total=0;
+  bool found=false;
+  for (uint64_t kib=0;info>>key>>kib;info.ignore(64,'\n')) {
+    if (key!="MemAvailable:" && key!="GPUReclaim:") continue;
+    found=found || key=="MemAvailable:";
+    total+=kib*1024;
+  }
+  if (!found) return failure("cannot read MemAvailable",ErrorCode::io);
+  return total;
+}
+// Weights of the layers to load plus room for state and activations. The driver
+// pins device memory and there may be no swap, so running out kills processes.
+// Returns the bytes of weights that will be read.
+[[nodiscard]] Result<uint64_t> fits(const GgufFile& file, uint32_t layers, bool head) {
+  constexpr uint64_t headroom=uint64_t(3)<<29;  // state, activations and slack
+  uint64_t need=headroom;
+  for (const auto& t:file.tensors()) {
+    if (t.name.find(".indexer.")!=std::string::npos) continue;
+    if (t.name.starts_with("blk.")) {
+      uint32_t layer=0;
+      std::from_chars(t.name.data()+4,t.name.data()+t.name.size(),layer);
+      if (layer>=layers) continue;
+    } else if (!head && t.name!="token_embd.weight") continue;
+    need+=t.byte_size;
+  }
+  ZERO_ASSIGN(free,available_memory());
+  if (free>=need) return need-headroom;
+  const auto gib=[](uint64_t bytes) { return std::to_string(bytes>>30)+"."+std::to_string((bytes>>20)%1024*10/1024); };
+  return failure("Qwen4 needs about "+gib(need)+" GiB of free memory and "+gib(free)+
+      " GiB is available; close other programs",ErrorCode::unsupported);
+}
+}
+
+Qwen4Ze::Qwen4Ze(const GgufFile& file, const Qwen4Engram& engram, Qwen4Config config, const Qwen4ZeOptions& options)
+    : file_(file), engram_(engram), c_(std::move(config)), options_(options) {}
+
+Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwen4Engram& engram,
+    const std::string& directory, const Qwen4ZeOptions& options) {
+  ZERO_ASSIGN(config,Qwen4Config::create(file));
+  ZERO_CHECK(qwen4_check_tensors(file,config));
+  // The kernels' lane mappings assume these shapes.
+  if (config.state_size!=128 || config.head_dim!=256 || config.conv_taps!=4 || config.hidden%256 ||
+      config.heads!=8*config.kv_heads || config.expert_width%256 || config.hc_rank%256)
+    return failure("Qwen4 geometry is not supported by the Level Zero kernels",ErrorCode::unsupported);
+  const uint32_t limit=std::min(config.context,config.indexer_top_k);
+  auto model=std::unique_ptr<Qwen4Ze>(new Qwen4Ze(file,engram,std::move(config),options));
+  model->positions_=options.positions?std::min(options.positions,limit):limit;
+  model->layers_=options.layers?options.layers:model->c_.layers;
+  if (model->layers_>model->c_.layers) return failure("Qwen4: too many layers requested");
+  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers));
+  LoadingProgress::begin(bytes);
+  if (options.trace) model->residuals_.resize(model->layers_);
+  ZERO_CHECK(model->initialize(directory));
+  LoadingProgress::ready();
+  return model;
+}
+
+Result<ZeBatch*> Qwen4Ze::batch(uint32_t capacity) {
+  ZERO_ASSIGN(made,ZeBatch::create(*context_,capacity));
+  trunk_.push_back(std::move(made));
+  return &trunk_.back();
+}
+
+void Qwen4Ze::reset() {
+  bool cleared=true;
+  for (const ZeBuffer* buffer:recurrent_)
+    cleared=bool(context_->fill_zero(buffer->mapped(),buffer->size())) && cleared;
+  tokens_.clear();
+  selected_=false;
+  failed_=!cleared;
+}
+
+Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed) {
+  if (temperature!=0) {
+    const auto checked=sample_params(temperature,top_p,0.0);
+    if (!checked) return std::unexpected(checked.error());
+  }
+  temperature_=temperature;
+  top_p_=top_p;
+  rng_.seed(seed);
+  return {};
+}
+
+Status Qwen4Ze::step(uint32_t token, bool last) {
+  tokens_.push_back(token);
+  const uint32_t position=uint32_t(tokens_.size()-1);
+  std::vector<uint32_t> rows;
+  ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,position,rows));
+  ZERO_CHECK(engram_.read(rows,{rows_.data<uint8_t>(),rows_.size()}));
+  *ids_.data<uint32_t>()=token;
+  const uint32_t values[4]{position,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
+  std::memcpy(step_.mapped(),values,sizeof values);
+  for (size_t b=0;b<trunk_.size();++b) {
+    ZERO_CHECK(trunk_[b].run());
+    if (options_.trace && b) ZERO_CHECK(keep_residual(uint32_t(b-1)));
+  }
+  if (!last || !tail_) return {};
+  sampled_=temperature_>0;
+  if (sampled_) {
+    ZERO_ASSIGN(draw,sample_params(temperature_,top_p_,double(rng_()>>11)*0x1.0p-53));
+    *params_.data<SampleParams>()=draw;
+    sample_gate_->open();
+  } else {
+    sample_gate_->close();
+  }
+  ZERO_CHECK(tail_->run());
+  selected_=true;
+  return {};
+}
+
+Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
+  if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
+  // Validate the whole request first so a rejected call leaves the sequence intact.
+  if (tokens.empty() || tokens.size()>positions_-tokens_.size() ||
+      std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
+    return failure("Qwen4: tokens or positions out of range");
+  selected_=false;
+  for (size_t i=0;i<tokens.size();++i) {
+    const Status status=step(tokens[i],i+1==tokens.size());
+    if (!status) { failed_=true; return status; }
+  }
+  return {};
+}
+
+Result<int32_t> Qwen4Ze::selected() const {
+  if (!selected_) return failure("Qwen4: no selected token");
+  const int32_t token=sampled_?*token_.data<int32_t>():*state_.data<int32_t>();
+  if (token<0) return failure("Qwen4: invalid or empty logits",ErrorCode::validation);
+  return token;
+}
+}

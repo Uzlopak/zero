@@ -24,6 +24,7 @@ struct InferenceBenchOptions {
   bool json=false, help=false;
   bool ubatch_set=false;       // otherwise each architecture picks its own
   std::string backend="auto";  // auto, level-zero or vulkan
+  std::string engram;          // --ple, which Qwen4 needs
 };
 struct InferenceBenchTokens { uint32_t vocab; std::optional<uint32_t> bos; };
 struct InferenceBenchSample { double seconds, tokens_per_second; };

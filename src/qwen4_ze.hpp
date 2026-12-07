@@ -1,0 +1,85 @@
+#pragma once
+// The Qwen4 trunk on Level Zero, one token at a time, with an FP32 KV cache.
+// The CPU only reads the engram rows; sampling runs on the GPU.
+#include "qwen4_config.hpp"
+#include "qwen4_engram.hpp"
+#include "qwen4_ze_attn.hpp"
+#include "qwen4_ze_gdn.hpp"
+#include "qwen4_ze_head.hpp"
+#include "qwen4_ze_moe.hpp"
+#include "qwen4_ze_ple.hpp"
+#include "qwen4_ze_weights.hpp"
+
+#include <deque>
+#include <memory>
+#include <optional>
+#include <random>
+#include <vector>
+
+namespace zero {
+struct Qwen4ZeOptions {
+  uint32_t positions=0;   // 0: as many as sparse attention keeps (indexer_top_k)
+  uint32_t layers=0;      // load only the first layers, for checking; no head then
+  bool trace=false;       // one submission per layer, so residuals can be read
+};
+class Qwen4Ze {
+ public:
+  // The GGUF and the engram are borrowed and must outlive the model. Fails
+  // before loading if the weights would not fit in available memory.
+  [[nodiscard]] static Result<std::unique_ptr<Qwen4Ze>> create(const GgufFile&, const Qwen4Engram&,
+      const std::string& kernel_directory, const Qwen4ZeOptions& = {});
+  uint32_t positions() const { return positions_; }
+  std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
+  size_t position() const { return tokens_.size(); }
+  void reset();
+  [[nodiscard]] Status prefill(std::span<const uint32_t> tokens);
+  [[nodiscard]] Status forward(uint32_t token) { return prefill({&token,1}); }
+  [[nodiscard]] Result<int32_t> selected() const;
+  [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
+  // Copies of device memory, for checking: the last logits, and with `trace` the
+  // residual after `layer` of the last token. Valid until the next call.
+  [[nodiscard]] Result<std::span<const float>> logits();
+  [[nodiscard]] Result<std::span<const float>> residual(uint32_t layer) const;
+
+ private:
+  struct Layer;
+  Qwen4Ze(const GgufFile&, const Qwen4Engram&, Qwen4Config, const Qwen4ZeOptions&);
+  [[nodiscard]] Status initialize(const std::string& directory);
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
+  [[nodiscard]] Status record_head(ZeBatch&);
+  [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
+  [[nodiscard]] Status step(uint32_t token, bool last);
+  [[nodiscard]] Status read(const ZeBuffer& device, std::vector<float>& out);
+  [[nodiscard]] Status keep_residual(uint32_t layer);
+
+  const GgufFile& file_;
+  const Qwen4Engram& engram_;
+  Qwen4Config c_;
+  Qwen4ZeOptions options_;
+  uint32_t positions_=0, layers_=0;
+  std::unique_ptr<ZeContext> context_;
+  std::unique_ptr<Qwen4ZeWeights> weights_;
+  std::optional<Qwen4ZeHc> hc_;
+  std::optional<Qwen4ZeGdn> gdn_;
+  std::optional<Qwen4ZeAttn> attn_;
+  std::optional<Qwen4ZeMoe> moe_;
+  std::optional<Qwen4ZePle> ple_;
+  std::optional<Qwen4ZeHead> head_;
+  std::optional<Qwen4ZeKernel> sample_;
+  std::deque<ZeBatch> trunk_;
+  std::optional<ZeBatch> tail_;
+  std::optional<ZeGate> sample_gate_;
+  // Written or read by the host each token.
+  ZeBuffer ids_, step_, rows_, state_, params_, token_;
+  struct Shared;
+  std::shared_ptr<Shared> s_;                   // activation buffers every layer reuses
+  std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
+  std::vector<uint32_t> tokens_;
+  std::vector<float> logits_;
+  std::vector<std::vector<float>> residuals_;   // with trace
+  ZeBuffer staging_;
+  std::mt19937_64 rng_;
+  double temperature_=0, top_p_=1;
+  bool failed_=false, selected_=false, sampled_=false;
+};
+}

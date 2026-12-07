@@ -2,6 +2,7 @@
 // off). Tokens are selected, drafted and accepted on the GPU.
 #include "qwen35_cli.hpp"
 #include "chat_session.hpp"
+#include "loading_progress.hpp"
 #include "qwen35_cli_options.hpp"
 #include "qwen35_prompt.hpp"
 #include "qwen35_ze.hpp"
@@ -27,6 +28,7 @@ Status generate(const Qwen35CliOptions& options) {
     if (options.max_tokens>UINT32_MAX-1-ids.size()) return failure("token limit too large");
     context=uint32_t(ids.size())+options.max_tokens;
   }
+  LoadingBar loading(std::cerr,is_terminal(stderr));
   if (qwen35_use_level_zero(options.backend)) {
     ZERO_ASSIGN(model,Qwen35Ze::create(file,context,qwen35_ze_kernel_directory(),256,{options.gpu.draft,options.gpu.draft_min,options.gpu.draft_p_min},!options.gpu.int8));
     return converse(session,tokenizer,*model,message_prompt,context);

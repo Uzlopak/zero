@@ -1,5 +1,6 @@
 // Ownership, weights and execution of the Level Zero Qwen3.5 runner. Graph recording is in qwen35_ze_record.cpp.
 #include "qwen35_ze.hpp"
+#include "loading_progress.hpp"
 #include "qwen35_step.hpp"
 
 #include <algorithm>
@@ -25,7 +26,11 @@ Result<std::unique_ptr<Qwen35Ze>> Qwen35Ze::create(const GgufFile& file, uint32_
   if (!prefill_width || (prefill_width%16 && prefill_width!=1) || prefill_width>256)
     return failure("prefill width must be 1 or a multiple of 16 up to 256");
   auto runner=std::unique_ptr<Qwen35Ze>(new Qwen35Ze(file,std::move(config),max_positions,kernels,draft,exact_prompt));
+  uint64_t bytes=0;
+  for (const auto& t:file.tensors()) bytes+=t.byte_size;
+  LoadingProgress::begin(bytes);
   ZERO_CHECK(runner->initialize(prefill_width));
+  LoadingProgress::ready();
   return runner;
 }
 
@@ -102,6 +107,7 @@ Result<const ZeBuffer*> Qwen35Ze::floats(const std::string& name, size_t count) 
   ZERO_ASSIGN(t,tensor(name,GgufType::F32,count));
   ZERO_ASSIGN(buffer,state(name,count));
   ZERO_CHECK(ctx_->copy(buffer->mapped(),file_.data()+t->byte_offset,count*4));
+  LoadingProgress::advance(t->byte_size);
   return buffer;
 }
 
@@ -122,6 +128,7 @@ Result<Qwen35Ze::Matrix> Qwen35Ze::matrix(const std::string& name, uint32_t k, u
   }
   ZERO_CHECK(ctx_->copy(payload->mapped(),bytes.data(),bytes.size()));
   ZERO_CHECK(ctx_->copy(scales->mapped(),halves.data(),halves.size()*2));
+  LoadingProgress::advance(t->byte_size);
   const Matrix m{payload,scales,k,n};
   matrices_.emplace(name,m);
   return m;
