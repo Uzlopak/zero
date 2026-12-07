@@ -253,7 +253,8 @@ int main(int argc, char** argv) {
   }
   test_require(up_largest<=1e-5*up_magnitude,"batched hc_up differs by "+std::to_string(up_largest/up_magnitude));
 
-  // Batched BF16 projection: bit-identical to ple_bf16. Thirteen tokens and 72 rows.
+  // Batched BF16 projection against ple_bf16, which sums in another order (SIMD8): equal to rounding.
+  // Thirteen tokens and 72 rows.
   const auto bf1=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16"));
   const auto bf8=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_batch"));
   constexpr uint32_t pn=72, pk=512;
@@ -272,5 +273,10 @@ int main(int argc, char** argv) {
       {px,pw,all_bf,ZeArg::u32(m),ZeArg::u32(pk),ZeArg::u32(pn)}));
   test_ok(seventh.prepare());
   test_ok(seventh.run());
-  test_require(!std::memcmp(apart_bf.mapped(),all_bf.mapped(),apart_bf.size()),"batched ple_bf16 differs");
+  float bf_largest=0,bf_magnitude=0;
+  for (size_t i=0;i<size_t(m)*pn;++i) {
+    bf_largest=std::max(bf_largest,std::abs(apart_bf.data<float>()[i]-all_bf.data<float>()[i]));
+    bf_magnitude=std::max(bf_magnitude,std::abs(apart_bf.data<float>()[i]));
+  }
+  test_require(bf_largest<=1e-5f*bf_magnitude,"batched ple_bf16 differs by "+std::to_string(bf_largest/bf_magnitude));
 }

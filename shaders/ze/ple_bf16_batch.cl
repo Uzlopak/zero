@@ -1,5 +1,5 @@
-// ple_bf16 over a batch: y[token * n + row] = dot(w[row], x[token]) for BF16 w, summing in the same
-// order, so the results are bit-identical. One subgroup of 16 takes two rows and eight tokens, so a
+// ple_bf16 over a batch: y[token * n + row] = dot(w[row], x[token]) for BF16 w, summing in the order of
+// the former SIMD16 ple_bf16 (the SIMD8 one agrees to rounding). One subgroup of 16 takes two rows and eight tokens, so a
 // row is read once per eight tokens. Grid: (n / 16, m / 8). k is a multiple of 16.
 #pragma OPENCL EXTENSION cl_intel_subgroups_short : enable
 #define R 2
