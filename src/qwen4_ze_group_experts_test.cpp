@@ -1,20 +1,40 @@
-// The grouped IQ4_XS expert product on int8 activations against the CPU, using the activations
-// exactly as the GPU packed them, so only float accumulation order differs.
+// The matrix-engine products on FP16 activations (grouped experts, batched Q5_K) against the CPU, which rounds the activations
+// the same way, so only float accumulation order differs.
 #include "qwen4_ze_kernel.hpp"
 #include "qwen4_ze_test_support.hpp"
 #include "ze_batch.hpp"
 
 #include <algorithm>
-#include <bit>
 
+namespace {
+using namespace zero;
+float half_of(float v) { return float(_Float16(v)); }
+// y[id] = W[expert of id] a(id) for every routed slot id below `slots`.
+std::vector<float> reference(GgufType type, std::span<const uint8_t> weights, std::span<const uint32_t> routes,
+    std::span<const float> x, uint32_t slots, uint32_t used, uint32_t k, uint32_t n, bool per_token, size_t size) {
+  const size_t row_bytes=test_value(qwen4_row_bytes(type,k));
+  std::vector<float> row(k), want(size,0.f);
+  for (uint32_t id=0;id<slots;++id) {
+    const float* a=x.data()+size_t(per_token?id/used:id)*k;
+    const size_t expert=routes[(id/used)*2*used+id%used];
+    for (uint32_t r=0;r<n;++r) {
+      test_ok(qwen4_decode_row(type,weights.subspan((expert*n+r)*row_bytes,row_bytes),row));
+      double sum=0;
+      for (uint32_t i=0;i<k;++i) sum+=double(half_of(a[i]))*row[i];
+      want[size_t(id)*n+r]=float(sum);
+    }
+  }
+  return want;
+}
+}
 int main(int argc, char** argv) {
-  using namespace zero;
   test_require(argc==2,"usage: qwen4_ze_group_experts_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
-  const auto pack=test_value(Qwen4ZeKernel::load(*context,argv[1],"q8_pack"));
+  const auto pack=test_value(Qwen4ZeKernel::load(*context,argv[1],"f16_pack"));
   const auto group=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_group"));
-  const auto product=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_iq4xs_xmx"));
-  constexpr uint32_t experts=16, used=4, capacity=24, tokens=21, k=512, n=256, blocks=k/32;
+  const auto product=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_iq4xs_f16"));
+  const auto down=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_q4k_f16"));
+  constexpr uint32_t experts=16, used=4, capacity=24, tokens=21, k=512, n=256, slots=capacity*used;
   std::mt19937 rng(31);
   std::vector<uint32_t> routes(size_t(capacity)*2*used,0);
   for (uint32_t t=0;t<capacity;++t) {
@@ -29,78 +49,88 @@ int main(int argc, char** argv) {
   const auto xb=qwen4_test_upload(*context,x);
   const auto wb=qwen4_test_upload(*context,weights);
   const auto rb=qwen4_test_upload(*context,routes);
-  const auto step=qwen4_test_upload(*context,std::vector<uint32_t>{0,tokens,0,0});
-  auto packed=test_value(ZeBuffer::create(*context,size_t(capacity)*(blocks+k/4)*4));
+  auto packed=test_value(ZeBuffer::create(*context,size_t(capacity)*k*2));
   auto counts=test_value(ZeBuffer::create(*context,experts*4));
   auto order=test_value(ZeBuffer::create(*context,size_t(experts)*capacity*4));
-  auto y=test_value(ZeBuffer::create(*context,size_t(capacity)*used*n*4));
+  auto y=test_value(ZeBuffer::create(*context,size_t(slots)*n*4));
   std::memset(y.mapped(),0,y.size());
   auto batch=test_value(ZeBatch::create(*context,3));
-  test_ok(batch.add("q8_pack",pack.kernel,{(capacity*blocks+127)/128,1,1},{128,1,1},
-      {xb,xb,packed,step,ZeArg::u32(capacity),ZeArg::u32(k),ZeArg::u32(1)}));
+  test_ok(batch.add("f16_pack",pack.kernel,{capacity*k/2/16,1,1},{16,1,1},{xb,xb,packed,ZeArg::u32(0)}));
   test_ok(batch.add("moe_group",group.kernel,{experts/16,1,1},{16,1,1},
       {rb,counts,order,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
-  test_ok(batch.add("moe_iq4xs_xmx",product.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
-      {packed,wb,counts,order,y,ZeArg::u32(capacity),ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(used),
-       ZeArg::u32(capacity)}));
+  test_ok(batch.add("moe_iq4xs_f16",product.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
+      {packed,wb,counts,order,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(used),ZeArg::u32(capacity)}));
   test_ok(batch.prepare());
   test_ok(batch.run());
-
-  const uint32_t* words=packed.data<uint32_t>();
-  const size_t row_bytes=test_value(qwen4_row_bytes(GgufType::IQ4_XS,k));
-  std::vector<float> row(k), want(size_t(capacity)*used*n,0.f);
-  for (uint32_t t=0;t<tokens;++t) {
-    std::vector<double> a(k);
-    for (uint32_t i=0;i<k;++i) {
-      const auto byte=int8_t(words[capacity*blocks+t*(k/4)+i/4]>>(8*(i%4)));
-      a[i]=double(std::bit_cast<float>(words[(i/32)*capacity+t]))*byte;
-    }
-    for (uint32_t s=0;s<used;++s) {
-      const size_t expert=routes[t*2*used+s];
-      for (uint32_t r=0;r<n;++r) {
-        test_ok(qwen4_decode_row(GgufType::IQ4_XS,std::span(weights).subspan((expert*n+r)*row_bytes,row_bytes),row));
-        double sum=0;
-        for (uint32_t i=0;i<k;++i) sum+=a[i]*row[i];
-        want[(size_t(t)*used+s)*n+r]=float(sum);
-      }
-    }
-  }
   // Rows of tokens past the batch stay untouched.
-  qwen4_test_close("grouped IQ4_XS experts",{y.data<float>(),want.size()},want);
+  const size_t size=size_t(slots)*n;
+  qwen4_test_close("grouped IQ4_XS experts",{y.data<float>(),size},
+      reference(GgufType::IQ4_XS,weights,routes,x,tokens*used,used,k,n,true,size));
 
-  // Q4_K down: the input has one row per routed slot (token * used + slot).
-  constexpr uint32_t slots=capacity*used;
-  const auto down=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_q4k_xmx"));
+  // Q4_K down: the input is SiLU(gate) * up, one row per routed slot.
   const auto dw=qwen4_test_blocks(rng,size_t(experts)*n*(k/256),144,{0,2},0.002f);
-  const auto dx=qwen4_test_noise(rng,size_t(slots)*k,1.f);
-  const auto dxb=qwen4_test_upload(*context,dx);
+  const auto gate=qwen4_test_noise(rng,size_t(slots)*k,2.f), up=qwen4_test_noise(rng,size_t(slots)*k,1.f);
+  std::vector<float> act(gate.size());
+  for (size_t i=0;i<act.size();++i) act[i]=gate[i]/(1.f+std::exp(-gate[i]))*up[i];
+  const auto gb=qwen4_test_upload(*context,gate), ub=qwen4_test_upload(*context,up);
   const auto dwb=qwen4_test_upload(*context,dw);
-  const auto dstep=qwen4_test_upload(*context,std::vector<uint32_t>{0,slots,0,0});
-  auto dpacked=test_value(ZeBuffer::create(*context,size_t(slots)*(blocks+k/4)*4));
+  auto dpacked=test_value(ZeBuffer::create(*context,size_t(slots)*k*2));
   std::memset(y.mapped(),0,y.size());
   auto second=test_value(ZeBatch::create(*context,2));
-  test_ok(second.add("q8_pack",pack.kernel,{(slots*blocks+127)/128,1,1},{128,1,1},
-      {dxb,dxb,dpacked,dstep,ZeArg::u32(slots),ZeArg::u32(k),ZeArg::u32(1)}));
-  test_ok(second.add("moe_q4k_xmx",down.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
-      {dpacked,dwb,counts,order,y,ZeArg::u32(slots),ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
+  test_ok(second.add("f16_pack",pack.kernel,{slots*k/2/16,1,1},{16,1,1},{gb,ub,dpacked,ZeArg::u32(1)}));
+  test_ok(second.add("moe_q4k_f16",down.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
+      {dpacked,dwb,counts,order,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
   test_ok(second.prepare());
   test_ok(second.run());
-  words=dpacked.data<uint32_t>();
-  const size_t down_bytes=test_value(qwen4_row_bytes(GgufType::Q4_K,k));
-  std::ranges::fill(want,0.f);
-  for (uint32_t id=0;id<tokens*used;++id) {
-    std::vector<double> a(k);
-    for (uint32_t i=0;i<k;++i) {
-      const auto byte=int8_t(words[slots*blocks+id*(k/4)+i/4]>>(8*(i%4)));
-      a[i]=double(std::bit_cast<float>(words[(i/32)*slots+id]))*byte;
-    }
-    const size_t expert=routes[(id/used)*2*used+id%used];
-    for (uint32_t r=0;r<n;++r) {
-      test_ok(qwen4_decode_row(GgufType::Q4_K,std::span(dw).subspan((expert*n+r)*down_bytes,down_bytes),row));
+  qwen4_test_close("grouped Q4_K experts",{y.data<float>(),size},
+      reference(GgufType::Q4_K,dw,routes,act,tokens*used,used,k,n,false,size));
+
+  // Batched Q5_K projection: every token's row of x against the whole matrix. Five tokens, so one
+  // token tile is partly filled; 136 rows, so the last group of rows is too.
+  const auto dense=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q5k_f16"));
+  constexpr uint32_t m=13, qn=136, qk=512;
+  const auto qw=qwen4_test_blocks(rng,size_t(qn)*(qk/256),176,{0,2},0.002f);
+  const auto qx=qwen4_test_noise(rng,size_t(m)*qk,1.f);
+  const auto qxb=qwen4_test_upload(*context,qx), qwb=qwen4_test_upload(*context,qw);
+  auto qpacked=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));
+  auto qy=test_value(ZeBuffer::create(*context,size_t(m+1)*qn*4));
+  std::memset(qy.mapped(),0,qy.size());
+  auto third=test_value(ZeBatch::create(*context,2));
+  test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
+  test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+127)/128,1},{64,1,1},
+      {qpacked,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
+  test_ok(third.prepare());
+  test_ok(third.run());
+  const size_t qrow=test_value(qwen4_row_bytes(GgufType::Q5_K,qk));
+  std::vector<float> row(qk), want(size_t(m+1)*qn,0.f);
+  for (uint32_t r=0;r<qn;++r) {
+    test_ok(qwen4_decode_row(GgufType::Q5_K,std::span<const uint8_t>(qw).subspan(r*qrow,qrow),row));
+    for (uint32_t t=0;t<m;++t) {
       double sum=0;
-      for (uint32_t i=0;i<k;++i) sum+=a[i]*row[i];
-      want[size_t(id)*n+r]=float(sum);
+      for (uint32_t i=0;i<qk;++i) sum+=double(half_of(qx[size_t(t)*qk+i]))*row[i];
+      want[size_t(t)*qn+r]=float(sum);
     }
   }
-  qwen4_test_close("grouped Q4_K experts",{y.data<float>(),want.size()},want);
+  qwen4_test_close("batched Q5_K projection",{qy.data<float>(),want.size()},want);
+
+  // Batched router: bit-identical to the one-token kernel, row by row. Thirteen tokens and 40 rows,
+  // so both the token tile and the row group are partly filled.
+  const auto single=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_router_block"));
+  const auto batched=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_router_batch"));
+  constexpr uint32_t rn=40, rk=2048, stride=48;
+  const auto rw=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(rn)*rk,0.05f));
+  const auto rx=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(m)*rk,1.f));
+  auto one=test_value(ZeBuffer::create(*context,size_t(m)*stride*4));
+  auto all=test_value(ZeBuffer::create(*context,size_t(m)*stride*4));
+  std::memset(one.mapped(),0,one.size());
+  std::memset(all.mapped(),0,all.size());
+  auto fourth=test_value(ZeBatch::create(*context,m+1));
+  for (uint32_t t=0;t<m;++t)
+    test_ok(fourth.add("moe_router_block",single.kernel,{(rn+15)/16,1,1},{128,1,1},
+        {ZeArg(rx,size_t(t)*rk*4),rw,ZeArg(one,size_t(t)*stride*4),ZeArg::u32(rk),ZeArg::u32(rn)}));
+  test_ok(fourth.add("moe_router_batch",batched.kernel,{(rn+15)/16,(m+7)/8,1},{128,1,1},
+      {rx,rw,all,ZeArg::u32(m),ZeArg::u32(rk),ZeArg::u32(rn),ZeArg::u32(stride)}));
+  test_ok(fourth.prepare());
+  test_ok(fourth.run());
+  test_require(!std::memcmp(one.mapped(),all.mapped(),one.size()),"batched router differs from the one-token router");
 }

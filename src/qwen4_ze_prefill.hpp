@@ -1,6 +1,6 @@
 #pragma once
 // A chunk of prompt tokens through the whole trunk at once. Following Strata, the Q8_0
-// projections and the experts run on the matrix engine with int8 activations, and the experts are
+// projections run on the matrix engine with int8 activations and the experts with FP16, the experts
 // grouped over the chunk; results differ slightly from the one-token path. No head: the last
 // tokens of a prompt run one at a time.
 #include "qwen4_config.hpp"
@@ -36,7 +36,7 @@ class Qwen4ZePrefill {
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   std::deque<ZeBatch> batches_;
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
-  // then one with the routed slots as its token count.
+  // (the last entry is unused).
   ZeBuffer ids_, step_, rows_;
   size_t row_bytes_=0;
 };

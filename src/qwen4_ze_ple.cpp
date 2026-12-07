@@ -28,8 +28,8 @@ Status Qwen4ZePle::record(ZeBatch& batch, const Qwen4ZePleShape& s, const ZeBuff
     return add(norm,s.streams,{in,weight,out,u(s.hidden),ZeArg::f32(s.epsilon)});
   };
   ZERO_CHECK(add(decode,s.hidden/128,{rows,t.embedding,u(s.hidden)}));
-  ZERO_CHECK(add(bf16,(wide+7)/8,{t.embedding,w.key,t.key,u(s.hidden),u(wide)}));
-  ZERO_CHECK(add(bf16,(s.hidden+7)/8,{t.embedding,w.value,t.value,u(s.hidden),u(s.hidden)}));
+  ZERO_CHECK(add(bf16,(wide+31)/32,{t.embedding,w.key,t.key,u(s.hidden),u(wide)}));
+  ZERO_CHECK(add(bf16,(s.hidden+31)/32,{t.embedding,w.value,t.value,u(s.hidden),u(s.hidden)}));
   ZERO_CHECK(normed(t.key,w.norm_key,t.key_normed));
   ZERO_CHECK(normed(residual,w.norm_query,t.query));
   ZERO_CHECK(add(gate,s.streams,{t.key_normed,t.query,t.value,t.gated,u(s.hidden)}));

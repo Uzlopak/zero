@@ -2,9 +2,10 @@
 // One subgroup of 16 takes two rows and shares each block of x between them. k is a multiple of 16.
 #define R 2
 __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
-kernel void moe_router_block(global const float* x, global const float* w, global float* y, uint k, uint n) {
+kernel void moe_router_block(global const float* restrict x, global const float* restrict w, global float* restrict y, uint k, uint n) {
   const uint first = (get_group_id(0) * 8 + get_sub_group_id()) * R, lane = get_sub_group_local_id();
   if (first >= n) return;
+  global const uint* values = (global const uint*)x;
   global const uint* rows[R];
   float sum[R];
   #pragma unroll
@@ -14,9 +15,13 @@ kernel void moe_router_block(global const float* x, global const float* w, globa
   }
   #pragma nounroll
   for (uint i = 0; i < k; i += 16) {
-    const float a = as_float(intel_sub_group_block_read((global const uint*)x + i));
+    const float a = as_float(intel_sub_group_block_read(values));
     #pragma unroll
-    for (uint r = 0; r < R; ++r) sum[r] = fma(as_float(intel_sub_group_block_read(rows[r] + i)), a, sum[r]);
+    for (uint r = 0; r < R; ++r) {
+      sum[r] = fma(as_float(intel_sub_group_block_read(rows[r])), a, sum[r]);
+      rows[r] += 16;
+    }
+    values += 16;
   }
   #pragma unroll
   for (uint r = 0; r < R; ++r) {

@@ -25,6 +25,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
                       uint32_t k, uint32_t flags) {
     return add("q8_pack",{(rows*(k/32)+127)/128,1,1},128,{in,up,out,step,u(rows),u(k),u(flags)});
   };
+  // FP16 activations for the matrix engine: x (flags 1: SiLU(x) * gating), `pairs` pairs of values.
+  const auto halves=[&](const ZeArg& in, const ZeArg& gating, const ZeBuffer& out, uint32_t pairs, uint32_t flags) {
+    return add("f16_pack",{pairs/16,1,1},16,{in,gating,out,u(flags)});
+  };
   // y = W x over the chunk, x already packed in the tiled int8 order.
   const auto xmx=[&](const ZeBuffer& x8, const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
                      uint32_t n)->Status {
@@ -46,8 +50,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
         return add("hc_norm",{streams,1,1},128,{in,weight,out,u(hidden),f(c_.epsilon)});
       };
       ZERO_CHECK(add("ple_decode",{hidden/128,1,1},128,{ZeArg(rows_,t*row_bytes_),row("embedding",t,hidden),u(hidden)}));
-      ZERO_CHECK(add("ple_bf16",{(wide+7)/8,1,1},128,{row("embedding",t,hidden),*key,row("key",t,wide),u(hidden),u(wide)}));
-      ZERO_CHECK(add("ple_bf16",{(hidden+7)/8,1,1},128,
+      ZERO_CHECK(add("ple_bf16",{(wide+31)/32,1,1},128,{row("embedding",t,hidden),*key,row("key",t,wide),u(hidden),u(wide)}));
+      ZERO_CHECK(add("ple_bf16",{(hidden+31)/32,1,1},128,
           {row("embedding",t,hidden),*value,row("value",t,hidden),u(hidden),u(hidden)}));
       ZERO_CHECK(normed(row("key",t,wide),*nk,row("key_normed",t,wide)));
       ZERO_CHECK(normed(row("residual",t,wide),*nq,row("query",t,wide)));
@@ -104,6 +108,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     // One matrix holds the projection and the gate; the kernels after it want them apart.
     ZERO_ASSIGN(block_bytes,qwen4_ze_block_bytes(GgufType::Q5_K));
     const size_t gate_rows=size_t(channels)*(hidden/256)*block_bytes;
+    // Exact: the recurrent state amplifies FP16 rounding of these activations (dense_q5k_f16).
     ZERO_CHECK(each([&](uint32_t t, bool)->Status {
       ZERO_CHECK(qwen4_ze_dense(batch,kernels_.at("dense_q5k").kernel,row("mixed",t,hidden),*qkv,
           row("qkv",t,channels),hidden,channels));
@@ -161,25 +166,24 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
     ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
-    ZERO_CHECK(each([&](uint32_t t, bool)->Status {
-      ZERO_CHECK(add("moe_router_block",{(n+15)/16,1,1},128,
-          {row("mixed",t,hidden),*router,row("logits",t,n),u(hidden),u(n)},false));
-      return add("moe_router_block",{1,1,1},128,
-          {row("mixed",t,hidden),*shared_row,row("gate_sum",t,16),u(hidden),u(1)});
-    }));
+    ZERO_CHECK(add("moe_router_batch",{(n+15)/16,m/8,1},128,
+        {buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(n),u(n)}));
+    // One row; each token's value 16 floats apart, as moe_sum reads it.
+    ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
+        {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)}));
     ZERO_CHECK(each([&](uint32_t t, bool last) {
       return add("moe_top",{1,1,1},16,{row("logits",t,n),row("routes",t,2*used),u(n),u(used)},last);
     }));
     ZERO_CHECK(add("moe_group",{n/16,1,1},16,{buffer("routes"),buffer("counts"),buffer("order"),u(m),u(used),u(m)}));
-    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),buffer("x8"),chunk,m,hidden,1));
+    ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),m*hidden/2,0));
     const std::array<uint32_t,3> tiles{m/8,(w+127)/128,n};
-    ZERO_CHECK(add("moe_iq4xs_xmx",tiles,64,{buffer("x8"),*gate,buffer("counts"),buffer("order"),buffer("e_gate"),
-        u(m),u(hidden),u(w),u(used),u(m)}));
-    ZERO_CHECK(add("moe_iq4xs_xmx",tiles,64,{buffer("x8"),*up,buffer("counts"),buffer("order"),buffer("e_up"),
-        u(m),u(hidden),u(w),u(used),u(m)}));
-    ZERO_CHECK(pack(buffer("e_gate"),buffer("e_up"),buffer("slot8"),ZeArg(step_,(m+1)*16),m*used,w,3));
-    ZERO_CHECK(add("moe_q4k_xmx",{m/8,(hidden+127)/128,n},64,{buffer("slot8"),*down,buffer("counts"),buffer("order"),
-        buffer("outputs"),u(m*used),u(w),u(hidden),u(m)}));
+    ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16"),*gate,buffer("counts"),buffer("order"),buffer("e_gate"),
+        u(hidden),u(w),u(used),u(m)}));
+    ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16"),*up,buffer("counts"),buffer("order"),buffer("e_up"),
+        u(hidden),u(w),u(used),u(m)}));
+    ZERO_CHECK(halves(buffer("e_gate"),buffer("e_up"),buffer("slot16"),m*used*w/2,1));  // SiLU(gate) * up
+    ZERO_CHECK(add("moe_q4k_f16",{m/8,(hidden+127)/128,n},64,{buffer("slot16"),*down,buffer("counts"),buffer("order"),
+        buffer("outputs"),u(w),u(hidden),u(m)}));
     ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),buffer("x8"),chunk,m,hidden,5));
     ZERO_CHECK(xmx(buffer("x8"),*sg.words,*sg.scales,buffer("s_gate"),hidden,shared));
     ZERO_CHECK(xmx(buffer("x8"),*su.words,*su.scales,buffer("s_up"),hidden,shared));

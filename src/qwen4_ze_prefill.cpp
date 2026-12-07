@@ -9,8 +9,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes) {
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config));
   for (const char* name:{"embed_q5k","hc_norm","dense_exact8","hc_silu","hc_up_q6k","hc_mix","hc_combine","dense_q5k",
-       "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_block",
-       "moe_top","moe_group","moe_iq4xs_xmx","moe_q4k_xmx","moe_sum","ple_decode","ple_bf16","ple_gate","ple_conv"}) {
+       "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
+       "moe_top","moe_group","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16","ple_gate","ple_conv"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(kernel));
   }
@@ -40,7 +40,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"query",m*wide},{"ple_gated",m*wide},{"ple_normed",m*wide},
       // int8 activations: of the layer input (shared by its projections), and of one other matrix input.
       {"x8",packed(m,hidden)},{"wide8",packed(m,std::max<size_t>(config.inner,d*config.heads))},
-      {"slot8",packed(m*config.experts_used,config.expert_width)}};
+      // FP16 activations for the experts: of the layer input, and of every routed slot.
+      {"x16",m*hidden/2},{"slot16",acts/2}};
   for (const auto& [name,count]:sizes) {
     ZERO_ASSIGN(buffer,weights.zeros(count*4));
     p->buffers_[name]=buffer;

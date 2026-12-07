@@ -4,6 +4,7 @@
 // A block holds 256 weights. Each lane block-reads two of its 32 weight words
 // (words lane and lane + 16, four bytes each) and loads the matching activations.
 // weights: n rows of k/256 blocks. See src/qwen4_ze_dense.hpp.
+#pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #define KERNEL(name) __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1))) \
 kernel void name(global const float* x, global const uchar* weights, global float* y, uint k, uint n)
 #define PROLOGUE(bytes) \
@@ -24,11 +25,13 @@ KERNEL(dense_q5k) {
     const float d = HALF(block), dmin = HALF(block + 2);
     const uint3 packed = vload3(0, (global const uint*)(block + 4));
     const uint2 words = intel_sub_group_block_read2((global const uint*)(block + 48));
+    // Lanes 0-7 hold the 32 bytes of fifth bits.
+    const uint fifths = intel_sub_group_block_read((global const uint*)(block + 16));
+    const uint fifth = intel_sub_group_shuffle(fifths, lane & 7);
     #pragma unroll
     for (uint half_ = 0; half_ < 2; ++half_) {
       const uint w = lane + 16 * half_, bits = half_ ? words.y : words.x;
       const uint g = w / 8, at = 4 * (w % 8);
-    const uint fifth = *(global const uint*)(block + 16 + 4 * (w % 8));
       const uint4 bytes = (uint4)(bits, bits >> 8, bits >> 16, bits >> 24);
       #pragma unroll
       for (uint odd = 0; odd < 2; ++odd) {

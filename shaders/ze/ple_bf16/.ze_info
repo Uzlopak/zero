@@ -22,14 +22,14 @@ kernels:
         arg_index:       0
         addrmode:        stateless
         addrspace:       global
-        access_type:     readonly
+        access_type:     readwrite
       - arg_type:        arg_bypointer
         offset:          8
         size:            8
         arg_index:       1
         addrmode:        stateless
         addrspace:       global
-        access_type:     readonly
+        access_type:     readwrite
       - arg_type:        arg_bypointer
         offset:          16
         size:            8
@@ -53,19 +53,19 @@ kernels_misc_info:
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float*;8'
-        type_qualifiers: const
+        type_qualifiers: restrict const
       - index:           1
         name:            w
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'ushort*;8'
-        type_qualifiers: const
+        type_qualifiers: restrict const
       - index:           2
         name:            y
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float*;8'
-        type_qualifiers: NONE
+        type_qualifiers: restrict
       - index:           3
         name:            k
         address_qualifier: __private

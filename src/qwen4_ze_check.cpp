@@ -2,14 +2,17 @@
 // token and layer by layer. With --layers only the first layers are loaded.
 // With --profile the reference is not run: the GPU time per dispatch name is
 // printed, averaged over the tokens after the first.
-// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] TOKEN...
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] (TOKEN... | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
+#include "tokenizer.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <fstream>
+#include <iterator>
 #include <iomanip>
 #include <iostream>
 
@@ -50,7 +53,8 @@ namespace {
   return {};
 }
 // Logits after the prompt, batched against one token at a time: how far the approximation drifts.
-[[nodiscard]] Status drift(Qwen4Ze& gpu, std::span<const uint32_t> tokens) {
+struct Drift { double kl=0; bool same_top=false; };
+[[nodiscard]] Result<Drift> drift(Qwen4Ze& gpu, std::span<const uint32_t> tokens) {
   const auto run=[&](bool batched, std::vector<float>& out)->Status {
     gpu.reset();
     gpu.set_batched(batched);
@@ -77,12 +81,35 @@ namespace {
   ZERO_ASSIGN(error,difference(batched,exact));
   std::cout<<tokens.size()<<" tokens: KL "<<kl<<" nats, largest relative logit difference "<<error
            <<"; top token exact "<<best(exact)<<", batched "<<best(batched)<<'\n';
+  return Drift{kl,best(exact)==best(batched)};
+}
+// The drift after prefixes of a text, each one token past a whole number of chunks.
+[[nodiscard]] Status survey(Qwen4Ze& gpu, const GgufFile& file, const char* path) {
+  std::ifstream in(path,std::ios::binary);
+  const std::string text{std::istreambuf_iterator<char>(in),{}};
+  if (!in || text.empty()) return failure(std::string("cannot read ")+path);
+  ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
+  ZERO_ASSIGN(encoded,tokenizer.encode(text));
+  const std::vector<uint32_t> ids(encoded.begin(),encoded.end());
+  double total=0, worst=0;
+  int cuts=0, same=0;
+  for (const size_t length:{33,65,97,129,193,257,321,385}) {
+    if (length>ids.size() || length>gpu.positions()) break;
+    ZERO_ASSIGN(one,drift(gpu,std::span(ids).first(length)));
+    total+=one.kl;
+    worst=std::max(worst,one.kl);
+    same+=one.same_top;
+    ++cuts;
+  }
+  if (!cuts) return failure("the text is shorter than 33 tokens");
+  std::cout<<path<<": mean KL "<<total/cuts<<", worst "<<worst<<", same top token "<<same<<" of "<<cuts<<'\n';
   return {};
 }
 [[nodiscard]] Status check(int argc, char** argv) {
   Qwen4ZeOptions options;
   options.trace=true;
   bool profile=false, batched=false;
+  std::vector<const char*> texts;
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) {
     if (std::string_view(argv[i])=="--layers" && i+1<argc) {
@@ -92,17 +119,22 @@ namespace {
     }
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
+    if (std::string_view(argv[i])=="--text" && i+1<argc) { texts.push_back(argv[++i]); options.trace=false; continue; }
     ZERO_ASSIGN(token,number(argv[i]));
     tokens.push_back(token);
   }
-  if (tokens.empty()) return failure("no tokens");
+  if (tokens.empty() && texts.empty()) return failure("no tokens");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   // Load the GPU first: its memory check should see the reference's pages as free.
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
   if (profile) return report(*gpu,tokens);
-  if (batched) return drift(*gpu,tokens);
+  if (!texts.empty()) {
+    for (const char* path:texts) ZERO_CHECK(survey(*gpu,file,path));
+    return {};
+  }
+  if (batched) { ZERO_CHECK(drift(*gpu,tokens)); return {}; }
   ZERO_ASSIGN(reference,Qwen4Reference::create(file,engram));
   const uint32_t layers=options.layers?options.layers:config.layers;
   const bool head=layers==config.layers;
