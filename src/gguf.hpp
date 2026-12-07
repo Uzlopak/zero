@@ -46,6 +46,9 @@ class GgufFile {
   size_t mapped_size() const { return size_; }
   size_t mapped_length() const;
   [[nodiscard]] Status read_into(uint64_t offset,std::span<uint8_t>) const;
+  // Asks the kernel to start reading these bytes into the page cache (posix_fadvise WILLNEED): issuing it
+  // for several scattered ranges before reading them lets the disk serve them together.
+  [[nodiscard]] Status prefetch(uint64_t offset,size_t bytes) const;
   [[nodiscard]] Status discard_source_pages(std::span<const uint8_t>, uint64_t reclaim_below=6ull<<30) const;
   const uint8_t* data() const { return static_cast<const uint8_t*>(mapping_); }
   const std::unordered_map<std::string, GgufMetadata>& metadata() const { return metadata_; }
