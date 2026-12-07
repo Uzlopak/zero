@@ -53,7 +53,7 @@ Result<const char*> qwen4_ze_kernel(GgufType type) {
 Status qwen4_ze_dense(ZeBatch& batch, const ZeKernel& kernel, const ZeArg& x, const ZeArg& weights, const ZeArg& y,
                       uint32_t k, uint32_t n) {
   if (!k || k%256 || !n) return failure("Qwen4: matrix width must be a multiple of 256");
-  // One subgroup of 16 per row (dense_q6k: per two rows), eight subgroups per workgroup.
+  // One subgroup per row: eight of 16 per workgroup, dense_q6k sixteen of 8.
   const uint32_t rows=kernel.info().name=="dense_q6k"?16:8;
   return batch.add(kernel.info().name,kernel,{(n+rows-1)/rows,1,1},{128,1,1},{x,weights,y,ZeArg::u32(k),ZeArg::u32(n)});
 }
