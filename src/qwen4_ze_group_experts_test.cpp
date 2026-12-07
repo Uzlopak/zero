@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
   test_ok(batch.add("f16_pack",pack.kernel,{capacity*k/2/16,1,1},{16,1,1},{xb,xb,packed,packed,ZeArg::u32(0)}));
   test_ok(batch.add("moe_group",group.kernel,{experts/16,1,1},{16,1,1},
       {rb,counts,order,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
-  test_ok(batch.add("moe_iq4xs_f16",product.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
+  test_ok(batch.add("moe_iq4xs_f16",product.kernel,{(capacity+15)/16,(n+127)/128,experts},{64,1,1},
       {packed,wb,counts,order,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(used),ZeArg::u32(capacity)}));
   test_ok(batch.prepare());
   test_ok(batch.run());
@@ -159,7 +159,7 @@ int main(int argc, char** argv) {
   std::memset(ey.mapped(),0,ey.size());
   auto q8_batch=test_value(ZeBatch::create(*context,3));
   test_ok(q8_batch.add("f16_pack",pack.kernel,{m*ek/2/16,1,1},{16,1,1},{exb,exb,ehigh,elow,ZeArg::u32(2)}));
-  test_ok(q8_batch.add("dense_q8_f16",q8.kernel,{(m+7)/8,(en+15)/16,1},{64,1,1},
+  test_ok(q8_batch.add("dense_q8_f16",q8.kernel,{(en+15)/16,(m+7)/8,1},{64,1,1},
       {ehigh,elow,ewords,escales,ey,ZeArg::u32(m),ZeArg::u32(ek),ZeArg::u32(en),ZeArg::u32(erank),ZeArg::f32(0.25f)}));
   test_ok(q8_batch.prepare());
   test_ok(q8_batch.run());

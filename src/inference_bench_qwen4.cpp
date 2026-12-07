@@ -12,7 +12,8 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   // The chunk sizes are fixed (qwen4_ze_prefill.hpp); -ub only names the widest one.
   const uint32_t widest=Qwen4ZePrefill::widths.front();
   if (!o.ubatch_set) o.ubatch=widest;
-  if (o.ubatch!=widest) return failure("Qwen4 has fixed prompt chunks of up to 128 tokens",ErrorCode::unsupported);
+  if (o.ubatch!=widest)
+    return failure("Qwen4 has fixed prompt chunks of up to "+std::to_string(widest)+" tokens",ErrorCode::unsupported);
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(capacity,inference_bench_capacity(o,std::min(config.context,config.indexer_top_k)));
   ZERO_ASSIGN(policy,inference_bench_tokens(file,config.vocab));

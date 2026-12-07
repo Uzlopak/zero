@@ -2,7 +2,7 @@
 // each activation as an FP16 value (words) plus its FP16 rounding error (low), then y[token * n + row] = v * scale,
 // through SiLU for rows below rank. Workgroup of eight subgroups of 8: eight tokens x 16 rows (two row tiles,
 // lane = row); subgroup s takes the 32-value sub-blocks s, s + 8, ... and the eight partials are added in SLM in
-// subgroup order. Baseline ../dense_q8_f16.cl.
+// subgroup order. Grid x = row group of 16, y = token tile of 8. Baseline ../dense_q8_f16.cl.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -29,10 +29,10 @@ L0:
         sync.nop                             null                             {Compacted,$2.dst}
 (W)     shr (1|M0)               r83.1<1>:ud   r5.3<0;1,0>:ud    5:w               {A@1}
 (W)     mov (1|M0)               r84.5<1>:d    r82.8<0;1,0>:ub                  {I@3}
-(W)     shl (1|M0)               r83.0<1>:d    r82.1<0;1,0>:d    3:w               {Compacted}
+(W)     shl (1|M0)               r83.0<1>:d    r82.6<0;1,0>:d    3:w               {Compacted}
 (W)     cmp (8|M0)    (gt)f1.1   null<1>:ud    r83.1<0;1,0>:ud   r84.5<0;1,0>:ud  {I@2}
 (W)     mov (8|M0)               r118.0<1>:w   0x76543210:v                              
-(W)     shl (1|M0)               r84.4<1>:d    r82.6<0;1,0>:d    4:w              
+(W)     shl (1|M0)               r84.4<1>:d    r82.1<0;1,0>:d    4:w              
 (W)     add (1|M0)               r84.6<1>:d    r5.2<0;1,0>:d     -r83.0<0;1,0>:d  {I@4}
 // A subgroup whose first sub-block is past k / 32 skips the loop; its partial sums stay zero.
 (f1.1)  goto (8|M0)                          L632                  L632                
@@ -922,8 +922,8 @@ L10688:
 // End of thread.
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L10712:
-(W)     mov (16|M0)              null<1>:ud    0x68EE64D8:ud                             
-(W)     mov (16|M0)              null<1>:ud    0x2C72397:ud                             
+(W)     mov (16|M0)              null<1>:ud    0xF7A4CFC3:ud                             
+(W)     mov (16|M0)              null<1>:ud    0x5BFED915:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x0:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x1:ud                             
         illegal                

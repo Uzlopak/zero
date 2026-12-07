@@ -6,7 +6,8 @@
 // A workgroup of eight subgroups of 8 takes eight tokens and 16 rows (two column tiles, lane = row);
 // subgroup s takes the 32-value sub-blocks s, s + 8, ... of k, and the eight partial sums are added in
 // SLM in subgroup order. Rows past n repeat the last row and are not stored, so n needs no padding.
-// Grid: ((m + 7) / 8, (n + 15) / 16).
+// Grid: ((n + 15) / 16, (m + 7) / 8): row groups first, so the groups in flight share a token tile's
+// activations (which outgrow the cache in long chunks) rather than the smaller matrix.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #define CT 2
@@ -16,8 +17,8 @@ kernel void dense_q8_f16(global const uint* restrict words, global const uint* r
                          global const half* restrict scales, global float* restrict y, uint m, uint k, uint n, uint rank,
                          float scale) {
   local float partial[PARTS][CT][64];
-  const uint token = get_group_id(0) * 8, lane = get_sub_group_local_id(), part = get_sub_group_id();
-  const uint first = get_group_id(1) * (8 * CT);
+  const uint token = get_group_id(1) * 8, lane = get_sub_group_local_id(), part = get_sub_group_id();
+  const uint first = get_group_id(0) * (8 * CT);
   const uint live = min(m - token, 8u), last = token + live - 1, row_words = k / 2, subs = k / 32;
   float8 sums[CT];
   uint rows[CT];

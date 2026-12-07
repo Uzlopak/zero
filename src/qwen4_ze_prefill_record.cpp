@@ -74,7 +74,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     // The matrix engine with each activation as FP16 value plus FP16 rounding error: close to FP32. Its
     // store scales by 1/streams and puts the first `rank` rows through SiLU (hc_silu in the one-token graph).
     ZERO_CHECK(halves(buffer("normed"),buffer("normed"),buffer("wide16"),buffer("wide16lo"),m*wide/2,2));
-    ZERO_CHECK(add("dense_q8_f16",{(m+7)/8,(lows+15)/16,1},64,
+    ZERO_CHECK(add("dense_q8_f16",{(lows+15)/16,(m+7)/8,1},64,
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
          f(1.f/float(streams))}));
     ZERO_CHECK(add("hc_up_q6k_batch",{(wide+127)/128,m/8,1},128,
@@ -168,7 +168,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("moe_top",{m,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)}));
     ZERO_CHECK(add("moe_group",{n/16,1,1},16,{buffer("routes"),buffer("counts"),buffer("order"),u(m),u(used),u(m)}));
     ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),buffer("x16"),m*hidden/2,0));
-    const std::array<uint32_t,3> tiles{m/8,(w+127)/128,n};
+    // moe_iq4xs_f16 takes two tiles of eight tokens per group.
+    const std::array<uint32_t,3> tiles{(m+15)/16,(w+127)/128,n};
     ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16"),*gate,buffer("counts"),buffer("order"),buffer("e_gate"),
         u(hidden),u(w),u(used),u(m)}));
     ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16"),*up,buffer("counts"),buffer("order"),buffer("e_up"),
