@@ -23,6 +23,8 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
   // pairs[i] = the FP16 codebook values of nibbles i & 15 and i >> 4, low half first: two neighbouring
   // nibbles of a row index one entry, which is a ready word of the matrix engine's B operand.
   local uint pairs[256];
+  // Uniform across the work-group: a group past its expert's list leaves before the table and its barrier.
+  if ((uint)get_group_id(0) * 8 * TT >= counts[get_group_id(2)]) return;
   for (uint e = get_local_id(0); e < 256; e += 64) pairs[e] = as_uint((half2)(convert_half(codebook(e & 15u)), convert_half(codebook(e >> 4))));
   barrier(CLK_LOCAL_MEM_FENCE);
   const uint expert = get_group_id(2), base = get_group_id(0) * 8 * TT, lane = get_sub_group_local_id();
@@ -66,8 +68,10 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
     for (uint c = 0; c < CT; ++c) {
       if (first + c * 8 >= n) continue;
       global const uchar* block = weights + ((size_t)expert * n + first + c * 8 + lane) * row_bytes + (g / 8) * 136;
-      const float d = vload_half(0, (global const half*)block);
-      const uint high = *(global const ushort*)(block + 2), low = *(global const uint*)(block + 4);
+      // d, the high scale bits and the low scale nibbles in one 8-byte load.
+      const uint2 head = vload2(0, (global const uint*)block);
+      const float d = convert_float(as_half2(head.x).x);
+      const uint high = head.x >> 16, low = head.y;
       const uint bits = ((low >> (4 * j)) & 15u) | (((high >> (2 * j)) & 3u) << 4);
       const float weight = d * (float)((int)bits - 32);
       const uint4 raw = vload4(0, (global const uint*)(block + 8 + j * 16));
