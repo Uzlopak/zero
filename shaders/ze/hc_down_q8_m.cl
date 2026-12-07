@@ -1,0 +1,102 @@
+// hc_down_q8 over m <= 2 tokens (the verify trunk): each row's int8 words and scales are loaded once per chunk
+// and multiplied into every token's sums with hc_down_q8's own expressions in its order, so each token's
+// results are bit-identical to hc_down_q8 run on it alone. x: m residuals of [STREAMS][width]; y: m rows of
+// n; norms: m rows of STREAMS. As hc_down_q8: the per-stream RMS norm is folded in (y[row] = sum over s of
+// r_s * dot(row segment s, x[s] * w[s]), r_s = rsqrt(sum(x[s]^2) / width + epsilon)), then the epilogue:
+// times `scale`, rows below `rank` through SiLU; group 0 stores each token's r_s to norms.
+// Weights: n rows of STREAMS * width int8 (words); scales: n rows of STREAMS * width / 32 halves. A group of
+// 16 subgroups of 8 takes R rows; subgroup p the 128-value chunks p, p + 16, ... of each stream, lane l its
+// values 16l..16l+15; the partial sums meet in SLM in subgroup order. Grid: (n + R - 1) / R.
+#define R 2
+#define PARTS 16
+#define STREAMS 4
+#define TOKENS 2
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
+kernel void hc_down_q8_m(global const float* restrict x, global const float* restrict w, global const uint* restrict words,
+                         global const half* restrict scales, global float* restrict y, global float* restrict norms,
+                         uint width, uint n, uint rank, float scale, float epsilon, uint m) {
+  local float partial[TOKENS][R][STREAMS][PARTS], squares[TOKENS][STREAMS][PARTS];
+  const uint lane = get_sub_group_local_id(), part = get_sub_group_id(), first = get_group_id(0) * R;
+  const uint k = STREAMS * width;
+  // A single token reads its own residual twice: the second sums are computed and dropped.
+  global const float* second = x + (size_t)(m > 1) * k;
+  float sum[TOKENS][R][STREAMS], square[TOKENS][STREAMS];
+  #pragma unroll
+  for (uint t = 0; t < TOKENS; ++t)
+    #pragma unroll
+    for (uint s = 0; s < STREAMS; ++s) {
+      square[t][s] = 0.0f;
+      #pragma unroll
+      for (uint r = 0; r < R; ++r) sum[t][r][s] = 0.0f;
+    }
+  #pragma unroll
+  for (uint s = 0; s < STREAMS; ++s) {
+    #pragma nounroll
+    for (uint c = part; c < width / 128; c += PARTS) {
+      const uint at = s * width + c * 128 + lane * 16;
+      uint4 q[R];
+      float d[R];
+      #pragma unroll
+      for (uint r = 0; r < R; ++r) {
+        const uint row = min(first + r, n - 1);
+        q[r] = vload4(0, words + (size_t)row * (k / 4) + at / 4);
+        d[r] = vload_half((size_t)row * (k / 32) + at / 32, scales);
+      }
+      const float16 norm = vload16(0, w + at);
+      // Both tokens' values, loaded before either is used.
+      const float16 values[TOKENS] = {vload16(0, x + at), vload16(0, second + at)};
+      #pragma unroll
+      for (uint t = 0; t < TOKENS; ++t) {
+        const float16 v = values[t], a = v * norm;
+        square[t][s] += dot(v.s0123, v.s0123) + dot(v.s4567, v.s4567) + dot(v.s89ab, v.s89ab) + dot(v.scdef, v.scdef);
+        #pragma unroll
+        for (uint r = 0; r < R; ++r) {
+          float p = dot(convert_float4(as_char4(q[r].x)), a.s0123);
+          p += dot(convert_float4(as_char4(q[r].y)), a.s4567);
+          p += dot(convert_float4(as_char4(q[r].z)), a.s89ab);
+          p += dot(convert_float4(as_char4(q[r].w)), a.scdef);
+          sum[t][r][s] = fma(p, d[r], sum[t][r][s]);
+        }
+      }
+    }
+  }
+  #pragma unroll
+  for (uint t = 0; t < TOKENS; ++t) {
+    if (t >= m) break;
+    #pragma unroll
+    for (uint s = 0; s < STREAMS; ++s) {
+      const float total = sub_group_reduce_add(square[t][s]);
+      if (lane == 0) squares[t][s][part] = total;
+      #pragma unroll
+      for (uint r = 0; r < R; ++r) {
+        const float dot_ = sub_group_reduce_add(sum[t][r][s]);
+        if (lane == 0) partial[t][r][s][part] = dot_;
+      }
+    }
+  }
+  barrier(CLK_LOCAL_MEM_FENCE);
+  // Items t * R + r finish row first + r of token t; items 64 + t * STREAMS + s of group 0 store norms.
+  const uint id = get_local_id(0), t = id / R, r = id % R;
+  if (t < m && first + r < n) {
+    float total = 0.0f;
+    #pragma unroll
+    for (uint s = 0; s < STREAMS; ++s) {
+      float sq = 0.0f, d = 0.0f;
+      #pragma unroll
+      for (uint p = 0; p < PARTS; ++p) {
+        sq += squares[t][s][p];
+        d += partial[t][r][s][p];
+      }
+      total = fma(d, native_rsqrt(sq / (float)width + epsilon), total);
+    }
+    const float v = total * scale;
+    y[(size_t)t * n + first + r] = first + r < rank ? v / (1.0f + exp(-v)) : v;
+  }
+  const uint nt = (id - 64) / STREAMS, ns = (id - 64) % STREAMS;
+  if (get_group_id(0) == 0 && id >= 64 && nt < m) {
+    float sq = 0.0f;
+    #pragma unroll
+    for (uint p = 0; p < PARTS; ++p) sq += squares[nt][ns][p];
+    norms[nt * STREAMS + ns] = native_rsqrt(sq / (float)width + epsilon);
+  }
+}

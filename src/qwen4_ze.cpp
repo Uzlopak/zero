@@ -2,6 +2,7 @@
 #include "qwen4_ze.hpp"
 #include "loading_progress.hpp"
 #include "model_sampler.hpp"
+#include "qwen4_ze_shared.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -122,6 +123,8 @@ Status Qwen4Ze::collect(const ZeBatch& batch, const std::string& prefix) {
 }
 
 Status Qwen4Ze::step(uint32_t token, bool last) {
+  // The trunk's embedding replaces the residual the block reads.
+  ZERO_CHECK(follow(token,tokens_.size()));
   tokens_.push_back(token);
   const uint32_t position=uint32_t(tokens_.size()-1);
   *ids_.data<uint32_t>()=token;
@@ -155,6 +158,7 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
 
 Status Qwen4Ze::select() {
   if (!tail_) return {};
+  speculated_=false;
   sampled_=temperature_>0;
   if (sampled_) {
     ZERO_ASSIGN(draw,sample_params(temperature_,top_p_,double(rng_()>>11)*0x1.0p-53));
@@ -170,6 +174,7 @@ Status Qwen4Ze::select() {
 
 Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
   const uint32_t start=uint32_t(tokens_.size());
+  ZERO_CHECK(follow(tokens[0],start));
   std::vector<uint32_t> rows;
   for (uint32_t t=0;t<tokens.size();++t) {
     tokens_.push_back(tokens[t]);
@@ -177,7 +182,16 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
     ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start+t,rows));
     ZERO_CHECK(engram_.read(rows,graph.rows(t)));
   }
-  return graph.run(tokens,start,profiling_?&profile_:nullptr);
+  ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr));
+  if (!draft_block_) return {};
+  // The block follows the chunk: token t + 1 with the residual after token t, then the last residual stays
+  // for the next token's turn.
+  const size_t bytes=size_t(c_.hidden)*c_.hc_count*4;
+  for (uint32_t t=0;t+1<tokens.size();++t) {
+    ZERO_CHECK(context_->copy(s_->residual->mapped(),graph.residual(t),bytes));
+    ZERO_CHECK(follow(tokens[t+1],start+t+1));
+  }
+  return adopt(graph);
 }
 
 Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {

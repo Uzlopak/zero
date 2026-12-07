@@ -3,7 +3,10 @@
 // With --profile the reference is not run: the GPU time per dispatch name is
 // printed, averaged over the tokens after the first.
 // With --draft the MTP block drafts before every token after the first, checked against the reference.
-// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft] (TOKEN... | --text FILE...)
+// With --speculate N the reference is not run: N tokens of greedy decoding after the prompt, one at a time
+// and then with speculate(), must be the same; the drafts accepted are printed.
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft] [--speculate N]
+//        (TOKEN... | --text FILE...)| --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 #include "tokenizer.hpp"
@@ -65,6 +68,57 @@ namespace {
   std::cout<<"GPU "<<sum<<" ms, wall "<<wall<<" ms per token\n";
   return {};
 }
+// Greedy decoding of `count` tokens after the prompt, one token at a time and then speculatively: the same
+// tokens, since every verify row is bit-identical to decoding its token alone.
+[[nodiscard]] Status speculative(Qwen4Ze& gpu, std::span<const uint32_t> prompt, uint32_t count, bool profile) {
+  using clock=std::chrono::steady_clock;
+  const auto decode=[&](bool speculate, std::vector<uint32_t>& out)->Result<double> {
+    gpu.reset();
+    ZERO_CHECK(gpu.prefill(prompt));
+    ZERO_ASSIGN(first,gpu.selected());
+    out={uint32_t(first)};
+    gpu.enable_profile(profile && speculate);
+    const auto start=clock::now();
+    while (out.size()<count) {
+      if (speculate) {
+        ZERO_ASSIGN(known,gpu.speculate(out.back()));
+        out.insert(out.end(),known.begin(),known.end());
+        continue;
+      }
+      ZERO_CHECK(gpu.forward(out.back()));
+      ZERO_ASSIGN(next,gpu.selected());
+      out.push_back(uint32_t(next));
+    }
+    const double ms=std::chrono::duration<double,std::milli>(clock::now()-start).count();
+    gpu.enable_profile(false);
+    out.resize(count);
+    return ms;
+  };
+  std::vector<uint32_t> plain, fast;
+  ZERO_ASSIGN(plain_ms,decode(false,plain));
+  const uint32_t drafted=gpu.drafted(), accepted=gpu.accepted();
+  ZERO_ASSIGN(fast_ms,decode(true,fast));
+  const auto at=std::ranges::mismatch(plain,fast).in1-plain.begin();
+  std::cout<<"greedy:      ";
+  for (const uint32_t token:plain) std::cout<<' '<<token;
+  std::cout<<"\nspeculative: ";
+  for (const uint32_t token:fast) std::cout<<' '<<token;
+  std::cout<<"\naccepted "<<gpu.accepted()-accepted<<" of "<<gpu.drafted()-drafted<<" drafts; "<<std::fixed
+           <<std::setprecision(1)<<plain_ms<<" ms one at a time, "<<fast_ms
+           <<" ms speculative (the MTP block follows every position in both)\n";
+  if (profile) {
+    // GPU time per speculative step, by dispatch name.
+    const double steps=double(gpu.drafted()-drafted);
+    std::vector<std::pair<double,std::string>> rows;
+    double sum=0;
+    for (const auto& [name,ms]:gpu.profile()) { rows.emplace_back(ms/steps,name); sum+=ms/steps; }
+    std::ranges::sort(rows,std::greater<>());
+    for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms  "<<name<<'\n';
+    std::cout<<"GPU "<<sum<<" ms per speculative step\n";
+  }
+  if (size_t(at)<plain.size()) return failure("the tokens differ from position "+std::to_string(at));
+  return {};
+}
 // Logits after the prompt, batched against one token at a time: how far the approximation drifts.
 struct Drift { double kl=0; bool same_top=false; };
 [[nodiscard]] Result<Drift> drift(Qwen4Ze& gpu, std::span<const uint32_t> tokens) {
@@ -122,6 +176,7 @@ struct Drift { double kl=0; bool same_top=false; };
   Qwen4ZeOptions options;
   options.trace=true;
   bool profile=false, batched=false, draft=false;
+  uint32_t speculate=0;
   std::vector<const char*> texts;
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) {
@@ -133,6 +188,13 @@ struct Drift { double kl=0; bool same_top=false; };
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
+    if (std::string_view(argv[i])=="--speculate" && i+1<argc) {
+      ZERO_ASSIGN(count,number(argv[++i]));
+      speculate=count;
+      options.draft=true;
+      options.trace=false;
+      continue;
+    }
     if (std::string_view(argv[i])=="--text" && i+1<argc) { texts.push_back(argv[++i]); options.trace=false; continue; }
     ZERO_ASSIGN(token,number(argv[i]));
     tokens.push_back(token);
@@ -143,6 +205,7 @@ struct Drift { double kl=0; bool same_top=false; };
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   // Load the GPU first: its memory check should see the reference's pages as free.
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
+  if (speculate) return speculative(*gpu,tokens,speculate,profile);
   if (profile) return report(*gpu,tokens,batched,draft);
   if (!texts.empty()) {
     for (const char* path:texts) ZERO_CHECK(survey(*gpu,file,path));
@@ -159,7 +222,7 @@ struct Drift { double kl=0; bool same_top=false; };
     if (draft && t) {
       ZERO_CHECK(gpu->draft(tokens[t]));
       ZERO_ASSIGN(got,gpu->draft_logits());
-      ZERO_ASSIGN(guess,gpu->drafted());
+      ZERO_ASSIGN(guess,gpu->draft_token());
       ZERO_ASSIGN(want,reference.draft(tokens[t],reference.residual(layers-1)));
       ZERO_ASSIGN(error,difference(got,want));
       const auto best=std::ranges::max_element(want)-want.begin();

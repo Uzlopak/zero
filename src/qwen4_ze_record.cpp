@@ -211,6 +211,7 @@ Status Qwen4Ze::adopt(const Qwen4ZePrefill& graph) {
 
 Result<std::span<const float>> Qwen4Ze::logits() {
   if (!selected_) return failure("Qwen4: no logits");
+  if (speculated_) return failure("Qwen4: speculate() keeps no logits");
   ZERO_CHECK(read(*s_->vocab_logits,logits_));
   return std::span<const float>(logits_);
 }

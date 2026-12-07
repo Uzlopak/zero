@@ -1,0 +1,60 @@
+#pragma once
+// The verify trunk of speculative decoding: `width` tokens (the next token and the drafts after it) through
+// the whole model and the head in one pass, each computed exactly as one-token decoding computes it (the
+// m-token kernels are bit-identical per token, see qwen4_ze_tokens_test), so row t's greedy choice is the
+// token plain decoding would pick after token t. The recurrent states (the delta nets' conv history and
+// memory, the engram history) are read but not written; commit() applies the first `accepted` tokens.
+// Attention writes every token's keys and values: a rejected token's are overwritten when its position
+// comes again. Greedy only.
+#include "qwen4_config.hpp"
+#include "qwen4_ze_kernel.hpp"
+#include "qwen4_ze_weights.hpp"
+#include "ze_batch.hpp"
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+
+namespace zero {
+class Qwen4ZeVerify {
+ public:
+  static constexpr uint32_t max_width=2;  // dense_q5k_m's limit (the other m-token kernels take 4)
+  const uint32_t width;
+  [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
+      Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t width);
+  // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
+  std::span<uint8_t> rows(uint32_t t);
+  // Runs `width` tokens from `position`. With `profile`, adds each dispatch's GPU time under "verify <name>".
+  [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
+                           std::map<std::string,double>* profile=nullptr);
+  // After run(): row t's greedy choice, -1 for unusable logits.
+  int32_t pick(uint32_t t) const;
+  // Applies the recurrent updates of the first `accepted` tokens of the last run, 1 <= accepted <= width.
+  [[nodiscard]] Status commit(uint32_t accepted, std::map<std::string,double>* profile=nullptr);
+  // Device address of token t's residual after the last layer of the last run, hidden * streams floats.
+  const void* residual(uint32_t t) const;
+  // Device buffer of the last run's logits, width rows of vocab.
+  const ZeBuffer& logits() const { return *buffers_.at("vocab_logits"); }
+
+ private:
+  Qwen4ZeVerify(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
+      : width(tokens), context_(context), w_(weights), c_(config) {}
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
+  [[nodiscard]] Status record_head(ZeBatch&);
+  [[nodiscard]] Result<const ZeBuffer*> scratch(const std::string& name, size_t floats);
+  ZeContext& context_;
+  Qwen4ZeWeights& w_;
+  const Qwen4Config& c_;
+  std::map<std::string,Qwen4ZeKernel> kernels_;
+  std::map<std::string,const ZeBuffer*> buffers_;  // activations and per-layer commit inputs, by name
+  std::optional<ZeBatch> trunk_, commit_;
+  // step_: the run's {position, tokens, epsilon, rope_base}, then the same for each token alone; commit_step_:
+  // {position, accepted, ...}. picks_: one int per 16 bytes, the greedy rows.
+  ZeBuffer ids_, step_, commit_step_, rows_, picks_;
+  size_t row_bytes_=0;
+  bool ran_=false;
+};
+}

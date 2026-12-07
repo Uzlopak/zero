@@ -9,6 +9,7 @@
 #include "qwen4_ze_moe.hpp"
 #include "qwen4_ze_ple.hpp"
 #include "qwen4_ze_prefill.hpp"
+#include "qwen4_ze_verify.hpp"
 #include "qwen4_ze_weights.hpp"
 
 #include <deque>
@@ -52,8 +53,15 @@ class Qwen4Ze {
   // the token after it. Draft i pairs token i with the residual after position i - 1, so it runs between
   // forward(token i - 1) and forward(token i); each call is the block's next position (its own KV cache).
   [[nodiscard]] Status draft(uint32_t token);
-  [[nodiscard]] Result<int32_t> drafted() const;
+  [[nodiscard]] Result<int32_t> draft_token() const;
   [[nodiscard]] Result<std::span<const float>> draft_logits();
+  // With options.draft, greedy only: one speculative step from `pending`, the selected token. The MTP block
+  // drafts the token after it, one trunk pass (Qwen4ZeVerify) checks both, and the sequence advances past
+  // `pending` and, when the draft was right, the draft. Returns the tokens now known: the draft and the token
+  // after it, or the corrected token; the last is the new selected() token, not yet in the sequence.
+  [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending);
+  uint32_t drafted() const { return drafts_; }    // drafts verified since creation
+  uint32_t accepted() const { return hits_; }     // of them, accepted
 
  private:
   struct Layer;
@@ -62,7 +70,14 @@ class Qwen4Ze {
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_head(ZeBatch&);
   [[nodiscard]] Status initialize_draft(const std::string& directory);
-  [[nodiscard]] Status record_draft(ZeBatch&);
+  // The MTP block; with `head`, its head mixer, the output matrix and the greedy draft after it.
+  [[nodiscard]] Status record_draft(ZeBatch&, bool head);
+  // Runs the block on `token` and the residual in s_->residual at the next block position.
+  [[nodiscard]] Status run_block(ZeBatch&, uint32_t token);
+  // With options.draft, before the trunk takes `token` at `position`: the block without its head on it and the
+  // residual in s_->residual (after position - 1), so the block's cache covers every position. Skipped for a
+  // position the block has seen (draft() ran there).
+  [[nodiscard]] Status follow(uint32_t token, size_t position);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
   [[nodiscard]] Status step(uint32_t token, bool last);
   [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
@@ -95,12 +110,15 @@ class Qwen4Ze {
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
   std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
+  std::optional<ZeBatch> draft_block_;        // the block alone (follow())
+  std::unique_ptr<Qwen4ZeVerify> verify_;     // two tokens: the selected one and its draft
+  uint32_t drafts_=0, hits_=0;
   std::optional<ZeGate> sample_gate_;
   // Written or read by the host each token.
   ZeBuffer ids_, step_, rows_, state_, params_, token_;
   ZeBuffer draft_ids_, draft_step_, draft_state_;
   uint32_t draft_position_=0;
-  bool drafted_=false;
+  bool drafted_=false, speculated_=false;  // speculated_: the selection came from the verify trunk
   struct Shared;
   std::shared_ptr<Shared> s_;                   // activation buffers every layer reuses
   std::vector<const ZeBuffer*> recurrent_;      // cleared by reset

@@ -34,11 +34,19 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   // A block records about 50 dispatches.
   ZERO_ASSIGN(batch,ZeBatch::create(ze,64));
   draft_.emplace(std::move(batch));
-  ZERO_CHECK(record_draft(*draft_));
-  return draft_->prepare();
+  ZERO_CHECK(record_draft(*draft_,true));
+  ZERO_CHECK(draft_->prepare());
+  ZERO_ASSIGN(block,ZeBatch::create(ze,64));
+  draft_block_.emplace(std::move(block));
+  ZERO_CHECK(record_draft(*draft_block_,false));
+  ZERO_CHECK(draft_block_->prepare());
+  // One draft: the verify trunk checks the selected token and the draft.
+  ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),2));
+  verify_=std::move(verify);
+  return {};
 }
 
-Status Qwen4Ze::record_draft(ZeBatch& batch) {
+Status Qwen4Ze::record_draft(ZeBatch& batch, bool head) {
   auto& w=*weights_;
   const Shared& s=*s_;
   const auto p="blk."+std::to_string(c_.layers)+".";
@@ -101,6 +109,7 @@ Status Qwen4Ze::record_draft(ZeBatch& batch) {
   };
   ZERO_CHECK(connect(p+"hc_attn",attention));
   ZERO_CHECK(connect(p+"hc_ffn",experts));
+  if (!head) return {};
   // The block's head mixer (no inject rows), the trunk's output matrix and the greedy choice, into the draft's
   // own logits and state so the trunk's selected token stays.
   ZERO_ASSIGN(norm,w.plain(p+"nextn.hc_head_norm.weight",GgufType::F32,1,wide));
@@ -117,17 +126,30 @@ Status Qwen4Ze::draft(uint32_t token) {
   if (token>=c_.vocab || tokens_.empty() || draft_position_>=positions_)
     return failure("Qwen4: draft input out of range");
   drafted_=false;
-  *draft_ids_.data<uint32_t>()=token;
-  const uint32_t values[4]{draft_position_,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
-  std::memcpy(draft_step_.mapped(),values,sizeof values);
-  ZERO_CHECK(draft_->run(profiling_));
-  ZERO_CHECK(collect(*draft_,"draft "));
-  ++draft_position_;
+  ZERO_CHECK(run_block(*draft_,token));
   drafted_=true;
   return {};
 }
 
-Result<int32_t> Qwen4Ze::drafted() const {
+Status Qwen4Ze::run_block(ZeBatch& batch, uint32_t token) {
+  *draft_ids_.data<uint32_t>()=token;
+  const uint32_t values[4]{draft_position_,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
+  std::memcpy(draft_step_.mapped(),values,sizeof values);
+  ZERO_CHECK(batch.run(profiling_));
+  ZERO_CHECK(collect(batch,"draft "));
+  ++draft_position_;
+  return {};
+}
+
+Status Qwen4Ze::follow(uint32_t token, size_t position) {
+  // Block position p takes token p + 1; draft_position_ counts the positions done.
+  if (!draft_block_ || position==0 || draft_position_>=position) return {};
+  if (draft_position_+1<position) return failure("Qwen4: the MTP block fell behind the sequence");
+  if (token>=c_.vocab) return failure("Qwen4: draft input out of range");
+  return run_block(*draft_block_,token);
+}
+
+Result<int32_t> Qwen4Ze::draft_token() const {
   if (!drafted_) return failure("Qwen4: no draft");
   const int32_t token=*draft_state_.data<int32_t>();
   if (token<0) return failure("Qwen4: invalid or empty draft logits",ErrorCode::validation);
