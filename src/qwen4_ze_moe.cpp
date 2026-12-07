@@ -4,9 +4,9 @@
 
 namespace zero {
 namespace {
-enum Kernel { router, route, iq4, q4, q8, swiglu, sum, count };
+enum Kernel { router, route, iq4, q4, q8, swiglu, sum, q5, q5e, count };
 constexpr std::array<const char*,count> names{"moe_router_block","moe_top","moe_iq4xs","moe_q4k","dense_proj_q8",
-    "swiglu","moe_sum"};
+    "swiglu","moe_sum","dense_q5k","moe_q5k"};
 }
 Result<Qwen4ZeMoe> Qwen4ZeMoe::create(ZeContext& context, const std::string& directory) {
   Qwen4ZeMoe moe;
@@ -29,6 +29,7 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   if (s.used>16 || s.experts>256) return failure("Qwen4: unsupported expert count");  // moe_top
   const auto dense=[&](const ZeBuffer& in, const Matrix& m, const ZeBuffer& out, uint32_t inputs, uint32_t rows,
                        bool wait) {
+    if (w.q5k) return add(q5,{(rows+15)/16,1,1},128,{in,m.words,out,u(inputs),u(rows)},wait);
     return add(q8,{(rows+15)/16,1,1},128,{in,m.words,m.scales,out,u(inputs),u(rows)},wait);
   };
   // Dispatches between two barriers run side by side: each group below reads only what the groups
@@ -41,6 +42,18 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)},false));
   ZERO_CHECK(add(swiglu,{(s.shared_width+127)/128,1,1},128,
       {t.shared_gate,t.shared_up,t.shared_act,step,u(s.shared_width)}));
+  if (w.q5k) {
+    // moe_q5k and dense_q5k, sixteen rows per group: gate into act and up into outputs (larger than act), SiLU(gate) * up
+    // in place, then down from act.
+    if (s.width>s.hidden) return failure("Qwen4: unsupported mixture-of-experts shape");
+    const std::array<uint32_t,3> wide{(s.width+15)/16,s.used,1}, narrow{(s.hidden+15)/16,s.used,1};
+    ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,false));
+    ZERO_CHECK(add(q5e,wide,128,{x,w.gate,t.routes,t.act,u(s.hidden),u(s.width),u(0)},false));
+    ZERO_CHECK(add(q5e,wide,128,{x,w.up,t.routes,t.outputs,u(s.hidden),u(s.width),u(0)}));
+    ZERO_CHECK(add(swiglu,{(s.used*s.width+127)/128,1,1},128,{t.act,t.outputs,t.act,step,u(s.used*s.width)}));
+    ZERO_CHECK(add(q5e,narrow,128,{t.act,w.down,t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
+    return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
+  }
   // moe_iq4xs: gate, up and SiLU, one row per subgroup of 8, 16 rows per group.
   ZERO_CHECK(add(iq4,{(s.width+15)/16,s.used,1},128,{x,w.gate,w.up,t.routes,t.act,u(s.hidden),u(s.width)},false));
   ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,true));

@@ -12,7 +12,8 @@ inline constexpr uint32_t qwen4_attn_segments=32;
 class Qwen4ZeAttn {
  public:
   [[nodiscard]] static Result<Qwen4ZeAttn> create(ZeContext&, const std::string& kernel_directory);
-  struct Matrix { const ZeBuffer &words, &scales; };  // Q8_0
+  // Q8_0, or with q5k Q5_K packed by qwen4_ze_pack (the MTP block; scales unused).
+  struct Matrix { const ZeBuffer &words, &scales; bool q5k=false; };
   struct Weights { Matrix q, k, v, out; const ZeBuffer &q_norm, &k_norm; };
   struct Cache { const ZeBuffer &keys, &values; };    // [positions][kv heads][256]
   // qg: 512 heads; k, v: 256 kv_heads; q, out: 256 heads;
@@ -22,8 +23,8 @@ class Qwen4ZeAttn {
   [[nodiscard]] Status record(ZeBatch&, const Qwen4ZeAttnShape&, const ZeBuffer& x, const ZeBuffer& y,
                               const Weights&, const Cache&, const Scratch&, const ZeBuffer& step) const;
  private:
-  Qwen4ZeAttn(Qwen4ZeKernel d, Qwen4ZeKernel p, Qwen4ZeKernel a, Qwen4ZeKernel m)
-      : dense_(std::move(d)), prep_(std::move(p)), attend_(std::move(a)), merge_(std::move(m)) {}
-  Qwen4ZeKernel dense_, prep_, attend_, merge_;
+  Qwen4ZeAttn(Qwen4ZeKernel d, Qwen4ZeKernel p, Qwen4ZeKernel a, Qwen4ZeKernel m, Qwen4ZeKernel q5)
+      : dense_(std::move(d)), prep_(std::move(p)), attend_(std::move(a)), merge_(std::move(m)), q5k_(std::move(q5)) {}
+  Qwen4ZeKernel dense_, prep_, attend_, merge_, q5k_;
 };
 }

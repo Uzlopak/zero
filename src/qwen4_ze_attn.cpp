@@ -6,7 +6,8 @@ Result<Qwen4ZeAttn> Qwen4ZeAttn::create(ZeContext& context, const std::string& d
   ZERO_ASSIGN(prep,Qwen4ZeKernel::load(context,directory,"attn_prep"));
   ZERO_ASSIGN(attend,Qwen4ZeKernel::load(context,directory,"attn_g8"));
   ZERO_ASSIGN(merge,Qwen4ZeKernel::load(context,directory,"attn_merge"));
-  return Qwen4ZeAttn(std::move(dense),std::move(prep),std::move(attend),std::move(merge));
+  ZERO_ASSIGN(q5k,Qwen4ZeKernel::load(context,directory,"dense_q5k"));
+  return Qwen4ZeAttn(std::move(dense),std::move(prep),std::move(attend),std::move(merge),std::move(q5k));
 }
 
 Status Qwen4ZeAttn::record(ZeBatch& batch, const Qwen4ZeAttnShape& s, const ZeBuffer& x, const ZeBuffer& y,
@@ -16,6 +17,9 @@ Status Qwen4ZeAttn::record(ZeBatch& batch, const Qwen4ZeAttnShape& s, const ZeBu
     return failure("Qwen4: unsupported attention shape");
   const auto dense=[&](const char* name, const ZeBuffer& in, const Matrix& m, const ZeBuffer& out, uint32_t k,
                        uint32_t n, bool wait=true) {
+    // dense_q5k: sixteen rows per group, one subgroup of 8 each.
+    if (m.q5k)
+      return batch.add(name,q5k_.kernel,{(n+15)/16,1,1},{128,1,1},{in,m.words,out,ZeArg::u32(k),ZeArg::u32(n)},wait);
     return batch.add(name,dense_.kernel,{(n+15)/16,1,1},{128,1,1},
         {in,m.words,m.scales,out,ZeArg::u32(k),ZeArg::u32(n)},wait);
   };

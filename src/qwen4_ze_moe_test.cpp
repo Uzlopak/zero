@@ -64,25 +64,39 @@ int main(int argc, char** argv) {
       }
     return raw;
   };
-  const size_t rows=size_t(s.experts)*s.width;
-  const auto gate=blocks(rows*(s.hidden/256),136,{0},2e-5f), up=blocks(rows*(s.hidden/256),136,{0},2e-5f);
-  const auto down=blocks(size_t(s.experts)*s.hidden*(s.width/256),144,{0,2},2e-4f);
-  const auto sg=blocks(size_t(s.shared_width)*(s.hidden/32),34,{0},2e-4f),
-      su=blocks(size_t(s.shared_width)*(s.hidden/32),34,{0},2e-4f),
-      sd=blocks(size_t(s.hidden)*(s.shared_width/32),34,{0},2e-4f);
   const auto pack=[&](GgufType type, const std::vector<uint8_t>& raw) {
     std::vector<uint8_t> packed(raw.size());
     test_ok(qwen4_ze_pack(type,raw,packed));
     return upload(*context,packed);
   };
-  const auto gate_b=pack(GgufType::IQ4_XS,gate), up_b=pack(GgufType::IQ4_XS,up), down_b=[&] {
+  // The trunk's formats (IQ4_XS gate and up, Q4_K down, Q8_0 shared expert), then Q5_K everywhere as in the
+  // MTP block.
+  for (const bool q5k:{false,true}) {
+  const size_t rows=size_t(s.experts)*s.width;
+  const GgufType gate_type=q5k?GgufType::Q5_K:GgufType::IQ4_XS, down_type=q5k?GgufType::Q5_K:GgufType::Q4_K,
+      shared_type=q5k?GgufType::Q5_K:GgufType::Q8_0;
+  const auto k_quant=[&](size_t count, float scale) { return blocks(count,176,{0,2},scale); };
+  const auto gate=q5k?k_quant(rows*(s.hidden/256),2e-5f):blocks(rows*(s.hidden/256),136,{0},2e-5f),
+      up=q5k?k_quant(rows*(s.hidden/256),2e-5f):blocks(rows*(s.hidden/256),136,{0},2e-5f);
+  const auto down=q5k?k_quant(size_t(s.experts)*s.hidden*(s.width/256),2e-4f)
+                     :blocks(size_t(s.experts)*s.hidden*(s.width/256),144,{0,2},2e-4f);
+  const auto sg=q5k?k_quant(size_t(s.shared_width)*(s.hidden/256),2e-4f):blocks(size_t(s.shared_width)*(s.hidden/32),34,{0},2e-4f),
+      su=q5k?k_quant(size_t(s.shared_width)*(s.hidden/256),2e-4f):blocks(size_t(s.shared_width)*(s.hidden/32),34,{0},2e-4f),
+      sd=q5k?k_quant(size_t(s.hidden)*(s.shared_width/256),2e-4f):blocks(size_t(s.hidden)*(s.shared_width/32),34,{0},2e-4f);
+  const auto gate_b=pack(gate_type,gate), up_b=pack(gate_type,up), down_b=[&] {
+    if (q5k) return pack(down_type,down);
     std::vector<uint8_t> mixed(down.size());
     test_ok(qwen4_ze_interleave_q4k(down,size_t(s.experts)*s.hidden,s.width,mixed));
     return upload(*context,mixed);
   }();
-  const auto pg=test_value(pack_q8_rows(sg)), pu=test_value(pack_q8_rows(su)), pd=test_value(pack_q8_rows(sd));
-  const auto gw=upload(*context,pg.payload), gs=upload(*context,pg.scales), uw=upload(*context,pu.payload),
-      us=upload(*context,pu.scales), dw=upload(*context,pd.payload), ds=upload(*context,pd.scales);
+  // Q8_0 shared matrices split into words and scales; Q5_K ones are packed whole into the words.
+  const auto words=[&](const std::vector<uint8_t>& raw) {
+    return q5k?pack(shared_type,raw):upload(*context,test_value(pack_q8_rows(raw)).payload);
+  };
+  const auto scales=[&](const std::vector<uint8_t>& raw) {
+    return upload(*context,test_value(pack_q8_rows(q5k?std::vector<uint8_t>(34):raw)).scales);
+  };
+  const auto gw=words(sg), gs=scales(sg), uw=words(su), us=scales(su), dw=words(sd), ds=scales(sd);
   const auto router=noise(size_t(s.experts)*s.hidden,0.05f), shared_row=noise(s.hidden,0.05f);
   const auto router_b=upload(*context,router), shared_row_b=upload(*context,shared_row);
   const auto zeros=[&](size_t n) { return upload(*context,std::vector<float>(n)); };
@@ -92,7 +106,7 @@ int main(int argc, char** argv) {
       act_s=zeros(s.shared_width), shared=zeros(s.hidden), x_b=zeros(s.hidden), y_b=zeros(s.hidden);
   const auto step=upload(*context,std::vector<uint32_t>{0,1,0,0});
   auto batch=test_value(ZeBatch::create(*context,16));
-  test_ok(moe.record(batch,s,x_b,y_b,{router_b,shared_row_b,gate_b,up_b,down_b,{gw,gs},{uw,us},{dw,ds}},
+  test_ok(moe.record(batch,s,x_b,y_b,{router_b,shared_row_b,gate_b,up_b,down_b,{gw,gs},{uw,us},{dw,ds},q5k},
       {logits,routes,gate_sum,act,outputs,g_s,u_s,act_s,shared},step));
   test_ok(batch.prepare());
 
@@ -114,18 +128,18 @@ int main(int argc, char** argv) {
       scores[e]=float(sum);
     }
     const auto chosen=test_value(qwen4_route(scores,s.used));
-    auto y=mul(GgufType::Q8_0,sd,block(mul(GgufType::Q8_0,sg,x,s.shared_width),mul(GgufType::Q8_0,su,x,s.shared_width)),
+    auto y=mul(shared_type,sd,block(mul(shared_type,sg,x,s.shared_width),mul(shared_type,su,x,s.shared_width)),
         s.hidden);
     for (float& v:y) v/=1.f+std::exp(-shared_logit);
-    const std::string at=" for input "+std::to_string(token);
+    const std::string at=" for input "+std::to_string(token)+(q5k?" (Q5_K)":"");
     for (uint32_t slot=0;slot<s.used;++slot) {
       const uint32_t e=chosen[slot].expert;
       seen.insert(e);
       test_require(routes.data<uint32_t>()[slot]==e,"routed expert differs"+at);
       test_require(std::abs(routes.data<float>()[s.used+slot]-chosen[slot].weight)<1e-5f,"route weight differs"+at);
-      const auto inner=block(mul(GgufType::IQ4_XS,gate,x,s.width,size_t(e)*s.width),
-          mul(GgufType::IQ4_XS,up,x,s.width,size_t(e)*s.width));
-      const auto out=mul(GgufType::Q4_K,down,inner,s.hidden,size_t(e)*s.hidden);
+      const auto inner=block(mul(gate_type,gate,x,s.width,size_t(e)*s.width),
+          mul(gate_type,up,x,s.width,size_t(e)*s.width));
+      const auto out=mul(down_type,down,inner,s.hidden,size_t(e)*s.hidden);
       close("expert activations"+at,{act.data<float>()+size_t(slot)*s.width,s.width},inner);
       close("expert output"+at,{outputs.data<float>()+size_t(slot)*s.hidden,s.hidden},out);
       for (uint32_t i=0;i<s.hidden;++i) y[i]+=chosen[slot].weight*out[i];
@@ -139,5 +153,6 @@ int main(int argc, char** argv) {
   for (uint32_t slot=0;slot<s.used;++slot) {
     test_require(routes.data<uint32_t>()[slot]==slot,"tied scores must pick the lowest indices");
     test_require(std::abs(routes.data<float>()[s.used+slot]-1.f/float(s.used))<1e-6f,"tied weights differ");
+  }
   }
 }
