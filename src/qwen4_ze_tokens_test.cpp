@@ -282,8 +282,14 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
   const auto iq4=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs"));
   const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs_m"));
   test_require(iq4_m.kernel.info().spill_bytes==0,"moe_iq4xs_m spills");
-  const auto gate=qwen4_test_upload(context,qwen4_test_blocks(rng,size_t(count)*width*(hidden/256),136,{0},0.002f));
-  const auto up=qwen4_test_upload(context,qwen4_test_blocks(rng,size_t(count)*width*(hidden/256),136,{0},0.002f));
+  // Interleaved in groups of eight rows, as the loader stores them.
+  const auto interleaved=[&] {
+    const auto raw=qwen4_test_blocks(rng,size_t(count)*width*(hidden/256),136,{0},0.002f);
+    std::vector<uint8_t> mixed(raw.size());
+    test_ok(qwen4_ze_interleave_iq4xs(raw,size_t(count)*width,hidden,mixed));
+    return qwen4_test_upload(context,mixed);
+  };
+  const auto gate=interleaved(), up=interleaved();
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   // Token 1 shares experts 3 and 1 with token 0, in other slots; the route weights follow the ids.
   for (const auto& second:{std::array<uint32_t,used>{3,5,1,4},std::array<uint32_t,used>{4,5,2,0}})
@@ -297,9 +303,9 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       auto act=make(size_t(m)*used*width), act_m=make(size_t(m)*used*width);
       auto batch=test_value(ZeBatch::create(context,m+1));
       for (uint32_t t=0;t<m;++t)
-        test_ok(batch.add("moe_iq4xs",iq4.kernel,{width/16,used,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
+        test_ok(batch.add("moe_iq4xs",iq4.kernel,{width/128,used,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
             ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(act,size_t(t)*used*width*4),u(hidden),u(width)}));
-      test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{width/16,m*used,1},{128,1,1},
+      test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{width/128,m*used,1},{128,1,1},
           {x,gate,up,routes_b,act_m,u(hidden),u(width),u(used),u(m)}));
       test_ok(batch.prepare());
       test_ok(batch.run());

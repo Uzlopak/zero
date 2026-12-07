@@ -54,8 +54,9 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     ZERO_CHECK(add(q5e,narrow,128,{t.act,w.down,t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
     return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
   }
-  // moe_iq4xs: gate, up and SiLU, one row per subgroup of 8, 16 rows per group.
-  ZERO_CHECK(add(iq4,{(s.width+15)/16,s.used,1},128,{x,w.gate,w.up,t.routes,t.act,u(s.hidden),u(s.width)},false));
+  // moe_iq4xs: gate, up and SiLU, eight rows per subgroup of 8 (the rows are interleaved in eights), 128 per group.
+  if (s.width%8) return failure("Qwen4: expert width must be a multiple of 8");
+  ZERO_CHECK(add(iq4,{(s.width+127)/128,s.used,1},128,{x,w.gate,w.up,t.routes,t.act,u(s.hidden),u(s.width)},false));
   ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,true));
   // moe_q4k: eight rows per subgroup of 8.
   ZERO_CHECK(add(q4,{(s.hidden+127)/128,s.used,1},128,{t.act,w.down,t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));

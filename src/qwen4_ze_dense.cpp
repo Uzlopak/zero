@@ -40,6 +40,24 @@ Status qwen4_ze_interleave_q4k(std::span<const uint8_t> raw, size_t rows, size_t
   return {};
 }
 
+Status qwen4_ze_interleave_iq4xs(std::span<const uint8_t> raw, size_t rows, size_t width, std::span<uint8_t> out) {
+  const size_t blocks=width/256;
+  if (!rows || rows%8 || !blocks || width%256 || raw.size()!=rows*blocks*136 || out.size()!=raw.size())
+    return failure("Qwen4: unsupported IQ4_XS interleave shape");
+  for (size_t group=0;group<rows/8;++group)
+    for (size_t b=0;b<blocks;++b) {
+      uint8_t* to=out.data()+(group*blocks+b)*1088;
+      for (size_t lane=0;lane<8;++lane) {
+        const uint8_t* from=raw.data()+((group*8+lane)*blocks+b)*136;
+        std::memcpy(to+2*lane,from,2);        // d
+        std::memcpy(to+16+2*lane,from+2,2);   // high scale bits
+        std::memcpy(to+32+4*lane,from+4,4);   // low scale nibbles
+        for (size_t w=0;w<32;++w) std::memcpy(to+64+32*w+4*lane,from+8+4*w,4);
+      }
+    }
+  return {};
+}
+
 Result<const char*> qwen4_ze_kernel(GgufType type) {
   switch (type) {
     case GgufType::IQ4_XS: return "dense_iq4xs";

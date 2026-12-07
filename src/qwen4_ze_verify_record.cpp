@@ -135,9 +135,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     const size_t rows=size_t(n)*width_;
     ZERO_ASSIGN(router,w_.plain(p+"ffn_gate_inp.weight",GgufType::F32,n,hidden));
     ZERO_ASSIGN(shared_row,w_.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,hidden));
-    ZERO_ASSIGN(gate,w_.packed(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
-    ZERO_ASSIGN(up,w_.packed(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
-    ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",size_t(n)*hidden,width_));
+    ZERO_ASSIGN(gate,w_.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
+    ZERO_ASSIGN(up,w_.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
+    ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(n)*hidden,width_));
     ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
     ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
@@ -156,7 +156,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     // read once for both (consecutive tokens share about 3.5 of 8), then each token's down projections
     // (moe_q4k; a merged version gained nothing: its shared groups are bound by their doubled arithmetic).
     // Each token's results equal one-token decoding's.
-    ZERO_CHECK(add("moe_iq4xs_m",{(width_+15)/16,m*used,1},{buffer("mixed"),*gate,*up,buffer("routes"),buffer("e_act"),
+    ZERO_CHECK(add("moe_iq4xs_m",{(width_+127)/128,m*used,1},{buffer("mixed"),*gate,*up,buffer("routes"),buffer("e_act"),
         u(hidden),u(width_),u(used),u(m)},false));
     ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
     for (uint32_t t=0;t<m;++t)

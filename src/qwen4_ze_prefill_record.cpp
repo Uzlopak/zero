@@ -155,9 +155,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     const size_t rows=size_t(n)*w;
     ZERO_ASSIGN(router,w_.plain(p+"ffn_gate_inp.weight",GgufType::F32,n,hidden));
     ZERO_ASSIGN(shared_row,w_.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,hidden));
-    ZERO_ASSIGN(gate,w_.packed(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
-    ZERO_ASSIGN(up,w_.packed(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
-    ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",size_t(n)*hidden,w));
+    ZERO_ASSIGN(gate,w_.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
+    ZERO_ASSIGN(up,w_.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
+    ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(n)*hidden,w));
     ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
     ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
@@ -175,8 +175,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     const std::array<uint32_t,3> lists{n,(m+7)/8,1};
     ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),buffer("counts"),buffer("order"),
         buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)}));
-    // moe_iq4xs_f16 takes two tiles of eight tokens per group.
-    const std::array<uint32_t,3> tiles{(m+15)/16,(w+127)/128,n};
+    // moe_iq4xs_f16 takes four tiles of eight tokens and 128 rows per group.
+    if (w%128) return failure("Qwen4: unsupported batched expert width");
+    const std::array<uint32_t,3> tiles{(m+31)/32,w/128,n};
     ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16_tiles"),*gate,buffer("counts"),buffer("order"),buffer("starts"),
         buffer("e_gate"),u(hidden),u(w),u(m)}));
     ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16_tiles"),*up,buffer("counts"),buffer("order"),buffer("starts"),

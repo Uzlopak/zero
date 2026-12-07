@@ -17,8 +17,9 @@ class Qwen4ZeWeights {
   Qwen4ZeWeights(ZeContext&, const GgufFile&);
   // The tensor's bytes as stored (FP32, BF16).
   [[nodiscard]] Result<const ZeBuffer*> plain(const std::string& name, GgufType, size_t rows, size_t width);
-  // Q4_K rows interleaved in groups of eight (qwen4_ze_interleave_q4k), for the expert down kernels.
-  [[nodiscard]] Result<const ZeBuffer*> grouped(const std::string& name, size_t rows, size_t width);
+  // Expert rows interleaved in groups of eight for the expert kernels: Q4_K (qwen4_ze_interleave_q4k,
+  // down) or IQ4_XS (qwen4_ze_interleave_iq4xs, gate and up).
+  [[nodiscard]] Result<const ZeBuffer*> grouped(const std::string& name, GgufType, size_t rows, size_t width);
   // Q4_K, Q5_K, Q6_K or IQ4_XS blocks as qwen4_ze_pack gives them.
   [[nodiscard]] Result<const ZeBuffer*> packed(const std::string& name, GgufType, size_t rows, size_t width);
   [[nodiscard]] Result<Qwen4ZeQ8> q8(const std::string& name, size_t rows, size_t width);

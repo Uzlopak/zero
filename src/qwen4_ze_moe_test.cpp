@@ -41,9 +41,37 @@ std::vector<float> mul(GgufType type, std::span<const uint8_t> w, std::span<cons
   }
   return y;
 }
+// The IQ4_XS interleave field by field: per group of eight rows and block, d at 2l, the high scale bits
+// at 16 + 2l, the low scale nibbles at 32 + 4l and nibble word w at 64 + 32w + 4l of the 1088 bytes.
+void iq4xs_layout() {
+  constexpr size_t rows=16, blocks=2;
+  std::vector<uint8_t> raw(rows*blocks*136), mixed(raw.size());
+  for (size_t i=0;i<raw.size();++i) raw[i]=uint8_t(i*7+i/136);
+  test_ok(qwen4_ze_interleave_iq4xs(raw,rows,blocks*256,mixed));
+  for (size_t row=0;row<rows;++row)
+    for (size_t b=0;b<blocks;++b) {
+      const uint8_t* from=raw.data()+(row*blocks+b)*136;
+      const uint8_t* to=mixed.data()+((row/8)*blocks+b)*1088;
+      const size_t l=row%8;
+      const auto equal=[&](size_t at, size_t source, size_t bytes) {
+        test_require(!std::memcmp(to+at,from+source,bytes),"IQ4_XS interleave: row "+std::to_string(row)+" block "+
+            std::to_string(b)+" byte "+std::to_string(source)+" misplaced");
+      };
+      equal(2*l,0,2);
+      equal(16+2*l,2,2);
+      equal(32+4*l,4,4);
+      for (size_t w=0;w<32;++w) equal(64+32*w+4*l,8+4*w,4);
+    }
+  test_require(!qwen4_ze_interleave_iq4xs(raw,rows-8,blocks*256,mixed),"IQ4_XS interleave took a wrong size");
+  test_require(!qwen4_ze_interleave_iq4xs(std::span(raw).first(raw.size()/2),rows/2+4,blocks*256,
+      std::span(mixed).first(raw.size()/2)),"IQ4_XS interleave took rows not a multiple of 8");
+  test_require(!qwen4_ze_interleave_iq4xs(raw,rows,blocks*256+32,mixed),"IQ4_XS interleave took a partial block");
 }
+}
+
 int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_moe_test KERNEL_DIR");
+  iq4xs_layout();
   auto context=test_value(ZeContext::create());
   auto moe=test_value(Qwen4ZeMoe::create(*context,argv[1]));
   std::mt19937 rng(19);
@@ -83,7 +111,14 @@ int main(int argc, char** argv) {
   const auto sg=q5k?k_quant(size_t(s.shared_width)*(s.hidden/256),2e-4f):blocks(size_t(s.shared_width)*(s.hidden/32),34,{0},2e-4f),
       su=q5k?k_quant(size_t(s.shared_width)*(s.hidden/256),2e-4f):blocks(size_t(s.shared_width)*(s.hidden/32),34,{0},2e-4f),
       sd=q5k?k_quant(size_t(s.hidden)*(s.shared_width/256),2e-4f):blocks(size_t(s.hidden)*(s.shared_width/32),34,{0},2e-4f);
-  const auto gate_b=pack(gate_type,gate), up_b=pack(gate_type,up), down_b=[&] {
+  // IQ4_XS gate and up interleaved in groups of eight rows, as the loader stores them.
+  const auto experts_in=[&](const std::vector<uint8_t>& raw) {
+    if (q5k) return pack(gate_type,raw);
+    std::vector<uint8_t> mixed(raw.size());
+    test_ok(qwen4_ze_interleave_iq4xs(raw,rows,s.hidden,mixed));
+    return upload(*context,mixed);
+  };
+  const auto gate_b=experts_in(gate), up_b=experts_in(up), down_b=[&] {
     if (q5k) return pack(down_type,down);
     std::vector<uint8_t> mixed(down.size());
     test_ok(qwen4_ze_interleave_q4k(down,size_t(s.experts)*s.hidden,s.width,mixed));

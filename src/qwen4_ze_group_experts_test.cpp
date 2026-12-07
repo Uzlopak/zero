@@ -39,20 +39,23 @@ int main(int argc, char** argv) {
   const auto group=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_group"));
   const auto product=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_iq4xs_f16"));
   const auto down=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_q4k_f16"));
-  constexpr uint32_t experts=16, used=4, capacity=24, tokens=21, k=512, n=256, slots=capacity*used;
+  constexpr uint32_t experts=16, used=4, capacity=40, tokens=37, k=512, n=256, slots=capacity*used;
   std::mt19937 rng(31);
   std::vector<uint32_t> routes(size_t(capacity)*2*used,0);
   for (uint32_t t=0;t<capacity;++t) {
     std::vector<uint32_t> ids(experts-1);
     for (uint32_t e=0;e<ids.size();++e) ids[e]=e+1;
     std::ranges::shuffle(ids,rng);
-    // Every token takes expert 0, so one list spans several token tiles.
+    // Every token takes expert 0, so one list spans several token tiles and two groups of four.
     for (uint32_t s=0;s<used;++s) routes[t*2*used+s]=s?ids[s]:0;
   }
   const auto weights=qwen4_test_blocks(rng,size_t(experts)*n*(k/256),136,{0},0.002f);
   const auto x=qwen4_test_noise(rng,size_t(capacity)*k,1.f);
   const auto xb=qwen4_test_upload(*context,x);
-  const auto wb=qwen4_test_upload(*context,weights);
+  // Interleaved in groups of eight rows, as the loader stores them.
+  std::vector<uint8_t> interleaved(weights.size());
+  test_ok(qwen4_ze_interleave_iq4xs(weights,size_t(experts)*n,k,interleaved));
+  const auto wb=qwen4_test_upload(*context,interleaved);
   const auto rb=qwen4_test_upload(*context,routes);
   auto counts=test_value(ZeBuffer::create(*context,experts*4));
   auto order=test_value(ZeBuffer::create(*context,size_t(experts)*capacity*4));
@@ -68,7 +71,7 @@ int main(int argc, char** argv) {
   // Each list entry takes its token's row of x.
   test_ok(batch.add("moe_tile_f16",tile.kernel,tiling,{64,1,1},
       {xb,xb,counts,order,starts,tiles,ZeArg::u32(k),ZeArg::u32(capacity),ZeArg::u32(used),ZeArg::u32(0)}));
-  test_ok(batch.add("moe_iq4xs_f16",product.kernel,{(capacity+15)/16,(n+127)/128,experts},{64,1,1},
+  test_ok(batch.add("moe_iq4xs_f16",product.kernel,{(capacity+31)/32,(n+127)/128,experts},{64,1,1},
       {tiles,wb,counts,order,starts,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
   test_ok(batch.prepare());
   test_ok(batch.run());

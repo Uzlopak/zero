@@ -13,12 +13,13 @@ kernels:
       has_dpas:        true
       has_no_stateless_write: true
       require_disable_eufusion: true
-      indirect_stateless_count: 32
+      indirect_stateless_count: 67
       inline_data_payload_size: 32
       offset_to_skip_per_thread_data_load: 192
       required_work_group_size: [ 64, 1, 1 ]
       simd_size:       8
       slm_size:        1024
+      spill_size:      480
       subgroup_independent_forward_progress: true
       eu_thread_count: 8
     payload_arguments:
@@ -80,6 +81,10 @@ kernels:
       - arg_type:        local_id
         offset:          0
         size:            96
+    per_thread_memory_buffers:
+      - type:            scratch
+        usage:           single_space
+        size:            512
 kernels_misc_info:
   - name:            moe_iq4xs_f16
     args_info:
