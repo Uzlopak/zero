@@ -1,0 +1,131 @@
+#include "qwen4_config.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace zero {
+namespace {
+[[nodiscard]] Result<const GgufMetadata*> entry(const GgufFile& file, std::string_view key) {
+  const auto name="qwen4exp."+std::string(key);
+  const auto found=file.metadata().find(name);
+  if (found==file.metadata().end()) return failure("Qwen4 GGUF: missing metadata "+name);
+  return &found->second;
+}
+[[nodiscard]] Result<uint32_t> integer(const GgufFile& file, std::string_view key, uint32_t minimum=1) {
+  ZERO_ASSIGN(m,entry(file,key));
+  const bool is_signed=m->type==1 || m->type==3 || m->type==5;
+  const bool is_unsigned=m->type==0 || m->type==2 || m->type==4;
+  const uint64_t value=is_signed?uint64_t(m->signed_integer):m->integer;
+  if ((!is_signed && !is_unsigned) || (is_signed && m->signed_integer<0) || value<minimum || value>UINT32_MAX)
+    return failure("Qwen4 GGUF: invalid integer "+std::string(key));
+  return uint32_t(value);
+}
+[[nodiscard]] Result<float> real(const GgufFile& file, std::string_view key) {
+  ZERO_ASSIGN(m,entry(file,key));
+  if ((m->type!=6 && m->type!=12) || !std::isfinite(float(m->real)) || !(float(m->real)>0))
+    return failure("Qwen4 GGUF: expected a positive real "+std::string(key));
+  return float(m->real);
+}
+// Booleans or non-negative 32/64-bit integers.
+[[nodiscard]] Result<std::vector<uint64_t>> list(const GgufFile& file, std::string_view key) {
+  ZERO_ASSIGN(m,entry(file,key));
+  const uint32_t t=m->array_type;
+  const size_t width=t==7?1:t==4||t==5?4:t==10||t==11?8:0;
+  if (m->type!=9 || !width || m->array_bytes.size()/width<m->array_size)
+    return failure("Qwen4 GGUF: invalid array "+std::string(key));
+  std::vector<uint64_t> values(m->array_size,0);
+  for (size_t i=0;i<values.size();++i) {
+    std::memcpy(&values[i],m->array_bytes.data()+i*width,width);  // little-endian
+    if ((t==5 || t==11) && (values[i]>>(width*8-1))) return failure("Qwen4 GGUF: negative value in "+std::string(key));
+  }
+  return values;
+}
+[[nodiscard]] Result<Qwen4Ple> parse_ple(const GgufFile& file, uint32_t layers, uint32_t hidden) {
+  Qwen4Ple p{};
+  ZERO_ASSIGN(where,list(file,"ple.layers"));
+  if (where.size()!=1 || where[0]>=layers) return failure("Qwen4 GGUF: expected one PLE layer",ErrorCode::unsupported);
+  p.layer=uint32_t(where[0]);
+  ZERO_ASSIGN(ngram,integer(file,"ple.ngram_size",2)); p.ngram=ngram;
+  ZERO_ASSIGN(per_gram,integer(file,"ple.heads_per_ngram")); p.heads_per_gram=per_gram;
+  ZERO_ASSIGN(taps,integer(file,"ple.conv_kernel")); p.conv_taps=taps;
+  ZERO_ASSIGN(eos,integer(file,"ple.eos_token_id",0)); p.eos=eos;
+  ZERO_ASSIGN(image,integer(file,"ple.image_token_id",0)); p.image=image;
+  ZERO_ASSIGN(width,integer(file,"embedding_length_per_layer_input")); p.width=width;
+  ZERO_ASSIGN(multipliers,list(file,"ple.layer_multipliers")); p.multipliers=std::move(multipliers);
+  ZERO_ASSIGN(offsets,list(file,"ple.head_offsets")); p.offsets=std::move(offsets);
+  ZERO_ASSIGN(sizes,list(file,"ple.head_vocab_sizes")); p.sizes=std::move(sizes);
+  const uint64_t heads=uint64_t(p.ngram-1)*p.heads_per_gram;
+  if (p.ngram>8 || heads>64 || p.multipliers.size()!=p.ngram || p.offsets.size()!=heads || p.sizes.size()!=heads ||
+      p.width%32 || p.width*heads!=hidden)
+    return failure("Qwen4 GGUF: inconsistent PLE hash description");
+  for (size_t h=0;h<heads;++h)
+    if (!p.sizes[h] || p.sizes[h]>INT32_MAX || p.offsets[h]>INT32_MAX-p.sizes[h])
+      return failure("Qwen4 GGUF: PLE head range out of bounds");
+  return p;
+}
+}
+
+uint64_t Qwen4Ple::rows() const {
+  uint64_t end=0;
+  for (size_t h=0;h<offsets.size();++h) end=std::max(end,offsets[h]+sizes[h]);
+  return end;
+}
+
+Result<Qwen4Config> Qwen4Config::create(const GgufFile& file) {
+  const auto architecture=file.metadata().find("general.architecture");
+  if (architecture==file.metadata().end() || architecture->second.text!="qwen4exp")
+    return failure("Qwen4 GGUF: expected architecture qwen4exp",ErrorCode::unsupported);
+  const auto shard=file.metadata().find("split.no");
+  if (shard!=file.metadata().end() && shard->second.integer!=0)
+    return failure("Qwen4 GGUF: pass the first shard");
+  Qwen4Config c{};
+  struct Field { uint32_t Qwen4Config::*member; const char* key; };
+  for (const Field field:{Field{&Qwen4Config::hidden,"embedding_length"},{&Qwen4Config::layers,"block_count"},
+      {&Qwen4Config::heads,"attention.head_count"},{&Qwen4Config::kv_heads,"attention.head_count_kv"},
+      {&Qwen4Config::head_dim,"attention.key_length"},{&Qwen4Config::rope_dims,"rope.dimension_count"},
+      {&Qwen4Config::context,"context_length"},{&Qwen4Config::experts,"expert_count"},
+      {&Qwen4Config::experts_used,"expert_used_count"},{&Qwen4Config::expert_width,"expert_feed_forward_length"},
+      {&Qwen4Config::shared_width,"expert_shared_feed_forward_length"},{&Qwen4Config::conv_taps,"ssm.conv_kernel"},
+      {&Qwen4Config::state_size,"ssm.state_size"},{&Qwen4Config::key_heads,"ssm.group_count"},
+      {&Qwen4Config::value_heads,"ssm.time_step_rank"},{&Qwen4Config::inner,"ssm.inner_size"},
+      {&Qwen4Config::hc_count,"hyper_connection.count"},{&Qwen4Config::hc_rank,"hyper_connection.low_rank"},
+      {&Qwen4Config::indexer_heads,"attention.indexer.head_count"},
+      {&Qwen4Config::indexer_dim,"attention.indexer.key_length"},
+      {&Qwen4Config::indexer_top_k,"attention.indexer.top_k"}}) {
+    ZERO_ASSIGN(value,integer(file,field.key));
+    c.*field.member=value;
+  }
+  ZERO_ASSIGN(epsilon,real(file,"attention.layer_norm_rms_epsilon")); c.epsilon=epsilon;
+  ZERO_ASSIGN(base,real(file,"rope.freq_base")); c.rope_base=base;
+  ZERO_ASSIGN(value_dim,integer(file,"attention.value_length"));
+  const auto tokens=file.metadata().find("tokenizer.ggml.tokens");
+  if (tokens==file.metadata().end() || !tokens->second.array_size || tokens->second.array_size>UINT32_MAX)
+    return failure("Qwen4 GGUF: missing vocabulary");
+  c.vocab=uint32_t(tokens->second.array_size);
+  const uint32_t total=c.layers;
+  ZERO_ASSIGN(draft,integer(file,"nextn_predict_layers",0));
+  if (draft>=total) return failure("Qwen4 GGUF: no trunk blocks");
+  c.layers=total-draft;
+  if (c.hidden%32 || value_dim!=c.head_dim || c.head_dim%32 || c.heads%c.kv_heads || c.rope_dims%2 ||
+      c.rope_dims>c.head_dim || c.experts_used>c.experts || c.conv_taps<2 || c.state_size%32 || c.hc_count<2 ||
+      c.value_heads%c.key_heads || uint64_t(c.state_size)*c.value_heads!=c.inner)
+    return failure("Qwen4 GGUF: unsupported dimensions",ErrorCode::unsupported);
+  ZERO_ASSIGN(recurrent,list(file,"attention.recurrent_layers"));
+  ZERO_ASSIGN(ratios,list(file,"attention.compress_ratios"));
+  if (recurrent.size()!=total || ratios.size()!=total) return failure("Qwen4 GGUF: invalid layer patterns");
+  for (uint32_t i=0;i<c.layers;++i) {
+    c.recurrent.push_back(recurrent[i]!=0);
+    if (c.recurrent.back()) continue;
+    // Every attention layer selects blocks of the same size.
+    if (ratios[i]<2 || ratios[i]>UINT32_MAX || (c.pool && ratios[i]!=c.pool))
+      return failure("Qwen4 GGUF: unsupported attention compress ratios",ErrorCode::unsupported);
+    c.pool=uint32_t(ratios[i]);
+  }
+  if (c.pool && c.indexer_top_k%c.pool) return failure("Qwen4 GGUF: top-k is not a whole number of blocks");
+  ZERO_ASSIGN(hash,parse_ple(file,c.layers,c.hidden));
+  c.ple=std::move(hash);
+  if (!c.recurrent[c.ple.layer]) return failure("Qwen4 GGUF: the PLE layer must be recurrent",ErrorCode::unsupported);
+  return c;
+}
+}

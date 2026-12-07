@@ -1361,3 +1361,10 @@ target_link_libraries(ze_parity_densexmx_test PRIVATE zero_core zero_ze)
 add_dependencies(ze_parity_densexmx_test qwen35_kernels shaders attention_xmx_shaders ze_kernel_dense_pack ze_kernel_dense_xmx ze_kernel_dense_fallback)
 add_test(NAME ze_parity_densexmx COMMAND ze_parity_densexmx_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(ze_parity_densexmx PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} RUN_SERIAL TRUE)
+
+# Qwen4: configuration, tensor check and the on-disk engram table.
+target_sources(zero_core PRIVATE src/qwen4_config.cpp src/qwen4_tensors.cpp src/qwen4_engram.cpp)
+target_sources(zero PRIVATE src/qwen4_cli.cpp)
+add_executable(qwen4_config_test src/qwen4_config_test.cpp)
+target_link_libraries(qwen4_config_test PRIVATE zero_core)
+add_test(NAME qwen4_config COMMAND qwen4_config_test)

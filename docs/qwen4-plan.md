@@ -78,7 +78,7 @@ Each step ends with a check against llama.cpp tensor dumps
    Result with the desktop running and a 2 GiB floor: weights (18.54 GiB) and a
    2048 context fit with 2.2 GiB left; a 32768 context stopped about 1 GiB short
    with 20.4 GiB available at the start. Scratch buffers are not counted.
-2. **Loading.** `Qwen4Config`, shard 1 alone, `--ple`; reject a wrong or short table.
+2. **Loading** (done). `Qwen4Config`, shard 1 alone, `--ple`; reject a wrong or short table.
 3. **Engram on the host.** Hash and row reads. Check indices exactly.
 4. **CPU reference.** Decoders for IQ4_XS, Q5_K and Q6_K, then one layer of each
    kind, hyper-connections and PLE. Independent of the GPU code, per AGENTS.md.
