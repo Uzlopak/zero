@@ -2,9 +2,12 @@
 // except that the FP16 activations have one row per routed slot (id = token * used + slot), read and
 // written at that id. A value is q * (d * scale) - dmin * min per 32: the engine multiplies the 4-bit
 // q exactly, and a second multiply by ones gives the activations' sum for the minimum.
-// A block of 256 values is 144 bytes: f16 d and dmin, 12 bytes of 6-bit scales and mins, then 32
-// words of nibbles; sub-blocks 2p and 2p+1 are the low and high nibbles of words 8p..8p+7.
+// Weights are interleaved in groups of eight rows (qwen4_ze_interleave_q4k), so a column tile is one
+// group and each field is a block read. Per 256 values, n a multiple of 8: 32 words
+// of nibbles per row; sub-blocks 2p and 2p+1 are the low and high nibbles of words 8p..8p+7.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
+#pragma OPENCL EXTENSION cl_intel_subgroups : enable
+#pragma OPENCL EXTENSION cl_intel_subgroups_short : enable
 #define CT 2
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #define PACK(word, b, w) { const uint low = (word) & 0x0F0F0F0Fu; vstore2(as_uint2(convert_half4(as_uchar4(low))), (w), b); }
@@ -26,7 +29,7 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
   float8 sums[CT];
   #pragma unroll
   for (uint c = 0; c < CT; ++c) sums[c] = (float8)(0.0f);
-  const size_t row_bytes = (size_t)(k / 256) * 144;
+  const size_t group_bytes = (size_t)(k / 256) * 1152;
   // 0x3C00 is 1.0 in FP16: the product with ones sums the activations.
   const int8 ones = as_int8((uint8)(0x3C003C00u));
   #pragma nounroll
@@ -45,9 +48,12 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
       if (first + c * 8 >= n) continue;
-      global const uchar* block = weights + ((size_t)expert * n + first + c * 8 + lane) * row_bytes + (g / 8) * 144;
-      const float d = vload_half(0, (global const half*)block), dmin = vload_half(0, (global const half*)(block + 2));
-      const uint3 packed = vload3(0, (global const uint*)(block + 4));
+      global const uchar* block = weights + (((size_t)expert * n + first) / 8 + c) * group_bytes + (g / 8) * 1152;
+      const float d = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)block)));
+      const float dmin = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)(block + 16))));
+      const uint3 packed = (uint3)(intel_sub_group_block_read((global const uint*)(block + 32)),
+                                   intel_sub_group_block_read((global const uint*)(block + 64)),
+                                   intel_sub_group_block_read((global const uint*)(block + 96)));
       uint step, minimum;
       if (j < 4) {
         step = (packed.x >> (8 * j)) & 63u;
@@ -57,7 +63,7 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
         step = (byte & 15u) | (((packed.x >> s) >> 6 & 3u) << 4);
         minimum = (byte >> 4) | (((packed.y >> s) >> 6 & 3u) << 4);
       }
-      const uint8 raw = vload8(0, (global const uint*)(block + 16 + (j / 2) * 32)) >> (4 * (j & 1));
+      const uint8 raw = intel_sub_group_block_read8((global const uint*)(block + 128 + (j / 2) * 256)) >> (4 * (j & 1));
       uint b[16];
       #pragma unroll
       for (uint w = 0; w < 8; ++w) {

@@ -12,6 +12,12 @@ namespace zero {
 [[nodiscard]] Result<size_t> qwen4_ze_block_bytes(GgufType);
 // Copies GGUF blocks into that layout. Done once per tensor at load.
 [[nodiscard]] Status qwen4_ze_pack(GgufType, std::span<const uint8_t> raw, std::span<uint8_t> packed);
+// Q4_K rows for the expert down kernels (moe_q4k, moe_q4k_f16): each group of eight rows keeps each
+// 256-value block together field by field, so a subgroup of 8 block-reads one field of its eight rows.
+// Per group and block, 1152 bytes: u16 d[8], u16 dmin[8], u32 scale words [3][8], u32 nibble words [32][8].
+// The size is unchanged; rows is a multiple of 8.
+[[nodiscard]] Status qwen4_ze_interleave_q4k(std::span<const uint8_t> raw, size_t rows, size_t width,
+                                             std::span<uint8_t> out);
 // The kernel name of the format.
 [[nodiscard]] Result<const char*> qwen4_ze_kernel(GgufType);
 // Records y[n] = W x[k]; `weights` starts at the first of the n rows.

@@ -42,13 +42,13 @@ kernels_misc_info:
   - name:            moe_top
     args_info:
       - index:           0
-        name:            logits
+        name:            all_logits
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'float*;8'
         type_qualifiers: const
       - index:           1
-        name:            routes
+        name:            all_routes
         address_qualifier: __global
         access_qualifier: NONE
         type_name:       'uint*;8'

@@ -44,15 +44,17 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
     ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
-    // The convolution carries history, so the tokens go through the engram one after another.
+    // Every token's engram row, projected eight tokens at a time.
+    for (uint32_t t=0;t<m;++t)
+      ZERO_CHECK(add("ple_decode",{hidden/128,1,1},128,{ZeArg(rows_,t*row_bytes_),row("embedding",t,hidden),u(hidden)}));
+    ZERO_CHECK(add("ple_bf16_batch",{(wide+15)/16,m/8,1},128,{buffer("embedding"),*key,buffer("key"),u(m),u(hidden),u(wide)}));
+    ZERO_CHECK(add("ple_bf16_batch",{(hidden+15)/16,m/8,1},128,
+        {buffer("embedding"),*value,buffer("value"),u(m),u(hidden),u(hidden)}));
+    // The convolution carries history, so the tokens go through the rest of the engram one after another.
     for (uint32_t t=0;t<m;++t) {
       const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out) {
         return add("hc_norm",{streams,1,1},128,{in,weight,out,u(hidden),f(c_.epsilon)});
       };
-      ZERO_CHECK(add("ple_decode",{hidden/128,1,1},128,{ZeArg(rows_,t*row_bytes_),row("embedding",t,hidden),u(hidden)}));
-      ZERO_CHECK(add("ple_bf16",{(wide+31)/32,1,1},128,{row("embedding",t,hidden),*key,row("key",t,wide),u(hidden),u(wide)}));
-      ZERO_CHECK(add("ple_bf16",{(hidden+31)/32,1,1},128,
-          {row("embedding",t,hidden),*value,row("value",t,hidden),u(hidden),u(hidden)}));
       ZERO_CHECK(normed(row("key",t,wide),*nk,row("key_normed",t,wide)));
       ZERO_CHECK(normed(row("residual",t,wide),*nq,row("query",t,wide)));
       ZERO_CHECK(add("ple_gate",{streams,1,1},128,{row("key_normed",t,wide),row("query",t,wide),
@@ -79,9 +81,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(each([&](uint32_t t, bool last) {
       return add("hc_silu",{(lows+63)/64,1,1},64,{row("low",t,lows),u(rank),u(lows),f(1.f/float(streams))},last);
     }));
-    ZERO_CHECK(each([&](uint32_t t, bool last) {
-      return add("hc_up_q6k",{(wide+127)/128,1,1},128,{row("low",t,lows),*up,row("gate",t,wide),u(wide)},last);
-    }));
+    ZERO_CHECK(add("hc_up_q6k_batch",{(wide+127)/128,m/8,1},128,
+        {buffer("low"),*up,buffer("gate"),u(m),u(wide),u(lows),u(wide)}));
     ZERO_CHECK(each([&](uint32_t t, bool last) {
       return add("hc_mix",{hidden/128,1,1},128,
           {row("normed",t,wide),row("gate",t,wide),row("mixed",t,hidden),u(hidden),u(streams)},last);
@@ -162,7 +163,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(shared_row,w_.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,hidden));
     ZERO_ASSIGN(gate,w_.packed(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
     ZERO_ASSIGN(up,w_.packed(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
-    ZERO_ASSIGN(down,w_.packed(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(n)*hidden,w));
+    ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",size_t(n)*hidden,w));
     ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
     ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
@@ -171,9 +172,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     // One row; each token's value 16 floats apart, as moe_sum reads it.
     ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
         {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)}));
-    ZERO_CHECK(each([&](uint32_t t, bool last) {
-      return add("moe_top",{1,1,1},16,{row("logits",t,n),row("routes",t,2*used),u(n),u(used)},last);
-    }));
+    ZERO_CHECK(add("moe_top",{m,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)}));
     ZERO_CHECK(add("moe_group",{n/16,1,1},16,{buffer("routes"),buffer("counts"),buffer("order"),u(m),u(used),u(m)}));
     ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),m*hidden/2,0));
     const std::array<uint32_t,3> tiles{m/8,(w+127)/128,n};

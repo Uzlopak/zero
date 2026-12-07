@@ -1,5 +1,6 @@
 // The matrix-engine products on FP16 activations (grouped experts, batched Q5_K) against the CPU, which rounds the activations
 // the same way, so only float accumulation order differs.
+#include "qwen4_ze_dense.hpp"
 #include "qwen4_ze_kernel.hpp"
 #include "qwen4_ze_test_support.hpp"
 #include "ze_batch.hpp"
@@ -73,7 +74,9 @@ int main(int argc, char** argv) {
   std::vector<float> act(gate.size());
   for (size_t i=0;i<act.size();++i) act[i]=gate[i]/(1.f+std::exp(-gate[i]))*up[i];
   const auto gb=qwen4_test_upload(*context,gate), ub=qwen4_test_upload(*context,up);
-  const auto dwb=qwen4_test_upload(*context,dw);
+  std::vector<uint8_t> mixed(dw.size());
+  test_ok(qwen4_ze_interleave_q4k(dw,size_t(experts)*n,k,mixed));
+  const auto dwb=qwen4_test_upload(*context,mixed);
   auto dpacked=test_value(ZeBuffer::create(*context,size_t(slots)*k*2));
   std::memset(y.mapped(),0,y.size());
   auto second=test_value(ZeBatch::create(*context,2));
@@ -133,4 +136,63 @@ int main(int argc, char** argv) {
   test_ok(fourth.prepare());
   test_ok(fourth.run());
   test_require(!std::memcmp(one.mapped(),all.mapped(),one.size()),"batched router differs from the one-token router");
+
+  // moe_top over several tokens in one dispatch (one workgroup each) equals one dispatch per token.
+  const auto top=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_top"));
+  constexpr uint32_t te=256, tu=8, tt=5;
+  const auto logits=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(tt)*te,4.f));
+  auto apart=test_value(ZeBuffer::create(*context,size_t(tt)*2*tu*4));
+  auto together=test_value(ZeBuffer::create(*context,size_t(tt)*2*tu*4));
+  std::memset(together.mapped(),0,together.size());
+  auto fifth=test_value(ZeBatch::create(*context,tt+1));
+  for (uint32_t t=0;t<tt;++t)
+    test_ok(fifth.add("moe_top",top.kernel,{1,1,1},{16,1,1},
+        {ZeArg(logits,size_t(t)*te*4),ZeArg(apart,size_t(t)*2*tu*4),ZeArg::u32(te),ZeArg::u32(tu)}));
+  test_ok(fifth.add("moe_top",top.kernel,{tt,1,1},{16,1,1},{logits,together,ZeArg::u32(te),ZeArg::u32(tu)}));
+  test_ok(fifth.prepare());
+  test_ok(fifth.run());
+  test_require(!std::memcmp(apart.mapped(),together.mapped(),apart.size()),"batched moe_top differs");
+
+  // Batched hyper-connection up projection: bit-identical to the one-token kernel. Thirteen tokens
+  // and 200 rows, so the token tile and the row group are partly filled.
+  const auto up1=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_up_q6k"));
+  const auto up8=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_up_q6k_batch"));
+  constexpr uint32_t hn=200, xs=260, ys=208;
+  const auto blocks212=qwen4_test_blocks(rng,hn,212,{208},0.001f);
+  const auto hw=qwen4_test_upload(*context,blocks212);
+  const auto hx=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(m)*xs,1.f));
+  auto apart_up=test_value(ZeBuffer::create(*context,size_t(m)*ys*4));
+  auto all_up=test_value(ZeBuffer::create(*context,size_t(m)*ys*4));
+  std::memset(apart_up.mapped(),0,apart_up.size());
+  std::memset(all_up.mapped(),0,all_up.size());
+  auto sixth=test_value(ZeBatch::create(*context,m+1));
+  for (uint32_t t=0;t<m;++t)
+    test_ok(sixth.add("hc_up_q6k",up1.kernel,{(hn+127)/128,1,1},{128,1,1},
+        {ZeArg(hx,size_t(t)*xs*4),hw,ZeArg(apart_up,size_t(t)*ys*4),ZeArg::u32(hn)}));
+  test_ok(sixth.add("hc_up_q6k_batch",up8.kernel,{(hn+127)/128,(m+7)/8,1},{128,1,1},
+      {hx,hw,all_up,ZeArg::u32(m),ZeArg::u32(hn),ZeArg::u32(xs),ZeArg::u32(ys)}));
+  test_ok(sixth.prepare());
+  test_ok(sixth.run());
+  test_require(!std::memcmp(apart_up.mapped(),all_up.mapped(),apart_up.size()),"batched hc_up differs");
+
+  // Batched BF16 projection: bit-identical to ple_bf16. Thirteen tokens and 72 rows.
+  const auto bf1=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16"));
+  const auto bf8=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_batch"));
+  constexpr uint32_t pn=72, pk=512;
+  std::vector<uint16_t> bits(size_t(pn)*pk);
+  for (auto& v:bits) v=uint16_t((rng()%2 ? 0x3d00u : 0xbd00u)+rng()%128);
+  const auto pw=qwen4_test_upload(*context,bits);
+  const auto px=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(m)*pk,1.f));
+  auto apart_bf=test_value(ZeBuffer::create(*context,size_t(m)*pn*4));
+  auto all_bf=test_value(ZeBuffer::create(*context,size_t(m)*pn*4));
+  std::memset(all_bf.mapped(),0,all_bf.size());
+  auto seventh=test_value(ZeBatch::create(*context,m+1));
+  for (uint32_t t=0;t<m;++t)
+    test_ok(seventh.add("ple_bf16",bf1.kernel,{(pn+31)/32,1,1},{128,1,1},
+        {ZeArg(px,size_t(t)*pk*4),pw,ZeArg(apart_bf,size_t(t)*pn*4),ZeArg::u32(pk),ZeArg::u32(pn)}));
+  test_ok(seventh.add("ple_bf16_batch",bf8.kernel,{(pn+15)/16,(m+7)/8,1},{128,1,1},
+      {px,pw,all_bf,ZeArg::u32(m),ZeArg::u32(pk),ZeArg::u32(pn)}));
+  test_ok(seventh.prepare());
+  test_ok(seventh.run());
+  test_require(!std::memcmp(apart_bf.mapped(),all_bf.mapped(),apart_bf.size()),"batched ple_bf16 differs");
 }

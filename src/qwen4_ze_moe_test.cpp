@@ -75,7 +75,11 @@ int main(int argc, char** argv) {
     test_ok(qwen4_ze_pack(type,raw,packed));
     return upload(*context,packed);
   };
-  const auto gate_b=pack(GgufType::IQ4_XS,gate), up_b=pack(GgufType::IQ4_XS,up), down_b=pack(GgufType::Q4_K,down);
+  const auto gate_b=pack(GgufType::IQ4_XS,gate), up_b=pack(GgufType::IQ4_XS,up), down_b=[&] {
+    std::vector<uint8_t> mixed(down.size());
+    test_ok(qwen4_ze_interleave_q4k(down,size_t(s.experts)*s.hidden,s.width,mixed));
+    return upload(*context,mixed);
+  }();
   const auto pg=test_value(pack_q8_rows(sg)), pu=test_value(pack_q8_rows(su)), pd=test_value(pack_q8_rows(sd));
   const auto gw=upload(*context,pg.payload), gs=upload(*context,pg.scales), uw=upload(*context,pu.payload),
       us=upload(*context,pu.scales), dw=upload(*context,pd.payload), ds=upload(*context,pd.scales);

@@ -83,7 +83,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(shared_row,w.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,c_.hidden));
     ZERO_ASSIGN(gate,w.packed(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,c_.hidden));
     ZERO_ASSIGN(up,w.packed(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,c_.hidden));
-    ZERO_ASSIGN(down,w.packed(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(c_.experts)*c_.hidden,c_.expert_width));
+    ZERO_ASSIGN(down,w.grouped(p+"ffn_down_exps.weight",size_t(c_.experts)*c_.hidden,c_.expert_width));
     ZERO_ASSIGN(sg,w.q8(p+"ffn_gate_shexp.weight",c_.shared_width,c_.hidden));
     ZERO_ASSIGN(su,w.q8(p+"ffn_up_shexp.weight",c_.shared_width,c_.hidden));
     ZERO_ASSIGN(sd,w.q8(p+"ffn_down_shexp.weight",c_.hidden,c_.shared_width));

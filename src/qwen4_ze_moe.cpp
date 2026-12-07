@@ -31,7 +31,9 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)}));
   const auto expert=[&](Kernel k, const ZeBuffer& in, const ZeBuffer& weights, const ZeBuffer& out, uint32_t inputs,
                         uint32_t rows, uint32_t stride) {
-    return add(k,{(rows+7)/8,s.used,1},128,{in,weights,t.routes,out,u(inputs),u(rows),u(stride)});
+    // moe_q4k takes eight rows per subgroup of 8, moe_iq4xs one per subgroup of 16.
+    const uint32_t group=k==q4?128:8;
+    return add(k,{(rows+group-1)/group,s.used,1},128,{in,weights,t.routes,out,u(inputs),u(rows),u(stride)});
   };
   ZERO_CHECK(expert(iq4,x,w.gate,t.gate,s.hidden,s.width,0));
   ZERO_CHECK(expert(iq4,x,w.up,t.up,s.hidden,s.width,0));

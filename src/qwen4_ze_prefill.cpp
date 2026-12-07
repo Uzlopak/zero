@@ -8,9 +8,9 @@ namespace zero {
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes) {
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config));
-  for (const char* name:{"embed_q5k","hc_norm","dense_exact8","hc_silu","hc_up_q6k","hc_mix","hc_combine","dense_q5k",
+  for (const char* name:{"embed_q5k","hc_norm","dense_exact8","hc_silu","hc_up_q6k_batch","hc_mix","hc_combine","dense_q5k",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
-       "moe_top","moe_group","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16","ple_gate","ple_conv"}) {
+       "moe_top","moe_group","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(kernel));
   }

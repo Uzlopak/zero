@@ -49,6 +49,18 @@ Result<const ZeBuffer*> Qwen4ZeWeights::plain(const std::string& name, GgufType 
   return buffer;
 }
 
+Result<const ZeBuffer*> Qwen4ZeWeights::grouped(const std::string& name, size_t rows, size_t width) {
+  if (const auto it=named_.find(name);it!=named_.end()) return it->second;
+  ZERO_ASSIGN(raw,source(name,GgufType::Q4_K,rows,width));
+  std::vector<uint8_t> mixed(raw.size());
+  ZERO_CHECK(qwen4_ze_interleave_q4k(raw,rows,width,mixed));
+  ZERO_ASSIGN(buffer,upload(mixed));
+  ZERO_CHECK(file_.discard_source_pages(raw));
+  LoadingProgress::advance(raw.size());
+  named_[name]=buffer;
+  return buffer;
+}
+
 Result<const ZeBuffer*> Qwen4ZeWeights::packed(const std::string& name, GgufType type, size_t rows, size_t width) {
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   ZERO_ASSIGN(raw,source(name,type,rows,width));
