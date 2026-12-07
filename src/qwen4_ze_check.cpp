@@ -1,6 +1,8 @@
 // The Level Zero Qwen4 against the CPU reference on the real model, token by
 // token and layer by layer. With --layers only the first layers are loaded.
-// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] TOKEN...
+// With --profile the reference is not run: the GPU time per dispatch name is
+// printed, averaged over the tokens after the first.
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] TOKEN...
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 
@@ -30,9 +32,27 @@ namespace {
   }
   return scale>0?largest/scale:largest;
 }
+[[nodiscard]] Status report(Qwen4Ze& gpu, std::span<const uint32_t> tokens) {
+  if (tokens.size()<2) return failure("--profile needs at least two tokens");
+  ZERO_CHECK(gpu.forward(tokens[0]));  // warms the GPU up
+  gpu.enable_profile(true);
+  const auto start=std::chrono::steady_clock::now();
+  for (const uint32_t token:tokens.subspan(1)) ZERO_CHECK(gpu.forward(token));
+  const double count=double(tokens.size()-1);
+  const double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/count;
+  std::vector<std::pair<double,std::string>> rows;
+  double sum=0;
+  for (const auto& [name,ms]:gpu.profile()) { rows.emplace_back(ms/count,name); sum+=ms/count; }
+  std::ranges::sort(rows,std::greater<>());
+  std::cout<<std::fixed<<std::setprecision(2);
+  for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms "<<std::setw(5)<<100*ms/sum<<"%  "<<name<<'\n';
+  std::cout<<"GPU "<<sum<<" ms, wall "<<wall<<" ms per token\n";
+  return {};
+}
 [[nodiscard]] Status check(int argc, char** argv) {
   Qwen4ZeOptions options;
   options.trace=true;
+  bool profile=false;
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) {
     if (std::string_view(argv[i])=="--layers" && i+1<argc) {
@@ -40,6 +60,7 @@ namespace {
       options.layers=layers;
       continue;
     }
+    if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     ZERO_ASSIGN(token,number(argv[i]));
     tokens.push_back(token);
   }
@@ -49,6 +70,7 @@ namespace {
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   // Load the GPU first: its memory check should see the reference's pages as free.
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
+  if (profile) return report(*gpu,tokens);
   ZERO_ASSIGN(reference,Qwen4Reference::create(file,engram));
   const uint32_t layers=options.layers?options.layers:config.layers;
   const bool head=layers==config.layers;

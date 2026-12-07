@@ -99,6 +99,14 @@ Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed) {
   return {};
 }
 
+Status Qwen4Ze::submit(ZeBatch& batch) {
+  ZERO_CHECK(batch.run(profiling_));
+  if (!profiling_) return {};
+  ZERO_ASSIGN(times,batch.timings());
+  for (size_t i=0;i<times.dispatch_ms.size();++i) profile_[batch.name(i)]+=times.dispatch_ms[i];
+  return {};
+}
+
 Status Qwen4Ze::step(uint32_t token, bool last) {
   tokens_.push_back(token);
   const uint32_t position=uint32_t(tokens_.size()-1);
@@ -109,7 +117,7 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
   const uint32_t values[4]{position,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
   std::memcpy(step_.mapped(),values,sizeof values);
   for (size_t b=0;b<trunk_.size();++b) {
-    ZERO_CHECK(trunk_[b].run());
+    ZERO_CHECK(submit(trunk_[b]));
     if (options_.trace && b) ZERO_CHECK(keep_residual(uint32_t(b-1)));
   }
   if (!last || !tail_) return {};
@@ -121,7 +129,7 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
   } else {
     sample_gate_->close();
   }
-  ZERO_CHECK(tail_->run());
+  ZERO_CHECK(submit(*tail_));
   selected_=true;
   return {};
 }

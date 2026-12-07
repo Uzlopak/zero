@@ -1401,7 +1401,7 @@ endforeach()
 add_executable(qwen4_ze_hc_test src/qwen4_ze_hc_test.cpp src/qwen4_ze_hc.cpp src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_hc_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_silu ze_kernel_hc_mix ze_kernel_hc_combine
-  ze_kernel_dense_proj_q8 ze_kernel_dense_q6k)
+  ze_kernel_dense_proj_q8 ze_kernel_dense_q6k ze_kernel_hc_up_q6k)
 add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
 
@@ -1424,12 +1424,12 @@ add_test(NAME qwen4_ze_attn COMMAND qwen4_ze_attn_test ${CMAKE_CURRENT_BINARY_DI
 set_tests_properties(qwen4_ze_attn PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 mixture of experts on Level Zero.
-foreach(name moe_iq4xs moe_q4k moe_router moe_route moe_sum)
+foreach(name moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_moe_test src/qwen4_ze_moe_test.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_moe_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_moe_test ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_router ze_kernel_moe_route
+add_dependencies(qwen4_ze_moe_test ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_router_block ze_kernel_moe_top
   ze_kernel_moe_sum ze_kernel_dense_proj_q8 ze_kernel_swiglu)
 add_test(NAME qwen4_ze_moe COMMAND qwen4_ze_moe_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_moe PROPERTIES RUN_SERIAL TRUE)
@@ -1446,7 +1446,7 @@ add_executable(qwen4_ze_head_test src/qwen4_ze_head_test.cpp src/qwen4_ze_head.c
   src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_kernel_greedy ze_kernel_hc_norm
-  ze_kernel_dense_proj_q8 ze_kernel_hc_silu ze_kernel_hc_mix ze_kernel_hc_combine)
+  ze_kernel_dense_proj_q8 ze_kernel_hc_silu ze_kernel_hc_mix ze_kernel_hc_combine ze_kernel_hc_up_q6k)
 foreach(name ple head)
   add_test(NAME qwen4_ze_${name} COMMAND qwen4_ze_${name}_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
   set_tests_properties(qwen4_ze_${name} PROPERTIES RUN_SERIAL TRUE)

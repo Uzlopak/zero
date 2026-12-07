@@ -1,7 +1,7 @@
 ---
 version:         '1.73'
 kernels:
-  - name:            moe_router
+  - name:            moe_router_block
     user_attributes:
       intel_reqd_sub_group_size: 16
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
@@ -46,7 +46,7 @@ kernels:
         size:            4
         arg_index:       4
 kernels_misc_info:
-  - name:            moe_router
+  - name:            moe_router_block
     args_info:
       - index:           0
         name:            x

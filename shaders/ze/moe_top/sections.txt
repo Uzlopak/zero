@@ -1,10 +1,10 @@
 ElfType 64b
 Section name, Section type
-.text.moe_route, 1
+.text.moe_top, 1
 .symtab, 2
 .spv, 4278190089
 .misc.buildOptions, 4278190100
 .note.intelgt.metrics, 7
-.rel.text.moe_route, 9
+.rel.text.moe_top, 9
 .ze_info, 4278190097
 .note.intelgt.compat, 7

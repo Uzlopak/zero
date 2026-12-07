@@ -5,7 +5,7 @@
 namespace zero {
 namespace {
 enum Kernel { router, route, iq4, q4, q8, swiglu, sum, count };
-constexpr std::array<const char*,count> names{"moe_router","moe_route","moe_iq4xs","moe_q4k","dense_proj_q8",
+constexpr std::array<const char*,count> names{"moe_router_block","moe_top","moe_iq4xs","moe_q4k","dense_proj_q8",
     "swiglu","moe_sum"};
 }
 Result<Qwen4ZeMoe> Qwen4ZeMoe::create(ZeContext& context, const std::string& directory) {
@@ -25,9 +25,10 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     return batch.add(names[k],kernels_[k].kernel,grid,{group,1,1},args);
   };
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  ZERO_CHECK(add(router,{(s.experts+7)/8,1,1},128,{x,w.router,t.logits,u(s.hidden),u(s.experts)}));
+  if (s.used>16 || s.experts>512) return failure("Qwen4: unsupported expert count");
+  ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(s.experts)}));
   ZERO_CHECK(add(router,{1,1,1},128,{x,w.shared_gate_row,t.gate_sum,u(s.hidden),u(1)}));
-  ZERO_CHECK(add(route,{1,1,1},1,{t.logits,t.routes,u(s.experts),u(s.used)}));
+  ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)}));
   const auto expert=[&](Kernel k, const ZeBuffer& in, const ZeBuffer& weights, const ZeBuffer& out, uint32_t inputs,
                         uint32_t rows, uint32_t stride) {
     return add(k,{(rows+7)/8,s.used,1},128,{in,weights,t.routes,out,u(inputs),u(rows),u(stride)});

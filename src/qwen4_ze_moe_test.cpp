@@ -129,4 +129,11 @@ int main(int argc, char** argv) {
     close("output"+at,{y_b.data<float>(),s.hidden},y);
   }
   test_require(seen.size()>s.used,"the inputs never changed the routed experts");
+  // All scores tied: the lowest indices win, with equal weights.
+  std::memset(router_b.mapped(),0,router_b.size());
+  test_ok(batch.run());
+  for (uint32_t slot=0;slot<s.used;++slot) {
+    test_require(routes.data<uint32_t>()[slot]==slot,"tied scores must pick the lowest indices");
+    test_require(std::abs(routes.data<float>()[s.used+slot]-1.f/float(s.used))<1e-6f,"tied weights differ");
+  }
 }

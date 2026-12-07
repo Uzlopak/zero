@@ -11,6 +11,7 @@
 #include "qwen4_ze_weights.hpp"
 
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <random>
@@ -38,6 +39,9 @@ class Qwen4Ze {
   [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
   // Copies of device memory, for checking: the last logits, and with `trace` the
   // residual after `layer` of the last token. Valid until the next call.
+  // While enabled, each submission's GPU time per dispatch name is summed into profile().
+  void enable_profile(bool on) { profiling_=on; }
+  const std::map<std::string,double>& profile() const { return profile_; }
   [[nodiscard]] Result<std::span<const float>> logits();
   [[nodiscard]] Result<std::span<const float>> residual(uint32_t layer) const;
 
@@ -49,6 +53,7 @@ class Qwen4Ze {
   [[nodiscard]] Status record_head(ZeBatch&);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
   [[nodiscard]] Status step(uint32_t token, bool last);
+  [[nodiscard]] Status submit(ZeBatch&);
   [[nodiscard]] Status read(const ZeBuffer& device, std::vector<float>& out);
   [[nodiscard]] Status keep_residual(uint32_t layer);
 
@@ -80,6 +85,7 @@ class Qwen4Ze {
   ZeBuffer staging_;
   std::mt19937_64 rng_;
   double temperature_=0, top_p_=1;
-  bool failed_=false, selected_=false, sampled_=false;
+  bool failed_=false, selected_=false, sampled_=false, profiling_=false;
+  std::map<std::string,double> profile_;
 };
 }
