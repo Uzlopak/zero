@@ -40,7 +40,8 @@ struct ZeGate {
   void close() const;  // ... or are skipped
 };
 
-// Records dependent dispatches once into a command list and runs it as often as needed.
+// Records dependent dispatches once into a command list (and a timed copy for profiled runs) and runs it as
+// often as needed.
 // A dispatch waits for the one before it unless that one was added with wait = false (independent work).
 class ZeBatch {
  public:

@@ -10,7 +10,10 @@ struct ZeBatch::State {
   uint32_t capacity{};
   ze_event_pool_handle_t pool{}, hold_pool{};
   ze_event_handle_t hold{};   // host-signalled, see ZeBatch::hold
-  ze_command_list_handle_t list{};
+  // The same dispatches twice: plain, and timed with an event per dispatch for profiling. Events cost Qwen4
+  // decode about 6% (a host reset each before submission and a timestamp write after each kernel), so runs
+  // without profiling execute the plain list.
+  ze_command_list_handle_t list{}, timed{};
   ze_command_queue_handle_t queue{};
   std::vector<ze_event_handle_t> events;
   ~State() {
@@ -19,6 +22,7 @@ struct ZeBatch::State {
     if (hold_pool) zeEventPoolDestroy(hold_pool);
     if (queue) zeCommandQueueDestroy(queue);
     if (list) zeCommandListDestroy(list);
+    if (timed) zeCommandListDestroy(timed);
     if (pool) zeEventPoolDestroy(pool);
   }
 };
@@ -49,6 +53,7 @@ Result<ZeBatch> ZeBatch::create(ZeContext& ctx, uint32_t capacity) {
   ze_command_list_desc_t list{ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC};
   list.commandQueueGroupOrdinal=ctx.compute_ordinal();
   ZERO_CHECK(ze_check(zeCommandListCreate(ctx.context(),device,&list,&state.list),"zeCommandListCreate"));
+  ZERO_CHECK(ze_check(zeCommandListCreate(ctx.context(),device,&list,&state.timed),"zeCommandListCreate"));
   ze_command_queue_desc_t queue{ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC};
   queue.ordinal=ctx.compute_ordinal();
   queue.mode=ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS;
@@ -92,14 +97,18 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     std::memcpy(static_cast<char*>(gate_->grids.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
     std::memcpy(static_cast<char*>(gate_->args.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
     const auto* count=reinterpret_cast<const ze_group_count_t*>(static_cast<const char*>(gate_->args.mapped())+offset);
-    ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernelIndirect(state.list,kernel.handle(),count,event,0,nullptr),
-                        "zeCommandListAppendLaunchKernelIndirect"));
+    for (const auto& [list,signal]:{std::pair{state.list,ze_event_handle_t{}},{state.timed,event}})
+      ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernelIndirect(list,kernel.handle(),count,signal,0,nullptr),
+                          "zeCommandListAppendLaunchKernelIndirect"));
   } else {
     const ze_group_count_t count{grid[0],grid[1],grid[2]};
-    ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernel(state.list,kernel.handle(),&count,event,0,nullptr),
-                        "zeCommandListAppendLaunchKernel"));
+    for (const auto& [list,signal]:{std::pair{state.list,ze_event_handle_t{}},{state.timed,event}})
+      ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernel(list,kernel.handle(),&count,signal,0,nullptr),
+                          "zeCommandListAppendLaunchKernel"));
   }
-  if (wait) ZERO_CHECK(ze_check(zeCommandListAppendBarrier(state.list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
+  if (wait)
+    for (const auto list:{state.list,state.timed})
+      ZERO_CHECK(ze_check(zeCommandListAppendBarrier(list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
   names_.push_back(std::move(name));
   return {};
 }
@@ -108,6 +117,7 @@ Status ZeBatch::prepare() {
   if (prepared_) return failure("batch is already prepared");
   if (names_.empty()) return failure("batch has no dispatches");
   ZERO_CHECK(ze_check(zeCommandListClose(state_->list),"zeCommandListClose"));
+  ZERO_CHECK(ze_check(zeCommandListClose(state_->timed),"zeCommandListClose"));
   prepared_=true;
   return {};
 }
@@ -127,7 +137,9 @@ Status ZeBatch::hold() {
   description.signal=ZE_EVENT_SCOPE_FLAG_HOST;
   description.wait=ZE_EVENT_SCOPE_FLAG_HOST;
   ZERO_CHECK(ze_check(zeEventCreate(state.hold_pool,&description,&state.hold),"zeEventCreate"));
-  return ze_check(zeCommandListAppendWaitOnEvents(state.list,1,&state.hold),"zeCommandListAppendWaitOnEvents");
+  for (const auto list:{state.list,state.timed})
+    ZERO_CHECK(ze_check(zeCommandListAppendWaitOnEvents(list,1,&state.hold),"zeCommandListAppendWaitOnEvents"));
+  return {};
 }
 
 Status ZeBatch::run(bool profile) {
@@ -140,9 +152,12 @@ Status ZeBatch::start(bool profile) {
   if (!prepared_) return failure("batch is not prepared");
   if (started_) return failure("batch is already running");
   State& state=*state_;
-  for (auto event : state.events) ZERO_CHECK(ze_check(zeEventHostReset(event),"zeEventHostReset"));
+  if (profile)
+    for (auto event : state.events) ZERO_CHECK(ze_check(zeEventHostReset(event),"zeEventHostReset"));
   if (state.hold) ZERO_CHECK(ze_check(zeEventHostReset(state.hold),"zeEventHostReset"));
-  ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(state.queue,1,&state.list,nullptr),"zeCommandQueueExecuteCommandLists"));
+  ze_command_list_handle_t list=profile?state.timed:state.list;
+  ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(state.queue,1,&list,nullptr),
+                      "zeCommandQueueExecuteCommandLists"));
   started_=true;
   profiled_=false;
   profiling_=profile;

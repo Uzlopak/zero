@@ -65,11 +65,14 @@ int main(int argc, char** argv) {
   test_require(times.dispatch_ms.size()==3,"one timing per dispatch");
   test_require(times.dispatch_ms[0]>=0.0 && times.dispatch_ms[1]>=0.0 && times.total_ms>0.0,"timings are not positive");
 
+  // Runs without profiling execute a copy of the batch without timestamps: the same work in the same order.
   gate.open();
   fill(a,100.f,2.f);  // a batch can be run again after its inputs change
   test_ok(batch.run());
+  test_require(!batch.timings(),"an unprofiled run keeps no timings");
   for (uint32_t i=0;i<kCount;++i) {
     test_require(floats(c)[i]==100.f+2.f*float(i)+10.f,"re-run did not see new inputs");
+    test_require(floats(d)[i]==100.f+2.f*float(i)+20.f,"an unprofiled run did not order its dispatches");
     test_require(floats(e)[i]==100.f+2.f*float(i)+10.f,"an open gate must run the gated dispatch");
   }
 
@@ -93,4 +96,12 @@ int main(int argc, char** argv) {
   fill(e,7.f,0.f);
   test_ok(held.run());  // run() releases by itself
   for (uint32_t i=0;i<kCount;++i) test_require(floats(d)[i]==floats(c)[i]+7.f,"run() of a held batch is wrong");
+  // Profiled, the held batch waits the same way and times both dispatches.
+  fill(e,-1.f,0.f);
+  test_ok(held.start(true));
+  fill(e,9.f,0.f);
+  test_ok(held.release());
+  test_ok(held.finish());
+  for (uint32_t i=0;i<kCount;++i) test_require(floats(d)[i]==floats(c)[i]+9.f,"a profiled held run is wrong");
+  test_require(test_value(held.timings()).dispatch_ms.size()==2,"a profiled held run times its dispatches");
 }
