@@ -17,9 +17,9 @@ Result<Qwen4ZeHc> Qwen4ZeHc::create(ZeContext& context, const std::string& direc
 
 Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& residual, const Weights& w,
                       const State& state, bool inject) const {
-  // hc_down_q8 takes two rows per group; hc_up_q6k eight rows per subgroup, so 16 values of each stream
-  // per group (both fixed in the kernels, as are the four streams).
-  constexpr uint32_t down_rows=2, up_values=16;
+  // hc_down_q8 takes two rows per group; hc_up_q6k eight rows per subgroup of 8 and four subgroups per
+  // stream, so 32 values of each stream per group (both fixed in the kernels, as are the four streams).
+  constexpr uint32_t down_rows=2, up_values=32;
   if (s.streams!=4 || !s.rank || s.width%128) return failure("Qwen4: invalid hyper-connection shape");
   const uint32_t wide=s.width*s.streams, rows=s.rank+(inject?s.streams:0);
   if (w.q5k) {
