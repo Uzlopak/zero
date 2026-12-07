@@ -99,9 +99,11 @@ int main(int argc, char** argv) {
   auto qy=test_value(ZeBuffer::create(*context,size_t(m+1)*qn*4));
   std::memset(qy.mapped(),0,qy.size());
   auto third=test_value(ZeBatch::create(*context,2));
+  auto zero=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));  // no rounding errors: plain FP16
+  std::memset(zero.mapped(),0,zero.size());
   test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
   test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+127)/128,1},{64,1,1},
-      {qpacked,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn),ZeArg::u32(0)}));
+      {qpacked,zero,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(third.prepare());
   test_ok(third.run());
   const size_t qrow=test_value(qwen4_row_bytes(GgufType::Q5_K,qk));
@@ -116,16 +118,15 @@ int main(int argc, char** argv) {
   }
   qwen4_test_close("batched Q5_K projection",{qy.data<float>(),want.size()},want);
 
-  // The same projection with each activation split into FP16 high and rounding-error parts, run
-  // twice: close to the FP32 reference, which FP16 activations alone are not.
+  // The same projection with each activation split into FP16 high and rounding-error parts: close
+  // to the FP32 reference, which FP16 activations alone are not.
   auto low=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));
   std::memset(qy.mapped(),0,qy.size());
   auto split=test_value(ZeBatch::create(*context,4));
   test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
   test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,low,ZeArg::u32(2)}));
-  for (uint32_t part=0;part<2;++part)
-    test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+127)/128,1},{64,1,1},
-        {part?low:qpacked,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn),ZeArg::u32(part)}));
+  test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+127)/128,1},{64,1,1},
+      {qpacked,low,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(split.prepare());
   test_ok(split.run());
   double largest=0, magnitude=0;

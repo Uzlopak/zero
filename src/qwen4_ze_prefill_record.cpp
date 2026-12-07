@@ -104,18 +104,16 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(block_bytes,qwen4_ze_block_bytes(GgufType::Q5_K));
     const size_t gate_rows=size_t(channels)*(hidden/256)*block_bytes;
     // The recurrent state amplifies FP16 rounding of these activations, so each goes to the matrix
-    // engine as FP16 value plus FP16 rounding error, in two passes.
+    // engine as FP16 value plus FP16 rounding error, both in one pass over the weights.
     if (channels%8 || inner%8) return failure("Qwen4: unsupported batched Q5_K shape");
     ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),m*hidden/2,0));
     ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16lo"),m*hidden/2,2));
-    for (uint32_t part=0;part<2;++part) {
-      const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n) {
-        return add("dense_q5k_f16",{(m+7)/8,(n+127)/128,1},64,
-            {buffer(part?"x16lo":"x16"),matrix,y,u(m),u(hidden),u(n),u(part)});
-      };
-      ZERO_CHECK(q5k(*qkv,buffer("qkv"),channels));
-      ZERO_CHECK(q5k(ZeArg(*qkv,gate_rows),buffer("z"),inner));
-    }
+    const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n) {
+      return add("dense_q5k_f16",{(m+7)/8,(n+127)/128,1},64,
+          {buffer("x16"),buffer("x16lo"),matrix,y,u(m),u(hidden),u(n)});
+    };
+    ZERO_CHECK(q5k(*qkv,buffer("qkv"),channels));
+    ZERO_CHECK(q5k(ZeArg(*qkv,gate_rows),buffer("z"),inner));
     ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),buffer("x8"),chunk,m,hidden,5));
     ZERO_CHECK(xmx(buffer("x8"),*rates.words,*rates.scales,buffer("beta"),hidden,vh));
     ZERO_CHECK(xmx(buffer("x8"),ZeArg(*rates.words,size_t(vh)*hidden),ZeArg(*rates.scales,size_t(vh)*hidden/16),

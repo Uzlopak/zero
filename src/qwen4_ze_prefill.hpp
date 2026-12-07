@@ -1,7 +1,7 @@
 #pragma once
 // A chunk of prompt tokens through the whole trunk at once. Following Strata, the Q8_0
 // projections run on the matrix engine with int8 activations and the experts with FP16, the experts
-// grouped over the chunk; the Q5_K projection takes two FP16 passes (value and rounding error).
+// grouped over the chunk; the Q5_K projection multiplies FP16 values and their rounding errors.
 // Results differ slightly from the one-token path. No head: the last
 // tokens of a prompt run one at a time.
 #include "qwen4_config.hpp"

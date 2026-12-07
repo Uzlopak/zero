@@ -2,7 +2,7 @@
 // values together). y[token * n + row], n a multiple of 8. The 5-bit q is exact in FP16; a value is
 // q * (d * scale) - dmin * min per 32, so a second multiply by ones gives the activations' sum for
 // the minimum. One subgroup of 8 takes eight tokens and 16 rows (two column tiles, lane = row).
-// With add, the result is added to y: the second pass over the activations' rounding errors.
+// low holds the activations' FP16 rounding errors, multiplied by the same weights in the same pass.
 // Grid: (m / 8, n / 128). A block of 256 values is 176 bytes: f16 d and dmin, 12 bytes of 6-bit
 // scales and mins, 32 bytes of fifth bits (bit s of byte i is value i of sub-block s), then 32 words
 // of nibbles; sub-blocks 2p and 2p+1 are the low and high nibbles of words 8p..8p+7.
@@ -10,15 +10,13 @@
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #define CT 2
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
-kernel void dense_q5k_f16(global const uint* restrict words, global const uchar* restrict weights, global float* restrict y,
-                          uint m, uint k, uint n, uint add) {
+kernel void dense_q5k_f16(global const uint* restrict words, global const uint* restrict low, global const uchar* restrict weights, global float* restrict y,
+                          uint m, uint k, uint n) {
   const uint token = get_group_id(0) * 8, lane = get_sub_group_local_id();
   const uint first = get_group_id(1) * (64 * CT) + get_sub_group_id() * (8 * CT);
   if (token >= m || first >= n) return;
   const uint live = min(m - token, 8u);
-  uint offsets[8];
-  #pragma unroll
-  for (uint i = 0; i < 8; ++i) offsets[i] = (token + min(i, live - 1)) * (k / 2);
+  const uint row_words = k / 2, last = token + live - 1;
   float8 sums[CT];
   #pragma unroll
   for (uint c = 0; c < CT; ++c) sums[c] = (float8)(0.0f);
@@ -39,15 +37,21 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uchar*
     }
     #pragma nounroll
     for (uint j = 0; j < 8; ++j) {
-      uint a_lo[8], a_hi[8];
+      uint a_lo[8], a_hi[8], e_lo[8], e_hi[8];
       #pragma unroll
       for (uint i = 0; i < 8; ++i) {
-        a_lo[i] = words[offsets[i] + (b * 8 + j) * 16 + lane];
-        a_hi[i] = words[offsets[i] + (b * 8 + j) * 16 + 8 + lane];
+        const uint at = min(token + i, last) * row_words;
+        a_lo[i] = words[at + (b * 8 + j) * 16 + lane];
+        a_hi[i] = words[at + (b * 8 + j) * 16 + 8 + lane];
+        e_lo[i] = low[at + (b * 8 + j) * 16 + lane];
+        e_hi[i] = low[at + (b * 8 + j) * 16 + 8 + lane];
       }
       const int8 left_lo = as_int8(vload8(0, a_lo)), left_hi = as_int8(vload8(0, a_hi));
+      const int8 error_lo = as_int8(vload8(0, e_lo)), error_hi = as_int8(vload8(0, e_hi));
       float8 total = intel_sub_group_f16_f16_matrix_mad_k16(left_lo, ones, (float8)(0.0f));
       total = intel_sub_group_f16_f16_matrix_mad_k16(left_hi, ones, total);
+      total = intel_sub_group_f16_f16_matrix_mad_k16(error_lo, ones, total);
+      total = intel_sub_group_f16_f16_matrix_mad_k16(error_hi, ones, total);
       #pragma unroll
       for (uint c = 0; c < CT; ++c) {
         if (first + c * 8 >= n) continue;
@@ -70,6 +74,8 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uchar*
           vstore2(as_uint2(convert_half4(as_uchar4(((const uint*)&q)[w]))), w, right);
         float8 product = intel_sub_group_f16_f16_matrix_mad_k16(left_lo, as_int8(vload8(0, right)), (float8)(0.0f));
         product = intel_sub_group_f16_f16_matrix_mad_k16(left_hi, as_int8(vload8(1, right)), product);
+        product = intel_sub_group_f16_f16_matrix_mad_k16(error_lo, as_int8(vload8(0, right)), product);
+        product = intel_sub_group_f16_f16_matrix_mad_k16(error_hi, as_int8(vload8(1, right)), product);
         sums[c] = fma(product, (float8)(d[c] * (float)step), sums[c]);
         sums[c] = fma(total, (float8)(-dmin[c] * (float)minimum), sums[c]);
       }
@@ -83,7 +89,7 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uchar*
       vstore8(sums[c], 0, values);
       for (uint i = 0; i < live; ++i) {
         const size_t at = (size_t)(token + i) * n + row;
-        y[at] = add ? y[at] + values[i] : values[i];
+        y[at] = values[i];
       }
     }
   }
