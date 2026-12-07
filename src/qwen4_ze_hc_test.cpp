@@ -54,9 +54,10 @@ int main(int argc, char** argv) {
     const auto words=upload(*context,packed.payload), scales=upload(*context,packed.scales);
     const auto up_b=upload(*context,up_packed);
     const auto normed=upload(*context,std::vector<float>(wide)), low=upload(*context,std::vector<float>(rows+16)),
-        gate=upload(*context,std::vector<float>(wide)), mixed=upload(*context,std::vector<float>(s.width));
+        gate=upload(*context,std::vector<float>(wide)), mixed=upload(*context,std::vector<float>(s.width)),
+        norms=upload(*context,std::vector<float>(16));
     auto batch=test_value(ZeBatch::create(*context,8));
-    test_ok(hc.mix(batch,s,residual_b,{norm_b,words,scales,up_b},{normed,low,gate,mixed},inject));
+    test_ok(hc.mix(batch,s,residual_b,{norm_b,words,scales,up_b},{normed,low,gate,mixed,norms},inject));
     if (inject) test_ok(hc.combine(batch,s,residual_b,block_b,low));
     test_ok(batch.prepare());
     test_ok(batch.run());
@@ -64,6 +65,12 @@ int main(int argc, char** argv) {
     // The same chain with the reference operations.
     std::vector<float> n=residual, l(rows), g(wide), m(s.width), row(wide), narrow(s.rank);
     test_ok(qwen4_stream_norm(n,norm,s.streams,s.epsilon));
+    std::vector<float> rms(s.streams);
+    for (uint32_t t=0;t<s.streams;++t) {
+      double sum=0;
+      for (uint32_t i=0;i<s.width;++i) sum+=double(residual[t*s.width+i])*residual[t*s.width+i];
+      rms[t]=float(1/std::sqrt(sum/s.width+s.epsilon));
+    }
     for (uint32_t r=0;r<rows;++r) {
       test_ok(qwen4_decode_row(GgufType::Q8_0,std::span(down).subspan(size_t(r)*(wide/32)*34,(wide/32)*34),row));
       double sum=0;
@@ -78,9 +85,9 @@ int main(int argc, char** argv) {
       g[r]=float(sum);
     }
     test_ok(qwen4_hc_mix(n,g,m));
-    close("normed",{normed.data<float>(),wide},n);
+    // The norm and the gates stay inside the kernels; hc_down stores the per-stream norms for the mix.
+    close("norms",{norms.data<float>(),s.streams},rms);
     close("low rank",{low.data<float>(),rows},l);
-    close("gate",{gate.data<float>(),wide},g);
     close("mixed",{mixed.data<float>(),s.width},m);
     if (inject) {
       std::vector<float> combined=residual;

@@ -13,22 +13,30 @@ Result<Qwen4ZeHc> Qwen4ZeHc::create(ZeContext& context, const std::string& direc
 
 Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& residual, const Weights& w,
                       const State& state, bool inject) const {
-  if (!s.streams || !s.rank || s.width%128) return failure("Qwen4: invalid hyper-connection shape");
+  // hc_down_q8 takes two rows per group; hc_up_q6k eight rows per subgroup, so 16 values of each stream
+  // per group (both fixed in the kernels, as are the four streams).
+  constexpr uint32_t down_rows=2, up_values=16;
+  if (s.streams!=4 || !s.rank || s.width%128) return failure("Qwen4: invalid hyper-connection shape");
   const uint32_t wide=s.width*s.streams, rows=s.rank+(inject?s.streams:0);
-  ZERO_CHECK(batch.add("hc_norm",norm_.kernel,{s.streams,1,1},{128,1,1},
-      {residual,w.norm,state.normed,ZeArg::u32(s.width),ZeArg::f32(s.epsilon),ZeArg::u32(s.streams)}));
-  // Two rows per group; its store scales by 1/streams and puts the first `rank` rows through SiLU.
-  ZERO_CHECK(batch.add("hc_down",down_.kernel,{(rows+1)/2,1,1},{128,1,1},
-      {state.normed,w.down_words,w.down_scales,state.low,ZeArg::u32(wide),ZeArg::u32(rows),ZeArg::u32(s.rank),
-       ZeArg::f32(1.f/float(s.streams))}));
+  // The head mixer's Q8_0 up matrix has no fused mix: it needs the normed streams, which hc_norm writes
+  // beside hc_down (both only read the residual).
   if (w.up_scales)
+    ZERO_CHECK(batch.add("hc_norm",norm_.kernel,{s.streams,1,1},{128,1,1},
+        {residual,w.norm,state.normed,ZeArg::u32(s.width),ZeArg::f32(s.epsilon),ZeArg::u32(s.streams)},false));
+  // Its store scales by 1/streams and puts the first `rank` rows through SiLU; group 0 stores the norms.
+  ZERO_CHECK(batch.add("hc_down",down_.kernel,{(rows+down_rows-1)/down_rows,1,1},{128,1,1},
+      {residual,w.norm,w.down_words,w.down_scales,state.low,state.norms,ZeArg::u32(s.width),ZeArg::u32(rows),
+       ZeArg::u32(s.rank),ZeArg::f32(1.f/float(s.streams)),ZeArg::f32(s.epsilon)}));
+  if (w.up_scales) {
     ZERO_CHECK(batch.add("hc_up",dense_.kernel,{(wide+15)/16,1,1},{128,1,1},
         {state.low,w.up,*w.up_scales,state.gate,ZeArg::u32(s.rank),ZeArg::u32(wide)}));
-  else if (s.rank!=256) return failure("Qwen4: the Q6_K up matrix must be one block wide");
-  else ZERO_CHECK(batch.add("hc_up_q6k",up_.kernel,{(wide+127)/128,1,1},{128,1,1},
-      {state.low,w.up,state.gate,ZeArg::u32(wide)}));
-  return batch.add("hc_mix",mix_.kernel,{s.width/128,1,1},{128,1,1},
-      {state.normed,state.gate,state.mixed,ZeArg::u32(s.width),ZeArg::u32(s.streams)});
+    return batch.add("hc_mix",mix_.kernel,{s.width/128,1,1},{128,1,1},
+        {state.normed,state.gate,state.mixed,ZeArg::u32(s.width),ZeArg::u32(s.streams)});
+  }
+  if (s.rank!=256) return failure("Qwen4: the Q6_K up matrix must be one block wide");
+  if (s.width%up_values) return failure("Qwen4: invalid hyper-connection shape");
+  return batch.add("hc_up_q6k",up_.kernel,{s.width/up_values,1,1},{128,1,1},
+      {state.low,w.up,residual,w.norm,state.norms,state.mixed,ZeArg::u32(s.width)});
 }
 
 Status Qwen4ZeHc::combine(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& residual, const ZeBuffer& block,

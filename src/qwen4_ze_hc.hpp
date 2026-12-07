@@ -18,9 +18,11 @@ class Qwen4ZeHc {
     // Set for a Q8_0 up matrix (the head mixer): `up` then holds its words.
     const ZeBuffer* up_scales=nullptr;
   };
-  struct State { const ZeBuffer &normed, &low, &gate, &mixed; };
+  // norms: the per-stream RMS scales hc_down stores for the mix (at least `streams` floats). normed and
+  // gate are used by the head mixer only.
+  struct State { const ZeBuffer &normed, &low, &gate, &mixed, &norms; };
   // mixed = the block input. `inject` is false for the head mixer, whose down
-  // matrix has no scatter rows.
+  // matrix has no scatter rows. The residual has four streams.
   [[nodiscard]] Status mix(ZeBatch&, const Qwen4ZeHcShape&, const ZeBuffer& residual, const Weights&,
                            const State&, bool inject) const;
   // residual[s] += block * 2 sigmoid(inject[s]), with the inject logits of `low`.
@@ -31,7 +33,8 @@ class Qwen4ZeHc {
   Qwen4ZeHc(Loaded n, Loaded d, Loaded q, Loaded u, Loaded m, Loaded c)
       : norm_(std::move(n)), down_(std::move(d)), dense_(std::move(q)), up_(std::move(u)), mix_(std::move(m)),
         combine_(std::move(c)) {}
-  // down_: hc_down_q8 with the scale and SiLU; dense_: dense_proj_q8, for a Q8_0 up matrix.
+  // down_: hc_down_q8, the stream norm folded in, with the scale and SiLU; up_: hc_up_q6k with the mix
+  // folded in; dense_: dense_proj_q8, for a Q8_0 up matrix (then norm_ and mix_ run separately).
   Loaded norm_, down_, dense_, up_, mix_, combine_;
 };
 }

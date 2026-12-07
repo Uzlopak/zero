@@ -30,12 +30,12 @@ int main(int argc, char** argv) {
   const auto table_b=upload(table_packed), out_b=upload(out_packed), norm_b=upload(norm), dw=upload(pd.payload),
       ds=upload(pd.scales), uw=upload(pu.payload), us=upload(pu.scales), ids=upload(std::vector<uint32_t>{0});
   const auto residual=zeros(wide), normed=zeros(wide), low=zeros(s.rank+16), gate=zeros(wide), mixed=zeros(s.width),
-      logits=zeros(vocab), partials=zeros((vocab+1023)/1024*2), token=zeros(1);
+      norms=zeros(16), logits=zeros(vocab), partials=zeros((vocab+1023)/1024*2), token=zeros(1);
   auto embed=test_value(ZeBatch::create(*context,2));
   test_ok(head.embed(embed,ids,table_b,residual,s.width,s.streams,vocab));
   test_ok(embed.prepare());
   auto tail=test_value(ZeBatch::create(*context,10));
-  test_ok(head.record(tail,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed},
+  test_ok(head.record(tail,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed,norms},
       {out_b,logits,partials,token},vocab));
   test_ok(tail.prepare());
 

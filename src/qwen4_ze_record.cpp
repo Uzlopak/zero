@@ -7,7 +7,7 @@
 
 namespace zero {
 struct Qwen4Ze::Shared {
-  const ZeBuffer *residual, *block, *normed, *low, *gate, *mixed;                 // hyper-connections
+  const ZeBuffer *residual, *block, *normed, *low, *gate, *mixed, *norms;         // hyper-connections
   const ZeBuffer *projected, *rates, *conv, *delta, *gated;                       // delta net
   const ZeBuffer *qg, *k, *v, *q, *partials, *attended;                           // attention
   const ZeBuffer *output=nullptr;                                                // output matrix
@@ -41,7 +41,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w.q8(prefix+"_down_inject.weight",c_.hc_rank+c_.hc_count,wide));
     ZERO_ASSIGN(up,w.packed(prefix+"_up.weight",GgufType::Q6_K,wide,c_.hc_rank));
     ZERO_CHECK(hc_->mix(batch,shape,*s.residual,{*norm,*down.words,*down.scales,*up},
-        {*s.normed,*s.low,*s.gate,*s.mixed},true));
+        {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},true));
     ZERO_CHECK(block());
     return hc_->combine(batch,shape,*s.residual,*s.block,*s.low);
   };
@@ -104,7 +104,7 @@ Status Qwen4Ze::record_head(ZeBatch& batch) {
   ZERO_ASSIGN(down,w.q8("output_hc_down.weight",c_.hc_rank,wide));
   ZERO_ASSIGN(up,w.q8("output_hc_up.weight",wide,c_.hc_rank));
   ZERO_CHECK(head_->record(batch,*hc_,{c_.hidden,c_.hc_count,c_.hc_rank,c_.epsilon},*s.residual,
-      {*norm,*down.words,*down.scales,*up.words,up.scales},{*s.normed,*s.low,*s.gate,*s.mixed},
+      {*norm,*down.words,*down.scales,*up.words,up.scales},{*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},
       {*s.output,*s.vocab_logits,*s.vocab_partials,state_},c_.vocab));
   // Temperature and top-p sampling over the same logits, skipped at temperature zero.
   const uint32_t chunks=(c_.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK;
@@ -156,7 +156,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   };
   const std::pair<const ZeBuffer**,size_t> sizes[]{
       {&s.residual,wide},{&s.block,hidden},{&s.normed,wide},{&s.low,c_.hc_rank+16},{&s.gate,wide},{&s.mixed,hidden},
-      {&s.projected,channels+c_.inner},{&s.rates,2*c_.value_heads+16},{&s.conv,channels},{&s.delta,c_.inner},
+      {&s.norms,16},{&s.projected,channels+c_.inner},{&s.rates,2*c_.value_heads+16},{&s.conv,channels},{&s.delta,c_.inner},
       {&s.gated,c_.inner},{&s.qg,2*d*c_.heads},{&s.k,d*c_.kv_heads},{&s.v,d*c_.kv_heads},{&s.q,d*c_.heads},
       {&s.partials,size_t(c_.heads)*qwen4_attn_segments*(d+2)},{&s.attended,d*c_.heads},
       {&s.logits,c_.experts},{&s.routes,2*c_.experts_used},{&s.gate_sum,16},

@@ -107,7 +107,13 @@ Status Qwen4Ze::submit(ZeBatch& batch) {
 Status Qwen4Ze::collect(const ZeBatch& batch) {
   if (!profiling_) return {};
   ZERO_ASSIGN(times,batch.timings());
-  for (size_t i=0;i<times.dispatch_ms.size();++i) profile_[batch.name(i)]+=times.dispatch_ms[i];
+  double busy=0;
+  for (size_t i=0;i<times.dispatch_ms.size();++i) {
+    profile_[batch.name(i)]+=times.dispatch_ms[i];
+    busy+=times.dispatch_ms[i];
+  }
+  // The rest of the batch's span: the GPU between dispatches (barriers, launches, the host-held wait).
+  profile_["(between dispatches)"]+=times.total_ms-busy;
   return {};
 }
 

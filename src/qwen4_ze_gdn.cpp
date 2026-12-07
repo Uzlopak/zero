@@ -17,9 +17,10 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
   if (!s.key_heads || !s.value_heads || s.value_heads%s.key_heads || s.hidden%256)
     return failure("Qwen4: invalid delta-net shape");
   const uint32_t inner=s.value_heads*width, heads=2*s.key_heads+s.value_heads, channels=heads*width;
-  ZERO_CHECK(qwen4_ze_dense(batch,q5_.kernel,x,w.qkv_gate,t.projected,s.hidden,channels+inner));
+  // Both projections of the layer input run side by side, one barrier after them.
   ZERO_CHECK(batch.add("gdn_beta_alpha",q8_.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
-      {x,w.beta_alpha_words,w.beta_alpha_scales,t.beta_alpha,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)}));
+      {x,w.beta_alpha_words,w.beta_alpha_scales,t.beta_alpha,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)},false));
+  ZERO_CHECK(qwen4_ze_dense(batch,q5_.kernel,x,w.qkv_gate,t.projected,s.hidden,channels+inner));
   ZERO_CHECK(batch.add("gdn_conv",conv_.kernel,{heads,1,1},{128,1,1},
       {t.projected,w.conv,t.mixed,state.history,step,ZeArg::u32(heads),ZeArg::u32(2*s.key_heads),ZeArg::u32(0)}));
   // The last two rows of beta_alpha are alpha; the state is written in place.
