@@ -10,15 +10,18 @@
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #define CT 2
 // The 16 codebook values.
-int4 codebook4(uint4 i) {
-  const uint4 word = select(select((uint4)0xBFAD9881u, (uint4)0xF6EADDCFu, i > 3u),
-                            select((uint4)0x26190D01u, (uint4)0x71594535u, i > 11u), i > 7u);
-  return as_int4(word << (24u - 8u * (i & 3u))) >> 24;
+float codebook(uint i) {
+  const uint word = i < 4 ? 0xBFAD9881u : i < 8 ? 0xF6EADDCFu : i < 12 ? 0x26190D01u : 0x71594535u;
+  return (float)(as_int(word << (24u - 8u * (i & 3u))) >> 24);
 }
-#define PAIR(x, s, b, w) { const uint v = (x) >> (s); const uint4 bytes = (uint4)(v, v >> 8, v >> 16, v >> 24); vstore2(as_uint2(convert_half4(codebook4(bytes & 15u))), (w), b); }
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
 kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar* restrict weights, global const uint* restrict counts,
                           global const uint* restrict order, global float* restrict y, uint k, uint n, uint used, uint capacity) {
+  // pairs[i] = the FP16 codebook values of nibbles i & 15 and i >> 4, low half first: two neighbouring
+  // nibbles of a row index one entry, which is a ready word of the matrix engine's B operand.
+  local uint pairs[256];
+  for (uint e = get_local_id(0); e < 256; e += 64) pairs[e] = as_uint((half2)(convert_half(codebook(e & 15u)), convert_half(codebook(e >> 4))));
+  barrier(CLK_LOCAL_MEM_FENCE);
   const uint expert = get_group_id(2), base = get_group_id(0) * 8, lane = get_sub_group_local_id();
   const uint first = get_group_id(1) * (64 * CT) + get_sub_group_id() * (8 * CT);
   const uint count = counts[expert];
@@ -58,8 +61,13 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
       uint b_lo[8], b_hi[8];
       #pragma unroll
       for (uint w = 0; w < 4; ++w) {
-        PAIR(raw[w], 0, b_lo, w);
-        PAIR(raw[w], 4, b_hi, w);
+        // Bytes 4w..4w+3: their low nibbles are values 8w..8w+3 of b_lo, their high nibbles of b_hi.
+        // l | l >> 4 puts the nibbles of bytes 0 and 1 in byte 0, those of bytes 2 and 3 in byte 2.
+        const uint l = raw[w] & 0x0F0F0F0Fu, h = (raw[w] >> 4) & 0x0F0F0F0Fu, lp = l | (l >> 4), hp = h | (h >> 4);
+        b_lo[2 * w] = pairs[lp & 255u];
+        b_lo[2 * w + 1] = pairs[(lp >> 16) & 255u];
+        b_hi[2 * w] = pairs[hp & 255u];
+        b_hi[2 * w + 1] = pairs[(hp >> 16) & 255u];
       }
       float8 prod = intel_sub_group_f16_f16_matrix_mad_k16(mat_a_lo, as_int8(vload8(0, b_lo)), (float8)(0.0f));
       prod = intel_sub_group_f16_f16_matrix_mad_k16(mat_a_hi, as_int8(vload8(0, b_hi)), prod);
