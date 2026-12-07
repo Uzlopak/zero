@@ -89,10 +89,10 @@ int main(int argc, char** argv) {
   qwen4_test_close("grouped Q4_K experts",{y.data<float>(),size},
       reference(GgufType::Q4_K,dw,routes,act,tokens*used,used,k,n,false,size));
 
-  // Batched Q5_K projection: every token's row of x against the whole matrix. Five tokens, so one
-  // token tile is partly filled; 136 rows, so the last group of rows is too.
+  // Batched Q5_K projection: every token's row of x against the whole matrix. 70 tokens: a full group
+  // of 64 and a partly filled one (its last tile partly filled too); 256 rows, two groups of 128.
   const auto dense=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q5k_f16"));
-  constexpr uint32_t m=13, qn=136, qk=512;
+  constexpr uint32_t m=70, qn=256, qk=512;
   const auto qw=qwen4_test_blocks(rng,size_t(qn)*(qk/256),176,{0,2},0.002f);
   const auto qx=qwen4_test_noise(rng,size_t(m)*qk,1.f);
   const auto qxb=qwen4_test_upload(*context,qx), qwb=qwen4_test_upload(*context,qw);
@@ -103,7 +103,7 @@ int main(int argc, char** argv) {
   auto zero=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));  // no rounding errors: plain FP16
   std::memset(zero.mapped(),0,zero.size());
   test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,qpacked,ZeArg::u32(0)}));
-  test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+255)/256,1},{64,1,1},
+  test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+63)/64,qn/128,1},{128,1,1},
       {qpacked,zero,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(third.prepare());
   test_ok(third.run());
@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
   std::memset(qy.mapped(),0,qy.size());
   auto split=test_value(ZeBatch::create(*context,4));
   test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,low,ZeArg::u32(2)}));
-  test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+255)/256,1},{64,1,1},
+  test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+63)/64,qn/128,1},{128,1,1},
       {qpacked,low,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(split.prepare());
   test_ok(split.run());

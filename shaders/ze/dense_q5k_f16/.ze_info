@@ -5,16 +5,17 @@ kernels:
     user_attributes:
       intel_reqd_sub_group_size: 8
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
-      reqd_work_group_size: [ 64, 1, 1 ]
+      reqd_work_group_size: [ 128, 1, 1 ]
     execution_env:
+      barrier_count:   1
       grf_count:       256
       has_4gb_buffers: true
       has_dpas:        true
       has_no_stateless_write: true
-      require_disable_eufusion: true
       inline_data_payload_size: 32
-      required_work_group_size: [ 64, 1, 1 ]
+      required_work_group_size: [ 128, 1, 1 ]
       simd_size:       8
+      slm_size:        35840
       subgroup_independent_forward_progress: true
       eu_thread_count: 4
     payload_arguments:

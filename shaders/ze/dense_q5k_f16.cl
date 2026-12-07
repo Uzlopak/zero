@@ -1,108 +1,167 @@
 // ze-options: -cl-intel-greater-than-4GB-buffer-required -cl-intel-256-GRF-per-thread
 // A batch's Q5_K projection on the matrix engine with FP16 activations (f16_pack: each token's k
-// values together). y[token * n + row], n a multiple of 8. The 5-bit q is exact in FP16; a value is
-// q * (d * scale) - dmin * min per 32, so a second multiply by ones gives the activations' sum for
-// the minimum. One subgroup of 8 takes eight tokens and 32 rows (four column tiles, lane = row), so each
-// activation load serves 32 rows; that needs 256 registers per thread (the ze-options line) to avoid spills.
-// low holds the activations' FP16 rounding errors, multiplied by the same weights in the same pass.
-// Grid: (m / 8, n / 256). A block of 256 values is 176 bytes: f16 d and dmin, 12 bytes of 6-bit
-// scales and mins, 32 bytes of fifth bits (bit s of byte i is value i of sub-block s), then 32 words
-// of nibbles; sub-blocks 2p and 2p+1 are the low and high nibbles of words 8p..8p+7.
+// values together) and their FP16 rounding errors (low), multiplied by the same weights in the same
+// pass. y[token * n + row]; n a multiple of 128, k of 256. The 5-bit q is exact in FP16; a value is
+// q * (d * scale) - dmin * min per 32, so the activations' sum per 32 gives the minimum's share.
+// Work-group of 16 subgroups of 8 = 64 tokens x 128 rows, k in steps of 32 (one sub-block), double
+// buffered in SLM. Each step every subgroup decodes one row tile (lane = row) into ready B operands
+// and copies one token tile's values or errors (with their sums) into SLM, then multiplies 4 token
+// tiles by 2 row tiles from SLM: each weight is decoded once per 64 tokens. Grid (m / 64, n / 128).
+// A block of 256 values is 176 bytes: f16 d and dmin, 12 bytes of 6-bit scales and mins, 32 bytes
+// of fifth bits (bit s of byte i is value i of sub-block s), then 32 words of nibbles; sub-blocks
+// 2p and 2p+1 are the low and high nibbles of words 8p..8p+7.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
-#define CT 4
-__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
+#pragma OPENCL EXTENSION cl_intel_subgroup_local_block_io : enable
+#define TS 4  // token tiles per subgroup
+#define RS 2  // row tiles per subgroup
+
+// SLM of one step. b: per row tile, the low and high B operands (dword i * 8 + l = k-pair i of row l).
+// a: per token tile, values low/high and errors low/high (dword i * 8 + l = k-pair l of token i).
+// coef: d * scale and -dmin * min per row. sums: per token, its values' and its errors' sum.
+typedef struct {
+  uint b[16][2][64];
+  uint a[8][4][64];
+  float coef[2][128];
+  float sums[2][64];
+} Step;
+
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void dense_q5k_f16(global const uint* restrict words, global const uint* restrict low, global const uchar* restrict weights, global float* restrict y,
                           uint m, uint k, uint n) {
-  const uint token = get_group_id(0) * 8, lane = get_sub_group_local_id();
-  const uint first = get_group_id(1) * (64 * CT) + get_sub_group_id() * (8 * CT);
-  if (token >= m || first >= n) return;
-  const uint live = min(m - token, 8u);
-  const uint row_words = k / 2, last = token + live - 1;
-  float8 sums[CT];
-  #pragma unroll
-  for (uint c = 0; c < CT; ++c) sums[c] = (float8)(0.0f);
-  const size_t row_bytes = (size_t)(k / 256) * 176;
+  local Step slm[2];
+  const uint sg = get_sub_group_id(), lane = get_sub_group_local_id();
+  const uint token0 = get_group_id(0) * 64, row0 = get_group_id(1) * 128, steps = k / 32;
   // 0x3C00 is 1.0 in FP16: the product with ones sums the activations.
   const int8 ones = as_int8((uint8)(0x3C003C00u));
-  // Lane i: addresses of token i's activations and their FP16 errors at step (b, j); each step broadcasts
-  // one lane per token as the uniform address of a block read.
-  const size_t own = (size_t)min(token + lane, last) * row_words;
-  global const uint* wat = words + own;
-  global const uint* lat = low + own;
-  #pragma nounroll
-  for (uint b = 0; b < k / 256; ++b) {
-    float d[CT], dmin[CT];
-    uint3 packed[CT];
+  // Copy role: token tile sg % 8, values (sg < 8) or errors. Lane i: token i's row (past m: the last).
+  const uint ct = sg % 8, ca = sg / 8;
+  global const uint* src = (ca ? low : words) + (size_t)min(token0 + ct * 8 + lane, m - 1) * (k / 2);
+  // Decode role: row tile sg, lane = row.
+  global const uchar* wrow = weights + (size_t)(row0 + sg * 8 + lane) * (k / 256) * 176;
+  // Compute role: token tiles tb .. tb + 3, row tiles rb, rb + 1.
+  const uint tb = (sg % 2) * TS, rb = (sg / 2) * RS;
+  float8 acc[TS][RS];
+  #pragma unroll
+  for (uint t = 0; t < TS; ++t)
     #pragma unroll
-    for (uint c = 0; c < CT; ++c) {
-      if (first + c * 8 >= n) continue;
-      global const uchar* block = weights + (size_t)(first + c * 8 + lane) * row_bytes + b * 176;
-      d[c] = vload_half(0, (global const half*)block);
-      dmin[c] = vload_half(0, (global const half*)(block + 2));
-      packed[c] = vload3(0, (global const uint*)(block + 4));
+    for (uint c = 0; c < RS; ++c) acc[t][c] = (float8)(0.0f);
+
+  // Registers of the step being prepared.
+  uint lo[8], hi[8];
+  uint8 raw, fifth;
+  uint2 head;
+  uint scales;
+  #define LOAD(s)                                                                                       \
+    {                                                                                                   \
+      _Pragma("unroll") for (uint i = 0; i < 8; ++i) {                                                  \
+        const uint2 v = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)(src + (s) * 16), i)); \
+        lo[i] = v.x;                                                                                    \
+        hi[i] = v.y;                                                                                    \
+      }                                                                                                 \
+      global const uchar* block = wrow + ((s) / 8) * 176;                                               \
+      head = vload2(0, (global const uint*)block);                                                      \
+      const uint3 packed = vload3(0, (global const uint*)(block + 4));                                  \
+      const uint j = (s) % 8;                                                                           \
+      uint step, minimum;                                                                               \
+      if (j < 4) {                                                                                      \
+        step = (packed.x >> (8 * j)) & 63u;                                                             \
+        minimum = (packed.y >> (8 * j)) & 63u;                                                          \
+      } else {                                                                                          \
+        const uint sh = 8 * (j - 4), byte = (packed.z >> sh) & 255u;                                    \
+        step = (byte & 15u) | (((packed.x >> sh) >> 6 & 3u) << 4);                                     \
+        minimum = (byte >> 4) | (((packed.y >> sh) >> 6 & 3u) << 4);                                    \
+      }                                                                                                 \
+      scales = step | (minimum << 8);                                                                   \
+      raw = vload8(0, (global const uint*)(block + 48 + (j / 2) * 32)) >> (4 * (j & 1));               \
+      fifth = vload8(0, (global const uint*)(block + 16)) >> j;                                         \
     }
-    #pragma nounroll
-    for (uint j = 0; j < 8; ++j) {
-      uint a_lo[8], a_hi[8], e_lo[8], e_hi[8];
+  // Writes the prepared step to SLM buffer `buf`.
+  #define STORE(buf)                                                                                    \
+    {                                                                                                   \
+      local Step* to = &slm[buf];                                                                       \
+      const uint8 q = (raw & 0x0F0F0F0Fu) | ((fifth & 0x01010101u) << 4);                              \
+      uint right[16];                                                                                   \
+      _Pragma("unroll") for (uint w = 0; w < 8; ++w)                                                    \
+        vstore2(as_uint2(convert_half4(as_uchar4(((const uint*)&q)[w]))), w, right);                    \
+      intel_sub_group_block_write8(to->b[sg][0], vload8(0, right));                                     \
+      intel_sub_group_block_write8(to->b[sg][1], vload8(1, right));                                     \
+      const float d = convert_float(as_half2(head.x).x), dmin = convert_float(as_half2(head.x).y);     \
+      to->coef[0][sg * 8 + lane] = d * (float)(scales & 255u);                                          \
+      to->coef[1][sg * 8 + lane] = -dmin * (float)(scales >> 8);                                        \
+      const uint8 l8 = vload8(0, lo), h8 = vload8(0, hi);                                               \
+      intel_sub_group_block_write8(to->a[ct][2 * ca], l8);                                              \
+      intel_sub_group_block_write8(to->a[ct][2 * ca + 1], h8);                                          \
+      float8 sum = intel_sub_group_f16_f16_matrix_mad_k16(as_int8(l8), ones, (float8)(0.0f));           \
+      sum = intel_sub_group_f16_f16_matrix_mad_k16(as_int8(h8), ones, sum);                             \
+      /* Element i of every lane is token i's sum: lane i keeps its own. */                             \
+      float mine = sum.s0;                                                                              \
+      mine = lane == 1 ? sum.s1 : mine;                                                                 \
+      mine = lane == 2 ? sum.s2 : mine;                                                                 \
+      mine = lane == 3 ? sum.s3 : mine;                                                                 \
+      mine = lane == 4 ? sum.s4 : mine;                                                                 \
+      mine = lane == 5 ? sum.s5 : mine;                                                                 \
+      mine = lane == 6 ? sum.s6 : mine;                                                                 \
+      mine = lane == 7 ? sum.s7 : mine;                                                                 \
+      to->sums[ca][ct * 8 + lane] = mine;                                                               \
+    }
+
+  LOAD(0);
+  STORE(0);
+  barrier(CLK_LOCAL_MEM_FENCE);
+  #pragma nounroll
+  for (uint s = 0; s < steps; ++s) {
+    const uint buf = s & 1;
+    const bool more = s + 1 < steps;
+    // The next step's global loads go out before this step's products.
+    if (more) LOAD(s + 1);
+    local const Step* from = &slm[buf];
+    int8 b_lo[RS], b_hi[RS];
+    float scale[RS], offset[RS];
+    #pragma unroll
+    for (uint c = 0; c < RS; ++c) {
+      b_lo[c] = as_int8(intel_sub_group_block_read8(from->b[rb + c][0]));
+      b_hi[c] = as_int8(intel_sub_group_block_read8(from->b[rb + c][1]));
+      scale[c] = from->coef[0][(rb + c) * 8 + lane];
+      offset[c] = from->coef[1][(rb + c) * 8 + lane];
+    }
+    #pragma unroll
+    for (uint t = 0; t < TS; ++t) {
+      const uint tt = tb + t;
+      const int8 a_lo = as_int8(intel_sub_group_block_read8(from->a[tt][0]));
+      const int8 a_hi = as_int8(intel_sub_group_block_read8(from->a[tt][1]));
+      const int8 e_lo = as_int8(intel_sub_group_block_read8(from->a[tt][2]));
+      const int8 e_hi = as_int8(intel_sub_group_block_read8(from->a[tt][3]));
+      const float mine = from->sums[0][tt * 8 + lane] + from->sums[1][tt * 8 + lane];
+      const float8 total = (float8)(sub_group_broadcast(mine, 0), sub_group_broadcast(mine, 1), sub_group_broadcast(mine, 2),
+                                    sub_group_broadcast(mine, 3), sub_group_broadcast(mine, 4), sub_group_broadcast(mine, 5),
+                                    sub_group_broadcast(mine, 6), sub_group_broadcast(mine, 7));
       #pragma unroll
-      for (uint i = 0; i < 8; ++i) {
-        // One block read each per token: 16 words, lane l gets words l and 8 + l.
-        const uint2 v = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)wat, i));
-        const uint2 e = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)lat, i));
-        a_lo[i] = v.x;
-        a_hi[i] = v.y;
-        e_lo[i] = e.x;
-        e_hi[i] = e.y;
-      }
-      wat += 16;
-      lat += 16;
-      const int8 left_lo = as_int8(vload8(0, a_lo)), left_hi = as_int8(vload8(0, a_hi));
-      const int8 error_lo = as_int8(vload8(0, e_lo)), error_hi = as_int8(vload8(0, e_hi));
-      float8 total = intel_sub_group_f16_f16_matrix_mad_k16(left_lo, ones, (float8)(0.0f));
-      total = intel_sub_group_f16_f16_matrix_mad_k16(left_hi, ones, total);
-      total = intel_sub_group_f16_f16_matrix_mad_k16(error_lo, ones, total);
-      total = intel_sub_group_f16_f16_matrix_mad_k16(error_hi, ones, total);
-      #pragma unroll
-      for (uint c = 0; c < CT; ++c) {
-        if (first + c * 8 >= n) continue;
-        uint step, minimum;
-        if (j < 4) {
-          step = (packed[c].x >> (8 * j)) & 63u;
-          minimum = (packed[c].y >> (8 * j)) & 63u;
-        } else {
-          const uint s = 8 * (j - 4), byte = (packed[c].z >> s) & 255u;
-          step = (byte & 15u) | (((packed[c].x >> s) >> 6 & 3u) << 4);
-          minimum = (byte >> 4) | (((packed[c].y >> s) >> 6 & 3u) << 4);
-        }
-        global const uchar* block = weights + (size_t)(first + c * 8 + lane) * row_bytes + b * 176;
-        const uint8 raw = vload8(0, (global const uint*)(block + 48 + (j / 2) * 32)) >> (4 * (j & 1));
-        const uint8 fifth = vload8(0, (global const uint*)(block + 16));
-        const uint8 q = (raw & 0x0F0F0F0Fu) | (((fifth >> j) & 0x01010101u) << 4);
-        uint right[16];
-        #pragma unroll
-        for (uint w = 0; w < 8; ++w)
-          vstore2(as_uint2(convert_half4(as_uchar4(((const uint*)&q)[w]))), w, right);
-        float8 product = intel_sub_group_f16_f16_matrix_mad_k16(left_lo, as_int8(vload8(0, right)), (float8)(0.0f));
-        product = intel_sub_group_f16_f16_matrix_mad_k16(left_hi, as_int8(vload8(1, right)), product);
-        product = intel_sub_group_f16_f16_matrix_mad_k16(error_lo, as_int8(vload8(0, right)), product);
-        product = intel_sub_group_f16_f16_matrix_mad_k16(error_hi, as_int8(vload8(1, right)), product);
-        sums[c] = fma(product, (float8)(d[c] * (float)step), sums[c]);
-        sums[c] = fma(total, (float8)(-dmin[c] * (float)minimum), sums[c]);
+      for (uint c = 0; c < RS; ++c) {
+        float8 product = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, b_lo[c], (float8)(0.0f));
+        product = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, b_hi[c], product);
+        product = intel_sub_group_f16_f16_matrix_mad_k16(e_lo, b_lo[c], product);
+        product = intel_sub_group_f16_f16_matrix_mad_k16(e_hi, b_hi[c], product);
+        acc[t][c] = fma(product, (float8)(scale[c]), acc[t][c]);
+        acc[t][c] = fma(total, (float8)(offset[c]), acc[t][c]);
       }
     }
+    if (more) STORE(buf ^ 1);
+    // Buffer buf is read by everyone and buffer buf ^ 1 written before either is reused.
+    barrier(CLK_LOCAL_MEM_FENCE);
   }
   #pragma unroll
-  for (uint c = 0; c < CT; ++c) {
-    const uint row = first + c * 8 + lane;
-    if (row < n) {
+  for (uint t = 0; t < TS; ++t) {
+    const uint token = token0 + (tb + t) * 8;
+    if (token >= m) break;
+    const uint live = min(m - token, 8u);
+    #pragma unroll
+    for (uint c = 0; c < RS; ++c) {
+      const uint row = row0 + (rb + c) * 8 + lane;
       float values[8];
-      vstore8(sums[c], 0, values);
-      for (uint i = 0; i < live; ++i) {
-        const size_t at = (size_t)(token + i) * n + row;
-        y[at] = values[i];
-      }
+      vstore8(acc[t][c], 0, values);
+      for (uint i = 0; i < live; ++i) y[(size_t)(token + i) * n + row] = values[i];
     }
   }
 }

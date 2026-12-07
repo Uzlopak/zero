@@ -103,10 +103,11 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     const size_t gate_rows=size_t(channels)*(hidden/256)*block_bytes;
     // The recurrent state amplifies FP16 rounding of these activations, so each goes to the matrix
     // engine as FP16 value plus FP16 rounding error, both in one pass over the weights.
-    if (channels%8 || inner%8) return failure("Qwen4: unsupported batched Q5_K shape");
+    if (channels%128 || inner%128) return failure("Qwen4: unsupported batched Q5_K shape");
     ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),buffer("x16lo"),m*hidden/2,2));
     const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n) {
-      return add("dense_q5k_f16",{(m+7)/8,(n+255)/256,1},64,
+      // Work-groups of 64 tokens x 128 rows.
+      return add("dense_q5k_f16",{(m+63)/64,n/128,1},128,
           {buffer("x16"),buffer("x16lo"),matrix,y,u(m),u(hidden),u(n)});
     };
     ZERO_CHECK(q5k(*qkv,buffer("qkv"),channels));
