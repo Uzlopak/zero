@@ -1,7 +1,8 @@
 #pragma once
 // A chunk of prompt tokens through the whole trunk at once. Following Strata, the Q8_0
 // projections run on the matrix engine with int8 activations and the experts with FP16, the experts
-// grouped over the chunk; results differ slightly from the one-token path. No head: the last
+// grouped over the chunk; the Q5_K projection takes two FP16 passes (value and rounding error).
+// Results differ slightly from the one-token path. No head: the last
 // tokens of a prompt run one at a time.
 #include "qwen4_config.hpp"
 #include "qwen4_ze_attn.hpp"
@@ -22,8 +23,9 @@ class Qwen4ZePrefill {
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes);
   // Engram rows of the chunk's token t, to be filled by the host before run().
   std::span<uint8_t> rows(uint32_t t);
-  // Runs `width` tokens starting at `position`.
-  [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position);
+  // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
+  [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
+                           std::map<std::string,double>* profile=nullptr);
 
  private:
   Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config)

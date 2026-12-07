@@ -52,6 +52,10 @@ kernels:
         offset:          32
         size:            4
         arg_index:       5
+      - arg_type:        arg_byvalue
+        offset:          36
+        size:            4
+        arg_index:       6
 kernels_misc_info:
   - name:            dense_q5k_f16
     args_info:
@@ -87,6 +91,12 @@ kernels_misc_info:
         type_qualifiers: NONE
       - index:           5
         name:            n
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           6
+        name:            add
         address_qualifier: __private
         access_qualifier: NONE
         type_name:       'uint;4'

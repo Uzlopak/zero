@@ -1,5 +1,5 @@
-// f16_pack(x, up, words, flags): FP32 pairs to FP16 pairs, optionally SiLU(x) * up (flags bit 0) with the
-// native exp and reciprocal. SIMD16, one lane per pair; baseline f16_pack.cl.
+// f16_pack(x, up, words, flags): FP32 pairs to FP16 pairs; flags bit 0: SiLU(x) * up (native exp and
+// reciprocal); bit 1: the rounding error v - FP16(v) instead. SIMD16, one lane per pair. Baseline f16_pack.cl.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -37,13 +37,13 @@ L0:
         mov (8|M0)               r16.0<2>:d    r12.0<1;1,0>:d                  
         add3 (8|M8)              r18.1<2>:ud   r15.0<1;0>:ud     r11.0<1;0>:ud     r4.5<0>:ud       {I@2}
         mov (8|M8)               r18.0<2>:d    r13.0<1;1,0>:d                  
-(W)     cmp (16|M0)   (eq)f0.0   null<1>:d     r3.1<0;1,0>:d     0:w               {Compacted}
+(W)     cmp (16|M0)   (eq)f0.1   null<1>:d     r3.1<0;1,0>:d     0:w              
 // Load x[i], two floats per lane.
         send.ugm (16|M0)         r20      r16     null:0  0x0            0x08401580           {A@2,$3} // wr:4+0, rd:4; load.ugm.d32x2.a64
         mov (16|M0)              r24.0<1>:f    r20.0<1;1,0>:f                   {Compacted,$3.dst}
         mov (16|M0)              r26.0<1>:f    r22.0<1;1,0>:f                   {Compacted}
-(f0.0)  goto (16|M0)                         L800                  L800                
-L528:
+(f0.1)  goto (16|M0)                         L808                  L808                
+L536:
         addc (8|M0)              r40.0<1>:ud   r8.0<1;1,0>:ud    r4.6<0;1,0>:ud   {AccWrEn,Compacted}
         mul (16|M0)              r28.0<1>:f    r24.0<1;1,0>:f    -1.442695e+00:f               {F@2}
         mov (8|M0)               r46.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
@@ -67,33 +67,49 @@ L528:
         mul (16|M0)              acc2.0<1>:f   r26.0<1;1,0>:f    r34.0<1;1,0>:f   {Compacted,$8.dst}
         mul (16|M0)              r24.0<1>:f    acc0.0<1;1,0>:f   r48.0<1;1,0>:f   {Compacted,$4.dst}
         mul (16|M0)              r26.0<1>:f    acc2.0<1;1,0>:f   r50.0<1;1,0>:f   {Compacted}
-L800:
-        join (16|M0)                         L816                                
-L816:
-        shl (16|M0)              r52.0<1>:d    r6.0<1;1,0>:d     2:w               {Compacted}
-        addc (8|M0)              r56.0<1>:ud   r52.0<1;1,0>:ud   r5.0<0;1,0>:ud   {AccWrEn,Compacted,A@1}
-        mov (16|M0)              r66.0<2>:hf   r26.0<1;1,0>:f                   {F@1}
-        mov (8|M0)               r58.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
-        addc (8|M8)              r57.0<1>:ud   r53.0<1;1,0>:ud   r5.0<0;1,0>:ud   {AccWrEn}
-        shr (16|M0)              r54.0<1>:ud   r6.0<1;1,0>:ud    30:w              
-        mov (8|M8)               r59.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
-        mov (16|M0)              r64.0<2>:hf   r24.0<1;1,0>:f                  
-        add3 (8|M0)              r60.1<2>:ud   r58.0<1;0>:ud     r54.0<1;0>:ud     r5.1<0>:ud       {I@2}
-        add3 (8|M8)              r62.1<2>:ud   r59.0<1;0>:ud     r55.0<1;0>:ud     r5.1<0>:ud       {I@2}
-        mov (16|M0)              r64.1<2>:uw   r66.0<2;1,0>:uw                  {A@1}
-        mov (8|M0)               r60.0<2>:d    r56.0<1;1,0>:d                  
-        mov (8|M8)               r62.0<2>:d    r57.0<1;1,0>:d                  
+L808:
+        join (16|M0)                         L824                                
+L824:
+(W)     and (1|M0)               r3.2<1>:d     r5.2<0;1,0>:d     2:w              
+(W)     cmp (16|M0)   (eq)f0.0   null<1>:d     r3.2<0;1,0>:d     0:w               {Compacted,I@1}
+(f0.0)  goto (16|M0)                         L1008                  L1008                
+L864:
+        mov (8|M0)               r52.0<1>:hf   r24.0<1;1,0>:f                   {F@2}
+        mov (8|M8)               r52.8<1>:hf   r25.0<1;1,0>:f                  
+        mov (8|M0)               r53.0<1>:hf   r26.0<1;1,0>:f                   {F@3}
+        mov (8|M8)               r53.8<1>:hf   r27.0<1;1,0>:f                  
+        mov (8|M0)               r54.0<1>:f    r52.0<1;1,0>:hf                  {F@4}
+        mov (8|M8)               r55.0<1>:f    r52.8<1;1,0>:hf                  {F@4}
+        mov (8|M0)               r56.0<1>:f    r53.0<1;1,0>:hf                  {F@4}
+        mov (8|M8)               r57.0<1>:f    r53.8<1;1,0>:hf                  {F@4}
+        add (16|M0)              r24.0<1>:f    r24.0<1;1,0>:f    -r54.0<1;1,0>:f  {Compacted,F@3}
+        add (16|M0)              r26.0<1>:f    r26.0<1;1,0>:f    -r56.0<1;1,0>:f  {Compacted,F@2}
+L1008:
+        join (16|M0)                         L1024                                
+L1024:
+        shl (16|M0)              r58.0<1>:d    r6.0<1;1,0>:d     2:w               {Compacted}
+        addc (8|M0)              r60.0<1>:ud   r58.0<1;1,0>:ud   r5.0<0;1,0>:ud   {AccWrEn,Compacted,I@1}
+        mov (16|M0)              r72.0<2>:hf   r26.0<1;1,0>:f                   {F@1}
+        mov (8|M0)               r64.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
+        addc (8|M8)              r61.0<1>:ud   r59.0<1;1,0>:ud   r5.0<0;1,0>:ud   {AccWrEn}
+        shr (16|M0)              r62.0<1>:ud   r6.0<1;1,0>:ud    30:w              
+        mov (8|M8)               r65.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
+        mov (16|M0)              r70.0<2>:hf   r24.0<1;1,0>:f                  
+        add3 (8|M0)              r66.1<2>:ud   r64.0<1;0>:ud     r62.0<1;0>:ud     r5.1<0>:ud       {I@2}
+        add3 (8|M8)              r68.1<2>:ud   r65.0<1;0>:ud     r63.0<1;0>:ud     r5.1<0>:ud       {I@2}
+        mov (16|M0)              r70.1<2>:uw   r72.0<2;1,0>:uw                  {A@1}
+        mov (8|M0)               r66.0<2>:d    r60.0<1;1,0>:d                  
+        mov (8|M8)               r68.0<2>:d    r61.0<1;1,0>:d                  
 (W)     mov (8|M0)               r127.0<1>:f   r2.0<1;1,0>:f                    {Compacted}
 // Store the two halves as one dword per lane.
-        send.ugm (16|M0)         null     r60     r64:2   0x0            0x08000584           {A@1,$9} // wr:4+2, rd:0; store.ugm.d32.a64
+        send.ugm (16|M0)         null     r66     r70:2   0x0            0x08000584           {A@1,$9} // wr:4+2, rd:0; store.ugm.d32.a64
 // End of thread.
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
-L1032:
-(W)     mov (16|M0)              null<1>:ud    0x9B6F3CBF:ud                             
-(W)     mov (16|M0)              null<1>:ud    0xF0439664:ud                             
+L1240:
+(W)     mov (16|M0)              null<1>:ud    0x44AF4788:ud                             
+(W)     mov (16|M0)              null<1>:ud    0xC01EA101:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x0:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x1:ud                             
-        illegal                
         illegal                
         illegal                
         illegal                

@@ -143,7 +143,7 @@ Status Qwen4Ze::chunk(std::span<const uint32_t> tokens) {
     ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start+t,rows));
     ZERO_CHECK(engram_.read(rows,chunks_->rows(t)));
   }
-  return chunks_->run(tokens,start);
+  return chunks_->run(tokens,start,profiling_?&profile_:nullptr);
 }
 
 Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {

@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
   auto third=test_value(ZeBatch::create(*context,2));
   test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
   test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+127)/128,1},{64,1,1},
-      {qpacked,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
+      {qpacked,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn),ZeArg::u32(0)}));
   test_ok(third.prepare());
   test_ok(third.run());
   const size_t qrow=test_value(qwen4_row_bytes(GgufType::Q5_K,qk));
@@ -115,6 +115,30 @@ int main(int argc, char** argv) {
     }
   }
   qwen4_test_close("batched Q5_K projection",{qy.data<float>(),want.size()},want);
+
+  // The same projection with each activation split into FP16 high and rounding-error parts, run
+  // twice: close to the FP32 reference, which FP16 activations alone are not.
+  auto low=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));
+  std::memset(qy.mapped(),0,qy.size());
+  auto split=test_value(ZeBatch::create(*context,4));
+  test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
+  test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,low,ZeArg::u32(2)}));
+  for (uint32_t part=0;part<2;++part)
+    test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+127)/128,1},{64,1,1},
+        {part?low:qpacked,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn),ZeArg::u32(part)}));
+  test_ok(split.prepare());
+  test_ok(split.run());
+  double largest=0, magnitude=0;
+  for (uint32_t r=0;r<qn;++r) {
+    test_ok(qwen4_decode_row(GgufType::Q5_K,std::span<const uint8_t>(qw).subspan(r*qrow,qrow),row));
+    for (uint32_t t=0;t<m;++t) {
+      double sum=0;
+      for (uint32_t i=0;i<qk;++i) sum+=double(qx[size_t(t)*qk+i])*row[i];
+      largest=std::max(largest,std::abs(sum-qy.data<float>()[size_t(t)*qn+r]));
+      magnitude=std::max(magnitude,std::abs(sum));
+    }
+  }
+  test_require(largest<=2e-6*magnitude,"split Q5_K differs by "+std::to_string(largest/magnitude));
 
   // Batched router: bit-identical to the one-token kernel, row by row. Thirteen tokens and 40 rows,
   // so both the token tile and the row group are partly filled.

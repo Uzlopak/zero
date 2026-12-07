@@ -35,13 +35,16 @@ namespace {
   }
   return scale>0?largest/scale:largest;
 }
-[[nodiscard]] Status report(Qwen4Ze& gpu, std::span<const uint32_t> tokens) {
+[[nodiscard]] Status report(Qwen4Ze& gpu, std::span<const uint32_t> tokens, bool batched) {
   if (tokens.size()<2) return failure("--profile needs at least two tokens");
-  ZERO_CHECK(gpu.forward(tokens[0]));  // warms the GPU up
+  // Batched: the whole prompt as chunks (its last token goes alone); otherwise one token at a time.
+  if (batched) { ZERO_CHECK(gpu.prefill(tokens)); gpu.reset(); }
+  else ZERO_CHECK(gpu.forward(tokens[0]));  // warms the GPU up
   gpu.enable_profile(true);
   const auto start=std::chrono::steady_clock::now();
-  for (const uint32_t token:tokens.subspan(1)) ZERO_CHECK(gpu.forward(token));
-  const double count=double(tokens.size()-1);
+  if (batched) ZERO_CHECK(gpu.prefill(tokens));
+  else for (const uint32_t token:tokens.subspan(1)) ZERO_CHECK(gpu.forward(token));
+  const double count=double(tokens.size()-(batched?0:1));
   const double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/count;
   std::vector<std::pair<double,std::string>> rows;
   double sum=0;
@@ -129,7 +132,7 @@ struct Drift { double kl=0; bool same_top=false; };
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   // Load the GPU first: its memory check should see the reference's pages as free.
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
-  if (profile) return report(*gpu,tokens);
+  if (profile) return report(*gpu,tokens,batched);
   if (!texts.empty()) {
     for (const char* path:texts) ZERO_CHECK(survey(*gpu,file,path));
     return {};

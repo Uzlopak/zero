@@ -8,7 +8,7 @@ namespace zero {
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes) {
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config));
-  for (const char* name:{"embed_q5k","hc_norm","dense_exact8","hc_silu","hc_up_q6k_batch","hc_mix","hc_combine","dense_q5k",
+  for (const char* name:{"embed_q5k","hc_norm","dense_exact8","hc_silu","hc_up_q6k_batch","hc_mix","hc_combine","dense_q5k_f16",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
        "moe_top","moe_group","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
@@ -41,7 +41,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       // int8 activations: of the layer input (shared by its projections), and of one other matrix input.
       {"x8",packed(m,hidden)},{"wide8",packed(m,std::max<size_t>(config.inner,d*config.heads))},
       // FP16 activations for the experts: of the layer input, and of every routed slot.
-      {"x16",m*hidden/2},{"slot16",acts/2}};
+      {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"slot16",acts/2}};
   for (const auto& [name,count]:sizes) {
     ZERO_ASSIGN(buffer,weights.zeros(count*4));
     p->buffers_[name]=buffer;
@@ -70,13 +70,19 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
 
 std::span<uint8_t> Qwen4ZePrefill::rows(uint32_t t) { return {rows_.data<uint8_t>()+t*row_bytes_,row_bytes_}; }
 
-Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position) {
+Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
+                           std::map<std::string,double>* profile) {
   if (tokens.size()!=width) return failure("Qwen4: a prompt chunk has a fixed width");
   std::memcpy(ids_.mapped(),tokens.data(),width*4);
   uint32_t* step=step_.data<uint32_t>();
   step[0]=position;
   for (uint32_t t=0;t<width;++t) step[(t+1)*4]=position+t;
-  for (auto& batch:batches_) ZERO_CHECK(batch.run());
+  for (auto& batch:batches_) {
+    ZERO_CHECK(batch.run(profile!=nullptr));
+    if (!profile) continue;
+    ZERO_ASSIGN(times,batch.timings());
+    for (size_t i=0;i<times.dispatch_ms.size();++i) (*profile)[batch.name(i)]+=times.dispatch_ms[i];
+  }
   return {};
 }
 }
