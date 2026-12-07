@@ -70,19 +70,6 @@ kernels:
         offset:          52
         size:            4
         arg_index:       8
-      - arg_type:        const_base
-        offset:          56
-        size:            8
-  - name:            Intel_Symbol_Table_Void_Program
-    execution_env:
-      grf_count:       128
-      has_4gb_buffers: true
-      has_no_stateless_write: true
-      inline_data_payload_size: 32
-      simd_size:       32
-      subgroup_independent_forward_progress: true
-      work_group_walk_order_dimensions: [ 0, 0, 0 ]
-      eu_thread_count: 8
 kernels_misc_info:
   - name:            moe_iq4xs_f16
     args_info:

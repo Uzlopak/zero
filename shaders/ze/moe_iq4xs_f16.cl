@@ -7,10 +7,15 @@
 // values is 136 bytes: f16 d, the 6-bit scales' high bits (u16) and low bits (u32), then 32 words of
 // nibbles; sub-block j (32 values) is words 4j..4j+3, low nibbles first, then high nibbles.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
+#pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #define CT 2
-// FP16 bit patterns of the 16 codebook values.
-constant ushort T[16] = {0xD7F0,0xD680,0xD530,0xD410,0xD220,0xD060,0xCD80,0xC900,0x3C00,0x4A80,0x4E40,0x50C0,0x52A0,0x5450,0x5590,0x5710};
-#define PAIR(x, s, b, w) { const uint v = (x) >> (s); b[2*(w)] = T[v&15u] | ((uint)T[(v>>8)&15u]<<16); b[2*(w)+1] = T[(v>>16)&15u] | ((uint)T[(v>>24)&15u]<<16); }
+// The 16 codebook values.
+int4 codebook4(uint4 i) {
+  const uint4 word = select(select((uint4)0xBFAD9881u, (uint4)0xF6EADDCFu, i > 3u),
+                            select((uint4)0x26190D01u, (uint4)0x71594535u, i > 11u), i > 7u);
+  return as_int4(word << (24u - 8u * (i & 3u))) >> 24;
+}
+#define PAIR(x, s, b, w) { const uint v = (x) >> (s); const uint4 bytes = (uint4)(v, v >> 8, v >> 16, v >> 24); vstore2(as_uint2(convert_half4(codebook4(bytes & 15u))), (w), b); }
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
 kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar* restrict weights, global const uint* restrict counts,
                           global const uint* restrict order, global float* restrict y, uint k, uint n, uint used, uint capacity) {
