@@ -15,6 +15,8 @@ int main() {
   split("a!!\n b",{"a","!!\n"," b"});
   split("it'S (foo\tdef \n",{"it","'S"," (","foo","\tdef"," \n"});
   split("x = -1",{"x"," ="," -","1"});
+  zero::test_require(zero::test_value(zero::tokenizer_pretokenize("a 12","qwen4"))==
+      zero::test_value(zero::tokenizer_pretokenize("a 12","qwen35")),"qwen4 must split as qwen35");
   split("caf\xc3\xa9 \xd9\xa3",{"caf\xc3\xa9"," ","\xd9\xa3"});
   return 0;
 }

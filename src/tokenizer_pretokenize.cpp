@@ -202,7 +202,7 @@ size_t qwen35_end(std::string_view text, size_t pos, Rune first) {
 
 Result<std::vector<std::string_view>> tokenizer_pretokenize(std::string_view text, std::string_view pre) {
   const bool inkling = pre == "inkling2";
-  const bool qwen35 = pre == "qwen35";
+  const bool qwen35 = pre == "qwen35" || pre == "qwen4";  // they differ only in ignore_merges
   if (!inkling && !qwen35 && !pre.empty() && pre != "gpt2" && pre != "gpt-2" && pre != "default")
     return failure("unsupported BPE pre-tokenizer: " + std::string(pre),ErrorCode::unsupported);
   std::vector<std::string_view> pieces;

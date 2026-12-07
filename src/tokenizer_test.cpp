@@ -155,6 +155,14 @@ void test_gpt2() {
         "decode rejects IDs past the vocabulary");
 }
 
+void test_qwen4_lookup() {
+  auto fixture = gpt2("gpt2", "qwen4");
+  fixture.strings("merges", {});
+  const auto file = test_value(fixture.open());
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  check(encode(tokenizer, "bcd") == Ids{kBcd}, "qwen4 ignores missing merges for whole tokens");
+}
+
 void test_inkling_lookup() {
   auto fixture = gpt2("gpt2", "inkling2");
   fixture.strings("merges", {});
@@ -259,6 +267,7 @@ void test_invalid_metadata() {
 bool run_tokenizer_tests() {
   test_gpt2();
   test_inkling_lookup();
+  test_qwen4_lookup();
   test_llama();
   test_invalid_metadata();
   return true;

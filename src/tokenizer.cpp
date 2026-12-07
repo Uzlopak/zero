@@ -316,9 +316,9 @@ Status Tokenizer::encode_bpe(std::string_view text, std::vector<int32_t>& ids) c
   const auto& alphabet = byte_alphabet().pieces;
   ZERO_ASSIGN(pieces, tokenizer_pretokenize(text, pre_));
   for (const auto piece : pieces) {
-    if (pre_ == "inkling2") {
-      // The Inkling tokenizer accepts a whole pre-token from the vocabulary
-      // before applying pair ranks, matching the model's ignore_merges setting.
+    if (pre_ == "inkling2" || pre_ == "qwen4") {
+      // These tokenizers accept a whole pre-token from the vocabulary
+      // before applying pair ranks, matching their ignore_merges setting.
       std::string encoded;
       for (char byte : piece) encoded += alphabet[static_cast<unsigned char>(byte)];
       if (const int32_t id = normal_id(encoded); id >= 0) {
