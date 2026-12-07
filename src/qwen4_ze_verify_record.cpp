@@ -151,10 +151,12 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(batch.add("moe_top",kernels_.at("moe_top").kernel,{m,1,1},{16,1,1},
         {buffer("logits"),buffer("routes"),u(n),u(used)},false));
     ZERO_CHECK(add("swiglu",{(m*shared+127)/128,1,1},{buffer("s_gate"),buffer("s_up"),buffer("s_act"),run,u(shared)}));
-    // Each token's experts: moe_iq4xs (gate, up, SiLU) and moe_q4k (down) as one-token decoding runs them.
-    for (uint32_t t=0;t<m;++t)
-      ZERO_CHECK(add("moe_iq4xs",{(width_+15)/16,used,1},{row("mixed",t,hidden),*gate,*up,row("routes",t,2*used),
-          row("e_act",t,size_t(used)*width_),u(hidden),u(width_)},false));
+    // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), an expert both tokens route to
+    // read once for both (consecutive tokens share about 3.5 of 8), then each token's down projections
+    // (moe_q4k; a merged version gained nothing: its shared groups are bound by their doubled arithmetic).
+    // Each token's results equal one-token decoding's.
+    ZERO_CHECK(add("moe_iq4xs_m",{(width_+15)/16,m*used,1},{buffer("mixed"),*gate,*up,buffer("routes"),buffer("e_act"),
+        u(hidden),u(width_),u(used),u(m)},false));
     ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
     for (uint32_t t=0;t<m;++t)
       ZERO_CHECK(add("moe_q4k",{(hidden+127)/128,used,1},{row("e_act",t,size_t(used)*width_),*down,

@@ -274,6 +274,39 @@ void engram(ZeContext& context, const std::string& directory, std::mt19937& rng)
       identical("ple_accept"+at,kept,history_m,size_t(rows)*channels);
     }
 }
+// The routed experts' gate, up and SiLU of m tokens in one dispatch, moe_iq4xs_m, against moe_iq4xs per
+// token. An expert both tokens route to is read once for both; the results must still be bit-identical,
+// wherever the shared expert sits in each token's slots.
+void experts(ZeContext& context, const std::string& directory, std::mt19937& rng) {
+  constexpr uint32_t hidden=2048, width=512, count=6, used=4;
+  const auto iq4=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs"));
+  const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs_m"));
+  test_require(iq4_m.kernel.info().spill_bytes==0,"moe_iq4xs_m spills");
+  const auto gate=qwen4_test_upload(context,qwen4_test_blocks(rng,size_t(count)*width*(hidden/256),136,{0},0.002f));
+  const auto up=qwen4_test_upload(context,qwen4_test_blocks(rng,size_t(count)*width*(hidden/256),136,{0},0.002f));
+  const auto u=[](uint32_t v) { return ZeArg::u32(v); };
+  // Token 1 shares experts 3 and 1 with token 0, in other slots; the route weights follow the ids.
+  for (const auto& second:{std::array<uint32_t,used>{3,5,1,4},std::array<uint32_t,used>{4,5,2,0}})
+    for (const uint32_t m:{1u,2u}) {
+      std::vector<uint32_t> routes{0,1,2,3,0,0,0,0};
+      routes.insert(routes.end(),second.begin(),second.end());
+      routes.insert(routes.end(),used,0u);
+      const auto routes_b=qwen4_test_upload(context,routes);
+      const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*hidden,1.f));
+      const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
+      auto act=make(size_t(m)*used*width), act_m=make(size_t(m)*used*width);
+      auto batch=test_value(ZeBatch::create(context,m+1));
+      for (uint32_t t=0;t<m;++t)
+        test_ok(batch.add("moe_iq4xs",iq4.kernel,{width/16,used,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
+            ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(act,size_t(t)*used*width*4),u(hidden),u(width)}));
+      test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{width/16,m*used,1},{128,1,1},
+          {x,gate,up,routes_b,act_m,u(hidden),u(width),u(used),u(m)}));
+      test_ok(batch.prepare());
+      test_ok(batch.run());
+      const std::string at=" m="+std::to_string(m)+" second "+std::to_string(second[0]);
+      identical("moe_iq4xs_m"+at,act,act_m,size_t(m)*used*width);
+    }
+}
 }
 
 int main(int argc, char** argv) {
@@ -285,4 +318,5 @@ int main(int argc, char** argv) {
   batched(*context,argv[1],rng);
   recurrent(*context,argv[1],rng);
   engram(*context,argv[1],rng);
+  experts(*context,argv[1],rng);
 }
