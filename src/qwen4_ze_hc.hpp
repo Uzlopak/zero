@@ -1,0 +1,34 @@
+#pragma once
+// Qwen4 hyper-connections on Level Zero for one token. Residuals are
+// [streams][width]; `low` holds the rank low-rank values then the inject logits.
+#include "qwen4_ze_kernel.hpp"
+#include "ze_batch.hpp"
+
+#include <string>
+
+namespace zero {
+struct Qwen4ZeHcShape { uint32_t width, streams, rank; float epsilon; };
+class Qwen4ZeHc {
+ public:
+  [[nodiscard]] static Result<Qwen4ZeHc> create(ZeContext&, const std::string& kernel_directory);
+  struct Weights {
+    const ZeBuffer &norm;                   // F32 [streams][width]
+    const ZeBuffer &down_words, &down_scales;  // Q8_0 rows as pack_q8_rows gives them
+    const ZeBuffer &up;                     // Q6_K as qwen4_ze_pack gives it
+  };
+  struct State { const ZeBuffer &normed, &low, &gate, &mixed; };
+  // mixed = the block input. `inject` is false for the head mixer, whose down
+  // matrix has no scatter rows.
+  [[nodiscard]] Status mix(ZeBatch&, const Qwen4ZeHcShape&, const ZeBuffer& residual, const Weights&,
+                           const State&, bool inject) const;
+  // residual[s] += block * 2 sigmoid(inject[s]), with the inject logits of `low`.
+  [[nodiscard]] Status combine(ZeBatch&, const Qwen4ZeHcShape&, const ZeBuffer& residual, const ZeBuffer& block,
+                               const ZeBuffer& low) const;
+ private:
+  using Loaded=Qwen4ZeKernel;
+  Qwen4ZeHc(Loaded n, Loaded d, Loaded s, Loaded u, Loaded m, Loaded c)
+      : norm_(std::move(n)), down_(std::move(d)), silu_(std::move(s)), up_(std::move(u)), mix_(std::move(m)),
+        combine_(std::move(c)) {}
+  Loaded norm_, down_, silu_, up_, mix_, combine_;
+};
+}

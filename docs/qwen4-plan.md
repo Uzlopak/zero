@@ -96,6 +96,10 @@ Each step ends with a check against llama.cpp tensor dumps
    **Format decoders done** (`shaders/ze/dense_{iq4xs,q4k,q5k,q6k}`, single token,
    FP32): warm, 8-row-per-group runs at IQ4_XS 60–68, Q4_K 71, Q5_K 72, Q6_K
    62–64 GB/s on the 140T. Warm the GPU up before timing; cold runs read half.
+   **Hyper-connections done** (`src/qwen4_ze_hc.*`: norm, Q8_0 down, SiLU, Q6_K up,
+   mix, combine), checked against the CPU operations. Not yet profiled.
+   **GDN layer done** (`src/qwen4_ze_gdn.*`): Qwen3.5 `conv` and `gdn` kernels, a
+   sigmoid output kernel, checked against the CPU operations over five tokens.
 6. **Whole model, context ≤ 2048.** Greedy tokens match; `zero --prompt/--conversation`
    with the Qwen4 chat template; `zero bench`.
 7. **QSA**, then longer contexts.

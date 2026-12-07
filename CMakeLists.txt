@@ -1394,3 +1394,23 @@ target_link_libraries(qwen4_ze_dense_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_dense_test ze_kernel_dense_iq4xs ze_kernel_dense_q4k ze_kernel_dense_q5k ze_kernel_dense_q6k)
 add_test(NAME qwen4_ze_dense COMMAND qwen4_ze_dense_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_dense PROPERTIES RUN_SERIAL TRUE)
+
+# Qwen4 hyper-connections on Level Zero.
+foreach(name hc_norm hc_silu hc_mix hc_combine)
+  zero_ze_kernel(${name})
+endforeach()
+add_executable(qwen4_ze_hc_test src/qwen4_ze_hc_test.cpp src/qwen4_ze_hc.cpp src/qwen4_ze_dense.cpp)
+target_link_libraries(qwen4_ze_hc_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_silu ze_kernel_hc_mix ze_kernel_hc_combine
+  ze_kernel_dense_proj_q8 ze_kernel_dense_q6k)
+add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
+
+# Qwen4 gated delta-net layer on Level Zero.
+zero_ze_kernel(gdn_out_sigmoid)
+add_executable(qwen4_ze_gdn_test src/qwen4_ze_gdn_test.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_dense.cpp)
+target_link_libraries(qwen4_ze_gdn_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_gdn_test ze_kernel_gdn_out_sigmoid ze_kernel_dense_q5k ze_kernel_dense_proj_q8
+  ze_kernel_conv ze_kernel_gdn)
+add_test(NAME qwen4_ze_gdn COMMAND qwen4_ze_gdn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_gdn PROPERTIES RUN_SERIAL TRUE)
