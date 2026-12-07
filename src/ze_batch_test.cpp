@@ -72,4 +72,25 @@ int main(int argc, char** argv) {
     test_require(floats(c)[i]==100.f+2.f*float(i)+10.f,"re-run did not see new inputs");
     test_require(floats(e)[i]==100.f+2.f*float(i)+10.f,"an open gate must run the gated dispatch");
   }
+
+  // A held batch runs up to its hold, then waits for release(): what the host writes in between is read.
+  auto held=test_value(ZeBatch::create(*ctx,4));
+  test_require(!held.release(),"release() before start() must fail");
+  test_ok(held.add("c=a+b",add,grid,group,{a,b,c}));
+  test_ok(held.hold());
+  test_require(!held.hold(),"a batch holds once");
+  test_ok(held.add("d=c+e",add,grid,group,{c,e,d}));
+  test_ok(held.prepare());
+  for (uint32_t round=1;round<=2;++round) {
+    fill(e,-1.f,0.f);
+    test_ok(held.start());
+    fill(e,1000.f*float(round),0.f);
+    test_ok(held.release());
+    test_ok(held.finish());
+    for (uint32_t i=0;i<kCount;++i)
+      test_require(floats(d)[i]==floats(c)[i]+1000.f*float(round),"the held dispatch ran before release()");
+  }
+  fill(e,7.f,0.f);
+  test_ok(held.run());  // run() releases by itself
+  for (uint32_t i=0;i<kCount;++i) test_require(floats(d)[i]==floats(c)[i]+7.f,"run() of a held batch is wrong");
 }

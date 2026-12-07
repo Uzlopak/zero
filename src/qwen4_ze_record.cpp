@@ -179,6 +179,8 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   ZeBatch* current=first;
   for (uint32_t i=0;i<layers_;++i) {
     if (options_.trace) { ZERO_ASSIGN(next,batch(40)); current=next; }
+    // Decode reads the engram rows on the CPU while the GPU runs the layers before the PLE (see step()).
+    if (!options_.trace && i==c_.ple.layer) ZERO_CHECK(current->hold());
     ZERO_CHECK(record_layer(*current,i));
   }
   for (auto& b:trunk_) ZERO_CHECK(b.prepare());

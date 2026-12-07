@@ -8,12 +8,15 @@ namespace zero {
 struct ZeBatch::State {
   ZeContext* ctx{};
   uint32_t capacity{};
-  ze_event_pool_handle_t pool{};
+  ze_event_pool_handle_t pool{}, hold_pool{};
+  ze_event_handle_t hold{};   // host-signalled, see ZeBatch::hold
   ze_command_list_handle_t list{};
   ze_command_queue_handle_t queue{};
   std::vector<ze_event_handle_t> events;
   ~State() {
     for (auto event : events) zeEventDestroy(event);
+    if (hold) zeEventDestroy(hold);
+    if (hold_pool) zeEventPoolDestroy(hold_pool);
     if (queue) zeCommandQueueDestroy(queue);
     if (list) zeCommandListDestroy(list);
     if (pool) zeEventPoolDestroy(pool);
@@ -109,13 +112,54 @@ Status ZeBatch::prepare() {
   return {};
 }
 
+Status ZeBatch::hold() {
+  if (prepared_) return failure("batch is already prepared");
+  State& state=*state_;
+  if (state.hold) return failure("batch already holds");
+  ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
+  pool.flags=ZE_EVENT_POOL_FLAG_HOST_VISIBLE;
+  pool.count=1;
+  ze_device_handle_t device=state.ctx->device();
+  ZERO_CHECK(ze_check(zeEventPoolCreate(state.ctx->context(),&pool,1,&device,&state.hold_pool),"zeEventPoolCreate"));
+  // The host signals; the GPU's wait invalidates its caches up to host scope, so it reads what the host
+  // wrote to shared memory before release().
+  ze_event_desc_t description{ZE_STRUCTURE_TYPE_EVENT_DESC};
+  description.signal=ZE_EVENT_SCOPE_FLAG_HOST;
+  description.wait=ZE_EVENT_SCOPE_FLAG_HOST;
+  ZERO_CHECK(ze_check(zeEventCreate(state.hold_pool,&description,&state.hold),"zeEventCreate"));
+  return ze_check(zeCommandListAppendWaitOnEvents(state.list,1,&state.hold),"zeCommandListAppendWaitOnEvents");
+}
+
 Status ZeBatch::run(bool profile) {
+  ZERO_CHECK(start(profile));
+  ZERO_CHECK(release());
+  return finish();
+}
+
+Status ZeBatch::start(bool profile) {
   if (!prepared_) return failure("batch is not prepared");
+  if (started_) return failure("batch is already running");
   State& state=*state_;
   for (auto event : state.events) ZERO_CHECK(ze_check(zeEventHostReset(event),"zeEventHostReset"));
+  if (state.hold) ZERO_CHECK(ze_check(zeEventHostReset(state.hold),"zeEventHostReset"));
   ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(state.queue,1,&state.list,nullptr),"zeCommandQueueExecuteCommandLists"));
-  ZERO_CHECK(ze_check(zeCommandQueueSynchronize(state.queue,std::numeric_limits<uint64_t>::max()),"zeCommandQueueSynchronize"));
-  profiled_=profile;
+  started_=true;
+  profiled_=false;
+  profiling_=profile;
+  return {};
+}
+
+Status ZeBatch::release() {
+  if (!started_) return failure("batch is not running");
+  if (!state_->hold) return {};
+  return ze_check(zeEventHostSignal(state_->hold),"zeEventHostSignal");
+}
+
+Status ZeBatch::finish() {
+  if (!started_) return failure("batch is not running");
+  ZERO_CHECK(ze_check(zeCommandQueueSynchronize(state_->queue,std::numeric_limits<uint64_t>::max()),"zeCommandQueueSynchronize"));
+  started_=false;
+  profiled_=profiling_;
   return {};
 }
 

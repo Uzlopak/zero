@@ -101,6 +101,10 @@ Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed) {
 
 Status Qwen4Ze::submit(ZeBatch& batch) {
   ZERO_CHECK(batch.run(profiling_));
+  return collect(batch);
+}
+
+Status Qwen4Ze::collect(const ZeBatch& batch) {
   if (!profiling_) return {};
   ZERO_ASSIGN(times,batch.timings());
   for (size_t i=0;i<times.dispatch_ms.size();++i) profile_[batch.name(i)]+=times.dispatch_ms[i];
@@ -110,15 +114,31 @@ Status Qwen4Ze::submit(ZeBatch& batch) {
 Status Qwen4Ze::step(uint32_t token, bool last) {
   tokens_.push_back(token);
   const uint32_t position=uint32_t(tokens_.size()-1);
-  std::vector<uint32_t> rows;
-  ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,position,rows));
-  ZERO_CHECK(engram_.read(rows,{rows_.data<uint8_t>(),rows_.size()}));
   *ids_.data<uint32_t>()=token;
   const uint32_t values[4]{position,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
   std::memcpy(step_.mapped(),values,sizeof values);
-  for (size_t b=0;b<trunk_.size();++b) {
-    ZERO_CHECK(submit(trunk_[b]));
-    if (options_.trace && b) ZERO_CHECK(keep_residual(uint32_t(b-1)));
+  const auto read_rows=[&]()->Status {
+    std::vector<uint32_t> rows;
+    ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,position,rows));
+    return engram_.read(rows,{rows_.data<uint8_t>(),rows_.size()});
+  };
+  if (options_.trace) {
+    ZERO_CHECK(read_rows());
+    for (size_t b=0;b<trunk_.size();++b) {
+      ZERO_CHECK(submit(trunk_[b]));
+      if (b) ZERO_CHECK(keep_residual(uint32_t(b-1)));
+    }
+  } else {
+    // The trunk holds before the PLE layer: the GPU runs the layers before it while the CPU reads the rows
+    // from disk (milliseconds once the model fills memory). The GPU is released and waited for even when
+    // the read fails.
+    ZeBatch& trunk=trunk_.front();
+    ZERO_CHECK(trunk.start(profiling_));
+    const Status read=read_rows();
+    ZERO_CHECK(trunk.release());
+    ZERO_CHECK(trunk.finish());
+    ZERO_CHECK(read);
+    ZERO_CHECK(collect(trunk));
   }
   return last?select():Status{};
 }

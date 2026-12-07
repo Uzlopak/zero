@@ -56,8 +56,16 @@ class ZeBatch {
   // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
   void set_gate(ZeGate* gate) { gate_ = gate; }
   [[nodiscard]] Status prepare();
+  // Dispatches added after hold() wait, at run time, until the host calls release(): the GPU works through
+  // the ones before while the host prepares inputs for the rest. At most one hold per batch.
+  [[nodiscard]] Status hold();
   // Returns when the GPU is done. With profiling the per-dispatch timestamps are kept.
   [[nodiscard]] Status run(bool profile = false);
+  // run() in steps: start() submits, release() lets a held batch go past its hold, finish() waits for the GPU.
+  // After start(), release() and finish() must follow, even when the host's own work failed.
+  [[nodiscard]] Status start(bool profile = false);
+  [[nodiscard]] Status release();
+  [[nodiscard]] Status finish();
   struct Times {
     std::vector<double> dispatch_ms, dispatch_start_ms;
     double total_ms = 0.0;
@@ -72,6 +80,6 @@ class ZeBatch {
   std::unique_ptr<State> state_;
   std::vector<std::string> names_;
   ZeGate* gate_ = nullptr;
-  bool prepared_ = false, profiled_ = false;
+  bool prepared_ = false, profiled_ = false, started_ = false, profiling_ = false;
 };
 }

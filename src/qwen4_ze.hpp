@@ -62,6 +62,7 @@ class Qwen4Ze {
   // Runs the head on the residual: greedy or sampled token selection.
   [[nodiscard]] Status select();
   [[nodiscard]] Status submit(ZeBatch&);
+  [[nodiscard]] Status collect(const ZeBatch&);   // with profiling: adds the batch's dispatch times
   [[nodiscard]] Status read(const ZeBuffer& device, std::vector<float>& out);
   [[nodiscard]] Status keep_residual(uint32_t layer);
 
