@@ -1434,3 +1434,21 @@ add_dependencies(qwen4_ze_moe_test ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kern
   ze_kernel_moe_sum ze_kernel_dense_proj_q8 ze_kernel_swiglu)
 add_test(NAME qwen4_ze_moe COMMAND qwen4_ze_moe_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_moe PROPERTIES RUN_SERIAL TRUE)
+
+# Qwen4 engram input, token embedding and output head on Level Zero.
+foreach(name embed_q5k ple_decode ple_bf16 ple_gate ple_conv)
+  zero_ze_kernel(${name})
+endforeach()
+add_executable(qwen4_ze_ple_test src/qwen4_ze_ple_test.cpp src/qwen4_ze_ple.cpp)
+target_link_libraries(qwen4_ze_ple_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_ple_test ze_kernel_ple_decode ze_kernel_ple_bf16 ze_kernel_ple_gate ze_kernel_ple_conv
+  ze_kernel_hc_norm)
+add_executable(qwen4_ze_head_test src/qwen4_ze_head_test.cpp src/qwen4_ze_head.cpp src/qwen4_ze_hc.cpp
+  src/qwen4_ze_dense.cpp)
+target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_kernel_greedy ze_kernel_hc_norm
+  ze_kernel_dense_proj_q8 ze_kernel_hc_silu ze_kernel_hc_mix ze_kernel_hc_combine)
+foreach(name ple head)
+  add_test(NAME qwen4_ze_${name} COMMAND qwen4_ze_${name}_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+  set_tests_properties(qwen4_ze_${name} PROPERTIES RUN_SERIAL TRUE)
+endforeach()

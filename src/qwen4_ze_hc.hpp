@@ -15,6 +15,8 @@ class Qwen4ZeHc {
     const ZeBuffer &norm;                   // F32 [streams][width]
     const ZeBuffer &down_words, &down_scales;  // Q8_0 rows as pack_q8_rows gives them
     const ZeBuffer &up;                     // Q6_K as qwen4_ze_pack gives it
+    // Set for a Q8_0 up matrix (the head mixer): `up` then holds its words.
+    const ZeBuffer* up_scales=nullptr;
   };
   struct State { const ZeBuffer &normed, &low, &gate, &mixed; };
   // mixed = the block input. `inject` is false for the head mixer, whose down

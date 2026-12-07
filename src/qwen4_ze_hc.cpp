@@ -22,7 +22,10 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
       {state.normed,w.down_words,w.down_scales,state.low,ZeArg::u32(wide),ZeArg::u32(rows)}));
   ZERO_CHECK(batch.add("hc_silu",silu_.kernel,{(rows+63)/64,1,1},{64,1,1},
       {state.low,ZeArg::u32(s.rank),ZeArg::u32(rows),ZeArg::f32(1.f/float(s.streams))}));
-  ZERO_CHECK(qwen4_ze_dense(batch,up_.kernel,state.low,w.up,state.gate,s.rank,wide));
+  if (w.up_scales)
+    ZERO_CHECK(batch.add("hc_up",down_.kernel,{(wide+15)/16,1,1},{128,1,1},
+        {state.low,w.up,*w.up_scales,state.gate,ZeArg::u32(s.rank),ZeArg::u32(wide)}));
+  else ZERO_CHECK(qwen4_ze_dense(batch,up_.kernel,state.low,w.up,state.gate,s.rank,wide));
   return batch.add("hc_mix",mix_.kernel,{s.width/128,1,1},{128,1,1},
       {state.normed,state.gate,state.mixed,ZeArg::u32(s.width),ZeArg::u32(s.streams)});
 }
