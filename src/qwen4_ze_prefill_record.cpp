@@ -109,7 +109,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),m*hidden/2,0));
     ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16lo"),m*hidden/2,2));
     const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n) {
-      return add("dense_q5k_f16",{(m+7)/8,(n+127)/128,1},64,
+      return add("dense_q5k_f16",{(m+7)/8,(n+255)/256,1},64,
           {buffer("x16"),buffer("x16lo"),matrix,y,u(m),u(hidden),u(n)});
     };
     ZERO_CHECK(q5k(*qkv,buffer("qkv"),channels));

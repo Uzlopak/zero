@@ -102,7 +102,7 @@ int main(int argc, char** argv) {
   auto zero=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));  // no rounding errors: plain FP16
   std::memset(zero.mapped(),0,zero.size());
   test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
-  test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+127)/128,1},{64,1,1},
+  test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+255)/256,1},{64,1,1},
       {qpacked,zero,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(third.prepare());
   test_ok(third.run());
@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
   auto split=test_value(ZeBatch::create(*context,4));
   test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
   test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,low,ZeArg::u32(2)}));
-  test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+127)/128,1},{64,1,1},
+  test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+255)/256,1},{64,1,1},
       {qpacked,low,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(split.prepare());
   test_ok(split.run());

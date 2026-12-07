@@ -1,14 +1,16 @@
+// ze-options: -cl-intel-greater-than-4GB-buffer-required -cl-intel-256-GRF-per-thread
 // A batch's Q5_K projection on the matrix engine with FP16 activations (f16_pack: each token's k
 // values together). y[token * n + row], n a multiple of 8. The 5-bit q is exact in FP16; a value is
 // q * (d * scale) - dmin * min per 32, so a second multiply by ones gives the activations' sum for
-// the minimum. One subgroup of 8 takes eight tokens and 16 rows (two column tiles, lane = row).
+// the minimum. One subgroup of 8 takes eight tokens and 32 rows (four column tiles, lane = row), so each
+// activation load serves 32 rows; that needs 256 registers per thread (the ze-options line) to avoid spills.
 // low holds the activations' FP16 rounding errors, multiplied by the same weights in the same pass.
-// Grid: (m / 8, n / 128). A block of 256 values is 176 bytes: f16 d and dmin, 12 bytes of 6-bit
+// Grid: (m / 8, n / 256). A block of 256 values is 176 bytes: f16 d and dmin, 12 bytes of 6-bit
 // scales and mins, 32 bytes of fifth bits (bit s of byte i is value i of sub-block s), then 32 words
 // of nibbles; sub-blocks 2p and 2p+1 are the low and high nibbles of words 8p..8p+7.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
-#define CT 2
+#define CT 4
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
 kernel void dense_q5k_f16(global const uint* restrict words, global const uint* restrict low, global const uchar* restrict weights, global float* restrict y,
                           uint m, uint k, uint n) {
