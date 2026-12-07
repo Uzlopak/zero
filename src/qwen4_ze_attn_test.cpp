@@ -1,0 +1,127 @@
+// The Level Zero attention layer against the CPU reference operations, token by
+// token past several 64-key chunks, then at a position near the end of a long cache.
+#include "q8_codec.hpp"
+#include "qwen35_ops.hpp"
+#include "qwen4_decode.hpp"
+#include "qwen4_ze_attn.hpp"
+#include "test_support.hpp"
+
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <random>
+
+namespace {
+using namespace zero;
+void close(const std::string& what, std::span<const float> got, std::span<const float> want) {
+  double largest=0, scale=0;
+  for (size_t i=0;i<want.size();++i) {
+    largest=std::max(largest,std::abs(double(got[i])-want[i]));
+    scale=std::max(scale,std::abs(double(want[i])));
+  }
+  test_require(scale>0 && largest<=2e-4*scale,
+      what+": differs by "+std::to_string(largest)+" at scale "+std::to_string(scale));
+}
+template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
+  auto buffer=test_value(ZeBuffer::create(context,values.size()*sizeof(T)));
+  std::memcpy(buffer.mapped(),values.data(),values.size()*sizeof(T));
+  return buffer;
+}
+std::vector<float> mul(std::span<const uint8_t> w, std::span<const float> x, size_t n) {
+  const size_t bytes=x.size()/32*34;
+  std::vector<float> row(x.size()), y(n);
+  for (size_t r=0;r<n;++r) {
+    test_ok(qwen4_decode_row(GgufType::Q8_0,w.subspan(r*bytes,bytes),row));
+    double sum=0;
+    for (size_t i=0;i<x.size();++i) sum+=double(row[i])*x[i];
+    y[r]=float(sum);
+  }
+  return y;
+}
+}
+int main(int argc, char** argv) {
+  test_require(argc==2,"usage: qwen4_ze_attn_test KERNEL_DIR");
+  auto context=test_value(ZeContext::create());
+  auto attention=test_value(Qwen4ZeAttn::create(*context,argv[1]));
+  std::mt19937 rng(17);
+  const auto noise=[&](size_t n, float scale) {
+    std::vector<float> v(n);
+    for (float& x:v) x=scale*float(int(rng()%2001)-1000)/1000.f;
+    return v;
+  };
+  const Qwen4ZeAttnShape s{2048,16,2,128};
+  const uint32_t d=256, positions=2048;
+  const float epsilon=1e-6f, base=10000000.f;
+  const auto matrix=[&](size_t k, size_t n, float scale) {
+    std::vector<uint8_t> raw(n*(k/32)*34);
+    for (auto& b:raw) b=uint8_t(rng());
+    for (size_t at=0;at<raw.size();at+=34) {
+      const _Float16 f=_Float16(scale*float(1+rng()%3));
+      std::memcpy(raw.data()+at,&f,2);
+    }
+    return raw;
+  };
+  const auto wq=matrix(s.hidden,2*d*s.heads,2e-4f), wk=matrix(s.hidden,d*s.kv_heads,2e-4f),
+      wv=matrix(s.hidden,d*s.kv_heads,2e-4f), wo=matrix(d*s.heads,s.hidden,1e-4f);
+  const auto pq=test_value(pack_q8_rows(wq)), pk=test_value(pack_q8_rows(wk)), pv=test_value(pack_q8_rows(wv)),
+      po=test_value(pack_q8_rows(wo));
+  const auto q_norm=noise(d,1.5f), k_norm=noise(d,1.5f);
+  const auto qw=upload(*context,pq.payload), qs=upload(*context,pq.scales), kw=upload(*context,pk.payload),
+      ks=upload(*context,pk.scales), vw=upload(*context,pv.payload), vs=upload(*context,pv.scales),
+      ow=upload(*context,po.payload), os=upload(*context,po.scales);
+  const auto qn=upload(*context,q_norm), kn=upload(*context,k_norm);
+  const auto zeros=[&](size_t n) { return upload(*context,std::vector<float>(n)); };
+  const auto keys=zeros(size_t(positions)*s.kv_heads*d), values=zeros(size_t(positions)*s.kv_heads*d);
+  const auto qg=zeros(2*d*s.heads), k=zeros(d*s.kv_heads), v=zeros(d*s.kv_heads), q=zeros(d*s.heads),
+      partials=zeros(size_t(s.heads)*qwen4_attn_segments*(d+2)), out=zeros(d*s.heads);
+  const auto x_b=zeros(s.hidden), y_b=zeros(s.hidden);
+  const auto step=upload(*context,std::vector<uint32_t>{0,1,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)});
+  auto batch=test_value(ZeBatch::create(*context,8));
+  test_ok(attention.record(batch,s,x_b,y_b,{{qw,qs},{kw,ks},{vw,vs},{ow,os},qn,kn},{keys,values},
+      {qg,k,v,q,partials,out},step));
+  test_ok(batch.prepare());
+
+  std::vector<float> key_cache, value_cache;
+  const auto token=[&](uint32_t position, bool check) {
+    const auto x=noise(s.hidden,1.f);
+    std::memcpy(x_b.mapped(),x.data(),x.size()*sizeof(float));
+    *step.data<uint32_t>()=position;
+    test_ok(batch.run());
+    auto queries=mul(wq,x,2*d*s.heads), new_keys=mul(wk,x,d*s.kv_heads);
+    const auto new_values=mul(wv,x,d*s.kv_heads);
+    std::vector<float> normed(d*s.heads);
+    for (uint32_t h=0;h<s.heads;++h) {
+      const auto head=std::span(normed).subspan(h*d,d);
+      std::copy_n(queries.begin()+ptrdiff_t(2*h*d),d,head.begin());
+      test_ok(qwen35_rms_norm(head,q_norm,epsilon));
+      test_ok(qwen35_rope(head,position,s.rope_dims,base));
+    }
+    for (uint32_t h=0;h<s.kv_heads;++h) {
+      const auto head=std::span(new_keys).subspan(h*d,d);
+      test_ok(qwen35_rms_norm(head,k_norm,epsilon));
+      test_ok(qwen35_rope(head,position,s.rope_dims,base));
+    }
+    key_cache.insert(key_cache.end(),new_keys.begin(),new_keys.end());
+    value_cache.insert(value_cache.end(),new_values.begin(),new_values.end());
+    if (!check) return;
+    std::vector<float> attended(normed.size());
+    test_ok(qwen35_attend(normed,key_cache,value_cache,s.heads,s.kv_heads,d,attended));
+    for (size_t i=0;i<attended.size();++i) attended[i]/=1.f+std::exp(-queries[2*(i/d)*d+d+i%d]);
+    const auto y=mul(wo,attended,s.hidden);
+    const std::string at=" at position "+std::to_string(position);
+    close("query"+at,{q.data<float>(),normed.size()},normed);
+    close("keys"+at,{keys.data<float>()+size_t(position)*s.kv_heads*d,new_keys.size()},new_keys);
+    close("attended"+at,{out.data<float>(),attended.size()},attended);
+    close("output"+at,{y_b.data<float>(),y.size()},y);
+  };
+  for (uint32_t position=0;position<200;++position)
+    token(position,position<2 || position==63 || position==64 || position==199);
+  // Fill the cache up to a late position directly, then check every chunk run.
+  const uint32_t late=2046;
+  const auto filler_k=noise((late-200)*size_t(s.kv_heads)*d,0.5f), filler_v=noise(filler_k.size(),1.f);
+  std::memcpy(keys.data<float>()+key_cache.size(),filler_k.data(),filler_k.size()*sizeof(float));
+  std::memcpy(values.data<float>()+value_cache.size(),filler_v.data(),filler_v.size()*sizeof(float));
+  key_cache.insert(key_cache.end(),filler_k.begin(),filler_k.end());
+  value_cache.insert(value_cache.end(),filler_v.begin(),filler_v.end());
+  token(late,true);
+}

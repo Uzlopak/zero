@@ -1414,3 +1414,12 @@ add_dependencies(qwen4_ze_gdn_test ze_kernel_gdn_out_sigmoid ze_kernel_dense_q5k
   ze_kernel_conv ze_kernel_gdn)
 add_test(NAME qwen4_ze_gdn COMMAND qwen4_ze_gdn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_gdn PROPERTIES RUN_SERIAL TRUE)
+
+# Qwen4 attention layer on Level Zero.
+zero_ze_kernel(attn_g8)
+add_executable(qwen4_ze_attn_test src/qwen4_ze_attn_test.cpp src/qwen4_ze_attn.cpp)
+target_link_libraries(qwen4_ze_attn_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_attn_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_kernel_attn_merge
+  ze_kernel_dense_proj_q8)
+add_test(NAME qwen4_ze_attn COMMAND qwen4_ze_attn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_attn PROPERTIES RUN_SERIAL TRUE)
