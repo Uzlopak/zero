@@ -5,9 +5,11 @@
 // sub-block), 4 bytes of low scale nibbles, then 128 bytes of nibbles. Sub-block j (32 values) owns bytes
 // 16j..16j+15; byte t holds value t in its low nibble and value t + 16 in its high nibble.
 // Lane l takes block words l + 8p (p = 0..3): sub-block j = l / 4 + 2p, bytes 4 * (l % 4) .. + 3.
-// pairs[byte] holds the two codebook values of a byte, so one SLM gather decodes two weights.
+// pairs[byte] holds the two codebook values of a byte as FP16 (exact: they are integers below 128), so one
+// 4-byte SLM gather decodes two weights; half the SLM traffic of an FP32 pair.
 // SiLU as swiglu.cl lowers it: g * rcp(1 + exp2(-g * log2 e)).
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
+#pragma OPENCL EXTENSION cl_khr_fp16 : enable
 
 // The 16 codebook values as int8, four to a word.
 float codebook(uint i) {
@@ -16,7 +18,7 @@ float codebook(uint i) {
 }
 
 // One block of one row: its 256 weights against the lane's 32 values of x.
-float block_dot(global const uchar* block, local const float2* pairs, const float4 first[4], const float4 second[4],
+float block_dot(global const uchar* block, local const half2* pairs, const float4 first[4], const float4 second[4],
                 uint lane) {
   const float d = vload_half(0, (global const half*)block);
   const uint high = *(global const ushort*)(block + 2), low = *(global const uint*)(block + 4);
@@ -26,8 +28,8 @@ float block_dot(global const uchar* block, local const float2* pairs, const floa
   for (uint p = 0; p < 4; ++p) {
     const uint j = lane / 4 + 2 * p, bits = words[p];
     const uint scale = ((low >> (4 * j)) & 15u) | (((high >> (2 * j)) & 3u) << 4);
-    const float2 e0 = pairs[bits & 255u], e1 = pairs[(bits >> 8) & 255u], e2 = pairs[(bits >> 16) & 255u],
-                 e3 = pairs[bits >> 24];
+    const float2 e0 = convert_float2(pairs[bits & 255u]), e1 = convert_float2(pairs[(bits >> 8) & 255u]),
+                 e2 = convert_float2(pairs[(bits >> 16) & 255u]), e3 = convert_float2(pairs[bits >> 24]);
     const float part = dot((float4)(e0.x, e1.x, e2.x, e3.x), first[p]) + dot((float4)(e0.y, e1.y, e2.y, e3.y), second[p]);
     sum = fma(part, d * (float)((int)scale - 32), sum);
   }
@@ -37,8 +39,8 @@ float block_dot(global const uchar* block, local const float2* pairs, const floa
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void moe_iq4xs(global const float* x, global const uchar* gate, global const uchar* up, global const uint* routes,
                       global float* act, uint k, uint n) {
-  local float2 pairs[256];
-  for (uint e = get_local_id(0); e < 256; e += 128) pairs[e] = (float2)(codebook(e & 15u), codebook(e >> 4));
+  local half2 pairs[256];
+  for (uint e = get_local_id(0); e < 256; e += 128) pairs[e] = convert_half2((float2)(codebook(e & 15u), codebook(e >> 4)));
   barrier(CLK_LOCAL_MEM_FENCE);
   const uint row = get_group_id(0) * 16 + get_sub_group_id(), lane = get_sub_group_local_id();
   if (row >= n) return;
