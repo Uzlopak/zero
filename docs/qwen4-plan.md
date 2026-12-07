@@ -102,6 +102,8 @@ Each step ends with a check against llama.cpp tensor dumps
    sigmoid output kernel, checked against the CPU operations over five tokens.
    **Attention layer done** (`src/qwen4_ze_attn.*`): FP32 KV, new `attn_g8` (8 query
    heads per KV head), Qwen3.5 prep and merge; checked up to position 2046.
+   **Mixture of experts done** (`src/qwen4_ze_moe.*`): routing on the GPU, expert
+   decoders that take the expert from the route buffer. Not yet profiled.
 6. **Whole model, context ≤ 2048.** Greedy tokens match; `zero --prompt/--conversation`
    with the Qwen4 chat template; `zero bench`.
 7. **QSA**, then longer contexts.

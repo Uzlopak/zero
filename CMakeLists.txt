@@ -1423,3 +1423,14 @@ add_dependencies(qwen4_ze_attn_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_ker
   ze_kernel_dense_proj_q8)
 add_test(NAME qwen4_ze_attn COMMAND qwen4_ze_attn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_attn PROPERTIES RUN_SERIAL TRUE)
+
+# Qwen4 mixture of experts on Level Zero.
+foreach(name moe_iq4xs moe_q4k moe_router moe_route moe_sum)
+  zero_ze_kernel(${name})
+endforeach()
+add_executable(qwen4_ze_moe_test src/qwen4_ze_moe_test.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_dense.cpp)
+target_link_libraries(qwen4_ze_moe_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_moe_test ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_router ze_kernel_moe_route
+  ze_kernel_moe_sum ze_kernel_dense_proj_q8 ze_kernel_swiglu)
+add_test(NAME qwen4_ze_moe COMMAND qwen4_ze_moe_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_moe PROPERTIES RUN_SERIAL TRUE)
