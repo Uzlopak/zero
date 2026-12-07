@@ -3,13 +3,14 @@
 // projections run on the matrix engine with int8 activations and the experts with FP16, the experts
 // grouped over the chunk; the Q5_K projection multiplies FP16 values and their rounding errors.
 // Results differ slightly from the one-token path. No head: the last
-// tokens of a prompt run one at a time.
+// tokens of a prompt (at most the narrowest chunk) run one at a time.
 #include "qwen4_config.hpp"
 #include "qwen4_ze_attn.hpp"
 #include "qwen4_ze_kernel.hpp"
 #include "qwen4_ze_weights.hpp"
 #include "ze_batch.hpp"
 
+#include <array>
 #include <deque>
 #include <map>
 #include <memory>
@@ -18,9 +19,12 @@
 namespace zero {
 class Qwen4ZePrefill {
  public:
-  static constexpr uint32_t width=32;  // tokens per chunk
+  // Chunk sizes, widest first. A prompt takes the widest that still leaves a token over.
+  static constexpr std::array<uint32_t,5> widths{128,64,32,16,8};
+  const uint32_t width;  // tokens per chunk, a multiple of 8
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
-      Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes);
+      Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t width,
+      const Qwen4ZePrefill* wider=nullptr);  // wider: lends its activation buffers
   // Engram rows of the chunk's token t, to be filled by the host before run().
   std::span<uint8_t> rows(uint32_t t);
   // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
@@ -28,8 +32,8 @@ class Qwen4ZePrefill {
                            std::map<std::string,double>* profile=nullptr);
 
  private:
-  Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config)
-      : context_(context), w_(weights), c_(config) {}
+  Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
+      : width(tokens), context_(context), w_(weights), c_(config) {}
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   ZeContext& context_;
   Qwen4ZeWeights& w_;

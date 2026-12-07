@@ -6,8 +6,10 @@
 
 namespace zero {
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
-    Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes) {
-  auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config));
+    Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes, uint32_t width,
+    const Qwen4ZePrefill* wider) {
+  if (!width || width%8 || (wider && wider->width<width)) return failure("Qwen4: unsupported chunk width");
+  auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   for (const char* name:{"embed_q5k","hc_norm","dense_exact8","hc_silu","hc_up_q6k_batch","hc_mix","hc_combine","dense_q5k_f16",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
        "moe_top","moe_group","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv"}) {
@@ -42,7 +44,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"x8",packed(m,hidden)},{"wide8",packed(m,std::max<size_t>(config.inner,d*config.heads))},
       // FP16 activations for the experts: of the layer input, and of every routed slot.
       {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"slot16",acts/2}};
-  for (const auto& [name,count]:sizes) {
+  // Activations are scratch within a chunk, and chunks run one at a time: all widths share them.
+  if (wider) p->buffers_=wider->buffers_;
+  else for (const auto& [name,count]:sizes) {
     ZERO_ASSIGN(buffer,weights.zeros(count*4));
     p->buffers_[name]=buffer;
   }

@@ -56,7 +56,7 @@ class Qwen4Ze {
   [[nodiscard]] Status record_head(ZeBatch&);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
   [[nodiscard]] Status step(uint32_t token, bool last);
-  [[nodiscard]] Status chunk(std::span<const uint32_t> tokens);
+  [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
   [[nodiscard]] Status submit(ZeBatch&);
   [[nodiscard]] Status read(const ZeBuffer& device, std::vector<float>& out);
   [[nodiscard]] Status keep_residual(uint32_t layer);
@@ -75,7 +75,7 @@ class Qwen4Ze {
   std::optional<Qwen4ZePle> ple_;
   std::optional<Qwen4ZeHead> head_;
   std::optional<Qwen4ZeKernel> sample_;
-  std::unique_ptr<Qwen4ZePrefill> chunks_;      // null when a prompt cannot fill a chunk
+  std::vector<std::unique_ptr<Qwen4ZePrefill>> chunks_;  // widest first; empty when no prompt can fill one
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
   std::optional<ZeGate> sample_gate_;

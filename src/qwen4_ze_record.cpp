@@ -182,9 +182,11 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     ZERO_CHECK(record_layer(*current,i));
   }
   for (auto& b:trunk_) ZERO_CHECK(b.prepare());
-  if (!options_.trace && positions_>Qwen4ZePrefill::width) {
-    ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_.row_bytes()));
-    chunks_=std::move(chunks);
+  for (const uint32_t width:Qwen4ZePrefill::widths) {
+    if (options_.trace || positions_<=width) continue;
+    ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_.row_bytes(),width,
+        chunks_.empty()?nullptr:chunks_.front().get()));
+    chunks_.push_back(std::move(chunks));
   }
   if (layers_==c_.layers) {
     ZERO_ASSIGN(tail,ZeBatch::create(ze,32));

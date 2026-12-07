@@ -134,16 +134,16 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
   return {};
 }
 
-Status Qwen4Ze::chunk(std::span<const uint32_t> tokens) {
+Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
   const uint32_t start=uint32_t(tokens_.size());
   std::vector<uint32_t> rows;
   for (uint32_t t=0;t<tokens.size();++t) {
     tokens_.push_back(tokens[t]);
     rows.clear();
     ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,start+t,rows));
-    ZERO_CHECK(engram_.read(rows,chunks_->rows(t)));
+    ZERO_CHECK(engram_.read(rows,graph.rows(t)));
   }
-  return chunks_->run(tokens,start,profiling_?&profile_:nullptr);
+  return graph.run(tokens,start,profiling_?&profile_:nullptr);
 }
 
 Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
@@ -154,11 +154,13 @@ Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
     return failure("Qwen4: tokens or positions out of range");
   selected_=false;
   size_t i=0;
-  // Full chunks first; at least one token is left for the one-token path, which selects.
-  while (chunks_ && options_.batched && tokens.size()-i>Qwen4ZePrefill::width) {
-    const Status status=chunk(tokens.subspan(i,Qwen4ZePrefill::width));
-    if (!status) { failed_=true; return status; }
-    i+=Qwen4ZePrefill::width;
+  // Chunks first, widest first; at least one token is left for the one-token path, which selects.
+  for (const auto& graph:chunks_) {
+    while (options_.batched && tokens.size()-i>graph->width) {
+      const Status status=chunk(*graph,tokens.subspan(i,graph->width));
+      if (!status) { failed_=true; return status; }
+      i+=graph->width;
+    }
   }
   for (;i<tokens.size();++i) {
     const Status status=step(tokens[i],i+1==tokens.size());
