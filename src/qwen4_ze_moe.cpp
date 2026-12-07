@@ -27,7 +27,7 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   if (s.used>16 || s.experts>512) return failure("Qwen4: unsupported expert count");
   ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(s.experts)}));
-  ZERO_CHECK(add(router,{1,1,1},128,{x,w.shared_gate_row,t.gate_sum,u(s.hidden),u(1)}));
+  ZERO_CHECK(batch.add("shared_gate",kernels_[router].kernel,{1,1,1},{128,1,1},{x,w.shared_gate_row,t.gate_sum,u(s.hidden),u(1)}));
   ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)}));
   const auto expert=[&](Kernel k, const ZeBuffer& in, const ZeBuffer& weights, const ZeBuffer& out, uint32_t inputs,
                         uint32_t rows, uint32_t stride) {

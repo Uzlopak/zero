@@ -1,5 +1,8 @@
 // y[row] = dot(w[row], x) for an FP32 matrix: the expert router and the shared expert's gate.
 // One subgroup of 16 takes two rows and shares each block of x between them. k is a multiple of 16.
+// Each lane sums its values i = lane, lane + 16, ... in order (moe_router_batch matches it bit for
+// bit); the main loop reads eight of them per row at once, so the loads overlap.
+#pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #define R 2
 __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
 kernel void moe_router_block(global const float* restrict x, global const float* restrict w, global float* restrict y, uint k, uint n) {
@@ -13,8 +16,24 @@ kernel void moe_router_block(global const float* restrict x, global const float*
     rows[r] = (global const uint*)w + (size_t)min(first + r, n - 1) * k;
     sum[r] = 0.0f;
   }
+  uint i = 0;
   #pragma nounroll
-  for (uint i = 0; i < k; i += 16) {
+  for (; i + 128 <= k; i += 128) {
+    const float8 a = as_float8(intel_sub_group_block_read8(values));
+    float8 b[R];
+    #pragma unroll
+    for (uint r = 0; r < R; ++r) {
+      b[r] = as_float8(intel_sub_group_block_read8(rows[r]));
+      rows[r] += 128;
+    }
+    #pragma unroll
+    for (uint j = 0; j < 8; ++j)
+      #pragma unroll
+      for (uint r = 0; r < R; ++r) sum[r] = fma(b[r][j], a[j], sum[r]);
+    values += 128;
+  }
+  #pragma nounroll
+  for (; i < k; i += 16) {
     const float a = as_float(intel_sub_group_block_read(values));
     #pragma unroll
     for (uint r = 0; r < R; ++r) {
