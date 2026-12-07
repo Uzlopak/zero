@@ -9,6 +9,7 @@
 // is words 4j..4j+3, low nibbles first, then high nibbles.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
+#pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #define CT 2
 #define TT 2
 // The 16 codebook values.
@@ -31,10 +32,11 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
   // Token tiles holding a token of the list; uniform across the subgroup.
   const uint tiles = min((count - base + 7) / 8, (uint)TT);
   global const uint* list = order + (size_t)expert * capacity + base;
-  // Lane i: word offset of the activations of list entry 8t + i (entries past the list repeat its last).
-  uint at[TT];
+  // Lane i: address of the activations of list entry 8t + i at step g (entries past the list repeat its
+  // last). Each step broadcasts one lane per token as the uniform address of a block read.
+  global const uint* at[TT];
   #pragma unroll
-  for (uint t = 0; t < TT; ++t) at[t] = (list[min(t * 8 + lane, count - base - 1)] / used) * (k / 2);
+  for (uint t = 0; t < TT; ++t) at[t] = words + (size_t)(list[min(t * 8 + lane, count - base - 1)] / used) * (k / 2);
   float8 sums[TT][CT];
   #pragma unroll
   for (uint t = 0; t < TT; ++t)
@@ -50,12 +52,14 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
       uint lo[8], hi[8];
       #pragma unroll
       for (uint i = 0; i < 8; ++i) {
-        const uint from = sub_group_broadcast(at[t], i) + g * 16 + lane;
-        lo[i] = words[from];
-        hi[i] = words[from + 8];
+        // One block read per token: its 16 words of this k range, lane l gets words l and 8 + l.
+        const uint2 v = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)at[t], i));
+        lo[i] = v.x;
+        hi[i] = v.y;
       }
       a_lo[t] = as_int8(vload8(0, lo));
       a_hi[t] = as_int8(vload8(0, hi));
+      at[t] += 16;
     }
     const uint j = g % 8;
     #pragma unroll

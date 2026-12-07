@@ -10,6 +10,7 @@
 // activations (which outgrow the cache in long chunks) rather than the smaller matrix.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
+#pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #define CT 2
 #define PARTS 8
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
@@ -27,17 +28,26 @@ kernel void dense_q8_f16(global const uint* restrict words, global const uint* r
     sums[c] = (float8)(0.0f);
     rows[c] = min(first + c * 8 + lane, n - 1);
   }
+  // Lane i: addresses of token i's activations and their FP16 errors at sub-block j; each step broadcasts
+  // one lane per token as the uniform address of a block read.
+  const size_t own = (size_t)min(token + lane, last) * row_words + part * 16;
+  global const uint* wat = words + own;
+  global const uint* lat = low + own;
   #pragma nounroll
   for (uint j = part; j < subs; j += PARTS) {
     uint a_lo[8], a_hi[8], e_lo[8], e_hi[8];
     #pragma unroll
     for (uint i = 0; i < 8; ++i) {
-      const uint at = min(token + i, last) * row_words + j * 16;
-      a_lo[i] = words[at + lane];
-      a_hi[i] = words[at + 8 + lane];
-      e_lo[i] = low[at + lane];
-      e_hi[i] = low[at + 8 + lane];
+      // One block read each per token: 16 words, lane l gets words l and 8 + l.
+      const uint2 v = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)wat, i));
+      const uint2 e = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)lat, i));
+      a_lo[i] = v.x;
+      a_hi[i] = v.y;
+      e_lo[i] = e.x;
+      e_hi[i] = e.y;
     }
+    wat += PARTS * 16;
+    lat += PARTS * 16;
     const int8 left_lo = as_int8(vload8(0, a_lo)), left_hi = as_int8(vload8(0, a_hi));
     const int8 error_lo = as_int8(vload8(0, e_lo)), error_hi = as_int8(vload8(0, e_hi));
     #pragma unroll

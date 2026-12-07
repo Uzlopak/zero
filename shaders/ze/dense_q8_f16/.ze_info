@@ -13,7 +13,7 @@ kernels:
       has_dpas:        true
       has_no_stateless_write: true
       require_disable_eufusion: true
-      indirect_stateless_count: 36
+      indirect_stateless_count: 4
       inline_data_payload_size: 32
       offset_to_skip_per_thread_data_load: 192
       required_work_group_size: [ 64, 1, 1 ]

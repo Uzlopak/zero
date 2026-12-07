@@ -20,12 +20,11 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
   if (base >= count || first >= n) return;
   const uint live = min(count - base, 8u);
   uint ids[8];
-  global const uint* a_ptrs[8];
   #pragma unroll
-  for (uint i = 0; i < 8; ++i) {
-    ids[i] = order[(size_t)expert * capacity + base + min(i, live - 1)];
-    a_ptrs[i] = words + (size_t)ids[i] * (k / 2) + lane;
-  }
+  for (uint i = 0; i < 8; ++i) ids[i] = order[(size_t)expert * capacity + base + min(i, live - 1)];
+  // Lane i: address of token i's activations at step g (entries past the list repeat its last). Each
+  // step broadcasts one lane per token as the uniform address of a block read.
+  global const uint* at = words + (size_t)order[(size_t)expert * capacity + base + min(lane, live - 1)] * (k / 2);
   float8 sums[CT];
   #pragma unroll
   for (uint c = 0; c < CT; ++c) sums[c] = (float8)(0.0f);
@@ -37,10 +36,12 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
     uint a_lo[8], a_hi[8];
     #pragma unroll
     for (uint i = 0; i < 8; ++i) {
-      a_lo[i] = a_ptrs[i][0];
-      a_hi[i] = a_ptrs[i][8];
-      a_ptrs[i] += 16;
+      // One block read per token: its 16 words of this k range, lane l gets words l and 8 + l.
+      const uint2 v = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)at, i));
+      a_lo[i] = v.x;
+      a_hi[i] = v.y;
     }
+    at += 16;
     const int8 mat_a_lo = as_int8(vload8(0, a_lo)), mat_a_hi = as_int8(vload8(0, a_hi));
     float8 total = intel_sub_group_f16_f16_matrix_mad_k16(mat_a_lo, ones, (float8)(0.0f));
     total = intel_sub_group_f16_f16_matrix_mad_k16(mat_a_hi, ones, total);
