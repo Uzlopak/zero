@@ -124,4 +124,27 @@ int main(int argc, char** argv) {
   key_cache.insert(key_cache.end(),filler_k.begin(),filler_k.end());
   value_cache.insert(value_cache.end(),filler_v.begin(),filler_v.end());
   token(late,true);
+
+  // A chunk's tokens in one dispatch (grid z = token): each token's query, partials and step entry
+  // follow the previous token's. The same bits as one dispatch per token.
+  const auto attend=test_value(Qwen4ZeKernel::load(*context,argv[1],"attn_g8"));
+  constexpr uint32_t tokens=3;
+  const uint32_t at[tokens]{5,1000,late};
+  const size_t query_floats=size_t(d)*s.heads, partial_floats=size_t(s.heads)*qwen4_attn_segments*(d+2);
+  const auto queries=upload(*context,noise(tokens*query_floats,1.f));
+  const auto together=zeros(tokens*partial_floats), alone=zeros(tokens*partial_floats);
+  std::vector<uint32_t> steps(tokens*4,0);
+  for (uint32_t t=0;t<tokens;++t) steps[t*4]=at[t];
+  const auto steps_b=upload(*context,steps);
+  auto chunk=test_value(ZeBatch::create(*context,tokens+1));
+  test_ok(chunk.add("attn_g8",attend.kernel,{s.kv_heads,qwen4_attn_segments,tokens},{128,1,1},
+      {queries,together,keys,values,steps_b,ZeArg::u32(s.kv_heads)}));
+  for (uint32_t t=0;t<tokens;++t)
+    test_ok(chunk.add("attn_g8",attend.kernel,{s.kv_heads,qwen4_attn_segments,1},{128,1,1},
+        {ZeArg(queries,t*query_floats*4),ZeArg(alone,t*partial_floats*4),keys,values,ZeArg(steps_b,t*16),
+         ZeArg::u32(s.kv_heads)}));
+  test_ok(chunk.prepare());
+  test_ok(chunk.run());
+  test_require(std::memcmp(together.mapped(),alone.mapped(),tokens*partial_floats*4)==0,
+      "attention over a token grid differs from one dispatch per token");
 }

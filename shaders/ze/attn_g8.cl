@@ -1,5 +1,6 @@
 // Qwen4 single-token attention: 8 query heads share one KV head, width 256. Group x = KV head, y = a
-// contiguous run of 64-key chunks, which attn_merge joins; 128 work-items = 16 subgroups of 8.
+// contiguous run of 64-key chunks, which attn_merge joins, z = a token of a prompt chunk (its q, partials and
+// step entry follow the previous token's; one-token decode runs z = 1); 128 work-items = 16 subgroups of 8.
 // keys, values: [position][kv head][256]. Partials per (query head, run): 256 sums, peak score, total.
 // step = {position, ...}: keys 0..position are visible.
 #define HEADS 8
@@ -7,6 +8,10 @@
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void attn_g8(global const float4* q4, global float* partials, global const float4* keys,
                     global const float2* values, global const uint* step, uint kv_heads) {
+  const uint token = get_group_id(2);
+  q4 += (size_t)token * kv_heads * HEADS * 64;
+  partials += (size_t)token * kv_heads * HEADS * get_num_groups(1) * 258;
+  step += token * 4;
   const uint kv = get_group_id(0), segment = get_group_id(1);
   const uint tid = get_local_id(0), lane = get_sub_group_local_id(), subgroup = get_sub_group_id();
   const uint count = step[0] + 1, chunks = (count + CHUNK - 1) / CHUNK;

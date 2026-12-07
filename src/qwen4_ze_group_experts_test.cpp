@@ -6,6 +6,7 @@
 #include "ze_batch.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 using namespace zero;
@@ -56,7 +57,7 @@ int main(int argc, char** argv) {
   auto y=test_value(ZeBuffer::create(*context,size_t(slots)*n*4));
   std::memset(y.mapped(),0,y.size());
   auto batch=test_value(ZeBatch::create(*context,3));
-  test_ok(batch.add("f16_pack",pack.kernel,{capacity*k/2/16,1,1},{16,1,1},{xb,xb,packed,ZeArg::u32(0)}));
+  test_ok(batch.add("f16_pack",pack.kernel,{capacity*k/2/16,1,1},{16,1,1},{xb,xb,packed,packed,ZeArg::u32(0)}));
   test_ok(batch.add("moe_group",group.kernel,{experts/16,1,1},{16,1,1},
       {rb,counts,order,ZeArg::u32(tokens),ZeArg::u32(used),ZeArg::u32(capacity)}));
   test_ok(batch.add("moe_iq4xs_f16",product.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
@@ -80,7 +81,7 @@ int main(int argc, char** argv) {
   auto dpacked=test_value(ZeBuffer::create(*context,size_t(slots)*k*2));
   std::memset(y.mapped(),0,y.size());
   auto second=test_value(ZeBatch::create(*context,2));
-  test_ok(second.add("f16_pack",pack.kernel,{slots*k/2/16,1,1},{16,1,1},{gb,ub,dpacked,ZeArg::u32(1)}));
+  test_ok(second.add("f16_pack",pack.kernel,{slots*k/2/16,1,1},{16,1,1},{gb,ub,dpacked,dpacked,ZeArg::u32(1)}));
   test_ok(second.add("moe_q4k_f16",down.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
       {dpacked,dwb,counts,order,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
   test_ok(second.prepare());
@@ -101,7 +102,7 @@ int main(int argc, char** argv) {
   auto third=test_value(ZeBatch::create(*context,2));
   auto zero=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));  // no rounding errors: plain FP16
   std::memset(zero.mapped(),0,zero.size());
-  test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
+  test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,qpacked,ZeArg::u32(0)}));
   test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+255)/256,1},{64,1,1},
       {qpacked,zero,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(third.prepare());
@@ -123,8 +124,7 @@ int main(int argc, char** argv) {
   auto low=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));
   std::memset(qy.mapped(),0,qy.size());
   auto split=test_value(ZeBatch::create(*context,4));
-  test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,ZeArg::u32(0)}));
-  test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,low,ZeArg::u32(2)}));
+  test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,low,ZeArg::u32(2)}));
   test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+7)/8,(qn+255)/256,1},{64,1,1},
       {qpacked,low,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(split.prepare());
@@ -140,6 +140,43 @@ int main(int argc, char** argv) {
     }
   }
   test_require(largest<=2e-6*magnitude,"split Q5_K differs by "+std::to_string(largest/magnitude));
+
+  // Batched Q8_0 projection, split the same way, then the hyper-connection SiLU: every value scaled,
+  // the first `rank` rows through SiLU. 36 rows: the last row tile is half filled.
+  const auto q8=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q8_f16"));
+  constexpr uint32_t en=36, ek=1024, erank=20;
+  std::vector<uint8_t> eb(size_t(en)*ek);
+  for (auto& b:eb) b=uint8_t(rng());
+  std::vector<_Float16> es(size_t(en)*(ek/32));
+  for (auto& s:es) s=_Float16(0.001f+0.002f*float(rng()%1000)/1000.f);
+  const auto ex=qwen4_test_noise(rng,size_t(m)*ek,1.f);
+  auto ewords=test_value(ZeBuffer::create(*context,eb.size())), escales=test_value(ZeBuffer::create(*context,es.size()*2));
+  std::memcpy(ewords.mapped(),eb.data(),eb.size());
+  std::memcpy(escales.mapped(),es.data(),es.size()*2);
+  const auto exb=qwen4_test_upload(*context,ex);
+  auto ehigh=test_value(ZeBuffer::create(*context,size_t(m)*ek*2)), elow=test_value(ZeBuffer::create(*context,size_t(m)*ek*2));
+  auto ey=test_value(ZeBuffer::create(*context,size_t(m+1)*en*4));
+  std::memset(ey.mapped(),0,ey.size());
+  auto q8_batch=test_value(ZeBatch::create(*context,3));
+  test_ok(q8_batch.add("f16_pack",pack.kernel,{m*ek/2/16,1,1},{16,1,1},{exb,exb,ehigh,elow,ZeArg::u32(2)}));
+  test_ok(q8_batch.add("dense_q8_f16",q8.kernel,{(m+7)/8,(en+15)/16,1},{64,1,1},
+      {ehigh,elow,ewords,escales,ey,ZeArg::u32(m),ZeArg::u32(ek),ZeArg::u32(en),ZeArg::u32(erank),ZeArg::f32(0.25f)}));
+  test_ok(q8_batch.prepare());
+  test_ok(q8_batch.run());
+  largest=0;
+  magnitude=0;
+  for (uint32_t r=0;r<en;++r)
+    for (uint32_t t=0;t<m;++t) {
+      double sum=0;
+      for (uint32_t i=0;i<ek;++i)
+        sum+=double(ex[size_t(t)*ek+i])*double(int8_t(eb[size_t(r)*ek+i]))*double(es[size_t(r)*(ek/32)+i/32]);
+      sum*=0.25;
+      if (r<erank) sum/=1+std::exp(-sum);
+      largest=std::max(largest,std::abs(sum-ey.data<float>()[size_t(t)*en+r]));
+      magnitude=std::max(magnitude,std::abs(sum));
+    }
+  test_require(largest<=2e-6*magnitude,"split Q8_0 differs by "+std::to_string(largest/magnitude));
+  for (uint32_t r=0;r<en;++r) test_require(ey.data<float>()[size_t(m)*en+r]==0.f,"split Q8_0 wrote past the last token");
 
   // Batched router: bit-identical to the one-token kernel, row by row. Thirteen tokens and 40 rows,
   // so both the token tile and the row group are partly filled.

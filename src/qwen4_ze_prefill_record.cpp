@@ -1,5 +1,5 @@
-// One layer of the batched prompt graph, in the order of the one-token graph. Kernels that take
-// one token are dispatched once per token (only the last of such a run waits).
+// One layer of the batched prompt graph, in the order of the one-token graph. The engram, whose
+// convolution carries history from token to token, is dispatched once per token.
 #include "qwen4_ze_prefill.hpp"
 #include "qwen4_ze_dense.hpp"
 
@@ -13,21 +13,19 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
   // `values` floats per token into a buffer of the chunk.
   const auto row=[&](const char* name, uint32_t t, size_t values) { return ZeArg(buffer(name),t*values*4); };
   const auto add=[&](const char* kernel, std::array<uint32_t,3> grid, uint32_t group,
-                     std::initializer_list<ZeArg> args, bool wait=true) {
-    return batch.add(kernel,kernels_.at(kernel).kernel,grid,{group,1,1},args,wait);
-  };
-  const auto each=[&](auto&& one)->Status {
-    for (uint32_t t=0;t<m;++t) ZERO_CHECK(one(t,t+1==m));
-    return {};
+                     std::initializer_list<ZeArg> args) {
+    return batch.add(kernel,kernels_.at(kernel).kernel,grid,{group,1,1},args);
   };
   const ZeArg chunk(step_,0);
   const auto pack=[&](const ZeArg& in, const ZeArg& up, const ZeBuffer& out, const ZeArg& step, uint32_t rows,
                       uint32_t k, uint32_t flags) {
     return add("q8_pack",{(rows*(k/32)+127)/128,1,1},128,{in,up,out,step,u(rows),u(k),u(flags)});
   };
-  // FP16 activations for the matrix engine: x (flags 1: SiLU(x) * gating), `pairs` pairs of values.
-  const auto halves=[&](const ZeArg& in, const ZeArg& gating, const ZeBuffer& out, uint32_t pairs, uint32_t flags) {
-    return add("f16_pack",{pairs/16,1,1},16,{in,gating,out,u(flags)});
+  // FP16 activations for the matrix engine: x (flags 1: SiLU(x) * gating), `pairs` pairs of values;
+  // flags 2: also their FP16 rounding errors into `low`.
+  const auto halves=[&](const ZeArg& in, const ZeArg& gating, const ZeBuffer& out, const ZeBuffer& low, uint32_t pairs,
+                        uint32_t flags) {
+    return add("f16_pack",{pairs/16,1,1},16,{in,gating,out,low,u(flags)});
   };
   // y = W x over the chunk, x already packed in the tiled int8 order.
   const auto xmx=[&](const ZeBuffer& x8, const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
@@ -73,12 +71,12 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     if (rank!=256) return failure("Qwen4: the Q6_K up matrix must be one block wide");
     ZERO_CHECK(add("hc_norm",{streams*m,1,1},128,
         {buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),u(streams)}));
-    // Not a multiple of eight rows, so FP32 rather than the matrix engine.
-    ZERO_CHECK(add("dense_exact8",{(lows+7)/8,(m+7)/8,1},128,
-        {buffer("normed"),*down.words,*down.scales,buffer("low"),chunk,u(wide),u(lows)}));
-    ZERO_CHECK(each([&](uint32_t t, bool last) {
-      return add("hc_silu",{(lows+63)/64,1,1},64,{row("low",t,lows),u(rank),u(lows),f(1.f/float(streams))},last);
-    }));
+    // The matrix engine with each activation as FP16 value plus FP16 rounding error: close to FP32. Its
+    // store scales by 1/streams and puts the first `rank` rows through SiLU (hc_silu in the one-token graph).
+    ZERO_CHECK(halves(buffer("normed"),buffer("normed"),buffer("wide16"),buffer("wide16lo"),m*wide/2,2));
+    ZERO_CHECK(add("dense_q8_f16",{(m+7)/8,(lows+15)/16,1},64,
+        {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
+         f(1.f/float(streams))}));
     ZERO_CHECK(add("hc_up_q6k_batch",{(wide+127)/128,m/8,1},128,
         {buffer("low"),*up,buffer("gate"),u(m),u(wide),u(lows),u(wide)}));
     ZERO_CHECK(add("hc_mix",{m*hidden/128,1,1},128,
@@ -106,8 +104,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     // The recurrent state amplifies FP16 rounding of these activations, so each goes to the matrix
     // engine as FP16 value plus FP16 rounding error, both in one pass over the weights.
     if (channels%8 || inner%8) return failure("Qwen4: unsupported batched Q5_K shape");
-    ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),m*hidden/2,0));
-    ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16lo"),m*hidden/2,2));
+    ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),buffer("x16lo"),m*hidden/2,2));
     const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n) {
       return add("dense_q5k_f16",{(m+7)/8,(n+255)/256,1},64,
           {buffer("x16"),buffer("x16lo"),matrix,y,u(m),u(hidden),u(n)});
@@ -143,11 +140,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(xmx(buffer("x8"),*wv.words,*wv.scales,buffer("v"),hidden,d*kv));
     ZERO_CHECK(add("attn_prep",{heads+kv,m,1},128,{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,
         *values,chunk,u(heads),u(kv),u(d),u(c_.rope_dims)}));
-    // Each token attends to the cache up to its own position.
-    ZERO_CHECK(each([&](uint32_t t, bool last) {
-      return add("attn_g8",{kv,segments,1},128,{row("q",t,size_t(heads)*d),
-          row("partials",t,size_t(heads)*segments*(d+2)),*keys,*values,ZeArg(step_,(t+1)*16),u(kv)},last);
-    }));
+    // Each token attends to the cache up to its own position; grid z is the token, whose step entry
+    // follows the chunk's.
+    ZERO_CHECK(add("attn_g8",{kv,segments,m},128,{buffer("q"),buffer("partials"),*keys,*values,ZeArg(step_,16),u(kv)}));
     ZERO_CHECK(add("attn_merge",{heads,m,1},128,{buffer("partials"),buffer("qg"),buffer("attended"),chunk,u(heads),
         u(d),u(segments)}));
     ZERO_CHECK(pack(buffer("attended"),buffer("attended"),buffer("wide8"),chunk,m,d*heads,5));
@@ -172,13 +167,13 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
         {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)}));
     ZERO_CHECK(add("moe_top",{m,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)}));
     ZERO_CHECK(add("moe_group",{n/16,1,1},16,{buffer("routes"),buffer("counts"),buffer("order"),u(m),u(used),u(m)}));
-    ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),m*hidden/2,0));
+    ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),buffer("x16"),m*hidden/2,0));
     const std::array<uint32_t,3> tiles{m/8,(w+127)/128,n};
     ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16"),*gate,buffer("counts"),buffer("order"),buffer("e_gate"),
         u(hidden),u(w),u(used),u(m)}));
     ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16"),*up,buffer("counts"),buffer("order"),buffer("e_up"),
         u(hidden),u(w),u(used),u(m)}));
-    ZERO_CHECK(halves(buffer("e_gate"),buffer("e_up"),buffer("slot16"),m*used*w/2,1));  // SiLU(gate) * up
+    ZERO_CHECK(halves(buffer("e_gate"),buffer("e_up"),buffer("slot16"),buffer("slot16"),m*used*w/2,1));  // SiLU(gate) * up
     ZERO_CHECK(add("moe_q4k_f16",{m/8,(hidden+127)/128,n},64,{buffer("slot16"),*down,buffer("counts"),buffer("order"),
         buffer("outputs"),u(w),u(hidden),u(m)}));
     ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),buffer("x8"),chunk,m,hidden,5));
