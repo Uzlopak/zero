@@ -2,11 +2,13 @@
 // token and layer by layer. With --layers only the first layers are loaded.
 // With --profile the reference is not run: the GPU time per dispatch name is
 // printed, averaged over the tokens after the first.
-// With --draft the MTP block drafts before every token after the first, checked against the reference.
+// With --draft the MTP block drafts before every token after the first, checked against the reference: its
+// full head, or with --screen the screened head (the rows it scores, and the token).
 // With --speculate N the reference is not run: N tokens of greedy decoding after the prompt, one at a time
-// and then with speculate(), must be the same; the drafts accepted are printed.
-// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft] [--speculate N]
-//        (TOKEN... | --text FILE...)| --text FILE...)
+// and then with speculate(), must be the same; the drafts accepted are printed. Its draft head is screened
+// unless --full-head.
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft [--screen]]
+//        [--speculate N [--full-head]] (TOKEN... | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 #include "tokenizer.hpp"
@@ -175,7 +177,7 @@ struct Drift { double kl=0; bool same_top=false; };
 [[nodiscard]] Status check(int argc, char** argv) {
   Qwen4ZeOptions options;
   options.trace=true;
-  bool profile=false, batched=false, draft=false;
+  bool profile=false, batched=false, draft=false, screened=false, full_head=false;
   uint32_t speculate=0;
   std::vector<const char*> texts;
   std::vector<uint32_t> tokens;
@@ -188,6 +190,8 @@ struct Drift { double kl=0; bool same_top=false; };
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
+    if (std::string_view(argv[i])=="--screen") { screened=true; continue; }
+    if (std::string_view(argv[i])=="--full-head") { full_head=true; continue; }
     if (std::string_view(argv[i])=="--speculate" && i+1<argc) {
       ZERO_ASSIGN(count,number(argv[++i]));
       speculate=count;
@@ -200,6 +204,9 @@ struct Drift { double kl=0; bool same_top=false; };
     tokens.push_back(token);
   }
   if (tokens.empty() && texts.empty()) return failure("no tokens");
+  // The reference check compares the full draft head unless --screen; speculation and profiles use the
+  // screen unless --full-head.
+  options.screen=speculate || profile?!full_head:screened;
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
@@ -224,10 +231,14 @@ struct Drift { double kl=0; bool same_top=false; };
       ZERO_ASSIGN(got,gpu->draft_logits());
       ZERO_ASSIGN(guess,gpu->draft_token());
       ZERO_ASSIGN(want,reference.draft(tokens[t],reference.residual(layers-1)));
-      ZERO_ASSIGN(error,difference(got,want));
       const auto best=std::ranges::max_element(want)-want.begin();
+      // The screened head scores only some rows; the others are -inf.
+      std::vector<float> scored,expected;
+      for (size_t i=0;i<want.size()&&i<got.size();++i)
+        if (!screened || std::isfinite(got[i])) { scored.push_back(got[i]); expected.push_back(want[i]); }
+      ZERO_ASSIGN(error,difference(scored,expected));
       worst=std::max(worst,error);
-      std::cout<<"draft "<<t<<" ("<<tokens[t]<<"): logits "<<std::scientific<<std::setprecision(2)<<error
+      std::cout<<"draft "<<t<<" ("<<tokens[t]<<"): "<<scored.size()<<" logits "<<std::scientific<<std::setprecision(2)<<error
                <<"; greedy gpu "<<guess<<", reference "<<best<<'\n';
       if (guess!=best) return failure("draft tokens differ");
     }

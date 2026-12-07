@@ -30,10 +30,11 @@ class Qwen4ZeWeights {
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
   size_t device_bytes() const { return total_; }
-
- private:
+  // The tensor's bytes in the GGUF, for packers that read it on the CPU.
   [[nodiscard]] Result<std::span<const uint8_t>> source(const std::string& name, GgufType, size_t rows,
                                                         size_t width) const;
+
+ private:
   [[nodiscard]] Result<const ZeBuffer*> upload(std::span<const uint8_t>);
   ZeContext& context_;
   ZeArena arena_;

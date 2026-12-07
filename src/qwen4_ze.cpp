@@ -29,10 +29,11 @@ namespace {
 }
 // Weights of the layers to load plus room for state and activations. The driver
 // pins device memory and there may be no swap, so running out kills processes.
-// Returns the bytes of weights that will be read. With `draft`, the MTP block after the layers too.
-[[nodiscard]] Result<uint64_t> fits(const GgufFile& file, uint32_t layers, bool head, bool draft) {
+// Returns the bytes of weights that will be read. With `draft`, the MTP block after the layers too; `extra`:
+// device memory made at load besides the weights (the draft screen).
+[[nodiscard]] Result<uint64_t> fits(const GgufFile& file, uint32_t layers, bool head, bool draft, uint64_t extra) {
   constexpr uint64_t headroom=uint64_t(3)<<29;  // state, activations and slack
-  uint64_t need=headroom;
+  uint64_t need=headroom+extra;
   for (const auto& t:file.tensors()) {
     if (t.name.find(".indexer.")!=std::string::npos) continue;
     if (t.name.starts_with("blk.")) {
@@ -44,7 +45,7 @@ namespace {
     need+=t.byte_size;
   }
   ZERO_ASSIGN(free,available_memory());
-  if (free>=need) return need-headroom;
+  if (free>=need) return need-headroom-extra;
   const auto gib=[](uint64_t bytes) { return std::to_string(bytes>>30)+"."+std::to_string((bytes>>20)%1024*10/1024); };
   return failure("Qwen4 needs about "+gib(need)+" GiB of free memory and "+gib(free)+
       " GiB is available; close other programs",ErrorCode::unsupported);
@@ -68,7 +69,8 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   model->layers_=options.layers?options.layers:model->c_.layers;
   if (model->layers_>model->c_.layers) return failure("Qwen4: too many layers requested");
   if (options.draft && model->layers_!=model->c_.layers) return failure("Qwen4: drafting needs every layer");
-  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft));
+  const uint64_t screen=options.draft && options.screen?Qwen4ZeScreen::device_bytes(model->c_.vocab,model->c_.hidden):0;
+  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen));
   LoadingProgress::begin(bytes);
   if (options.trace) model->residuals_.resize(model->layers_);
   ZERO_CHECK(model->initialize(directory));

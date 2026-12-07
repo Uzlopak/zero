@@ -9,6 +9,7 @@
 #include "qwen4_ze_moe.hpp"
 #include "qwen4_ze_ple.hpp"
 #include "qwen4_ze_prefill.hpp"
+#include "qwen4_ze_screen.hpp"
 #include "qwen4_ze_verify.hpp"
 #include "qwen4_ze_weights.hpp"
 
@@ -26,6 +27,8 @@ struct Qwen4ZeOptions {
   bool trace=false;       // one submission per layer, so residuals can be read
   bool batched=true;      // prompts in chunks (approximate, see qwen4_ze_prefill.hpp)
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
+  bool screen=true;       // with draft: the draft head ranks the vocabulary with a 2-bit copy (0.17 GB) and
+                          // scores only the rows near its best (qwen4_ze_screen.hpp); draft_logits() is -inf elsewhere
 };
 class Qwen4Ze {
  public:
@@ -106,6 +109,7 @@ class Qwen4Ze {
   std::optional<Qwen4ZeHead> head_;
   std::optional<Qwen4ZeKernel> sample_;
   std::optional<Qwen4ZeKernel> mtp_join_, dense_q5k_;   // with options.draft
+  std::optional<Qwen4ZeScreen> screen_;                // with options.draft and options.screen
   std::vector<std::unique_ptr<Qwen4ZePrefill>> chunks_;  // widest first; empty when no prompt can fill one
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;

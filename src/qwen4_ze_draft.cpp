@@ -31,6 +31,11 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
     ZERO_ASSIGN(made,weights_->zeros(count*4));
     *buffer=made;
   }
+  if (options_.screen) {
+    ZERO_ASSIGN(raw,weights_->source("output.weight",GgufType::Q6_K,c_.vocab,c_.hidden));
+    ZERO_ASSIGN(screen,Qwen4ZeScreen::create(ze,directory,raw,c_.vocab,c_.hidden));
+    screen_.emplace(std::move(screen));
+  }
   // A block records about 50 dispatches.
   ZERO_ASSIGN(batch,ZeBatch::create(ze,64));
   draft_.emplace(std::move(batch));
@@ -111,10 +116,16 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head) {
   ZERO_CHECK(connect(p+"hc_ffn",experts));
   if (!head) return {};
   // The block's head mixer (no inject rows), the trunk's output matrix and the greedy choice, into the draft's
-  // own logits and state so the trunk's selected token stays.
+  // own logits and state so the trunk's selected token stays. With the screen, only the rows it ranks near
+  // its best are scored.
   ZERO_ASSIGN(norm,w.plain(p+"nextn.hc_head_norm.weight",GgufType::F32,1,wide));
   ZERO_ASSIGN(down,q5k(p+"nextn.hc_head_down.weight",c_.hc_rank,wide));
   ZERO_ASSIGN(up,q5k(p+"nextn.hc_head_up.weight",wide,c_.hc_rank));
+  if (screen_) {
+    ZERO_CHECK(hc_->mix(batch,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
+        {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},false));
+    return screen_->record(batch,{*s.mixed,*s.output,draft_step_,*s.draft_logits,*s.draft_partials,draft_state_});
+  }
   return head_->record(batch,*hc_,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
       {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},{*s.output,*s.draft_logits,*s.draft_partials,draft_state_},
       c_.vocab);

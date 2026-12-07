@@ -1,0 +1,89 @@
+#include "qwen4_ze_screen.hpp"
+#include "qwen4_decode.hpp"
+
+#include <algorithm>
+#include <thread>
+
+namespace zero {
+Result<Qwen4ScreenPack> qwen4_screen_pack(std::span<const uint8_t> raw, uint32_t rows, uint32_t width) {
+  ZERO_ASSIGN(row_bytes,qwen4_row_bytes(GgufType::Q6_K,width));
+  if (!rows || raw.size()!=size_t(rows)*row_bytes) return failure("Qwen4 screen: the matrix is not whole Q6_K rows");
+  const uint32_t blocks=width/32, tiles=(rows+15)/16;
+  Qwen4ScreenPack pack{std::vector<uint32_t>(size_t(tiles)*blocks*16*2),std::vector<uint16_t>(size_t(tiles)*blocks*16)};
+  // Workers take stretches of rows; a failed decode is reported once they are done.
+  const size_t workers=std::max(1u,std::thread::hardware_concurrency()), per=(rows+workers-1)/workers;
+  std::vector<uint8_t> failed(workers,0);
+  {
+    std::vector<std::jthread> threads;
+    for (size_t w=0;w<workers;++w)
+      threads.emplace_back([&,w] {
+        std::vector<float> values(width);
+        for (size_t row=w*per;row<std::min<size_t>((w+1)*per,rows);++row) {
+          if (!qwen4_decode_row(GgufType::Q6_K,raw.subspan(row*row_bytes,row_bytes),values)) { failed[w]=1; return; }
+          for (uint32_t b=0;b<blocks;++b) {
+            const auto fitted=qwen35_screen_fit(std::span<const float,32>(values.data()+size_t(b)*32,32));
+            const size_t at=((row/16)*blocks+b)*16+row%16;
+            pack.codes[2*at]=fitted.codes[0];
+            pack.codes[2*at+1]=fitted.codes[1];
+            pack.steps[at]=fitted.step;
+          }
+        }
+      });
+  }
+  if (std::ranges::any_of(failed,[](uint8_t f) { return f!=0; })) return failure("Qwen4 screen: cannot decode a row");
+  return pack;
+}
+
+size_t Qwen4ZeScreen::device_bytes(uint32_t rows, uint32_t width) {
+  const size_t groups=size_t((rows+15)/16)*16*(width/32);
+  return groups*10+(width/32+width/4)*4+size_t(rows)*4+4;
+}
+
+Result<Qwen4ZeScreen> Qwen4ZeScreen::create(ZeContext& context, const std::string& directory,
+                                            std::span<const uint8_t> raw, uint32_t rows, uint32_t width) {
+  if (width%256) return failure("Qwen4 screen: the width must be whole Q6_K blocks");
+  ZERO_ASSIGN(pack,qwen4_screen_pack(raw,rows,width));
+  ZERO_ASSIGN(q8_pack,Qwen4ZeKernel::load(context,directory,"q8_pack"));
+  ZERO_ASSIGN(screen,Qwen4ZeKernel::load(context,directory,"screen"));
+  ZERO_ASSIGN(greedy,Qwen4ZeKernel::load(context,directory,"greedy"));
+  ZERO_ASSIGN(rescore,Qwen4ZeKernel::load(context,directory,"dense_q6k_screened"));
+  Qwen4ZeScreen made(std::move(q8_pack),std::move(screen),std::move(greedy),std::move(rescore));
+  made.rows_=rows;
+  made.width_=width;
+  const auto device=[&](ZeBuffer& buffer, size_t bytes, const void* source)->Status {
+    ZERO_ASSIGN(created,ZeBuffer::create(context,bytes,ZeMemory::device));
+    buffer=std::move(created);
+    return source?context.copy(buffer.mapped(),source,bytes):context.fill_zero(buffer.mapped(),bytes);
+  };
+  // The steps are read as 32-bit words, two halves each: an odd count gets a zero half.
+  pack.steps.resize((pack.steps.size()+1)/2*2);
+  ZERO_CHECK(device(made.codes_,pack.codes.size()*4,pack.codes.data()));
+  ZERO_CHECK(device(made.steps_,pack.steps.size()*2,pack.steps.data()));
+  ZERO_CHECK(device(made.activation_,size_t(width/32+width/4)*4,nullptr));
+  ZERO_CHECK(device(made.scores_,size_t(rows)*4,nullptr));
+  ZERO_CHECK(device(made.best_,4,nullptr));
+  return made;
+}
+
+Status Qwen4ZeScreen::record(ZeBatch& batch, const Buffers& b) const {
+  const auto u=[](uint32_t v) { return ZeArg::u32(v); };
+  const uint32_t tiles=(rows_+15)/16, argmax_tiles=(rows_+1023)/1024;
+  // x as int8 with a scale per 32 (q8_pack: one token, plain input).
+  ZERO_CHECK(batch.add("screen pack",pack_.kernel,{(width_/32+127)/128,1,1},{128,1,1},
+      {b.x,b.x,activation_,b.step,u(1),u(width_),u(0)}));
+  // The approximate logits: a subgroup of 16 per tile of 16 rows, eight tiles per group.
+  ZERO_CHECK(batch.add("screen",screen_.kernel,{(tiles+7)/8,1,1},{128,1,1},
+      {activation_,codes_,steps_,scores_,u(width_),u(rows_)}));
+  const auto greedy=[&](const ZeBuffer& logits, const ZeBuffer& token)->Status {
+    ZERO_CHECK(batch.add("greedy",greedy_.kernel,{argmax_tiles,1,1},{128,1,1},
+        {logits,b.partials,token,u(rows_),u(0),u(argmax_tiles)}));
+    return batch.add("greedy",greedy_.kernel,{1,1,1},{128,1,1},
+        {logits,b.partials,token,u(rows_),u(1),u(argmax_tiles)});
+  };
+  ZERO_CHECK(greedy(scores_,best_));
+  // The rows near the screen's best, exactly; sixteen rows per group.
+  ZERO_CHECK(batch.add("screen rescore",rescore_.kernel,{(rows_+15)/16,1,1},{128,1,1},
+      {b.x,b.output,b.logits,scores_,best_,u(width_),u(rows_),ZeArg::f32(margin)}));
+  return greedy(b.logits,b.token);
+}
+}

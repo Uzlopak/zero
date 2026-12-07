@@ -1399,6 +1399,8 @@ foreach(name dense_q5k_m dense_q6k_m hc_down_q8_m hc_up_q6k_m dense_proj_q8_m gd
     moe_router_m)
   zero_ze_kernel(${name})
 endforeach()
+# The draft head's exact rescore of the rows its 2-bit screen keeps.
+zero_ze_kernel(dense_q6k_screened)
 add_executable(qwen4_ze_tokens_test src/qwen4_ze_tokens_test.cpp src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_tokens_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_tokens_test ze_kernel_dense_q5k ze_kernel_dense_q6k ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
@@ -1484,7 +1486,11 @@ add_executable(qwen4_ze_head_test src/qwen4_ze_head_test.cpp src/qwen4_ze_head.c
 target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_kernel_greedy ze_kernel_hc_norm
   ze_kernel_dense_proj_q8 ze_kernel_hc_down_q8 ze_kernel_hc_mix ze_kernel_hc_combine ze_kernel_hc_up_q6k)
-foreach(name ple head)
+add_executable(qwen4_ze_screen_test src/qwen4_ze_screen_test.cpp src/qwen4_ze_screen.cpp src/qwen4_ze_dense.cpp)
+target_link_libraries(qwen4_ze_screen_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_screen_test ze_kernel_q8_pack ze_kernel_screen ze_kernel_greedy ze_kernel_dense_q6k
+  ze_kernel_dense_q6k_screened)
+foreach(name ple head screen)
   add_test(NAME qwen4_ze_${name} COMMAND qwen4_ze_${name}_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
   set_tests_properties(qwen4_ze_${name} PROPERTIES RUN_SERIAL TRUE)
 endforeach()
@@ -1493,14 +1499,14 @@ endforeach()
 add_library(qwen4_ze STATIC src/qwen4_ze.cpp src/qwen4_ze_record.cpp src/qwen4_ze_weights.cpp src/qwen4_ze_dense.cpp
   src/qwen4_ze_hc.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_ple.cpp
   src/qwen4_ze_head.cpp src/qwen4_ze_prefill.cpp src/qwen4_ze_prefill_record.cpp src/qwen4_ze_draft.cpp
-  src/qwen4_ze_verify.cpp src/qwen4_ze_verify_record.cpp src/qwen4_ze_speculate.cpp)
+  src/qwen4_ze_verify.cpp src/qwen4_ze_verify_record.cpp src/qwen4_ze_speculate.cpp src/qwen4_ze_screen.cpp)
 target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze)
 add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
   ze_kernel_dense_exact8 ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16 ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_hc_up_q6k_batch ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
-  ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m)
+  ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened)
 add_executable(qwen4_ze_check src/qwen4_ze_check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
 target_link_libraries(zero PRIVATE qwen4_ze)
