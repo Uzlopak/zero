@@ -93,6 +93,9 @@ Each step ends with a check against llama.cpp tensor dumps
    Tolerances for later GPU checks must be against this reference, not llama.cpp.
 5. **Kernels**, in this order: new format decoders, hyper-connections, GDN layer,
    attention layer, MoE, PLE, head.
+   **Format decoders done** (`shaders/ze/dense_{iq4xs,q4k,q5k,q6k}`, single token,
+   FP32): warm, 8-row-per-group runs at IQ4_XS 60–68, Q4_K 71, Q5_K 72, Q6_K
+   62–64 GB/s on the 140T. Warm the GPU up before timing; cold runs read half.
 6. **Whole model, context ≤ 2048.** Greedy tokens match; `zero --prompt/--conversation`
    with the Qwen4 chat template; `zero bench`.
 7. **QSA**, then longer contexts.

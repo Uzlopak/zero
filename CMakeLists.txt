@@ -1384,3 +1384,13 @@ target_link_libraries(zero PRIVATE qwen4_reference)
 add_executable(qwen4_cli_test src/qwen4_cli_test.cpp src/qwen4_cli_options.cpp src/qwen35_cli_options.cpp)
 target_link_libraries(qwen4_cli_test PRIVATE zero_core)
 add_test(NAME qwen4_cli COMMAND qwen4_cli_test)
+
+# Qwen4 K-quant projections on Level Zero.
+foreach(format iq4xs q4k q5k q6k)
+  zero_ze_kernel(dense_${format})
+endforeach()
+add_executable(qwen4_ze_dense_test src/qwen4_ze_dense_test.cpp src/qwen4_ze_dense.cpp)
+target_link_libraries(qwen4_ze_dense_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_dense_test ze_kernel_dense_iq4xs ze_kernel_dense_q4k ze_kernel_dense_q5k ze_kernel_dense_q6k)
+add_test(NAME qwen4_ze_dense COMMAND qwen4_ze_dense_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_dense PROPERTIES RUN_SERIAL TRUE)
