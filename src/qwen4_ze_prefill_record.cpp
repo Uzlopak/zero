@@ -81,15 +81,11 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     }));
     ZERO_CHECK(add("hc_up_q6k_batch",{(wide+127)/128,m/8,1},128,
         {buffer("low"),*up,buffer("gate"),u(m),u(wide),u(lows),u(wide)}));
-    ZERO_CHECK(each([&](uint32_t t, bool last) {
-      return add("hc_mix",{hidden/128,1,1},128,
-          {row("normed",t,wide),row("gate",t,wide),row("mixed",t,hidden),u(hidden),u(streams)},last);
-    }));
+    ZERO_CHECK(add("hc_mix",{m*hidden/128,1,1},128,
+        {buffer("normed"),buffer("gate"),buffer("mixed"),u(hidden),u(streams)}));
     ZERO_CHECK(block());
-    return each([&](uint32_t t, bool last) {
-      return add("hc_combine",{wide/128,1,1},128,{row("residual",t,wide),row("block",t,hidden),
-          ZeArg(buffer("low"),(size_t(t)*lows+rank)*4),u(hidden),u(streams)},last);
-    });
+    return add("hc_combine",{m*wide/128,1,1},128,{buffer("residual"),buffer("block"),
+        ZeArg(buffer("low"),size_t(rank)*4),u(hidden),u(streams),u(lows)});
   };
 
   const auto delta_net=[&]()->Status {
@@ -192,10 +188,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(xmx(buffer("x8"),*su.words,*su.scales,buffer("s_up"),hidden,shared));
     ZERO_CHECK(pack(buffer("s_gate"),buffer("s_up"),buffer("wide8"),chunk,m,shared,7));  // SiLU(gate) * up
     ZERO_CHECK(xmx(buffer("wide8"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
-    return each([&](uint32_t t, bool last) {
-      return add("moe_sum",{(hidden+127)/128,1,1},128,{row("shared",t,hidden),row("gate_sum",t,16),
-          row("outputs",t,size_t(used)*hidden),row("routes",t,2*used),row("block",t,hidden),u(hidden),u(used)},last);
-    });
+    if (hidden%128) return failure("Qwen4: unsupported batched hidden width");
+    return add("moe_sum",{m*hidden/128,1,1},128,{buffer("shared"),buffer("gate_sum"),buffer("outputs"),
+        buffer("routes"),buffer("block"),u(hidden),u(used)});
   };
 
   ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
