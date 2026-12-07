@@ -1,6 +1,7 @@
 // Runs the Qwen4 CPU reference over token ids and prints the likeliest next
 // tokens. With --logits FILE (raw FP32, e.g. from llama-debug --save-logits) it
-// also compares the last position.
+// also compares the last position. With --draft N it generates N tokens greedily and counts how often the
+// MTP block guessed the next one.
 #include "qwen4_reference.hpp"
 
 #include <algorithm>
@@ -24,21 +25,53 @@ std::vector<uint32_t> best(std::span<const float> logits, size_t count) {
 zero::Status run(int argc, char** argv) {
   using namespace zero;
   std::string expected;
+  uint32_t drafts=0;
   std::vector<uint32_t> tokens;
   for (int i=3;i<argc;++i) {
     const std::string_view text=argv[i];
     if (text=="--logits" && i+1<argc) { expected=argv[++i]; continue; }
+    if (text=="--draft" && i+1<argc) {
+      const std::string_view count=argv[++i];
+      const auto [end,error]=std::from_chars(count.data(),count.data()+count.size(),drafts);
+      if (error!=std::errc{} || end!=count.data()+count.size()) return failure("not a draft count: "+std::string(count));
+      continue;
+    }
     uint32_t token=0;
     const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),token);
     if (error!=std::errc{} || end!=text.data()+text.size()) return failure("not a token id: "+std::string(text));
     tokens.push_back(token);
   }
-  if (argc<4 || tokens.empty()) return failure("usage: qwen4_check MODEL ENGRAM TOKEN... [--logits FILE]");
+  if (argc<4 || tokens.empty()) return failure("usage: qwen4_check MODEL ENGRAM TOKEN... [--logits FILE] [--draft N]");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   ZERO_ASSIGN(model,Qwen4Reference::create(file,engram));
   std::span<const float> logits;
+  if (drafts) {
+    // Greedy generation after the prompt with the MTP block alongside: draft position i pairs token i with
+    // the trunk's residual after position i - 1, and its guess for token i + 1 is accepted when it equals
+    // the trunk's own argmax. The block runs over the prompt too, to fill its cache.
+    std::vector<float> previous;
+    uint32_t token=tokens[0], accepted=0, checked=0;
+    for (size_t i=0;i<tokens.size()+drafts;++i) {
+      if (i<tokens.size()) token=tokens[i];
+      uint32_t guess=0;
+      if (i) {
+        ZERO_ASSIGN(guessed,model.draft(token,previous));
+        guess=best(guessed,1)[0];
+      }
+      ZERO_ASSIGN(out,model.forward(token,i+1>=tokens.size()));
+      const auto residual=model.residual(model.config().layers-1);
+      previous.assign(residual.begin(),residual.end());
+      if (i+1<tokens.size()) continue;
+      const uint32_t next=best(out,1)[0];
+      if (i) { ++checked; accepted+=guess==next; }
+      std::cout<<"position "<<i<<": next "<<next<<", draft "<<guess<<(i && guess==next?" accepted":"")<<'\n';
+      token=next;
+    }
+    std::cout<<"accepted "<<accepted<<" of "<<checked<<'\n';
+    return {};
+  }
   for (size_t i=0;i<tokens.size();++i) {
     ZERO_ASSIGN(out,model.forward(tokens[i],i+1==tokens.size()));
     logits=out;

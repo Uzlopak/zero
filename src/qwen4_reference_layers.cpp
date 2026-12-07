@@ -36,7 +36,7 @@ Result<std::vector<float>> Qwen4Reference::delta_net(const std::string& prefix, 
 }
 
 Result<std::vector<float>> Qwen4Reference::attention(const std::string& prefix, std::span<const float> x,
-    Layer& layer) const {
+    Layer& layer, uint32_t position) const {
   const size_t d=c_.head_dim;
   ZERO_ASSIGN(qg,mul(prefix+"attn_q.weight",x,2*d*c_.heads));
   ZERO_ASSIGN(k,mul(prefix+"attn_k.weight",x,d*c_.kv_heads));
@@ -48,12 +48,12 @@ Result<std::vector<float>> Qwen4Reference::attention(const std::string& prefix, 
     const auto head=std::span(q).subspan(h*d,d);
     std::copy_n(qg.begin()+ptrdiff_t(2*h*d),d,head.begin());
     ZERO_CHECK(qwen35_rms_norm(head,q_weight,c_.epsilon));
-    ZERO_CHECK(qwen35_rope(head,position_,c_.rope_dims,c_.rope_base));
+    ZERO_CHECK(qwen35_rope(head,position,c_.rope_dims,c_.rope_base));
   }
   for (uint32_t h=0;h<c_.kv_heads;++h) {
     const auto head=std::span(k).subspan(h*d,d);
     ZERO_CHECK(qwen35_rms_norm(head,k_weight,c_.epsilon));
-    ZERO_CHECK(qwen35_rope(head,position_,c_.rope_dims,c_.rope_base));
+    ZERO_CHECK(qwen35_rope(head,position,c_.rope_dims,c_.rope_base));
   }
   layer.keys.insert(layer.keys.end(),k.begin(),k.end());
   layer.values.insert(layer.values.end(),v.begin(),v.end());

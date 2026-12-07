@@ -29,9 +29,12 @@ void Qwen4Reference::reset() {
     layer.values.clear();
   }
   std::ranges::fill(ple_history_,0.f);
+  draft_layer_.keys.clear();
+  draft_layer_.values.clear();
   tokens_.clear();
   logits_.clear();
-  position_=0;
+  draft_logits_.clear();
+  position_=draft_position_=0;
   failed_=false;
 }
 
@@ -159,7 +162,7 @@ Result<std::span<const float>> Qwen4Reference::forward(uint32_t token, bool logi
     if (i==c_.ple.layer) ZERO_CHECK(engram(residual));
     Vector inject;
     ZERO_ASSIGN(x,mix(p+"hc_attn",residual,&inject));
-    ZERO_ASSIGN(mixed,c_.recurrent[i]?delta_net(p,x,layers_[i]):attention(p,x,layers_[i]));
+    ZERO_ASSIGN(mixed,c_.recurrent[i]?delta_net(p,x,layers_[i]):attention(p,x,layers_[i],position_));
     ZERO_CHECK(qwen4_hc_combine(residual,mixed,inject));
     ZERO_ASSIGN(y,mix(p+"hc_ffn",residual,&inject));
     ZERO_ASSIGN(ffn,experts(p,y));

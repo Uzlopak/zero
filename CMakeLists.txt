@@ -1370,7 +1370,7 @@ add_dependencies(zero source_identity)
 
 # Qwen4 CPU reference.
 add_library(qwen4_reference STATIC src/qwen4_decode.cpp src/qwen4_ops.cpp src/qwen4_reference.cpp
-  src/qwen4_reference_layers.cpp)
+  src/qwen4_reference_layers.cpp src/qwen4_reference_draft.cpp)
 target_include_directories(qwen4_reference PUBLIC src)
 target_link_libraries(qwen4_reference PUBLIC qwen35_reference zero_core)
 add_dependencies(qwen4_reference no_exceptions_policy)
