@@ -148,7 +148,8 @@ void check_quantized_rows() {
   };
   struct Format { GgufType type; uint32_t block, bytes; };
   for (const auto f : {Format{GgufType::Q8_0,32,34}, Format{GgufType::Q4_K,256,144},
-                       Format{GgufType::Q6_K,256,210}, Format{GgufType::NVFP4,64,36}}) {
+                       Format{GgufType::Q6_K,256,210}, Format{GgufType::NVFP4,64,36},
+                       Format{GgufType::Q5_K,256,176}, Format{GgufType::IQ4_XS,256,136}}) {
     const auto aligned = test_value(tensor(f.type,f.block,2,size_t(f.bytes)*2));
     test_require(aligned.tensors().size()==1 && aligned.tensors()[0].byte_size==uint64_t(f.bytes)*2,
                  "GGUF rejected block-aligned quantized rows");

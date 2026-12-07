@@ -139,7 +139,8 @@ constexpr TensorFormat kTensorFormats[] = {
     {GgufType::F32, "F32", 1, 4}, {GgufType::F16, "F16", 1, 2},
     {GgufType::Q8_0, "Q8_0", 32, 34}, {GgufType::Q4_K, "Q4_K", 256, 144},
     {GgufType::Q6_K, "Q6_K", 256, 210}, {GgufType::BF16, "BF16", 1, 2},
-    {GgufType::NVFP4, "NVFP4", 64, 36},
+    {GgufType::NVFP4, "NVFP4", 64, 36}, {GgufType::Q5_K, "Q5_K", 256, 176},
+    {GgufType::IQ4_XS, "IQ4_XS", 256, 136},
 };
 
 const TensorFormat* tensor_format(uint32_t raw_type) {

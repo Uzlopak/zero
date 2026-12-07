@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace zero {
-enum class GgufType : uint32_t { F32=0, F16=1, Q6_K=14, Q8_0=8, Q4_K=12, BF16=30, NVFP4=40, Unknown=0xffffffffu };
+enum class GgufType : uint32_t { F32=0, F16=1, Q6_K=14, Q8_0=8, Q4_K=12, Q5_K=13, IQ4_XS=23, BF16=30, NVFP4=40, Unknown=0xffffffffu };
 struct GgufMetadata {
   uint32_t type{};
   std::string_view text;
