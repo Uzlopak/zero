@@ -1,6 +1,8 @@
 // Runs the Qwen4 CPU reference over token ids and prints the likeliest next
 // tokens. With --logits FILE (raw FP32, e.g. from llama-debug --save-logits) it
-// also compares the last position. With --draft N it generates N tokens greedily and counts how often the
+// also compares the last position. With --qsa K sparse attention keeps K positions' worth of blocks instead of
+// the model's indexer_top_k (llama.cpp: --override-kv qwen4exp.attention.indexer.top_k=int:K), so a short prompt
+// selects. With --draft N it generates N tokens greedily and counts how often the
 // MTP block guessed the next one.
 #include "qwen4_reference.hpp"
 
@@ -25,7 +27,7 @@ std::vector<uint32_t> best(std::span<const float> logits, size_t count) {
 zero::Status run(int argc, char** argv) {
   using namespace zero;
   std::string expected;
-  uint32_t drafts=0;
+  uint32_t drafts=0, budget=0;
   std::vector<uint32_t> tokens;
   for (int i=3;i<argc;++i) {
     const std::string_view text=argv[i];
@@ -36,16 +38,23 @@ zero::Status run(int argc, char** argv) {
       if (error!=std::errc{} || end!=count.data()+count.size()) return failure("not a draft count: "+std::string(count));
       continue;
     }
+    if (text=="--qsa" && i+1<argc) {
+      const std::string_view count=argv[++i];
+      const auto [end,error]=std::from_chars(count.data(),count.data()+count.size(),budget);
+      if (error!=std::errc{} || end!=count.data()+count.size()) return failure("not a QSA budget: "+std::string(count));
+      continue;
+    }
     uint32_t token=0;
     const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),token);
     if (error!=std::errc{} || end!=text.data()+text.size()) return failure("not a token id: "+std::string(text));
     tokens.push_back(token);
   }
-  if (argc<4 || tokens.empty()) return failure("usage: qwen4_check MODEL ENGRAM TOKEN... [--logits FILE] [--draft N]");
+  if (argc<4 || tokens.empty()) return failure("usage: qwen4_check MODEL ENGRAM TOKEN... [--logits FILE] [--qsa K] [--draft N]");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   ZERO_ASSIGN(model,Qwen4Reference::create(file,engram));
+  if (budget) ZERO_CHECK(model.limit_qsa(budget));
   std::span<const float> logits;
   if (drafts) {
     // Greedy generation after the prompt with the MTP block alongside: draft position i pairs token i with

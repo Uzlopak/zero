@@ -57,8 +57,20 @@ Result<std::vector<float>> Qwen4Reference::attention(const std::string& prefix, 
   }
   layer.keys.insert(layer.keys.end(),k.begin(),k.end());
   layer.values.insert(layer.values.end(),v.begin(),v.end());
+  ZERO_ASSIGN(cells,select(prefix,x,layer,position));
   Vector out(q.size());
-  ZERO_CHECK(qwen35_attend(q,layer.keys,layer.values,c_.heads,c_.kv_heads,c_.head_dim,out));
+  if (cells.size()==size_t(position)+1) {
+    ZERO_CHECK(qwen35_attend(q,layer.keys,layer.values,c_.heads,c_.kv_heads,c_.head_dim,out));
+  } else {
+    // The selected cells' keys and values, in position order.
+    const size_t row=size_t(c_.kv_heads)*d;
+    Vector keys, values;
+    for (const uint32_t cell:cells) {
+      keys.insert(keys.end(),layer.keys.begin()+ptrdiff_t(cell*row),layer.keys.begin()+ptrdiff_t((cell+1)*row));
+      values.insert(values.end(),layer.values.begin()+ptrdiff_t(cell*row),layer.values.begin()+ptrdiff_t((cell+1)*row));
+    }
+    ZERO_CHECK(qwen35_attend(q,keys,values,c_.heads,c_.kv_heads,c_.head_dim,out));
+  }
   for (size_t i=0;i<out.size();++i) out[i]/=1.f+std::exp(-qg[2*(i/d)*d+d+i%d]);
   return mul(prefix+"attn_output.weight",out,c_.hidden);
 }

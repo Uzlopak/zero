@@ -1372,7 +1372,7 @@ add_dependencies(zero source_identity)
 
 # Qwen4 CPU reference.
 add_library(qwen4_reference STATIC src/qwen4_decode.cpp src/qwen4_ops.cpp src/qwen4_reference.cpp
-  src/qwen4_reference_layers.cpp src/qwen4_reference_draft.cpp)
+  src/qwen4_reference_layers.cpp src/qwen4_reference_draft.cpp src/qwen4_reference_qsa.cpp src/qwen4_qsa.cpp)
 target_include_directories(qwen4_reference PUBLIC src)
 target_link_libraries(qwen4_reference PUBLIC qwen35_reference zero_core)
 add_dependencies(qwen4_reference no_exceptions_policy)
@@ -1382,6 +1382,9 @@ add_test(NAME qwen4_decode COMMAND qwen4_decode_test)
 add_executable(qwen4_ops_test src/qwen4_ops_test.cpp)
 target_link_libraries(qwen4_ops_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_ops COMMAND qwen4_ops_test)
+add_executable(qwen4_qsa_test src/qwen4_qsa_test.cpp)
+target_link_libraries(qwen4_qsa_test PRIVATE qwen4_reference)
+add_test(NAME qwen4_qsa COMMAND qwen4_qsa_test)
 add_executable(qwen4_check src/qwen4_check.cpp)
 target_link_libraries(qwen4_check PRIVATE qwen4_reference)
 # `zero` on Qwen4: its options, and the chat session it shares with Qwen3.5.

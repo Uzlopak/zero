@@ -27,10 +27,14 @@ void Qwen4Reference::reset() {
     std::ranges::fill(layer.state,0.f);
     layer.keys.clear();
     layer.values.clear();
+    layer.index_keys.clear();
+    layer.index_pooled.clear();
   }
   std::ranges::fill(ple_history_,0.f);
   draft_layer_.keys.clear();
   draft_layer_.values.clear();
+  draft_layer_.index_keys.clear();
+  draft_layer_.index_pooled.clear();
   tokens_.clear();
   logits_.clear();
   draft_logits_.clear();
@@ -42,6 +46,12 @@ Result<Qwen4Reference> Qwen4Reference::create(const GgufFile& file, const Qwen4E
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_CHECK(qwen4_check_tensors(file,config));
   return Qwen4Reference(file,engram,std::move(config));
+}
+
+Status Qwen4Reference::limit_qsa(uint32_t top_k) {
+  if (!top_k || top_k%c_.pool || position_ || draft_position_) return failure("Qwen4: invalid QSA budget");
+  c_.indexer_top_k=top_k;
+  return {};
 }
 
 Result<const GgufTensor*> Qwen4Reference::tensor(const std::string& name) const {
@@ -142,7 +152,7 @@ Status Qwen4Reference::engram(Vector& residual) {
 
 Result<std::span<const float>> Qwen4Reference::forward(uint32_t token, bool logits) {
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the sequence");
-  if (token>=c_.vocab || position_>=std::min(c_.context,c_.indexer_top_k))
+  if (token>=c_.vocab || position_>=c_.context)
     return failure("Qwen4: token or position out of range");
   failed_=true;
   tokens_.push_back(token);

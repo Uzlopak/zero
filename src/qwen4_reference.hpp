@@ -7,8 +7,8 @@
 
 namespace zero {
 // One-sequence FP32 CPU model of Qwen4's trunk, for checking the GPU kernels.
-// The GGUF and the engram are borrowed and must outlive it. It stops at
-// indexer_top_k positions, up to which sparse attention keeps every token.
+// The GGUF and the engram are borrowed and must outlive it. Attention layers select
+// with the QSA indexer (qwen4_qsa.hpp) once a token sees more than indexer_top_k / pool blocks.
 class Qwen4Reference {
  public:
   [[nodiscard]] static Result<Qwen4Reference> create(const GgufFile&, const Qwen4Engram&);
@@ -24,10 +24,14 @@ class Qwen4Reference {
   [[nodiscard]] Result<std::span<const float>> draft(uint32_t token, std::span<const float> residual,
                                                      std::vector<float>* carry=nullptr);
   const Qwen4Config& config() const { return c_; }
+  // Tests only: keep `top_k` positions' worth of blocks instead of the model's indexer_top_k (a positive multiple
+  // of the pool), so selection starts after a short prompt. Call before the first token.
+  [[nodiscard]] Status limit_qsa(uint32_t top_k);
   // Forgets the sequence.
   void reset();
  private:
-  struct Layer { std::vector<float> history, state, keys, values; };
+  // Attention layers: the KV cache, then the indexer's raw keys [positions][width] and pooled keys [blocks][width].
+  struct Layer { std::vector<float> history, state, keys, values, index_keys, index_pooled; };
   using Vector=std::vector<float>;
   Qwen4Reference(const GgufFile&, const Qwen4Engram&, Qwen4Config);
   [[nodiscard]] Result<const GgufTensor*> tensor(const std::string&) const;
@@ -42,6 +46,9 @@ class Qwen4Reference {
   [[nodiscard]] Result<Vector> delta_net(const std::string& prefix, std::span<const float> x, Layer&) const;
   [[nodiscard]] Result<Vector> attention(const std::string& prefix, std::span<const float> x, Layer&,
                                          uint32_t position) const;
+  // The cells the token at `position` attends; the layer's indexer keys gain its own first.
+  [[nodiscard]] Result<std::vector<uint32_t>> select(const std::string& prefix, std::span<const float> x, Layer&,
+                                                     uint32_t position) const;
   [[nodiscard]] Result<Vector> experts(const std::string& prefix, std::span<const float> x) const;
   const GgufFile* file_;
   const Qwen4Engram* engram_;

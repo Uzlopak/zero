@@ -8,7 +8,7 @@ namespace zero {
 Result<std::span<const float>> Qwen4Reference::draft(uint32_t token, std::span<const float> residual,
                                                      std::vector<float>* carry) {
   const size_t wide=size_t(c_.hidden)*c_.hc_count;
-  if (token>=c_.vocab || residual.size()!=wide || draft_position_>=std::min(c_.context,c_.indexer_top_k))
+  if (token>=c_.vocab || residual.size()!=wide || draft_position_>=c_.context)
     return failure("Qwen4: draft input out of range");
   const auto p="blk."+std::to_string(c_.layers)+".";
   // Each stream joins the normed token embedding (shared by all streams) with its own normed residual
