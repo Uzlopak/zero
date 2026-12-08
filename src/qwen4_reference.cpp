@@ -54,6 +54,12 @@ Status Qwen4Reference::limit_qsa(uint32_t top_k) {
   return {};
 }
 
+Status Qwen4Reference::store_nvfp4() {
+  if (position_ || draft_position_ || c_.head_dim%16) return failure("Qwen4: NVFP4 cache set too late");
+  nvfp4_=true;
+  return {};
+}
+
 Result<const GgufTensor*> Qwen4Reference::tensor(const std::string& name) const {
   const auto found=tensors_.find(name);
   if (found==tensors_.end()) return failure("Qwen4: missing tensor "+name);

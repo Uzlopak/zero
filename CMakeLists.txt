@@ -1372,7 +1372,8 @@ add_dependencies(zero source_identity)
 
 # Qwen4 CPU reference.
 add_library(qwen4_reference STATIC src/qwen4_decode.cpp src/qwen4_ops.cpp src/qwen4_reference.cpp
-  src/qwen4_reference_layers.cpp src/qwen4_reference_draft.cpp src/qwen4_reference_qsa.cpp src/qwen4_qsa.cpp)
+  src/qwen4_reference_layers.cpp src/qwen4_reference_draft.cpp src/qwen4_reference_qsa.cpp src/qwen4_qsa.cpp
+  src/qwen4_kv_nvfp4.cpp)
 target_include_directories(qwen4_reference PUBLIC src)
 target_link_libraries(qwen4_reference PUBLIC qwen35_reference zero_core)
 add_dependencies(qwen4_reference no_exceptions_policy)
@@ -1385,8 +1386,13 @@ add_test(NAME qwen4_ops COMMAND qwen4_ops_test)
 add_executable(qwen4_qsa_test src/qwen4_qsa_test.cpp)
 target_link_libraries(qwen4_qsa_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_qsa COMMAND qwen4_qsa_test)
+add_executable(qwen4_kv_nvfp4_test src/qwen4_kv_nvfp4_test.cpp)
+target_link_libraries(qwen4_kv_nvfp4_test PRIVATE qwen4_reference)
+add_test(NAME qwen4_kv_nvfp4 COMMAND qwen4_kv_nvfp4_test)
 add_executable(qwen4_check src/qwen4_check.cpp)
 target_link_libraries(qwen4_check PRIVATE qwen4_reference)
+add_executable(qwen4_kv_kl src/qwen4_kv_kl.cpp)
+target_link_libraries(qwen4_kv_kl PRIVATE qwen4_reference)
 # `zero` on Qwen4: its options, and the chat session it shares with Qwen3.5.
 add_executable(qwen4_cli_test src/qwen4_cli_test.cpp src/qwen4_cli_options.cpp src/qwen35_cli_options.cpp)
 target_link_libraries(qwen4_cli_test PRIVATE zero_core)
@@ -1455,7 +1461,7 @@ set_tests_properties(qwen4_ze_gdn PROPERTIES RUN_SERIAL TRUE)
 # Qwen4 attention layer on Level Zero.
 zero_ze_kernel(attn_g8)
 # Qwen4 sparse attention (QSA).
-foreach(name qsa_keys qsa_score qsa_select attn_qsa)
+foreach(name qsa_keys qsa_score qsa_select attn_qsa attn_prep_nvfp4 attn_g8_nvfp4 attn_qsa_nvfp4)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_qsa_test src/qwen4_ze_qsa_test.cpp)
@@ -1464,6 +1470,18 @@ add_dependencies(qwen4_ze_qsa_test ze_kernel_qsa_keys ze_kernel_qsa_score ze_ker
   ze_kernel_attn_g8)
 add_test(NAME qwen4_ze_qsa COMMAND qwen4_ze_qsa_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_qsa PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_kv_test src/qwen4_ze_kv_test.cpp)
+target_link_libraries(qwen4_ze_kv_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_kv_test ze_kernel_attn_prep ze_kernel_attn_prep_nvfp4)
+add_test(NAME qwen4_ze_kv COMMAND qwen4_ze_kv_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_kv PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_kv_attn_test src/qwen4_ze_kv_attn_test.cpp)
+target_link_libraries(qwen4_ze_kv_attn_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_kv_attn_test ze_kernel_attn_g8_nvfp4 ze_kernel_attn_qsa_nvfp4)
+add_test(NAME qwen4_ze_kv_attn COMMAND qwen4_ze_kv_attn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_kv_attn PROPERTIES RUN_SERIAL TRUE)
+# attn_g8_nvfp4.cl and attn_qsa_nvfp4.cl must be what the generator makes of their shared body.
+add_test(NAME attn_nvfp4_generated COMMAND sh ${CMAKE_SOURCE_DIR}/scripts/gen_attn_nvfp4.sh --check)
 add_executable(qwen4_ze_attn_test src/qwen4_ze_attn_test.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_attn_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_attn_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_ple_bf16

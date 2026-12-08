@@ -8,14 +8,15 @@
 
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context, const std::string& directory,
-    Qwen4ZeWeights& weights, const Qwen4Config& config, size_t row_bytes, uint32_t positions, uint32_t width) {
+    Qwen4ZeWeights& weights, const Qwen4Config& config, size_t row_bytes, uint32_t positions, uint32_t width,
+    bool nvfp4) {
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
   for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m","hc_up_q6k_m","hc_mix","hc_combine","dense_q5k_m",
        "dense_proj_q8_m","dense_q6k_m","conv","gdn","gdn_out_sigmoid","conv_commit","gdn_accept","attn_prep","attn_g8",
        "attn_merge","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum","ple_decode","ple_bf16",
        "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
-    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
+    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,qwen4_kv_kernel(name,nvfp4).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }
   v->row_bytes_=size_t(config.ple.heads())*row_bytes;

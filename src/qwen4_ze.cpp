@@ -81,7 +81,7 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   uint64_t attention=options.draft;
   for (uint32_t i=0;i<model->layers_;++i) attention+=!model->c_.recurrent[i];
   const uint64_t cache=attention*model->positions_*
-      (2*uint64_t(model->c_.kv_heads)*model->c_.head_dim*4+qwen4_qsa_width*4+qwen4_qsa_width);
+      (2*uint64_t(model->c_.kv_heads)*qwen4_kv_row_bytes(options.nvfp4_kv)+qwen4_qsa_width*4+qwen4_qsa_width);
   ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen+cache));
   LoadingProgress::begin(bytes);
   if (options.trace) model->residuals_.resize(model->layers_);

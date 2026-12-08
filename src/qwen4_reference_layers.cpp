@@ -2,6 +2,7 @@
 #include "qwen4_reference.hpp"
 #include "qwen35_ops.hpp"
 #include "qwen4_ops.hpp"
+#include "qwen4_kv_nvfp4.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -55,6 +56,11 @@ Result<std::vector<float>> Qwen4Reference::attention(const std::string& prefix, 
     ZERO_CHECK(qwen35_rms_norm(head,k_weight,c_.epsilon));
     ZERO_CHECK(qwen35_rope(head,position,c_.rope_dims,c_.rope_base));
   }
+  if (nvfp4_)
+    for (size_t at=0;at<k.size();at+=d) {
+      ZERO_CHECK(qwen4_nvfp4_round(std::span(k).subspan(at,d)));
+      ZERO_CHECK(qwen4_nvfp4_round(std::span(v).subspan(at,d)));
+    }
   layer.keys.insert(layer.keys.end(),k.begin(),k.end());
   layer.values.insert(layer.values.end(),v.begin(),v.end());
   ZERO_ASSIGN(cells,select(prefix,x,layer,position));

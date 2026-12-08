@@ -85,7 +85,8 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   }
   // A verify trunk per width: the selected token and its drafts, fewer near the end of the context.
   for (uint32_t width=2;width<=options_.drafts+1;++width) {
-    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),positions_,width));
+    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),positions_,width,
+        options_.nvfp4_kv));
     verify_.push_back(std::move(verify));
   }
   return {};
@@ -132,8 +133,8 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
     ZERO_ASSIGN(qn,w.plain(p+"attn_q_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(kn,w.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
     // The block's own cache, one entry per draft position; reset leaves it, as the trunk's.
-    ZERO_ASSIGN(keys,w.state(p+"keys",size_t(positions_)*c_.kv_heads*d*4));
-    ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*d*4));
+    ZERO_ASSIGN(keys,w.state(p+"keys",size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(options_.nvfp4_kv)));
+    ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(options_.nvfp4_kv)));
     // Its indexer runs the sparse path every draft: a chained draft is behind the chain's GPU gate already.
     ZERO_ASSIGN(qsa,indexer(p,false));
     return attn_->record(batch,{hidden,c_.heads,c_.kv_heads,c_.rope_dims},*s.mixed,*s.block,

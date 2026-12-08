@@ -62,8 +62,8 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(qn,w.plain(p+"attn_q_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(kn,w.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
     // Keys are overwritten before they are read, so reset leaves them.
-    ZERO_ASSIGN(keys,w.state(p+"keys",size_t(positions_)*c_.kv_heads*d*4));
-    ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*d*4));
+    ZERO_ASSIGN(keys,w.state(p+"keys",size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(options_.nvfp4_kv)));
+    ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(options_.nvfp4_kv)));
     ZERO_ASSIGN(qsa,indexer(p,true));
     return attn_->record(batch,{c_.hidden,c_.heads,c_.kv_heads,c_.rope_dims},*s.mixed,*s.block,
         {{*q.words,*q.scales},{*k.words,*k.scales},{*v.words,*v.scales},{*out.words,*out.scales},*qn,*kn},
@@ -134,7 +134,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   auto& ze=*context_;
   ZERO_ASSIGN(hc,Qwen4ZeHc::create(ze,directory)); hc_.emplace(std::move(hc));
   ZERO_ASSIGN(gdn,Qwen4ZeGdn::create(ze,directory)); gdn_.emplace(std::move(gdn));
-  ZERO_ASSIGN(attn,Qwen4ZeAttn::create(ze,directory)); attn_.emplace(std::move(attn));
+  ZERO_ASSIGN(attn,Qwen4ZeAttn::create(ze,directory,options_.nvfp4_kv)); attn_.emplace(std::move(attn));
   ZERO_ASSIGN(moe,Qwen4ZeMoe::create(ze,directory)); moe_.emplace(std::move(moe));
   ZERO_ASSIGN(ple,Qwen4ZePle::create(ze,directory)); ple_.emplace(std::move(ple));
   ZERO_ASSIGN(head,Qwen4ZeHead::create(ze,directory)); head_.emplace(std::move(head));
@@ -198,7 +198,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   for (const uint32_t width:Qwen4ZePrefill::widths) {
     if (options_.trace || positions_<=width) continue;
     ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_.row_bytes(),positions_,width,
-        chunks_.empty()?nullptr:chunks_.front().get()));
+        chunks_.empty()?nullptr:chunks_.front().get(),options_.nvfp4_kv));
     chunks_.push_back(std::move(chunks));
   }
   if (layers_==c_.layers) {

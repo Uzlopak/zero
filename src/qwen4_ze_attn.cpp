@@ -1,12 +1,12 @@
 #include "qwen4_ze_attn.hpp"
 
 namespace zero {
-Result<Qwen4ZeAttn> Qwen4ZeAttn::create(ZeContext& context, const std::string& directory) {
+Result<Qwen4ZeAttn> Qwen4ZeAttn::create(ZeContext& context, const std::string& directory, bool nvfp4) {
   // In Kernel order.
   std::vector<Qwen4ZeKernel> kernels;
   for (const char* name:{"dense_proj_q8","attn_prep","attn_g8","attn_merge","dense_q5k","ple_bf16","qsa_keys","qsa_score",
        "qsa_select","attn_qsa"}) {
-    ZERO_ASSIGN(loaded,Qwen4ZeKernel::load(context,directory,name));
+    ZERO_ASSIGN(loaded,Qwen4ZeKernel::load(context,directory,qwen4_kv_kernel(name,nvfp4).c_str()));
     kernels.push_back(std::move(loaded));
   }
   return Qwen4ZeAttn(std::move(kernels));

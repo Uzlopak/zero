@@ -27,6 +27,9 @@ class Qwen4Reference {
   // Tests only: keep `top_k` positions' worth of blocks instead of the model's indexer_top_k (a positive multiple
   // of the pool), so selection starts after a short prompt. Call before the first token.
   [[nodiscard]] Status limit_qsa(uint32_t top_k);
+  // Checks only: keep keys and values as the NVFP4 cache does (qwen4_kv_nvfp4.hpp), rounded to BF16 and stored
+  // as E2M1 codes with E4M3 scales, instead of FP32. Call before the first token.
+  [[nodiscard]] Status store_nvfp4();
   // Forgets the sequence.
   void reset();
  private:
@@ -58,6 +61,7 @@ class Qwen4Reference {
   std::vector<Vector> residuals_;
   std::vector<uint32_t> tokens_;
   Vector ple_embedding_, ple_history_, logits_, draft_logits_;
+  bool nvfp4_=false;
   Layer draft_layer_;
   uint32_t position_=0, draft_position_=0;
   bool failed_=false;

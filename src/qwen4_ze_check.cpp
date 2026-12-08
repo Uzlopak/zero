@@ -12,7 +12,8 @@
 // --qsa K: sparse attention keeps K positions (a multiple of 4) on the GPU and in the reference, so tokens
 // select from position K + 3 on: the model's 2048 would need prompts the reference takes most of an hour over.
 // --prompt FILE: the file's text, tokenized, follows any TOKEN arguments.
-// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--qsa K] [--profile] [--batched] [--draft [--screen]]
+// --nvfp4: the KV cache as NVFP4 rows (qwen4_kv_nvfp4.hpp), on the GPU and in the reference.
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--qsa K] [--nvfp4] [--profile] [--batched] [--draft [--screen]]
 //        [--speculate N [--drafts D] [--all-drafts] [--full-head] [--temp T]] (TOKEN... [--prompt FILE] | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
@@ -206,6 +207,7 @@ struct Drift { double kl=0; bool same_top=false; };
       options.qsa=budget;
       continue;
     }
+    if (std::string_view(argv[i])=="--nvfp4") { options.nvfp4_kv=true; continue; }
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
@@ -258,6 +260,7 @@ struct Drift { double kl=0; bool same_top=false; };
   if (batched) { ZERO_CHECK(drift(*gpu,tokens)); return {}; }
   ZERO_ASSIGN(reference,Qwen4Reference::create(file,engram));
   if (options.qsa) ZERO_CHECK(reference.limit_qsa(options.qsa));
+  if (options.nvfp4_kv) ZERO_CHECK(reference.store_nvfp4());
   const uint32_t layers=options.layers?options.layers:config.layers;
   const bool head=layers==config.layers;
   double worst=0;

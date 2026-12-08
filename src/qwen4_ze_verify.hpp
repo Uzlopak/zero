@@ -26,7 +26,8 @@ class Qwen4ZeVerify {
   static constexpr uint32_t max_width=4;  // the m-token kernels' limit
   const uint32_t width;
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
-      Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t positions, uint32_t width);
+      Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t positions, uint32_t width,
+      bool nvfp4=false);  // nvfp4: the KV cache's format (qwen4_kv_row_bytes)
   // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
   std::span<uint8_t> rows(uint32_t t);
   // Runs `width` tokens from `position`. With `draws` (one per row), each row samples as one-token decoding's

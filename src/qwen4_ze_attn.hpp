@@ -1,11 +1,13 @@
 #pragma once
-// Qwen4 attention layer on Level Zero for one token with an FP32 KV cache.
+// Qwen4 attention layer on Level Zero for one token with an FP32 or NVFP4 KV cache.
 // Head width 256 and 8 query heads per KV head; norm, rotary and merge are the
 // Qwen3.5 kernels. Sparse attention (QSA, qwen4_qsa.hpp) chooses the positions.
 #include "qwen4_ze_kernel.hpp"
 #include "ze_batch.hpp"
 
 #include <algorithm>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace zero {
@@ -27,11 +29,19 @@ inline void qwen4_qsa_open(const ZeGate& dense, const ZeGate& sparse, uint32_t l
   (selects?sparse:dense).open();
   (selects?dense:sparse).close();
 }
+// The KV cache's head rows ([position][kv head], width 256): FP32, 1 KB each, or NVFP4 (qwen4_kv_nvfp4.hpp), 144 bytes,
+// the cache vLLM calls "QAT NVFP4" for this model. attn_prep, attn_g8 and attn_qsa write and read it; their NVFP4
+// forms take the same arguments, so a caller loads qwen4_kv_kernel(name) under the plain name.
+inline constexpr size_t qwen4_kv_row_bytes(bool nvfp4) { return nvfp4?144:1024; }
+inline std::string qwen4_kv_kernel(std::string_view name, bool nvfp4) {
+  const bool cache=name=="attn_prep" || name=="attn_g8" || name=="attn_qsa";
+  return std::string(name)+(nvfp4 && cache?"_nvfp4":"");
+}
 // Slots of a sparse gate: a layer's gated QSA dispatches are under 8 per token.
 inline constexpr uint32_t qwen4_qsa_gate_slots=128;
 class Qwen4ZeAttn {
  public:
-  [[nodiscard]] static Result<Qwen4ZeAttn> create(ZeContext&, const std::string& kernel_directory);
+  [[nodiscard]] static Result<Qwen4ZeAttn> create(ZeContext&, const std::string& kernel_directory, bool nvfp4=false);
   // Q8_0, or with q5k Q5_K packed by qwen4_ze_pack (the MTP block; scales unused).
   struct Matrix { const ZeBuffer &words, &scales; bool q5k=false; };
   struct Weights { Matrix q, k, v, out; const ZeBuffer &q_norm, &k_norm; };

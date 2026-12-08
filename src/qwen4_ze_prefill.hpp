@@ -25,7 +25,8 @@ class Qwen4ZePrefill {
   const uint32_t width;  // tokens per chunk, a multiple of 8
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t positions, uint32_t width,
-      const Qwen4ZePrefill* wider=nullptr);  // wider: lends its activation buffers
+      const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false);  // wider: lends its activation buffers; nvfp4: the
+      // KV cache's format (qwen4_kv_row_bytes)
   // Engram rows of the chunk's token t, to be filled by the host before run().
   std::span<uint8_t> rows(uint32_t t);
   // Device address of token t's residual after the last run(), hidden * streams floats.
