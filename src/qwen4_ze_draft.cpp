@@ -1,7 +1,8 @@
 // The MTP block (nextn, blk.<layers>) on Level Zero for one draft token, after Qwen4Reference::draft: the
 // normed token embedding joined with each normed residual stream, eh_proj back to the streams, one
 // trunk-style block (full attention with its own KV cache, then the experts), the block's head mixer and the
-// trunk's output matrix with a greedy choice. Every block matrix is Q5_K (the modules' q5k paths).
+// trunk's output matrix with a greedy choice, then granit's draft-length rule on the choice's probability
+// (qwen4_ze_draft_gate.hpp). Every block matrix is Q5_K (the modules' q5k paths).
 #include "qwen4_ze.hpp"
 #include "qwen4_ze_shared.hpp"
 
@@ -36,11 +37,20 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
     ZERO_ASSIGN(screen,Qwen4ZeScreen::create(ze,directory,raw,c_.vocab,c_.hidden));
     screen_.emplace(std::move(screen));
   }
-  // A block records about 50 dispatches.
+  ZERO_ASSIGN(gate,Qwen4ZeDraftGate::create(ze,directory,c_.vocab));
+  draft_gate_.emplace(std::move(gate));
+  // After each draft with a head: its probability under granit's rule (qwen4_draft_rule.hpp), from the screen's
+  // scores where the head left -inf, and whether the next draft runs.
+  const ZeBuffer& screened=screen_?screen_->scores():*s.draft_logits;
+  const auto decide=[&](ZeBatch& batch, uint32_t draft, const ZeBuffer& state, const ZeGate* next) {
+    return draft_gate_->record(batch,draft,screened,*s.draft_logits,state,next);
+  };
+  // A block records about 50 dispatches, the rule two more.
   ZERO_ASSIGN(batch,ZeBatch::create(ze,64));
   draft_.emplace(std::move(batch));
   const DraftIo io{&draft_ids_,&draft_step_,&draft_state_};
   ZERO_CHECK(record_draft(*draft_,true,false,io));
+  ZERO_CHECK(decide(*draft_,0,draft_state_,nullptr));
   ZERO_CHECK(draft_->prepare());
   ZERO_ASSIGN(block,ZeBatch::create(ze,64));
   draft_block_.emplace(std::move(block));
@@ -55,10 +65,21 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   }
   for (uint32_t count=2;count<=options_.drafts;++count) {
     ZERO_ASSIGN(chain,ZeBatch::create(ze,64*count));
+    // The gates of drafts 1 .. count - 1, each opened or cleared by the decision after the draft before it.
+    const size_t first=chain_gates_.size();
+    for (uint32_t i=1;i<count;++i) {
+      ZERO_ASSIGN(made,ZeGate::create(ze,true));
+      chain_gates_.push_back(std::move(made));
+    }
+    const auto gate_of=[&](uint32_t i) { return i<count?&chain_gates_[first+i-1]:nullptr; };
     ZERO_CHECK(record_draft(chain,true,false,io));
-    for (uint32_t i=1;i<count;++i)
+    ZERO_CHECK(decide(chain,0,draft_state_,gate_of(1)));
+    for (uint32_t i=1;i<count;++i) {
+      chain.set_gate(gate_of(i));
       ZERO_CHECK(record_draft(chain,true,true,{i==1?&draft_state_:&chain_states_[i-2],&chain_steps_[i-1],
           &chain_states_[i-1]}));
+      ZERO_CHECK(decide(chain,i,chain_states_[i-1],gate_of(i+1)));
+    }
     ZERO_CHECK(chain.prepare());
     draft_chains_.push_back(std::move(chain));
   }

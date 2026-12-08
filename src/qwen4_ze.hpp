@@ -4,6 +4,7 @@
 #include "qwen4_config.hpp"
 #include "qwen4_engram.hpp"
 #include "qwen4_ze_attn.hpp"
+#include "qwen4_ze_draft_gate.hpp"
 #include "qwen4_ze_gdn.hpp"
 #include "qwen4_ze_head.hpp"
 #include "qwen4_ze_moe.hpp"
@@ -29,6 +30,8 @@ struct Qwen4ZeOptions {
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
   uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on
                           // its own output streams (the MTP layer is trained for several steps)
+  bool adaptive=true;     // with draft: granit's draft-length rule (qwen4_draft_rule.hpp) stops the chain at a draft
+                          // unlikely to be kept, and speculate() verifies the drafts before it; false: every draft
   bool screen=true;       // with draft: the draft head ranks the vocabulary with a 2-bit copy (0.17 GB) and
                           // scores only the rows near its best (qwen4_ze_screen.hpp); draft_logits() is -inf elsewhere
 };
@@ -126,8 +129,12 @@ class Qwen4Ze {
   std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
   std::optional<ZeBatch> draft_block_;        // the block alone (follow())
   // By count - 2: 2 .. options.drafts chained drafts in one submission, each drafting on the one before's
-  // output and choice without the host in between.
+  // output and choice without the host in between. Each draft past the first runs behind a gate the draft
+  // before opens or clears (draft_gate_).
   std::vector<ZeBatch> draft_chains_;
+  std::optional<Qwen4ZeDraftGate> draft_gate_;
+  std::deque<ZeGate> chain_gates_;
+  Qwen4DraftThreshold threshold_;
   // Verify trunks by width - 2: the selected token and 1 .. options.drafts drafts.
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
   uint32_t drafts_=0, hits_=0;

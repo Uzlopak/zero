@@ -31,11 +31,17 @@ class ZeArg {
 // Indirect launch arguments over a run of dispatches, so the host (or a kernel) can skip
 // them: each gated dispatch takes the next slot, whose grid is kept in `grids` and copied
 // to or cleared in `args`. A zero grid launches no work.
+// A gate that a kernel sets (`on_gpu`) keeps `args` in device memory, and the batch flushes it
+// before the first dispatch behind the gate: the command streamer reads launch arguments
+// through the GPU's cache, and in shared memory it kept a stale line past a kernel's write.
+// The host never opens or closes such a gate, and a kernel must write its arguments in
+// every run that reaches its dispatches.
 struct ZeGate {
   static constexpr uint32_t kSlots = 64, kStrideBytes = 16;
-  [[nodiscard]] static Result<ZeGate> create(ZeContext&);
+  [[nodiscard]] static Result<ZeGate> create(ZeContext&, bool on_gpu = false);
   ZeBuffer args, grids;
   uint32_t used = 0;
+  bool on_gpu = false;
   void open() const;   // between submissions: the gated dispatches run
   void close() const;  // ... or are skipped
 };
@@ -55,7 +61,7 @@ class ZeBatch {
   [[nodiscard]] Status add(std::string name, const ZeKernel&, std::array<uint32_t,3> grid,
                            std::array<uint32_t,3> group, std::initializer_list<ZeArg>, bool wait = true);
   // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
-  void set_gate(ZeGate* gate) { gate_ = gate; }
+  void set_gate(ZeGate* gate) { gate_ = gate; flush_gate_ = gate && gate->on_gpu; }
   [[nodiscard]] Status prepare();
   // Dispatches added after hold() wait, at run time, until the host calls release(): the GPU works through
   // the ones before while the host prepares inputs for the rest. At most one hold per batch.
@@ -81,6 +87,7 @@ class ZeBatch {
   std::unique_ptr<State> state_;
   std::vector<std::string> names_;
   ZeGate* gate_ = nullptr;
+  bool flush_gate_ = false;
   bool prepared_ = false, profiled_ = false, started_ = false, profiling_ = false;
 };
 }

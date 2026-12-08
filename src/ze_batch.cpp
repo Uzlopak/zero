@@ -8,8 +8,9 @@ namespace zero {
 struct ZeBatch::State {
   ZeContext* ctx{};
   uint32_t capacity{};
-  ze_event_pool_handle_t pool{}, hold_pool{};
+  ze_event_pool_handle_t pool{}, hold_pool{}, flush_pool{};
   ze_event_handle_t hold{};   // host-signalled, see ZeBatch::hold
+  ze_event_handle_t flush{};  // signalled at host scope before a GPU-written gate's dispatches, see ZeGate
   // The same dispatches twice: plain, and timed with an event per dispatch for profiling. Events cost Qwen4
   // decode about 6% (a host reset each before submission and a timestamp write after each kernel), so runs
   // without profiling execute the plain list.
@@ -20,6 +21,8 @@ struct ZeBatch::State {
     for (auto event : events) zeEventDestroy(event);
     if (hold) zeEventDestroy(hold);
     if (hold_pool) zeEventPoolDestroy(hold_pool);
+    if (flush) zeEventDestroy(flush);
+    if (flush_pool) zeEventPoolDestroy(flush_pool);
     if (queue) zeCommandQueueDestroy(queue);
     if (list) zeCommandListDestroy(list);
     if (timed) zeCommandListDestroy(timed);
@@ -27,9 +30,10 @@ struct ZeBatch::State {
   }
 };
 
-Result<ZeGate> ZeGate::create(ZeContext& ctx) {
+Result<ZeGate> ZeGate::create(ZeContext& ctx, bool on_gpu) {
   ZeGate gate;
-  ZERO_ASSIGN(args,ZeBuffer::create(ctx,size_t(kSlots)*kStrideBytes));
+  gate.on_gpu=on_gpu;
+  ZERO_ASSIGN(args,ZeBuffer::create(ctx,size_t(kSlots)*kStrideBytes,on_gpu?ZeMemory::device:ZeMemory::shared));
   ZERO_ASSIGN(grids,ZeBuffer::create(ctx,size_t(kSlots)*kStrideBytes));
   gate.args=std::move(args);
   gate.grids=std::move(grids);
@@ -92,10 +96,30 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   description.signal=ZE_EVENT_SCOPE_FLAG_HOST;
   ZERO_CHECK(ze_check(zeEventCreate(state.pool,&description,&event),"zeEventCreate"));
   state.events.push_back(event);
+  if (gate_ && flush_gate_) {
+    // A barrier that signals at host scope writes the GPU's caches back, so the command streamer reads the
+    // arguments a kernel wrote (a plain barrier or a ranges barrier did not); the reset leaves the event
+    // ready for the next run.
+    if (!state.flush) {
+      ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
+      pool.flags=ZE_EVENT_POOL_FLAG_HOST_VISIBLE;
+      pool.count=1;
+      ze_device_handle_t device=state.ctx->device();
+      ZERO_CHECK(ze_check(zeEventPoolCreate(state.ctx->context(),&pool,1,&device,&state.flush_pool),"zeEventPoolCreate"));
+      ze_event_desc_t host_scope{ZE_STRUCTURE_TYPE_EVENT_DESC};
+      host_scope.signal=ZE_EVENT_SCOPE_FLAG_HOST;
+      ZERO_CHECK(ze_check(zeEventCreate(state.flush_pool,&host_scope,&state.flush),"zeEventCreate"));
+    }
+    for (const auto list:{state.list,state.timed}) {
+      ZERO_CHECK(ze_check(zeCommandListAppendBarrier(list,state.flush,0,nullptr),"zeCommandListAppendBarrier"));
+      ZERO_CHECK(ze_check(zeCommandListAppendEventReset(list,state.flush),"zeCommandListAppendEventReset"));
+    }
+    flush_gate_=false;
+  }
   if (gate_) {
     const size_t offset=size_t(gate_->used++)*ZeGate::kStrideBytes;
     std::memcpy(static_cast<char*>(gate_->grids.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
-    std::memcpy(static_cast<char*>(gate_->args.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
+    if (!gate_->on_gpu) std::memcpy(static_cast<char*>(gate_->args.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
     const auto* count=reinterpret_cast<const ze_group_count_t*>(static_cast<const char*>(gate_->args.mapped())+offset);
     for (const auto& [list,signal]:{std::pair{state.list,ze_event_handle_t{}},{state.timed,event}})
       ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernelIndirect(list,kernel.handle(),count,signal,0,nullptr),

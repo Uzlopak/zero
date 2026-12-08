@@ -93,6 +93,7 @@ void Qwen4Ze::reset() {
   selected_=false;
   draft_position_=0;
   drafted_=false;
+  threshold_.reset();
   failed_=!cleared;
 }
 

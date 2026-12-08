@@ -1,10 +1,11 @@
 // One speculative step with the MTP block: the block drafts up to options.drafts tokens after the selected one
-// (the first from the trunk's residual, each next from the block's own output), the verify trunk runs them all
-// in one pass, and the sequence keeps what one-token decoding would have produced. Each verify row is
-// bit-identical to decoding its token alone, and with sampling each row takes the draw the token would take one
-// at a time (the rows past a rejected draft leave their draws to the next tokens), so the output equals
-// one-token decoding's for the same seed. With greedy drafts this accepts as often as rejection sampling: draft
-// i with probability p(draft i), given the ones before it.
+// (the first from the trunk's residual, each next from the block's own output) and, with options.adaptive, stops
+// at a draft that granit's rule finds unlikely to be kept (qwen4_draft_rule.hpp). The verify trunk runs the drafts
+// that stay in one pass (with none, one plain step runs), and the sequence keeps what one-token decoding would have
+// produced. Each verify row is bit-identical to decoding its token alone, and with sampling each row takes the draw
+// the token would take one at a time (the rows past a rejected draft leave their draws to the next tokens), so the
+// output equals one-token decoding's for the same seed, however many drafts stay. With greedy drafts this accepts
+// as often as rejection sampling: draft i with probability p(draft i), given the ones before it.
 #include "qwen4_ze.hpp"
 #include "qwen4_ze_shared.hpp"
 
@@ -33,15 +34,26 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
   // accepted.
   std::vector<uint32_t> row_tokens{pending};
   drafted_=false;
+  Qwen4DraftGate& gate=draft_gate_->state();
+  gate.threshold=options_.adaptive?threshold_.value():0.f;
   ZERO_CHECK(failed(run_block(drafts==1?*draft_:draft_chains_[drafts-2],pending,drafts)));
-  for (uint32_t i=0;i<drafts;++i) {
+  // The drafts that stayed; the GPU made draft i + 1 only after draft i stayed.
+  const uint32_t kept=std::min(gate.kept,drafts);
+  const std::vector<float> chances(gate.probability,gate.probability+kept);
+  for (uint32_t i=0;i<kept;++i) {
     const int32_t guess=*(i==0?draft_state_:chain_states_[i-1]).data<int32_t>();
     if (guess<0) ZERO_CHECK(failed(failure("Qwen4: invalid or empty draft logits",ErrorCode::validation)));
     row_tokens.push_back(uint32_t(guess));
   }
   drafted_=true;
   draft_position_=uint32_t(position);
-  const uint32_t width=drafts+1;
+  // None stayed: a plain step on the pending token (the block has seen its position).
+  if (kept==0) {
+    ZERO_CHECK(forward(pending));
+    ZERO_ASSIGN(token,selected());
+    return std::vector<uint32_t>{uint32_t(token)};
+  }
+  const uint32_t width=kept+1;
   Qwen4ZeVerify& verify=*verify_[width-2];
   // The draws of the rows, in sequence order.
   std::vector<SampleParams> draws;
@@ -76,9 +88,10 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
     picks.push_back(uint32_t(pick));
   }
   uint32_t accepted=0;
-  while (accepted<drafts && picks[accepted]==row_tokens[accepted+1]) ++accepted;
-  drafts_+=drafts;
+  while (accepted<kept && picks[accepted]==row_tokens[accepted+1]) ++accepted;
+  drafts_+=kept;
   hits_+=accepted;
+  threshold_.observe(chances,accepted);
   // The rejected drafts leave the sequence; their rows' draws go to the next tokens, in order.
   tokens_.resize(position+1+accepted);
   for (uint32_t t=accepted+1;t<row_draw.size();++t) pending_draws_.push_back(row_draw[t]);

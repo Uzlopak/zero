@@ -7,9 +7,10 @@
 // With --speculate N the reference is not run: N tokens of greedy decoding after the prompt, one at a time
 // and then with speculate(), must be the same; the drafts accepted are printed. Its draft head is screened
 // unless --full-head. With --temp T the tokens are sampled (top-p 0.95, the same seed for both runs).
-// --drafts D: D drafts per speculative step, 1 to 3.
+// --drafts D: up to D drafts per speculative step, 1 to 3, fewer where granit's rule stops the chain; with
+// --all-drafts every step verifies all D.
 // usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft [--screen]]
-//        [--speculate N [--drafts D] [--full-head] [--temp T]] (TOKEN... | --text FILE...)
+//        [--speculate N [--drafts D] [--all-drafts] [--full-head] [--temp T]] (TOKEN... | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 #include "tokenizer.hpp"
@@ -110,7 +111,7 @@ namespace {
   for (const uint32_t token:plain) std::cout<<' '<<token;
   std::cout<<"\nspeculative: ";
   for (const uint32_t token:fast) std::cout<<' '<<token;
-  std::cout<<"\naccepted "<<gpu.accepted()-accepted<<" of "<<gpu.drafted()-drafted<<" drafts; "<<std::fixed
+  std::cout<<"\naccepted "<<gpu.accepted()-accepted<<" of "<<gpu.drafted()-drafted<<" drafts in "<<steps<<" steps; "<<std::fixed
            <<std::setprecision(1)<<plain_ms<<" ms one at a time, "<<fast_ms
            <<" ms speculative (the MTP block follows every position in both)\n";
   if (profile) {
@@ -197,6 +198,7 @@ struct Drift { double kl=0; bool same_top=false; };
     if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
     if (std::string_view(argv[i])=="--screen") { screened=true; continue; }
     if (std::string_view(argv[i])=="--full-head") { full_head=true; continue; }
+    if (std::string_view(argv[i])=="--all-drafts") { options.adaptive=false; continue; }
     if (std::string_view(argv[i])=="--drafts" && i+1<argc) {
       ZERO_ASSIGN(count,number(argv[++i]));
       options.drafts=count;

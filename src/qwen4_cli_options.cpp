@@ -24,7 +24,7 @@ Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv) {
       continue;
     }
     if (flag=="--exact" || flag.starts_with("--spec-draft"))
-      return failure(std::string(flag)+" does not apply to Qwen4: its MTP block drafts a fixed number of tokens");
+      return failure(std::string(flag)+" does not apply to Qwen4: its drafts stop by their probability (granit's rule)");
     rest.push_back(argv[i]);
   }
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");

@@ -46,7 +46,7 @@ std::string_view cli_help() {
          "        --exact           Qwen3.5: FP32 inputs to the prompt projections instead of int8\n"
          "        --draft           speculative decoding, at most --spec-draft-n-max N drafts per step (default 3).\n"
          "                          Qwen3.5: also --spec-draft-n-min N and --spec-draft-p-min P; Qwen4: its MTP\n"
-         "                          block chains N drafts, 1 to 3\n"
+         "                          block chains up to N drafts, 1 to 3, and stops at drafts unlikely to be kept\n"
          "\n"
          "example:\n"
          "  zero -m Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --ple Qwen4-35B-A3B-engram-Q8_0.gguf_file\n";

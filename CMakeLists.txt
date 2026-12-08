@@ -1350,6 +1350,8 @@ target_sources(zero PRIVATE src/qwen4_cli.cpp src/qwen4_cli_options.cpp src/chat
 add_executable(qwen4_config_test src/qwen4_config_test.cpp)
 target_link_libraries(qwen4_config_test PRIVATE zero_core)
 add_test(NAME qwen4_config COMMAND qwen4_config_test)
+add_executable(qwen4_draft_rule_test src/qwen4_draft_rule_test.cpp src/qwen4_draft_rule.cpp)
+add_test(NAME qwen4_draft_rule COMMAND qwen4_draft_rule_test)
 add_executable(qwen4_engram_test src/qwen4_engram_test.cpp)
 target_link_libraries(qwen4_engram_test PRIVATE zero_core)
 add_test(NAME qwen4_engram COMMAND qwen4_engram_test)
@@ -1457,7 +1459,7 @@ add_test(NAME qwen4_ze_attn COMMAND qwen4_ze_attn_test ${CMAKE_CURRENT_BINARY_DI
 set_tests_properties(qwen4_ze_attn PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 mixture of experts on Level Zero.
-foreach(name moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k moe_q5k mtp_join moe_group moe_tile_f16 moe_iq4xs_f16 moe_q4k_f16 f16_pack dense_q5k_f16 dense_q8_f16 moe_router_batch ple_bf16_batch)
+foreach(name moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k moe_q5k mtp_join mtp_gate moe_group moe_tile_f16 moe_iq4xs_f16 moe_q4k_f16 f16_pack dense_q5k_f16 dense_q8_f16 moe_router_batch ple_bf16_batch)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_moe_test src/qwen4_ze_moe_test.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_dense.cpp)
@@ -1472,6 +1474,11 @@ target_link_libraries(qwen4_ze_draft_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_draft_test ze_kernel_mtp_join)
 add_test(NAME qwen4_ze_draft COMMAND qwen4_ze_draft_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_draft PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_draft_gate_test src/qwen4_ze_draft_gate_test.cpp src/qwen4_ze_draft_gate.cpp src/qwen4_draft_rule.cpp)
+target_link_libraries(qwen4_ze_draft_gate_test PRIVATE zero_ze)
+add_dependencies(qwen4_ze_draft_gate_test ze_kernel_mtp_gate ze_kernel_add)
+add_test(NAME qwen4_ze_draft_gate COMMAND qwen4_ze_draft_gate_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_draft_gate PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_group_test src/qwen4_ze_group_test.cpp)
 target_link_libraries(qwen4_ze_group_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_group_test ze_kernel_moe_group)
@@ -1510,7 +1517,8 @@ endforeach()
 add_library(qwen4_ze STATIC src/qwen4_ze.cpp src/qwen4_ze_record.cpp src/qwen4_ze_weights.cpp src/qwen4_ze_dense.cpp
   src/qwen4_ze_hc.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_ple.cpp
   src/qwen4_ze_head.cpp src/qwen4_ze_prefill.cpp src/qwen4_ze_prefill_record.cpp src/qwen4_ze_draft.cpp
-  src/qwen4_ze_verify.cpp src/qwen4_ze_verify_record.cpp src/qwen4_ze_speculate.cpp src/qwen4_ze_screen.cpp)
+  src/qwen4_ze_verify.cpp src/qwen4_ze_verify_record.cpp src/qwen4_ze_speculate.cpp src/qwen4_ze_screen.cpp
+  src/qwen4_draft_rule.cpp src/qwen4_ze_draft_gate.cpp)
 target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze)
 add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
@@ -1518,7 +1526,8 @@ add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
-  ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm)
+  ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm
+  ze_kernel_mtp_gate)
 add_executable(qwen4_ze_check src/qwen4_ze_check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
 target_link_libraries(zero PRIVATE qwen4_ze)
