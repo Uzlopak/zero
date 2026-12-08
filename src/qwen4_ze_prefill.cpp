@@ -10,7 +10,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     const Qwen4ZePrefill* wider) {
   if (!width || width%8 || (wider && wider->width<width)) return failure("Qwen4: unsupported chunk width");
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
-  for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16","dense_q8_f16","hc_up_mix_batch","hc_combine","dense_q5k_f16",
+  for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16","dense_q8_f16","hc_up_mix_batch","hc_combine","hc_combine_norm","dense_q5k_f16",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
@@ -65,7 +65,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
         ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,1,1},
             {128,1,1},{ZeArg(p->ids_,t*4),*table,ZeArg(*p->buffers_.at("residual"),t*wide*4),ZeArg::u32(config.hidden),
              ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)},t+1==width));
-    ZERO_CHECK(p->record_layer(p->batches_.back(),i));
+    ZERO_CHECK(p->record_layer(p->batches_.back(),i,layers));
     ZERO_CHECK(p->batches_.back().prepare());
   }
   const float epsilon=config.epsilon, base=config.rope_base;

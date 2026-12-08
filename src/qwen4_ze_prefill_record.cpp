@@ -4,7 +4,7 @@
 #include "qwen4_ze_dense.hpp"
 
 namespace zero {
-Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
+Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers) {
   const auto p="blk."+std::to_string(i)+".";
   const uint32_t m=width, hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
@@ -64,7 +64,11 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
   }
 
   const uint32_t lows=rank+streams;
-  const auto connect=[&](const std::string& prefix, auto&& block)->Status {
+  // A connection's combine also norms the next connection's streams (hc_combine_norm) when that norm is the
+  // next to read the residual: within a layer, and into the next layer unless it is the last or the engram's,
+  // whose convolution adds into the residual first. That connection then skips its own norm.
+  const auto follows=[&](uint32_t layer) { return layer>0 && layer<layers && layer!=c_.ple.layer; };
+  const auto connect=[&](const std::string& prefix, bool normed, const std::string& next, auto&& block)->Status {
     ZERO_ASSIGN(norm,w_.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
@@ -72,8 +76,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     if (streams!=4 || hidden%256) return failure("Qwen4: unsupported batched hyper-connection shape");
     // The norm writes the matrix engine's operands straight away: each normed value as FP16 value plus
     // FP16 rounding error (close to FP32), and the per-stream norms for the mix.
-    ZERO_CHECK(add("hc_norm_f16",{streams*m,1,1},128,{buffer("residual"),*norm,buffer("wide16"),buffer("wide16lo"),
-        buffer("norms"),u(hidden),f(c_.epsilon),u(streams),u(2)}));
+    if (!normed)
+      ZERO_CHECK(add("hc_norm_f16",{streams*m,1,1},128,{buffer("residual"),*norm,buffer("wide16"),buffer("wide16lo"),
+          buffer("norms"),u(hidden),f(c_.epsilon),u(streams),u(2)}));
     // Its store scales by 1/streams and puts the first `rank` rows through SiLU, as hc_down_q8 does for one token.
     ZERO_CHECK(add("dense_q8_f16",{(lows+15)/16,(m+7)/8,1},64,
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
@@ -82,8 +87,13 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("hc_up_mix_batch",{hidden/32,m/8,1},128,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
     ZERO_CHECK(block());
-    return add("hc_combine",{m*wide/128,1,1},128,{buffer("residual"),buffer("block"),
-        ZeArg(buffer("low"),size_t(rank)*4),u(hidden),u(streams),u(lows)});
+    const ZeArg inject(buffer("low"),size_t(rank)*4);
+    if (next.empty())
+      return add("hc_combine",{m*wide/128,1,1},128,{buffer("residual"),buffer("block"),inject,u(hidden),u(streams),u(lows)});
+    if (hidden!=2048) return failure("Qwen4: hc_combine_norm takes 2048 values per stream");
+    ZERO_ASSIGN(following,w_.plain(next+"_norm.weight",GgufType::F32,1,wide));
+    return add("hc_combine_norm",{streams*m,1,1},128,{buffer("residual"),buffer("block"),inject,*following,
+        buffer("wide16"),buffer("wide16lo"),buffer("norms"),u(hidden),u(streams),u(lows),f(c_.epsilon),u(2)});
   };
 
   const auto delta_net=[&]()->Status {
@@ -201,7 +211,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
         buffer("routes"),buffer("block"),u(hidden),u(used)});
   };
 
-  ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
-  return connect(p+"hc_ffn",experts);
+  ZERO_CHECK(connect(p+"hc_attn",follows(i),p+"hc_ffn",
+      [&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
+  return connect(p+"hc_ffn",true,follows(i+1)?"blk."+std::to_string(i+1)+".hc_attn":"",experts);
 }
 }

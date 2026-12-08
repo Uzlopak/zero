@@ -36,7 +36,8 @@ class Qwen4ZePrefill {
  private:
   Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
       : width(tokens), context_(context), w_(weights), c_(config) {}
-  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
+  // layers: how many the chunk runs (a layer's last combine norms the next one's streams when that is next).
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer, uint32_t layers);
   ZeContext& context_;
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;

@@ -1428,12 +1428,13 @@ add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/z
 set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
 # The batched hyper-connection passes fused for prefill: the norm against hc_norm + f16_pack, the
 # up projection and mix against the CPU reference.
-foreach(name hc_norm_f16 hc_up_mix_batch)
+foreach(name hc_norm_f16 hc_up_mix_batch hc_combine_norm)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_hc_batch_test src/qwen4_ze_hc_batch_test.cpp)
 target_link_libraries(qwen4_ze_hc_batch_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_norm ze_kernel_f16_pack ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch)
+add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_norm ze_kernel_f16_pack ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch
+  ze_kernel_hc_combine ze_kernel_hc_combine_norm)
 add_test(NAME qwen4_ze_hc_batch COMMAND qwen4_ze_hc_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_batch PROPERTIES RUN_SERIAL TRUE)
 
@@ -1517,7 +1518,7 @@ add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
-  ze_kernel_moe_iq4xs_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch)
+  ze_kernel_moe_iq4xs_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm)
 add_executable(qwen4_ze_check src/qwen4_ze_check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
 target_link_libraries(zero PRIVATE qwen4_ze)

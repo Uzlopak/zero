@@ -1,5 +1,6 @@
 // The fused batched hyper-connection kernels. hc_norm_f16 against hc_norm then f16_pack, bit for bit;
-// hc_up_mix_batch against the CPU reference norm, Q6_K product (in double) and mix.
+// hc_up_mix_batch against the CPU reference norm, Q6_K product (in double) and mix; hc_combine_norm against
+// hc_combine then hc_norm_f16, bit for bit.
 #include "qwen4_ops.hpp"
 #include "qwen4_ze_kernel.hpp"
 #include "qwen4_ze_test_support.hpp"
@@ -66,4 +67,30 @@ int main(int argc, char** argv) {
   test_ok(second.run());
   same("FP16 values without errors",fused_words,words);
   for (size_t i=0;i<untouched.size()/4;++i) test_require(!untouched.data<uint32_t>()[i],"errors written without flag 2");
+
+  // The block added into every stream with gate 2 * sigmoid(inject), inject = low values rank.., then the norm.
+  const auto combine=load("hc_combine"), combine_norm=load("hc_combine_norm");
+  const auto block=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(m)*width,1.f));
+  const auto copy=[&](const ZeBuffer& from) {
+    auto to=zeros(from.size());
+    std::memcpy(to.mapped(),from.mapped(),from.size());
+    return to;
+  };
+  auto two=copy(residual_b), one=copy(residual_b);
+  auto two_words=zeros(size_t(m)*wide*2), two_errors=zeros(size_t(m)*wide*2), two_norms=zeros(size_t(m)*streams*4);
+  auto one_words=zeros(size_t(m)*wide*2), one_errors=zeros(size_t(m)*wide*2), one_norms=zeros(size_t(m)*streams*4);
+  const ZeArg inject(low_b,size_t(rank)*4);
+  auto third=test_value(ZeBatch::create(*context,4));
+  test_ok(third.add("hc_combine",combine.kernel,{m*wide/128,1,1},{128,1,1},{two,block,inject,u(width),u(streams),u(lows)}));
+  test_ok(third.add("hc_norm_f16",norm16.kernel,{streams*m,1,1},{128,1,1},
+      {two,weight_b,two_words,two_errors,two_norms,u(width),ZeArg::f32(epsilon),u(streams),u(2)}));
+  test_ok(third.add("hc_combine_norm",combine_norm.kernel,{streams*m,1,1},{128,1,1},
+      {one,block,inject,weight_b,one_words,one_errors,one_norms,u(width),u(streams),u(lows),ZeArg::f32(epsilon),u(2)}));
+  test_ok(third.prepare());
+  test_ok(third.run());
+  test_require(std::memcmp(two.mapped(),residual_b.mapped(),two.size()),"the combine left the residual unchanged");
+  same("combined residual",one,two);
+  same("combined FP16 values",one_words,two_words);
+  same("combined FP16 errors",one_errors,two_errors);
+  same("combined norms",one_norms,two_norms);
 }
