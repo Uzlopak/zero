@@ -1,12 +1,13 @@
 #pragma once
-// Options of `zero` on Qwen4: the Qwen3.5 ones that apply, --ple, and --draft (greedy only: the MTP block
-// drafts one token and the trunk checks it with its own greedy pick).
+// Options of `zero` on Qwen4: the Qwen3.5 ones that apply, --ple, and --draft with --spec-draft-n-max N: the
+// MTP block chains N drafts (1 to 3, default 3) that the trunk verifies in one pass, greedy or sampled.
 #include "qwen35_cli_options.hpp"
 
 namespace zero {
 struct Qwen4CliOptions {
   std::string engram;
   bool draft=false;
+  uint32_t drafts=3;
   Qwen35CliOptions common;
 };
 [[nodiscard]] Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv);

@@ -17,10 +17,18 @@ int main() {
   test_require(test_value(parse({"--model","m","--ple","e"})).common.chat,"chat without a prompt");
   test_require(!parse({"--model","m","--prompt","hi"}),"accepted no engram");
   test_require(!parse({"--model","m","--prompt","hi","--ple"}),"accepted --ple without a file");
-  test_require(test_value(parse({"--model","m","--ple","e","--prompt","hi","--draft"})).draft,"drafting");
+  const auto drafting=test_value(parse({"--model","m","--ple","e","--prompt","hi","--draft"}));
+  test_require(drafting.draft && drafting.drafts==3,"drafting: three chained drafts by default");
   test_require(!test_value(parse({"--model","m","--ple","e","--prompt","hi"})).draft,"drafting by default");
-  // The MTP block drafts one token, greedy or sampled.
-  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--draft","--spec-draft-n-max","2"}),"draft length");
+  // The MTP block chains 1 to 3 drafts (the verify kernels take four tokens), greedy or sampled.
+  test_require(test_value(parse({"--model","m","--ple","e","--prompt","hi","--draft","--spec-draft-n-max","1"})).drafts==1,
+      "one draft");
+  test_require(test_value(parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","2"})).drafts==2,"two drafts");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","4"}),"accepted four drafts");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","0"}),"accepted no drafts");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","x"}),"accepted a draft count of x");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-n-max"}),"accepted no draft count");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-p-min","0.5"}),"accepted a draft threshold");
   test_require(bool(parse({"--model","m","--ple","e","--draft"})),"drafting in chat at the default temperature");
   test_require(bool(parse({"--model","m","--ple","e","--draft","--temp","0"})),"greedy drafting in chat");
   test_require(bool(parse({"--model","m","--ple","e","--prompt","hi","--draft","--temp","0.5"})),"sampled drafting");

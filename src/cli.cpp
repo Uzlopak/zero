@@ -44,9 +44,9 @@ std::string_view cli_help() {
          "  -s,   --seed N          sampling seed (default 0)\n"
          "        --backend B       Qwen3.5: auto, level-zero or vulkan (Qwen4 runs on Level Zero)\n"
          "        --exact           Qwen3.5: FP32 inputs to the prompt projections instead of int8\n"
-         "        --draft           speculative decoding. Qwen3.5: limited by --spec-draft-n-max N (default 3),\n"
-         "                          --spec-draft-n-min N and --spec-draft-p-min P; Qwen4: its MTP block drafts\n"
-         "                          one token\n"
+         "        --draft           speculative decoding, at most --spec-draft-n-max N drafts per step (default 3).\n"
+         "                          Qwen3.5: also --spec-draft-n-min N and --spec-draft-p-min P; Qwen4: its MTP\n"
+         "                          block chains N drafts, 1 to 3\n"
          "\n"
          "example:\n"
          "  zero -m Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --ple Qwen4-35B-A3B-engram-Q8_0.gguf_file\n";

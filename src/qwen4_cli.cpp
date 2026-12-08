@@ -52,6 +52,7 @@ Status generate(const Qwen4CliOptions& options) {
   Qwen4ZeOptions gpu;
   gpu.positions=context;
   gpu.draft=options.draft;
+  gpu.drafts=options.drafts;
   LoadingBar loading(std::cerr,is_terminal(stderr));
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,qwen35_ze_kernel_directory(),gpu));
   return converse({o.prompt,o.chat,options.draft,o.max_tokens,o.temperature,o.top_p,o.seed},tokenizer,*model,prompt,

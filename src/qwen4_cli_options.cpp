@@ -1,5 +1,6 @@
 #include "qwen4_cli_options.hpp"
 
+#include <charconv>
 #include <vector>
 
 namespace zero {
@@ -14,8 +15,16 @@ Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv) {
       continue;
     }
     if (flag=="--draft") { o.draft=true; continue; }
+    if (flag=="--spec-draft-n-max") {
+      // The verify kernels take the selected token and at most three drafts.
+      const std::string_view n=i+1<argc?argv[++i]:"";
+      const auto [end,error]=std::from_chars(n.data(),n.data()+n.size(),o.drafts);
+      if (n.empty() || error!=std::errc() || end!=n.data()+n.size() || o.drafts<1 || o.drafts>3)
+        return failure("--spec-draft-n-max needs 1 to 3 for Qwen4");
+      continue;
+    }
     if (flag=="--exact" || flag.starts_with("--spec-draft"))
-      return failure(std::string(flag)+" does not apply to Qwen4: its MTP block drafts one token");
+      return failure(std::string(flag)+" does not apply to Qwen4: its MTP block drafts a fixed number of tokens");
     rest.push_back(argv[i]);
   }
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");
