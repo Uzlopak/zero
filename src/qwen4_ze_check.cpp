@@ -9,8 +9,11 @@
 // unless --full-head. With --temp T the tokens are sampled (top-p 0.95, the same seed for both runs).
 // --drafts D: up to D drafts per speculative step, 1 to 3, fewer where granit's rule stops the chain; with
 // --all-drafts every step verifies all D.
-// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft [--screen]]
-//        [--speculate N [--drafts D] [--all-drafts] [--full-head] [--temp T]] (TOKEN... | --text FILE...)
+// --qsa K: sparse attention keeps K positions (a multiple of 4) on the GPU and in the reference, so tokens
+// select from position K + 3 on: the model's 2048 would need prompts the reference takes most of an hour over.
+// --prompt FILE: the file's text, tokenized, follows any TOKEN arguments.
+// usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--qsa K] [--profile] [--batched] [--draft [--screen]]
+//        [--speculate N [--drafts D] [--all-drafts] [--full-head] [--temp T]] (TOKEN... [--prompt FILE] | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 #include "tokenizer.hpp"
@@ -157,14 +160,18 @@ struct Drift { double kl=0; bool same_top=false; };
            <<"; top token exact "<<best(exact)<<", batched "<<best(batched)<<'\n';
   return Drift{kl,best(exact)==best(batched)};
 }
-// The drift after prefixes of a text, each one token past a whole number of chunks.
-[[nodiscard]] Status survey(Qwen4Ze& gpu, const GgufFile& file, const char* path) {
+// A text file's tokens.
+[[nodiscard]] Result<std::vector<uint32_t>> encode(const GgufFile& file, const char* path) {
   std::ifstream in(path,std::ios::binary);
   const std::string text{std::istreambuf_iterator<char>(in),{}};
   if (!in || text.empty()) return failure(std::string("cannot read ")+path);
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(encoded,tokenizer.encode(text));
-  const std::vector<uint32_t> ids(encoded.begin(),encoded.end());
+  return std::vector<uint32_t>(encoded.begin(),encoded.end());
+}
+// The drift after prefixes of a text, each one token past a whole number of chunks.
+[[nodiscard]] Status survey(Qwen4Ze& gpu, const GgufFile& file, const char* path) {
+  ZERO_ASSIGN(ids,encode(file,path));
   double total=0, worst=0;
   int cuts=0, same=0;
   for (const size_t length:{33,65,97,129,193,257,321,385}) {
@@ -186,11 +193,17 @@ struct Drift { double kl=0; bool same_top=false; };
   uint32_t speculate=0;
   double temperature=0;
   std::vector<const char*> texts;
+  const char* prompt=nullptr;
   std::vector<uint32_t> tokens;
   for (int i=4;i<argc;++i) {
     if (std::string_view(argv[i])=="--layers" && i+1<argc) {
       ZERO_ASSIGN(layers,number(argv[++i]));
       options.layers=layers;
+      continue;
+    }
+    if (std::string_view(argv[i])=="--qsa" && i+1<argc) {
+      ZERO_ASSIGN(budget,number(argv[++i]));
+      options.qsa=budget;
       continue;
     }
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
@@ -218,14 +231,19 @@ struct Drift { double kl=0; bool same_top=false; };
       continue;
     }
     if (std::string_view(argv[i])=="--text" && i+1<argc) { texts.push_back(argv[++i]); options.trace=false; continue; }
+    if (std::string_view(argv[i])=="--prompt" && i+1<argc) { prompt=argv[++i]; continue; }
     ZERO_ASSIGN(token,number(argv[i]));
     tokens.push_back(token);
   }
-  if (tokens.empty() && texts.empty()) return failure("no tokens");
   // The reference check compares the full draft head unless --screen; speculation and profiles use the
   // screen unless --full-head.
   options.screen=speculate || profile?!full_head:screened;
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
+  if (prompt) {
+    ZERO_ASSIGN(ids,encode(file,prompt));
+    tokens.insert(tokens.end(),ids.begin(),ids.end());
+  }
+  if (tokens.empty() && texts.empty()) return failure("no tokens");
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   // Load the GPU first: its memory check should see the reference's pages as free.
@@ -239,6 +257,7 @@ struct Drift { double kl=0; bool same_top=false; };
   }
   if (batched) { ZERO_CHECK(drift(*gpu,tokens)); return {}; }
   ZERO_ASSIGN(reference,Qwen4Reference::create(file,engram));
+  if (options.qsa) ZERO_CHECK(reference.limit_qsa(options.qsa));
   const uint32_t layers=options.layers?options.layers:config.layers;
   const bool head=layers==config.layers;
   double worst=0;

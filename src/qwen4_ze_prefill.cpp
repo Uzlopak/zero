@@ -6,13 +6,14 @@
 
 namespace zero {
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
-    Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes, uint32_t width,
-    const Qwen4ZePrefill* wider) {
+    Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes, uint32_t positions,
+    uint32_t width, const Qwen4ZePrefill* wider) {
   if (!width || width%8 || (wider && wider->width<width)) return failure("Qwen4: unsupported chunk width");
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16","dense_q8_f16","hc_up_mix_batch","hc_combine","hc_combine_norm","dense_q5k_f16",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
-       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv"}) {
+       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv",
+       "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(kernel));
   }
@@ -25,6 +26,11 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   ZERO_CHECK(host(p->ids_,width*4));
   ZERO_CHECK(host(p->step_,(width+2)*16));
   ZERO_CHECK(host(p->rows_,width*p->row_bytes_));
+  ZERO_ASSIGN(dense,ZeGate::create(context));
+  p->dense_gate_.emplace(std::move(dense));
+  ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots));
+  p->sparse_gate_.emplace(std::move(sparse));
+  p->stride_=std::max(1u,positions/config.pool);
 
   const size_t m=width, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
   const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner, vh=config.value_heads;
@@ -35,6 +41,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"mixed",m*hidden},{"qkv",m*channels},{"z",m*config.inner},{"beta",m*vh},{"alpha",m*vh},{"conv",m*channels},
       {"delta",m*config.inner},{"gated",m*config.inner},{"qg",m*2*d*config.heads},{"k",m*d*config.kv_heads},
       {"v",m*d*config.kv_heads},{"q",m*d*config.heads},{"partials",m*config.heads*qwen4_attn_segments*(d+2)},
+      {"index_q",m*qwen4_qsa_heads*qwen4_qsa_width},{"index_k",m*qwen4_qsa_width},{"scores",m*p->stride_},
+      {"cells",m*qwen4_qsa_row(config.indexer_top_k/config.pool)},
       {"attended",m*d*config.heads},{"logits",m*config.experts},{"routes",m*2*config.experts_used},
       {"gate_sum",m*16},{"counts",config.experts},{"order",size_t(config.experts)*m},{"e_gate",acts},{"e_up",acts},
       {"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},
@@ -92,6 +100,7 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   uint32_t* step=step_.data<uint32_t>();
   step[0]=position;
   for (uint32_t t=0;t<width;++t) step[(t+1)*4]=position+t;
+  qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool);
   for (auto& batch:batches_) {
     ZERO_CHECK(batch.run(profile!=nullptr));
     if (!profile) continue;

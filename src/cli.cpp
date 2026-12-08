@@ -38,7 +38,7 @@ std::string_view cli_help() {
          "  -p,   --prompt TEXT     answer TEXT and exit\n"
          "  -cnv, --conversation    chat in the terminal (the default without -p); /reset clears it, /exit ends it\n"
          "  -n,   --predict N       at most N tokens per answer (default 256)\n"
-         "  -c,   --ctx-size N      chat context in tokens (default 8192; Qwen4 at most 2048 for now)\n"
+         "  -c,   --ctx-size N      chat context in tokens (default 8192; Qwen4: every prompt)\n"
          "        --temp T          temperature (default 0 with -p, 0.7 in chat)\n"
          "        --top-p P         nucleus sampling (default 0.9)\n"
          "  -s,   --seed N          sampling seed (default 0)\n"

@@ -1,0 +1,119 @@
+---
+version:         '1.73'
+kernels:
+  - name:            attn_qsa
+    user_attributes:
+      intel_reqd_sub_group_size: 8
+      intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
+      reqd_work_group_size: [ 128, 1, 1 ]
+    execution_env:
+      barrier_count:   1
+      grf_count:       128
+      has_4gb_buffers: true
+      has_no_stateless_write: true
+      indirect_stateless_count: 3
+      inline_data_payload_size: 32
+      offset_to_skip_per_thread_data_load: 192
+      required_work_group_size: [ 128, 1, 1 ]
+      simd_size:       8
+      slm_size:        10592
+      subgroup_independent_forward_progress: true
+      eu_thread_count: 8
+    payload_arguments:
+      - arg_type:        arg_bypointer
+        offset:          0
+        size:            8
+        arg_index:       0
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readonly
+      - arg_type:        arg_bypointer
+        offset:          8
+        size:            8
+        arg_index:       1
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          16
+        size:            8
+        arg_index:       2
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readonly
+      - arg_type:        arg_bypointer
+        offset:          24
+        size:            8
+        arg_index:       3
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readonly
+      - arg_type:        arg_bypointer
+        offset:          32
+        size:            8
+        arg_index:       4
+        addrmode:        stateless
+        addrspace:       global
+        access_type:     readonly
+      - arg_type:        arg_byvalue
+        offset:          40
+        size:            4
+        arg_index:       5
+      - arg_type:        arg_byvalue
+        offset:          44
+        size:            4
+        arg_index:       6
+      - arg_type:        group_count
+        offset:          48
+        size:            12
+    per_thread_payload_arguments:
+      - arg_type:        local_id
+        offset:          0
+        size:            96
+kernels_misc_info:
+  - name:            attn_qsa
+    args_info:
+      - index:           0
+        name:            q4
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float4*;8'
+        type_qualifiers: const
+      - index:           1
+        name:            partials
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float*;8'
+        type_qualifiers: NONE
+      - index:           2
+        name:            keys
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float4*;8'
+        type_qualifiers: const
+      - index:           3
+        name:            values
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'float2*;8'
+        type_qualifiers: const
+      - index:           4
+        name:            cells
+        address_qualifier: __global
+        access_qualifier: NONE
+        type_name:       'uint*;8'
+        type_qualifiers: const
+      - index:           5
+        name:            width
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+      - index:           6
+        name:            kv_heads
+        address_qualifier: __private
+        access_qualifier: NONE
+        type_name:       'uint;4'
+        type_qualifiers: NONE
+l1_cache_policy: wbp
+...

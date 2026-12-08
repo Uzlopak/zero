@@ -64,9 +64,10 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     // Keys are overwritten before they are read, so reset leaves them.
     ZERO_ASSIGN(keys,w.state(p+"keys",size_t(positions_)*c_.kv_heads*d*4));
     ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*d*4));
+    ZERO_ASSIGN(qsa,indexer(p,true));
     return attn_->record(batch,{c_.hidden,c_.heads,c_.kv_heads,c_.rope_dims},*s.mixed,*s.block,
         {{*q.words,*q.scales},{*k.words,*k.scales},{*v.words,*v.scales},{*out.words,*out.scales},*qn,*kn},
-        {*keys,*values},{*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},step_);
+        {*keys,*values},{*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},qsa,step_);
   };
   const auto experts=[&]()->Status {
     const size_t rows=size_t(c_.experts)*c_.expert_width;
@@ -85,6 +86,21 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
   };
   ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
   return connect(p+"hc_ffn",experts);
+}
+
+Result<Qwen4ZeAttn::Qsa> Qwen4Ze::indexer(const std::string& p, bool gated) {
+  auto& w=*weights_;
+  const Shared& s=*s_;
+  constexpr uint32_t width=qwen4_qsa_width;
+  ZERO_ASSIGN(q,w.plain(p+"indexer.q_proj.weight",GgufType::BF16,qwen4_qsa_heads*width,c_.hidden));
+  ZERO_ASSIGN(k,w.plain(p+"indexer.k_proj.weight",GgufType::BF16,width,c_.hidden));
+  ZERO_ASSIGN(qn,w.plain(p+"indexer.q_norm.weight",GgufType::F32,1,width));
+  ZERO_ASSIGN(kn,w.plain(p+"indexer.k_norm.weight",GgufType::F32,1,width));
+  // Each raw key and pooled block is written before a token reads it, so reset leaves them, as the KV cache.
+  ZERO_ASSIGN(keys,w.state(p+"index_keys",size_t(positions_)*width*4));
+  ZERO_ASSIGN(pooled,w.state(p+"index_pooled",size_t(qsa_stride())*width*4));
+  return Qwen4ZeAttn::Qsa{*q,*k,*qn,*kn,*keys,*pooled,*s.index_q,*s.index_k,*s.scores,*s.cells,qsa_blocks(),
+      qsa_stride(),gated?&*dense_gate_:nullptr,gated?&*sparse_gate_:nullptr};
 }
 
 Status Qwen4Ze::record_head(ZeBatch& batch) {
@@ -124,6 +140,8 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   ZERO_ASSIGN(head,Qwen4ZeHead::create(ze,directory)); head_.emplace(std::move(head));
   ZERO_ASSIGN(sample,Qwen4ZeKernel::load(ze,directory,"sample")); sample_.emplace(std::move(sample));
   ZERO_ASSIGN(gate,ZeGate::create(ze)); sample_gate_.emplace(std::move(gate));
+  ZERO_ASSIGN(dense,ZeGate::create(ze)); dense_gate_.emplace(std::move(dense));
+  ZERO_ASSIGN(sparse,ZeGate::create(ze,false,qwen4_qsa_gate_slots)); sparse_gate_.emplace(std::move(sparse));
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
     ZERO_ASSIGN(made,ZeBuffer::create(ze,bytes));
     buffer=std::move(made);
@@ -150,6 +168,8 @@ Status Qwen4Ze::initialize(const std::string& directory) {
       {&s.norms,16},{&s.projected,channels+c_.inner},{&s.rates,2*c_.value_heads+16},{&s.conv,channels},{&s.delta,c_.inner},
       {&s.gated,c_.inner},{&s.qg,2*d*c_.heads},{&s.k,d*c_.kv_heads},{&s.v,d*c_.kv_heads},{&s.q,d*c_.heads},
       {&s.partials,size_t(c_.heads)*qwen4_attn_segments*(d+2)},{&s.attended,d*c_.heads},
+      {&s.index_q,qwen4_qsa_heads*qwen4_qsa_width},{&s.index_k,qwen4_qsa_width},{&s.scores,qsa_stride()},
+      {&s.cells,qwen4_qsa_row(c_.indexer_top_k/c_.pool)},
       {&s.logits,c_.experts},{&s.routes,2*c_.experts_used},{&s.gate_sum,16},
       {&s.e_act,acts},{&s.outputs,c_.experts_used*hidden},{&s.s_gate,c_.shared_width},{&s.s_up,c_.shared_width},
       {&s.s_act,c_.shared_width},{&s.shared,hidden},{&s.embedding,hidden},{&s.key,wide},{&s.key_normed,wide},
@@ -164,12 +184,12 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     s.output=output;
   }
   ZERO_ASSIGN(table,weights_->packed("token_embd.weight",GgufType::Q5_K,c_.vocab,c_.hidden));
-  // A layer records at most 40 dispatches.
-  ZERO_ASSIGN(first,batch(options_.trace?1:1+40*layers_));
+  // A layer records at most 48 dispatches.
+  ZERO_ASSIGN(first,batch(options_.trace?1:1+48*layers_));
   ZERO_CHECK(head_->embed(*first,ids_,*table,*s.residual,c_.hidden,c_.hc_count,c_.vocab));
   ZeBatch* current=first;
   for (uint32_t i=0;i<layers_;++i) {
-    if (options_.trace) { ZERO_ASSIGN(next,batch(40)); current=next; }
+    if (options_.trace) { ZERO_ASSIGN(next,batch(48)); current=next; }
     // Decode reads the engram rows on the CPU while the GPU runs the layers before the PLE (see step()).
     if (!options_.trace && i==c_.ple.layer) ZERO_CHECK(current->hold());
     ZERO_CHECK(record_layer(*current,i));
@@ -177,7 +197,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   for (auto& b:trunk_) ZERO_CHECK(b.prepare());
   for (const uint32_t width:Qwen4ZePrefill::widths) {
     if (options_.trace || positions_<=width) continue;
-    ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_.row_bytes(),width,
+    ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_.row_bytes(),positions_,width,
         chunks_.empty()?nullptr:chunks_.front().get()));
     chunks_.push_back(std::move(chunks));
   }

@@ -1454,9 +1454,20 @@ set_tests_properties(qwen4_ze_gdn PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 attention layer on Level Zero.
 zero_ze_kernel(attn_g8)
+# Qwen4 sparse attention (QSA).
+foreach(name qsa_keys qsa_score qsa_select attn_qsa)
+  zero_ze_kernel(${name})
+endforeach()
+add_executable(qwen4_ze_qsa_test src/qwen4_ze_qsa_test.cpp)
+target_link_libraries(qwen4_ze_qsa_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_qsa_test ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa
+  ze_kernel_attn_g8)
+add_test(NAME qwen4_ze_qsa COMMAND qwen4_ze_qsa_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_qsa PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_attn_test src/qwen4_ze_attn_test.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_attn_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_attn_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_kernel_attn_merge
+add_dependencies(qwen4_ze_attn_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_ple_bf16
+  ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa
   ze_kernel_dense_proj_q8 ze_kernel_dense_q5k)
 add_test(NAME qwen4_ze_attn COMMAND qwen4_ze_attn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_attn PROPERTIES RUN_SERIAL TRUE)
@@ -1530,7 +1541,7 @@ add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm
-  ze_kernel_mtp_gate)
+  ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa)
 add_executable(qwen4_ze_check src/qwen4_ze_check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
 target_link_libraries(zero PRIVATE qwen4_ze)

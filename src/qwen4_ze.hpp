@@ -23,7 +23,9 @@
 
 namespace zero {
 struct Qwen4ZeOptions {
-  uint32_t positions=0;   // 0: as many as sparse attention keeps (indexer_top_k)
+  uint32_t positions=0;   // the KV caches' length; 0: Qwen4Ze::default_positions (at most the model's context)
+  uint32_t qsa=0;         // positions sparse attention keeps, a multiple of 4, for checks at short context; 0: the
+                          // model's indexer top-k (2048)
   uint32_t layers=0;      // load only the first layers, for checking; no head then
   bool trace=false;       // one submission per layer, so residuals can be read
   bool batched=true;      // prompts in chunks (approximate, see qwen4_ze_prefill.hpp)
@@ -37,6 +39,7 @@ struct Qwen4ZeOptions {
 };
 class Qwen4Ze {
  public:
+  static constexpr uint32_t default_positions=8192;
   // The GGUF and the engram are borrowed and must outlive the model. Fails
   // before loading if the weights would not fit in available memory.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4Ze>> create(const GgufFile&, const Qwen4Engram&,
@@ -77,6 +80,12 @@ class Qwen4Ze {
   [[nodiscard]] Status initialize(const std::string& directory);
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_head(ZeBatch&);
+  // Blocks sparse attention keeps, and the most the caches hold.
+  uint32_t qsa_blocks() const { return c_.indexer_top_k/c_.pool; }
+  uint32_t qsa_stride() const { return std::max(1u,positions_/c_.pool); }
+  // The indexer of the attention layer at `prefix`: its weights, its caches (made here) and the shared scratch;
+  // behind the decode gates with `gated`.
+  [[nodiscard]] Result<Qwen4ZeAttn::Qsa> indexer(const std::string& prefix, bool gated);
   [[nodiscard]] Status initialize_draft(const std::string& directory);
   // The host-visible buffers of one draft: its token id, its step (position, token count, epsilon, RoPE base)
   // and the greedy choice (state word 0), which a chained draft after it reads as its id.
@@ -139,6 +148,7 @@ class Qwen4Ze {
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
   uint32_t drafts_=0, hits_=0;
   std::optional<ZeGate> sample_gate_;
+  std::optional<ZeGate> dense_gate_, sparse_gate_;  // decode attention, see qwen4_qsa_open
   // Written or read by the host each token.
   ZeBuffer ids_, step_, rows_, state_, params_, token_;
   ZeBuffer draft_ids_, draft_step_, draft_state_;

@@ -26,7 +26,7 @@ class Qwen4ZeVerify {
   static constexpr uint32_t max_width=4;  // the m-token kernels' limit
   const uint32_t width;
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
-      Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t width);
+      Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t positions, uint32_t width);
   // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
   std::span<uint8_t> rows(uint32_t t);
   // Runs `width` tokens from `position`. With `draws` (one per row), each row samples as one-token decoding's
@@ -55,6 +55,8 @@ class Qwen4ZeVerify {
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations and per-layer commit inputs, by name
   std::optional<ZeGate> sample_gate_;              // the sampler passes run only with draws
+  std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
+  uint32_t stride_=1;                              // the most QSA blocks the caches hold
   std::optional<ZeBatch> trunk_, commit_;
   // step_: the run's {position, tokens, epsilon, rope_base}, then the same for each token alone; commit_step_:
   // {position, accepted, ...}. picks_: 64 bytes per row, its greedy choice and then the sampler's state

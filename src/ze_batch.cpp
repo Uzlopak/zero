@@ -30,11 +30,13 @@ struct ZeBatch::State {
   }
 };
 
-Result<ZeGate> ZeGate::create(ZeContext& ctx, bool on_gpu) {
+Result<ZeGate> ZeGate::create(ZeContext& ctx, bool on_gpu, uint32_t slots) {
+  if (!slots || (on_gpu && slots!=kSlots)) return failure("unsupported gate size");
   ZeGate gate;
   gate.on_gpu=on_gpu;
-  ZERO_ASSIGN(args,ZeBuffer::create(ctx,size_t(kSlots)*kStrideBytes,on_gpu?ZeMemory::device:ZeMemory::shared));
-  ZERO_ASSIGN(grids,ZeBuffer::create(ctx,size_t(kSlots)*kStrideBytes));
+  gate.slots=slots;
+  ZERO_ASSIGN(args,ZeBuffer::create(ctx,size_t(slots)*kStrideBytes,on_gpu?ZeMemory::device:ZeMemory::shared));
+  ZERO_ASSIGN(grids,ZeBuffer::create(ctx,size_t(slots)*kStrideBytes));
   gate.args=std::move(args);
   gate.grids=std::move(grids);
   return gate;
@@ -77,7 +79,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   if (arguments.size()!=kernel.info().argument_count)
     return failure(name+": kernel "+kernel.info().name+" takes "+std::to_string(kernel.info().argument_count)+
                    " arguments, got "+std::to_string(arguments.size()));
-  if (gate_ && gate_->used>=ZeGate::kSlots) return failure("gate has no free slot");
+  if (gate_ && gate_->used>=gate_->slots) return failure("gate has no free slot");
   ZERO_CHECK(ze_check(zeKernelSetGroupSize(kernel.handle(),group[0],group[1],group[2]),"zeKernelSetGroupSize"));
   uint32_t index=0;
   for (const ZeArg& argument : arguments) {

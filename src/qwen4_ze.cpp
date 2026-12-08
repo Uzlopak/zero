@@ -31,12 +31,11 @@ namespace {
 // Weights of the layers to load plus room for state and activations. The driver
 // pins device memory and there may be no swap, so running out kills processes.
 // Returns the bytes of weights that will be read. With `draft`, the MTP block after the layers too; `extra`:
-// device memory made at load besides the weights (the draft screen).
+// device memory made at load besides the weights (the draft screen, the caches).
 [[nodiscard]] Result<uint64_t> fits(const GgufFile& file, uint32_t layers, bool head, bool draft, uint64_t extra) {
   constexpr uint64_t headroom=uint64_t(3)<<29;  // state, activations and slack
   uint64_t need=headroom+extra;
   for (const auto& t:file.tensors()) {
-    if (t.name.find(".indexer.")!=std::string::npos) continue;
     if (t.name.starts_with("blk.")) {
       uint32_t layer=0;
       std::from_chars(t.name.data()+4,t.name.data()+t.name.size(),layer);
@@ -64,14 +63,26 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   if (config.state_size!=128 || config.head_dim!=256 || config.conv_taps!=4 || config.hidden%256 ||
       config.heads!=8*config.kv_heads || config.expert_width%256 || config.hc_rank%256)
     return failure("Qwen4 geometry is not supported by the Level Zero kernels",ErrorCode::unsupported);
-  const uint32_t limit=std::min(config.context,config.indexer_top_k);
+  // Sparse attention's kernels assume this indexer; a check may keep fewer positions than the model does.
+  if (config.indexer_heads!=qwen4_qsa_heads || config.indexer_dim!=qwen4_qsa_width || config.pool!=qwen4_qsa_pool ||
+      !config.indexer_top_k)
+    return failure("Qwen4 indexer geometry is not supported by the Level Zero kernels",ErrorCode::unsupported);
+  if (options.qsa) {
+    if (options.qsa%config.pool) return failure("Qwen4: sparse attention keeps whole blocks of 4 positions");
+    config.indexer_top_k=options.qsa;
+  }
   auto model=std::unique_ptr<Qwen4Ze>(new Qwen4Ze(file,engram,std::move(config),options));
-  model->positions_=options.positions?std::min(options.positions,limit):limit;
+  model->positions_=std::min(options.positions?options.positions:default_positions,model->c_.context);
   model->layers_=options.layers?options.layers:model->c_.layers;
   if (model->layers_>model->c_.layers) return failure("Qwen4: too many layers requested");
   if (options.draft && model->layers_!=model->c_.layers) return failure("Qwen4: drafting needs every layer");
   const uint64_t screen=options.draft && options.screen?Qwen4ZeScreen::device_bytes(model->c_.vocab,model->c_.hidden):0;
-  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen));
+  // Per position and attention layer: its key and value, its raw indexer key, a quarter of a pooled key.
+  uint64_t attention=options.draft;
+  for (uint32_t i=0;i<model->layers_;++i) attention+=!model->c_.recurrent[i];
+  const uint64_t cache=attention*model->positions_*
+      (2*uint64_t(model->c_.kv_heads)*model->c_.head_dim*4+qwen4_qsa_width*4+qwen4_qsa_width);
+  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen+cache));
   LoadingProgress::begin(bytes);
   if (options.trace) model->residuals_.resize(model->layers_);
   ZERO_CHECK(model->initialize(directory));
@@ -144,6 +155,7 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
   *ids_.data<uint32_t>()=token;
   const uint32_t values[4]{position,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
   std::memcpy(step_.mapped(),values,sizeof values);
+  qwen4_qsa_open(*dense_gate_,*sparse_gate_,position,qsa_blocks());
   const auto read_rows=[&]()->Status {
     std::vector<uint32_t> rows;
     ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,position,rows));

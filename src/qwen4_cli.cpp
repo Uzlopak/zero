@@ -46,9 +46,8 @@ Status generate(const Qwen4CliOptions& options) {
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(options.engram,config));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
-  // Sparse attention is not implemented, which limits the context.
-  uint32_t context=std::min(config.context,config.indexer_top_k);
-  if (o.chat) context=std::min(context,o.context);
+  // Sparse attention keeps each token's cost bounded; the KV caches take -c positions.
+  const uint32_t context=std::min(config.context,o.context);
   Qwen4ZeOptions gpu;
   gpu.positions=context;
   gpu.draft=options.draft;

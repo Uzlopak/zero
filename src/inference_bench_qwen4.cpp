@@ -15,7 +15,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   if (o.ubatch!=widest)
     return failure("Qwen4 has fixed prompt chunks of up to "+std::to_string(widest)+" tokens",ErrorCode::unsupported);
   ZERO_ASSIGN(config,Qwen4Config::create(file));
-  ZERO_ASSIGN(capacity,inference_bench_capacity(o,std::min(config.context,config.indexer_top_k)));
+  ZERO_ASSIGN(capacity,inference_bench_capacity(o,config.context));
   ZERO_ASSIGN(policy,inference_bench_tokens(file,config.vocab));
   ZERO_ASSIGN(engram,Qwen4Engram::open(o.engram,config));
   Qwen4ZeOptions gpu;

@@ -37,10 +37,11 @@ class ZeArg {
 // The host never opens or closes such a gate, and a kernel must write its arguments in
 // every run that reaches its dispatches.
 struct ZeGate {
+  // kSlots: the default, and what a GPU gate (mtp_gate) writes.
   static constexpr uint32_t kSlots = 64, kStrideBytes = 16;
-  [[nodiscard]] static Result<ZeGate> create(ZeContext&, bool on_gpu = false);
+  [[nodiscard]] static Result<ZeGate> create(ZeContext&, bool on_gpu = false, uint32_t slots = kSlots);
   ZeBuffer args, grids;
-  uint32_t used = 0;
+  uint32_t used = 0, slots = kSlots;
   bool on_gpu = false;
   void open() const;   // between submissions: the gated dispatches run
   void close() const;  // ... or are skipped

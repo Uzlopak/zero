@@ -118,13 +118,42 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(kn,w_.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(keys,w_.cache(p+"keys"));
     ZERO_ASSIGN(values,w_.cache(p+"values"));
+    // The indexer as decode records it (Qwen4ZeAttn): its projections per token with ple_bf16, its keys, the
+    // sparse path behind sparse_gate_ and attn_g8 behind dense_gate_.
+    const uint32_t iw=qwen4_qsa_width, iq=qwen4_qsa_heads*iw, blocks=c_.indexer_top_k/c_.pool;
+    ZERO_ASSIGN(index_q,w_.plain(p+"indexer.q_proj.weight",GgufType::BF16,iq,hidden));
+    ZERO_ASSIGN(index_k,w_.plain(p+"indexer.k_proj.weight",GgufType::BF16,iw,hidden));
+    ZERO_ASSIGN(index_qn,w_.plain(p+"indexer.q_norm.weight",GgufType::F32,1,iw));
+    ZERO_ASSIGN(index_kn,w_.plain(p+"indexer.k_norm.weight",GgufType::F32,1,iw));
+    ZERO_ASSIGN(raw,w_.cache(p+"index_keys"));
+    ZERO_ASSIGN(pooled,w_.cache(p+"index_pooled"));
     ZERO_CHECK(q8("attn_qg",buffer("mixed"),*wq.words,*wq.scales,buffer("qg"),hidden,2*d*heads,false));
     ZERO_CHECK(q8("attn_k",buffer("mixed"),*wk.words,*wk.scales,buffer("k"),hidden,d*kv,false));
-    ZERO_CHECK(q8("attn_v",buffer("mixed"),*wv.words,*wv.scales,buffer("v"),hidden,d*kv));
+    ZERO_CHECK(q8("attn_v",buffer("mixed"),*wv.words,*wv.scales,buffer("v"),hidden,d*kv,false));
+    for (uint32_t t=0;t<m;++t)
+      ZERO_CHECK(add("ple_bf16",{iw/32,1,1},{row("mixed",t,hidden),*index_k,row("index_k",t,iw),u(hidden),u(iw)},false));
+    batch.set_gate(&*sparse_gate_);
+    for (uint32_t t=0;t<m;++t)
+      ZERO_CHECK(add("ple_bf16",{iq/32,1,1},{row("mixed",t,hidden),*index_q,row("index_q",t,iq),u(hidden),u(iq)},
+          t+1==m));
+    batch.set_gate(nullptr);
     ZERO_CHECK(add("attn_prep",{heads+kv,m,1},{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,*values,
-        run,u(heads),u(kv),u(d),u(c_.rope_dims)}));
-    // Each token attends to the cache up to its own position; grid z is the token, whose step entry follows the run's.
+        run,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
+    ZERO_CHECK(add("qsa_keys",{m,1,1},{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,run,
+        u(c_.rope_dims),u(blocks)}));
+    // Each token attends to the cache up to its own position, or to the cells it selected; grid z is the token,
+    // whose step entry follows the run's.
+    const uint32_t cells=qwen4_qsa_row(blocks);
+    batch.set_gate(&*sparse_gate_);
+    ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,m},{buffer("index_q"),*pooled,buffer("scores"),
+        ZeArg(step_,16),u(blocks),u(stride_)}));
+    ZERO_CHECK(add("qsa_select",{m,1,1},{buffer("scores"),buffer("cells"),ZeArg(step_,16),u(blocks),u(stride_),
+        u(cells)}));
+    ZERO_CHECK(add("attn_qsa",{kv,segments,m},{buffer("q"),buffer("partials"),*keys,*values,buffer("cells"),u(cells),
+        u(kv)}));
+    batch.set_gate(&*dense_gate_);
     ZERO_CHECK(add("attn_g8",{kv,segments,m},{buffer("q"),buffer("partials"),*keys,*values,ZeArg(step_,16),u(kv)}));
+    batch.set_gate(nullptr);
     ZERO_CHECK(add("attn_merge",{heads,m,1},{buffer("partials"),buffer("qg"),buffer("attended"),run,u(heads),u(d),
         u(segments)}));
     return q8("attn_out",buffer("attended"),*wo.words,*wo.scales,buffer("block"),d*heads,hidden);

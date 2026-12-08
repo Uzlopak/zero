@@ -14,6 +14,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace zero {
@@ -23,7 +24,7 @@ class Qwen4ZePrefill {
   static constexpr std::array<uint32_t,7> widths{512,256,128,64,32,16,8};
   const uint32_t width;  // tokens per chunk, a multiple of 8
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
-      Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t width,
+      Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr);  // wider: lends its activation buffers
   // Engram rows of the chunk's token t, to be filled by the host before run().
   std::span<uint8_t> rows(uint32_t t);
@@ -44,6 +45,8 @@ class Qwen4ZePrefill {
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   std::deque<ZeBatch> batches_;
+  std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
+  uint32_t stride_=1;                              // the most QSA blocks the caches hold
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
   // (the last entry is unused).
   ZeBuffer ids_, step_, rows_;

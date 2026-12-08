@@ -8,6 +8,7 @@ struct Qwen4Ze::Shared {
   const ZeBuffer *residual, *block, *normed, *low, *gate, *mixed, *norms;         // hyper-connections
   const ZeBuffer *projected, *rates, *conv, *delta, *gated;                       // delta net
   const ZeBuffer *qg, *k, *v, *q, *partials, *attended;                           // attention
+  const ZeBuffer *index_q, *index_k, *scores, *cells;                             // its indexer (QSA)
   const ZeBuffer *output=nullptr;                                                // output matrix
   const ZeBuffer *logits, *routes, *gate_sum, *e_act, *outputs;   // experts
   const ZeBuffer *s_gate, *s_up, *s_act, *shared;

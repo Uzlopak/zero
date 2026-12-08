@@ -45,14 +45,14 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   const auto decide=[&](ZeBatch& batch, uint32_t draft, const ZeBuffer& state, const ZeGate* next) {
     return draft_gate_->record(batch,draft,screened,*s.draft_logits,state,next);
   };
-  // A block records about 50 dispatches, the rule two more.
-  ZERO_ASSIGN(batch,ZeBatch::create(ze,64));
+  // A block records about 56 dispatches, the rule two more.
+  ZERO_ASSIGN(batch,ZeBatch::create(ze,80));
   draft_.emplace(std::move(batch));
   const DraftIo io{&draft_ids_,&draft_step_,&draft_state_};
   ZERO_CHECK(record_draft(*draft_,true,false,io));
   ZERO_CHECK(decide(*draft_,0,draft_state_,nullptr));
   ZERO_CHECK(draft_->prepare());
-  ZERO_ASSIGN(block,ZeBatch::create(ze,64));
+  ZERO_ASSIGN(block,ZeBatch::create(ze,80));
   draft_block_.emplace(std::move(block));
   ZERO_CHECK(record_draft(*draft_block_,false,false,io));
   ZERO_CHECK(draft_block_->prepare());
@@ -64,7 +64,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
     ZERO_CHECK(host(chain_states_.emplace_back(),64));
   }
   for (uint32_t count=2;count<=options_.drafts;++count) {
-    ZERO_ASSIGN(chain,ZeBatch::create(ze,64*count));
+    ZERO_ASSIGN(chain,ZeBatch::create(ze,80*count));
     // The gates of drafts 1 .. count - 1, each opened or cleared by the decision after the draft before it.
     const size_t first=chain_gates_.size();
     for (uint32_t i=1;i<count;++i) {
@@ -85,7 +85,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   }
   // A verify trunk per width: the selected token and its drafts, fewer near the end of the context.
   for (uint32_t width=2;width<=options_.drafts+1;++width) {
-    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),width));
+    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),positions_,width));
     verify_.push_back(std::move(verify));
   }
   return {};
@@ -134,9 +134,11 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
     // The block's own cache, one entry per draft position; reset leaves it, as the trunk's.
     ZERO_ASSIGN(keys,w.state(p+"keys",size_t(positions_)*c_.kv_heads*d*4));
     ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*d*4));
+    // Its indexer runs the sparse path every draft: a chained draft is behind the chain's GPU gate already.
+    ZERO_ASSIGN(qsa,indexer(p,false));
     return attn_->record(batch,{hidden,c_.heads,c_.kv_heads,c_.rope_dims},*s.mixed,*s.block,
         {{*q,*q,true},{*k,*k,true},{*v,*v,true},{*out,*out,true},*qn,*kn},{*keys,*values},
-        {*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},*io.step);
+        {*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},qsa,*io.step);
   };
   const auto experts=[&]()->Status {
     const size_t rows=size_t(c_.experts)*c_.expert_width;

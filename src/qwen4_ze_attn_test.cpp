@@ -90,11 +90,23 @@ int main(int argc, char** argv) {
   const auto qg=zeros(2*d*s.heads), k=zeros(d*s.kv_heads), v=zeros(d*s.kv_heads), q=zeros(d*s.heads),
       partials=zeros(size_t(s.heads)*qwen4_attn_segments*(d+2)), out=zeros(d*s.heads);
   const auto x_b=zeros(s.hidden), y_b=zeros(s.hidden);
+  // The indexer never selects below position 2051: the trunk (Q8_0) takes attn_g8 behind its gate, the MTP block
+  // (Q5_K, ungated) attn_qsa over every position.
+  constexpr uint32_t blocks=512, iw=qwen4_qsa_width;
+  const auto index_q=upload(*context,std::vector<uint16_t>(size_t(qwen4_qsa_heads)*iw*s.hidden)),
+      index_k=upload(*context,std::vector<uint16_t>(size_t(iw)*s.hidden)),
+      index_norm=upload(*context,std::vector<float>(iw,1.f)), raw=zeros(size_t(positions)*iw),
+      pooled=zeros(size_t(positions)/4*iw), iq=zeros(qwen4_qsa_heads*iw), ik=zeros(iw), scores=zeros(positions/4),
+      cells=zeros(qwen4_qsa_row(blocks));
+  auto dense_gate=test_value(ZeGate::create(*context)),
+       sparse_gate=test_value(ZeGate::create(*context,false,qwen4_qsa_gate_slots));
   const auto step=upload(*context,std::vector<uint32_t>{0,1,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)});
-  auto batch=test_value(ZeBatch::create(*context,8));
+  auto batch=test_value(ZeBatch::create(*context,16));
   test_ok(attention.record(batch,s,x_b,y_b,{{qw,qs,q5k},{kw,ks,q5k},{vw,vs,q5k},{ow,os,q5k},qn,kn},{keys,values},
-      {qg,k,v,q,partials,out},step));
+      {qg,k,v,q,partials,out},{index_q,index_k,index_norm,index_norm,raw,pooled,iq,ik,scores,cells,blocks,positions/4,
+       q5k?nullptr:&dense_gate,q5k?nullptr:&sparse_gate},step));
   test_ok(batch.prepare());
+  qwen4_qsa_open(dense_gate,sparse_gate,0,blocks);
 
   std::vector<float> key_cache, value_cache;
   const auto token=[&](uint32_t position, bool check) {

@@ -8,13 +8,13 @@
 
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context, const std::string& directory,
-    Qwen4ZeWeights& weights, const Qwen4Config& config, size_t row_bytes, uint32_t width) {
+    Qwen4ZeWeights& weights, const Qwen4Config& config, size_t row_bytes, uint32_t positions, uint32_t width) {
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
   for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m","hc_up_q6k_m","hc_mix","hc_combine","dense_q5k_m",
        "dense_proj_q8_m","dense_q6k_m","conv","gdn","gdn_out_sigmoid","conv_commit","gdn_accept","attn_prep","attn_g8",
        "attn_merge","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum","ple_decode","ple_bf16",
-       "ple_gate","ple_conv_m","ple_accept","greedy","sample"}) {
+       "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     v->kernels_.emplace(name,std::move(kernel));
   }
@@ -33,6 +33,11 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   ZERO_CHECK(host(v->sampled_,width*16));
   ZERO_ASSIGN(gate,ZeGate::create(context));
   v->sample_gate_.emplace(std::move(gate));
+  ZERO_ASSIGN(dense,ZeGate::create(context));
+  v->dense_gate_.emplace(std::move(dense));
+  ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots));
+  v->sparse_gate_.emplace(std::move(sparse));
+  v->stride_=std::max(1u,positions/config.pool);
 
   const size_t m=width, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
   const size_t acts=m*config.experts_used*config.expert_width;
@@ -41,6 +46,8 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"gate",m*wide},{"mixed",m*hidden},{"norms",m*config.hc_count},{"z",m*config.inner},{"beta",m*config.value_heads},
       {"delta",m*config.inner},{"gated",m*config.inner},{"qg",m*2*d*config.heads},{"k",m*d*config.kv_heads},
       {"v",m*d*config.kv_heads},{"q",m*d*config.heads},{"partials",m*config.heads*qwen4_attn_segments*(d+2)},
+      {"index_q",m*qwen4_qsa_heads*qwen4_qsa_width},{"index_k",m*qwen4_qsa_width},{"scores",m*v->stride_},
+      {"cells",m*qwen4_qsa_row(config.indexer_top_k/config.pool)},
       {"attended",m*d*config.heads},{"logits",m*config.experts},{"routes",m*2*config.experts_used},
       {"gate_sum",m*16},{"e_act",acts},{"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},
       {"s_up",m*config.shared_width},{"s_act",m*config.shared_width},{"shared",m*hidden},{"embedding",m*hidden},
@@ -49,9 +56,9 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"sample_partials",m*((config.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK)*INKLING_SAMPLE_BINS}};
   for (const auto& [name,count]:sizes) ZERO_CHECK(v->scratch(name,count));
 
-  // A layer records at most 40 + 4 * width dispatches, the embeddings and the head under 64, the sampler 16 per
+  // A layer records at most 48 + 6 * width dispatches, the embeddings and the head under 64, the sampler 16 per
   // row; the commit two per delta-net layer and one more.
-  ZERO_ASSIGN(trunk,ZeBatch::create(context,(44+4*width)*config.layers+64+16*width));
+  ZERO_ASSIGN(trunk,ZeBatch::create(context,(48+6*width)*config.layers+64+16*width));
   v->trunk_.emplace(std::move(trunk));
   ZERO_ASSIGN(commit,ZeBatch::create(context,2*config.layers+8));
   v->commit_.emplace(std::move(commit));
@@ -114,6 +121,7 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   std::memcpy(ids_.mapped(),tokens.data(),width*4);
   uint32_t* step=step_.data<uint32_t>();
   for (uint32_t t=0;t<=width;++t) step[t*4]=position+(t?t-1:0);
+  qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool);
   commit_step_.data<uint32_t>()[0]=position;
   // As decode: the GPU is released and waited for even when the read fails.
   ZERO_CHECK(trunk_->start(profile!=nullptr));

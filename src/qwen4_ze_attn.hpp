@@ -1,14 +1,34 @@
 #pragma once
 // Qwen4 attention layer on Level Zero for one token with an FP32 KV cache.
 // Head width 256 and 8 query heads per KV head; norm, rotary and merge are the
-// Qwen3.5 kernels.
+// Qwen3.5 kernels. Sparse attention (QSA, qwen4_qsa.hpp) chooses the positions.
 #include "qwen4_ze_kernel.hpp"
 #include "ze_batch.hpp"
+
+#include <algorithm>
+#include <vector>
 
 namespace zero {
 struct Qwen4ZeAttnShape { uint32_t hidden, heads, kv_heads, rope_dims; };
 // Runs of 64-key chunks the keys are split into.
 inline constexpr uint32_t qwen4_attn_segments=32;
+// The QSA indexer's geometry: four heads of 128, blocks of four positions.
+inline constexpr uint32_t qwen4_qsa_heads=4, qwen4_qsa_width=128, qwen4_qsa_pool=4;
+// Dwords of a token's QSA cell row (qsa_select): the count, then up to `blocks` blocks and the tail.
+inline constexpr uint32_t qwen4_qsa_row(uint32_t blocks) { return 1+(blocks+1)*qwen4_qsa_pool-1; }
+// Groups of qsa_score for `stride` blocks: about eight blocks per subgroup of 8.
+inline constexpr uint32_t qwen4_qsa_groups(uint32_t stride) { return stride<128?1:std::min(64u,stride/128); }
+// Whether the token at `position` selects: more complete blocks are visible than `blocks` are kept (qwen4_qsa_selects).
+inline constexpr bool qwen4_qsa_selects_at(uint32_t position, uint32_t blocks) { return (position+1)/qwen4_qsa_pool>blocks; }
+// Opens the attention path of a run whose last token is at `last`: attn_g8 (dense) until that token selects, then
+// the QSA path (sparse), which covers the run's tokens before it too. Between submissions.
+inline void qwen4_qsa_open(const ZeGate& dense, const ZeGate& sparse, uint32_t last, uint32_t blocks) {
+  const bool selects=qwen4_qsa_selects_at(last,blocks);
+  (selects?sparse:dense).open();
+  (selects?dense:sparse).close();
+}
+// Slots of a sparse gate: a layer's gated QSA dispatches are under 8 per token.
+inline constexpr uint32_t qwen4_qsa_gate_slots=128;
 class Qwen4ZeAttn {
  public:
   [[nodiscard]] static Result<Qwen4ZeAttn> create(ZeContext&, const std::string& kernel_directory);
@@ -19,12 +39,24 @@ class Qwen4ZeAttn {
   // qg: 512 heads; k, v: 256 kv_heads; q, out: 256 heads;
   // partials: heads * qwen4_attn_segments * 258.
   struct Scratch { const ZeBuffer &qg, &k, &v, &q, &partials, &out; };
+  // The indexer: BF16 projections q_proj [512][hidden] and k_proj [128][hidden], its norms; its caches, raw keys
+  // [positions][128] and pooled keys [positions / 4][128]; scratch: query 512, key 128, scores `stride` (the
+  // most blocks), cells qwen4_qsa_row(blocks) dwords. `blocks` are kept. With gates, `dense` covers attn_g8 and
+  // `sparse` the indexer query, scores, selection and attn_qsa, and the host opens one per run: sparse once the
+  // token selects. Without (in the MTP block, whose drafts a GPU gate already covers) the sparse path always
+  // runs; until the token selects its cells are every position, and attn_qsa then equals attn_g8.
+  struct Qsa {
+    const ZeBuffer &q_proj, &k_proj, &q_norm, &k_norm, &keys, &pooled, &q, &k, &scores, &cells;
+    uint32_t blocks, stride;
+    ZeGate *dense=nullptr, *sparse=nullptr;
+  };
   // `step` is {position, 1, epsilon, rope_base}. y receives `hidden` values.
   [[nodiscard]] Status record(ZeBatch&, const Qwen4ZeAttnShape&, const ZeBuffer& x, const ZeBuffer& y,
-                              const Weights&, const Cache&, const Scratch&, const ZeBuffer& step) const;
+                              const Weights&, const Cache&, const Scratch&, const Qsa&, const ZeBuffer& step) const;
  private:
-  Qwen4ZeAttn(Qwen4ZeKernel d, Qwen4ZeKernel p, Qwen4ZeKernel a, Qwen4ZeKernel m, Qwen4ZeKernel q5)
-      : dense_(std::move(d)), prep_(std::move(p)), attend_(std::move(a)), merge_(std::move(m)), q5k_(std::move(q5)) {}
-  Qwen4ZeKernel dense_, prep_, attend_, merge_, q5k_;
+  enum Kernel : uint8_t { dense, prep, attend, merge, q5k, bf16, keys, score, select, sparse, count };
+  explicit Qwen4ZeAttn(std::vector<Qwen4ZeKernel> kernels) : k_(std::move(kernels)) {}
+  const ZeKernel& kernel(Kernel k) const { return k_[k].kernel; }
+  std::vector<Qwen4ZeKernel> k_;  // by Kernel
 };
 }
