@@ -23,9 +23,7 @@
 namespace zero {
 class Qwen4ZeVerify {
  public:
-  // The m-token kernels take four tokens; those that take two (dense_q5k_m, hc_down_q8_m, hc_up_q6k_m,
-  // moe_iq4xs_m) run once per pair.
-  static constexpr uint32_t max_width=4;
+  static constexpr uint32_t max_width=4;  // the m-token kernels' limit
   const uint32_t width;
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t width);

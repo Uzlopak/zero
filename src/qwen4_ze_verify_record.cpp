@@ -19,13 +19,6 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     return batch.add(kernel,kernels_.at(kernel).kernel,grid,{128,1,1},args,wait);
   };
   const ZeArg run(step_,0);
-  // The kernels that take at most two tokens (dense_q5k_m, hc_down_q8_m, hc_up_q6k_m, moe_iq4xs_m) run once per
-  // pair: `pair(first, count)` records tokens first .. first + count - 1, every per-token buffer offset by `first`
-  // rows. Each dispatch computes its tokens exactly as the one-token kernel does.
-  const auto pairs=[&](auto&& pair)->Status {
-    for (uint32_t first=0;first<m;first+=2) ZERO_CHECK(pair(first,std::min(2u,m-first),first+2>=m));
-    return {};
-  };
   // y[m][n] = W x[m][k] for Q8_0 (dense_proj_q8_m), sixteen rows per group.
   const auto q8=[&](const char* name, const ZeArg& x, const ZeArg& words, const ZeArg& scales, const ZeArg& y,
                     uint32_t k, uint32_t n, bool wait=true) {
@@ -70,14 +63,10 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
-    ZERO_CHECK(pairs([&](uint32_t t, uint32_t count, bool last) {
-      return add("hc_down_q8_m",{(lows+1)/2,1,1},{row("residual",t,wide),*norm,*down.words,*down.scales,row("low",t,lows),
-          row("norms",t,streams),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(count)},last);
-    }));
-    ZERO_CHECK(pairs([&](uint32_t t, uint32_t count, bool last) {
-      return add("hc_up_q6k_m",{hidden/32,1,1},{row("low",t,lows),*up,row("residual",t,wide),*norm,row("norms",t,streams),
-          row("mixed",t,hidden),u(hidden),u(lows),u(count)},last);
-    }));
+    ZERO_CHECK(add("hc_down_q8_m",{(lows+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
+        buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
+    ZERO_CHECK(add("hc_up_q6k_m",{hidden/32,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
+        buffer("mixed"),u(hidden),u(lows),u(m)}));
     ZERO_CHECK(block());
     return add("hc_combine",{m*wide/128,1,1},{buffer("residual"),buffer("block"),ZeArg(buffer("low"),size_t(rank)*4),
         u(hidden),u(streams),u(lows)});
@@ -105,10 +94,8 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(q8("gdn_beta",buffer("mixed"),*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
     ZERO_CHECK(q8("gdn_alpha",buffer("mixed"),ZeArg(*rates.words,size_t(vh)*hidden),
         ZeArg(*rates.scales,size_t(vh)*hidden/16),*alpha,hidden,vh,false));
-    ZERO_CHECK(pairs([&](uint32_t t, uint32_t count, bool last) {
-      return add("dense_q5k_m",{(channels+inner+15)/16,1,1},{row("mixed",t,hidden),*qkv,ZeArg(*input,size_t(t)*channels*4),
-          row("z",t,inner),u(hidden),u(channels+inner),u(channels),u(count)},last);
-    }));
+    ZERO_CHECK(add("dense_q5k_m",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
+        u(channels+inner),u(channels),u(m)}));
     // flags 2: the history and the memory are read, not written; gdn records the deltas.
     ZERO_CHECK(add("conv",{heads,1,1},{*input,*conv,*mixed,*history,run,u(heads),u(2*kh),u(2)}));
     ZERO_CHECK(add("gdn",{state/16,vh,1},{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,buffer("beta"),*deltas,run,
@@ -167,14 +154,12 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     // swiglu takes four values per work-item.
     if (shared%4) return failure("Qwen4: the shared expert width must be a multiple of 4");
     ZERO_CHECK(add("swiglu",{(m*shared/4+127)/128,1,1},{buffer("s_gate"),buffer("s_up"),buffer("s_act"),run,u(shared)}));
-    // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), an expert both tokens route to
-    // read once for both (consecutive tokens share about 3.5 of 8), then each token's down projections
+    // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), an expert several tokens route to
+    // read once for all of them (consecutive tokens share about 3.5 of 8), then each token's down projections
     // (moe_q4k; a merged version gained nothing: its shared groups are bound by their doubled arithmetic).
     // Each token's results equal one-token decoding's.
-    ZERO_CHECK(pairs([&](uint32_t t, uint32_t count, bool) {
-      return add("moe_iq4xs_m",{(width_+127)/128,count*used,1},{row("mixed",t,hidden),*gate,*up,row("routes",t,2*used),
-          row("e_act",t,size_t(used)*width_),u(hidden),u(width_),u(used),u(count)},false);
-    }));
+    ZERO_CHECK(add("moe_iq4xs_m",{(width_+127)/128,m*used,1},{buffer("mixed"),*gate,*up,buffer("routes"),buffer("e_act"),
+        u(hidden),u(width_),u(used),u(m)},false));
     ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
     for (uint32_t t=0;t<m;++t)
       ZERO_CHECK(add("moe_q4k",{(hidden+127)/128,used,1},{row("e_act",t,size_t(used)*width_),*down,
@@ -203,10 +188,8 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
   // The head mixer as one-token decoding runs it (no inject rows, a Q8_0 up matrix and a separate mix).
   ZERO_CHECK(add("hc_norm",{streams*m,1,1},{buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),
       u(streams)},false));
-  for (uint32_t t=0;t<m;t+=2)
-    ZERO_CHECK(add("hc_down_q8_m",{(rank+1)/2,1,1},{ZeArg(buffer("residual"),size_t(t)*wide*4),*norm,*down.words,
-        *down.scales,ZeArg(buffer("low"),size_t(t)*rank*4),ZeArg(buffer("norms"),size_t(t)*streams*4),u(hidden),u(rank),
-        u(rank),f(1.f/float(streams)),f(c_.epsilon),u(std::min(2u,m-t))},t+2>=m));
+  ZERO_CHECK(add("hc_down_q8_m",{(rank+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
+      buffer("norms"),u(hidden),u(rank),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
   ZERO_CHECK(batch.add("hc_up",kernels_.at("dense_proj_q8_m").kernel,{(wide+15)/16,1,1},{128,1,1},
       {buffer("low"),*up.words,*up.scales,buffer("gate"),u(rank),u(wide),u(m)}));
   ZERO_CHECK(add("hc_mix",{m*hidden/128,1,1},{buffer("normed"),buffer("gate"),buffer("mixed"),u(hidden),u(streams)}));

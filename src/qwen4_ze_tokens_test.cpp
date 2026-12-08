@@ -49,7 +49,6 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
     const bool q5k=type==GgufType::Q5_K;
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (const uint32_t m:{1u,2u,3u,4u}) {
-      if (q5k && m>2) break;
       same(context,name+" k="+std::to_string(k),k,n,m,rng,
           [&](ZeBatch& b, const ZeArg& x, const ZeArg& y) { test_ok(qwen4_ze_dense(b,one.kernel,x,weights,y,k,n)); },
           [&](ZeBatch& b, const ZeBuffer& x, const ZeBuffer& y) {
@@ -102,7 +101,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
   const auto raw=qwen4_test_blocks(rng,wide,210,{208},0.002f);
   auto q6=test_value(ZeBuffer::create(context,size_t(wide)*212));
   test_ok(qwen4_ze_pack(GgufType::Q6_K,raw,{q6.data<uint8_t>(),q6.size()}));
-  for (const uint32_t m:{1u,2u}) {
+  for (const uint32_t m:{1u,2u,3u,4u}) {
     const auto residual=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*wide,2.f));
     const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
     auto low=make(size_t(m)*n), low_m=make(size_t(m)*n), norms=make(m*streams), norms_m=make(m*streams);
@@ -291,12 +290,17 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
   };
   const auto gate=interleaved(), up=interleaved();
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  // Token 1 shares experts 3 and 1 with token 0, in other slots; the route weights follow the ids.
-  for (const auto& second:{std::array<uint32_t,used>{3,5,1,4},std::array<uint32_t,used>{4,5,2,0}})
-    for (const uint32_t m:{1u,2u}) {
+  // Tokens 1 to 3 share experts with the tokens before them in other slots (in the first set token 3 shares
+  // with all three, token 2 with 0 and 1), or few; the route weights follow the ids.
+  using Ids=std::array<uint32_t,used>;
+  for (const auto& later:{std::array<Ids,3>{Ids{3,5,1,4},Ids{5,0,4,2},Ids{2,3,5,1}},
+                          std::array<Ids,3>{Ids{4,5,2,0},Ids{1,3,5,4},Ids{0,1,2,3}}})
+    for (const uint32_t m:{1u,2u,3u,4u}) {
       std::vector<uint32_t> routes{0,1,2,3,0,0,0,0};
-      routes.insert(routes.end(),second.begin(),second.end());
-      routes.insert(routes.end(),used,0u);
+      for (const Ids& ids:later) {
+        routes.insert(routes.end(),ids.begin(),ids.end());
+        routes.insert(routes.end(),used,0u);
+      }
       const auto routes_b=qwen4_test_upload(context,routes);
       const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*hidden,1.f));
       const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
@@ -309,7 +313,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
           {x,gate,up,routes_b,act_m,u(hidden),u(width),u(used),u(m)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
-      const std::string at=" m="+std::to_string(m)+" second "+std::to_string(second[0]);
+      const std::string at=" m="+std::to_string(m)+" set "+std::to_string(later[0][0]);
       identical("moe_iq4xs_m"+at,act,act_m,size_t(m)*used*width);
     }
 }

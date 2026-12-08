@@ -11,12 +11,12 @@ kernels:
       grf_count:       128
       has_4gb_buffers: true
       has_no_stateless_write: true
-      indirect_stateless_count: 16
+      indirect_stateless_count: 40
       inline_data_payload_size: 32
       offset_to_skip_per_thread_data_load: 192
       required_work_group_size: [ 128, 1, 1 ]
       simd_size:       8
-      slm_size:        1536
+      slm_size:        3072
       subgroup_independent_forward_progress: true
       eu_thread_count: 8
     payload_arguments:

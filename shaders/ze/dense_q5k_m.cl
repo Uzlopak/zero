@@ -1,41 +1,36 @@
-// dense_q5k over m <= 2 tokens (the verify trunk): each block is decoded once and multiplied into both
-// tokens' sums with dense_q5k's own expressions in its order, so each token's result is bit-identical to a
-// dense_q5k run on it alone. x: m rows of k. Rows below `split` go to y (m rows of split), the rest to z
-// (m rows of n - split): the delta net's projection and its gate from one pass over the matrix.
+// dense_q5k over m <= 4 tokens (the verify trunk): each block is decoded once into registers and multiplied
+// into every token's sum with dense_q5k's own expressions in its order, so each token's result is
+// bit-identical to a dense_q5k run on it alone. x: m rows of k. Rows below `split` go to y (m rows of split),
+// the rest to z (m rows of n - split): the delta net's projection and its gate from one pass over the matrix.
 // Layout, lanes and grid as dense_q5k: Q5_K is Q4_K with 32 bytes of fifth bits before the nibbles (bit s
 // of byte i is value i of sub-block s); bytes 32g..32g+31 hold sub-block 2g in low nibbles and 2g+1 in high
 // nibbles. A 176-byte block: d and dmin (half), 12 bytes of packed 6-bit scales and minimums, the fifth bits
 // at 16, the nibbles at 48. One subgroup of 8 (the native width) per output row, sixteen rows per group of
 // 128; lane l block-reads nibble words l + 8p and fifth-bit word l, so it holds values 4l..4l+3 of every
-// sub-block and each sub-block's scale and minimum is uniform across the subgroup.
+// sub-block and each sub-block's scale and minimum is uniform across the subgroup. Token 0's activations
+// are loaded before the block is decoded; each later token's just before its sums (m is uniform).
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
-#define TOKENS 2
+#define TOKENS 4
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void dense_q5k_m(global const float* x, global const uchar* weights, global float* y, global float* z, uint k,
                         uint n, uint split, uint m) {
   const uint row = get_group_id(0) * 16 + get_sub_group_id(), lane = get_sub_group_local_id();
   if (row >= n) return;
   const uint blocks = k / 256;
-  // A single token reads its own row twice: the second sum is computed and dropped.
-  global const float* second = x + (size_t)(m > 1) * k;
   global const uchar* block = weights + (size_t)row * blocks * 176;
-  float sum[TOKENS] = {0.0f, 0.0f};
+  float sum[TOKENS] = {0.0f, 0.0f, 0.0f, 0.0f};
   #pragma nounroll
   for (uint b = 0; b < blocks; ++b, block += 176) {
-    // Both tokens' activations 4 * lane .. 4 * lane + 3 of the block's eight sub-blocks, loaded first so the
-    // loads overlap the decoding.
-    float4 xs[TOKENS][8];
+    float4 xs[8];
     #pragma unroll
-    for (uint j = 0; j < 8; ++j) {
-      xs[0][j] = vload4(0, x + b * 256 + j * 32 + 4 * lane);
-      xs[1][j] = vload4(0, second + b * 256 + j * 32 + 4 * lane);
-    }
+    for (uint j = 0; j < 8; ++j) xs[j] = vload4(0, x + b * 256 + j * 32 + 4 * lane);
     const half2 dm = as_half2(*(global const uint*)block);
     const float d = convert_float(dm.x), dmin = convert_float(dm.y);
     const uint3 packed = vload3(0, (global const uint*)(block + 4));
     const uint4 words = intel_sub_group_block_read4((global const uint*)(block + 48));
     const uint fifth = intel_sub_group_block_read((global const uint*)(block + 16));
     const uint4 f = (uint4)(fifth, fifth >> 8, fifth >> 16, fifth >> 24);
+    float4 values[8];
     #pragma unroll
     for (uint p = 0; p < 4; ++p) {
       const uint bits = words[p];
@@ -54,17 +49,25 @@ kernel void dense_q5k_m(global const float* x, global const uchar* weights, glob
         }
         uint4 q = (odd ? bytes >> 4 : bytes) & 15u;
         q |= ((f >> j) & 1u) << 4;
-        const float4 values = convert_float4(q) * (d * (float)scale) - dmin * (float)minimum;
-        #pragma unroll
-        for (uint t = 0; t < TOKENS; ++t) sum[t] += dot(values, xs[t][j]);
+        values[j] = convert_float4(q) * (d * (float)scale) - dmin * (float)minimum;
+        sum[0] += dot(values[j], xs[j]);
       }
+    }
+    #pragma unroll
+    for (uint t = 1; t < TOKENS; ++t) {
+      if (t >= m) break;
+      #pragma unroll
+      for (uint j = 0; j < 8; ++j) xs[j] = vload4(0, x + (size_t)t * k + b * 256 + j * 32 + 4 * lane);
+      #pragma unroll
+      for (uint j = 0; j < 8; ++j) sum[t] += dot(values[j], xs[j]);
     }
   }
   global float* out = row < split ? y + row : z + (row - split);
   const uint stride = row < split ? split : n - split;
   #pragma unroll
   for (uint t = 0; t < TOKENS; ++t) {
+    if (t >= m) break;
     const float total = sub_group_reduce_add(sum[t]);
-    if (lane == 0 && t < m) out[(size_t)t * stride] = total;
+    if (lane == 0) out[(size_t)t * stride] = total;
   }
 }

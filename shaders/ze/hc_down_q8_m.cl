@@ -1,4 +1,4 @@
-// hc_down_q8 over m <= 2 tokens (the verify trunk): each row's int8 words and scales are loaded once per chunk
+// hc_down_q8 over m <= 4 tokens (the verify trunk): each row's int8 words and scales are loaded once per chunk
 // and multiplied into every token's sums with hc_down_q8's own expressions in its order, so each token's
 // results are bit-identical to hc_down_q8 run on it alone. x: m residuals of [STREAMS][width]; y: m rows of
 // n; norms: m rows of STREAMS. As hc_down_q8: the per-stream RMS norm is folded in (y[row] = sum over s of
@@ -10,7 +10,7 @@
 #define R 2
 #define PARTS 16
 #define STREAMS 4
-#define TOKENS 2
+#define TOKENS 4
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void hc_down_q8_m(global const float* restrict x, global const float* restrict w, global const uint* restrict words,
                          global const half* restrict scales, global float* restrict y, global float* restrict norms,
@@ -18,59 +18,116 @@ kernel void hc_down_q8_m(global const float* restrict x, global const float* res
   local float partial[TOKENS][R][STREAMS][PARTS], squares[TOKENS][STREAMS][PARTS];
   const uint lane = get_sub_group_local_id(), part = get_sub_group_id(), first = get_group_id(0) * R;
   const uint k = STREAMS * width;
-  // A single token reads its own residual twice: the second sums are computed and dropped.
-  global const float* second = x + (size_t)(m > 1) * k;
-  float sum[TOKENS][R][STREAMS], square[TOKENS][STREAMS];
-  #pragma unroll
-  for (uint t = 0; t < TOKENS; ++t)
+  // One or two tokens: every stream's sums stay in registers and meet at the end (hc_down_q8_m's two-token
+  // form). Three or four: too many sums for that, so each stream's go to SLM as soon as they are final.
+  if (m <= 2) {
+    // A single token reads its own residual twice: the second sums are computed and dropped.
+    global const float* second = x + (size_t)(m > 1) * k;
+    float sum[2][R][STREAMS], square[2][STREAMS];
+    #pragma unroll
+    for (uint t = 0; t < 2; ++t)
+      #pragma unroll
+      for (uint s = 0; s < STREAMS; ++s) {
+        square[t][s] = 0.0f;
+        #pragma unroll
+        for (uint r = 0; r < R; ++r) sum[t][r][s] = 0.0f;
+      }
     #pragma unroll
     for (uint s = 0; s < STREAMS; ++s) {
-      square[t][s] = 0.0f;
-      #pragma unroll
-      for (uint r = 0; r < R; ++r) sum[t][r][s] = 0.0f;
-    }
-  #pragma unroll
-  for (uint s = 0; s < STREAMS; ++s) {
-    #pragma nounroll
-    for (uint c = part; c < width / 128; c += PARTS) {
-      const uint at = s * width + c * 128 + lane * 16;
-      uint4 q[R];
-      float d[R];
-      #pragma unroll
-      for (uint r = 0; r < R; ++r) {
-        const uint row = min(first + r, n - 1);
-        q[r] = vload4(0, words + (size_t)row * (k / 4) + at / 4);
-        d[r] = vload_half((size_t)row * (k / 32) + at / 32, scales);
-      }
-      const float16 norm = vload16(0, w + at);
-      // Both tokens' values, loaded before either is used.
-      const float16 values[TOKENS] = {vload16(0, x + at), vload16(0, second + at)};
-      #pragma unroll
-      for (uint t = 0; t < TOKENS; ++t) {
-        const float16 v = values[t], a = v * norm;
-        square[t][s] += dot(v.s0123, v.s0123) + dot(v.s4567, v.s4567) + dot(v.s89ab, v.s89ab) + dot(v.scdef, v.scdef);
+      #pragma nounroll
+      for (uint c = part; c < width / 128; c += PARTS) {
+        const uint at = s * width + c * 128 + lane * 16;
+        uint4 q[R];
+        float d[R];
         #pragma unroll
         for (uint r = 0; r < R; ++r) {
-          float p = dot(convert_float4(as_char4(q[r].x)), a.s0123);
-          p += dot(convert_float4(as_char4(q[r].y)), a.s4567);
-          p += dot(convert_float4(as_char4(q[r].z)), a.s89ab);
-          p += dot(convert_float4(as_char4(q[r].w)), a.scdef);
-          sum[t][r][s] = fma(p, d[r], sum[t][r][s]);
+          const uint row = min(first + r, n - 1);
+          q[r] = vload4(0, words + (size_t)row * (k / 4) + at / 4);
+          d[r] = vload_half((size_t)row * (k / 32) + at / 32, scales);
+        }
+        const float16 norm = vload16(0, w + at);
+        // Both tokens' values, loaded before either is used.
+        const float16 values[2] = {vload16(0, x + at), vload16(0, second + at)};
+        #pragma unroll
+        for (uint t = 0; t < 2; ++t) {
+          const float16 v = values[t], a = v * norm;
+          square[t][s] += dot(v.s0123, v.s0123) + dot(v.s4567, v.s4567) + dot(v.s89ab, v.s89ab) + dot(v.scdef, v.scdef);
+          #pragma unroll
+          for (uint r = 0; r < R; ++r) {
+            float p = dot(convert_float4(as_char4(q[r].x)), a.s0123);
+            p += dot(convert_float4(as_char4(q[r].y)), a.s4567);
+            p += dot(convert_float4(as_char4(q[r].z)), a.s89ab);
+            p += dot(convert_float4(as_char4(q[r].w)), a.scdef);
+            sum[t][r][s] = fma(p, d[r], sum[t][r][s]);
+          }
         }
       }
     }
-  }
-  #pragma unroll
-  for (uint t = 0; t < TOKENS; ++t) {
-    if (t >= m) break;
+    #pragma unroll
+    for (uint t = 0; t < 2; ++t) {
+      if (t >= m) break;
+      #pragma unroll
+      for (uint s = 0; s < STREAMS; ++s) {
+        const float total = sub_group_reduce_add(square[t][s]);
+        if (lane == 0) squares[t][s][part] = total;
+        #pragma unroll
+        for (uint r = 0; r < R; ++r) {
+          const float dot_ = sub_group_reduce_add(sum[t][r][s]);
+          if (lane == 0) partial[t][r][s][part] = dot_;
+        }
+      }
+    }
+  } else {
+    // A stream's sums are final once its chunks are done: they go to SLM then, so only one stream's are held.
     #pragma unroll
     for (uint s = 0; s < STREAMS; ++s) {
-      const float total = sub_group_reduce_add(square[t][s]);
-      if (lane == 0) squares[t][s][part] = total;
+      float sum[TOKENS][R], square[TOKENS];
       #pragma unroll
-      for (uint r = 0; r < R; ++r) {
-        const float dot_ = sub_group_reduce_add(sum[t][r][s]);
-        if (lane == 0) partial[t][r][s][part] = dot_;
+      for (uint t = 0; t < TOKENS; ++t) {
+        square[t] = 0.0f;
+        #pragma unroll
+        for (uint r = 0; r < R; ++r) sum[t][r] = 0.0f;
+      }
+      // The chunks of stream s for TT tokens: a token past m reads the last one again and its sums are dropped.
+  #define CHUNKS(TT)                                                                                              \
+      _Pragma("nounroll")                                                                                         \
+      for (uint c = part; c < width / 128; c += PARTS) {                                                          \
+        const uint at = s * width + c * 128 + lane * 16;                                                          \
+        uint4 q[R];                                                                                               \
+        float d[R];                                                                                               \
+        _Pragma("unroll")                                                                                         \
+        for (uint r = 0; r < R; ++r) {                                                                            \
+          const uint row = min(first + r, n - 1);                                                                 \
+          q[r] = vload4(0, words + (size_t)row * (k / 4) + at / 4);                                               \
+          d[r] = vload_half((size_t)row * (k / 32) + at / 32, scales);                                            \
+        }                                                                                                         \
+        const float16 norm = vload16(0, w + at);                                                                  \
+        _Pragma("unroll")                                                                                         \
+        for (uint t = 0; t < TT; ++t) {                                                                           \
+          const float16 v = vload16(0, x + (size_t)min(t, m - 1) * k + at), a = v * norm;                        \
+          square[t] += dot(v.s0123, v.s0123) + dot(v.s4567, v.s4567) + dot(v.s89ab, v.s89ab) + dot(v.scdef, v.scdef); \
+          _Pragma("unroll")                                                                                       \
+          for (uint r = 0; r < R; ++r) {                                                                          \
+            float p = dot(convert_float4(as_char4(q[r].x)), a.s0123);                                             \
+            p += dot(convert_float4(as_char4(q[r].y)), a.s4567);                                                  \
+            p += dot(convert_float4(as_char4(q[r].z)), a.s89ab);                                                  \
+            p += dot(convert_float4(as_char4(q[r].w)), a.scdef);                                                  \
+            sum[t][r] = fma(p, d[r], sum[t][r]);                                                                  \
+          }                                                                                                       \
+        }                                                                                                         \
+      }
+      CHUNKS(4)
+  #undef CHUNKS
+      #pragma unroll
+      for (uint t = 0; t < TOKENS; ++t) {
+        if (t >= m) break;
+        const float total = sub_group_reduce_add(square[t]);
+        if (lane == 0) squares[t][s][part] = total;
+        #pragma unroll
+        for (uint r = 0; r < R; ++r) {
+          const float dot_ = sub_group_reduce_add(sum[t][r]);
+          if (lane == 0) partial[t][r][s][part] = dot_;
+        }
       }
     }
   }
