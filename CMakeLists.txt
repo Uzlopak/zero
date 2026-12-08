@@ -294,7 +294,7 @@ add_custom_target(source_identity
 add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE src/nvfp4_gpu.cpp src/nvfp4_real.cpp
-  src/inference_bench.cpp src/inference_bench_options.cpp src/inference_bench_report.cpp
+  src/kv_cache_type.cpp src/inference_bench.cpp src/inference_bench_options.cpp src/inference_bench_report.cpp
   src/inference_bench_model.cpp
   src/inference_bench_model_info.cpp
   src/gpu_submission_diagnostics.cpp
@@ -1361,6 +1361,9 @@ target_sources(zero_core PRIVATE src/cli.cpp)
 add_executable(cli_test src/cli_test.cpp)
 target_link_libraries(cli_test PRIVATE zero_core)
 add_test(NAME cli COMMAND cli_test)
+add_executable(kv_cache_type_test src/kv_cache_type_test.cpp)
+target_link_libraries(kv_cache_type_test PRIVATE zero_core)
+add_test(NAME kv_cache_type COMMAND kv_cache_type_test)
 
 # `zero serve` and `zero bench`.
 target_sources(zero PRIVATE src/serve_cli.cpp src/serve_backend.cpp src/inference_bench_cli.cpp

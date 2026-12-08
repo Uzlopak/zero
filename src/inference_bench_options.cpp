@@ -35,6 +35,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
   InferenceBenchOptions o;
   std::set<std::string> seen;
   bool explicit_prompt=false,explicit_gen=false;
+  KvCacheTypes kv;
   for (size_t i=0;i<args.size();++i) {
     const auto flag=args[i];
     if (flag=="--help" || flag=="-h") { o.help=true; continue; }
@@ -49,6 +50,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (flag=="-r" || flag=="--repetitions") key="repetitions";
     else if (flag=="--backend") key="backend";
     else if (flag=="--ple") key="ple";
+    else if (is_kv_cache_type_flag(flag)) key=flag.ends_with('k')?"ctk":"ctv";
     else if (flag=="--seed") key="seed";
     else if (flag=="-o" || flag=="--output") key="output";
     else return failure("unknown benchmark option: "+std::string(flag));
@@ -57,6 +59,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     const auto value=args[i];
     if (key=="model") { o.model=value; continue; }
     if (key=="ple") { o.engram=value; continue; }
+    if (key=="ctk" || key=="ctv") { ZERO_CHECK(kv.set(flag,value)); continue; }
     if (key=="backend") {
       if (value!="auto" && value!="level-zero" && value!="vulkan") return failure("--backend must be auto, level-zero or vulkan");
       o.backend=value; continue;
@@ -82,6 +85,8 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (key=="repetitions") o.repetitions=n;
   }
   if (o.help) return o;
+  ZERO_ASSIGN(type,kv.both());
+  o.kv=type;
   if (o.model.empty()) return failure("zero bench requires -m FILE (or --model FILE)");
   if (o.combined) {
     if (!explicit_prompt) o.prompt=0;

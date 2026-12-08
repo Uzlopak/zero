@@ -19,6 +19,7 @@ std::string text(const GgufFile& file,const char* key) {
 [[nodiscard]] Result<std::vector<InferenceBenchResult>> run_inkling(
     const GgufFile& file,const InferenceBenchOptions& o,InferenceBenchMetadata& metadata) {
   if (o.backend=="level-zero") return failure("this architecture runs on Vulkan only",ErrorCode::unsupported);
+  if (o.kv!=KvCacheType::f32) return failure("this architecture has an FP32 KV cache only",ErrorCode::unsupported);
   if (!packed_prefill_width(o.ubatch))
     return failure("--ubatch-size must be a multiple of 64 from 64 through 1024",ErrorCode::unsupported);
   ZERO_ASSIGN(config,ModelConfig::create(file));
@@ -46,6 +47,8 @@ std::string text(const GgufFile& file,const char* key) {
         "                         Qwen3.5: 1 or multiples of 16 up to 256, default 256)\n"
         "  --backend NAME        auto, level-zero (Qwen3.5 only) or vulkan (default auto)\n"
         "  --ple FILE            Qwen4 engram table (Qwen4 prefills with -ub 1)\n"
+        "  -ctk, --cache-type-k T Qwen4: KV cache type, f32 (default) or nvfp4\n"
+        "  -ctv, --cache-type-v T the same type as -ctk: one cache holds keys and values\n"
         "  -r, --repetitions N    measured repetitions (default 5)\n"
         "  --seed N              reproducible uint64 seed (default 0)\n"
         "  -o, --output FORMAT    markdown or json (default markdown)\n"

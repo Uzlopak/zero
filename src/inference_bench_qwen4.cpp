@@ -20,11 +20,12 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   ZERO_ASSIGN(engram,Qwen4Engram::open(o.engram,config));
   Qwen4ZeOptions gpu;
   gpu.positions=capacity;
+  gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,qwen35_ze_kernel_directory(),gpu));
   m.context_capacity=capacity; m.vocab=policy.vocab; m.bos=policy.bos;
   m.backend="Level Zero";
   m.device=model->device_description();
-  m.state="FP32 attention KV and recurrent state";
+  m.state=gpu.nvfp4_kv?"NVFP4 attention KV (vLLM QAT rows), FP32 recurrent state":"FP32 attention KV and recurrent state";
   m.logits="greedy token selected on the GPU after the last prompt token of each logical batch and every "
       "generation step; no CPU logit scan";
   m.synchronization="the host waits for every submission; prompts run in chunks of 128 to 8 tokens, approximate, the "

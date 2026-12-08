@@ -16,9 +16,12 @@ int main() {
   // A value that looks like an option stays as typed.
   maps({"zero","-p","-n","-sys","-m","--api-key","-c","--draft","-n","3"},
        {"zero","--prompt","-n","--system-prompt","-m","--api-key","-c","--draft","--predict","3"});
+  // llama.cpp's KV cache types; the value after each stays as typed.
+  maps({"zero","-ctk","nvfp4","-ctv","nvfp4","-n","1"},
+       {"zero","--cache-type-k","nvfp4","--cache-type-v","nvfp4","--predict","1"});
   maps({"zero","-m"},{"zero","--model"});
   maps({},{});
   // The help names every option a model run needs, Qwen4's engram table included.
-  for (const char* option:{"-m,","-p,","-cnv,","-n,","-c,","--ple","--temp","--top-p","-s,","serve","bench"})
+  for (const char* option:{"-m,","-p,","-cnv,","-n,","-c,","--ple","--temp","--top-p","-ctk,","-ctv,","-s,","serve","bench"})
     zero::test_require(zero::cli_help().find(option)!=std::string_view::npos,option);
 }

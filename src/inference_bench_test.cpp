@@ -95,6 +95,10 @@ void qwen_options() {
   test_require(parse({"-m","m","--backend","level-zero"}).backend=="level-zero","level-zero rejected");
   test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--backend","cuda"}),"unknown backend accepted");
   test_require(parse({"-m","m","--ple","e"}).engram=="e" && defaults.engram.empty(),"--ple lost");
+  test_require(defaults.kv==KvCacheType::f32,"the KV cache defaults to FP32");
+  test_require(parse({"-m","m","-ctk","nvfp4","--cache-type-v","nvfp4"}).kv==KvCacheType::nvfp4,"-ctk/-ctv nvfp4 lost");
+  test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","-ctk","nvfp4"}),"accepted NVFP4 keys alone");
+  test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","-ctk","f16","-ctv","f16"}),"accepted f16");
 }
 void depth_and_combined() {
   const auto o=parse({"-m","m","-pg","7,3","-d","4","-b","3","-r","2"});

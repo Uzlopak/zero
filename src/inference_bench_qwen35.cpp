@@ -7,6 +7,7 @@
 namespace zero {
 Result<std::vector<InferenceBenchResult>> run_qwen35_inference_bench(
     const GgufFile& file,InferenceBenchOptions& o,InferenceBenchMetadata& m) {
+  if (o.kv!=KvCacheType::f32) return failure("Qwen3.5 has an FP32 KV cache only",ErrorCode::unsupported);
   if (!o.ubatch_set) o.ubatch=Qwen35Options{}.prefill_width;
   ZERO_ASSIGN(config,Qwen35Config::create(file));
   ZERO_ASSIGN(capacity,inference_bench_capacity(o,config.context));
