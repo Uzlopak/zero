@@ -94,7 +94,8 @@ int main(int argc, char** argv) {
   // Each list entry takes SiLU(gate) * up of its own slot's rows.
   test_ok(second.add("moe_tile_f16",tile.kernel,tiling,{64,1,1},
       {gb,ub,counts,order,starts,tiles,ZeArg::u32(k),ZeArg::u32(capacity),ZeArg::u32(1),ZeArg::u32(1)}));
-  test_ok(second.add("moe_q4k_f16",down.kernel,{(capacity+7)/8,(n+127)/128,experts},{64,1,1},
+  // moe_q4k_f16 takes three tiles of eight entries per group: 40 entries are two groups, the second partly live.
+  test_ok(second.add("moe_q4k_f16",down.kernel,{(capacity+23)/24,(n+127)/128,experts},{64,1,1},
       {tiles,dwb,counts,order,starts,y,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
   test_ok(second.prepare());
   test_ok(second.run());

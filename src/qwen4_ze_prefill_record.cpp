@@ -185,7 +185,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     // SiLU(gate) * up of each entry's own slot, tiled the same way.
     ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("e_gate"),buffer("e_up"),buffer("counts"),buffer("order"),
         buffer("starts"),buffer("slot_tiles"),u(w),u(m),u(1),u(1)}));
-    ZERO_CHECK(add("moe_q4k_f16",{m/8,(hidden+127)/128,n},64,{buffer("slot_tiles"),*down,buffer("counts"),buffer("order"),
+    // moe_q4k_f16 takes three tiles of eight entries and 128 rows per group.
+    if (hidden%128) return failure("Qwen4: unsupported batched expert down width");
+    ZERO_CHECK(add("moe_q4k_f16",{(m+23)/24,hidden/128,n},64,{buffer("slot_tiles"),*down,buffer("counts"),buffer("order"),
         buffer("starts"),buffer("outputs"),u(w),u(hidden),u(m)}));
     ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),buffer("x8"),chunk,m,hidden,5));
     ZERO_CHECK(xmx(buffer("x8"),*sg.words,*sg.scales,buffer("s_gate"),hidden,shared));
