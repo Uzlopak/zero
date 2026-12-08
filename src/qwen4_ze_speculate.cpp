@@ -28,13 +28,14 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
   const auto failed=[&](Status status) { failed_=!status; return status; };
   selected_=false;
   // Block position P - 1: the pending token with the residual after position P - 1, and the block's guess;
-  // then block positions P, P + 1, ...: each guess with the block's own output. Those later positions are
-  // rewritten below with the trunk's residuals for the drafts that are accepted.
+  // then block positions P, P + 1, ...: each guess with the block's own output, chained on the GPU in one
+  // submission. Those later positions are rewritten below with the trunk's residuals for the drafts that are
+  // accepted.
   std::vector<uint32_t> row_tokens{pending};
   drafted_=false;
+  ZERO_CHECK(failed(run_block(drafts==1?*draft_:draft_chains_[drafts-2],pending,drafts)));
   for (uint32_t i=0;i<drafts;++i) {
-    ZERO_CHECK(failed(run_block(i==0?*draft_:*draft_chain_,row_tokens.back())));
-    const int32_t guess=*draft_state_.data<int32_t>();
+    const int32_t guess=*(i==0?draft_state_:chain_states_[i-1]).data<int32_t>();
     if (guess<0) ZERO_CHECK(failed(failure("Qwen4: invalid or empty draft logits",ErrorCode::validation)));
     row_tokens.push_back(uint32_t(guess));
   }

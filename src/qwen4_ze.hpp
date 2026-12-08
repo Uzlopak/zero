@@ -75,11 +75,16 @@ class Qwen4Ze {
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_head(ZeBatch&);
   [[nodiscard]] Status initialize_draft(const std::string& directory);
+  // The host-visible buffers of one draft: its token id, its step (position, token count, epsilon, RoPE base)
+  // and the greedy choice (state word 0), which a chained draft after it reads as its id.
+  struct DraftIo {
+    const ZeBuffer *ids, *step, *state;
+  };
   // The MTP block; with `head`, its head mixer, the output matrix and the greedy draft after it. Its input is
   // the trunk's residual (s_->residual), or with `chained` the block's own output of the last draft.
-  [[nodiscard]] Status record_draft(ZeBatch&, bool head, bool chained=false);
-  // Runs the block on `token` and the residual in s_->residual at the next block position.
-  [[nodiscard]] Status run_block(ZeBatch&, uint32_t token);
+  [[nodiscard]] Status record_draft(ZeBatch&, bool head, bool chained, const DraftIo&);
+  // Runs `drafts` block positions from the next one: the first on `token` and the residual in s_->residual.
+  [[nodiscard]] Status run_block(ZeBatch&, uint32_t token, uint32_t drafts=1);
   // With options.draft, before the trunk takes `token` at `position`: the block without its head on it and the
   // residual in s_->residual (after position - 1), so the block's cache covers every position. Skipped for a
   // position the block has seen (draft() ran there).
@@ -120,7 +125,9 @@ class Qwen4Ze {
   std::optional<ZeBatch> tail_;
   std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
   std::optional<ZeBatch> draft_block_;        // the block alone (follow())
-  std::optional<ZeBatch> draft_chain_;        // the block and its head on its last output, drafts after the first
+  // By count - 2: 2 .. options.drafts chained drafts in one submission, each drafting on the one before's
+  // output and choice without the host in between.
+  std::vector<ZeBatch> draft_chains_;
   // Verify trunks by width - 2: the selected token and 1 .. options.drafts drafts.
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
   uint32_t drafts_=0, hits_=0;
@@ -128,6 +135,7 @@ class Qwen4Ze {
   // Written or read by the host each token.
   ZeBuffer ids_, step_, rows_, state_, params_, token_;
   ZeBuffer draft_ids_, draft_step_, draft_state_;
+  std::vector<ZeBuffer> chain_steps_, chain_states_;  // drafts after the first: step and choice per draft
   uint32_t draft_position_=0;
   bool drafted_=false, speculated_=false;  // speculated_: the selection came from the verify trunk
   struct Shared;

@@ -39,19 +39,28 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   // A block records about 50 dispatches.
   ZERO_ASSIGN(batch,ZeBatch::create(ze,64));
   draft_.emplace(std::move(batch));
-  ZERO_CHECK(record_draft(*draft_,true));
+  const DraftIo io{&draft_ids_,&draft_step_,&draft_state_};
+  ZERO_CHECK(record_draft(*draft_,true,false,io));
   ZERO_CHECK(draft_->prepare());
   ZERO_ASSIGN(block,ZeBatch::create(ze,64));
   draft_block_.emplace(std::move(block));
-  ZERO_CHECK(record_draft(*draft_block_,false));
+  ZERO_CHECK(record_draft(*draft_block_,false,false,io));
   ZERO_CHECK(draft_block_->prepare());
   if (options_.drafts<1 || options_.drafts+1>Qwen4ZeVerify::max_width)
     return failure("Qwen4: drafts per step must be 1 to "+std::to_string(Qwen4ZeVerify::max_width-1));
-  if (options_.drafts>1) {
-    ZERO_ASSIGN(chain,ZeBatch::create(ze,64));
-    draft_chain_.emplace(std::move(chain));
-    ZERO_CHECK(record_draft(*draft_chain_,true,true));
-    ZERO_CHECK(draft_chain_->prepare());
+  // Draft i > 0 of a chain: its own step and choice, its id the choice of draft i - 1 (state word 0).
+  for (uint32_t i=1;i<options_.drafts;++i) {
+    ZERO_CHECK(host(chain_steps_.emplace_back(),16));
+    ZERO_CHECK(host(chain_states_.emplace_back(),64));
+  }
+  for (uint32_t count=2;count<=options_.drafts;++count) {
+    ZERO_ASSIGN(chain,ZeBatch::create(ze,64*count));
+    ZERO_CHECK(record_draft(chain,true,false,io));
+    for (uint32_t i=1;i<count;++i)
+      ZERO_CHECK(record_draft(chain,true,true,{i==1?&draft_state_:&chain_states_[i-2],&chain_steps_[i-1],
+          &chain_states_[i-1]}));
+    ZERO_CHECK(chain.prepare());
+    draft_chains_.push_back(std::move(chain));
   }
   // A verify trunk per width: the selected token and its drafts, fewer near the end of the context.
   for (uint32_t width=2;width<=options_.drafts+1;++width) {
@@ -61,7 +70,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   return {};
 }
 
-Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained) {
+Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const DraftIo& io) {
   auto& w=*weights_;
   const Shared& s=*s_;
   const auto p="blk."+std::to_string(c_.layers)+".";
@@ -78,7 +87,7 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained) {
   ZERO_ASSIGN(enorm,w.plain(p+"nextn.enorm.weight",GgufType::F32,1,hidden));
   ZERO_ASSIGN(hnorm,w.plain(p+"nextn.hnorm.weight",GgufType::F32,1,wide));
   ZERO_ASSIGN(eh,q5k(p+"nextn.eh_proj.weight",hidden,2*size_t(hidden)));
-  ZERO_CHECK(head_->embed(batch,draft_ids_,*table,*s.draft_embedding,hidden,1,c_.vocab));
+  ZERO_CHECK(head_->embed(batch,*io.ids,*table,*s.draft_embedding,hidden,1,c_.vocab));
   ZERO_CHECK(batch.add("mtp_join",mtp_join_->kernel,{c_.hc_count*4,1,1},{128,1,1},
       {*s.draft_embedding,chained?*s.draft_residual:*s.residual,*enorm,*hnorm,*s.joined,u(hidden),ZeArg::f32(c_.epsilon)}));
   for (uint32_t t=0;t<c_.hc_count;++t)
@@ -106,7 +115,7 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained) {
     ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*d*4));
     return attn_->record(batch,{hidden,c_.heads,c_.kv_heads,c_.rope_dims},*s.mixed,*s.block,
         {{*q,*q,true},{*k,*k,true},{*v,*v,true},{*out,*out,true},*qn,*kn},{*keys,*values},
-        {*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},draft_step_);
+        {*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},*io.step);
   };
   const auto experts=[&]()->Status {
     const size_t rows=size_t(c_.experts)*c_.expert_width;
@@ -120,7 +129,7 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained) {
     ZERO_ASSIGN(sd,q5k(p+"ffn_down_shexp.weight",hidden,c_.shared_width));
     return moe_->record(batch,{hidden,c_.experts,c_.experts_used,c_.expert_width,c_.shared_width},*s.mixed,
         *s.block,{*router,*shared_row,*gate,*up,*down,{*sg,*sg},{*su,*su},{*sd,*sd},true},
-        {*s.logits,*s.routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},draft_step_);
+        {*s.logits,*s.routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},*io.step);
   };
   ZERO_CHECK(connect(p+"hc_attn",attention));
   ZERO_CHECK(connect(p+"hc_ffn",experts));
@@ -134,10 +143,10 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained) {
   if (screen_) {
     ZERO_CHECK(hc_->mix(batch,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
         {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},false));
-    return screen_->record(batch,{*s.mixed,*s.output,draft_step_,*s.draft_logits,*s.draft_partials,draft_state_});
+    return screen_->record(batch,{*s.mixed,*s.output,*io.step,*s.draft_logits,*s.draft_partials,*io.state});
   }
   return head_->record(batch,*hc_,shape,*s.draft_residual,{*norm,*down,*down,*up,nullptr,true},
-      {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},{*s.output,*s.draft_logits,*s.draft_partials,draft_state_},
+      {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},{*s.output,*s.draft_logits,*s.draft_partials,*io.state},
       c_.vocab);
 }
 
@@ -152,13 +161,16 @@ Status Qwen4Ze::draft(uint32_t token) {
   return {};
 }
 
-Status Qwen4Ze::run_block(ZeBatch& batch, uint32_t token) {
+Status Qwen4Ze::run_block(ZeBatch& batch, uint32_t token, uint32_t drafts) {
+  if (drafts<1 || drafts-1>chain_steps_.size()) return failure("Qwen4: too many chained drafts");
   *draft_ids_.data<uint32_t>()=token;
-  const uint32_t values[4]{draft_position_,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
-  std::memcpy(draft_step_.mapped(),values,sizeof values);
+  for (uint32_t i=0;i<drafts;++i) {
+    const uint32_t values[4]{draft_position_+i,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
+    std::memcpy((i==0?draft_step_:chain_steps_[i-1]).mapped(),values,sizeof values);
+  }
   ZERO_CHECK(batch.run(profiling_));
   ZERO_CHECK(collect(batch,"draft "));
-  ++draft_position_;
+  draft_position_+=drafts;
   return {};
 }
 
