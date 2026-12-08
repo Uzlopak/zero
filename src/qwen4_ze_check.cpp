@@ -76,6 +76,7 @@ namespace {
 [[nodiscard]] Status speculative(Qwen4Ze& gpu, std::span<const uint32_t> prompt, uint32_t count, double temperature,
                                  bool profile) {
   using clock=std::chrono::steady_clock;
+  uint32_t steps=0;
   const auto decode=[&](bool speculate, std::vector<uint32_t>& out)->Result<double> {
     gpu.reset();
     ZERO_CHECK(gpu.set_sampling(temperature,0.95,1));
@@ -86,6 +87,7 @@ namespace {
     const auto start=clock::now();
     while (out.size()<count) {
       if (speculate) {
+        ++steps;
         ZERO_ASSIGN(known,gpu.speculate(out.back()));
         out.insert(out.end(),known.begin(),known.end());
         continue;
@@ -113,13 +115,12 @@ namespace {
            <<" ms speculative (the MTP block follows every position in both)\n";
   if (profile) {
     // GPU time per speculative step, by dispatch name.
-    const double steps=double(gpu.drafted()-drafted);
     std::vector<std::pair<double,std::string>> rows;
     double sum=0;
     for (const auto& [name,ms]:gpu.profile()) { rows.emplace_back(ms/steps,name); sum+=ms/steps; }
     std::ranges::sort(rows,std::greater<>());
     for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms  "<<name<<'\n';
-    std::cout<<"GPU "<<sum<<" ms per speculative step\n";
+    std::cout<<"GPU "<<sum<<" ms per speculative step, "<<steps<<" steps\n";
   }
   if (size_t(at)<plain.size()) return failure("the tokens differ from position "+std::to_string(at));
   return {};

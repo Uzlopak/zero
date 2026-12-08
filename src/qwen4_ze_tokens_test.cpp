@@ -274,8 +274,9 @@ void engram(ZeContext& context, const std::string& directory, std::mt19937& rng)
     }
 }
 // The routed experts' gate, up and SiLU of m tokens in one dispatch, moe_iq4xs_m, against moe_iq4xs per
-// token. An expert both tokens route to is read once for both; the results must still be bit-identical,
-// wherever the shared expert sits in each token's slots.
+// token, and their down projections, moe_q4k_m against moe_q4k. An expert several tokens route to is read
+// once for all of them; the results must still be bit-identical, wherever the shared expert sits in each
+// token's slots.
 void experts(ZeContext& context, const std::string& directory, std::mt19937& rng) {
   constexpr uint32_t hidden=2048, width=512, count=6, used=4;
   const auto iq4=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs"));
@@ -289,6 +290,15 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
     return qwen4_test_upload(context,mixed);
   };
   const auto gate=interleaved(), up=interleaved();
+  const auto q4k=test_value(Qwen4ZeKernel::load(context,directory,"moe_q4k"));
+  const auto q4k_m=test_value(Qwen4ZeKernel::load(context,directory,"moe_q4k_m"));
+  test_require(q4k_m.kernel.info().spill_bytes==0,"moe_q4k_m spills");
+  const auto down=[&] {
+    const auto raw=qwen4_test_blocks(rng,size_t(count)*hidden*(width/256),144,{0,2},0.002f);
+    std::vector<uint8_t> mixed(raw.size());
+    test_ok(qwen4_ze_interleave_q4k(raw,size_t(count)*hidden,width,mixed));
+    return qwen4_test_upload(context,mixed);
+  }();
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   // Tokens 1 to 3 share experts with the tokens before them in other slots (in the first set token 3 shares
   // with all three, token 2 with 0 and 1), or few; the route weights follow the ids.
@@ -315,6 +325,18 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       test_ok(batch.run());
       const std::string at=" m="+std::to_string(m)+" set "+std::to_string(later[0][0]);
       identical("moe_iq4xs_m"+at,act,act_m,size_t(m)*used*width);
+      // The down projections of the same routes: moe_q4k_m against moe_q4k per token, each slot's input its own row.
+      const auto e_act=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*used*width,1.f));
+      auto out=make(size_t(m)*used*hidden), out_m=make(size_t(m)*used*hidden);
+      auto downs=test_value(ZeBatch::create(context,m+1));
+      for (uint32_t t=0;t<m;++t)
+        test_ok(downs.add("moe_q4k",q4k.kernel,{hidden/128,used,1},{128,1,1},{ZeArg(e_act,size_t(t)*used*width*4),down,
+            ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(out,size_t(t)*used*hidden*4),u(width),u(hidden),u(width)}));
+      test_ok(downs.add("moe_q4k_m",q4k_m.kernel,{hidden/128,m*used,1},{128,1,1},
+          {e_act,down,routes_b,out_m,u(width),u(hidden),u(width),u(used),u(m)}));
+      test_ok(downs.prepare());
+      test_ok(downs.run());
+      identical("moe_q4k_m"+at,out,out_m,size_t(m)*used*hidden);
     }
 }
 }

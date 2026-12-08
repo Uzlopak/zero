@@ -13,7 +13,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
   for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m","hc_up_q6k_m","hc_mix","hc_combine","dense_q5k_m",
        "dense_proj_q8_m","dense_q6k_m","conv","gdn","gdn_out_sigmoid","conv_commit","gdn_accept","attn_prep","attn_g8",
-       "attn_merge","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k","swiglu","moe_sum","ple_decode","ple_bf16",
+       "attn_merge","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum","ple_decode","ple_bf16",
        "ple_gate","ple_conv_m","ple_accept","greedy","sample"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     v->kernels_.emplace(name,std::move(kernel));

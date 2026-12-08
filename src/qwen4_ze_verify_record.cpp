@@ -145,8 +145,8 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     // moe_router_m sums as moe_router_block does; the shared gate's value of each token 16 floats apart.
     ZERO_CHECK(add("moe_router_m",{(n+15)/16,1,1},{buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(n),
         u(n)},false));
-    ZERO_CHECK(add("moe_router_m",{1,1,1},{buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),
-        u(16)},false));
+    ZERO_CHECK(batch.add("shared_router_m",kernels_.at("moe_router_m").kernel,{1,1,1},{128,1,1},{buffer("mixed"),
+        *shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)},false));
     ZERO_CHECK(q8("shared_gate",buffer("mixed"),*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
     ZERO_CHECK(q8("shared_up",buffer("mixed"),*su.words,*su.scales,buffer("s_up"),hidden,shared));
     ZERO_CHECK(batch.add("moe_top",kernels_.at("moe_top").kernel,{m,1,1},{16,1,1},
@@ -154,16 +154,14 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     // swiglu takes four values per work-item.
     if (shared%4) return failure("Qwen4: the shared expert width must be a multiple of 4");
     ZERO_CHECK(add("swiglu",{(m*shared/4+127)/128,1,1},{buffer("s_gate"),buffer("s_up"),buffer("s_act"),run,u(shared)}));
-    // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), an expert several tokens route to
-    // read once for all of them (consecutive tokens share about 3.5 of 8), then each token's down projections
-    // (moe_q4k; a merged version gained nothing: its shared groups are bound by their doubled arithmetic).
-    // Each token's results equal one-token decoding's.
+    // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), then the down projections
+    // (moe_q4k_m); in both an expert several tokens route to is read once for all of them (consecutive tokens
+    // share about 3.5 of 8). Each token's results equal one-token decoding's.
     ZERO_CHECK(add("moe_iq4xs_m",{(width_+127)/128,m*used,1},{buffer("mixed"),*gate,*up,buffer("routes"),buffer("e_act"),
         u(hidden),u(width_),u(used),u(m)},false));
     ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
-    for (uint32_t t=0;t<m;++t)
-      ZERO_CHECK(add("moe_q4k",{(hidden+127)/128,used,1},{row("e_act",t,size_t(used)*width_),*down,
-          row("routes",t,2*used),row("outputs",t,size_t(used)*hidden),u(width_),u(hidden),u(width_)},t+1==m));
+    ZERO_CHECK(add("moe_q4k_m",{(hidden+127)/128,m*used,1},{buffer("e_act"),*down,buffer("routes"),buffer("outputs"),
+        u(width_),u(hidden),u(width_),u(used),u(m)}));
     return add("moe_sum",{m*hidden/128,1,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),buffer("routes"),
         buffer("block"),u(hidden),u(used)});
   };

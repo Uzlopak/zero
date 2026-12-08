@@ -1396,7 +1396,7 @@ foreach(format iq4xs q4k q5k q6k)
 endforeach()
 # The verify trunk's m-token kernels, bit-identical per token to the decode ones.
 foreach(name dense_q5k_m dense_q6k_m hc_down_q8_m hc_up_q6k_m dense_proj_q8_m gdn_accept ple_conv_m ple_accept
-    moe_router_m moe_iq4xs_m)
+    moe_router_m moe_iq4xs_m moe_q4k_m)
   zero_ze_kernel(${name})
 endforeach()
 # The draft head's exact rescore of the rows its 2-bit screen keeps.
@@ -1407,7 +1407,7 @@ add_dependencies(qwen4_ze_tokens_test ze_kernel_dense_q5k ze_kernel_dense_q6k ze
   ze_kernel_hc_down_q8 ze_kernel_hc_up_q6k ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8
   ze_kernel_dense_proj_q8_m ze_kernel_moe_router_block ze_kernel_moe_router_batch ze_kernel_conv ze_kernel_gdn
   ze_kernel_conv_commit ze_kernel_gdn_accept ze_kernel_ple_conv ze_kernel_ple_conv_m ze_kernel_ple_accept
-  ze_kernel_moe_router_m)
+  ze_kernel_moe_router_m ze_kernel_moe_q4k_m)
 add_test(NAME qwen4_ze_tokens COMMAND qwen4_ze_tokens_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_tokens PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_dense_test src/qwen4_ze_dense_test.cpp src/qwen4_ze_dense.cpp)
@@ -1518,7 +1518,7 @@ add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
-  ze_kernel_moe_iq4xs_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm)
+  ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm)
 add_executable(qwen4_ze_check src/qwen4_ze_check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
 target_link_libraries(zero PRIVATE qwen4_ze)
