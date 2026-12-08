@@ -67,19 +67,19 @@ kernels_misc_info:
         name:            gate
         address_qualifier: __global
         access_qualifier: NONE
-        type_name:       'float*;8'
+        type_name:       'float4*;8'
         type_qualifiers: const
       - index:           1
         name:            up
         address_qualifier: __global
         access_qualifier: NONE
-        type_name:       'float*;8'
+        type_name:       'float4*;8'
         type_qualifiers: const
       - index:           2
         name:            y
         address_qualifier: __global
         access_qualifier: NONE
-        type_name:       'float*;8'
+        type_name:       'float4*;8'
         type_qualifiers: NONE
       - index:           3
         name:            step

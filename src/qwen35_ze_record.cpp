@@ -160,7 +160,9 @@ Status Qwen35Ze::record_feed_forward(Graph& g, const std::string& p, const ZeBuf
   // Batches fold SiLU(gate) * up into the int8 pack of the down projection's input.
   if (m>1 && !g.exact && !g.split) return dense(g,*gate,{{p+"down",wdown,&mixed_out}},up);
   ZERO_ASSIGN(act,zeros(size_t(m)*c_.intermediate));
-  ZERO_CHECK(g.batch->add(p+"swiglu",k_.swiglu,{(m*c_.intermediate+127)/128,1,1},{128,1,1},
+  // swiglu takes four values per work-item.
+  if (c_.intermediate%4) return failure("Qwen3.5: the intermediate width must be a multiple of 4");
+  ZERO_CHECK(g.batch->add(p+"swiglu",k_.swiglu,{(m*c_.intermediate/4+127)/128,1,1},{128,1,1},
       {*gate,*up,*act,*g.step,ZeArg::u32(c_.intermediate)}));
   return dense(g,*act,{{p+"down",wdown,&mixed_out}});
 }

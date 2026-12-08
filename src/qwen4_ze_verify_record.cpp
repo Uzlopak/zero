@@ -151,7 +151,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(q8("shared_up",buffer("mixed"),*su.words,*su.scales,buffer("s_up"),hidden,shared));
     ZERO_CHECK(batch.add("moe_top",kernels_.at("moe_top").kernel,{m,1,1},{16,1,1},
         {buffer("logits"),buffer("routes"),u(n),u(used)},false));
-    ZERO_CHECK(add("swiglu",{(m*shared+127)/128,1,1},{buffer("s_gate"),buffer("s_up"),buffer("s_act"),run,u(shared)}));
+    // swiglu takes four values per work-item.
+    if (shared%4) return failure("Qwen4: the shared expert width must be a multiple of 4");
+    ZERO_CHECK(add("swiglu",{(m*shared/4+127)/128,1,1},{buffer("s_gate"),buffer("s_up"),buffer("s_act"),run,u(shared)}));
     // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), an expert both tokens route to
     // read once for both (consecutive tokens share about 3.5 of 8), then each token's down projections
     // (moe_q4k; a merged version gained nothing: its shared groups are bound by their doubled arithmetic).

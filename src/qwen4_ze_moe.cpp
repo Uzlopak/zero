@@ -40,7 +40,9 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   ZERO_CHECK(dense(x,w.shared_gate,t.shared_gate,s.hidden,s.shared_width,false));
   ZERO_CHECK(dense(x,w.shared_up,t.shared_up,s.hidden,s.shared_width,true));
   ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)},false));
-  ZERO_CHECK(add(swiglu,{(s.shared_width+127)/128,1,1},128,
+  // swiglu takes four values per work-item.
+  if (s.shared_width%4 || s.width%4) return failure("Qwen4: expert widths must be multiples of 4");
+  ZERO_CHECK(add(swiglu,{(s.shared_width/4+127)/128,1,1},128,
       {t.shared_gate,t.shared_up,t.shared_act,step,u(s.shared_width)}));
   if (w.q5k) {
     // moe_q5k and dense_q5k, sixteen rows per group: gate into act and up into outputs (larger than act), SiLU(gate) * up
@@ -50,7 +52,7 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,false));
     ZERO_CHECK(add(q5e,wide,128,{x,w.gate,t.routes,t.act,u(s.hidden),u(s.width),u(0)},false));
     ZERO_CHECK(add(q5e,wide,128,{x,w.up,t.routes,t.outputs,u(s.hidden),u(s.width),u(0)}));
-    ZERO_CHECK(add(swiglu,{(s.used*s.width+127)/128,1,1},128,{t.act,t.outputs,t.act,step,u(s.used*s.width)}));
+    ZERO_CHECK(add(swiglu,{(s.used*s.width/4+127)/128,1,1},128,{t.act,t.outputs,t.act,step,u(s.used*s.width)}));
     ZERO_CHECK(add(q5e,narrow,128,{t.act,w.down,t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
     return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
   }

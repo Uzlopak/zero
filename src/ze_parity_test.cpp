@@ -25,7 +25,8 @@ void swiglu(const Both& both, const Buffer& vk_step, const ZeBuffer& ze_step) {
   auto module = both.module("swiglu");
   auto kernel = test_value(module.kernel("swiglu"));
   auto level_zero = test_value(ZeBatch::create(both.ze, 1));
-  test_ok(level_zero.add("swiglu", kernel, {(kWidth * n + 127) / 128, 1, 1}, {128, 1, 1},
+  // Four values per work-item (n is a multiple of 4).
+  test_ok(level_zero.add("swiglu", kernel, {(kWidth * n / 4 + 127) / 128, 1, 1}, {128, 1, 1},
                          {gate.ze, up.ze, y.ze, ze_step, ZeArg::u32(n)}));
   test_ok(level_zero.prepare()); test_ok(level_zero.run());
   same_bits(y, kWidth * n, "swiglu");
