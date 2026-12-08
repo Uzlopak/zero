@@ -10,7 +10,8 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_group_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto group=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_group"));
-  constexpr uint32_t experts=256, used=8, capacity=64, stride=2*used;
+  // 600 tokens span several of the kernel's windows of 256 (the last one partial).
+  constexpr uint32_t experts=256, used=8, capacity=600, stride=2*used;
   std::mt19937 rng(23);
   // Each token's record is `used` distinct experts followed by their weights; the first expert is
   // shared by all tokens so one list is full.
@@ -25,7 +26,7 @@ int main(int argc, char** argv) {
   auto counts=test_value(ZeBuffer::create(*context,experts*4));
   auto order=test_value(ZeBuffer::create(*context,size_t(experts)*capacity*4));
   auto starts=test_value(ZeBuffer::create(*context,experts*4));
-  for (const uint32_t tokens:{capacity,uint32_t(37),uint32_t(1)}) {
+  for (const uint32_t tokens:{capacity,uint32_t(257),uint32_t(37),uint32_t(1)}) {
     auto batch=test_value(ZeBatch::create(*context,1));
     // One work-group, a work-item per expert.
     test_ok(batch.add("moe_group",group.kernel,{1,1,1},{experts,1,1},

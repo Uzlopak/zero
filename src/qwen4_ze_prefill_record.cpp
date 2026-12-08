@@ -167,8 +167,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
         {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)}));
     ZERO_CHECK(add("moe_top",{m,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)}));
-    // One work-group, a work-item per expert: the lists and where each begins in the tiles.
+    // One work-group, a work-item per expert: the lists and where each begins in the tiles; its SLM slot
+    // words hold choices 0..15.
     if (n>1024) return failure("Qwen4: more experts than one work-group holds");
+    if (used>16) return failure("Qwen4: more than 16 experts per token");
     ZERO_CHECK(add("moe_group",{1,1,1},n,{buffer("routes"),buffer("counts"),buffer("order"),buffer("starts"),u(m),u(used),
         u(m)}));
     // Each list's FP16 activations in tiles of 8 entries: its tokens' rows of the layer input.
