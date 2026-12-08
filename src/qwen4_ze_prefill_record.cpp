@@ -120,7 +120,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i) {
         u(2*c_.key_heads),u(0)}));
     ZERO_CHECK(add("gdn",{state/16,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,buffer("alpha"),
         buffer("beta"),buffer("qkv") /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
-    ZERO_CHECK(add("gdn_out_sigmoid",{vh,m,1},128,{buffer("delta"),*norm,buffer("z"),buffer("gated"),chunk,u(vh)}));
+    ZERO_CHECK(add("gdn_out_sigmoid",{(vh+15)/16,m,1},128,{buffer("delta"),*norm,buffer("z"),buffer("gated"),chunk,u(vh)}));
     ZERO_CHECK(pack(buffer("gated"),buffer("gated"),buffer("wide8"),chunk,m,inner,5));
     return xmx(buffer("wide8"),*out.words,*out.scales,buffer("block"),inner,hidden);
   };

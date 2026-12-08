@@ -1,28 +1,47 @@
 // ze-options:
 // Qwen4's delta-net output: y = RMSNorm(o) * w * sigmoid(z) per head of 128 channels.
-// gdn_out with a sigmoid gate in place of SiLU; grid (heads, tokens), 128 work-items per group.
-// Sum of a value over the 16 lanes in the order Vulkan's subgroupAdd uses at subgroup 16 (the inclusive scan
-// Mesa emits, read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
-float sum16(float v) {
-  float a[16];
-  for (uint l = 0; l < 16; ++l) a[l] = intel_sub_group_shuffle(v, l);
-  const float low = ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]));
-  return low + (((a[8] + a[9]) + (a[10] + a[11])) + ((a[12] + a[13]) + (a[14] + a[15])));
+// gdn_out with a sigmoid gate in place of SiLU; grid ((heads + 15) / 16, tokens), 128 work-items per group.
+// Native SIMD8: subgroup s owns head 16 * group + s whole, so the sum of squares needs no SLM or barrier.
+// Block reads give lane l the channels l + 8p (p = 0..15): register p holds channels 8p..8p+7, one per lane.
+// The sum of squares keeps the order of the SIMD16 version (Vulkan's subgroupAdd at 16 per group of 16
+// channels, ((a0+a1)+(a2+a3))+((a4+a5)+(a6+a7)) plus the same over a8..a15, then the eight group sums in
+// order), written out explicitly per register.
+#pragma OPENCL EXTENSION cl_intel_subgroups : enable
+// The tree sum of the 16 channels held by two registers, eight lanes each: every lane read by a constant index
+// and added as written (an xor butterfly would let the compiler substitute its own reduction order).
+float tree8(float v) {
+  float a[8];
+  for (uint l = 0; l < 8; ++l) a[l] = sub_group_broadcast(v, l);
+  return ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]));
 }
-__attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
+float sum16(float low, float high) { return tree8(low) + tree8(high); }
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void gdn_out_sigmoid(global const float* x, global const float* w, global const float* z, global float* y,
-                    global const uint* step, uint heads) {
-  if (get_group_id(1) >= step[1]) return;
+                            global const uint* step, uint heads) {
+  const uint token = get_group_id(1), head = get_group_id(0) * 16 + get_sub_group_id();
+  if (token >= step[1] || head >= heads) return;
   const float epsilon = as_float(step[2]);
-  const uint lane = get_local_id(0), at = (get_group_id(1) * heads + get_group_id(0)) * 128 + lane;
-  local float partial[8];
-  const float value = x[at];
-  const float sum = sum16(value * value);
-  if (get_sub_group_local_id() == 0) partial[get_sub_group_id()] = sum;
-  barrier(CLK_LOCAL_MEM_FENCE);
+  const size_t at = ((size_t)token * heads + head) * 128;
+  global const uint* xp = (global const uint*)(x + at);
+  global const uint* zp = (global const uint*)(z + at);
+  const float8 x0 = as_float8(intel_sub_group_block_read8(xp)), x1 = as_float8(intel_sub_group_block_read8(xp + 64));
+  const float8 z0 = as_float8(intel_sub_group_block_read8(zp)), z1 = as_float8(intel_sub_group_block_read8(zp + 64));
+  const float8 w0 = as_float8(intel_sub_group_block_read8((global const uint*)w));
+  const float8 w1 = as_float8(intel_sub_group_block_read8((global const uint*)w + 64));
+  const float8 q0 = x0 * x0, q1 = x1 * x1;
   float total = 0.0f;
-  for (uint s = 0; s < get_num_sub_groups(); ++s) total += partial[s];
-  const float zz = z[at];
-  const float gate = native_recip(1.0f + native_exp2(zz * -1.44269504f));
-  y[at] = value * native_rsqrt(total * 0.0078125f + epsilon) * w[lane] * gate;
+  total += sum16(q0.s0, q0.s1);
+  total += sum16(q0.s2, q0.s3);
+  total += sum16(q0.s4, q0.s5);
+  total += sum16(q0.s6, q0.s7);
+  total += sum16(q1.s0, q1.s1);
+  total += sum16(q1.s2, q1.s3);
+  total += sum16(q1.s4, q1.s5);
+  total += sum16(q1.s6, q1.s7);
+  const float scale = native_rsqrt(total * 0.0078125f + epsilon);
+  const float8 g0 = native_recip(1.0f + native_exp2(z0 * -1.44269504f));
+  const float8 g1 = native_recip(1.0f + native_exp2(z1 * -1.44269504f));
+  global uint* yp = (global uint*)(y + at);
+  intel_sub_group_block_write8(yp, as_uint8(x0 * scale * w0 * g0));
+  intel_sub_group_block_write8(yp + 64, as_uint8(x1 * scale * w1 * g1));
 }

@@ -100,7 +100,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("conv",{heads,1,1},{*input,*conv,*mixed,*history,run,u(heads),u(2*kh),u(2)}));
     ZERO_CHECK(add("gdn",{state/16,vh,1},{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,buffer("beta"),*deltas,run,
         u(vh),u(kh),u(2)}));
-    ZERO_CHECK(add("gdn_out_sigmoid",{vh,m,1},{buffer("delta"),*norm,buffer("z"),buffer("gated"),run,u(vh)}));
+    ZERO_CHECK(add("gdn_out_sigmoid",{(vh+15)/16,m,1},{buffer("delta"),*norm,buffer("z"),buffer("gated"),run,u(vh)}));
     ZERO_CHECK(commit_->add("conv_commit",kernels_.at("conv_commit").kernel,{(channels+127)/128,1,1},{128,1,1},
         {*input,*history,commit_step_,u(channels)},false));
     ZERO_CHECK(commit_->add("gdn_accept",kernels_.at("gdn_accept").kernel,{state/16,vh,1},{128,1,1},
