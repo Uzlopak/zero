@@ -93,7 +93,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     if (hidden!=2048) return failure("Qwen4: hc_combine_norm takes 2048 values per stream");
     ZERO_ASSIGN(following,w_.plain(next+"_norm.weight",GgufType::F32,1,wide));
     return add("hc_combine_norm",{streams*m,1,1},128,{buffer("residual"),buffer("block"),inject,*following,
-        buffer("wide16"),buffer("wide16lo"),buffer("norms"),u(hidden),u(streams),u(lows),f(c_.epsilon),u(2)});
+        buffer("wide16"),buffer("wide16lo"),buffer("norms"),u(hidden),u(streams),u(lows),f(c_.epsilon)});
   };
 
   const auto delta_net=[&]()->Status {

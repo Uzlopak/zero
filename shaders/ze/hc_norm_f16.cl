@@ -29,7 +29,10 @@ kernel void hc_norm_f16(global const float* x, global const float* w, global uin
   if (get_sub_group_local_id() == 0) partial[get_sub_group_id()] = sum;
   barrier(CLK_LOCAL_MEM_FENCE);
   float total = 0.0f;
-  for (uint s = 0; s < get_num_sub_groups(); ++s) total += partial[s];
+  // 128 work-items are 8 subgroups of 16: a constant count, unrolled, reads the partials in one SLM block and adds
+  // them in the same order.
+  #pragma unroll
+  for (uint s = 0; s < 8; ++s) total += partial[s];
   const float scale = native_rsqrt(total / (float)width + epsilon);
   if (lane == 0) norms[row] = scale;
   // Pair p of the row: values 2p and 2p + 1, eight pairs per work-item in flight.

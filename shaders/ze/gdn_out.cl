@@ -17,12 +17,16 @@ kernel void gdn_out(global const float* x, global const float* w, global const f
   const uint lane = get_local_id(0), at = (get_group_id(1) * heads + get_group_id(0)) * 128 + lane;
   local float partial[8];
   const float value = x[at];
+  // z and w do not depend on the norm: loaded before the barrier, their latency overlaps the reduction.
+  const float zz = z[at], weight = w[lane];
   const float sum = sum16(value * value);
   if (get_sub_group_local_id() == 0) partial[get_sub_group_id()] = sum;
   barrier(CLK_LOCAL_MEM_FENCE);
   float total = 0.0f;
-  for (uint s = 0; s < get_num_sub_groups(); ++s) total += partial[s];
-  const float zz = z[at];
+  // 128 work-items are 8 subgroups of 16: a constant count, unrolled, reads the partials in one SLM block and adds
+  // them in the same order.
+  #pragma unroll
+  for (uint s = 0; s < 8; ++s) total += partial[s];
   const float gate = zz * native_recip(1.0f + native_exp2(zz * -1.44269504f));
-  y[at] = value * native_rsqrt(total * 0.0078125f + epsilon) * w[lane] * gate;
+  y[at] = value * native_rsqrt(total * 0.0078125f + epsilon) * weight * gate;
 }

@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
   test_ok(third.add("hc_norm_f16",norm16.kernel,{streams*m,1,1},{128,1,1},
       {two,weight_b,two_words,two_errors,two_norms,u(width),ZeArg::f32(epsilon),u(streams),u(2)}));
   test_ok(third.add("hc_combine_norm",combine_norm.kernel,{streams*m,1,1},{128,1,1},
-      {one,block,inject,weight_b,one_words,one_errors,one_norms,u(width),u(streams),u(lows),ZeArg::f32(epsilon),u(2)}));
+      {one,block,inject,weight_b,one_words,one_errors,one_norms,u(width),u(streams),u(lows),ZeArg::f32(epsilon)}));
   test_ok(third.prepare());
   test_ok(third.run());
   test_require(std::memcmp(two.mapped(),residual_b.mapped(),two.size()),"the combine left the residual unchanged");

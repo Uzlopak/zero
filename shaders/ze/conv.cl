@@ -15,25 +15,35 @@ kernel void conv(global const float* x, global const float* w, global float* y, 
                  global const uint* step, uint heads, uint extra, uint flags) {
   const uint head = get_group_id(0), c = head * 128 + get_local_id(0), tokens = step[1];
   const float epsilon = as_float(step[2]);
-  local float partial[8];
+  // Subgroup sums of the L2 norm, double-buffered by token: token t writes partial[t & 1] while a slower
+  // subgroup may still read token t - 1's sums from the other buffer. Its own buffer was last read for token
+  // t - 2, and every subgroup finished that before passing token t - 1's barrier, so one barrier per token is enough.
+  local float partial[2][8];
   float3 past = (float3)(history[3 * c], history[3 * c + 1], history[3 * c + 2]);
   const float4 taps = (float4)(w[4 * c], w[4 * c + 1], w[4 * c + 2], w[4 * c + 3]);
+  // Token t's channel c is at t * stride + c in x and y: the pointers step one token at a time.
+  const uint stride = heads * 128;
+  global const float* in = x + c;
+  global float* out = y + c;
   #pragma nounroll
-  for (uint t = 0; t < tokens; ++t) {
-    const float value = x[t * heads * 128 + c];
+  for (uint t = 0; t < tokens; ++t, in += stride, out += stride) {
+    const float value = *in;
     const float sum4 = dot((float4)(past, value), taps);
     float mixed = sum4 * native_recip(1.0f + native_exp2(sum4 * -1.44269504f));
     past = (float3)(past.y, past.z, value);
     if (head < extra) {
       const float sum = sum16(mixed * mixed);
-      barrier(CLK_LOCAL_MEM_FENCE);
-      if (get_sub_group_local_id() == 0) partial[get_sub_group_id()] = sum;
+      local float* sums = partial[t & 1u];
+      if (get_sub_group_local_id() == 0) sums[get_sub_group_id()] = sum;
       barrier(CLK_LOCAL_MEM_FENCE);
       float total = epsilon;
-      for (uint s = 0; s < get_num_sub_groups(); ++s) total += partial[s];
+      // 128 work-items are 8 subgroups of 16: a constant count, unrolled, reads the partials in one SLM block and adds
+      // them in the same order.
+      #pragma unroll
+      for (uint s = 0; s < 8; ++s) total += sums[s];
       mixed *= native_rsqrt(total);
     }
-    y[t * heads * 128 + c] = mixed;
+    *out = mixed;
   }
   if (flags & 2) return;
   history[3 * c] = past.x; history[3 * c + 1] = past.y; history[3 * c + 2] = past.z;
