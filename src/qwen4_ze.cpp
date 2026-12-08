@@ -104,12 +104,16 @@ Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed) {
   temperature_=temperature;
   top_p_=top_p;
   rng_.seed(seed);
-  pending_draw_.reset();
+  pending_draws_.clear();
   return {};
 }
 
 double Qwen4Ze::draw() {
-  if (pending_draw_) return *std::exchange(pending_draw_,std::nullopt);
+  if (!pending_draws_.empty()) {
+    const double kept=pending_draws_.front();
+    pending_draws_.pop_front();
+    return kept;
+  }
   return double(rng_()>>11)*0x1.0p-53;
 }
 

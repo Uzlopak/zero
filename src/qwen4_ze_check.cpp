@@ -7,8 +7,9 @@
 // With --speculate N the reference is not run: N tokens of greedy decoding after the prompt, one at a time
 // and then with speculate(), must be the same; the drafts accepted are printed. Its draft head is screened
 // unless --full-head. With --temp T the tokens are sampled (top-p 0.95, the same seed for both runs).
+// --drafts D: D drafts per speculative step, 1 to 3.
 // usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--profile] [--batched] [--draft [--screen]]
-//        [--speculate N [--full-head] [--temp T]] (TOKEN... | --text FILE...)
+//        [--speculate N [--drafts D] [--full-head] [--temp T]] (TOKEN... | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 #include "tokenizer.hpp"
@@ -195,6 +196,11 @@ struct Drift { double kl=0; bool same_top=false; };
     if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
     if (std::string_view(argv[i])=="--screen") { screened=true; continue; }
     if (std::string_view(argv[i])=="--full-head") { full_head=true; continue; }
+    if (std::string_view(argv[i])=="--drafts" && i+1<argc) {
+      ZERO_ASSIGN(count,number(argv[++i]));
+      options.drafts=count;
+      continue;
+    }
     if (std::string_view(argv[i])=="--temp" && i+1<argc) {
       const std::string_view text=argv[++i];
       if (std::from_chars(text.data(),text.data()+text.size(),temperature).ptr!=text.data()+text.size() || temperature<0)

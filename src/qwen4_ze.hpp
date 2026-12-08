@@ -27,6 +27,8 @@ struct Qwen4ZeOptions {
   bool trace=false;       // one submission per layer, so residuals can be read
   bool batched=true;      // prompts in chunks (approximate, see qwen4_ze_prefill.hpp)
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
+  uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on
+                          // its own output streams (the MTP layer is trained for several steps)
   bool screen=true;       // with draft: the draft head ranks the vocabulary with a 2-bit copy (0.17 GB) and
                           // scores only the rows near its best (qwen4_ze_screen.hpp); draft_logits() is -inf elsewhere
 };
@@ -58,10 +60,10 @@ class Qwen4Ze {
   [[nodiscard]] Status draft(uint32_t token);
   [[nodiscard]] Result<int32_t> draft_token() const;
   [[nodiscard]] Result<std::span<const float>> draft_logits();
-  // With options.draft, greedy only: one speculative step from `pending`, the selected token. The MTP block
-  // drafts the token after it, one trunk pass (Qwen4ZeVerify) checks both, and the sequence advances past
-  // `pending` and, when the draft was right, the draft. Returns the tokens now known: the draft and the token
-  // after it, or the corrected token; the last is the new selected() token, not yet in the sequence.
+  // With options.draft: one speculative step from `pending`, the selected token. The MTP block drafts up to
+  // options.drafts tokens after it, one trunk pass (Qwen4ZeVerify) checks them all, and the sequence advances
+  // past `pending` and the drafts before the first wrong one. Returns the tokens now known: the accepted
+  // drafts and the token after them; the last is the new selected() token, not yet in the sequence.
   [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending);
   uint32_t drafted() const { return drafts_; }    // drafts verified since creation
   uint32_t accepted() const { return hits_; }     // of them, accepted
@@ -73,8 +75,9 @@ class Qwen4Ze {
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_head(ZeBatch&);
   [[nodiscard]] Status initialize_draft(const std::string& directory);
-  // The MTP block; with `head`, its head mixer, the output matrix and the greedy draft after it.
-  [[nodiscard]] Status record_draft(ZeBatch&, bool head);
+  // The MTP block; with `head`, its head mixer, the output matrix and the greedy draft after it. Its input is
+  // the trunk's residual (s_->residual), or with `chained` the block's own output of the last draft.
+  [[nodiscard]] Status record_draft(ZeBatch&, bool head, bool chained=false);
   // Runs the block on `token` and the residual in s_->residual at the next block position.
   [[nodiscard]] Status run_block(ZeBatch&, uint32_t token);
   // With options.draft, before the trunk takes `token` at `position`: the block without its head on it and the
@@ -117,7 +120,9 @@ class Qwen4Ze {
   std::optional<ZeBatch> tail_;
   std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
   std::optional<ZeBatch> draft_block_;        // the block alone (follow())
-  std::unique_ptr<Qwen4ZeVerify> verify_;     // two tokens: the selected one and its draft
+  std::optional<ZeBatch> draft_chain_;        // the block and its head on its last output, drafts after the first
+  // Verify trunks by width - 2: the selected token and 1 .. options.drafts drafts.
+  std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
   uint32_t drafts_=0, hits_=0;
   std::optional<ZeGate> sample_gate_;
   // Written or read by the host each token.
@@ -134,9 +139,9 @@ class Qwen4Ze {
   std::vector<std::vector<float>> residuals_;   // with trace
   ZeBuffer staging_;
   std::mt19937_64 rng_;
-  // A draw speculate() took for a rejected draft's next token: the next token sampled uses it, so every
-  // token takes the draw it would take one at a time.
-  std::optional<double> pending_draw_;
+  // Draws speculate() took for rows past a rejected draft, in order: the next tokens sampled use them, so
+  // every token takes the draw it would take one at a time.
+  std::deque<double> pending_draws_;
   double temperature_=0, top_p_=1;
   bool failed_=false, selected_=false, sampled_=false, profiling_=false;
   std::map<std::string,double> profile_;

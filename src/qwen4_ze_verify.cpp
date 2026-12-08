@@ -49,9 +49,10 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"sample_partials",m*((config.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK)*INKLING_SAMPLE_BINS}};
   for (const auto& [name,count]:sizes) ZERO_CHECK(v->scratch(name,count));
 
-  // A layer records at most 40 + 4 * width dispatches, the embeddings and the head under 64, the sampler 16 per
-  // row; the commit two per delta-net layer and one more.
-  ZERO_ASSIGN(trunk,ZeBatch::create(context,(44+4*width)*config.layers+64+16*width));
+  // A layer records at most 40 + 4 * width dispatches and six more per pair of tokens past the first, the
+  // embeddings and the head under 64 plus two per row, the sampler 16 per row; the commit two per delta-net
+  // layer and one more.
+  ZERO_ASSIGN(trunk,ZeBatch::create(context,(44+7*width)*config.layers+64+18*width));
   v->trunk_.emplace(std::move(trunk));
   ZERO_ASSIGN(commit,ZeBatch::create(context,2*config.layers+8));
   v->commit_.emplace(std::move(commit));

@@ -45,13 +45,23 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   draft_block_.emplace(std::move(block));
   ZERO_CHECK(record_draft(*draft_block_,false));
   ZERO_CHECK(draft_block_->prepare());
-  // One draft: the verify trunk checks the selected token and the draft.
-  ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),2));
-  verify_=std::move(verify);
+  if (options_.drafts<1 || options_.drafts+1>Qwen4ZeVerify::max_width)
+    return failure("Qwen4: drafts per step must be 1 to "+std::to_string(Qwen4ZeVerify::max_width-1));
+  if (options_.drafts>1) {
+    ZERO_ASSIGN(chain,ZeBatch::create(ze,64));
+    draft_chain_.emplace(std::move(chain));
+    ZERO_CHECK(record_draft(*draft_chain_,true,true));
+    ZERO_CHECK(draft_chain_->prepare());
+  }
+  // A verify trunk per width: the selected token and its drafts, fewer near the end of the context.
+  for (uint32_t width=2;width<=options_.drafts+1;++width) {
+    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),width));
+    verify_.push_back(std::move(verify));
+  }
   return {};
 }
 
-Status Qwen4Ze::record_draft(ZeBatch& batch, bool head) {
+Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained) {
   auto& w=*weights_;
   const Shared& s=*s_;
   const auto p="blk."+std::to_string(c_.layers)+".";
@@ -70,7 +80,7 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head) {
   ZERO_ASSIGN(eh,q5k(p+"nextn.eh_proj.weight",hidden,2*size_t(hidden)));
   ZERO_CHECK(head_->embed(batch,draft_ids_,*table,*s.draft_embedding,hidden,1,c_.vocab));
   ZERO_CHECK(batch.add("mtp_join",mtp_join_->kernel,{c_.hc_count*4,1,1},{128,1,1},
-      {*s.draft_embedding,*s.residual,*enorm,*hnorm,*s.joined,u(hidden),ZeArg::f32(c_.epsilon)}));
+      {*s.draft_embedding,chained?*s.draft_residual:*s.residual,*enorm,*hnorm,*s.joined,u(hidden),ZeArg::f32(c_.epsilon)}));
   for (uint32_t t=0;t<c_.hc_count;++t)
     ZERO_CHECK(batch.add("eh_proj",dense_q5k_->kernel,{(hidden+15)/16,1,1},{128,1,1},
         {ZeArg(*s.joined,size_t(t)*2*hidden*4),*eh,ZeArg(*s.draft_residual,size_t(t)*hidden*4),u(2*hidden),
