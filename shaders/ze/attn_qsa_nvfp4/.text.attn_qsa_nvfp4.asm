@@ -1,3 +1,24 @@
+// attn_qsa_nvfp4: attn_g8_nvfp4 over a selected set of positions (source of truth; bootstrapped from ../attn_qsa_nvfp4.cl,
+// generated from attn_nvfp4_body.clh with CELLS defined; see src/qwen4_kv_nvfp4.hpp and qsa_select). The instruction
+// stream is attn_g8_nvfp4's except where noted: the token's positions come from a row of `cells` instead of 0..position,
+// staged per chunk through SLM. Group x = KV head kv, y = segment (a run of 64-position chunks, joined later by
+// attn_merge), z = token; 128 work-items = 16 subgroups of 8 (SIMD8). Keys and values are rows of 144 bytes per
+// (position, kv head): 128 bytes of E2M1 codes (byte b: value 2b in the low nibble, 2b + 1 in the high one) then 16 E4M3
+// scale bytes, one per 16 values of the 256. cells[token * width] = {count, positions (ascending)}; with the list
+// 0..position the partials equal attn_g8_nvfp4's bit for bit. Output: partials[((kv * 8 + h) * runs + segment) * 258]:
+// 256 unnormalised sums, the segment's peak score, its total (online softmax: sums and total are relative to the peak).
+// Stateless 64-bit addressing (a64): the pointers are lo/hi register pairs.
+// SLM: query [8 heads][64 float4] at 0x0 (transposed, float4 8L + j of a head at j * 8 + L, so the 8 lanes of a subgroup
+// read 128 contiguous bytes), coeff [64][8] floats at 0x2000 (index key * 8 + head; first the scaled scores, then the
+// softmax weights), peak[8] at 0x2800, total[8] at 0x2820, keep[8] at 0x2840, cell[64] at 0x2860.
+// Registers: arguments q4 r4.0-1, partials r4.2-3, keys r4.4-5, values r4.6-7, cells r5.0-1, width r5.2, kv_heads r5.3,
+// runs r5.5 (get_num_groups(1)). r78 thread payload (group x r78.1 = kv, y r78.6 = segment, z r78.7 = token; subgroup id
+// r78.8:ub); segment r79.0, token r79.1, kv r79.2; lane r4.0:uw (also r103), tid r84; q4 pointer r18.0 / r79.7, partials
+// pointer r80.0 / r79.3, cells row pointer r81.0 / r79.5, key_rows r82.0 / r79.6, stride (kv_heads * 144) r80.1; count
+// (cells[0]) r85.0, chunks r18.1, begin then the chunk r83.0, end r79.4; the chunk loop's from (chunk * 64) r5.0, here r4.6;
+// the key loop's i r80.2. acc[h] (float2 per work-item: channels 2 * tid, 2 * tid + 1) in r88-r102 pairs, as in
+// attn_g8_nvfp4.
+// Prologue: dispatch delivers the arguments in r1 (kept in r4) and r5, then the payload reads.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -5,20 +26,29 @@ L0:
 (W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x20:ud              {I@2}
 (W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     mad (1|M0)               r127.2<1>:ud  r127.2<0;0>:ud    r127.0<0;0>:uw    0x60:uw              {I@1}
+// Keep argument bytes 0-31 in r4.
 (W)     mov (8|M0)               r4.0<1>:ud    r1.0<1;1,0>:ud                  
+// send: per-thread payload (local ids) into r1-r2.
 (W)     send.dc0 (8|M0)          r1       r127    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
 (W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x40:uw              {$0.src}
+// send: per-thread payload into r3.
 (W)     send.dc0 (8|M0)          r3       r127    null:0  0x0            0x021842FD           {A@1,$1} // wr:1h+0, rd:1; oword aligned block read x2
         nop                    
         nop                    
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                              {$1.src}
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
 (W)     add (1|M0)               r127.2<1>:ud  r127.2<0;1,0>:ud  0x0:ud              {I@1}
+// send: argument bytes 32-63 (cells, width, kv_heads, runs) into r5.
 (W)     send.dc0 (8|M0)          r5       r127    null:0  0x0            0x021842FD           {A@1,$2} // wr:1h+0, rd:1; oword aligned block read x2
 (W)     mov (8|M0)               r78.0<1>:ud   r0.0<1;1,0>:ud                  
+// cr0 float-mode bits as the compiler sets them.
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
+// segment, token and kv from the thread payload; runs == 0 (f1.0) would mean an empty grid.
 (W)     mov (2|M0)               r79.0<1>:d    r78.6<1;1,0>:d                   {A@1}
 (W)     cmp (8|M0)    (eq)f1.0   null<1>:d     r5.5<0;1,0>:d     0:w               {$2.dst}
+// Pointers: q4 += token * kv_heads * 8192 bytes (r18.0 / r79.7); partials += token * kv_heads * 8 * runs * 1032 bytes (r80.0 /
+// r79.3; 258 floats a (head, run)); cells += token * width * 4 (r81.0 / r79.5); key_rows = keys + kv * 144 and
+// value_rows = values + kv * 144 follow the division below.
 (W)     mul (1|M0)               acc0.0<1>:ud  r79.1<0;1,0>:ud   r5.6<0;1,0>:uw   {I@2}
 (W)     mach (1|M0)              r3.0<1>:ud    r79.1<0;1,0>:ud   r5.3<0;1,0>:ud   {AccWrEn,$1.dst}
 (W)     mov (1|M0)               r79.2<1>:d    r78.1<0;1,0>:d                  
@@ -57,7 +87,10 @@ L0:
 (W)     mov (1|M0)               r12.0<2>:f    r81.0<0;1,0>:f                   {Compacted,I@2}
 (W)     add3 (1|M0)              r79.5<1>:ud   r10.0<0;0>:ud     r6.0<0;0>:ud      r5.1<0>:ud       {I@1}
 (W)     mov (1|M0)               r12.1<2>:d    r79.5<0;1,0>:d                   {I@1}
+// send: load count = cells[token * width] (the row's first dword) into r85.
 (W)     send.ugm (1|M0)          r85      r12     null:0  0x0            0x02108580           {A@1,$3} // wr:1+0, rd:1; load.ugm.d32x1t.a64
+// chunks = (count + 63) / 64 (r18.1); per = (chunks + runs - 1) / runs through the compiler's float reciprocal and
+// correction (no 64-bit emulation), lines 69-99.
 (W)     add (1|M0)               r5.7<1>:d     r85.0<0;1,0>:d    63:w               {Compacted,$3.dst}
 (W)     shr (1|M0)               r18.1<1>:ud   r5.7<0;1,0>:ud    6:w               {I@1}
 (~f1.0) goto (8|M0)                          L896                  L896                
@@ -97,6 +130,7 @@ L912:
 (W)     add3 (1|M0)              r13.0<1>:d    r2.0<0;0>:d       -r9.0<0;0>:d      -1:w               {I@1}
 (W)     cmp (1|M0)    (ge)f1.0   r16.0<1>:ud   r13.0<0;1,0>:ud   r5.5<0;1,0>:ud   {I@1}
 (W)     add3 (1|M0)              r79.4<1>:d    r8.0<0;0>:d       r7.0<0;0>:d       -r16.0<0>:d      {I@1}
+// begin = segment * per; end = min(chunks, begin + per) (r79.4); key_rows and value_rows set up.
 L1328:
         join (8|M0)                          L1344                                
 L1344:
@@ -108,6 +142,7 @@ L1344:
 (W)     sel (1|M0)    (lt)f0.0   r79.4<1>:ud   r18.1<0;1,0>:ud   r2.0<0;1,0>:ud   {I@2}
 (W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r86.0<1>:ud   r4.6<0;1,0>:ud    r3.0<0;1,0>:ud   {AccWrEn}
+// begin >= end: this run has no keys.
 (W)     cmp (8|M0)    (lt)f0.1   null<1>:ud    r83.0<0;1,0>:ud   r79.4<0;1,0>:ud  {I@3}
 (W)     mov (1|M0)               r7.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
         mov (8|M0)               r84.0<1>:d    r1.0<1;1,0>:uw                  
@@ -115,6 +150,8 @@ L1344:
 (W)     add (1|M0)               r4.4<1>:ud    r7.0<0;1,0>:ud    r4.7<0;1,0>:ud   {I@3}
 (f0.1)  goto (8|M0)                          L1776                  L1776                
 L1520:
+// Work-items 0..7 only: store the empty run's partials, peak = -inf, total = 0 (partials[... + 256 .. 257]); the sums are
+// not written (attn_merge reads none of them).
         cmp (8|M0)    (lt)f0.0   null<1>:uw    r1.0<1;1,0>:uw    0x8:uw             
 (~f0.0) goto (8|M0)                          L1776                  L22176                
 L1552:
@@ -134,11 +171,14 @@ L1552:
         add3 (8|M0)              r11.0<1>:ud   acc0.0<1;0>:ud    r79.3<0;0>:ud     r9.0<1>:ud       {I@3}
         mov (8|M0)               r12.1<2>:ud   r11.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r12.0<2>:d    r7.0<1;1,0>:d                   
+// send: store peak and total (d32x2) for head tid.
         send.ugm (8|M0)          null     r12     r14:2   0x0            0x04001584           {A@1,$5} // wr:2+2, rd:0; store.ugm.d32x2.a64
         goto (8|M0)                          L1776                  L22176                
 L1776:
         join (8|M0)                          L22176                                
 L1792:
+// Stage the query: tid < 512 (4 iterations of i = tid, tid + 128, ...): SLM[((i / 64) * 64 + (i % 8) * 8 + (i % 64) / 8) * 16] =
+// q4[kv * 512 + i] (a float4).
         cmp (8|M0)    (lt)f1.1   null<1>:uw    r1.0<1;1,0>:uw    0x200:uw             
 (W)     mov (8|M0)               r4.0<1>:w     0x76543210:v                              
 (~f1.1) goto (8|M0)                          L2400                  L2400                
@@ -163,15 +203,19 @@ L1920:
         add3 (8|M0)              r9.0<1>:ud    acc0.0<1;0>:ud    r79.7<0;0>:ud     r8.0<1>:ud      
         mov (8|M0)               r10.1<2>:ud   r9.0<1;1,0>:ud                   {I@1}
         mov (8|M0)               r10.0<2>:d    r6.0<1;1,0>:d                   
+// send: load q4[kv * 512 + i] (a float4 per work-item).
         send.ugm (8|M0)          r12      r10     null:0  0x0            0x04403580           {A@1,$7} // wr:2+0, rd:4; load.ugm.d32x4.a64
         sync.nop                             null                             {Compacted,$7.dst}
+// send: SLM store of the float4 at the transposed index.
         send.slm (8|M0)          null     r17     r12:4   0x0            0x02003504           {$6} // wr:1+4, rd:0; store.slm.d32x4.a32
+// Loop until i + 128 >= 512.
 (~f1.0) goto (8|M0)                          L2160                  L2160                
 L2136:
         add (8|M0)               r118.0<1>:d   r118.0<1;1,0>:d   128:w               {Compacted}
 (W)     jmpi                                 L1920                                
 L2160:
         join (8|M0)                          L2400                                
+// Work-items 0..7: peak[tid] = -inf (0x2800), total[tid] = 0 (0x2820), keep[tid] = 1.0 (0x2840).
 L2176:
         cmp (8|M0)    (lt)f0.1   null<1>:uw    r1.0<1;1,0>:uw    0x8:uw             
 (~f0.1) goto (8|M0)                          L2400                  L2400                
@@ -187,12 +231,16 @@ L2208:
         mov (8|M0)               r6.0<1>:ud    r3.0<1;1,0>:uw                   {I@3}
         mov (8|M0)               r9.0<1>:ud    r8.0<1;1,0>:uw                   {I@3}
         mov (8|M0)               r11.0<1>:ud   r2.0<1;1,0>:uw                   {I@3}
+// send: SLM store peak[tid] = -inf.
         send.slm (8|M0)          null     r6      r7:1    0x0            0x02000504           {A@3,$8} // wr:1+1, rd:0; store.slm.d32.a32
+// send: SLM store total[tid] = 0.
         send.slm (8|M0)          null     r9      r10:1   0x0            0x02000504           {A@2,$9} // wr:1+1, rd:0; store.slm.d32.a32
+// send: SLM store keep[tid] = 1.0.
         send.slm (8|M0)          null     r11     r12:1   0x0            0x02000504           {A@1,$10} // wr:1+1, rd:0; store.slm.d32.a32
 L2400:
         join (8|M0)                          L22176                                
 L2416:
+// SLM fence and workgroup barrier (the staged query, peak, total and keep are visible).
 (W)     mov (1|M0)               r79.28<2>:b   r78.8<0;1,0>:b                  
 (W)     mul (1|M0)               r80.1<1>:d    r5.3<0;1,0>:d     144:w              
 (W)     send.slm (1|M0)          r2       r78     null:0  0x0            0x0210001F           {$11} // wr:1+0, rd:1; fence.slm.none.group
@@ -201,6 +249,7 @@ L2416:
 (W)     mov (8|M0)               null<1>:ud    r2.0<1;1,0>:ud                   {$11.dst}
 (W)     send.gtwy (1|M0)         null     r3      null:0  0x0            0x02000004           {A@2,$12} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null                            
+// acc[h] = 0 for the 8 heads (16 registers).
 (W)     mov (1|M0)               r4.7<1>:d     r79.28<0;1,0>:ub                
         mov (8|M0)               r103.0<1>:d   r4.0<1;1,0>:uw                  
         mov (8|M0)               r102.0<1>:ud  0x0:ud                             
@@ -219,10 +268,13 @@ L2416:
         mov (8|M0)               r89.0<1>:f    0.0:f                               {Compacted}
         mov (8|M0)               r88.0<1>:f    0.0:f                               {Compacted}
         mov (8|M0)               r87.0<1>:f    0.0:f                               {Compacted}
+// Chunk loop, chunk = begin .. end - 1 (uniform; the back edge is at 1448).
 L2736:
+// from = chunk * 64 (r5.0); here = min(64, count - from) (r4.6).
 (W)     shl (1|M0)               r5.0<1>:d     r83.0<0;1,0>:d    6:w               {Compacted}
 (W)     add (1|M0)               r80.3<1>:d    r85.0<0;1,0>:d    -r5.0<0;1,0>:d   {Compacted,I@1}
 (W)     sel (1|M0)    (lt)f0.0   r4.6<1>:ud    r80.3<0;1,0>:ud   0x40:uw              {I@1}
+// Work-items tid < here stage the chunk's positions: cell[tid] = cells[1 + from + tid] (SLM 0x2860 + tid * 4).
         cmp (8|M0)    (gt)f0.0   null<1>:ud    r4.6<0;1,0>:ud    r84.0<1;1,0>:ud  {I@1}
 (~f0.0) goto (8|M0)                          L3016                  L3016                
 L2800:
@@ -240,11 +292,14 @@ L2800:
         sync.nop                             null                             {Compacted,$9.src}
         mov (8|M0)               r10.1<2>:ud   r7.0<1;1,0>:ud                   {I@1}
         mov (8|M0)               r10.0<2>:d    r3.0<1;1,0>:d                   
+// send: load cells[1 + from + tid] (a64).
         send.ugm (8|M0)          r9       r10     null:0  0x0            0x04100580           {A@1,$14} // wr:2+0, rd:1; load.ugm.d32.a64
+// send: SLM store cell[tid].
         send.slm (8|M0)          null     r12     r9:1    0x0            0x02000504           {$14} // wr:1+1, rd:0; store.slm.d32.a32
 L3016:
         join (8|M0)                          L18368                                
 L3032:
+// SLM fence and barrier: cell[] is complete for the scores and the values below.
 (W)     send.slm (1|M0)          r2       r78     null:0  0x0            0x0210001F           {$15} // wr:1+0, rd:1; fence.slm.none.group
         sync.nop                             null                             {Compacted,$13.src}
 (W)     mov (1|M0)               r3.2<1>:f     0.0:f                               {Compacted,$12.src}
@@ -252,11 +307,14 @@ L3032:
 (W)     mov (8|M0)               null<1>:ud    r2.0<1;1,0>:ud                   {$15.dst}
 (W)     send.gtwy (1|M0)         null     r3      null:0  0x0            0x02000004           {A@2,$0} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null                            
+// here > subgroup: this subgroup has at least one key.
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r4.6<0;1,0>:ud    r4.7<0;1,0>:ud  
 (W)     mov (1|M0)               r4.5<1>:f     -0.0:f                               {Compacted}
 (~f0.1) goto (8|M0)                          L15696                  L15696                
 L3168:
 (W)     mov (1|M0)               r80.2<1>:d    r4.7<0;1,0>:d                   
+// Key loop: i = subgroup, subgroup + 16, ... while i < here; a subgroup scores key cell[i] against all 8 heads. Row =
+// key_rows + cell[i] * stride (the 64-bit product); lane L loads code bytes 16L..16L+15 and scale bytes 2L, 2L + 1.
 L3184:
         sync.nop                             null                             {Compacted,$1.src}
 (W)     shl (1|M0)               r2.0<1>:d     r80.2<0;1,0>:d    2:w               {Compacted,I@1}
@@ -266,6 +324,7 @@ L3184:
         sync.nop                             null                             {Compacted,$10.src}
         mov (8|M0)               r11.0<1>:d    r10.0<1;1,0>:uw                  {I@2}
         sync.nop                             null                             {Compacted,$8.src}
+// send: SLM load cell[i] (0x2860 + i * 4, one lane).
 (W)     send.slm (1|M0)          r6       r3      null:0  0x0            0x02108500           {A@2,$2} // wr:1+0, rd:1; load.slm.d32x1t.a32
         mov (8|M0)               r20.0<1>:d    r4.0<1;1,0>:uw                  
 (W)     mul (1|M0)               acc0.0<1>:d   r6.0<0;1,0>:d     r80.2<0;1,0>:uw  {Compacted,$2.dst}
@@ -286,10 +345,16 @@ L3184:
         mov (8|M0)               acc0.0<1>:ud  acc0.0<1;1,0>:ud                
         mov (8|M0)               r14.0<2>:d    r12.0<1;1,0>:d                  
         add3 (8|M0)              r10.0<1>:ud   acc0.0<1;0>:ud    r2.1<0;0>:ud      r20.0<1>:ud      {I@3}
+// send: load the lane's 16 code bytes (d32x4, four dwords: groups 2L and 2L + 1).
         send.ugm (8|M0)          r16      r14     null:0  0x0            0x04403580           {A@2,$3} // wr:2+0, rd:4; load.ugm.d32x4.a64
         mov (8|M0)               r22.1<2>:ud   r10.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r22.0<2>:d    r7.0<1;1,0>:d                   
+// send: load the lane's two scale bytes at row + 128 + 2L (d16u32).
         send.ugm (8|M0)          r11      r22     null:0  0x0            0x04100B80           {A@1,$4} // wr:2+0, rd:1; load.ugm.d16u32.a64
+// Decode: scale bytes low = scales & 255 and high = scales >> 8 through e4m3 (selects: byte < 8 subnormal byte * 2^-9, else
+// (byte << 20) + 0x3C000000 as a float; byte 127 is NaN); then, per nibble, e2m1 as float bits (sign from bit 3, magnitude
+// bits for m = 1..7, m = 0 masked to 0), times the scale: key[0..7], float4 each, from the dwords s0..s3 (key[0..3] use
+// `low`, key[4..7] `high`). Interleaved with the query loads and dot products below.
         shl (8|M0)               r15.0<1>:d    r16.0<1;1,0>:d    28:w               {Compacted,$3.dst}
         shl (8|M0)               r26.0<1>:d    r17.0<1;1,0>:d    28:w               {Compacted}
         shl (8|M0)               r34.0<1>:d    r18.0<1;1,0>:d    28:w               {Compacted}
@@ -615,6 +680,9 @@ L3184:
         bfn.0xF8 (8|M0)          r12.0<1>:ud   r43.0<1;0>:ud     r4.5<0;0>:ud      r48.0<1>:ud      {I@2} // s0&s1|s2
         shl (8|M0)               r43.0<1>:d    r103.0<1;1,0>:d   4:w               {Compacted}
         add (8|M0)               r9.0<1>:d     r9.0<1;1,0>:d     1052770304:d               {I@3}
+// Dot products: for each j = 0..7 and head h, send: SLM load of query[h * 64 + j * 8 + lane] (float4, address h * 1024 +
+// j * 128 + lane * 16) and dot(key[j], query) added to score[h] (mul then mads); the SLM loads run from here to line 1067,
+// issued in the order the registers free up.
         send.slm (8|M0)          r58      r43     null:0  0x0            0x02403500           {A@2,$7} // wr:1+0, rd:4; load.slm.d32x4.a32
 (f0.1)  mov (8|M0)               r9.0<1>:d     0:w                              
         add (8|M0)               r16.0<1>:d    r43.0<1;1,0>:d    1024:w               {Compacted}
@@ -1075,6 +1143,7 @@ L3184:
         add (8|M0)               r3.0<1>:f     r22.0<1;1,0>:f    r14.0<1;1,0>:f   {Compacted}
         mad (8|M0)               acc2.0<1>:f   acc2.0<1;0>:f     r38.0<1;0>:f      r32.0<1>:f      
         mad (8|M0)               acc3.0<1>:f   acc3.0<1;0>:f     r38.0<1;0>:f      r36.0<1>:f      
+// Per head: the 8 lanes' partial scores are added, SIMD4 then scalar (r8, r9), the sum in r5.0.
 (W)     mov (4|M0)               r8.0<1>:ud    r3.4<1;1,0>:ud                   {F@3}
         add (8|M0)               r112.0<1>:f   r17.0<1;1,0>:f    acc1.0<1;1,0>:f 
         mad (8|M0)               acc1.0<1>:f   acc2.0<1;0>:f     acc0.0<1;0>:f     r31.0<1>:f      
@@ -1090,8 +1159,11 @@ L3184:
 (~f1.1) goto (8|M0)                          L14208                  L14208                
 L14152:
 (W)     shl (1|M0)               r2.1<1>:d     r80.2<0;1,0>:d    5:w              
+// Lane 0 stores coeff[i * 8 + h] = sum * 0.0625 (1 / sqrt(256)) at 0x2000 + i * 32 + h * 4; the same for each of the
+// 8 heads (stores at 1095, 1111, 1127, 1143, 1159, 1175, 1191, 1207).
 (W)     mul (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f     0.0625:f               {Compacted,F@1}
 (W)     add (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     8192:w               {I@1}
+// send: SLM store coeff[i * 8 + 0] (single lane).
 (W)     send.slm (1|M0)          null     r3      r2:1    0x0            0x02008504           {A@1,$3} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L14208:
         join (8|M0)                          L15696                                
@@ -1108,6 +1180,7 @@ L14352:
 (W)     shl (1|M0)               r2.1<1>:d     r80.2<0;1,0>:d    5:w              
 (W)     mul (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f     0.0625:f               {Compacted,F@1}
 (W)     add (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     8196:w               {I@1}
+// send: SLM store coeff[i * 8 + 1].
 (W)     send.slm (1|M0)          null     r3      r2:1    0x0            0x02008504           {A@1,$4} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L14408:
         join (8|M0)                          L15696                                
@@ -1124,6 +1197,7 @@ L14552:
 (W)     shl (1|M0)               r2.1<1>:d     r80.2<0;1,0>:d    5:w              
 (W)     mul (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f     0.0625:f               {Compacted,F@1}
 (W)     add (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     8200:w               {I@1}
+// send: SLM store coeff[i * 8 + 2].
 (W)     send.slm (1|M0)          null     r3      r2:1    0x0            0x02008504           {A@1,$7} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L14608:
         join (8|M0)                          L15696                                
@@ -1140,6 +1214,7 @@ L14752:
 (W)     shl (1|M0)               r2.1<1>:d     r80.2<0;1,0>:d    5:w              
 (W)     mul (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f     0.0625:f               {Compacted,F@1}
 (W)     add (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     8204:w               {I@1}
+// send: SLM store coeff[i * 8 + 3].
 (W)     send.slm (1|M0)          null     r3      r2:1    0x0            0x02008504           {A@1,$11} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L14808:
         join (8|M0)                          L15696                                
@@ -1156,6 +1231,7 @@ L14952:
 (W)     shl (1|M0)               r2.1<1>:d     r80.2<0;1,0>:d    5:w              
 (W)     mul (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f     0.0625:f               {Compacted,F@1}
 (W)     add (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     8208:w               {I@1}
+// send: SLM store coeff[i * 8 + 4].
 (W)     send.slm (1|M0)          null     r3      r2:1    0x0            0x02008504           {A@1,$15} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L15008:
         join (8|M0)                          L15696                                
@@ -1172,6 +1248,7 @@ L15152:
 (W)     shl (1|M0)               r2.1<1>:d     r80.2<0;1,0>:d    5:w              
 (W)     mul (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f     0.0625:f               {Compacted,F@1}
 (W)     add (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     8212:w               {I@1}
+// send: SLM store coeff[i * 8 + 5].
 (W)     send.slm (1|M0)          null     r3      r2:1    0x0            0x02008504           {A@1,$2} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L15208:
         join (8|M0)                          L15696                                
@@ -1188,6 +1265,7 @@ L15352:
 (W)     shl (1|M0)               r2.1<1>:d     r80.2<0;1,0>:d    5:w              
 (W)     mul (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f     0.0625:f               {Compacted,F@1}
 (W)     add (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     8216:w               {I@1}
+// send: SLM store coeff[i * 8 + 6].
 (W)     send.slm (1|M0)          null     r3      r2:1    0x0            0x02008504           {A@1,$5} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L15408:
         join (8|M0)                          L15696                                
@@ -1204,16 +1282,19 @@ L15552:
 (W)     shl (1|M0)               r2.1<1>:d     r80.2<0;1,0>:d    5:w              
 (W)     mul (1|M0)               r2.0<1>:f     r5.0<0;1,0>:f     0.0625:f               {Compacted,F@1}
 (W)     add (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     8220:w               {I@1}
+// send: SLM store coeff[i * 8 + 7].
 (W)     send.slm (1|M0)          null     r3      r2:1    0x0            0x02008504           {A@1,$1} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L15608:
         join (8|M0)                          L15696                                
 L15624:
 (W)     add (1|M0)               r5.0<1>:d     r80.2<0;1,0>:d    16:w               {Compacted}
+// i += 16; next key while i < here.
 (W)     cmp (8|M0)    (lt)f1.1   null<1>:ud    r5.0<0;1,0>:ud    r4.6<0;1,0>:ud   {I@1}
 (~f1.1) goto (8|M0)                          L15696                  L15696                
 L15664:
 (W)     mov (1|M0)               r80.2<1>:d    r5.0<0;1,0>:d                   
 (W)     jmpi                                 L3184                                
+// Scores done. SLM fence and barrier: coeff complete.
 L15696:
         join (8|M0)                          L18368                                
 L15712:
@@ -1224,6 +1305,7 @@ L15712:
 (W)     mov (8|M0)               null<1>:ud    r2.0<1;1,0>:ud                   {$6.dst}
 (W)     send.gtwy (1|M0)         null     r3      null:0  0x0            0x02000004           {A@2,$8} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null                            
+// Softmax, subgroups 0..7 (one per head): lane L covers keys L, L + 8, ... of the chunk.
 (W)     cmp (8|M0)    (lt)f1.0   null<1>:uw    r79.28<0;1,0>:ub  0x8:uw             
 (~f1.0) goto (8|M0)                          L16944                  L16944                
 L15848:
@@ -1232,6 +1314,8 @@ L15848:
 L15880:
         mov (8|M0)               r109.0<1>:f   -inf:f                               {Compacted}
         goto (8|M0)                          L15904                  L16096                
+// Peak: local_peak = max over the lane's keys of coeff[key * 8 + subgroup], then max over the 8 lanes (SIMD4, 2, 1 selects),
+// then max with peak[subgroup] (loaded): next.
 L15904:
         join (8|M0)                          L16096                                
 L15920:
@@ -1244,6 +1328,7 @@ L15944:
         or (8|M0)                acc0.0<1>:d   r2.0<1;1,0>:d     r3.0<0;1,0>:d    {I@2}
         cmp (8|M0)    (lt)f0.1   null<1>:ud    r106.0<1;1,0>:ud  r4.6<0;1,0>:ud   {I@2}
         add (8|M0)               r2.0<1>:d     acc0.0<1;1,0>:d   8192:w              
+// send: SLM load coeff[i * 8 + subgroup].
         send.slm (8|M0)          r6       r2      null:0  0x0            0x02100500           {A@1,$9} // wr:1+0, rd:1; load.slm.d32.a32
         sync.nop                             null                             {Compacted,$9.dst}
         sel (8|M0)    (ge)f0.0   r109.0<1>:f   r109.0<1;1,0>:f   r6.0<1;1,0>:f    {Compacted,F@1}
@@ -1263,6 +1348,7 @@ L16112:
 (W)     or (1|M0)                r12.0<1>:d    r80.2<0;1,0>:d    10240:w               {I@2}
 (W)     sel (4|M0)    (ge)f0.0   r7.0<1>:f     r3.0<1;1,0>:f     r6.0<1;1,0>:f    {I@2}
         sync.nop                             null                             {Compacted,I@1}
+// send: SLM load peak[subgroup] (0x2800 + subgroup * 4).
 (W)     send.slm (1|M0)          r11      r12     null:0  0x0            0x02108500           {$10} // wr:1+0, rd:1; load.slm.d32x1t.a32
 (W)     mov (2|M0)               r8.0<1>:ud    r7.2<1;1,0>:ud                   {F@1}
         sync.nop                             null                             {Compacted,$9.src}
@@ -1274,6 +1360,7 @@ L16112:
 L16344:
         mov (8|M0)               r108.0<1>:f   0.0:f                               {Compacted}
         goto (8|M0)                          L16368                  L16632                
+// Weights: weight = exp2((coeff - next) * log2 e) (math.exp), written back to coeff and added.
 L16368:
         join (8|M0)                          L16632                                
 L16384:
@@ -1287,12 +1374,14 @@ L16408:
         or (8|M0)                acc0.0<1>:d   r2.0<1;1,0>:d     r3.0<0;1,0>:d    {I@2}
         cmp (8|M0)    (lt)f0.0   null<1>:ud    r107.0<1;1,0>:ud  r4.6<0;1,0>:ud   {I@2}
         add (8|M0)               r2.0<1>:d     acc0.0<1;1,0>:d   8192:w              
+// send: SLM load coeff[i * 8 + subgroup].
         send.slm (8|M0)          r6       r2      null:0  0x0            0x02100500           {A@1,$14} // wr:1+0, rd:1; load.slm.d32.a32
         sync.nop                             null                             {Compacted,$14.dst}
         add (8|M0)               acc0.0<1>:f   r6.0<1;1,0>:f     -r5.0<0;1,0>:f   {Compacted,F@3}
         mul (8|M0)               r6.0<1>:f     acc0.0<1;1,0>:f   1.442695e+00:f              
         math.exp (8|M0)          r7.0<1>:f     r6.0<1;1,0>:f                    {@1,$0}
         sync.nop                             null                             {Compacted,$0.dst}
+// send: SLM store coeff[i * 8 + subgroup] = weight.
         send.slm (8|M0)          null     r2      r7:1    0x0            0x02000504           {$12} // wr:1+1, rd:0; store.slm.d32.a32
         add (8|M0)               r108.0<1>:f   r108.0<1;1,0>:f   r7.0<1;1,0>:f    {Compacted}
 (~f0.0) goto (8|M0)                          L16632                  L16632                
@@ -1302,6 +1391,7 @@ L16600:
 L16632:
         join (8|M0)                          L16944                                
 L16648:
+// sum of the weights: the 8 lanes added, SIMD4 then scalar (r5.0).
 (W)     mov (8|M0)               r2.0<1>:ud    0x0:ud                              {$12.src}
         mov (8|M0)               r2.0<1>:ud    r108.0<1;1,0>:ud                 {F@1}
         cmp (8|M0)    (eq)f1.1   null<1>:w     r4.0<1;1,0>:w     0:w              
@@ -1310,6 +1400,7 @@ L16648:
 (W)     add (1|M0)               r6.4<1>:f     r6.0<0;1,0>:f     r6.2<0;1,0>:f    {F@1}
 (W)     add (1|M0)               r6.5<1>:f     r6.1<0;1,0>:f     r6.3<0;1,0>:f   
 (W)     add (1|M0)               r5.1<1>:f     r6.4<0;1,0>:f     r6.5<0;1,0>:f    {F@1}
+// Lane 0: decay = exp2((peak - next) * log2 e); keep[subgroup] = decay; total = total * decay + sum; peak = next.
 (~f1.1) goto (8|M0)                          L16944                  L16944                
 L16792:
 (W)     add (1|M0)               r2.0<1>:f     r11.0<0;1,0>:f    -r5.0<0;1,0>:f   {Compacted}
@@ -1318,15 +1409,20 @@ L16792:
 (W)     or (1|M0)                r8.0<1>:d     r80.2<0;1,0>:d    10272:w              
         sync.nop                             null                             {Compacted,F@1}
 (W)     math.exp (1|M0)          r6.0<1>:f     r3.0<0;1,0>:f                    {$3}
+// send: SLM store keep[subgroup] = decay (0x2840).
 (W)     send.slm (1|M0)          null     r7      r6:1    0x0            0x02008504           {A@2,$3} // wr:1+1, rd:0; store.slm.d32x1t.a32
+// send: SLM load total[subgroup] (0x2820).
 (W)     send.slm (1|M0)          r9       r8      null:0  0x0            0x02108500           {A@1,$4} // wr:1+0, rd:1; load.slm.d32x1t.a32
 (W)     mad (1|M0)               r10.0<1>:f    r5.1<0;0>:f       r6.0<0;0>:f       r9.0<0>:f        {Compacted,$4.dst}
+// send: SLM store total[subgroup] = sum + decay * total.
 (W)     send.slm (1|M0)          null     r8      r10:1   0x0            0x02008504           {A@1,$7} // wr:1+1, rd:0; store.slm.d32x1t.a32
+// send: SLM store peak[subgroup] = next.
 (W)     send.slm (1|M0)          null     r12     r5:1    0x0            0x02008504           {$11} // wr:1+1, rd:0; store.slm.d32x1t.a32
 L16944:
         join (8|M0)                          L18368                                
 L16960:
         sync.nop                             null                             {Compacted,$12.src}
+// SLM fence and barrier: weights, keep, total and peak are visible.
 (W)     send.slm (1|M0)          r2       r78     null:0  0x0            0x0210001F           {$15} // wr:1+0, rd:1; fence.slm.none.group
 (W)     mov (1|M0)               r3.2<1>:ud    0x0:ud                              {$8.src}
 (W)     mov (2|M0)               r3.10<1>:ub   r78.11<0;1,0>:ub                
@@ -1335,6 +1431,7 @@ L16960:
 (W)     sync.bar                             null                            
 (W)     mov (1|M0)               r6.0<1>:ud    0x2840:uw                              {$3.src}
 (W)     mov (1|M0)               r80.2<1>:d    0:w                              
+// send: SLM block load of keep[0..7] (d32x8t); then acc[h] *= keep[h] for the 8 heads (both registers of each).
 (W)     send.slm (1|M0)          r7       r6      null:0  0x0            0x0210C500           {A@2,$5} // wr:1+0, rd:1; load.slm.d32x8t.a32
         mul (8|M0)               r102.0<1>:f   r102.0<1;1,0>:f   r7.0<0;1,0>:f    {Compacted,$5.dst}
         mul (8|M0)               r101.0<1>:f   r101.0<1;1,0>:f   r7.0<0;1,0>:f    {Compacted}
@@ -1352,6 +1449,8 @@ L16960:
         mul (8|M0)               r89.0<1>:f    r89.0<1;1,0>:f    r7.6<0;1,0>:f    {Compacted}
         mul (8|M0)               r88.0<1>:f    r88.0<1;1,0>:f    r7.7<0;1,0>:f    {Compacted}
         mul (8|M0)               r87.0<1>:f    r87.0<1;1,0>:f    r7.7<0;1,0>:f    {Compacted}
+// Value loop: i = 0 .. here - 1 (a do-while; here >= 1), work-item T owns channels 2T and 2T + 1: code byte T and scale byte
+// T / 8 of value row cell[i]; acc[h] += coeff[i * 8 + h] * (e2m1(code), e2m1(code >> 4)) * e4m3(scale).
 L17240:
 (W)     shl (1|M0)               r2.0<1>:d     r80.2<0;1,0>:d    2:w               {Compacted,I@1}
         mov (8|M0)               r117.0<1>:d   r1.0<1;1,0>:uw                  
@@ -1359,6 +1458,7 @@ L17240:
 (W)     add (1|M0)               r3.0<1>:d     r2.0<0;1,0>:d     10336:w               {I@2}
         sync.nop                             null                             {Compacted,$6.src}
         shr (8|M0)               r14.0<1>:ud   r84.0<1;1,0>:ud   3:w               {$5.src}
+// send: SLM load cell[i].
 (W)     send.slm (1|M0)          r6       r3      null:0  0x0            0x02108500           {A@2,$1} // wr:1+0, rd:1; load.slm.d32x1t.a32
 (W)     mul (1|M0)               acc0.0<1>:d   r6.0<0;1,0>:d     r80.2<0;1,0>:uw  {Compacted,$1.dst}
 (W)     mach (1|M0)              r7.0<1>:d     r6.0<0;1,0>:d     r80.1<0;1,0>:d   {Compacted}
@@ -1374,6 +1474,7 @@ L17240:
         add (8|M0)               r12.1<2>:ud   r11.0<1;1,0>:ud   r5.7<0;1,0>:ud   {I@2}
         mov (8|M0)               r12.0<2>:d    r10.0<1;1,0>:d                  
         add (8|M0)               r6.0<1>:ud    acc0.0<1;1,0>:ud  r5.7<0;1,0>:ud  
+// send: load the code byte value_rows[cell[i] * stride + tid] (d8u32).
         send.ugm (8|M0)          r2       r12     null:0  0x0            0x04100980           {A@2,$9} // wr:2+0, rd:1; load.ugm.d8u32.a64
         addc (8|M0)              r7.0<1>:ud    r3.0<1;1,0>:ud    0x80:ud              {AccWrEn,Compacted,A@1}
 (W)     mov (1|M0)               r8.0<1>:hf    -qnan(0x1FF):hf                             
@@ -1382,6 +1483,7 @@ L17240:
         add (8|M0)               r16.1<2>:ud   r15.0<1;1,0>:ud   r6.0<1;1,0>:ud   {Compacted,I@2}
         mov (8|M0)               r16.0<2>:d    r7.0<1;1,0>:d                   
 (W)     add (1|M0)               r6.0<1>:d     r5.7<0;1,0>:d     8192:w               {I@3}
+// send: load the scale byte value_rows[... + 128 + tid / 8] (d8u32).
         send.ugm (8|M0)          r9       r16     null:0  0x0            0x04100980           {A@2,$14} // wr:2+0, rd:1; load.ugm.d8u32.a64
 (W)     add (1|M0)               r80.2<1>:d    r80.2<0;1,0>:d    1:w              
         mov (8|M0)               r18.0<1>:d    r2.0<4;1,0>:ub                   {$9.dst}
@@ -1401,6 +1503,7 @@ L17240:
         shl (8|M0)               r3.0<1>:d     r3.0<1;1,0>:d     20:w               {Compacted,I@5}
         shl (8|M0)               r13.0<1>:d    acc0.0<1;1,0>:d   22:w              
         shl (8|M0)               r21.0<1>:d    acc2.0<1;1,0>:d   22:w              
+// send: SLM block load of coeff[i * 8 .. i * 8 + 7] (d32x8t, the 8 heads' weights for key i).
 (W)     send.slm (1|M0)          r8       r6      null:0  0x0            0x0210C500           {$0} // wr:1+0, rd:1; load.slm.d32x8t.a32
         shl (8|M0)               r19.0<1>:d    r19.0<1;1,0>:d    28:w               {Compacted}
         mov (8|M0)               r2.0<1>:f     r9.0<4;1,0>:ub                   {Compacted}
@@ -1433,10 +1536,12 @@ L17240:
         mad (8|M0)               r91.0<1>:f    r91.0<1;0>:f      acc1.0<1;0>:f     r8.5<0>:f        {Compacted}
         mad (8|M0)               r89.0<1>:f    r89.0<1;0>:f      acc1.0<1;0>:f     r8.6<0>:f        {Compacted}
         mad (8|M0)               r87.0<1>:f    r87.0<1;0>:f      acc1.0<1;0>:f     r8.7<0>:f        {Compacted}
+// i += 1; loop while i < here (the weighted values accumulate with a mad per head and channel).
 (f0.0)  goto.b (8|M0)                        L18224                  L17240                
 L18224:
         join (8|M0)                          L18368                                
 L18240:
+// SLM fence and barrier: nobody still reads coeff or cell when the next chunk overwrites them.
 (W)     send.slm (1|M0)          r2       r78     null:0  0x0            0x0210001F           {$12} // wr:1+0, rd:1; fence.slm.none.group
 (W)     mov (1|M0)               r3.2<1>:f     0.0:f                               {Compacted}
 (W)     mov (2|M0)               r3.10<1>:ub   r78.11<0;1,0>:ub                 {F@1}
@@ -1444,10 +1549,13 @@ L18240:
 (W)     send.gtwy (1|M0)         null     r3      null:0  0x0            0x02000004           {A@2,$13} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null                            
 (W)     add (1|M0)               r83.0<1>:d    r83.0<0;1,0>:d    1:w               {Compacted}
+// chunk += 1 (r83.0); loop while chunk < end (back to 222).
 (W)     cmp (8|M0)    (lt)f1.0   null<1>:ud    r83.0<0;1,0>:ud   r79.4<0;1,0>:ud  {I@1}
 (f1.0)  goto.b (8|M0)                        L18368                  L2736                
 L18368:
         join (8|M0)                          L22176                                
+// Final stores, per head h = 0..7 (unrolled): partials[base + tid * 2 .. + 1] = acc[h] with base = ((kv * 8 + h) * runs +
+// segment) * 258, and work-item h also stores peak[h] and total[h] at base + 256, 257.
 L18384:
 (W)     shl (1|M0)               r79.2<1>:d    r79.2<0;1,0>:d    3:w              
         shl (8|M0)               r120.0<1>:d   r117.0<1;1,0>:d   3:w               {Compacted}
@@ -1476,6 +1584,7 @@ L18384:
         add3 (8|M0)              r12.0<1>:ud   acc0.0<1;0>:ud    r9.1<0;0>:ud      r119.0<1>:ud     {I@2}
         mov (8|M0)               r16.1<2>:ud   r12.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r16.0<2>:d    r11.0<1;1,0>:d                  
+// send: store acc[0] (d32x2 per work-item, a64) at partials[base + tid * 2].
         send.ugm (8|M0)          null     r16     r2:2    0x0            0x04001584           {A@1,$3} // wr:2+2, rd:0; store.ugm.d32x2.a64
 (~f0.1) goto (8|M0)                          L18928                  L18928                
 L18752:
@@ -1492,6 +1601,7 @@ L18752:
         sync.nop                             null                             {Compacted,$5.dst}
 (W)     mov (1|M0)               r9.1<1>:f     r6.0<0;1,0>:f                    {Compacted,$4.dst}
 (W)     add3 (1|M0)              r12.1<2>:ud   r10.0<0;0>:ud     r79.3<0;0>:ud     r5.7<0>:ud       {I@1}
+// send: store peak[0], total[0] (d32x2, the work-item with tid == 0; both read from SLM just before).
 (W)     send.ugm (1|M0)          null     r12     r9:1    0x0            0x02009584           {A@1,$6} // wr:1+1, rd:0; store.ugm.d32x2t.a64
 L18928:
         join (8|M0)                          L22176                                
@@ -1515,6 +1625,7 @@ L18944:
         add3 (8|M0)              r12.0<1>:ud   acc0.0<1;0>:ud    r9.1<0;0>:ud      r119.0<1>:ud     {I@2}
         mov (8|M0)               r16.1<2>:ud   r12.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r16.0<2>:d    r11.0<1;1,0>:d                  
+// send: store acc[1] (d32x2 per work-item, a64) at partials[base + tid * 2].
         send.ugm (8|M0)          null     r16     r2:2    0x0            0x04001584           {A@1,$7} // wr:2+2, rd:0; store.ugm.d32x2.a64
 (~f0.0) goto (8|M0)                          L19392                  L19392                
 L19216:
@@ -1531,6 +1642,7 @@ L19216:
         sync.nop                             null                             {Compacted,$9.dst}
 (W)     mov (1|M0)               r9.1<1>:f     r6.0<0;1,0>:f                    {Compacted,$8.dst}
 (W)     add3 (1|M0)              r12.1<2>:ud   r10.0<0;0>:ud     r79.3<0;0>:ud     r5.7<0>:ud       {I@1}
+// send: store peak[1], total[1] (d32x2, the work-item with tid == 1; both read from SLM just before).
 (W)     send.ugm (1|M0)          null     r12     r9:1    0x0            0x02009584           {A@1,$10} // wr:1+1, rd:0; store.ugm.d32x2t.a64
 L19392:
         join (8|M0)                          L22176                                
@@ -1554,6 +1666,7 @@ L19408:
         add3 (8|M0)              r12.0<1>:ud   acc0.0<1;0>:ud    r9.1<0;0>:ud      r119.0<1>:ud     {I@2}
         mov (8|M0)               r16.1<2>:ud   r12.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r16.0<2>:d    r11.0<1;1,0>:d                  
+// send: store acc[2] (d32x2 per work-item, a64) at partials[base + tid * 2].
         send.ugm (8|M0)          null     r16     r2:2    0x0            0x04001584           {A@1,$11} // wr:2+2, rd:0; store.ugm.d32x2.a64
 (~f1.1) goto (8|M0)                          L19856                  L19856                
 L19680:
@@ -1570,6 +1683,7 @@ L19680:
         sync.nop                             null                             {Compacted,$13.dst}
 (W)     mov (1|M0)               r9.1<1>:f     r6.0<0;1,0>:f                    {Compacted,$12.dst}
 (W)     add3 (1|M0)              r12.1<2>:ud   r10.0<0;0>:ud     r79.3<0;0>:ud     r5.7<0>:ud       {I@1}
+// send: store peak[2], total[2] (d32x2, the work-item with tid == 2; both read from SLM just before).
 (W)     send.ugm (1|M0)          null     r12     r9:1    0x0            0x02009584           {A@1,$14} // wr:1+1, rd:0; store.ugm.d32x2t.a64
 L19856:
         join (8|M0)                          L22176                                
@@ -1593,6 +1707,7 @@ L19872:
         add3 (8|M0)              r12.0<1>:ud   acc0.0<1;0>:ud    r9.1<0;0>:ud      r119.0<1>:ud     {I@2}
         mov (8|M0)               r16.1<2>:ud   r12.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r16.0<2>:d    r11.0<1;1,0>:d                  
+// send: store acc[3] (d32x2 per work-item, a64) at partials[base + tid * 2].
         send.ugm (8|M0)          null     r16     r2:2    0x0            0x04001584           {A@1,$15} // wr:2+2, rd:0; store.ugm.d32x2.a64
 (~f1.0) goto (8|M0)                          L20320                  L20320                
 L20144:
@@ -1609,6 +1724,7 @@ L20144:
         sync.nop                             null                             {Compacted,$1.dst}
 (W)     mov (1|M0)               r9.1<1>:f     r6.0<0;1,0>:f                    {Compacted,$0.dst}
 (W)     add3 (1|M0)              r12.1<2>:ud   r10.0<0;0>:ud     r79.3<0;0>:ud     r5.7<0>:ud       {I@1}
+// send: store peak[3], total[3] (d32x2, the work-item with tid == 3; both read from SLM just before).
 (W)     send.ugm (1|M0)          null     r12     r9:1    0x0            0x02009584           {A@1,$2} // wr:1+1, rd:0; store.ugm.d32x2t.a64
 L20320:
         join (8|M0)                          L22176                                
@@ -1632,6 +1748,7 @@ L20336:
         add3 (8|M0)              r12.0<1>:ud   acc0.0<1;0>:ud    r9.1<0;0>:ud      r119.0<1>:ud     {I@2}
         mov (8|M0)               r16.1<2>:ud   r12.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r16.0<2>:d    r11.0<1;1,0>:d                  
+// send: store acc[4] (d32x2 per work-item, a64) at partials[base + tid * 2].
         send.ugm (8|M0)          null     r16     r2:2    0x0            0x04001584           {A@1,$3} // wr:2+2, rd:0; store.ugm.d32x2.a64
 (~f0.1) goto (8|M0)                          L20784                  L20784                
 L20608:
@@ -1648,6 +1765,7 @@ L20608:
         sync.nop                             null                             {Compacted,$5.dst}
 (W)     mov (1|M0)               r9.1<1>:f     r6.0<0;1,0>:f                    {Compacted,$4.dst}
 (W)     add3 (1|M0)              r12.1<2>:ud   r10.0<0;0>:ud     r79.3<0;0>:ud     r5.7<0>:ud       {I@1}
+// send: store peak[4], total[4] (d32x2, the work-item with tid == 4; both read from SLM just before).
 (W)     send.ugm (1|M0)          null     r12     r9:1    0x0            0x02009584           {A@1,$6} // wr:1+1, rd:0; store.ugm.d32x2t.a64
 L20784:
         join (8|M0)                          L22176                                
@@ -1671,6 +1789,7 @@ L20800:
         add3 (8|M0)              r12.0<1>:ud   acc0.0<1;0>:ud    r9.1<0;0>:ud      r119.0<1>:ud     {I@2}
         mov (8|M0)               r16.1<2>:ud   r12.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r16.0<2>:d    r11.0<1;1,0>:d                  
+// send: store acc[5] (d32x2 per work-item, a64) at partials[base + tid * 2].
         send.ugm (8|M0)          null     r16     r2:2    0x0            0x04001584           {A@1,$7} // wr:2+2, rd:0; store.ugm.d32x2.a64
 (~f0.0) goto (8|M0)                          L21248                  L21248                
 L21072:
@@ -1687,6 +1806,7 @@ L21072:
         sync.nop                             null                             {Compacted,$9.dst}
 (W)     mov (1|M0)               r9.1<1>:f     r6.0<0;1,0>:f                    {Compacted,$8.dst}
 (W)     add3 (1|M0)              r12.1<2>:ud   r10.0<0;0>:ud     r79.3<0;0>:ud     r5.7<0>:ud       {I@1}
+// send: store peak[5], total[5] (d32x2, the work-item with tid == 5; both read from SLM just before).
 (W)     send.ugm (1|M0)          null     r12     r9:1    0x0            0x02009584           {A@1,$10} // wr:1+1, rd:0; store.ugm.d32x2t.a64
 L21248:
         join (8|M0)                          L22176                                
@@ -1710,6 +1830,7 @@ L21264:
         add3 (8|M0)              r12.0<1>:ud   acc0.0<1;0>:ud    r9.1<0;0>:ud      r119.0<1>:ud     {I@2}
         mov (8|M0)               r16.1<2>:ud   r12.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r16.0<2>:d    r11.0<1;1,0>:d                  
+// send: store acc[6] (d32x2 per work-item, a64) at partials[base + tid * 2].
         send.ugm (8|M0)          null     r16     r2:2    0x0            0x04001584           {A@1,$11} // wr:2+2, rd:0; store.ugm.d32x2.a64
 (~f1.1) goto (8|M0)                          L21712                  L21712                
 L21536:
@@ -1726,6 +1847,7 @@ L21536:
         sync.nop                             null                             {Compacted,$13.dst}
 (W)     mov (1|M0)               r9.1<1>:f     r6.0<0;1,0>:f                    {Compacted,$12.dst}
 (W)     add3 (1|M0)              r12.1<2>:ud   r10.0<0;0>:ud     r79.3<0;0>:ud     r5.7<0>:ud       {I@1}
+// send: store peak[6], total[6] (d32x2, the work-item with tid == 6; both read from SLM just before).
 (W)     send.ugm (1|M0)          null     r12     r9:1    0x0            0x02009584           {A@1,$14} // wr:1+1, rd:0; store.ugm.d32x2t.a64
 L21712:
         join (8|M0)                          L22176                                
@@ -1749,6 +1871,7 @@ L21728:
         add3 (8|M0)              r12.0<1>:ud   acc0.0<1;0>:ud    r9.1<0;0>:ud      r119.0<1>:ud     {I@2}
         mov (8|M0)               r16.1<2>:ud   r12.0<1;1,0>:ud                  {I@1}
         mov (8|M0)               r16.0<2>:d    r11.0<1;1,0>:d                  
+// send: store acc[7] (d32x2 per work-item, a64) at partials[base + tid * 2].
         send.ugm (8|M0)          null     r16     r2:2    0x0            0x04001584           {A@1,$15} // wr:2+2, rd:0; store.ugm.d32x2.a64
 (~f1.0) goto (8|M0)                          L22176                  L22176                
 L22000:
@@ -1765,11 +1888,13 @@ L22000:
         sync.nop                             null                             {Compacted,$1.dst}
 (W)     mov (1|M0)               r9.1<1>:f     r6.0<0;1,0>:f                    {Compacted,$0.dst}
 (W)     add3 (1|M0)              r12.1<2>:ud   r10.0<0;0>:ud     r79.3<0;0>:ud     r5.7<0>:ud       {I@1}
+// send: store peak[7], total[7] (d32x2, the work-item with tid == 7; both read from SLM just before).
 (W)     send.ugm (1|M0)          null     r12     r9:1    0x0            0x02009584           {A@1,$2} // wr:1+1, rd:0; store.ugm.d32x2t.a64
 L22176:
         join (8|M0)                          L22192                                
 L22192:
 (W)     mov (8|M0)               r127.0<1>:f   r78.0<1;1,0>:f                   {Compacted}
+// send: end of thread (EOT).
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L22216:
 (W)     mov (16|M0)              null<1>:ud    0xDF102CE1:ud                             

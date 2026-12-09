@@ -19,6 +19,10 @@ constexpr size_t qwen4_nvfp4_bytes(size_t width) { return width/2+width/16; }
 float qwen4_bf16(float x);
 // The E4M3 value of a byte; 0x7F and 0xFF are NaN.
 float qwen4_e4m3(uint8_t byte);
+// The E4M3 byte nearest x, ties to even, saturating at 448 as a finite-saturating cast (infinity too); NaN is 0x7F.
+uint8_t qwen4_e4m3_encode(float x);
+// x rounded to E4M3: the QSA indexer's keys and queries are stored this way, unscaled (vLLM's fp8 indexer cache).
+float qwen4_e4m3_round(float x);
 // One row into qwen4_nvfp4_bytes(row.size()) bytes, as `_store_qat_row` writes it.
 [[nodiscard]] Status qwen4_nvfp4_store(std::span<const float> row, std::span<uint8_t> out);
 // A stored row's values: code value times scale, exact in FP32.

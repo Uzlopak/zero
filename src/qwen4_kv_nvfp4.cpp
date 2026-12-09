@@ -35,6 +35,22 @@ float qwen4_e4m3(uint8_t byte) {
   return byte&0x80u ? -magnitude : magnitude;
 }
 
+uint8_t qwen4_e4m3_encode(float x) {
+  if (std::isnan(x)) return 0x7F;
+  const uint8_t sign=std::signbit(x) ? 0x80 : 0;
+  const float magnitude=std::min(std::abs(x),448.f);
+  uint8_t above=0;
+  while (above<0x7E && qwen4_e4m3(above)<magnitude) ++above;
+  if (above==0) return sign;
+  const uint8_t below=uint8_t(above-1);
+  const double low=double(magnitude)-qwen4_e4m3(below), high=double(qwen4_e4m3(above))-magnitude;
+  if (high<low) return sign|above;
+  if (low<high) return sign|below;
+  return sign|((above&1u)==0 ? above : below);
+}
+
+float qwen4_e4m3_round(float x) { return qwen4_e4m3(qwen4_e4m3_encode(x)); }
+
 Status qwen4_nvfp4_store(std::span<const float> row, std::span<uint8_t> out) {
   if (row.size()%16!=0 || out.size()!=qwen4_nvfp4_bytes(row.size())) return failure("NVFP4 row shape mismatch");
   std::fill(out.begin(),out.end(),uint8_t(0));

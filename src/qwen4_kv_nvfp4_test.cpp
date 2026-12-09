@@ -35,6 +35,23 @@ void e4m3() {
       "E4M3 sign and NaN");
 }
 
+void e4m3_encode() {
+  // Every byte but the NaNs is its own nearest code, and a value between two codes goes to the nearer one.
+  for (uint32_t byte=0;byte<256;++byte) {
+    if ((byte&0x7Fu)==0x7Fu) continue;
+    test_require(qwen4_e4m3_encode(qwen4_e4m3(uint8_t(byte)))==byte,"an E4M3 value encodes to its own byte");
+  }
+  test_require(qwen4_e4m3_encode(1.0624f)==0x38 && qwen4_e4m3_encode(1.0626f)==0x39,"between 1 and 1.125");
+  // Ties go to the even mantissa: 1.0625 to 1, 1.1875 to 1.25, 0x1p-10 to 0, 3 * 0x1p-10 to 2 * 0x1p-9.
+  test_require(qwen4_e4m3_encode(1.0625f)==0x38 && qwen4_e4m3_encode(1.1875f)==0x3A,"ties to even in the normals");
+  test_require(qwen4_e4m3_encode(0x1p-10f)==0x00 && qwen4_e4m3_encode(3*0x1p-10f)==0x02,"ties to even in the subnormals");
+  test_require(qwen4_e4m3_encode(0x1p-11f)==0x00 && qwen4_e4m3_encode(-0x1p-11f)==0x80,"small values keep the sign of zero");
+  // Saturates at 448 (a finite-saturating cast, as Triton's); infinity too; NaN is 0x7F.
+  test_require(qwen4_e4m3_encode(448.f)==0x7E && qwen4_e4m3_encode(464.f)==0x7E && qwen4_e4m3_encode(1e9f)==0x7E &&
+      qwen4_e4m3_encode(-INFINITY)==0xFE,"saturates at 448");
+  test_require(qwen4_e4m3_encode(NAN)==0x7F && qwen4_e4m3_round(0.3f)==qwen4_e4m3(qwen4_e4m3_encode(0.3f)),"NaN, round");
+}
+
 void codes() {
   // Every E2M1 value and its negation at scale 1 (amax 6): codes 0 to 15, value 2b low, 2b + 1 high.
   const std::vector<float> grid{0,.5f,1,1.5f,2,3,4,6,-0.f,-.5f,-1,-1.5f,-2,-3,-4,-6};
@@ -104,6 +121,7 @@ void shapes() {
 int main() {
   bf16();
   e4m3();
+  e4m3_encode();
   codes();
   scales();
   non_finite();

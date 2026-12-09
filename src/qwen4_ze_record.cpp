@@ -98,7 +98,7 @@ Result<Qwen4ZeAttn::Qsa> Qwen4Ze::indexer(const std::string& p, bool gated) {
   ZERO_ASSIGN(kn,w.plain(p+"indexer.k_norm.weight",GgufType::F32,1,width));
   // Each raw key and pooled block is written before a token reads it, so reset leaves them, as the KV cache.
   ZERO_ASSIGN(keys,w.state(p+"index_keys",size_t(positions_)*width*4));
-  ZERO_ASSIGN(pooled,w.state(p+"index_pooled",size_t(qsa_stride())*width*4));
+  ZERO_ASSIGN(pooled,w.state(p+"index_pooled",size_t(qsa_stride())*width*qwen4_qsa_pooled_bytes(options_.nvfp4_kv)));
   return Qwen4ZeAttn::Qsa{*q,*k,*qn,*kn,*keys,*pooled,*s.index_q,*s.index_k,*s.scores,*s.cells,qsa_blocks(),
       qsa_stride(),gated?&*dense_gate_:nullptr,gated?&*sparse_gate_:nullptr};
 }

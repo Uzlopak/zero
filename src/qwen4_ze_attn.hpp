@@ -33,8 +33,11 @@ inline void qwen4_qsa_open(const ZeGate& dense, const ZeGate& sparse, uint32_t l
 // the cache vLLM calls "QAT NVFP4" for this model. attn_prep, attn_g8 and attn_qsa write and read it; their NVFP4
 // forms take the same arguments, so a caller loads qwen4_kv_kernel(name) under the plain name.
 inline constexpr size_t qwen4_kv_row_bytes(bool nvfp4) { return nvfp4?144:1024; }
+// The indexer goes with it: qsa_keys and qsa_score keep the pooled keys as unscaled E4M3 bytes, vLLM's fp8 indexer
+// cache (qsa_keys_nvfp4, qsa_score_nvfp4), and round the queries to E4M3. Bytes per dimension of a pooled key.
+inline constexpr size_t qwen4_qsa_pooled_bytes(bool nvfp4) { return nvfp4?1:4; }
 inline std::string qwen4_kv_kernel(std::string_view name, bool nvfp4) {
-  const bool cache=name=="attn_prep" || name=="attn_g8" || name=="attn_qsa";
+  const bool cache=name=="attn_prep" || name=="attn_g8" || name=="attn_qsa" || name=="qsa_keys" || name=="qsa_score";
   return std::string(name)+(nvfp4 && cache?"_nvfp4":"");
 }
 // Slots of a sparse gate: a layer's gated QSA dispatches are under 8 per token.

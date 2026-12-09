@@ -28,7 +28,8 @@ class Qwen4Reference {
   // of the pool), so selection starts after a short prompt. Call before the first token.
   [[nodiscard]] Status limit_qsa(uint32_t top_k);
   // Checks only: keep keys and values as the NVFP4 cache does (qwen4_kv_nvfp4.hpp), rounded to BF16 and stored
-  // as E2M1 codes with E4M3 scales, instead of FP32. Call before the first token.
+  // as E2M1 codes with E4M3 scales, instead of FP32; the indexer's pooled keys and queries as unscaled E4M3.
+  // Call before the first token.
   [[nodiscard]] Status store_nvfp4();
   // Forgets the sequence.
   void reset();

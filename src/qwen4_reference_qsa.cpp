@@ -1,5 +1,6 @@
 // The QSA indexer of the CPU reference's attention layers (qwen4_qsa.hpp), after llama.cpp's build_qsa_sel.
 #include "qwen4_qsa.hpp"
+#include "qwen4_kv_nvfp4.hpp"
 #include "qwen4_reference.hpp"
 
 namespace zero {
@@ -18,12 +19,15 @@ Result<std::vector<uint32_t>> Qwen4Reference::select(const std::string& prefix, 
     Vector pooled(width);
     ZERO_CHECK(qwen4_qsa_pool(std::span<const float>(layer.index_keys).subspan(first*width,s.pool*width),norm,first,s,
         pooled));
+    // The NVFP4 cache mode keeps the pooled keys as E4M3 bytes, unscaled (vLLM's fp8 indexer cache).
+    if (nvfp4_) for (float& value:pooled) value=qwen4_e4m3_round(value);
     layer.index_pooled.insert(layer.index_pooled.end(),pooled.begin(),pooled.end());
   }
   if (!qwen4_qsa_selects(position,s)) return qwen4_qsa_cells({},position,s);
   ZERO_ASSIGN(q,mul(prefix+"indexer.q_proj.weight",x,size_t(s.heads)*width));
   ZERO_ASSIGN(norm,values(prefix+"indexer.q_norm.weight",width));
   ZERO_CHECK(qwen4_qsa_query(q,norm,position,s));
+  if (nvfp4_) for (float& value:q) value=qwen4_e4m3_round(value);
   Vector scores(layer.index_pooled.size()/width);
   ZERO_CHECK(qwen4_qsa_scores(q,layer.index_pooled,s,scores));
   return qwen4_qsa_cells(scores,position,s);
