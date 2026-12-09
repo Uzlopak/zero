@@ -1,5 +1,5 @@
 Id, Name, Section, Value, Type, Visibility, Binding
 0, UNDEF, UNDEF, 0, 0, 0, 0
-1, _entry, .text.hc_up_mix_batch, 288, 0, 0, 0
+1, _entry, .text.hc_up_mix_batch, 256, 0, 0, 0
 2, hc_up_mix_batch, .text.hc_up_mix_batch, 0, 2, 0, 0
 3, __INTEL_PATCH_CROSS_THREAD_OFFSET_OFF_R0, UNDEF, 0, 0, 0, 1

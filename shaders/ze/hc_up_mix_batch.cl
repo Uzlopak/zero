@@ -64,8 +64,14 @@ kernel void hc_up_mix_batch(global const float* restrict x, global const uchar* 
   #pragma unroll
   for (uint t = 0; t < T; ++t) gates[t][stream][channel] = acc[t];
   barrier(CLK_LOCAL_MEM_FENCE);
-  // Work-item i mixes channel c0 + i % 32 of tokens i / 32 and i / 32 + 4.
-  const uint id = get_local_id(0), c = id % 32;
+  // Work-item i mixes channel c0 + i % 32 of tokens i / 32 and i / 32 + 4. A subgroup's eight lanes take eight
+  // consecutive channels from `first` (32-byte aligned: width is a multiple of 32) and one token (id / 32 is the
+  // same for all of them), so the loads and the store are block accesses.
+  const uint id = get_local_id(0), c = id % 32, first = c0 + (c & ~7u);
+  // w does not depend on the token: its four streams are read once.
+  float ws[STREAMS];
+  #pragma unroll
+  for (uint s = 0; s < STREAMS; ++s) ws[s] = as_float(intel_sub_group_block_read((global const uint*)(w + s * width + first)));
   #pragma unroll
   for (uint half_ = 0; half_ < 2; ++half_) {
     const uint t = id / 32 + 4 * half_;
@@ -74,9 +80,10 @@ kernel void hc_up_mix_batch(global const float* restrict x, global const uchar* 
     float sum = 0.0f;
     #pragma unroll
     for (uint s = 0; s < STREAMS; ++s) {
-      const float normed = residual[(size_t)(at + s) * width + c0 + c] * norms[at + s] * w[s * width + c0 + c];
+      const float r = as_float(intel_sub_group_block_read((global const uint*)(residual + (at + s) * width + first)));
+      const float normed = r * norms[at + s] * ws[s];
       sum += normed / (1.0f + exp(-gates[t][s][c]));
     }
-    mixed[(size_t)(token + t) * width + c0 + c] = sum / (float)STREAMS;
+    intel_sub_group_block_write((global uint*)(mixed + (token + t) * width + first), as_uint(sum / (float)STREAMS));
   }
 }

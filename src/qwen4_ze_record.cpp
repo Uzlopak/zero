@@ -61,9 +61,9 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(out,w.q8(p+"attn_output.weight",c_.hidden,d*c_.heads));
     ZERO_ASSIGN(qn,w.plain(p+"attn_q_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(kn,w.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
-    // The NVFP4 attention kernels address the cache with 32-bit offsets (stateful addressing).
-    if (options_.nvfp4_kv && size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(true)>UINT32_MAX)
-      return failure("Qwen4: the NVFP4 KV cache of one layer must stay under 4 GB");
+    // The attention kernels address the cache with 32-bit offsets (stateful addressing).
+    if (size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(options_.nvfp4_kv)>UINT32_MAX)
+      return failure("Qwen4: the KV cache of one layer must stay under 4 GB for the stateful attention kernels");
     // Keys are overwritten before they are read, so reset leaves them.
     ZERO_ASSIGN(keys,w.state(p+"keys",size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(options_.nvfp4_kv)));
     ZERO_ASSIGN(values,w.state(p+"values",size_t(positions_)*c_.kv_heads*qwen4_kv_row_bytes(options_.nvfp4_kv)));

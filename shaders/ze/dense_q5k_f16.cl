@@ -51,8 +51,11 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
   // Registers of the step being prepared.
   uint lo[8], hi[8];
   uint8 raw, fifth;
-  uint2 head;
   uint scales;
+  // A block's header (d and dmin, then the scale words) and fifth bits serve its 8 steps and its nibble words
+  // 2 steps each: they are read when the block or the pair of steps begins, and kept.
+  uint4 header;
+  uint8 fifth_bits, nibbles;
   #define LOAD(s)                                                                                       \
     {                                                                                                   \
       _Pragma("unroll") for (uint i = 0; i < 8; ++i) {                                                  \
@@ -61,9 +64,13 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
         hi[i] = v.y;                                                                                    \
       }                                                                                                 \
       global const uchar* block = wrow + ((s) / 8) * 176;                                               \
-      head = vload2(0, (global const uint*)block);                                                      \
-      const uint3 packed = vload3(0, (global const uint*)(block + 4));                                  \
       const uint j = (s) % 8;                                                                           \
+      if (j == 0) {                                                                                     \
+        header = vload4(0, (global const uint*)block);                                                  \
+        fifth_bits = vload8(0, (global const uint*)(block + 16));                                       \
+      }                                                                                                 \
+      if ((j & 1) == 0) nibbles = vload8(0, (global const uint*)(block + 48 + (j / 2) * 32));          \
+      const uint3 packed = header.yzw;                                                                  \
       uint step, minimum;                                                                               \
       if (j < 4) {                                                                                      \
         step = (packed.x >> (8 * j)) & 63u;                                                             \
@@ -74,8 +81,8 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
         minimum = (byte >> 4) | (((packed.y >> sh) >> 6 & 3u) << 4);                                    \
       }                                                                                                 \
       scales = step | (minimum << 8);                                                                   \
-      raw = vload8(0, (global const uint*)(block + 48 + (j / 2) * 32)) >> (4 * (j & 1));               \
-      fifth = vload8(0, (global const uint*)(block + 16)) >> j;                                         \
+      raw = nibbles >> (4 * (j & 1));                                                                   \
+      fifth = fifth_bits >> j;                                                                          \
     }
   // Writes the prepared step to SLM buffer `buf`.
   #define STORE(buf)                                                                                    \
@@ -87,7 +94,7 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
         vstore2(as_uint2(convert_half4(as_uchar4(((const uint*)&q)[w]))), w, right);                    \
       intel_sub_group_block_write8(to->b[sg][0], vload8(0, right));                                     \
       intel_sub_group_block_write8(to->b[sg][1], vload8(1, right));                                     \
-      const float d = convert_float(as_half2(head.x).x), dmin = convert_float(as_half2(head.x).y);     \
+      const float d = convert_float(as_half2(header.x).x), dmin = convert_float(as_half2(header.x).y); \
       to->coef[0][sg * 8 + lane] = d * (float)(scales & 255u);                                          \
       to->coef[1][sg * 8 + lane] = -dmin * (float)(scales >> 8);                                        \
       const uint8 l8 = vload8(0, lo), h8 = vload8(0, hi);                                               \
@@ -96,14 +103,9 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
       float8 sum = intel_sub_group_f16_f16_matrix_mad_k16(as_int8(l8), ones, (float8)(0.0f));           \
       sum = intel_sub_group_f16_f16_matrix_mad_k16(as_int8(h8), ones, sum);                             \
       /* Element i of every lane is token i's sum: lane i keeps its own. */                             \
-      float mine = sum.s0;                                                                              \
-      mine = lane == 1 ? sum.s1 : mine;                                                                 \
-      mine = lane == 2 ? sum.s2 : mine;                                                                 \
-      mine = lane == 3 ? sum.s3 : mine;                                                                 \
-      mine = lane == 4 ? sum.s4 : mine;                                                                 \
-      mine = lane == 5 ? sum.s5 : mine;                                                                 \
-      mine = lane == 6 ? sum.s6 : mine;                                                                 \
-      mine = lane == 7 ? sum.s7 : mine;                                                                 \
+      float parts[8];                                                                                   \
+      vstore8(sum, 0, parts);                                                                           \
+      const float mine = parts[lane];                                                                   \
       to->sums[ca][ct * 8 + lane] = mine;                                                               \
     }
 
@@ -158,10 +160,11 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
     const uint live = min(m - token, 8u);
     #pragma unroll
     for (uint c = 0; c < RS; ++c) {
-      const uint row = row0 + (rb + c) * 8 + lane;
+      // The eight lanes are eight consecutive rows (n and row0 are multiples of 128): a block write per token.
+      global float* out = y + row0 + (rb + c) * 8;
       float values[8];
       vstore8(acc[t][c], 0, values);
-      for (uint i = 0; i < live; ++i) y[(size_t)(token + i) * n + row] = values[i];
+      for (uint i = 0; i < live; ++i) intel_sub_group_block_write((global uint*)(out + (size_t)(token + i) * n), as_uint(values[i]));
     }
   }
 }

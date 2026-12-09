@@ -1,3 +1,5 @@
+// ze-options:
+// Stateful addressing: words, low, q8, scales and y are each under 4 GB (qwen4_ze_prefill.cpp checks the activations).
 // A batch's Q8_0 projection on the matrix engine, each activation split into an FP16 value (words) and
 // its FP16 rounding error (low), both multiplied by the same weights: close to FP32, and the int8
 // weights are exact in FP16. The scale per 32 values is applied in FP32. y[token * n + row], then the
@@ -11,6 +13,7 @@
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
+#pragma OPENCL EXTENSION cl_intel_subgroup_local_block_io : enable
 #define CT 2
 #define PARTS 8
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
@@ -30,30 +33,37 @@ kernel void dense_q8_f16(global const uint* restrict words, global const uint* r
   }
   // Lane i: addresses of token i's activations and their FP16 errors at sub-block j; each step broadcasts
   // one lane per token as the uniform address of a block read.
-  const size_t own = (size_t)min(token + lane, last) * row_words + part * 16;
-  global const uint* wat = words + own;
-  global const uint* lat = low + own;
+  // Word offsets (32-bit: the buffers are under 4 GB), not stepped pointers, so the addressing stays stateful.
+  uint at = min(token + lane, last) * row_words + part * 16;
   #pragma nounroll
   for (uint j = part; j < subs; j += PARTS) {
     uint a_lo[8], a_hi[8], e_lo[8], e_hi[8];
     #pragma unroll
     for (uint i = 0; i < 8; ++i) {
       // One block read each per token: 16 words, lane l gets words l and 8 + l.
-      const uint2 v = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)wat, i));
-      const uint2 e = intel_sub_group_block_read2((global const uint*)sub_group_broadcast((ulong)lat, i));
+      const uint offset = sub_group_broadcast(at, i);
+      const uint2 v = intel_sub_group_block_read2(words + offset);
+      const uint2 e = intel_sub_group_block_read2(low + offset);
       a_lo[i] = v.x;
       a_hi[i] = v.y;
       e_lo[i] = e.x;
       e_hi[i] = e.y;
     }
-    wat += PARTS * 16;
-    lat += PARTS * 16;
+    at += PARTS * 16;
     const int8 left_lo = as_int8(vload8(0, a_lo)), left_hi = as_int8(vload8(0, a_hi));
     const int8 error_lo = as_int8(vload8(0, e_lo)), error_hi = as_int8(vload8(0, e_hi));
+    // Both row tiles' weights and scales go out before either's products, so the second tile's loads overlap the first's.
+    uint8 loaded[CT];
+    float factor[CT];
+    #pragma unroll
+    for (uint c = 0; c < CT; ++c) {
+      loaded[c] = vload8(0, q8 + rows[c] * (k / 4) + j * 8);
+      factor[c] = vload_half(rows[c] * subs + j, scales);
+    }
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
       // The row's 32 int8 weights as FP16, two to a dword: values 0-15, then 16-31.
-      const uint8 q = vload8(0, q8 + (size_t)rows[c] * (k / 4) + j * 8);
+      const uint8 q = loaded[c];
       uint right[16];
       #pragma unroll
       for (uint w = 0; w < 8; ++w) vstore2(as_uint2(convert_half4(as_char4(((const uint*)&q)[w]))), w, right);
@@ -61,14 +71,18 @@ kernel void dense_q8_f16(global const uint* restrict words, global const uint* r
       product = intel_sub_group_f16_f16_matrix_mad_k16(left_hi, as_int8(vload8(1, right)), product);
       product = intel_sub_group_f16_f16_matrix_mad_k16(error_lo, as_int8(vload8(0, right)), product);
       product = intel_sub_group_f16_f16_matrix_mad_k16(error_hi, as_int8(vload8(1, right)), product);
-      sums[c] = fma(product, (float8)(vload_half((size_t)rows[c] * subs + j, scales)), sums[c]);
+      sums[c] = fma(product, (float8)(factor[c]), sums[c]);
     }
   }
-  // Lane l's sums[c] holds row first + 8c + l for tokens 0..7.
+  // Lane l's sums[c] holds row first + 8c + l for tokens 0..7. They go to SLM transposed, element t * 8 + l (one
+  // block write per token), so a later subgroup holds one token and eight consecutive rows.
   #pragma unroll
-  for (uint c = 0; c < CT; ++c) vstore8(sums[c], lane, partial[part][c]);
+  for (uint c = 0; c < CT; ++c) {
+    #pragma unroll
+    for (uint t = 0; t < 8; ++t) intel_sub_group_block_write((local uint*)&partial[part][c][t * 8], as_uint(sums[c][t]));
+  }
   barrier(CLK_LOCAL_MEM_FENCE);
-  const uint id = get_local_id(0), l = id / 8, t = id % 8;
+  const uint id = get_local_id(0), t = id / 8, l = id % 8;
   #pragma unroll
   for (uint c = 0; c < CT; ++c) {
     float total = partial[0][c][id];
@@ -76,6 +90,12 @@ kernel void dense_q8_f16(global const uint* restrict words, global const uint* r
     for (uint p = 1; p < PARTS; ++p) total += partial[p][c][id];
     const uint row = first + c * 8 + l;
     const float v = total * scale;
-    if (row < n && t < live) y[(size_t)(token + t) * n + row] = row < rank ? v / (1.0f + exp(-v)) : v;
+    if (t >= live) continue;
+    const float out = row < rank ? v / (1.0f + exp(-v)) : v;
+    const uint at_y = (token + t) * n + first + c * 8;
+    // A tile wholly inside the matrix (uniform) is one block write; the last one, when n is not a multiple of 16,
+    // stores the rows it has.
+    if (first + c * 8 + 8 <= n) intel_sub_group_block_write((global uint*)(y + at_y), as_uint(out));
+    else if (row < n) y[at_y + l] = out;
   }
 }
