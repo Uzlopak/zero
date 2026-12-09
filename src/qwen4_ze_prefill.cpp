@@ -3,6 +3,7 @@
 
 #include <bit>
 #include <cstring>
+#include <string_view>
 
 namespace zero {
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
@@ -57,6 +58,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"slot_tiles",(m*config.experts_used+8*config.experts)*config.expert_width/2},
       // FP16 value and rounding error of the normed residual streams, for hc_down.
       {"wide16",m*wide/2},{"wide16lo",m*wide/2}};
+  // The NVFP4 attention kernels address these with 32-bit offsets (stateful addressing).
+  if (nvfp4) for (const auto& [name,count]:sizes)
+    if (count*4>UINT32_MAX && (std::string_view(name)=="q" || std::string_view(name)=="partials" || std::string_view(name)=="cells"))
+      return failure("Qwen4: a prefill attention buffer must stay under 4 GB for the NVFP4 kernels");
   // Activations are scratch within a chunk, and chunks run one at a time: all widths share them.
   if (wider) p->buffers_=wider->buffers_;
   else for (const auto& [name,count]:sizes) {

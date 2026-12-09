@@ -1,3 +1,4 @@
+// ze-options:
 // attn_prep.cl for Qwen4 with an NVFP4 KV cache (src/qwen4_kv_nvfp4.hpp). Queries, normed and rotated keys are
 // computed exactly as attn_prep.cl does; keys and values are then rounded to BF16 and stored as vLLM's
 // `_store_qat_row` rows: keys and values [position][kv head][144 bytes], 128 bytes of E2M1 codes (byte b holds
@@ -29,7 +30,7 @@ uint e4m3_byte(float f) {
 }
 float e4m3_value(uint byte) { return byte < 8u ? (float)byte * 0x1p-9f : as_float((byte << 20) + 0x3c000000u); }
 // Value i of a row, one per work-item, the 16 of its group in one subgroup.
-void store(float x, global uchar* row, uint i) {
+void store(float x, global uchar* cache, uint row, uint i) {
   x = bf16(x);
   const float a = fabs(x);
   // A NaN or infinity makes the group's scale byte NaN (0x7F) and its codes are taken against 448.
@@ -43,8 +44,19 @@ void store(float x, global uchar* row, uint i) {
                     (as_uint(x) >> 31) << 3;
   // Value 2b is byte b's low nibble: even lanes take their odd neighbour's code as the high one.
   const uint high = intel_sub_group_shuffle_xor(code, 1u);
-  if ((i & 1) == 0) row[i / 2] = (uchar)(code | high << 4);
-  if (get_sub_group_local_id() == 0) row[128 + i / 16] = (uchar)(amax < INFINITY ? scale : 0x7fu);
+  if ((i & 1) == 0) cache[row + i / 2] = (uchar)(code | high << 4);
+  if (get_sub_group_local_id() == 0) cache[row + 128 + i / 16] = (uchar)(amax < INFINITY ? scale : 0x7fu);
+}
+// The 16 values a subgroup holds, first one at `base` (the same for the whole subgroup): one block read.
+float rd(global const float* p, uint base) { return as_float(intel_sub_group_block_read((global const uint*)(p + base))); }
+// A value select between two buffers by a uniform flag, as a branch: each load keeps its own buffer (stateful addressing).
+float pick(bool first, global const float* a, global const float* b, uint index) {
+  if (first) return a[index];
+  return b[index];
+}
+float pick_block(bool first, global const float* a, global const float* b, uint base) {
+  if (first) return rd(a, base);
+  return rd(b, base);
 }
 __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
 kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, global const float* k_w,
@@ -60,11 +72,13 @@ kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, glo
   const uint slot = query ? head : head - heads;
   const uint source = query ? (token * heads + slot) * 2 * width : (token * kv + slot) * width;
   const uint lane = get_local_id(0), half_dims = rope / 2;
-  global const float* raw = query ? qg + source : k + source;
-  global const float* weight = query ? q_w : k_w;
+  const uint sublane = get_sub_group_local_id(), first = lane - sublane;
+  // A rotation pair is in the same lane of another 16-value block when half_dims is a multiple of 16.
+  const bool aligned = (half_dims & 15u) == 0;
   local float partial[8];
   // width is 256: Vulkan unrolls the two loop trips and accumulates fma(first, first, second * second).
-  const float square = fma(raw[lane], raw[lane], raw[lane + 128] * raw[lane + 128]);
+  const float own0 = pick_block(query, qg, k, source + first), own1 = pick_block(query, qg, k, source + first + 128);
+  const float square = fma(own0, own0, own1 * own1);
   const float sum = sum16(square);
   if (get_sub_group_local_id() == 0) partial[get_sub_group_id()] = sum;
   barrier(CLK_LOCAL_MEM_FENCE);
@@ -78,19 +92,28 @@ kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, glo
   const float inverse_dims = native_recip((float)rope);
   #pragma nounroll
   for (uint i = lane; i < width; i += 128) {
-    float result = raw[i] * scale * weight[i];
+    // The work-item's own values, already loaded for the norm (first trip i = lane < 128, second i = lane + 128).
+    float result = (i < 128 ? own0 : own1) * scale * pick_block(query, q_w, k_w, i - sublane);
     if (i < rope) {
-      const uint pair = i % half_dims, other = i < half_dims ? i + half_dims : i - half_dims;
+      const uint pair = i < half_dims ? i : i - half_dims, other = i < half_dims ? i + half_dims : i - half_dims;
       const float angle = (float)at * native_exp2((-2.0f * (float)pair * inverse_dims) * native_log2(rope_base));
-      const float partner = raw[other] * scale * weight[other];
+      float raw_other, weight_other;
+      if (aligned) {
+        raw_other = pick_block(query, qg, k, source + other - sublane);
+        weight_other = pick_block(query, q_w, k_w, other - sublane);
+      } else {
+        raw_other = pick(query, qg, k, source + other);
+        weight_other = pick(query, q_w, k_w, other);
+      }
+      const float partner = raw_other * scale * weight_other;
       result = result * native_cos(angle) + (i < half_dims ? -partner : partner) * native_sin(angle);
     }
     if (query) {
-      q[(token * heads + slot) * width + i] = result;
+      intel_sub_group_block_write((global uint*)(q + (token * heads + slot) * width + i - sublane), as_uint(result));
     } else {
-      const size_t row = ((size_t)at * kv + slot) * 144;
-      store(result, keys + row, i);
-      store(v[source + i], values + row, i);
+      const uint row = (at * kv + slot) * 144;
+      store(result, keys, row, i);
+      store(rd(v, source + i - sublane), values, row, i);
     }
   }
 }
