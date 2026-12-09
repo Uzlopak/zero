@@ -20,6 +20,13 @@ Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv) {
       ZERO_CHECK(kv.set(flag,argv[++i]));
       continue;
     }
+    if (flag=="--prompt-cache") {
+      if (i+1==argc) return failure("--prompt-cache needs a file");
+      o.prompt_cache=argv[++i];
+      continue;
+    }
+    if (flag=="--prompt-cache-ro") { o.prompt_cache_ro=true; continue; }
+    if (flag=="--prompt-cache-all") { o.prompt_cache_all=true; continue; }
     if (flag=="--draft") { o.draft=true; continue; }
     if (flag=="--spec-draft-n-max") {
       // The verify kernels take the selected token and at most three drafts.
@@ -33,6 +40,9 @@ Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv) {
       return failure(std::string(flag)+" does not apply to Qwen4: its drafts stop by their probability (granit's rule)");
     rest.push_back(argv[i]);
   }
+  if ((o.prompt_cache_ro || o.prompt_cache_all) && o.prompt_cache.empty())
+    return failure("--prompt-cache-ro and --prompt-cache-all need --prompt-cache FILE");
+  if (o.draft && !o.prompt_cache.empty()) return failure("--prompt-cache does not work with --draft yet");
   ZERO_ASSIGN(type,kv.both());
   o.kv=type;
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");

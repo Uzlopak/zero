@@ -17,7 +17,7 @@ constexpr std::string_view valued[]{
     "--grid-workgroups","--dump-mermaid","--mermaid-profile","--mermaid-samples","--mermaid-warmup",
     "--mermaid-hot-blocks","--mermaid-fusion-grf-limit","--mermaid-hot-pct","--mermaid-warm-pct",
     "--mermaid-block-hot-pct","--mermaid-block-warm-pct","--spec-draft-n-max","--spec-draft-n-min",
-    "--spec-draft-p-min","--cache-type-k","--cache-type-v"};
+    "--spec-draft-p-min","--cache-type-k","--cache-type-v","--prompt-cache"};
 }
 std::vector<std::string> cli_llama_aliases(std::span<const char* const> arguments) {
   std::vector<std::string> out(arguments.begin(),arguments.end());
@@ -45,6 +45,10 @@ std::string_view cli_help() {
          "  -s,   --seed N          sampling seed (default 0)\n"
          "  -ctk, --cache-type-k T  Qwen4: the KV cache type, f32 (default) or nvfp4 (vLLM's QAT NVFP4, 7x smaller);\n"
          "  -ctv, --cache-type-v T  keys and values share one cache, so give both the same type\n"
+         "        --prompt-cache FILE Qwen4: keep the prompt's state in FILE; a later prompt that starts with the same\n"
+         "                          tokens restores it and processes only the rest (not with --draft)\n"
+         "        --prompt-cache-ro   use the cache file but never write it\n"
+         "        --prompt-cache-all  save again after the answer (the next prompt must continue the conversation)\n"
          "        --backend B       Qwen3.5: auto, level-zero or vulkan (Qwen4 runs on Level Zero)\n"
          "        --exact           Qwen3.5: FP32 inputs to the prompt projections instead of int8\n"
          "        --draft           speculative decoding, at most --spec-draft-n-max N drafts per step (default 3).\n"

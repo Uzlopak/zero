@@ -40,4 +40,13 @@ int main() {
       KvCacheType::nvfp4,"NVFP4 KV cache");
   test_require(!parse({"--model","m","--ple","e","--cache-type-v","nvfp4"}),"accepted NVFP4 values alone");
   test_require(!parse({"--model","m","--ple","e","--cache-type-k"}),"accepted --cache-type-k without a type");
+  test_require(test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache=="c.state","the prompt cache file");
+  test_require(test_value(parse({"--model","m","--ple","e"})).prompt_cache.empty(),"no prompt cache by default");
+  test_require(!parse({"--model","m","--ple","e","--prompt-cache"}),"accepted --prompt-cache without a file");
+  test_require(!parse({"--model","m","--ple","e","--prompt-cache","c.state","--draft"}),"accepted a prompt cache with --draft");
+  const auto flags=test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state","--prompt-cache-ro","--prompt-cache-all"}));
+  test_require(flags.prompt_cache_ro && flags.prompt_cache_all,"the companion flags");
+  test_require(!test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache_ro,"read-write by default");
+  test_require(!parse({"--model","m","--ple","e","--prompt-cache-ro"}),"accepted --prompt-cache-ro without a file");
+  test_require(!parse({"--model","m","--ple","e","--prompt-cache-all"}),"accepted --prompt-cache-all without a file");
 }

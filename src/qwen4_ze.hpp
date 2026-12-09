@@ -72,6 +72,12 @@ class Qwen4Ze {
   // past `pending` and the drafts before the first wrong one. Returns the tokens now known: the accepted
   // drafts and the token after them; the last is the new selected() token, not yet in the sequence.
   [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending);
+  // The prompt cache: save_state writes the sequence (its tokens and every state buffer, only the rows in use) to
+  // `path`. load_state takes that file when this model and these options wrote it and its tokens are a proper
+  // prefix of `input`, and returns how many tokens it restored; 0 leaves the sequence untouched. Not with
+  // options.draft: the MTP block would also need its position and the last residual.
+  [[nodiscard]] Status save_state(const std::string& path);
+  [[nodiscard]] Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input);
   uint32_t drafted() const { return drafts_; }    // drafts verified since creation
   uint32_t accepted() const { return hits_; }     // of them, accepted
 
@@ -87,6 +93,9 @@ class Qwen4Ze {
   // The indexer of the attention layer at `prefix`: its weights, its caches (made here) and the shared scratch;
   // behind the decode gates with `gated`.
   [[nodiscard]] Result<Qwen4ZeAttn::Qsa> indexer(const std::string& prefix, bool gated);
+  // Bytes of a state buffer holding `count` positions, and a hash of what a saved sequence depends on.
+  size_t state_bytes(const std::string& name, size_t size, size_t count) const;
+  uint64_t state_identity() const;
   [[nodiscard]] Status initialize_draft(const std::string& directory);
   // The host-visible buffers of one draft: its token id, its step (position, token count, epsilon, RoPE base)
   // and the greedy choice (state word 0), which a chained draft after it reads as its id.

@@ -1,6 +1,7 @@
 #include "chat_session.hpp"
 #include "test_support.hpp"
 
+#include <sstream>
 #include <vector>
 
 namespace {
@@ -20,6 +21,90 @@ void prefix() {
   test_require(!holds_prefix(Tokens{1,2,3,9,4,5,6},7,input),"more tokens than the input");
 }
 
+// A model that records what the prompt cache asks of it; a restore of `restored` tokens takes the file's tokens.
+struct CachedModel {
+  size_t held=0, restored=0;
+  std::vector<std::string> calls;
+  size_t position() const { return held; }
+  Status prefill(std::span<const uint32_t> tokens) { held+=tokens.size(); calls.push_back("prefill "+std::to_string(tokens.size())); return {}; }
+  Status save_state(const std::string& path) { calls.push_back("save "+path+" at "+std::to_string(held)); return {}; }
+  Result<size_t> load_state(const std::string& path, std::span<const uint32_t>) {
+    calls.push_back("load "+path);
+    held=restored;
+    return restored;
+  }
+};
+struct PlainModel {
+  size_t held=0;
+  size_t position() const { return held; }
+  Status prefill(std::span<const uint32_t> tokens) { held+=tokens.size(); return {}; }
+};
+
+void prompt_cache() {
+  const Tokens input{1,2,3,4,5,6,7,8};
+  std::ostringstream notes;
+  {  // A hit: the restored tokens are held and only the rest is processed, with the last token alone.
+    CachedModel model;
+    model.restored=3;
+    Tokens held;
+    test_ok(restore_prompt(model,PromptCache{"c"},input,held,notes));
+    test_require(held==Tokens({1,2,3}) && model.position()==3,"the restored prefix is held");
+    test_ok(prefill_prompt(model,PromptCache{"c"},std::span(input).subspan(model.position()),notes));
+    test_require(model.calls==std::vector<std::string>({"load c","prefill 4","save c at 7","prefill 1"}),
+                 "a miss past the cache saves the prompt without its last token");
+  }
+  {  // Nothing cached: the whole prompt but its last token is saved.
+    CachedModel model;
+    Tokens held;
+    test_ok(restore_prompt(model,PromptCache{"c"},input,held,notes));
+    test_require(held.empty(),"nothing restored");
+    test_ok(prefill_prompt(model,PromptCache{"c"},input,notes));
+    test_require(model.calls==std::vector<std::string>({"load c","prefill 7","save c at 7","prefill 1"}),"a cold prompt");
+  }
+  {  // Everything but the last token already cached: nothing new to save.
+    CachedModel model;
+    model.restored=7;
+    Tokens held;
+    test_ok(restore_prompt(model,PromptCache{"c"},input,held,notes));
+    test_ok(prefill_prompt(model,PromptCache{"c"},std::span(input).subspan(model.position()),notes));
+    test_require(model.calls==std::vector<std::string>({"load c","prefill 1"}),"a warm prompt is not saved again");
+  }
+  {  // A sequence already in progress is not replaced by the file.
+    CachedModel model;
+    model.held=4;
+    Tokens held;
+    test_ok(restore_prompt(model,PromptCache{"c"},input,held,notes));
+    test_require(model.calls.empty(),"a running sequence skips the load");
+  }
+  {  // Read only: the file is used, never written.
+    CachedModel model;
+    Tokens held;
+    test_ok(restore_prompt(model,PromptCache{"c",true},input,held,notes));
+    test_ok(prefill_prompt(model,PromptCache{"c",true},input,notes));
+    test_ok(save_sequence(model,PromptCache{"c",true,true},notes));
+    test_require(model.calls==std::vector<std::string>({"load c","prefill 8"}),"a read-only cache is not written");
+  }
+  {  // With all, the sequence is saved again after the answer; without it, not.
+    CachedModel model;
+    model.held=9;
+    test_ok(save_sequence(model,PromptCache{"c"},notes));
+    test_ok(save_sequence(model,PromptCache{"c",false,true},notes));
+    test_ok(save_sequence(model,PromptCache{"",false,true},notes));
+    test_require(model.calls==std::vector<std::string>({"save c at 9"}),"the answer is saved only with prompt-cache-all");
+  }
+  {  // No file name, or a model without a cache: plain prefill.
+    CachedModel model;
+    Tokens held;
+    test_ok(restore_prompt(model,PromptCache{},input,held,notes));
+    test_ok(prefill_prompt(model,PromptCache{},input,notes));
+    test_require(model.calls==std::vector<std::string>({"prefill 8"}),"no cache file");
+    PlainModel plain;
+    test_ok(restore_prompt(plain,PromptCache{"c"},input,held,notes));
+    test_ok(prefill_prompt(plain,PromptCache{"c"},input,notes));
+    test_require(plain.position()==8,"a model without save_state");
+  }
+}
+
 void utf8() {
   test_require(incomplete_utf8("ab")==0,"ASCII");
   test_require(incomplete_utf8("a\xc3")==1,"a lead byte");
@@ -31,4 +116,5 @@ void utf8() {
 int main() {
   prefix();
   utf8();
+  prompt_cache();
 }

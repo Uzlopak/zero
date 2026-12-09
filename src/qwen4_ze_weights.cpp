@@ -116,6 +116,7 @@ Result<const ZeBuffer*> Qwen4ZeWeights::state(const std::string& name, size_t by
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   ZERO_ASSIGN(buffer,zeros(bytes));
   named_[name]=buffer;
+  states_.emplace_back(name,buffer);
   return buffer;
 }
 

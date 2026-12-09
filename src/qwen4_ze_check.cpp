@@ -13,6 +13,7 @@
 // select from position K + 3 on: the model's 2048 would need prompts the reference takes most of an hour over.
 // --prompt FILE: the file's text, tokenized, follows any TOKEN arguments.
 // --nvfp4: the KV cache as NVFP4 rows (qwen4_kv_nvfp4.hpp), on the GPU and in the reference.
+// --state --text FILE: the prompt cache (Qwen4Ze::save_state) round trip on the GPU, logits identical.
 // --vs-fp32 --text FILE: the logits after prefixes of the text with an FP32 cache against an NVFP4 cache (with --qsa K, the
 // sparse path and its FP8 indexer too), batched and one token at a time: KL(FP32 || NVFP4) and top-token agreement.
 // usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--qsa K] [--nvfp4] [--profile] [--batched] [--draft [--screen]]
@@ -25,6 +26,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <iomanip>
@@ -232,6 +234,39 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   }
   return {};
 }
+// The prompt cache: a prefix saved, the sequence cleared and the file loaded must continue exactly as the sequence
+// that never stopped: the same calls, so the same chunks, and so identical logits.
+[[nodiscard]] Status state_round_trip(Qwen4Ze& gpu, const GgufFile& file, const char* path) {
+  ZERO_ASSIGN(ids,encode(file,path));
+  const size_t head=std::min<size_t>(300,ids.size()/2), total=std::min<size_t>(head+100,ids.size());
+  if (head<2 || total<=head+1) return failure("the text is too short for --state");
+  const std::span<const uint32_t> prefix=std::span(ids).first(head), whole=std::span(ids).first(total);
+  const std::string cache=std::string(path)+".state";
+  gpu.reset();
+  ZERO_CHECK(gpu.prefill(prefix));
+  ZERO_CHECK(gpu.save_state(cache));
+  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
+  ZERO_ASSIGN(want,gpu.logits());
+  const std::vector<float> expected(want.begin(),want.end());
+  gpu.reset();
+  ZERO_ASSIGN(none,gpu.load_state(cache,prefix));
+  if (none!=0 || gpu.position()!=0) return failure("a prompt that is not longer than the cache must not load it");
+  ZERO_ASSIGN(other,gpu.load_state(cache,std::span(ids).subspan(1,total-1)));
+  if (other!=0) return failure("a prompt with another prefix must not load the cache");
+  const auto start=std::chrono::steady_clock::now();
+  ZERO_ASSIGN(restored,gpu.load_state(cache,whole));
+  const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+  if (restored!=head || gpu.position()!=head) return failure("the cache restored "+std::to_string(restored)+" tokens, not "+std::to_string(head));
+  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
+  ZERO_ASSIGN(got,gpu.logits());
+  const bool same=got.size()==expected.size() && std::equal(got.begin(),got.end(),expected.begin());
+  std::error_code ignored;
+  std::cout<<head<<" tokens cached ("<<std::filesystem::file_size(cache,ignored)/1024/1024<<" MB, loaded in "<<ms<<" ms), "
+           <<total-head<<" more: logits "<<(same?"identical":"DIFFERENT")<<'\n';
+  std::filesystem::remove(cache,ignored);
+  if (!same) return failure("the restored sequence continues differently");
+  return {};
+}
 // The drift after prefixes of a text, each one token past a whole number of chunks.
 [[nodiscard]] Status survey(Qwen4Ze& gpu, const GgufFile& file, const char* path) {
   ZERO_ASSIGN(ids,encode(file,path));
@@ -252,7 +287,7 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
 [[nodiscard]] Status check(int argc, char** argv) {
   Qwen4ZeOptions options;
   options.trace=true;
-  bool vs_fp32=false, profile=false, batched=false, draft=false, screened=false, full_head=false;
+  bool state=false, vs_fp32=false, profile=false, batched=false, draft=false, screened=false, full_head=false;
   uint32_t speculate=0;
   double temperature=0;
   std::vector<const char*> texts;
@@ -270,6 +305,7 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
       continue;
     }
     if (std::string_view(argv[i])=="--nvfp4") { options.nvfp4_kv=true; continue; }
+    if (std::string_view(argv[i])=="--state") { state=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--vs-fp32") { vs_fp32=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
@@ -322,6 +358,10 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   if (speculate) return speculative(*gpu,tokens,speculate,temperature,profile);
   if (profile) return report(*gpu,tokens,batched,draft);
   if (!texts.empty()) {
+    if (state) {
+      for (const char* path:texts) ZERO_CHECK(state_round_trip(*gpu,file,path));
+      return {};
+    }
     for (const char* path:texts) ZERO_CHECK(survey(*gpu,file,path));
     return {};
   }

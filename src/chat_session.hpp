@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <concepts>
 #include <iostream>
 #include <span>
 
@@ -15,12 +16,20 @@ namespace zero {
 // Encodes a user message with the generation prompt; `first` opens a conversation.
 using ChatPrompt=Result<std::vector<uint32_t>>(*)(const Tokenizer&, std::string_view user, bool first);
 
+// llama.cpp's --prompt-cache FILE, --prompt-cache-ro (use the file, never write it) and --prompt-cache-all (save again
+// after the answer, so the file holds the answer too: the next prompt must continue the conversation).
+struct PromptCache {
+  std::string_view file;
+  bool read_only=false, all=false;
+};
+
 struct ChatSessionOptions {
   std::string_view prompt;  // unused with chat
   bool chat=false, draft=false;
   uint32_t max_tokens=256;
   double temperature=0, top_p=0.9;
   uint64_t seed=0;
+  PromptCache prompt_cache;  // for a model that can save its sequence state
 };
 
 // Bytes of a trailing, still incomplete UTF-8 sequence.
@@ -28,6 +37,56 @@ size_t incomplete_utf8(std::string_view);
 // Whether a model that took the first `position` of `held` holds a prefix of `input`.
 bool holds_prefix(std::span<const uint32_t> held, size_t position, std::span<const uint32_t> input);
 [[nodiscard]] Status write_stdout(std::string_view);
+
+// The prompt cache (`cache` is a file name, empty for none), for a model that has save_state and load_state. A
+// sequence not yet begun takes the file's tokens when they are a prefix of the input; the prompt is then
+// processed but its last token, the state is saved there (that token's logits are not in the file), and the last
+// token follows. A cache that cannot be written is reported and the run goes on.
+template <class Model>
+concept PromptCached = requires(Model& model, const std::string& path, std::span<const uint32_t> tokens) {
+  { model.save_state(path) } -> std::same_as<Status>;
+  { model.load_state(path,tokens) } -> std::same_as<Result<size_t>>;
+};
+
+template <class Model>
+[[nodiscard]] Status restore_prompt(Model& model, const PromptCache& cache, std::span<const uint32_t> input,
+                                    std::vector<uint32_t>& held, std::ostream& notes) {
+  if constexpr (PromptCached<Model>) {
+    if (cache.file.empty() || model.position()!=0) return {};
+    ZERO_ASSIGN(restored,model.load_state(std::string(cache.file),input));
+    if (!restored) return {};
+    held.assign(input.begin(),input.begin()+std::ptrdiff_t(restored));
+    notes<<"prompt cache: "<<restored<<" of "<<input.size()<<" prompt tokens restored\n";
+  }
+  return {};
+}
+
+template <class Model>
+[[nodiscard]] Status prefill_prompt(Model& model, const PromptCache& cache, std::span<const uint32_t> rest,
+                                    std::ostream& notes) {
+  if constexpr (PromptCached<Model>) {
+    if (!cache.file.empty() && !cache.read_only && rest.size()>=2) {
+      ZERO_CHECK(model.prefill(rest.first(rest.size()-1)));
+      if (const Status saved=model.save_state(std::string(cache.file));!saved)
+        notes<<"prompt cache: not saved: "<<saved.error().message<<'\n';
+      ZERO_CHECK(model.prefill(rest.last(1)));
+      return {};
+    }
+  }
+  ZERO_CHECK(model.prefill(rest));
+  return {};
+}
+
+// With --prompt-cache-all, after an answer: the sequence as it stands, answer included.
+template <class Model>
+[[nodiscard]] Status save_sequence(Model& model, const PromptCache& cache, std::ostream& notes) {
+  if constexpr (PromptCached<Model>) {
+    if (cache.file.empty() || cache.read_only || !cache.all || model.position()==0) return {};
+    if (const Status saved=model.save_state(std::string(cache.file));!saved)
+      notes<<"prompt cache: not saved: "<<saved.error().message<<'\n';
+  }
+  return {};
+}
 
 // The conversation's tokens; the model holds a prefix of them, or must restart.
 template <class Model>
@@ -57,6 +116,7 @@ struct ChatSession {
     input.insert(input.end(),message.begin(),message.end());
     if (input.size()>=context) return failure("the message does not fit the context");
     const auto limit=uint32_t(std::min<size_t>(options.max_tokens,context-input.size()));
+    ZERO_CHECK(restore_prompt(model,options.prompt_cache,input,held,std::cerr));
     // A turn that drafted past its end left rows that cannot be rewound, unless they begin this input
     // (an accepted draft of the end token).
     if (!holds_prefix(held,model.position(),input)) model.reset();
@@ -64,7 +124,7 @@ struct ChatSession {
     ChatTurnStats stats;
     stats.prefill_tokens=input.size()-model.position();
     const auto started=clock::now();
-    ZERO_CHECK(model.prefill(std::span<const uint32_t>(input).subspan(model.position())));
+    ZERO_CHECK(prefill_prompt(model,options.prompt_cache,std::span<const uint32_t>(input).subspan(model.position()),std::cerr));
     const auto prompted=clock::now();
     std::vector<int32_t> answer;
     size_t printed=0;
@@ -105,6 +165,7 @@ struct ChatSession {
     stats.decode_seconds=seconds(clock::now()-prompted);
     history=std::move(input);
     history.insert(history.end(),answer.begin(),answer.end());
+    ZERO_CHECK(save_sequence(model,options.prompt_cache,std::cerr));
     return stats;
   }
 };

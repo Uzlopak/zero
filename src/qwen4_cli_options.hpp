@@ -11,6 +11,8 @@ struct Qwen4CliOptions {
   bool draft=false;
   uint32_t drafts=3;
   KvCacheType kv=KvCacheType::f32;
+  std::string prompt_cache;  // --prompt-cache FILE: the prompt's sequence state, saved and restored (not with --draft)
+  bool prompt_cache_ro=false, prompt_cache_all=false;  // llama.cpp's --prompt-cache-ro and --prompt-cache-all
   Qwen35CliOptions common;
 };
 [[nodiscard]] Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv);

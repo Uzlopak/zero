@@ -1389,6 +1389,10 @@ add_test(NAME qwen4_ops COMMAND qwen4_ops_test)
 add_executable(qwen4_qsa_test src/qwen4_qsa_test.cpp)
 target_link_libraries(qwen4_qsa_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_qsa COMMAND qwen4_qsa_test)
+add_executable(qwen4_state_file_test src/qwen4_state_file_test.cpp src/qwen4_state_file.cpp)
+target_include_directories(qwen4_state_file_test PRIVATE src)
+add_dependencies(qwen4_state_file_test no_exceptions_policy)
+add_test(NAME qwen4_state_file COMMAND qwen4_state_file_test)
 add_executable(qwen4_kv_nvfp4_test src/qwen4_kv_nvfp4_test.cpp)
 target_link_libraries(qwen4_kv_nvfp4_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_kv_nvfp4 COMMAND qwen4_kv_nvfp4_test)
@@ -1555,7 +1559,7 @@ foreach(name ple head screen)
 endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
-add_library(qwen4_ze STATIC src/qwen4_ze.cpp src/qwen4_ze_record.cpp src/qwen4_ze_weights.cpp src/qwen4_ze_dense.cpp
+add_library(qwen4_ze STATIC src/qwen4_ze.cpp src/qwen4_ze_state.cpp src/qwen4_state_file.cpp src/qwen4_ze_record.cpp src/qwen4_ze_weights.cpp src/qwen4_ze_dense.cpp
   src/qwen4_ze_hc.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_ple.cpp
   src/qwen4_ze_head.cpp src/qwen4_ze_prefill.cpp src/qwen4_ze_prefill_record.cpp src/qwen4_ze_draft.cpp
   src/qwen4_ze_verify.cpp src/qwen4_ze_verify_record.cpp src/qwen4_ze_speculate.cpp src/qwen4_ze_screen.cpp

@@ -19,7 +19,7 @@ Result<std::vector<uint32_t>> message_prompt(const Tokenizer& tokenizer, std::st
 
 Status generate(const Qwen35CliOptions& options) {
   const ChatSessionOptions session{options.prompt,options.chat,options.gpu.draft!=0,options.max_tokens,
-      options.temperature,options.top_p,options.seed};
+      options.temperature,options.top_p,options.seed,{}};
   ZERO_ASSIGN(file,GgufFile::open(options.gguf));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   uint32_t context=options.context;

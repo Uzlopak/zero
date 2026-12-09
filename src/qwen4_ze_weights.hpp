@@ -28,6 +28,8 @@ class Qwen4ZeWeights {
   // Sequence state shared by the graphs; cache() finds one made earlier.
   [[nodiscard]] Result<const ZeBuffer*> state(const std::string& name, size_t bytes);
   [[nodiscard]] Result<const ZeBuffer*> cache(const std::string& name) const;
+  // Every buffer state() made, in creation order: what a saved sequence consists of.
+  const std::vector<std::pair<std::string,const ZeBuffer*>>& states() const { return states_; }
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
   size_t device_bytes() const { return total_; }
@@ -43,6 +45,7 @@ class Qwen4ZeWeights {
   std::unordered_map<std::string,const GgufTensor*> tensors_;
   std::deque<ZeBuffer> buffers_;  // views into arena_
   std::unordered_map<std::string,const ZeBuffer*> named_;
+  std::vector<std::pair<std::string,const ZeBuffer*>> states_;
   ZeBuffer staging_;
   size_t total_=0;
 };

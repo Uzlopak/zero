@@ -55,7 +55,7 @@ Status generate(const Qwen4CliOptions& options) {
   gpu.nvfp4_kv=options.kv==KvCacheType::nvfp4;
   LoadingBar loading(std::cerr,is_terminal(stderr));
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,qwen35_ze_kernel_directory(),gpu));
-  return converse({o.prompt,o.chat,options.draft,o.max_tokens,o.temperature,o.top_p,o.seed},tokenizer,*model,prompt,
+  return converse({o.prompt,o.chat,options.draft,o.max_tokens,o.temperature,o.top_p,o.seed,{options.prompt_cache,options.prompt_cache_ro,options.prompt_cache_all}},tokenizer,*model,prompt,
                   context);
 }
 }
