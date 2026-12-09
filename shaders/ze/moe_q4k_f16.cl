@@ -1,3 +1,6 @@
+// ze-options:
+// Stateful addressing: words, weights, counts, order, starts and y are each under 4 GB (checked on the host), so
+// every offset below is 32-bit.
 // A batch's Q4_K expert down projections on the matrix engine, grouped by expert, as moe_iq4xs_f16:
 // FP16 activations tiled per list (moe_tile_f16, of SiLU(gate) * up), y written at the entry's id.
 // A value is q * (d * scale) - dmin * min per 32: the engine multiplies the 4-bit q exactly, and a second
@@ -29,27 +32,28 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
   if (base >= count) return;
   // Token tiles holding an entry of the list; uniform across the subgroup.
   const uint tiles = min((count - base + 7) / 8, (uint)TT);
-  global const uint* list = order + (size_t)expert * capacity + base;
+  const uint list_at = expert * capacity + base;
   // The group's tiles: tile t step g holds the A operands lo then hi, 128 dwords.
-  global const uint* tile_at = words + ((size_t)starts[expert] + base) * (k / 2);
+  const uint tile_at = (starts[expert] + base) * (k / 2);
   float8 sums[TT][CT];
   #pragma unroll
   for (uint t = 0; t < TT; ++t)
     #pragma unroll
     for (uint c = 0; c < CT; ++c) sums[t][c] = (float8)(0.0f);
   // Row tile c is group (expert * n + first) / 8 + c.
-  const size_t group_bytes = (size_t)(k / 256) * 1152;
-  global const uchar* rows = weights + ((size_t)expert * n + first) / 8 * group_bytes;
+  const uint group_bytes = (k / 256) * 1152;
+  const uint rows = (expert * n + first) / 8 * group_bytes;
   // 0x3C00 is 1.0 in FP16: the product with ones sums the activations.
   const int8 ones = as_int8((uint8)(0x3C003C00u));
   #pragma nounroll
   for (uint g = 0; g < k / 32; ++g) {
     const uint j = g % 8;
-    int8 right_lo[CT], right_hi[CT];
-    float scale[CT], offset[CT];
+    // One row tile at a time: its B operands are live only while every token tile runs against them; the
+    // activations' sums are computed during the first and kept for the rest.
+    float8 total[TT];
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
-      global const uchar* block = rows + c * group_bytes + (g / 8) * 1152;
+      global const uchar* block = weights + rows + c * group_bytes + (g / 8) * 1152;
       const float d = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)block)));
       const float dmin = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)(block + 16))));
       const uint px = intel_sub_group_block_read((global const uint*)(block + 32));
@@ -66,8 +70,7 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
         step = (byte & 15u) | (((px >> s) >> 6 & 3u) << 4);
         minimum = (byte >> 4) | (((py >> s) >> 6 & 3u) << 4);
       }
-      scale[c] = d * (float)step;
-      offset[c] = -dmin * (float)minimum;
+      const float scale = d * (float)step, offset = -dmin * (float)minimum;
       // Lane l: words 8 (j / 2)..+7 of its row, the low or high nibbles.
       const uint8 raw = intel_sub_group_block_read8((global const uint*)(block + 128 + (j / 2) * 256)) >> (4 * (j & 1));
       uint w16[16];
@@ -76,22 +79,20 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
         const uint word = ((const uint*)&raw)[w];
         PACK(word, w16, w);
       }
-      right_lo[c] = as_int8(vload8(0, w16));
-      right_hi[c] = as_int8(vload8(1, w16));
-    }
-    #pragma unroll
-    for (uint t = 0; t < TT; ++t) {
-      if (t >= tiles) break;
-      global const uint* p = tile_at + (size_t)t * 4 * k + g * 128;
-      const int8 a_lo = as_int8(intel_sub_group_block_read8(p)), a_hi = as_int8(intel_sub_group_block_read8(p + 64));
-      float8 total = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, ones, (float8)(0.0f));
-      total = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, ones, total);
+      const int8 right_lo = as_int8(vload8(0, w16)), right_hi = as_int8(vload8(1, w16));
       #pragma unroll
-      for (uint c = 0; c < CT; ++c) {
-        float8 prod = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, right_lo[c], (float8)(0.0f));
-        prod = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, right_hi[c], prod);
-        sums[t][c] = fma(prod, (float8)(scale[c]), sums[t][c]);
-        sums[t][c] = fma(total, (float8)(offset[c]), sums[t][c]);
+      for (uint t = 0; t < TT; ++t) {
+        if (t >= tiles) break;
+        global const uint* p = words + tile_at + t * 4 * k + g * 128;
+        const int8 a_lo = as_int8(intel_sub_group_block_read8(p)), a_hi = as_int8(intel_sub_group_block_read8(p + 64));
+        if (c == 0) {
+          total[t] = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, ones, (float8)(0.0f));
+          total[t] = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, ones, total[t]);
+        }
+        float8 prod = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, right_lo, (float8)(0.0f));
+        prod = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, right_hi, prod);
+        sums[t][c] = fma(prod, (float8)(scale), sums[t][c]);
+        sums[t][c] = fma(total[t], (float8)(offset), sums[t][c]);
       }
     }
   }
@@ -101,16 +102,17 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
     const uint live = min(count - base - t * 8, 8u);
     // The tile's list entries, one per lane (capacity is a multiple of 8, so all eight lie in the list's
     // space), broadcast in uniform control flow: the stores below run per lane's column.
-    const uint ids = list[t * 8 + lane];
+    const uint ids = order[list_at + t * 8 + lane];
     uint id[8];
     #pragma unroll
     for (uint i = 0; i < 8; ++i) id[i] = sub_group_broadcast(ids, i);
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
-      const uint col = first + c * 8 + lane;
+      // Eight lanes write eight consecutive floats of row id[i]: first is a multiple of 16, so a 32-byte block.
+      const uint out = first + c * 8;
       float values[8];
       vstore8(sums[t][c], 0, values);
-      for (uint i = 0; i < live; ++i) y[(size_t)id[i] * n + col] = values[i];
+      for (uint i = 0; i < live; ++i) intel_sub_group_block_write((global uint*)(y + (out + id[i] * n)), as_uint(values[i]));
     }
   }
 }

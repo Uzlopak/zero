@@ -58,12 +58,13 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"slot_tiles",(m*config.experts_used+8*config.experts)*config.expert_width/2},
       // FP16 value and rounding error of the normed residual streams, for hc_down.
       {"wide16",m*wide/2},{"wide16lo",m*wide/2}};
-  // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, and
-  // dense_q8_f16 on the hyper-connection down projection.
+  // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, the batched
+  // expert kernels (tiles and outputs), and dense_q8_f16 on the hyper-connection down projection.
   for (const auto& [name,count]:sizes) {
     const std::string_view buffer=name;
-    const bool attention=buffer=="q" || buffer=="partials" || buffer=="cells";
-    if (count*4>UINT32_MAX && (attention || buffer=="wide16" || buffer=="wide16lo" || buffer=="low"))
+    const bool stateful=buffer=="q" || buffer=="partials" || buffer=="cells"
+        || buffer=="x16_tiles" || buffer=="slot_tiles" || buffer=="e_gate" || buffer=="e_up" || buffer=="outputs";
+    if (count*4>UINT32_MAX && (stateful || buffer=="wide16" || buffer=="wide16lo" || buffer=="low"))
       return failure("Qwen4: prefill buffer "+std::string(name)+" must stay under 4 GB for the stateful kernels");
   }
   // Activations are scratch within a chunk, and chunks run one at a time: all widths share them.
