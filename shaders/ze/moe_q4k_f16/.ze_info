@@ -14,6 +14,7 @@ kernels:
       inline_data_payload_size: 32
       required_work_group_size: [ 64, 1, 1 ]
       simd_size:       8
+      spill_size:      352
       subgroup_independent_forward_progress: true
       eu_thread_count: 8
     payload_arguments:
@@ -117,6 +118,10 @@ kernels:
         addrmode:        bindless
         addrspace:       global
         access_type:     readwrite
+    per_thread_memory_buffers:
+      - type:            scratch
+        usage:           single_space
+        size:            512
 kernels_misc_info:
   - name:            moe_q4k_f16
     args_info:

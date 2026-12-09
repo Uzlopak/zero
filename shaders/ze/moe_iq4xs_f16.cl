@@ -54,7 +54,8 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
   #pragma nounroll
   for (uint g = 0; g < k / 32; ++g) {
     const uint j = g % 8;
-    // One row tile at a time: its B operands are live only while every token tile runs against them.
+    int8 right_lo[CT], right_hi[CT];
+    float weight[CT];
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
       global const uchar* block = weights + rows + c * group_bytes + (g / 8) * 1088;
@@ -62,7 +63,7 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
       const uint high = intel_sub_group_block_read_us((global const ushort*)(block + 16));
       const uint low = intel_sub_group_block_read((global const uint*)(block + 32));
       const uint bits = ((low >> (4 * j)) & 15u) | (((high >> (2 * j)) & 3u) << 4);
-      const float weight = d * (float)((int)bits - 32);
+      weight[c] = d * (float)((int)bits - 32);
       // Lane l: words 4j..4j+3 of its row.
       const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 64 + j * 128));
       uint b_lo[8], b_hi[8];
@@ -76,16 +77,20 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
         b_hi[2 * w] = pairs[hp & 255u];
         b_hi[2 * w + 1] = pairs[(hp >> 16) & 255u];
       }
-      const int8 right_lo = as_int8(vload8(0, b_lo)), right_hi = as_int8(vload8(0, b_hi));
+      right_lo[c] = as_int8(vload8(0, b_lo));
+      right_hi[c] = as_int8(vload8(0, b_hi));
+    }
+    #pragma unroll
+    for (uint t = 0; t < TT; ++t) {
+      if (t >= tiles) break;
+      global const uint* p = words + tile_at + t * 4 * k + g * 128;
+      const int8 a_lo = as_int8(intel_sub_group_block_read8(p));
+      const int8 a_hi = as_int8(intel_sub_group_block_read8(p + 64));
       #pragma unroll
-      for (uint t = 0; t < TT; ++t) {
-        if (t >= tiles) break;
-        global const uint* p = words + tile_at + t * 4 * k + g * 128;
-        const int8 a_lo = as_int8(intel_sub_group_block_read8(p));
-        const int8 a_hi = as_int8(intel_sub_group_block_read8(p + 64));
-        float8 prod = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, right_lo, (float8)(0.0f));
-        prod = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, right_hi, prod);
-        sums[t][c] = fma(prod, (float8)(weight), sums[t][c]);
+      for (uint c = 0; c < CT; ++c) {
+        float8 prod = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, right_lo[c], (float8)(0.0f));
+        prod = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, right_hi[c], prod);
+        sums[t][c] = fma(prod, (float8)(weight[c]), sums[t][c]);
       }
     }
   }

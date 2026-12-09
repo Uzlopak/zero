@@ -48,9 +48,8 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
   #pragma nounroll
   for (uint g = 0; g < k / 32; ++g) {
     const uint j = g % 8;
-    // One row tile at a time: its B operands are live only while every token tile runs against them; the
-    // activations' sums are computed during the first and kept for the rest.
-    float8 total[TT];
+    int8 right_lo[CT], right_hi[CT];
+    float scale[CT], offset[CT];
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
       global const uchar* block = weights + rows + c * group_bytes + (g / 8) * 1152;
@@ -70,7 +69,8 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
         step = (byte & 15u) | (((px >> s) >> 6 & 3u) << 4);
         minimum = (byte >> 4) | (((py >> s) >> 6 & 3u) << 4);
       }
-      const float scale = d * (float)step, offset = -dmin * (float)minimum;
+      scale[c] = d * (float)step;
+      offset[c] = -dmin * (float)minimum;
       // Lane l: words 8 (j / 2)..+7 of its row, the low or high nibbles.
       const uint8 raw = intel_sub_group_block_read8((global const uint*)(block + 128 + (j / 2) * 256)) >> (4 * (j & 1));
       uint w16[16];
@@ -79,20 +79,22 @@ kernel void moe_q4k_f16(global const uint* restrict words, global const uchar* r
         const uint word = ((const uint*)&raw)[w];
         PACK(word, w16, w);
       }
-      const int8 right_lo = as_int8(vload8(0, w16)), right_hi = as_int8(vload8(1, w16));
+      right_lo[c] = as_int8(vload8(0, w16));
+      right_hi[c] = as_int8(vload8(1, w16));
+    }
+    #pragma unroll
+    for (uint t = 0; t < TT; ++t) {
+      if (t >= tiles) break;
+      global const uint* p = words + tile_at + t * 4 * k + g * 128;
+      const int8 a_lo = as_int8(intel_sub_group_block_read8(p)), a_hi = as_int8(intel_sub_group_block_read8(p + 64));
+      float8 total = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, ones, (float8)(0.0f));
+      total = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, ones, total);
       #pragma unroll
-      for (uint t = 0; t < TT; ++t) {
-        if (t >= tiles) break;
-        global const uint* p = words + tile_at + t * 4 * k + g * 128;
-        const int8 a_lo = as_int8(intel_sub_group_block_read8(p)), a_hi = as_int8(intel_sub_group_block_read8(p + 64));
-        if (c == 0) {
-          total[t] = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, ones, (float8)(0.0f));
-          total[t] = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, ones, total[t]);
-        }
-        float8 prod = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, right_lo, (float8)(0.0f));
-        prod = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, right_hi, prod);
-        sums[t][c] = fma(prod, (float8)(scale), sums[t][c]);
-        sums[t][c] = fma(total[t], (float8)(offset), sums[t][c]);
+      for (uint c = 0; c < CT; ++c) {
+        float8 prod = intel_sub_group_f16_f16_matrix_mad_k16(a_lo, right_lo[c], (float8)(0.0f));
+        prod = intel_sub_group_f16_f16_matrix_mad_k16(a_hi, right_hi[c], prod);
+        sums[t][c] = fma(prod, (float8)(scale[c]), sums[t][c]);
+        sums[t][c] = fma(total, (float8)(offset[c]), sums[t][c]);
       }
     }
   }
