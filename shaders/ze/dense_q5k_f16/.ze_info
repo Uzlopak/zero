@@ -16,7 +16,6 @@ kernels:
       required_work_group_size: [ 128, 1, 1 ]
       simd_size:       8
       slm_size:        35840
-      private_size:    256
       subgroup_independent_forward_progress: true
       eu_thread_count: 4
     payload_arguments:
@@ -60,14 +59,6 @@ kernels:
         offset:          40
         size:            4
         arg_index:       6
-      - arg_type:        private_base_stateless
-        offset:          48
-        size:            8
-    per_thread_memory_buffers:
-      - type:            global
-        usage:           private_space
-        size:            32
-        is_simt_thread:  true
 kernels_misc_info:
   - name:            dense_q5k_f16
     args_info:

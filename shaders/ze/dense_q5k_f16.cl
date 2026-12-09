@@ -103,9 +103,14 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
       float8 sum = intel_sub_group_f16_f16_matrix_mad_k16(as_int8(l8), ones, (float8)(0.0f));           \
       sum = intel_sub_group_f16_f16_matrix_mad_k16(as_int8(h8), ones, sum);                             \
       /* Element i of every lane is token i's sum: lane i keeps its own. */                             \
-      float parts[8];                                                                                   \
-      vstore8(sum, 0, parts);                                                                           \
-      const float mine = parts[lane];                                                                   \
+      float mine = sum.s0;                                                                              \
+      mine = lane == 1 ? sum.s1 : mine;                                                                 \
+      mine = lane == 2 ? sum.s2 : mine;                                                                 \
+      mine = lane == 3 ? sum.s3 : mine;                                                                 \
+      mine = lane == 4 ? sum.s4 : mine;                                                                 \
+      mine = lane == 5 ? sum.s5 : mine;                                                                 \
+      mine = lane == 6 ? sum.s6 : mine;                                                                 \
+      mine = lane == 7 ? sum.s7 : mine;                                                                 \
       to->sums[ca][ct * 8 + lane] = mine;                                                               \
     }
 
