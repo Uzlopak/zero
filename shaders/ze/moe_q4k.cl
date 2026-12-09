@@ -18,11 +18,13 @@ kernel void moe_q4k(global const float* x0, global const uchar* weights, global 
   float sum = 0.0f;
   #pragma nounroll
   for (uint b = 0; b < blocks; ++b, block += 1152) {
-    const float d = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)block)));
-    const float dmin = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)(block + 16))));
-    const uint word0 = intel_sub_group_block_read((global const uint*)(block + 32));
-    const uint word1 = intel_sub_group_block_read((global const uint*)(block + 64));
-    const uint word2 = intel_sub_group_block_read((global const uint*)(block + 96));
+    // One block read for the 128-byte header: lane i gets dword i (d pairs for i < 4, dmin pairs above) and
+    // word0..word2 of row i. Row lane takes d and dmin from dwords lane / 2 and 4 + lane / 2, its half by lane parity.
+    const uint4 head = intel_sub_group_block_read4((global const uint*)block);
+    const uint half_shift = 16 * (lane & 1);
+    const float d = convert_float(as_half((ushort)(intel_sub_group_shuffle(head.x, lane / 2) >> half_shift)));
+    const float dmin = convert_float(as_half((ushort)(intel_sub_group_shuffle(head.x, 4 + lane / 2) >> half_shift)));
+    const uint word0 = head.y, word1 = head.z, word2 = head.w;
     #pragma nounroll
     for (uint pair = 0; pair < 4; ++pair) {
       uint nibbles[8];
@@ -44,7 +46,8 @@ kernel void moe_q4k(global const float* x0, global const uchar* weights, global 
         #pragma unroll
         for (uint w = 0; w < 8; ++w) {
           const uint word = nibbles[w] >> (4 * odd);
-          const uint4 q = (uint4)(word, word >> 8, word >> 16, word >> 24) & 15u;
+          // One mask takes the four nibbles; the bytes are then read as they are.
+          const uint4 q = convert_uint4(as_uchar4(word & 0x0F0F0F0Fu));
           sum += dot(convert_float4(q) * step - floor_, vload4(0, x + b * 256 + j * 32 + w * 4));
         }
       }

@@ -17,15 +17,18 @@ kernel void ple_bf16(global const float* restrict x, global const ushort* restri
     sum[r] = 0.0f;
     rows[r] = (global const uint*)(w + (size_t)min(first + r, n - 1) * k);
   }
+  // x for this lane: x[c * 64 + 16i + 2 * lane]; it and each row step by one chunk.
+  global const float* xc = x + 2 * lane;
   #pragma unroll 1
-  for (uint c = 0; c < k / 64; ++c) {
+  for (uint c = 0; c < k / 64; ++c, xc += 64) {
     // a[i]: x[c * 64 + 16i + 2 * lane], x[... + 1], the values of word l + 8i.
     float2 a[4];
     #pragma unroll
-    for (uint i = 0; i < 4; ++i) a[i] = vload2(0, x + c * 64 + 16 * i + 2 * lane);
+    for (uint i = 0; i < 4; ++i) a[i] = vload2(0, xc + 16 * i);
     #pragma unroll
     for (uint r = 0; r < R; ++r) {
-      const uint4 q = intel_sub_group_block_read4(rows[r] + 32 * c);
+      const uint4 q = intel_sub_group_block_read4(rows[r]);
+      rows[r] += 32;
       #pragma unroll
       for (uint i = 0; i < 4; ++i) {  // BF16 to FP32: the 16 bits become the high half
         sum[r] = fma(as_float(q[i] << 16), a[i].x, sum[r]);

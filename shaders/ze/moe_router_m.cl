@@ -1,3 +1,5 @@
+// ze-options:
+// Stateful addressing: x, w and y are each under 4 GB.
 // y[t * stride + row] = dot(w[row], x[t]) in FP32 for m <= 4 tokens: the verify trunk's expert router and
 // shared expert gate. moe_router_block's loop with the tokens inside it: one subgroup of 16 takes two rows,
 // reads 128 values of each per step and applies them to every token, so each row is read once per call.
@@ -11,12 +13,16 @@ kernel void moe_router_m(global const float* restrict x, global const float* res
                          uint m, uint k, uint n, uint stride) {
   const uint first = (get_group_id(0) * 8 + get_sub_group_id()) * R, lane = get_sub_group_local_id();
   if (first >= n) return;
+  // Element offsets (32-bit, so the loads use the stateful 32-bit addressing): row r at rows[r], token t at
+  // at + t * k.
   global const uint* values = (global const uint*)x;
-  global const uint* rows[R];
+  global const uint* weights = (global const uint*)w;
+  uint at = 0;
+  uint rows[R];
   float sum[R][TOKENS];
   #pragma unroll
   for (uint r = 0; r < R; ++r) {
-    rows[r] = (global const uint*)w + (size_t)min(first + r, n - 1) * k;
+    rows[r] = min(first + r, n - 1) * k;
     #pragma unroll
     for (uint t = 0; t < TOKENS; ++t) sum[r][t] = 0.0f;
   }
@@ -26,36 +32,36 @@ kernel void moe_router_m(global const float* restrict x, global const float* res
     float8 b[R];
     #pragma unroll
     for (uint r = 0; r < R; ++r) {
-      b[r] = as_float8(intel_sub_group_block_read8(rows[r]));
+      b[r] = as_float8(intel_sub_group_block_read8(weights + rows[r]));
       rows[r] += 128;
     }
     #pragma unroll
     for (uint t = 0; t < TOKENS; ++t) {
       if (t >= m) break;
-      const float8 a = as_float8(intel_sub_group_block_read8(values + (size_t)t * k));
+      const float8 a = as_float8(intel_sub_group_block_read8(values + at + t * k));
       #pragma unroll
       for (uint j = 0; j < 8; ++j)
         #pragma unroll
         for (uint r = 0; r < R; ++r) sum[r][t] = fma(b[r][j], a[j], sum[r][t]);
     }
-    values += 128;
+    at += 128;
   }
   #pragma nounroll
   for (; i < k; i += 16) {
     float b[R];
     #pragma unroll
     for (uint r = 0; r < R; ++r) {
-      b[r] = as_float(intel_sub_group_block_read(rows[r]));
+      b[r] = as_float(intel_sub_group_block_read(weights + rows[r]));
       rows[r] += 16;
     }
     #pragma unroll
     for (uint t = 0; t < TOKENS; ++t) {
       if (t >= m) break;
-      const float a = as_float(intel_sub_group_block_read(values + (size_t)t * k));
+      const float a = as_float(intel_sub_group_block_read(values + at + t * k));
       #pragma unroll
       for (uint r = 0; r < R; ++r) sum[r][t] = fma(b[r], a, sum[r][t]);
     }
-    values += 16;
+    at += 16;
   }
   #pragma unroll
   for (uint t = 0; t < TOKENS; ++t) {

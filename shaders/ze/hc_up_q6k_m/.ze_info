@@ -9,15 +9,12 @@ kernels:
     execution_env:
       barrier_count:   1
       grf_count:       128
-      has_4gb_buffers: true
       has_no_stateless_write: true
-      indirect_stateless_count: 8
       inline_data_payload_size: 32
       offset_to_skip_per_thread_data_load: 192
       required_work_group_size: [ 128, 1, 1 ]
       simd_size:       8
       slm_size:        2048
-      private_size:    128
       subgroup_independent_forward_progress: true
       eu_thread_count: 8
     payload_arguments:
@@ -75,18 +72,56 @@ kernels:
         offset:          56
         size:            4
         arg_index:       8
-      - arg_type:        private_base_stateless
+      - arg_type:        buffer_offset
+        offset:          60
+        size:            4
+        arg_index:       1
+      - arg_type:        arg_bypointer
         offset:          64
-        size:            8
+        size:            4
+        arg_index:       0
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          68
+        size:            4
+        arg_index:       1
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          72
+        size:            4
+        arg_index:       2
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          76
+        size:            4
+        arg_index:       3
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          80
+        size:            4
+        arg_index:       4
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          84
+        size:            4
+        arg_index:       5
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
     per_thread_payload_arguments:
       - arg_type:        local_id
         offset:          0
         size:            96
-    per_thread_memory_buffers:
-      - type:            global
-        usage:           private_space
-        size:            16
-        is_simt_thread:  true
 kernels_misc_info:
   - name:            hc_up_q6k_m
     args_info:

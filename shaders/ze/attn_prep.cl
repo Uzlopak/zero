@@ -27,7 +27,8 @@ kernel void attn_prep(global const float* qg, global const float* q_w, global co
   global const float* weight = query ? q_w : k_w;
   local float partial[8];
   // width is 256: Vulkan unrolls the two loop trips and accumulates fma(first, first, second * second).
-  const float square = fma(raw[lane], raw[lane], raw[lane + 128] * raw[lane + 128]);
+  const float first = raw[lane], second = raw[lane + 128];
+  const float square = fma(first, first, second * second);
   const float sum = sum16(square);
   if (get_sub_group_local_id() == 0) partial[get_sub_group_id()] = sum;
   barrier(CLK_LOCAL_MEM_FENCE);
@@ -41,9 +42,12 @@ kernel void attn_prep(global const float* qg, global const float* q_w, global co
   const float inverse_dims = native_recip((float)rope);
   #pragma nounroll
   for (uint i = lane; i < width; i += 128) {
-    float result = raw[i] * scale * weight[i];
+    // The two trips of width 256 reuse the values loaded for the norm; v is loaded before the rotary math.
+    const float value = query ? 0.0f : v[source + i];
+    float result = (i == lane ? first : second) * scale * weight[i];
     if (i < rope) {
-      const uint pair = i % half_dims, other = i < half_dims ? i + half_dims : i - half_dims;
+      // i < rope = 2 * half_dims, so i % half_dims needs no division.
+      const uint pair = i < half_dims ? i : i - half_dims, other = i < half_dims ? i + half_dims : i - half_dims;
       const float angle = (float)at * native_exp2((-2.0f * (float)pair * inverse_dims) * native_log2(rope_base));
       const float partner = raw[other] * scale * weight[other];
       result = result * native_cos(angle) + (i < half_dims ? -partner : partner) * native_sin(angle);
@@ -53,7 +57,7 @@ kernel void attn_prep(global const float* qg, global const float* q_w, global co
     } else {
       const uint dst = (at * kv + slot) * width + i;
       keys[dst] = result;
-      values[dst] = v[source + i];
+      values[dst] = value;
     }
   }
 }

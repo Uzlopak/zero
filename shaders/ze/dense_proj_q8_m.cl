@@ -45,22 +45,25 @@ kernel void dense_proj_q8_m(global const float4* x4, global const uint* q8_words
         global const float4* xt = x4 + (size_t)t * (k / 4);
         const float4 a0 = xt[q * 4], a1 = xt[q * 4 + 1], a2 = xt[q * 4 + 2], a3 = xt[q * 4 + 3];
         // Word 1 starts the chain, then words 0, 2, 3, each from byte 3 down to byte 0.
-        float product = (float)((int)bits[r].y >> 24) * a1.w;
-        product = fma((float)((int)(bits[r].y << 8) >> 24), a1.z, product);
-        product = fma((float)((int)(bits[r].y << 16) >> 24), a1.y, product);
-        product = fma((float)((int)(bits[r].y << 24) >> 24), a1.x, product);
-        product = fma((float)((int)bits[r].x >> 24), a0.w, product);
-        product = fma((float)((int)(bits[r].x << 8) >> 24), a0.z, product);
-        product = fma((float)((int)(bits[r].x << 16) >> 24), a0.y, product);
-        product = fma((float)((int)(bits[r].x << 24) >> 24), a0.x, product);
-        product = fma((float)((int)bits[r].z >> 24), a2.w, product);
-        product = fma((float)((int)(bits[r].z << 8) >> 24), a2.z, product);
-        product = fma((float)((int)(bits[r].z << 16) >> 24), a2.y, product);
-        product = fma((float)((int)(bits[r].z << 24) >> 24), a2.x, product);
-        product = fma((float)((int)bits[r].w >> 24), a3.w, product);
-        product = fma((float)((int)(bits[r].w << 8) >> 24), a3.z, product);
-        product = fma((float)((int)(bits[r].w << 16) >> 24), a3.y, product);
-        product = fma((float)((int)(bits[r].w << 24) >> 24), a3.x, product);
+        // Signed bytes as they are: component 0 is byte 0, component 3 the top byte (>> 24).
+        const float4 w0 = convert_float4(as_char4(bits[r].x)), w1 = convert_float4(as_char4(bits[r].y));
+        const float4 w2 = convert_float4(as_char4(bits[r].z)), w3 = convert_float4(as_char4(bits[r].w));
+        float product = w1.w * a1.w;
+        product = fma(w1.z, a1.z, product);
+        product = fma(w1.y, a1.y, product);
+        product = fma(w1.x, a1.x, product);
+        product = fma(w0.w, a0.w, product);
+        product = fma(w0.z, a0.z, product);
+        product = fma(w0.y, a0.y, product);
+        product = fma(w0.x, a0.x, product);
+        product = fma(w2.w, a2.w, product);
+        product = fma(w2.z, a2.z, product);
+        product = fma(w2.y, a2.y, product);
+        product = fma(w2.x, a2.x, product);
+        product = fma(w3.w, a3.w, product);
+        product = fma(w3.z, a3.z, product);
+        product = fma(w3.y, a3.y, product);
+        product = fma(w3.x, a3.x, product);
         sum[t][r] = fma(product, scale[r], sum[t][r]);
       }
     }

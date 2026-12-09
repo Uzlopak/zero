@@ -18,6 +18,15 @@ kernel void hc_down_q8_m(global const float* restrict x, global const float* res
   local float partial[TOKENS][R][STREAMS][PARTS], squares[TOKENS][STREAMS][PARTS];
   const uint lane = get_sub_group_local_id(), part = get_sub_group_id(), first = get_group_id(0) * R;
   const uint k = STREAMS * width;
+  // Row r's int8 words and FP16 scales (rows past n repeat the last), offset by at / 4 and at / 32 per chunk.
+  global const uint* qrow[R];
+  global const half* srow[R];
+  #pragma unroll
+  for (uint r = 0; r < R; ++r) {
+    const uint row = min(first + r, n - 1);
+    qrow[r] = words + (size_t)row * (k / 4);
+    srow[r] = scales + (size_t)row * (k / 32);
+  }
   // One or two tokens: every stream's sums stay in registers and meet at the end (hc_down_q8_m's two-token
   // form). Three or four: too many sums for that, so each stream's go to SLM as soon as they are final.
   if (m <= 2) {
@@ -34,16 +43,16 @@ kernel void hc_down_q8_m(global const float* restrict x, global const float* res
       }
     #pragma unroll
     for (uint s = 0; s < STREAMS; ++s) {
+      // at: this lane's 16 values of chunk c of stream s; it steps by PARTS chunks.
+      uint at = s * width + part * 128 + lane * 16;
       #pragma nounroll
-      for (uint c = part; c < width / 128; c += PARTS) {
-        const uint at = s * width + c * 128 + lane * 16;
+      for (uint c = part; c < width / 128; c += PARTS, at += PARTS * 128) {
         uint4 q[R];
         float d[R];
         #pragma unroll
         for (uint r = 0; r < R; ++r) {
-          const uint row = min(first + r, n - 1);
-          q[r] = vload4(0, words + (size_t)row * (k / 4) + at / 4);
-          d[r] = vload_half((size_t)row * (k / 32) + at / 32, scales);
+          q[r] = vload4(0, qrow[r] + at / 4);
+          d[r] = vload_half(at / 32, srow[r]);
         }
         const float16 norm = vload16(0, w + at);
         // Both tokens' values, loaded before either is used.
@@ -90,16 +99,15 @@ kernel void hc_down_q8_m(global const float* restrict x, global const float* res
       }
       // The chunks of stream s for TT tokens: a token past m reads the last one again and its sums are dropped.
   #define CHUNKS(TT)                                                                                              \
+      uint at = s * width + part * 128 + lane * 16;                                                               \
       _Pragma("nounroll")                                                                                         \
-      for (uint c = part; c < width / 128; c += PARTS) {                                                          \
-        const uint at = s * width + c * 128 + lane * 16;                                                          \
+      for (uint c = part; c < width / 128; c += PARTS, at += PARTS * 128) {                                       \
         uint4 q[R];                                                                                               \
         float d[R];                                                                                               \
         _Pragma("unroll")                                                                                         \
         for (uint r = 0; r < R; ++r) {                                                                            \
-          const uint row = min(first + r, n - 1);                                                                 \
-          q[r] = vload4(0, words + (size_t)row * (k / 4) + at / 4);                                               \
-          d[r] = vload_half((size_t)row * (k / 32) + at / 32, scales);                                            \
+          q[r] = vload4(0, qrow[r] + at / 4);                                                                     \
+          d[r] = vload_half(at / 32, srow[r]);                                                                    \
         }                                                                                                         \
         const float16 norm = vload16(0, w + at);                                                                  \
         _Pragma("unroll")                                                                                         \

@@ -22,11 +22,13 @@ kernel void dense_q6k_screened(global const float* x, global const uchar* weight
   const uint blocks = k / 256, shift = 8 * (lane / 4);
   global const uchar* block = weights + (size_t)row * blocks * 212;
   float sum = 0.0f;
+  // x for this lane: block b's floats 32i + 4 * lane, at xb + 32i; xb steps by a block of 256.
+  global const float* xb = x + 4 * lane;
   #pragma nounroll
-  for (uint b = 0; b < blocks; ++b, block += 212) {
+  for (uint b = 0; b < blocks; ++b, block += 212, xb += 256) {
     float4 a[8];
     #pragma unroll
-    for (uint i = 0; i < 8; ++i) a[i] = vload4(0, x + b * 256 + 32 * i + 4 * lane);
+    for (uint i = 0; i < 8; ++i) a[i] = vload4(0, xb + 32 * i);
     const float d = vload_half(0, (global const half*)(block + 208));
     const uint4 sc = vload4(0, (global const uint*)(block + 192));
     #pragma unroll

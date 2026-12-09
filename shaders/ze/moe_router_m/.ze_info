@@ -8,7 +8,6 @@ kernels:
       reqd_work_group_size: [ 128, 1, 1 ]
     execution_env:
       grf_count:       128
-      has_4gb_buffers: true
       has_no_stateless_write: true
       inline_data_payload_size: 32
       required_work_group_size: [ 128, 1, 1 ]
@@ -53,6 +52,27 @@ kernels:
         offset:          36
         size:            4
         arg_index:       6
+      - arg_type:        arg_bypointer
+        offset:          40
+        size:            4
+        arg_index:       0
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          44
+        size:            4
+        arg_index:       1
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
+      - arg_type:        arg_bypointer
+        offset:          48
+        size:            4
+        arg_index:       2
+        addrmode:        bindless
+        addrspace:       global
+        access_type:     readwrite
 kernels_misc_info:
   - name:            moe_router_m
     args_info:

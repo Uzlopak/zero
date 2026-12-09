@@ -27,29 +27,37 @@ kernel void hc_up_q6k(global const float* restrict x, global const uchar* restri
   for (uint h = 0; h < 2; ++h)
     #pragma unroll
     for (uint p = 0; p < 4; ++p) a[h][p] = vload4(0, x + h * 128 + p * 32 + 4 * lane);
-  // Lanes 0-3 take the first 16 values of each 32, lanes 4-7 the second: scale index + 1.
-  const uint is = lane / 4;
+  // Lanes 0-3 take the first 16 values of each 32, lanes 4-7 the second: scale index + 1, so the odd byte of
+  // each scale pair (2p, 2p + 1): one shift picks it with no indexing into the scale bytes.
+  const uint shift = 8 * (lane / 4);
+  // Row r's block; it steps by one 212-byte block per row.
+  global const uchar* block = weights + (size_t)first * 212;
   #pragma unroll 2
-  for (uint r = 0; r < R; ++r) {
-    global const uchar* block = weights + (size_t)(first + r) * 212;
+  for (uint r = 0; r < R; ++r, block += 212) {
     const float d = vload_half(0, (global const half*)(block + 208));
     const uint4 words = intel_sub_group_block_read4((global const uint*)block);
     const uint2 tops = intel_sub_group_block_read2((global const uint*)(block + 128));
-    // One load for the 16 scales: the same address on every lane.
-    const uchar16 scales = as_uchar16(vload4(0, (global const uint*)(block + 192)));
+    // One load for the 16 scales: the same address on every lane. Word 2h holds the scales of parts 0 and 1
+    // of half h, word 2h + 1 those of parts 2 and 3.
+    const uint4 sc = vload4(0, (global const uint*)(block + 192));
     float sum = 0.0f;
     #pragma unroll
-    for (uint i = 0; i < 4; ++i) {
-      const uint h = i >> 1, part = i & 1, bits = words[i], top = h ? tops.y : tops.x;
-      const uint4 low = (uint4)(bits, bits >> 8, bits >> 16, bits >> 24);
-      const uint4 pairs = (uint4)(top, top >> 8, top >> 16, top >> 24);
-      #pragma unroll
-      for (uint upper = 0; upper < 2; ++upper) {
-        const uint p = part + 2 * upper;
-        const uint4 q = ((upper ? low >> 4 : low) & 15u) | (((pairs >> (2 * p)) & 3u) << 4);
-        const float scale = d * (float)as_char(((const uchar*)&scales)[h * 8 + p * 2 + is]);
-        sum = fma(dot(convert_float4(convert_int4(q) - 32), a[h][p]), scale, sum);
-      }
+    for (uint h = 0; h < 2; ++h) {
+      const uint low0 = h ? words.z : words.x, low1 = h ? words.w : words.y, top = h ? tops.y : tops.x;
+      // Part p = (x, y, z, w): low nibbles of word part & 1 (p < 2) or high nibbles (p >= 2), high bits 2p of top.
+      // (q + 96) ^ 128 per byte is q - 32 as a signed byte (q < 64, so no carries).
+      const uint4 q = (((uint4)((low0 & 0x0F0F0F0Fu) | ((top << 4) & 0x30303030u),
+                                (low1 & 0x0F0F0F0Fu) | ((top << 2) & 0x30303030u),
+                                ((low0 >> 4) & 0x0F0F0F0Fu) | (top & 0x30303030u),
+                                ((low1 >> 4) & 0x0F0F0F0Fu) | ((top >> 2) & 0x30303030u))) + 0x60606060u) ^ 0x80808080u;
+      const uint s0 = h ? sc.z : sc.x, s1 = h ? sc.w : sc.y;
+      const float4 scale = d * convert_float4((int4)(as_char((uchar)(s0 >> shift)), as_char((uchar)(s0 >> (shift + 16))),
+                                                     as_char((uchar)(s1 >> shift)), as_char((uchar)(s1 >> (shift + 16)))));
+      // Parts in the order 0, 2, 1, 3, as the CPU reference and the former loop over (part, upper) add them.
+      sum = fma(dot(convert_float4(as_char4(q.x)), a[h][0]), scale.x, sum);
+      sum = fma(dot(convert_float4(as_char4(q.z)), a[h][2]), scale.z, sum);
+      sum = fma(dot(convert_float4(as_char4(q.y)), a[h][1]), scale.y, sum);
+      sum = fma(dot(convert_float4(as_char4(q.w)), a[h][3]), scale.w, sum);
     }
     const float total = sub_group_reduce_add(sum);
     if (lane == 0) gates[stream][local_first + r] = total;

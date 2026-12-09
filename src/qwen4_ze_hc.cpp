@@ -57,7 +57,7 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
 Status Qwen4ZeHc::combine(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& residual, const ZeBuffer& block,
                           const ZeBuffer& low) const {
   if (!s.streams || s.width%128) return failure("Qwen4: invalid hyper-connection shape");
-  return batch.add("hc_combine",combine_.kernel,{s.width*s.streams/128,1,1},{128,1,1},
+  return batch.add("hc_combine",combine_.kernel,{s.width/128,s.streams,1},{128,1,1},
       {residual,block,ZeArg(low,s.rank*sizeof(float)),ZeArg::u32(s.width),ZeArg::u32(s.streams),ZeArg::u32(0)});
 }
 }

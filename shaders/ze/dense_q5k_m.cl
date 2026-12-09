@@ -34,7 +34,7 @@ kernel void dense_q5k_m(global const float* x, global const uchar* weights, glob
     #pragma unroll
     for (uint p = 0; p < 4; ++p) {
       const uint bits = words[p];
-      const uint4 bytes = (uint4)(bits, bits >> 8, bits >> 16, bits >> 24);
+      const uchar4 low = as_uchar4(bits & 0x0F0F0F0Fu), high = as_uchar4((bits >> 4) & 0x0F0F0F0Fu);
       #pragma unroll
       for (uint odd = 0; odd < 2; ++odd) {
         const uint j = 2 * p + odd;
@@ -47,7 +47,7 @@ kernel void dense_q5k_m(global const float* x, global const uchar* weights, glob
           scale = (byte & 15u) | (((packed.x >> s) >> 6 & 3u) << 4);
           minimum = (byte >> 4) | (((packed.y >> s) >> 6 & 3u) << 4);
         }
-        uint4 q = (odd ? bytes >> 4 : bytes) & 15u;
+        uint4 q = convert_uint4(odd ? high : low);
         q |= ((f >> j) & 1u) << 4;
         values[j] = convert_float4(q) * (d * (float)scale) - dmin * (float)minimum;
         sum[0] += dot(values[j], xs[j]);

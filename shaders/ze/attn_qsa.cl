@@ -86,12 +86,14 @@ kernel void attn_qsa(global const float4* q4, global float* partials, global con
     // Work-item T owns channels 2T and 2T+1 of every head.
     #pragma unroll
     for (uint h = 0; h < HEADS; ++h) acc[h] *= keep[h];
+    // here >= 1: chunk < end <= chunks puts from below count, so a do-while needs no empty-loop path.
+    uint i = 0;
     #pragma nounroll
-    for (uint i = 0; i < here; ++i) {
+    do {
       const float2 value = values[(cell[i] * kv_heads + kv) * 128 + tid];
       #pragma unroll
       for (uint h = 0; h < HEADS; ++h) acc[h] += coeff[i * HEADS + h] * value;
-    }
+    } while (++i < here);
     barrier(CLK_LOCAL_MEM_FENCE);
   }
   #pragma unroll

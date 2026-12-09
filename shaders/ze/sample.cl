@@ -9,6 +9,7 @@
 #pragma OPENCL FP_CONTRACT OFF
 #define CHUNK 4096
 #define BINS 64
+#define ROW (BINS + 1)
 #define INF_BITS 0x7f800000u
 #define FIRST_SHIFT 25u
 
@@ -45,7 +46,8 @@ uint distance_bits(global const float* logits, float peak, float inverse_fractio
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void sample(global const float* logits, global uint* state, global float* partial, global const uint* params,
                    global int* result, uint vocab, uint mode) {
-  local float bins[128 * BINS];
+  // Lane rows 65 floats apart: a SIMD8 access to eight lanes' rows then spreads over the banks (64 would put them on one).
+  local float bins[128 * ROW];
   local float bin_total[BINS], group_inside[16];
   local uint group_ties[16], distances[CHUNK];
   const uint lane = get_local_id(0), group = get_group_id(0), groups = (vocab + CHUNK - 1) / CHUNK;
@@ -59,7 +61,7 @@ kernel void sample(global const float* logits, global uint* state, global float*
     state[2] = 0; state[3] = FIRST_SHIFT; state[4] = as_uint(0.0f); state[5] = as_uint(0.0f);
   } else if (mode == 1) {
     #pragma nounroll
-    for (uint b = 0; b < BINS; ++b) bins[lane * BINS + b] = 0.0f;
+    for (uint b = 0; b < BINS; ++b) bins[lane * ROW + b] = 0.0f;
     const uint first = group * CHUNK, end = min(first + CHUNK, vocab), lo = state[2], shift = state[3];
     // Each lane owns one private histogram row, so no addition races.
     #pragma nounroll
@@ -67,13 +69,13 @@ kernel void sample(global const float* logits, global uint* state, global float*
       const uint bits = distance_bits(logits, peak, inverse_fraction, inverse_exponent, id);
       if (bits >= INF_BITS || bits < lo) continue;
       const uint bin = (bits - lo) >> shift;
-      if (bin < BINS) bins[lane * BINS + bin] += mass(bits);
+      if (bin < BINS) bins[lane * ROW + bin] += mass(bits);
     }
     barrier(CLK_LOCAL_MEM_FENCE);
     if (lane >= BINS) return;
     float sum = 0.0f;
     #pragma nounroll
-    for (uint row = 0; row < 128; ++row) sum += bins[row * BINS + lane];
+    for (uint row = 0; row < 128; ++row) sum += bins[row * ROW + lane];
     partial[group * BINS + lane] = sum;
   } else if (mode == 2) {
     if (lane < BINS) {

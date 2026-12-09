@@ -89,7 +89,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_CHECK(block());
     const ZeArg inject(buffer("low"),size_t(rank)*4);
     if (next.empty())
-      return add("hc_combine",{m*wide/128,1,1},128,{buffer("residual"),buffer("block"),inject,u(hidden),u(streams),u(lows)});
+      return add("hc_combine",{hidden/128,m*streams,1},128,{buffer("residual"),buffer("block"),inject,u(hidden),u(streams),u(lows)});
     if (hidden!=2048) return failure("Qwen4: hc_combine_norm takes 2048 values per stream");
     ZERO_ASSIGN(following,w_.plain(next+"_norm.weight",GgufType::F32,1,wide));
     return add("hc_combine_norm",{streams*m,1,1},128,{buffer("residual"),buffer("block"),inject,*following,
@@ -232,7 +232,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_CHECK(pack(buffer("s_gate"),buffer("s_up"),buffer("wide8"),chunk,m,shared,7));  // SiLU(gate) * up
     ZERO_CHECK(xmx(buffer("wide8"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
     if (hidden%128) return failure("Qwen4: unsupported batched hidden width");
-    return add("moe_sum",{m*hidden/128,1,1},128,{buffer("shared"),buffer("gate_sum"),buffer("outputs"),
+    return add("moe_sum",{(hidden+127)/128,m,1},128,{buffer("shared"),buffer("gate_sum"),buffer("outputs"),
         buffer("routes"),buffer("block"),u(hidden),u(used)});
   };
 

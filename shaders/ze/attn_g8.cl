@@ -40,9 +40,10 @@ kernel void attn_g8(global const float4* q4, global float* partials, global cons
   for (uint chunk = begin; chunk < end; ++chunk) {
     const uint from = chunk * CHUNK, here = min((uint)CHUNK, count - from);
     // A subgroup scores one key against all heads: lane L holds the float4 columns part*8+L.
+    // Key i's float4 columns are base + part * 8; base steps by 16 keys.
+    uint base = ((from + subgroup) * kv_heads + kv) * 64 + lane;
     #pragma nounroll
-    for (uint i = subgroup; i < here; i += 16) {
-      const uint base = ((from + i) * kv_heads + kv) * 64 + lane;
+    for (uint i = subgroup; i < here; i += 16, base += 16 * kv_heads * 64) {
       float score[HEADS] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
       #pragma nounroll
       for (uint part = 0; part < 8; ++part) {
@@ -80,12 +81,16 @@ kernel void attn_g8(global const float4* q4, global float* partials, global cons
     // Work-item T owns channels 2T and 2T+1 of every head.
     #pragma unroll
     for (uint h = 0; h < HEADS; ++h) acc[h] *= keep[h];
+    // here >= 1: chunk < end <= chunks puts from below count, so a do-while needs no empty-loop path. Key i's
+    // values are at + kv_heads * 128 i.
+    uint i = 0, at = (from * kv_heads + kv) * 128 + tid;
     #pragma nounroll
-    for (uint i = 0; i < here; ++i) {
-      const float2 value = values[((from + i) * kv_heads + kv) * 128 + tid];
+    do {
+      const float2 value = values[at];
       #pragma unroll
       for (uint h = 0; h < HEADS; ++h) acc[h] += coeff[i * HEADS + h] * value;
-    }
+      at += kv_heads * 128;
+    } while (++i < here);
     barrier(CLK_LOCAL_MEM_FENCE);
   }
   #pragma unroll

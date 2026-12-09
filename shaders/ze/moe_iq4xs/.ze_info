@@ -15,7 +15,7 @@ kernels:
       offset_to_skip_per_thread_data_load: 192
       required_work_group_size: [ 128, 1, 1 ]
       simd_size:       8
-      slm_size:        1024
+      slm_size:        2048
       subgroup_independent_forward_progress: true
       eu_thread_count: 8
     payload_arguments:

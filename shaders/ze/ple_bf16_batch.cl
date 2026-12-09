@@ -1,6 +1,7 @@
 // ple_bf16 over a batch: y[token * n + row] = dot(w[row], x[token]) for BF16 w, summing in the order of
 // the former SIMD16 ple_bf16 (the SIMD8 one agrees to rounding). One subgroup of 16 takes two rows and eight tokens, so a
 // row is read once per eight tokens. Grid: (n / 16, m / 8). k is a multiple of 16.
+// The row and token pointers are set once and step by 16 values per iteration; the output by a row per token.
 #pragma OPENCL EXTENSION cl_intel_subgroups_short : enable
 #define R 2
 #define T 8
@@ -11,8 +12,8 @@ kernel void ple_bf16_batch(global const float* restrict x, global const ushort* 
   const uint token = get_group_id(1) * T;
   if (first >= n || token >= m) return;
   const uint live = min(m - token, (uint)T);
-  global const uint* values = (global const uint*)x + (size_t)token * k;
   global const ushort* rows[R];
+  global const uint* values[T];  // tokens past the batch repeat its last; only the store is guarded
   float sum[R][T];
   #pragma unroll
   for (uint r = 0; r < R; ++r) {
@@ -20,23 +21,30 @@ kernel void ple_bf16_batch(global const float* restrict x, global const ushort* 
     #pragma unroll
     for (uint t = 0; t < T; ++t) sum[r][t] = 0.0f;
   }
+  #pragma unroll
+  for (uint t = 0; t < T; ++t) values[t] = (global const uint*)x + (size_t)(token + min(t, live - 1)) * k;
   #pragma nounroll
   for (uint i = 0; i < k; i += 16) {
     float weight[R];
     #pragma unroll
-    for (uint r = 0; r < R; ++r) weight[r] = as_float((uint)intel_sub_group_block_read_us(rows[r] + i) << 16);
+    for (uint r = 0; r < R; ++r) {
+      weight[r] = as_float((uint)intel_sub_group_block_read_us(rows[r]) << 16);
+      rows[r] += 16;
+    }
     #pragma unroll
     for (uint t = 0; t < T; ++t) {
-      const float a = as_float(intel_sub_group_block_read(values + (size_t)min(t, live - 1) * k + i));
+      const float a = as_float(intel_sub_group_block_read(values[t]));
+      values[t] += 16;
       #pragma unroll
       for (uint r = 0; r < R; ++r) sum[r][t] = fma(weight[r], a, sum[r][t]);
     }
   }
+  global float* out = y + (size_t)token * n + first;
   #pragma unroll
-  for (uint r = 0; r < R; ++r)
+  for (uint t = 0; t < T; ++t, out += n)
     #pragma unroll
-    for (uint t = 0; t < T; ++t) {
+    for (uint r = 0; r < R; ++r) {
       const float total = sub_group_reduce_add(sum[r][t]);
-      if (lane == 0 && t < live && first + r < n) y[(size_t)(token + t) * n + first + r] = total;
+      if (lane == 0 && t < live && first + r < n) out[r] = total;
     }
 }

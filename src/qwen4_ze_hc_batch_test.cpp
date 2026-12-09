@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
   auto one_words=zeros(size_t(m)*wide*2), one_errors=zeros(size_t(m)*wide*2), one_norms=zeros(size_t(m)*streams*4);
   const ZeArg inject(low_b,size_t(rank)*4);
   auto third=test_value(ZeBatch::create(*context,4));
-  test_ok(third.add("hc_combine",combine.kernel,{m*wide/128,1,1},{128,1,1},{two,block,inject,u(width),u(streams),u(lows)}));
+  test_ok(third.add("hc_combine",combine.kernel,{width/128,m*streams,1},{128,1,1},{two,block,inject,u(width),u(streams),u(lows)}));
   test_ok(third.add("hc_norm_f16",norm16.kernel,{streams*m,1,1},{128,1,1},
       {two,weight_b,two_words,two_errors,two_norms,u(width),ZeArg::f32(epsilon),u(streams),u(2)}));
   test_ok(third.add("hc_combine_norm",combine_norm.kernel,{streams*m,1,1},{128,1,1},

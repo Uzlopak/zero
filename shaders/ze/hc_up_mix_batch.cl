@@ -1,3 +1,5 @@
+// ze-options:
+// Stateful addressing: x, weights, residual, w, norms and mixed are each under 4 GB.
 // hc_up_q6k_batch with hc_mix folded in, as hc_up_q6k does for one token: the gates never leave SLM.
 // gate[t][s][c] = dot(Q6_K row s * width + c, x + t * xstride), k = 256, in FP32 and in hc_up_q6k_batch's
 // order; then mixed[t][c] = mean over s of normed[t][s][c] * sigmoid(gate[t][s][c]) in hc_mix's order,
@@ -23,6 +25,10 @@ kernel void hc_up_mix_batch(global const float* restrict x, global const uchar* 
   const uint token = get_group_id(1) * T, live = min(m - token, (uint)T);
   global const uchar* block = weights + (size_t)row * 212;
   const float d = vload_half(0, (global const half*)(block + 208));
+  // Token t's row in x (the rows past the last live one repeat it), computed once for the loops below.
+  global const float* xt[T];
+  #pragma unroll
+  for (uint t = 0; t < T; ++t) xt[t] = x + (size_t)(token + min(t, live - 1)) * xstride;
   float acc[T];
   #pragma unroll
   for (uint t = 0; t < T; ++t) acc[t] = 0.0f;
@@ -46,7 +52,7 @@ kernel void hc_up_mix_batch(global const float* restrict x, global const uchar* 
         const uint at = 128 * h + 32 * q + 8 * o;
         #pragma unroll
         for (uint t = 0; t < T; ++t) {
-          const float a = as_float(intel_sub_group_block_read((global const uint*)(x + (size_t)(token + min(t, live - 1)) * xstride + at)));
+          const float a = as_float(intel_sub_group_block_read((global const uint*)(xt[t] + at)));
           float part = 0.0f;
           #pragma unroll
           for (uint j = 0; j < 8; ++j) part = fma(wq[j], sub_group_broadcast(a, j), part);

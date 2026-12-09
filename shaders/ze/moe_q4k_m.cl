@@ -17,19 +17,32 @@ __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void moe_q4k_m(global const float* x0, global const uchar* weights, global const uint* routes, global float* y,
                       uint k, uint n, uint stride, uint used, uint m) {
   const uint first = get_group_id(0) * 128 + get_sub_group_id() * 8, lane = get_sub_group_local_id();
+  if (first >= n) return;
   const uint slot = get_group_id(1), t = slot / used, own = slot % used;
   const uint expert = routes[t * 2 * used + own];
   // The group of the first token routing to the expert computes it for every token that does; in[c] is the
-  // c-th such token's row (token * used + its slot), all uniform.
+  // c-th such token's row (token * used + its slot), all uniform. A token's experts are distinct (top-k), so
+  // another token matches at most once: its route words are compared eight at a time, one per lane, and the
+  // subgroup minimum is the matching slot. in[] is written by constant index, so it stays in registers.
   bool earlier = false;
   uint count = 1, in[TOKENS] = {slot, 0, 0, 0};
-  for (uint u = 0; u < m; ++u)
-    for (uint i = 0; i < used; ++i)
-      if (u != t && routes[u * 2 * used + i] == expert) {
-        if (u < t) earlier = true;
-        else in[count++] = u * used + i;
-      }
-  if (first >= n || earlier) return;
+  for (uint u = 0; u < m; ++u) {
+    if (u == t) continue;
+    uint match = ~0u;
+    for (uint i = lane; i - lane < used; i += 8)
+      if (i < used && routes[u * 2 * used + i] == expert) match = i;
+    match = sub_group_reduce_min(match);
+    if (match == ~0u) continue;
+    if (u < t) {
+      earlier = true;
+      continue;
+    }
+    #pragma unroll
+    for (uint c = 1; c < TOKENS; ++c)
+      if (c == count) in[c] = u * used + match;
+    ++count;
+  }
+  if (earlier) return;
   const uint blocks = k / 256;
   global const uchar* block = weights + (((size_t)expert * n + first) / 8) * blocks * 1152;
   float sum[TOKENS] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -62,8 +75,8 @@ kernel void moe_q4k_m(global const float* x0, global const uchar* weights, globa
         float4 w4[8];
         #pragma unroll
         for (uint w = 0; w < 8; ++w) {
-          const uint word = nibbles[w] >> (4 * odd);
-          const uint4 q = (uint4)(word, word >> 8, word >> 16, word >> 24) & 15u;
+          // One mask takes the four nibbles of this sub-block; the bytes are then read as they are.
+          const uchar4 q = as_uchar4((nibbles[w] >> (4 * odd)) & 0x0F0F0F0Fu);
           w4[w] = convert_float4(q) * step - floor_;
         }
         #pragma unroll

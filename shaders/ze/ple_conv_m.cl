@@ -12,16 +12,23 @@ kernel void ple_conv_m(global const float* normed, global const float* gated, gl
   const uint c = get_global_id(0);
   if (c >= channels) return;
   const uint rows = (taps - 1) * dilation;
+  global const float* w = weights + (size_t)c * taps;
+  const float last = w[taps - 1];
+  global const float* in = normed + c;
+  global const float* gate = gated + c;
+  global float* out = residual + c;
   #pragma nounroll
-  for (uint t = 0; t < m; ++t) {
-    const float input = normed[(size_t)t * channels + c];
-    float sum = weights[c * taps + taps - 1] * input;
+  for (uint t = 0; t < m; ++t, in += channels, gate += channels, out += channels) {
+    // The gated and residual values are loaded first, so their latency overlaps the taps.
+    const float input = *in, g = *gate, before = *out;
+    float sum = last * input;
+    // Tap k reads row at = k * dilation + t of the history followed by the normed inputs.
+    uint at = t;
     #pragma nounroll
-    for (uint k = 0; k + 1 < taps; ++k) {
-      const uint at = rows - (taps - 1 - k) * dilation + t;
+    for (uint k = 0; k + 1 < taps; ++k, at += dilation) {
       const float past = at < rows ? history[(size_t)at * channels + c] : normed[(size_t)(at - rows) * channels + c];
-      sum += weights[c * taps + k] * past;
+      sum += w[k] * past;
     }
-    residual[(size_t)t * channels + c] += gated[(size_t)t * channels + c] + sum / (1.0f + exp(-sum));
+    *out = before + (g + sum / (1.0f + exp(-sum)));
   }
 }

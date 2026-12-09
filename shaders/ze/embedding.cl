@@ -9,11 +9,13 @@ kernel void embedding(global const uint* ids, global const uint* payload, global
   if (token >= m) return;
   const uint row = ids[token];
   if (row >= n) return;
+  // Stepping by 128 channels: 4 blocks (scale halves), 32 words, 128 outputs. The byte within a word,
+  // channel & 3, is lane & 3 on every trip.
+  global const half* scale_at = (global const half*)scales + row * (k / 32) + lane / 32;
+  global const uint* word_at = payload + row * (k / 4) + lane / 4;
+  global float* out = y + token * k + lane;
+  const uint shift = 24 - 8 * (lane & 3);
   #pragma nounroll
-  for (uint channel = lane; channel < k; channel += 128) {
-    const uint block = row * (k / 32) + channel / 32;
-    const float scale = vload_half2(0, (global const half*)(scales + block / 2))[block & 1];
-    const uint word = payload[row * (k / 4) + channel / 4];
-    y[token * k + channel] = scale * (float)((int)(word << (24 - 8 * (channel & 3))) >> 24);
-  }
+  for (uint channel = lane; channel < k; channel += 128, scale_at += 4, word_at += 32, out += 128)
+    *out = vload_half(0, scale_at) * (float)((int)(*word_at << shift) >> 24);
 }

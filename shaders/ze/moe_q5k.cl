@@ -18,13 +18,15 @@ kernel void moe_q5k(global const float* x0, global const uchar* weights, global 
   const uint blocks = k / 256;
   global const float* x = x0 + (size_t)slot * xstride;
   global const uchar* block = weights + ((size_t)routes[slot] * n + row) * blocks * 176;
+  // This lane's activations in block b: xb + j * 32 for sub-block j; xb steps by a block.
+  global const float* xb = x + 4 * lane;
   float sum = 0.0f;
   #pragma nounroll
-  for (uint b = 0; b < blocks; ++b, block += 176) {
+  for (uint b = 0; b < blocks; ++b, block += 176, xb += 256) {
     // Activations 4 * lane .. 4 * lane + 3 of each of the block's eight 32-value sub-blocks.
     float4 xs[8];
     #pragma unroll
-    for (uint j = 0; j < 8; ++j) xs[j] = vload4(0, x + b * 256 + j * 32 + 4 * lane);
+    for (uint j = 0; j < 8; ++j) xs[j] = vload4(0, xb + j * 32);
     const half2 dm = as_half2(*(global const uint*)block);
     const float d = convert_float(dm.x), dmin = convert_float(dm.y);
     const uint3 packed = vload3(0, (global const uint*)(block + 4));
@@ -36,7 +38,8 @@ kernel void moe_q5k(global const float* x0, global const uchar* weights, global 
     #pragma unroll
     for (uint p = 0; p < 4; ++p) {
       const uint bits = words[p];
-      const uint4 bytes = (uint4)(bits, bits >> 8, bits >> 16, bits >> 24);
+      // One mask per nibble half; the bytes are then read as they are.
+      const uchar4 low = as_uchar4(bits & 0x0F0F0F0Fu), high = as_uchar4((bits >> 4) & 0x0F0F0F0Fu);
       #pragma unroll
       for (uint odd = 0; odd < 2; ++odd) {
         // Sub-block j's 6-bit scale and minimum, the same for every lane: j < 4 is byte j; later ones take
@@ -51,7 +54,7 @@ kernel void moe_q5k(global const float* x0, global const uchar* weights, global 
           scale = (byte & 15u) | (((packed.x >> s) >> 6 & 3u) << 4);
           minimum = (byte >> 4) | (((packed.y >> s) >> 6 & 3u) << 4);
         }
-        uint4 q = (odd ? bytes >> 4 : bytes) & 15u;
+        uint4 q = convert_uint4(odd ? high : low);
         q |= ((f >> j) & 1u) << 4;
         const float4 values = convert_float4(q) * (d * (float)scale) - dmin * (float)minimum;
         sum += dot(values, xs[j]);

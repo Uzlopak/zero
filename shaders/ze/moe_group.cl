@@ -15,15 +15,17 @@ kernel void moe_group(global const uint* routes, global uint* counts, global uin
   local uint totals[128];
   const uint expert = get_local_id(0), experts = get_local_size(0);
   const uint words = min(2048u / experts, 8u), window = 32 * words;
-  global uint* list = order + expert * capacity;
-  uint count = 0;
+  // i / used as mul_hi(i, ceil(2^32 / used)): exact for i < 2^32 / used, and i < 256 * used here; used == 1 is i itself.
+  const uint reciprocal = used > 1 ? 0xFFFFFFFFu / used + 1 : 0;
+  global uint* out = order + expert * capacity;
   for (uint base = 0; base < tokens; base += window) {
     const uint entries = min(window, tokens - base) * used;
     for (uint w = expert; w < experts * words; w += experts) bits[w] = 0;
-    for (uint w = expert; w < experts * words * 4; w += experts) slots[w] = 0;
+    // Four slot words per store: uint4 w is words 4w..4w+3.
+    for (uint w = expert; w < experts * words; w += experts) vstore4((uint4)(0), w, slots);
     barrier(CLK_LOCAL_MEM_FENCE);
     for (uint i = expert; i < entries; i += experts) {
-      const uint t = i / used, s = i - t * used, e = routes[(base + t) * 2 * used + s];
+      const uint t = used > 1 ? mul_hi(i, reciprocal) : i, s = i - t * used, e = routes[(base + t) * 2 * used + s];
       if (e >= experts) continue;
       atomic_or(&bits[e * words + t / 32], 1u << (t % 32));
       atomic_or(&slots[e * words * 4 + t / 8], s << 4 * (t % 8));
@@ -32,11 +34,12 @@ kernel void moe_group(global const uint* routes, global uint* counts, global uin
     for (uint w = 0; w < words; ++w)
       for (uint mask = bits[expert * words + w]; mask; mask &= mask - 1) {
         const uint t = w * 32 + ctz(mask);
-        list[count++] = (base + t) * used + (slots[expert * words * 4 + t / 8] >> 4 * (t % 8) & 15u);
+        *out++ = (base + t) * used + (slots[expert * words * 4 + t / 8] >> 4 * (t % 8) & 15u);
       }
     // The next window clears what this one still reads.
     barrier(CLK_LOCAL_MEM_FENCE);
   }
+  const uint count = out - (order + expert * capacity);
   counts[expert] = count;
   // Exclusive scan of the rounded counts: within the subgroup, then the totals of the subgroups before.
   const uint rounded = (count + 7u) & ~7u, within = sub_group_scan_exclusive_add(rounded), sg = get_sub_group_id();

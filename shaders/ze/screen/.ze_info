@@ -3,7 +3,7 @@ version:         '1.73'
 kernels:
   - name:            screen
     user_attributes:
-      intel_reqd_sub_group_size: 16
+      intel_reqd_sub_group_size: 8
       intel_reqd_workgroup_walk_order: [ 0, 1, 2 ]
       reqd_work_group_size: [ 128, 1, 1 ]
     execution_env:
@@ -11,8 +11,9 @@ kernels:
       has_4gb_buffers: true
       has_no_stateless_write: true
       inline_data_payload_size: 32
+      offset_to_skip_per_thread_data_load: 192
       required_work_group_size: [ 128, 1, 1 ]
-      simd_size:       16
+      simd_size:       8
       subgroup_independent_forward_progress: true
       eu_thread_count: 8
     payload_arguments:
@@ -52,6 +53,10 @@ kernels:
         offset:          36
         size:            4
         arg_index:       5
+    per_thread_payload_arguments:
+      - arg_type:        local_id
+        offset:          0
+        size:            96
 kernels_misc_info:
   - name:            screen
     args_info:

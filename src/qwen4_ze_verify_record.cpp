@@ -68,7 +68,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("hc_up_q6k_m",{hidden/32,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
         buffer("mixed"),u(hidden),u(lows),u(m)}));
     ZERO_CHECK(block());
-    return add("hc_combine",{m*wide/128,1,1},{buffer("residual"),buffer("block"),ZeArg(buffer("low"),size_t(rank)*4),
+    return add("hc_combine",{hidden/128,m*streams,1},{buffer("residual"),buffer("block"),ZeArg(buffer("low"),size_t(rank)*4),
         u(hidden),u(streams),u(lows)});
   };
 
@@ -191,7 +191,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
     ZERO_CHECK(add("moe_q4k_m",{(hidden+127)/128,m*used,1},{buffer("e_act"),*down,buffer("routes"),buffer("outputs"),
         u(width_),u(hidden),u(width_),u(used),u(m)}));
-    return add("moe_sum",{m*hidden/128,1,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),buffer("routes"),
+    return add("moe_sum",{(hidden+127)/128,m,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),buffer("routes"),
         buffer("block"),u(hidden),u(used)});
   };
 
