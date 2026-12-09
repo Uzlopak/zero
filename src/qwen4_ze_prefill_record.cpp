@@ -193,6 +193,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(gate,w_.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
     ZERO_ASSIGN(up,w_.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
     ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(n)*hidden,w));
+    // moe_iq4xs_f16 and moe_q4k_f16 address each tensor with 32-bit offsets (stateful addressing).
+    if (std::max({gate->size(),up->size(),down->size()})>UINT32_MAX)
+      return failure("Qwen4: a layer's expert weights must stay under 4 GB for the stateful expert kernels");
     ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
     ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
