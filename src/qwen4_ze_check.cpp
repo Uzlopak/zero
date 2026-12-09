@@ -13,6 +13,8 @@
 // select from position K + 3 on: the model's 2048 would need prompts the reference takes most of an hour over.
 // --prompt FILE: the file's text, tokenized, follows any TOKEN arguments.
 // --nvfp4: the KV cache as NVFP4 rows (qwen4_kv_nvfp4.hpp), on the GPU and in the reference.
+// --vs-fp32 --text FILE: the logits after prefixes of the text with an FP32 cache against an NVFP4 cache (with --qsa K, the
+// sparse path and its FP8 indexer too), batched and one token at a time: KL(FP32 || NVFP4) and top-token agreement.
 // usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--qsa K] [--nvfp4] [--profile] [--batched] [--draft [--screen]]
 //        [--speculate N [--drafts D] [--all-drafts] [--full-head] [--temp T]] (TOKEN... [--prompt FILE] | --text FILE...)
 #include "qwen4_reference.hpp"
@@ -170,12 +172,72 @@ struct Drift { double kl=0; bool same_top=false; };
   ZERO_ASSIGN(encoded,tokenizer.encode(text));
   return std::vector<uint32_t>(encoded.begin(),encoded.end());
 }
+// The logits after a prefix, batched or one token at a time.
+[[nodiscard]] Result<std::vector<float>> logits_after(Qwen4Ze& gpu, std::span<const uint32_t> tokens, bool batched) {
+  gpu.reset();
+  gpu.set_batched(batched);
+  ZERO_CHECK(gpu.prefill(tokens));
+  ZERO_ASSIGN(logits,gpu.logits());
+  return std::vector<float>(logits.begin(),logits.end());
+}
+constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
+// Logits at each cut of `ids` for both paths, from one engine; the cuts that fit its positions.
+[[nodiscard]] Result<std::vector<std::vector<float>>> cache_logits(const GgufFile& file, const Qwen4Engram& engram,
+                                                                   const char* kernels, Qwen4ZeOptions options,
+                                                                   std::span<const uint32_t> ids) {
+  ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,kernels,options));
+  std::vector<std::vector<float>> out;
+  for (const bool batched:{true,false})
+    for (const size_t length:cache_cuts) {
+      if (length>ids.size() || length>gpu->positions()) { out.emplace_back(); continue; }
+      ZERO_ASSIGN(logits,logits_after(*gpu,ids.first(length),batched));
+      out.push_back(std::move(logits));
+    }
+  return out;
+}
+// KL(FP32 cache || NVFP4 cache) of the same path (batched, then one token at a time) at each cut. The two engines
+// load one after the other, never together.
+[[nodiscard]] Status cache_survey(const GgufFile& file, const Qwen4Engram& engram, const char* kernels,
+                                  Qwen4ZeOptions options, const char* path) {
+  ZERO_ASSIGN(ids,encode(file,path));
+  options.nvfp4_kv=false;
+  ZERO_ASSIGN(exact,cache_logits(file,engram,kernels,options,ids));
+  options.nvfp4_kv=true;
+  ZERO_ASSIGN(packed,cache_logits(file,engram,kernels,options,ids));
+  const auto log_softmax=[](std::span<const float> v) {
+    const double top=*std::ranges::max_element(v);
+    double sum=0;
+    for (float x:v) sum+=std::exp(x-top);
+    std::vector<double> out(v.size());
+    for (size_t i=0;i<v.size();++i) out[i]=v[i]-top-std::log(sum);
+    return out;
+  };
+  const size_t cuts=std::size(cache_cuts);
+  for (size_t path_index=0;path_index<2;++path_index) {
+    double total=0, worst=0;
+    size_t count=0, same=0;
+    std::cout<<(path_index?"one token at a time":"batched")<<", FP32 cache against NVFP4 cache:\n";
+    for (size_t c=0;c<cuts;++c) {
+      const auto& a=exact[path_index*cuts+c];
+      const auto& b=packed[path_index*cuts+c];
+      if (a.empty() || a.size()!=b.size()) continue;
+      const auto p=log_softmax(a), q=log_softmax(b);
+      double kl=0;
+      for (size_t i=0;i<p.size();++i) kl+=std::exp(p[i])*(p[i]-q[i]);
+      const bool top=std::ranges::max_element(a)-a.begin()==std::ranges::max_element(b)-b.begin();
+      std::cout<<"  "<<cache_cuts[c]<<" tokens: KL "<<kl<<" nats, same top token "<<(top?"yes":"NO")<<'\n';
+      total+=kl; worst=std::max(worst,kl); same+=top; ++count;
+    }
+    if (count) std::cout<<"  mean KL "<<total/double(count)<<", worst "<<worst<<", same top token "<<same<<" of "<<count<<'\n';
+  }
+  return {};
+}
 // The drift after prefixes of a text, each one token past a whole number of chunks.
 [[nodiscard]] Status survey(Qwen4Ze& gpu, const GgufFile& file, const char* path) {
   ZERO_ASSIGN(ids,encode(file,path));
   double total=0, worst=0;
   int cuts=0, same=0;
-  for (const size_t length:{33,65,97,129,193,257,321,385}) {
+  for (const size_t length:{33uz,65uz,97uz,129uz,193uz,257uz,321uz,385uz}) {
     if (length>ids.size() || length>gpu.positions()) break;
     ZERO_ASSIGN(one,drift(gpu,std::span(ids).first(length)));
     total+=one.kl;
@@ -190,7 +252,7 @@ struct Drift { double kl=0; bool same_top=false; };
 [[nodiscard]] Status check(int argc, char** argv) {
   Qwen4ZeOptions options;
   options.trace=true;
-  bool profile=false, batched=false, draft=false, screened=false, full_head=false;
+  bool vs_fp32=false, profile=false, batched=false, draft=false, screened=false, full_head=false;
   uint32_t speculate=0;
   double temperature=0;
   std::vector<const char*> texts;
@@ -208,6 +270,7 @@ struct Drift { double kl=0; bool same_top=false; };
       continue;
     }
     if (std::string_view(argv[i])=="--nvfp4") { options.nvfp4_kv=true; continue; }
+    if (std::string_view(argv[i])=="--vs-fp32") { vs_fp32=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
@@ -248,6 +311,11 @@ struct Drift { double kl=0; bool same_top=false; };
   if (tokens.empty() && texts.empty()) return failure("no tokens");
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
+  if (vs_fp32) {
+    if (texts.empty()) return failure("--vs-fp32 needs --text FILE");
+    for (const char* path:texts) ZERO_CHECK(cache_survey(file,engram,argv[3],options,path));
+    return {};
+  }
   // Load the GPU first: its memory check should see the reference's pages as free.
   ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
   if (temperature!=0 && !speculate) return failure("--temp applies to --speculate");

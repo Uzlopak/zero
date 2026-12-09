@@ -1,8 +1,8 @@
 #!/bin/sh
 # Make the first assembly of a Level Zero kernel from its OpenCL C baseline:
 #   shaders/ze/<name>.cl  ->  shaders/ze/<name>/  (an `ocloc disasm` dump)
-# Refuses to touch an existing directory: after the bootstrap the commented .asm is the source
-# of truth, and regenerating it would drop the comments. Usage: ze_bootstrap.sh <name> [device]
+# Refuses to touch an existing directory: after the bootstrap the .asm is the source
+# of truth, and regenerating it would drop any comments it carries. Usage: ze_bootstrap.sh <name> [device]
 set -eu
 name=$1; device=${2:-arl-h}
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,4 +34,4 @@ common=$(( compiled_size < assembled_size ? compiled_size : assembled_size ))
 tail_is_zero() { tail -c +$(( common + 1 )) "$1" | tr -d '\000' | wc -c | grep -qx 0; }
 cmp -s -n "$common" "$work/compiled.text" "$work/assembled.text" && tail_is_zero "$work/compiled.text" && tail_is_zero "$work/assembled.text" \
   || { echo "reassembled code differs from the compiler's; do not use $target" >&2; exit 1; }
-echo "bootstrapped $target (code verified identical); comment .text.$name.asm before committing"
+echo "bootstrapped $target (code verified identical); comments in .text.$name.asm are optional"
