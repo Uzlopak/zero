@@ -12,22 +12,31 @@ kernel void q8_pack(global const float4* x, global const float4* up, global uint
   const uint unit = get_global_id(0);
   if (unit >= m * blocks) return;
   const uint block = unit / m, token = unit % m;
-  const bool live = token < min(m, step[1]);
+  const uint last = min(m, step[1]);  // rows past it are zero
+  const bool live = token < last;
+  // Dead rows load a live row's block (their values are discarded below), so the loads and the SiLU need no per-word branches.
   const uint source = (token * blocks + block) * 8;  // float4 index of the block in x and up
+  const uint read = (min(token, last - 1) * blocks + block) * 8;
   // The block's 32 inputs (after SiLU * up) stay in registers for both passes: the peak, then the quantization.
   float4 values[8];
   float peak = 0.0f;
-  _Pragma("unroll")
-  for (uint i = 0; i < 8; ++i) {
-    float4 v = live ? x[source + i] : (float4)(0.0f);
-    if (live && (flags & 2)) {
+  if (flags & 2) {
+    _Pragma("unroll")
+    for (uint i = 0; i < 8; ++i) {
+      float4 v = x[read + i];
       const float4 e = (float4)(native_exp2(v.x * -1.44269504f), native_exp2(v.y * -1.44269504f),
                                 native_exp2(v.z * -1.44269504f), native_exp2(v.w * -1.44269504f));
       v = (v * (float4)(native_recip(1.0f + e.x), native_recip(1.0f + e.y), native_recip(1.0f + e.z),
-                        native_recip(1.0f + e.w))) * up[source + i];
+                        native_recip(1.0f + e.w))) * up[read + i];
+      values[i] = live ? v : (float4)(0.0f);
     }
-    values[i] = v;
-    const float4 a = fabs(v);
+  } else {
+    _Pragma("unroll")
+    for (uint i = 0; i < 8; ++i) values[i] = live ? x[read + i] : (float4)(0.0f);
+  }
+  _Pragma("unroll")
+  for (uint i = 0; i < 8; ++i) {
+    const float4 a = fabs(values[i]);
     peak = fmax(peak, fmax(fmax(a.x, a.y), fmax(a.z, a.w)));
   }
   const float scale = peak * 0.00787401572f;  // peak / 127
