@@ -115,7 +115,7 @@ int main(int argc, char** argv) {
   auto third=test_value(ZeBatch::create(*context,2));
   auto zero=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));  // no rounding errors: plain FP16
   std::memset(zero.mapped(),0,zero.size());
-  test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,qpacked,ZeArg::u32(0)}));
+  test_ok(third.add("f16_pack",pack.kernel,{m*qk/2/128,1,1},{128,1,1},{qxb,qxb,qpacked,qpacked,ZeArg::u32(0)}));
   test_ok(third.add("dense_q5k_f16",dense.kernel,{(m+63)/64,qn/128,1},{128,1,1},
       {qpacked,zero,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(third.prepare());
@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
   auto low=test_value(ZeBuffer::create(*context,size_t(m)*qk*2));
   std::memset(qy.mapped(),0,qy.size());
   auto split=test_value(ZeBatch::create(*context,4));
-  test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/16,1,1},{16,1,1},{qxb,qxb,qpacked,low,ZeArg::u32(2)}));
+  test_ok(split.add("f16_pack",pack.kernel,{m*qk/2/128,1,1},{128,1,1},{qxb,qxb,qpacked,low,ZeArg::u32(2)}));
   test_ok(split.add("dense_q5k_f16",dense.kernel,{(m+63)/64,qn/128,1},{128,1,1},
       {qpacked,low,qwb,qy,ZeArg::u32(m),ZeArg::u32(qk),ZeArg::u32(qn)}));
   test_ok(split.prepare());
@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
   auto ey=test_value(ZeBuffer::create(*context,size_t(m+1)*en*4));
   std::memset(ey.mapped(),0,ey.size());
   auto q8_batch=test_value(ZeBatch::create(*context,3));
-  test_ok(q8_batch.add("f16_pack",pack.kernel,{m*ek/2/16,1,1},{16,1,1},{exb,exb,ehigh,elow,ZeArg::u32(2)}));
+  test_ok(q8_batch.add("f16_pack",pack.kernel,{m*ek/2/128,1,1},{128,1,1},{exb,exb,ehigh,elow,ZeArg::u32(2)}));
   test_ok(q8_batch.add("dense_q8_f16",q8.kernel,{(en+15)/16,(m+7)/8,1},{64,1,1},
       {ehigh,elow,ewords,escales,ey,ZeArg::u32(m),ZeArg::u32(ek),ZeArg::u32(en),ZeArg::u32(erank),ZeArg::f32(0.25f)}));
   test_ok(q8_batch.prepare());

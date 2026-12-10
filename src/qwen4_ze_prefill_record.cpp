@@ -25,7 +25,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
   // flags 2: also their FP16 rounding errors into `low`.
   const auto halves=[&](const ZeArg& in, const ZeArg& gating, const ZeBuffer& out, const ZeBuffer& low, uint32_t pairs,
                         uint32_t flags) {
-    return add("f16_pack",{pairs/16,1,1},16,{in,gating,out,low,u(flags)});
+    return add("f16_pack",{pairs/128,1,1},128,{in,gating,out,low,u(flags)});
   };
   // y = W x over the chunk, x already packed in the tiled int8 order.
   const auto xmx=[&](const ZeBuffer& x8, const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,

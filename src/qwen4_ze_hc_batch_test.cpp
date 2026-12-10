@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
   auto batch=test_value(ZeBatch::create(*context,8));
   test_ok(batch.add("hc_norm",norm.kernel,{streams*m,1,1},{128,1,1},
       {residual_b,weight_b,normed,u(width),ZeArg::f32(epsilon),u(streams)}));
-  test_ok(batch.add("f16_pack",pack.kernel,{m*wide/2/16,1,1},{16,1,1},{normed,normed,words,errors,u(2)}));
+  test_ok(batch.add("f16_pack",pack.kernel,{m*wide/2/128,1,1},{128,1,1},{normed,normed,words,errors,u(2)}));
   test_ok(batch.add("hc_norm_f16",norm16.kernel,{streams*m,1,1},{128,1,1},
       {residual_b,weight_b,fused_words,fused_errors,norms,u(width),ZeArg::f32(epsilon),u(streams),u(2)}));
   test_ok(batch.add("hc_up_mix_batch",up_mix.kernel,{width/32,(m+7)/8,1},{128,1,1},

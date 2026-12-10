@@ -59,11 +59,12 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       // FP16 value and rounding error of the normed residual streams, for hc_down.
       {"wide16",m*wide/2},{"wide16lo",m*wide/2}};
   // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, the batched
-  // expert kernels (tiles and outputs), and dense_q8_f16 on the hyper-connection down projection.
+  // expert kernels (tiles and outputs), dense_q8_f16 on the hyper-connection down projection, and f16_pack.
   for (const auto& [name,count]:sizes) {
     const std::string_view buffer=name;
     const bool stateful=buffer=="q" || buffer=="partials" || buffer=="cells"
-        || buffer=="x16_tiles" || buffer=="slot_tiles" || buffer=="e_gate" || buffer=="e_up" || buffer=="outputs";
+        || buffer=="x16_tiles" || buffer=="slot_tiles" || buffer=="e_gate" || buffer=="e_up" || buffer=="outputs"
+        || buffer=="mixed" || buffer=="x16" || buffer=="x16lo";
     if (count*4>UINT32_MAX && (stateful || buffer=="wide16" || buffer=="wide16lo" || buffer=="low"))
       return failure("Qwen4: prefill buffer "+std::string(name)+" must stay under 4 GB for the stateful kernels");
   }
