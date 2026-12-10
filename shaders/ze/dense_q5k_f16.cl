@@ -7,8 +7,9 @@
 // Work-group of 16 subgroups of 8 = 64 tokens x 128 rows, k in steps of 32 (one sub-block). Each step
 // every subgroup decodes one row tile (lane = row) into ready B operands, and each copies one
 // token tile's values or errors into SLM; then every subgroup multiplies 2 token tiles by 2 row tiles
-// from SLM. SLM is double buffered by the step's parity, so one barrier per step orders the stores
-// before the reads and the reads of a step before its buffer is rewritten two steps later.
+// from SLM. SLM is one buffer (17.5 KB, so two work-groups fit on a core): a barrier after the stores
+// orders them before the reads, and a barrier at the end of the step orders its reads before the next
+// step rewrites the buffer.
 // Grid (m / 64, n / 128).
 // A block of 256 values is 176 bytes: f16 d and dmin, 12 bytes of 6-bit scales and mins, 32 bytes
 // of fifth bits (bit s of byte i is value i of sub-block s), then 32 words of nibbles; sub-blocks
@@ -33,7 +34,7 @@ typedef struct {
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void dense_q5k_f16(global const uint* restrict words, global const uint* restrict low, global const uchar* restrict weights,
                           global float* restrict y, uint m, uint k, uint n) {
-  local Step slm[2];
+  local Step slm;
   const uint sg = get_sub_group_id(), lane = get_sub_group_local_id();
   const uint token0 = get_group_id(0) * 64, row0 = get_group_id(1) * 128, blocks = k / 256;
   if (blocks == 0) return;
@@ -56,7 +57,7 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
   for (uint s = 0; s < blocks * 8; ++s) {
     // Step s is sub-block j of its block.
     const uint j = s % 8;
-    local Step* to = &slm[s & 1];
+    local Step* to = &slm;
     global const uchar* block = wrow + (size_t)(s / 8) * 176;
     const uint4 header = vload4(0, (global const uint*)block);
     const float d = convert_float(as_half2(header.x).x), dmin = convert_float(as_half2(header.x).y);
@@ -136,6 +137,7 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
         acc[t][c] = fma(total, (float8)(offset), acc[t][c]);
       }
     }
+    barrier(CLK_LOCAL_MEM_FENCE);  // single SLM buffer: reads of this step end before the next step rewrites it
   }
 
   #pragma unroll

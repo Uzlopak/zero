@@ -15,7 +15,7 @@ kernels:
       inline_data_payload_size: 32
       required_work_group_size: [ 128, 1, 1 ]
       simd_size:       8
-      slm_size:        35840
+      slm_size:        17920
       subgroup_independent_forward_progress: true
       eu_thread_count: 4
     payload_arguments:
