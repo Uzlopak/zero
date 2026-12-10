@@ -2,7 +2,7 @@
 // y[s][i] = d * scale[j] * q - dmin * min[j]; j = sub-block of 32, q five bits. Blocks of 256 values are
 // 176 bytes: d, dmin, 12 bytes of 6-bit scales and mins, 32 bytes of fifth bits, 128 nibble bytes.
 // One work-item per channel; ids outside the table do nothing.
-__attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void embed_q5k(global const uint* ids, global const uchar* table, global float* y, uint hidden,
                       uint streams, uint vocab) {
   const uint i = get_global_id(0), row = ids[0];

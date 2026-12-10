@@ -1,6 +1,6 @@
 // y[t][i] = shared[t][i] * sigmoid(gate[t]) + sum over the routes of weight[t][slot] * experts[t][slot][i].
 // gate is 16 floats per token.
-__attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void moe_sum(global const float* shared, global const float* gate, global const float* experts,
                     global const uint* routes, global float* y, uint n, uint used) {
   // Grid ((n + 127) / 128, tokens): row `token` of the grid is one token, so the token is uniform.

@@ -1,6 +1,3 @@
-// ple_decode: y[i] = FP16 scale * int8 from the engram's raw 34-byte Q8_0 blocks; i < n.
-// Source of truth (bootstrapped from ../ple_decode.cl). SIMD16 logical, stateless 64-bit addressing.
-// Arguments: r4 holds rows and y (64-bit) and r5.0 = n. r6 = i, r8 = block = i / 32, r24 = i % 32.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -23,71 +20,47 @@ L0:
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$1.dst}
 (W)     shl (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d     7:w               {Compacted,A@1}
-        add3 (16|M0)             r6.0<1>:d     r3.0<0;0>:d       r1.0<1;0>:uw      r4.0<0>:d        {I@1}
+        add3 (8|M0)              r6.0<1>:d     r3.0<0;0>:d       r1.0<1;0>:uw      r4.0<0>:d        {I@1}
         sync.nop                             null                             {Compacted,$2.dst}
-        cmp (16|M0)   (lt)f0.0   null<1>:d     r6.0<1;1,0>:ud    r5.0<0;1,0>:ud   {I@1}
-// Lanes with i >= n exit.
-(~f0.0) goto (16|M0)                         L976                  L976                
+        cmp (8|M0)    (lt)f0.0   null<1>:ud    r6.0<1;1,0>:ud    r5.0<0;1,0>:ud   {I@1}
+(~f0.0) goto (8|M0)                          L720                  L720                
 L368:
-        shr (16|M0)              r8.0<1>:ud    r6.0<1;1,0>:ud    5:w              
-        mul (8|M0)               acc0.0<1>:ud  r8.0<1;1,0>:ud    0x22:uw              {I@1}
-        mach (8|M0)              r61.0<1>:ud   r8.0<1;1,0>:ud    0x22:ud              {AccWrEn,Compacted}
-        and (16|M0)              r24.0<1>:d    r6.0<1;1,0>:d     31:w               {Compacted}
-        mov (8|M0)               r59.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
-        mul (8|M8)               acc0.0<1>:ud  r9.0<1;1,0>:ud    0x22:uw             
-        mach (8|M8)              r62.0<1>:ud   r9.0<1;1,0>:ud    0x22:ud              {AccWrEn}
-        shl (16|M0)              r46.0<1>:d    r6.0<1;1,0>:d     2:w               {Compacted}
-        mov (8|M8)               r60.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
-        mov (16|M0)              r14.0<1>:f    r61.0<1;1,0>:f                   {Compacted,A@3}
-        mov (16|M0)              r10.0<1>:f    r59.0<1;1,0>:f                   {Compacted,I@1}
-        addc (8|M0)              r12.0<1>:ud   r10.0<1;1,0>:ud   r4.4<0;1,0>:ud   {AccWrEn,Compacted,F@1}
-        shr (16|M0)              r50.0<1>:ud   r6.0<1;1,0>:ud    30:w              
-        add3 (8|M0)              r16.0<1>:ud   acc0.0<1;0>:ud    r14.0<1;0>:ud     r4.5<0>:ud      
-        addc (8|M8)              r13.0<1>:ud   r11.0<1;1,0>:ud   r4.4<0;1,0>:ud   {AccWrEn}
-        mov (8|M0)               r18.0<2>:d    r12.0<1;1,0>:d                   {I@4}
-        add3 (8|M8)              r17.0<1>:ud   acc0.0<1;0>:ud    r15.0<1;0>:ud     r4.5<0>:ud      
-        addc (8|M0)              r26.0<1>:ud   r12.0<1;1,0>:ud   r24.0<1;1,0>:ud  {AccWrEn,Compacted}
-        mov (8|M8)               r20.0<2>:d    r13.0<1;1,0>:d                   {I@4}
-        add (8|M0)               r28.0<1>:ud   acc0.0<1;1,0>:ud  r16.0<1;1,0>:ud 
-        addc (8|M8)              r27.0<1>:ud   r13.0<1;1,0>:ud   r25.0<1;1,0>:ud  {AccWrEn}
-        mov (8|M0)               r18.1<2>:d    r16.0<1;1,0>:d                  
-        add (8|M8)               r29.0<1>:ud   acc0.0<1;1,0>:ud  r17.0<1;1,0>:ud  {I@6}
-        addc (8|M0)              r30.0<1>:ud   r26.0<1;1,0>:ud   0x2:ud              {AccWrEn,Compacted,I@6}
-        mov (8|M8)               r20.1<2>:d    r17.0<1;1,0>:d                  
-        mov (8|M0)               r32.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
-        addc (8|M8)              r31.0<1>:ud   r27.0<1;1,0>:ud   0x2:ud              {AccWrEn,I@6}
-// send: the block's FP16 scale.
-        send.ugm (16|M0)         r22      r18     null:0  0x0            0x08200B80           {A@3,$3} // wr:4+0, rd:2; load.ugm.d16u32.a64
-        mov (8|M8)               r33.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
-        add (8|M0)               r34.1<2>:ud   r32.0<1;1,0>:ud   r28.0<1;1,0>:ud  {Compacted,I@3}
-        add (8|M8)               r36.1<2>:ud   r33.0<1;1,0>:ud   r29.0<1;1,0>:ud  {Compacted,I@2}
-        mov (8|M0)               r34.0<2>:d    r30.0<1;1,0>:d                  
-        mov (8|M8)               r36.0<2>:d    r31.0<1;1,0>:d                  
-        addc (8|M0)              r48.0<1>:ud   r46.0<1;1,0>:ud   r4.6<0;1,0>:ud   {AccWrEn,Compacted}
-// send: the signed byte at block + 2 + i % 32.
-        send.ugm (16|M0)         r38      r34     null:0  0x0            0x08200980           {A@2,$4} // wr:4+0, rd:2; load.ugm.d8u32.a64
-        mov (8|M0)               r52.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
-        addc (8|M8)              r49.0<1>:ud   r47.0<1;1,0>:ud   r4.6<0;1,0>:ud   {AccWrEn}
-        add3 (8|M0)              r54.1<2>:ud   r52.0<1;0>:ud     r50.0<1;0>:ud     r4.7<0>:ud       {I@2}
-        mov (8|M8)               r53.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
-        mov (8|M0)               r54.0<2>:d    r48.0<1;1,0>:d                  
-        add3 (8|M8)              r56.1<2>:ud   r53.0<1;0>:ud     r51.0<1;0>:ud     r4.7<0>:ud       {I@2}
-        mov (8|M8)               r56.0<2>:d    r49.0<1;1,0>:d                  
-        mov (16|M0)              r58.0<1>:uw   r22.0<2;1,0>:uw                  {$3.dst}
-        mov (16|M0)              acc0.0<1>:f   r58.0<1;1,0>:hf                  {I@1}
-        mov (16|M0)              r42.0<1>:f    r38.0<4;1,0>:b                   {$4.dst}
-        mul (16|M0)              r44.0<1>:f    acc0.0<1;1,0>:f   r42.0<1;1,0>:f   {Compacted,F@1}
-// send: store y[i].
-        send.ugm (16|M0)         null     r54     r44:2   0x0            0x08000584           {A@1,$5} // wr:4+2, rd:0; store.ugm.d32.a64
-L976:
-        join (16|M0)                         L992                                
-L992:
+        shr (8|M0)               r7.0<1>:ud    r6.0<1;1,0>:ud    5:w              
+        and (8|M0)               r15.0<1>:d    r6.0<1;1,0>:d     31:w               {Compacted}
+        mul (8|M0)               acc0.0<1>:ud  r7.0<1;1,0>:ud    0x22:uw              {I@2}
+        mach (8|M0)              r11.0<1>:ud   r7.0<1;1,0>:ud    0x22:ud              {AccWrEn,Compacted}
+        shl (8|M0)               r25.0<1>:d    r6.0<1;1,0>:d     2:w               {Compacted}
+        mov (8|M0)               r10.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
+        shr (8|M0)               r26.0<1>:ud   r6.0<1;1,0>:ud    30:w              
+        addc (8|M0)              r8.0<1>:ud    r10.0<1;1,0>:ud   r4.4<0;1,0>:ud   {AccWrEn,Compacted,I@2}
+        add3 (8|M0)              r9.0<1>:ud    acc0.0<1;0>:ud    r11.0<1;0>:ud     r4.5<0>:ud      
+        addc (8|M0)              r16.0<1>:ud   r8.0<1;1,0>:ud    r15.0<1;1,0>:ud  {AccWrEn,Compacted,I@2}
+        mov (8|M0)               r12.0<2>:d    r8.0<1;1,0>:d                   
+        add (8|M0)               r17.0<1>:ud   acc0.0<1;1,0>:ud  r9.0<1;1,0>:ud   {I@3}
+        addc (8|M0)              r18.0<1>:ud   r16.0<1;1,0>:ud   0x2:ud              {AccWrEn,Compacted,I@3}
+        mov (8|M0)               r12.1<2>:d    r9.0<1;1,0>:d                   
+        mov (8|M0)               r19.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
+        send.ugm (8|M0)          r14      r12     null:0  0x0            0x04100B80           {A@2,$3} // wr:2+0, rd:1; load.ugm.d16u32.a64
+        add (8|M0)               r20.1<2>:ud   r19.0<1;1,0>:ud   r17.0<1;1,0>:ud  {Compacted,I@1}
+        mov (8|M0)               r20.0<2>:d    r18.0<1;1,0>:d                  
+        addc (8|M0)              r27.0<1>:ud   r25.0<1;1,0>:ud   r4.6<0;1,0>:ud   {AccWrEn,Compacted}
+        send.ugm (8|M0)          r22      r20     null:0  0x0            0x04100980           {A@2,$4} // wr:2+0, rd:1; load.ugm.d8u32.a64
+        mov (8|M0)               r28.0<1>:ud   acc0.0<1;1,0>:ud                 {Compacted}
+        add3 (8|M0)              r29.1<2>:ud   r28.0<1;0>:ud     r26.0<1;0>:ud     r4.7<0>:ud       {I@1}
+        mov (8|M0)               r29.0<2>:d    r27.0<1;1,0>:d                  
+        mov (8|M0)               r31.0<1>:uw   r14.0<2;1,0>:uw                  {$3.dst}
+        mov (8|M0)               acc0.0<1>:f   r31.0<1;1,0>:hf                  {I@1}
+        mov (8|M0)               r24.0<1>:f    r22.0<4;1,0>:b                   {$4.dst}
+        mul (8|M0)               r23.0<1>:f    acc0.0<1;1,0>:f   r24.0<1;1,0>:f   {Compacted,F@1}
+        send.ugm (8|M0)          null     r29     r23:1   0x0            0x04000584           {A@1,$5} // wr:2+1, rd:0; store.ugm.d32.a64
+L720:
+        join (8|M0)                          L736                                
+L736:
 (W)     mov (8|M0)               r127.0<1>:f   r2.0<1;1,0>:f                    {Compacted}
-// End of thread.
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
-L1016:
-(W)     mov (16|M0)              null<1>:ud    0xF30484CA:ud                             
-(W)     mov (16|M0)              null<1>:ud    0x7AB7F573:ud                             
+L760:
+(W)     mov (16|M0)              null<1>:ud    0x8B5AA9EB:ud                             
+(W)     mov (16|M0)              null<1>:ud    0xBAC6F8F6:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x0:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x1:ud                             
         illegal                

@@ -1,7 +1,7 @@
 // The engram's dilated depthwise causal convolution then SiLU, added with the gated value into the
 // residual: residual[c] += gated[c] + silu(sum of taps). history: [(taps-1)*dilation][channels], oldest
 // first; it shifts by one row and receives this token's normed input. weights: [channels][taps].
-__attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void ple_conv(global const float* normed, global const float* gated, global const float* weights,
                      global float* history, global float* residual, uint channels, uint taps, uint dilation) {
   const uint c = get_global_id(0);
