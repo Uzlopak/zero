@@ -36,6 +36,7 @@ kernel void dense_q5k_f16(global const uint* restrict words, global const uint* 
   local Step slm[2];
   const uint sg = get_sub_group_id(), lane = get_sub_group_local_id();
   const uint token0 = get_group_id(0) * 64, row0 = get_group_id(1) * 128, blocks = k / 256;
+  if (blocks == 0) return;
   // 0x3C00 is 1.0 in FP16: the product with ones sums the activations.
   const int8 ones = as_int8((uint8)(0x3C003C00u));
   // Copy role: token tile sg % 8, values (sg < 8) or errors. Lane i: token i's row (past m: the last).
