@@ -35,7 +35,8 @@ not with `--draft`.
   `zero_prefix_cache_query_tokens_total`), `zero_requests_finished_total{finish_reason}` (stop, length, abort,
   error), histograms of the time to the first token (queue included), the request and the time per output token,
   the last request's prompt and decode tokens per second, and `zero_max_context_tokens`.
-  Also `zero_draft_tokens_total` and `zero_draft_tokens_accepted_total` (speculation), `zero_gpu_clock_mhz` and
+  Also `zero_draft_tokens_total` and `zero_draft_tokens_accepted_total` (speculation), `zero_draft_position_offered_total` and
+  `zero_draft_position_accepted_total{position}` (1 is the first draft: where acceptance falls off along a draft), `zero_gpu_clock_mhz` and
   `zero_gpu_max_clock_mhz` (the xe driver's `act_freq` and `max_freq`), and `zero_memory_total_bytes` and
   `zero_memory_available_bytes`: the integrated GPU shares system RAM, so available is `MemAvailable` plus the driver's
   `GPUReclaim` pool (as Strata reads it). `zero_gpu_throttled` and `zero_gpu_throttle_reason{reason}` (the xe `throttle`
