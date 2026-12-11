@@ -200,6 +200,8 @@ struct ScriptModel : ServeModel {
     while (out.size() <= width && next < script.size()) out.push_back(uint32_t(script[next++]));
     counts.proposed += width;
     counts.accepted += out.size() - 1;
+    for (size_t i = 0; i < width && i < Speculation::positions; ++i) ++counts.proposed_at[i];
+    for (size_t i = 0; i + 1 < out.size() && i < Speculation::positions; ++i) ++counts.accepted_at[i];
     state.insert(state.end(), out.begin(), out.end() - 1);
     return out;
   }
@@ -326,7 +328,12 @@ void device_stats() {
   Metrics metrics;
   test_require(!has(metrics.render("m", 8, none), "zero_gpu_clock_mhz"), "absent values are not exported");
   Generation drafting;
-  drafting.drafts = {50, 30};
+  drafting.drafts.proposed = 50;
+  drafting.drafts.accepted = 30;
+  drafting.drafts.proposed_at[0] = 20;
+  drafting.drafts.accepted_at[0] = 18;
+  drafting.drafts.proposed_at[1] = 15;
+  drafting.drafts.accepted_at[1] = 9;
   metrics.queued();
   metrics.started();
   metrics.finished("stop", drafting, 0, 1);
@@ -334,6 +341,9 @@ void device_stats() {
   test_require(has(text, "zero_gpu_clock_mhz 1234") && has(text, "zero_gpu_max_clock_mhz 2300") &&
       has(text, "zero_memory_available_bytes 24576000000") && has(text, "zero_draft_tokens_total 50") &&
       has(text, "zero_draft_tokens_accepted_total 30"), "device and speculation metrics");
+  test_require(has(text, "zero_draft_position_offered_total{position=\"1\"} 20") && has(text, "zero_draft_position_accepted_total{position=\"1\"} 18") &&
+      has(text, "zero_draft_position_offered_total{position=\"2\"} 15") && has(text, "zero_draft_position_accepted_total{position=\"2\"} 9") &&
+      !has(text, "position=\"3\""), "counts by draft position");
   test_require(has(text, "zero_gpu_throttled 1") && has(text, "zero_gpu_throttle_reason{reason=\"pl1\"} 1") &&
       has(text, "zero_gpu_throttle_reason{reason=\"thermal\"} 0") && has(text, "zero_gpu_memory_resident_bytes 131072") &&
       has(text, "zero_gpu_busy_cycles_total{engine=\"ccs\"} 50") && has(text, "zero_gpu_cycles_total{engine=\"ccs\"} 200"), "device metrics");
@@ -435,6 +445,8 @@ void draft_counts() {
   const auto before = model.counts;
   const auto second = test_value(session.run(prompt, params, collect));
   test_require(second.drafts.proposed == model.counts.proposed - before.proposed, "counts are per request");
+  test_require(first.drafts.proposed_at[0] == model.counts.proposed_at[0] - second.drafts.proposed_at[0] && first.drafts.proposed_at[0] > 0 &&
+      first.drafts.proposed_at[1] > 0 && first.drafts.proposed_at[2] == 0, "counts by position");
 }
 
 // A model that cannot rewind (recurrent state) resumes a repeated or branching prompt from the snapshot taken

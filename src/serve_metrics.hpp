@@ -30,6 +30,7 @@ class Metrics {
   mutable std::mutex mutex_;
   uint64_t running_ = 0, waiting_ = 0, prompt_tokens_ = 0, cached_tokens_ = 0, query_tokens_ = 0, generated_ = 0;
   uint64_t drafted_ = 0, accepted_ = 0;
+  std::array<uint64_t, Speculation::positions> offered_at_{}, accepted_at_{};
   uint64_t stopped_ = 0, length_ = 0, aborted_ = 0, failed_ = 0;
   double prompt_seconds_ = 0, decode_seconds_ = 0, prefill_rate_ = 0, decode_rate_ = 0;
   Histogram first_token_, duration_, per_token_;

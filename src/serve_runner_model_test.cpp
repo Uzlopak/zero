@@ -2,6 +2,8 @@
 #include "serve_runner_model.hpp"
 #include "test_support.hpp"
 
+#include <array>
+
 namespace {
 using namespace zero;
 using namespace zero::serve;
@@ -57,6 +59,23 @@ struct StatefulRunner : StubRunner {
   Status save_state(const std::string& path) { saved = path; return {}; }
 };
 
+// The runner's draft counters, by position too, reach the model as one Speculation.
+struct DraftingRunner : StubRunner {
+  uint32_t drafted() const { return 9; }
+  uint32_t accepted() const { return 6; }
+  std::array<uint32_t, 7> drafted_at() const { return {5, 3, 1, 0, 0, 0, 0}; }
+  std::array<uint32_t, 7> accepted_at() const { return {4, 2, 0, 0, 0, 0, 0}; }
+};
+
+void speculation_counts() {
+  RunnerModel<DraftingRunner> model(nullptr, std::make_unique<DraftingRunner>(), 3);
+  const auto counts = model.speculation();
+  test_require(counts.proposed == 9 && counts.accepted == 6 && counts.proposed_at[1] == 3 && counts.accepted_at[0] == 4 &&
+      counts.proposed_at[3] == 0, "the runner's counters");
+  RunnerModel<StubRunner> plain(nullptr, std::make_unique<StubRunner>(), 0);
+  test_require(plain.speculation().proposed == 0, "a runner that does not draft counts nothing");
+}
+
 void prompt_cache_passes_through() {
   RunnerModel<StubRunner> plain(nullptr, std::make_unique<StubRunner>(), 0);
   const uint32_t input[] = {1, 2, 3};
@@ -86,6 +105,7 @@ void drafting_counts_the_consumed_tokens() {
 int main() {
   sampling_and_feeding();
   rewind_keeps_everything_or_nothing();
+  speculation_counts();
   prompt_cache_passes_through();
   drafting_counts_the_consumed_tokens();
 }

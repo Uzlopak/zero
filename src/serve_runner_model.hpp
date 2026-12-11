@@ -59,8 +59,19 @@ class RunnerModel : public ServeModel {
     else return {};
   }
   Speculation speculation() const override {
-    if constexpr (requires { runner_->drafted(); runner_->accepted(); }) return {runner_->drafted(), runner_->accepted()};
-    else return {};
+    Speculation counts;
+    if constexpr (requires { runner_->drafted(); runner_->accepted(); }) {
+      counts.proposed = runner_->drafted();
+      counts.accepted = runner_->accepted();
+    }
+    if constexpr (requires { runner_->drafted_at(); runner_->accepted_at(); }) {
+      const auto offered = runner_->drafted_at(), accepted = runner_->accepted_at();
+      for (size_t i = 0; i < Speculation::positions && i < offered.size(); ++i) {
+        counts.proposed_at[i] = offered[i];
+        counts.accepted_at[i] = accepted[i];
+      }
+    }
+    return counts;
   }
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
     ZERO_ASSIGN(selected, runner_->speculate(pending));

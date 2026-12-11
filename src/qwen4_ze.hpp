@@ -2,6 +2,7 @@
 // The Qwen4 trunk on Level Zero, one token at a time, with an FP32 KV cache.
 // The CPU only reads the engram rows; sampling runs on the GPU.
 #include "qwen4_config.hpp"
+#include <array>
 #include "qwen4_engram.hpp"
 #include "qwen4_ze_attn.hpp"
 #include "dflash2_width.hpp"
@@ -104,6 +105,9 @@ class Qwen4Ze {
   [[nodiscard]] Result<std::vector<uint32_t>> ngram_draft(uint32_t pending, uint32_t limit, uint32_t& matched);
   uint32_t drafted() const { return drafts_; }    // drafts verified since creation
   uint32_t accepted() const { return hits_; }     // of them, accepted
+  // The same by position in the draft (0 the first draft): how many verified, and how many of those accepted.
+  const std::array<uint32_t,7>& drafted_at() const { return drafts_at_; }
+  const std::array<uint32_t,7>& accepted_at() const { return hits_at_; }
   // With ZERO_ZE_ROUTES=1: the routes of the last speculative step's verify (qwen4_ze_verify.hpp, route_log), by layer; empty otherwise.
   struct RouteLog {
     std::span<const uint32_t> words;  // [layer][token][2 * used]: expert ids, then their weights
@@ -204,6 +208,7 @@ class Qwen4Ze {
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
   const Qwen4ZeVerify* last_verify_=nullptr;
   uint32_t drafts_=0, hits_=0;
+  std::array<uint32_t,7> drafts_at_{}, hits_at_{};
   std::optional<ZeGate> sample_gate_;
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // decode attention, see qwen4_qsa_open
   // Written or read by the host each token.

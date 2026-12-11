@@ -38,6 +38,10 @@ void Metrics::finished(std::string_view reason, const Generation& g, double wait
   generated_ += g.completion_tokens;
   drafted_ += g.drafts.proposed;
   accepted_ += g.drafts.accepted;
+  for (size_t i = 0; i < Speculation::positions; ++i) {
+    offered_at_[i] += g.drafts.proposed_at[i];
+    accepted_at_[i] += g.drafts.accepted_at[i];
+  }
   prompt_seconds_ += g.prompt_ms / 1000;
   decode_seconds_ += g.predicted_ms / 1000;
   if (g.prompt_ms > 0 && read) prefill_rate_ = read * 1000.0 / g.prompt_ms;
@@ -78,6 +82,16 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
   counter("zero_generation_tokens_total", "Tokens generated.", generated_);
   counter("zero_draft_tokens_total", "Draft tokens verified.", drafted_);
   counter("zero_draft_tokens_accepted_total", "Draft tokens accepted.", accepted_);
+  // By draft position (1 is the first draft), up to the last one used: where along a draft the acceptance falls off.
+  size_t used = 0;
+  for (size_t i = 0; i < Speculation::positions; ++i)
+    if (offered_at_[i]) used = i + 1;
+  if (used) {
+    family(out, "zero_draft_position_offered_total", "counter", "Draft tokens verified, by position in the draft.");
+    for (size_t i = 0; i < used; ++i) out += std::format("zero_draft_position_offered_total{{position=\"{}\"}} {}\n", i + 1, offered_at_[i]);
+    family(out, "zero_draft_position_accepted_total", "counter", "Draft tokens accepted, by position in the draft.");
+    for (size_t i = 0; i < used; ++i) out += std::format("zero_draft_position_accepted_total{{position=\"{}\"}} {}\n", i + 1, accepted_at_[i]);
+  }
   counter("zero_prefix_cache_hit_tokens_total", "Prompt tokens found in the prefix cache.", cached_tokens_);
   counter("zero_prefix_cache_query_tokens_total", "Prompt tokens looked up in the prefix cache.", query_tokens_);
   counter("zero_prompt_seconds_total", "Time spent reading prompts.", prompt_seconds_);

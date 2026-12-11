@@ -126,7 +126,13 @@ Result<Generation> Session::run(std::span<const uint32_t> prompt, const Sampling
     result->prompt_ms = std::chrono::duration<double, std::milli>(first - start).count();
     result->predicted_ms = std::chrono::duration<double, std::milli>(end - first).count();
     const auto after = model_.speculation();
-    result->drafts = {after.proposed - drafts.proposed, after.accepted - drafts.accepted};
+    result->drafts = after;
+    result->drafts.proposed -= drafts.proposed;
+    result->drafts.accepted -= drafts.accepted;
+    for (size_t i = 0; i < Speculation::positions; ++i) {
+      result->drafts.proposed_at[i] -= drafts.proposed_at[i];
+      result->drafts.accepted_at[i] -= drafts.accepted_at[i];
+    }
   }
   // After a failure the model's state is unknown: start over next time.
   if (!result) dirty_ = true;

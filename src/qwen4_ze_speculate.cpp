@@ -110,6 +110,7 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
   while (accepted<kept && picks[accepted]==row_tokens[accepted+1]) ++accepted;
   drafts_+=kept;
   hits_+=accepted;
+  for (uint32_t i=0;i<kept && i<drafts_at_.size();++i) { ++drafts_at_[i]; if (i<accepted) ++hits_at_[i]; }
   if (draft_block_) threshold_.observe(chances,accepted);
   // The rejected drafts leave the sequence; their rows' draws go to the next tokens, in order.
   tokens_.resize(position+1+accepted);

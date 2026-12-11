@@ -2,6 +2,7 @@
 #include "serve_request.hpp"
 #include "status.hpp"
 
+#include <array>
 #include <chrono>
 #include <functional>
 #include <span>
@@ -11,7 +12,9 @@
 namespace zero::serve {
 // Drafts verified and accepted: since a model was created, or for one request.
 struct Speculation {
+  static constexpr size_t positions = 7;  // the most drafts one step verifies
   uint64_t proposed = 0, accepted = 0;
+  std::array<uint64_t, positions> proposed_at{}, accepted_at{};  // by draft position, 0 the first draft
 };
 
 // One sequence of a loaded model. Tokens are selected by the model itself, on
