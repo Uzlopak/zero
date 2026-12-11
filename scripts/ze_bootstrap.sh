@@ -6,7 +6,7 @@
 set -eu
 name=$1; device=${2:-arl-h}
 here=$(cd "$(dirname "$0")/.." && pwd)
-source=$(ls "$here"/shaders/*/"$name.cl" 2>/dev/null | head -n 1)
+source=$(ls "$here"/shaders/*/"$name.cl" "$here"/shaders/*/*/"$name.cl" 2>/dev/null | head -n 1)
 [ -f "$source" ] || { echo "no baseline source shaders/<group>/$name.cl" >&2; exit 1; }
 target="${source%.cl}"
 [ ! -e "$target" ] || { echo "$target exists; edit its .asm instead of regenerating" >&2; exit 1; }

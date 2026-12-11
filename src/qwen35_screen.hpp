@@ -1,6 +1,6 @@
 #pragma once
 // The draft screen: a 2-bit copy of Q8_0 output rows that ranks draft tokens.
-// CPU reference of the draft screen kernels (shaders/qwen4/screen*.cl).
+// CPU reference of the draft screen kernels (shaders/qwen4/spec/screen*.cl).
 #include "status.hpp"
 
 #include <array>

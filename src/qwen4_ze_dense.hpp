@@ -1,5 +1,5 @@
 #pragma once
-// y = W x over the K-quant weight formats of Qwen4 (shaders/qwen4/dense_<format>).
+// y = W x over the K-quant weight formats of Qwen4 (shaders/qwen4/dense/dense_<format>).
 #include "gguf.hpp"
 #include "ze_batch.hpp"
 

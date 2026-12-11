@@ -128,11 +128,11 @@ add_library(zero_ze src/ze_kernels.cpp src/ze_context.cpp src/ze_buffer.cpp src/
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER})
 add_dependencies(zero_ze no_exceptions_policy)
 function(zero_ze_kernel name)
-  # The kernel's directory is shaders/<group>/<name>; names are unique across groups.
-  file(GLOB source LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*/${name})
+  # The kernel's directory is shaders/<group>/<name> or shaders/qwen4/<family>/<name>; names are unique.
+  file(GLOB source LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*/${name} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*/*/${name})
   list(LENGTH source matches)
   if(NOT matches EQUAL 1)
-    message(FATAL_ERROR "kernel ${name}: expected one shaders/<group>/${name} directory, found ${matches}")
+    message(FATAL_ERROR "kernel ${name}: expected one kernel directory named ${name} under shaders/, found ${matches}")
   endif()
   set(work ${CMAKE_CURRENT_BINARY_DIR}/ze/${name})
   set(binary ${CMAKE_CURRENT_BINARY_DIR}/ze/${name}.bin)
