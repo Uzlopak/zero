@@ -28,6 +28,11 @@ not with `--draft`.
 - `POST /v1/chat/completions`: streaming and not, tools, `reasoning_content`, `stop`, `usage`.
 - `POST /v1/completions`: a raw string prompt.
 - `GET /v1/models`, `GET /health`.
+- `GET /props`: llama.cpp's start-up object (`model_alias`, `default_generation_settings.n_ctx` and `params`,
+  `total_slots` 1, `modalities`), for web interfaces.
+- Every non-streamed reply, and the streamed one with `stream_options.include_usage`, carries llama.cpp's
+  `timings` beside `usage`: `cache_n`, `prompt_n`, `prompt_ms`, `prompt_per_second`, `predicted_n`,
+  `predicted_ms`, `predicted_per_second`.
 
 Per request: `temperature`, `top_p`, `seed`, `max_tokens` / `max_completion_tokens`, `stop`,
 `tool_choice` (`auto`, `none`), `reasoning_effort`, `enable_thinking`. Options that would change

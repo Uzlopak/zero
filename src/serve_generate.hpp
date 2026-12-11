@@ -2,6 +2,7 @@
 #include "serve_request.hpp"
 #include "status.hpp"
 
+#include <chrono>
 #include <functional>
 #include <span>
 #include <string>
@@ -50,6 +51,7 @@ struct Generation {
   uint32_t prompt_tokens = 0, cached_tokens = 0, completion_tokens = 0;
   Finish finish = Finish::stop;
   bool interrupted = false;  // abandoned while the prompt was being processed
+  double prompt_ms = 0, predicted_ms = 0;  // reading the prompt up to the first token; the tokens after it
 };
 // Returns false to end the reply early.
 using TokenSink = std::function<Result<bool>(int32_t)>;
@@ -73,6 +75,7 @@ class Session {
   std::function<bool(int32_t)> is_stop_;
   PromptCache cache_;
   bool restore_tried_ = false;  // the file is read for the first request only
+  std::chrono::steady_clock::time_point first_token_{};  // when the running request selected its first token
   std::vector<uint32_t> consumed_;  // the tokens the model's state holds
   bool dirty_ = false;
 };

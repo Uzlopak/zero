@@ -432,6 +432,22 @@ void api() {
   test_require(!root["choices"].at(0)["finish_reason"].get(finish) && finish == "stop", "finish");
   uint64_t total = 0;
   test_require(!root["usage"]["total_tokens"].get(total) && total > 16, "usage");
+  // llama.cpp's timings object: tokens, milliseconds and tokens per second of the prompt and of the reply.
+  uint64_t predicted = 0, prompt_n = 0, cache_n = 9;
+  double prompt_ms = -1, per_second = -1;
+  test_require(!root["timings"]["predicted_n"].get(predicted) && predicted > 0 && !root["timings"]["prompt_n"].get(prompt_n) &&
+      prompt_n > 0 && !root["timings"]["cache_n"].get(cache_n) && cache_n == 0 && !root["timings"]["prompt_ms"].get(prompt_ms) &&
+      prompt_ms >= 0 && !root["timings"]["predicted_per_second"].get(per_second) && per_second >= 0, "timings");
+
+  Recorder props;
+  server.handle({"GET", "/props", "", "", "localhost", ""}, props);
+  simdjson::dom::parser props_parser;
+  simdjson::dom::element props_root;
+  uint64_t n_ctx = 0;
+  std::string_view alias;
+  test_require(props.status == 200 && !props_parser.parse(props.body).get(props_root) &&
+      !props_root["default_generation_settings"]["n_ctx"].get(n_ctx) && n_ctx > 0 && !props_root["model_alias"].get(alias) &&
+      alias == "zero-fake", "props");
 
   Recorder stream;
   server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user",

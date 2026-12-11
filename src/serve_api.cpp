@@ -35,6 +35,15 @@ std::string usage(const Generation& g) {
          ",\"total_tokens\":" + std::to_string(uint64_t(g.prompt_tokens) + g.completion_tokens) +
          ",\"prompt_tokens_details\":{\"cached_tokens\":" + std::to_string(g.cached_tokens) + "}}";
 }
+// llama.cpp's timings object, which its web interface reads: cache_n is the part of the prompt not read again.
+std::string timings(const Generation& g) {
+  const auto rate = [](double count, double ms) { return ms > 0 ? count * 1000.0 / ms : 0.0; };
+  const uint32_t read = g.prompt_tokens - g.cached_tokens;
+  return "{\"cache_n\":" + std::to_string(g.cached_tokens) + ",\"prompt_n\":" + std::to_string(read) +
+         ",\"prompt_ms\":" + std::to_string(g.prompt_ms) + ",\"prompt_per_second\":" + std::to_string(rate(read, g.prompt_ms)) +
+         ",\"predicted_n\":" + std::to_string(g.completion_tokens) + ",\"predicted_ms\":" + std::to_string(g.predicted_ms) +
+         ",\"predicted_per_second\":" + std::to_string(rate(g.completion_tokens, g.predicted_ms)) + "}";
+}
 }
 
 ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
@@ -50,8 +59,8 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   // Without CORS headers and with these checks, web pages cannot use a local server.
   if (options_.local_only && !loopback_host(call.host)) return reject(out, 403, "unexpected Host header");
   const bool chat = call.path == "/v1/chat/completions", text = call.path == "/v1/completions";
-  const bool health = call.path == "/health", models = call.path == "/v1/models";
-  if (!chat && !text && !health && !models) return reject(out, 404, "unknown route");
+  const bool health = call.path == "/health", models = call.path == "/v1/models", props = call.path == "/props";
+  if (!chat && !text && !health && !models && !props) return reject(out, 404, "unknown route");
   if (call.method != (chat || text ? "POST" : "GET")) return reject(out, 405, "method not allowed");
   if (health) {
     out.send(200, "application/json", "{\"status\":\"ok\"}");
@@ -59,6 +68,16 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   }
   if (!options_.api_key.empty() && !same_secret(call.authorization, "Bearer " + options_.api_key))
     return reject(out, 401, "missing or wrong API key", "invalid_api_key");
+  if (props) {
+    // llama.cpp's /props, which its web interface reads at start: the defaults a request starts from.
+    const auto& s = options_.sampling;
+    out.send(200, "application/json", "{\"model_alias\":" + json_quote(engine_.model_id) + ",\"total_slots\":1," +
+        "\"default_generation_settings\":{\"n_ctx\":" + std::to_string(engine_.context) + ",\"params\":{\"temperature\":" +
+        std::to_string(s.temperature) + ",\"top_p\":" + std::to_string(s.top_p) + ",\"n_predict\":" +
+        std::to_string(s.max_tokens ? int64_t(s.max_tokens) : -1) + ",\"reasoning\":" + (options_.thinking ? "true" : "false") +
+        "}},\"modalities\":{\"vision\":false,\"audio\":false},\"build_info\":\"zero\"}");
+    return;
+  }
   if (models) {
     const auto context = std::to_string(engine_.context);
     out.send(200, "application/json", "{\"object\":\"list\",\"data\":[{\"id\":" + json_quote(engine_.model_id) +
@@ -169,7 +188,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   if (request->stream) {
     chunk({}, finish);
     if (request->include_usage && alive)
-      alive = out.event(head(chunk_object) + "[],\"usage\":" + usage(*generation) + "}");
+      alive = out.event(head(chunk_object) + "[],\"usage\":" + usage(*generation) + ",\"timings\":" + timings(*generation) + "}");
     if (alive) out.event("[DONE]");
     out.end_stream();
     return;
@@ -190,6 +209,6 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   } else choice += "\"text\":" + json_quote(whole.content);
   choice += ",\"finish_reason\":" + json_quote(finish) + "}]";
   out.send(200, "application/json", head(chat ? "chat.completion" : "text_completion") + choice +
-           ",\"usage\":" + usage(*generation) + "}");
+           ",\"usage\":" + usage(*generation) + ",\"timings\":" + timings(*generation) + "}");
 }
 }

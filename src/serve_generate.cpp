@@ -71,6 +71,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       }
       ZERO_ASSIGN(selected, model_.select(last));
       token = selected;
+      first_token_ = std::chrono::steady_clock::now();
       consumed_.insert(consumed_.end(), last.begin(), last.end());
     } else {
       ZERO_CHECK(model_.feed(part));
@@ -115,7 +116,15 @@ Status Session::save() {
 Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit,
                                 const std::function<bool()>& wanted) {
   if (prompt.empty() || prompt.size() >= context_) return failure("the prompt does not fit the context");
+  const auto start = std::chrono::steady_clock::now();
+  first_token_ = {};
   auto result = generate(prompt, params, emit, wanted);
+  const auto end = std::chrono::steady_clock::now();
+  if (result) {
+    const auto first = first_token_ == std::chrono::steady_clock::time_point{} ? end : first_token_;
+    result->prompt_ms = std::chrono::duration<double, std::milli>(first - start).count();
+    result->predicted_ms = std::chrono::duration<double, std::milli>(end - first).count();
+  }
   // After a failure the model's state is unknown: start over next time.
   if (!result) dirty_ = true;
   else if (cache_.all && !result->interrupted) {
