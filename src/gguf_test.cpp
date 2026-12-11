@@ -1,5 +1,4 @@
 #include "gguf.hpp"
-#include "vk_buffer.hpp"
 #include "test_support.hpp"
 #include <bit>
 #include <cstring>
@@ -193,29 +192,5 @@ bool run_gguf_tests(){
   const auto missing = GgufFile::open("/zero-no-such-directory/fixture.gguf");
   test_require(!missing && missing.error().code == ErrorCode::io, "missing GGUF reports an IO error");
   return passed;
-}
-
-bool run_gguf_import_tests() {
-  const long page = sysconf(_SC_PAGESIZE);
-  void* memory = nullptr;
-  if (page <= 0 || posix_memalign(&memory, static_cast<size_t>(page), static_cast<size_t>(page)) != 0)
-    return false;
-  std::memset(memory, 0x5a, static_cast<size_t>(page));
-  std::unique_ptr<void, decltype(&std::free)> allocation(memory, &std::free);
-  auto context = test_value(VkDeviceContext::create());
-  auto tensor = test_value(HostImportedBuffer::create(context, memory, static_cast<VkDeviceSize>(page)));
-  test_require(tensor.handle() && tensor.size() == static_cast<VkDeviceSize>(page),
-               "GGUF host buffer handle and size");
-  std::cout << "PASS gguf_host_buffer storage=" << (tensor.imported() ? "imported" : "fallback_memcpy")
-            << " alignment=" << tensor.min_alignment() << '\n';
-  auto* unaligned = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(page) + 1u));
-  if (!unaligned) return false;
-  std::unique_ptr<void, decltype(&std::free)> fallback_allocation(unaligned, &std::free);
-  std::memset(unaligned + 1u, 0x3c, static_cast<size_t>(page));
-  auto fallback = test_value(HostImportedBuffer::create(context, unaligned + 1u, static_cast<VkDeviceSize>(page)));
-  const bool fallback_ok = !fallback.imported() && !fallback.fallback_reason().empty();
-  if (!fallback_ok) return false;
-  std::cout << "PASS gguf_host_fallback reason=\"" << fallback.fallback_reason() << "\"\n";
-  return true;
 }
 }

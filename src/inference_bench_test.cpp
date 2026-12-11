@@ -89,11 +89,9 @@ void execution() {
 }
 void qwen_options() {
   const auto defaults=parse({"-m","m"});
-  test_require(defaults.backend=="auto" && !defaults.ubatch_set,"backend/ubatch must default to the architecture choice");
-  const auto o=parse({"-m","m","--backend","vulkan","-ub","16"});
-  test_require(o.backend=="vulkan" && o.ubatch==16 && o.ubatch_set,"backend or Qwen ubatch lost");
-  test_require(parse({"-m","m","--backend","level-zero"}).backend=="level-zero","level-zero rejected");
-  test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--backend","cuda"}),"unknown backend accepted");
+  test_require(!defaults.ubatch_set,"ubatch must default to the architecture choice");
+  const auto o=parse({"-m","m","-ub","16"});
+  test_require(o.ubatch==16 && o.ubatch_set,"Qwen ubatch lost");
   test_require(parse({"-m","m","--ple","e"}).engram=="e" && defaults.engram.empty(),"--ple lost");
   test_require(defaults.kv==KvCacheType::f32,"the KV cache defaults to FP32");
   test_require(parse({"-m","m","-ctk","nvfp4","--cache-type-v","nvfp4"}).kv==KvCacheType::nvfp4,"-ctk/-ctv nvfp4 lost");
@@ -149,13 +147,13 @@ void statistics_and_failures() {
       pos+=uint32_t(ids.size()); return {};
     }
     [[nodiscard]] Status forward(uint32_t) override { ++pos; return {}; }
-    [[nodiscard]] Status synchronize() override { if (fail_sync) return failure("sync failure",ErrorCode::vulkan); return {}; }
+    [[nodiscard]] Status synchronize() override { if (fail_sync) return failure("sync failure",ErrorCode::level_zero); return {}; }
     uint32_t position() const override { return pos; }
   } broken;
   test_require(!run_inference_bench(o,{7,{}},broken),"non-resetting backend accepted");
   broken.pos=0; broken.fail_sync=true;
   const auto failed=run_inference_bench(o,{7,{}},broken);
-  test_require(!failed && failed.error().code==ErrorCode::vulkan,"synchronization failure swallowed");
+  test_require(!failed && failed.error().code==ErrorCode::level_zero,"synchronization failure swallowed");
   broken.fail_sync=false; broken.fail_reset=true;
   const auto reset_failed=run_inference_bench(o,{7,{}},broken);
   test_require(!reset_failed && reset_failed.error().message=="reset failure","reset failure swallowed");

@@ -48,7 +48,6 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (flag=="-b" || flag=="--batch-size") key="batch";
     else if (flag=="-ub" || flag=="--ubatch-size") key="ubatch";
     else if (flag=="-r" || flag=="--repetitions") key="repetitions";
-    else if (flag=="--backend") key="backend";
     else if (flag=="--ple") key="ple";
     else if (is_kv_cache_type_flag(flag)) key=flag.ends_with('k')?"ctk":"ctv";
     else if (flag=="--seed") key="seed";
@@ -60,10 +59,6 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     if (key=="model") { o.model=value; continue; }
     if (key=="ple") { o.engram=value; continue; }
     if (key=="ctk" || key=="ctv") { ZERO_CHECK(kv.set(flag,value)); continue; }
-    if (key=="backend") {
-      if (value!="auto" && value!="level-zero" && value!="vulkan") return failure("--backend must be auto, level-zero or vulkan");
-      o.backend=value; continue;
-    }
     if (key=="output") {
       if (value!="markdown" && value!="json") return failure("--output must be markdown or json");
       o.json=value=="json"; continue;

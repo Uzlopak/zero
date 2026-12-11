@@ -6,7 +6,6 @@ build/
 
 # Local benchmark captures and profiler output.
 /evidence/
-/mermaid/*.mmd.oa/
 
 # Level Zero kernel dumps carry a section file literally named .spv; it is a kernel source.
 !shaders/ze/*/.spv

@@ -1,5 +1,5 @@
 #pragma once
-// Serves a Qwen3.5 or Qwen4 runner: both take sampling, prefill, a selected token and speculate() alike.
+// Serves a Qwen4 runner: both take sampling, prefill, a selected token and speculate() alike.
 #include "serve_generate.hpp"
 
 #include <memory>

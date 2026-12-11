@@ -214,7 +214,7 @@ struct ScriptModel : ServeModel {
     return {};
   }
   Status feed(std::span<const uint32_t> tokens) override {
-    if (fail) return failure("device lost", ErrorCode::vulkan);
+    if (fail) return failure("device lost", ErrorCode::level_zero);
     state.insert(state.end(), tokens.begin(), tokens.end());
     fed += uint32_t(tokens.size());
     return {};
@@ -222,7 +222,7 @@ struct ScriptModel : ServeModel {
   Result<int32_t> select(std::span<const uint32_t> tokens) override {
     if (prompting) fed += uint32_t(tokens.size());
     prompting = false;
-    if (fail) return failure("device lost", ErrorCode::vulkan);
+    if (fail) return failure("device lost", ErrorCode::level_zero);
     state.insert(state.end(), tokens.begin(), tokens.end());
     return int32_t(next < script.size() ? script[next++] : 0);
   }

@@ -1,6 +1,5 @@
 // OpenAI-compatible server over one loaded model.
 #include "cli.hpp"
-#include "draft_length.hpp"
 #include "kv_cache_type.hpp"
 #include "loading_progress.hpp"
 #include "serve_backend.hpp"
@@ -25,7 +24,7 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--backend auto|level-zero|vulkan] [--exact] [--draft [--spec-draft-n-max N]\n       [--spec-draft-n-min N] [--spec-draft-p-min P]]\n       Qwen4: --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]]";
+    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]]";
 
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
 bool qwen4_flag(std::string_view flag) {
@@ -48,31 +47,18 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--fake") { options.fake = true; continue; }
     if (flag == "--ignore-unsupported") { options.api.ignore_unsupported = true; continue; }
     if (flag == "--think") { options.api.thinking = true; continue; }
-    if (flag == "--exact") { options.backend.exact = true; continue; }
     if (flag == "--prompt-cache-all") { options.backend.prompt_cache_all = true; continue; }
-    if (flag == "--draft") { options.backend.draft = true; options.backend.qwen4.push_back("--draft"); continue; }
+    if (flag == "--draft") { options.backend.qwen4.push_back("--draft"); continue; }
     if (i + 1 == argc) return failure(std::string(usage));
     const std::string_view value = argv[++i];
     if (flag == "--model") options.backend.gguf = value;
-    else if (flag == "--backend") {
-      if (value != "auto" && value != "level-zero" && value != "vulkan") return failure("--backend is auto, level-zero or vulkan");
-      options.backend.backend = std::string(value);
-    }
     else if (qwen4_flag(flag)) options.backend.qwen4.insert(options.backend.qwen4.end(), {std::string(flag), std::string(value)});
     else if (flag == "--prompt-cache") options.backend.prompt_cache = value;
     else if (flag == "--host") options.host = value;
     else if (flag == "--alias") options.alias = value;
     else if (flag == "--api-key") options.api.api_key = value;
-    else if (flag == "--spec-draft-n-min") {
-      ZERO_ASSIGN(minimum, parse_draft_minimum(value));
-      options.backend.draft_min = minimum;
-    } else if (flag == "--spec-draft-p-min") {
-      ZERO_ASSIGN(probability, parse_draft_probability(value));
-      options.backend.draft_p_min = probability;
-    } else if (flag == "--spec-draft-n-max") {
+    else if (flag == "--spec-draft-n-max") {
       options.backend.qwen4.insert(options.backend.qwen4.end(), {std::string(flag), std::string(value)});
-      ZERO_ASSIGN(length, parse_draft_length(value));
-      options.backend.draft_length = length;
     }
     else if (flag == "--port") {
       ZERO_ASSIGN(port, parse_number<uint16_t>(value, "--port"));
@@ -96,8 +82,6 @@ Result<Options> parse(int argc, char** argv) {
   if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage));
   if (options.backend.prompt_cache_all && options.backend.prompt_cache.empty())
     return failure("--prompt-cache-all needs --prompt-cache FILE");
-  if ((options.backend.draft_length || options.backend.draft_min || options.backend.draft_p_min > 0) && !options.backend.draft)
-    return failure("--spec-draft options need --draft");
   options.api.local_only = options.host == "127.0.0.1" || options.host == "::1" || options.host == "localhost";
   if (!options.api.local_only && options.api.api_key.empty())
     return failure("--api-key is required to listen beyond this computer");

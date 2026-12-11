@@ -14,6 +14,6 @@ struct Files {
   std::optional<Tokenizer> tokenizer{};
 };
 // Text encoding, the model's Jinja chat template, <|im_end|> as the stop token, and the tool-call parser
-// of the Qwen3.5 and Qwen4 families; `engine.context` and `engine.model` stay the caller's.
+// of the Qwen4 family; `engine.context` and `engine.model` stay the caller's.
 [[nodiscard]] Status configure_chatml(ServeEngine& engine, const std::shared_ptr<Files>& files);
 }

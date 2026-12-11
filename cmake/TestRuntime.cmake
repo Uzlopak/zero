@@ -1,4 +1,4 @@
-# The runtime's build/*.spv paths must resolve into the selected build tree.
+# Tests resolve the runtime's build/ze kernel paths into the selected build tree.
 if(NOT CMAKE_BINARY_DIR STREQUAL "${CMAKE_SOURCE_DIR}/build")
   set(zero_test_runtime "${CMAKE_BINARY_DIR}/test-runtime")
   file(MAKE_DIRECTORY "${zero_test_runtime}")

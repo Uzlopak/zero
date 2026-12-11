@@ -10,7 +10,7 @@
 #include <utility>
 
 namespace zero {
-enum class ErrorCode { invalid_argument, io, unsupported, vulkan, level_zero, validation, internal };
+enum class ErrorCode { invalid_argument, io, unsupported, level_zero, validation, internal };
 struct Error {
   ErrorCode code;
   std::string message;

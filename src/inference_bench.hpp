@@ -24,7 +24,6 @@ struct InferenceBenchOptions {
   std::optional<InferenceBenchCase> combined;
   bool json=false, help=false;
   bool ubatch_set=false;       // otherwise each architecture picks its own
-  std::string backend="auto";  // auto, level-zero or vulkan
   std::string engram;          // --ple, which Qwen4 needs
   KvCacheType kv=KvCacheType::f32;  // -ctk/-ctv; nvfp4 is Qwen4 only
 };
@@ -54,7 +53,7 @@ struct InferenceBenchMetadata {
   uint64_t size_bytes=0, n_params=0;
   std::string model_type{};
   // How the measured runner works, as printed in the report; defaults describe Inkling.
-  std::string backend="Vulkan";
+  std::string backend="Level Zero";
   std::string state="FP32 KV and ShortConv";
   std::string logits="last prompt token and every generation step; full padded FP32 LM head and softcap; "
       "host-visible coherent mapped output, host barrier and fence, no staging copy or CPU logit scan; depth has no logits";

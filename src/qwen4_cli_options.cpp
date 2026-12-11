@@ -82,8 +82,7 @@ Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv) {
   ZERO_ASSIGN(type,kv.both());
   o.kv=type;
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");
-  ZERO_ASSIGN(common,parse_qwen35_cli(int(rest.size()),rest.data()));
-  if (common.backend=="vulkan") return failure("Qwen4 runs on Level Zero only");
+  ZERO_ASSIGN(common,parse_chat_cli(int(rest.size()),rest.data()));
   o.common=std::move(common);
   return o;
 }

@@ -73,7 +73,7 @@ void compact_markdown() {
   const auto output=stream.str();
   test_require(output.starts_with("| model | size | params | backend | ngl | test | t/s |\n"),
                "default output must start with the compact comparison table");
-  test_require(output.find("| Example Q4_K_M | 2.50 GiB | 4.00 B | Vulkan | -1 | pp512 | 1500.00 ± 20.00 |")!=output.npos,
+  test_require(output.find("| Example Q4_K_M | 2.50 GiB | 4.00 B | Level Zero | -1 | pp512 | 1500.00 ± 20.00 |")!=output.npos,
                "prompt row missing size, parameters, full GPU offload or mean ± stddev");
   test_require(output.find("| tg128 | 20.00 ± 0.30 |")!=output.npos,"generation row formatting incorrect");
   test_require(output.find("seed: 0")!=output.npos && output.find("device")!=output.npos && output.find("build")!=output.npos,

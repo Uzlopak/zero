@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <span>
 
-// Independent FP32 CPU arithmetic of the Qwen3.5 hybrid layers. No Vulkan.
+// Independent FP32 CPU arithmetic of the Qwen3.5 hybrid layers.
 namespace zero {
 // x *= weight / sqrt(mean(x^2) + epsilon)
 [[nodiscard]] Status qwen35_rms_norm(std::span<float> x, std::span<const float> weight, float epsilon);

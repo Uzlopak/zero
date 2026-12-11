@@ -2,7 +2,6 @@
 #include "qwen4_ze.hpp"
 #include "qwen4_ze_shared.hpp"
 #include "model_sampler.hpp"
-#include "specialization_ids.hpp"
 
 #include <cstring>
 
@@ -118,7 +117,7 @@ Status Qwen4Ze::record_head(ZeBatch& batch) {
       {*norm,*down.words,*down.scales,*up.words,up.scales},{*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},
       {*s.output,*s.vocab_logits,*s.vocab_partials,state_},c_.vocab));
   // Temperature and top-p sampling over the same logits, skipped at temperature zero.
-  const uint32_t chunks=(c_.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK;
+  const uint32_t chunks=(c_.vocab+kSampleChunk-1)/kSampleChunk;
   batch.set_gate(&*sample_gate_);
   const auto pass=[&](uint32_t mode, uint32_t groups)->Status {
     return batch.add("sample",sample_->kernel,{groups,1,1},{128,1,1},
@@ -183,7 +182,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
       {&s.s_act,c_.shared_width},{&s.shared,hidden},{&s.embedding,hidden},{&s.key,wide},{&s.key_normed,wide},
       {&s.value,hidden},{&s.query,wide},{&s.ple_gated,wide},{&s.ple_normed,wide},{&s.vocab_logits,c_.vocab},
       {&s.vocab_partials,(c_.vocab+1023)/1024*2},
-      {&s.sample_partials,size_t((c_.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK)*INKLING_SAMPLE_BINS}};
+      {&s.sample_partials,size_t((c_.vocab+kSampleChunk-1)/kSampleChunk)*kSampleBins}};
   for (const auto& [buffer,count]:sizes) ZERO_CHECK(floats(*buffer,count));
 
   // The output matrix is allocated before the other weights.

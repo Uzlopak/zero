@@ -1,6 +1,6 @@
 #pragma once
 // The draft screen: a 2-bit copy of Q8_0 output rows that ranks draft tokens.
-// CPU reference of shaders/qwen35_screen*.comp. No Vulkan.
+// CPU reference of the draft screen kernels (shaders/ze/screen*.cl).
 #include "status.hpp"
 
 #include <array>

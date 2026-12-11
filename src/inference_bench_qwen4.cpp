@@ -1,6 +1,6 @@
 #include "inference_bench_qwen4.hpp"
 #include "inference_bench_backend.hpp"
-#include "qwen35_ze.hpp"
+#include "ze_kernels.hpp"
 #include "qwen4_ze.hpp"
 #include "qwen4_ze_prefill.hpp"
 
@@ -8,7 +8,6 @@ namespace zero {
 Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
     const GgufFile& file,InferenceBenchOptions& o,InferenceBenchMetadata& m) {
   if (o.engram.empty()) return failure("Qwen4 needs the engram table: --ple FILE");
-  if (o.backend=="vulkan") return failure("Qwen4 runs on Level Zero only",ErrorCode::unsupported);
   // The chunk sizes are fixed (qwen4_ze_prefill.hpp); -ub only names the widest one.
   const uint32_t widest=Qwen4ZePrefill::widths.front();
   if (!o.ubatch_set) o.ubatch=widest;
@@ -21,7 +20,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   Qwen4ZeOptions gpu;
   gpu.positions=capacity;
   gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
-  ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,qwen35_ze_kernel_directory(),gpu));
+  ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
   m.context_capacity=capacity; m.vocab=policy.vocab; m.bos=policy.bos;
   m.backend="Level Zero";
   m.device=model->device_description();

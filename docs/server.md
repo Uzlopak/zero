@@ -3,12 +3,11 @@
 ```sh
 cmake --build build --parallel --target zero
 build/zero serve --fake                       # no weights, no GPU: for client development
-build/zero serve -m MODEL.gguf                 # Inkling or Qwen3.5, on http://127.0.0.1:8080/v1
+build/zero serve -m MODEL.gguf                 # Qwen4 (needs --ple FILE), on http://127.0.0.1:8080/v1
 ```
 
 Options: `--host`, `--port`, `-c`, `--alias`, `--api-key`, `--temp`, `--top-p`,
-`-n`, `--think`, and for Qwen3.5 `--exact`, `--draft` and the `--spec-draft-*` flags. Qwen3.5 prompts
-use int8 matrix units by default; `--exact` keeps FP32 inputs, which is slower.
+`-n`, `--think`, and the Qwen4 flags of `zero --help`.
 
 ## Qwen4
 
@@ -77,7 +76,7 @@ Model work runs on the GPU: the token embedding, every layer, and token selectio
 temperature and top-p). The host handles HTTP, the chat template, text and token conversion,
 reply parsing, stop strings and the random number behind each draw.
 
-With Qwen3.5 `--draft`, proposing, checking, accepting and committing run in one GPU submission;
+With `--draft`, proposing, checking, accepting and committing run in one GPU submission;
 the host reads the resulting tokens. It applies at every temperature: each checked position is
 selected as a plain step would select it, and the step stops at the first that differs from the
 guess. It pays off when many guesses are right, and can be slower than plain decoding otherwise.
@@ -92,10 +91,9 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 
 - One reply is generated at a time; other requests wait.
 - A conversation that extends the previous one only processes the new tokens. Any change to
-  earlier tokens processes the whole prompt again: neither backend can rewind that far. Qwen3.5's
-  chat template changes the previous reply's header, so its follow-up turns are processed in full.
+  earlier tokens processes the whole prompt again: the runner cannot rewind that far.
 - A client that disconnects ends its reply, streaming or not: while queued, between 256-token
-  pieces of a long prompt (larger for larger Inkling prefill batches), or before the next token.
+  pieces of a long prompt, or before the next token.
   A client that only shuts down its sending side counts as disconnected.
 - Listening beyond this computer requires `--api-key`. There are no CORS headers, `POST` requires
   `Content-Type: application/json`, and a loopback server refuses other `Host` names.

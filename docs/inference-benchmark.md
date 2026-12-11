@@ -1,27 +1,24 @@
 # zero bench inference throughput
 
-Build `zero` (engine, `zero bench`, `zero serve`) and shaders with
+Build `zero` (engine, `zero bench`, `zero serve`) and its Level Zero kernels with
 `./scripts/build.sh`, then run `./build/zero bench --help`. The script defaults
 to Release and accepts CMake definitions, such as `-DCMAKE_BUILD_TYPE=Debug`.
 Set `CMAKE_BUILD_PARALLEL_LEVEL=4` to limit build jobs. It can be invoked from
-any directory and reuses the repository's `build/` and cached toolchain paths;
-on first configure it also checks `$ZERO_VULKAN_DEPS` (default:
-`~/opt/vulkan-build-deps`) for local Vulkan tools and headers. Run the resulting
-executables from the repository root: the production runner loads shaders
-from `build/`.
+any directory and reuses the repository's `build/`. The runners load the assembled
+kernels from `ze` next to the executable (or `$ZERO_KERNELS`).
 
 ```sh
 # pp512 only
-./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -p 512 -n 0
+./build/zero bench -m MODEL.gguf --ple ENGRAM -p 512 -n 0
 
 # tg128 only, starting from an empty sequence
-./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -p 0 -n 128
+./build/zero bench -m MODEL.gguf --ple ENGRAM -p 0 -n 128
 
 # One interval containing prompt and generation
-./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf -pg 512,128
+./build/zero bench -m MODEL.gguf --ple ENGRAM -pg 512,128
 
 # Generation after 256 untimed context tokens, reproducible JSON output
-./build/zero bench -m /home/aras/models/Inkling-2-Mini-UD-Q4_K_XL.gguf \
+./build/zero bench -m MODEL.gguf --ple ENGRAM \
   -p 0 -n 128 -d 256 --seed 42 -o json > build/tg128-depth256.json
 ```
 
@@ -40,43 +37,25 @@ independent tests too. Both values in `-pg` must be positive.
 | `-pg P,G` | explicit combined prompt and generation test | none |
 | `-d`, `--n-depth` | untimed context tokens before each test | 0 |
 | `-b`, `--batch-size` | logical prompt batch limit | 2048 |
-| `-ub`, `--ubatch-size` | maximum physical prefill graph capacity | 512 (Qwen3.5: 256) |
-| `--backend` | `auto`, `level-zero` (Qwen3.5 only) or `vulkan` | auto |
+| `-ub`, `--ubatch-size` | maximum physical prefill graph capacity | 128 (Qwen4) |
 | `-r`, `--repetitions` | positive measured repetition count | 5 |
 | `--seed` | unsigned 64-bit synthetic input seed | 0 |
 | `-o`, `--output` | `markdown` or `json`, written to stdout | markdown |
 
-## Qwen3.5
-
-A GGUF whose architecture starts with `qwen35` runs the same tests on the
-Qwen3.5 runner. `--backend auto` (default) uses Level Zero when its kernels are
-next to the executable and Vulkan otherwise; `level-zero` and `vulkan` force one.
-`-ub` is 1 or a multiple of 16 up to 256 (default 256). Unlike Inkling, the GPU
-also selects a greedy token after the last prompt token of each logical batch and
-every generation step, and depth batches run the output head (untimed).
-
-```sh
-./build/zero bench -m /home/aras/models/Qwen3.5-2B-Heretic/Qwen3.5-2B-Heretic-Q8_0.gguf
-```
-
 ## Default output
 
-Markdown starts with a compact comparison table. These are measured results
-from the target Inkling checkpoint with seed 42 and five repetitions:
+Markdown starts with a compact comparison table (one row per test, `backend` is Level Zero):
 
 | model | size | params | backend | ngl | test | t/s |
 | --- | ---: | ---: | --- | ---: | --- | ---: |
-| Inkling-2-Mini NVFP4/Q8_0 | 16.41 GiB | 26.07 B | Vulkan | -1 | pp512 | 100.91 ± 2.06 |
-| Inkling-2-Mini NVFP4/Q8_0 | 16.41 GiB | 26.07 B | Vulkan | -1 | tg128 | 12.13 ± 0.24 |
-| Inkling-2-Mini NVFP4/Q8_0 | 16.41 GiB | 26.07 B | Vulkan | -1 | pg512,128 | 39.15 ± 0.58 |
+| Example Q8_0 | 2.00 GiB | 2.00 B | Level Zero | -1 | pp512 | 1500.00 ± 20.00 |
 
 `t/s` is arithmetic mean throughput ± sample standard deviation. `size` is
 the sum of stored GGUF tensor bytes in GiB, excluding file metadata, padding,
 runtime repacks and state memory. `params` counts all stored tensor elements
 in decimal billions, including all MoE experts; repeated execution of shared
-loop blocks does not multiply the stored parameter count. The model cell
-uses the actual tensor quantization types. The checkpoint's filename contains
-Q4_K_XL, while its expert tensors use NVFP4 and Q8_0.
+The model cell
+uses the actual tensor quantization types.
 
 `ngl=-1` indicates all layers execute on the GPU. This engine has no selectable
 partial layer offload setting. Nondefault logical batch, physical microbatch
@@ -89,26 +68,22 @@ JSON retains detailed runtime metadata and raw samples, with exact integer
 
 ## Inference and state
 
-The benchmark uses `ModelRunner::prefill()` and `ModelRunner::forward()` on the
-normal packed prefill and decode graphs. Logical batches are at most `-b`;
-the runner divides them into physical submissions at most `-ub`, including
-partial final batches. Supported physical capacities are multiples of 64 from
-64 through 1024. Small tails use the normal M8 or M1 graphs. `-b` may be smaller
-than `-ub`: active rows respect both limits. Generation uses the decode graph.
+The benchmark calls each runner's `prefill()` and `forward()` on its normal prefill and decode graphs.
+Logical batches are at most `-b`; the runner divides them into physical submissions at most `-ub`,
+including partial final batches (capacities per architecture are listed with the options and below).
+`-b` may be smaller than `-ub`: active rows respect both limits. Generation uses the decode graph.
 
 State persists across all batches and steps within a test. Before warmup and
-each measured repetition, `reset()` zeros every retained KV and ShortConv
-ring and clears sequence positions and related cursors. No speculative
-verifier, drafter, sampling or chat template is used. KV and recurrent
-ShortConv storage are FP32. Every successful repetition checks the final
+each measured repetition, `reset()` clears the retained KV and recurrent state, sequence positions and
+related cursors. No speculative
+verifier, drafter, sampling or chat template is used. Attention KV and recurrent state are FP32 unless Qwen4 selects an NVFP4 KV cache (`-ctk nvfp4`). Every successful repetition checks the final
 position against `D + P`, `D + G`, or `D + P + G`.
 
 Context allocation is the maximum required by any enabled test, including
 depth. Independent pp and tg capacities are not added. The model's declared
 context limit is checked before backend initialization. Unsupported model
 architectures, physical capacities, invalid counts and device/buffer limits
-produce errors; there is no truncation beyond capacity. This engine currently
-supports `inkling2_loop` models and its Vulkan backend.
+produce errors; there is no truncation beyond capacity. This engine runs Qwen4 models on Level Zero.
 
 ## Synthetic inputs
 
@@ -124,12 +99,11 @@ When GGUF `tokenizer.ggml.add_bos_token` is true, the first input of each
 synthetic phase is replaced with the validated `bos_token_id`: the depth
 prefix if present, the measured prompt if present, and the first generation
 step if present. Replacement never adds a token or resets the context at a
-phase boundary. Inkling's raw prompt path has no implicit BOS when this flag
-is absent; the shipped checkpoint has no BOS.
+phase boundary. The raw prompt path has no implicit BOS when this flag is absent.
 
 ## Warmup, logits and timing
 
-Model loading, Vulkan initialization, pipeline creation and graph recording
+Model loading, Level Zero initialization, kernel loading and graph recording
 finish before any benchmark work. Each prompt test warms the complete prompt,
 using the configured batching. Generation tests warm one single-token forward;
 pg warms the complete prompt followed by one decode step. Warmups use the
@@ -139,19 +113,14 @@ Each measured repetition resets state, prefills depth without logits, waits
 for queue completion, then starts a high-resolution `steady_clock` timer.
 Prompt processing ends with synchronization. Every generation step waits for
 completion. Pg includes both phases in one interval. The timer stops after the
-final synchronization. Production inference currently waits for a Vulkan fence
-on **every physical submission**, including prompt microbatches. Explicit
-`vkQueueWaitIdle` calls at measurement boundaries and after generation steps
-make completion part of the benchmark contract. GPU errors invalidate the
+final synchronization. Production inference waits for the GPU on **every physical submission**, including prompt
+microbatches, and again at measurement boundaries and after generation steps, so completion is part
+of the benchmark contract. GPU errors invalidate the
 run and no successful report is printed.
 
-The last prompt token computes the normal full padded FP32 Q8 LM-head output
-with the configured softcap. Earlier prompt batches and depth preparation
-skip the head. Every generation input computes the same full head. Outputs
-live in host-visible coherent mapped memory, with the normal compute-to-host
-barrier and fence wait. There is no staging copy, explicit bulk logit transfer,
-CPU logit scan, argmax, sampling or token printing. The benchmark discards the
-borrowed logit span. Normal host inference validation, token dispatch setup,
+The last prompt token of each logical batch and every generation input run the output head and the
+GPU selects the greedy token; the result is the selected token in host-visible memory, with no
+logit transfer, CPU logit scan, sampling or token printing. Normal host inference validation, token dispatch setup,
 queue submission, execution and synchronization overhead are timed. RNG,
 state clearing, depth preparation, warmup and result formatting are excluded.
 Normal graph boundary timestamps remain; per-dispatch profiling is disabled.
@@ -170,7 +139,7 @@ and errors use stderr so redirected JSON stays parseable.
 
 The workload names, independent default tests, depth and throughput statistics
 follow [llama-bench](https://github.com/ggml-org/llama.cpp/tree/master/tools/llama-bench).
-Zero uses its own inference engine and Vulkan kernels, and its own JSON schema.
+Zero uses its own inference engine and Level Zero kernels, and its own JSON schema.
 It accepts one value per option and one pg pair, without Cartesian sweeps,
 CSV/SQL output, CPU/offload switches, or selectable KV precision. Physical
 capacities follow Zero's existing graph limits. `--seed`, precomputed inputs
@@ -183,10 +152,8 @@ be matched when comparing another engine's numbers.
 ## Validation
 
 `ctest --test-dir build --output-on-failure` includes CPU scheduling tests with
-a fake clock and deferred device work, metadata/BOS and JSON roundtrip tests,
-and a small GPU model test. The GPU test checks physical batches 64/6/5,
-continued decode, complete KV/ShortConv/position reset, and bit-identical replay
-on the same batches. Routine tests contain no performance timing loops. Real
+a fake clock and deferred device work, and metadata/BOS, option parsing and JSON roundtrip tests.
+Routine tests contain no performance timing loops. Real
 model benchmark runs are performed separately.
 
 ## Qwen4

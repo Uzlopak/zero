@@ -1,4 +1,4 @@
-// CPU-only: the adapter that serves a Qwen3.5 or Qwen4 runner, checked against a stub runner.
+// CPU-only: the adapter that serves a Qwen4 runner, checked against a stub runner.
 #include "serve_runner_model.hpp"
 #include "test_support.hpp"
 

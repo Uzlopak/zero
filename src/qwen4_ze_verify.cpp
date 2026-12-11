@@ -1,7 +1,7 @@
 // Creation and execution of the verify trunk and its commit.
 #include "qwen4_ze_verify.hpp"
 #include "qwen4_ze_attn.hpp"
-#include "specialization_ids.hpp"
+#include "model_sampler.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -68,7 +68,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"s_up",m*config.shared_width},{"s_act",m*config.shared_width},{"shared",m*hidden},{"embedding",m*hidden},
       {"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},{"query",m*wide},{"ple_gated",m*wide},
       {"ple_normed",m*wide},{"vocab_logits",m*config.vocab},{"vocab_partials",m*((config.vocab+1023)/1024*2)},
-      {"sample_partials",m*((config.vocab+INKLING_SAMPLE_CHUNK-1)/INKLING_SAMPLE_CHUNK)*INKLING_SAMPLE_BINS}};
+      {"sample_partials",m*((config.vocab+kSampleChunk-1)/kSampleChunk)*kSampleBins}};
   for (const auto& [name,count]:sizes) ZERO_CHECK(v->scratch(name,count));
 
   // A layer records at most 48 + 6 * width dispatches, the embeddings and the head under 64, the sampler 16 per

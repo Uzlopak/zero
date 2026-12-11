@@ -20,7 +20,7 @@ Shard 2 (an IQ4_NL copy of the engram) is never opened.
 | Format | Tensors | GB | zero today |
 | --- | --- | ---: | --- |
 | IQ4_XS | expert gate and up | 11.41 | none |
-| Q4_K | expert down | 6.04 | decoder (Vulkan) |
+| Q4_K | expert down | 6.04 | decoder |
 | Q5_K | embedding, GDN qkv+gate | 1.46 | none |
 | Q8_0 | most dense projections | 0.88 | yes |
 | Q6_K | output head, hyper-connection up | 0.55 | type known, no kernel found |
@@ -47,7 +47,7 @@ Real speed will be lower.
 | Q8_0 projections, norm, conv, GDN, embedding, sampler | Qwen3.5 kernels | adapt shapes; GDN gate is sigmoid, not SiLU |
 | Attention | Qwen3.5 `attn*` | 256-wide heads, 2 KV heads, sigmoid gate on the output |
 | RoPE | Qwen3.5 | base 1e7, 64 dims; text positions are equal in all M-RoPE sections |
-| MoE routing | Inkling's Vulkan MoE is the nearest design | new for Level Zero and for IQ4_XS / Q4_K |
+| MoE routing | no earlier MoE design remains in the tree | new for Level Zero and for IQ4_XS / Q4_K |
 | Hyper-connection mix and combine | none | new |
 | PLE gate and dilated conv | none | new |
 | QSA indexer and block selection | none | new |
@@ -120,16 +120,14 @@ Each step ends with a check against llama.cpp tensor dumps
    rounding), then batched Q5_K and Q6_K.
 7. **QSA**, then longer contexts.
 8. **Speed:** batched prefill, per-kernel profiles. MTP drafting after that.
-9. **Vulkan** port, then Q8_0 KV on both.
+9. Q8_0 KV.
 
 The riskiest kernel is the IQ4_XS expert projection: it is 56% of the weights and
 its codebook-and-sign blocks are awkward to decode on a GPU.
 
 ## Decisions
 
-- **Backends.** Level Zero first, then Vulkan once the whole model matches the
-  CPU reference and llama.cpp. The user wants Level Zero and is considering
-  Vulkan too ("maybe also do vulkan").
+- **Backends.** Level Zero only; the Vulkan code was removed from the repository.
 - **KV precision.** FP32 for now. Q8_0 KV is wanted later; the llama.cpp command
   in use has `-ctk q8_0 -ctv q8_0`, so compare against an F32 KV run until then.
 - **Open:** if it does not fit with the desktop running, a shorter context or a

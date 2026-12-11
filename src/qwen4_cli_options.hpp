@@ -1,10 +1,10 @@
 #pragma once
-// Options of `zero` on Qwen4: the Qwen3.5 ones that apply, --ple, and --draft with --spec-draft-n-max N: the
+// Options of `zero` on Qwen4: the shared chat options, --ple, and --draft with --spec-draft-n-max N: the
 // MTP block chains N drafts (1 to 3, default 3) that the trunk verifies in one pass, greedy or sampled.
 // --model-draft DIR drafts with a DFlash 2 checkpoint instead, the same N.
 // -ctk/-ctv pick the KV cache type (kv_cache_type.hpp).
 #include "kv_cache_type.hpp"
-#include "qwen35_cli_options.hpp"
+#include "chat_options.hpp"
 
 namespace zero {
 struct Qwen4CliOptions {
@@ -16,7 +16,7 @@ struct Qwen4CliOptions {
   KvCacheType kv=KvCacheType::f32;
   std::string prompt_cache;  // --prompt-cache FILE: the prompt's sequence state, saved and restored (not with --draft, the MTP block)
   bool prompt_cache_ro=false, prompt_cache_all=false;  // llama.cpp's --prompt-cache-ro and --prompt-cache-all
-  Qwen35CliOptions common;
+  ChatCliOptions common;
 };
 [[nodiscard]] Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv);
 }

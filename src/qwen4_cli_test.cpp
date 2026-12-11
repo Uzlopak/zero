@@ -59,8 +59,6 @@ int main() {
   test_require(bool(parse({"--model","m","--ple","e","--draft","--temp","0"})),"greedy drafting in chat");
   test_require(bool(parse({"--model","m","--ple","e","--prompt","hi","--draft","--temp","0.5"})),"sampled drafting");
   test_require(!parse({"--model","m","--ple","e","--prompt","hi","--exact"}),"accepted --exact");
-  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--backend","vulkan"}),"accepted Vulkan");
-  test_require(bool(parse({"--model","m","--ple","e","--prompt","hi","--backend","level-zero"})),"Level Zero");
   test_require(test_value(parse({"--model","m","--ple","e"})).kv==KvCacheType::f32,"the KV cache defaults to FP32");
   test_require(test_value(parse({"--model","m","--ple","e","--cache-type-k","nvfp4","--cache-type-v","nvfp4"})).kv==
       KvCacheType::nvfp4,"NVFP4 KV cache");
