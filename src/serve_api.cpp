@@ -1,4 +1,6 @@
 #include "serve_api.hpp"
+
+#include <chrono>
 #include "serve_json.hpp"
 
 #include <ctime>
@@ -59,8 +61,8 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   // Without CORS headers and with these checks, web pages cannot use a local server.
   if (options_.local_only && !loopback_host(call.host)) return reject(out, 403, "unexpected Host header");
   const bool chat = call.path == "/v1/chat/completions", text = call.path == "/v1/completions";
-  const bool health = call.path == "/health", models = call.path == "/v1/models", props = call.path == "/props";
-  if (!chat && !text && !health && !models && !props) return reject(out, 404, "unknown route");
+  const bool health = call.path == "/health", models = call.path == "/v1/models", props = call.path == "/props", metrics = call.path == "/metrics";
+  if (!chat && !text && !health && !models && !props && !metrics) return reject(out, 404, "unknown route");
   if (call.method != (chat || text ? "POST" : "GET")) return reject(out, 405, "method not allowed");
   if (health) {
     out.send(200, "application/json", "{\"status\":\"ok\"}");
@@ -68,6 +70,10 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   }
   if (!options_.api_key.empty() && !same_secret(call.authorization, "Bearer " + options_.api_key))
     return reject(out, 401, "missing or wrong API key", "invalid_api_key");
+  if (metrics) {
+    out.send(200, "text/plain; version=0.0.4", metrics_.render(engine_.model_id, engine_.context));
+    return;
+  }
   if (props) {
     // llama.cpp's /props, which its web interface reads at start: the defaults a request starts from.
     const auto& s = options_.sampling;
@@ -95,8 +101,18 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   auto request = chat ? parse_chat_request(call.body, defaults) : parse_completion_request(call.body, defaults);
   if (!request) return reject(out, 400, request.error().message);
 
+  const auto arrived = std::chrono::steady_clock::now();
+  const auto since = [](auto from) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); };
+  metrics_.queued();
   // One model, one sequence: tokenizing and generating run one request at a time.
   const std::lock_guard lock(generating_);
+  const double waited = since(arrived);
+  metrics_.started();
+  struct Turn {
+    Metrics& metrics;
+    bool counted = false;
+    ~Turn() { if (!counted) metrics.left(); }
+  } turn{metrics_};
   if (cancelled_) return reject(out, 503, "the server is shutting down");
   // A client that left, also while queued, gets no further work or reply.
   bool gone = false;
@@ -169,6 +185,13 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     deliver(std::move(delta), false);
     return alive && present() && !cancelled_ && !stops.stopped();
   }, [&] { return present() && !cancelled_; });
+  {
+    Generation none;
+    const bool ok = bool(generation);
+    const char* reason = !ok ? "error" : generation->interrupted ? "abort" : generation->finish == Finish::length ? "length" : "stop";
+    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived));
+    turn.counted = true;
+  }
   if (gone) return;
   Status status;
   if (!generation) status = std::unexpected(generation.error());

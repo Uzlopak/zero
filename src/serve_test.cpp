@@ -4,6 +4,7 @@
 #include "serve_api.hpp"
 #include "serve_fake.hpp"
 #include "serve_json.hpp"
+#include "serve_metrics.hpp"
 #include "test_support.hpp"
 #include "tokenizer.hpp"
 
@@ -249,6 +250,35 @@ struct ScriptModel : ServeModel {
   }
 };
 
+// Prometheus text: counters, gauges and histograms with cumulative buckets.
+void metric_families() {
+  Metrics metrics;
+  metrics.queued();
+  metrics.started();
+  Generation first;
+  first.prompt_tokens = 100;
+  first.cached_tokens = 40;
+  first.completion_tokens = 10;
+  first.prompt_ms = 500;
+  first.predicted_ms = 500;
+  metrics.finished("stop", first, 0.5, 1.5);
+  metrics.queued();
+  metrics.started();
+  Generation second;
+  second.prompt_tokens = 10;
+  second.completion_tokens = 2;
+  second.prompt_ms = 5000;
+  second.predicted_ms = 100;
+  metrics.finished("length", second, 1.5, 6.7);
+  const auto text = metrics.render("m", 4096);
+  test_require(has(text, "zero_prompt_tokens_total 70") && has(text, "zero_prefix_cache_hit_tokens_total 40") &&
+      has(text, "zero_prefix_cache_query_tokens_total 110") && has(text, "zero_generation_tokens_total 12"), "token counters");
+  test_require(has(text, "zero_time_to_first_token_seconds_bucket{le=\"1\"} 1") &&
+      has(text, "zero_time_to_first_token_seconds_bucket{le=\"10\"} 2") &&
+      has(text, "zero_time_to_first_token_seconds_count 2") && has(text, "zero_time_to_first_token_seconds_sum 7.5"), "histogram");
+  test_require(has(text, "zero_decode_tokens_per_second 20") && has(text, "zero_max_context_tokens{model=\"m\"} 4096"), "gauges");
+}
+
 void sessions() {
   ScriptModel model;
   model.script = {5, 6, 0};
@@ -467,6 +497,15 @@ void api() {
   server.handle(post("/v1/completions", R"({"prompt":"abc","max_tokens":2})"), raw);
   test_require(has(raw.body, R"("text":"ab")") && has(raw.body, R"("finish_reason":"length")"), "completions");
 
+  Recorder metrics;
+  server.handle({"GET", "/metrics", "", "", "localhost", ""}, metrics);
+  test_require(metrics.status == 200 && has(metrics.body, "# TYPE zero_requests_finished_total counter") &&
+      has(metrics.body, "zero_requests_finished_total{finish_reason=\"stop\"} 3") &&
+      has(metrics.body, "zero_requests_finished_total{finish_reason=\"length\"} 1") &&
+      has(metrics.body, "zero_time_to_first_token_seconds_bucket{le=\"+Inf\"} 4") &&
+      has(metrics.body, "zero_requests_running 0") && has(metrics.body, "zero_requests_waiting 0") &&
+      has(metrics.body, "zero_max_context_tokens") && has(metrics.body, "zero_generation_tokens_total"), "metrics");
+
   // A client that left while queued or during the prompt costs no generation.
   Recorder left;
   left.alive_calls = 0;
@@ -515,6 +554,7 @@ int main() {
   tagged_replies();
   channel_replies();
   stop_strings();
+  metric_families();
   sessions();
   sampled_drafting();
   snapshot_sessions();

@@ -1,6 +1,7 @@
 #pragma once
 #include "jinja_template.hpp"
 #include "serve_generate.hpp"
+#include "serve_metrics.hpp"
 #include "serve_reply.hpp"
 
 #include <atomic>
@@ -55,6 +56,7 @@ class ServeApi {
   ServeEngine engine_;
   ApiOptions options_;
   Session session_;
+  Metrics metrics_;
   std::mutex generating_;
   std::atomic<bool> cancelled_{false};
   std::atomic<uint64_t> requests_{0};

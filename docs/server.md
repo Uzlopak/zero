@@ -30,6 +30,11 @@ not with `--draft`.
 - `GET /v1/models`, `GET /health`.
 - `GET /props`: llama.cpp's start-up object (`model_alias`, `default_generation_settings.n_ctx` and `params`,
   `total_slots` 1, `modalities`), for web interfaces.
+- `GET /metrics`: Prometheus text (behind `--api-key` when set): `zero_requests_running`, `zero_requests_waiting`,
+  token counters (`zero_prompt_tokens_total`, `zero_generation_tokens_total`, `zero_prefix_cache_hit_tokens_total`,
+  `zero_prefix_cache_query_tokens_total`), `zero_requests_finished_total{finish_reason}` (stop, length, abort,
+  error), histograms of the time to the first token (queue included), the request and the time per output token,
+  the last request's prompt and decode tokens per second, and `zero_max_context_tokens`.
 - Every non-streamed reply, and the streamed one with `stream_options.include_usage`, carries llama.cpp's
   `timings` beside `usage`: `cache_n`, `prompt_n`, `prompt_ms`, `prompt_per_second`, `predicted_n`,
   `predicted_ms`, `predicted_per_second`.

@@ -1,0 +1,95 @@
+#include "serve_metrics.hpp"
+
+#include <algorithm>
+#include <format>
+
+namespace zero::serve {
+void Metrics::Histogram::add(double value) {
+  for (size_t i = 0; i < bounds.size(); ++i)
+    if (value <= bounds[i]) ++below[i];
+  ++count;
+  sum += value;
+}
+
+void Metrics::queued() {
+  const std::lock_guard lock(mutex_);
+  ++waiting_;
+}
+
+void Metrics::started() {
+  const std::lock_guard lock(mutex_);
+  if (waiting_) --waiting_;
+  ++running_;
+}
+
+void Metrics::left() {
+  const std::lock_guard lock(mutex_);
+  if (running_) --running_;
+}
+
+void Metrics::finished(std::string_view reason, const Generation& g, double wait, double total) {
+  const std::lock_guard lock(mutex_);
+  if (running_) --running_;
+  (reason == "stop" ? stopped_ : reason == "length" ? length_ : reason == "abort" ? aborted_ : failed_)++;
+  const uint32_t read = g.prompt_tokens - std::min(g.cached_tokens, g.prompt_tokens);
+  prompt_tokens_ += read;
+  cached_tokens_ += g.cached_tokens;
+  query_tokens_ += g.prompt_tokens;
+  generated_ += g.completion_tokens;
+  prompt_seconds_ += g.prompt_ms / 1000;
+  decode_seconds_ += g.predicted_ms / 1000;
+  if (g.prompt_ms > 0 && read) prefill_rate_ = read * 1000.0 / g.prompt_ms;
+  if (g.predicted_ms > 0 && g.completion_tokens) decode_rate_ = g.completion_tokens * 1000.0 / g.predicted_ms;
+  if (reason == "error") return;
+  first_token_.add(wait + g.prompt_ms / 1000);
+  duration_.add(total);
+  // Time per output token over the whole reply, queue and prompt excluded.
+  if (g.completion_tokens) per_token_.add(g.predicted_ms / 1000 / g.completion_tokens);
+}
+
+namespace {
+void family(std::string& out, std::string_view name, std::string_view type, std::string_view help) {
+  out += std::format("# HELP {} {}\n# TYPE {} {}\n", name, help, name, type);
+}
+void histogram(std::string& out, std::string_view name, std::string_view help, const auto& bounds, const auto& below,
+               uint64_t count, double sum) {
+  family(out, name, "histogram", help);
+  for (size_t i = 0; i < bounds.size(); ++i) out += std::format("{}_bucket{{le=\"{}\"}} {}\n", name, bounds[i], below[i]);
+  out += std::format("{0}_bucket{{le=\"+Inf\"}} {1}\n{0}_sum {2}\n{0}_count {1}\n", name, count, sum);
+}
+}
+
+std::string Metrics::render(std::string_view model, uint32_t context) const {
+  const std::lock_guard lock(mutex_);
+  std::string out;
+  const auto gauge = [&](std::string_view name, std::string_view help, auto value, std::string_view labels = {}) {
+    family(out, name, "gauge", help);
+    out += std::format("{}{} {}\n", name, labels, value);
+  };
+  const auto counter = [&](std::string_view name, std::string_view help, auto value) {
+    family(out, name, "counter", help);
+    out += std::format("{} {}\n", name, value);
+  };
+  gauge("zero_requests_running", "Requests being answered.", running_);
+  gauge("zero_requests_waiting", "Requests waiting for the model.", waiting_);
+  counter("zero_prompt_tokens_total", "Prompt tokens read (not those taken from the prefix cache).", prompt_tokens_);
+  counter("zero_generation_tokens_total", "Tokens generated.", generated_);
+  counter("zero_prefix_cache_hit_tokens_total", "Prompt tokens found in the prefix cache.", cached_tokens_);
+  counter("zero_prefix_cache_query_tokens_total", "Prompt tokens looked up in the prefix cache.", query_tokens_);
+  counter("zero_prompt_seconds_total", "Time spent reading prompts.", prompt_seconds_);
+  counter("zero_decode_seconds_total", "Time spent generating tokens.", decode_seconds_);
+  family(out, "zero_requests_finished_total", "counter", "Requests finished, by reason.");
+  for (const auto& [reason, count] : {std::pair{"stop", stopped_}, {"length", length_}, {"abort", aborted_}, {"error", failed_}})
+    out += std::format("zero_requests_finished_total{{finish_reason=\"{}\"}} {}\n", reason, count);
+  histogram(out, "zero_time_to_first_token_seconds", "Time from arrival to the first token.", Histogram::bounds,
+            first_token_.below, first_token_.count, first_token_.sum);
+  histogram(out, "zero_request_duration_seconds", "Time from arrival to the end of the reply.", Histogram::bounds,
+            duration_.below, duration_.count, duration_.sum);
+  histogram(out, "zero_time_per_output_token_seconds", "Time per generated token.", Histogram::bounds,
+            per_token_.below, per_token_.count, per_token_.sum);
+  gauge("zero_prefill_tokens_per_second", "Prompt reading speed of the last request.", prefill_rate_);
+  gauge("zero_decode_tokens_per_second", "Generation speed of the last request.", decode_rate_);
+  gauge("zero_max_context_tokens", "Context length in tokens.", context, std::format("{{model=\"{}\"}}", model));
+  return out;
+}
+}
