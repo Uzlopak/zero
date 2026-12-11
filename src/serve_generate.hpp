@@ -28,6 +28,11 @@ class ServeModel {
   // Feeds `pending` and returns the following tokens, selected as configured; every input it
   // consumed is `pending` and all but the last returned token.
   [[nodiscard]] virtual Result<std::vector<uint32_t>> draft(uint32_t pending);
+  // A model that cannot rewind keeps one copy of its state: snapshot() takes it as the sequence stands, and
+  // restore_snapshot() returns to it when its tokens are a proper prefix of `input` (the number of tokens, 0: nothing
+  // restored and the state is untouched). A model without snapshots keeps these.
+  [[nodiscard]] virtual Status snapshot() { return {}; }
+  [[nodiscard]] virtual Result<size_t> restore_snapshot(std::span<const uint32_t>) { return size_t(0); }
   // The prompt cache: the sequence state saved to a file, and restored from it when its tokens are a proper prefix
   // of `input` (the number restored, 0 for none). Models that cannot do either keep these.
   [[nodiscard]] virtual Result<size_t> load_state(const std::string&, std::span<const uint32_t>) { return size_t(0); }

@@ -4,6 +4,10 @@
 #include <iostream>
 
 namespace zero::serve {
+namespace {
+// Prompts at least this long (tokens read this request) leave a snapshot.
+constexpr size_t snapshot_prompt = 256;
+}
 
 Result<std::vector<uint32_t>> ServeModel::draft(uint32_t) { return failure("this model does not draft"); }
 
@@ -24,8 +28,19 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   size_t common = std::min(size_t(mismatch.in1 - consumed_.begin()), prompt.size() - 1);
   if (common < consumed_.size()) {
     if (!common || !model_.rewind(uint32_t(common))) {
-      common = 0;
-      ZERO_CHECK(model_.rewind(0));
+      // The state cannot step back: resume from the snapshot of an earlier prompt when this one continues it.
+      size_t resumed = 0;
+      if (common) {
+        ZERO_ASSIGN(restored, model_.restore_snapshot(prompt));
+        resumed = restored;
+      }
+      if (resumed) {
+        common = resumed;
+        consumed_.assign(prompt.begin(), prompt.begin() + std::ptrdiff_t(common));
+      } else {
+        common = 0;
+        ZERO_CHECK(model_.rewind(0));
+      }
     }
     consumed_.resize(common);
   }
@@ -44,12 +59,23 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     const auto part = left.first(std::min(left.size(), chunk));
     left = left.subspan(part.size());
     if (left.empty()) {
-      ZERO_ASSIGN(selected, model_.select(part));
+      auto last = part;
+      if (rest.size() >= snapshot_prompt) {
+        // A long prompt keeps its state before the last token, so a repeat or a branch need not read it again.
+        if (part.size() > 1) {
+          ZERO_CHECK(model_.feed(part.first(part.size() - 1)));
+          consumed_.insert(consumed_.end(), part.begin(), part.end() - 1);
+          last = part.last(1);
+        }
+        ZERO_CHECK(model_.snapshot());
+      }
+      ZERO_ASSIGN(selected, model_.select(last));
       token = selected;
+      consumed_.insert(consumed_.end(), last.begin(), last.end());
     } else {
       ZERO_CHECK(model_.feed(part));
+      consumed_.insert(consumed_.end(), part.begin(), part.end());
     }
-    consumed_.insert(consumed_.end(), part.begin(), part.end());
   }
   std::vector<uint32_t> drafted;
   size_t next = 0;

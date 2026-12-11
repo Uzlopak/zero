@@ -41,6 +41,19 @@ class RunnerModel : public ServeModel {
       return size_t(0);
     }
   }
+  Status snapshot() override {
+    if constexpr (requires { runner_->snapshot(); }) return runner_->snapshot();
+    else return {};
+  }
+  Result<size_t> restore_snapshot(std::span<const uint32_t> input) override {
+    if constexpr (requires { runner_->restore_snapshot(input); }) {
+      ZERO_ASSIGN(restored, runner_->restore_snapshot(input));
+      if (restored) position_ = uint32_t(restored);
+      return restored;
+    } else {
+      return size_t(0);
+    }
+  }
   Status save_state(const std::string& path) override {
     if constexpr (requires { runner_->save_state(path); }) return runner_->save_state(path);
     else return {};

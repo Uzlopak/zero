@@ -90,6 +90,11 @@ class Qwen4Ze {
   // options.draft: the MTP block would also need its position and the last residual.
   [[nodiscard]] Status save_state(const std::string& path);
   [[nodiscard]] Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input);
+  // One in-memory copy of the sequence (the rows in use of every state buffer, in device memory): snapshot() takes it,
+  // restore_snapshot() returns to it when its tokens are a proper prefix of `input` and gives their number (0: not
+  // restored, the sequence untouched). Not with options.draft. A copy that cannot be made leaves no snapshot.
+  [[nodiscard]] Status snapshot();
+  [[nodiscard]] Result<size_t> restore_snapshot(std::span<const uint32_t> input);
   // With options.taps: position `position`'s taps, taps().size() * hidden floats (the ring keeps the last `positions()`).
   [[nodiscard]] Status read_taps(uint32_t position, std::vector<float>& out) const;
   // With options.dflash2: the drafter's path after `pending` (the selected token, not yet in the sequence) at the
@@ -211,6 +216,8 @@ class Qwen4Ze {
   std::shared_ptr<Shared> s_;                   // activation buffers every layer reuses
   std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
   std::vector<uint32_t> tokens_;
+  std::vector<ZeBuffer> snapshot_;           // per state buffer, what snapshot_tokens_ used of it
+  std::vector<uint32_t> snapshot_tokens_;       // empty: no snapshot
   std::vector<float> logits_;
   std::vector<float> draft_logits_;
   std::vector<std::vector<float>> residuals_;   // with trace

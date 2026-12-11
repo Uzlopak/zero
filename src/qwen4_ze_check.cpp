@@ -294,6 +294,24 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
            <<total-head<<" more: logits "<<(same?"identical":"DIFFERENT")<<'\n';
   std::filesystem::remove(cache,ignored);
   if (!same) return failure("the restored sequence continues differently");
+  // The in-memory snapshot (the server's repeat and branch resume): the same round trip without a file.
+  gpu.reset();
+  ZERO_CHECK(gpu.prefill(prefix));
+  ZERO_CHECK(gpu.snapshot());
+  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
+  gpu.reset();
+  ZERO_ASSIGN(snap_none,gpu.restore_snapshot(prefix));
+  ZERO_ASSIGN(snap_other,gpu.restore_snapshot(std::span(ids).subspan(1,total-1)));
+  if (snap_none!=0 || snap_other!=0 || gpu.position()!=0) return failure("a snapshot must not restore for a prompt it is not a proper prefix of");
+  const auto snap_start=std::chrono::steady_clock::now();
+  ZERO_ASSIGN(snap_restored,gpu.restore_snapshot(whole));
+  const double snap_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-snap_start).count();
+  if (snap_restored!=head || gpu.position()!=head) return failure("the snapshot restored "+std::to_string(snap_restored)+" tokens, not "+std::to_string(head));
+  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
+  ZERO_ASSIGN(snap_got,gpu.logits());
+  const bool snap_same=snap_got.size()==expected.size() && std::equal(snap_got.begin(),snap_got.end(),expected.begin());
+  std::cout<<"snapshot of "<<head<<" tokens restored in "<<snap_ms<<" ms: logits "<<(snap_same?"identical":"DIFFERENT")<<'\n';
+  if (!snap_same) return failure("the snapshot continues differently");
   return {};
 }
 // The drift after prefixes of a text, each one token past a whole number of chunks.

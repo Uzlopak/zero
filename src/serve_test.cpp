@@ -221,6 +221,19 @@ struct ScriptModel : ServeModel {
     state.resize(position);
     return {};
   }
+  // The end-of-prompt snapshot: a copy of the state taken before the last prompt token.
+  std::vector<uint32_t> snap;
+  uint32_t snapshots = 0;
+  Status snapshot() override {
+    snap = state;
+    ++snapshots;
+    return {};
+  }
+  Result<size_t> restore_snapshot(std::span<const uint32_t> input) override {
+    if (snap.empty() || snap.size() >= input.size() || !std::ranges::equal(snap, input.first(snap.size()))) return size_t(0);
+    state = snap;
+    return snap.size();
+  }
   // A disk of saved sequences by file name, shared between models, like the prompt cache files.
   std::map<std::string, std::vector<uint32_t>>* disk = nullptr;
   Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input) override {
@@ -312,6 +325,34 @@ void template_string_methods() {
 
 HttpCall post(std::string_view path, std::string_view body) {
   return {"POST", std::string(path), "", "application/json", "127.0.0.1:8080", std::string(body)};
+}
+
+// A model that cannot rewind (recurrent state) resumes a repeated or branching prompt from the snapshot taken
+// before the last token of the previous long prompt.
+void snapshot_sessions() {
+  ScriptModel model;
+  model.refuse_rewind = true;
+  model.script = {5, 6, 0};
+  Session session(model, 1024, [](int32_t t) { return t == 0; });
+  SamplingParams params;
+  params.temperature = 0;
+  std::vector<int32_t> out;
+  const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+  std::vector<uint32_t> prompt(300);
+  for (size_t i = 0; i < prompt.size(); ++i) prompt[i] = uint32_t(1 + i % 50);
+  test_value(session.run(prompt, params, collect));
+  test_require(model.snapshots == 1, "a long prompt is snapshotted once");
+  model.fed = 0;
+  const auto again = test_value(session.run(prompt, params, collect));
+  test_require(again.cached_tokens == 299 && model.fed == 1 && model.resets == 0, "a repeated prompt resumes from the snapshot");
+  test_require(model.snapshots == 1, "a resumed prompt keeps the snapshot");
+  auto branch = prompt;
+  branch.insert(branch.end(), {7, 7, 7});
+  const auto longer = test_value(session.run(branch, params, collect));
+  test_require(longer.cached_tokens == 299 && model.resets == 0, "a prompt extending the snapshot resumes too");
+  std::vector<uint32_t> short_prompt{1, 2, 3};
+  test_value(session.run(short_prompt, params, collect));
+  test_require(model.snapshots == 1, "short prompts are not snapshotted");
 }
 
 // --prompt-cache: a new process restores the saved sequence when the first request extends it.
@@ -460,6 +501,7 @@ int main() {
   stop_strings();
   sessions();
   sampled_drafting();
+  snapshot_sessions();
   cached_sessions();
   interrupted_sessions();
   api();

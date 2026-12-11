@@ -88,4 +88,39 @@ Result<size_t> Qwen4Ze::load_state(const std::string& path, std::span<const uint
   tokens_=reader.tokens();
   return count;
 }
+
+// The snapshot is the file's content kept in device memory: the same rows in use, so a restore is a copy.
+Status Qwen4Ze::snapshot() {
+  snapshot_tokens_.clear();
+  if (options_.draft || failed_ || tokens_.empty()) return {};
+  const auto& states=weights_->states();
+  if (snapshot_.size()!=states.size()) { snapshot_.clear(); snapshot_.resize(states.size()); }
+  for (size_t i=0;i<states.size();++i) {
+    const size_t used=state_bytes(states[i].first,states[i].second->size(),tokens_.size());
+    if (snapshot_[i].size()<used) {
+      auto created=ZeBuffer::create(*context_,used,ZeMemory::device);
+      if (!created) return {};  // no memory for a copy: no snapshot, the sequence goes on
+      snapshot_[i]=std::move(*created);
+    }
+    ZERO_CHECK(context_->copy(snapshot_[i].data<uint8_t>(),states[i].second->data<uint8_t>(),used));
+  }
+  snapshot_tokens_=tokens_;
+  return {};
+}
+
+Result<size_t> Qwen4Ze::restore_snapshot(std::span<const uint32_t> input) {
+  const size_t count=snapshot_tokens_.size();
+  const auto& states=weights_->states();
+  if (!count || count>=input.size() || snapshot_.size()!=states.size() || !is_prefix(snapshot_tokens_,input)) return size_t(0);
+  reset();
+  for (size_t i=0;i<states.size();++i) {
+    const size_t used=state_bytes(states[i].first,states[i].second->size(),count);
+    if (const Status copied=context_->copy(states[i].second->data<uint8_t>(),snapshot_[i].data<uint8_t>(),used);!copied) {
+      reset();
+      return std::unexpected(copied.error());
+    }
+  }
+  tokens_=snapshot_tokens_;
+  return count;
+}
 }
