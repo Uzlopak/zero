@@ -293,15 +293,33 @@ void device_stats() {
   const fs::path root = fs::temp_directory_path() / "zero_device_stats_test";
   std::error_code ignored;
   fs::remove_all(root, ignored);
-  fs::create_directories(root / "drm" / "card0" / "device" / "tile0" / "gt0" / "freq0", ignored);
+  const fs::path device = root / "pci" / "0000:00:02.0";
+  fs::create_directories(device / "tile0" / "gt0" / "freq0" / "throttle", ignored);
+  fs::create_directories(root / "drm" / "card0", ignored);
+  fs::create_directory_symlink(device, root / "drm" / "card0" / "device", ignored);
+  fs::create_directories(root / "proc" / "fdinfo", ignored);
   const auto write = [](const fs::path& path, std::string_view text) { std::ofstream(path) << text; };
-  const auto freq = root / "drm" / "card0" / "device" / "tile0" / "gt0" / "freq0";
-  write(root / "drm" / "card0" / "device" / "vendor", "0x8086\n");
+  const auto freq = device / "tile0" / "gt0" / "freq0";
+  write(device / "vendor", "0x8086\n");
+  write(freq / "throttle" / "status", "1\n");
+  write(freq / "throttle" / "reason_pl1", "1\n");
+  write(freq / "throttle" / "reason_thermal", "0\n");
+  // The server's own DRM clients: one holding two descriptors, and one on another card.
+  const std::string mine = "drm-driver:\txe\ndrm-client-id:\t7\ndrm-pdev:\t0000:00:02.0\ndrm-resident-system:\t100 KiB\n"
+      "drm-resident-gtt:\t28 KiB\ndrm-cycles-ccs:\t50\ndrm-total-cycles-ccs:\t200\ndrm-engine-capacity-vcs:\t2\n";
+  write(root / "proc" / "fdinfo" / "3", mine);
+  write(root / "proc" / "fdinfo" / "4", mine);
+  write(root / "proc" / "fdinfo" / "5", "drm-driver:\txe\ndrm-client-id:\t8\ndrm-pdev:\t0000:03:00.0\ndrm-resident-system:\t999 KiB\n");
+  write(root / "proc" / "fdinfo" / "6", "pos:\t0\nflags:\t02\n");
   write(freq / "act_freq", "1234\n");
   write(freq / "max_freq", "2300\n");
   write(root / "meminfo", "MemTotal:       32000000 kB\nMemFree: 1 kB\nMemAvailable:   20000000 kB\nGPUReclaim:      4000000 kB\n");
-  const auto stats = read_device_stats(root / "drm", root / "meminfo");
+  const auto stats = read_device_stats(root / "drm", root / "meminfo", root / "proc");
   test_require(stats.clock_mhz && *stats.clock_mhz == 1234 && stats.max_clock_mhz && *stats.max_clock_mhz == 2300, "clock");
+  test_require(stats.throttled == true && stats.throttle_reasons.size() == 2 && stats.throttle_reasons.at("pl1") &&
+      !stats.throttle_reasons.at("thermal"), "throttle");
+  test_require(stats.own_memory == 128ull * 1024, "this process's memory counts each client once, on this card only");
+  test_require(stats.engines.size() == 1 && stats.engines.at("ccs").busy == 50 && stats.engines.at("ccs").total == 200, "engine cycles");
   test_require(stats.memory_available == 24000000ull * 1024 && stats.memory_total == 32000000ull * 1024, "memory");
   const auto none = read_device_stats(root / "missing", root / "missing");
   test_require(!none.clock_mhz && !none.memory_total, "missing files give no values");
@@ -316,6 +334,9 @@ void device_stats() {
   test_require(has(text, "zero_gpu_clock_mhz 1234") && has(text, "zero_gpu_max_clock_mhz 2300") &&
       has(text, "zero_memory_available_bytes 24576000000") && has(text, "zero_draft_tokens_total 50") &&
       has(text, "zero_draft_tokens_accepted_total 30"), "device and speculation metrics");
+  test_require(has(text, "zero_gpu_throttled 1") && has(text, "zero_gpu_throttle_reason{reason=\"pl1\"} 1") &&
+      has(text, "zero_gpu_throttle_reason{reason=\"thermal\"} 0") && has(text, "zero_gpu_memory_resident_bytes 131072") &&
+      has(text, "zero_gpu_busy_cycles_total{engine=\"ccs\"} 50") && has(text, "zero_gpu_cycles_total{engine=\"ccs\"} 200"), "device metrics");
   fs::remove_all(root, ignored);
 }
 

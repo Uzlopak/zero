@@ -38,7 +38,10 @@ not with `--draft`.
   Also `zero_draft_tokens_total` and `zero_draft_tokens_accepted_total` (speculation), `zero_gpu_clock_mhz` and
   `zero_gpu_max_clock_mhz` (the xe driver's `act_freq` and `max_freq`), and `zero_memory_total_bytes` and
   `zero_memory_available_bytes`: the integrated GPU shares system RAM, so available is `MemAvailable` plus the driver's
-  `GPUReclaim` pool (as Strata reads it). A value the machine does not give is left out, never reported as zero.
+  `GPUReclaim` pool (as Strata reads it). `zero_gpu_throttled` and `zero_gpu_throttle_reason{reason}` (the xe `throttle`
+  folder: pl1, pl2, pl4, thermal, ...), `zero_gpu_memory_resident_bytes` (what this server holds on the card, from
+  its own `/proc/self/fdinfo`), and `zero_gpu_busy_cycles_total` / `zero_gpu_cycles_total` by engine (the load of
+  this server is the rate of busy over total). A value the machine does not give is left out, never reported as zero.
 - Every non-streamed reply, and the streamed one with `stream_options.include_usage`, carries llama.cpp's
   `timings` beside `usage`: `cache_n`, `prompt_n`, `prompt_ms`, `prompt_per_second`, `predicted_n`,
   `predicted_ms`, `predicted_per_second`, and `draft_n`, `draft_n_accepted` (llama.cpp's names).

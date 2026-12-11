@@ -99,6 +99,19 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
   if (device.memory_total) gauge("zero_memory_total_bytes", "System memory, which the integrated GPU shares.", *device.memory_total);
   if (device.memory_available)
     gauge("zero_memory_available_bytes", "Memory the GPU can still take: MemAvailable plus the driver's GPUReclaim pool.", *device.memory_available);
+  if (device.throttled) gauge("zero_gpu_throttled", "1 while the GPU is held below its clock limit.", int(*device.throttled));
+  if (!device.throttle_reasons.empty()) {
+    family(out, "zero_gpu_throttle_reason", "gauge", "1 for each reason that holds the GPU's clock down.");
+    for (const auto& [reason, held] : device.throttle_reasons)
+      out += std::format("zero_gpu_throttle_reason{{reason=\"{}\"}} {}\n", reason, int(held));
+  }
+  if (device.own_memory) gauge("zero_gpu_memory_resident_bytes", "Memory this server holds on the GPU (its DRM clients' resident system and GTT).", *device.own_memory);
+  if (!device.engines.empty()) {
+    family(out, "zero_gpu_busy_cycles_total", "counter", "Cycles this server kept a GPU engine busy.");
+    for (const auto& [engine, cycles] : device.engines) out += std::format("zero_gpu_busy_cycles_total{{engine=\"{}\"}} {}\n", engine, cycles.busy);
+    family(out, "zero_gpu_cycles_total", "counter", "Cycles of the GPU engine's clock; busy over total, by rate(), is the load.");
+    for (const auto& [engine, cycles] : device.engines) out += std::format("zero_gpu_cycles_total{{engine=\"{}\"}} {}\n", engine, cycles.total);
+  }
   gauge("zero_max_context_tokens", "Context length in tokens.", context, std::format("{{model=\"{}\"}}", model));
   return out;
 }
