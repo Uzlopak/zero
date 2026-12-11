@@ -10,6 +10,19 @@ Options: `--host`, `--port`, `-c`, `--alias`, `--api-key`, `--temp`, `--top-p`,
 `-n`, `--think`, and for Qwen3.5 `--exact`, `--draft` and the `--spec-draft-*` flags. Qwen3.5 prompts
 use int8 matrix units by default; `--exact` keeps FP32 inputs, which is slower.
 
+## Qwen4
+
+```sh
+build/zero serve -m Qwen4-...-00001-of-00002.gguf --ple Qwen4-...-engram-Q8_0.gguf_file --ignore-unsupported
+```
+
+Level Zero only. `--ple` (the engram table) is required. Speculation and the KV cache take the `zero`
+command-line flags: `--draft` (MTP block), `--model-draft DIR` (DFlash 2), `--spec-type`, `--spec-ngram-size-n`,
+`--spec-draft-n-max`, `-ctk`, `-ctv`. Thinking is off unless `--think` or the request asks (`reasoning_effort`:
+`low`, `high`, `xhigh`; `none` is off). `--prompt-cache FILE` restores the saved sequence when the first request
+continues it and writes it at shutdown (`--prompt-cache-all`: after every reply); about 66 MB plus 47 KB per token,
+not with `--draft`.
+
 ## Routes
 
 - `POST /v1/chat/completions`: streaming and not, tools, `reasoning_content`, `stop`, `usage`.
@@ -19,7 +32,9 @@ use int8 matrix units by default; `--exact` keeps FP32 inputs, which is slower.
 Per request: `temperature`, `top_p`, `seed`, `max_tokens` / `max_completion_tokens`, `stop`,
 `tool_choice` (`auto`, `none`), `reasoning_effort`, `enable_thinking`. Options that would change
 the reply but are not implemented (`n` > 1, penalties, `logit_bias`, `logprobs`,
-`response_format`, forced tool calls) are rejected with HTTP 400.
+`response_format`, forced tool calls) are rejected with HTTP 400. `--ignore-unsupported` drops them
+instead (`tool_choice` `required` or a named function then acts as `auto`, the model decides); `n` > 1 is
+still rejected. Agent clients that send these fields by default need it.
 
 ## The fake model
 

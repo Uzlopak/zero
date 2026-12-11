@@ -1,6 +1,7 @@
 #include "serve_generate.hpp"
 
 #include <algorithm>
+#include <iostream>
 
 namespace zero::serve {
 
@@ -12,6 +13,11 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     ZERO_CHECK(model_.rewind(0));
     consumed_.clear();
     dirty_ = false;
+  }
+  if (!cache_.file.empty() && !restore_tried_ && consumed_.empty()) {
+    restore_tried_ = true;
+    ZERO_ASSIGN(restored, model_.load_state(cache_.file, prompt));
+    consumed_.assign(prompt.begin(), prompt.begin() + std::ptrdiff_t(restored));
   }
   // At least one token is fed again so that the model selects the next.
   const auto mismatch = std::ranges::mismatch(consumed_, prompt);
@@ -75,12 +81,20 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   return result;
 }
 
+Status Session::save() {
+  if (cache_.file.empty() || consumed_.empty() || dirty_) return {};
+  return model_.save_state(cache_.file);
+}
+
 Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit,
                                 const std::function<bool()>& wanted) {
   if (prompt.empty() || prompt.size() >= context_) return failure("the prompt does not fit the context");
   auto result = generate(prompt, params, emit, wanted);
   // After a failure the model's state is unknown: start over next time.
   if (!result) dirty_ = true;
+  else if (cache_.all && !result->interrupted) {
+    if (const Status saved = save(); !saved) std::cerr << "prompt cache: not saved: " << saved.error().message << std::endl;
+  }
   return result;
 }
 }

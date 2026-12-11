@@ -1,0 +1,30 @@
+#include "serve_backend_files.hpp"
+
+#include "jinja_template.hpp"
+
+namespace zero::serve {
+Status configure_chatml(ServeEngine& engine, const std::shared_ptr<Files>& files) {
+  const Tokenizer& tokenizer = *files->tokenizer;
+  const auto& meta = files->file.metadata();
+  const auto source = meta.find("tokenizer.chat_template");
+  if (source == meta.end() || source->second.text.empty()) return failure("GGUF has no chat template");
+  ZERO_ASSIGN(compiled, JinjaTemplate::compile(source->second.text, {}, tokenizer.named_special_tokens()));
+  auto format = std::make_shared<JinjaTemplate>(std::move(compiled));
+  const auto end = tokenizer.special_id("<|im_end|>");
+  const auto think = tokenizer.special_id("<think>"), close = tokenizer.special_id("</think>");
+  if (!end) return failure("tokenizer lacks <|im_end|>");
+  engine.encode_text = [files](std::string_view text) { return files->tokenizer->encode(text); };
+  engine.piece = [files](int32_t token) { return files->tokenizer->decode(std::span(&token, 1)); };
+  engine.encode_chat = [format, files](const std::string& json) {
+    return format->encode_request(*files->tokenizer, json);
+  };
+  engine.is_stop = [files, stop = *end](int32_t token) {
+    return token == stop || token == files->tokenizer->eos_id();
+  };
+  engine.parser = [think, close](const ChatRequest& request, const ApiRequest& api) {
+    const bool open = think && close && prompt_ends_in_think(request.tokens, *think, *close);
+    return tagged_parser(api.schemas, open);
+  };
+  return {};
+}
+}

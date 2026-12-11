@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 
 namespace zero::serve {
 struct ToolCall { std::string name, arguments; };  // arguments: a JSON object
@@ -19,6 +20,13 @@ class ReplyParser {
   [[nodiscard]] virtual Result<ReplyDelta> push(int32_t token, std::string_view piece) = 0;
   [[nodiscard]] virtual Result<ReplyDelta> finish() = 0;
 };
+// Whether a prompt leaves the model inside its think block: it ends with <think>, or with <think> and one more
+// token (Qwen3.5 adds a newline) unless that token closes the block (Qwen4 with thinking off ends <think></think>).
+inline bool prompt_ends_in_think(std::span<const int32_t> ids, int32_t think, int32_t close) {
+  if (ids.empty()) return false;
+  if (ids.back() == think) return true;
+  return ids.size() >= 2 && ids[ids.size() - 2] == think && ids.back() != close;
+}
 // Qwen's text markers: <think> blocks and XML <tool_call> blocks.
 std::unique_ptr<ReplyParser> tagged_parser(ToolSchemas, bool starts_in_reasoning);
 // Inkling's control-token channels.

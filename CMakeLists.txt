@@ -1212,6 +1212,9 @@ add_test(NAME serve COMMAND serve_test)
 add_executable(serve_http_test src/serve_http_test.cpp)
 target_link_libraries(serve_http_test PRIVATE zero_serve)
 add_test(NAME serve_http COMMAND serve_http_test)
+add_executable(serve_runner_model_test src/serve_runner_model_test.cpp)
+target_link_libraries(serve_runner_model_test PRIVATE zero_serve)
+add_test(NAME serve_runner_model COMMAND serve_runner_model_test)
 
 # GCC reports a false null dereference inside simdjson's inlined array access.
 set_source_files_properties(src/serve_test.cpp src/jinja_template_reference_test.cpp
@@ -1375,7 +1378,7 @@ target_link_libraries(kv_cache_type_test PRIVATE zero_core)
 add_test(NAME kv_cache_type COMMAND kv_cache_type_test)
 
 # `zero serve` and `zero bench`.
-target_sources(zero PRIVATE src/serve_cli.cpp src/serve_backend.cpp src/inference_bench_cli.cpp
+target_sources(zero PRIVATE src/serve_cli.cpp src/serve_backend.cpp src/serve_backend_chatml.cpp src/serve_backend_qwen4.cpp src/inference_bench_cli.cpp
   src/inference_bench_qwen35.cpp src/inference_bench_qwen4.cpp)
 target_link_libraries(zero PRIVATE zero_serve qwen35_reference zero_ze)
 target_include_directories(zero PRIVATE ${CMAKE_BINARY_DIR})

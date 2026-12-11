@@ -1,8 +1,17 @@
-//! The Python string methods that model chat templates call. Others stay errors.
+//! The Python string and dict methods that model chat templates call. Others stay errors.
 use minijinja::value::from_args;
+use minijinja::value::ValueKind;
 use minijinja::{Error, ErrorKind, State, Value};
 
 pub fn method(_: &State, value: &Value, name: &str, args: &[Value]) -> Result<Value, Error> {
+    if name == "get" && value.kind() == ValueKind::Map {
+        // dict.get(key[, default]): a missing key is none, or the default.
+        let (key, default): (Value, Option<Value>) = from_args(args)?;
+        return Ok(match value.get_item(&key) {
+            Ok(found) if !found.is_undefined() => found,
+            _ => default.unwrap_or_else(|| Value::from(())),
+        });
+    }
     let Some(text) = value.as_str() else {
         return Err(Error::from(ErrorKind::UnknownMethod));
     };

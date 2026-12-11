@@ -12,6 +12,8 @@ struct ServeEngine {
   std::string model_id;
   uint32_t context = 0;
   bool fill_empty_assistant = true;
+  bool named_effort = false;  // see RequestDefaults
+  PromptCache cache;          // --prompt-cache, for a model that can save its state
   std::unique_ptr<ServeModel> model;
   std::function<Result<ChatRequest>(const std::string& json)> encode_chat;
   std::function<Result<std::vector<int32_t>>(std::string_view)> encode_text;
@@ -38,6 +40,7 @@ struct ApiOptions {
   SamplingParams sampling;
   bool thinking = false;
   bool local_only = true;  // bound to loopback: refuse foreign Host names
+  bool ignore_unsupported = false;  // --ignore-unsupported, see RequestDefaults
 };
 // The OpenAI-compatible routes. Thread-safe; replies are generated one at a time.
 class ServeApi {
@@ -45,6 +48,8 @@ class ServeApi {
   ServeApi(ServeEngine engine, ApiOptions options);
   void handle(const HttpCall&, Responder&);
   void cancel() { cancelled_ = true; }  // ends replies in progress
+  // Saves the sequence to the prompt cache file once no reply is running.
+  [[nodiscard]] Status save_cache();
  private:
   void complete(const HttpCall&, Responder&, bool chat);
   ServeEngine engine_;

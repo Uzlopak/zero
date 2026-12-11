@@ -39,7 +39,12 @@ std::string usage(const Generation& g) {
 
 ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
     : engine_(std::move(engine)), options_(std::move(options)),
-      session_(*engine_.model, engine_.context, engine_.is_stop) {}
+      session_(*engine_.model, engine_.context, engine_.is_stop, engine_.cache) {}
+
+Status ServeApi::save_cache() {
+  const std::lock_guard lock(generating_);
+  return session_.save();
+}
 
 void ServeApi::handle(const HttpCall& call, Responder& out) {
   // Without CORS headers and with these checks, web pages cannot use a local server.
@@ -67,7 +72,7 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
 }
 
 void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
-  const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant};
+  const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant, engine_.named_effort, options_.ignore_unsupported};
   auto request = chat ? parse_chat_request(call.body, defaults) : parse_completion_request(call.body, defaults);
   if (!request) return reject(out, 400, request.error().message);
 

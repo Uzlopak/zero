@@ -1,0 +1,60 @@
+#pragma once
+// Serves a Qwen3.5 or Qwen4 runner: both take sampling, prefill, a selected token and speculate() alike.
+#include "serve_generate.hpp"
+
+#include <memory>
+
+namespace zero::serve {
+template <class Runner>
+class RunnerModel : public ServeModel {
+ public:
+  // `keep` holds what the runner borrows (the mapped GGUF, the tokenizer, the engram).
+  RunnerModel(std::shared_ptr<void> keep, std::unique_ptr<Runner> runner, uint32_t draft)
+      : keep_(std::move(keep)), runner_(std::move(runner)), draft_(draft) {}
+  Status configure(const SamplingParams& params) override {
+    const bool greedy = params.temperature < greedy_temperature;
+    return runner_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed);
+  }
+  Status feed(std::span<const uint32_t> tokens) override {
+    ZERO_CHECK(runner_->prefill(tokens));
+    position_ += uint32_t(tokens.size());
+    return {};
+  }
+  Result<int32_t> select(std::span<const uint32_t> tokens) override {
+    ZERO_CHECK(feed(tokens));
+    return runner_->selected();
+  }
+  // The recurrent state cannot step back: only keeping everything or nothing works.
+  Status rewind(uint32_t position) override {
+    if (!position) runner_->reset();
+    else if (position != position_) return failure("this model cannot rewind");
+    position_ = position;
+    return {};
+  }
+  uint32_t draft_width() const override { return draft_; }
+  Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input) override {
+    if constexpr (requires { runner_->load_state(path, input); }) {
+      ZERO_ASSIGN(restored, runner_->load_state(path, input));
+      if (restored) position_ = uint32_t(restored);
+      return restored;
+    } else {
+      return size_t(0);
+    }
+  }
+  Status save_state(const std::string& path) override {
+    if constexpr (requires { runner_->save_state(path); }) return runner_->save_state(path);
+    else return {};
+  }
+  Result<std::vector<uint32_t>> draft(uint32_t pending) override {
+    ZERO_ASSIGN(selected, runner_->speculate(pending));
+    position_ += uint32_t(selected.size());
+    return selected;
+  }
+
+ private:
+  std::shared_ptr<void> keep_;
+  std::unique_ptr<Runner> runner_;
+  const uint32_t draft_;
+  uint32_t position_ = 0;
+};
+}

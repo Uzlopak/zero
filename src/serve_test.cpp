@@ -62,6 +62,19 @@ void requests() {
   test_require(has(json, R"("content":"")"), "empty assistant content");
   test_require(has(json, R"("add_generation_prompt":true)") && has(json, R"("enable_thinking":true)"), "template flags");
 
+  // Templates with named efforts (Qwen4: xhigh, high, low, off) get a name, never a number.
+  RequestDefaults named;
+  named.named_effort = true;
+  const auto effort = [&](const char* fields) {
+    return test_value(parse_chat_request(std::string(R"({"messages":[{"role":"user","content":"x"}])") + fields + "}", named)).template_json;
+  };
+  test_require(has(effort(""), R"("reasoning_effort":"off")"), "thinking off is the effort off");
+  test_require(has(effort(R"(,"reasoning_effort":"low")"), R"("reasoning_effort":"low")") &&
+      has(effort(R"(,"reasoning_effort":"low")"), R"("enable_thinking":true)"), "low");
+  test_require(has(effort(R"(,"reasoning_effort":"medium")"), R"("reasoning_effort":"high")"), "medium is high");
+  test_require(has(effort(R"(,"reasoning_effort":"none")"), R"("reasoning_effort":"off")"), "none is off");
+  test_require(has(effort(R"(,"enable_thinking":true)"), R"("reasoning_effort":"high")"), "thinking on defaults to high");
+
   const auto without = test_value(parse_chat_request(
       R"({"messages":[{"role":"user","content":"x"}],"tool_choice":"none","tools":[{"function":{"name":"f"}}]})", defaults));
   test_require(!has(without.template_json, "\"tools\""), "tool_choice none drops the tools");
@@ -75,6 +88,15 @@ void requests() {
        R"({"messages":[{"role":"user","content":"x"}],"presence_penalty":1})"})
     test_require(!parse_chat_request(bad, defaults), std::string("rejects ") + bad);
   test_require(test_value(parse_completion_request(R"({"prompt":"abc"})", defaults)).prompt == "abc", "completion prompt");
+
+  // A client that sends options the server cannot honour can opt in to having them ignored; n above 1 still fails.
+  RequestDefaults lenient;
+  lenient.ignore_unsupported = true;
+  for (const char* ignored : {R"(,"tool_choice":"required")", R"(,"tool_choice":{"type":"function","function":{"name":"f"}})",
+       R"(,"response_format":{"type":"json_schema"})", R"(,"logprobs":true)", R"(,"presence_penalty":1)",
+       R"(,"logit_bias":{"5":10})"})
+    test_value(parse_chat_request(std::string(R"({"messages":[{"role":"user","content":"x"}])") + ignored + "}", lenient));
+  test_require(!parse_chat_request(R"({"messages":[{"role":"user","content":"x"}],"n":2})", lenient), "n above 1 stays rejected");
   test_require(!parse_completion_request(R"({"prompt":[1]})", defaults), "token prompts are unsupported");
 }
 
@@ -90,6 +112,18 @@ ReplyDelta parse_bytes(ReplyParser& parser, std::string_view text) {
   for (const char c : text) add(test_value(parser.push(static_cast<unsigned char>(c), std::string_view(&c, 1))));
   add(test_value(parser.finish()));
   return all;
+}
+
+// Whether the prompt leaves the model inside its think block: Qwen3.5 ends it with <think> and a newline,
+// Qwen4 with <think> alone, or <think></think> when thinking is off.
+void thinking_prompts() {
+  const int32_t think = 10, close = 11, newline = 12, other = 13;
+  const auto open = [&](std::vector<int32_t> ids) { return prompt_ends_in_think(ids, think, close); };
+  test_require(open({other, think, newline}), "Qwen3.5 thinking prompt");
+  test_require(open({other, think}), "Qwen4 thinking prompt");
+  test_require(!open({other, think, close}), "Qwen4 thinking off");
+  test_require(!open({other, close, newline}), "Qwen3.5 thinking off");
+  test_require(open({think}) && !open({}) && !open({other}), "short prompts");
 }
 
 void tagged_replies() {
@@ -187,6 +221,19 @@ struct ScriptModel : ServeModel {
     state.resize(position);
     return {};
   }
+  // A disk of saved sequences by file name, shared between models, like the prompt cache files.
+  std::map<std::string, std::vector<uint32_t>>* disk = nullptr;
+  Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input) override {
+    if (!disk || !disk->contains(path)) return size_t(0);
+    const auto& saved = disk->at(path);
+    if (saved.empty() || saved.size() >= input.size() || !std::ranges::equal(saved, input.first(saved.size()))) return size_t(0);
+    state = saved;
+    return saved.size();
+  }
+  Status save_state(const std::string& path) override {
+    if (disk) (*disk)[path] = state;
+    return {};
+  }
 };
 
 void sessions() {
@@ -255,10 +302,57 @@ void template_string_methods() {
   const auto rendered = test_value(format.encode_request(tokenizer, R"({"messages":[{"role":"user","content":"<a> hi </a>"}]})"));
   test_require(test_value(tokenizer.decode(rendered.tokens)) == "True,True, hi ,x,\n x , x,2" ||
       test_value(tokenizer.decode(rendered.tokens)) == "true,true, hi ,x,\n x , x,2", "string methods");
+  // dict.get(key[, default]): a missing key is none or the default.
+  const auto getter = test_value(JinjaTemplate::compile(
+      R"({% set m = messages[0] %}{{ m.get("role") }},{{ m.get("none") is none }},{{ m.get("none", "d") }},{{ m.get("content", "d") }})"));
+  const auto got = test_value(getter.encode_request(tokenizer, R"({"messages":[{"role":"user","content":"hi"}]})"));
+  test_require(test_value(tokenizer.decode(got.tokens)) == "user,true,d,hi" ||
+      test_value(tokenizer.decode(got.tokens)) == "user,True,d,hi", "map get");
 }
 
 HttpCall post(std::string_view path, std::string_view body) {
   return {"POST", std::string(path), "", "application/json", "127.0.0.1:8080", std::string(body)};
+}
+
+// --prompt-cache: a new process restores the saved sequence when the first request extends it.
+void cached_sessions() {
+  std::map<std::string, std::vector<uint32_t>> disk;
+  SamplingParams params;
+  params.temperature = 0;
+  std::vector<int32_t> out;
+  const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+  const std::vector<uint32_t> first{1, 2, 3};
+  {
+    ScriptModel model;
+    model.disk = &disk;
+    model.script = {5, 6, 0};
+    Session session(model, 32, [](int32_t t) { return t == 0; }, {"cache", false});
+    test_value(session.run(first, params, collect));
+    test_require(disk.empty(), "nothing is saved until asked");
+    test_ok(session.save());
+    test_require(disk.at("cache").size() >= 3 && disk.at("cache")[0] == 1, "the sequence is saved");
+  }
+  const auto saved = disk.at("cache");
+  ScriptModel model;
+  model.disk = &disk;
+  model.script = {7, 0};
+  Session session(model, 32, [](int32_t t) { return t == 0; }, {"cache", false});
+  std::vector<uint32_t> second = saved;
+  second.push_back(9);
+  const auto done = test_value(session.run(second, params, collect));
+  test_require(done.cached_tokens == saved.size() && model.fed == 1, "the first request restores the file");
+  std::vector<uint32_t> other{4, 4, 4, 4};
+  const auto missed = test_value(session.run(other, params, collect));
+  test_require(!missed.cached_tokens, "later requests do not read the file again");
+
+  // Saving after every reply, for a model whose state follows the conversation.
+  std::map<std::string, std::vector<uint32_t>> every;
+  ScriptModel kept;
+  kept.disk = &every;
+  kept.script = {5, 0};
+  Session eager(kept, 32, [](int32_t t) { return t == 0; }, {"cache", true});
+  test_value(eager.run(first, params, collect));
+  test_require(every.contains("cache"), "--prompt-cache-all saves after the reply");
 }
 
 void interrupted_sessions() {
@@ -360,11 +454,13 @@ void api() {
 int main() {
   json_strings();
   requests();
+  thinking_prompts();
   tagged_replies();
   channel_replies();
   stop_strings();
   sessions();
   sampled_drafting();
+  cached_sessions();
   interrupted_sessions();
   api();
   template_string_methods();

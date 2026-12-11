@@ -51,20 +51,21 @@ std::optional<Element> field(Element object, std::string_view key) {
     if (seed->get(value)) return failure("seed must be an integer");
     request.seed = uint64_t(value);
   }
-  // Options that would change the reply must not be ignored silently.
+  // Options that would change the reply must not be ignored silently, unless the server was asked to.
+  const bool ignore = defaults.ignore_unsupported;
   if (const auto n = number(root, "n", 1, 1); !n) return std::unexpected(n.error());
   for (const std::string_view key : {"presence_penalty", "frequency_penalty"}) {
-    if (const auto penalty = number(root, key, 0, 0); !penalty) return std::unexpected(penalty.error());
+    if (const auto penalty = number(root, key, ignore ? -2 : 0, ignore ? 2 : 0); !penalty) return std::unexpected(penalty.error());
   }
   ZERO_ASSIGN(logprobs, boolean(root, "logprobs", false));
-  if (logprobs) return failure("logprobs is not supported");
+  if (logprobs && !ignore) return failure("logprobs is not supported");
   if (const auto bias = field(root, "logit_bias")) {
     Object entries;
-    if (bias->get(entries) || entries.size()) return failure("logit_bias is not supported");
+    if (!ignore && (bias->get(entries) || entries.size())) return failure("logit_bias is not supported");
   }
   if (const auto format = field(root, "response_format")) {
     std::string_view type;
-    if ((*format)["type"].get(type) || type != "text") return failure("only the text response_format is supported");
+    if (!ignore && ((*format)["type"].get(type) || type != "text")) return failure("only the text response_format is supported");
   }
   if (const auto stop = field(root, "stop")) {
     std::string_view one;
@@ -153,13 +154,24 @@ void collect_schemas(Array tools, ToolSchemas& schemas) {
   }
 }
 
-[[nodiscard]] Result<bool> thinking(Element root, bool fallback, std::string& effort) {
+// The effort as a name for templates that take one: the nearest of xhigh, high, low and off.
+std::string effort_name(std::string_view given, double value) {
+  if (given == "none" || given == "off") return "off";
+  if (given == "minimal" || given == "low") return "low";
+  if (given == "medium" || given == "high") return "high";
+  if (given == "xhigh") return "xhigh";
+  return value <= 0 ? "off" : value <= 0.3 ? "low" : value <= 0.7 ? "high" : "xhigh";
+}
+
+[[nodiscard]] Result<bool> thinking(Element root, bool fallback, bool named, std::string& effort) {
   bool enabled = fallback;
-  effort = fallback ? "0.5" : "0";
+  effort = named ? (fallback ? "high" : "off") : (fallback ? "0.5" : "0");
+  std::string given;
   if (const auto level = field(root, "reasoning_effort")) {
     std::string_view name;
     double value = 0;
     if (!level->get(name)) {
+      given = name;
       if (name == "none") value = 0;
       else if (name == "minimal") value = 0.1;
       else if (name == "low") value = 0.2;
@@ -168,7 +180,7 @@ void collect_schemas(Array tools, ToolSchemas& schemas) {
       else return failure("unknown reasoning_effort");
     } else if (level->get(value) || value < 0 || value > 1) return failure("unknown reasoning_effort");
     enabled = value > 0;
-    effort = std::to_string(value);
+    effort = named ? effort_name(given, value) : std::to_string(value);
   }
   ZERO_ASSIGN(direct, boolean(root, "enable_thinking", enabled));
   enabled = direct;
@@ -176,7 +188,8 @@ void collect_schemas(Array tools, ToolSchemas& schemas) {
     ZERO_ASSIGN(nested, boolean(*kwargs, "enable_thinking", enabled));
     enabled = nested;
   }
-  if (!enabled) effort = "0";
+  if (!enabled) effort = named ? "off" : "0";
+  else if (named && effort == "off") effort = "high";  // thinking was asked for directly
   return enabled;
 }
 
@@ -207,8 +220,10 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
 
   std::string_view choice = "auto";
   if (const auto value = field(root, "tool_choice"))
-    if (value->get(choice) || (choice != "auto" && choice != "none"))
-      return failure("tool_choice supports auto and none");
+    if (value->get(choice) || (choice != "auto" && choice != "none")) {
+      if (!defaults.ignore_unsupported) return failure("tool_choice supports auto and none");
+      choice = "auto";  // required and named functions cannot be forced: the model decides
+    }
   if (const auto tools = field(root, "tools")) {
     Array list;
     if (tools->get(list)) return failure("tools must be an array");
@@ -218,11 +233,11 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
     }
   }
   std::string effort;
-  ZERO_ASSIGN(enabled, thinking(root, defaults.thinking, effort));
+  ZERO_ASSIGN(enabled, thinking(root, defaults.thinking, defaults.named_effort, effort));
   request.thinking = enabled;
   json += ",\"add_generation_prompt\":true,\"enable_thinking\":";
   json += enabled ? "true" : "false";
-  request.template_json = json + ",\"reasoning_effort\":" + effort + "}";
+  request.template_json = json + ",\"reasoning_effort\":" + (defaults.named_effort ? json_quote(effort) : effort) + "}";
   return request;
 }
 

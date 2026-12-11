@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace zero::serve {
@@ -27,6 +28,16 @@ class ServeModel {
   // Feeds `pending` and returns the following tokens, selected as configured; every input it
   // consumed is `pending` and all but the last returned token.
   [[nodiscard]] virtual Result<std::vector<uint32_t>> draft(uint32_t pending);
+  // The prompt cache: the sequence state saved to a file, and restored from it when its tokens are a proper prefix
+  // of `input` (the number restored, 0 for none). Models that cannot do either keep these.
+  [[nodiscard]] virtual Result<size_t> load_state(const std::string&, std::span<const uint32_t>) { return size_t(0); }
+  [[nodiscard]] virtual Status save_state(const std::string&) { return {}; }
+};
+
+// --prompt-cache FILE (empty: none); `all` saves the sequence after every reply, else only save() does.
+struct PromptCache {
+  std::string file;
+  bool all = false;
 };
 
 enum class Finish { stop, length };
@@ -41,8 +52,10 @@ using TokenSink = std::function<Result<bool>(int32_t)>;
 // Runs requests on one model, keeping the longest prefix it can reuse.
 class Session {
  public:
-  Session(ServeModel& model, uint32_t context, std::function<bool(int32_t)> is_stop)
-      : model_(model), context_(context), is_stop_(std::move(is_stop)) {}
+  Session(ServeModel& model, uint32_t context, std::function<bool(int32_t)> is_stop, PromptCache cache = {})
+      : model_(model), context_(context), is_stop_(std::move(is_stop)), cache_(std::move(cache)) {}
+  // Writes the model's sequence to the prompt cache file; nothing without one or before a request.
+  [[nodiscard]] Status save();
   // `wanted`, when given, is asked before each prompt chunk.
   [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&,
                                        const std::function<bool()>& wanted = {});
@@ -53,6 +66,8 @@ class Session {
   ServeModel& model_;
   const uint32_t context_;
   std::function<bool(int32_t)> is_stop_;
+  PromptCache cache_;
+  bool restore_tried_ = false;  // the file is read for the first request only
   std::vector<uint32_t> consumed_;  // the tokens the model's state holds
   bool dirty_ = false;
 };

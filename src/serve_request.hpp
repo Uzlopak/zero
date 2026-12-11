@@ -22,6 +22,8 @@ struct RequestDefaults {
   SamplingParams sampling;
   bool thinking = false;
   bool fill_empty_assistant = true;  // templates that reject a null content
+  bool named_effort = false;         // the template wants reasoning_effort as xhigh, high, low or off
+  bool ignore_unsupported = false;  // options the server cannot honour (not n above 1) are dropped, not rejected
 };
 struct ApiRequest {
   std::string template_json;  // chat: the request the chat template renders
