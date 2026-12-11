@@ -37,8 +37,10 @@ not with `--draft`.
   the last request's prompt and decode tokens per second, and `zero_max_context_tokens`.
   Also `zero_draft_tokens_total` and `zero_draft_tokens_accepted_total` (speculation), `zero_draft_position_offered_total` and
   `zero_draft_position_accepted_total{position}` (1 is the first draft: where acceptance falls off along a draft), `zero_gpu_clock_mhz` and
-  `zero_gpu_max_clock_mhz` (the xe driver's `act_freq` and `max_freq`), and `zero_memory_total_bytes` and
-  `zero_memory_available_bytes`: the integrated GPU shares system RAM, so available is `MemAvailable` plus the driver's
+  `zero_gpu_max_clock_mhz` (the xe driver's `act_freq` and `max_freq`), `zero_build_info{commit, tree, model, kv, draft,
+  ngram, ...}` (always 1: what this server runs), `zero_prefix_starts_total{start}` (fresh, extended, snapshot, file, or
+  reset: read again from the start), `zero_snapshots_taken_total`, `zero_tool_calls_total`,
+  `zero_reasoning_tokens_total`, and `zero_memory_total_bytes` and `zero_memory_available_bytes`: the integrated GPU shares system RAM, so available is `MemAvailable` plus the driver's
   `GPUReclaim` pool (as Strata reads it). `zero_gpu_throttled` and `zero_gpu_throttle_reason{reason}` (the xe `throttle`
   folder: pl1, pl2, pl4, thermal, ...), `zero_gpu_memory_resident_bytes` (what this server holds on the card, from
   its own `/proc/self/fdinfo`), and `zero_gpu_busy_cycles_total` / `zero_gpu_cycles_total` by engine (the load of

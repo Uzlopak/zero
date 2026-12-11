@@ -281,6 +281,21 @@ void metric_families() {
   second.predicted_ms = 100;
   metrics.finished("length", second, 1.5, 6.7);
   const auto text = metrics.render("m", 4096, {});
+  // How each request started, snapshots, tool calls and reasoning tokens.
+  Metrics outcomes;
+  Generation resumed;
+  resumed.start = Start::snapshot;
+  resumed.snapshot_taken = true;
+  outcomes.queued();
+  outcomes.started();
+  outcomes.finished("stop", resumed, 0, 1, {2, 7});
+  const auto counted = outcomes.render("m", 4096, {});
+  test_require(has(counted, "zero_prefix_starts_total{start=\"snapshot\"} 1") && has(counted, "zero_prefix_starts_total{start=\"reset\"} 0") &&
+      has(counted, "zero_snapshots_taken_total 1") && has(counted, "zero_tool_calls_total 2") &&
+      has(counted, "zero_reasoning_tokens_total 7"), "outcome counters");
+  Metrics info;
+  info.set_info({{"commit", "abc"}, {"kv", "f32"}});
+  test_require(has(info.render("m", 4096, {}), "zero_build_info{commit=\"abc\",kv=\"f32\",model=\"m\"} 1"), "build info");
   test_require(has(text, "zero_prompt_tokens_total 70") && has(text, "zero_prefix_cache_hit_tokens_total 40") &&
       has(text, "zero_prefix_cache_query_tokens_total 110") && has(text, "zero_generation_tokens_total 12"), "token counters");
   test_require(has(text, "zero_time_to_first_token_seconds_bucket{le=\"1\"} 1") &&
@@ -462,19 +477,28 @@ void snapshot_sessions() {
   const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
   std::vector<uint32_t> prompt(300);
   for (size_t i = 0; i < prompt.size(); ++i) prompt[i] = uint32_t(1 + i % 50);
-  test_value(session.run(prompt, params, collect));
+  const auto first_run = test_value(session.run(prompt, params, collect));
+  test_require(first_run.start == Start::fresh && first_run.snapshot_taken, "a first request starts fresh and snapshots");
   test_require(model.snapshots == 1, "a long prompt is snapshotted once");
   model.fed = 0;
   const auto again = test_value(session.run(prompt, params, collect));
   test_require(again.cached_tokens == 299 && model.fed == 1 && model.resets == 0, "a repeated prompt resumes from the snapshot");
+  test_require(again.start == Start::snapshot && !again.snapshot_taken, "a repeat resumes from the snapshot");
   test_require(model.snapshots == 1, "a resumed prompt keeps the snapshot");
   auto branch = prompt;
   branch.insert(branch.end(), {7, 7, 7});
   const auto longer = test_value(session.run(branch, params, collect));
   test_require(longer.cached_tokens == 299 && model.resets == 0, "a prompt extending the snapshot resumes too");
+  test_require(longer.start == Start::snapshot, "so does a prompt that extends it");
   std::vector<uint32_t> short_prompt{1, 2, 3};
   test_value(session.run(short_prompt, params, collect));
   test_require(model.snapshots == 1, "short prompts are not snapshotted");
+  model.script = {5, 6, 0};
+  test_value(session.run(short_prompt, params, collect));
+  const std::vector<uint32_t> next{1, 2, 3, 5, 6, 9};
+  test_require(test_value(session.run(next, params, collect)).start == Start::extended, "a continuation extends the sequence");
+  const std::vector<uint32_t> unrelated{9, 9, 9, 9};
+  test_require(test_value(session.run(unrelated, params, collect)).start == Start::reset, "an unrelated prompt resets");
 }
 
 // --prompt-cache: a new process restores the saved sequence when the first request extends it.

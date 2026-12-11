@@ -51,7 +51,9 @@ std::string timings(const Generation& g) {
 
 ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
     : engine_(std::move(engine)), options_(std::move(options)),
-      session_(*engine_.model, engine_.context, engine_.is_stop, engine_.cache) {}
+      session_(*engine_.model, engine_.context, engine_.is_stop, engine_.cache) {
+  metrics_.set_info(engine_.info);
+}
 
 Status ServeApi::save_cache() {
   const std::lock_guard lock(generating_);
@@ -156,6 +158,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
 
   auto parser = chat ? engine_.parser(encoded, *request) : raw_parser();
   StopFilter stops(request->stop);
+  uint32_t reasoning_tokens = 0;
   ReplyDelta whole;
   const auto deliver = [&](ReplyDelta delta, bool last) {
     delta.content = stops.push(delta.content);
@@ -183,6 +186,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   auto generation = session_.run(prompt, request->sampling, [&](int32_t token) -> Result<bool> {
     ZERO_ASSIGN(piece, engine_.piece(token));
     ZERO_ASSIGN(delta, parser->push(token, piece));
+    if (!delta.reasoning.empty()) ++reasoning_tokens;
     deliver(std::move(delta), false);
     return alive && present() && !cancelled_ && !stops.stopped();
   }, [&] { return present() && !cancelled_; });
@@ -190,7 +194,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     Generation none;
     const bool ok = bool(generation);
     const char* reason = !ok ? "error" : generation->interrupted ? "abort" : generation->finish == Finish::length ? "length" : "stop";
-    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived));
+    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), {uint32_t(whole.calls.size()), reasoning_tokens});
     turn.counted = true;
   }
   if (gone) return;

@@ -47,6 +47,9 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, qwen35_ze_kernel_directory(), gpu));
   const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
   engine.cache = {options.prompt_cache, options.prompt_cache_all};
+  engine.info = {{"architecture", "qwen4"}, {"kv", parsed.kv == KvCacheType::nvfp4 ? "nvfp4" : "f32"}, {"context", std::to_string(engine.context)},
+                 {"draft", parsed.draft ? "mtp" : parsed.drafter.empty() ? "none" : "dflash2"}, {"ngram", std::to_string(parsed.ngram)},
+                 {"draft_tokens", speculating ? std::to_string(parsed.drafts) : "0"}};
   engine.named_effort = true;  // its template takes xhigh, high, low or off
   engine.model = std::make_unique<RunnerModel<Qwen4Ze>>(keep, std::move(runner), speculating ? parsed.drafts : 0u);
   ZERO_CHECK(configure_chatml(engine, files));

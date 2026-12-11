@@ -57,12 +57,17 @@ struct PromptCache {
 };
 
 enum class Finish { stop, length };
+// How a request began: no state, a prompt extending the sequence (or a rewind), a snapshot, the prompt cache file, or a
+// state that could not step back and was read again from the start.
+enum class Start { fresh, extended, snapshot, file, reset };
 struct Generation {
   uint32_t prompt_tokens = 0, cached_tokens = 0, completion_tokens = 0;
   Finish finish = Finish::stop;
   bool interrupted = false;  // abandoned while the prompt was being processed
   double prompt_ms = 0, predicted_ms = 0;  // reading the prompt up to the first token; the tokens after it
   Speculation drafts;  // this request's
+  Start start = Start::fresh;
+  bool snapshot_taken = false;  // a long prompt left a snapshot
 };
 // Returns false to end the reply early.
 using TokenSink = std::function<Result<bool>(int32_t)>;

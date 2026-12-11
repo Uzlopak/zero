@@ -27,8 +27,17 @@ void Metrics::left() {
   if (running_) --running_;
 }
 
-void Metrics::finished(std::string_view reason, const Generation& g, double wait, double total) {
+void Metrics::set_info(std::map<std::string, std::string> labels) {
   const std::lock_guard lock(mutex_);
+  info_ = std::move(labels);
+}
+
+void Metrics::finished(std::string_view reason, const Generation& g, double wait, double total, ReplyContents extras) {
+  const std::lock_guard lock(mutex_);
+  ++starts_[size_t(g.start)];
+  snapshots_taken_ += g.snapshot_taken;
+  tool_calls_ += extras.tool_calls;
+  reasoning_tokens_ += extras.reasoning_tokens;
   if (running_) --running_;
   (reason == "stop" ? stopped_ : reason == "length" ? length_ : reason == "abort" ? aborted_ : failed_)++;
   const uint32_t read = g.prompt_tokens - std::min(g.cached_tokens, g.prompt_tokens);
@@ -76,6 +85,15 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
     family(out, name, "counter", help);
     out += std::format("{} {}\n", name, value);
   };
+  // The labels never change, so the value is 1: the series carries the build, the model and the speculation settings.
+  {
+    auto labels = info_;
+    labels["model"] = std::string(model);
+    std::string text;
+    for (const auto& [key, value] : labels) text += std::format("{}{}=\"{}\"", text.empty() ? "" : ",", key, value);
+    family(out, "zero_build_info", "gauge", "What this server runs: build, model and speculation settings.");
+    out += std::format("zero_build_info{{{}}} 1\n", text);
+  }
   gauge("zero_requests_running", "Requests being answered.", running_);
   gauge("zero_requests_waiting", "Requests waiting for the model.", waiting_);
   counter("zero_prompt_tokens_total", "Prompt tokens read (not those taken from the prefix cache).", prompt_tokens_);
@@ -92,6 +110,12 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
     family(out, "zero_draft_position_accepted_total", "counter", "Draft tokens accepted, by position in the draft.");
     for (size_t i = 0; i < used; ++i) out += std::format("zero_draft_position_accepted_total{{position=\"{}\"}} {}\n", i + 1, accepted_at_[i]);
   }
+  family(out, "zero_prefix_starts_total", "counter", "Requests by how they began: fresh, extended, snapshot, file, reset (read again from the start).");
+  for (const auto& [name, count] : {std::pair{"fresh", starts_[0]}, {"extended", starts_[1]}, {"snapshot", starts_[2]}, {"file", starts_[3]}, {"reset", starts_[4]}})
+    out += std::format("zero_prefix_starts_total{{start=\"{}\"}} {}\n", name, count);
+  counter("zero_snapshots_taken_total", "Long prompts that left a state snapshot.", snapshots_taken_);
+  counter("zero_tool_calls_total", "Tool calls in replies.", tool_calls_);
+  counter("zero_reasoning_tokens_total", "Generated tokens that were reasoning, not the answer.", reasoning_tokens_);
   counter("zero_prefix_cache_hit_tokens_total", "Prompt tokens found in the prefix cache.", cached_tokens_);
   counter("zero_prefix_cache_query_tokens_total", "Prompt tokens looked up in the prefix cache.", query_tokens_);
   counter("zero_prompt_seconds_total", "Time spent reading prompts.", prompt_seconds_);

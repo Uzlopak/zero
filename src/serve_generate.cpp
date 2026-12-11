@@ -18,9 +18,11 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     consumed_.clear();
     dirty_ = false;
   }
+  Start start = consumed_.empty() ? Start::fresh : Start::extended;
   if (!cache_.file.empty() && !restore_tried_ && consumed_.empty()) {
     restore_tried_ = true;
     ZERO_ASSIGN(restored, model_.load_state(cache_.file, prompt));
+    if (restored) start = Start::file;
     consumed_.assign(prompt.begin(), prompt.begin() + std::ptrdiff_t(restored));
   }
   // At least one token is fed again so that the model selects the next.
@@ -36,10 +38,12 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       }
       if (resumed) {
         common = resumed;
+        start = Start::snapshot;
         consumed_.assign(prompt.begin(), prompt.begin() + std::ptrdiff_t(common));
       } else {
         common = 0;
         ZERO_CHECK(model_.rewind(0));
+        start = Start::reset;
       }
     }
     consumed_.resize(common);
@@ -47,6 +51,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   Generation result;
   result.prompt_tokens = uint32_t(prompt.size());
   result.cached_tokens = uint32_t(common);
+  result.start = start;
   const auto rest = prompt.subspan(common);
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
@@ -68,6 +73,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
           last = part.last(1);
         }
         ZERO_CHECK(model_.snapshot());
+        result.snapshot_taken = true;
       }
       ZERO_ASSIGN(selected, model_.select(last));
       token = selected;

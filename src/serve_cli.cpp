@@ -7,6 +7,7 @@
 #include "serve_cli.hpp"
 #include "serve_fake.hpp"
 #include "serve_http.hpp"
+#include "source_identity.hpp"
 #include "terminal.hpp"
 
 #include <chrono>
@@ -114,6 +115,8 @@ Status run(const Options& options) {
     engine.model_id = name.substr(0, name.rfind(".gguf"));
   }
   if (!options.alias.empty()) engine.model_id = options.alias;
+  engine.info["commit"] = ZERO_SOURCE_REVISION;
+  engine.info["tree"] = ZERO_SOURCE_TREE;
   const auto model = engine.model_id;
   const auto context = engine.context;
   ServeApi api(std::move(engine), options.api);

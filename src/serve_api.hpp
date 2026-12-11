@@ -5,6 +5,7 @@
 #include "serve_reply.hpp"
 
 #include <atomic>
+#include <map>
 #include <mutex>
 
 namespace zero::serve {
@@ -15,6 +16,7 @@ struct ServeEngine {
   bool fill_empty_assistant = true;
   bool named_effort = false;  // see RequestDefaults
   PromptCache cache;          // --prompt-cache, for a model that can save its state
+  std::map<std::string, std::string> info;  // labels of zero_build_info
   std::unique_ptr<ServeModel> model;
   std::function<Result<ChatRequest>(const std::string& json)> encode_chat;
   std::function<Result<std::vector<int32_t>>(std::string_view)> encode_text;
