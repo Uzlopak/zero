@@ -3,20 +3,27 @@
 #include "qwen4_ze_attn.hpp"
 #include "specialization_ids.hpp"
 
+#include <algorithm>
+#include <cstdlib>
 #include <bit>
 #include <cstring>
 
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, size_t row_bytes, uint32_t positions, uint32_t width,
-    bool nvfp4) {
+    bool nvfp4, const Qwen4ZeTaps* taps) {
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
+  v->taps_=taps;
+  // Above four tokens the m-token kernels are their eight-token forks (X8): the same results, more tokens per read of the weights.
+  constexpr std::string_view widened[]{"hc_down_q8_m","hc_up_q6k_m","dense_q5k_m","dense_proj_q8_m","dense_q6k_m",
+                                       "moe_router_m","moe_iq4xs_m","moe_q4k_m"};
   for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m","hc_up_q6k_m","hc_mix","hc_combine","dense_q5k_m",
        "dense_proj_q8_m","dense_q6k_m","conv","gdn","gdn_out_sigmoid","conv_commit","gdn_accept","attn_prep","attn_g8",
-       "attn_merge","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum","ple_decode","ple_bf16",
+       "attn_merge","ple_bf16_m","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum","ple_decode",
        "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
-    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,qwen4_kv_kernel(name,nvfp4).c_str()));
+    const bool fork=width>4 && std::ranges::contains(widened,std::string_view(name));
+    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(fork?"8":"")).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }
   v->row_bytes_=size_t(config.ple.heads())*row_bytes;
@@ -32,11 +39,18 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   ZERO_CHECK(host(v->picks_,width*64));
   ZERO_CHECK(host(v->params_,width*16));
   ZERO_CHECK(host(v->sampled_,width*16));
-  ZERO_ASSIGN(gate,ZeGate::create(context));
+  if (std::getenv("ZERO_ZE_ROUTES")) {  // a measurement: every layer's routes of the last run, read with route_log()
+    ZERO_ASSIGN(log,Qwen4ZeKernel::load(context,directory,"route_log"));
+    v->kernels_.emplace("route_log",std::move(log));
+    v->route_log_.emplace();
+    ZERO_CHECK(host(*v->route_log_,size_t(config.layers)*width*2*config.experts_used*4));
+  }
+  // The sampler records 16 gated passes per row; the sparse path under 12 dispatches per token and attention layer, a layer at a time.
+  ZERO_ASSIGN(gate,ZeGate::create(context,false,std::max(ZeGate::kSlots,16*width)));
   v->sample_gate_.emplace(std::move(gate));
   ZERO_ASSIGN(dense,ZeGate::create(context));
   v->dense_gate_.emplace(std::move(dense));
-  ZERO_ASSIGN(sparse,ZeGate::create(context,false,qwen4_qsa_gate_slots));
+  ZERO_ASSIGN(sparse,ZeGate::create(context,false,std::max(qwen4_qsa_gate_slots,16*width+64)));
   v->sparse_gate_.emplace(std::move(sparse));
   v->stride_=std::max(1u,positions/config.pool);
 

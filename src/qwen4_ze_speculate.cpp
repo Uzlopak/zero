@@ -6,6 +6,7 @@
 // the token would take one at a time (the rows past a rejected draft leave their draws to the next tokens), so the
 // output equals one-token decoding's for the same seed, however many drafts stay. With greedy drafts this accepts
 // as often as rejection sampling: draft i with probability p(draft i), given the ones before it.
+// verify_drafts is the part after the drafts are known; the DFlash 2 drafter (qwen4_ze_dflash.cpp) shares it.
 #include "qwen4_ze.hpp"
 #include "qwen4_ze_shared.hpp"
 
@@ -13,10 +14,21 @@
 
 namespace zero {
 Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
-  if (verify_.empty()) return failure("Qwen4: speculation needs the MTP block (options.draft)");
+  if (verify_.empty()) return failure("Qwen4: speculation needs a drafter (options.draft, options.dflash2 or options.ngram)");
+  if (dflash_) return speculate_dflash(pending);
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
   if (pending>=c_.vocab) return failure("Qwen4: token out of range");
   const size_t position=tokens_.size();
+  // Stacked draftless lookup first (qwen4_ze_ngram.cpp); without the MTP block it is the only drafter.
+  if (position>0) {
+    ZERO_ASSIGN(stacked,speculate_ngram(pending,position));
+    if (stacked) return *std::move(stacked);
+  }
+  if (!draft_) {
+    ZERO_CHECK(forward(pending));
+    ZERO_ASSIGN(token,selected());
+    return std::vector<uint32_t>{uint32_t(token)};
+  }
   // The drafts that fit: the pending token and each draft take a position.
   const uint32_t drafts=uint32_t(std::min<size_t>(options_.drafts,position+1<positions_?positions_-position-1:0));
   // An empty sequence, or no room for a draft: one plain step.
@@ -53,8 +65,15 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
     ZERO_ASSIGN(token,selected());
     return std::vector<uint32_t>{uint32_t(token)};
   }
-  const uint32_t width=kept+1;
+  return verify_drafts(row_tokens,position,chances);
+}
+
+Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>& row_tokens, size_t position,
+                                                    const std::vector<float>& chances) {
+  const auto failed=[&](Status status) { failed_=!status; return status; };
+  const uint32_t kept=uint32_t(row_tokens.size()-1), width=kept+1;
   Qwen4ZeVerify& verify=*verify_[width-2];
+  last_verify_=&verify;
   // The draws of the rows, in sequence order.
   std::vector<SampleParams> draws;
   std::vector<double> row_draw;
@@ -91,20 +110,23 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
   while (accepted<kept && picks[accepted]==row_tokens[accepted+1]) ++accepted;
   drafts_+=kept;
   hits_+=accepted;
-  threshold_.observe(chances,accepted);
+  if (draft_block_) threshold_.observe(chances,accepted);
   // The rejected drafts leave the sequence; their rows' draws go to the next tokens, in order.
   tokens_.resize(position+1+accepted);
-  for (uint32_t t=accepted+1;t<row_draw.size();++t) pending_draws_.push_back(row_draw[t]);
+  // They go in front of any draws left over from a wider step: a narrower step may not have used them all.
+  if (row_draw.size()>accepted+1) pending_draws_.insert(pending_draws_.begin(),row_draw.begin()+accepted+1,row_draw.end());
   ZERO_CHECK(failed(verify.commit(accepted+1,profiling_?&profile_:nullptr)));
   // The block follows each accepted draft (block position P + i takes draft i + 1 with the residual after
   // P + i), then the residual after the last accepted token stays for the next step. A rejected draft's keys
   // and values stay in the caches until its position comes again.
-  const size_t bytes=size_t(c_.hidden)*c_.hc_count*4;
-  for (uint32_t i=0;i<accepted;++i) {
-    ZERO_CHECK(failed(context_->copy(s_->residual->mapped(),verify.residual(i),bytes)));
-    ZERO_CHECK(failed(run_block(*draft_block_,row_tokens[i+1])));
+  if (draft_block_) {
+    const size_t bytes=size_t(c_.hidden)*c_.hc_count*4;
+    for (uint32_t i=0;i<accepted;++i) {
+      ZERO_CHECK(failed(context_->copy(s_->residual->mapped(),verify.residual(i),bytes)));
+      ZERO_CHECK(failed(run_block(*draft_block_,row_tokens[i+1])));
+    }
+    ZERO_CHECK(failed(context_->copy(s_->residual->mapped(),verify.residual(accepted),bytes)));
   }
-  ZERO_CHECK(failed(context_->copy(s_->residual->mapped(),verify.residual(accepted),bytes)));
   std::vector<uint32_t> known(row_tokens.begin()+1,row_tokens.begin()+1+accepted);
   known.push_back(picks[accepted]);
   *state_.data<int32_t>()=int32_t(known.back());
@@ -112,5 +134,18 @@ Result<std::vector<uint32_t>> Qwen4Ze::speculate(uint32_t pending) {
   speculated_=true;
   selected_=true;
   return known;
+}
+}
+
+namespace zero {
+Qwen4Ze::RouteLog Qwen4Ze::route_log() const {
+  const ZeBuffer* log=last_verify_?last_verify_->route_log():nullptr;
+  if (!log) return {};
+  RouteLog r;
+  r.words={static_cast<const uint32_t*>(log->mapped()),log->size()/4};
+  r.width=last_verify_->width; r.layers=c_.layers; r.used=c_.experts_used;
+  r.gate_up_bytes=2*size_t(c_.hidden)*c_.expert_width/256*136;  // IQ4_XS: 136 bytes per 256 values
+  r.down_bytes=size_t(c_.hidden)*c_.expert_width/256*144;      // Q4_K: 144
+  return r;
 }
 }

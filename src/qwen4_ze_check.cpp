@@ -17,7 +17,7 @@
 // --vs-fp32 --text FILE: the logits after prefixes of the text with an FP32 cache against an NVFP4 cache (with --qsa K, the
 // sparse path and its FP8 indexer too), batched and one token at a time: KL(FP32 || NVFP4) and top-token agreement.
 // usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--qsa K] [--nvfp4] [--profile] [--batched] [--draft [--screen]]
-//        [--speculate N [--drafts D] [--all-drafts] [--full-head] [--temp T]] (TOKEN... [--prompt FILE] | --text FILE...)
+//        [--speculate N [--dflash2 DIR] [--drafts D] [--all-drafts] [--ngram N] [--full-head] [--temp T]] (TOKEN... [--prompt FILE] | --text FILE...)
 #include "qwen4_reference.hpp"
 #include "qwen4_ze.hpp"
 #include "tokenizer.hpp"
@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <set>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -86,6 +87,7 @@ namespace {
                                  bool profile) {
   using clock=std::chrono::steady_clock;
   uint32_t steps=0;
+  struct { uint64_t width=0, steps=0, distinct=0, counted=0, layers=0, gate_up=0, down=0; } routes;  // ZERO_ZE_ROUTES=1 with --profile
   const auto decode=[&](bool speculate, std::vector<uint32_t>& out)->Result<double> {
     gpu.reset();
     ZERO_CHECK(gpu.set_sampling(temperature,0.95,1));
@@ -98,6 +100,20 @@ namespace {
       if (speculate) {
         ++steps;
         ZERO_ASSIGN(known,gpu.speculate(out.back()));
+        if (speculate && profile) {
+          const auto log=gpu.route_log();
+          if (log.width) { routes.width+=log.width; ++routes.steps; routes.layers=log.layers; routes.gate_up=log.gate_up_bytes; routes.down=log.down_bytes;
+            const size_t per=size_t(log.width)*2*log.used;
+            for (uint32_t l=0;l<log.layers;++l) {
+              std::set<uint32_t> seen;
+              bool written=false;
+              for (uint32_t t=0;t<log.width;++t) for (uint32_t s=0;s<log.used;++s) {
+                seen.insert(log.words[l*per+t*2*log.used+s]);
+                written|=log.words[l*per+t*2*log.used+log.used+s]!=0;
+              }
+              if (written) { routes.distinct+=seen.size(); ++routes.counted; }
+            } }
+        }
         out.insert(out.end(),known.begin(),known.end());
         continue;
       }
@@ -130,6 +146,19 @@ namespace {
     std::ranges::sort(rows,std::greater<>());
     for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms  "<<name<<'\n';
     std::cout<<"GPU "<<sum<<" ms per speculative step, "<<steps<<" steps\n";
+    if (routes.steps && routes.counted) {
+      const double width=double(routes.width)/double(routes.steps), distinct=double(routes.distinct)/double(routes.counted);
+      const double layers=double(routes.counted)/double(routes.steps);
+      const double gate_up_gb=distinct*layers*double(routes.gate_up)/1e9, down_gb=distinct*layers*double(routes.down)/1e9;
+      double up_ms=0, down_ms=0;
+      for (const auto& [name,ms]:gpu.profile()) {
+        if (name.find("moe_iq4xs")!=std::string::npos) up_ms=ms/steps;
+        if (name.find("moe_q4k")!=std::string::npos) down_ms=ms/steps;
+      }
+      std::cout<<"routes: width "<<width<<", "<<distinct<<" distinct experts per layer over "<<layers<<" layers\n"
+               <<"  gate+up "<<gate_up_gb<<" GB in "<<up_ms<<" ms = "<<gate_up_gb/up_ms*1e3<<" GB/s\n"
+               <<"  down    "<<down_gb<<" GB in "<<down_ms<<" ms = "<<down_gb/down_ms*1e3<<" GB/s\n";
+    }
   }
   if (size_t(at)<plain.size()) return failure("the tokens differ from position "+std::to_string(at));
   return {};
@@ -287,7 +316,8 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
 [[nodiscard]] Status check(int argc, char** argv) {
   Qwen4ZeOptions options;
   options.trace=true;
-  bool state=false, vs_fp32=false, profile=false, batched=false, draft=false, screened=false, full_head=false;
+  std::string dflash2;
+  bool state=false, vs_fp32=false, profile=false, batched=false, draft=false, screened=false, full_head=false, no_draft=false;
   uint32_t speculate=0;
   double temperature=0;
   std::vector<const char*> texts;
@@ -305,14 +335,24 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
       continue;
     }
     if (std::string_view(argv[i])=="--nvfp4") { options.nvfp4_kv=true; continue; }
+    if (std::string_view(argv[i])=="--exact-tail" && i+1<argc) {
+      ZERO_ASSIGN(count,number(argv[++i]));
+      options.dflash2_exact_tail=count;
+      continue;
+    }
+    if (std::string_view(argv[i])=="--exact-prefill") { options.batched=false; continue; }   // the prompt one token at a time
     if (std::string_view(argv[i])=="--state") { state=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--vs-fp32") { vs_fp32=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--profile") { profile=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--batched") { batched=true; options.trace=false; continue; }
     if (std::string_view(argv[i])=="--draft") { draft=true; options.draft=true; continue; }
+    if (std::string_view(argv[i])=="--dflash2" && i+1<argc) { dflash2=argv[++i]; continue; }
+    if (std::string_view(argv[i])=="--dflash2-sample") { options.dflash2_sampled=true; continue; }
     if (std::string_view(argv[i])=="--screen") { screened=true; continue; }
     if (std::string_view(argv[i])=="--full-head") { full_head=true; continue; }
     if (std::string_view(argv[i])=="--all-drafts") { options.adaptive=false; continue; }
+    if (std::string_view(argv[i])=="--no-draft") { no_draft=true; continue; }
+    if (std::string_view(argv[i])=="--ngram" && i+1<argc) { options.ngram=uint32_t(std::atoi(argv[++i])); continue; }
     if (std::string_view(argv[i])=="--drafts" && i+1<argc) {
       ZERO_ASSIGN(count,number(argv[++i]));
       options.drafts=count;
@@ -335,6 +375,12 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
     if (std::string_view(argv[i])=="--prompt" && i+1<argc) { prompt=argv[++i]; continue; }
     ZERO_ASSIGN(token,number(argv[i]));
     tokens.push_back(token);
+  }
+  if (no_draft && speculate) options.draft=false;   // the draftless lookup alone (--ngram)
+  if (!dflash2.empty()) {   // --speculate with the DFlash 2 drafter instead of the MTP block
+    if (!speculate) return failure("--dflash2 needs --speculate");
+    options.draft=false;
+    options.dflash2=dflash2;
   }
   // The reference check compares the full draft head unless --screen; speculation and profiles use the
   // screen unless --full-head.

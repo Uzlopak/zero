@@ -4,6 +4,8 @@
 #include "qwen4_config.hpp"
 #include "qwen4_engram.hpp"
 #include "qwen4_ze_attn.hpp"
+#include "dflash2_width.hpp"
+#include "dflash2_ze_draft.hpp"
 #include "qwen4_ze_draft_gate.hpp"
 #include "qwen4_ze_gdn.hpp"
 #include "qwen4_ze_head.hpp"
@@ -11,6 +13,7 @@
 #include "qwen4_ze_ple.hpp"
 #include "qwen4_ze_prefill.hpp"
 #include "qwen4_ze_screen.hpp"
+#include "qwen4_ze_taps.hpp"
 #include "qwen4_ze_verify.hpp"
 #include "qwen4_ze_weights.hpp"
 
@@ -33,10 +36,19 @@ struct Qwen4ZeOptions {
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
   uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on
                           // its own output streams (the MTP layer is trained for several steps)
-  bool adaptive=true;     // with draft: granit's draft-length rule (qwen4_draft_rule.hpp) stops the chain at a draft
+  uint32_t dflash2_exact_tail=32;  // with dflash2 and batched prefill: the last this many prompt tokens run one at a time, so their taps
+                                   // are exact (the batched path's are approximate and cost the drafter acceptance)
+  bool dflash2_sampled=false;   // with dflash2 and sampling: the drafter samples its path (its own draws, apart from the sampling
+                                // sequence, so the output stays the same) instead of taking the best; never keeps more drafts
+  bool adaptive=true;     // with dflash2: the verify width follows the confidences (dflash2_width.hpp).
+                          // With draft: granit's draft-length rule (qwen4_draft_rule.hpp) stops the chain at a draft
                           // unlikely to be kept, and speculate() verifies the drafts before it; false: every draft
   bool screen=true;       // with draft: the draft head ranks the vocabulary with a 2-bit copy (0.17 GB) and
                           // scores only the rows near its best (qwen4_ze_screen.hpp); draft_logits() is -inf elsewhere
+  std::string dflash2;          // a DFlash 2 drafter directory (dflash2_model.hpp): speculate() drafts with it instead of the
+                                // MTP block (exclusive with draft); sets taps, drafts is 1 to 3 as for the block
+  uint32_t ngram=0;             // with dflash2: draft from an earlier repeat of the last this many tokens (qwen4_ze_ngram.cpp); 0: off
+  std::vector<uint32_t> taps;   // DFlash 2 taps (qwen4_ze_taps.hpp): the trunk layers whose next attention read is kept per position
 };
 class Qwen4Ze {
  public:
@@ -78,8 +90,22 @@ class Qwen4Ze {
   // options.draft: the MTP block would also need its position and the last residual.
   [[nodiscard]] Status save_state(const std::string& path);
   [[nodiscard]] Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input);
+  // With options.taps: position `position`'s taps, taps().size() * hidden floats (the ring keeps the last `positions()`).
+  [[nodiscard]] Status read_taps(uint32_t position, std::vector<float>& out) const;
+  // With options.dflash2: the drafter's path after `pending` (the selected token, not yet in the sequence) at the
+  // sequence's next position, block - 1 ids and each one's confidence; for checking against Dflash2Reference.
+  [[nodiscard]] Status dflash_path(uint32_t pending, std::vector<uint32_t>& ids, std::vector<float>& confidence);
+  // With options.ngram: the tokens that followed the latest earlier repeat of the last options.ngram tokens (with `pending`), at most `limit`, and the repeat's length; empty when none.
+  [[nodiscard]] Result<std::vector<uint32_t>> ngram_draft(uint32_t pending, uint32_t limit, uint32_t& matched);
   uint32_t drafted() const { return drafts_; }    // drafts verified since creation
   uint32_t accepted() const { return hits_; }     // of them, accepted
+  // With ZERO_ZE_ROUTES=1: the routes of the last speculative step's verify (qwen4_ze_verify.hpp, route_log), by layer; empty otherwise.
+  struct RouteLog {
+    std::span<const uint32_t> words;  // [layer][token][2 * used]: expert ids, then their weights
+    uint32_t width=0, layers=0, used=0;
+    size_t gate_up_bytes=0, down_bytes=0;  // of one expert: gate and up together, and down
+  };
+  [[nodiscard]] RouteLog route_log() const;
 
  private:
   struct Layer;
@@ -97,6 +123,14 @@ class Qwen4Ze {
   size_t state_bytes(const std::string& name, size_t size, size_t count) const;
   uint64_t state_identity() const;
   [[nodiscard]] Status initialize_draft(const std::string& directory);
+  [[nodiscard]] Status initialize_dflash2(const std::string& directory);
+  [[nodiscard]] Status initialize_ngram(const std::string& directory);
+  // With options.ngram: the step when the sequence repeats its last tokens; nullopt when it does not (the model drafter or a plain step follows).
+  [[nodiscard]] Result<std::optional<std::vector<uint32_t>>> speculate_ngram(uint32_t pending, size_t position);
+  // Verifies row_tokens (the pending token and its drafts) in one trunk pass and returns the tokens now known.
+  [[nodiscard]] Result<std::vector<uint32_t>> verify_drafts(const std::vector<uint32_t>& row_tokens, size_t position,
+                                                           const std::vector<float>& chances);
+  [[nodiscard]] Result<std::vector<uint32_t>> speculate_dflash(uint32_t pending);
   // The host-visible buffers of one draft: its token id, its step (position, token count, epsilon, RoPE base)
   // and the greedy choice (state word 0), which a chained draft after it reads as its id.
   struct DraftIo {
@@ -139,8 +173,15 @@ class Qwen4Ze {
   std::optional<Qwen4ZeMoe> moe_;
   std::optional<Qwen4ZePle> ple_;
   std::optional<Qwen4ZeHead> head_;
+  std::optional<Qwen4ZeTaps> taps_;                  // with options.taps
   std::optional<Qwen4ZeKernel> sample_;
   std::optional<Qwen4ZeKernel> mtp_join_, dense_q5k_;   // with options.draft
+  Dflash2Width width_;                                 // with options.dflash2 and adaptive: the verify width (dflash2_width.hpp)
+  std::optional<Dflash2ZeDraft> dflash_;               // with options.dflash2
+  // With options.ngram: ngram_draft over the sequence (shared USM: the host writes the tokens, reads the draft).
+  std::optional<Qwen4ZeKernel> ngram_kernel_;
+  std::optional<ZeBatch> ngram_batch_;
+  std::optional<ZeBuffer> ngram_history_, ngram_out_, ngram_params_;
   std::optional<Qwen4ZeScreen> screen_;                // with options.draft and options.screen
   std::vector<std::unique_ptr<Qwen4ZePrefill>> chunks_;  // widest first; empty when no prompt can fill one
   std::deque<ZeBatch> trunk_;
@@ -156,6 +197,7 @@ class Qwen4Ze {
   Qwen4DraftThreshold threshold_;
   // Verify trunks by width - 2: the selected token and 1 .. options.drafts drafts.
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
+  const Qwen4ZeVerify* last_verify_=nullptr;
   uint32_t drafts_=0, hits_=0;
   std::optional<ZeGate> sample_gate_;
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // decode attention, see qwen4_qsa_open
@@ -173,7 +215,7 @@ class Qwen4Ze {
   std::vector<float> draft_logits_;
   std::vector<std::vector<float>> residuals_;   // with trace
   ZeBuffer staging_;
-  std::mt19937_64 rng_;
+  std::mt19937_64 rng_, draft_rng_;   // the sampling sequence; the sampled drafter's draws
   // Draws speculate() took for rows past a rejected draft, in order: the next tokens sampled use them, so
   // every token takes the draw it would take one at a time.
   std::deque<double> pending_draws_;

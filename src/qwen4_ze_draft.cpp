@@ -56,8 +56,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   draft_block_.emplace(std::move(block));
   ZERO_CHECK(record_draft(*draft_block_,false,false,io));
   ZERO_CHECK(draft_block_->prepare());
-  if (options_.drafts<1 || options_.drafts+1>Qwen4ZeVerify::max_width)
-    return failure("Qwen4: drafts per step must be 1 to "+std::to_string(Qwen4ZeVerify::max_width-1));
+  if (options_.drafts<1 || options_.drafts>3) return failure("Qwen4: the MTP block chains 1 to 3 drafts per step");
   // Draft i > 0 of a chain: its own step and choice, its id the choice of draft i - 1 (state word 0).
   for (uint32_t i=1;i<options_.drafts;++i) {
     ZERO_CHECK(host(chain_steps_.emplace_back(),16));
@@ -86,7 +85,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   // A verify trunk per width: the selected token and its drafts, fewer near the end of the context.
   for (uint32_t width=2;width<=options_.drafts+1;++width) {
     ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),positions_,width,
-        options_.nvfp4_kv));
+        options_.nvfp4_kv,taps_?&*taps_:nullptr));
     verify_.push_back(std::move(verify));
   }
   return {};

@@ -33,6 +33,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(up,w.packed(prefix+"_up.weight",GgufType::Q6_K,wide,c_.hc_rank));
     ZERO_CHECK(hc_->mix(batch,shape,*s.residual,{*norm,*down.words,*down.scales,*up},
         {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},true));
+    if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,*s.mixed,step_,1));
     ZERO_CHECK(block());
     return hc_->combine(batch,shape,*s.residual,*s.block,*s.low);
   };
@@ -142,6 +143,10 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   ZERO_ASSIGN(ple,Qwen4ZePle::create(ze,directory)); ple_.emplace(std::move(ple));
   ZERO_ASSIGN(head,Qwen4ZeHead::create(ze,directory)); head_.emplace(std::move(head));
   ZERO_ASSIGN(sample,Qwen4ZeKernel::load(ze,directory,"sample")); sample_.emplace(std::move(sample));
+  if (!options_.taps.empty()) {
+    ZERO_ASSIGN(taps,Qwen4ZeTaps::create(ze,directory,*weights_,options_.taps,layers_,positions_,c_.hidden));
+    taps_.emplace(std::move(taps));
+  }
   ZERO_ASSIGN(gate,ZeGate::create(ze)); sample_gate_.emplace(std::move(gate));
   ZERO_ASSIGN(dense,ZeGate::create(ze)); dense_gate_.emplace(std::move(dense));
   ZERO_ASSIGN(sparse,ZeGate::create(ze,false,qwen4_qsa_gate_slots)); sparse_gate_.emplace(std::move(sparse));
@@ -201,7 +206,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   for (const uint32_t width:Qwen4ZePrefill::widths) {
     if (options_.trace || positions_<=width) continue;
     ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_.row_bytes(),positions_,width,
-        chunks_.empty()?nullptr:chunks_.front().get(),options_.nvfp4_kv));
+        chunks_.empty()?nullptr:chunks_.front().get(),options_.nvfp4_kv,taps_?&*taps_:nullptr));
     chunks_.push_back(std::move(chunks));
   }
   if (layers_==c_.layers) {
@@ -210,6 +215,8 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     ZERO_CHECK(record_head(*tail_));
     ZERO_CHECK(tail_->prepare());
     if (options_.draft) ZERO_CHECK(initialize_draft(directory));
+    if (!options_.dflash2.empty()) ZERO_CHECK(initialize_dflash2(directory));
+    if (options_.ngram) ZERO_CHECK(initialize_ngram(directory));
   }
   return {};
 }
@@ -222,6 +229,11 @@ Status Qwen4Ze::read(const ZeBuffer& device, std::vector<float>& out) {
   ZERO_CHECK(context_->copy(staging_.mapped(),device.mapped(),device.size()));
   out.assign(staging_.data<float>(),staging_.data<float>()+device.size()/4);
   return {};
+}
+
+Status Qwen4Ze::read_taps(uint32_t position, std::vector<float>& out) const {
+  if (!taps_) return failure("Qwen4: no taps were requested");
+  return taps_->read(*context_,position,out);
 }
 
 Status Qwen4Ze::keep_residual(uint32_t layer) { return read(*s_->residual,residuals_[layer]); }

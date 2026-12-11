@@ -1,5 +1,6 @@
 // Creation, the memory check and per-token execution of the Level Zero Qwen4.
 #include "qwen4_ze.hpp"
+#include "dflash2_model.hpp"
 #include "loading_progress.hpp"
 #include "model_sampler.hpp"
 #include "qwen4_ze_shared.hpp"
@@ -56,7 +57,14 @@ Qwen4Ze::Qwen4Ze(const GgufFile& file, const Qwen4Engram& engram, Qwen4Config co
     : file_(file), engram_(engram), c_(std::move(config)), options_(options) {}
 
 Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwen4Engram& engram,
-    const std::string& directory, const Qwen4ZeOptions& options) {
+    const std::string& directory, const Qwen4ZeOptions& requested) {
+  Qwen4ZeOptions options=requested;
+  if (!options.dflash2.empty()) {   // the drafter names the layers whose taps it reads
+    Dflash2Config drafter;
+    ZERO_CHECK(dflash2_read_config(options.dflash2+"/config.json",drafter));
+    options.taps=drafter.targets;
+    if (options.draft) return failure("Qwen4: the MTP block and the DFlash 2 drafter are exclusive");
+  }
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_CHECK(qwen4_check_tensors(file,config));
   // The kernels' lane mappings assume these shapes.
@@ -75,7 +83,8 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   model->positions_=std::min(options.positions?options.positions:default_positions,model->c_.context);
   model->layers_=options.layers?options.layers:model->c_.layers;
   if (model->layers_>model->c_.layers) return failure("Qwen4: too many layers requested");
-  if (options.draft && model->layers_!=model->c_.layers) return failure("Qwen4: drafting needs every layer");
+  if ((options.draft || !options.dflash2.empty() || options.ngram) && model->layers_!=model->c_.layers)
+    return failure("Qwen4: drafting needs every layer");
   const uint64_t screen=options.draft && options.screen?Qwen4ZeScreen::device_bytes(model->c_.vocab,model->c_.hidden):0;
   // Per position and attention layer: its key and value, its raw indexer key, a quarter of a pooled key.
   uint64_t attention=options.draft;
@@ -105,6 +114,7 @@ void Qwen4Ze::reset() {
   selected_=false;
   draft_position_=0;
   drafted_=false;
+  if (dflash_) dflash_->reset();
   threshold_.reset();
   failed_=!cleared;
 }
@@ -117,6 +127,7 @@ Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed) {
   temperature_=temperature;
   top_p_=top_p;
   rng_.seed(seed);
+  draft_rng_.seed(seed^0x9e3779b97f4a7c15ull);
   pending_draws_.clear();
   return {};
 }
@@ -227,8 +238,20 @@ Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
   if (tokens.empty() || tokens.size()>positions_-tokens_.size() ||
       std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
     return failure("Qwen4: tokens or positions out of range");
-  selected_=false;
   const auto failed=[&](Status status) { failed_=!status; return status; };
+  // DFlash 2 reads the taps of the positions before it: the prompt's last tokens run one at a time, the rest in chunks.
+  const uint32_t tail=dflash_ && options_.batched?options_.dflash2_exact_tail:0;
+  if (tail && tokens.size()>tail) {
+    const uint32_t kept=std::exchange(options_.dflash2_exact_tail,0u);
+    const Status head=prefill(tokens.first(tokens.size()-tail));
+    options_.dflash2_exact_tail=kept;
+    if (!head) return head;
+    selected_=false;
+    for (size_t j=tokens.size()-tail;j<tokens.size();++j)
+      if (const Status status=step(tokens[j],j+1==tokens.size());!status) return failed(status);
+    return {};
+  }
+  selected_=false;
   size_t i=0;
   // The chunks end at the prompt's end, so the head reads the last token's residual from a chunk;
   // only the tokens before them, fewer than the narrowest chunk, run one at a time.

@@ -8,7 +8,7 @@ namespace {
 struct Alias { std::string_view llama, ours; };
 constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},{"--n-predict","--predict"},
     {"-c","--ctx-size"},{"-s","--seed"},{"-f","--file"},{"-sys","--system-prompt"},{"-cnv","--conversation"},
-    {"-ctk","--cache-type-k"},{"-ctv","--cache-type-v"}};
+    {"-ctk","--cache-type-k"},{"-ctv","--cache-type-v"},{"-md","--model-draft"}};
 // Options followed by a value. A new one must be listed here.
 constexpr std::string_view valued[]{
     "--model","--prompt","--predict","--ctx-size","--seed","--system-prompt","--chat-request","--jinja-dir","--temp",
@@ -17,7 +17,7 @@ constexpr std::string_view valued[]{
     "--grid-workgroups","--dump-mermaid","--mermaid-profile","--mermaid-samples","--mermaid-warmup",
     "--mermaid-hot-blocks","--mermaid-fusion-grf-limit","--mermaid-hot-pct","--mermaid-warm-pct",
     "--mermaid-block-hot-pct","--mermaid-block-warm-pct","--spec-draft-n-max","--spec-draft-n-min",
-    "--spec-draft-p-min","--cache-type-k","--cache-type-v","--prompt-cache"};
+    "--spec-draft-p-min","--cache-type-k","--cache-type-v","--prompt-cache","--model-draft","--spec-ngram-size-n","--spec-type"};
 }
 std::vector<std::string> cli_llama_aliases(std::span<const char* const> arguments) {
   std::vector<std::string> out(arguments.begin(),arguments.end());
@@ -54,6 +54,12 @@ std::string_view cli_help() {
          "        --draft           speculative decoding, at most --spec-draft-n-max N drafts per step (default 3).\n"
          "                          Qwen3.5: also --spec-draft-n-min N and --spec-draft-p-min P; Qwen4: its MTP\n"
          "                          block chains up to N drafts, 1 to 3, and stops at drafts unlikely to be kept\n"
+         "  -md,  --model-draft DIR Qwen4: a DFlash 2 checkpoint (incoai/Qwen4-35B-A3B-DFlash2) drafts instead, up to N tokens\n"
+         "                          per step (--spec-draft-n-max, 1 to 7); not with --draft\n"
+         "        --spec-type LIST  Qwen4: stacked speculation (llama.cpp): ngram-mod first, then one of draft-dflash2 (needs -md)\n"
+         "                          or draft-mtp; ngram-mod alone also works\n"
+         "        --spec-ngram-size-n N Qwen4: ngram-mod's match length (default 6): when the last N tokens occurred before, draft the tokens that followed\n"
+         "                          (no drafter pass); 0 or absent: off\n"
          "\n"
          "example:\n"
          "  zero -m Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --ple Qwen4-35B-A3B-engram-Q8_0.gguf_file\n";

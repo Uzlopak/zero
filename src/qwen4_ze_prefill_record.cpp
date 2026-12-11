@@ -86,6 +86,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     // The up projection mixes the streams itself, rebuilding the normed values from the residual and norms.
     ZERO_CHECK(add("hc_up_mix_batch",{hidden/32,m/8,1},128,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
+    if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
     ZERO_CHECK(block());
     const ZeArg inject(buffer("low"),size_t(rank)*4);
     if (next.empty())

@@ -31,6 +31,16 @@ class Qwen4Reference {
   // as E2M1 codes with E4M3 scales, instead of FP32; the indexer's pooled keys and queries as unscaled E4M3.
   // Call before the first token.
   [[nodiscard]] Status store_nvfp4();
+  // Checks only: keep each layer's attention block input (the hyper-connection read's mixed rows, hidden floats) at
+  // the last position; layer l+1's is the DFlash 2 tap of layer l. Call before the first token.
+  void keep_attention_inputs() { keep_inputs_=true; attention_inputs_.assign(c_.layers,{}); }
+  std::span<const float> attention_input(uint32_t layer) const { return attention_inputs_[layer]; }
+  // The token embedding row, and the output matrix applied to a normed hidden state (DFlash 2 reads the head
+  // directly, without the output hyper-connection).
+  [[nodiscard]] Result<std::vector<float>> token_embedding(uint32_t token) { return embedding(token); }
+  [[nodiscard]] Result<std::vector<float>> head(std::span<const float> hidden) const {
+    return mul("output.weight",hidden,c_.vocab);
+  }
   // Forgets the sequence.
   void reset();
  private:
@@ -59,7 +69,8 @@ class Qwen4Reference {
   Qwen4Config c_;
   std::unordered_map<std::string,const GgufTensor*> tensors_;
   std::vector<Layer> layers_;
-  std::vector<Vector> residuals_;
+  std::vector<Vector> residuals_, attention_inputs_;
+  bool keep_inputs_=false;
   std::vector<uint32_t> tokens_;
   Vector ple_embedding_, ple_history_, logits_, draft_logits_;
   bool nvfp4_=false;

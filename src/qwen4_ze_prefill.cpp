@@ -8,9 +8,10 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes, uint32_t positions,
-    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4) {
+    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps) {
   if (!width || width%8 || (wider && wider->width<width)) return failure("Qwen4: unsupported chunk width");
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
+  p->taps_=taps;
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16","dense_q8_f16","hc_up_mix_batch","hc_combine","hc_combine_norm","dense_q5k_f16",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_gate","ple_conv",

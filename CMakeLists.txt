@@ -1352,6 +1352,15 @@ target_link_libraries(qwen4_config_test PRIVATE zero_core)
 add_test(NAME qwen4_config COMMAND qwen4_config_test)
 add_executable(qwen4_draft_rule_test src/qwen4_draft_rule_test.cpp src/qwen4_draft_rule.cpp)
 add_test(NAME qwen4_draft_rule COMMAND qwen4_draft_rule_test)
+# DFlash 2 drafter (Qwen4): CPU reference, independent of the GPU path.
+add_library(zero_dflash2 STATIC src/dflash2_conv.cpp src/dflash2_selector.cpp src/dflash2_model.cpp src/dflash2_config.cpp
+  src/dflash2_reference.cpp src/dflash2_reference_forward.cpp src/dflash2_width.cpp)
+target_link_libraries(zero_dflash2 PUBLIC zero_core PRIVATE simdjson)
+foreach(name dflash2_conv dflash2_selector dflash2_model dflash2_reference dflash2_width)
+  add_executable(${name}_test src/${name}_test.cpp)
+  target_link_libraries(${name}_test PRIVATE zero_dflash2)
+  add_test(NAME ${name} COMMAND ${name}_test)
+endforeach()
 add_executable(qwen4_engram_test src/qwen4_engram_test.cpp)
 target_link_libraries(qwen4_engram_test PRIVATE zero_core)
 add_test(NAME qwen4_engram COMMAND qwen4_engram_test)
@@ -1398,6 +1407,64 @@ target_link_libraries(qwen4_kv_nvfp4_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_kv_nvfp4 COMMAND qwen4_kv_nvfp4_test)
 add_executable(qwen4_check src/qwen4_check.cpp)
 target_link_libraries(qwen4_check PRIVATE qwen4_reference)
+add_executable(dflash2_check src/dflash2_check.cpp)
+target_link_libraries(dflash2_check PRIVATE zero_dflash2 qwen4_reference)
+# DFlash 2 drafter kernels on Level Zero, each against the CPU reference.
+zero_ze_kernel(dflash2_conv_ze)
+add_executable(dflash2_ze_conv_test src/dflash2_ze_conv_test.cpp)
+target_link_libraries(dflash2_ze_conv_test PRIVATE zero_dflash2 zero_ze)
+add_dependencies(dflash2_ze_conv_test ze_kernel_dflash2_conv_ze)
+add_test(NAME dflash2_ze_conv COMMAND dflash2_ze_conv_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(dflash2_ze_conv PROPERTIES RUN_SERIAL TRUE)
+zero_ze_kernel(dflash2_heads_ze)
+add_executable(dflash2_ze_heads_test src/dflash2_ze_heads_test.cpp)
+target_link_libraries(dflash2_ze_heads_test PRIVATE zero_dflash2 zero_ze)
+add_dependencies(dflash2_ze_heads_test ze_kernel_dflash2_heads_ze)
+add_test(NAME dflash2_ze_heads COMMAND dflash2_ze_heads_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(dflash2_ze_heads PROPERTIES RUN_SERIAL TRUE)
+zero_ze_kernel(dflash2_attn_ze)
+add_executable(dflash2_ze_attn_test src/dflash2_ze_attn_test.cpp)
+target_link_libraries(dflash2_ze_attn_test PRIVATE zero_ze)
+add_dependencies(dflash2_ze_attn_test ze_kernel_dflash2_attn_ze)
+add_test(NAME dflash2_ze_attn COMMAND dflash2_ze_attn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(dflash2_ze_attn PROPERTIES RUN_SERIAL TRUE)
+zero_ze_kernel(dflash2_select_ze)
+add_executable(dflash2_ze_select_test src/dflash2_ze_select_test.cpp)
+target_link_libraries(dflash2_ze_select_test PRIVATE zero_dflash2 zero_ze)
+add_dependencies(dflash2_ze_select_test ze_kernel_dflash2_select_ze)
+add_test(NAME dflash2_ze_select COMMAND dflash2_ze_select_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(dflash2_ze_select PROPERTIES RUN_SERIAL TRUE)
+zero_ze_kernel(ngram_draft)
+zero_ze_kernel(dflash2_topk_ze)
+zero_ze_kernel(dflash2_topk_merge_ze)
+add_executable(dflash2_ze_topk_test src/dflash2_ze_topk_test.cpp)
+target_link_libraries(dflash2_ze_topk_test PRIVATE zero_dflash2 zero_ze)
+add_dependencies(dflash2_ze_topk_test ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze)
+add_test(NAME dflash2_ze_topk COMMAND dflash2_ze_topk_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(dflash2_ze_topk PROPERTIES RUN_SERIAL TRUE)
+zero_ze_kernel(dense_q6k_m8)
+zero_ze_kernel(route_log)
+zero_ze_kernel(ple_bf16_m)
+zero_ze_kernel(moe_q4k_m8)
+zero_ze_kernel(hc_up_q6k_m8)
+zero_ze_kernel(moe_router_m8)
+zero_ze_kernel(dense_proj_q8_m8)
+zero_ze_kernel(hc_down_q8_m8)
+zero_ze_kernel(moe_iq4xs_m8)
+zero_ze_kernel(dense_q5k_m8)
+add_executable(dflash2_ze_head_test src/dflash2_ze_head_test.cpp)
+target_link_libraries(dflash2_ze_head_test PRIVATE zero_ze)
+add_dependencies(dflash2_ze_head_test ze_kernel_dense_q6k_m8 ze_kernel_dense_q6k_m)
+add_test(NAME dflash2_ze_head COMMAND dflash2_ze_head_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(dflash2_ze_head PROPERTIES RUN_SERIAL TRUE)
+add_library(dflash2_ze STATIC src/dflash2_ze.cpp src/dflash2_ze_pass.cpp)
+target_link_libraries(dflash2_ze PUBLIC zero_dflash2 zero_ze)
+add_executable(dflash2_ze_test src/dflash2_ze_test.cpp)
+target_link_libraries(dflash2_ze_test PRIVATE dflash2_ze)
+add_dependencies(dflash2_ze_test ze_kernel_ple_bf16_batch ze_kernel_hc_norm ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze
+  ze_kernel_dflash2_attn_ze ze_kernel_add ze_kernel_swiglu ze_kernel_tap_copy)
+add_test(NAME dflash2_ze COMMAND dflash2_ze_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(dflash2_ze PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_kv_kl src/qwen4_kv_kl.cpp)
 target_link_libraries(qwen4_kv_kl PRIVATE qwen4_reference)
 # `zero` on Qwen4: its options, and the chat session it shares with Qwen3.5.
@@ -1421,7 +1488,9 @@ endforeach()
 zero_ze_kernel(dense_q6k_screened)
 add_executable(qwen4_ze_tokens_test src/qwen4_ze_tokens_test.cpp src/qwen4_ze_dense.cpp)
 target_link_libraries(qwen4_ze_tokens_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_tokens_test ze_kernel_dense_q5k ze_kernel_dense_q6k ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_iq4xs_m ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
+add_test(NAME qwen4_ze_tokens8 COMMAND qwen4_ze_tokens_test ${CMAKE_CURRENT_BINARY_DIR}/ze 8)
+set_tests_properties(qwen4_ze_tokens8 PROPERTIES RUN_SERIAL TRUE)
+add_dependencies(qwen4_ze_tokens_test ze_kernel_ple_bf16 ze_kernel_ple_bf16_m ze_kernel_dense_q5k ze_kernel_dense_q6k ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_iq4xs_m ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8 ze_kernel_hc_up_q6k ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8
   ze_kernel_dense_proj_q8_m ze_kernel_moe_router_block ze_kernel_moe_router_batch ze_kernel_conv ze_kernel_gdn
   ze_kernel_conv_commit ze_kernel_gdn_accept ze_kernel_ple_conv ze_kernel_ple_conv_m ze_kernel_ple_accept
@@ -1456,6 +1525,13 @@ add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_norm ze_kernel_f16_pack ze_
 add_test(NAME qwen4_ze_hc_batch COMMAND qwen4_ze_hc_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_batch PROPERTIES RUN_SERIAL TRUE)
 
+# DFlash 2 taps: a window's mixed rows into the drafter's per-position ring.
+zero_ze_kernel(tap_copy)
+add_executable(qwen4_ze_tap_test src/qwen4_ze_tap_test.cpp)
+target_link_libraries(qwen4_ze_tap_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_tap_test ze_kernel_tap_copy)
+add_test(NAME qwen4_ze_tap COMMAND qwen4_ze_tap_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_tap PROPERTIES RUN_SERIAL TRUE)
 # Qwen4 gated delta-net layer on Level Zero.
 zero_ze_kernel(gdn_out_sigmoid)
 add_executable(qwen4_ze_gdn_test src/qwen4_ze_gdn_test.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_dense.cpp)
@@ -1562,17 +1638,30 @@ endforeach()
 add_library(qwen4_ze STATIC src/qwen4_ze.cpp src/qwen4_ze_state.cpp src/qwen4_state_file.cpp src/qwen4_ze_record.cpp src/qwen4_ze_weights.cpp src/qwen4_ze_dense.cpp
   src/qwen4_ze_hc.cpp src/qwen4_ze_gdn.cpp src/qwen4_ze_attn.cpp src/qwen4_ze_moe.cpp src/qwen4_ze_ple.cpp
   src/qwen4_ze_head.cpp src/qwen4_ze_prefill.cpp src/qwen4_ze_prefill_record.cpp src/qwen4_ze_draft.cpp
-  src/qwen4_ze_verify.cpp src/qwen4_ze_verify_record.cpp src/qwen4_ze_speculate.cpp src/qwen4_ze_screen.cpp
-  src/qwen4_draft_rule.cpp src/qwen4_ze_draft_gate.cpp)
-target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze)
-add_dependencies(qwen4_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
+  src/qwen4_ze_taps.cpp src/qwen4_ze_verify.cpp src/qwen4_ze_verify_record.cpp src/qwen4_ze_speculate.cpp src/qwen4_ze_screen.cpp
+  src/qwen4_draft_rule.cpp src/qwen4_ze_draft_gate.cpp src/dflash2_ze_draft.cpp src/qwen4_ze_dflash.cpp src/qwen4_ze_ngram.cpp)
+target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze dflash2_ze)
+add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
+  ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
   ze_kernel_dense_exact8 ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16 ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm
-  ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa)
+  ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
 add_executable(qwen4_ze_check src/qwen4_ze_check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
+add_executable(qwen4_ze_taps_check src/qwen4_ze_taps_check.cpp)
+target_link_libraries(qwen4_ze_taps_check PRIVATE qwen4_ze)
+add_executable(qwen4_ze_dflash_check src/qwen4_ze_dflash_check.cpp)
+target_link_libraries(qwen4_ze_dflash_check PRIVATE qwen4_ze zero_dflash2 qwen4_reference)
+add_executable(qwen4_ze_dflash_accept src/qwen4_ze_dflash_accept.cpp)
+target_link_libraries(qwen4_ze_dflash_accept PRIVATE qwen4_ze)
 target_link_libraries(zero PRIVATE qwen4_ze)
+
+add_executable(ngram_ze_test src/ngram_ze_test.cpp)
+target_link_libraries(ngram_ze_test PRIVATE zero_ze)
+add_dependencies(ngram_ze_test ze_kernel_ngram_draft)
+add_test(NAME ngram_ze COMMAND ngram_ze_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(ngram_ze PROPERTIES RUN_SERIAL TRUE)

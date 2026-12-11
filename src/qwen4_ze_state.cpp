@@ -14,9 +14,9 @@ bool is_prefix(std::span<const uint32_t> held, std::span<const uint32_t> input) 
 }
 
 // Keys and values are [position][...] and the pooled indexer keys [block][...], so the rows in use are a prefix;
-// the recurrent buffers (GDN state, convolution histories) are whole.
+// the recurrent buffers (GDN state, convolution histories) are whole. The DFlash 2 taps ring is [position][...] too.
 size_t Qwen4Ze::state_bytes(const std::string& name, size_t size, size_t count) const {
-  if (ends_with(name,"keys") || ends_with(name,"values")) return size/positions_*std::min<size_t>(count,positions_);
+  if (ends_with(name,"keys") || ends_with(name,"values") || name=="taps") return size/positions_*std::min<size_t>(count,positions_);
   if (ends_with(name,"index_pooled")) {
     const size_t blocks=qsa_stride();
     return size/blocks*std::min<size_t>((count+c_.pool-1)/c_.pool,blocks);

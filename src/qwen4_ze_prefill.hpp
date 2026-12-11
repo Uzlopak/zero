@@ -7,6 +7,7 @@
 #include "qwen4_config.hpp"
 #include "qwen4_ze_attn.hpp"
 #include "qwen4_ze_kernel.hpp"
+#include "qwen4_ze_taps.hpp"
 #include "qwen4_ze_weights.hpp"
 #include "ze_batch.hpp"
 
@@ -25,7 +26,7 @@ class Qwen4ZePrefill {
   const uint32_t width;  // tokens per chunk, a multiple of 8
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t positions, uint32_t width,
-      const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false);  // wider: lends its activation buffers; nvfp4: the
+      const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
   // Engram rows of the chunk's token t, to be filled by the host before run().
   std::span<uint8_t> rows(uint32_t t);
@@ -43,6 +44,7 @@ class Qwen4ZePrefill {
   ZeContext& context_;
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
+  const Qwen4ZeTaps* taps_=nullptr;
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   std::deque<ZeBatch> batches_;

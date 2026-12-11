@@ -10,6 +10,7 @@
 #include "model_sampler.hpp"
 #include "qwen4_config.hpp"
 #include "qwen4_ze_kernel.hpp"
+#include "qwen4_ze_taps.hpp"
 #include "qwen4_ze_weights.hpp"
 #include "ze_batch.hpp"
 
@@ -23,13 +24,15 @@
 namespace zero {
 class Qwen4ZeVerify {
  public:
-  static constexpr uint32_t max_width=4;  // the m-token kernels' limit
+  static constexpr uint32_t max_width=8;  // the m-token kernels' limit: four, and above four their eight-token forks
   const uint32_t width;
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t positions, uint32_t width,
-      bool nvfp4=false);  // nvfp4: the KV cache's format (qwen4_kv_row_bytes)
+      bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr);  // nvfp4: the KV cache's format (qwen4_kv_row_bytes); taps: kept per position
   // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
   std::span<uint8_t> rows(uint32_t t);
+  // With ZERO_ZE_ROUTES=1: per layer, per token, the chosen expert ids then their weights (2 * experts_used words), of the last run.
+  const ZeBuffer* route_log() const { return route_log_?&*route_log_:nullptr; }
   // Runs `width` tokens from `position`. With `draws` (one per row), each row samples as one-token decoding's
   // sampler does with that draw; without, each row is greedy. With `profile`, adds each dispatch's GPU time
   // under "verify <name>".
@@ -53,8 +56,10 @@ class Qwen4ZeVerify {
   ZeContext& context_;
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
+  const Qwen4ZeTaps* taps_=nullptr;
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations and per-layer commit inputs, by name
+  std::optional<ZeBuffer> route_log_;
   std::optional<ZeGate> sample_gate_;              // the sampler passes run only with draws
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
