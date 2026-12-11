@@ -1,4 +1,4 @@
-// dense_proj_q8: single-token Q8_0 projection (port of the Q8_0 path of shaders/dense_proj.comp, used for decode and the output head; source shaders/ze/dense_proj_q8.cl).
+// dense_proj_q8: single-token Q8_0 projection (port of the Q8_0 path of shaders/dense_proj.comp, used for decode and the output head; source shaders/qwen4/dense_proj_q8.cl).
 // One subgroup of 16 (lane = panel within a 16-panel stride) handles two output rows, first = (group x * 8 + subgroup) * 2 and first + 1; eight subgroups per group of 128 work-items.
 // y[row] = sum over 16-byte int8 panels of dot(panel, x) * scale, one half scale per two panels. Each activation float4 is loaded once and used by both rows; each row keeps its
 // own chain: word 1 first, then words 0, 2, 3, byte 3 down to byte 0, a fma per byte, then sum = fma(product, scale, sum), as the Vulkan compiler contracted it.

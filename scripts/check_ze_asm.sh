@@ -1,6 +1,6 @@
 #!/bin/sh
 # Comments in a Level Zero kernel's assembly must never change the code: assemble
-# shaders/ze/<name>/ as written and with every // comment removed, and require the
+# shaders/<group>/<name>/ as written and with every // comment removed, and require the
 # same bytes. Usage: check_ze_asm.sh <kernel_dir> <ocloc> <device> <work_dir>
 set -eu
 dir=$1; ocloc=$2; device=$3; work=$4

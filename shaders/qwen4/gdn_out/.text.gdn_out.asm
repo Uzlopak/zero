@@ -1,5 +1,5 @@
 // gdn_out: per head of 128 channels y = RMSNorm(o) * w * SiLU(z), grid (heads, tokens), one 128-work-item group per (token, head)
-// (port of shaders/qwen35_gdn_out.comp; source shaders/ze/gdn_out.cl). Baseline from `ocloc compile -device arl-h
+// (port of shaders/qwen35_gdn_out.comp; source shaders/qwen4/gdn_out.cl). Baseline from `ocloc compile -device arl-h
 // -cl-intel-greater-than-4GB-buffer-required`; hand-kept from here on. Logical SIMD16 ((16|M0) = two 8-wide halves).
 // Tokens: {$n} send scoreboard waits, {I@n}/{F@n}/{A@n} distance to the producing instruction.
 // 

@@ -1,4 +1,4 @@
-// Native modules and recorded dispatch batches, run against shaders/ze/add (c = a + b).
+// Native modules and recorded dispatch batches, run against shaders/common/add (c = a + b).
 // argv[1] is the assembled module.
 #include "ze_batch.hpp"
 #include "ze_buffer.hpp"

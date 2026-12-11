@@ -1,5 +1,5 @@
 // conv: depthwise causal conv + SiLU, one 128-work-item group per head of 128 channels (port of shaders/qwen35_conv.comp;
-// source shaders/ze/conv.cl). Baseline from `ocloc compile -device arl-h -cl-intel-greater-than-4GB-buffer-required`; hand-kept from here on.
+// source shaders/qwen4/conv.cl). Baseline from `ocloc compile -device arl-h -cl-intel-greater-than-4GB-buffer-required`; hand-kept from here on.
 // Runs at logical SIMD16 ((16|M0) = two 8-wide halves). Tokens: {$n} send scoreboard waits, {I@n}/{F@n}/{A@n} distance to the producing instruction.
 // 
 // Arguments (inline payload r4/r5, inferred from use): x*, w*, y*, history*, step*, heads (N), extra (EXTRA), flags.

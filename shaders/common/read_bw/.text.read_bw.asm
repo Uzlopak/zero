@@ -1,4 +1,4 @@
-// read_bw: streaming read benchmark (source shaders/ze/read_bw.cl), not part of the model. Logical SIMD16 ((16|M0) = two 8-wide halves), stateful addressing.
+// read_bw: streaming read benchmark (source shaders/common/read_bw.cl), not part of the model. Logical SIMD16 ((16|M0) = two 8-wide halves), stateful addressing.
 // Arguments (inferred from use): data*, out*, count (float4 elements). Each work-item sums data[i], i += global size, as a float4, with the sum split into four
 // partial accumulators (r10, r12, r14, r16 = x, y, z, w); the loop body is one d32x4 load (a float4 per lane, 8 registers for the SIMD16) plus four adds.
 // After the loop the lanes' components are added, and an impossible comparison guards the only store so the loads cannot be removed.

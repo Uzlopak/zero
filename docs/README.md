@@ -8,7 +8,7 @@
 | [rfc-dflash2-qwen4.md](rfc-dflash2-qwen4.md) | DFlash 2 block drafter for Qwen4 |
 | [jinja.md](jinja.md) | Hugging Face chat templates and the Rust MiniJinja engine |
 
-Every model runs on Level Zero with hand-kept Xe assembly kernels from `shaders/ze/`; see
+Every model runs on Level Zero with hand-kept Xe assembly kernels from `shaders/` (`common`, `qwen4`, `dflash2`, `ngram`); see
 [AGENTS.md](../AGENTS.md) for the kernel workflow and the engine's invariants.
 
 ## Verification

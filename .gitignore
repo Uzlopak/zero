@@ -8,4 +8,4 @@ build/
 /evidence/
 
 # Level Zero kernel dumps carry a section file literally named .spv; it is a kernel source.
-!shaders/ze/*/.spv
+!shaders/*/*/.spv

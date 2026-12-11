@@ -1,4 +1,4 @@
-// add: c[i] = a[i] + b[i], SIMD8, one float per lane. Baseline from `ocloc compile -device arl-h` (see shaders/ze/add.cl);
+// add: c[i] = a[i] + b[i], SIMD8, one float per lane. Baseline from `ocloc compile -device arl-h` (see shaders/common/add.cl);
 // from here on this file is hand-kept. Tokens: {$n} send scoreboard (dst/src waits), {I@n}/{F@n}/{A@n} distance to the
 // producing integer/float/any-pipe instruction.
 //

@@ -8,7 +8,7 @@
 // matrix engine computes C[token i][column lane] = A (8 tokens x 32 bytes) * B (32 bytes x 8 columns) exactly in integers.
 // Each A tile is loaded once and used by both column tiles (the Vulkan kernel's 8-column tiles reload it), which halves the
 // loads per matrix multiply. 64 work-items per group = 8 subgroups = 128 rows; grid (token tiles of 16, n / 128).
-// Activations are tiled: [token tile of 8][block][word][token % 8] (q8_pack flag 4). shaders/ze/q8_xmx/ holds the hand-written
+// Activations are tiled: [token tile of 8][block][word][token % 8] (q8_pack flag 4). shaders/qwen4/q8_xmx/ holds the hand-written
 // software-pipelined assembly of this kernel; this file is its OpenCL C baseline with the same arithmetic.
 // step = {position, tokens, epsilon, rope_base}.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable

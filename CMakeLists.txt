@@ -115,7 +115,7 @@ add_test(NAME serve_runner_model COMMAND serve_runner_model_test)
 set_source_files_properties(src/serve_test.cpp
   PROPERTIES COMPILE_OPTIONS -Wno-null-dereference)
 
-# Level Zero backend. Kernels are Xe assembly kept in shaders/ze/<name>/ (an `ocloc disasm`
+# Level Zero backend. Kernels are Xe assembly kept in shaders/<group>/<name>/ (an `ocloc disasm`
 # dump whose .text.<name>.asm is hand-commented) and assembled to build/ze/<name>.bin;
 # no SPIR-V and no GPU compiler are involved at run time.
 find_library(ZERO_ZE_LOADER ze_loader REQUIRED)
@@ -128,7 +128,12 @@ add_library(zero_ze src/ze_kernels.cpp src/ze_context.cpp src/ze_buffer.cpp src/
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER})
 add_dependencies(zero_ze no_exceptions_policy)
 function(zero_ze_kernel name)
-  set(source ${CMAKE_CURRENT_SOURCE_DIR}/shaders/ze/${name})
+  # The kernel's directory is shaders/<group>/<name>; names are unique across groups.
+  file(GLOB source LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*/${name})
+  list(LENGTH source matches)
+  if(NOT matches EQUAL 1)
+    message(FATAL_ERROR "kernel ${name}: expected one shaders/<group>/${name} directory, found ${matches}")
+  endif()
   set(work ${CMAKE_CURRENT_BINARY_DIR}/ze/${name})
   set(binary ${CMAKE_CURRENT_BINARY_DIR}/ze/${name}.bin)
   file(GLOB parts CONFIGURE_DEPENDS LIST_DIRECTORIES false ${source}/* ${source}/.*)

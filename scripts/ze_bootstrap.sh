@@ -1,13 +1,14 @@
 #!/bin/sh
 # Make the first assembly of a Level Zero kernel from its OpenCL C baseline:
-#   shaders/ze/<name>.cl  ->  shaders/ze/<name>/  (an `ocloc disasm` dump)
+#   shaders/<group>/<name>.cl  ->  shaders/<group>/<name>/  (an `ocloc disasm` dump)
 # Refuses to touch an existing directory: after the bootstrap the .asm is the source
 # of truth, and regenerating it would drop any comments it carries. Usage: ze_bootstrap.sh <name> [device]
 set -eu
 name=$1; device=${2:-arl-h}
 here=$(cd "$(dirname "$0")/.." && pwd)
-source="$here/shaders/ze/$name.cl"; target="$here/shaders/ze/$name"
-[ -f "$source" ] || { echo "no baseline source $source" >&2; exit 1; }
+source=$(ls "$here"/shaders/*/"$name.cl" 2>/dev/null | head -n 1)
+[ -f "$source" ] || { echo "no baseline source shaders/<group>/$name.cl" >&2; exit 1; }
+target="${source%.cl}"
 [ ! -e "$target" ] || { echo "$target exists; edit its .asm instead of regenerating" >&2; exit 1; }
 work=${TMPDIR:-/tmp}/ze_bootstrap_$name
 mkdir -p "$work"

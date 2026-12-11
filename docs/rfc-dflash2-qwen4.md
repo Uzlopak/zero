@@ -97,7 +97,7 @@ Each step starts with its test, per `AGENTS.md`.
 2. **Tap capture** in the Level Zero trunk: write the five mixed-row taps per position to
    device buffers during prefill and verify. Test: taps equal the reference trunk's
    (`Qwen4Reference`) block inputs.
-3. **Drafter kernels** (Xe assembly under `shaders/ze/<name>/`, SIMD8): `fc` and
+3. **Drafter kernels** (Xe assembly under `shaders/dflash2/<name>/`, SIMD8): `fc` and
    projections as bf16 or Q8 planes, convolution, sliding-window GQA with ring KV, selector
    pairwise scores, top-16 over the target head, selector walk. Parity against the CPU
    reference per kernel.
@@ -230,7 +230,7 @@ milestone.
 
 ## Step 3 decomposition (drafter kernels)
 
-Every kernel starts as an OpenCL baseline in `shaders/ze/<name>.cl`, is bootstrapped to Xe assembly with
+Every kernel starts as an OpenCL baseline in `shaders/<group>/<name>.cl`, is bootstrapped to Xe assembly with
 `scripts/ze_bootstrap.sh`, and gets a parity test against the CPU reference in `src/dflash2_*` before it is wired.
 Weights stay BF16 in `ZeMemory::device` buffers at first (Q8 planes later, as a measured change).
 

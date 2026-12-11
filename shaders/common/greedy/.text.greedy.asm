@@ -1,4 +1,4 @@
-// greedy: two-pass greedy token selection (port of shaders/inkling_greedy.comp; source shaders/ze/greedy.cl). 128 work-items = 16 native SIMD8 subgroups.
+// greedy: two-pass greedy token selection (port of shaders/inkling_greedy.comp; source shaders/common/greedy.cl). 128 work-items = 16 native SIMD8 subgroups.
 // mode 0: group x scans logits[x*1024 .. +1024) and writes its best (id, score bits) to partials[x]; mode 1: one group merges `tiles` partials into
 // result[0] (id, or -1 when nothing is selectable or a logit is NaN/+inf). Scores are ordered as integer keys (sign-flipped bits), ties keep the lowest id.
 // Baseline from `ocloc compile -device arl-h -cl-intel-greater-than-4GB-buffer-required`; hand-kept from here on.
