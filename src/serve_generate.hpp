@@ -9,6 +9,11 @@
 #include <vector>
 
 namespace zero::serve {
+// Drafts verified and accepted: since a model was created, or for one request.
+struct Speculation {
+  uint64_t proposed = 0, accepted = 0;
+};
+
 // One sequence of a loaded model. Tokens are selected by the model itself, on
 // the device for real backends.
 class ServeModel {
@@ -33,6 +38,8 @@ class ServeModel {
   // restore_snapshot() returns to it when its tokens are a proper prefix of `input` (the number of tokens, 0: nothing
   // restored and the state is untouched). A model without snapshots keeps these.
   [[nodiscard]] virtual Status snapshot() { return {}; }
+  // Drafts verified and accepted since the model was created (0 for a model that does not draft).
+  virtual Speculation speculation() const { return {}; }
   [[nodiscard]] virtual Result<size_t> restore_snapshot(std::span<const uint32_t>) { return size_t(0); }
   // The prompt cache: the sequence state saved to a file, and restored from it when its tokens are a proper prefix
   // of `input` (the number restored, 0 for none). Models that cannot do either keep these.
@@ -52,6 +59,7 @@ struct Generation {
   Finish finish = Finish::stop;
   bool interrupted = false;  // abandoned while the prompt was being processed
   double prompt_ms = 0, predicted_ms = 0;  // reading the prompt up to the first token; the tokens after it
+  Speculation drafts;  // this request's
 };
 // Returns false to end the reply early.
 using TokenSink = std::function<Result<bool>(int32_t)>;

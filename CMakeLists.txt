@@ -1204,7 +1204,7 @@ add_test(NAME qwen35_graph_options COMMAND qwen35_graph_options_test)
 # OpenAI-compatible server. The core and HTTP layer are testable without a device.
 include(cmake/Civetweb.cmake)
 add_library(zero_serve STATIC src/serve_json.cpp src/serve_request.cpp src/serve_reply.cpp
-  src/serve_reply_channels.cpp src/serve_generate.cpp src/serve_metrics.cpp src/serve_api.cpp src/serve_fake.cpp src/serve_http.cpp)
+  src/serve_reply_channels.cpp src/serve_generate.cpp src/serve_metrics.cpp src/serve_device.cpp src/serve_api.cpp src/serve_fake.cpp src/serve_http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson)
 add_executable(serve_test src/serve_test.cpp src/inkling_chat_test_fixture.cpp)
 target_link_libraries(serve_test PRIVATE zero_serve simdjson)

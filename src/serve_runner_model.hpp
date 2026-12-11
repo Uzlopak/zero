@@ -58,6 +58,10 @@ class RunnerModel : public ServeModel {
     if constexpr (requires { runner_->save_state(path); }) return runner_->save_state(path);
     else return {};
   }
+  Speculation speculation() const override {
+    if constexpr (requires { runner_->drafted(); runner_->accepted(); }) return {runner_->drafted(), runner_->accepted()};
+    else return {};
+  }
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
     ZERO_ASSIGN(selected, runner_->speculate(pending));
     position_ += uint32_t(selected.size());

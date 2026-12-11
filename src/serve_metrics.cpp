@@ -36,6 +36,8 @@ void Metrics::finished(std::string_view reason, const Generation& g, double wait
   cached_tokens_ += g.cached_tokens;
   query_tokens_ += g.prompt_tokens;
   generated_ += g.completion_tokens;
+  drafted_ += g.drafts.proposed;
+  accepted_ += g.drafts.accepted;
   prompt_seconds_ += g.prompt_ms / 1000;
   decode_seconds_ += g.predicted_ms / 1000;
   if (g.prompt_ms > 0 && read) prefill_rate_ = read * 1000.0 / g.prompt_ms;
@@ -59,7 +61,7 @@ void histogram(std::string& out, std::string_view name, std::string_view help, c
 }
 }
 
-std::string Metrics::render(std::string_view model, uint32_t context) const {
+std::string Metrics::render(std::string_view model, uint32_t context, const DeviceStats& device) const {
   const std::lock_guard lock(mutex_);
   std::string out;
   const auto gauge = [&](std::string_view name, std::string_view help, auto value, std::string_view labels = {}) {
@@ -74,6 +76,8 @@ std::string Metrics::render(std::string_view model, uint32_t context) const {
   gauge("zero_requests_waiting", "Requests waiting for the model.", waiting_);
   counter("zero_prompt_tokens_total", "Prompt tokens read (not those taken from the prefix cache).", prompt_tokens_);
   counter("zero_generation_tokens_total", "Tokens generated.", generated_);
+  counter("zero_draft_tokens_total", "Draft tokens verified.", drafted_);
+  counter("zero_draft_tokens_accepted_total", "Draft tokens accepted.", accepted_);
   counter("zero_prefix_cache_hit_tokens_total", "Prompt tokens found in the prefix cache.", cached_tokens_);
   counter("zero_prefix_cache_query_tokens_total", "Prompt tokens looked up in the prefix cache.", query_tokens_);
   counter("zero_prompt_seconds_total", "Time spent reading prompts.", prompt_seconds_);
@@ -89,6 +93,12 @@ std::string Metrics::render(std::string_view model, uint32_t context) const {
             per_token_.below, per_token_.count, per_token_.sum);
   gauge("zero_prefill_tokens_per_second", "Prompt reading speed of the last request.", prefill_rate_);
   gauge("zero_decode_tokens_per_second", "Generation speed of the last request.", decode_rate_);
+  // A value the machine does not give is left out, never reported as zero.
+  if (device.clock_mhz) gauge("zero_gpu_clock_mhz", "The GPU's current clock (xe act_freq).", *device.clock_mhz);
+  if (device.max_clock_mhz) gauge("zero_gpu_max_clock_mhz", "The GPU's clock limit.", *device.max_clock_mhz);
+  if (device.memory_total) gauge("zero_memory_total_bytes", "System memory, which the integrated GPU shares.", *device.memory_total);
+  if (device.memory_available)
+    gauge("zero_memory_available_bytes", "Memory the GPU can still take: MemAvailable plus the driver's GPUReclaim pool.", *device.memory_available);
   gauge("zero_max_context_tokens", "Context length in tokens.", context, std::format("{{model=\"{}\"}}", model));
   return out;
 }

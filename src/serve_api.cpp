@@ -44,6 +44,7 @@ std::string timings(const Generation& g) {
   return "{\"cache_n\":" + std::to_string(g.cached_tokens) + ",\"prompt_n\":" + std::to_string(read) +
          ",\"prompt_ms\":" + std::to_string(g.prompt_ms) + ",\"prompt_per_second\":" + std::to_string(rate(read, g.prompt_ms)) +
          ",\"predicted_n\":" + std::to_string(g.completion_tokens) + ",\"predicted_ms\":" + std::to_string(g.predicted_ms) +
+         ",\"draft_n\":" + std::to_string(g.drafts.proposed) + ",\"draft_n_accepted\":" + std::to_string(g.drafts.accepted) +
          ",\"predicted_per_second\":" + std::to_string(rate(g.completion_tokens, g.predicted_ms)) + "}";
 }
 }
@@ -71,7 +72,7 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   if (!options_.api_key.empty() && !same_secret(call.authorization, "Bearer " + options_.api_key))
     return reject(out, 401, "missing or wrong API key", "invalid_api_key");
   if (metrics) {
-    out.send(200, "text/plain; version=0.0.4", metrics_.render(engine_.model_id, engine_.context));
+    out.send(200, "text/plain; version=0.0.4", metrics_.render(engine_.model_id, engine_.context, read_device_stats()));
     return;
   }
   if (props) {

@@ -4,11 +4,15 @@
 #include "serve_api.hpp"
 #include "serve_fake.hpp"
 #include "serve_json.hpp"
+#include "serve_device.hpp"
 #include "serve_metrics.hpp"
 #include "test_support.hpp"
 #include "tokenizer.hpp"
 
 #include <simdjson.h>
+
+#include <filesystem>
+#include <fstream>
 
 namespace {
 using namespace zero;
@@ -186,12 +190,16 @@ struct ScriptModel : ServeModel {
   bool refuse_rewind = false, fail = false;
   size_t chunk = 1024;
   uint32_t width = 0, drafts = 0;  // width 0: no drafting
+  Speculation counts;
+  Speculation speculation() const override { return counts; }
   uint32_t draft_width() const override { return width; }
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
     ++drafts;
     state.push_back(pending);
     std::vector<uint32_t> out;
     while (out.size() <= width && next < script.size()) out.push_back(uint32_t(script[next++]));
+    counts.proposed += width;
+    counts.accepted += out.size() - 1;
     state.insert(state.end(), out.begin(), out.end() - 1);
     return out;
   }
@@ -270,13 +278,45 @@ void metric_families() {
   second.prompt_ms = 5000;
   second.predicted_ms = 100;
   metrics.finished("length", second, 1.5, 6.7);
-  const auto text = metrics.render("m", 4096);
+  const auto text = metrics.render("m", 4096, {});
   test_require(has(text, "zero_prompt_tokens_total 70") && has(text, "zero_prefix_cache_hit_tokens_total 40") &&
       has(text, "zero_prefix_cache_query_tokens_total 110") && has(text, "zero_generation_tokens_total 12"), "token counters");
   test_require(has(text, "zero_time_to_first_token_seconds_bucket{le=\"1\"} 1") &&
       has(text, "zero_time_to_first_token_seconds_bucket{le=\"10\"} 2") &&
       has(text, "zero_time_to_first_token_seconds_count 2") && has(text, "zero_time_to_first_token_seconds_sum 7.5"), "histogram");
   test_require(has(text, "zero_decode_tokens_per_second 20") && has(text, "zero_max_context_tokens{model=\"m\"} 4096"), "gauges");
+}
+
+// The device numbers come from files; a missing one is absent from the stats and from the metrics.
+void device_stats() {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / "zero_device_stats_test";
+  std::error_code ignored;
+  fs::remove_all(root, ignored);
+  fs::create_directories(root / "drm" / "card0" / "device" / "tile0" / "gt0" / "freq0", ignored);
+  const auto write = [](const fs::path& path, std::string_view text) { std::ofstream(path) << text; };
+  const auto freq = root / "drm" / "card0" / "device" / "tile0" / "gt0" / "freq0";
+  write(root / "drm" / "card0" / "device" / "vendor", "0x8086\n");
+  write(freq / "act_freq", "1234\n");
+  write(freq / "max_freq", "2300\n");
+  write(root / "meminfo", "MemTotal:       32000000 kB\nMemFree: 1 kB\nMemAvailable:   20000000 kB\nGPUReclaim:      4000000 kB\n");
+  const auto stats = read_device_stats(root / "drm", root / "meminfo");
+  test_require(stats.clock_mhz && *stats.clock_mhz == 1234 && stats.max_clock_mhz && *stats.max_clock_mhz == 2300, "clock");
+  test_require(stats.memory_available == 24000000ull * 1024 && stats.memory_total == 32000000ull * 1024, "memory");
+  const auto none = read_device_stats(root / "missing", root / "missing");
+  test_require(!none.clock_mhz && !none.memory_total, "missing files give no values");
+  Metrics metrics;
+  test_require(!has(metrics.render("m", 8, none), "zero_gpu_clock_mhz"), "absent values are not exported");
+  Generation drafting;
+  drafting.drafts = {50, 30};
+  metrics.queued();
+  metrics.started();
+  metrics.finished("stop", drafting, 0, 1);
+  const auto text = metrics.render("m", 8, stats);
+  test_require(has(text, "zero_gpu_clock_mhz 1234") && has(text, "zero_gpu_max_clock_mhz 2300") &&
+      has(text, "zero_memory_available_bytes 24576000000") && has(text, "zero_draft_tokens_total 50") &&
+      has(text, "zero_draft_tokens_accepted_total 30"), "device and speculation metrics");
+  fs::remove_all(root, ignored);
 }
 
 void sessions() {
@@ -355,6 +395,25 @@ void template_string_methods() {
 
 HttpCall post(std::string_view path, std::string_view body) {
   return {"POST", std::string(path), "", "application/json", "127.0.0.1:8080", std::string(body)};
+}
+
+// A request's drafts are the difference of the model's counters across it.
+void draft_counts() {
+  ScriptModel model;
+  model.width = 2;
+  model.script = {5, 6, 7, 8, 9, 0};
+  Session session(model, 64, [](int32_t t) { return t == 0; });
+  SamplingParams params;
+  params.temperature = 0;
+  const TokenSink collect = [](int32_t) -> Result<bool> { return true; };
+  const std::vector<uint32_t> prompt{1, 2, 3};
+  const auto first = test_value(session.run(prompt, params, collect));
+  test_require(first.drafts.proposed > 0 && first.drafts.proposed == model.counts.proposed &&
+      first.drafts.accepted == model.counts.accepted, "a request counts its drafts");
+  model.script = {5, 6, 0};
+  const auto before = model.counts;
+  const auto second = test_value(session.run(prompt, params, collect));
+  test_require(second.drafts.proposed == model.counts.proposed - before.proposed, "counts are per request");
 }
 
 // A model that cannot rewind (recurrent state) resumes a repeated or branching prompt from the snapshot taken
@@ -554,9 +613,11 @@ int main() {
   tagged_replies();
   channel_replies();
   stop_strings();
+  device_stats();
   metric_families();
   sessions();
   sampled_drafting();
+  draft_counts();
   snapshot_sessions();
   cached_sessions();
   interrupted_sessions();

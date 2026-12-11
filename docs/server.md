@@ -35,9 +35,13 @@ not with `--draft`.
   `zero_prefix_cache_query_tokens_total`), `zero_requests_finished_total{finish_reason}` (stop, length, abort,
   error), histograms of the time to the first token (queue included), the request and the time per output token,
   the last request's prompt and decode tokens per second, and `zero_max_context_tokens`.
+  Also `zero_draft_tokens_total` and `zero_draft_tokens_accepted_total` (speculation), `zero_gpu_clock_mhz` and
+  `zero_gpu_max_clock_mhz` (the xe driver's `act_freq` and `max_freq`), and `zero_memory_total_bytes` and
+  `zero_memory_available_bytes`: the integrated GPU shares system RAM, so available is `MemAvailable` plus the driver's
+  `GPUReclaim` pool (as Strata reads it). A value the machine does not give is left out, never reported as zero.
 - Every non-streamed reply, and the streamed one with `stream_options.include_usage`, carries llama.cpp's
   `timings` beside `usage`: `cache_n`, `prompt_n`, `prompt_ms`, `prompt_per_second`, `predicted_n`,
-  `predicted_ms`, `predicted_per_second`.
+  `predicted_ms`, `predicted_per_second`, and `draft_n`, `draft_n_accepted` (llama.cpp's names).
 
 Per request: `temperature`, `top_p`, `seed`, `max_tokens` / `max_completion_tokens`, `stop`,
 `tool_choice` (`auto`, `none`), `reasoning_effort`, `enable_thinking`. Options that would change
