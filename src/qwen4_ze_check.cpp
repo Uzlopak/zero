@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <chrono>
 #include <set>
 #include <cmath>
@@ -267,7 +268,10 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
 // that never stopped: the same calls, so the same chunks, and so identical logits.
 [[nodiscard]] Status state_round_trip(Qwen4Ze& gpu, const GgufFile& file, const char* path) {
   ZERO_ASSIGN(ids,encode(file,path));
-  const size_t head=std::min<size_t>(300,ids.size()/2), total=std::min<size_t>(head+100,ids.size());
+  // ZERO_STATE_HEAD sets how many tokens the cache holds (300 by default), to time a long one.
+  size_t cap=300;
+  if (const char* text=std::getenv("ZERO_STATE_HEAD")) std::from_chars(text,text+std::strlen(text),cap);
+  const size_t head=std::min<size_t>(cap,ids.size()/2), total=std::min<size_t>(head+100,ids.size());
   if (head<2 || total<=head+1) return failure("the text is too short for --state");
   const std::span<const uint32_t> prefix=std::span(ids).first(head), whole=std::span(ids).first(total);
   const std::string cache=std::string(path)+".state";
@@ -297,7 +301,13 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   // The in-memory snapshot (the server's repeat and branch resume): the same round trip without a file.
   gpu.reset();
   ZERO_CHECK(gpu.prefill(prefix));
+  const auto snap_taken=std::chrono::steady_clock::now();
   ZERO_CHECK(gpu.snapshot());
+  const double snap_take_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-snap_taken).count();
+  // The second one reuses the buffers the first allocated: the copy alone.
+  const auto snap_again=std::chrono::steady_clock::now();
+  ZERO_CHECK(gpu.snapshot());
+  const double snap_again_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-snap_again).count();
   ZERO_CHECK(gpu.prefill(whole.subspan(head)));
   gpu.reset();
   ZERO_ASSIGN(snap_none,gpu.restore_snapshot(prefix));
@@ -310,7 +320,7 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   ZERO_CHECK(gpu.prefill(whole.subspan(head)));
   ZERO_ASSIGN(snap_got,gpu.logits());
   const bool snap_same=snap_got.size()==expected.size() && std::equal(snap_got.begin(),snap_got.end(),expected.begin());
-  std::cout<<"snapshot of "<<head<<" tokens restored in "<<snap_ms<<" ms: logits "<<(snap_same?"identical":"DIFFERENT")<<'\n';
+  std::cout<<"snapshot of "<<head<<" tokens taken in "<<snap_take_ms<<" ms (again, buffers reused: "<<snap_again_ms<<" ms), restored in "<<snap_ms<<" ms: logits "<<(snap_same?"identical":"DIFFERENT")<<'\n';
   if (!snap_same) return failure("the snapshot continues differently");
   return {};
 }
