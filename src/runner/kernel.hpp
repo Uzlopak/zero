@@ -1,5 +1,5 @@
 #pragma once
-#include "ze/ze_module.hpp"
+#include "ze/module.hpp"
 
 #include <string>
 

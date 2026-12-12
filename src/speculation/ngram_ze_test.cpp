@@ -2,7 +2,7 @@
 // the tokens after it (at most the limit, never past the pending token) and the matched length (at most 64).
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <random>
 

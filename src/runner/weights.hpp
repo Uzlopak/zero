@@ -3,7 +3,7 @@
 // layouts the kernels read. Owns every buffer it returns: views into one arena of 2 MiB-paged
 // device memory (see ze_arena.hpp).
 #include "format/gguf.hpp"
-#include "ze/ze_arena.hpp"
+#include "ze/arena.hpp"
 
 #include <deque>
 #include <span>

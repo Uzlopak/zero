@@ -3,7 +3,7 @@
 #include "reference/ops.hpp"
 #include "runner/kernel.hpp"
 #include "core/test_support.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <cmath>
 #include <cstring>

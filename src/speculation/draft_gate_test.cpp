@@ -5,7 +5,7 @@
 #include "speculation/draft_rule.hpp"
 #include "speculation/draft_gate.hpp"
 #include "core/test_support.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <cmath>
 #include <cstring>

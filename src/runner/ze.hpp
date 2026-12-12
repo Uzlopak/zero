@@ -5,8 +5,8 @@
 #include <array>
 #include "model/engram.hpp"
 #include "layers/attn.hpp"
-#include "dflash2/dflash2_width.hpp"
-#include "dflash2/dflash2_ze_draft.hpp"
+#include "dflash2/width.hpp"
+#include "dflash2/ze_draft.hpp"
 #include "speculation/draft_gate.hpp"
 #include "layers/gdn.hpp"
 #include "layers/head.hpp"

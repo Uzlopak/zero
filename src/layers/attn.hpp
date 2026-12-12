@@ -3,7 +3,7 @@
 // Head width 256 and 8 query heads per KV head; norm, rotary and merge are the
 // Qwen3.5 kernels. Sparse attention (QSA, qsa.hpp) chooses the positions.
 #include "runner/kernel.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <algorithm>
 #include <string>

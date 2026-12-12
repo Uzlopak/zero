@@ -1,9 +1,9 @@
 // The `zero` binary: one front end with llama.cpp-style subcommands. Models run on Level Zero.
 #include "cli/cli.hpp"
 #include "format/gguf.hpp"
-#include "bench/inference_bench.hpp"
+#include "bench/bench.hpp"
 #include "cli/run.hpp"
-#include "serve/serve_cli.hpp"
+#include "serve/cli.hpp"
 
 #include <iostream>
 #include <string>

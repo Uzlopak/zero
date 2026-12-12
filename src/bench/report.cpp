@@ -1,0 +1,84 @@
+#include "bench/bench.hpp"
+#include <iomanip>
+
+namespace zero {
+namespace {
+std::string quote(std::string_view value) {
+  std::string out="\"";
+  constexpr char hex[]="0123456789abcdef";
+  for (const char raw:value) {
+    const auto c=static_cast<unsigned char>(raw);
+    if (c=='"' || c=='\\') { out+='\\'; out+=char(c); }
+    else if (c<32) { out+="\\u00"; out+=hex[c>>4]; out+=hex[c&15]; }
+    else out+=char(c);
+  }
+  return out+'"';
+}
+std::string markdown(std::string_view value) {
+  std::string out;
+  for (const char c:value) {
+    if (c=='\n' || c=='\r') out+=' ';
+    else if (c=='|') out+="&#124;";
+    else out+=c;
+  }
+  return out;
+}
+}
+void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
+    const InferenceBenchMetadata& m,std::span<const InferenceBenchResult> results) {
+  if (o.json) {
+    out<<std::setprecision(17)<<"{\n  \"schema_version\": 1,\n  \"model\": "<<quote(o.model)
+       <<",\n  \"model_name\": "<<quote(m.model_name)<<",\n  \"architecture\": "<<quote(m.architecture)
+       <<",\n  \"model_type\": "<<quote(m.model_type)<<",\n  \"model_size_bytes\": "<<m.size_bytes
+       <<",\n  \"model_params\": "<<m.n_params<<",\n  \"n_gpu_layers\": -1"
+       <<",\n  \"quantization\": "<<quote(m.quantization)<<",\n  \"backend\": "<<quote(m.backend)<<",\n  \"device\": "<<quote(m.device)
+       <<",\n  \"build\": "<<quote(m.build)<<",\n  \"batch_size\": "<<o.batch<<",\n  \"ubatch_size\": "<<o.ubatch
+       <<",\n  \"context_depth\": "<<o.depth<<",\n  \"context_capacity\": "<<m.context_capacity
+       <<",\n  \"repetitions\": "<<o.repetitions<<",\n  \"seed\": "<<o.seed<<",\n  \"vocab_size\": "<<m.vocab
+       <<",\n  \"bos_token_id\": "<<(m.bos?std::to_string(*m.bos):"null")
+       <<",\n  \"state_precision\": "<<quote(m.state)<<",\n  \"logits\": "<<quote(m.logits)
+       <<",\n  \"synchronization\": "<<quote(m.synchronization)
+       <<",\n  \"runtime\": {\"speculation\": false, \"sampling\": false, \"profiling\": false, \"packed_prefill\": true";
+    for (const auto& [key,value]:m.settings) out<<", "<<quote(key)<<": "<<quote(value);
+    out<<"},\n  \"results\": [";
+    for (size_t i=0;i<results.size();++i) {
+      const auto& r=results[i];
+      out<<(i?",":"")<<"\n    {\"test\": "<<quote(r.test.name())<<", \"n_prompt\": "<<r.test.prompt
+         <<", \"n_gen\": "<<r.test.generation<<", \"measured_tokens\": "<<r.test.tokens()
+         <<", \"mean_tokens_per_second\": "<<r.mean<<", \"stddev\": "<<r.stddev<<", \"samples\": [";
+      for (size_t j=0;j<r.samples.size();++j)
+        out<<(j?", ":"")<<"{\"seconds\": "<<r.samples[j].seconds
+           <<", \"tokens_per_second\": "<<r.samples[j].tokens_per_second<<"}";
+      out<<"]}";
+    }
+    out<<"\n  ]\n}\n";
+    return;
+  }
+  const InferenceBenchOptions defaults;
+  const bool batch=o.batch!=defaults.batch, ubatch=o.ubatch!=defaults.ubatch, depth=o.depth!=0;
+  out<<"| model | size | params | backend | ngl |";
+  if (batch) out<<" b |";
+  if (ubatch) out<<" ub |";
+  if (depth) out<<" depth |";
+  out<<" test | t/s |\n| --- | ---: | ---: | --- | ---: |";
+  if (batch) out<<" ---: |";
+  if (ubatch) out<<" ---: |";
+  if (depth) out<<" ---: |";
+  out<<" --- | ---: |\n"<<std::fixed<<std::setprecision(2);
+  std::string model=m.model_name;
+  if (!m.model_type.empty() && model.find(m.model_type)==model.npos) model+=' '+m.model_type;
+  for (const auto& r:results) {
+    out<<"| "<<markdown(model)<<" | "<<double(m.size_bytes)/1073741824.0<<" GiB | "<<double(m.n_params)/1e9<<" B | "<<markdown(m.backend)<<" | -1 |";
+    if (batch) out<<' '<<o.batch<<" |";
+    if (ubatch) out<<' '<<o.ubatch<<" |";
+    if (depth) out<<' '<<o.depth<<" |";
+    out<<' '<<r.test.name()<<" | "<<r.mean<<" ± "<<r.stddev<<" |\n";
+  }
+  out<<"\nseed: "<<o.seed<<"; repetitions: "<<o.repetitions<<"; batch: "<<o.batch
+     <<"; ubatch: "<<o.ubatch<<"; depth: "<<o.depth<<"; context capacity: "<<m.context_capacity
+     <<"; state: "<<markdown(m.state)<<"; packed prefill; speculation/sampling/profiling off.\n"
+     <<"\nDevice: "<<markdown(m.device)<<"\n\nBuild: "<<markdown(m.build)<<"\n";
+  for (const auto& [key,value]:m.settings)
+    if (value!="<unset>") out<<"\n"<<markdown(key)<<": "<<markdown(value)<<"\n";
+}
+}

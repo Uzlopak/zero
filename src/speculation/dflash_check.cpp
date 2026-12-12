@@ -3,7 +3,7 @@
 // Q6_K head from the CPU reference (Qwen4Reference), then dflash2_path walks. Every round the two paths are compared and
 // the sequence advances by the target's greedy token.
 // usage: qwen4_ze_dflash_check MODEL ENGRAM KERNEL_DIR DRAFTER_DIR ROUNDS TOKEN...
-#include "dflash2/dflash2_reference.hpp"
+#include "dflash2/reference.hpp"
 #include "reference/reference.hpp"
 #include "runner/ze.hpp"
 

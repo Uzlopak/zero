@@ -3,7 +3,7 @@
 // residual streams, and the head mixer, vocabulary projection and greedy choice.
 #include "layers/hc.hpp"
 #include "runner/kernel.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 namespace zero {
 class Qwen4ZeHead {

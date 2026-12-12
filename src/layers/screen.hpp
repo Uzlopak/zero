@@ -6,7 +6,7 @@
 // weight against Q6_K's 6.6. It is packed on the CPU once at load; everything per token runs on the GPU.
 #include "runner/kernel.hpp"
 #include "base/screen.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <span>
 #include <vector>

@@ -2,7 +2,7 @@
 // Qwen4 hyper-connections on Level Zero for one token. Residuals are
 // [streams][width]; `low` holds the rank low-rank values then the inject logits.
 #include "runner/kernel.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <string>
 

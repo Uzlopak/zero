@@ -2,7 +2,7 @@
 // Qwen4 gated delta-net layer on Level Zero for one token. The convolution and
 // delta rule are the Qwen3.5 kernels; the heads are 128 wide.
 #include "runner/kernel.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 namespace zero {
 struct Qwen4ZeGdnShape { uint32_t hidden, key_heads, value_heads; };

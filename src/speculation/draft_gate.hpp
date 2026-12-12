@@ -5,7 +5,7 @@
 // chain and reads how many drafts stayed, with their probabilities, after it.
 #include "speculation/draft_rule.hpp"
 #include "runner/kernel.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 namespace zero {
 class Qwen4ZeDraftGate {

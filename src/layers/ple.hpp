@@ -2,7 +2,7 @@
 // Qwen4's n-gram embedding input on Level Zero for one token. The CPU only reads
 // the selected table rows from disk into `rows`.
 #include "runner/kernel.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 namespace zero {
 struct Qwen4ZePleShape { uint32_t hidden, streams, taps, dilation; float epsilon; };

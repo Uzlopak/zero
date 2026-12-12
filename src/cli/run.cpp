@@ -3,7 +3,7 @@
 #include "cli/chat_session.hpp"
 #include "core/loading_progress.hpp"
 #include "cli/options.hpp"
-#include "ze/ze_kernels.hpp"
+#include "ze/kernels.hpp"
 #include "runner/ze.hpp"
 
 namespace zero {

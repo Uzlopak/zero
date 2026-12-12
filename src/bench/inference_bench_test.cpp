@@ -1,4 +1,4 @@
-#include "bench/inference_bench.hpp"
+#include "bench/bench.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
 #include <cmath>

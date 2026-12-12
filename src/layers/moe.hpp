@@ -2,7 +2,7 @@
 // Qwen4 mixture of experts on Level Zero for one token. Routing happens on the
 // GPU; the expert kernels read the chosen expert from the route buffer.
 #include "runner/kernel.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 namespace zero {
 struct Qwen4ZeMoeShape { uint32_t hidden, experts, used, width, shared_width; };

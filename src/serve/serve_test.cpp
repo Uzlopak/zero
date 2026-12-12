@@ -1,11 +1,11 @@
 // CPU-only tests of the server: no device is opened.
 #include "format/gguf.hpp"
 #include "text/inkling_chat_test_fixture.hpp"
-#include "serve/serve_api.hpp"
-#include "serve/serve_fake.hpp"
-#include "serve/serve_json.hpp"
-#include "serve/serve_device.hpp"
-#include "serve/serve_metrics.hpp"
+#include "serve/api.hpp"
+#include "serve/fake.hpp"
+#include "serve/json.hpp"
+#include "serve/device.hpp"
+#include "serve/metrics.hpp"
 #include "core/test_support.hpp"
 #include "text/tokenizer.hpp"
 

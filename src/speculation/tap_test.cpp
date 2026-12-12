@@ -2,7 +2,7 @@
 // other taps at their slots; everything else in the ring stays as it was.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <cstring>
 

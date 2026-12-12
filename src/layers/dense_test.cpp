@@ -2,7 +2,7 @@
 #include "reference/decode.hpp"
 #include "layers/dense.hpp"
 #include "core/test_support.hpp"
-#include "ze/ze_module.hpp"
+#include "ze/module.hpp"
 
 #include <cmath>
 #include <cstring>

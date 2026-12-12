@@ -9,7 +9,7 @@
 #include "runner/kernel.hpp"
 #include "speculation/taps.hpp"
 #include "runner/weights.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <array>
 #include <deque>

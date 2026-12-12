@@ -1,7 +1,7 @@
 // Grouping a batch's routes by expert (lists and their tile starts), against the same grouping on the CPU.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <algorithm>
 

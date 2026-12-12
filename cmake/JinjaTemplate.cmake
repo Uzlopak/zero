@@ -20,7 +20,7 @@ add_custom_target(jinja_template_archive DEPENDS "${jinja_archive}")
 add_library(zero_jinja STATIC IMPORTED)
 set_target_properties(zero_jinja PROPERTIES IMPORTED_LOCATION "${jinja_archive}")
 add_dependencies(zero_jinja jinja_template_archive)
-add_library(jinja_template_json_writer STATIC src/text/jinja_template_json_writer.cpp)
+add_library(jinja_template_json_writer STATIC src/text/jinja_json_writer.cpp)
 target_link_libraries(jinja_template_json_writer PRIVATE simdjson)
 target_link_libraries(zero_jinja INTERFACE jinja_template_json_writer)
 

@@ -2,7 +2,7 @@
 // Fixtures shared by the Qwen4 Level Zero tests.
 #include "reference/decode.hpp"
 #include "core/test_support.hpp"
-#include "ze/ze_buffer.hpp"
+#include "ze/buffer.hpp"
 
 #include <cmath>
 #include <cstring>

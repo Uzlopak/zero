@@ -6,7 +6,7 @@
 // follows the sequence.
 #include "runner/kernel.hpp"
 #include "runner/weights.hpp"
-#include "ze/ze_batch.hpp"
+#include "ze/batch.hpp"
 
 #include <vector>
 
