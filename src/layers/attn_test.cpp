@@ -168,10 +168,10 @@ int main(int argc, char** argv) {
   for (uint32_t t=0;t<tokens;++t) steps[t*4]=at[t];
   const auto steps_b=upload(*context,steps);
   auto chunk=test_value(ZeBatch::create(*context,tokens+1));
-  test_ok(chunk.add("attn_g8",attend.kernel,{s.kv_heads,qwen4_attn_segments,tokens},{128,1,1},
+  test_ok(chunk.add("attn_g8",attend.kernel,{s.kv_heads,tokens,qwen4_attn_segments},{128,1,1},
       {queries,together,keys,values,steps_b,ZeArg::u32(s.kv_heads)}));
   for (uint32_t t=0;t<tokens;++t)
-    test_ok(chunk.add("attn_g8",attend.kernel,{s.kv_heads,qwen4_attn_segments,1},{128,1,1},
+    test_ok(chunk.add("attn_g8",attend.kernel,{s.kv_heads,1,qwen4_attn_segments},{128,1,1},
         {ZeArg(queries,t*query_floats*4),ZeArg(alone,t*partial_floats*4),keys,values,ZeArg(steps_b,t*16),
          ZeArg::u32(s.kv_heads)}));
   test_ok(chunk.prepare());

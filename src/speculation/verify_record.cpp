@@ -146,10 +146,10 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
         ZeArg(step_,16),u(blocks),u(stride_)}));
     ZERO_CHECK(add("qsa_select",{m,1,1},{buffer("scores"),buffer("cells"),ZeArg(step_,16),u(blocks),u(stride_),
         u(cells)}));
-    ZERO_CHECK(add("attn_qsa",{kv,segments,m},{buffer("q"),buffer("partials"),*keys,*values,buffer("cells"),u(cells),
+    ZERO_CHECK(add("attn_qsa",{kv,m,segments},{buffer("q"),buffer("partials"),*keys,*values,buffer("cells"),u(cells),
         u(kv)}));
     batch.set_gate(&*dense_gate_);
-    ZERO_CHECK(add("attn_g8",{kv,segments,m},{buffer("q"),buffer("partials"),*keys,*values,ZeArg(step_,16),u(kv)}));
+    ZERO_CHECK(add("attn_g8",{kv,m,segments},{buffer("q"),buffer("partials"),*keys,*values,ZeArg(step_,16),u(kv)}));
     batch.set_gate(nullptr);
     ZERO_CHECK(add("attn_merge",{heads,m,1},{buffer("partials"),buffer("qg"),buffer("attended"),run,u(heads),u(d),
         u(segments)}));

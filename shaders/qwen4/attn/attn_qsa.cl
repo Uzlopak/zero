@@ -2,8 +2,8 @@
 // Stateful addressing: q4, partials, keys, values and cells are each under 4 GB (prefill.cpp and
 // record.cpp check them), so every index below is a 32-bit offset from the buffer, never a stepped pointer.
 // attn_g8 over the positions QSA keeps (src/reference/qsa.hpp): 8 query heads share one KV head, width 256. Group
-// x = KV head, y = a contiguous run of 64-key chunks of the token's cell list, which attn_merge joins, z = a token
-// of a run (its q, partials and cell row follow the previous token's; one-token decode runs z = 1); 128
+// x = KV head, z = a contiguous run of 64-key chunks of the token's cell list, which attn_merge joins, y = a token
+// of a run (its q, partials and cell row follow the previous token's; one-token decode runs y = 1); 128
 // work-items = 16 subgroups of 8. keys, values: [position][kv head][256]. Partials per (query head, run): 256
 // sums, peak score, total. cells[token] (qsa_select, `width` dwords a row) = {count, the positions, ascending}.
 // Chunk by chunk the arithmetic is attn_g8's: with the list 0..position (a token that does not select) the
@@ -20,9 +20,9 @@ __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void attn_qsa(global const float4* q4, global float* partials, global const float4* keys,
                        global const float2* values, global const uint* cells, uint width, uint kv_heads) {
   // The run count as a uint: size_t would make the division below 64-bit, which the hardware emulates.
-  const uint token = get_group_id(2), runs = get_num_groups(1);
+  const uint token = get_group_id(1), runs = get_num_groups(2);
   const uint q_at = token * kv_heads * HEADS * 64, out_at = token * kv_heads * HEADS * runs * 258, row = token * width;
-  const uint kv = get_group_id(0), segment = get_group_id(1);
+  const uint kv = get_group_id(0), segment = get_group_id(2);
   const uint tid = get_local_id(0), lane = get_sub_group_local_id(), subgroup = get_sub_group_id();
   const uint count = cells[row], chunks = (count + CHUNK - 1) / CHUNK;
   const uint per = (chunks + runs - 1) / runs;

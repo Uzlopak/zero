@@ -34,6 +34,12 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     return add("q8_xmx",{(m+15)/16,(n+127)/128,1},64,{x8,words,scales,y,chunk,u(m),u(k),u(n)});
   };
 
+  // BF16 y = W x over the chunk; sixteen tokens per group where the chunk allows, with the same sums.
+  const auto project=[&](const ZeArg& x, const ZeBuffer& weight, const ZeBuffer& y, uint32_t n) {
+    const uint32_t tokens=m%16?8:16;
+    return add(tokens==16?"ple_bf16_wide":"ple_bf16_batch",{(n+15)/16,m/tokens,1},128,{x,weight,y,u(m),u(hidden),u(n)});
+  };
+
   if (i==c_.ple.layer) {
     ZERO_ASSIGN(key,w_.plain(p+"ple_key.weight",GgufType::BF16,wide,hidden));
     ZERO_ASSIGN(value,w_.plain(p+"ple_value.weight",GgufType::BF16,hidden,hidden));
@@ -45,9 +51,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     // Every token's engram row, projected eight tokens at a time.
     for (uint32_t t=0;t<m;++t)
       ZERO_CHECK(add("ple_decode",{hidden/128,1,1},128,{ZeArg(rows_,t*row_bytes_),row("embedding",t,hidden),u(hidden)}));
-    ZERO_CHECK(add("ple_bf16_batch",{(wide+15)/16,m/8,1},128,{buffer("embedding"),*key,buffer("key"),u(m),u(hidden),u(wide)}));
-    ZERO_CHECK(add("ple_bf16_batch",{(hidden+15)/16,m/8,1},128,
-        {buffer("embedding"),*value,buffer("value"),u(m),u(hidden),u(hidden)}));
+    ZERO_CHECK(project(buffer("embedding"),*key,buffer("key"),wide));
+    ZERO_CHECK(project(buffer("embedding"),*value,buffer("value"),hidden));
     // The convolution carries history, so the tokens go through the rest of the engram one after another.
     for (uint32_t t=0;t<m;++t) {
       const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out) {
@@ -84,7 +89,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
          f(1.f/float(streams))}));
     // The up projection mixes the streams itself, rebuilding the normed values from the residual and norms.
-    ZERO_CHECK(add("hc_up_mix_batch",{hidden/32,m/8,1},128,
+    ZERO_CHECK(add("hc_up_mix_batch",{m/8,hidden/32,1},128,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
     if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
     ZERO_CHECK(block());
@@ -116,10 +121,16 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     // engine as FP16 value plus FP16 rounding error, both in one pass over the weights.
     if (channels%128 || inner%128) return failure("Qwen4: unsupported batched Q5_K shape");
     ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),buffer("x16lo"),m*hidden/2,2));
-    const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n) {
-      // Work-groups of 64 tokens x 128 rows.
-      return add("dense_q5k_f16",{(m+63)/64,n/128,1},128,
-          {buffer("x16"),buffer("x16lo"),matrix,y,u(m),u(hidden),u(n)});
+    const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n)->Status {
+      // Work-groups of 64 tokens x 128 rows, at most 512 tokens a dispatch: each row group reads all of a
+      // dispatch's activations again, so they must stay cached (FP16 values and errors, 4 MB).
+      for (uint32_t at=0;at<m;at+=512) {
+        const uint32_t slice=std::min(m-at,512u);
+        const size_t x_at=size_t(at)*hidden*2;
+        ZERO_CHECK(add("dense_q5k_f16",{(slice+63)/64,n/128,1},128,
+            {ZeArg(buffer("x16"),x_at),ZeArg(buffer("x16lo"),x_at),matrix,ZeArg(y,size_t(at)*n*4),u(slice),u(hidden),u(n)}));
+      }
+      return {};
     };
     ZERO_CHECK(q5k(*qkv,buffer("qkv"),channels));
     ZERO_CHECK(q5k(ZeArg(*qkv,gate_rows),buffer("z"),inner));
@@ -159,9 +170,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(index_kn,w_.plain(p+"indexer.k_norm.weight",GgufType::F32,1,iw));
     ZERO_ASSIGN(raw,w_.cache(p+"index_keys"));
     ZERO_ASSIGN(pooled,w_.cache(p+"index_pooled"));
-    ZERO_CHECK(add("ple_bf16_batch",{iw/16,m/8,1},128,{buffer("mixed"),*index_k,buffer("index_k"),u(m),u(hidden),u(iw)}));
+    ZERO_CHECK(project(buffer("mixed"),*index_k,buffer("index_k"),iw));
     batch.set_gate(&*sparse_gate_);
-    ZERO_CHECK(add("ple_bf16_batch",{iq/16,m/8,1},128,{buffer("mixed"),*index_q,buffer("index_q"),u(m),u(hidden),u(iq)}));
+    ZERO_CHECK(project(buffer("mixed"),*index_q,buffer("index_q"),iq));
     batch.set_gate(nullptr);
     ZERO_CHECK(add("attn_prep",{heads+kv,m,1},128,{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,
         *values,chunk,u(heads),u(kv),u(d),u(c_.rope_dims)}));
@@ -175,13 +186,21 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
         ZeArg(step_,16),u(blocks),u(stride_)}));
     ZERO_CHECK(add("qsa_select",{m,1,1},128,{buffer("scores"),buffer("cells"),ZeArg(step_,16),u(blocks),u(stride_),
         u(cells)}));
-    ZERO_CHECK(add("attn_qsa",{kv,segments,m},128,{buffer("q"),buffer("partials"),*keys,*values,buffer("cells"),
-        u(cells),u(kv)}));
-    batch.set_gate(&*dense_gate_);
-    ZERO_CHECK(add("attn_g8",{kv,segments,m},128,{buffer("q"),buffer("partials"),*keys,*values,ZeArg(step_,16),u(kv)}));
-    batch.set_gate(nullptr);
-    ZERO_CHECK(add("attn_merge",{heads,m,1},128,{buffer("partials"),buffer("qg"),buffer("attended"),chunk,u(heads),
-        u(d),u(segments)}));
+    // The segments' partial sums live only until attn_merge joins them: a slice of the chunk's tokens at a time,
+    // so the buffer holds one slice.
+    for (uint32_t at=0;at<m;at+=qwen4_attn_slice) {
+      const uint32_t slice=std::min(m-at,qwen4_attn_slice);
+      const ZeArg query(buffer("q"),size_t(at)*heads*d*4);
+      batch.set_gate(&*sparse_gate_);
+      ZERO_CHECK(add("attn_qsa",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
+          ZeArg(buffer("cells"),size_t(at)*cells*4),u(cells),u(kv)}));
+      batch.set_gate(&*dense_gate_);
+      ZERO_CHECK(add("attn_g8",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
+          ZeArg(step_,16+size_t(at)*16),u(kv)}));
+      batch.set_gate(nullptr);
+      ZERO_CHECK(add("attn_merge",{heads,slice,1},128,{buffer("partials"),ZeArg(buffer("qg"),size_t(at)*heads*2*d*4),
+          ZeArg(buffer("attended"),size_t(at)*heads*d*4),chunk,u(heads),u(d),u(segments)}));
+    }
     ZERO_CHECK(pack(buffer("attended"),buffer("attended"),buffer("wide8"),chunk,m,d*heads,5));
     return xmx(buffer("wide8"),*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
   };

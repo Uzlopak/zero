@@ -102,9 +102,9 @@ int main(int argc, char** argv) {
        over_some=zeros(*context,tokens*partial*4);
   const auto u=[](uint32_t x) { return ZeArg::u32(x); };
   auto batch=test_value(ZeBatch::create(*context,3));
-  test_ok(batch.add("attn_g8_nvfp4",dense.kernel,{kv,runs,tokens},{128,1,1},{q,plain,k,v,step,u(kv)}));
-  test_ok(batch.add("attn_qsa_nvfp4",listed.kernel,{kv,runs,tokens},{128,1,1},{q,over_all,k,v,all_cells,u(row),u(kv)}));
-  test_ok(batch.add("attn_qsa_nvfp4",listed.kernel,{kv,runs,tokens},{128,1,1},
+  test_ok(batch.add("attn_g8_nvfp4",dense.kernel,{kv,tokens,runs},{128,1,1},{q,plain,k,v,step,u(kv)}));
+  test_ok(batch.add("attn_qsa_nvfp4",listed.kernel,{kv,tokens,runs},{128,1,1},{q,over_all,k,v,all_cells,u(row),u(kv)}));
+  test_ok(batch.add("attn_qsa_nvfp4",listed.kernel,{kv,tokens,runs},{128,1,1},
       {q,over_some,k,v,some_cells,u(row),u(kv)}));
   test_ok(batch.prepare());
   test_ok(batch.run());

@@ -8,7 +8,11 @@ namespace zero {
 struct ZeBatch::State {
   ZeContext* ctx{};
   uint32_t capacity{};
-  ze_event_pool_handle_t pool{}, hold_pool{}, flush_pool{};
+  ze_event_pool_handle_t hold_pool{}, flush_pool{};
+  // The dispatches' timestamp events, kBlock to a pool: pools are made as dispatches are added, so a generous
+  // capacity costs no memory.
+  static constexpr uint32_t kBlock=64;
+  std::vector<ze_event_pool_handle_t> pools;
   ze_event_handle_t hold{};   // host-signalled, see ZeBatch::hold
   ze_event_handle_t flush{};  // signalled at host scope before a GPU-written gate's dispatches, see ZeGate
   // The same dispatches twice: plain, and timed with an event per dispatch for profiling. Events cost Qwen4
@@ -26,7 +30,7 @@ struct ZeBatch::State {
     if (queue) zeCommandQueueDestroy(queue);
     if (list) zeCommandListDestroy(list);
     if (timed) zeCommandListDestroy(timed);
-    if (pool) zeEventPoolDestroy(pool);
+    for (auto pool : pools) zeEventPoolDestroy(pool);
   }
 };
 
@@ -51,11 +55,7 @@ Result<ZeBatch> ZeBatch::create(ZeContext& ctx, uint32_t capacity) {
   State& state=*batch.state_;
   state.ctx=&ctx;
   state.capacity=capacity;
-  ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
-  pool.flags=ZE_EVENT_POOL_FLAG_HOST_VISIBLE|ZE_EVENT_POOL_FLAG_KERNEL_TIMESTAMP;
-  pool.count=capacity;
   ze_device_handle_t device=ctx.device();
-  ZERO_CHECK(ze_check(zeEventPoolCreate(ctx.context(),&pool,1,&device,&state.pool),"zeEventPoolCreate"));
   ze_command_list_desc_t list{ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC};
   list.commandQueueGroupOrdinal=ctx.compute_ordinal();
   ZERO_CHECK(ze_check(zeCommandListCreate(ctx.context(),device,&list,&state.list),"zeCommandListCreate"));
@@ -92,11 +92,21 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     }
     ++index;
   }
+  const uint32_t made=uint32_t(state.events.size());
+  if (made==state.pools.size()*State::kBlock) {
+    ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
+    pool.flags=ZE_EVENT_POOL_FLAG_HOST_VISIBLE|ZE_EVENT_POOL_FLAG_KERNEL_TIMESTAMP;
+    pool.count=std::min(State::kBlock,state.capacity-made);
+    ze_device_handle_t device=state.ctx->device();
+    ze_event_pool_handle_t added{};
+    ZERO_CHECK(ze_check(zeEventPoolCreate(state.ctx->context(),&pool,1,&device,&added),"zeEventPoolCreate"));
+    state.pools.push_back(added);
+  }
   ze_event_handle_t event{};
   ze_event_desc_t description{ZE_STRUCTURE_TYPE_EVENT_DESC};
-  description.index=uint32_t(names_.size());
+  description.index=made%State::kBlock;
   description.signal=ZE_EVENT_SCOPE_FLAG_HOST;
-  ZERO_CHECK(ze_check(zeEventCreate(state.pool,&description,&event),"zeEventCreate"));
+  ZERO_CHECK(ze_check(zeEventCreate(state.pools.back(),&description,&event),"zeEventCreate"));
   state.events.push_back(event);
   if (gate_ && flush_gate_) {
     // A barrier that signals at host scope writes the GPU's caches back, so the command streamer reads the

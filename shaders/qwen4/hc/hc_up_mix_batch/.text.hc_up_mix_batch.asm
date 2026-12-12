@@ -26,12 +26,12 @@ L0:
 (W)     and (1|M0)               r3.0<1>:d     r2.0<0;1,0>:d     24:w               {Compacted,I@3}
         sync.nop                             null                             {Compacted,$2.dst}
 (W)     mul (1|M0)               acc0.0<1>:d   r85.0<0;1,0>:d    r5.10<0;1,0>:uw  {Compacted,I@3}
-(W)     shl (1|M0)               r86.0<1>:d    r83.1<0;1,0>:d    5:w               {Compacted}
+(W)     shl (1|M0)               r86.0<1>:d    r83.6<0;1,0>:d    5:w               {Compacted}
         add (8|M0)               r91.0<1>:d    r3.0<0;1,0>:d     r4.0<1;1,0>:w    {I@3}
 (W)     mach (1|M0)              r5.0<1>:d     r85.0<0;1,0>:d    r5.5<0;1,0>:d    {Compacted}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.2<0;1,0>:d                    {A@1}
         add3 (8|M0)              r7.0<1>:d     r5.0<0;0>:d       r86.0<0;0>:d      r91.0<1>:d       {I@2}
-(W)     shl (1|M0)               r86.1<1>:d    r83.6<0;1,0>:d    3:w              
+(W)     shl (1|M0)               r86.1<1>:d    r83.1<0;1,0>:d    3:w               {Compacted}
         mul (8|M0)               r8.0<1>:ud    r7.0<1;1,0>:ud    0xD4:uw              {I@2}
 (W)     add (1|M0)               r6.7<1>:d     r5.4<0;1,0>:d     -r86.1<0;1,0>:d  {I@2}
         add3 (8|M0)              r9.0<1>:d     r6.0<0;0>:d       r8.0<1;0>:d       208:w               {I@2}
@@ -82,7 +82,7 @@ L0:
 (W)     mach (1|M0)              r100.0<1>:ud  r11.0<0;1,0>:ud   r5.6<0;1,0>:ud   {Compacted}
         mov (8|M0)               r4.0<1>:uw    r2.0<2;1,0>:uw                   {$3.dst}
         mov (8|M0)               r101.0<1>:f   r4.0<1;1,0>:hf                   {I@1}
-L1104:
+L1096:
 (W)     shl (1|M0)               r4.0<1>:d     r85.2<0;1,0>:d    3:w               {Compacted,F@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.2<0;1,0>:d                    {A@1}
 (W)     shl (1|M0)               r86.2<1>:d    r85.2<0;1,0>:d    6:w              
@@ -96,7 +96,7 @@ L1104:
 (W)     mov (1|M0)               r86.4<1>:d    16:w                              
 (W)     mov (1|M0)               r85.7<1>:d    0:w                              
         add (8|M0)               r115.0<1>:d   r87.0<1;1,0>:d    r86.2<0;1,0>:d   {Compacted}
-L1288:
+L1280:
 (W)     shl (1|M0)               r4.0<1>:d     r85.7<0;1,0>:d    3:w               {Compacted,I@2}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.2<0;1,0>:d                    {A@1}
         sync.nop                             null                             {Compacted,$4.src}
@@ -695,21 +695,21 @@ L1288:
         mad (8|M0)               r107.0<1>:f   r2.0<1;0>:f       r44.0<1;0>:f      r58.0<1>:f       {Compacted,F@7}
         mad (8|M0)               r105.0<1>:f   r13.0<1;0>:f      r45.0<1;0>:f      r58.0<1>:f       {Compacted,F@7}
         mad (8|M0)               r104.0<1>:f   r19.0<1;0>:f      r53.0<1;0>:f      r58.0<1>:f       {Compacted,F@7}
-(~f0.1) goto (8|M0)                          L8112                  L8112                
-L8080:
+(~f0.1) goto (8|M0)                          L8104                  L8104                
+L8072:
 (W)     add (1|M0)               r85.7<1>:d    r85.7<0;1,0>:d    1:w              
-(W)     jmpi                                 L1288                                
-L8112:
-        join (8|M0)                          L8192                                
-L8128:
+(W)     jmpi                                 L1280                                
+L8104:
+        join (8|M0)                          L8184                                
+L8120:
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r85.2<0;1,0>:d    0:w              
-(~f0.0) goto (8|M0)                          L8192                  L8192                
-L8160:
+(~f0.0) goto (8|M0)                          L8184                  L8184                
+L8152:
 (W)     add (1|M0)               r85.2<1>:d    r85.2<0;1,0>:d    1:w              
-(W)     jmpi                                 L1104                                
-L8192:
-        join (8|M0)                          L8208                                
-L8208:
+(W)     jmpi                                 L1096                                
+L8184:
+        join (8|M0)                          L8200                                
+L8200:
 (W)     shl (1|M0)               r2.0<1>:d     r85.0<0;1,0>:d    7:w               {Compacted,F@3}
         shl (8|M0)               r4.0<1>:d     r91.0<1;1,0>:d    2:w               {Compacted}
         add (8|M0)               r3.0<1>:d     r2.0<0;1,0>:d     r4.0<1;1,0>:d    {Compacted,I@1}
@@ -755,8 +755,8 @@ L8208:
 (W)     send.ugm (1|M0)          r118     r4      null:0  a0.0        0x2210C500           {ExBSO,A@1,$7} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.0]
         shr (8|M0)               r121.0<1>:ud  r116.0<1;1,0>:ud  5:w              
         cmp (8|M0)    (lt)f1.0   null<1>:ud    r121.0<1;1,0>:ud  r85.1<0;1,0>:ud  {I@1}
-(~f1.0) goto (8|M0)                          L13912                  L13912                
-L8848:
+(~f1.0) goto (8|M0)                          L13904                  L13904                
+L8840:
         add (8|M0)               r2.0<1>:d     r86.1<0;1,0>:d    r121.0<1;1,0>:d  {Compacted}
         shl (8|M0)               r123.0<1>:d   r116.0<1;1,0>:d   2:w               {Compacted}
         sync.nop                             null                             {Compacted,$4.src}
@@ -964,8 +964,8 @@ L8848:
 (W)     shl (1|M0)               r3.0<1>:d     r5.0<0;1,0>:d     2:w               {Compacted,I@1}
         mul (8|M0)               r18.0<1>:f    r18.0<1;1,0>:f    0.25:f               {Compacted,F@1}
 (W)     send.ugm (1|M0)          null     r3      r18:1   a0.0        0x2200B704           {ExBSO,A@1,$8} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
-(~f0.1) goto (8|M0)                          L13912                  L13912                
-L11424:
+(~f0.1) goto (8|M0)                          L13904                  L13904                
+L11416:
         add3 (8|M0)              r2.0<1>:d     r86.1<0;0>:d      r121.0<1;0>:d     4:w              
         shl (8|M0)               r13.0<1>:d    r124.0<1;1,0>:d   9:w               {Compacted}
         sync.nop                             null                             {Compacted,$8.src}
@@ -1167,14 +1167,14 @@ L11424:
 (W)     shl (1|M0)               r9.0<1>:d     r5.0<0;1,0>:d     2:w               {Compacted,I@1}
         mul (8|M0)               r10.0<1>:f    r10.0<1;1,0>:f    0.25:f               {Compacted,F@1}
 (W)     send.ugm (1|M0)          null     r9      r10:1   a0.0        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.0]
-L13912:
-        join (8|M0)                          L13928                                
-L13928:
+L13904:
+        join (8|M0)                          L13920                                
+L13920:
 (W)     mov (8|M0)               r127.0<1>:f   r83.0<1;1,0>:f                   {Compacted}
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
-L13952:
-(W)     mov (16|M0)              null<1>:ud    0x2583F6F2:ud                             
-(W)     mov (16|M0)              null<1>:ud    0x24008603:ud                             
+L13944:
+(W)     mov (16|M0)              null<1>:ud    0xCB9D9FC:ud                             
+(W)     mov (16|M0)              null<1>:ud    0x4F97DCDB:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x0:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x1:ud                             
         illegal                

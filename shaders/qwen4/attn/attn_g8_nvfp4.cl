@@ -3,9 +3,9 @@
 // Edit the body and rerun the script, then rebootstrap attn_g8_nvfp4 and attn_qsa_nvfp4.
 #define ATTN_NAME attn_g8_nvfp4
 // Qwen4 single-token attention over the NVFP4 KV cache (src/reference/kv_nvfp4.hpp, written by attn_prep_nvfp4): 8
-// query heads share one KV head, width 256. Group x = KV head, y = a contiguous run of 64-key chunks, which
-// attn_merge joins, z = a token of a prompt chunk or run (its q, partials and step entry or cell row follow the
-// previous token's; one-token decode runs z = 1); 128 work-items = 16 subgroups of 8. keys, values: [position]
+// query heads share one KV head, width 256. Group x = KV head, z = a contiguous run of 64-key chunks, which
+// attn_merge joins, y = a token of a prompt chunk or run (its q, partials and step entry or cell row follow the
+// previous token's; one-token decode runs y = 1); 128 work-items = 16 subgroups of 8. keys, values: [position]
 // [kv head][144 bytes], 128 bytes of E2M1 codes (byte b holds value 2b low, 2b + 1 high) then one E4M3 scale per
 // 16 values. Partials per (query head, run): 256 sums, peak score, total. attn_g8_nvfp4: step = {position, ...},
 // keys 0..position are visible. attn_qsa_nvfp4 (CELLS): cells[token] (qsa_select, `width` dwords a row) = {count,
@@ -39,7 +39,7 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
                       global const uchar* values, global const uint* step, uint kv_heads) {
 #endif
   // The run count as a uint: size_t would make the division below 64-bit, which the hardware emulates.
-  const uint token = get_group_id(2), runs = get_num_groups(1);
+  const uint token = get_group_id(1), runs = get_num_groups(2);
   // Offsets, not stepped pointers, with 32-bit arithmetic: the kernel is stateful (ze-options), every buffer is under 4 GB.
   const uint query_at = token * kv_heads * HEADS * 64, partials_at = token * kv_heads * HEADS * runs * 258;
 #ifdef CELLS
@@ -49,7 +49,7 @@ kernel void ATTN_NAME(global const float4* q4, global float* partials, global co
   const uint count = step[token * 4] + 1;
 #endif
   const uint chunks = (count + CHUNK - 1) / CHUNK, per = (chunks + runs - 1) / runs;
-  const uint kv = get_group_id(0), segment = get_group_id(1);
+  const uint kv = get_group_id(0), segment = get_group_id(2);
   const uint tid = get_local_id(0), lane = get_sub_group_local_id(), subgroup = get_sub_group_id();
   const uint begin = segment * per, end = min(chunks, begin + per);
   // Row r of this KV head is at r * stride bytes from its first: kv_heads rows of 144 bytes a position (under 4 GB).

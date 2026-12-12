@@ -41,7 +41,7 @@ int main(int argc, char** argv) {
   test_ok(batch.add("f16_pack",pack.kernel,{m*wide/2/128,1,1},{128,1,1},{normed,normed,words,errors,u(2)}));
   test_ok(batch.add("hc_norm_f16",norm16.kernel,{streams*m,1,1},{128,1,1},
       {residual_b,weight_b,fused_words,fused_errors,norms,u(width),ZeArg::f32(epsilon),u(streams),u(2)}));
-  test_ok(batch.add("hc_up_mix_batch",up_mix.kernel,{width/32,(m+7)/8,1},{128,1,1},
+  test_ok(batch.add("hc_up_mix_batch",up_mix.kernel,{(m+7)/8,width/32,1},{128,1,1},
       {low_b,up_b,residual_b,weight_b,norms,mixed,u(m),u(width),u(lows)}));
   test_ok(batch.prepare());
   test_ok(batch.run());

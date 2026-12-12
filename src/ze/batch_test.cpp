@@ -76,6 +76,25 @@ int main(int argc, char** argv) {
     test_require(floats(e)[i]==100.f+2.f*float(i)+10.f,"an open gate must run the gated dispatch");
   }
 
+  // Events are made in blocks as dispatches are added: a batch longer than a block times every dispatch, and
+  // its capacity still ends it.
+  constexpr uint32_t many=600;
+  auto longer=test_value(ZeBatch::create(*ctx,many));
+  for (uint32_t i=0;i+1<many;++i) test_ok(longer.add("c=a+b",add,grid,group,{a,b,c}));
+  test_ok(longer.add("d=c+b",add,grid,group,{c,b,d}));
+  const auto over=longer.add("over",add,grid,group,{a,b,c});
+  test_require(!over,"a batch took more than its capacity");
+  test_ok(longer.prepare());
+  fill(a,3.f,1.f);
+  for (uint32_t round=0;round<2;++round) {
+    test_ok(longer.run(true));
+    const auto all=test_value(longer.timings());
+    test_require(all.dispatch_ms.size()==many,"one timing per dispatch of a long batch");
+    for (const double ms:all.dispatch_ms) test_require(ms>0.0,"a dispatch of a long batch has no timing");
+  }
+  for (uint32_t i=0;i<kCount;++i) test_require(floats(d)[i]==float(i)+23.f,"a long batch is wrong");
+  fill(a,100.f,2.f);
+
   // A held batch runs up to its hold, then waits for release(): what the host writes in between is read.
   auto held=test_value(ZeBatch::create(*ctx,4));
   test_require(!held.release(),"release() before start() must fail");

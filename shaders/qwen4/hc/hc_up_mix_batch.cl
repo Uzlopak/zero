@@ -7,7 +7,7 @@
 // A work-group of 16 subgroups of 8 takes channels c0 .. c0 + 31 of all four streams for 8 tokens:
 // subgroup g takes stream g / 4, channels c0 + 8 (g % 4) + lane (lane = row). Each lane decodes its row
 // once and multiplies it with the eight tokens; a token's activations are block-read eight at a time and
-// value j is broadcast from lane j. Grid (width / 32, m / 8).
+// value j is broadcast from lane j. Grid (m / 8, width / 32): the token tiles of one channel group run back to back, so its weight rows stay cached.
 // Q6_K block (212 bytes): ql[128] low nibbles, qh[64] high bit pairs, int8 scales[16], f16 d. Value
 // 128h + 32q + l (h < 2, q < 4, l < 32) is the nibble of ql[64h + 32(q & 1) + l] (low for q < 2), or'd
 // with bits 2q..2q+1 of qh[32h + l] shifted to bits 4..5, minus 32, times d * scales[8h + 2q + l / 16].
@@ -21,8 +21,8 @@ kernel void hc_up_mix_batch(global const float* restrict x, global const uchar* 
                             uint xstride) {
   local float gates[T][STREAMS][32];
   const uint lane = get_sub_group_local_id(), sg = get_sub_group_id(), stream = sg / 4;
-  const uint c0 = get_group_id(0) * 32, channel = (sg % 4) * 8 + lane, row = stream * width + c0 + channel;
-  const uint token = get_group_id(1) * T, live = min(m - token, (uint)T);
+  const uint c0 = get_group_id(1) * 32, channel = (sg % 4) * 8 + lane, row = stream * width + c0 + channel;
+  const uint token = get_group_id(0) * T, live = min(m - token, (uint)T);
   global const uchar* block = weights + (size_t)row * 212;
   const float d = vload_half(0, (global const half*)(block + 208));
   // Token t's row in x (the rows past the last live one repeat it), computed once for the loops below.

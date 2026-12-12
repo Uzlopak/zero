@@ -47,11 +47,11 @@ Status Qwen4ZeAttn::record(ZeBatch& batch, const Qwen4ZeAttnShape& s, const ZeBu
       {a.q,a.pooled,a.scores,step,u(a.blocks),u(a.stride)}));
   ZERO_CHECK(batch.add("qsa_select",kernel(select),{1,1,1},{128,1,1},
       {a.scores,a.cells,step,u(a.blocks),u(a.stride),u(qwen4_qsa_row(a.blocks))}));
-  ZERO_CHECK(batch.add("attention",kernel(sparse),{s.kv_heads,qwen4_attn_segments,1},{128,1,1},
+  ZERO_CHECK(batch.add("attention",kernel(sparse),{s.kv_heads,1,qwen4_attn_segments},{128,1,1},
       {t.q,t.partials,cache.keys,cache.values,a.cells,u(qwen4_qsa_row(a.blocks)),u(s.kv_heads)}));
   if (a.dense) {
     gate(a.dense);
-    ZERO_CHECK(batch.add("attention",kernel(attend),{s.kv_heads,qwen4_attn_segments,1},{128,1,1},
+    ZERO_CHECK(batch.add("attention",kernel(attend),{s.kv_heads,1,qwen4_attn_segments},{128,1,1},
         {t.q,t.partials,cache.keys,cache.values,step,u(s.kv_heads)}));
     gate(nullptr);
   }

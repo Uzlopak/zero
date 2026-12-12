@@ -104,8 +104,8 @@ int main(int argc, char** argv) {
         {q,pooled,scores,ZeArg(step,16),u(budget),u(most)}));
     test_ok(batch.add("qsa_select",select_kernel.kernel,{m,1,1},{128,1,1},
         {scores,cells,ZeArg(step,16),u(budget),u(most),u(row)}));
-    test_ok(batch.add("attn_qsa",attend_kernel.kernel,{kv,segments,m},{128,1,1},{aq,partials,ck,cv,cells,u(row),u(kv)}));
-    test_ok(batch.add("attn_g8",plain_kernel.kernel,{kv,segments,m},{128,1,1},{aq,plain,ck,cv,ZeArg(step,16),u(kv)}));
+    test_ok(batch.add("attn_qsa",attend_kernel.kernel,{kv,m,segments},{128,1,1},{aq,partials,ck,cv,cells,u(row),u(kv)}));
+    test_ok(batch.add("attn_g8",plain_kernel.kernel,{kv,m,segments},{128,1,1},{aq,plain,ck,cv,ZeArg(step,16),u(kv)}));
     test_ok(batch.prepare());
   }
   auto ranking=test_value(ZeBatch::create(*context,4));
