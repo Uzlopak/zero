@@ -1,6 +1,6 @@
 #pragma once
 // Fixtures shared by the Qwen4 Level Zero tests.
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 #include "core/test_support.hpp"
 #include "ze/buffer.hpp"
 

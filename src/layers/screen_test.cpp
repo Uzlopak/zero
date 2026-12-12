@@ -1,7 +1,7 @@
 // The screened draft head against the full one: the 2-bit copy's scores against a CPU computation of the
 // same codes, the rescored rows bit-equal to dense_q6k and every other row -inf, the greedy choice the full
 // head's.
-#include "base/screen.hpp"
+#include "format/screen_codec.hpp"
 #include "layers/dense.hpp"
 #include "layers/screen.hpp"
 #include "runner/test_support.hpp"

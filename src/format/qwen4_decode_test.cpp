@@ -1,4 +1,4 @@
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 #include "core/test_support.hpp"
 #include <vector>
 

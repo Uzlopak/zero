@@ -1,4 +1,4 @@
-#include "base/screen.hpp"
+#include "format/screen_codec.hpp"
 #include "format/q8_codec.hpp"
 
 #include <algorithm>

@@ -58,7 +58,8 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:${zero_duplicated_branches}>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fstack-usage>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wstack-usage=32768>)
-add_library(zero_core src/format/q4k_codec.cpp src/format/nvfp4_codec.cpp src/format/gguf.cpp)
+add_library(zero_core src/format/q4k_codec.cpp src/format/nvfp4_codec.cpp src/format/gguf.cpp
+  src/format/qwen4_decode.cpp src/format/screen_codec.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity
   COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_SOURCE_DIR}
@@ -78,15 +79,15 @@ target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUIL
 enable_testing()
 
 # Qwen3.5 CPU reference: independent of zero_core.
-add_library(qwen35_reference STATIC src/base/ops.cpp src/base/config.cpp src/base/reference.cpp src/base/screen.cpp src/format/q8_codec.cpp src/format/gguf.cpp src/format/gguf_read.cpp src/format/gguf_pages.cpp src/core/startup_trace.cpp)
+add_library(qwen35_reference STATIC src/base/ops.cpp src/base/config.cpp src/base/reference.cpp src/format/q8_codec.cpp src/format/gguf.cpp src/format/gguf_read.cpp src/format/gguf_pages.cpp src/core/startup_trace.cpp)
 target_include_directories(qwen35_reference PUBLIC src)
 target_link_libraries(qwen35_reference PUBLIC Threads::Threads)
 add_dependencies(qwen35_reference no_exceptions_policy)
 add_executable(qwen35_reference_test src/base/reference_test.cpp)
 target_link_libraries(qwen35_reference_test PRIVATE qwen35_reference)
 add_test(NAME qwen35_reference COMMAND qwen35_reference_test)
-add_executable(qwen35_screen_test src/base/screen_test.cpp)
-target_link_libraries(qwen35_screen_test PRIVATE qwen35_reference)
+add_executable(qwen35_screen_test src/format/screen_codec_test.cpp)
+target_link_libraries(qwen35_screen_test PRIVATE zero_core)
 add_test(NAME qwen35_screen COMMAND qwen35_screen_test)
 add_executable(zero src/main.cpp)
 add_executable(qwen35_tokenizer_test src/text/tokenizer_pretokenize_test.cpp)
@@ -228,14 +229,14 @@ target_compile_definitions(zero PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYP
 add_dependencies(zero source_identity)
 
 # Qwen4 CPU reference.
-add_library(qwen4_reference STATIC src/reference/decode.cpp src/reference/ops.cpp src/reference/reference.cpp
+add_library(qwen4_reference STATIC src/reference/ops.cpp src/reference/reference.cpp
   src/reference/reference_layers.cpp src/reference/reference_draft.cpp src/reference/reference_qsa.cpp src/reference/qsa.cpp
   src/reference/kv_nvfp4.cpp)
 target_include_directories(qwen4_reference PUBLIC src)
 target_link_libraries(qwen4_reference PUBLIC qwen35_reference zero_core)
 add_dependencies(qwen4_reference no_exceptions_policy)
-add_executable(qwen4_decode_test src/reference/decode_test.cpp)
-target_link_libraries(qwen4_decode_test PRIVATE qwen4_reference)
+add_executable(qwen4_decode_test src/format/qwen4_decode_test.cpp)
+target_link_libraries(qwen4_decode_test PRIVATE zero_core)
 add_test(NAME qwen4_decode COMMAND qwen4_decode_test)
 add_executable(qwen4_ops_test src/reference/ops_test.cpp)
 target_link_libraries(qwen4_ops_test PRIVATE qwen4_reference)
@@ -485,7 +486,7 @@ add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/sta
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
   src/speculation/taps.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
-target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze dflash2_ze)
+target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
@@ -496,9 +497,9 @@ add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_ke
   ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
 add_executable(qwen4_ze_check src/runner/check.cpp)
-target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
+target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze qwen4_reference)
 add_executable(qwen4_ze_taps_check src/speculation/taps_check.cpp)
-target_link_libraries(qwen4_ze_taps_check PRIVATE qwen4_ze)
+target_link_libraries(qwen4_ze_taps_check PRIVATE qwen4_ze qwen4_reference)
 add_executable(qwen4_ze_dflash_check src/speculation/dflash_check.cpp)
 target_link_libraries(qwen4_ze_dflash_check PRIVATE qwen4_ze zero_dflash2 qwen4_reference)
 add_executable(qwen4_ze_dflash_accept src/speculation/dflash_accept.cpp)

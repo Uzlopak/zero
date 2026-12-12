@@ -1,5 +1,5 @@
 // Block layouts follow ggml. K-quant blocks hold 256 values.
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 
 #include <bit>
 #include <cstring>

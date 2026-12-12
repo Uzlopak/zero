@@ -1,5 +1,5 @@
 // The 2-bit draft screen: fit, code layout and approximate row scores.
-#include "base/screen.hpp"
+#include "format/screen_codec.hpp"
 #include "format/q8_codec.hpp"
 #include "core/test_support.hpp"
 

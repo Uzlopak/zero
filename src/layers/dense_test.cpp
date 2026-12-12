@@ -1,5 +1,5 @@
 // Each kernel against the CPU decoders on random blocks.
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 #include "layers/dense.hpp"
 #include "core/test_support.hpp"
 #include "ze/module.hpp"

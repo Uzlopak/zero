@@ -1,7 +1,7 @@
 #include "runner/weights.hpp"
 #include "core/loading_progress.hpp"
 #include "format/q8_codec.hpp"
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 #include "layers/dense.hpp"
 
 #include <algorithm>

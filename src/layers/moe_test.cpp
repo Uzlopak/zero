@@ -1,7 +1,7 @@
 // The Level Zero mixture of experts against the CPU reference operations, for
 // several inputs so that different experts are routed.
 #include "format/q8_codec.hpp"
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 #include "reference/ops.hpp"
 #include "layers/dense.hpp"
 #include "layers/moe.hpp"

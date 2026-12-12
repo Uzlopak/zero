@@ -2,7 +2,7 @@
 // several tokens so that the convolution history and the state are carried.
 #include "format/q8_codec.hpp"
 #include "base/ops.hpp"
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 #include "layers/dense.hpp"
 #include "layers/gdn.hpp"
 #include "core/test_support.hpp"

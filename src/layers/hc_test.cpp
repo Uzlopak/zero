@@ -1,6 +1,6 @@
 // The Level Zero hyper-connection chain against the CPU reference operations.
 #include "format/q8_codec.hpp"
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 #include "reference/ops.hpp"
 #include "layers/dense.hpp"
 #include "layers/hc.hpp"

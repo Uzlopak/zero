@@ -1,5 +1,5 @@
 #include "layers/screen.hpp"
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 
 #include <algorithm>
 #include <thread>

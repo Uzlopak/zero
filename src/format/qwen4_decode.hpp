@@ -1,5 +1,5 @@
 #pragma once
-// CPU reference decoders of the tensor formats in the Qwen4 GGUF. No GPU code.
+// CPU decoders of the tensor formats in the Qwen4 GGUF, shared by weight loading and the CPU reference.
 #include "format/gguf.hpp"
 #include "core/status.hpp"
 #include <cstdint>

@@ -1,6 +1,6 @@
 // Model flow, tensor access and hyper-connections.
 #include "reference/reference.hpp"
-#include "reference/decode.hpp"
+#include "format/qwen4_decode.hpp"
 #include "reference/ops.hpp"
 
 #include <algorithm>

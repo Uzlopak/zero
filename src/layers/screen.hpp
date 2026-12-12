@@ -5,7 +5,7 @@
 // head's; every other logit is -inf, and the greedy choice over them is the draft. The copy reads ~2.5 bits a
 // weight against Q6_K's 6.6. It is packed on the CPU once at load; everything per token runs on the GPU.
 #include "runner/kernel.hpp"
-#include "base/screen.hpp"
+#include "format/screen_codec.hpp"
 #include "ze/batch.hpp"
 
 #include <span>
