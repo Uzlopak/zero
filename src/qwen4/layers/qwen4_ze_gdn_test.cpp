@@ -1,0 +1,124 @@
+// The Level Zero delta-net layer against the CPU reference operations, over
+// several tokens so that the convolution history and the state are carried.
+#include "format/q8_codec.hpp"
+#include "reference/qwen35_ops.hpp"
+#include "qwen4/reference/qwen4_decode.hpp"
+#include "qwen4/layers/qwen4_ze_dense.hpp"
+#include "qwen4/layers/qwen4_ze_gdn.hpp"
+#include "core/test_support.hpp"
+
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <random>
+
+namespace {
+using namespace zero;
+void close(const std::string& what, std::span<const float> got, std::span<const float> want) {
+  double largest=0, scale=0;
+  for (size_t i=0;i<want.size();++i) {
+    largest=std::max(largest,std::abs(double(got[i])-want[i]));
+    scale=std::max(scale,std::abs(double(want[i])));
+  }
+  test_require(scale>0 && largest<=1e-4*scale,
+      what+": differs by "+std::to_string(largest)+" at scale "+std::to_string(scale));
+}
+template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& values) {
+  auto buffer=test_value(ZeBuffer::create(context,values.size()*sizeof(T)));
+  std::memcpy(buffer.mapped(),values.data(),values.size()*sizeof(T));
+  return buffer;
+}
+// y = W x for a quantized W with rows x.size() wide.
+std::vector<float> mul(GgufType type, std::span<const uint8_t> w, std::span<const float> x, size_t n) {
+  const size_t bytes=test_value(qwen4_row_bytes(type,x.size()));
+  std::vector<float> row(x.size()), y(n);
+  for (size_t r=0;r<n;++r) {
+    test_ok(qwen4_decode_row(type,w.subspan(r*bytes,bytes),row));
+    double sum=0;
+    for (size_t i=0;i<x.size();++i) sum+=double(row[i])*x[i];
+    y[r]=float(sum);
+  }
+  return y;
+}
+}
+int main(int argc, char** argv) {
+  test_require(argc==2,"usage: qwen4_ze_gdn_test KERNEL_DIR");
+  auto context=test_value(ZeContext::create());
+  auto gdn=test_value(Qwen4ZeGdn::create(*context,argv[1]));
+  std::mt19937 rng(13);
+  const auto noise=[&](size_t n, float scale) {
+    std::vector<float> v(n);
+    for (float& x:v) x=scale*float(int(rng()%2001)-1000)/1000.f;
+    return v;
+  };
+  const Qwen4ZeGdnShape s{2048,16,32};
+  const uint32_t width=128, keys=s.key_heads*width, inner=s.value_heads*width, channels=2*keys+inner;
+  const float epsilon=1e-6f;
+  const auto random_blocks=[&](size_t blocks, size_t block, size_t scale_at, float scale) {
+    std::vector<uint8_t> raw(blocks*block);
+    for (auto& b:raw) b=uint8_t(rng());
+    for (size_t at=0;at<raw.size();at+=block) {
+      const _Float16 d=_Float16(scale*float(1+rng()%3));
+      std::memcpy(raw.data()+at+scale_at,&d,2);
+      if (block==176) { const _Float16 low=_Float16(scale); std::memcpy(raw.data()+at+2,&low,2); }  // Q5_K minimum
+    }
+    return raw;
+  };
+  // Q5_K: [d, min] f16, then scale bytes and 5-bit values, 176 bytes per 256.
+  const auto qkv=random_blocks(size_t(channels+inner)*(s.hidden/256),176,0,2e-5f);
+  const auto beta_alpha=random_blocks(size_t(2*s.value_heads)*(s.hidden/32),34,0,2e-4f);
+  const auto out=random_blocks(size_t(s.hidden)*(inner/32),34,0,2e-4f);
+  std::vector<uint8_t> qkv_packed(qkv.size());
+  test_ok(qwen4_ze_pack(GgufType::Q5_K,qkv,qkv_packed));
+  const auto ba=test_value(pack_q8_rows(beta_alpha)), o=test_value(pack_q8_rows(out));
+  const auto conv=noise(size_t(channels)*4,0.6f), norm=noise(width,1.5f), dt=noise(s.value_heads,1.f);
+  std::vector<float> a=noise(s.value_heads,0.5f);
+  for (float& v:a) v=-std::abs(v)-0.05f;
+  const auto qkv_b=upload(*context,qkv_packed);
+  const auto ba_w=upload(*context,ba.payload), ba_s=upload(*context,ba.scales);
+  const auto out_w=upload(*context,o.payload), out_s=upload(*context,o.scales);
+  const auto conv_b=upload(*context,conv), dt_b=upload(*context,dt), a_b=upload(*context,a), norm_b=upload(*context,norm);
+  const auto history=upload(*context,std::vector<float>(size_t(channels)*3));
+  const auto memory=upload(*context,std::vector<float>(size_t(s.value_heads)*width*width));
+  const auto projected=upload(*context,std::vector<float>(channels+inner)), small=upload(*context,std::vector<float>(64));
+  const auto mixed=upload(*context,std::vector<float>(channels)), attended=upload(*context,std::vector<float>(inner)),
+      gated=upload(*context,std::vector<float>(inner));
+  const auto x_b=upload(*context,std::vector<float>(s.hidden)), y_b=upload(*context,std::vector<float>(s.hidden));
+  const auto step=upload(*context,std::vector<uint32_t>{0,1,std::bit_cast<uint32_t>(epsilon),0});
+  auto batch=test_value(ZeBatch::create(*context,8));
+  test_ok(gdn.record(batch,s,x_b,y_b,{qkv_b,ba_w,ba_s,out_w,out_s,conv_b,dt_b,a_b,norm_b},{history,memory},
+      {projected,small,mixed,attended,gated},step));
+  test_ok(batch.prepare());
+
+  std::vector<float> past(size_t(channels)*3), state(size_t(s.value_heads)*width*width);
+  for (uint32_t token=0;token<5;++token) {
+    const auto x=noise(s.hidden,1.f);
+    std::memcpy(x_b.mapped(),x.data(),x.size()*sizeof(float));
+    test_ok(batch.run());
+
+    const auto all=mul(GgufType::Q5_K,qkv,x,channels+inner);
+    const auto rates=mul(GgufType::Q8_0,beta_alpha,x,2*s.value_heads);
+    std::vector<float> m(channels), heads(inner);
+    test_ok(qwen35_conv_step(past,conv,std::span(all).first(channels),m));
+    const std::span<float> mv(m);
+    for (size_t at=0;at<2*keys;at+=width) qwen35_l2_norm(mv.subspan(at,width),epsilon);
+    for (uint32_t h=0;h<s.value_heads;++h) {
+      const size_t key=size_t(h%s.key_heads)*width;
+      const float biased=rates[s.value_heads+h]+dt[h];
+      const float softplus=biased>20.f?biased:std::log1p(std::exp(biased));
+      const auto head=std::span(heads).subspan(h*width,width);
+      test_ok(qwen35_delta_step(std::span(state).subspan(size_t(h)*width*width,width*width),mv.subspan(key,width),
+          mv.subspan(keys+key,width),mv.subspan(2*keys+h*width,width),softplus*a[h],1.f/(1.f+std::exp(-rates[h])),head));
+      test_ok(qwen35_rms_norm(head,norm,epsilon));
+      for (size_t i=0;i<width;++i) head[i]/=1.f+std::exp(-all[channels+h*width+i]);
+    }
+    const auto y=mul(GgufType::Q8_0,out,heads,s.hidden);
+    const std::string at=" at token "+std::to_string(token);
+    close("projected"+at,{projected.data<float>(),all.size()},all);
+    close("beta, alpha"+at,{small.data<float>(),rates.size()},rates);
+    close("mixed"+at,{mixed.data<float>(),m.size()},m);
+    close("state"+at,{memory.data<float>(),state.size()},state);
+    close("gated"+at,{gated.data<float>(),heads.size()},heads);
+    close("output"+at,{y_b.data<float>(),y.size()},y);
+  }
+}

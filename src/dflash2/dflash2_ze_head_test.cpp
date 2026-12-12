@@ -1,7 +1,7 @@
 // dense_q6k_m8 (the drafter's head over 7 rows in one pass over the matrix) against dense_q6k_m run in the passes it
 // replaces (4 rows, then 3): every row's result must be the same bits, since each row's sum runs in the same order.
-#include "qwen4/qwen4_ze_kernel.hpp"
-#include "qwen4/qwen4_ze_test_support.hpp"
+#include "qwen4/ze/qwen4_ze_kernel.hpp"
+#include "qwen4/ze/qwen4_ze_test_support.hpp"
 #include "ze/ze_batch.hpp"
 
 #include <cstring>

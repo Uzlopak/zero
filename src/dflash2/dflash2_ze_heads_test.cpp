@@ -1,8 +1,8 @@
 // dflash2_heads_ze against the CPU reference's per-head q/k norm and neox rotation: q (16 heads) and k (2 heads) of
 // the block's 8 rows at positions from a device word. Positions stay small: the rotation angle is FP32 on the GPU.
 #include "dflash2/dflash2_reference_ops.hpp"
-#include "qwen4/qwen4_ze_kernel.hpp"
-#include "qwen4/qwen4_ze_test_support.hpp"
+#include "qwen4/ze/qwen4_ze_kernel.hpp"
+#include "qwen4/ze/qwen4_ze_test_support.hpp"
 #include "ze/ze_batch.hpp"
 
 using namespace zero;

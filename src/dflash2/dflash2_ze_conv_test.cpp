@@ -1,7 +1,7 @@
 // dflash2_conv_ze against the CPU reference's dflash2_conv: both sides, the block's 8 rows, the released shape.
 #include "dflash2/dflash2_conv.hpp"
-#include "qwen4/qwen4_ze_kernel.hpp"
-#include "qwen4/qwen4_ze_test_support.hpp"
+#include "qwen4/ze/qwen4_ze_kernel.hpp"
+#include "qwen4/ze/qwen4_ze_test_support.hpp"
 #include "ze/ze_batch.hpp"
 
 using namespace zero;

@@ -1,0 +1,76 @@
+#include "qwen4/cli/qwen4_cli_options.hpp"
+#include "core/test_support.hpp"
+#include <vector>
+
+namespace {
+using namespace zero;
+Result<Qwen4CliOptions> parse(std::vector<const char*> arguments) {
+  arguments.insert(arguments.begin(),"zero");
+  return parse_qwen4_cli(int(arguments.size()),arguments.data());
+}
+}
+int main() {
+  const auto options=test_value(parse({"--model","m","--ple","e","--prompt","hi","--predict","5"}));
+  test_require(options.engram=="e" && options.common.gguf=="m" && options.common.prompt=="hi" &&
+      options.common.max_tokens==5,"options");
+  test_require(test_value(parse({"--ple","e","--model","m","--conversation"})).common.chat,"chat");
+  test_require(test_value(parse({"--model","m","--ple","e"})).common.chat,"chat without a prompt");
+  test_require(!parse({"--model","m","--prompt","hi"}),"accepted no engram");
+  test_require(!parse({"--model","m","--prompt","hi","--ple"}),"accepted --ple without a file");
+  const auto drafting=test_value(parse({"--model","m","--ple","e","--prompt","hi","--draft"}));
+  test_require(drafting.draft && drafting.drafts==3,"drafting: three chained drafts by default");
+  test_require(!test_value(parse({"--model","m","--ple","e","--prompt","hi"})).draft,"drafting by default");
+  // The MTP block chains 1 to 3 drafts (the verify kernels take four tokens), greedy or sampled.
+  test_require(test_value(parse({"--model","m","--ple","e","--prompt","hi","--draft","--spec-draft-n-max","1"})).drafts==1,
+      "one draft");
+  test_require(test_value(parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","2"})).drafts==2,"two drafts");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","4"}),"accepted four drafts");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","0"}),"accepted no drafts");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-n-max","x"}),"accepted a draft count of x");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-n-max"}),"accepted no draft count");
+  test_require(!parse({"--model","m","--ple","e","--draft","--spec-draft-p-min","0.5"}),"accepted a draft threshold");
+  test_require(bool(parse({"--model","m","--ple","e","--draft"})),"drafting in chat at the default temperature");
+  // A DFlash 2 drafter directory (llama.cpp's --model-draft) drafts instead of the MTP block, up to 7 per step.
+  const auto dflash=test_value(parse({"--model","m","--ple","e","--prompt","hi","--model-draft","d"}));
+  test_require(dflash.drafter=="d" && !dflash.draft && dflash.drafts==7,"a drafter directory, seven drafts by default");
+  test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-draft-n-max","2"})).drafts==2,"drafts with a drafter");
+  test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d"})).drafts==7,"a drafter defaults to seven");
+  test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-draft-n-max","2"})).drafts==2,"a given maximum");
+  test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-draft-n-max","7"})).drafts==7,"seven drafts with a drafter");
+  test_require(!parse({"--model","m","--ple","e","--model-draft","d","--spec-draft-n-max","8"}),"accepted eight drafts");
+  test_require(!parse({"--model","m","--ple","e","--model-draft"}),"accepted --model-draft without a directory");
+  test_require(!parse({"--model","m","--ple","e","--model-draft","d","--draft"}),"accepted the MTP block and a drafter");
+  test_require(bool(parse({"--model","m","--ple","e","--model-draft","d","--prompt-cache","c"})),"a prompt cache with a drafter");
+  // llama.cpp's --spec-ngram-size-n: draft from the sequence's own repeats (needs a drafter); 0 or absent is off.
+  test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-ngram-size-n","6"})).ngram==6,"an n-gram size");
+  test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d"})).ngram==0,"no n-gram lookup by default");
+  test_require(!parse({"--model","m","--ple","e","--model-draft","d","--spec-ngram-size-n","65"}),"accepted a size of 65");
+  // llama.cpp's --spec-type: a stacked list, the draftless lookup first and at most one model drafter.
+  test_require(test_value(parse({"--model","m","--ple","e","--spec-ngram-size-n","6"})).ngram==6,"the lookup alone");
+  const auto stacked=test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-type","ngram-mod,draft-dflash2"}));
+  test_require(stacked.ngram==6 && stacked.drafter=="d" && !stacked.draft && stacked.drafts==7,"ngram-mod stacked on the drafter");
+  const auto mtp=test_value(parse({"--model","m","--ple","e","--spec-type","ngram-mod,draft-mtp"}));
+  test_require(mtp.ngram==6 && mtp.draft && mtp.drafts==3,"ngram-mod stacked on the MTP block");
+  test_require(test_value(parse({"--model","m","--ple","e","--spec-type","draft-mtp"})).ngram==0,"no lookup unless listed");
+  test_require(test_value(parse({"--model","m","--ple","e","--spec-type","ngram-mod","--spec-ngram-size-n","9"})).ngram==9,"an explicit size wins");
+  test_require(!parse({"--model","m","--ple","e","--spec-type","draft-dflash2"}),"accepted draft-dflash2 without --model-draft");
+  test_require(!parse({"--model","m","--ple","e","--model-draft","d","--spec-type","draft-mtp,draft-dflash2"}),"accepted two model drafters");
+  test_require(!parse({"--model","m","--ple","e","--spec-type","ngram-cache"}),"accepted an unknown spec type");
+  test_require(bool(parse({"--model","m","--ple","e","--draft","--temp","0"})),"greedy drafting in chat");
+  test_require(bool(parse({"--model","m","--ple","e","--prompt","hi","--draft","--temp","0.5"})),"sampled drafting");
+  test_require(!parse({"--model","m","--ple","e","--prompt","hi","--exact"}),"accepted --exact");
+  test_require(test_value(parse({"--model","m","--ple","e"})).kv==KvCacheType::f32,"the KV cache defaults to FP32");
+  test_require(test_value(parse({"--model","m","--ple","e","--cache-type-k","nvfp4","--cache-type-v","nvfp4"})).kv==
+      KvCacheType::nvfp4,"NVFP4 KV cache");
+  test_require(!parse({"--model","m","--ple","e","--cache-type-v","nvfp4"}),"accepted NVFP4 values alone");
+  test_require(!parse({"--model","m","--ple","e","--cache-type-k"}),"accepted --cache-type-k without a type");
+  test_require(test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache=="c.state","the prompt cache file");
+  test_require(test_value(parse({"--model","m","--ple","e"})).prompt_cache.empty(),"no prompt cache by default");
+  test_require(!parse({"--model","m","--ple","e","--prompt-cache"}),"accepted --prompt-cache without a file");
+  test_require(!parse({"--model","m","--ple","e","--prompt-cache","c.state","--draft"}),"accepted a prompt cache with --draft");
+  const auto flags=test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state","--prompt-cache-ro","--prompt-cache-all"}));
+  test_require(flags.prompt_cache_ro && flags.prompt_cache_all,"the companion flags");
+  test_require(!test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache_ro,"read-write by default");
+  test_require(!parse({"--model","m","--ple","e","--prompt-cache-ro"}),"accepted --prompt-cache-ro without a file");
+  test_require(!parse({"--model","m","--ple","e","--prompt-cache-all"}),"accepted --prompt-cache-all without a file");
+}

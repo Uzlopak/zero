@@ -1,0 +1,58 @@
+#pragma once
+// A chunk of prompt tokens through the whole trunk at once. Following Strata, the Q8_0
+// projections run on the matrix engine with int8 activations and the experts with FP16, the experts
+// grouped over the chunk; the Q5_K projection multiplies FP16 values and their rounding errors.
+// Results differ slightly from the one-token path. No head: Qwen4Ze runs its own on the residual
+// of the chunk's last token (residual()).
+#include "qwen4/model/qwen4_config.hpp"
+#include "qwen4/layers/qwen4_ze_attn.hpp"
+#include "qwen4/ze/qwen4_ze_kernel.hpp"
+#include "qwen4/speculation/qwen4_ze_taps.hpp"
+#include "qwen4/ze/qwen4_ze_weights.hpp"
+#include "ze/ze_batch.hpp"
+
+#include <array>
+#include <deque>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+
+namespace zero {
+class Qwen4ZePrefill {
+ public:
+  // Chunk sizes, widest first. A prompt takes the widest that still leaves a token over.
+  static constexpr std::array<uint32_t,7> widths{512,256,128,64,32,16,8};
+  const uint32_t width;  // tokens per chunk, a multiple of 8
+  [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
+      Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t positions, uint32_t width,
+      const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr);  // wider: lends its activation buffers; nvfp4: the
+      // KV cache's format (qwen4_kv_row_bytes)
+  // Engram rows of the chunk's token t, to be filled by the host before run().
+  std::span<uint8_t> rows(uint32_t t);
+  // Device address of token t's residual after the last run(), hidden * streams floats.
+  const void* residual(uint32_t t) const;
+  // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
+  [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
+                           std::map<std::string,double>* profile=nullptr);
+
+ private:
+  Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
+      : width(tokens), context_(context), w_(weights), c_(config) {}
+  // layers: how many the chunk runs (a layer's last combine norms the next one's streams when that is next).
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer, uint32_t layers);
+  ZeContext& context_;
+  Qwen4ZeWeights& w_;
+  const Qwen4Config& c_;
+  const Qwen4ZeTaps* taps_=nullptr;
+  std::map<std::string,Qwen4ZeKernel> kernels_;
+  std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
+  std::deque<ZeBatch> batches_;
+  std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
+  uint32_t stride_=1;                              // the most QSA blocks the caches hold
+  // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
+  // (the last entry is unused).
+  ZeBuffer ids_, step_, rows_;
+  size_t row_bytes_=0;
+};
+}

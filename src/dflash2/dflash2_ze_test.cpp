@@ -4,7 +4,7 @@
 #include "dflash2/dflash2_reference.hpp"
 #include "dflash2/dflash2_test_support.hpp"
 #include "dflash2/dflash2_ze.hpp"
-#include "qwen4/qwen4_ze_test_support.hpp"
+#include "qwen4/ze/qwen4_ze_test_support.hpp"
 
 #include <cstdlib>
 #include <filesystem>

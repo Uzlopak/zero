@@ -1,11 +1,11 @@
 #include "serve/serve_backend_qwen4.hpp"
 
-#include "qwen4/draft_length.hpp"
+#include "qwen4/speculation/draft_length.hpp"
 #include "ze/ze_kernels.hpp"
-#include "qwen4/qwen4_cli_options.hpp"
-#include "qwen4/qwen4_config.hpp"
-#include "qwen4/qwen4_engram.hpp"
-#include "qwen4/qwen4_ze.hpp"
+#include "qwen4/cli/qwen4_cli_options.hpp"
+#include "qwen4/model/qwen4_config.hpp"
+#include "qwen4/model/qwen4_engram.hpp"
+#include "qwen4/ze/qwen4_ze.hpp"
 #include "serve/serve_runner_model.hpp"
 
 #include <algorithm>

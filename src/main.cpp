@@ -2,7 +2,7 @@
 #include "cli/cli.hpp"
 #include "format/gguf.hpp"
 #include "bench/inference_bench.hpp"
-#include "qwen4/qwen4_cli.hpp"
+#include "qwen4/cli/qwen4_cli.hpp"
 #include "serve/serve_cli.hpp"
 
 #include <iostream>

@@ -2,8 +2,8 @@
 // the groups' lists) against dflash2_top_k on 7 rows of the released vocabulary: the same 16 ids and scores in the same order,
 // equal scores (the logits sit on a coarse grid, so there are many) by lower id first.
 #include "dflash2/dflash2_selector.hpp"
-#include "qwen4/qwen4_ze_kernel.hpp"
-#include "qwen4/qwen4_ze_test_support.hpp"
+#include "qwen4/ze/qwen4_ze_kernel.hpp"
+#include "qwen4/ze/qwen4_ze_test_support.hpp"
 #include "ze/ze_batch.hpp"
 
 using namespace zero;

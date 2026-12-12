@@ -1,8 +1,8 @@
 #include "bench/inference_bench_qwen4.hpp"
 #include "bench/inference_bench_backend.hpp"
 #include "ze/ze_kernels.hpp"
-#include "qwen4/qwen4_ze.hpp"
-#include "qwen4/qwen4_ze_prefill.hpp"
+#include "qwen4/ze/qwen4_ze.hpp"
+#include "qwen4/ze/qwen4_ze_prefill.hpp"
 
 namespace zero {
 Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(

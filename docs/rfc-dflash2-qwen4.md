@@ -7,7 +7,7 @@ Scope: Qwen4 decode on Arc 140T (Level Zero). Qwen3.5 and Vulkan are out of scop
 ## Summary
 
 Add the incoai DFlash 2 drafter as a second speculation source for Qwen4, beside the
-existing MTP block (`src/qwen4/qwen4_ze_draft.cpp`). The drafter proposes a block of 7 tokens
+existing MTP block (`src/qwen4/speculation/qwen4_ze_draft.cpp`). The drafter proposes a block of 7 tokens
 in one pass; the Q-head target verifies them in one pass and keeps the accepted prefix.
 Output stays identical to one-token decoding, so every drafter error costs speed, never
 correctness. Whether it pays for itself on Arc 140T is unknown and is the first question
@@ -81,7 +81,7 @@ sampling distribution (granit writes the top-k proposal ids and probabilities fo
 ### Verification
 
 Verify the 7 drafted tokens plus the anchor, width 8. `Qwen4ZeVerify::max_width` is 4
-today (`src/qwen4/qwen4_ze_verify.hpp:26`), and each extra row costs ~6.8 ms, mostly new experts'
+today (`src/qwen4/speculation/qwen4_ze_verify.hpp:26`), and each extra row costs ~6.8 ms, mostly new experts'
 bandwidth. Widening to 8, or a policy that verifies fewer rows than the drafter proposes,
 is the largest risk. The existing draft-length rule (granit's, `qwen4_draft_rule`) can
 cut the block by the selector's probabilities.
@@ -285,7 +285,7 @@ that makes the extra rows pay.
   Q5_K table, runs the block pass, the target's Q6_K head on rows 1-7 (two `dense_q6k_m` dispatches, logits stay on the
   device), `dflash2_topk_ze`, the gate projection (`ple_bf16_batch`) and `dflash2_select_ze` (granit's parallel form).
   The host reads the 7 drafted ids and their confidences.
-- **Integration** (`Qwen4ZeOptions::dflash2`, `src/qwen4/qwen4_ze_dflash.cpp`): the options name the drafter directory and its tap
+- **Integration** (`Qwen4ZeOptions::dflash2`, `src/qwen4/speculation/qwen4_ze_dflash.cpp`): the options name the drafter directory and its tap
   layers come from its config; `speculate()` uses the DFlash 2 path when it is loaded and shares `verify_drafts` with the MTP
   path (verify trunk, acceptance, sampled draws, commit). Draws of rejected rows still go to the next tokens.
 - **Width**: the first integration verifies the anchor plus 1 to 3 drafts (`--spec-draft-n-max`), the verify kernels' limit;

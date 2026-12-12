@@ -1,5 +1,5 @@
 // ze-options:
-// attn_prep.cl for Qwen4 with an NVFP4 KV cache (src/qwen4/qwen4_kv_nvfp4.hpp). Queries, normed and rotated keys are
+// attn_prep.cl for Qwen4 with an NVFP4 KV cache (src/qwen4/reference/qwen4_kv_nvfp4.hpp). Queries, normed and rotated keys are
 // computed exactly as attn_prep.cl does; keys and values are then rounded to BF16 and stored as vLLM's
 // `_store_qat_row` rows: keys and values [position][kv head][144 bytes], 128 bytes of E2M1 codes (byte b holds
 // value 2b low, 2b + 1 high) then 16 E4M3 scales, one per 16 values. Grid (heads + kv, tokens), 128 work-items,
