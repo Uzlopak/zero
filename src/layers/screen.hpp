@@ -13,7 +13,7 @@
 
 namespace zero {
 // The 2-bit copy of a Q6_K matrix (GGUF blocks; `rows` rows of `width` values): per 32 values the codes and
-// FP16 step of qwen35_screen_fit, in tiles of 16 rows. Group (row, block) is at
+// FP16 step of screen_fit, in tiles of 16 rows. Group (row, block) is at
 // at = ((row / 16) * (width / 32) + block) * 16 + row % 16, with its code words codes[2 * at], codes[2 * at + 1]
 // and its step steps[at]. The last tile's rows past `rows` are zero.
 struct Qwen4ScreenPack {

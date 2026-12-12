@@ -78,21 +78,20 @@ target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${C
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 enable_testing()
 
-# Qwen3.5 CPU reference: independent of zero_core.
-add_library(qwen35_reference STATIC src/reference/base/ops.cpp src/format/q8_codec.cpp src/format/gguf.cpp src/format/gguf_read.cpp src/format/gguf_pages.cpp src/core/startup_trace.cpp)
-target_include_directories(qwen35_reference PUBLIC src)
-target_link_libraries(qwen35_reference PUBLIC Threads::Threads)
-add_dependencies(qwen35_reference no_exceptions_policy)
-add_executable(qwen35_reference_test src/reference/base/ops_test.cpp)
-target_link_libraries(qwen35_reference_test PRIVATE qwen35_reference)
-add_test(NAME qwen35_reference COMMAND qwen35_reference_test)
-add_executable(qwen35_screen_test src/format/screen_codec_test.cpp)
-target_link_libraries(qwen35_screen_test PRIVATE zero_core)
-add_test(NAME qwen35_screen COMMAND qwen35_screen_test)
+# CPU ops shared by the reference and the kernel tests.
+add_library(reference_ops STATIC src/reference/base/ops.cpp)
+target_link_libraries(reference_ops PUBLIC zero_core Threads::Threads)
+add_dependencies(reference_ops no_exceptions_policy)
+add_executable(reference_ops_test src/reference/base/ops_test.cpp)
+target_link_libraries(reference_ops_test PRIVATE reference_ops)
+add_test(NAME reference_ops COMMAND reference_ops_test)
+add_executable(screen_codec_test src/format/screen_codec_test.cpp)
+target_link_libraries(screen_codec_test PRIVATE zero_core)
+add_test(NAME screen_codec COMMAND screen_codec_test)
 add_executable(zero src/main.cpp)
-add_executable(qwen35_tokenizer_test src/text/tokenizer_pretokenize_test.cpp)
-target_link_libraries(qwen35_tokenizer_test PRIVATE zero_core)
-add_test(NAME qwen35_tokenizer COMMAND qwen35_tokenizer_test)
+add_executable(tokenizer_pretokenize_test src/text/tokenizer_pretokenize_test.cpp)
+target_link_libraries(tokenizer_pretokenize_test PRIVATE zero_core)
+add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 
 # OpenAI-compatible server. The core and HTTP layer are testable without a device.
 include(cmake/Civetweb.cmake)
@@ -237,7 +236,7 @@ add_library(qwen4_reference STATIC src/reference/ops.cpp src/reference/reference
   src/reference/reference_layers.cpp src/reference/reference_draft.cpp src/reference/reference_qsa.cpp src/reference/qsa.cpp
   src/reference/kv_nvfp4.cpp)
 target_include_directories(qwen4_reference PUBLIC src)
-target_link_libraries(qwen4_reference PUBLIC qwen35_reference zero_core)
+target_link_libraries(qwen4_reference PUBLIC reference_ops zero_core)
 add_dependencies(qwen4_reference no_exceptions_policy)
 add_executable(qwen4_decode_test src/format/qwen4_decode_test.cpp)
 target_link_libraries(qwen4_decode_test PRIVATE zero_core)

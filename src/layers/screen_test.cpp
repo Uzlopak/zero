@@ -25,8 +25,8 @@ float screen_score(const Qwen4ScreenPack& pack, std::span<const float> x, uint32
     const ScreenBlock block{{pack.codes[2*at],pack.codes[2*at+1]},pack.steps[at]};
     int dot=0;
     for (uint32_t i=0;i<32;++i)
-      dot+=qwen35_screen_level(block,i)*int(std::clamp(std::rint(x[b*32+i]*inverse),-127.f,127.f));
-    sum=std::fma(float(dot),0.5f*qwen35_screen_step(block)*scale,sum);
+      dot+=screen_level(block,i)*int(std::clamp(std::rint(x[b*32+i]*inverse),-127.f,127.f));
+    sum=std::fma(float(dot),0.5f*screen_step(block)*scale,sum);
   }
   return sum;
 }

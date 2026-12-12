@@ -21,7 +21,7 @@ Result<Qwen4ScreenPack> qwen4_screen_pack(std::span<const uint8_t> raw, uint32_t
         for (size_t row=w*per;row<std::min<size_t>((w+1)*per,rows);++row) {
           if (!qwen4_decode_row(GgufType::Q6_K,raw.subspan(row*row_bytes,row_bytes),values)) { failed[w]=1; return; }
           for (uint32_t b=0;b<blocks;++b) {
-            const auto fitted=qwen35_screen_fit(std::span<const float,32>(values.data()+size_t(b)*32,32));
+            const auto fitted=screen_fit(std::span<const float,32>(values.data()+size_t(b)*32,32));
             const size_t at=((row/16)*blocks+b)*16+row%16;
             pack.codes[2*at]=fitted.codes[0];
             pack.codes[2*at+1]=fitted.codes[1];

@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace zero {
-ScreenBlock qwen35_screen_fit(std::span<const float,32> weights) {
+ScreenBlock screen_fit(std::span<const float,32> weights) {
   float peak=0.f;
   for (const float w:weights) peak=std::max(peak,std::fabs(w));
   ScreenBlock best;
@@ -32,14 +32,14 @@ ScreenBlock qwen35_screen_fit(std::span<const float,32> weights) {
   return best;
 }
 
-float qwen35_screen_step(const ScreenBlock& block) { return float(std::bit_cast<std::float16_t>(block.step)); }
+float screen_step(const ScreenBlock& block) { return float(std::bit_cast<std::float16_t>(block.step)); }
 
-int qwen35_screen_level(const ScreenBlock& block, uint32_t weight) {
+int screen_level(const ScreenBlock& block, uint32_t weight) {
   const uint32_t code=(block.codes[weight/16]>>((weight%4)*8+(weight%16/4)*2))&3u;
   return int(code)*2-3;
 }
 
-Status qwen35_screen_scores(std::span<const uint8_t> raw, std::span<const float> x, std::span<float> output) {
+Status screen_scores(std::span<const uint8_t> raw, std::span<const float> x, std::span<float> output) {
   if (x.empty() || x.size()%32 || output.empty() || raw.size()!=output.size()*(x.size()/32*34))
     return failure("screen: rows must be whole Q8_0 blocks");
   const size_t blocks=x.size()/32;
@@ -58,10 +58,10 @@ Status qwen35_screen_scores(std::span<const uint8_t> raw, std::span<const float>
     ZERO_CHECK(q8_decode_row(raw.subspan(r*blocks*34,blocks*34),row));
     float sum=0.f;
     for (size_t b=0;b<blocks;++b) {
-      const auto block=qwen35_screen_fit(std::span<const float,32>(row.data()+b*32,32));
+      const auto block=screen_fit(std::span<const float,32>(row.data()+b*32,32));
       int dot=0;
-      for (uint32_t i=0;i<32;++i) dot+=qwen35_screen_level(block,i)*q[b*32+i];
-      sum+=float(dot)*(0.5f*qwen35_screen_step(block)*scales[b]);
+      for (uint32_t i=0;i<32;++i) dot+=screen_level(block,i)*q[b*32+i];
+      sum+=float(dot)*(0.5f*screen_step(block)*scales[b]);
     }
     output[r]=sum;
   }

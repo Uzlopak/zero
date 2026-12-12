@@ -16,10 +16,10 @@ void levels_round_trip() {
   std::array<float,32> w{};
   for (uint32_t i=0;i<32;++i) w[i]=0.25f*(i%4==0?-3.f:i%4==1?-1.f:i%4==2?1.f:3.f);
   w[5]=0.75f;
-  const auto block=qwen35_screen_fit(w);
-  const float step=qwen35_screen_step(block);
+  const auto block=screen_fit(w);
+  const float step=screen_step(block);
   for (uint32_t i=0;i<32;++i) {
-    const float got=0.5f*step*float(qwen35_screen_level(block,i));
+    const float got=0.5f*step*float(screen_level(block,i));
     test_require(std::fabs(got-w[i])<1e-6f,"screen level round trip");
   }
 }
@@ -29,15 +29,15 @@ void code_layout() {
   std::array<float,32> w{};
   w.fill(-1.5f);
   w[16+2*4+3]=1.5f;
-  const auto block=qwen35_screen_fit(w);
+  const auto block=screen_fit(w);
   test_require(block.codes[0]==0u,"screen low half");
   test_require(block.codes[1]==(3u<<(3*8+2*2)),"screen code position");
 }
 
 void zero_block() {
   const std::array<float,32> w{};
-  const auto block=qwen35_screen_fit(w);
-  test_require(qwen35_screen_step(block)==0.f,"zero screen block");
+  const auto block=screen_fit(w);
+  test_require(screen_step(block)==0.f,"zero screen block");
 }
 
 std::vector<uint8_t> q8_rows(std::mt19937& rng, uint32_t rows, uint32_t k) {
@@ -61,7 +61,7 @@ void scores_rank() {
   for (float& v:x) v=uniform(rng);
   for (uint32_t i=0;i<k;++i) raw[size_t(hit)*(k/32*34)+i/32*34+2+i%32]=uint8_t(int8_t(std::nearbyint(x[i]*127.f)));
   std::vector<float> scores(rows);
-  test_value(qwen35_screen_scores(raw,x,scores));
+  test_value(screen_scores(raw,x,scores));
   const size_t row_bytes=k/32*34;
   const float best=test_value(q8_dot_row(std::span<const uint8_t>(raw).subspan(hit*row_bytes,row_bytes),x));
   test_require(std::fabs(scores[hit]-best)<0.15f*std::fabs(best),"screen score far from exact");
@@ -72,7 +72,7 @@ void scores_rank() {
 void rejects_shapes() {
   std::vector<float> x(33), out(1);
   std::vector<uint8_t> raw(34);
-  test_require(!qwen35_screen_scores(raw,x,out),"accepted a partial block");
+  test_require(!screen_scores(raw,x,out),"accepted a partial block");
 }
 }
 

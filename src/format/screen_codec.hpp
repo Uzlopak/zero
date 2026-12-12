@@ -16,11 +16,11 @@ struct ScreenBlock {
   uint16_t step=0;  // FP16 bits
 };
 // The step, of six candidates below peak/1.5, with the least squared error.
-ScreenBlock qwen35_screen_fit(std::span<const float,32> weights);
-float qwen35_screen_step(const ScreenBlock&);
-int qwen35_screen_level(const ScreenBlock&, uint32_t weight);  // -3, -1, 1, 3
+ScreenBlock screen_fit(std::span<const float,32> weights);
+float screen_step(const ScreenBlock&);
+int screen_level(const ScreenBlock&, uint32_t weight);  // -3, -1, 1, 3
 // Approximate dot of every Q8_0 row of `raw` (output.size() rows of x.size()
 // values) with x: 2-bit weights, int8 activations per 32.
-[[nodiscard]] Status qwen35_screen_scores(std::span<const uint8_t> raw, std::span<const float> x,
+[[nodiscard]] Status screen_scores(std::span<const uint8_t> raw, std::span<const float> x,
     std::span<float> output);
 }
