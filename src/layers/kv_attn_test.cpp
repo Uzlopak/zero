@@ -3,7 +3,7 @@
 // at positions 148 and 149, eight runs (three hold chunks, five are empty). Each token's partials, merged as
 // attn_merge does, equal the CPU attention (qwen35_attend) over the loaded rows; attn_qsa_nvfp4 over the list
 // 0..position equals attn_g8_nvfp4 bit for bit, and over a sparse list the CPU attention over those rows.
-#include "base/ops.hpp"
+#include "reference/base/ops.hpp"
 #include "reference/kv_nvfp4.hpp"
 #include "runner/kernel.hpp"
 #include "core/test_support.hpp"

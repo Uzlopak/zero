@@ -2,7 +2,7 @@
 // one to four tokens over 76 positions with a budget of four blocks, so tokens select from position 19 on. The
 // cells are compared exactly, from the GPU's own scores; while no token of a run selects, attn_qsa's partials
 // equal attn_g8's bit for bit. Then blocks with equal scores, and a selection over three chunks of 128 blocks.
-#include "base/ops.hpp"
+#include "reference/base/ops.hpp"
 #include "reference/qsa.hpp"
 #include "runner/kernel.hpp"
 #include "core/test_support.hpp"

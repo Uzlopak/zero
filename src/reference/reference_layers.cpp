@@ -1,6 +1,6 @@
 // The two token mixers and the mixture of experts.
 #include "reference/reference.hpp"
-#include "base/ops.hpp"
+#include "reference/base/ops.hpp"
 #include "reference/ops.hpp"
 #include "reference/kv_nvfp4.hpp"
 

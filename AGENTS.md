@@ -16,7 +16,7 @@ Use [task.md](docs/task.md) for milestone details only when the user has declare
   the test assertion helper may terminate a failing test process.
 - Mark fallible `Result`/`Status` APIs `[[nodiscard]]`. The build treats ignored
   results as errors so a failed operation cannot silently disappear at a call site.
-- Keep each implementation file focused on one responsibility. Aim for roughly 60–180 lines where appropriate and keep small interfaces concise. Place `*_test.cpp` beside its C++ module in its `src/<area>/` folder (`core`, `format`, `text`, `cli`, `bench`, `ze`, `serve`, `model`, `runner`, `layers`, `speculation`, `reference`, `base`, `dflash2`). Keep kernel sources in `shaders/<group>/` and assembled kernels and executables in `build/`.
+- Keep each implementation file focused on one responsibility. Aim for roughly 60–180 lines where appropriate and keep small interfaces concise. Place `*_test.cpp` beside its C++ module in its `src/<area>/` folder (`core`, `format`, `text`, `cli`, `bench`, `ze`, `serve`, `model`, `runner`, `layers`, `speculation`, `reference`, `dflash2`). Keep kernel sources in `shaders/<group>/` and assembled kernels and executables in `build/`.
 - Per-token model work (embedding, sampling and argmax, draft preparation and acceptance) runs on the GPU. CPU implementations are only for references and tests; ask before adding any other.
 - Keep the CPU reference independent of the GPU implementation. Share the production C++ modules, dispatch recording, queue submission, and mapped readback between the test and benchmark executables.
 - Document these two contracts in brief comments at the points of use. Omit comments that restate individual statements.

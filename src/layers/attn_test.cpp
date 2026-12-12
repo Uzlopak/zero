@@ -1,7 +1,7 @@
 // The Level Zero attention layer against the CPU reference operations, token by
 // token past several 64-key chunks, then at a position near the end of a long cache.
 #include "format/q8_codec.hpp"
-#include "base/ops.hpp"
+#include "reference/base/ops.hpp"
 #include "format/qwen4_decode.hpp"
 #include "layers/attn.hpp"
 #include "layers/dense.hpp"

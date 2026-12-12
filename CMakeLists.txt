@@ -79,11 +79,11 @@ target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUIL
 enable_testing()
 
 # Qwen3.5 CPU reference: independent of zero_core.
-add_library(qwen35_reference STATIC src/base/ops.cpp src/base/config.cpp src/base/reference.cpp src/format/q8_codec.cpp src/format/gguf.cpp src/format/gguf_read.cpp src/format/gguf_pages.cpp src/core/startup_trace.cpp)
+add_library(qwen35_reference STATIC src/reference/base/ops.cpp src/format/q8_codec.cpp src/format/gguf.cpp src/format/gguf_read.cpp src/format/gguf_pages.cpp src/core/startup_trace.cpp)
 target_include_directories(qwen35_reference PUBLIC src)
 target_link_libraries(qwen35_reference PUBLIC Threads::Threads)
 add_dependencies(qwen35_reference no_exceptions_policy)
-add_executable(qwen35_reference_test src/base/reference_test.cpp)
+add_executable(qwen35_reference_test src/reference/base/ops_test.cpp)
 target_link_libraries(qwen35_reference_test PRIVATE qwen35_reference)
 add_test(NAME qwen35_reference COMMAND qwen35_reference_test)
 add_executable(qwen35_screen_test src/format/screen_codec_test.cpp)
@@ -93,9 +93,6 @@ add_executable(zero src/main.cpp)
 add_executable(qwen35_tokenizer_test src/text/tokenizer_pretokenize_test.cpp)
 target_link_libraries(qwen35_tokenizer_test PRIVATE zero_core)
 add_test(NAME qwen35_tokenizer COMMAND qwen35_tokenizer_test)
-add_executable(qwen35_config_test src/base/config_test.cpp)
-target_link_libraries(qwen35_config_test PRIVATE qwen35_reference)
-add_test(NAME qwen35_config COMMAND qwen35_config_test)
 
 # OpenAI-compatible server. The core and HTTP layer are testable without a device.
 include(cmake/Civetweb.cmake)

@@ -1,7 +1,7 @@
 // The Level Zero delta-net layer against the CPU reference operations, over
 // several tokens so that the convolution history and the state are carried.
 #include "format/q8_codec.hpp"
-#include "base/ops.hpp"
+#include "reference/base/ops.hpp"
 #include "format/qwen4_decode.hpp"
 #include "layers/dense.hpp"
 #include "layers/gdn.hpp"
