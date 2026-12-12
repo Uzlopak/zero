@@ -7,6 +7,10 @@
 | [qwen4-plan.md](qwen4-plan.md) | Qwen4-35B-A3B on Level Zero: plan and status |
 | [rfc-dflash2-qwen4.md](rfc-dflash2-qwen4.md) | DFlash 2 block drafter for Qwen4 |
 | [jinja.md](jinja.md) | Hugging Face chat templates and the Rust MiniJinja engine |
+| [task.md](task.md) | Milestone details, used only when a milestone is declared active |
+| [others.md](others.md) | Ideas from other engines for Qwen4, ranked |
+| [dflash2-others.md](dflash2-others.md) | DFlash 2: approaches still open |
+| [web-ui.md](web-ui.md) | Web UI: assessment of other engines and a prioritized plan |
 
 Every model runs on Level Zero with hand-kept Xe assembly kernels from `shaders/` (`common`, `qwen4`, `dflash2`, `ngram`); see
 [AGENTS.md](../AGENTS.md) for the kernel workflow and the engine's invariants.

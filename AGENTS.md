@@ -1,6 +1,6 @@
 # Repository instructions
 
-Use [task.md](task.md) for milestone details only when the user has declared a milestone active. Current user instructions take precedence over stale milestone notes.
+Use [task.md](docs/task.md) for milestone details only when the user has declared a milestone active. Current user instructions take precedence over stale milestone notes.
 
 ## Code and invariants
 
@@ -40,7 +40,7 @@ cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ```
 
-Keep routine tests free of benchmark timing loops, warmups, and L2 eviction. Use [the milestone's benchmark commands](task.md#test-and-benchmark-commands) for performance acceptance. Collect profiler traces in separate runs. Use the same harness, fixtures, and timing settings for baseline and candidate comparisons.
+Keep routine tests free of benchmark timing loops, warmups, and L2 eviction. Use [the milestone's benchmark commands](docs/task.md#test-and-benchmark-commands) for performance acceptance. Collect profiler traces in separate runs. Use the same harness, fixtures, and timing settings for baseline and candidate comparisons.
 
 ## Parallel implementation
 
@@ -50,4 +50,4 @@ Agree on shared interfaces and the host–shader ABI before assigning work. Give
 
 When beginning an implementation that calls for Git checkpoints, initialize Git if the workspace has no repository. Create or extend `.gitignore` with `build/`, `*.spv`, `*.gguf`, and `*.bin`.
 
-The orchestrator creates the milestone commits specified in [task.md](task.md). Stage new milestone files by explicit path and use `git commit --only` with the milestone paths to preserve unrelated staged changes. Use the checkpoint that passed the required correctness and performance checks as the tuning baseline.
+The orchestrator creates the milestone commits specified in [task.md](docs/task.md). Stage new milestone files by explicit path and use `git commit --only` with the milestone paths to preserve unrelated staged changes. Use the checkpoint that passed the required correctness and performance checks as the tuning baseline.
