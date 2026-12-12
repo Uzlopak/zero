@@ -1,7 +1,7 @@
 // attn_g8_nvfp4 and attn_qsa_nvfp4 over an NVFP4 cache written by the CPU store (kv_nvfp4.hpp): 150
 // positions whose 16-value groups have magnitudes from 2^-12 to 2^1 (scales from the 2^-9 clamp up), two tokens
 // at positions 148 and 149, eight runs (three hold chunks, five are empty). Each token's partials, merged as
-// attn_merge does, equal the CPU attention (qwen35_attend) over the loaded rows; attn_qsa_nvfp4 over the list
+// attn_merge does, equal the CPU attention (ref_attend) over the loaded rows; attn_qsa_nvfp4 over the list
 // 0..position equals attn_g8_nvfp4 bit for bit, and over a sparse list the CPU attention over those rows.
 #include "reference/base/ops.hpp"
 #include "reference/kv_nvfp4.hpp"
@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
     const uint32_t p=positions-tokens+t;
     const std::span<const float> token_query(query.data()+size_t(t)*heads*d,size_t(heads)*d);
     std::vector<float> out(size_t(heads)*d);
-    test_ok(qwen35_attend(token_query,std::span<const float>(keys).first((p+1)*width),
+    test_ok(ref_attend(token_query,std::span<const float>(keys).first((p+1)*width),
         std::span<const float>(values).first((p+1)*width),heads,kv,d,out));
     close("dense attention at position "+std::to_string(p),merged(plain.data<float>()+t*partial),out,2e-4);
     std::vector<float> chosen_keys, chosen_values;
@@ -124,7 +124,7 @@ int main(int argc, char** argv) {
       chosen_keys.insert(chosen_keys.end(),keys.begin()+ptrdiff_t(c*width),keys.begin()+ptrdiff_t((c+1)*width));
       chosen_values.insert(chosen_values.end(),values.begin()+ptrdiff_t(c*width),values.begin()+ptrdiff_t((c+1)*width));
     }
-    test_ok(qwen35_attend(token_query,chosen_keys,chosen_values,heads,kv,d,out));
+    test_ok(ref_attend(token_query,chosen_keys,chosen_values,heads,kv,d,out));
     close("sparse attention at position "+std::to_string(p),merged(over_some.data<float>()+t*partial),out,2e-4);
   }
 }

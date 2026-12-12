@@ -120,19 +120,19 @@ int main(int argc, char** argv) {
     for (uint32_t h=0;h<s.heads;++h) {
       const auto head=std::span(normed).subspan(h*d,d);
       std::copy_n(queries.begin()+ptrdiff_t(2*h*d),d,head.begin());
-      test_ok(qwen35_rms_norm(head,q_norm,epsilon));
-      test_ok(qwen35_rope(head,position,s.rope_dims,base));
+      test_ok(ref_rms_norm(head,q_norm,epsilon));
+      test_ok(ref_rope(head,position,s.rope_dims,base));
     }
     for (uint32_t h=0;h<s.kv_heads;++h) {
       const auto head=std::span(new_keys).subspan(h*d,d);
-      test_ok(qwen35_rms_norm(head,k_norm,epsilon));
-      test_ok(qwen35_rope(head,position,s.rope_dims,base));
+      test_ok(ref_rms_norm(head,k_norm,epsilon));
+      test_ok(ref_rope(head,position,s.rope_dims,base));
     }
     key_cache.insert(key_cache.end(),new_keys.begin(),new_keys.end());
     value_cache.insert(value_cache.end(),new_values.begin(),new_values.end());
     if (!check) return;
     std::vector<float> attended(normed.size());
-    test_ok(qwen35_attend(normed,key_cache,value_cache,s.heads,s.kv_heads,d,attended));
+    test_ok(ref_attend(normed,key_cache,value_cache,s.heads,s.kv_heads,d,attended));
     for (size_t i=0;i<attended.size();++i) attended[i]/=1.f+std::exp(-queries[2*(i/d)*d+d+i%d]);
     const auto y=mul(type,wo,attended,s.hidden);
     const std::string at=" at position "+std::to_string(position)+(q5k?" (Q5_K)":"");

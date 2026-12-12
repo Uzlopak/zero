@@ -47,7 +47,7 @@ kernel void qsa_keys_nvfp4(global float* q, global const float* k, global float*
   const uint rows = (position + 1) % POOL == 0 ? HEADS + 1 : HEADS;
   // No rows (the token neither selects nor completes a block): return before the frequency's pow.
   if (from >= rows) return;
-  // This dimension's rotation frequency (its pair's), as qwen35_rope: base^(-2 pair / rope). Only i < rope uses
+  // This dimension's rotation frequency (its pair's), as ref_rope: base^(-2 pair / rope). Only i < rope uses
   // it, so the pair is i or i - half_dims, without a division.
   const float frequency =
       i < rope ? pow(base, -2.0f * (float)(i < half_dims ? i : i - half_dims) / (float)rope) : 0.0f;

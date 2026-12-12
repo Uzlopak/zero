@@ -16,7 +16,7 @@ float dot(std::span<const float> a, std::span<const float> b) {
 }
 }
 
-Status qwen35_rms_norm(std::span<float> x, std::span<const float> weight, float epsilon) {
+Status ref_rms_norm(std::span<float> x, std::span<const float> weight, float epsilon) {
   if (x.empty() || x.size()!=weight.size()) return failure("RMS norm shape mismatch");
   double square=0;
   for (float v:x) square+=double(v)*v;
@@ -25,14 +25,14 @@ Status qwen35_rms_norm(std::span<float> x, std::span<const float> weight, float 
   return {};
 }
 
-void qwen35_l2_norm(std::span<float> x, float epsilon) {
+void ref_l2_norm(std::span<float> x, float epsilon) {
   double square=epsilon;
   for (float v:x) square+=double(v)*v;
   const float scale=1.f/std::sqrt(float(square));
   for (float& v:x) v*=scale;
 }
 
-Status qwen35_conv_step(std::span<float> history, std::span<const float> weight,
+Status ref_conv_step(std::span<float> history, std::span<const float> weight,
     std::span<const float> input, std::span<float> output) {
   const size_t channels=input.size();
   if (!channels || output.size()!=channels || weight.size()%channels)
@@ -50,7 +50,7 @@ Status qwen35_conv_step(std::span<float> history, std::span<const float> weight,
   return {};
 }
 
-Status qwen35_delta_step(std::span<float> state, std::span<const float> q, std::span<const float> k,
+Status ref_delta_step(std::span<float> state, std::span<const float> q, std::span<const float> k,
     std::span<const float> v, float log_decay, float beta, std::span<float> output) {
   const size_t width=output.size();
   if (!width || q.size()!=width || k.size()!=width || v.size()!=width || state.size()!=width*width)
@@ -66,7 +66,7 @@ Status qwen35_delta_step(std::span<float> state, std::span<const float> q, std::
   return {};
 }
 
-Status qwen35_rope(std::span<float> head, uint32_t position, uint32_t dims, float base) {
+Status ref_rope(std::span<float> head, uint32_t position, uint32_t dims, float base) {
   if (!dims || dims%2 || dims>head.size() || !(base>0)) return failure("rotary shape mismatch");
   // Text positions are equal on the M-RoPE time, height and width axes.
   for (uint32_t i=0;i<dims/2;++i) {
@@ -78,7 +78,7 @@ Status qwen35_rope(std::span<float> head, uint32_t position, uint32_t dims, floa
   return {};
 }
 
-Status qwen35_attend(std::span<const float> q, std::span<const float> keys, std::span<const float> values,
+Status ref_attend(std::span<const float> q, std::span<const float> keys, std::span<const float> values,
     uint32_t heads, uint32_t kv_heads, uint32_t width, std::span<float> output) {
   const size_t stride=size_t(kv_heads)*width;
   if (!heads || !kv_heads || heads%kv_heads || !width || q.size()!=size_t(heads)*width ||
@@ -104,7 +104,7 @@ Status qwen35_attend(std::span<const float> q, std::span<const float> keys, std:
   return {};
 }
 
-Status qwen35_q8_matvec(std::span<const uint8_t> raw, std::span<const float> x, std::span<float> output) {
+Status ref_q8_matvec(std::span<const uint8_t> raw, std::span<const float> x, std::span<float> output) {
   ZERO_ASSIGN(row,q8_row_bytes(uint32_t(x.size())));
   if (x.empty() || output.empty() || raw.size()/row!=output.size() || raw.size()%row)
     return failure("Q8 matrix shape mismatch");

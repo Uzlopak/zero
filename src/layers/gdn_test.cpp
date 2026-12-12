@@ -99,17 +99,17 @@ int main(int argc, char** argv) {
     const auto all=mul(GgufType::Q5_K,qkv,x,channels+inner);
     const auto rates=mul(GgufType::Q8_0,beta_alpha,x,2*s.value_heads);
     std::vector<float> m(channels), heads(inner);
-    test_ok(qwen35_conv_step(past,conv,std::span(all).first(channels),m));
+    test_ok(ref_conv_step(past,conv,std::span(all).first(channels),m));
     const std::span<float> mv(m);
-    for (size_t at=0;at<2*keys;at+=width) qwen35_l2_norm(mv.subspan(at,width),epsilon);
+    for (size_t at=0;at<2*keys;at+=width) ref_l2_norm(mv.subspan(at,width),epsilon);
     for (uint32_t h=0;h<s.value_heads;++h) {
       const size_t key=size_t(h%s.key_heads)*width;
       const float biased=rates[s.value_heads+h]+dt[h];
       const float softplus=biased>20.f?biased:std::log1p(std::exp(biased));
       const auto head=std::span(heads).subspan(h*width,width);
-      test_ok(qwen35_delta_step(std::span(state).subspan(size_t(h)*width*width,width*width),mv.subspan(key,width),
+      test_ok(ref_delta_step(std::span(state).subspan(size_t(h)*width*width,width*width),mv.subspan(key,width),
           mv.subspan(keys+key,width),mv.subspan(2*keys+h*width,width),softplus*a[h],1.f/(1.f+std::exp(-rates[h])),head));
-      test_ok(qwen35_rms_norm(head,norm,epsilon));
+      test_ok(ref_rms_norm(head,norm,epsilon));
       for (size_t i=0;i<width;++i) head[i]/=1.f+std::exp(-all[channels+h*width+i]);
     }
     const auto y=mul(GgufType::Q8_0,out,heads,s.hidden);

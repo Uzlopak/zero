@@ -19,18 +19,18 @@ Result<std::vector<float>> Qwen4Reference::delta_net(const std::string& prefix, 
   ZERO_ASSIGN(a,values(prefix+"ssm_a",c_.value_heads));
   ZERO_ASSIGN(weight,values(prefix+"ssm_norm.weight",width));
   Vector mixed(channels), out(c_.inner);
-  ZERO_CHECK(qwen35_conv_step(layer.history,kernel,qkv,mixed));
+  ZERO_CHECK(ref_conv_step(layer.history,kernel,qkv,mixed));
   const std::span<float> m(mixed);
-  for (size_t at=0;at<2*keys;at+=width) qwen35_l2_norm(m.subspan(at,width),c_.epsilon);
+  for (size_t at=0;at<2*keys;at+=width) ref_l2_norm(m.subspan(at,width),c_.epsilon);
   for (uint32_t h=0;h<c_.value_heads;++h) {
     const size_t key=size_t(h%c_.key_heads)*width;
     const float biased=beta_alpha[c_.value_heads+h]+dt[h];
     const float softplus=biased>20.f?biased:std::log1p(std::exp(biased));
     const auto head=std::span(out).subspan(h*width,width);
-    ZERO_CHECK(qwen35_delta_step(std::span(layer.state).subspan(h*width*width,width*width),
+    ZERO_CHECK(ref_delta_step(std::span(layer.state).subspan(h*width*width,width*width),
         m.subspan(key,width),m.subspan(keys+key,width),m.subspan(2*keys+h*width,width),
         softplus*a[h],1.f/(1.f+std::exp(-beta_alpha[h])),head));
-    ZERO_CHECK(qwen35_rms_norm(head,weight,c_.epsilon));
+    ZERO_CHECK(ref_rms_norm(head,weight,c_.epsilon));
     for (size_t i=0;i<width;++i) head[i]/=1.f+std::exp(-z[h*width+i]);  // sigmoid, not SiLU
   }
   return mul(prefix+"ssm_out.weight",out,c_.hidden);
@@ -48,13 +48,13 @@ Result<std::vector<float>> Qwen4Reference::attention(const std::string& prefix, 
   for (uint32_t h=0;h<c_.heads;++h) {
     const auto head=std::span(q).subspan(h*d,d);
     std::copy_n(qg.begin()+ptrdiff_t(2*h*d),d,head.begin());
-    ZERO_CHECK(qwen35_rms_norm(head,q_weight,c_.epsilon));
-    ZERO_CHECK(qwen35_rope(head,position,c_.rope_dims,c_.rope_base));
+    ZERO_CHECK(ref_rms_norm(head,q_weight,c_.epsilon));
+    ZERO_CHECK(ref_rope(head,position,c_.rope_dims,c_.rope_base));
   }
   for (uint32_t h=0;h<c_.kv_heads;++h) {
     const auto head=std::span(k).subspan(h*d,d);
-    ZERO_CHECK(qwen35_rms_norm(head,k_weight,c_.epsilon));
-    ZERO_CHECK(qwen35_rope(head,position,c_.rope_dims,c_.rope_base));
+    ZERO_CHECK(ref_rms_norm(head,k_weight,c_.epsilon));
+    ZERO_CHECK(ref_rope(head,position,c_.rope_dims,c_.rope_base));
   }
   if (nvfp4_)
     for (size_t at=0;at<k.size();at+=d) {
@@ -66,7 +66,7 @@ Result<std::vector<float>> Qwen4Reference::attention(const std::string& prefix, 
   ZERO_ASSIGN(cells,select(prefix,x,layer,position));
   Vector out(q.size());
   if (cells.size()==size_t(position)+1) {
-    ZERO_CHECK(qwen35_attend(q,layer.keys,layer.values,c_.heads,c_.kv_heads,c_.head_dim,out));
+    ZERO_CHECK(ref_attend(q,layer.keys,layer.values,c_.heads,c_.kv_heads,c_.head_dim,out));
   } else {
     // The selected cells' keys and values, in position order.
     const size_t row=size_t(c_.kv_heads)*d;
@@ -75,7 +75,7 @@ Result<std::vector<float>> Qwen4Reference::attention(const std::string& prefix, 
       keys.insert(keys.end(),layer.keys.begin()+ptrdiff_t(cell*row),layer.keys.begin()+ptrdiff_t((cell+1)*row));
       values.insert(values.end(),layer.values.begin()+ptrdiff_t(cell*row),layer.values.begin()+ptrdiff_t((cell+1)*row));
     }
-    ZERO_CHECK(qwen35_attend(q,keys,values,c_.heads,c_.kv_heads,c_.head_dim,out));
+    ZERO_CHECK(ref_attend(q,keys,values,c_.heads,c_.kv_heads,c_.head_dim,out));
   }
   for (size_t i=0;i<out.size();++i) out[i]/=1.f+std::exp(-qg[2*(i/d)*d+d+i%d]);
   return mul(prefix+"attn_output.weight",out,c_.hidden);

@@ -13,7 +13,7 @@ Status qwen4_stream_norm(std::span<float> x, std::span<const float> weight, uint
   if (!streams || x.size()%streams || x.size()!=weight.size()) return failure("Qwen4: stream norm shape mismatch");
   const size_t width=x.size()/streams;
   for (uint32_t s=0;s<streams;++s)
-    ZERO_CHECK(qwen35_rms_norm(x.subspan(s*width,width),weight.subspan(s*width,width),epsilon));
+    ZERO_CHECK(ref_rms_norm(x.subspan(s*width,width),weight.subspan(s*width,width),epsilon));
   return {};
 }
 Status qwen4_hc_mix(std::span<const float> normed, std::span<const float> gate, std::span<float> mixed) {

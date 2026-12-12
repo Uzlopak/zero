@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
         gathered_keys.insert(gathered_keys.end(),cache_keys.begin()+c*kv*d,cache_keys.begin()+(c+1)*kv*d);
         gathered_values.insert(gathered_values.end(),cache_values.begin()+c*kv*d,cache_values.begin()+(c+1)*kv*d);
       }
-      test_ok(qwen35_attend(std::span<const float>(attention).subspan(size_t(t)*heads*d,heads*d),gathered_keys,
+      test_ok(ref_attend(std::span<const float>(attention).subspan(size_t(t)*heads*d,heads*d),gathered_keys,
           gathered_values,heads,kv,d,out));
       close("attention"+at,merged(partials.data<float>()+size_t(t)*partial),out,2e-4);
     }

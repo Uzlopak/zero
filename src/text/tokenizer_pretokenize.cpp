@@ -168,9 +168,9 @@ size_t inkling_end(std::string_view text, size_t pos, Rune first) {
   return pos;
 }
 
-// Qwen3.5: ASCII case-insensitive contractions; one optional non-letter,
+// Qwen4: ASCII case-insensitive contractions; one optional non-letter,
 // non-number, non-newline prefix before a letter/mark run; single digits.
-size_t qwen35_end(std::string_view text, size_t pos, Rune first) {
+size_t qwen4_end(std::string_view text, size_t pos, Rune first) {
   if (!text.substr(pos).starts_with("'\xc5\xbf"))
     if (const auto end = contraction_end(text, pos, true); end != pos) return end;
   const auto word = [](Category c) { return letter(c) || c == Category::mark; };
@@ -202,14 +202,14 @@ size_t qwen35_end(std::string_view text, size_t pos, Rune first) {
 
 Result<std::vector<std::string_view>> tokenizer_pretokenize(std::string_view text, std::string_view pre) {
   const bool inkling = pre == "inkling2";
-  const bool qwen35 = pre == "qwen35" || pre == "qwen4";  // they differ only in ignore_merges
-  if (!inkling && !qwen35 && !pre.empty() && pre != "gpt2" && pre != "gpt-2" && pre != "default")
+  const bool qwen4 = pre == "qwen4";
+  if (!inkling && !qwen4 && !pre.empty() && pre != "gpt2" && pre != "gpt-2" && pre != "default")
     return failure("unsupported BPE pre-tokenizer: " + std::string(pre),ErrorCode::unsupported);
   std::vector<std::string_view> pieces;
   for (size_t pos = 0; pos < text.size();) {
     const Rune first = read(text, pos);
     const auto end = inkling ? inkling_end(text, pos, first)
-        : qwen35 ? qwen35_end(text, pos, first) : gpt2_end(text, pos, first);
+        : qwen4 ? qwen4_end(text, pos, first) : gpt2_end(text, pos, first);
     pieces.push_back(text.substr(pos, end - pos));
     pos = end;
   }

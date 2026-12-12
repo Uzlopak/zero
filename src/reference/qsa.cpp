@@ -12,8 +12,8 @@ namespace {
 Status norm_rotate(std::span<float> x, std::span<const float> norm, uint32_t position, const Qwen4QsaShape& s) {
   for (size_t at=0;at<x.size();at+=s.width) {
     const auto head=x.subspan(at,s.width);
-    ZERO_CHECK(qwen35_rms_norm(head,norm,s.epsilon));
-    ZERO_CHECK(qwen35_rope(head,position,s.rope_dims,s.rope_base));
+    ZERO_CHECK(ref_rms_norm(head,norm,s.epsilon));
+    ZERO_CHECK(ref_rope(head,position,s.rope_dims,s.rope_base));
   }
   return {};
 }
