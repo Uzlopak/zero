@@ -1,5 +1,5 @@
 // qsa_keys_nvfp4: QSA indexer keys and queries for a run of tokens, in the NVFP4 cache mode (source of truth;
-// bootstrapped from ../qsa_keys_nvfp4.cl; see src/qwen4/reference/qsa.hpp and qsa_keys, whose structure this keeps). Grid x =
+// bootstrapped from ../qsa_keys_nvfp4.cl; see src/reference/qsa.hpp and qsa_keys, whose structure this keeps). Grid x =
 // token t of the run; 128 work-items = 16 subgroups, work-item i owning dimension i of the 128-wide heads. The raw key
 // goes to keys[position] (FP32); rows: the four query heads (only when the token selects), then the pooled key of the
 // block it completes; each row is RMS-normed (q_norm or k_norm) and its first `rope` dimensions rotated with the

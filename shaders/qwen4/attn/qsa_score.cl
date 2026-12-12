@@ -1,4 +1,4 @@
-// QSA block scores for each token of a run (src/qwen4/reference/qsa.hpp): score[b] = sum over the 4 heads of
+// QSA block scores for each token of a run (src/reference/qsa.hpp): score[b] = sum over the 4 heads of
 // max(q_h . pooled_b, 0) for the token's visible blocks b < (position + 1) / 4, written only when the token
 // selects (it sees more than `blocks` blocks). Grid z = token: steps holds the run's per-token entries
 // {position, ...}, 16 bytes each; q[token] its four normed, rotated query heads (qsa_keys); scores[token] a row of

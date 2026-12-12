@@ -1,5 +1,5 @@
 // Qwen4's draft-length rule on the GPU, granit's (basalt include/basalt/core/draft_cum.hpp). The host side and the
-// state layout are in src/qwen4/speculation/draft_rule.hpp, the recording in src/qwen4/speculation/draft_gate.cpp. Runs after each draft of
+// state layout are in src/speculation/draft_rule.hpp, the recording in src/speculation/draft_gate.cpp. Runs after each draft of
 // an MTP chain.
 // mode 0 partial: one workgroup of 128 per tile of 1024 rows sums exp(v - peak) over the tile. v is a row's exact
 //   logit where finite and its screen score where the logit is -inf (not rescored); peak is the draft's exact logit

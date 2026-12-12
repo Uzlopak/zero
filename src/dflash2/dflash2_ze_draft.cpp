@@ -1,5 +1,5 @@
 #include "dflash2/dflash2_ze_draft.hpp"
-#include "qwen4/layers/dense.hpp"
+#include "layers/dense.hpp"
 
 #include <algorithm>
 #include <cstring>

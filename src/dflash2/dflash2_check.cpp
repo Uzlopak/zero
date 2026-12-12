@@ -3,7 +3,7 @@
 // proposes a block from each generated token and the proposals are compared with the target's own tokens.
 // A wrong tap definition shows as near-zero acceptance. Slow: it runs the 35B trunk on the CPU.
 #include "dflash2/dflash2_reference.hpp"
-#include "qwen4/reference/reference.hpp"
+#include "reference/reference.hpp"
 
 #include <algorithm>
 #include <charconv>

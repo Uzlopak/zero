@@ -1,27 +1,27 @@
 #pragma once
+// CPU arithmetic new in Qwen4. Hyper-connection tensors are [streams][width].
 #include "core/status.hpp"
 #include <cstdint>
 #include <span>
+#include <vector>
 
-// Independent FP32 CPU arithmetic of the Qwen3.5 hybrid layers.
 namespace zero {
-// x *= weight / sqrt(mean(x^2) + epsilon)
-[[nodiscard]] Status qwen35_rms_norm(std::span<float> x, std::span<const float> weight, float epsilon);
-// x /= sqrt(sum(x^2) + epsilon)
-void qwen35_l2_norm(std::span<float> x, float epsilon);
-// Depthwise causal convolution then SiLU. history is [channel][taps-1], oldest
-// first; weight is [channel][taps] with the newest tap last.
-[[nodiscard]] Status qwen35_conv_step(std::span<float> history, std::span<const float> weight,
-    std::span<const float> input, std::span<float> output);
-// One gated delta-rule token for one value head. state is [value][key];
-// log_decay is softplus(alpha+dt)*a. output is scaled by 1/sqrt(width).
-[[nodiscard]] Status qwen35_delta_step(std::span<float> state, std::span<const float> q,
-    std::span<const float> k, std::span<const float> v, float log_decay, float beta, std::span<float> output);
-// Rotates pairs (i, i+dims/2) of one head; dimensions past dims are unchanged.
-[[nodiscard]] Status qwen35_rope(std::span<float> head, uint32_t position, uint32_t dims, float base);
-// q is [heads][width]; keys and values are [positions][kv_heads][width].
-[[nodiscard]] Status qwen35_attend(std::span<const float> q, std::span<const float> keys,
-    std::span<const float> values, uint32_t heads, uint32_t kv_heads, uint32_t width, std::span<float> output);
-// raw is output.size() Q8_0 rows of x.size() values.
-[[nodiscard]] Status qwen35_q8_matvec(std::span<const uint8_t> raw, std::span<const float> x, std::span<float> output);
+// RMS norm of each stream by itself, with its own weights.
+[[nodiscard]] Status qwen4_stream_norm(std::span<float> x, std::span<const float> weight, uint32_t streams,
+                                       float epsilon);
+// mixed = mean over streams of normed * sigmoid(gate).
+[[nodiscard]] Status qwen4_hc_mix(std::span<const float> normed, std::span<const float> gate, std::span<float> mixed);
+// residual[s] += block * 2 sigmoid(inject[s]).
+[[nodiscard]] Status qwen4_hc_combine(std::span<float> residual, std::span<const float> block,
+                                      std::span<const float> inject);
+struct Qwen4Route { uint32_t expert; float weight; };
+// The `used` most probable experts, their softmax probabilities renormalized.
+[[nodiscard]] Result<std::vector<Qwen4Route>> qwen4_route(std::span<const float> logits, uint32_t used);
+// gated[s] = value * sigmoid(r(key[s].query[s]/sqrt(width))), r the signed square root.
+[[nodiscard]] Status qwen4_ple_gate(std::span<const float> key, std::span<const float> query,
+                                    std::span<const float> value, std::span<float> gated);
+// One token of the depthwise causal convolution then SiLU. `history` holds the
+// previous (taps-1)*dilation inputs, oldest first; weight is [channel][taps].
+[[nodiscard]] Status qwen4_dilated_conv(std::span<float> history, std::span<const float> weight,
+    std::span<const float> input, uint32_t dilation, std::span<float> output);
 }

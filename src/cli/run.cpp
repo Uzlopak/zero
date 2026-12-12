@@ -4,7 +4,7 @@
 #include "core/loading_progress.hpp"
 #include "cli/options.hpp"
 #include "ze/ze_kernels.hpp"
-#include "qwen4/ze/ze.hpp"
+#include "runner/ze.hpp"
 
 namespace zero {
 namespace {

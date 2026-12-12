@@ -4,7 +4,7 @@
 // go through `ingest` into per-layer K/V rings; `forward` runs one block of 8 rows against them. Every dispatch is an
 // Xe kernel; the CPU reference in dflash2_reference.hpp is the oracle.
 #include "dflash2/dflash2_model.hpp"
-#include "qwen4/ze/kernel.hpp"
+#include "runner/kernel.hpp"
 #include "ze/ze_batch.hpp"
 
 #include <deque>

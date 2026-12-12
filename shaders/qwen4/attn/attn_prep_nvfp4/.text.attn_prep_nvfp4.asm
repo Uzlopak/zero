@@ -1,5 +1,5 @@
 // attn_prep_nvfp4: attn_prep for Qwen4 with the NVFP4 KV cache (source of truth; bootstrapped from
-// ../attn_prep_nvfp4.cl; see src/qwen4/reference/kv_nvfp4.hpp). Queries, normed and rotated keys are computed as attn_prep does,
+// ../attn_prep_nvfp4.cl; see src/reference/kv_nvfp4.hpp). Queries, normed and rotated keys are computed as attn_prep does,
 // with the arithmetic Vulkan lowers to (sum16 order for the lane sum, native rsqrt / recip / exp2 / log2 / sin / cos);
 // keys and values are then rounded to BF16 and stored as vLLM's `_store_qat_row` rows: [position][kv head][144 bytes],
 // 128 bytes of E2M1 codes (byte b holds value 2b in its low nibble, 2b + 1 in its high one) then 16 E4M3 scales, one

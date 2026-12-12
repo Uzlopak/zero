@@ -1,8 +1,8 @@
 // dflash2_attn_ze against a plain softmax-attention oracle written from the definition: 16 query heads over 2 KV heads
 // of 128 dims, a block of 8 rows at positions pos .. pos+7, context positions in a ring, a sliding window, and the
 // block's own keys causal or not.
-#include "qwen4/ze/kernel.hpp"
-#include "qwen4/ze/test_support.hpp"
+#include "runner/kernel.hpp"
+#include "runner/test_support.hpp"
 #include "ze/ze_batch.hpp"
 
 using namespace zero;

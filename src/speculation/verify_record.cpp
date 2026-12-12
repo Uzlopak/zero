@@ -1,0 +1,248 @@
+// One layer, and the head, of the verify trunk: the one-token graph's dispatches with each module's m-token
+// kernel where one exists (bit-identical per token) and the one-token kernel once per token where none does.
+// The recurrences run deferred and keep, per layer, what their commit needs.
+#include "speculation/verify.hpp"
+#include "layers/attn.hpp"
+#include "cli/model_sampler.hpp"
+
+namespace zero {
+Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
+  const auto p="blk."+std::to_string(i)+".";
+  const uint32_t m=width, hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
+  const auto u=[](uint32_t v) { return ZeArg::u32(v); };
+  const auto f=[](float v) { return ZeArg::f32(v); };
+  const auto buffer=[&](const char* name)->const ZeBuffer& { return *buffers_.at(name); };
+  // `values` floats per token into a buffer of the run.
+  const auto row=[&](const char* name, uint32_t t, size_t values) { return ZeArg(buffer(name),t*values*4); };
+  const auto add=[&](const char* kernel, std::array<uint32_t,3> grid, std::initializer_list<ZeArg> args,
+                     bool wait=true) {
+    return batch.add(kernel,kernels_.at(kernel).kernel,grid,{128,1,1},args,wait);
+  };
+  const ZeArg run(step_,0);
+  // y[m][n] = W x[m][k] for Q8_0 (dense_proj_q8_m), sixteen rows per group.
+  const auto q8=[&](const char* name, const ZeArg& x, const ZeArg& words, const ZeArg& scales, const ZeArg& y,
+                    uint32_t k, uint32_t n, bool wait=true) {
+    return batch.add(name,kernels_.at("dense_proj_q8_m").kernel,{m>4?(n+7)/8:(n+15)/16,1,1},{128,1,1},
+        {x,words,scales,y,u(k),u(n),u(m)},wait);
+  };
+  const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out) {
+    return add("hc_norm",{streams*m,1,1},{in,weight,out,u(hidden),f(c_.epsilon),u(streams)});
+  };
+
+  if (i==c_.ple.layer) {
+    ZERO_ASSIGN(key,w_.plain(p+"ple_key.weight",GgufType::BF16,wide,hidden));
+    ZERO_ASSIGN(value,w_.plain(p+"ple_value.weight",GgufType::BF16,hidden,hidden));
+    ZERO_ASSIGN(nk,w_.plain(p+"ple_norm_key.weight",GgufType::F32,1,wide));
+    ZERO_ASSIGN(nq,w_.plain(p+"ple_norm_query.weight",GgufType::F32,1,wide));
+    ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
+    ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
+    ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
+    for (uint32_t t=0;t<m;++t) {
+      ZERO_CHECK(add("ple_decode",{hidden/128,1,1},{ZeArg(rows_,t*row_bytes_),row("embedding",t,hidden),u(hidden)}));
+    }
+    // The engram projections of every row at once: each weight row is read once, each token's sum as ple_bf16 takes it.
+    ZERO_CHECK(add("ple_bf16_m",{(wide+31)/32,1,1},{buffer("embedding"),*key,buffer("key"),u(hidden),u(wide),u(m)},false));
+    ZERO_CHECK(add("ple_bf16_m",{(hidden+31)/32,1,1},{buffer("embedding"),*value,buffer("value"),u(hidden),u(hidden),u(m)}));
+    ZERO_CHECK(normed(buffer("key"),*nk,buffer("key_normed")));
+    ZERO_CHECK(normed(buffer("residual"),*nq,buffer("query")));
+    for (uint32_t t=0;t<m;++t)
+      ZERO_CHECK(add("ple_gate",{streams,1,1},{row("key_normed",t,wide),row("query",t,wide),row("value",t,hidden),
+          row("ple_gated",t,wide),u(hidden)},t+1==m));
+    ZERO_CHECK(normed(buffer("ple_gated"),*nc,buffer("ple_normed")));
+    // The history is read, not written; the commit appends the accepted tokens' normed inputs.
+    ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
+        buffer("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(m)}));
+    ZERO_CHECK(commit_->add("ple_accept",kernels_.at("ple_accept").kernel,{wide/128,1,1},{128,1,1},
+        {buffer("ple_normed"),*history,commit_step_,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)},false));
+  }
+
+  const uint32_t lows=rank+streams;
+  const auto connect=[&](const std::string& prefix, auto&& block)->Status {
+    ZERO_ASSIGN(norm,w_.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
+    ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
+    ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
+    if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
+    ZERO_CHECK(add("hc_down_q8_m",{(lows+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
+        buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
+    ZERO_CHECK(add("hc_up_q6k_m",{hidden/32,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
+        buffer("mixed"),u(hidden),u(lows),u(m)}));
+    if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
+    ZERO_CHECK(block());
+    return add("hc_combine",{hidden/128,m*streams,1},{buffer("residual"),buffer("block"),ZeArg(buffer("low"),size_t(rank)*4),
+        u(hidden),u(streams),u(lows)});
+  };
+
+  const auto delta_net=[&]()->Status {
+    const uint32_t state=c_.state_size, vh=c_.value_heads, kh=c_.key_heads, heads=2*kh+vh;
+    const uint32_t channels=heads*state, inner=c_.inner;
+    ZERO_ASSIGN(qkv,w_.packed(p+"attn_qkv_gate.weight",GgufType::Q5_K,channels+inner,hidden));
+    ZERO_ASSIGN(rates,w_.q8(p+"ssm_beta_alpha.weight",2*vh,hidden));
+    ZERO_ASSIGN(out,w_.q8(p+"ssm_out.weight",hidden,inner));
+    ZERO_ASSIGN(conv,w_.plain(p+"ssm_conv1d.weight",GgufType::F32,channels,c_.conv_taps));
+    ZERO_ASSIGN(dt,w_.plain(p+"ssm_dt.bias",GgufType::F32,1,vh));
+    ZERO_ASSIGN(a,w_.plain(p+"ssm_a",GgufType::F32,1,vh));
+    ZERO_ASSIGN(norm,w_.plain(p+"ssm_norm.weight",GgufType::F32,1,state));
+    ZERO_ASSIGN(history,w_.state(p+"history",size_t(channels)*(c_.conv_taps-1)*4));
+    ZERO_ASSIGN(memory,w_.state(p+"memory",size_t(vh)*state*state*4));
+    // What the commit reads stays per layer: the conv input and output, alpha and the deltas.
+    ZERO_ASSIGN(input,scratch(p+"qkv",size_t(m)*channels));
+    ZERO_ASSIGN(mixed,scratch(p+"conv",size_t(m)*channels));
+    ZERO_ASSIGN(alpha,scratch(p+"alpha",size_t(m)*vh));
+    ZERO_ASSIGN(deltas,scratch(p+"deltas",size_t(m)*vh*state));
+    // The beta and alpha halves apart, and the projection and its gate into separate buffers, as the kernels
+    // after them want.
+    ZERO_CHECK(q8("gdn_beta",buffer("mixed"),*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
+    ZERO_CHECK(q8("gdn_alpha",buffer("mixed"),ZeArg(*rates.words,size_t(vh)*hidden),
+        ZeArg(*rates.scales,size_t(vh)*hidden/16),*alpha,hidden,vh,false));
+    ZERO_CHECK(add("dense_q5k_m",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
+        u(channels+inner),u(channels),u(m)}));
+    // flags 2: the history and the memory are read, not written; gdn records the deltas.
+    ZERO_CHECK(add("conv",{heads,1,1},{*input,*conv,*mixed,*history,run,u(heads),u(2*kh),u(2)}));
+    ZERO_CHECK(add("gdn",{state/16,vh,1},{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,buffer("beta"),*deltas,run,
+        u(vh),u(kh),u(2)}));
+    ZERO_CHECK(add("gdn_out_sigmoid",{(vh+15)/16,m,1},{buffer("delta"),*norm,buffer("z"),buffer("gated"),run,u(vh)}));
+    ZERO_CHECK(commit_->add("conv_commit",kernels_.at("conv_commit").kernel,{(channels+127)/128,1,1},{128,1,1},
+        {*input,*history,commit_step_,u(channels)},false));
+    ZERO_CHECK(commit_->add("gdn_accept",kernels_.at("gdn_accept").kernel,{state/16,vh,1},{128,1,1},
+        {*mixed,*dt,*a,*memory,*alpha,*deltas,commit_step_,u(vh),u(kh)},false));
+    return q8("gdn_proj",buffer("gated"),*out.words,*out.scales,buffer("block"),inner,hidden);
+  };
+
+  const auto attention=[&]()->Status {
+    const uint32_t d=c_.head_dim, heads=c_.heads, kv=c_.kv_heads, segments=qwen4_attn_segments;
+    ZERO_ASSIGN(wq,w_.q8(p+"attn_q.weight",2*d*heads,hidden));
+    ZERO_ASSIGN(wk,w_.q8(p+"attn_k.weight",d*kv,hidden));
+    ZERO_ASSIGN(wv,w_.q8(p+"attn_v.weight",d*kv,hidden));
+    ZERO_ASSIGN(wo,w_.q8(p+"attn_output.weight",hidden,d*heads));
+    ZERO_ASSIGN(qn,w_.plain(p+"attn_q_norm.weight",GgufType::F32,1,d));
+    ZERO_ASSIGN(kn,w_.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
+    ZERO_ASSIGN(keys,w_.cache(p+"keys"));
+    ZERO_ASSIGN(values,w_.cache(p+"values"));
+    // The indexer as decode records it (Qwen4ZeAttn): its projections with ple_bf16_m (ple_bf16 per token), its keys, the
+    // sparse path behind sparse_gate_ and attn_g8 behind dense_gate_.
+    const uint32_t iw=qwen4_qsa_width, iq=qwen4_qsa_heads*iw, blocks=c_.indexer_top_k/c_.pool;
+    ZERO_ASSIGN(index_q,w_.plain(p+"indexer.q_proj.weight",GgufType::BF16,iq,hidden));
+    ZERO_ASSIGN(index_k,w_.plain(p+"indexer.k_proj.weight",GgufType::BF16,iw,hidden));
+    ZERO_ASSIGN(index_qn,w_.plain(p+"indexer.q_norm.weight",GgufType::F32,1,iw));
+    ZERO_ASSIGN(index_kn,w_.plain(p+"indexer.k_norm.weight",GgufType::F32,1,iw));
+    ZERO_ASSIGN(raw,w_.cache(p+"index_keys"));
+    ZERO_ASSIGN(pooled,w_.cache(p+"index_pooled"));
+    ZERO_CHECK(q8("attn_qg",buffer("mixed"),*wq.words,*wq.scales,buffer("qg"),hidden,2*d*heads,false));
+    ZERO_CHECK(q8("attn_k",buffer("mixed"),*wk.words,*wk.scales,buffer("k"),hidden,d*kv,false));
+    ZERO_CHECK(q8("attn_v",buffer("mixed"),*wv.words,*wv.scales,buffer("v"),hidden,d*kv,false));
+    ZERO_CHECK(add("ple_bf16_m",{iw/32,1,1},{buffer("mixed"),*index_k,buffer("index_k"),u(hidden),u(iw),u(m)},false));
+    batch.set_gate(&*sparse_gate_);
+    ZERO_CHECK(add("ple_bf16_m",{iq/32,1,1},{buffer("mixed"),*index_q,buffer("index_q"),u(hidden),u(iq),u(m)}));
+    batch.set_gate(nullptr);
+    ZERO_CHECK(add("attn_prep",{heads+kv,m,1},{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,*values,
+        run,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
+    ZERO_CHECK(add("qsa_keys",{m,1,1},{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,run,
+        u(c_.rope_dims),u(blocks)}));
+    // Each token attends to the cache up to its own position, or to the cells it selected; grid z is the token,
+    // whose step entry follows the run's.
+    const uint32_t cells=qwen4_qsa_row(blocks);
+    batch.set_gate(&*sparse_gate_);
+    ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,m},{buffer("index_q"),*pooled,buffer("scores"),
+        ZeArg(step_,16),u(blocks),u(stride_)}));
+    ZERO_CHECK(add("qsa_select",{m,1,1},{buffer("scores"),buffer("cells"),ZeArg(step_,16),u(blocks),u(stride_),
+        u(cells)}));
+    ZERO_CHECK(add("attn_qsa",{kv,segments,m},{buffer("q"),buffer("partials"),*keys,*values,buffer("cells"),u(cells),
+        u(kv)}));
+    batch.set_gate(&*dense_gate_);
+    ZERO_CHECK(add("attn_g8",{kv,segments,m},{buffer("q"),buffer("partials"),*keys,*values,ZeArg(step_,16),u(kv)}));
+    batch.set_gate(nullptr);
+    ZERO_CHECK(add("attn_merge",{heads,m,1},{buffer("partials"),buffer("qg"),buffer("attended"),run,u(heads),u(d),
+        u(segments)}));
+    return q8("attn_out",buffer("attended"),*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
+  };
+
+  const auto experts=[&]()->Status {
+    const uint32_t n=c_.experts, used=c_.experts_used, width_=c_.expert_width, shared=c_.shared_width;
+    const size_t rows=size_t(n)*width_;
+    ZERO_ASSIGN(router,w_.plain(p+"ffn_gate_inp.weight",GgufType::F32,n,hidden));
+    ZERO_ASSIGN(shared_row,w_.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,hidden));
+    ZERO_ASSIGN(gate,w_.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
+    ZERO_ASSIGN(up,w_.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
+    ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(n)*hidden,width_));
+    ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
+    ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
+    ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
+    if (used>16 || n>256 || width_%128 || hidden%128) return failure("Qwen4: unsupported mixture-of-experts shape");
+    // moe_router_m sums as moe_router_block does; the shared gate's value of each token 16 floats apart.
+    ZERO_CHECK(add("moe_router_m",{(n+15)/16,1,1},{buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(n),
+        u(n)},false));
+    ZERO_CHECK(batch.add("shared_router_m",kernels_.at("moe_router_m").kernel,{1,1,1},{128,1,1},{buffer("mixed"),
+        *shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)},false));
+    ZERO_CHECK(q8("shared_gate",buffer("mixed"),*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
+    ZERO_CHECK(q8("shared_up",buffer("mixed"),*su.words,*su.scales,buffer("s_up"),hidden,shared));
+    ZERO_CHECK(batch.add("moe_top",kernels_.at("moe_top").kernel,{m,1,1},{16,1,1},
+        {buffer("logits"),buffer("routes"),u(n),u(used)},false));
+    // ZERO_ZE_ROUTES=1: each layer's routes kept in the log (a measurement of the experts a step reads).
+    if (route_log_) ZERO_CHECK(add("route_log",{(m*2*used+127)/128,1,1},{buffer("routes"),*route_log_,u(m*2*used),u(i*m*2*used)},false));
+    // swiglu takes four values per work-item.
+    if (shared%4) return failure("Qwen4: the shared expert width must be a multiple of 4");
+    ZERO_CHECK(add("swiglu",{(m*shared/4+127)/128,1,1},{buffer("s_gate"),buffer("s_up"),buffer("s_act"),run,u(shared)}));
+    // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), then the down projections
+    // (moe_q4k_m); in both an expert several tokens route to is read once for all of them (consecutive tokens
+    // share about 3.5 of 8). Each token's results equal one-token decoding's.
+    ZERO_CHECK(add("moe_iq4xs_m",{(width_+127)/128,m*used,1},{buffer("mixed"),*gate,*up,buffer("routes"),buffer("e_act"),
+        u(hidden),u(width_),u(used),u(m)},false));
+    ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
+    ZERO_CHECK(add("moe_q4k_m",{(hidden+127)/128,m*used,1},{buffer("e_act"),*down,buffer("routes"),buffer("outputs"),
+        u(width_),u(hidden),u(width_),u(used),u(m)}));
+    return add("moe_sum",{(hidden+127)/128,m,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),buffer("routes"),
+        buffer("block"),u(hidden),u(used)});
+  };
+
+  ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
+  return connect(p+"hc_ffn",experts);
+}
+
+Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
+  const uint32_t m=width, hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
+  const auto u=[](uint32_t v) { return ZeArg::u32(v); };
+  const auto f=[](float v) { return ZeArg::f32(v); };
+  const auto buffer=[&](const char* name)->const ZeBuffer& { return *buffers_.at(name); };
+  const auto add=[&](const char* kernel, std::array<uint32_t,3> grid, std::initializer_list<ZeArg> args,
+                     bool wait=true) {
+    return batch.add(kernel,kernels_.at(kernel).kernel,grid,{128,1,1},args,wait);
+  };
+  ZERO_ASSIGN(norm,w_.plain("output_hc_norm.weight",GgufType::F32,1,wide));
+  ZERO_ASSIGN(down,w_.q8("output_hc_down.weight",rank,wide));
+  ZERO_ASSIGN(up,w_.q8("output_hc_up.weight",wide,rank));
+  ZERO_ASSIGN(output,w_.packed("output.weight",GgufType::Q6_K,c_.vocab,hidden));
+  // The head mixer as one-token decoding runs it (no inject rows, a Q8_0 up matrix and a separate mix).
+  ZERO_CHECK(add("hc_norm",{streams*m,1,1},{buffer("residual"),*norm,buffer("normed"),u(hidden),f(c_.epsilon),
+      u(streams)},false));
+  ZERO_CHECK(add("hc_down_q8_m",{(rank+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
+      buffer("norms"),u(hidden),u(rank),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
+  ZERO_CHECK(batch.add("hc_up",kernels_.at("dense_proj_q8_m").kernel,{m>4?(wide+7)/8:(wide+15)/16,1,1},{128,1,1},
+      {buffer("low"),*up.words,*up.scales,buffer("gate"),u(rank),u(wide),u(m)}));
+  ZERO_CHECK(add("hc_mix",{m*hidden/128,1,1},{buffer("normed"),buffer("gate"),buffer("mixed"),u(hidden),u(streams)}));
+  ZERO_CHECK(batch.add("output",kernels_.at("dense_q6k_m").kernel,{(c_.vocab+15)/16,1,1},{128,1,1},
+      {buffer("mixed"),*output,buffer("vocab_logits"),u(hidden),u(c_.vocab),u(m)}));
+  // Each row's greedy choice: tiles of 1024 logits, then one merge.
+  const uint32_t tiles=(c_.vocab+1023)/1024;
+  for (uint32_t pass=0;pass<2;++pass)
+    for (uint32_t t=0;t<m;++t)
+      ZERO_CHECK(add("greedy",{pass?1:tiles,1,1},{ZeArg(buffer("vocab_logits"),size_t(t)*c_.vocab*4),
+          ZeArg(buffer("vocab_partials"),size_t(t)*tiles*2*4),ZeArg(picks_,t*64),u(c_.vocab),u(pass),u(tiles)},t+1==m));
+  // With draws (the gate open), each row samples after its greedy choice with the passes one-token decoding
+  // runs (Qwen4Ze::record_head): the row's logits, its state after the choice, its partials, its draw and its
+  // token. The rows run each pass side by side.
+  const uint32_t chunks=(c_.vocab+kSampleChunk-1)/kSampleChunk;
+  const auto pass=[&](uint32_t mode, uint32_t groups)->Status {
+    for (uint32_t t=0;t<m;++t)
+      ZERO_CHECK(add("sample",{groups,1,1},{ZeArg(buffer("vocab_logits"),size_t(t)*c_.vocab*4),ZeArg(picks_,t*64),
+          ZeArg(buffer("sample_partials"),size_t(t)*chunks*kSampleBins*4),ZeArg(params_,t*16),
+          ZeArg(sampled_,t*16),u(c_.vocab),u(mode)},t+1==m));
+    return {};
+  };
+  batch.set_gate(&*sample_gate_);
+  ZERO_CHECK(pass(0,1));
+  for (int narrowing=0;narrowing<6;++narrowing) { ZERO_CHECK(pass(1,chunks)); ZERO_CHECK(pass(2,1)); }
+  ZERO_CHECK(pass(3,chunks)); ZERO_CHECK(pass(4,1)); ZERO_CHECK(pass(5,1));
+  batch.set_gate(nullptr);
+  return {};
+}
+}

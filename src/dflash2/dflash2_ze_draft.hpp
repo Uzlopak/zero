@@ -4,8 +4,8 @@
 // pass runs, the 7 normed rows go through the target's Q6_K head and a top-16, the selector's gate and its parallel
 // walk (dflash2_select_ze) choose the path, greedy or, with draws, sampled. The host reads only the drafted ids and their confidences.
 #include "dflash2/dflash2_ze.hpp"
-#include "qwen4/model/config.hpp"
-#include "qwen4/speculation/taps.hpp"
+#include "model/config.hpp"
+#include "speculation/taps.hpp"
 
 namespace zero {
 class Dflash2ZeDraft {
