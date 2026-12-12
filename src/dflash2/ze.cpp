@@ -102,14 +102,16 @@ Status Dflash2Ze::read_hidden(std::vector<float>& out) const {
 }
 
 namespace zero {
-Status Dflash2Ze::add_times(const ZeBatch& batch, const std::string& prefix, std::map<std::string,double>& sink) {
+Status Dflash2Ze::add_times(const ZeBatch& batch, const std::string& prefix, ZeProfile& sink) {
   ZERO_ASSIGN(times,batch.timings());
   double busy=0;
   for (size_t i=0;i<times.dispatch_ms.size();++i) {
-    sink[prefix+batch.name(i)]+=times.dispatch_ms[i];
+    ZeCost& cost=sink[prefix+batch.name(i)];
+    cost.ms+=times.dispatch_ms[i];
+    cost.weight_bytes+=times.dispatch_weight_bytes[i];
     busy+=times.dispatch_ms[i];
   }
-  sink[prefix+"(between dispatches)"]+=times.total_ms-busy;
+  sink[prefix+"(between dispatches)"].ms+=times.total_ms-busy;
   return {};
 }
 

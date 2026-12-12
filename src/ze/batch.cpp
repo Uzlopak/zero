@@ -82,6 +82,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   if (gate_ && gate_->used>=gate_->slots) return failure("gate has no free slot");
   ZERO_CHECK(ze_check(zeKernelSetGroupSize(kernel.handle(),group[0],group[1],group[2]),"zeKernelSetGroupSize"));
   uint32_t index=0;
+  uint64_t weights=0;
   for (const ZeArg& argument : arguments) {
     if (argument.buffer()) {
       const void* pointer=static_cast<const char*>(argument.buffer()->mapped())+argument.offset();
@@ -90,6 +91,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
       const uint32_t word=argument.word();
       ZERO_CHECK(ze_check(zeKernelSetArgumentValue(kernel.handle(),index,sizeof word,&word),"zeKernelSetArgumentValue"));
     }
+    weights+=argument.weight_bytes();
     ++index;
   }
   const uint32_t made=uint32_t(state.events.size());
@@ -146,6 +148,9 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     for (const auto list:{state.list,state.timed})
       ZERO_CHECK(ze_check(zeCommandListAppendBarrier(list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
   names_.push_back(std::move(name));
+  weight_bytes_.push_back(weights);
+  launch_.push_back(gate_ && !gate_->on_gpu ? reinterpret_cast<const uint32_t*>(
+      static_cast<const char*>(gate_->args.mapped())+size_t(gate_->used-1)*ZeGate::kStrideBytes) : nullptr);
   return {};
 }
 
@@ -231,10 +236,14 @@ Result<ZeBatch::Times> ZeBatch::timings() const {
   for (const auto& [start,end] : spans) {
     if (end>start) { first=std::min(first,start); last=std::max(last,end); }
   }
-  for (const auto& [start,end] : spans) {
+  for (size_t i=0;i<spans.size();++i) {
+    const auto [start,end]=spans[i];
     const bool ran=end>start;  // a skipped dispatch reports an empty span
     times.dispatch_ms.push_back(ran ? double((end-start)&mask)*to_ms : 0.0);
     times.dispatch_start_ms.push_back(ran ? double((start-first)&mask)*to_ms : 0.0);
+    // A zero grid still has a span (its launch), so a skipped dispatch shows in the gate, not the timestamps.
+    const bool skipped=launch_[i] && !launch_[i][0];
+    times.dispatch_weight_bytes.push_back(skipped ? 0 : weight_bytes_[i]);
   }
   times.total_ms=last>first ? double((last-first)&mask)*to_ms : 0.0;
   return times;

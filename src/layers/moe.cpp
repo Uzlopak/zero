@@ -32,6 +32,8 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     if (w.q5k) return add(q5,{(rows+15)/16,1,1},128,{in,m.words,out,u(inputs),u(rows)},wait);
     return add(q8,{(rows+15)/16,1,1},128,{in,m.words,m.scales,out,u(inputs),u(rows)},wait);
   };
+  // The expert kernels read the routed experts of each tensor, not all of them.
+  const auto routed=[&](const ZeBuffer& experts) { return ZeArg(experts).reads(experts.size()/s.experts*s.used); };
   // Dispatches between two barriers run side by side: each group below reads only what the groups
   // before it wrote. First everything that reads the layer input alone.
   ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(s.experts)},false));
@@ -50,18 +52,18 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     if (s.width>s.hidden) return failure("Qwen4: unsupported mixture-of-experts shape");
     const std::array<uint32_t,3> wide{(s.width+15)/16,s.used,1}, narrow{(s.hidden+15)/16,s.used,1};
     ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,false));
-    ZERO_CHECK(add(q5e,wide,128,{x,w.gate,t.routes,t.act,u(s.hidden),u(s.width),u(0)},false));
-    ZERO_CHECK(add(q5e,wide,128,{x,w.up,t.routes,t.outputs,u(s.hidden),u(s.width),u(0)}));
+    ZERO_CHECK(add(q5e,wide,128,{x,routed(w.gate),t.routes,t.act,u(s.hidden),u(s.width),u(0)},false));
+    ZERO_CHECK(add(q5e,wide,128,{x,routed(w.up),t.routes,t.outputs,u(s.hidden),u(s.width),u(0)}));
     ZERO_CHECK(add(swiglu,{(s.used*s.width/4+127)/128,1,1},128,{t.act,t.outputs,t.act,step,u(s.used*s.width)}));
-    ZERO_CHECK(add(q5e,narrow,128,{t.act,w.down,t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
+    ZERO_CHECK(add(q5e,narrow,128,{t.act,routed(w.down),t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
     return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
   }
   // moe_iq4xs: gate, up and SiLU, eight rows per subgroup of 8 (the rows are interleaved in eights), 128 per group.
   if (s.width%8) return failure("Qwen4: expert width must be a multiple of 8");
-  ZERO_CHECK(add(iq4,{(s.width+127)/128,s.used,1},128,{x,w.gate,w.up,t.routes,t.act,u(s.hidden),u(s.width)},false));
+  ZERO_CHECK(add(iq4,{(s.width+127)/128,s.used,1},128,{x,routed(w.gate),routed(w.up),t.routes,t.act,u(s.hidden),u(s.width)},false));
   ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,true));
   // moe_q4k: eight rows per subgroup of 8.
-  ZERO_CHECK(add(q4,{(s.hidden+127)/128,s.used,1},128,{t.act,w.down,t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
+  ZERO_CHECK(add(q4,{(s.hidden+127)/128,s.used,1},128,{t.act,routed(w.down),t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
   return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
 }
 }

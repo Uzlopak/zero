@@ -37,11 +37,11 @@ class Qwen4ZeVerify {
   // sampler does with that draw; without, each row is greedy. With `profile`, adds each dispatch's GPU time
   // under "verify <name>".
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
-                           std::span<const SampleParams> draws={}, std::map<std::string,double>* profile=nullptr);
+                           std::span<const SampleParams> draws={}, ZeProfile* profile=nullptr);
   // After run(): row t's choice, -1 for unusable logits.
   int32_t pick(uint32_t t) const;
   // Applies the recurrent updates of the first `accepted` tokens of the last run, 1 <= accepted <= width.
-  [[nodiscard]] Status commit(uint32_t accepted, std::map<std::string,double>* profile=nullptr);
+  [[nodiscard]] Status commit(uint32_t accepted, ZeProfile* profile=nullptr);
   // Device address of token t's residual after the last layer of the last run, hidden * streams floats.
   const void* residual(uint32_t t) const;
   // Device buffer of the last run's logits, width rows of vocab.

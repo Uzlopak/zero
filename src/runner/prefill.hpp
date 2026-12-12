@@ -34,7 +34,7 @@ class Qwen4ZePrefill {
   const void* residual(uint32_t t) const;
   // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
-                           std::map<std::string,double>* profile=nullptr);
+                           ZeProfile* profile=nullptr);
 
  private:
   Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
@@ -52,7 +52,7 @@ class Qwen4ZePrefill {
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
   // (the last entry is unused).
-  ZeBuffer ids_, step_, rows_;
+  ZeBuffer ids_, step_, rows_, counts_;  // counts_: the expert list lengths, read back when profiling
   size_t row_bytes_=0;
 };
 }

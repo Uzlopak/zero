@@ -4,11 +4,19 @@
 #include <array>
 #include <bit>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace zero {
+// What a profile sums per dispatch name: GPU time and weight bytes read.
+struct ZeCost {
+  double ms=0;
+  uint64_t weight_bytes=0;
+};
+using ZeProfile=std::map<std::string,ZeCost>;
+
 // One kernel argument: a buffer's address or a 32-bit word. The value is captured when
 // the dispatch is added; buffers must outlive the batch.
 class ZeArg {
@@ -18,6 +26,13 @@ class ZeArg {
   ZeArg(const ZeBuffer& buffer, size_t byte_offset) : buffer_(&buffer), offset_(byte_offset) {}
   [[nodiscard]] static ZeArg u32(uint32_t value) { return ZeArg(value); }
   [[nodiscard]] static ZeArg f32(float value) { return ZeArg(std::bit_cast<uint32_t>(value)); }
+  // For a dispatch that reads only `bytes` of the weight buffer, e.g. the routed experts.
+  [[nodiscard]] ZeArg reads(uint64_t bytes) const { ZeArg part=*this; part.read_=bytes; return part; }
+  // What the dispatch reads of the weights: 0 unless the buffer is tagged as weights.
+  uint64_t weight_bytes() const {
+    if (!buffer_ || !buffer_->weights()) return 0;
+    return read_!=kAll ? read_ : buffer_->size()-offset_;
+  }
   const ZeBuffer* buffer() const { return buffer_; }
   uint32_t word() const { return word_; }
   size_t offset() const { return offset_; }
@@ -26,6 +41,8 @@ class ZeArg {
   const ZeBuffer* buffer_{};
   size_t offset_{};
   uint32_t word_{};
+  static constexpr uint64_t kAll=~uint64_t(0);
+  uint64_t read_=kAll;
 };
 
 // Indirect launch arguments over a run of dispatches, so the host (or a kernel) can skip
@@ -76,6 +93,7 @@ class ZeBatch {
   [[nodiscard]] Status finish();
   struct Times {
     std::vector<double> dispatch_ms, dispatch_start_ms;
+    std::vector<uint64_t> dispatch_weight_bytes;  // 0 if a host gate skipped it
     double total_ms = 0.0;
   };
   [[nodiscard]] Result<Times> timings() const;
@@ -87,6 +105,8 @@ class ZeBatch {
   ZeBatch() = default;
   std::unique_ptr<State> state_;
   std::vector<std::string> names_;
+  std::vector<uint64_t> weight_bytes_;
+  std::vector<const uint32_t*> launch_;  // a host gate's launch arguments for the dispatch, else null
   ZeGate* gate_ = nullptr;
   bool flush_gate_ = false;
   bool prepared_ = false, profiled_ = false, started_ = false, profiling_ = false;

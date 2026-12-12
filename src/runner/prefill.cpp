@@ -1,6 +1,7 @@
 // Creation and execution of the batched prompt graph.
 #include "runner/prefill.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 #include <string_view>
@@ -83,7 +84,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     if (!i)
       for (uint32_t t=0;t<width;++t)
         ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,1,1},
-            {128,1,1},{ZeArg(p->ids_,t*4),*table,ZeArg(*p->buffers_.at("residual"),t*wide*4),ZeArg::u32(config.hidden),
+            {128,1,1},{ZeArg(p->ids_,t*4),ZeArg(*table).reads(table->size()/config.vocab),
+             ZeArg(*p->buffers_.at("residual"),t*wide*4),ZeArg::u32(config.hidden),
              ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)},t+1==width));
     ZERO_CHECK(p->record_layer(p->batches_.back(),i,layers));
     ZERO_CHECK(p->batches_.back().prepare());
@@ -106,18 +108,33 @@ const void* Qwen4ZePrefill::residual(uint32_t t) const {
 }
 
 Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
-                           std::map<std::string,double>* profile) {
+                           ZeProfile* profile) {
   if (tokens.size()!=width) return failure("Qwen4: a prompt chunk has a fixed width");
   std::memcpy(ids_.mapped(),tokens.data(),width*4);
   uint32_t* step=step_.data<uint32_t>();
   step[0]=position;
   for (uint32_t t=0;t<width;++t) step[(t+1)*4]=position+t;
   qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool);
+  if (profile && !counts_.size()) {
+    ZERO_ASSIGN(counts,ZeBuffer::create(context_,size_t(c_.experts)*4));
+    counts_=std::move(counts);
+  }
   for (auto& batch:batches_) {
     ZERO_CHECK(batch.run(profile!=nullptr));
     if (!profile) continue;
     ZERO_ASSIGN(times,batch.timings());
-    for (size_t i=0;i<times.dispatch_ms.size();++i) (*profile)[batch.name(i)]+=times.dispatch_ms[i];
+    // The expert kernels read the experts with a non-empty list; moe_group left this layer's lists.
+    ZERO_CHECK(context_.copy(counts_.mapped(),buffers_.at("counts")->mapped(),counts_.size()));
+    const uint32_t* counts=counts_.data<uint32_t>();
+    const uint64_t listed=uint64_t(c_.experts-std::count(counts,counts+c_.experts,0u));
+    for (size_t i=0;i<times.dispatch_ms.size();++i) {
+      const std::string& name=batch.name(i);
+      uint64_t bytes=times.dispatch_weight_bytes[i];
+      if (name=="moe_iq4xs_f16" || name=="moe_q4k_f16") bytes=bytes*listed/c_.experts;
+      ZeCost& cost=(*profile)[name];
+      cost.ms+=times.dispatch_ms[i];
+      cost.weight_bytes+=bytes;
+    }
   }
   return {};
 }

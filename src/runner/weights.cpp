@@ -36,6 +36,7 @@ Result<const ZeBuffer*> Qwen4ZeWeights::upload(std::span<const uint8_t> bytes) {
     ZERO_CHECK(context_.copy(static_cast<char*>(buffer.mapped())+at,staging_.mapped(),count));
   }
   total_+=bytes.size();
+  buffer.mark_weights();
   buffers_.push_back(std::move(buffer));
   return &buffers_.back();
 }

@@ -22,7 +22,7 @@ class Dflash2ZeDraft {
                              std::span<const float> draws={});
   // The sequence restarted: the context is empty again.
   void reset() { ingested_=0; }
-  void set_profile(std::map<std::string,double>* sink) { drafter_.set_profile(sink); }
+  void set_profile(ZeProfile* sink) { drafter_.set_profile(sink); }
 
  private:
   Dflash2ZeDraft(Dflash2Ze drafter, const Qwen4ZeTaps& taps, ZeBatch embed, ZeBatch head)

@@ -151,11 +151,13 @@ Status Qwen4Ze::collect(const ZeBatch& batch, const std::string& prefix) {
   ZERO_ASSIGN(times,batch.timings());
   double busy=0;
   for (size_t i=0;i<times.dispatch_ms.size();++i) {
-    profile_[prefix+batch.name(i)]+=times.dispatch_ms[i];
+    ZeCost& cost=profile_[prefix+batch.name(i)];
+    cost.ms+=times.dispatch_ms[i];
+    cost.weight_bytes+=times.dispatch_weight_bytes[i];
     busy+=times.dispatch_ms[i];
   }
   // The rest of the batch's span: the GPU between dispatches (barriers, launches, the host-held wait).
-  profile_[prefix+"(between dispatches)"]+=times.total_ms-busy;
+  profile_[prefix+"(between dispatches)"].ms+=times.total_ms-busy;
   return {};
 }
 

@@ -53,6 +53,27 @@ namespace {
   }
   return scale>0?largest/scale:largest;
 }
+// Arc 140T streams about this much (GB/s).
+constexpr double kBandwidth=70.0;
+// Per token and weight-reading kernel: what it read, how fast, and the most it could gain by reading at the
+// bandwidth limit. Largest gap first.
+void ledger(const ZeProfile& profile, double count) {
+  struct Row { double gap, ms, mb; std::string name; };
+  std::vector<Row> rows;
+  Row total{0,0,0,"total"};
+  for (const auto& [name,cost]:profile) {
+    const double ms=cost.ms/count, mb=double(cost.weight_bytes)/count/1e6;
+    if (mb<1.0) continue;  // norms and other vectors: not a bandwidth-bound kernel
+    rows.push_back({ms-mb/kBandwidth,ms,mb,name});
+    total.gap+=rows.back().gap; total.ms+=ms; total.mb+=mb;
+  }
+  std::ranges::sort(rows,std::greater<>(),&Row::gap);
+  rows.push_back(total);
+  std::cout<<"\nweights per token      ms       MB    GB/s  ms over "<<kBandwidth<<" GB/s\n";
+  for (const auto& r:rows)
+    std::cout<<std::left<<std::setw(18)<<r.name<<std::right<<std::setw(7)<<r.ms<<std::setw(9)<<r.mb<<std::setw(8)
+             <<(r.ms>0?r.mb/r.ms:0.0)<<std::setw(8)<<r.gap<<'\n';
+}
 // With `draft` the MTP block drafts each token before the trunk takes it; its rows start with "draft ".
 [[nodiscard]] Status report(Qwen4Ze& gpu, std::span<const uint32_t> tokens, bool batched, bool draft) {
   if (tokens.size()<2) return failure("--profile needs at least two tokens");
@@ -70,14 +91,15 @@ namespace {
   const double wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/count;
   std::vector<std::pair<double,std::string>> rows;
   double sum=0, drafting=0;
-  for (const auto& [name,ms]:gpu.profile()) {
-    rows.emplace_back(ms/count,name);
-    sum+=ms/count;
-    if (name.starts_with("draft ")) drafting+=ms/count;
+  for (const auto& [name,cost]:gpu.profile()) {
+    rows.emplace_back(cost.ms/count,name);
+    sum+=cost.ms/count;
+    if (name.starts_with("draft ")) drafting+=cost.ms/count;
   }
   std::ranges::sort(rows,std::greater<>());
   std::cout<<std::fixed<<std::setprecision(2);
   for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms "<<std::setw(5)<<100*ms/sum<<"%  "<<name<<'\n';
+  ledger(gpu.profile(),count);
   if (draft) std::cout<<"draft "<<drafting<<" ms of the GPU time\n";
   std::cout<<"GPU "<<sum<<" ms, wall "<<wall<<" ms per token\n";
   return {};
@@ -143,7 +165,7 @@ namespace {
     // GPU time per speculative step, by dispatch name.
     std::vector<std::pair<double,std::string>> rows;
     double sum=0;
-    for (const auto& [name,ms]:gpu.profile()) { rows.emplace_back(ms/steps,name); sum+=ms/steps; }
+    for (const auto& [name,cost]:gpu.profile()) { rows.emplace_back(cost.ms/steps,name); sum+=cost.ms/steps; }
     std::ranges::sort(rows,std::greater<>());
     for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms  "<<name<<'\n';
     std::cout<<"GPU "<<sum<<" ms per speculative step, "<<steps<<" steps\n";
@@ -152,7 +174,8 @@ namespace {
       const double layers=double(routes.counted)/double(routes.steps);
       const double gate_up_gb=distinct*layers*double(routes.gate_up)/1e9, down_gb=distinct*layers*double(routes.down)/1e9;
       double up_ms=0, down_ms=0;
-      for (const auto& [name,ms]:gpu.profile()) {
+      for (const auto& [name,cost]:gpu.profile()) {
+        const double ms=cost.ms;
         if (name.find("moe_iq4xs")!=std::string::npos) up_ms=ms/steps;
         if (name.find("moe_q4k")!=std::string::npos) down_ms=ms/steps;
       }

@@ -26,6 +26,9 @@ class ZeBuffer {
   }
   void* mapped() const { return pointer_; }
   size_t size() const { return size_; }
+  // Model weights: ZeBatch adds their sizes per dispatch, for the bandwidth ledger (qwen4_ze_check --profile).
+  void mark_weights() { weights_=true; }
+  bool weights() const { return weights_; }
   template<class T> T* data() const { return static_cast<T*>(pointer_); }
 
  private:
@@ -33,9 +36,11 @@ class ZeBuffer {
     std::swap(context_,other.context_);
     std::swap(pointer_,other.pointer_);
     std::swap(size_,other.size_);
+    std::swap(weights_,other.weights_);
   }
   ze_context_handle_t context_{};  // null for a view
   void* pointer_{};
   size_t size_{};
+  bool weights_=false;
 };
 }

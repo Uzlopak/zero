@@ -65,6 +65,23 @@ int main(int argc, char** argv) {
   test_require(times.dispatch_ms.size()==3,"one timing per dispatch");
   test_require(times.dispatch_ms[0]>=0.0 && times.dispatch_ms[1]>=0.0 && times.total_ms>0.0,"timings are not positive");
 
+  // Weight bytes per dispatch: the sizes of the tagged buffers among its arguments, or what reads() says;
+  // none for a dispatch that was skipped.
+  test_require(times.dispatch_weight_bytes.size()==3 && !times.dispatch_weight_bytes[0],"untagged buffers count");
+  auto weights=test_value(ZeBuffer::create(*ctx,kCount*4));
+  weights.mark_weights();
+  auto counted=test_value(ZeBatch::create(*ctx,3));
+  test_ok(counted.add("whole",add,grid,group,{weights,b,c}));
+  test_ok(counted.add("part",add,grid,group,{ZeArg(weights).reads(16),b,c}));
+  counted.set_gate(&gate);
+  test_ok(counted.add("skipped",add,grid,group,{weights,b,e}));
+  counted.set_gate(nullptr);
+  test_ok(counted.prepare());
+  gate.close();
+  test_ok(counted.run(true));
+  const auto bytes=test_value(counted.timings()).dispatch_weight_bytes;
+  test_require(bytes==std::vector<uint64_t>{kCount*4,16,0},"weight bytes per dispatch are wrong");
+
   // Runs without profiling execute a copy of the batch without timestamps: the same work in the same order.
   gate.open();
   fill(a,100.f,2.f);  // a batch can be run again after its inputs change

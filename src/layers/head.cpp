@@ -13,7 +13,7 @@ Status Qwen4ZeHead::embed(ZeBatch& batch, const ZeBuffer& ids, const ZeBuffer& t
                           uint32_t hidden, uint32_t streams, uint32_t vocab) const {
   if (hidden%256 || !streams) return failure("Qwen4: unsupported embedding shape");
   return batch.add("embedding",embed_.kernel,{hidden/128,1,1},{128,1,1},
-      {ids,table,residual,ZeArg::u32(hidden),ZeArg::u32(streams),ZeArg::u32(vocab)});
+      {ids,ZeArg(table).reads(table.size()/vocab),residual,ZeArg::u32(hidden),ZeArg::u32(streams),ZeArg::u32(vocab)});
 }
 
 Status Qwen4ZeHead::record(ZeBatch& batch, const Qwen4ZeHc& hc, const Qwen4ZeHcShape& s, const ZeBuffer& residual,

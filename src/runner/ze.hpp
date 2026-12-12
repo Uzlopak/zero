@@ -71,7 +71,7 @@ class Qwen4Ze {
   // While enabled, each submission's GPU time per dispatch name is summed into profile().
   void enable_profile(bool on) { profiling_=on; }
   void set_batched(bool on) { options_.batched=on; }
-  const std::map<std::string,double>& profile() const { return profile_; }
+  const ZeProfile& profile() const { return profile_; }
   [[nodiscard]] Result<std::span<const float>> logits();
   [[nodiscard]] Result<std::span<const float>> residual(uint32_t layer) const;
   // With options.draft: the MTP block on `token` and the residual the last forward() left, its greedy guess at
@@ -233,6 +233,6 @@ class Qwen4Ze {
   std::deque<double> pending_draws_;
   double temperature_=0, top_p_=1;
   bool failed_=false, selected_=false, sampled_=false, profiling_=false;
-  std::map<std::string,double> profile_;
+  ZeProfile profile_;
 };
 }

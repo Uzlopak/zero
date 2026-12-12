@@ -32,8 +32,8 @@ class Dflash2Ze {
   [[nodiscard]] Result<const ZeBuffer*> scratch(size_t floats);
   uint32_t ring_rows() const { return ring_rows_; }
   // With a sink, each submission runs timed and adds its dispatch times (and the gaps between) under prefix + dispatch name.
-  void set_profile(std::map<std::string,double>* sink) { profile_=sink; }
-  [[nodiscard]] static Status add_times(const ZeBatch&, const std::string& prefix, std::map<std::string,double>& sink);
+  void set_profile(ZeProfile* sink) { profile_=sink; }
+  [[nodiscard]] static Status add_times(const ZeBatch&, const std::string& prefix, ZeProfile& sink);
   [[nodiscard]] Status run_timed(ZeBatch&, const std::string& prefix) const;
   // Kernels and buffers of a caller that builds its own dispatches next to the drafter (Dflash2ZeDraft).
   void adopt(const std::string& name, Qwen4ZeKernel kernel) { kernels_.emplace(name,std::move(kernel)); }
@@ -60,7 +60,7 @@ class Dflash2Ze {
   ZeBuffer block_step_, ingest_step_;               // {position, rows}: the run's first position and row count
   std::map<std::string,const ZeBuffer*> work_;      // activations by name
   uint32_t ring_rows_=0;
-  std::map<std::string,double>* profile_=nullptr;
+  ZeProfile* profile_=nullptr;
   std::optional<ZeBatch> block_;
   std::map<uint32_t,ZeBatch> ingests_;   // by row count, recorded once; they follow ingest_step_ and read ingest_taps_
   const ZeBuffer* ingest_taps_=nullptr;

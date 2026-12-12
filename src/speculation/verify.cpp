@@ -80,7 +80,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
   for (uint32_t t=0;t<width;++t)
     ZERO_CHECK(v->trunk_->add("embedding",v->kernels_.at("embed_q5k").kernel,{config.hidden/128,1,1},{128,1,1},
-        {ZeArg(v->ids_,t*4),*table,ZeArg(*v->buffers_.at("residual"),t*wide*4),ZeArg::u32(config.hidden),
+        {ZeArg(v->ids_,t*4),ZeArg(*table).reads(table->size()/config.vocab),ZeArg(*v->buffers_.at("residual"),t*wide*4),ZeArg::u32(config.hidden),
          ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)},t+1==width));
   for (uint32_t i=0;i<config.layers;++i) {
     // The GPU runs the layers before the engram while the host reads its rows.
@@ -122,7 +122,7 @@ int32_t Qwen4ZeVerify::pick(uint32_t t) const {
 }
 
 Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
-                          std::span<const SampleParams> draws, std::map<std::string,double>* profile) {
+                          std::span<const SampleParams> draws, ZeProfile* profile) {
   if (tokens.size()!=width) return failure("Qwen4: a verify run has a fixed width");
   if (!draws.empty() && draws.size()!=width) return failure("Qwen4: a verify run takes one draw per row");
   ran_=false;
@@ -149,21 +149,23 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   ZERO_ASSIGN(times,trunk_->timings());
   double busy=0;
   for (size_t i=0;i<times.dispatch_ms.size();++i) {
-    (*profile)["verify "+trunk_->name(i)]+=times.dispatch_ms[i];
+    ZeCost& cost=(*profile)["verify "+trunk_->name(i)];
+    cost.ms+=times.dispatch_ms[i];
+    cost.weight_bytes+=times.dispatch_weight_bytes[i];
     busy+=times.dispatch_ms[i];
   }
-  (*profile)["verify (between dispatches)"]+=times.total_ms-busy;
+  (*profile)["verify (between dispatches)"].ms+=times.total_ms-busy;
   return {};
 }
 
-Status Qwen4ZeVerify::commit(uint32_t accepted, std::map<std::string,double>* profile) {
+Status Qwen4ZeVerify::commit(uint32_t accepted, ZeProfile* profile) {
   if (!ran_ || !accepted || accepted>width) return failure("Qwen4: invalid verify commit");
   commit_step_.data<uint32_t>()[1]=accepted;
   ZERO_CHECK(commit_->run(profile!=nullptr));
   ran_=false;
   if (!profile) return {};
   ZERO_ASSIGN(times,commit_->timings());
-  for (size_t i=0;i<times.dispatch_ms.size();++i) (*profile)["verify "+commit_->name(i)]+=times.dispatch_ms[i];
+  for (size_t i=0;i<times.dispatch_ms.size();++i) (*profile)["verify "+commit_->name(i)].ms+=times.dispatch_ms[i];
   return {};
 }
 }
