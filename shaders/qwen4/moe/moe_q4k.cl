@@ -3,7 +3,7 @@
 // weights: experts matrices of n rows, interleaved in groups of eight rows (qwen4_ze_interleave_q4k).
 // One subgroup of 8 computes eight rows, lane = row, so x is loaded once for them and every weight
 // field is a block read; 128 rows per workgroup of 128. n is a multiple of 8.
-// See src/qwen4_ze_moe.hpp.
+// See src/qwen4/qwen4_ze_moe.hpp.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups_short : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable

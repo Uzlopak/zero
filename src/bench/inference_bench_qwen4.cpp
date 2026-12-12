@@ -1,0 +1,35 @@
+#include "bench/inference_bench_qwen4.hpp"
+#include "bench/inference_bench_backend.hpp"
+#include "ze/ze_kernels.hpp"
+#include "qwen4/qwen4_ze.hpp"
+#include "qwen4/qwen4_ze_prefill.hpp"
+
+namespace zero {
+Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
+    const GgufFile& file,InferenceBenchOptions& o,InferenceBenchMetadata& m) {
+  if (o.engram.empty()) return failure("Qwen4 needs the engram table: --ple FILE");
+  // The chunk sizes are fixed (qwen4_ze_prefill.hpp); -ub only names the widest one.
+  const uint32_t widest=Qwen4ZePrefill::widths.front();
+  if (!o.ubatch_set) o.ubatch=widest;
+  if (o.ubatch!=widest)
+    return failure("Qwen4 has fixed prompt chunks of up to "+std::to_string(widest)+" tokens",ErrorCode::unsupported);
+  ZERO_ASSIGN(config,Qwen4Config::create(file));
+  ZERO_ASSIGN(capacity,inference_bench_capacity(o,config.context));
+  ZERO_ASSIGN(policy,inference_bench_tokens(file,config.vocab));
+  ZERO_ASSIGN(engram,Qwen4Engram::open(o.engram,config));
+  Qwen4ZeOptions gpu;
+  gpu.positions=capacity;
+  gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
+  ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
+  m.context_capacity=capacity; m.vocab=policy.vocab; m.bos=policy.bos;
+  m.backend="Level Zero";
+  m.device=model->device_description();
+  m.state=gpu.nvfp4_kv?"NVFP4 attention KV (vLLM QAT rows), FP32 recurrent state":"FP32 attention KV and recurrent state";
+  m.logits="greedy token selected on the GPU after the last prompt token of each logical batch and every "
+      "generation step; no CPU logit scan";
+  m.synchronization="the host waits for every submission; prompts run in chunks of 128 to 8 tokens, approximate, the "
+      "last chunk ending at the batch's last token; the first (length mod 8) tokens run one at a time";
+  InferenceBenchRunnerBackend backend(*model);
+  return run_inference_bench(o,policy,backend);
+}
+}

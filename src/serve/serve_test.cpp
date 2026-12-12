@@ -1,0 +1,684 @@
+// CPU-only tests of the server: no device is opened.
+#include "format/gguf.hpp"
+#include "text/inkling_chat_test_fixture.hpp"
+#include "serve/serve_api.hpp"
+#include "serve/serve_fake.hpp"
+#include "serve/serve_json.hpp"
+#include "serve/serve_device.hpp"
+#include "serve/serve_metrics.hpp"
+#include "core/test_support.hpp"
+#include "text/tokenizer.hpp"
+
+#include <simdjson.h>
+
+#include <filesystem>
+#include <fstream>
+
+namespace {
+using namespace zero;
+using namespace zero::serve;
+
+struct Recorder : Responder {
+  int status = 0;
+  std::string body;
+  std::vector<std::string> events;
+  size_t alive_events = SIZE_MAX;
+  bool ended = false;
+  bool send(int code, std::string_view, std::string_view text) override { status = code; body = text; return true; }
+  bool begin_stream() override { status = 200; return true; }
+  bool event(std::string_view data) override {
+    if (events.size() >= alive_events) return false;
+    events.emplace_back(data);
+    return true;
+  }
+  void end_stream() override { ended = true; }
+  size_t alive_calls = SIZE_MAX;  // answers before the client leaves
+  bool alive() override { return alive_calls && alive_calls--; }
+};
+
+bool has(std::string_view text, std::string_view part) { return text.find(part) != std::string_view::npos; }
+
+void json_strings() {
+  test_require(json_quote("a\"\\\n\x01") == "\"a\\\"\\\\\\n\\u0001\"", "json escapes");
+  test_require(json_quote("\xc3\xa9") == "\"\xc3\xa9\"", "json keeps UTF-8");
+  test_require(json_quote("\xff" "a\xc3") == "\"\xef\xbf\xbd" "a\xef\xbf\xbd\"", "json replaces invalid bytes");
+  test_require(utf8_complete("ab\xe2\x82") == 2 && utf8_complete("ab\xe2\x82\xac") == 5, "utf8 prefix");
+}
+
+void requests() {
+  const RequestDefaults defaults;
+  const auto parsed = test_value(parse_chat_request(R"({"model":"m","messages":[
+      {"role":"developer","content":"be brief"},{"role":"user","content":"hi"},
+      {"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function",
+        "function":{"name":"f","arguments":"{\"n\": 1}"}}]},
+      {"role":"tool","tool_call_id":"c1","content":"ok"}],
+    "tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object",
+      "properties":{"n":{"type":"integer"}}}}}],
+    "temperature":0,"top_p":0.5,"max_completion_tokens":7,"stop":"END","stream":true,
+    "stream_options":{"include_usage":true},"seed":9,"reasoning_effort":"low"})", defaults));
+  test_require(parsed.sampling.temperature == 0 && parsed.sampling.top_p == 0.5 &&
+      parsed.sampling.max_tokens == 7 && parsed.seed == 9u, "sampling fields");
+  test_require(parsed.stream && parsed.include_usage && parsed.thinking && parsed.stop == std::vector<std::string>{"END"},
+      "stream, thinking and stop");
+  test_require(parsed.schemas.at("f").at("n") == "integer", "tool schema");
+  const auto& json = parsed.template_json;
+  test_require(has(json, R"("role":"system")") && !has(json, "developer"), "developer becomes system");
+  test_require(has(json, R"("arguments":{"n":1})"), "tool arguments become an object");
+  test_require(has(json, R"("content":"")"), "empty assistant content");
+  test_require(has(json, R"("add_generation_prompt":true)") && has(json, R"("enable_thinking":true)"), "template flags");
+
+  // Templates with named efforts (Qwen4: xhigh, high, low, off) get a name, never a number.
+  RequestDefaults named;
+  named.named_effort = true;
+  const auto effort = [&](const char* fields) {
+    return test_value(parse_chat_request(std::string(R"({"messages":[{"role":"user","content":"x"}])") + fields + "}", named)).template_json;
+  };
+  test_require(has(effort(""), R"("reasoning_effort":"off")"), "thinking off is the effort off");
+  test_require(has(effort(R"(,"reasoning_effort":"low")"), R"("reasoning_effort":"low")") &&
+      has(effort(R"(,"reasoning_effort":"low")"), R"("enable_thinking":true)"), "low");
+  test_require(has(effort(R"(,"reasoning_effort":"medium")"), R"("reasoning_effort":"high")"), "medium is high");
+  test_require(has(effort(R"(,"reasoning_effort":"none")"), R"("reasoning_effort":"off")"), "none is off");
+  test_require(has(effort(R"(,"enable_thinking":true)"), R"("reasoning_effort":"high")"), "thinking on defaults to high");
+
+  const auto without = test_value(parse_chat_request(
+      R"({"messages":[{"role":"user","content":"x"}],"tool_choice":"none","tools":[{"function":{"name":"f"}}]})", defaults));
+  test_require(!has(without.template_json, "\"tools\""), "tool_choice none drops the tools");
+  for (const char* bad : {"", "[]", "{}", R"({"messages":[]})", R"({"messages":[{"role":"user","content":"x"}],"n":2})",
+       R"({"messages":[{"role":"user","content":"x"}],"temperature":3})",
+       R"({"messages":[{"role":"user","content":"x"}],"top_p":0})",
+       R"({"messages":[{"role":"user","content":"x"}],"max_tokens":0})",
+       R"({"messages":[{"role":"user","content":"x"}],"tool_choice":"required"})",
+       R"({"messages":[{"role":"user","content":"x"}],"response_format":{"type":"json_object"}})",
+       R"({"messages":[{"role":"user","content":"x"}],"logprobs":true})",
+       R"({"messages":[{"role":"user","content":"x"}],"presence_penalty":1})"})
+    test_require(!parse_chat_request(bad, defaults), std::string("rejects ") + bad);
+  test_require(test_value(parse_completion_request(R"({"prompt":"abc"})", defaults)).prompt == "abc", "completion prompt");
+
+  // A client that sends options the server cannot honour can opt in to having them ignored; n above 1 still fails.
+  RequestDefaults lenient;
+  lenient.ignore_unsupported = true;
+  for (const char* ignored : {R"(,"tool_choice":"required")", R"(,"tool_choice":{"type":"function","function":{"name":"f"}})",
+       R"(,"response_format":{"type":"json_schema"})", R"(,"logprobs":true)", R"(,"presence_penalty":1)",
+       R"(,"logit_bias":{"5":10})"})
+    test_value(parse_chat_request(std::string(R"({"messages":[{"role":"user","content":"x"}])") + ignored + "}", lenient));
+  test_require(!parse_chat_request(R"({"messages":[{"role":"user","content":"x"}],"n":2})", lenient), "n above 1 stays rejected");
+  test_require(!parse_completion_request(R"({"prompt":[1]})", defaults), "token prompts are unsupported");
+}
+
+// Feeds a reply byte by byte, as the fake engine does.
+ReplyDelta parse_bytes(ReplyParser& parser, std::string_view text) {
+  ReplyDelta all;
+  const auto add = [&](const ReplyDelta& d) {
+    test_require(utf8_complete(d.content) == d.content.size(), "deltas end on UTF-8 boundaries");
+    all.content += d.content;
+    all.reasoning += d.reasoning;
+    all.calls.insert(all.calls.end(), d.calls.begin(), d.calls.end());
+  };
+  for (const char c : text) add(test_value(parser.push(static_cast<unsigned char>(c), std::string_view(&c, 1))));
+  add(test_value(parser.finish()));
+  return all;
+}
+
+// Whether the prompt leaves the model inside its think block: Qwen3.5 ends it with <think> and a newline,
+// Qwen4 with <think> alone, or <think></think> when thinking is off.
+void thinking_prompts() {
+  const int32_t think = 10, close = 11, newline = 12, other = 13;
+  const auto open = [&](std::vector<int32_t> ids) { return prompt_ends_in_think(ids, think, close); };
+  test_require(open({other, think, newline}), "Qwen3.5 thinking prompt");
+  test_require(open({other, think}), "Qwen4 thinking prompt");
+  test_require(!open({other, think, close}), "Qwen4 thinking off");
+  test_require(!open({other, close, newline}), "Qwen3.5 thinking off");
+  test_require(open({think}) && !open({}) && !open({other}), "short prompts");
+}
+
+void tagged_replies() {
+  auto thinking = tagged_parser({}, true);
+  auto reply = parse_bytes(*thinking, "plan\n</think>\n\nH\xc3\xa9 <b> <thin");
+  test_require(reply.reasoning == "plan" && reply.content == "H\xc3\xa9 <b> <thin", "reasoning then content");
+  const ToolSchemas schemas{{"f", {{"n", "integer"}, {"s", "string"}}}};
+  auto tools = tagged_parser(schemas, false);
+  reply = parse_bytes(*tools, "Ok.\n\n<tool_call>\n<function=f>\n<parameter=n>\n5\n</parameter>\n"
+      "<parameter=s>\n7\nx\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=g>\n</function>\n</tool_call>");
+  test_require(reply.content == "Ok." && reply.calls.size() == 2, "two tool calls");
+  test_require(reply.calls[0].name == "f" && reply.calls[0].arguments == R"({"n":5,"s":"7\nx"})", "typed arguments");
+  test_require(reply.calls[1].name == "g" && reply.calls[1].arguments == "{}", "empty arguments");
+  auto broken = tagged_parser({}, false);
+  test_require(parse_bytes(*broken, "<tool_call>nonsense</tool_call>").content == "<tool_call>nonsense</tool_call>",
+      "a malformed call stays visible");
+}
+
+void channel_replies() {
+  const ChannelIds ids{1, 2, 3, 4, 5, [](int32_t id) { return id < 100; }};
+  const auto feed = [&](ReplyParser& parser, std::initializer_list<std::pair<int32_t, std::string_view>> tokens) {
+    ReplyDelta all;
+    for (const auto& [id, piece] : tokens) {
+      const auto d = test_value(parser.push(id, piece));
+      all.content += d.content;
+      all.reasoning += d.reasoning;
+      all.calls.insert(all.calls.end(), d.calls.begin(), d.calls.end());
+    }
+    return all;
+  };
+  auto parser = channel_parser(ids, 3);
+  const auto reply = feed(*parser, {{100, "why"}, {5, ""}, {1, ""}, {2, ""}, {101, "yes"}, {5, ""},
+      {1, ""}, {102, "f"}, {4, ""}, {103, R"({"name":"f","args":{"a":1}})"}, {5, ""}});
+  test_require(reply.reasoning == "why" && reply.content == "yes", "channels");
+  test_require(reply.calls.size() == 1 && reply.calls[0].name == "f" && reply.calls[0].arguments == R"({"a":1})", "call");
+  auto bad = channel_parser(ids, {});
+  test_require(!bad->push(4, "").has_value() || !bad->push(100, "x").has_value() || !bad->push(5, "").has_value(),
+      "invalid call JSON is an error");
+}
+
+void stop_strings() {
+  StopFilter filter({"END", "xy"});
+  std::string out;
+  for (const char c : std::string_view("abENcENDtail")) out += filter.push(std::string_view(&c, 1));
+  out += filter.finish();
+  test_require(out == "abENc" && filter.stopped(), "stops before the match");
+  StopFilter open({"END"});
+  auto released = open.push("aE");
+  released += open.finish();
+  test_require(released == "aE" && !open.stopped(), "partial match is released");
+}
+
+// A scripted model: selects the next script token and records what it consumed.
+struct ScriptModel : ServeModel {
+  std::vector<uint32_t> script, state;
+  SamplingParams configured;
+  uint32_t fed = 0, resets = 0;
+  size_t next = 0;
+  bool refuse_rewind = false, fail = false;
+  size_t chunk = 1024;
+  uint32_t width = 0, drafts = 0;  // width 0: no drafting
+  Speculation counts;
+  Speculation speculation() const override { return counts; }
+  uint32_t draft_width() const override { return width; }
+  Result<std::vector<uint32_t>> draft(uint32_t pending) override {
+    ++drafts;
+    state.push_back(pending);
+    std::vector<uint32_t> out;
+    while (out.size() <= width && next < script.size()) out.push_back(uint32_t(script[next++]));
+    counts.proposed += width;
+    counts.accepted += out.size() - 1;
+    for (size_t i = 0; i < width && i < Speculation::positions; ++i) ++counts.proposed_at[i];
+    for (size_t i = 0; i + 1 < out.size() && i < Speculation::positions; ++i) ++counts.accepted_at[i];
+    state.insert(state.end(), out.begin(), out.end() - 1);
+    return out;
+  }
+  size_t prefill_chunk() const override { return chunk; }
+  bool prompting = true;  // until the first selection of a request
+  Status configure(const SamplingParams& params) override {
+    configured = params;
+    prompting = true;
+    next = 0;
+    return {};
+  }
+  Status feed(std::span<const uint32_t> tokens) override {
+    if (fail) return failure("device lost", ErrorCode::level_zero);
+    state.insert(state.end(), tokens.begin(), tokens.end());
+    fed += uint32_t(tokens.size());
+    return {};
+  }
+  Result<int32_t> select(std::span<const uint32_t> tokens) override {
+    if (prompting) fed += uint32_t(tokens.size());
+    prompting = false;
+    if (fail) return failure("device lost", ErrorCode::level_zero);
+    state.insert(state.end(), tokens.begin(), tokens.end());
+    return int32_t(next < script.size() ? script[next++] : 0);
+  }
+  Status rewind(uint32_t position) override {
+    if (refuse_rewind && position) return failure("cannot rewind");
+    if (!position) ++resets;
+    state.resize(position);
+    return {};
+  }
+  // The end-of-prompt snapshot: a copy of the state taken before the last prompt token.
+  std::vector<uint32_t> snap;
+  uint32_t snapshots = 0;
+  Status snapshot() override {
+    snap = state;
+    ++snapshots;
+    return {};
+  }
+  Result<size_t> restore_snapshot(std::span<const uint32_t> input) override {
+    if (snap.empty() || snap.size() >= input.size() || !std::ranges::equal(snap, input.first(snap.size()))) return size_t(0);
+    state = snap;
+    return snap.size();
+  }
+  // A disk of saved sequences by file name, shared between models, like the prompt cache files.
+  std::map<std::string, std::vector<uint32_t>>* disk = nullptr;
+  Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input) override {
+    if (!disk || !disk->contains(path)) return size_t(0);
+    const auto& saved = disk->at(path);
+    if (saved.empty() || saved.size() >= input.size() || !std::ranges::equal(saved, input.first(saved.size()))) return size_t(0);
+    state = saved;
+    return saved.size();
+  }
+  Status save_state(const std::string& path) override {
+    if (disk) (*disk)[path] = state;
+    return {};
+  }
+};
+
+// Prometheus text: counters, gauges and histograms with cumulative buckets.
+void metric_families() {
+  Metrics metrics;
+  metrics.queued();
+  metrics.started();
+  Generation first;
+  first.prompt_tokens = 100;
+  first.cached_tokens = 40;
+  first.completion_tokens = 10;
+  first.prompt_ms = 500;
+  first.predicted_ms = 500;
+  metrics.finished("stop", first, 0.5, 1.5);
+  metrics.queued();
+  metrics.started();
+  Generation second;
+  second.prompt_tokens = 10;
+  second.completion_tokens = 2;
+  second.prompt_ms = 5000;
+  second.predicted_ms = 100;
+  metrics.finished("length", second, 1.5, 6.7);
+  const auto text = metrics.render("m", 4096, {});
+  // How each request started, snapshots, tool calls and reasoning tokens.
+  Metrics outcomes;
+  Generation resumed;
+  resumed.start = Start::snapshot;
+  resumed.snapshot_taken = true;
+  outcomes.queued();
+  outcomes.started();
+  outcomes.finished("stop", resumed, 0, 1, {2, 7});
+  const auto counted = outcomes.render("m", 4096, {});
+  test_require(has(counted, "zero_prefix_starts_total{start=\"snapshot\"} 1") && has(counted, "zero_prefix_starts_total{start=\"reset\"} 0") &&
+      has(counted, "zero_snapshots_taken_total 1") && has(counted, "zero_tool_calls_total 2") &&
+      has(counted, "zero_reasoning_tokens_total 7"), "outcome counters");
+  Metrics info;
+  info.set_info({{"commit", "abc"}, {"kv", "f32"}});
+  test_require(has(info.render("m", 4096, {}), "zero_build_info{commit=\"abc\",kv=\"f32\",model=\"m\"} 1"), "build info");
+  test_require(has(text, "zero_prompt_tokens_total 70") && has(text, "zero_prefix_cache_hit_tokens_total 40") &&
+      has(text, "zero_prefix_cache_query_tokens_total 110") && has(text, "zero_generation_tokens_total 12"), "token counters");
+  test_require(has(text, "zero_time_to_first_token_seconds_bucket{le=\"1\"} 1") &&
+      has(text, "zero_time_to_first_token_seconds_bucket{le=\"10\"} 2") &&
+      has(text, "zero_time_to_first_token_seconds_count 2") && has(text, "zero_time_to_first_token_seconds_sum 7.5"), "histogram");
+  test_require(has(text, "zero_decode_tokens_per_second 20") && has(text, "zero_max_context_tokens{model=\"m\"} 4096"), "gauges");
+}
+
+// The device numbers come from files; a missing one is absent from the stats and from the metrics.
+void device_stats() {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / "zero_device_stats_test";
+  std::error_code ignored;
+  fs::remove_all(root, ignored);
+  const fs::path device = root / "pci" / "0000:00:02.0";
+  fs::create_directories(device / "tile0" / "gt0" / "freq0" / "throttle", ignored);
+  fs::create_directories(root / "drm" / "card0", ignored);
+  fs::create_directory_symlink(device, root / "drm" / "card0" / "device", ignored);
+  fs::create_directories(root / "proc" / "fdinfo", ignored);
+  const auto write = [](const fs::path& path, std::string_view text) { std::ofstream(path) << text; };
+  const auto freq = device / "tile0" / "gt0" / "freq0";
+  write(device / "vendor", "0x8086\n");
+  write(freq / "throttle" / "status", "1\n");
+  write(freq / "throttle" / "reason_pl1", "1\n");
+  write(freq / "throttle" / "reason_thermal", "0\n");
+  // The server's own DRM clients: one holding two descriptors, and one on another card.
+  const std::string mine = "drm-driver:\txe\ndrm-client-id:\t7\ndrm-pdev:\t0000:00:02.0\ndrm-resident-system:\t100 KiB\n"
+      "drm-resident-gtt:\t28 KiB\ndrm-cycles-ccs:\t50\ndrm-total-cycles-ccs:\t200\ndrm-engine-capacity-vcs:\t2\n";
+  write(root / "proc" / "fdinfo" / "3", mine);
+  write(root / "proc" / "fdinfo" / "4", mine);
+  write(root / "proc" / "fdinfo" / "5", "drm-driver:\txe\ndrm-client-id:\t8\ndrm-pdev:\t0000:03:00.0\ndrm-resident-system:\t999 KiB\n");
+  write(root / "proc" / "fdinfo" / "6", "pos:\t0\nflags:\t02\n");
+  write(freq / "act_freq", "1234\n");
+  write(freq / "max_freq", "2300\n");
+  write(root / "meminfo", "MemTotal:       32000000 kB\nMemFree: 1 kB\nMemAvailable:   20000000 kB\nGPUReclaim:      4000000 kB\n");
+  const auto stats = read_device_stats(root / "drm", root / "meminfo", root / "proc");
+  test_require(stats.clock_mhz && *stats.clock_mhz == 1234 && stats.max_clock_mhz && *stats.max_clock_mhz == 2300, "clock");
+  test_require(stats.throttled == true && stats.throttle_reasons.size() == 2 && stats.throttle_reasons.at("pl1") &&
+      !stats.throttle_reasons.at("thermal"), "throttle");
+  test_require(stats.own_memory == 128ull * 1024, "this process's memory counts each client once, on this card only");
+  test_require(stats.engines.size() == 1 && stats.engines.at("ccs").busy == 50 && stats.engines.at("ccs").total == 200, "engine cycles");
+  test_require(stats.memory_available == 24000000ull * 1024 && stats.memory_total == 32000000ull * 1024, "memory");
+  const auto none = read_device_stats(root / "missing", root / "missing");
+  test_require(!none.clock_mhz && !none.memory_total, "missing files give no values");
+  Metrics metrics;
+  test_require(!has(metrics.render("m", 8, none), "zero_gpu_clock_mhz"), "absent values are not exported");
+  Generation drafting;
+  drafting.drafts.proposed = 50;
+  drafting.drafts.accepted = 30;
+  drafting.drafts.proposed_at[0] = 20;
+  drafting.drafts.accepted_at[0] = 18;
+  drafting.drafts.proposed_at[1] = 15;
+  drafting.drafts.accepted_at[1] = 9;
+  metrics.queued();
+  metrics.started();
+  metrics.finished("stop", drafting, 0, 1);
+  const auto text = metrics.render("m", 8, stats);
+  test_require(has(text, "zero_gpu_clock_mhz 1234") && has(text, "zero_gpu_max_clock_mhz 2300") &&
+      has(text, "zero_memory_available_bytes 24576000000") && has(text, "zero_draft_tokens_total 50") &&
+      has(text, "zero_draft_tokens_accepted_total 30"), "device and speculation metrics");
+  test_require(has(text, "zero_draft_position_offered_total{position=\"1\"} 20") && has(text, "zero_draft_position_accepted_total{position=\"1\"} 18") &&
+      has(text, "zero_draft_position_offered_total{position=\"2\"} 15") && has(text, "zero_draft_position_accepted_total{position=\"2\"} 9") &&
+      !has(text, "position=\"3\""), "counts by draft position");
+  test_require(has(text, "zero_gpu_throttled 1") && has(text, "zero_gpu_throttle_reason{reason=\"pl1\"} 1") &&
+      has(text, "zero_gpu_throttle_reason{reason=\"thermal\"} 0") && has(text, "zero_gpu_memory_resident_bytes 131072") &&
+      has(text, "zero_gpu_busy_cycles_total{engine=\"ccs\"} 50") && has(text, "zero_gpu_cycles_total{engine=\"ccs\"} 200"), "device metrics");
+  fs::remove_all(root, ignored);
+}
+
+void sessions() {
+  ScriptModel model;
+  model.script = {5, 6, 0};
+  Session session(model, 32, [](int32_t t) { return t == 0; });
+  std::vector<int32_t> out;
+  const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+  SamplingParams params;
+  params.temperature = 0;
+  const std::vector<uint32_t> first{1, 2, 3};
+  auto done = test_value(session.run(first, params, collect));
+  test_require(out == std::vector<int32_t>{5, 6} && done.finish == Finish::stop && done.completion_tokens == 2 &&
+      done.prompt_tokens == 3 && !done.cached_tokens, "greedy reply");
+  const std::vector<uint32_t> second{1, 2, 3, 5, 6, 9};
+  done = test_value(session.run(second, params, collect));
+  test_require(done.cached_tokens == 5 && model.fed == 4, "only new tokens are prefilled");
+  model.refuse_rewind = true;
+  const std::vector<uint32_t> other{1, 2, 7};
+  done = test_value(session.run(other, params, collect));
+  test_require(!done.cached_tokens && model.state.size() >= 3 && model.state[2] == 7, "refused rewind starts over");
+  params.max_tokens = 1;
+  out.clear();
+  done = test_value(session.run(first, params, collect));
+  test_require(done.finish == Finish::length && out.size() == 1, "token limit");
+  params.max_tokens = 0;
+  params.temperature = 1;
+  out.clear();
+  done = test_value(session.run(first, params, collect));
+  test_require(out == std::vector<int32_t>{5, 6} && model.configured.temperature == 1, "the model gets the request's sampling");
+  test_require(!session.run(std::vector<uint32_t>(32, 1), params, collect), "prompt fills the context");
+  model.fail = true;
+  const std::vector<uint32_t> fresh{4};
+  test_require(!session.run(fresh, params, collect), "model errors propagate");
+  model.fail = false;
+  const auto resets = model.resets;
+  done = test_value(session.run(second, params, collect));
+  test_require(!done.cached_tokens && model.resets > resets, "an error discards the history");
+}
+
+// Drafting does not depend on the sampling settings: the model selects every
+// token it returns with them.
+void sampled_drafting() {
+  for (const double temperature : {0.0, 0.7}) {
+    ScriptModel model;
+    model.script = {5, 6, 7, 8, 0};
+    model.width = 3;
+    Session session(model, 32, [](int32_t t) { return t == 0; });
+    std::vector<int32_t> out;
+    const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+    SamplingParams params;
+    params.temperature = temperature;
+    test_value(session.run(std::vector<uint32_t>{1, 2}, params, collect));
+    test_require(model.drafts == 1 && out == std::vector<int32_t>{5, 6, 7, 8}, "drafting at every temperature");
+  }
+}
+
+// Chat templates written for Python Jinja call string methods.
+void template_string_methods() {
+  const auto file = inkling_chat_test::fixture();
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  const auto format = test_value(JinjaTemplate::compile(
+      R"({% set s = messages[0].content %}{{ s.startswith("<a>") }},{{ s.endswith("</a>") }},)"
+      R"({{ s.split("</a>")[0].split("<a>")[-1] }},{{ "\n x \n".strip() }},{{ "\n x \n".rstrip("\n") }},)"
+      R"({{ "\n x".lstrip("\n") }},{{ "a  b".split()|length }})"));
+  const auto rendered = test_value(format.encode_request(tokenizer, R"({"messages":[{"role":"user","content":"<a> hi </a>"}]})"));
+  test_require(test_value(tokenizer.decode(rendered.tokens)) == "True,True, hi ,x,\n x , x,2" ||
+      test_value(tokenizer.decode(rendered.tokens)) == "true,true, hi ,x,\n x , x,2", "string methods");
+  // dict.get(key[, default]): a missing key is none or the default.
+  const auto getter = test_value(JinjaTemplate::compile(
+      R"({% set m = messages[0] %}{{ m.get("role") }},{{ m.get("none") is none }},{{ m.get("none", "d") }},{{ m.get("content", "d") }})"));
+  const auto got = test_value(getter.encode_request(tokenizer, R"({"messages":[{"role":"user","content":"hi"}]})"));
+  test_require(test_value(tokenizer.decode(got.tokens)) == "user,true,d,hi" ||
+      test_value(tokenizer.decode(got.tokens)) == "user,True,d,hi", "map get");
+}
+
+HttpCall post(std::string_view path, std::string_view body) {
+  return {"POST", std::string(path), "", "application/json", "127.0.0.1:8080", std::string(body)};
+}
+
+// A request's drafts are the difference of the model's counters across it.
+void draft_counts() {
+  ScriptModel model;
+  model.width = 2;
+  model.script = {5, 6, 7, 8, 9, 0};
+  Session session(model, 64, [](int32_t t) { return t == 0; });
+  SamplingParams params;
+  params.temperature = 0;
+  const TokenSink collect = [](int32_t) -> Result<bool> { return true; };
+  const std::vector<uint32_t> prompt{1, 2, 3};
+  const auto first = test_value(session.run(prompt, params, collect));
+  test_require(first.drafts.proposed > 0 && first.drafts.proposed == model.counts.proposed &&
+      first.drafts.accepted == model.counts.accepted, "a request counts its drafts");
+  model.script = {5, 6, 0};
+  const auto before = model.counts;
+  const auto second = test_value(session.run(prompt, params, collect));
+  test_require(second.drafts.proposed == model.counts.proposed - before.proposed, "counts are per request");
+  test_require(first.drafts.proposed_at[0] == model.counts.proposed_at[0] - second.drafts.proposed_at[0] && first.drafts.proposed_at[0] > 0 &&
+      first.drafts.proposed_at[1] > 0 && first.drafts.proposed_at[2] == 0, "counts by position");
+}
+
+// A model that cannot rewind (recurrent state) resumes a repeated or branching prompt from the snapshot taken
+// before the last token of the previous long prompt.
+void snapshot_sessions() {
+  ScriptModel model;
+  model.refuse_rewind = true;
+  model.script = {5, 6, 0};
+  Session session(model, 1024, [](int32_t t) { return t == 0; });
+  SamplingParams params;
+  params.temperature = 0;
+  std::vector<int32_t> out;
+  const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+  std::vector<uint32_t> prompt(300);
+  for (size_t i = 0; i < prompt.size(); ++i) prompt[i] = uint32_t(1 + i % 50);
+  const auto first_run = test_value(session.run(prompt, params, collect));
+  test_require(first_run.start == Start::fresh && first_run.snapshot_taken, "a first request starts fresh and snapshots");
+  test_require(model.snapshots == 1, "a long prompt is snapshotted once");
+  model.fed = 0;
+  const auto again = test_value(session.run(prompt, params, collect));
+  test_require(again.cached_tokens == 299 && model.fed == 1 && model.resets == 0, "a repeated prompt resumes from the snapshot");
+  test_require(again.start == Start::snapshot && !again.snapshot_taken, "a repeat resumes from the snapshot");
+  test_require(model.snapshots == 1, "a resumed prompt keeps the snapshot");
+  auto branch = prompt;
+  branch.insert(branch.end(), {7, 7, 7});
+  const auto longer = test_value(session.run(branch, params, collect));
+  test_require(longer.cached_tokens == 299 && model.resets == 0, "a prompt extending the snapshot resumes too");
+  test_require(longer.start == Start::snapshot, "so does a prompt that extends it");
+  std::vector<uint32_t> short_prompt{1, 2, 3};
+  test_value(session.run(short_prompt, params, collect));
+  test_require(model.snapshots == 1, "short prompts are not snapshotted");
+  model.script = {5, 6, 0};
+  test_value(session.run(short_prompt, params, collect));
+  const std::vector<uint32_t> next{1, 2, 3, 5, 6, 9};
+  test_require(test_value(session.run(next, params, collect)).start == Start::extended, "a continuation extends the sequence");
+  const std::vector<uint32_t> unrelated{9, 9, 9, 9};
+  test_require(test_value(session.run(unrelated, params, collect)).start == Start::reset, "an unrelated prompt resets");
+}
+
+// --prompt-cache: a new process restores the saved sequence when the first request extends it.
+void cached_sessions() {
+  std::map<std::string, std::vector<uint32_t>> disk;
+  SamplingParams params;
+  params.temperature = 0;
+  std::vector<int32_t> out;
+  const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+  const std::vector<uint32_t> first{1, 2, 3};
+  {
+    ScriptModel model;
+    model.disk = &disk;
+    model.script = {5, 6, 0};
+    Session session(model, 32, [](int32_t t) { return t == 0; }, {"cache", false});
+    test_value(session.run(first, params, collect));
+    test_require(disk.empty(), "nothing is saved until asked");
+    test_ok(session.save());
+    test_require(disk.at("cache").size() >= 3 && disk.at("cache")[0] == 1, "the sequence is saved");
+  }
+  const auto saved = disk.at("cache");
+  ScriptModel model;
+  model.disk = &disk;
+  model.script = {7, 0};
+  Session session(model, 32, [](int32_t t) { return t == 0; }, {"cache", false});
+  std::vector<uint32_t> second = saved;
+  second.push_back(9);
+  const auto done = test_value(session.run(second, params, collect));
+  test_require(done.cached_tokens == saved.size() && model.fed == 1, "the first request restores the file");
+  std::vector<uint32_t> other{4, 4, 4, 4};
+  const auto missed = test_value(session.run(other, params, collect));
+  test_require(!missed.cached_tokens, "later requests do not read the file again");
+
+  // Saving after every reply, for a model whose state follows the conversation.
+  std::map<std::string, std::vector<uint32_t>> every;
+  ScriptModel kept;
+  kept.disk = &every;
+  kept.script = {5, 0};
+  Session eager(kept, 32, [](int32_t t) { return t == 0; }, {"cache", true});
+  test_value(eager.run(first, params, collect));
+  test_require(every.contains("cache"), "--prompt-cache-all saves after the reply");
+}
+
+void interrupted_sessions() {
+  ScriptModel model;
+  model.script = {5, 6, 0};
+  model.chunk = 4;
+  Session session(model, 64, [](int32_t t) { return t == 0; });
+  const std::vector<uint32_t> prompt(10, 1);
+  std::vector<int32_t> out;
+  const TokenSink collect = [&](int32_t t) -> Result<bool> { out.push_back(t); return true; };
+  SamplingParams params;
+  params.temperature = 0;
+  int checks = 2;
+  auto done = test_value(session.run(prompt, params, collect, [&] { return checks-- > 0; }));
+  test_require(done.interrupted && out.empty() && model.fed == 8, "prefill stops between chunks");
+  done = test_value(session.run(prompt, params, collect));
+  test_require(!done.interrupted && done.cached_tokens == 8 && model.fed == 10, "fed chunks are reused");
+}
+
+void api() {
+  ServeApi server(fake_engine(256), {});
+  Recorder health;
+  server.handle({"GET", "/health", "", "", "localhost", ""}, health);
+  test_require(health.status == 200, "health");
+  Recorder models;
+  server.handle({"GET", "/v1/models", "", "", "[::1]:1", ""}, models);
+  test_require(models.status == 200 && has(models.body, "\"zero-fake\""), "models");
+
+  Recorder whole;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"hi there"}]})"), whole);
+  simdjson::dom::parser parser;
+  simdjson::dom::element root;
+  test_require(whole.status == 200 && !parser.parse(whole.body).get(root), "chat reply is JSON");
+  std::string_view content, finish;
+  test_require(!root["choices"].at(0)["message"]["content"].get(content) && content == "hi there", "echo");
+  test_require(!root["choices"].at(0)["finish_reason"].get(finish) && finish == "stop", "finish");
+  uint64_t total = 0;
+  test_require(!root["usage"]["total_tokens"].get(total) && total > 16, "usage");
+  // llama.cpp's timings object: tokens, milliseconds and tokens per second of the prompt and of the reply.
+  uint64_t predicted = 0, prompt_n = 0, cache_n = 9;
+  double prompt_ms = -1, per_second = -1;
+  test_require(!root["timings"]["predicted_n"].get(predicted) && predicted > 0 && !root["timings"]["prompt_n"].get(prompt_n) &&
+      prompt_n > 0 && !root["timings"]["cache_n"].get(cache_n) && cache_n == 0 && !root["timings"]["prompt_ms"].get(prompt_ms) &&
+      prompt_ms >= 0 && !root["timings"]["predicted_per_second"].get(per_second) && per_second >= 0, "timings");
+
+  Recorder props;
+  server.handle({"GET", "/props", "", "", "localhost", ""}, props);
+  simdjson::dom::parser props_parser;
+  simdjson::dom::element props_root;
+  uint64_t n_ctx = 0;
+  std::string_view alias;
+  test_require(props.status == 200 && !props_parser.parse(props.body).get(props_root) &&
+      !props_root["default_generation_settings"]["n_ctx"].get(n_ctx) && n_ctx > 0 && !props_root["model_alias"].get(alias) &&
+      alias == "zero-fake", "props");
+
+  Recorder stream;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user",
+      "content":"<think>a</think>b<tool_call>\n<function=f>\n</function>\n</tool_call>"}],
+      "stream":true,"stream_options":{"include_usage":true}})"), stream);
+  test_require(stream.ended && stream.events.size() > 4 && stream.events.back() == "[DONE]", "stream ends");
+  std::string all;
+  for (const auto& e : stream.events) all += e;
+  test_require(has(all, R"("role":"assistant")") && has(all, R"("reasoning_content":"a")") &&
+      has(all, R"("content":"b")") && has(all, R"("name":"f","arguments":"{}")") &&
+      has(all, R"("finish_reason":"tool_calls")") && has(all, R"("completion_tokens")"), "stream parts");
+
+  Recorder stopped;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"one two"}],"stop":" t"})"), stopped);
+  test_require(has(stopped.body, R"("content":"one")") && has(stopped.body, R"("finish_reason":"stop")"), "stop string");
+  Recorder raw;
+  server.handle(post("/v1/completions", R"({"prompt":"abc","max_tokens":2})"), raw);
+  test_require(has(raw.body, R"("text":"ab")") && has(raw.body, R"("finish_reason":"length")"), "completions");
+
+  Recorder metrics;
+  server.handle({"GET", "/metrics", "", "", "localhost", ""}, metrics);
+  test_require(metrics.status == 200 && has(metrics.body, "# TYPE zero_requests_finished_total counter") &&
+      has(metrics.body, "zero_requests_finished_total{finish_reason=\"stop\"} 3") &&
+      has(metrics.body, "zero_requests_finished_total{finish_reason=\"length\"} 1") &&
+      has(metrics.body, "zero_time_to_first_token_seconds_bucket{le=\"+Inf\"} 4") &&
+      has(metrics.body, "zero_requests_running 0") && has(metrics.body, "zero_requests_waiting 0") &&
+      has(metrics.body, "zero_max_context_tokens") && has(metrics.body, "zero_generation_tokens_total"), "metrics");
+
+  // A client that left while queued or during the prompt costs no generation.
+  Recorder left;
+  left.alive_calls = 0;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"abc"}]})"), left);
+  test_require(left.status == 0 && left.body.empty(), "nothing is sent to a gone client");
+  Recorder leaving;
+  leaving.alive_calls = 3;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"abcdefgh"}]})"), leaving);
+  test_require(leaving.status == 0, "a reply is abandoned midway");
+  Recorder gone;
+  gone.alive_events = 2;
+  server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"abcdef"}],"stream":true})"), gone);
+  test_require(gone.events.size() == 2, "a closed client ends the reply");
+
+  const auto status = [&](const HttpCall& call) {
+    Recorder r;
+    server.handle(call, r);
+    test_require(r.status == 200 || has(r.body, "\"error\""), "errors have a body");
+    return r.status;
+  };
+  test_require(status(post("/nowhere", "{}")) == 404, "unknown route");
+  test_require(status({"GET", "/v1/chat/completions", "", "", "localhost", ""}) == 405, "method");
+  test_require(status(post("/v1/chat/completions", "{")) == 400, "bad JSON");
+  auto call = post("/v1/chat/completions", R"({"messages":[{"role":"user","content":"x"}]})");
+  call.content_type = "text/plain";
+  test_require(status(call) == 415, "a cross-site form post is refused");
+  call.content_type = "application/json; charset=utf-8";
+  call.host = "attacker.example";
+  test_require(status(call) == 403, "a rebound host name is refused");
+  Recorder overflow;
+  server.handle(post("/v1/completions", "{\"prompt\":\"" + std::string(300, 'a') + "\"}"), overflow);
+  test_require(overflow.status == 400 && has(overflow.body, "context_length_exceeded"), "context overflow");
+
+  ServeApi locked(fake_engine(), {"secret", {}, false, false});
+  Recorder denied, allowed;
+  locked.handle({"GET", "/v1/models", "Bearer nope", "", "box", ""}, denied);
+  locked.handle({"GET", "/v1/models", "Bearer secret", "", "box", ""}, allowed);
+  test_require(denied.status == 401 && allowed.status == 200, "API key");
+}
+}
+
+int main() {
+  json_strings();
+  requests();
+  thinking_prompts();
+  tagged_replies();
+  channel_replies();
+  stop_strings();
+  device_stats();
+  metric_families();
+  sessions();
+  sampled_drafting();
+  draft_counts();
+  snapshot_sessions();
+  cached_sessions();
+  interrupted_sessions();
+  api();
+  template_string_methods();
+  std::cout << "serve tests passed\n";
+}

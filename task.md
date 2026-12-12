@@ -278,21 +278,21 @@ Deliver the Megakernel and FP32 CPU reference, the two Linux executables `zero` 
 - `src/vk_device.hpp` and `src/vk_device.cpp` handle Vulkan 1.4 setup, `VK_EXT_memory_budget`, and the compute queue. Select the Arc 140T using `vendorID == 0x8086` and `deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU`, excluding llvmpipe. Put the device and memory selection checks in `src/vk_device_test.cpp`.
 - `src/vk_buffer.hpp` and `src/vk_buffer.cpp` handle `HOST_VISIBLE | HOST_COHERENT | DEVICE_LOCAL` buffers, mapped access, and the cache-eviction helper using a buffer larger than 16 MiB. `src/vk_buffer_test.cpp` verifies direct mapping and alignment.
 - `src/vk_pipeline.hpp` and `src/vk_pipeline.cpp` handle SPIR-V loading, specialization, SIMD16 control, dispatch recording, and `VK_KHR_pipeline_executable_properties` diagnostics. `src/vk_pipeline_test.cpp` verifies subgroup size, spills and fills, and the `M = 4` SLM limit.
-- `src/q4k_codec.hpp` and `src/q4k_codec.cpp` define the 144-byte `block_q4_K` layout and independent CPU decoder. `src/q4k_codec_test.cpp` verifies the CPU decoder and GPU unpacking for all eight groups.
+- `src/format/q4k_codec.hpp` and `src/format/q4k_codec.cpp` define the 144-byte `block_q4_K` layout and independent CPU decoder. `src/q4k_codec_test.cpp` verifies the CPU decoder and GPU unpacking for all eight groups.
 - `src/moe_reference.hpp` and `src/moe_reference.cpp` provide deterministic fixtures and the FP32 MoE reference. `src/moe_reference_test.cpp` checks RMSNorm, Top-8 softmax, and single-hot routing.
 - `src/moe_megakernel_test.cpp` owns the `engine_tests` entry point, end-to-end GPU accuracy checks, and the barrier stress test.
 - `src/bench_main.cpp` owns argument parsing, `--bench-active`, `--bench-suite`, and Vulkan timestamp collection. It calls the shared cache-eviction helper during benchmark runs.
 
 ### Parallel Step 1 implementation
 
-1. **Define the interfaces.** The orchestrator writes `src/vk_device.hpp`, `src/vk_buffer.hpp`, `src/vk_pipeline.hpp`, `src/q4k_codec.hpp`, `src/moe_reference.hpp`, `src/specialization_ids.hpp`, and the initial `CMakeLists.txt` before assigning work. Agree on descriptor bindings, buffer layouts, push constants, specialization IDs, per-dispatch state, and test entry signatures.
+1. **Define the interfaces.** The orchestrator writes `src/vk_device.hpp`, `src/vk_buffer.hpp`, `src/vk_pipeline.hpp`, `src/format/q4k_codec.hpp`, `src/moe_reference.hpp`, `src/specialization_ids.hpp`, and the initial `CMakeLists.txt` before assigning work. Agree on descriptor bindings, buffer layouts, push constants, specialization IDs, per-dispatch state, and test entry signatures.
 2. **Assign disjoint file ownership.** Assign each work package to a subagent following the [parallel implementation rules](AGENTS.md#parallel-implementation).
 
    | Work package | Owned files |
    | --- | --- |
    | Vulkan device and buffers | `src/vk_device.cpp`, `src/vk_device_test.cpp`, `src/vk_buffer.cpp`, `src/vk_buffer_test.cpp` |
    | Pipeline and diagnostics | `src/vk_pipeline.cpp`, `src/vk_pipeline_test.cpp` |
-   | Q4_K codec and CPU reference | `src/q4k_codec.cpp`, `src/q4k_codec_test.cpp`, `src/moe_reference.cpp`, `src/moe_reference_test.cpp` |
+   | Q4_K codec and CPU reference | `src/format/q4k_codec.cpp`, `src/q4k_codec_test.cpp`, `src/moe_reference.cpp`, `src/moe_reference_test.cpp` |
    | GLSL decoder and Megakernel | `shaders/q4k_dequant.glsl`, `shaders/moe_megakernel.comp` |
 
 3. **Integrate and verify.** The orchestrator owns `src/moe_megakernel_test.cpp` and `src/bench_main.cpp`. After integration, run the [build and test commands](AGENTS.md#build-and-tests), followed by `./build/zero --bench-active`. Resolve build, SPIR-V, and correctness failures. Report the four gate results and the active benchmark row against the 0.65 ms target.
@@ -313,7 +313,7 @@ Deliver the Megakernel and FP32 CPU reference, the two Linux executables `zero` 
 
 ## After Step 1 — Zero-copy model integration
 
-Add `src/gguf.hpp`, `src/gguf.cpp`, and `src/gguf_test.cpp` for the GGUF v3 parser and tests. Include the loader in the internal library and its tests in `engine_tests`. The tensor inspector covers the header, `inkling2_loop.*` metadata, and tensor table. Print the shapes, offsets, and quantization types (`Q4_K`, `Q6_K`, `Q8_0`, `F16`) for Layer 0 and Layer 6 (loop start).
+Add `src/format/gguf.hpp`, `src/format/gguf.cpp`, and `src/format/gguf_test.cpp` for the GGUF v3 parser and tests. Include the loader in the internal library and its tests in `engine_tests`. The tensor inspector covers the header, `inkling2_loop.*` metadata, and tensor table. Print the shapes, offsets, and quantization types (`Q4_K`, `Q6_K`, `Q8_0`, `F16`) for Layer 0 and Layer 6 (loop start).
 
 Map `Inkling-2-Mini-UD-Q4_K_XL.gguf` with `mmap` (`MAP_PRIVATE | MAP_POPULATE`) and `madvise(MADV_HUGEPAGE)`. Use `VK_EXT_external_memory_host` with `VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT` to import an aligned range covering the tensors with zero `memcpy`. Report `minImportedHostPointerAlignment`, check the import address and size, and intersect the memory type masks from `vkGetMemoryHostPointerPropertiesEXT` and the buffer requirements. Preserve tensor offsets within the imported range and keep the mapping alive until the Vulkan memory is released. [Vulkan host memory import](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_external_memory_host.html)
 

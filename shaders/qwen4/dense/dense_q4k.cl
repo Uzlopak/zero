@@ -3,7 +3,7 @@
 // One subgroup of 16 computes one output row; eight rows per workgroup of 128.
 // A block holds 256 weights. Each lane block-reads two of its 32 weight words
 // (words lane and lane + 16, four bytes each) and loads the matching activations.
-// weights: n rows of k/256 blocks. See src/qwen4_ze_dense.hpp.
+// weights: n rows of k/256 blocks. See src/qwen4/qwen4_ze_dense.hpp.
 #define KERNEL(name) __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1))) \
 kernel void name(global const float* x, global const uchar* weights, global float* y, uint k, uint n)
 #define PROLOGUE(bytes) \

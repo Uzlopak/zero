@@ -1,0 +1,25 @@
+#pragma once
+// The two ends of Qwen4 on Level Zero for one token: the token embedding into the
+// residual streams, and the head mixer, vocabulary projection and greedy choice.
+#include "qwen4/qwen4_ze_hc.hpp"
+#include "qwen4/qwen4_ze_kernel.hpp"
+#include "ze/ze_batch.hpp"
+
+namespace zero {
+class Qwen4ZeHead {
+ public:
+  [[nodiscard]] static Result<Qwen4ZeHead> create(ZeContext&, const std::string& kernel_directory);
+  // `table`: Q5_K rows as qwen4_ze_pack gives them. ids[0] is the token.
+  [[nodiscard]] Status embed(ZeBatch&, const ZeBuffer& ids, const ZeBuffer& table, const ZeBuffer& residual,
+                             uint32_t hidden, uint32_t streams, uint32_t vocab) const;
+  // `output`: Q6_K as qwen4_ze_pack gives it. logits: vocab; partials: two per
+  // 1024 logits; token: the greedy choice, -1 for unusable logits.
+  struct Output { const ZeBuffer &output, &logits, &partials, &token; };
+  [[nodiscard]] Status record(ZeBatch&, const Qwen4ZeHc&, const Qwen4ZeHcShape&, const ZeBuffer& residual,
+                              const Qwen4ZeHc::Weights&, const Qwen4ZeHc::State&, const Output&, uint32_t vocab) const;
+ private:
+  Qwen4ZeHead(Qwen4ZeKernel e, Qwen4ZeKernel d, Qwen4ZeKernel g)
+      : embed_(std::move(e)), dense_(std::move(d)), greedy_(std::move(g)) {}
+  Qwen4ZeKernel embed_, dense_, greedy_;
+};
+}

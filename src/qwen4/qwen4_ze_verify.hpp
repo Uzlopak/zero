@@ -1,0 +1,74 @@
+#pragma once
+// The verify trunk of speculative decoding: `width` tokens (the next token and the drafts after it) through
+// the whole model and the head in one pass, each computed exactly as one-token decoding computes it (the
+// m-token kernels are bit-identical per token, see qwen4_ze_tokens_test), so row t's choice, greedy or sampled
+// with the row's draw, is the token plain decoding would pick after token t with that draw. The recurrent
+// states (the delta nets' conv history and memory, the engram history) are read but not written; commit()
+// applies the first `accepted` tokens.
+// Attention writes every token's keys and values: a rejected token's are overwritten when its position
+// comes again.
+#include "cli/model_sampler.hpp"
+#include "qwen4/qwen4_config.hpp"
+#include "qwen4/qwen4_ze_kernel.hpp"
+#include "qwen4/qwen4_ze_taps.hpp"
+#include "qwen4/qwen4_ze_weights.hpp"
+#include "ze/ze_batch.hpp"
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+
+namespace zero {
+class Qwen4ZeVerify {
+ public:
+  static constexpr uint32_t max_width=8;  // the m-token kernels' limit: four, and above four their eight-token forks
+  const uint32_t width;
+  [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
+      Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t positions, uint32_t width,
+      bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr);  // nvfp4: the KV cache's format (qwen4_kv_row_bytes); taps: kept per position
+  // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
+  std::span<uint8_t> rows(uint32_t t);
+  // With ZERO_ZE_ROUTES=1: per layer, per token, the chosen expert ids then their weights (2 * experts_used words), of the last run.
+  const ZeBuffer* route_log() const { return route_log_?&*route_log_:nullptr; }
+  // Runs `width` tokens from `position`. With `draws` (one per row), each row samples as one-token decoding's
+  // sampler does with that draw; without, each row is greedy. With `profile`, adds each dispatch's GPU time
+  // under "verify <name>".
+  [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
+                           std::span<const SampleParams> draws={}, std::map<std::string,double>* profile=nullptr);
+  // After run(): row t's choice, -1 for unusable logits.
+  int32_t pick(uint32_t t) const;
+  // Applies the recurrent updates of the first `accepted` tokens of the last run, 1 <= accepted <= width.
+  [[nodiscard]] Status commit(uint32_t accepted, std::map<std::string,double>* profile=nullptr);
+  // Device address of token t's residual after the last layer of the last run, hidden * streams floats.
+  const void* residual(uint32_t t) const;
+  // Device buffer of the last run's logits, width rows of vocab.
+  const ZeBuffer& logits() const { return *buffers_.at("vocab_logits"); }
+
+ private:
+  Qwen4ZeVerify(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
+      : width(tokens), context_(context), w_(weights), c_(config) {}
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
+  [[nodiscard]] Status record_head(ZeBatch&);
+  [[nodiscard]] Result<const ZeBuffer*> scratch(const std::string& name, size_t floats);
+  ZeContext& context_;
+  Qwen4ZeWeights& w_;
+  const Qwen4Config& c_;
+  const Qwen4ZeTaps* taps_=nullptr;
+  std::map<std::string,Qwen4ZeKernel> kernels_;
+  std::map<std::string,const ZeBuffer*> buffers_;  // activations and per-layer commit inputs, by name
+  std::optional<ZeBuffer> route_log_;
+  std::optional<ZeGate> sample_gate_;              // the sampler passes run only with draws
+  std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
+  uint32_t stride_=1;                              // the most QSA blocks the caches hold
+  std::optional<ZeBatch> trunk_, commit_;
+  // step_: the run's {position, tokens, epsilon, rope_base}, then the same for each token alone; commit_step_:
+  // {position, accepted, ...}. picks_: 64 bytes per row, its greedy choice and then the sampler's state
+  // (sample.cl); params_ and sampled_: 16 bytes per row, its draw (SampleParams) and its sampled token.
+  ZeBuffer ids_, step_, commit_step_, rows_, picks_, params_, sampled_;
+  size_t row_bytes_=0;
+  bool ran_=false, sampling_=false;
+};
+}

@@ -1,7 +1,7 @@
 // ze-options:
 // Stateful addressing: q4, partials, keys, values and cells are each under 4 GB (qwen4_ze_prefill.cpp and
 // qwen4_ze_record.cpp check them), so every index below is a 32-bit offset from the buffer, never a stepped pointer.
-// attn_g8 over the positions QSA keeps (src/qwen4_qsa.hpp): 8 query heads share one KV head, width 256. Group
+// attn_g8 over the positions QSA keeps (src/qwen4/qwen4_qsa.hpp): 8 query heads share one KV head, width 256. Group
 // x = KV head, y = a contiguous run of 64-key chunks of the token's cell list, which attn_merge joins, z = a token
 // of a run (its q, partials and cell row follow the previous token's; one-token decode runs z = 1); 128
 // work-items = 16 subgroups of 8. keys, values: [position][kv head][256]. Partials per (query head, run): 256

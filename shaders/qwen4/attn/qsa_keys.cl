@@ -1,4 +1,4 @@
-// QSA indexer keys and queries for a run of tokens (src/qwen4_qsa.hpp). One workgroup of 128 work-items per token
+// QSA indexer keys and queries for a run of tokens (src/qwen4/qwen4_qsa.hpp). One workgroup of 128 work-items per token
 // (group x), work-item i owning dimension i of the 128-wide indexer heads. step = {position, tokens, epsilon,
 // rope_base}: token t of the run sits at position + t; q[t] holds q_proj's four heads (512 values), k[t] k_proj's
 // raw key (128). For token t:

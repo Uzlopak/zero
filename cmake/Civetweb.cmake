@@ -13,8 +13,8 @@ if(NOT EXISTS "${ZERO_CIVETWEB_DIR}/src/civetweb.c")
   file(ARCHIVE_EXTRACT INPUT "${zero_civetweb_archive}" DESTINATION "${CMAKE_BINARY_DIR}/third_party")
 endif()
 enable_language(C)
-# src/civetweb_peer.c includes civetweb.c and adds a disconnect check.
-add_library(civetweb STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/civetweb_peer.c")
+# src/serve/civetweb_peer.c includes civetweb.c and adds a disconnect check.
+add_library(civetweb STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/serve/civetweb_peer.c")
 target_include_directories(civetweb PRIVATE "${ZERO_CIVETWEB_DIR}/src")
 target_include_directories(civetweb SYSTEM PUBLIC "${ZERO_CIVETWEB_DIR}/include")
 # A plain HTTP API server: no TLS, CGI, file serving or form uploads.
