@@ -144,6 +144,7 @@ function(zero_ze_kernel name)
     COMMAND ${CMAKE_COMMAND} -E copy ${work}/${name}.bin ${binary}
     DEPENDS ${parts} VERBATIM)
   add_custom_target(ze_kernel_${name} ALL DEPENDS ${binary})
+  set_property(GLOBAL APPEND PROPERTY zero_ze_kernels ze_kernel_${name})
   add_test(NAME ze_asm_${name} COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_ze_asm.sh
     ${source} ${ZERO_OCLOC} ${ZERO_ZE_DEVICE} ${CMAKE_BINARY_DIR}/ze_check)
 endfunction()
@@ -185,10 +186,7 @@ target_link_libraries(ze_screen_bench PRIVATE zero_core zero_ze)
 add_dependencies(ze_screen_bench ze_kernel_screen)
 zero_ze_kernel(sample)
 zero_ze_kernel(screen)
-# The zero CLI runs Qwen3.5 on Level Zero by default; the kernels are assembled next to it in build/ze.
 target_link_libraries(zero PRIVATE zero_ze)
-add_dependencies(zero ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy ze_kernel_sample ze_kernel_conv_commit ze_kernel_screen)
-add_dependencies(zero ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_conv ze_kernel_gdn ze_kernel_gdn_out ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_q8_xmx ze_kernel_dense_proj_q8 ze_kernel_embedding ze_kernel_greedy ze_kernel_sample ze_kernel_conv_commit ze_kernel_screen)
 
 # Qwen4: configuration, tensor check and the on-disk engram table.
 
@@ -540,3 +538,7 @@ foreach(unit IN ITEMS loading_progress)
 endforeach()
 
 include(cmake/TestRuntime.cmake)
+
+# zero loads its kernels from ze/ next to it at run time: building it alone must assemble every one.
+get_property(ze_kernels GLOBAL PROPERTY zero_ze_kernels)
+add_dependencies(zero ${ze_kernels})
