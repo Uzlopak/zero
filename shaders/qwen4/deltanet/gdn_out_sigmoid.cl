@@ -3,7 +3,7 @@
 // gdn_out with a sigmoid gate in place of SiLU; grid ((heads + 15) / 16, tokens), 128 work-items per group.
 // Native SIMD8: subgroup s owns head 16 * group + s whole, so the sum of squares needs no SLM or barrier.
 // Block reads give lane l the channels l + 8p (p = 0..15): register p holds channels 8p..8p+7, one per lane.
-// The sum of squares keeps the order of the SIMD16 version (Vulkan's subgroupAdd at 16 per group of 16
+// The sum of squares keeps the order of the SIMD16 version (a sum over 16 lanes per group of 16
 // channels, ((a0+a1)+(a2+a3))+((a4+a5)+(a6+a7)) plus the same over a8..a15, then the eight group sums in
 // order), written out explicitly per register.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable

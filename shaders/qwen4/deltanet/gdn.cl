@@ -1,15 +1,15 @@
-// Gated delta rule (port of shaders/qwen35_gdn.comp). State [value head][value row][key column]; rows are independent, so
+// Gated delta rule. State [value head][value row][key column]; rows are independent, so
 // one subgroup of 8 owns a row for all tokens: lane L holds the float4 words L, L+8, L+16, L+24 of the row's 128 columns.
 // 128 work-items per group = 16 subgroups = 16 rows; grid (128 / 16, value heads). flags bit 1 defers the state write and
-// records the deltas (gdn_commit applies the accepted tokens). Lowered as Vulkan does: exp(x) = exp2(x * log2 e),
+// records the deltas (gdn_commit applies the accepted tokens). Lowered as: exp(x) = exp2(x * log2 e),
 // log(x) = log2(x) * ln 2, sigmoid(r) = rcp(1 + exp2(-r * log2 e)). step = {position, tokens, epsilon, rope_base}.
-// Vulkan's subgroupAdd at subgroup 8: ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)).
+// Sum over the 8 lanes of a subgroup: ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)).
 float sum8(float v) {
   float a[8];
   for (uint l = 0; l < 8; ++l) a[l] = intel_sub_group_shuffle(v, l);
   return ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]));
 }
-// The compiled Vulkan kernel accumulates dot(s0,k0)+dot(s1,k1)+dot(s2,k2)+dot(s3,k3) as one chain of 16 fused multiply-adds,
+// The chain accumulates dot(s0,k0)+dot(s1,k1)+dot(s2,k2)+dot(s3,k3) as one chain of 16 fused multiply-adds,
 // starting from the last component of word 1 and running word 1, 0, 2, 3, each from .w down to .x.
 float chain(float4 s0, float4 s1, float4 s2, float4 s3, float4 k0, float4 k1, float4 k2, float4 k3) {
   float acc = s1.w * k1.w;

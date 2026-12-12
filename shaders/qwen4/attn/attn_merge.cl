@@ -1,12 +1,12 @@
 // ze-options:
 // Stateful addressing: the partials, qg and y buffers are under 4 GB, so the 32 segment loads take 32-bit offsets.
 // Joins qwen35_attn's key segments for one (query head, token) and applies the per-channel output gate
-// (port of shaders/qwen35_attn_merge.comp). Grid (heads, tokens), 128 work-items per group, logical subgroup 16.
+// Grid (heads, tokens), 128 work-items per group, logical subgroup 16.
 // A segment holds `width` values, then its peak and its sum; an empty segment has a -inf peak and zero sums.
-// qg holds, per query, 2 * width floats (query then gate). Arithmetic as Vulkan lowers it: exp(x) = exp2(x * log2 e),
+// qg holds, per query, 2 * width floats (query then gate). Arithmetic (fixed, so results stay bit-identical): exp(x) = exp2(x * log2 e),
 // a / b = a * rcp(b), sigmoid(g) = rcp(1 + exp2(-g * log2 e)). step = {position, tokens, epsilon, rope_base}.
 // segments <= 32. The loads of all segments are issued together (indices past the last one repeat it and
-// add +0); the folds over the segments keep their order, as in the Vulkan shader.
+// add +0); the folds over the segments keep their order.
 // Peaks, scales and the sum run across the subgroup: lane l takes segments l and l + 16 (two loads and two
 // exp2 per lane rather than 32 on one lane). The max is exact in any order; the sum still adds the segments
 // in order, each lane's values broadcast in turn.

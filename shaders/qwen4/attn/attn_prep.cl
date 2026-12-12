@@ -1,9 +1,9 @@
-// RMSNorm + rotary over `width`-wide heads (port of shaders/qwen35_attn_prep.comp). Grid (heads + kv, tokens), 128 work-items per group,
+// RMSNorm + rotary over `width`-wide heads. Grid (heads + kv, tokens), 128 work-items per group,
 // logical subgroup 16. Groups 0..heads-1 take query heads from the interleaved [query][gate] projection; the next kv groups normalize keys
 // into the cache [position][kv head][width] (width must be 256) and append values. `rope` = rotary dims. step = {position, tokens, epsilon, rope_base}.
-// Arithmetic as Vulkan lowers it: lane sum in sum16 order, total/width + epsilon = mad with 1/width, pow(b, e) = exp2(e * log2 b).
-// Sum of a value over the 16 lanes in the order Vulkan's subgroupAdd uses at subgroup 16 (the inclusive scan
-// Mesa emits, read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
+// Arithmetic (fixed, so results stay bit-identical): lane sum in sum16 order, total/width + epsilon = mad with 1/width, pow(b, e) = exp2(e * log2 b).
+// Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
+// read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
 float sum16(float v) {
   float a[16];
   for (uint l = 0; l < 16; ++l) a[l] = intel_sub_group_shuffle(v, l);
@@ -26,7 +26,7 @@ kernel void attn_prep(global const float* qg, global const float* q_w, global co
   global const float* raw = query ? qg + source : k + source;
   global const float* weight = query ? q_w : k_w;
   local float partial[8];
-  // width is 256: Vulkan unrolls the two loop trips and accumulates fma(first, first, second * second).
+  // width is 256: the two loop trips are unrolled and accumulate fma(first, first, second * second).
   const float first = raw[lane], second = raw[lane + 128];
   const float square = fma(first, first, second * second);
   const float sum = sum16(square);

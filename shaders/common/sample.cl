@@ -1,7 +1,7 @@
-// Temperature and top-p token sampling over one row of logits (port of shaders/inkling_sample.comp), in passes selected by `mode`.
+// Temperature and top-p token sampling over one row of logits, in passes selected by `mode`.
 // d = (peak - logit) / temperature >= 0, so its FP32 bit pattern orders like its value; the mass of a token is exp(-d).
 // Six histogram+narrow passes find the bit pattern of the largest kept d, 6 bits at a time; the nucleus is every d below it plus
-// enough of the lowest ids at it. The draw then walks that set in id order. All sums use a fixed order, as Vulkan's.
+// enough of the lowest ids at it. The draw then walks that set in id order. All sums use a fixed order.
 // mode 0 init, 1 histogram (group x scans the 4096 ids of chunk x), 2 narrow, 3 mass (inside mass and ties per chunk), 4 choose
 // (the chunk holding the draw), 5 pick (the token in that chunk). 128 work-items = 16 native subgroups of 8.
 // state words: argmax (int, written by the greedy merge), peak, lo, shift, below, cutoff, chosen, quota, residual.
@@ -19,7 +19,7 @@ float sum8(float v) {
   return ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]));
 }
 
-// exp(-d) as the Vulkan compiler lowers exp: exp2(x * log2 e).
+// exp(-d) is lowered as exp2(x * log2 e).
 float mass(uint bits) { return native_exp2((-as_float(bits)) * 1.44269504f); }
 
 uint distance_bits(global const float* logits, float peak, float inverse_fraction, int inverse_exponent, uint id) {

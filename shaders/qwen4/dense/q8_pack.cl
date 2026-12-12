@@ -1,9 +1,9 @@
 // ze-options:
 // Stateful addressing: every buffer this kernel reads or writes is under 4 GB, and 32-bit surface offsets make its loads much cheaper.
-// Int8 activation pack (port of shaders/qwen35_q8_pack.comp): one work-item packs one block of 32
+// Int8 activation pack: one work-item packs one block of 32
 // floats of one token; consecutive work-items are consecutive tokens of one block, so the scale stores (and the tiled word stores) are contiguous. Output words: m * (k / 32) block scales stored [block][token], then
 // m * k / 4 words of four int8. flags bit 1: the input is SiLU(x) * up; bit 2: write the int8 words in the matmul's tiled order (below). Rows past step.tokens are
-// zero-filled. Arithmetic is lowered as the Vulkan compiler lowers it: x / c = x * (1 / c) with the
+// zero-filled. Arithmetic is lowered as: x / c = x * (1 / c) with the
 // reciprocal of a constant folded, c / x = c * rcp(x) on the native unit, exp(x) = exp2(x * log2 e).
 __attribute__((intel_reqd_sub_group_size(8)))
 kernel void q8_pack(global const float4* x, global const float4* up, global uint* words,

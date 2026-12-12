@@ -4,8 +4,8 @@
 // x: m rows of k; y: m rows of n. As dense_proj_q8: one subgroup of 16 per two output rows, eight subgroups =
 // 16 rows per group of 128; y[row] = sum over 16-byte int8 panels of dot(panel, x) * scale, one half scale per
 // two consecutive panels. Weights: n rows of k int8 as words (panel * 4 + word); scales: one dword per two blocks.
-// Sum of a value over the 16 lanes in the order Vulkan's subgroupAdd uses at subgroup 16 (the inclusive scan
-// Mesa emits, read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
+// Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
+// read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
 float sum16(float v) {
   float a[16];
   for (uint l = 0; l < 16; ++l) a[l] = intel_sub_group_shuffle(v, l);

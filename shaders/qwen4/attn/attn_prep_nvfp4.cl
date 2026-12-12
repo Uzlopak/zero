@@ -5,10 +5,10 @@
 // value 2b low, 2b + 1 high) then 16 E4M3 scales, one per 16 values. Grid (heads + kv, tokens), 128 work-items,
 // logical subgroup 16: a work-item holds values lane and lane + 128, so each subgroup holds one whole group of 16
 // at a time. width must be 256; `rope` = rotary dims. step = {position, tokens, epsilon, rope_base}.
-// Arithmetic as Vulkan lowers it: lane sum in sum16 order, total/width + epsilon = mad with 1/width, pow(b, e) = exp2(e * log2 b).
+// Arithmetic (fixed, so results stay bit-identical): lane sum in sum16 order, total/width + epsilon = mad with 1/width, pow(b, e) = exp2(e * log2 b).
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
-// Sum of a value over the 16 lanes in the order Vulkan's subgroupAdd uses at subgroup 16 (the inclusive scan
-// Mesa emits, read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
+// Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
+// read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
 float sum16(float v) {
   float a[16];
   for (uint l = 0; l < 16; ++l) a[l] = intel_sub_group_shuffle(v, l);
@@ -76,7 +76,7 @@ kernel void attn_prep_nvfp4(global const float* qg, global const float* q_w, glo
   // A rotation pair is in the same lane of another 16-value block when half_dims is a multiple of 16.
   const bool aligned = (half_dims & 15u) == 0;
   local float partial[8];
-  // width is 256: Vulkan unrolls the two loop trips and accumulates fma(first, first, second * second).
+  // width is 256: the two loop trips are unrolled and accumulate fma(first, first, second * second).
   const float own0 = pick_block(query, qg, k, source + first), own1 = pick_block(query, qg, k, source + first + 128);
   const float square = fma(own0, own0, own1 * own1);
   const float sum = sum16(square);

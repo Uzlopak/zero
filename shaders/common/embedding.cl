@@ -1,5 +1,5 @@
-// Token embedding (port of the raw-row path of shaders/embedding_norm.comp): y[token][channel] = scale * int8 for row ids[token]
-// of a Q8_0 table. Unlike the Vulkan kernel, the ids are a plain array of uints (the greedy result buffer can be passed directly
+// Token embedding: y[token][channel] = scale * int8 for row ids[token]
+// of a Q8_0 table. The ids are a plain array of uints (the greedy result buffer can be passed directly
 // for the next decode step). Table: n rows of k int8, row-major, as words; scales: one half per 32-weight block, two per dword,
 // blocks numbered row * (k / 32) + channel / 32 across rows. One group of 128 per token; tokens >= m or ids >= n are skipped.
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))

@@ -1,9 +1,9 @@
-// Depthwise causal conv + SiLU (port of shaders/qwen35_conv.comp): one 128-work-item group per head of 128
+// Depthwise causal conv + SiLU: one 128-work-item group per head of 128
 // channels; tokens run in order and update the history [channel][3]. The first `extra` heads (GDN Q and K) are
 // also L2 normalized. flags bit 1 defers the history write (qwen35_conv_commit publishes it).
-// SiLU is lowered as Vulkan does: x * rcp(1 + exp2(-x * log2 e)). step = {position, tokens, epsilon, rope_base}.
-// Sum of a value over the 16 lanes in the order Vulkan's subgroupAdd uses at subgroup 16 (the inclusive scan
-// Mesa emits, read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
+// SiLU is lowered as: x * rcp(1 + exp2(-x * log2 e)). step = {position, tokens, epsilon, rope_base}.
+// Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
+// read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
 float sum16(float v) {
   float a[16];
   for (uint l = 0; l < 16; ++l) a[l] = intel_sub_group_shuffle(v, l);

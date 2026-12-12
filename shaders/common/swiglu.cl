@@ -1,5 +1,5 @@
-// y = SiLU(gate) * up over the live tokens * n values (port of shaders/qwen35_swiglu.comp), four values per
-// work-item (n is a multiple of 4). SiLU is lowered the way the Vulkan compiler lowers it: exp(x) =
+// y = SiLU(gate) * up over the live tokens * n values, four values per
+// work-item (n is a multiple of 4). SiLU is lowered as: exp(x) =
 // exp2(x * log2(e)) on the native math unit, and x / d = x * rcp(d); per value the same expression as before.
 __attribute__((intel_reqd_sub_group_size(8)))
 kernel void swiglu(global const float4* gate, global const float4* up, global float4* y,

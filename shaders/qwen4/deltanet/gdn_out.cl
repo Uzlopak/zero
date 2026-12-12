@@ -1,8 +1,8 @@
-// Per head of 128 channels: y = RMSNorm(o) * w * SiLU(z) (port of shaders/qwen35_gdn_out.comp); grid (heads, tokens),
-// 128 work-items per group, logical subgroup 16. The lane sum uses sum16 (Vulkan subgroupAdd order); total/128 + epsilon is
-// one mad with 1/128 and SiLU is z * rcp(1 + exp2(z * -log2 e)), as Vulkan lowers them. step = {position, tokens, epsilon, rope_base}.
-// Sum of a value over the 16 lanes in the order Vulkan's subgroupAdd uses at subgroup 16 (the inclusive scan
-// Mesa emits, read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
+// Per head of 128 channels: y = RMSNorm(o) * w * SiLU(z); grid (heads, tokens),
+// 128 work-items per group, logical subgroup 16. The lane sum uses sum16 (fixed order); total/128 + epsilon is
+// one mad with 1/128 and SiLU is z * rcp(1 + exp2(z * -log2 e)), lowered as written. step = {position, tokens, epsilon, rope_base}.
+// Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
+// read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
 float sum16(float v) {
   float a[16];
   for (uint l = 0; l < 16; ++l) a[l] = intel_sub_group_shuffle(v, l);

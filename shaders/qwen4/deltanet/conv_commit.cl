@@ -1,5 +1,5 @@
 // Applies the first step.tokens inputs of a deferred conv run to the history [channel][3]
-// (port of shaders/qwen35_conv_commit.comp). One work-item per channel; `channels` = heads * 128.
+// One work-item per channel; `channels` = heads * 128.
 __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
 kernel void conv_commit(global const float* x, global float* history, global const uint* step, uint channels) {
   const uint c = get_global_id(0), tokens = step[1];  // read once: history is written through another pointer

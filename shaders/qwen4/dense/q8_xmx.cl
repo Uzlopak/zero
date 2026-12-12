@@ -1,12 +1,12 @@
 // ze-options:
 // Stateful addressing: every buffer this kernel touches is under 4 GB, and 32-bit surface offsets make its loads much cheaper.
-// Int8 matmul on the matrix engine (port of shaders/qwen35_q8_xmx.comp). Packed activations: scales [block][token] as float
+// Int8 matmul on the matrix engine. Packed activations: scales [block][token] as float
 // bits, then int8 rows of k bytes per token. Weights: n rows of k int8; per row one half pair per two 32-byte blocks.
-// y[token][row] = sum over blocks of int8_dot * (token scale * weight scale), accumulated in float with fma (the Vulkan
-// kernel's arithmetic, so results are bit-identical).
+// y[token][row] = sum over blocks of int8_dot * (token scale * weight scale), accumulated in float with fma (a fixed
+// arithmetic, so results are bit-identical).
 // One subgroup of 8 owns 16 weight rows (two column tiles, lane = output column) and 16 tokens (two token tiles of 8): the
 // matrix engine computes C[token i][column lane] = A (8 tokens x 32 bytes) * B (32 bytes x 8 columns) exactly in integers.
-// Each A tile is loaded once and used by both column tiles (the Vulkan kernel's 8-column tiles reload it), which halves the
+// Each A tile is loaded once and used by both column tiles (8-column tiles would reload it), which halves the
 // loads per matrix multiply. 64 work-items per group = 8 subgroups = 128 rows; grid (token tiles of 16, n / 128).
 // Activations are tiled: [token tile of 8][block][word][token % 8] (q8_pack flag 4). shaders/qwen4/dense/q8_xmx/ holds the hand-written
 // software-pipelined assembly of this kernel; this file is its OpenCL C baseline with the same arithmetic.

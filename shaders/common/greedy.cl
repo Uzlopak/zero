@@ -1,4 +1,4 @@
-// Greedy token selection over one row of logits, in two passes selected by `mode` (port of shaders/inkling_greedy.comp).
+// Greedy token selection over one row of logits, in two passes selected by `mode`.
 // mode 0: group x scans the 1024-logit tile x and writes its best (id, score bits) to partials[x].
 // mode 1: one group merges the `tiles` partials into result[0] = best id, or -1 when nothing is selectable or a logit is poisoned.
 // Ordering: finite floats by value, both zero signs tie, ties keep the lowest id; -inf masks a token; NaN or +inf anywhere

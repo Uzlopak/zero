@@ -1,9 +1,9 @@
-// Single-token Q8_0 projection (port of the Q8_0 path of shaders/dense_proj.comp, used for decode and the output head).
+// Single-token Q8_0 projection (used for decode and the output head).
 // One subgroup of 16 per two output rows (R = 2: each activation load is shared by both rows, which have their own summation chains in the order of the single-row
 // kernel), eight subgroups = 16 rows per group of 128; y[row] = sum over 16-byte int8 panels of dot(panel, x) * scale, where one
 // half scale covers two consecutive panels. Weights: n rows of k int8 as words (panel * 4 + word); scales: one dword per two blocks.
-// Sum of a value over the 16 lanes in the order Vulkan's subgroupAdd uses at subgroup 16 (the inclusive scan
-// Mesa emits, read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
+// Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
+// read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).
 float sum16(float v) {
   float a[16];
   for (uint l = 0; l < 16; ++l) a[l] = intel_sub_group_shuffle(v, l);
@@ -33,7 +33,7 @@ kernel void dense_proj_q8(global const float4* x4, global const uint* q8_words, 
     }
     #pragma unroll
     for (uint r = 0; r < R; ++r) {
-      // Word 1 starts the chain, then words 0, 2, 3, each from byte 3 down to byte 0 (the order the Vulkan compiler contracted).
+      // Word 1 starts the chain, then words 0, 2, 3, each from byte 3 down to byte 0 (the order the compiler contracted).
       float product = (float)((int)bits[r].y >> 24) * a1.w;
       product = fma((float)((int)(bits[r].y << 8) >> 24), a1.z, product);
       product = fma((float)((int)(bits[r].y << 16) >> 24), a1.y, product);
