@@ -1,5 +1,5 @@
 // mtp_gate: granit's draft-length rule for Qwen4's MTP chain (source of truth; bootstrapped from ../mtp_gate.cl;
-// see src/qwen4/speculation/qwen4_ze_draft_gate.hpp and src/qwen4/speculation/qwen4_draft_rule.hpp). SIMD8, workgroup of 128 (16 subgroups); one
+// see src/qwen4/speculation/draft_gate.hpp and src/qwen4/speculation/draft_rule.hpp). SIMD8, workgroup of 128 (16 subgroups); one
 // kernel for two passes chosen by the uniform argument `mode`:
 // - mode 0 partial: workgroup g sums exp(v - peak) over rows g * 1024 .. min(g * 1024 + 1024, n), v = exact[row],
 //   or screen[row] where the exact logit is -inf (not rescored); peak = exact[best[0]] (0 when best[0] < 0).

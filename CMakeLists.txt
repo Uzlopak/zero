@@ -72,27 +72,27 @@ target_sources(zero_core PRIVATE
   src/text/jinja_template_request.cpp src/text/jinja_template_tokens.cpp src/text/jinja_template_input.cpp
   src/format/safetensors.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/options.cpp src/cli/model_sampler.cpp
   src/bench/inference_bench.cpp src/bench/inference_bench_options.cpp src/bench/inference_bench_report.cpp src/bench/inference_bench_model_info.cpp src/bench/inference_bench_tokens.cpp src/cli/model_chat_loop.cpp
-  src/qwen4/model/qwen4_config.cpp src/qwen4/model/qwen4_tensors.cpp src/qwen4/model/qwen4_engram.cpp src/qwen4/model/qwen4_ple_hash.cpp)
+  src/qwen4/model/config.cpp src/qwen4/model/tensors.cpp src/qwen4/model/engram.cpp src/qwen4/model/ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 enable_testing()
 
 # Qwen3.5 CPU reference: independent of zero_core.
-add_library(qwen35_reference STATIC src/reference/qwen35_ops.cpp src/reference/qwen35_config.cpp src/reference/qwen35_reference.cpp src/reference/qwen35_screen.cpp src/format/q8_codec.cpp src/format/gguf.cpp src/format/gguf_read.cpp src/format/gguf_pages.cpp src/core/startup_trace.cpp)
+add_library(qwen35_reference STATIC src/reference/ops.cpp src/reference/config.cpp src/reference/reference.cpp src/reference/screen.cpp src/format/q8_codec.cpp src/format/gguf.cpp src/format/gguf_read.cpp src/format/gguf_pages.cpp src/core/startup_trace.cpp)
 target_include_directories(qwen35_reference PUBLIC src)
 target_link_libraries(qwen35_reference PUBLIC Threads::Threads)
 add_dependencies(qwen35_reference no_exceptions_policy)
-add_executable(qwen35_reference_test src/reference/qwen35_reference_test.cpp)
+add_executable(qwen35_reference_test src/reference/reference_test.cpp)
 target_link_libraries(qwen35_reference_test PRIVATE qwen35_reference)
 add_test(NAME qwen35_reference COMMAND qwen35_reference_test)
-add_executable(qwen35_screen_test src/reference/qwen35_screen_test.cpp)
+add_executable(qwen35_screen_test src/reference/screen_test.cpp)
 target_link_libraries(qwen35_screen_test PRIVATE qwen35_reference)
 add_test(NAME qwen35_screen COMMAND qwen35_screen_test)
 add_executable(zero src/main.cpp)
-add_executable(qwen35_tokenizer_test src/text/qwen35_tokenizer_test.cpp)
+add_executable(qwen35_tokenizer_test src/text/tokenizer_pretokenize_test.cpp)
 target_link_libraries(qwen35_tokenizer_test PRIVATE zero_core)
 add_test(NAME qwen35_tokenizer COMMAND qwen35_tokenizer_test)
-add_executable(qwen35_config_test src/reference/qwen35_config_test.cpp)
+add_executable(qwen35_config_test src/reference/config_test.cpp)
 target_link_libraries(qwen35_config_test PRIVATE qwen35_reference)
 add_test(NAME qwen35_config COMMAND qwen35_config_test)
 
@@ -193,10 +193,10 @@ add_dependencies(zero ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_conv ze_kerne
 # Qwen4: configuration, tensor check and the on-disk engram table.
 
 target_sources(zero PRIVATE src/cli/run.cpp src/cli/chat_session.cpp)
-add_executable(qwen4_config_test src/qwen4/model/qwen4_config_test.cpp)
+add_executable(qwen4_config_test src/qwen4/model/config_test.cpp)
 target_link_libraries(qwen4_config_test PRIVATE zero_core)
 add_test(NAME qwen4_config COMMAND qwen4_config_test)
-add_executable(qwen4_draft_rule_test src/qwen4/speculation/qwen4_draft_rule_test.cpp src/qwen4/speculation/qwen4_draft_rule.cpp)
+add_executable(qwen4_draft_rule_test src/qwen4/speculation/draft_rule_test.cpp src/qwen4/speculation/draft_rule.cpp)
 add_test(NAME qwen4_draft_rule COMMAND qwen4_draft_rule_test)
 # DFlash 2 drafter (Qwen4): CPU reference, independent of the GPU path.
 add_library(zero_dflash2 STATIC src/dflash2/dflash2_conv.cpp src/dflash2/dflash2_selector.cpp src/dflash2/dflash2_model.cpp src/dflash2/dflash2_config.cpp
@@ -207,7 +207,7 @@ foreach(name dflash2_conv dflash2_selector dflash2_model dflash2_reference dflas
   target_link_libraries(${name}_test PRIVATE zero_dflash2)
   add_test(NAME ${name} COMMAND ${name}_test)
 endforeach()
-add_executable(qwen4_engram_test src/qwen4/model/qwen4_engram_test.cpp)
+add_executable(qwen4_engram_test src/qwen4/model/engram_test.cpp)
 target_link_libraries(qwen4_engram_test PRIVATE zero_core)
 add_test(NAME qwen4_engram COMMAND qwen4_engram_test)
 
@@ -229,29 +229,29 @@ target_compile_definitions(zero PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYP
 add_dependencies(zero source_identity)
 
 # Qwen4 CPU reference.
-add_library(qwen4_reference STATIC src/qwen4/reference/qwen4_decode.cpp src/qwen4/reference/qwen4_ops.cpp src/qwen4/reference/qwen4_reference.cpp
-  src/qwen4/reference/qwen4_reference_layers.cpp src/qwen4/reference/qwen4_reference_draft.cpp src/qwen4/reference/qwen4_reference_qsa.cpp src/qwen4/reference/qwen4_qsa.cpp
-  src/qwen4/reference/qwen4_kv_nvfp4.cpp)
+add_library(qwen4_reference STATIC src/qwen4/reference/decode.cpp src/qwen4/reference/ops.cpp src/qwen4/reference/reference.cpp
+  src/qwen4/reference/reference_layers.cpp src/qwen4/reference/reference_draft.cpp src/qwen4/reference/reference_qsa.cpp src/qwen4/reference/qsa.cpp
+  src/qwen4/reference/kv_nvfp4.cpp)
 target_include_directories(qwen4_reference PUBLIC src)
 target_link_libraries(qwen4_reference PUBLIC qwen35_reference zero_core)
 add_dependencies(qwen4_reference no_exceptions_policy)
-add_executable(qwen4_decode_test src/qwen4/reference/qwen4_decode_test.cpp)
+add_executable(qwen4_decode_test src/qwen4/reference/decode_test.cpp)
 target_link_libraries(qwen4_decode_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_decode COMMAND qwen4_decode_test)
-add_executable(qwen4_ops_test src/qwen4/reference/qwen4_ops_test.cpp)
+add_executable(qwen4_ops_test src/qwen4/reference/ops_test.cpp)
 target_link_libraries(qwen4_ops_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_ops COMMAND qwen4_ops_test)
-add_executable(qwen4_qsa_test src/qwen4/reference/qwen4_qsa_test.cpp)
+add_executable(qwen4_qsa_test src/qwen4/reference/qsa_test.cpp)
 target_link_libraries(qwen4_qsa_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_qsa COMMAND qwen4_qsa_test)
-add_executable(qwen4_state_file_test src/qwen4/model/qwen4_state_file_test.cpp src/qwen4/model/qwen4_state_file.cpp)
+add_executable(qwen4_state_file_test src/qwen4/model/state_file_test.cpp src/qwen4/model/state_file.cpp)
 target_include_directories(qwen4_state_file_test PRIVATE src)
 add_dependencies(qwen4_state_file_test no_exceptions_policy)
 add_test(NAME qwen4_state_file COMMAND qwen4_state_file_test)
-add_executable(qwen4_kv_nvfp4_test src/qwen4/reference/qwen4_kv_nvfp4_test.cpp)
+add_executable(qwen4_kv_nvfp4_test src/qwen4/reference/kv_nvfp4_test.cpp)
 target_link_libraries(qwen4_kv_nvfp4_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_kv_nvfp4 COMMAND qwen4_kv_nvfp4_test)
-add_executable(qwen4_check src/qwen4/reference/qwen4_check.cpp)
+add_executable(qwen4_check src/qwen4/reference/check.cpp)
 target_link_libraries(qwen4_check PRIVATE qwen4_reference)
 add_executable(dflash2_check src/dflash2/dflash2_check.cpp)
 target_link_libraries(dflash2_check PRIVATE zero_dflash2 qwen4_reference)
@@ -311,7 +311,7 @@ add_dependencies(dflash2_ze_test ze_kernel_ple_bf16_batch ze_kernel_hc_norm ze_k
   ze_kernel_dflash2_attn_ze ze_kernel_add ze_kernel_swiglu ze_kernel_tap_copy)
 add_test(NAME dflash2_ze COMMAND dflash2_ze_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(dflash2_ze PROPERTIES RUN_SERIAL TRUE)
-add_executable(qwen4_kv_kl src/qwen4/reference/qwen4_kv_kl.cpp)
+add_executable(qwen4_kv_kl src/qwen4/reference/kv_kl.cpp)
 target_link_libraries(qwen4_kv_kl PRIVATE qwen4_reference)
 # `zero` command line: its options, and the chat session.
 add_executable(options_test src/cli/options_test.cpp)
@@ -332,7 +332,7 @@ foreach(name dense_q5k_m dense_q6k_m hc_down_q8_m hc_up_q6k_m dense_proj_q8_m gd
 endforeach()
 # The draft head's exact rescore of the rows its 2-bit screen keeps.
 zero_ze_kernel(dense_q6k_screened)
-add_executable(qwen4_ze_tokens_test src/qwen4/ze/qwen4_ze_tokens_test.cpp src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_tokens_test src/qwen4/ze/tokens_test.cpp src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_tokens_test PRIVATE qwen4_reference zero_ze)
 add_test(NAME qwen4_ze_tokens8 COMMAND qwen4_ze_tokens_test ${CMAKE_CURRENT_BINARY_DIR}/ze 8)
 set_tests_properties(qwen4_ze_tokens8 PROPERTIES RUN_SERIAL TRUE)
@@ -343,7 +343,7 @@ add_dependencies(qwen4_ze_tokens_test ze_kernel_ple_bf16 ze_kernel_ple_bf16_m ze
   ze_kernel_moe_router_m ze_kernel_moe_q4k_m)
 add_test(NAME qwen4_ze_tokens COMMAND qwen4_ze_tokens_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_tokens PROPERTIES RUN_SERIAL TRUE)
-add_executable(qwen4_ze_dense_test src/qwen4/layers/qwen4_ze_dense_test.cpp src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_dense_test src/qwen4/layers/dense_test.cpp src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_dense_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_dense_test ze_kernel_dense_iq4xs ze_kernel_dense_q4k ze_kernel_dense_q5k ze_kernel_dense_q6k)
 add_test(NAME qwen4_ze_dense COMMAND qwen4_ze_dense_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
@@ -353,7 +353,7 @@ set_tests_properties(qwen4_ze_dense PROPERTIES RUN_SERIAL TRUE)
 foreach(name hc_norm hc_down_q8 hc_mix hc_combine hc_low)
   zero_ze_kernel(${name})
 endforeach()
-add_executable(qwen4_ze_hc_test src/qwen4/layers/qwen4_ze_hc_test.cpp src/qwen4/layers/qwen4_ze_hc.cpp src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_hc_test src/qwen4/layers/hc_test.cpp src/qwen4/layers/hc.cpp src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_hc_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_hc_test ze_kernel_hc_norm ze_kernel_hc_down_q8 ze_kernel_hc_mix ze_kernel_hc_combine
   ze_kernel_dense_proj_q8 ze_kernel_dense_q6k ze_kernel_hc_up_q6k ze_kernel_dense_q5k ze_kernel_hc_low)
@@ -364,7 +364,7 @@ set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
 foreach(name hc_norm_f16 hc_up_mix_batch hc_combine_norm)
   zero_ze_kernel(${name})
 endforeach()
-add_executable(qwen4_ze_hc_batch_test src/qwen4/layers/qwen4_ze_hc_batch_test.cpp)
+add_executable(qwen4_ze_hc_batch_test src/qwen4/layers/hc_batch_test.cpp)
 target_link_libraries(qwen4_ze_hc_batch_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_norm ze_kernel_f16_pack ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch
   ze_kernel_hc_combine ze_kernel_hc_combine_norm)
@@ -373,14 +373,14 @@ set_tests_properties(qwen4_ze_hc_batch PROPERTIES RUN_SERIAL TRUE)
 
 # DFlash 2 taps: a window's mixed rows into the drafter's per-position ring.
 zero_ze_kernel(tap_copy)
-add_executable(qwen4_ze_tap_test src/qwen4/speculation/qwen4_ze_tap_test.cpp)
+add_executable(qwen4_ze_tap_test src/qwen4/speculation/tap_test.cpp)
 target_link_libraries(qwen4_ze_tap_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_tap_test ze_kernel_tap_copy)
 add_test(NAME qwen4_ze_tap COMMAND qwen4_ze_tap_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_tap PROPERTIES RUN_SERIAL TRUE)
 # Qwen4 gated delta-net layer on Level Zero.
 zero_ze_kernel(gdn_out_sigmoid)
-add_executable(qwen4_ze_gdn_test src/qwen4/layers/qwen4_ze_gdn_test.cpp src/qwen4/layers/qwen4_ze_gdn.cpp src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_gdn_test src/qwen4/layers/gdn_test.cpp src/qwen4/layers/gdn.cpp src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_gdn_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_gdn_test ze_kernel_gdn_out_sigmoid ze_kernel_dense_q5k ze_kernel_dense_proj_q8
   ze_kernel_conv ze_kernel_gdn)
@@ -394,30 +394,30 @@ foreach(name qsa_keys qsa_score qsa_select attn_qsa attn_prep_nvfp4 attn_g8_nvfp
     qsa_score_nvfp4)
   zero_ze_kernel(${name})
 endforeach()
-add_executable(qwen4_ze_qsa_test src/qwen4/layers/qwen4_ze_qsa_test.cpp)
+add_executable(qwen4_ze_qsa_test src/qwen4/layers/qsa_test.cpp)
 target_link_libraries(qwen4_ze_qsa_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_qsa_test ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa
   ze_kernel_attn_g8)
 add_test(NAME qwen4_ze_qsa COMMAND qwen4_ze_qsa_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_qsa PROPERTIES RUN_SERIAL TRUE)
-add_executable(qwen4_ze_qsa_fp8_test src/qwen4/layers/qwen4_ze_qsa_fp8_test.cpp)
+add_executable(qwen4_ze_qsa_fp8_test src/qwen4/layers/qsa_fp8_test.cpp)
 target_link_libraries(qwen4_ze_qsa_fp8_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_qsa_fp8_test ze_kernel_qsa_keys_nvfp4 ze_kernel_qsa_score_nvfp4)
 add_test(NAME qwen4_ze_qsa_fp8 COMMAND qwen4_ze_qsa_fp8_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_qsa_fp8 PROPERTIES RUN_SERIAL TRUE)
-add_executable(qwen4_ze_kv_test src/qwen4/layers/qwen4_ze_kv_test.cpp)
+add_executable(qwen4_ze_kv_test src/qwen4/layers/kv_test.cpp)
 target_link_libraries(qwen4_ze_kv_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_kv_test ze_kernel_attn_prep ze_kernel_attn_prep_nvfp4)
 add_test(NAME qwen4_ze_kv COMMAND qwen4_ze_kv_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_kv PROPERTIES RUN_SERIAL TRUE)
-add_executable(qwen4_ze_kv_attn_test src/qwen4/layers/qwen4_ze_kv_attn_test.cpp)
+add_executable(qwen4_ze_kv_attn_test src/qwen4/layers/kv_attn_test.cpp)
 target_link_libraries(qwen4_ze_kv_attn_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_kv_attn_test ze_kernel_attn_g8_nvfp4 ze_kernel_attn_qsa_nvfp4)
 add_test(NAME qwen4_ze_kv_attn COMMAND qwen4_ze_kv_attn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_kv_attn PROPERTIES RUN_SERIAL TRUE)
 # attn_g8_nvfp4.cl and attn_qsa_nvfp4.cl must be what the generator makes of their shared body.
 add_test(NAME attn_nvfp4_generated COMMAND sh ${CMAKE_SOURCE_DIR}/scripts/gen_attn_nvfp4.sh --check)
-add_executable(qwen4_ze_attn_test src/qwen4/layers/qwen4_ze_attn_test.cpp src/qwen4/layers/qwen4_ze_attn.cpp src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_attn_test src/qwen4/layers/attn_test.cpp src/qwen4/layers/attn.cpp src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_attn_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_attn_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_ple_bf16
   ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa
@@ -429,29 +429,29 @@ set_tests_properties(qwen4_ze_attn PROPERTIES RUN_SERIAL TRUE)
 foreach(name moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k moe_q5k mtp_join mtp_gate moe_group moe_tile_f16 moe_iq4xs_f16 moe_q4k_f16 f16_pack dense_q5k_f16 dense_q8_f16 moe_router_batch ple_bf16_batch)
   zero_ze_kernel(${name})
 endforeach()
-add_executable(qwen4_ze_moe_test src/qwen4/layers/qwen4_ze_moe_test.cpp src/qwen4/layers/qwen4_ze_moe.cpp src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_moe_test src/qwen4/layers/moe_test.cpp src/qwen4/layers/moe.cpp src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_moe_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_moe_test ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_router_block ze_kernel_moe_top
   ze_kernel_moe_sum ze_kernel_dense_proj_q8 ze_kernel_swiglu ze_kernel_dense_q5k ze_kernel_moe_q5k)
 add_test(NAME qwen4_ze_moe COMMAND qwen4_ze_moe_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_moe PROPERTIES RUN_SERIAL TRUE)
 # The MTP block on Level Zero.
-add_executable(qwen4_ze_draft_test src/qwen4/speculation/qwen4_ze_draft_test.cpp)
+add_executable(qwen4_ze_draft_test src/qwen4/speculation/draft_test.cpp)
 target_link_libraries(qwen4_ze_draft_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_draft_test ze_kernel_mtp_join)
 add_test(NAME qwen4_ze_draft COMMAND qwen4_ze_draft_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_draft PROPERTIES RUN_SERIAL TRUE)
-add_executable(qwen4_ze_draft_gate_test src/qwen4/speculation/qwen4_ze_draft_gate_test.cpp src/qwen4/speculation/qwen4_ze_draft_gate.cpp src/qwen4/speculation/qwen4_draft_rule.cpp)
+add_executable(qwen4_ze_draft_gate_test src/qwen4/speculation/draft_gate_test.cpp src/qwen4/speculation/draft_gate.cpp src/qwen4/speculation/draft_rule.cpp)
 target_link_libraries(qwen4_ze_draft_gate_test PRIVATE zero_ze)
 add_dependencies(qwen4_ze_draft_gate_test ze_kernel_mtp_gate ze_kernel_add)
 add_test(NAME qwen4_ze_draft_gate COMMAND qwen4_ze_draft_gate_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_draft_gate PROPERTIES RUN_SERIAL TRUE)
-add_executable(qwen4_ze_group_test src/qwen4/layers/qwen4_ze_group_test.cpp)
+add_executable(qwen4_ze_group_test src/qwen4/layers/group_test.cpp)
 target_link_libraries(qwen4_ze_group_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_group_test ze_kernel_moe_group)
 add_test(NAME qwen4_ze_group COMMAND qwen4_ze_group_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_group PROPERTIES RUN_SERIAL TRUE)
-add_executable(qwen4_ze_group_experts_test src/qwen4/layers/qwen4_ze_group_experts_test.cpp src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_group_experts_test src/qwen4/layers/group_experts_test.cpp src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_group_experts_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_group_experts_test ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16
   ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch)
@@ -462,16 +462,16 @@ set_tests_properties(qwen4_ze_group_experts PROPERTIES RUN_SERIAL TRUE)
 foreach(name embed_q5k ple_decode ple_bf16 ple_gate ple_conv)
   zero_ze_kernel(${name})
 endforeach()
-add_executable(qwen4_ze_ple_test src/qwen4/layers/qwen4_ze_ple_test.cpp src/qwen4/layers/qwen4_ze_ple.cpp)
+add_executable(qwen4_ze_ple_test src/qwen4/layers/ple_test.cpp src/qwen4/layers/ple.cpp)
 target_link_libraries(qwen4_ze_ple_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_ple_test ze_kernel_ple_decode ze_kernel_ple_bf16 ze_kernel_ple_gate ze_kernel_ple_conv
   ze_kernel_hc_norm)
-add_executable(qwen4_ze_head_test src/qwen4/layers/qwen4_ze_head_test.cpp src/qwen4/layers/qwen4_ze_head.cpp src/qwen4/layers/qwen4_ze_hc.cpp
-  src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_head_test src/qwen4/layers/head_test.cpp src/qwen4/layers/head.cpp src/qwen4/layers/hc.cpp
+  src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_kernel_greedy ze_kernel_hc_norm
   ze_kernel_dense_proj_q8 ze_kernel_hc_down_q8 ze_kernel_hc_mix ze_kernel_hc_combine ze_kernel_hc_up_q6k)
-add_executable(qwen4_ze_screen_test src/qwen4/layers/qwen4_ze_screen_test.cpp src/qwen4/layers/qwen4_ze_screen.cpp src/qwen4/layers/qwen4_ze_dense.cpp)
+add_executable(qwen4_ze_screen_test src/qwen4/layers/screen_test.cpp src/qwen4/layers/screen.cpp src/qwen4/layers/dense.cpp)
 target_link_libraries(qwen4_ze_screen_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_screen_test ze_kernel_q8_pack ze_kernel_screen ze_kernel_greedy ze_kernel_dense_q6k
   ze_kernel_dense_q6k_screened)
@@ -481,11 +481,11 @@ foreach(name ple head screen)
 endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
-add_library(qwen4_ze STATIC src/qwen4/ze/qwen4_ze.cpp src/qwen4/ze/qwen4_ze_state.cpp src/qwen4/model/qwen4_state_file.cpp src/qwen4/ze/qwen4_ze_record.cpp src/qwen4/ze/qwen4_ze_weights.cpp src/qwen4/layers/qwen4_ze_dense.cpp
-  src/qwen4/layers/qwen4_ze_hc.cpp src/qwen4/layers/qwen4_ze_gdn.cpp src/qwen4/layers/qwen4_ze_attn.cpp src/qwen4/layers/qwen4_ze_moe.cpp src/qwen4/layers/qwen4_ze_ple.cpp
-  src/qwen4/layers/qwen4_ze_head.cpp src/qwen4/ze/qwen4_ze_prefill.cpp src/qwen4/ze/qwen4_ze_prefill_record.cpp src/qwen4/speculation/qwen4_ze_draft.cpp
-  src/qwen4/speculation/qwen4_ze_taps.cpp src/qwen4/speculation/qwen4_ze_verify.cpp src/qwen4/speculation/qwen4_ze_verify_record.cpp src/qwen4/speculation/qwen4_ze_speculate.cpp src/qwen4/layers/qwen4_ze_screen.cpp
-  src/qwen4/speculation/qwen4_draft_rule.cpp src/qwen4/speculation/qwen4_ze_draft_gate.cpp src/dflash2/dflash2_ze_draft.cpp src/qwen4/speculation/qwen4_ze_dflash.cpp src/qwen4/speculation/qwen4_ze_ngram.cpp)
+add_library(qwen4_ze STATIC src/qwen4/ze/ze.cpp src/qwen4/ze/state.cpp src/qwen4/model/state_file.cpp src/qwen4/ze/record.cpp src/qwen4/ze/weights.cpp src/qwen4/layers/dense.cpp
+  src/qwen4/layers/hc.cpp src/qwen4/layers/gdn.cpp src/qwen4/layers/attn.cpp src/qwen4/layers/moe.cpp src/qwen4/layers/ple.cpp
+  src/qwen4/layers/head.cpp src/qwen4/ze/prefill.cpp src/qwen4/ze/prefill_record.cpp src/qwen4/speculation/draft.cpp
+  src/qwen4/speculation/taps.cpp src/qwen4/speculation/verify.cpp src/qwen4/speculation/verify_record.cpp src/qwen4/speculation/speculate.cpp src/qwen4/layers/screen.cpp
+  src/qwen4/speculation/draft_rule.cpp src/qwen4/speculation/draft_gate.cpp src/dflash2/dflash2_ze_draft.cpp src/qwen4/speculation/dflash.cpp src/qwen4/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC qwen4_reference zero_ze dflash2_ze)
 add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
@@ -496,13 +496,13 @@ add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_ke
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
-add_executable(qwen4_ze_check src/qwen4/ze/qwen4_ze_check.cpp)
+add_executable(qwen4_ze_check src/qwen4/ze/check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze)
-add_executable(qwen4_ze_taps_check src/qwen4/speculation/qwen4_ze_taps_check.cpp)
+add_executable(qwen4_ze_taps_check src/qwen4/speculation/taps_check.cpp)
 target_link_libraries(qwen4_ze_taps_check PRIVATE qwen4_ze)
-add_executable(qwen4_ze_dflash_check src/qwen4/speculation/qwen4_ze_dflash_check.cpp)
+add_executable(qwen4_ze_dflash_check src/qwen4/speculation/dflash_check.cpp)
 target_link_libraries(qwen4_ze_dflash_check PRIVATE qwen4_ze zero_dflash2 qwen4_reference)
-add_executable(qwen4_ze_dflash_accept src/qwen4/speculation/qwen4_ze_dflash_accept.cpp)
+add_executable(qwen4_ze_dflash_accept src/qwen4/speculation/dflash_accept.cpp)
 target_link_libraries(qwen4_ze_dflash_accept PRIVATE qwen4_ze)
 target_link_libraries(zero PRIVATE qwen4_ze)
 

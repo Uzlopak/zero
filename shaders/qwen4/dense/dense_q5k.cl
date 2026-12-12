@@ -5,7 +5,7 @@
 // Lane l block-reads nibble words l, l + 8, l + 16, l + 24 and fifth-bit word l: each read is one contiguous
 // 32-byte row across the eight lanes. Lane l so holds values 4l..4l+3 of every sub-block, and each sub-block's
 // scale and minimum is uniform across the subgroup.
-// weights: n rows of k/256 blocks. See src/qwen4/layers/qwen4_ze_dense.hpp.
+// weights: n rows of k/256 blocks. See src/qwen4/layers/dense.hpp.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void dense_q5k(global const float* x, global const uchar* weights, global float* y, uint k, uint n) {

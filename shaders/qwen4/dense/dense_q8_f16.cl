@@ -1,5 +1,5 @@
 // ze-options:
-// Stateful addressing: words, low, q8, scales and y are each under 4 GB (qwen4_ze_prefill.cpp checks the activations).
+// Stateful addressing: words, low, q8, scales and y are each under 4 GB (prefill.cpp checks the activations).
 // A batch's Q8_0 projection on the matrix engine, each activation split into an FP16 value (words) and
 // its FP16 rounding error (low), both multiplied by the same weights: close to FP32, and the int8
 // weights are exact in FP16. The scale per 32 values is applied in FP32. y[token * n + row], then the

@@ -1,5 +1,5 @@
 // ze-options:
-// Stateful addressing: q4, partials, keys and values are each under 4 GB (qwen4_ze_prefill.cpp and qwen4_ze_record.cpp
+// Stateful addressing: q4, partials, keys and values are each under 4 GB (prefill.cpp and record.cpp
 // check them), so every index below is a 32-bit offset from the buffer, never a stepped pointer.
 // Qwen4 single-token attention: 8 query heads share one KV head, width 256. Group x = KV head, y = a
 // contiguous run of 64-key chunks, which attn_merge joins, z = a token of a prompt chunk (its q, partials and

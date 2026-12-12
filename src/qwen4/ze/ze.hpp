@@ -1,0 +1,238 @@
+#pragma once
+// The Qwen4 trunk on Level Zero, one token at a time, with an FP32 KV cache.
+// The CPU only reads the engram rows; sampling runs on the GPU.
+#include "qwen4/model/config.hpp"
+#include <array>
+#include "qwen4/model/engram.hpp"
+#include "qwen4/layers/attn.hpp"
+#include "dflash2/dflash2_width.hpp"
+#include "dflash2/dflash2_ze_draft.hpp"
+#include "qwen4/speculation/draft_gate.hpp"
+#include "qwen4/layers/gdn.hpp"
+#include "qwen4/layers/head.hpp"
+#include "qwen4/layers/moe.hpp"
+#include "qwen4/layers/ple.hpp"
+#include "qwen4/ze/prefill.hpp"
+#include "qwen4/layers/screen.hpp"
+#include "qwen4/speculation/taps.hpp"
+#include "qwen4/speculation/verify.hpp"
+#include "qwen4/ze/weights.hpp"
+
+#include <deque>
+#include <map>
+#include <memory>
+#include <optional>
+#include <random>
+#include <vector>
+
+namespace zero {
+struct Qwen4ZeOptions {
+  uint32_t positions=0;   // the KV caches' length; 0: Qwen4Ze::default_positions (at most the model's context)
+  uint32_t qsa=0;         // positions sparse attention keeps, a multiple of 4, for checks at short context; 0: the
+                          // model's indexer top-k (2048)
+  uint32_t layers=0;      // load only the first layers, for checking; no head then
+  bool trace=false;       // one submission per layer, so residuals can be read
+  bool batched=true;      // prompts in chunks (approximate, see prefill.hpp)
+  bool nvfp4_kv=false;    // the KV cache as NVFP4 rows (qwen4_kv_row_bytes), 144 bytes a head row instead of 1 KB
+  bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
+  uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on
+                          // its own output streams (the MTP layer is trained for several steps)
+  uint32_t dflash2_exact_tail=32;  // with dflash2 and batched prefill: the last this many prompt tokens run one at a time, so their taps
+                                   // are exact (the batched path's are approximate and cost the drafter acceptance)
+  bool dflash2_sampled=false;   // with dflash2 and sampling: the drafter samples its path (its own draws, apart from the sampling
+                                // sequence, so the output stays the same) instead of taking the best; never keeps more drafts
+  bool adaptive=true;     // with dflash2: the verify width follows the confidences (dflash2_width.hpp).
+                          // With draft: granit's draft-length rule (draft_rule.hpp) stops the chain at a draft
+                          // unlikely to be kept, and speculate() verifies the drafts before it; false: every draft
+  bool screen=true;       // with draft: the draft head ranks the vocabulary with a 2-bit copy (0.17 GB) and
+                          // scores only the rows near its best (screen.hpp); draft_logits() is -inf elsewhere
+  std::string dflash2;          // a DFlash 2 drafter directory (dflash2_model.hpp): speculate() drafts with it instead of the
+                                // MTP block (exclusive with draft); sets taps, drafts is 1 to 3 as for the block
+  uint32_t ngram=0;             // with dflash2: draft from an earlier repeat of the last this many tokens (ngram.cpp); 0: off
+  std::vector<uint32_t> taps;   // DFlash 2 taps (taps.hpp): the trunk layers whose next attention read is kept per position
+};
+class Qwen4Ze {
+ public:
+  static constexpr uint32_t default_positions=8192;
+  // The GGUF and the engram are borrowed and must outlive the model. Fails
+  // before loading if the weights would not fit in available memory.
+  [[nodiscard]] static Result<std::unique_ptr<Qwen4Ze>> create(const GgufFile&, const Qwen4Engram&,
+      const std::string& kernel_directory, const Qwen4ZeOptions& = {});
+  uint32_t positions() const { return positions_; }
+  std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
+  size_t position() const { return tokens_.size(); }
+  void reset();
+  [[nodiscard]] Status prefill(std::span<const uint32_t> tokens);
+  [[nodiscard]] Status forward(uint32_t token) { return prefill({&token,1}); }
+  [[nodiscard]] Result<int32_t> selected() const;
+  [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
+  // Copies of device memory, for checking: the last logits, and with `trace` the
+  // residual after `layer` of the last token. Valid until the next call.
+  // While enabled, each submission's GPU time per dispatch name is summed into profile().
+  void enable_profile(bool on) { profiling_=on; }
+  void set_batched(bool on) { options_.batched=on; }
+  const std::map<std::string,double>& profile() const { return profile_; }
+  [[nodiscard]] Result<std::span<const float>> logits();
+  [[nodiscard]] Result<std::span<const float>> residual(uint32_t layer) const;
+  // With options.draft: the MTP block on `token` and the residual the last forward() left, its greedy guess at
+  // the token after it. Draft i pairs token i with the residual after position i - 1, so it runs between
+  // forward(token i - 1) and forward(token i); each call is the block's next position (its own KV cache).
+  [[nodiscard]] Status draft(uint32_t token);
+  [[nodiscard]] Result<int32_t> draft_token() const;
+  [[nodiscard]] Result<std::span<const float>> draft_logits();
+  // With options.draft: one speculative step from `pending`, the selected token. The MTP block drafts up to
+  // options.drafts tokens after it, one trunk pass (Qwen4ZeVerify) checks them all, and the sequence advances
+  // past `pending` and the drafts before the first wrong one. Returns the tokens now known: the accepted
+  // drafts and the token after them; the last is the new selected() token, not yet in the sequence.
+  [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending);
+  // The prompt cache: save_state writes the sequence (its tokens and every state buffer, only the rows in use) to
+  // `path`. load_state takes that file when this model and these options wrote it and its tokens are a proper
+  // prefix of `input`, and returns how many tokens it restored; 0 leaves the sequence untouched. Not with
+  // options.draft: the MTP block would also need its position and the last residual.
+  [[nodiscard]] Status save_state(const std::string& path);
+  [[nodiscard]] Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input);
+  // One in-memory copy of the sequence (the rows in use of every state buffer, in device memory): snapshot() takes it,
+  // restore_snapshot() returns to it when its tokens are a proper prefix of `input` and gives their number (0: not
+  // restored, the sequence untouched). Not with options.draft. A copy that cannot be made leaves no snapshot.
+  [[nodiscard]] Status snapshot();
+  [[nodiscard]] Result<size_t> restore_snapshot(std::span<const uint32_t> input);
+  // With options.taps: position `position`'s taps, taps().size() * hidden floats (the ring keeps the last `positions()`).
+  [[nodiscard]] Status read_taps(uint32_t position, std::vector<float>& out) const;
+  // With options.dflash2: the drafter's path after `pending` (the selected token, not yet in the sequence) at the
+  // sequence's next position, block - 1 ids and each one's confidence; for checking against Dflash2Reference.
+  [[nodiscard]] Status dflash_path(uint32_t pending, std::vector<uint32_t>& ids, std::vector<float>& confidence);
+  // With options.ngram: the tokens that followed the latest earlier repeat of the last options.ngram tokens (with `pending`), at most `limit`, and the repeat's length; empty when none.
+  [[nodiscard]] Result<std::vector<uint32_t>> ngram_draft(uint32_t pending, uint32_t limit, uint32_t& matched);
+  uint32_t drafted() const { return drafts_; }    // drafts verified since creation
+  uint32_t accepted() const { return hits_; }     // of them, accepted
+  // The same by position in the draft (0 the first draft): how many verified, and how many of those accepted.
+  const std::array<uint32_t,7>& drafted_at() const { return drafts_at_; }
+  const std::array<uint32_t,7>& accepted_at() const { return hits_at_; }
+  // With ZERO_ZE_ROUTES=1: the routes of the last speculative step's verify (verify.hpp, route_log), by layer; empty otherwise.
+  struct RouteLog {
+    std::span<const uint32_t> words;  // [layer][token][2 * used]: expert ids, then their weights
+    uint32_t width=0, layers=0, used=0;
+    size_t gate_up_bytes=0, down_bytes=0;  // of one expert: gate and up together, and down
+  };
+  [[nodiscard]] RouteLog route_log() const;
+
+ private:
+  struct Layer;
+  Qwen4Ze(const GgufFile&, const Qwen4Engram&, Qwen4Config, const Qwen4ZeOptions&);
+  [[nodiscard]] Status initialize(const std::string& directory);
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
+  [[nodiscard]] Status record_head(ZeBatch&);
+  // Blocks sparse attention keeps, and the most the caches hold.
+  uint32_t qsa_blocks() const { return c_.indexer_top_k/c_.pool; }
+  uint32_t qsa_stride() const { return std::max(1u,positions_/c_.pool); }
+  // The indexer of the attention layer at `prefix`: its weights, its caches (made here) and the shared scratch;
+  // behind the decode gates with `gated`.
+  [[nodiscard]] Result<Qwen4ZeAttn::Qsa> indexer(const std::string& prefix, bool gated);
+  // Bytes of a state buffer holding `count` positions, and a hash of what a saved sequence depends on.
+  size_t state_bytes(const std::string& name, size_t size, size_t count) const;
+  uint64_t state_identity() const;
+  [[nodiscard]] Status initialize_draft(const std::string& directory);
+  [[nodiscard]] Status initialize_dflash2(const std::string& directory);
+  [[nodiscard]] Status initialize_ngram(const std::string& directory);
+  // With options.ngram: the step when the sequence repeats its last tokens; nullopt when it does not (the model drafter or a plain step follows).
+  [[nodiscard]] Result<std::optional<std::vector<uint32_t>>> speculate_ngram(uint32_t pending, size_t position);
+  // Verifies row_tokens (the pending token and its drafts) in one trunk pass and returns the tokens now known.
+  [[nodiscard]] Result<std::vector<uint32_t>> verify_drafts(const std::vector<uint32_t>& row_tokens, size_t position,
+                                                           const std::vector<float>& chances);
+  [[nodiscard]] Result<std::vector<uint32_t>> speculate_dflash(uint32_t pending);
+  // The host-visible buffers of one draft: its token id, its step (position, token count, epsilon, RoPE base)
+  // and the greedy choice (state word 0), which a chained draft after it reads as its id.
+  struct DraftIo {
+    const ZeBuffer *ids, *step, *state;
+  };
+  // The MTP block; with `head`, its head mixer, the output matrix and the greedy draft after it. Its input is
+  // the trunk's residual (s_->residual), or with `chained` the block's own output of the last draft.
+  [[nodiscard]] Status record_draft(ZeBatch&, bool head, bool chained, const DraftIo&);
+  // Runs `drafts` block positions from the next one: the first on `token` and the residual in s_->residual.
+  [[nodiscard]] Status run_block(ZeBatch&, uint32_t token, uint32_t drafts=1);
+  // With options.draft, before the trunk takes `token` at `position`: the block without its head on it and the
+  // residual in s_->residual (after position - 1), so the block's cache covers every position. Skipped for a
+  // position the block has seen (draft() ran there).
+  [[nodiscard]] Status follow(uint32_t token, size_t position);
+  [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
+  [[nodiscard]] Status step(uint32_t token, bool last);
+  [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
+  // Copies a chunk's last residual into the one-token path's, for the head.
+  [[nodiscard]] Status adopt(const Qwen4ZePrefill&);
+  // Runs the head on the residual: greedy or sampled token selection.
+  [[nodiscard]] Status select();
+  // The next uniform draw of the sampling sequence.
+  double draw();
+  [[nodiscard]] Status submit(ZeBatch&);
+  // With profiling: adds the batch's dispatch times, under its dispatch names after `prefix`.
+  [[nodiscard]] Status collect(const ZeBatch&, const std::string& prefix={});
+  [[nodiscard]] Status read(const ZeBuffer& device, std::vector<float>& out);
+  [[nodiscard]] Status keep_residual(uint32_t layer);
+
+  const GgufFile& file_;
+  const Qwen4Engram& engram_;
+  Qwen4Config c_;
+  Qwen4ZeOptions options_;
+  uint32_t positions_=0, layers_=0;
+  std::unique_ptr<ZeContext> context_;
+  std::unique_ptr<Qwen4ZeWeights> weights_;
+  std::optional<Qwen4ZeHc> hc_;
+  std::optional<Qwen4ZeGdn> gdn_;
+  std::optional<Qwen4ZeAttn> attn_;
+  std::optional<Qwen4ZeMoe> moe_;
+  std::optional<Qwen4ZePle> ple_;
+  std::optional<Qwen4ZeHead> head_;
+  std::optional<Qwen4ZeTaps> taps_;                  // with options.taps
+  std::optional<Qwen4ZeKernel> sample_;
+  std::optional<Qwen4ZeKernel> mtp_join_, dense_q5k_;   // with options.draft
+  Dflash2Width width_;                                 // with options.dflash2 and adaptive: the verify width (dflash2_width.hpp)
+  std::optional<Dflash2ZeDraft> dflash_;               // with options.dflash2
+  // With options.ngram: ngram_draft over the sequence (shared USM: the host writes the tokens, reads the draft).
+  std::optional<Qwen4ZeKernel> ngram_kernel_;
+  std::optional<ZeBatch> ngram_batch_;
+  std::optional<ZeBuffer> ngram_history_, ngram_out_, ngram_params_;
+  std::optional<Qwen4ZeScreen> screen_;                // with options.draft and options.screen
+  std::vector<std::unique_ptr<Qwen4ZePrefill>> chunks_;  // widest first; empty when no prompt can fill one
+  std::deque<ZeBatch> trunk_;
+  std::optional<ZeBatch> tail_;
+  std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
+  std::optional<ZeBatch> draft_block_;        // the block alone (follow())
+  // By count - 2: 2 .. options.drafts chained drafts in one submission, each drafting on the one before's
+  // output and choice without the host in between. Each draft past the first runs behind a gate the draft
+  // before opens or clears (draft_gate_).
+  std::vector<ZeBatch> draft_chains_;
+  std::optional<Qwen4ZeDraftGate> draft_gate_;
+  std::deque<ZeGate> chain_gates_;
+  Qwen4DraftThreshold threshold_;
+  // Verify trunks by width - 2: the selected token and 1 .. options.drafts drafts.
+  std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
+  const Qwen4ZeVerify* last_verify_=nullptr;
+  uint32_t drafts_=0, hits_=0;
+  std::array<uint32_t,7> drafts_at_{}, hits_at_{};
+  std::optional<ZeGate> sample_gate_;
+  std::optional<ZeGate> dense_gate_, sparse_gate_;  // decode attention, see qwen4_qsa_open
+  // Written or read by the host each token.
+  ZeBuffer ids_, step_, rows_, state_, params_, token_;
+  ZeBuffer draft_ids_, draft_step_, draft_state_;
+  std::vector<ZeBuffer> chain_steps_, chain_states_;  // drafts after the first: step and choice per draft
+  uint32_t draft_position_=0;
+  bool drafted_=false, speculated_=false;  // speculated_: the selection came from the verify trunk
+  struct Shared;
+  std::shared_ptr<Shared> s_;                   // activation buffers every layer reuses
+  std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
+  std::vector<uint32_t> tokens_;
+  std::vector<ZeBuffer> snapshot_;           // per state buffer, what snapshot_tokens_ used of it
+  std::vector<uint32_t> snapshot_tokens_;       // empty: no snapshot
+  std::vector<float> logits_;
+  std::vector<float> draft_logits_;
+  std::vector<std::vector<float>> residuals_;   // with trace
+  ZeBuffer staging_;
+  std::mt19937_64 rng_, draft_rng_;   // the sampling sequence; the sampled drafter's draws
+  // Draws speculate() took for rows past a rejected draft, in order: the next tokens sampled use them, so
+  // every token takes the draw it would take one at a time.
+  std::deque<double> pending_draws_;
+  double temperature_=0, top_p_=1;
+  bool failed_=false, selected_=false, sampled_=false, profiling_=false;
+  std::map<std::string,double> profile_;
+};
+}

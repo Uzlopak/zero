@@ -1,6 +1,6 @@
 #pragma once
 // The KV cache type, by llama.cpp's flags -ctk/--cache-type-k and -ctv/--cache-type-v: f32 (the default) or nvfp4
-// (vLLM's QAT rows, qwen4_kv_nvfp4.hpp). One cache holds keys and values in one format, so both must name it.
+// (vLLM's QAT rows, kv_nvfp4.hpp). One cache holds keys and values in one format, so both must name it.
 #include "core/status.hpp"
 #include <optional>
 #include <string_view>

@@ -1,14 +1,14 @@
 #include "bench/inference_bench_qwen4.hpp"
 #include "bench/inference_bench_backend.hpp"
 #include "ze/ze_kernels.hpp"
-#include "qwen4/ze/qwen4_ze.hpp"
-#include "qwen4/ze/qwen4_ze_prefill.hpp"
+#include "qwen4/ze/ze.hpp"
+#include "qwen4/ze/prefill.hpp"
 
 namespace zero {
 Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
     const GgufFile& file,InferenceBenchOptions& o,InferenceBenchMetadata& m) {
   if (o.engram.empty()) return failure("Qwen4 needs the engram table: --ple FILE");
-  // The chunk sizes are fixed (qwen4_ze_prefill.hpp); -ub only names the widest one.
+  // The chunk sizes are fixed (prefill.hpp); -ub only names the widest one.
   const uint32_t widest=Qwen4ZePrefill::widths.front();
   if (!o.ubatch_set) o.ubatch=widest;
   if (o.ubatch!=widest)

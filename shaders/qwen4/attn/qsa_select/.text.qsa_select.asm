@@ -1,5 +1,5 @@
 // qsa_select: the cell list of each token of a run (source of truth; bootstrapped from ../qsa_select.cl; see
-// src/qwen4/reference/qwen4_qsa.hpp qwen4_qsa_cells). Grid x = token; 128 work-items = 16 subgroups. A token that sees at most
+// src/qwen4/reference/qsa.hpp qwen4_qsa_cells). Grid x = token; 128 work-items = 16 subgroups. A token that sees at most
 // `blocks` blocks lists 0..position; otherwise an 8-bit most-significant-digit radix select (four passes) finds
 // the key of the blocks-th largest score, and one pass in block order keeps every key above it and the first
 // `remaining` equal to it, placed by one packed workgroup scan per 128 blocks; then the tail. Integer only, so the

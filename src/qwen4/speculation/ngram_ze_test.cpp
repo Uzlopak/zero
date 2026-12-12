@@ -1,7 +1,7 @@
 // ngram_draft against a plain reference: the most recent earlier position whose n tokens equal the sequence's last n,
 // the tokens after it (at most the limit, never past the pending token) and the matched length (at most 64).
-#include "qwen4/ze/qwen4_ze_kernel.hpp"
-#include "qwen4/ze/qwen4_ze_test_support.hpp"
+#include "qwen4/ze/kernel.hpp"
+#include "qwen4/ze/test_support.hpp"
 #include "ze/ze_batch.hpp"
 
 #include <random>

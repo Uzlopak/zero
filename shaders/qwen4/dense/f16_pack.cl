@@ -1,5 +1,5 @@
 // ze-options:
-// Stateful addressing: x, up, words and low are each under 4 GB (qwen4_ze_prefill.cpp checks the prefill buffers).
+// Stateful addressing: x, up, words and low are each under 4 GB (prefill.cpp checks the prefill buffers).
 // FP32 activations to FP16 pairs for the matrix engine, each token's row together. flags bit 0:
 // the input is SiLU(x) * up. flags bit 1: also the rounding error of each value, v - FP16(v), as
 // FP16 into low (the same layout as words).

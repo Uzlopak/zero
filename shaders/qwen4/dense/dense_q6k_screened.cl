@@ -7,7 +7,7 @@
 // Native SIMD8: one subgroup per output row, 16 rows per workgroup of 128. Lane l takes bytes 4l..4l+3 of each
 // 32-byte stretch: in half h, low words l (quarters 0 and 2) and l + 8 (quarters 1 and 3), top word l, and scale
 // bytes 8h + l / 4 + 2p; so every lane reads its own weights and no value moves between lanes.
-// weights: n rows of k/256 blocks. See src/qwen4/layers/qwen4_ze_screen.hpp.
+// weights: n rows of k/256 blocks. See src/qwen4/layers/screen.hpp.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void dense_q6k_screened(global const float* x, global const uchar* weights, global float* y,

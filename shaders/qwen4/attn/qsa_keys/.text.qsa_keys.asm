@@ -1,5 +1,5 @@
 // qsa_keys: QSA indexer keys and queries for a run of tokens (source of truth; bootstrapped from ../qsa_keys.cl;
-// see src/qwen4/reference/qwen4_qsa.hpp). Grid x = token t of the run; 128 work-items = 16 subgroups, work-item i owning
+// see src/qwen4/reference/qsa.hpp). Grid x = token t of the run; 128 work-items = 16 subgroups, work-item i owning
 // dimension i of the 128-wide heads. The raw key goes to keys[position]; rows: the four query heads (only when
 // the token selects), then the pooled key of the block it completes; each row is RMS-normed (q_norm or k_norm)
 // and its first `rope` dimensions rotated with the precise pow and sincos, which the compiler inlines from its
