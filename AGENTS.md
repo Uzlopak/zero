@@ -40,7 +40,9 @@ cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ```
 
-Keep routine tests free of benchmark timing loops, warmups, and L2 eviction. Use [the milestone's benchmark commands](docs/task.md#test-and-benchmark-commands) for performance acceptance. Collect profiler traces in separate runs. Use the same harness, fixtures, and timing settings for baseline and candidate comparisons.
+Keep routine tests free of benchmark timing loops, warmups, and L2 eviction. Use [the `zero bench` commands](docs/inference-benchmark.md) for performance acceptance. Collect profiler traces in separate runs. Use the same harness, fixtures, and timing settings for baseline and candidate comparisons.
+
+Accept a performance change only on unprofiled throughput (`zero bench`, for both pp and tg), measured against the baseline in repeated runs. Profiled per-kernel times locate costs and screen candidates, but a GPU-time gain under `--profile` on one prompt may not carry over: check it with `zero bench` before reporting or keeping it.
 
 ## Parallel implementation
 
