@@ -1,6 +1,6 @@
 # Hugging Face chat templates and Rust MiniJinja
 
-This reference covers the chat-template API in **Hugging Face Transformers 5.25.1**, the Jinja environment it provides, and the options used by Inkling 2 Mini. The public API has a fixed signature. Each checkpoint can also read arbitrary named variables from its template, so the complete list for a model comes from the API **and** that model's template. For byte-exact compatibility, use the tagged Transformers implementation as the reference. [Hugging Face template guide](https://huggingface.co/docs/transformers/en/chat_templating_writing) · [Transformers 5.25.1](https://github.com/huggingface/transformers/releases/tag/v5.25.1)
+This reference covers the chat-template API in **Hugging Face Transformers 5.25.1** and the Jinja environment it provides. The public API has a fixed signature. Each checkpoint can also read arbitrary named variables from its template, so the complete list for a model comes from the API **and** that model's template. For byte-exact compatibility, use the tagged Transformers implementation as the reference. [Hugging Face template guide](https://huggingface.co/docs/transformers/en/chat_templating_writing) · [Transformers 5.25.1](https://github.com/huggingface/transformers/releases/tag/v5.25.1)
 
 ## Text tokenizer options
 
@@ -23,7 +23,7 @@ This reference covers the chat-template API in **Hugging Face Transformers 5.25.
 | `return_dict` | `True` | Return named tokenizer outputs such as `input_ids`. With tokenization enabled, `False` returns the IDs alone. |
 | `return_assistant_tokens_mask` | `False` | Add `assistant_masks` to the result. A token overlapping a span marked by `{% generation %}` receives a 1. |
 | `tokenizer_kwargs` | `None` | Additional **tokenizer** settings, such as `return_offsets_mapping`, `return_attention_mask` or `pad_to_multiple_of`. |
-| `**kwargs` | Empty | Additional **template** variables, such as Inkling's `reasoning_effort`. The checkpoint determines their names and accepted values. |
+| `**kwargs` | Empty | Additional **template** variables, such as a checkpoint's `reasoning_effort`. The checkpoint determines their names and accepted values. |
 
 With multiple templates and no explicit selection, Transformers chooses `tool_use` when `tools` is supplied and that template exists. Otherwise it selects `default`. If neither rule selects a template, the caller must choose one. [Template selection](https://github.com/huggingface/transformers/blob/v5.25.1/src/transformers/tokenization_utils_base.py#L3369-L3400)
 
@@ -57,87 +57,16 @@ The generation block and the generation-prompt flag serve independent purposes. 
 | `load_audio_from_video` | `False` | Load the audio track from video inputs for processing. |
 | `processor_kwargs` | `None` | Forward preprocessing options, including `padding`, `truncation` and `max_length`. Media-specific options depend on the processor. |
 
-## Inkling 2 Mini
-
-The NVFP4 and UD-Q4_K_XL GGUFs embed the same template as the upstream Inkling 2 Mini checkpoint. It reads `messages`, `tools` and one extra top-level option, **`reasoning_effort`**. Missing or null effort selects `0.9`. A numeric value can range from `0.0` to `0.99`, inclusive. Named values are case-sensitive. [Pinned Inkling template](https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9/chat_template.jinja)
-
-| Name | `none` | `minimal` | `low` | `medium` | `high` | `xhigh` | `max` |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Value | 0.0 | 0.1 | 0.2 | 0.7 | 0.9 | 0.99 | 0.99 |
-
-Inkling accepts the roles `system`, `user`, `assistant` and `tool`. Fields such as `reasoning_content`, `tool_calls`, `tool_call_id` and `name` belong to individual messages. A tool call's `function.arguments` must be a parsed object. The template accepts text parts, emits an image placeholder for user or tool image parts, and rejects audio. It wraps historical assistant messages in `{% generation %}`. Toggling `add_generation_prompt` has no effect on the rendered bytes because the template never reads the flag. [Inkling message rendering](https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9/chat_template.jinja#L40)
-
 ## MiniJinja in the Zero binary
 
-CMake invokes Cargo to build the Rust crate in `jinja/` as a static library and links it into `zero`. Rust and Cargo are build tools. Running the engine requires no separate Jinja library, Rust installation or Python interpreter. The production crate depends directly on MiniJinja 2.24.0, with its versions locked in Cargo. The JSON filter uses Zero's existing simdjson 5.3.0. The optional JSON benchmark uses `serde_json` as a development dependency. CMake reads the static library path from Cargo. Set `ZERO_RUST_TARGET` to the Rust target triple when cross-compiling, or supply `CARGO_BUILD_TARGET`. [Cargo manifest](../jinja/Cargo.toml) · [CMake integration](../cmake/JinjaTemplate.cmake)
+CMake invokes Cargo to build the Rust crate in `jinja/` as a static library and links it into `zero`. Rust and Cargo are build tools. Running the engine requires no separate Jinja library, Rust installation or Python interpreter. The production crate depends directly on MiniJinja 2.24.0, with its versions locked in Cargo. The JSON filter uses Zero's existing simdjson 5.3.0. CMake reads the static library path from Cargo. Set `ZERO_RUST_TARGET` to the Rust target triple when cross-compiling, or supply `CARGO_BUILD_TARGET`. [Cargo manifest](../jinja/Cargo.toml) · [CMake integration](../cmake/JinjaTemplate.cmake)
 
-At chat creation, Zero checks the `inkling2_loop` architecture, the GPT-2 tokenizer, the Inkling control IDs and the EOS/EOT mapping. It compiles the embedded default template and renders a short user message to check the resulting token sequence. A selected template that raises an error because it needs more input can still render when the caller supplies that input. If the GGUF lists several templates without a default, exactly one distinct template must pass the probe. A structured request with a non-null `tools` array selects the named `tool_use` template when present. An empty array also selects it. [Template selection](../src/inkling_chat_template.cpp)
+`zero serve` compiles the GGUF's `tokenizer.chat_template` when it loads a Qwen4 model and refuses a GGUF without one. Each request is rendered from its JSON (`messages`, `tools`, `documents`, `add_generation_prompt` and extra top-level variables such as `reasoning_effort`) and encoded with the model's tokenizer. A request with a non-null `tools` array selects the named `tool_use` template when the GGUF has one. [Template compilation](../src/serve/serve_backend_chatml.cpp) · [Request handling](../src/text/jinja_template_request.cpp) · [Renderer](../jinja/src/template.rs)
 
-The interactive CLI renders the conversation history on each turn, including prior assistant answers. It reuses the KV cache when its tokens match the rendered prefix and rebuilds the cache when a template changes earlier tokens. It preserves an assistant channel already opened by the template. The CLI passes effort `0` by default. Pass `0.9` to the prompt builder to reproduce the checkpoint default. [Renderer](../jinja/src/template.rs) · [Tokenization](../src/text/jinja_template.cpp) · [CLI integration](../src/model_cli.cpp)
+The interactive CLI (`zero --conversation`) does not use the template: it builds Qwen4's ChatML prompt directly, with thinking off. [Prompt builder](../src/cli/run.cpp)
 
 Templates can call `{{ strftime_now('%Y-%m-%d') }}` to insert the local date at render time. The C++ implementation takes one clock snapshot per template application and uses the platform's `strftime` directives. It supports six-digit microseconds (`%f`) and follows the timezone-naive Hugging Face helper for `%z`, `%:z` and `%Z`, which expand to empty strings. [Time formatting](../src/text/jinja_template_time.cpp)
 
-Zero's simdjson-backed `tojson` filter accepts `ensure_ascii`, `indent`, `separators` and `sort_keys` in Hugging Face's positional order or by keyword. For example, `{{ data | tojson(indent=2, ensure_ascii=true) }}` indents each level by two spaces and escapes Unicode in keys and values. By default the filter preserves UTF-8. A string indent is repeated literally at each level. Zero, negative and empty-string indents insert line breaks with no padding. Explicit separators are preserved, including whitespace before a line break. The filter limits generated indentation to 100 million bytes per call. Float spelling follows simdjson. [JSON filter](../jinja/src/tojson.rs) · [Chat regression tests](../src/model_cli_test.cpp)
+Zero's simdjson-backed `tojson` filter accepts `ensure_ascii`, `indent`, `separators` and `sort_keys` in Hugging Face's positional order or by keyword. For example, `{{ data | tojson(indent=2, ensure_ascii=true) }}` indents each level by two spaces and escapes Unicode in keys and values. By default the filter preserves UTF-8. A string indent is repeated literally at each level. Zero, negative and empty-string indents insert line breaks with no padding. Explicit separators are preserved, including whitespace before a line break. The filter limits generated indentation to 100 million bytes per call. Float spelling follows simdjson. [JSON filter](../jinja/src/tojson.rs)
 
-Generation blocks emit their body. The interactive CLI reports a message rejected by `raise_exception` and accepts a corrected message with the same history. The chat CLI accepts text and text parts. Multimodal preprocessing is outside its interface.
-
-### Applying a template on the CPU
-
-`zero --conversation --model MODEL.gguf --chat-request request.json --apply-chat-template` writes a JSON object with the template's `input_ids` to stdout. This mode needs only Inkling tokenizer and template metadata. It adds no inference-only assistant header. Use `--chat-request -` to read the same JSON from stdin.
-
-The JSON request passes `messages`, `tools`, `documents`, `add_generation_prompt`, `reasoning_effort` and extra top-level variables to the template. The defaults are null for tools and documents, false for the generation prompt and zero for effort. Configured GGUF tokens are available under their Hugging Face names, such as `bos_token` and `eos_token`. Request values take precedence. The renderer recognizes configured special-token spellings such as `[MASK]` in template output and encodes the same spelling in user text as ordinary BPE. It evaluates Jinja expressions on the original UTF-8 strings. When an input contains a possible control spelling, a separate render traces which occurrences came from the input. Templates whose control-token sequence changes during this trace can return an alignment error. Historical assistant messages accept `thinking` and `reasoning` as aliases for `reasoning_content`.
-
-Set `"return_assistant_tokens_mask": true` in the request to also receive `assistant_masks`. This tokenizer option is private to the application. Each mask entry corresponds to one input ID. A token overlapping output from a `{% generation %}` block receives 1, including a BPE token spanning the block boundary. A template with no emitted generation blocks returns all zeros. Templates that transform captured text in ways that prevent reliable alignment can return a mask error. [Tokenization](../src/text/jinja_template_tokens.cpp) · [Reference cases](../evidence/jinja/assistant-masks.json)
-
-Pass `--jinja-dir DIR` to resolve template names such as `{% from "helpers.jinja" import render_tool %}` and `{% include "header.jinja" %}` under an explicit directory. The GGUF still supplies the main template. Relative names can include subdirectories. Imported templates support the same generation blocks and plain-text rendering as the main template, including imports named with an HTML extension. [Template loader](../jinja/src/template.rs)
-
-## Inkling tool calling
-
-`zero --conversation --model MODEL.gguf --chat-request request.json` reads one conversation, generates one complete assistant message and writes it as JSON on stdout. Set `--chat-request -` to read JSON from stdin. Diagnostics go to stderr. Each invocation renders the supplied history from the beginning. Sampling options such as `--temp 0` and `--predict 256` also apply.
-
-```json
-{
-  "messages": [{"role": "user", "content": "What is the stored value of cobalt?"}],
-  "tools": [{"type": "function", "function": {"name": "lookup", "description": "Look up a stored value.", "parameters": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}}}]
-}
-```
-
-A possible assistant response is `{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":{"key":"cobalt"}}}]}`. Append that message unchanged, then append `{"role":"tool","tool_call_id":"call_1","content":"blue"}` and submit the updated request. Keep the tool definitions with the conversation. The template uses the call ID to recover the function name.
-
-Zero checks that each generated call names a tool declared in this request and carries a JSON object of arguments. An incomplete call or a response cut off at the token limit produces an error before any reply is written. The caller owns tool execution, including validating arguments against its schema and checking the current user's permission for the operation and resource. [Request handling](../src/text/jinja_template_request.cpp) · [Response handling](../src/inkling_chat_reply.cpp)
-
-The initial prototype matched 12 Jinja2 prompt fixtures, three validation errors and five native token-ID fixtures per GGUF. After static integration, a separate comparison against the previous C++ formatter found identical token sequences in 45 cases per GGUF, covering system and user messages, follow-ups, effort values, literal control spellings and non-UTF-8 input bytes.
-
-CTest also checks ten fixed token sequences against both the checkpoint template and an equivalent reformatted version. These CPU tests use the real vocabulary, merges and control IDs. They cover first and subsequent turns, tools and out-of-order tool results, reasoning history and literal control spellings in user-supplied data. [Reference data and test commands](../evidence/jinja/README.md)
-
-## CPU benchmarks
-
-From the repository root, run the prompt benchmark against a local Inkling GGUF and the optional JSON filter comparison separately.
-
-The `history` and `history_with_mask` benchmark cases apply the same three-message request on the CPU. They measure the incremental cost of populating `assistant_masks` for the same input IDs.
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 2 --target jinja_template_bench
-./build/jinja_template_bench /path/to/Inkling-2-Mini-NVFP4.gguf 401
-cmake --build build --parallel 2 --target jinja_template_json_bench
-```
-
-The prompt benchmark reports median and p95 CPU time. GGUF opening and vocabulary loading happen before timing. `chat_create` includes constructing and destroying the chat formatter. The remaining cases reuse one formatter and measure rendering plus tokenization. A local Release comparison used four runs of 401 samples per implementation, alternating order on the same CPU core. The table shows medians of the four run medians for the NVFP4 GGUF. [Prompt benchmark](../src/jinja_template_bench.cpp)
-
-| Operation | Previous native formatter | Embedded MiniJinja |
-| --- | ---: | ---: |
-| Create chat | 2.94 µs | 88.17 µs |
-| Single user prompt | 2.06 µs | 7.42 µs |
-| System and user prompt | 2.35 µs | 9.69 µs |
-| Follow-up turn | 1.31 µs | 6.43 µs |
-
-The JSON benchmark times both filters on the same in-memory MiniJinja values. It checks output equality before timing, warms each arm, and reports medians over 16 alternating paired blocks. The serde arm serializes unsorted values directly and materializes an ordered JSON value for recursive sorting. These are filter timings for the specified inputs. The ordinary Inkling text-chat path does not call this filter. [JSON benchmark](../jinja/examples/jinja_template_json_bench.rs)
-
-| Input | Output | simdjson | serde_json |
-| --- | ---: | ---: | ---: |
-| Tool key | 13 bytes | 0.174 µs | 0.158 µs |
-| Unsorted arguments | 73 bytes | 0.753 µs | 0.508 µs |
-| 1 sorted tool declaration | 205 bytes | 1.32 µs | 1.67 µs |
-| 8 sorted tool declarations | 1,633 bytes | 8.27 µs | 12.25 µs |
-| 32 sorted tool declarations | 6,551 bytes | 31.90 µs | 47.91 µs |
+Generation blocks emit their body and record their character span for `assistant_masks`. A message rejected by `raise_exception` ends the request with the template author's message. Multimodal preprocessing is outside the interface.
