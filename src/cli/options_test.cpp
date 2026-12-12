@@ -1,20 +1,35 @@
-#include "qwen4/cli/qwen4_cli_options.hpp"
+#include "cli/options.hpp"
 #include "core/test_support.hpp"
 #include <vector>
 
 namespace {
 using namespace zero;
-Result<Qwen4CliOptions> parse(std::vector<const char*> arguments) {
+Result<CliOptions> parse(std::vector<const char*> arguments) {
   arguments.insert(arguments.begin(),"zero");
-  return parse_qwen4_cli(int(arguments.size()),arguments.data());
+  return parse_cli(int(arguments.size()),arguments.data());
 }
 }
 int main() {
+  // The chat options (llama.cpp's names); --ple is required, so each case carries it.
+  for (const char* old:{"--gguf","--max-tokens","--context"})
+    test_require(!parse({"--model","m","--ple","e","--prompt","hi",old,"1"}),"a former spelling was accepted");
+  const auto plain=test_value(parse({"--model","m","--ple","e","--prompt","hi"}));
+  test_require(!plain.chat && plain.prompt=="hi" && plain.temperature==0,"prompt defaults");
+  const auto chat=test_value(parse({"--conversation","--model","m","--ple","e","--ctx-size","512","--predict","9"}));
+  test_require(chat.chat && chat.temperature==0.7 && chat.context==512 && chat.max_tokens==9,"chat options");
+  const auto sampled=test_value(parse({"--model","m","--ple","e","--prompt","x","--temp","1","--seed","4","--top-p","0.5"}));
+  test_require(sampled.temperature==1 && sampled.seed==4 && sampled.top_p==0.5,"sampling options");
+  const auto bare=test_value(parse({"--model","m","--ple","e"}));  // as llama-cli: without a prompt, chat
+  test_require(bare.chat && bare.temperature==0.7 && bare.prompt.empty(),"chat without a prompt");
+  test_require(!parse({"--ple","e","--prompt","x"}),"accepted no model");
+  test_require(!parse({"--model","m","--ple","e","--prompt","x","--conversation"}),"accepted both modes");
+  test_require(!parse({"--model","m","--ple","e","--prompt","x","--ctx-size","9"}),"accepted --ctx-size without chat");
+  test_require(!parse({"--model","m","--ple","e","--prompt"}),"accepted a missing value");
   const auto options=test_value(parse({"--model","m","--ple","e","--prompt","hi","--predict","5"}));
-  test_require(options.engram=="e" && options.common.gguf=="m" && options.common.prompt=="hi" &&
-      options.common.max_tokens==5,"options");
-  test_require(test_value(parse({"--ple","e","--model","m","--conversation"})).common.chat,"chat");
-  test_require(test_value(parse({"--model","m","--ple","e"})).common.chat,"chat without a prompt");
+  test_require(options.engram=="e" && options.gguf=="m" && options.prompt=="hi" &&
+      options.max_tokens==5,"options");
+  test_require(test_value(parse({"--ple","e","--model","m","--conversation"})).chat,"chat");
+  test_require(test_value(parse({"--model","m","--ple","e"})).chat,"chat without a prompt");
   test_require(!parse({"--model","m","--prompt","hi"}),"accepted no engram");
   test_require(!parse({"--model","m","--prompt","hi","--ple"}),"accepted --ple without a file");
   const auto drafting=test_value(parse({"--model","m","--ple","e","--prompt","hi","--draft"}));

@@ -1,8 +1,8 @@
 // Qwen4 ChatML with thinking off, on Level Zero.
-#include "qwen4/cli/qwen4_cli.hpp"
+#include "cli/run.hpp"
 #include "cli/chat_session.hpp"
 #include "core/loading_progress.hpp"
-#include "qwen4/cli/qwen4_cli_options.hpp"
+#include "cli/options.hpp"
 #include "ze/ze_kernels.hpp"
 #include "qwen4/ze/qwen4_ze.hpp"
 
@@ -40,24 +40,23 @@ Result<std::vector<uint32_t>> prompt(const Tokenizer& tokenizer, std::string_vie
   return ids;
 }
 
-Status generate(const Qwen4CliOptions& options) {
-  const auto& o=options.common;
+Status generate(const CliOptions& o) {
   ZERO_ASSIGN(file,GgufFile::open(o.gguf));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
-  ZERO_ASSIGN(engram,Qwen4Engram::open(options.engram,config));
+  ZERO_ASSIGN(engram,Qwen4Engram::open(o.engram,config));
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   // Sparse attention keeps each token's cost bounded; the KV caches take -c positions.
   const uint32_t context=std::min(config.context,o.context);
   Qwen4ZeOptions gpu;
   gpu.positions=context;
-  gpu.draft=options.draft;
-  gpu.dflash2=options.drafter;
-  gpu.drafts=options.drafts;
-  gpu.ngram=options.ngram;
-  gpu.nvfp4_kv=options.kv==KvCacheType::nvfp4;
+  gpu.draft=o.draft;
+  gpu.dflash2=o.drafter;
+  gpu.drafts=o.drafts;
+  gpu.ngram=o.ngram;
+  gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
   LoadingBar loading(std::cerr,is_terminal(stderr));
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
-  return converse({o.prompt,o.chat,options.draft||!options.drafter.empty()||options.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,{options.prompt_cache,options.prompt_cache_ro,options.prompt_cache_all}},tokenizer,*model,prompt,
+  return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all}},tokenizer,*model,prompt,
                   context);
 }
 }
@@ -73,8 +72,8 @@ bool is_qwen4_command(int argc, const char* const* argv) {
   return false;
 }
 
-int run_qwen4_cli(int argc, char** argv) {
-  const auto options=parse_qwen4_cli(argc,argv);
+int run_cli(int argc, char** argv) {
+  const auto options=parse_cli(argc,argv);
   const Status status=options?generate(*options):Status{std::unexpected(options.error())};
   if (status) return 0;
   std::cerr<<"zero: "<<status.error().message<<'\n';

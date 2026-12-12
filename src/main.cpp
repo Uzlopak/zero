@@ -2,7 +2,7 @@
 #include "cli/cli.hpp"
 #include "format/gguf.hpp"
 #include "bench/inference_bench.hpp"
-#include "qwen4/cli/qwen4_cli.hpp"
+#include "cli/run.hpp"
 #include "serve/serve_cli.hpp"
 
 #include <iostream>
@@ -18,7 +18,7 @@ zero::Result<int> run_model_command(int argc, char** argv) {
     ZERO_CHECK(zero::inspect_gguf(argv[3], true));
     return 0;
   }
-  if (zero::is_qwen4_command(argc, argv)) return zero::run_qwen4_cli(argc, argv);
+  if (zero::is_qwen4_command(argc, argv)) return zero::run_cli(argc, argv);
   return zero::failure("pass --model FILE of a Qwen4 model; see zero help", zero::ErrorCode::invalid_argument);
 }
 }

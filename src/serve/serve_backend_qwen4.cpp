@@ -2,7 +2,7 @@
 
 #include "qwen4/speculation/draft_length.hpp"
 #include "ze/ze_kernels.hpp"
-#include "qwen4/cli/qwen4_cli_options.hpp"
+#include "cli/options.hpp"
 #include "qwen4/model/qwen4_config.hpp"
 #include "qwen4/model/qwen4_engram.hpp"
 #include "qwen4/ze/qwen4_ze.hpp"
@@ -19,10 +19,10 @@ struct Qwen4Files {
 };
 
 // The Qwen4 command line over the flags the server collected; the prompt and model it requires are placeholders.
-Result<Qwen4CliOptions> qwen4_options(const std::vector<std::string>& given) {
+Result<CliOptions> qwen4_options(const std::vector<std::string>& given) {
   std::vector<const char*> argv{"zero", "--model", "-", "--prompt", "-"};
   for (const auto& text : given) argv.push_back(text.c_str());
-  return parse_qwen4_cli(int(argv.size()), argv.data());
+  return parse_cli(int(argv.size()), argv.data());
 }
 }
 

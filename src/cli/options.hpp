@@ -1,13 +1,23 @@
 #pragma once
-// Options of `zero` on Qwen4: the shared chat options, --ple, and --draft with --spec-draft-n-max N: the
+// The options of `zero --prompt` and `zero --conversation`, and of the flags `zero serve` forwards: the chat options
+// (llama.cpp's names), --ple, and --draft with --spec-draft-n-max N: the
 // MTP block chains N drafts (1 to 3, default 3) that the trunk verifies in one pass, greedy or sampled.
 // --model-draft DIR drafts with a DFlash 2 checkpoint instead, the same N.
 // -ctk/-ctv pick the KV cache type (kv_cache_type.hpp).
 #include "core/kv_cache_type.hpp"
-#include "cli/chat_options.hpp"
+#include "core/status.hpp"
+
+#include <string>
 
 namespace zero {
-struct Qwen4CliOptions {
+struct CliOptions {
+  std::string gguf;
+  std::string prompt;          // empty with chat
+  bool chat=false;
+  uint32_t max_tokens=256;
+  uint32_t context=8192;       // chat only
+  double temperature=0, top_p=0.9;  // chat defaults to temperature 0.7
+  uint64_t seed=0;
   std::string engram;
   bool draft=false;
   std::string drafter;       // --model-draft DIR: a DFlash 2 drafter (dflash2_model.hpp) drafts instead of the MTP block
@@ -16,7 +26,6 @@ struct Qwen4CliOptions {
   KvCacheType kv=KvCacheType::f32;
   std::string prompt_cache;  // --prompt-cache FILE: the prompt's sequence state, saved and restored (not with --draft, the MTP block)
   bool prompt_cache_ro=false, prompt_cache_all=false;  // llama.cpp's --prompt-cache-ro and --prompt-cache-all
-  ChatCliOptions common;
 };
-[[nodiscard]] Result<Qwen4CliOptions> parse_qwen4_cli(int argc, const char* const* argv);
+[[nodiscard]] Result<CliOptions> parse_cli(int argc, const char* const* argv);
 }

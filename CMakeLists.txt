@@ -70,7 +70,7 @@ target_sources(zero_core PRIVATE
   src/format/gguf_pages.cpp src/core/loading_progress.cpp src/core/terminal.cpp src/core/file_read.cpp src/format/gguf_read.cpp
   src/core/startup_trace.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja_template.cpp src/text/jinja_template_time.cpp
   src/text/jinja_template_request.cpp src/text/jinja_template_tokens.cpp src/text/jinja_template_input.cpp
-  src/format/safetensors.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/chat_options.cpp src/cli/model_sampler.cpp
+  src/format/safetensors.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/options.cpp src/cli/model_sampler.cpp
   src/bench/inference_bench.cpp src/bench/inference_bench_options.cpp src/bench/inference_bench_report.cpp src/bench/inference_bench_model_info.cpp src/bench/inference_bench_tokens.cpp src/cli/model_chat_loop.cpp
   src/qwen4/model/qwen4_config.cpp src/qwen4/model/qwen4_tensors.cpp src/qwen4/model/qwen4_engram.cpp src/qwen4/model/qwen4_ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
@@ -192,7 +192,7 @@ add_dependencies(zero ze_kernel_swiglu ze_kernel_q8_pack ze_kernel_conv ze_kerne
 
 # Qwen4: configuration, tensor check and the on-disk engram table.
 
-target_sources(zero PRIVATE src/qwen4/cli/qwen4_cli.cpp src/qwen4/cli/qwen4_cli_options.cpp src/cli/chat_session.cpp)
+target_sources(zero PRIVATE src/cli/run.cpp src/cli/chat_session.cpp)
 add_executable(qwen4_config_test src/qwen4/model/qwen4_config_test.cpp)
 target_link_libraries(qwen4_config_test PRIVATE zero_core)
 add_test(NAME qwen4_config COMMAND qwen4_config_test)
@@ -313,13 +313,10 @@ add_test(NAME dflash2_ze COMMAND dflash2_ze_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(dflash2_ze PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_kv_kl src/qwen4/reference/qwen4_kv_kl.cpp)
 target_link_libraries(qwen4_kv_kl PRIVATE qwen4_reference)
-# `zero` on Qwen4: its options, and the chat session it shares with Qwen3.5.
-add_executable(qwen4_cli_test src/qwen4/cli/qwen4_cli_test.cpp src/qwen4/cli/qwen4_cli_options.cpp)
-target_link_libraries(qwen4_cli_test PRIVATE zero_core)
-add_test(NAME qwen4_cli COMMAND qwen4_cli_test)
-add_executable(chat_options_test src/cli/chat_options_test.cpp)
-target_link_libraries(chat_options_test PRIVATE zero_core)
-add_test(NAME chat_options COMMAND chat_options_test)
+# `zero` command line: its options, and the chat session.
+add_executable(options_test src/cli/options_test.cpp)
+target_link_libraries(options_test PRIVATE zero_core)
+add_test(NAME options COMMAND options_test)
 add_executable(chat_session_test src/cli/chat_session_test.cpp src/cli/chat_session.cpp)
 target_link_libraries(chat_session_test PRIVATE zero_core)
 add_test(NAME chat_session COMMAND chat_session_test)
