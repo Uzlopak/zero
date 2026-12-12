@@ -1,4 +1,4 @@
-#include "dflash2/reference.hpp"
+#include "reference/dflash2/reference.hpp"
 #include "dflash2/test_support.hpp"
 #include "core/test_support.hpp"
 

@@ -2,7 +2,8 @@
 // prompt while its taps (layer l + 1's hyper-connection read) feed the drafter's context; then the drafter
 // proposes a block from each generated token and the proposals are compared with the target's own tokens.
 // A wrong tap definition shows as near-zero acceptance. Slow: it runs the 35B trunk on the CPU.
-#include "dflash2/reference.hpp"
+#include "reference/dflash2/reference.hpp"
+#include "reference/dflash2/selector.hpp"
 #include "reference/reference.hpp"
 
 #include <algorithm>

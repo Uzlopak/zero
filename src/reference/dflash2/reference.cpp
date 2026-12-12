@@ -1,6 +1,6 @@
-#include "dflash2/reference.hpp"
-#include "dflash2/conv.hpp"
-#include "dflash2/reference_ops.hpp"
+#include "reference/dflash2/reference.hpp"
+#include "reference/dflash2/conv.hpp"
+#include "reference/dflash2/reference_ops.hpp"
 
 #include <algorithm>
 #include <cmath>

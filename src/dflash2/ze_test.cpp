@@ -1,7 +1,7 @@
 // The DFlash 2 block pass on Level Zero against Dflash2Reference with the released weights: random taps ingested
 // as context, a block of 8 embeddings at the next position, the normed hidden rows of the last layer.
 #include "dflash2/model.hpp"
-#include "dflash2/reference.hpp"
+#include "reference/dflash2/reference.hpp"
 #include "dflash2/test_support.hpp"
 #include "dflash2/ze.hpp"
 #include "runner/test_support.hpp"

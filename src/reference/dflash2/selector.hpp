@@ -1,4 +1,5 @@
 #pragma once
+#include "dflash2/model.hpp"
 #include "core/status.hpp"
 
 #include <cstdint>
@@ -11,11 +12,6 @@ struct Dflash2Candidate { uint32_t id; float score; };
 // The k best entries of one row of logits, best first; equal scores keep the lower token id first.
 [[nodiscard]] Result<std::vector<Dflash2Candidate>> dflash2_top_k(std::span<const float> logits, uint32_t k);
 
-// The selector's two codebooks: BF16 rows of `rank` values per token, indexed by the token id.
-struct Dflash2Codebooks {
-  std::span<const uint16_t> predecessor, successor;
-  uint32_t rank = 0;
-};
 
 struct Dflash2Path {
   std::vector<uint32_t> ids;

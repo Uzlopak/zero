@@ -1,4 +1,4 @@
-#include "dflash2/conv.hpp"
+#include "reference/dflash2/conv.hpp"
 
 namespace zero {
 Result<std::vector<float>> dflash2_conv(std::span<const float> x, std::span<const float> dynamic,

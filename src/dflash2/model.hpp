@@ -1,9 +1,9 @@
 #pragma once
-#include "dflash2/selector.hpp"
 #include "format/safetensors.hpp"
 #include "core/status.hpp"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -17,6 +17,12 @@ struct Dflash2Config {
   float epsilon = 1e-6f;
   double rope_theta = 1e7;
   bool causal = true;                                   // attention inside the block
+};
+
+// The selector's two codebooks: BF16 rows of `rank` values per token, indexed by the token id.
+struct Dflash2Codebooks {
+  std::span<const uint16_t> predecessor, successor;
+  uint32_t rank = 0;
 };
 
 struct Dflash2Layer {

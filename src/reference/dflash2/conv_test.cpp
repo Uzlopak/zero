@@ -1,4 +1,4 @@
-#include "dflash2/conv.hpp"
+#include "reference/dflash2/conv.hpp"
 #include "core/test_support.hpp"
 
 namespace zero {

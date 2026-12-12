@@ -1,8 +1,8 @@
 // The draft block's forward pass of Dflash2Reference: five sublayer pairs, each attention and SwiGLU wrapped in
 // the two-sided dynamic convolution, then the final norm.
-#include "dflash2/conv.hpp"
-#include "dflash2/reference.hpp"
-#include "dflash2/reference_ops.hpp"
+#include "reference/dflash2/conv.hpp"
+#include "reference/dflash2/reference.hpp"
+#include "reference/dflash2/reference_ops.hpp"
 
 #include <cmath>
 

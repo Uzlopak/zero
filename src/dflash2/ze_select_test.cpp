@@ -1,6 +1,6 @@
 // dflash2_select_ze (the selector's parallel walk) against dflash2_path_chase and dflash2_path. Values sit on a coarse
 // grid, so every product and sum is exact in FP32: picks, ties included, must match exactly.
-#include "dflash2/selector.hpp"
+#include "reference/dflash2/selector.hpp"
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
