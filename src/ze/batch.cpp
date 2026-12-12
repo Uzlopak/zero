@@ -219,33 +219,51 @@ Status ZeBatch::finish() {
   return {};
 }
 
+ZeBatch::Times ZeBatch::times_from(const std::vector<std::pair<uint64_t,uint64_t>>& spans, uint32_t bits, double tick_ns) {
+  const uint64_t mask=bits>=64 ? ~uint64_t(0) : (uint64_t(1)<<bits)-1, half=mask/2;
+  const double to_ms=tick_ns*1e-6;
+  // A skipped dispatch reports an empty span.
+  const auto ran=[&](const auto& span) {
+    const uint64_t length=(span.second-span.first)&mask;
+    return length && length<=half;
+  };
+  // Starts are placed around the first one that ran, at most half the counter's range away, so a wrap cancels.
+  uint64_t reference=0;
+  for (const auto& span : spans)
+    if (ran(span)) { reference=span.first; break; }
+  const auto offset=[&](uint64_t tick) {
+    const uint64_t ahead=(tick-reference)&mask;
+    return ahead<=half ? int64_t(ahead) : -int64_t((reference-tick)&mask);
+  };
+  int64_t first=0, last=0;
+  for (const auto& span : spans)
+    if (ran(span)) {
+      first=std::min(first,offset(span.first));
+      last=std::max(last,offset(span.first)+int64_t((span.second-span.first)&mask));
+    }
+  Times times;
+  for (const auto& span : spans) {
+    const bool did=ran(span);
+    times.dispatch_ms.push_back(did ? double((span.second-span.first)&mask)*to_ms : 0.0);
+    times.dispatch_start_ms.push_back(did ? double(offset(span.first)-first)*to_ms : 0.0);
+  }
+  times.total_ms=double(last-first)*to_ms;
+  return times;
+}
+
 Result<ZeBatch::Times> ZeBatch::timings() const {
   if (!profiled_) return failure("the last run was not profiled");
   const ZeContext& ctx=*state_->ctx;
-  const uint32_t bits=ctx.timestamp_valid_bits();
-  const uint64_t mask=bits>=64 ? ~uint64_t(0) : (uint64_t(1)<<bits)-1;
-  const double to_ms=ctx.timer_resolution_ns()*1e-6;
-  Times times;
-  uint64_t first=std::numeric_limits<uint64_t>::max(), last=0;
   std::vector<std::pair<uint64_t,uint64_t>> spans;
   for (auto event : state_->events) {
     ze_kernel_timestamp_result_t stamp{};
     ZERO_CHECK(ze_check(zeEventQueryKernelTimestamp(event,&stamp),"zeEventQueryKernelTimestamp"));
-    spans.emplace_back(stamp.global.kernelStart&mask,stamp.global.kernelEnd&mask);
+    spans.emplace_back(stamp.global.kernelStart,stamp.global.kernelEnd);
   }
-  for (const auto& [start,end] : spans) {
-    if (end>start) { first=std::min(first,start); last=std::max(last,end); }
-  }
-  for (size_t i=0;i<spans.size();++i) {
-    const auto [start,end]=spans[i];
-    const bool ran=end>start;  // a skipped dispatch reports an empty span
-    times.dispatch_ms.push_back(ran ? double((end-start)&mask)*to_ms : 0.0);
-    times.dispatch_start_ms.push_back(ran ? double((start-first)&mask)*to_ms : 0.0);
-    // A zero grid still has a span (its launch), so a skipped dispatch shows in the gate, not the timestamps.
-    const bool skipped=launch_[i] && !launch_[i][0];
-    times.dispatch_weight_bytes.push_back(skipped ? 0 : weight_bytes_[i]);
-  }
-  times.total_ms=last>first ? double((last-first)&mask)*to_ms : 0.0;
+  Times times=times_from(spans,ctx.timestamp_valid_bits(),ctx.timer_resolution_ns());
+  // A zero grid still has a span (its launch), so a skipped dispatch shows in the gate, not the timestamps.
+  for (size_t i=0;i<spans.size();++i)
+    times.dispatch_weight_bytes.push_back(launch_[i] && !launch_[i][0] ? 0 : weight_bytes_[i]);
   return times;
 }
 }

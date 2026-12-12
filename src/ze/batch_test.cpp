@@ -5,6 +5,7 @@
 #include "ze/context.hpp"
 #include "ze/module.hpp"
 #include "core/test_support.hpp"
+#include <cmath>
 #include <cstring>
 
 namespace {
@@ -81,6 +82,21 @@ int main(int argc, char** argv) {
   test_ok(counted.run(true));
   const auto bytes=test_value(counted.timings()).dispatch_weight_bytes;
   test_require(bytes==std::vector<uint64_t>{kCount*4,16,0},"weight bytes per dispatch are wrong");
+
+  // The timestamp counter wraps (every 223 s at 32 bits, 52 ns a tick): a batch across a wrap times like any
+  // other. 1 us ticks, so 1000 ticks are 1 ms. The second dispatch started before the first recorded one.
+  {
+    constexpr uint64_t top=0xFFFFFFFFu;
+    const std::vector<std::pair<uint64_t,uint64_t>> spans{{top-99,100},{top-199,top-150},{150,250},{7,7}};
+    const auto wrapped=ZeBatch::times_from(spans,32,1000.0);
+    const auto near=[](double got, double want) { return std::abs(got-want)<1e-9; };
+    test_require(near(wrapped.dispatch_ms[0],0.2) && near(wrapped.dispatch_ms[1],0.049) &&
+                 near(wrapped.dispatch_ms[2],0.1) && wrapped.dispatch_ms[3]==0.0,"a wrapped dispatch is mistimed");
+    test_require(near(wrapped.dispatch_start_ms[0],0.1) && wrapped.dispatch_start_ms[1]==0.0 &&
+                 near(wrapped.dispatch_start_ms[2],0.35) && wrapped.dispatch_start_ms[3]==0.0,
+                 "starts across a wrap are wrong");
+    test_require(near(wrapped.total_ms,0.45),"the span of a batch across a wrap is wrong");
+  }
 
   // Runs without profiling execute a copy of the batch without timestamps: the same work in the same order.
   gate.open();

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace zero {
@@ -97,6 +98,9 @@ class ZeBatch {
     double total_ms = 0.0;
   };
   [[nodiscard]] Result<Times> timings() const;
+  // Times from each dispatch's {start, end} ticks of a `bits`-wide counter that wraps; weight bytes are not set.
+  [[nodiscard]] static Times times_from(const std::vector<std::pair<uint64_t,uint64_t>>& spans, uint32_t bits,
+                                        double tick_ns);
   size_t size() const { return names_.size(); }
   const std::string& name(size_t i) const { return names_[i]; }
 
