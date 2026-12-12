@@ -5,8 +5,8 @@ L0:
 (W)     send.dc0 (8|M0)          r2       r127    null:0  0x0            0x021842FD           {A@1,$0} // wr:1h+0, rd:1; oword aligned block read x2
 (W)     mov (8|M0)               r98.0<1>:ud   r0.0<1;1,0>:ud                  
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
-(W)     shl (1|M0)               r29.1<1>:d    r98.6<0;1,0>:d    4:w               {A@1}
-(W)     shl (1|M0)               r2.1<1>:d     r98.1<0;1,0>:d    4:w               {Compacted,$0.dst}
+(W)     shl (1|M0)               r29.1<1>:d    r98.1<0;1,0>:d    4:w               {Compacted,A@1}
+(W)     shl (1|M0)               r2.1<1>:d     r98.6<0;1,0>:d    4:w               {$0.dst}
 (W)     shl (1|M0)               r2.2<1>:d     r98.8<0;1,0>:ub   1:w              
 (W)     cmp (16|M0)   (lt)f1.0   null<1>:d     r29.1<0;1,0>:ud   r1.6<0;1,0>:ud   {I@3}
 (W)     add (1|M0)               r104.2<1>:d   r2.1<0;1,0>:d     r2.2<0;1,0>:d    {I@2}
@@ -1329,8 +1329,8 @@ L16624:
 (W)     mov (8|M0)               r127.0<1>:f   r98.0<1;1,0>:f                   {Compacted}
 (W)     send.gtwy (1|M0)         null     r127    null:0  0x0            0x02000010           {EOT,A@1} // wr:1+0, rd:0; end of thread
 L16648:
-(W)     mov (16|M0)              null<1>:ud    0xD270E944:ud                             
-(W)     mov (16|M0)              null<1>:ud    0x7E904FF0:ud                             
+(W)     mov (16|M0)              null<1>:ud    0xECBF922A:ud                             
+(W)     mov (16|M0)              null<1>:ud    0x2B104B4E:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x0:ud                             
 (W)     mov (16|M0)              null<1>:ud    0x1:ud                             
         illegal                

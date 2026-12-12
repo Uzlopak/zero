@@ -35,9 +35,16 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
   };
 
   // BF16 y = W x over the chunk; sixteen tokens per group where the chunk allows, with the same sums.
-  const auto project=[&](const ZeArg& x, const ZeBuffer& weight, const ZeBuffer& y, uint32_t n) {
+  const auto project=[&](const ZeArg& x, const ZeBuffer& weight, const ZeBuffer& y, uint32_t n)->Status {
     const uint32_t tokens=m%16?8:16;
-    return add(tokens==16?"ple_bf16_wide":"ple_bf16_batch",{(n+15)/16,m/tokens,1},128,{x,weight,y,u(m),u(hidden),u(n)});
+    if (tokens==8) return add("ple_bf16_batch",{(n+15)/16,m/8,1},128,{x,weight,y,u(m),u(hidden),u(n)});
+    // A slice's activations (FP32) and one row tile of the weights stay cached while the slice runs.
+    for (uint32_t at=0;at<m;at+=512u) {
+      const uint32_t slice=std::min<uint32_t>(m-at,512u);
+      ZERO_CHECK(add("ple_bf16_wide",{slice/16,(n+15)/16,1},128,{ZeArg(*x.buffer(),x.offset()+size_t(at)*hidden*4),weight,
+          ZeArg(y,size_t(at)*n*4),u(slice),u(hidden),u(n)}));
+    }
+    return {};
   };
 
   if (i==c_.ple.layer) {

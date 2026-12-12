@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
     auto eighth=test_value(ZeBatch::create(*context,2));
     test_ok(eighth.add("ple_bf16_batch",bf8.kernel,{(pn+15)/16,(tokens+7)/8,1},{128,1,1},
         {x,pw,narrow,ZeArg::u32(tokens),ZeArg::u32(pk),ZeArg::u32(pn)}));
-    test_ok(eighth.add("ple_bf16_wide",bf16.kernel,{(pn+15)/16,(tokens+15)/16,1},{128,1,1},
+    test_ok(eighth.add("ple_bf16_wide",bf16.kernel,{(tokens+15)/16,(pn+15)/16,1},{128,1,1},
         {x,pw,wider,ZeArg::u32(tokens),ZeArg::u32(pk),ZeArg::u32(pn)}));
     test_ok(eighth.prepare());
     test_ok(eighth.run());

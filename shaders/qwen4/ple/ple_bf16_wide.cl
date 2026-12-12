@@ -1,6 +1,6 @@
 // ple_bf16_batch with sixteen tokens per group, for prefill chunks of 16 and more: each weight row is streamed
 // half as often, and every sum is bit-identical. One subgroup of 16 takes two rows and sixteen tokens.
-// Grid: (n / 16, m / 16). k is a multiple of 16.
+// Grid: (m / 16, n / 16), so a slice of tokens shares each weight row tile while it is cached. k is a multiple of 16.
 // The row and token pointers are set once and step by 16 values per iteration; the output by a row per token.
 #pragma OPENCL EXTENSION cl_intel_subgroups_short : enable
 #define R 2
@@ -8,8 +8,8 @@
 __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
 kernel void ple_bf16_wide(global const float* restrict x, global const ushort* restrict w, global float* restrict y,
                            uint m, uint k, uint n) {
-  const uint first = (get_group_id(0) * 8 + get_sub_group_id()) * R, lane = get_sub_group_local_id();
-  const uint token = get_group_id(1) * T;
+  const uint first = (get_group_id(1) * 8 + get_sub_group_id()) * R, lane = get_sub_group_local_id();
+  const uint token = get_group_id(0) * T;
   if (first >= n || token >= m) return;
   const uint live = min(m - token, (uint)T);
   global const ushort* rows[R];
