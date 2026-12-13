@@ -11,10 +11,13 @@ class InferenceBenchRunnerBackend final : public InferenceBenchBackend {
   [[nodiscard]] Status reset() override { model_.reset(); return {}; }
   [[nodiscard]] Status prefill(std::span<const uint32_t> ids,bool) override {
     ZERO_CHECK(model_.prefill(ids));
+    // The GPU already selects a token; reject invalid logits before publishing timings.
+    ZERO_CHECK(model_.selected());
     return {};
   }
   [[nodiscard]] Status forward(uint32_t id) override {
     ZERO_CHECK(model_.forward(id));
+    ZERO_CHECK(model_.selected());
     return {};
   }
   [[nodiscard]] Status synchronize() override { return {}; }

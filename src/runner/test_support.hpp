@@ -13,8 +13,10 @@
 
 namespace zero {
 inline void qwen4_test_close(const std::string& what, std::span<const float> got, std::span<const float> want) {
+  test_require(got.size()==want.size(),what+": size mismatch");
   double largest=0, scale=0;
   for (size_t i=0;i<want.size();++i) {
+    test_require(std::isfinite(got[i]) && std::isfinite(want[i]),what+": non-finite value at "+std::to_string(i));
     largest=std::max(largest,std::abs(double(got[i])-want[i]));
     scale=std::max(scale,std::abs(double(want[i])));
   }

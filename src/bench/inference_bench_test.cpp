@@ -1,4 +1,5 @@
 #include "bench/bench.hpp"
+#include "bench/backend.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
 #include <cmath>
@@ -158,5 +159,28 @@ void statistics_and_failures() {
   const auto reset_failed=run_inference_bench(o,{7,{}},broken);
   test_require(!reset_failed && reset_failed.error().message=="reset failure","reset failure swallowed");
 }
+void selected_token_validation() {
+  struct Model {
+    bool valid=true;
+    uint32_t pos=0, checks=0;
+    void reset() { pos=0; }
+    [[nodiscard]] Status prefill(std::span<const uint32_t> ids) { pos+=uint32_t(ids.size()); return {}; }
+    [[nodiscard]] Status forward(uint32_t) { ++pos; return {}; }
+    [[nodiscard]] Result<int32_t> selected() {
+      ++checks;
+      if (!valid) return failure("invalid logits",ErrorCode::validation);
+      return 0;
+    }
+    uint32_t position() const { return pos; }
+  } model;
+  InferenceBenchRunnerBackend backend(model);
+  const uint32_t ids[]{1,2};
+  test_ok(backend.prefill(ids,true));
+  test_ok(backend.forward(3));
+  test_require(model.checks==2,"benchmark must validate selected tokens");
+  model.valid=false;
+  test_require(!backend.prefill(ids,true),"benchmark accepted invalid prefill logits");
+  test_require(!backend.forward(3),"benchmark accepted invalid generation logits");
 }
-int main() { options(); qwen_options(); execution(); depth_and_combined(); statistics_and_failures(); }
+}
+int main() { options(); qwen_options(); execution(); depth_and_combined(); statistics_and_failures(); selected_token_validation(); }

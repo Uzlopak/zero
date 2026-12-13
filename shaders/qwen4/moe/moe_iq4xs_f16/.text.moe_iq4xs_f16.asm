@@ -1,6 +1,8 @@
 // Scalar bookkeeping stays in r6.6 (expert) and, after local IDs die, r1.0..7:
 // count-base+7, K/32, tile start, weight row offset, empty-tile flag,
 // second, third and fourth tile offsets. No scratch or extra GRFs.
+// Setup copies need explicit fixed-pipe waits: removing the spill sends changes
+// instruction distances, including the predicates that guard partial tiles.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -201,8 +203,10 @@ L2824:
         join (8|M0)                          L8600                                
 L2840:
         sync.nop                             null                             {Compacted,$3.src}
+        sync.nop                             null                             {A@1}
 (W)     mov (1|M0)               r3.0<1>:ud    r6.6<0;1,0>:ud
 (W)     mov (1|M0)               r4.0<1>:ud    r1.0<0;1,0>:ud
+        sync.nop                             null                             {A@1}
         sync.nop                             null                             {I@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.4<0;1,0>:d                    {A@1}
 (W)     shl (1|M0)               r74.0<1>:d    r5.4<0;1,0>:d     4:w               {Compacted}
@@ -294,14 +298,18 @@ L2840:
 (W)     mul (1|M0)               r4.0<1>:d     r5.4<0;1,0>:d     48:w               {Compacted}
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r127.0<0;1,0>:d   0:w               {I@2}
 (W)     add3 (1|M0)              r127.0<1>:d   r127.4<0;0>:d     -r127.2<0;0>:d    7:w              
+        sync.nop                             null                             {A@1}
 (W)     mov (1|M0)               r1.6<1>:ud    r3.0<0;1,0>:ud                   {A@3}
 (W)     mov (1|M0)               r1.7<1>:ud    r4.0<0;1,0>:ud
+        sync.nop                             null                             {A@1}
 (W)     mov (1|M0)               r73.0<1>:uw   f0.0<0;1,0>:uw                   {Compacted}
 (W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r127.0<0;1,0>:ud  0xF:uw              {I@2}
+        sync.nop                             null                             {A@1}
 (W)     mov (1|M0)               r1.2<1>:ud    r71.0<0;1,0>:ud                  {A@2}
 (W)     mov (1|M0)               r1.3<1>:ud    r72.0<0;1,0>:ud
 (W)     mov (1|M0)               r1.4<1>:ud    r73.0<0;1,0>:ud
 (W)     mov (1|M0)               r1.5<1>:ud    r74.0<0;1,0>:ud
+        sync.nop                             null                             {A@1}
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r127.0<0;1,0>:ud  0x17:uw             
 (W)     cmp (8|M0)    (gt)f0.0   null<1>:ud    r127.0<0;1,0>:ud  0x1F:uw             
 (W)     mov (1|M0)               r127.0<1>:d   0:w                              
