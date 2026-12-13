@@ -258,17 +258,17 @@ int main(int argc, char** argv) {
   // The sixteen-token form streams each row half as often and must give the same bits, also with a partly
   // filled group (13 tokens) and a whole one (32).
   const auto bf16=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_wide"));
-  for (const uint32_t tokens:{m,32u}) {
-    const auto x=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(tokens)*pk,1.f));
-    auto narrow=test_value(ZeBuffer::create(*context,size_t(tokens)*pn*4));
-    auto wider=test_value(ZeBuffer::create(*context,size_t(tokens)*pn*4));
+  for (const uint32_t rows:{m,32u}) {
+    const auto input=qwen4_test_upload(*context,qwen4_test_noise(rng,size_t(rows)*pk,1.f));
+    auto narrow=test_value(ZeBuffer::create(*context,size_t(rows)*pn*4));
+    auto wider=test_value(ZeBuffer::create(*context,size_t(rows)*pn*4));
     std::memset(narrow.mapped(),0,narrow.size());
     std::memset(wider.mapped(),0,wider.size());
     auto eighth=test_value(ZeBatch::create(*context,2));
-    test_ok(eighth.add("ple_bf16_batch",bf8.kernel,{(pn+15)/16,(tokens+7)/8,1},{128,1,1},
-        {x,pw,narrow,ZeArg::u32(tokens),ZeArg::u32(pk),ZeArg::u32(pn)}));
-    test_ok(eighth.add("ple_bf16_wide",bf16.kernel,{(tokens+15)/16,(pn+15)/16,1},{128,1,1},
-        {x,pw,wider,ZeArg::u32(tokens),ZeArg::u32(pk),ZeArg::u32(pn)}));
+    test_ok(eighth.add("ple_bf16_batch",bf8.kernel,{(pn+15)/16,(rows+7)/8,1},{128,1,1},
+        {input,pw,narrow,ZeArg::u32(rows),ZeArg::u32(pk),ZeArg::u32(pn)}));
+    test_ok(eighth.add("ple_bf16_wide",bf16.kernel,{(rows+15)/16,(pn+15)/16,1},{128,1,1},
+        {input,pw,wider,ZeArg::u32(rows),ZeArg::u32(pk),ZeArg::u32(pn)}));
     test_ok(eighth.prepare());
     test_ok(eighth.run());
     test_require(!std::memcmp(narrow.mapped(),wider.mapped(),narrow.size()),"ple_bf16_wide differs");

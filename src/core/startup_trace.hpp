@@ -9,10 +9,7 @@
 
 namespace zero {
 struct StartupMetrics {
-  uint64_t mapped_bytes=0, source_bytes=0, prepared_bytes=0;
-  uint64_t buffer_bytes=0, allocated_bytes=0, allocations=0;
-  uint64_t files=0, cache_hits=0, pipelines=0;
-  uint64_t read_bytes=0,preparation_dispatches=0,preparation_submissions=0;
+  uint64_t mapped_bytes=0, uploaded_bytes=0, kernels=0;
 };
 struct StartupEntry {
   static constexpr size_t no_parent=std::numeric_limits<size_t>::max();
@@ -21,12 +18,6 @@ struct StartupEntry {
   uint64_t calls=0, minor_faults=0, major_faults=0;
   double inclusive_ms=0, self_ms=0, max_ms=0;
   StartupMetrics metrics{};
-};
-struct StartupMetadata {
-  std::string model, revision, working_tree, device;
-  uint64_t file_bytes=0, tensors=0, vocabulary=0;
-  uint32_t context=0, prefill_batch=0;
-  bool expert_prefill=false;
 };
 class StartupScope;
 // One opt-in recorder per calling thread. Disabled scopes do not sample time
@@ -38,7 +29,10 @@ class StartupTrace {
   StartupTrace(const StartupTrace&)=delete;
   StartupTrace& operator=(const StartupTrace&)=delete;
   const std::vector<StartupEntry>& entries() const { return entries_; }
-  [[nodiscard]] Result<std::string> mermaid(const StartupMetadata&) const;
+  // The phases as an indented tree: time, self time, calls, page faults and bytes. Fails while a phase runs or
+  // after unbalanced or overflowing use.
+  [[nodiscard]] Result<std::string> table() const;
+  [[nodiscard]] Result<std::string> mermaid() const;  // the same tree as a flowchart
  private:
   friend class StartupScope;
   using Clock=std::chrono::steady_clock;

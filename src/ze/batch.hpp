@@ -81,6 +81,8 @@ class ZeBatch {
                            std::array<uint32_t,3> group, std::initializer_list<ZeArg>, bool wait = true);
   // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
   void set_gate(ZeGate* gate) { gate_ = gate; flush_gate_ = gate && gate->on_gpu; }
+  // The part of the model the following dispatches belong to, for --trace-graph.
+  void set_section(std::string section) { section_ = std::move(section); }
   [[nodiscard]] Status prepare();
   // Dispatches added after hold() wait, at run time, until the host calls release(): the GPU works through
   // the ones before while the host prepares inputs for the rest. At most one hold per batch.
@@ -109,6 +111,9 @@ class ZeBatch {
   ZeBatch() = default;
   std::unique_ptr<State> state_;
   std::vector<std::string> names_;
+  std::string section_;
+  std::vector<std::string> sections_;
+  std::vector<bool> waits_;
   std::vector<uint64_t> weight_bytes_;
   std::vector<const uint32_t*> launch_;  // a host gate's launch arguments for the dispatch, else null
   ZeGate* gate_ = nullptr;

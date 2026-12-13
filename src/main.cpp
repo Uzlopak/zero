@@ -18,8 +18,7 @@ zero::Result<int> run_model_command(int argc, char** argv) {
     ZERO_CHECK(zero::inspect_gguf(argv[3], true));
     return 0;
   }
-  if (zero::is_qwen4_command(argc, argv)) return zero::run_cli(argc, argv);
-  return zero::failure("pass --model FILE of a Qwen4 model; see zero help", zero::ErrorCode::invalid_argument);
+  return zero::run_cli(argc, argv);
 }
 }
 
@@ -35,8 +34,9 @@ int main(int argc, char** argv) {
     std::cerr << zero::cli_help();
     return 1;
   }
+  // `serve` translates its own arguments.
+  if (command == "serve") return zero::run_serve_cli(argc - 1, argv + 1);
   zero::CliArguments arguments(argc, argv);
-  if (command == "serve") return zero::run_serve_cli(argc - 1, arguments.argv() + 1);
   const auto result = run_model_command(argc, arguments.argv());
   if (result) return *result;
   std::cerr << "zero: " << result.error().message << '\n';

@@ -52,22 +52,29 @@ Status run_chat_loop(std::istream& in, std::ostream& out, std::ostream& info,
       info << "[conversation reset]" << std::endl;
       continue;
     }
+    const auto word = message.substr(0, message.find_first_of(" \t"));
+    if (word != message && (word == "/reset" || word == "/exit" || word == "/quit")) {
+      info << word << " takes no arguments" << std::endl;
+      continue;
+    }
     if (looks_like_command(message)) {
       info << "unknown command " << message << "; use /reset, /exit or /quit" << std::endl;
       continue;
     }
-    bool open_line = false;
+    bool streamed = false, open_line = false;
     const auto reply = backend.say(message, [&](std::string_view text) -> Status {
       if (text.empty()) return {};
       if (!(out << text << std::flush)) return failure("writing the reply failed", ErrorCode::io);
+      streamed = true;
       open_line = text.back() != '\n';
       return {};
     });
     if (open_line && !(out << '\n' << std::flush))
       return failure("writing the reply failed", ErrorCode::io);
     if (!reply) {
-      // Rejected input changes no model state, so the conversation continues.
-      if (reply.error().code != ErrorCode::invalid_argument) return std::unexpected(reply.error());
+      // Input is rejected before any of the reply: the conversation continues. invalid_argument is also the
+      // default code of failure(), so after part of a reply it is an execution failure.
+      if (streamed || reply.error().code != ErrorCode::invalid_argument) return std::unexpected(reply.error());
       info << reply.error().message << std::endl;
       continue;
     }

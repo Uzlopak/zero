@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <memory>
 #include <sstream>
+#include <thread>
 #include <vector>
 
 int main() {
@@ -39,6 +40,27 @@ int main() {
   }
   test_require(terminal.str().find("Loading model [")!=std::string::npos &&
       terminal.str().find("100% Ready")!=std::string::npos && terminal.str().back()=='\n',"terminal loading bar missing or unfinished");
+  // Updates within 80 ms of the last draw are skipped unless the phase changes.
+  std::ostringstream midway;
+  {
+    LoadingBar bar(midway,true);
+    LoadingProgress::begin(100);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    LoadingProgress::advance(50);
+    test_require(midway.str().find("[###########-------------] 47% Loading weights")!=std::string::npos,
+        "a later update is not drawn");
+    LoadingProgress::advance(50);
+    LoadingProgress::stage("Half");
+    test_require(midway.str().find("95% Half")!=std::string::npos,"a new phase is not drawn at once");
+  }
+  std::ostringstream empty;
+  {
+    LoadingBar bar(empty,true);
+    LoadingProgress::begin(0);
+    test_require(empty.str().find("] 0% Loading weights")!=std::string::npos,"nothing to load starts at 0");
+    LoadingProgress::ready();
+  }
+  test_require(empty.str().find("100% Ready")!=std::string::npos,"nothing to load does not finish");
   std::ostringstream redirected;
   { LoadingBar bar(redirected,false); LoadingProgress::begin(100); LoadingProgress::ready(); }
   test_require(redirected.str().empty(),"loading bar polluted redirected output");

@@ -24,13 +24,22 @@ int main() {
   test_require(!parse({"--ple","e","--prompt","x"}),"accepted no model");
   test_require(!parse({"--model","m","--ple","e","--prompt","x","--conversation"}),"accepted both modes");
   test_require(!parse({"--model","m","--ple","e","--prompt","x","--ctx-size","9"}),"accepted --ctx-size without chat");
+  // Ranges are checked here, before the model loads; temperature 0 is greedy.
+  for (const char* temperature:{"-1","-0.5","nan","inf"})
+    test_require(!parse({"--model","m","--ple","e","--temp",temperature}),"accepted a bad temperature");
+  for (const char* top_p:{"0","-0.1","1.5","nan"})
+    test_require(!parse({"--model","m","--ple","e","--top-p",top_p}),"accepted a bad top-p");
+  test_require(bool(parse({"--model","m","--ple","e","--temp","3","--top-p","1"})),"rejected the ends of the ranges");
+  test_require(parse({"--model","m","--ple","e","--temp","-1"}).error().message.ends_with(": -1"),"the bad --temp is named");
+  test_require(parse({"--model","m","--ple","e","--top-p","2"}).error().message.ends_with(": 2"),"the bad --top-p is named");
   test_require(!parse({"--model","m","--ple","e","--prompt"}),"accepted a missing value");
   const auto options=test_value(parse({"--model","m","--ple","e","--prompt","hi","--predict","5"}));
   test_require(options.engram=="e" && options.gguf=="m" && options.prompt=="hi" &&
       options.max_tokens==5,"options");
   test_require(test_value(parse({"--ple","e","--model","m","--conversation"})).chat,"chat");
-  test_require(test_value(parse({"--model","m","--ple","e"})).chat,"chat without a prompt");
   test_require(!parse({"--model","m","--prompt","hi"}),"accepted no engram");
+  // A stray argument is named, not hidden behind the missing engram table.
+  test_require(parse({"--model","m","foo"}).error().message.find("foo")!=std::string::npos,"a stray argument is not named");
   test_require(!parse({"--model","m","--prompt","hi","--ple"}),"accepted --ple without a file");
   const auto drafting=test_value(parse({"--model","m","--ple","e","--prompt","hi","--draft"}));
   test_require(drafting.draft && drafting.drafts==3,"drafting: three chained drafts by default");
@@ -49,8 +58,6 @@ int main() {
   const auto dflash=test_value(parse({"--model","m","--ple","e","--prompt","hi","--model-draft","d"}));
   test_require(dflash.drafter=="d" && !dflash.draft && dflash.drafts==7,"a drafter directory, seven drafts by default");
   test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-draft-n-max","2"})).drafts==2,"drafts with a drafter");
-  test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d"})).drafts==7,"a drafter defaults to seven");
-  test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-draft-n-max","2"})).drafts==2,"a given maximum");
   test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-draft-n-max","7"})).drafts==7,"seven drafts with a drafter");
   test_require(!parse({"--model","m","--ple","e","--model-draft","d","--spec-draft-n-max","8"}),"accepted eight drafts");
   test_require(!parse({"--model","m","--ple","e","--model-draft"}),"accepted --model-draft without a directory");
@@ -71,6 +78,13 @@ int main() {
   test_require(!parse({"--model","m","--ple","e","--spec-type","draft-dflash2"}),"accepted draft-dflash2 without --model-draft");
   test_require(!parse({"--model","m","--ple","e","--model-draft","d","--spec-type","draft-mtp,draft-dflash2"}),"accepted two model drafters");
   test_require(!parse({"--model","m","--ple","e","--spec-type","ngram-cache"}),"accepted an unknown spec type");
+  // Flags that would be dropped or overridden without a word are errors.
+  test_require(!parse({"--model","m","--ple","e","--spec-draft-n-max","2"}),"accepted a draft count without a drafter");
+  test_require(!parse({"--model","m","--ple","e","--spec-type",""}),"accepted an empty spec type");
+  test_require(!parse({"--model","m","--ple","e","--spec-type","ngram-mod","--spec-ngram-size-n","0"}),
+      "accepted ngram-mod with its lookup off");
+  test_require(test_value(parse({"--model","m","--ple","e","--spec-ngram-size-n","0"})).ngram==0,"a size of 0 is off");
+  test_require(!parse({"--model","m","--ple","e","--ctx-size","0"}),"accepted an empty context");
   test_require(bool(parse({"--model","m","--ple","e","--draft","--temp","0"})),"greedy drafting in chat");
   test_require(bool(parse({"--model","m","--ple","e","--prompt","hi","--draft","--temp","0.5"})),"sampled drafting");
   test_require(!parse({"--model","m","--ple","e","--prompt","hi","--exact"}),"accepted --exact");
@@ -88,4 +102,16 @@ int main() {
   test_require(!test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache_ro,"read-write by default");
   test_require(!parse({"--model","m","--ple","e","--prompt-cache-ro"}),"accepted --prompt-cache-ro without a file");
   test_require(!parse({"--model","m","--ple","e","--prompt-cache-all"}),"accepted --prompt-cache-all without a file");
+  // --trace takes a comma-separated list of phases.
+  const auto traced=test_value(parse({"--model","m","--ple","e","--trace","startup,decode"})).trace;
+  test_require(traced.startup && traced.decode && !traced.prefill,"the listed phases");
+  test_require(test_value(parse({"--model","m","--ple","e","--trace","prefill"})).trace.prefill,"one phase");
+  test_require(!test_value(parse({"--model","m","--ple","e"})).trace.startup,"tracing by default");
+  for (const char* list:{"","load","decode,,startup","decode,"})
+    test_require(!parse({"--model","m","--ple","e","--trace",list}),"accepted a bad trace list");
+  test_require(!parse({"--model","m","--ple","e","--trace"}),"accepted --trace without a list");
+  test_require(test_value(parse({"--model","m","--ple","e","--trace","decode","--trace-graph","g"})).trace.graph_dir=="g",
+      "the graph directory");
+  test_require(!parse({"--model","m","--ple","e","--trace-graph","g"}),"accepted --trace-graph without --trace");
+  test_require(!parse({"--model","m","--ple","e","--trace","decode","--trace-graph"}),"accepted --trace-graph without a directory");
 }

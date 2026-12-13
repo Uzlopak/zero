@@ -9,7 +9,9 @@ Use [task.md](docs/task.md) for milestone details only when the user has declare
   factories. C++ exception handling, `#include <stdexcept>`, `throw`, and
   `try`/`catch` are forbidden throughout `src/`, including tests. Every engine
   target compiles as C++23 with `-fno-exceptions`. Validate indices before
-  access, use checked lookup rather than exception-based `.at()`, and parse
+  access, use checked lookup rather than exception-based `.at()` (`.at()` is fine
+  for maps keyed by fixed internal names, such as kernels and buffers, where a miss is
+  a programming error), and parse
   numbers with `std::from_chars()`. Propagate errors while preserving RAII
   cleanup; do not substitute unconditional process termination for recoverable
   input, file, Level Zero or model errors. Tests inspect expected failures directly;

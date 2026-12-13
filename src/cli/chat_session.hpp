@@ -3,6 +3,8 @@
 // model gives position(), reset(), prefill(), forward(), selected() and
 // set_sampling(), and optionally speculate().
 #include "cli/model_chat.hpp"
+#include "cli/trace_report.hpp"
+#include "core/dispatch_trace.hpp"
 #include "core/terminal.hpp"
 #include "text/tokenizer.hpp"
 
@@ -10,6 +12,7 @@
 #include <chrono>
 #include <concepts>
 #include <iostream>
+#include <optional>
 #include <span>
 
 namespace zero {
@@ -30,6 +33,9 @@ struct ChatSessionOptions {
   double temperature=0, top_p=0.9;
   uint64_t seed=0;
   PromptCache prompt_cache;  // for a model that can save its sequence state
+  const char* drafter="mtp";  // names the drafted tokens in the chat footer
+  bool trace_prefill=false, trace_decode=false;  // --trace: GPU time per kernel for each turn
+  std::string graph_dir{};  // --trace-graph: where each traced phase's flowchart goes; empty: none
 };
 
 // Bytes of a trailing, still incomplete UTF-8 sequence.
@@ -88,6 +94,44 @@ template <class Model>
   return {};
 }
 
+// model.speculate(), adding its verified drafts to the reply's counts.
+template <class Model>
+[[nodiscard]] Result<std::vector<uint32_t>> speculate_counted(Model& model, uint32_t pending, ChatTurnStats& stats) {
+  if constexpr (requires { model.drafted(); model.accepted(); }) {
+    const auto drafted=model.drafted(), accepted=model.accepted();
+    ZERO_ASSIGN(tokens,model.speculate(pending));
+    if (model.drafted()!=drafted) { ++stats.draft_rounds; stats.drafts_accepted+=model.accepted()-accepted; }
+    return tokens;
+  } else return model.speculate(pending);
+}
+
+inline std::optional<double> accepted_per_round(const ChatTurnStats& stats) {
+  if (!stats.draft_rounds) return {};
+  return double(stats.drafts_accepted)/double(stats.draft_rounds);
+}
+
+// Profiling for one traced phase of a turn: on from here, or off.
+template <class Model>
+void start_trace(Model& model, bool traced) {
+  if constexpr (requires { model.enable_profile(true); model.clear_profile(); }) {
+    model.clear_profile();
+    model.enable_profile(traced);
+  }
+}
+template <class Model>
+void finish_trace(Model& model, bool traced, std::string_view phase, size_t tokens, double seconds, std::ostream& out,
+                  std::optional<DispatchTrace>& graph, const std::string& directory) {
+  if constexpr (requires { model.profile(); }) {
+    if (traced) out<<trace_report(phase,model.profile(),tokens,seconds);
+    if (graph) {
+      if (const Status written=write_graph(directory,phase,graph->mermaid(phase,tokens,seconds));!written)
+        out<<"trace: "<<written.error().message<<'\n';
+      graph.reset();
+    }
+    start_trace(model,false);
+  }
+}
+
 // The conversation's tokens; the model holds a prefix of them, or must restart.
 template <class Model>
 struct ChatSession {
@@ -100,6 +144,7 @@ struct ChatSession {
   // The tokens the model was given or returned, in order: it took the first model.position() of them,
   // which can run past the history into a drafted end token.
   std::vector<uint32_t> held{};
+  std::ostream* trace_out=&std::cerr;  // where --trace reports go
 
   Result<ChatTurnStats> turn(std::string_view user, const ChatStream& emit) {
     using clock=std::chrono::steady_clock;
@@ -123,9 +168,15 @@ struct ChatSession {
     held=input;
     ChatTurnStats stats;
     stats.prefill_tokens=input.size()-model.position();
+    std::optional<DispatchTrace> graph;
+    if (options.trace_prefill && !options.graph_dir.empty()) graph.emplace();
+    start_trace(model,options.trace_prefill);
     const auto started=clock::now();
     ZERO_CHECK(prefill_prompt(model,options.prompt_cache,std::span<const uint32_t>(input).subspan(model.position()),std::cerr));
     const auto prompted=clock::now();
+    finish_trace(model,options.trace_prefill,"prefill",stats.prefill_tokens,seconds(prompted-started),*trace_out,graph,options.graph_dir);
+    if (options.trace_decode && !options.graph_dir.empty()) graph.emplace();
+    start_trace(model,options.trace_decode);
     std::vector<int32_t> answer;
     size_t printed=0;
     ZERO_ASSIGN(first,model.selected());
@@ -148,7 +199,7 @@ struct ChatSession {
       }
       if (ended || answer.size()==limit) break;
       if constexpr (requires { model.speculate(0u); }) if (options.draft) {
-        ZERO_ASSIGN(tokens,model.speculate(next.back()));
+        ZERO_ASSIGN(tokens,speculate_counted(model,next.back(),stats));
         next=std::move(tokens);
         continue;
       }
@@ -163,6 +214,7 @@ struct ChatSession {
     stats.decode_tokens=answer.empty()?0:answer.size()-1;
     stats.prefill_seconds=seconds(prompted-started);
     stats.decode_seconds=seconds(clock::now()-prompted);
+    finish_trace(model,options.trace_decode,"decode",stats.decode_tokens,stats.decode_seconds,*trace_out,graph,options.graph_dir);
     history=std::move(input);
     history.insert(history.end(),answer.begin(),answer.end());
     ZERO_CHECK(save_sequence(model,options.prompt_cache,std::cerr));
@@ -188,7 +240,7 @@ template <class Model>
   return run_chat_loop(std::cin,std::cout,std::cerr,{is_terminal(stdin),is_terminal(stderr)},{
       [&](std::string_view user,const ChatStream& stream)->Result<ChatReply> {
         ZERO_ASSIGN(stats,session.turn(user,stream));
-        return ChatReply{stats,uint32_t(session.history.size()),context,{},"mtp"};
+        return ChatReply{stats,uint32_t(session.history.size()),context,accepted_per_round(stats),options.drafter};
       },
       [&]()->Status {
         session.history.clear();

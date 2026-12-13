@@ -2,13 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace zero {
 Result<SampleParams> sample_params(double temperature, double top_p, double uniform) {
   if (!std::isfinite(temperature) || !(temperature > 0))
-    return failure("GPU sampling needs a positive finite temperature");
-  if (!(top_p > 0 && top_p <= 1)) return failure("top-p must be in (0, 1]");
-  if (!(uniform >= 0 && uniform < 1)) return failure("sampling draw must be in [0, 1)");
+    return failure(std::format("GPU sampling needs a positive finite temperature: {}", temperature));
+  if (!(top_p > 0 && top_p <= 1)) return failure(std::format("top-p must be in (0, 1]: {}", top_p));
+  if (!(uniform >= 0 && uniform < 1)) return failure(std::format("sampling draw must be in [0, 1): {}", uniform));
   // Keep the reciprocal normalized even when a finite double temperature is
   // outside the FP32 range of the shader.
   int exponent;

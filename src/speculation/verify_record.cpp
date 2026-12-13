@@ -7,6 +7,7 @@
 
 namespace zero {
 Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
+  batch.set_section("layer "+std::to_string(i));
   const auto p="blk."+std::to_string(i)+".";
   const uint32_t m=width, hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
@@ -199,6 +200,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
 }
 
 Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
+  batch.set_section("head");
   const uint32_t m=width, hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const auto f=[](float v) { return ZeArg::f32(v); };

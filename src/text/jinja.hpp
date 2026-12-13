@@ -1,6 +1,7 @@
 #pragma once
 #include "core/status.hpp"
 
+#include <memory>
 #include <set>
 #include <span>
 #include <vector>

@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
     auto module=test_value(ZeModule::load(*context,std::string(argv[1])+"/"+name+".bin"));
     auto kernel=test_value(module.kernel(name));
     test_require(kernel.info().spill_bytes==0,name+" spills");
-    for (const auto [k,n]:{std::pair{256u,1u},{512u,19u},{2048u,64u}}) {
+    for (const auto& [k,n]:{std::pair{256u,1u},{512u,19u},{2048u,64u}}) {
       const size_t raw_row=test_value(qwen4_row_bytes(type,k)), blocks=k/256, block=raw_row/blocks;
       std::vector<uint8_t> raw(raw_row*(n+1));
       for (auto& byte:raw) byte=uint8_t(rng());

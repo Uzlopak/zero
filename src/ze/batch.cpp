@@ -1,4 +1,5 @@
 #include "ze/batch.hpp"
+#include "core/dispatch_trace.hpp"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -148,6 +149,8 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     for (const auto list:{state.list,state.timed})
       ZERO_CHECK(ze_check(zeCommandListAppendBarrier(list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
   names_.push_back(std::move(name));
+  sections_.push_back(section_);
+  waits_.push_back(wait);
   weight_bytes_.push_back(weights);
   launch_.push_back(gate_ && !gate_->on_gpu ? reinterpret_cast<const uint32_t*>(
       static_cast<const char*>(gate_->args.mapped())+size_t(gate_->used-1)*ZeGate::kStrideBytes) : nullptr);
@@ -216,6 +219,12 @@ Status ZeBatch::finish() {
   ZERO_CHECK(ze_check(zeCommandQueueSynchronize(state_->queue,std::numeric_limits<uint64_t>::max()),"zeCommandQueueSynchronize"));
   started_=false;
   profiled_=profiling_;
+  if (DispatchTrace* trace=DispatchTrace::current(); trace && profiled_) {
+    ZERO_ASSIGN(times,timings());
+    std::vector<DispatchInfo> dispatches;
+    for (size_t i=0;i<names_.size();++i) dispatches.push_back({names_[i],sections_[i],waits_[i]});
+    trace->add(state_.get(),dispatches,times.dispatch_ms,times.dispatch_weight_bytes);
+  }
   return {};
 }
 

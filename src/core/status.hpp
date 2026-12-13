@@ -2,7 +2,6 @@
 #include <charconv>
 #include <cstdint>
 #include <expected>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -33,11 +32,6 @@ template<class T> [[nodiscard]] Result<T> parse_number(std::string_view text, st
   return value;
 }
 
-template<class Range> [[nodiscard]] auto checked_at(Range& range, size_t index)
-    -> Result<decltype(std::addressof(range[index]))> {
-  if (index>=range.size()) return failure("index outside container bounds");
-  return std::addressof(range[index]);
-}
 }
 
 // Explicit propagation retains normal C++ lifetimes on every failed operation.

@@ -94,10 +94,10 @@ std::string model(const Model& m, const std::vector<Tensor>& tensors) {
   key("qwen4exp.attention.layer_norm_rms_epsilon",6); put(out,1e-6f);
   key("qwen4exp.rope.freq_base",6); put(out,1e7f);
   array("qwen4exp.attention.recurrent_layers",7,5); out+=std::string{1,1,1,0,0};
-  array("qwen4exp.attention.compress_ratios",4,5); for (uint32_t r:{0,0,0,4,4}) put(out,r);
+  array("qwen4exp.attention.compress_ratios",4,5); for (uint32_t r:{0u,0u,0u,4u,4u}) put(out,r);
   array("qwen4exp.ple.layers",4,1); put(out,uint32_t(1));
-  array("qwen4exp.ple.layer_multipliers",10,3); for (uint64_t v:{3,5,7}) put(out,v);
-  array("qwen4exp.ple.head_offsets",10,4); for (uint64_t v:{0,11,24,41}) put(out,v);
+  array("qwen4exp.ple.layer_multipliers",10,3); for (uint64_t v:{3u,5u,7u}) put(out,v);
+  array("qwen4exp.ple.head_offsets",10,4); for (uint64_t v:{0u,11u,24u,41u}) put(out,v);
   array("qwen4exp.ple.head_vocab_sizes",10,m.head_sizes.size()); for (uint64_t v:m.head_sizes) put(out,v);
   array("tokenizer.ggml.tokens",8,2); text(out,"a"); text(out,"b");
   return write(out,count,tensors);

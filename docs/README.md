@@ -28,3 +28,11 @@ ctest --test-dir build --output-on-failure
 Keep routine tests free of benchmark timing loops. Serialize GPU benchmarks with
 `scripts/benchmark_gpu_guard.sh`, freeze binaries and the launcher before a comparison, and run
 profiling separately from timing.
+
+## Tracing
+
+`zero --trace LIST` takes `startup`, `prefill` and `decode`, comma-separated, and prints to stderr: the load phases with
+their times, page faults and bytes, and each turn's GPU time per kernel. `zero serve` takes `startup` only.
+`--trace-graph DIR` also writes `DIR/PHASE.mmd`, a Mermaid flowchart per traced phase (the last turn's); open it with
+`scripts/mermaid_viewer.html`. Its edges show execution order and barriers, not data flow. Tracing adds profiling
+overhead, so measure performance with `zero bench`.

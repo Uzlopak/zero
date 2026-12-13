@@ -10,6 +10,12 @@
 #include <string>
 
 namespace zero {
+// --trace LIST: what to report on stderr. startup: time and memory per loading phase; prefill and decode: GPU time
+// per kernel for each turn's prompt and reply (the timestamps cost some speed).
+struct TracePhases {
+  bool startup=false, prefill=false, decode=false;
+  std::string graph_dir;  // --trace-graph DIR: a Mermaid flowchart per traced phase, the last turn's
+};
 struct CliOptions {
   std::string gguf;
   std::string prompt;          // empty with chat
@@ -26,6 +32,7 @@ struct CliOptions {
   KvCacheType kv=KvCacheType::f32;
   std::string prompt_cache;  // --prompt-cache FILE: the prompt's sequence state, saved and restored (not with --draft, the MTP block)
   bool prompt_cache_ro=false, prompt_cache_all=false;  // llama.cpp's --prompt-cache-ro and --prompt-cache-all
+  TracePhases trace;
 };
 [[nodiscard]] Result<CliOptions> parse_cli(int argc, const char* const* argv);
 }

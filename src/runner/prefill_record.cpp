@@ -5,6 +5,7 @@
 
 namespace zero {
 Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers) {
+  batch.set_section("layer "+std::to_string(i));
   const auto p="blk."+std::to_string(i)+".";
   const uint32_t m=width, hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };

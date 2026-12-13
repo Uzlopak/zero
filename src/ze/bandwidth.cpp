@@ -4,14 +4,14 @@
 #include "core/test_support.hpp"
 #include "ze/batch.hpp"
 #include <algorithm>
-#include <cstdlib>
 #include <iostream>
 #include <vector>
 
 using namespace zero;
 int main(int argc, char** argv) {
   if (argc < 2) { std::cerr << "usage: ze_bandwidth MODULE_DIR [megabytes] [groups] [shared|device]\n"; return 2; }
-  const uint32_t megabytes = argc > 2 ? std::atoi(argv[2]) : 512, groups = argc > 3 ? std::atoi(argv[3]) : 2048;
+  const uint32_t megabytes = argc > 2 ? test_value(parse_number<uint32_t>(argv[2], "megabytes")) : 512;
+  const uint32_t groups = argc > 3 ? test_value(parse_number<uint32_t>(argv[3], "groups")) : 2048;
   auto ze = test_value(ZeContext::create());
   auto module = test_value(ZeModule::load(*ze, std::string(argv[1]) + "/read_bw.bin"));
   auto kernel = test_value(module.kernel("read_bw"));

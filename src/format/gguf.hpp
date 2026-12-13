@@ -66,5 +66,4 @@ class GgufFile {
 const char* gguf_type_name(GgufType type);
 bool run_gguf_tests();
 [[nodiscard]] Status inspect_gguf(const std::string& path, bool full_model = false);
-[[nodiscard]] Status benchmark_gguf(const std::string& path);
 }

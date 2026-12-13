@@ -1,11 +1,13 @@
 #include "runner/weights.hpp"
 #include "core/loading_progress.hpp"
+#include "core/startup_trace.hpp"
 #include "format/q8_codec.hpp"
 #include "format/qwen4_decode.hpp"
 #include "layers/dense.hpp"
 
 #include <algorithm>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 namespace zero {
@@ -27,6 +29,8 @@ Result<std::span<const uint8_t>> Qwen4ZeWeights::source(const std::string& name,
 }
 
 Result<const ZeBuffer*> Qwen4ZeWeights::upload(std::span<const uint8_t> bytes) {
+  StartupScope uploading("Upload weights");
+  uploading.add({.uploaded_bytes=bytes.size()});
   constexpr size_t chunk=64u<<20;
   if (!staging_.size()) { ZERO_ASSIGN(staging,ZeBuffer::create(context_,chunk)); staging_=std::move(staging); }
   ZERO_ASSIGN(buffer,arena_.take(bytes.size()));
@@ -55,9 +59,12 @@ Result<const ZeBuffer*> Qwen4ZeWeights::grouped(const std::string& name, GgufTyp
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   if (type!=GgufType::Q4_K && type!=GgufType::IQ4_XS) return failure("Qwen4: no grouped layout for "+name);
   ZERO_ASSIGN(raw,source(name,type,rows,width));
+  std::optional<StartupScope> repacking;
+  repacking.emplace("Repack weights");
   std::vector<uint8_t> mixed(raw.size());
   ZERO_CHECK(type==GgufType::Q4_K?qwen4_ze_interleave_q4k(raw,rows,width,mixed)
                                  :qwen4_ze_interleave_iq4xs(raw,rows,width,mixed));
+  repacking.reset();
   ZERO_ASSIGN(buffer,upload(mixed));
   ZERO_CHECK(file_.discard_source_pages(raw));
   LoadingProgress::advance(raw.size());
@@ -76,7 +83,9 @@ Result<const ZeBuffer*> Qwen4ZeWeights::packed(const std::string& name, GgufType
     buffer=copied;
   } else {
     std::vector<uint8_t> padded(raw.size()/from*to);
+    StartupScope repacking("Repack weights");
     ZERO_CHECK(qwen4_ze_pack(type,raw,padded));
+    repacking.finish();
     ZERO_ASSIGN(copied,upload(padded));
     buffer=copied;
   }
@@ -89,7 +98,10 @@ Result<const ZeBuffer*> Qwen4ZeWeights::packed(const std::string& name, GgufType
 Result<Qwen4ZeQ8> Qwen4ZeWeights::q8(const std::string& name, size_t rows, size_t width) {
   if (const auto it=named_.find(name);it!=named_.end()) return Qwen4ZeQ8{it->second,named_.at(name+"#scales")};
   ZERO_ASSIGN(raw,source(name,GgufType::Q8_0,rows,width));
+  std::optional<StartupScope> repacking;
+  repacking.emplace("Repack weights");
   ZERO_ASSIGN(split,pack_q8_rows(raw));
+  repacking.reset();
   const auto bytes=[](const std::vector<uint32_t>& v) {
     return std::span(reinterpret_cast<const uint8_t*>(v.data()),v.size()*4);
   };
@@ -106,7 +118,10 @@ Result<const ZeBuffer*> Qwen4ZeWeights::widened(const std::string& name, size_t 
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   ZERO_ASSIGN(raw,source(name,GgufType::F16,rows,width));
   std::vector<float> values(rows*width);
+  std::optional<StartupScope> repacking;
+  repacking.emplace("Repack weights");
   ZERO_CHECK(qwen4_decode_row(GgufType::F16,raw,values));
+  repacking.reset();
   LoadingProgress::advance(raw.size());
   ZERO_ASSIGN(buffer,upload({reinterpret_cast<const uint8_t*>(values.data()),values.size()*4}));
   named_[name]=buffer;

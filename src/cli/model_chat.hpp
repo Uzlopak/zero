@@ -16,6 +16,7 @@ struct ChatTurnStats {
   size_t prefill_tokens = 0, decode_tokens = 0, generated = 0;
   double prefill_seconds = 0, decode_seconds = 0;
   ChatFinish finish = ChatFinish::stop;
+  size_t draft_rounds = 0, drafts_accepted = 0;  // steps that verified drafts, and the drafts they kept
 };
 
 struct ChatReply {

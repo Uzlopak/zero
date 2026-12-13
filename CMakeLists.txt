@@ -6,6 +6,10 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
                     $<$<COMPILE_LANGUAGE:CXX>:-Werror=unused-result>)
 include(cmake/Sanitizers.cmake)
 include(cmake/NativeCpu.cmake)
+# Without a build type CMake passes no optimization level.
+if(NOT CMAKE_BUILD_TYPE AND NOT ZERO_ENABLE_SANITIZERS)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-O2>)
+endif()
 add_custom_target(no_exceptions_policy ALL
   COMMAND ${CMAKE_COMMAND} -DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/NoExceptions.cmake
@@ -58,7 +62,7 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:${zero_duplicated_branches}>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fstack-usage>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wstack-usage=32768>)
-add_library(zero_core src/format/q4k_codec.cpp src/format/nvfp4_codec.cpp src/format/gguf.cpp
+add_library(zero_core src/format/q4k_codec.cpp src/format/gguf.cpp
   src/format/qwen4_decode.cpp src/format/screen_codec.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity
@@ -69,7 +73,7 @@ add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE
   src/format/gguf_pages.cpp src/core/loading_progress.cpp src/core/terminal.cpp src/core/file_read.cpp src/format/gguf_read.cpp
-  src/core/startup_trace.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja.cpp src/text/jinja_time.cpp
+  src/core/startup_trace.cpp src/core/dispatch_trace.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja.cpp src/text/jinja_time.cpp
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
   src/format/safetensors.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/options.cpp src/cli/model_sampler.cpp
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
@@ -122,7 +126,7 @@ set(ZERO_ZE_DEVICE arl-h CACHE STRING "ocloc device name of the Level Zero targe
 set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/module.cpp src/ze/batch.cpp
   APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/module.cpp src/ze/batch.cpp)
-target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER})
+target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER} zero_core)  # zero_core: the startup trace
 add_dependencies(zero_ze no_exceptions_policy)
 function(zero_ze_kernel name)
   # The kernel's directory is shaders/<group>/<name> or shaders/qwen4/<family>/<name>; names are unique.
@@ -323,6 +327,12 @@ add_test(NAME options COMMAND options_test)
 add_executable(chat_session_test src/cli/chat_session_test.cpp src/cli/chat_session.cpp)
 target_link_libraries(chat_session_test PRIVATE zero_core)
 add_test(NAME chat_session COMMAND chat_session_test)
+add_executable(chat_turn_test src/cli/chat_turn_test.cpp src/cli/chat_session.cpp)
+target_link_libraries(chat_turn_test PRIVATE zero_core)
+add_test(NAME chat_turn COMMAND chat_turn_test)
+add_executable(model_sampler_test src/cli/model_sampler_test.cpp)
+target_link_libraries(model_sampler_test PRIVATE zero_core)
+add_test(NAME model_sampler COMMAND model_sampler_test)
 
 # Qwen4 K-quant projections on Level Zero.
 foreach(format iq4xs q4k q5k q6k)
@@ -525,6 +535,9 @@ add_test(NAME inference_bench_metadata COMMAND inference_bench_metadata_test)
 add_test(NAME inference_bench_help COMMAND zero bench --help)
 add_test(NAME inference_bench_invalid_options COMMAND zero bench --model missing.gguf -ub 65)
 set_tests_properties(inference_bench_invalid_options PROPERTIES WILL_FAIL TRUE)
+# The model command reports why a model cannot run, also when an option value looks like --model.
+add_test(NAME model_command_errors COMMAND zero --prompt --model --model missing.gguf --ple missing)
+set_tests_properties(model_command_errors PROPERTIES PASS_REGULAR_EXPRESSION "missing[.]gguf")
 
 # Device-free unit gates, one process per gate.
 add_executable(engine_tests src/core/engine_tests_main.cpp src/core/status_test.cpp src/format/gguf_test.cpp src/text/tokenizer_test.cpp
@@ -535,7 +548,7 @@ foreach(gate IN ITEMS gguf tokenizer q8_codec model_chat safetensors)
   add_test(NAME ${gate} COMMAND engine_tests ${gate})
 endforeach()
 set_tests_properties(gguf tokenizer PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-foreach(unit IN ITEMS loading_progress)
+foreach(unit IN ITEMS loading_progress file_read startup_trace dispatch_trace)
   add_executable(${unit}_test src/core/${unit}_test.cpp)
   target_link_libraries(${unit}_test PRIVATE zero_core)
   add_test(NAME ${unit} COMMAND ${unit}_test)

@@ -1,8 +1,6 @@
 #include "core/status.hpp"
 #include "core/test_support.hpp"
-#include <array>
 #include <limits>
-#include <span>
 #include <vector>
 
 namespace zero {
@@ -34,11 +32,6 @@ bool run_status_tests() {
   auto status=failed_operation(events);
   test_require(!status && status.error().code==ErrorCode::io,"Status category propagation");
   test_require(events==std::vector<int>({2,1}),"error return skipped RAII cleanup");
-  std::array<int,2> values{4,9};
-  test_require(*test_value(checked_at(values,1))==9,"checked array access");
-  test_require(!checked_at(values,values.size()),"out-of-range array access accepted");
-  std::span<const int> empty;
-  test_require(!checked_at(empty,0),"empty span access accepted");
   return true;
 }
 }

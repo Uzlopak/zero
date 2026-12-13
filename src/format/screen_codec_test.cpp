@@ -45,7 +45,7 @@ std::vector<uint8_t> q8_rows(std::mt19937& rng, uint32_t rows, uint32_t k) {
   const uint16_t half=0x3c00;  // 1.0
   for (size_t b=0;b<raw.size()/34;++b) {
     std::memcpy(raw.data()+b*34,&half,2);
-    for (int i=0;i<32;++i) raw[b*34+2+i]=uint8_t(int8_t(int(rng()%255)-127));
+    for (size_t i=0;i<32;++i) raw[b*34+2+i]=uint8_t(int8_t(int(rng()%255)-127));
   }
   return raw;
 }

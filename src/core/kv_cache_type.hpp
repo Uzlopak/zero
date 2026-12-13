@@ -1,6 +1,6 @@
 #pragma once
 // The KV cache type, by llama.cpp's flags -ctk/--cache-type-k and -ctv/--cache-type-v: f32 (the default) or nvfp4
-// (vLLM's QAT rows, kv_nvfp4.hpp). One cache holds keys and values in one format, so both must name it.
+// (vLLM's QAT rows, kv_nvfp4.hpp). One cache holds keys and values in one format; a side not given counts as f32.
 #include "core/status.hpp"
 #include <optional>
 #include <string_view>
@@ -12,7 +12,7 @@ struct KvCacheTypes {
   std::optional<KvCacheType> keys, values;
   // flag is one of the four spellings; each of keys and values may be given once.
   [[nodiscard]] Status set(std::string_view flag, std::string_view value);
-  // The cache's type: f32 when neither is given, else the type both name.
+  // The cache's type, or an error when the two sides differ.
   [[nodiscard]] Result<KvCacheType> both() const;
 };
 }

@@ -13,6 +13,10 @@ int main() {
   // One cache holds both, in one format: a lone or mismatched type is refused rather than widened.
   KvCacheTypes keys_only;
   test_require(bool(keys_only.set("-ctk","nvfp4")) && !keys_only.both(),"accepted NVFP4 keys over FP32 values");
+  KvCacheTypes values_only;
+  test_require(bool(values_only.set("-ctv","nvfp4")) && !values_only.both(),"accepted NVFP4 values under FP32 keys");
+  KvCacheTypes lone_f32;
+  test_require(bool(lone_f32.set("-ctk","f32")) && test_value(lone_f32.both())==KvCacheType::f32,"the default, named once");
   KvCacheTypes mixed;
   test_require(bool(mixed.set("-ctk","f32")) && bool(mixed.set("-ctv","nvfp4")) && !mixed.both(),"accepted mixed types");
   KvCacheTypes other;

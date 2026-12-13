@@ -72,6 +72,7 @@ class Qwen4Ze {
   void enable_profile(bool on) { profiling_=on; }
   void set_batched(bool on) { options_.batched=on; }
   const ZeProfile& profile() const { return profile_; }
+  void clear_profile() { profile_.clear(); }
   [[nodiscard]] Result<std::span<const float>> logits();
   [[nodiscard]] Result<std::span<const float>> residual(uint32_t layer) const;
   // With options.draft: the MTP block on `token` and the residual the last forward() left, its greedy guess at

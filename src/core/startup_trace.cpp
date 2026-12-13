@@ -1,6 +1,8 @@
 #include "core/startup_trace.hpp"
+#include "core/dispatch_trace.hpp"
 #include <algorithm>
 #include <array>
+#include <format>
 #include <sys/resource.h>
 
 namespace zero {
@@ -43,16 +45,41 @@ void StartupTrace::leave(size_t index) {
 }
 void StartupTrace::add(size_t index,StartupMetrics metrics) {
   if (index>=entries_.size()) { invalid_=true; return; }
-  constexpr std::array fields{
-      &StartupMetrics::mapped_bytes,&StartupMetrics::source_bytes,&StartupMetrics::prepared_bytes,
-      &StartupMetrics::buffer_bytes,&StartupMetrics::allocated_bytes,&StartupMetrics::allocations,
-      &StartupMetrics::files,&StartupMetrics::cache_hits,&StartupMetrics::pipelines,
-      &StartupMetrics::read_bytes,&StartupMetrics::preparation_dispatches,&StartupMetrics::preparation_submissions};
+  constexpr std::array fields{&StartupMetrics::mapped_bytes,&StartupMetrics::uploaded_bytes,&StartupMetrics::kernels};
   for (auto field:fields) {
     auto& value=entries_[index].metrics.*field;
     if (metrics.*field>UINT64_MAX-value) invalid_=true;
     else value+=metrics.*field;
   }
+}
+Result<std::string> StartupTrace::table() const {
+  if (invalid_ || !stack_.empty()) return failure("startup trace: unfinished or unbalanced phases",ErrorCode::internal);
+  std::string out="startup trace\n  total ms   self ms  calls  faults min/maj   mapped MB     GPU MB  kernels  phase\n";
+  // A child is entered after its parent, so it has the larger index.
+  const auto walk=[&](const auto& self,size_t parent,size_t depth)->void {
+    for (size_t i=0;i<entries_.size();++i) {
+      const StartupEntry& e=entries_[i];
+      if (e.parent!=parent) continue;
+      out+=std::format("{:10.1f}{:10.1f}{:7}{:11}/{:<6}{:10.1f}{:11.1f}{:9}{}{}\n",e.inclusive_ms,e.self_ms,e.calls,
+          e.minor_faults,e.major_faults,double(e.metrics.mapped_bytes)/1e6,double(e.metrics.uploaded_bytes)/1e6,
+          e.metrics.kernels,std::string(2+2*depth,' '),e.name);
+      self(self,i,depth+1);
+    }
+  };
+  walk(walk,StartupEntry::no_parent,0);
+  return out;
+}
+Result<std::string> StartupTrace::mermaid() const {
+  if (invalid_ || !stack_.empty()) return failure("startup trace: unfinished or unbalanced phases",ErrorCode::internal);
+  std::string out="flowchart TD\n", edges;
+  for (size_t i=0;i<entries_.size();++i) {
+    const StartupEntry& e=entries_[i];
+    out+=std::format("  p{}[\"{}<br/>{:.1f} ms, self {:.1f} ms, {} calls<br/>faults {}/{}, mapped {:.1f} MB, GPU {:.1f} MB, {} kernels\"]\n",
+        i,mermaid_text(e.name),e.inclusive_ms,e.self_ms,e.calls,e.minor_faults,e.major_faults,
+        double(e.metrics.mapped_bytes)/1e6,double(e.metrics.uploaded_bytes)/1e6,e.metrics.kernels);
+    if (e.parent!=StartupEntry::no_parent) edges+=std::format("  p{} --> p{}\n",e.parent,i);
+  }
+  return out+edges;
 }
 StartupScope::StartupScope(std::string_view name):trace_(StartupTrace::current_) {
   if (trace_) entry_=trace_->enter(name);

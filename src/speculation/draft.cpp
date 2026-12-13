@@ -92,6 +92,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
 }
 
 Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const DraftIo& io) {
+  batch.set_section("mtp block");
   auto& w=*weights_;
   const Shared& s=*s_;
   const auto p="blk."+std::to_string(c_.layers)+".";

@@ -7,13 +7,13 @@ namespace zero {
 namespace {
 struct Alias { std::string_view llama, ours; };
 constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},{"--n-predict","--predict"},
-    {"-c","--ctx-size"},{"-s","--seed"},{"-f","--file"},{"-sys","--system-prompt"},{"-cnv","--conversation"},
+    {"-c","--ctx-size"},{"-s","--seed"},{"-cnv","--conversation"},
     {"-ctk","--cache-type-k"},{"-ctv","--cache-type-v"},{"-md","--model-draft"}};
 // Options followed by a value. A new one must be listed here.
 constexpr std::string_view valued[]{
-    "--model","--prompt","--predict","--ctx-size","--seed","--system-prompt","--temp","--top-p","--ple","--host",
-    "--port","--api-key","--alias","--file","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
-    "--model-draft","--spec-ngram-size-n","--spec-type"};
+    "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--host",
+    "--port","--api-key","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
+    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph"};
 }
 std::vector<std::string> cli_llama_aliases(std::span<const char* const> arguments) {
   std::vector<std::string> out(arguments.begin(),arguments.end());
@@ -39,6 +39,10 @@ std::string_view cli_help() {
          "        --temp T          temperature (default 0 with -p, 0.7 in chat)\n"
          "        --top-p P         nucleus sampling (default 0.9)\n"
          "  -s,   --seed N          sampling seed (default 0)\n"
+         "        --trace LIST      report on stderr: startup (loading phases), prefill and decode (GPU time per kernel);\n"
+         "                          a comma-separated list. zero serve takes startup\n"
+         "        --trace-graph DIR also write each traced phase as a Mermaid flowchart, DIR/PHASE.mmd (the last turn's);\n"
+         "                          view them with scripts/mermaid_viewer.html\n"
          "  -ctk, --cache-type-k T  the KV cache type, f32 (default) or nvfp4 (vLLM's QAT NVFP4, 7x smaller);\n"
          "  -ctv, --cache-type-v T  keys and values share one cache, so give both the same type\n"
          "        --prompt-cache FILE keep the prompt's state in FILE; a later prompt that starts with the same\n"

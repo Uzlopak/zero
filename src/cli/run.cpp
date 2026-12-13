@@ -1,10 +1,16 @@
 // Qwen4 ChatML with thinking off, on Level Zero.
 #include "cli/run.hpp"
 #include "cli/chat_session.hpp"
+#include "core/dispatch_trace.hpp"
+#include "core/startup_trace.hpp"
 #include "core/loading_progress.hpp"
 #include "cli/options.hpp"
 #include "ze/kernels.hpp"
 #include "runner/ze.hpp"
+
+#include <filesystem>
+#include <optional>
+#include <system_error>
 
 namespace zero {
 namespace {
@@ -41,9 +47,20 @@ Result<std::vector<uint32_t>> prompt(const Tokenizer& tokenizer, std::string_vie
 }
 
 Status generate(const CliOptions& o) {
+  std::optional<StartupTrace> trace;
+  if (!o.trace.graph_dir.empty()) {
+    std::error_code error;
+    std::filesystem::create_directories(o.trace.graph_dir,error);
+    if (error) return failure("--trace-graph: cannot create "+o.trace.graph_dir+": "+error.message(),ErrorCode::io);
+  }
+  if (o.trace.startup) trace.emplace();
+  std::optional<StartupScope> loading_phase;
+  loading_phase.emplace("Load");
   ZERO_ASSIGN(file,GgufFile::open(o.gguf));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
+  StartupScope opening("Open engram table");
   ZERO_ASSIGN(engram,Qwen4Engram::open(o.engram,config));
+  opening.finish();
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   // Sparse attention keeps each token's cost bounded; the KV caches take -c positions.
   const uint32_t context=std::min(config.context,o.context);
@@ -55,21 +72,23 @@ Status generate(const CliOptions& o) {
   gpu.ngram=o.ngram;
   gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
   LoadingBar loading(std::cerr,is_terminal(stderr));
+  StartupScope creating("Create model");
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
-  return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all}},tokenizer,*model,prompt,
+  creating.finish();
+  loading_phase.reset();
+  if (trace) {
+    ZERO_ASSIGN(report,trace->table());
+    std::cerr<<report;
+    if (!o.trace.graph_dir.empty()) {
+      ZERO_ASSIGN(graph,trace->mermaid());
+      ZERO_CHECK(write_graph(o.trace.graph_dir,"startup",graph));
+    }
+    trace.reset();
+  }
+  const char* drafter=!o.drafter.empty()?(o.ngram?"ngram+dflash2":"dflash2"):o.draft?(o.ngram?"ngram+mtp":"mtp"):"ngram";
+  return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all},drafter,o.trace.prefill,o.trace.decode,o.trace.graph_dir},tokenizer,*model,prompt,
                   context);
 }
-}
-
-bool is_qwen4_command(int argc, const char* const* argv) {
-  for (int i=1;i+1<argc;++i) {
-    if (std::string_view(argv[i])!="--model") continue;
-    const auto file=GgufFile::open(argv[i+1]);
-    if (!file) return false;
-    const auto found=file->metadata().find("general.architecture");
-    return found!=file->metadata().end() && found->second.text=="qwen4exp";
-  }
-  return false;
 }
 
 int run_cli(int argc, char** argv) {

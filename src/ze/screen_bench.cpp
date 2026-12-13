@@ -3,7 +3,6 @@
 #include "core/test_support.hpp"
 #include "ze/batch.hpp"
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <random>
@@ -32,7 +31,8 @@ Run run(ZeContext& ze, const std::string& dir, uint32_t groups, const ZeBuffer& 
 
 int main(int argc, char** argv) {
   if (argc < 5) { std::cerr << "usage: ze_screen_bench BASE_DIR CANDIDATE_DIR n k [rows_per_group]\n"; return 2; }
-  const uint32_t n = std::atoi(argv[3]), k = std::atoi(argv[4]), rows = argc > 5 ? std::atoi(argv[5]) : 128, blocks = k / 32;
+  const uint32_t n = test_value(parse_number<uint32_t>(argv[3], "n")), k = test_value(parse_number<uint32_t>(argv[4], "k"));
+  const uint32_t rows = argc > 5 ? test_value(parse_number<uint32_t>(argv[5], "rows_per_group")) : 128, blocks = k / 32;
   auto ze = test_value(ZeContext::create());
   std::mt19937 rng(11);
   const size_t tiles = (n + 15) / 16, code_words = tiles * blocks * 16 * 2, step_words = tiles * blocks * 16 / 2, x_words = blocks + k / 4;
@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
     test_ok(ze->copy(device.mapped(), stage.mapped(), words * 4));
     return device;
   };
-  auto half = [&] { return uint32_t(rng() & 0x8000u) | ((8u + rng() % 8u) << 10) | (rng() & 0x3FFu); };  // finite halves
+  auto half = [&] { return uint32_t((rng() & 0x8000u) | ((8u + rng() % 8u) << 10) | (rng() & 0x3FFu)); };  // finite halves
   auto codes = staged(code_words, [&](uint32_t* p) { for (size_t i = 0; i < code_words; ++i) p[i] = uint32_t(rng()); });
   auto steps = staged(step_words, [&](uint32_t* p) { for (size_t i = 0; i < step_words; ++i) p[i] = half() | (half() << 16); });
   auto x = staged(x_words, [&](uint32_t* p) {

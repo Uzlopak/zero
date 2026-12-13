@@ -2,6 +2,8 @@
 #include "cli/cli.hpp"
 #include "core/kv_cache_type.hpp"
 #include "core/loading_progress.hpp"
+#include "core/dispatch_trace.hpp"
+#include "core/startup_trace.hpp"
 #include "serve/backend.hpp"
 #include "serve/cli.hpp"
 #include "serve/fake.hpp"
@@ -12,7 +14,10 @@
 #include <chrono>
 #include <cmath>
 #include <csignal>
+#include <filesystem>
+#include <format>
 #include <iostream>
+#include <optional>
 #include <thread>
 
 namespace {
@@ -24,7 +29,7 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]]";
+    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]] [--trace startup [--trace-graph DIR]]";
 
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
 bool qwen4_flag(std::string_view flag) {
@@ -38,6 +43,8 @@ struct Options {
   std::string host = "127.0.0.1", alias;
   uint16_t port = 8080;
   bool fake = false;
+  bool trace_startup = false;
+  std::string trace_graph;
 };
 
 Result<Options> parse(int argc, char** argv) {
@@ -54,6 +61,11 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--model") options.backend.gguf = value;
     else if (qwen4_flag(flag)) options.backend.qwen4.insert(options.backend.qwen4.end(), {std::string(flag), std::string(value)});
     else if (flag == "--prompt-cache") options.backend.prompt_cache = value;
+    else if (flag == "--trace") {
+      if (value != "startup") return failure("--trace takes startup");
+      options.trace_startup = true;
+    }
+    else if (flag == "--trace-graph") options.trace_graph = value;
     else if (flag == "--host") options.host = value;
     else if (flag == "--alias") options.alias = value;
     else if (flag == "--api-key") options.api.api_key = value;
@@ -71,15 +83,16 @@ Result<Options> parse(int argc, char** argv) {
       options.api.sampling.max_tokens = limit;
     } else if (flag == "--temp") {
       ZERO_ASSIGN(temperature, parse_number<double>(value, "--temp"));
-      if (!(temperature >= 0 && temperature <= 2)) return failure("--temp must be from 0 to 2");
+      if (!(temperature >= 0 && temperature <= 2)) return failure(std::format("--temp must be from 0 to 2: {}", temperature));
       options.api.sampling.temperature = temperature;
     } else if (flag == "--top-p") {
       ZERO_ASSIGN(top_p, parse_number<double>(value, "--top-p"));
-      if (!(top_p > 0 && top_p <= 1)) return failure("--top-p must be in (0, 1]");
+      if (!(top_p > 0 && top_p <= 1)) return failure(std::format("--top-p must be in (0, 1]: {}", top_p));
       options.api.sampling.top_p = top_p;
     } else return failure("unknown option " + std::string(flag) + "\n" + std::string(usage));
   }
   if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage));
+  if (!options.trace_graph.empty() && !options.trace_startup) return failure("--trace-graph needs --trace startup");
   if (options.backend.prompt_cache_all && options.backend.prompt_cache.empty())
     return failure("--prompt-cache-all needs --prompt-cache FILE");
   options.api.local_only = options.host == "127.0.0.1" || options.host == "::1" || options.host == "localhost";
@@ -92,9 +105,26 @@ Status run(const Options& options) {
   ServeEngine engine;
   if (options.fake) engine = fake_engine(options.backend.context ? options.backend.context : 8192);
   else {
+    std::optional<StartupTrace> trace;
+    if (options.trace_startup) trace.emplace();
+    std::optional<StartupScope> loading_phase;
+    loading_phase.emplace("Load");
     LoadingBar loading(std::cerr, is_terminal(stderr));
     ZERO_ASSIGN(loaded, load_engine(options.backend));
     engine = std::move(loaded);
+    loading_phase.reset();
+    if (trace) {
+      ZERO_ASSIGN(report, trace->table());
+      std::cerr << report;
+      if (!options.trace_graph.empty()) {
+        std::error_code error;
+        std::filesystem::create_directories(options.trace_graph, error);
+        if (error) return failure("--trace-graph: cannot create " + options.trace_graph + ": " + error.message(), ErrorCode::io);
+        ZERO_ASSIGN(graph, trace->mermaid());
+        ZERO_CHECK(write_graph(options.trace_graph, "startup", graph));
+      }
+      trace.reset();
+    }
     const auto name = options.backend.gguf.substr(options.backend.gguf.find_last_of("/\\") + 1);
     engine.model_id = name.substr(0, name.rfind(".gguf"));
   }

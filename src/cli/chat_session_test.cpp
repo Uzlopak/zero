@@ -105,11 +105,35 @@ void prompt_cache() {
   }
 }
 
+// A model that drafts as told: each step adds to its running counts.
+struct DraftingModel {
+  uint32_t drafts=0, hits=0, next_drafts=0, next_hits=0;
+  uint32_t drafted() const { return drafts; }
+  uint32_t accepted() const { return hits; }
+  Result<Tokens> speculate(uint32_t pending) { drafts+=next_drafts; hits+=next_hits; return Tokens{pending}; }
+};
+
+void draft_rate() {
+  DraftingModel model;
+  model.drafts=9, model.hits=5;  // an earlier reply
+  ChatTurnStats stats;
+  test_require(!accepted_per_round(stats),"no rate without a drafted step");
+  for (const auto& [drafts,hits]:{std::pair{3u,3u},std::pair{0u,0u},std::pair{2u,0u}}) {
+    model.next_drafts=drafts, model.next_hits=hits;
+    test_require(test_value(speculate_counted(model,7,stats))==Tokens{7},"the step's tokens");
+  }
+  test_require(accepted_per_round(stats)==1.5,"accepted drafts per drafted step of this reply");
+}
+
 void utf8() {
   test_require(incomplete_utf8("ab")==0,"ASCII");
   test_require(incomplete_utf8("a\xc3")==1,"a lead byte");
   test_require(incomplete_utf8("a\xc3\xa9")==0,"a whole character");
   test_require(incomplete_utf8("\xe2\x82")==2,"two of three bytes");
+  // Bytes that start no UTF-8 character are passed on at once.
+  for (const char* invalid:{"\xc0","\xc1","\xf5","\xf8","\xff"})
+    test_require(incomplete_utf8(invalid)==0,"an invalid byte was held back");
+  test_require(incomplete_utf8("\xc2")==1 && incomplete_utf8("\xf4\x8f")==2,"the first and last lead bytes");
 }
 }
 
@@ -117,4 +141,5 @@ int main() {
   prefix();
   utf8();
   prompt_cache();
+  draft_rate();
 }

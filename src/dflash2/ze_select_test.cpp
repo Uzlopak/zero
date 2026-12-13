@@ -30,7 +30,7 @@ int main(int argc, char** argv) {
     }
     for (float& g:gates) g=grid(4);
     for (float& u:draws) u=trial%2?float(rng()%1000)/1000.f:-1.f;   // odd trials sample, even ones are greedy
-    const uint32_t anchor=rng()%vocab;
+    const uint32_t anchor=uint32_t(rng()%vocab);
     const Dflash2Codebooks books{pred,succ,rank};
     const auto want=test_value(dflash2_path_chase(candidates,rows,top,gates,books,anchor,draws));
     const auto serial=test_value(dflash2_path(candidates,rows,top,gates,books,anchor,draws));

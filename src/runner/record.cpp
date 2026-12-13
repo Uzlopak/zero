@@ -1,4 +1,5 @@
 // The Qwen4 graph: buffers, weights and dispatch order.
+#include "core/startup_trace.hpp"
 #include "runner/ze.hpp"
 #include "runner/shared.hpp"
 #include "cli/model_sampler.hpp"
@@ -8,6 +9,7 @@
 namespace zero {
 
 Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
+  batch.set_section("layer "+std::to_string(i));
   auto& w=*weights_;
   const Shared& s=*s_;
   const auto p="blk."+std::to_string(i)+".";
@@ -107,6 +109,7 @@ Result<Qwen4ZeAttn::Qsa> Qwen4Ze::indexer(const std::string& p, bool gated) {
 }
 
 Status Qwen4Ze::record_head(ZeBatch& batch) {
+  batch.set_section("head");
   auto& w=*weights_;
   const Shared& s=*s_;
   const uint32_t wide=c_.hidden*c_.hc_count;
@@ -131,10 +134,14 @@ Status Qwen4Ze::record_head(ZeBatch& batch) {
 }
 
 Status Qwen4Ze::initialize(const std::string& directory) {
+  StartupScope initializing("Initialize GPU");
+  std::optional<StartupScope> phase;
+  phase.emplace("Create Level Zero context");
   ZERO_ASSIGN(context,ZeContext::create());
   context_=std::move(context);
   weights_=std::make_unique<Qwen4ZeWeights>(*context_,file_);
   auto& ze=*context_;
+  phase.emplace("Load kernels and record graphs");
   ZERO_ASSIGN(hc,Qwen4ZeHc::create(ze,directory)); hc_.emplace(std::move(hc));
   ZERO_ASSIGN(gdn,Qwen4ZeGdn::create(ze,directory)); gdn_.emplace(std::move(gdn));
   ZERO_ASSIGN(attn,Qwen4ZeAttn::create(ze,directory,options_.nvfp4_kv)); attn_.emplace(std::move(attn));
@@ -193,6 +200,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   ZERO_ASSIGN(table,weights_->packed("token_embd.weight",GgufType::Q5_K,c_.vocab,c_.hidden));
   // A layer records at most 48 dispatches.
   ZERO_ASSIGN(first,batch(options_.trace?1:1+48*layers_));
+  first->set_section("embed");
   ZERO_CHECK(head_->embed(*first,ids_,*table,*s.residual,c_.hidden,c_.hc_count,c_.vocab));
   ZeBatch* current=first;
   for (uint32_t i=0;i<layers_;++i) {

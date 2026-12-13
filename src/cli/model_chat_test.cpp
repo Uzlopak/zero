@@ -1,7 +1,6 @@
 #include "cli/model_chat.hpp"
 #include "core/test_support.hpp"
 
-#include <array>
 #include <iostream>
 #include <sstream>
 #include <vector>
@@ -29,17 +28,30 @@ void test_footer() {
 struct Fake {
   std::vector<std::string> said;
   int resets = 0;
+  bool reset_fails = false;
   ChatBackend backend() {
     return {[this](std::string_view line, const ChatStream& stream) -> Result<ChatReply> {
               said.emplace_back(line);
               if (line == "lang") return failure("message does not fit");
               if (line == "defekt") return failure("device lost", ErrorCode::level_zero);
+              if (line == "halb") {
+                ZERO_CHECK(stream("Gr"));
+                return failure("bad token");
+              }
+              if (line == "zeile") {
+                ZERO_CHECK(stream("ok\n"));
+                return ChatReply{{1, 1, 1, 1.0, 1.0, ChatFinish::context}, 8, 8};
+              }
               ZERO_CHECK(stream("Gr\xc3\xbc"));
               ZERO_CHECK(stream("\xc3\x9f" "e"));
               return ChatReply{{4, 2, 3, 1.0, 1.0,
                   line == "kurz" ? ChatFinish::limit : ChatFinish::stop}, 9, 1024};
             },
-            [this]() -> Status { ++resets; return {}; }};
+            [this]() -> Status {
+              ++resets;
+              if (reset_fails) return failure("reset lost", ErrorCode::level_zero);
+              return {};
+            }};
   }
 };
 
@@ -65,10 +77,33 @@ void test_loop() {
   check(fake.said == std::vector<std::string>{"lang", "Hallo"} &&
         info.str().find("message does not fit") != std::string::npos && info.str().starts_with("> "),
         "a rejected message keeps the chat open until end of input");
+  check(info.str().ends_with("> \n"), "end of input closes the prompt line");
+  Fake extra;
+  std::istringstream arguments("/reset now\n/exit please\nHallo\n");
+  std::ostringstream extra_info;
+  test_ok(run_chat_loop(arguments, out, extra_info, {}, extra.backend()));
+  check(extra.said == std::vector<std::string>{"Hallo"} && !extra.resets &&
+        extra_info.str().find("/reset takes no arguments") != std::string::npos &&
+        extra_info.str().find("/exit takes no arguments") != std::string::npos,
+        "a command with arguments is not sent to the model");
+  std::istringstream full("zeile\n");
+  std::ostringstream full_out, full_info;
+  test_ok(run_chat_loop(full, full_out, full_info, {}, fake.backend()));
+  check(full_out.str() == "ok\n", "a reply ending its line gets no second newline");
+  check(full_info.str().ends_with("[context full; /reset starts a new conversation]\n"), "full context notice");
+  Fake stuck;
+  stuck.reset_fails = true;
+  std::istringstream reset("/reset\nHallo\n");
+  const auto unreset = run_chat_loop(reset, out, info, {}, stuck.backend());
+  check(!unreset && unreset.error().code == ErrorCode::level_zero && stuck.said.empty(), "a failed reset ends the chat");
   std::istringstream broken("defekt\nHallo\n");
   const auto failed = run_chat_loop(broken, out, info, {}, fake.backend());
   check(!failed && failed.error().code == ErrorCode::level_zero && fake.said.back() == "defekt",
         "an execution failure ends the chat");
+  std::istringstream half("halb\nHallo\n");
+  const auto cut = run_chat_loop(half, out, info, {}, fake.backend());
+  check(!cut && cut.error().message == "bad token" && fake.said.back() == "halb",
+        "a failure after part of a reply ends the chat");
   std::ostringstream closed;
   closed.setstate(std::ios::badbit);
   std::istringstream line("Hallo\n");

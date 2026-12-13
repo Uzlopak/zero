@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <format>
 #include <optional>
 #include <vector>
 
@@ -30,10 +32,28 @@ Status parse_chat(CliOptions& o, const std::vector<const char*>& rest) {
   if (o.gguf.empty() || (prompt && o.chat))
     return failure("usage: zero -m FILE [-p TEXT | -cnv [-c N]] [-n N] [--temp T] [--top-p P] [-s N]");
   if (context && !o.chat) return failure("--ctx-size applies to --conversation");
+  if (context && !*context) return failure("--ctx-size must be positive");
   if (!o.max_tokens) return failure("--predict must be positive");
+  if (temperature && !(std::isfinite(*temperature) && *temperature>=0)) return failure(std::format("--temp must be 0 (greedy) or more: {}",*temperature));
+  if (!(o.top_p>0 && o.top_p<=1)) return failure(std::format("--top-p must be in (0, 1]: {}",o.top_p));
   o.context=context.value_or(o.context);
   o.temperature=temperature.value_or(o.chat?0.7:0.0);
   return {};
+}
+}
+
+namespace {
+Status add_trace(TracePhases& trace, std::string_view list) {
+  for (size_t at=0;;) {
+    const size_t comma=std::min(list.find(',',at),list.size());
+    const std::string_view phase=list.substr(at,comma-at);
+    if (phase=="startup") trace.startup=true;
+    else if (phase=="prefill") trace.prefill=true;
+    else if (phase=="decode") trace.decode=true;
+    else return failure("--trace: unknown phase '"+std::string(phase)+"' (startup, prefill, decode)");
+    if (comma==list.size()) return {};
+    at=comma+1;
+  }
 }
 }
 
@@ -43,6 +63,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   KvCacheTypes kv;
   bool given=false;  // --spec-draft-n-max was passed
   std::string_view spec_types;  // --spec-type LIST
+  bool lookup_off=false;  // --spec-ngram-size-n 0 was passed
   for (int i=0;i<argc;++i) {
     const std::string_view flag=argv[i];
     if (flag=="--ple") {
@@ -58,6 +79,16 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
     if (flag=="--prompt-cache") {
       if (i+1==argc) return failure("--prompt-cache needs a file");
       o.prompt_cache=argv[++i];
+      continue;
+    }
+    if (flag=="--trace") {
+      if (i+1==argc) return failure("--trace needs a list: startup, prefill, decode");
+      ZERO_CHECK(add_trace(o.trace,argv[++i]));
+      continue;
+    }
+    if (flag=="--trace-graph") {
+      if (i+1==argc || !*argv[i+1]) return failure("--trace-graph needs a directory");
+      o.trace.graph_dir=argv[++i];
       continue;
     }
     if (flag=="--prompt-cache-ro") { o.prompt_cache_ro=true; continue; }
@@ -78,7 +109,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
       continue;
     }
     if (flag=="--spec-type") {
-      if (i+1==argc) return failure("--spec-type needs a list: ngram-mod, draft-dflash2, draft-mtp");
+      if (i+1==argc || !*argv[i+1]) return failure("--spec-type needs a list: ngram-mod, draft-dflash2, draft-mtp");
       spec_types=argv[++i];
       continue;
     }
@@ -86,6 +117,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
       const std::string_view n=i+1<argc?argv[++i]:"";
       const auto [end,error]=std::from_chars(n.data(),n.data()+n.size(),o.ngram);
       if (n.empty() || error!=std::errc() || end!=n.data()+n.size() || o.ngram>64) return failure("--spec-ngram-size-n needs 0 to 64");
+      lookup_off=!o.ngram;
       continue;
     }
     if (flag=="--exact" || flag.starts_with("--spec-draft"))
@@ -98,7 +130,10 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
     const size_t comma=std::min(spec_types.find(',',at),spec_types.size());
     const std::string_view type=spec_types.substr(at,comma-at);
     at=comma+1;
-    if (type=="ngram-mod") { if (!o.ngram) o.ngram=6; }
+    if (type=="ngram-mod") {
+      if (lookup_off) return failure("--spec-type ngram-mod conflicts with --spec-ngram-size-n 0");
+      if (!o.ngram) o.ngram=6;
+    }
     else if (type=="draft-mtp") o.draft=true;
     else if (type=="draft-dflash2") dflash2_type=true;
     else return failure("--spec-type: unknown type '"+std::string(type)+"' (ngram-mod, draft-dflash2, draft-mtp)");
@@ -106,6 +141,8 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if (dflash2_type && o.drafter.empty()) return failure("--spec-type draft-dflash2 needs --model-draft DIR");
   if ((o.prompt_cache_ro || o.prompt_cache_all) && o.prompt_cache.empty())
     return failure("--prompt-cache-ro and --prompt-cache-all need --prompt-cache FILE");
+  if (given && !o.draft && o.drafter.empty() && !o.ngram)
+    return failure("--spec-draft-n-max needs a drafter: --draft, --model-draft or --spec-ngram-size-n");
   // A DFlash 2 drafter proposes up to seven; the verify width follows its confidences (dflash2_width.hpp), so the default is the maximum.
   if ((!o.drafter.empty() || (o.ngram && !o.draft)) && !given) o.drafts=7;
   if (o.drafter.empty() && o.draft && o.drafts>3) return failure("--spec-draft-n-max needs 1 to 3 for the MTP block (up to 7 with --model-draft)");
@@ -113,8 +150,10 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if (o.draft && !o.prompt_cache.empty()) return failure("--prompt-cache does not work with --draft yet");
   ZERO_ASSIGN(type,kv.both());
   o.kv=type;
-  if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");
+  if (!o.trace.graph_dir.empty() && !o.trace.startup && !o.trace.prefill && !o.trace.decode)
+    return failure("--trace-graph needs --trace LIST");
   ZERO_CHECK(parse_chat(o,rest));
+  if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");
   return o;
 }
 }

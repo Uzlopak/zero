@@ -113,23 +113,23 @@ void identical(const std::string& what, const ZeBuffer& apart, const ZeBuffer& t
 
 // hc_down_q8 and hc_up_q6k per token against hc_down_q8_m and hc_up_q6k_m, at the model's shape.
 void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) {
-  constexpr uint32_t streams=4, width=2048, wide=streams*width, rank=256, n=rank+streams;
+  constexpr uint32_t streams=4, width=2048, total=streams*width, rank=256, n=rank+streams;
   const auto down=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_q8"));
   const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m").c_str()));
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
   const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_up_q6k_m").c_str()));
   for (const auto* k:{&down_m,&up_m}) test_require(k->kernel.info().spill_bytes==0,"an hc kernel spills");
-  std::vector<uint32_t> words(size_t(n)*wide/4);
+  std::vector<uint32_t> words(size_t(n)*total/4);
   for (auto& v:words) v=uint32_t(rng());
-  std::vector<_Float16> scales(size_t(n)*wide/32);
+  std::vector<_Float16> scales(size_t(n)*total/32);
   for (auto& v:scales) v=_Float16(0.0005f*float(1+rng()%5));
   const auto q8=qwen4_test_upload(context,words), q8_scales=qwen4_test_upload(context,scales);
-  const auto norm=qwen4_test_upload(context,qwen4_test_noise(rng,wide,1.f));
-  const auto raw=qwen4_test_blocks(rng,wide,210,{208},0.002f);
-  auto q6=test_value(ZeBuffer::create(context,size_t(wide)*212));
+  const auto norm=qwen4_test_upload(context,qwen4_test_noise(rng,total,1.f));
+  const auto raw=qwen4_test_blocks(rng,total,210,{208},0.002f);
+  auto q6=test_value(ZeBuffer::create(context,size_t(total)*212));
   test_ok(qwen4_ze_pack(GgufType::Q6_K,raw,{q6.data<uint8_t>(),q6.size()}));
   for (const uint32_t m:widths()) {
-    const auto residual=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*wide,2.f));
+    const auto residual=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*total,2.f));
     const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
     auto low=make(size_t(m)*n), low_m=make(size_t(m)*n), norms=make(m*streams), norms_m=make(m*streams);
     auto mixed=make(size_t(m)*width), mixed_m=make(size_t(m)*width);
@@ -137,14 +137,14 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
       test_ok(batch.add("hc_down_q8",down.kernel,{(n+1)/2,1,1},{128,1,1},
-          {ZeArg(residual,size_t(t)*wide*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
+          {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
            u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)}));
     test_ok(batch.add("hc_down_q8_m",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
         {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));
     // Both up kernels read the same (per-token) low rows and norms.
     for (uint32_t t=0;t<m;++t)
       test_ok(batch.add("hc_up_q6k",up.kernel,{width/32,1,1},{128,1,1},
-          {ZeArg(low,size_t(t)*n*4),q6,ZeArg(residual,size_t(t)*wide*4),norm,ZeArg(norms,size_t(t)*streams*4),
+          {ZeArg(low,size_t(t)*n*4),q6,ZeArg(residual,size_t(t)*total*4),norm,ZeArg(norms,size_t(t)*streams*4),
            ZeArg(mixed,size_t(t)*width*4),u(width)}));
     test_ok(batch.add("hc_up_q6k_m",up_m.kernel,{width/32,1,1},{128,1,1},
         {low,q6,residual,norm,norms,mixed_m,u(width),u(n),u(m)}));

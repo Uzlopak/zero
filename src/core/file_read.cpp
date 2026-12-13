@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <istream>
 #include <limits>
+#include <system_error>
 #include <unistd.h>
 
 namespace zero {
@@ -26,7 +27,7 @@ Status pread_exact(int fd,uint64_t offset,std::span<uint8_t> destination,ReadAt 
     const auto count=reader(fd,destination.data()+done,request,off_t(offset+done));
     if (count<0) {
       if (errno==EINTR) continue;
-      return failure("pread failed at "+std::to_string(offset+done)+": "+std::to_string(errno),ErrorCode::io);
+      return failure("pread failed at "+std::to_string(offset+done)+": "+std::generic_category().message(errno),ErrorCode::io);
     }
     if (!count) return failure("unexpected EOF at "+std::to_string(offset+done),ErrorCode::io);
     if (uint64_t(count)>request) return failure("pread returned an invalid byte count",ErrorCode::io);

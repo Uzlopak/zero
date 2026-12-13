@@ -5,7 +5,6 @@
 #include <array>
 #include <bit>
 #include <charconv>
-#include <chrono>
 #include <fcntl.h>
 #include <iostream>
 #include <limits>
@@ -316,7 +315,6 @@ Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
   f.size_ = static_cast<size_t>(file_size);
   const int advice=posix_fadvise(f.fd_,0,st.st_size,POSIX_FADV_SEQUENTIAL);
   if (advice) return failure("GGUF sequential read advice failed: "+std::to_string(advice),ErrorCode::io);
-  loading.add({.files=1});
   f.map_length_ = static_cast<size_t>(mapped);
   const int flags = MAP_PRIVATE | (populate ? MAP_POPULATE : 0);
   StartupScope mapping_phase(populate?"mmap GGUF / MAP_POPULATE":"mmap GGUF / lazy page faults");
@@ -385,7 +383,7 @@ Status inspect_gguf(const std::string& path, bool full_model) {
   std::vector<const Entry*> entries;
   for (const auto& entry : f.metadata()) {
     const auto& key = entry.first;
-    if (key.starts_with("inkling2_loop.") ||
+    if (key.starts_with("qwen4exp.") ||
         (full_model && (key.starts_with("tokenizer.ggml.") || key == "tokenizer.chat_template" ||
                         key == "general.architecture")))
       entries.push_back(&entry);
@@ -408,31 +406,6 @@ Status inspect_gguf(const std::string& path, bool full_model) {
     std::cout.put('\n');
   }
   if (!std::cout) return failure("cannot write GGUF inspection output",ErrorCode::io);
-  return {};
-}
-
-Status benchmark_gguf(const std::string& path) {
-  using clock = std::chrono::steady_clock;
-  const auto t0 = clock::now();
-  ZERO_ASSIGN(f,GgufFile::open(path,false));
-  const auto t1 = clock::now();
-  volatile uint8_t sink = 0;
-  uint64_t bytes = 0;
-  const auto t2 = clock::now();
-  for (const auto& t : f.tensors())
-    if (t.name.find("blk.0.") != std::string::npos || t.name.find("blk.6.") != std::string::npos)
-      for (uint64_t off = 0; off < t.byte_size; off += 4096) {
-        sink = sink ^ f.data()[t.byte_offset + off];
-        bytes += 4096;
-      }
-  const auto t3 = clock::now();
-  const double parse = std::chrono::duration<double, std::milli>(t1 - t0).count();
-  const double touch = std::chrono::duration<double, std::milli>(t3 - t2).count();
-  std::cout << "gguf_bench file_bytes=" << f.mapped_size() << " selected_bytes_touched=" << bytes
-            << " parse_ms=" << parse << " touch_ms=" << touch
-            << " touch_GBps=" << (touch > 0 ? double(bytes) / touch / 1.0e6 : 0)
-            << " mapping_length=" << f.mapped_length() << " sink=" << unsigned(sink) << '\n';
-  if (!std::cout) return failure("cannot write GGUF benchmark output",ErrorCode::io);
   return {};
 }
 
