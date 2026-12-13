@@ -2,6 +2,7 @@
 
 #include <bit>
 #include <cmath>
+#include <cstring>
 
 namespace zero {
 namespace {
@@ -48,22 +49,34 @@ float decode_value(const uint8_t* block, std::size_t index, float scale) {
 
 } // namespace
 
+Status pack_q8_payload(std::span<const uint8_t> raw, std::span<uint8_t> out) {
+  ZERO_ASSIGN(blocks, block_count(raw.size()));
+  if (out.size() != blocks * kBlockWords * 4) return failure("Q8_0 payload does not fit its blocks");
+  // Words are the values' bytes in order, so a block is its values without the scale.
+  for (std::size_t i = 0; i < blocks; ++i)
+    std::memcpy(out.data() + i * kBlockValues, raw.data() + i * kBlockBytes + kScaleBytes, kBlockValues);
+  return {};
+}
+
+Status pack_q8_scales(std::span<const uint8_t> raw, std::span<uint8_t> out) {
+  ZERO_ASSIGN(blocks, block_count(raw.size()));
+  if (out.size() != (blocks + 1) / 2 * 4) return failure("Q8_0 scales do not fit their blocks");
+  for (std::size_t i = 0; i < blocks; i += 2) {
+    // The flat block index selects the scale word and its low/high half.
+    uint32_t word = scale_bits(raw.data() + i * kBlockBytes);
+    if (i + 1 < blocks) word |= scale_bits(raw.data() + (i + 1) * kBlockBytes) << 16u;
+    std::memcpy(out.data() + i / 2 * 4, &word, 4);
+  }
+  return {};
+}
+
 Result<Q8PackedRows> pack_q8_rows(std::span<const uint8_t> raw) {
   ZERO_ASSIGN(blocks, block_count(raw.size()));
   Q8PackedRows packed;
-  packed.payload.reserve(blocks * kBlockWords);
+  packed.payload.resize(blocks * kBlockWords);
   packed.scales.resize((blocks + 1) / 2);
-  for (std::size_t i = 0; i < blocks; ++i) {
-    const uint8_t* block = raw.data() + i * kBlockBytes;
-    // The flat block index selects the scale word and its low/high half.
-    packed.scales[i / 2] |= scale_bits(block) << (16u * (i & 1u));
-    const uint8_t* values = block + kScaleBytes;
-    for (std::size_t j = 0; j < kBlockValues; j += kValuesPerWord) {
-      packed.payload.push_back(uint32_t{values[j]} | (uint32_t{values[j + 1]} << 8u) |
-                               (uint32_t{values[j + 2]} << 16u) |
-                               (uint32_t{values[j + 3]} << 24u));
-    }
-  }
+  ZERO_CHECK(pack_q8_payload(raw, {reinterpret_cast<uint8_t*>(packed.payload.data()), packed.payload.size() * 4}));
+  ZERO_CHECK(pack_q8_scales(raw, {reinterpret_cast<uint8_t*>(packed.scales.data()), packed.scales.size() * 4}));
   return packed;
 }
 

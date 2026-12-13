@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <iostream>
 
 namespace zero {
@@ -81,6 +82,14 @@ void check_packing() {
   const auto packed = test_value(pack_q8_rows(kRaw));
   check(std::ranges::equal(packed.payload, expected_payload), "wrong packed payload byte order");
   check(std::ranges::equal(packed.scales, expected_scales), "wrong scale pairing or padding");
+  std::vector<uint8_t> words(packed.payload.size() * 4, 0xff), scales(packed.scales.size() * 4, 0xff);
+  test_ok(pack_q8_payload(kRaw, words));
+  test_ok(pack_q8_scales(kRaw, scales));
+  check(std::memcmp(words.data(), packed.payload.data(), words.size()) == 0 &&
+               std::memcmp(scales.data(), packed.scales.data(), scales.size()) == 0, "span packers differ");
+  words.pop_back();
+  scales.pop_back();
+  check(!pack_q8_payload(kRaw, words) && !pack_q8_scales(kRaw, scales), "short outputs were accepted");
 }
 
 void check_bad_shapes() {

@@ -1,5 +1,7 @@
 // Qwen4ZeWeights over a small generated GGUF: what it uploads, keeps and refuses. Needs the GPU, not any kernel.
 #include "format/q8_codec.hpp"
+#include "format/qwen4_decode.hpp"
+#include "layers/dense.hpp"
 #include "runner/weights.hpp"
 #include "core/test_support.hpp"
 
@@ -51,6 +53,58 @@ std::vector<uint8_t> read(ZeContext& context, const ZeBuffer& buffer) {
 bool holds(ZeContext& context, const ZeBuffer& buffer, const void* want, size_t bytes) {
   return buffer.size()==bytes && std::memcmp(read(context,buffer).data(),want,bytes)==0;
 }
+std::string noise(size_t bytes) {
+  std::string out(bytes,0);
+  for (size_t i=0;i<bytes;++i) out[i]=char(i*37+i/251);
+  return out;
+}
+std::span<const uint8_t> span_of(const std::string& s) { return {reinterpret_cast<const uint8_t*>(s.data()),s.size()}; }
+// What an upload hands out holds its bytes once finish() has returned.
+template<class T> T done(Qwen4ZeWeights& weights, Result<T> uploaded) {
+  T value=test_value(std::move(uploaded));
+  test_ok(weights.finish());
+  return value;
+}
+
+// Tensors of several staging chunks give the bytes the whole-tensor packers give.
+void chunked(ZeContext& context) {
+  constexpr size_t rows=40, width=512;
+  const auto type=[](GgufType t) { return uint32_t(t); };
+  const std::string q4=noise(rows*2*144), iq=noise(rows*2*136), q6=noise(rows*210), eight=noise(131*3*34),
+      big=noise(9u<<20), halves=noise(6000*2);
+  const auto path=write({{"q4",width,rows,type(GgufType::Q4_K),q4},{"iq",width,rows,type(GgufType::IQ4_XS),iq},
+      {"q6",256,rows,type(GgufType::Q6_K),q6},{"eight",96,131,8,eight},{"big",big.size()/4,1,0,big},
+      {"half",halves.size()/2,1,1,halves}});
+  auto file=test_value(GgufFile::open(path));
+  std::filesystem::remove(path);
+  for (const size_t staging:{size_t(5000),size_t(64)<<20}) {
+    Qwen4ZeWeights weights(context,file,staging);
+    std::vector<uint8_t> want(q4.size());
+    test_ok(qwen4_ze_interleave_q4k(span_of(q4),rows,width,want));
+    test_require(holds(context,*done(weights,weights.grouped("q4",GgufType::Q4_K,rows,width)),want.data(),want.size()),
+                 "chunked Q4_K interleave differs");
+    want.assign(iq.size(),0);
+    test_ok(qwen4_ze_interleave_iq4xs(span_of(iq),rows,width,want));
+    test_require(holds(context,*done(weights,weights.grouped("iq",GgufType::IQ4_XS,rows,width)),want.data(),want.size()),
+                 "chunked IQ4_XS interleave differs");
+    want.assign(rows*212,0xff);
+    test_ok(qwen4_ze_pack(GgufType::Q6_K,span_of(q6),want));
+    test_require(holds(context,*done(weights,weights.packed("q6",GgufType::Q6_K,rows,256)),want.data(),want.size()),
+                 "chunked Q6_K padding differs");
+    const auto split=test_value(pack_q8_rows(span_of(eight)));
+    const Qwen4ZeQ8 q8=done(weights,weights.q8("eight",131,96));
+    test_require(holds(context,*q8.words,split.payload.data(),split.payload.size()*4) &&
+                 holds(context,*q8.scales,split.scales.data(),split.scales.size()*4),"chunked Q8_0 split differs");
+    test_require(holds(context,*done(weights,weights.plain("big",GgufType::F32,1,big.size()/4)),big.data(),big.size()),
+                 "a chunked plain tensor differs");
+    std::vector<float> values(halves.size()/2);
+    test_ok(qwen4_decode_row(GgufType::F16,span_of(halves),values));
+    test_require(holds(context,*done(weights,weights.widened("half",1,values.size())),values.data(),values.size()*4),
+                 "chunked FP16 widening differs");
+  }
+  Qwen4ZeWeights narrow(context,file,100);
+  test_require(!narrow.grouped("q4",GgufType::Q4_K,rows,width),"a row group larger than the staging was accepted");
+}
 }
 
 int main() {
@@ -67,7 +121,7 @@ int main() {
   test_require(!weights.device_bytes() && weights.states().empty(),"a new set of weights holds something");
 
   // A tensor is uploaded once, as stored; a wrong name, format or shape is refused.
-  const ZeBuffer* first=test_value(weights.plain("plain",GgufType::F32,2,4));
+  const ZeBuffer* first=done(weights,weights.plain("plain",GgufType::F32,2,4));
   test_require(holds(*context,*first,plain.data(),32) && first->weights(),"the stored bytes differ");
   test_require(test_value(weights.plain("plain",GgufType::F32,2,4))==first && weights.device_bytes()==32,
                "a tensor was uploaded twice");
@@ -80,10 +134,10 @@ int main() {
   test_require(!weights.grouped("half",GgufType::F16,1,4),"a format without a grouped layout was accepted");
 
   const std::vector<float> widened{1.f,2.f,-2.f,0.5f};
-  test_require(holds(*context,*test_value(weights.widened("half",1,4)),widened.data(),16),"FP16 was widened wrongly");
+  test_require(holds(*context,*done(weights,weights.widened("half",1,4)),widened.data(),16),"FP16 was widened wrongly");
 
   const auto split=test_value(pack_q8_rows(quantized));
-  const Qwen4ZeQ8 q8=test_value(weights.q8("q8",2,32));
+  const Qwen4ZeQ8 q8=done(weights,weights.q8("q8",2,32));
   test_require(holds(*context,*q8.words,split.payload.data(),split.payload.size()*4) &&
                holds(*context,*q8.scales,split.scales.data(),split.scales.size()*4),"the Q8_0 split differs");
   test_require(test_value(weights.q8("q8",2,32)).words==q8.words,"Q8_0 was uploaded twice");
@@ -101,5 +155,6 @@ int main() {
                "the saved buffers are wrong");
   test_require(!weights.state("b",128),"state was handed out at another size");
   test_require(!weights.zeros(0),"an empty buffer was accepted");
+  chunked(*context);
   return 0;
 }

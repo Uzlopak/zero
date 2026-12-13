@@ -4,7 +4,8 @@
 namespace zero {
 Result<ZeBuffer> ZeBuffer::create(ZeContext& ctx, size_t bytes, ZeMemory memory) {
   if (!bytes) return failure("buffer size is zero");
-  if (memory!=ZeMemory::shared && memory!=ZeMemory::device && memory!=ZeMemory::host) return failure("unknown kind of buffer memory");
+  if (memory!=ZeMemory::shared && memory!=ZeMemory::device && memory!=ZeMemory::host && memory!=ZeMemory::device_unfilled)
+    return failure("unknown kind of buffer memory");
   ze_device_mem_alloc_desc_t device{ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC};
   ze_host_mem_alloc_desc_t host{ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC};
   ZeBuffer buffer;
@@ -14,11 +15,11 @@ Result<ZeBuffer> ZeBuffer::create(ZeContext& ctx, size_t bytes, ZeMemory memory)
     buffer.size_=bytes;
     return buffer;
   }
-  if (memory==ZeMemory::device) {
+  if (memory==ZeMemory::device || memory==ZeMemory::device_unfilled) {
     ZERO_CHECK(ze_check(zeMemAllocDevice(ctx.context(),&device,bytes,64,ctx.device(),&buffer.pointer_),"zeMemAllocDevice"));
     buffer.context_=ctx.context();
     buffer.size_=bytes;
-    ZERO_CHECK(ctx.fill_zero(buffer.pointer_,bytes));
+    if (memory==ZeMemory::device) ZERO_CHECK(ctx.fill_zero(buffer.pointer_,bytes));
     return buffer;
   }
   ZERO_CHECK(ze_check(zeMemAllocShared(ctx.context(),&device,&host,bytes,64,ctx.device(),&buffer.pointer_),

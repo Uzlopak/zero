@@ -3,10 +3,14 @@
 // layouts the kernels read. Owns every buffer it returns: views into one arena of 2 MiB-paged
 // device memory (see ze_arena.hpp).
 #include "format/gguf.hpp"
+#include "format/read_ahead.hpp"
 #include "ze/arena.hpp"
+#include "ze/copier.hpp"
 
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -17,9 +21,13 @@ namespace zero {
 struct Qwen4ZeQ8 { const ZeBuffer *words=nullptr, *scales=nullptr; };
 class Qwen4ZeWeights {
  public:
-  Qwen4ZeWeights(ZeContext&, const GgufFile&);
+  // `staging` is the size of each of the two upload slots.
+  Qwen4ZeWeights(ZeContext&, const GgufFile&, size_t staging = size_t(64) << 20);
   Qwen4ZeWeights(const Qwen4ZeWeights&) = delete;  // the graphs hold pointers into it (no moves either)
   Qwen4ZeWeights& operator=(const Qwen4ZeWeights&) = delete;
+  // Uploads return with their last copy still running: the buffers hold their bytes once this has returned, so
+  // call it before any dispatch or read of them.
+  [[nodiscard]] Status finish();
   // The tensor's bytes as stored (FP32, BF16).
   [[nodiscard]] Result<const ZeBuffer*> plain(const std::string& name, GgufType, size_t rows, size_t width);
   // Expert rows interleaved in groups of eight for the expert kernels: Q4_K (qwen4_ze_interleave_q4k,
@@ -38,20 +46,31 @@ class Qwen4ZeWeights {
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
   size_t device_bytes() const noexcept { return total_; }
-  // The tensor's bytes in the GGUF, for packers that read it on the CPU.
+  // The tensor's bytes in the GGUF, for packers that read it on the CPU. They stay until the next call here or
+  // the second read_ahead() after this one.
   [[nodiscard]] Result<std::span<const uint8_t>> source(const std::string& name, GgufType, size_t rows,
-                                                        size_t width) const;
+                                                        size_t width);
+  // Starts reading the tensors named prefix* in the background, for the calls that follow.
+  [[nodiscard]] Status read_ahead(const std::string& prefix);
 
  private:
-  [[nodiscard]] Result<const ZeBuffer*> upload(std::span<const uint8_t>);
+  // Writes bytes [at, at+out.size()) of a tensor's device layout into `out`; both are multiples of the
+  // upload's unit. Called from several threads, on ranges apart.
+  using Fill = std::function<Status(size_t at, std::span<uint8_t> out)>;
+  [[nodiscard]] Result<const ZeBuffer*> upload(size_t bytes, size_t unit, const Fill&);
+  [[nodiscard]] Result<const ZeBuffer*> copied(std::span<const uint8_t>);  // upload, as stored
   ZeContext& context_;
-  ZeArena arena_;
+  ZeArena arena_;    // zero-filled: state and activations
+  ZeArena weights_;  // not filled: every weight buffer is written whole
   const GgufFile& file_;
   std::unordered_map<std::string,const GgufTensor*> tensors_;
-  std::deque<ZeBuffer> buffers_;  // views into arena_, so declared after it: destroyed first
+  std::deque<ZeBuffer> buffers_;  // views into the arenas, so declared after them: destroyed first
   std::unordered_map<std::string,const ZeBuffer*> named_;
   std::vector<std::pair<std::string,const ZeBuffer*>> states_;
-  ZeBuffer staging_;
+  size_t staging_;
+  ZeCopier copier_;  // made at the first upload; after the buffers, so copies end before their targets go
+  std::optional<ReadAhead> reader_;  // made at the first read, freed by finish()
+  [[nodiscard]] Status open_reader();
   size_t total_=0;
 };
 }

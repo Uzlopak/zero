@@ -16,7 +16,7 @@ Result<ZeBuffer> ZeArena::take(size_t bytes) {
       return view;
     }
   const size_t size=std::max(block_,(aligned+page-1)/page*page);
-  ZERO_ASSIGN(memory,ZeBuffer::create(context_,size,ZeMemory::device));
+  ZERO_ASSIGN(memory,ZeBuffer::create(context_,size,memory_));
   reserved_+=size;
   blocks_.push_back({std::move(memory),aligned});
   return ZeBuffer::view(blocks_.back().memory,0,bytes);

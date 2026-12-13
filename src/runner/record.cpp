@@ -190,6 +190,8 @@ Status Qwen4Ze::initialize(const std::string& directory) {
       {&s.sample_partials,size_t((c_.vocab+kSampleChunk-1)/kSampleChunk)*kSampleBins}};
   for (const auto& [buffer,count]:sizes) ZERO_CHECK(floats(*buffer,count));
 
+  // Each layer's tensors are read while the one before is uploaded.
+  ZERO_CHECK(weights_->read_ahead("blk.0."));
   // The output matrix is allocated before the other weights.
   if (layers_==c_.layers) {
     ZERO_ASSIGN(output,weights_->packed("output.weight",GgufType::Q6_K,c_.vocab,c_.hidden));
@@ -205,6 +207,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     if (options_.trace) { ZERO_ASSIGN(next,batch(48)); current=next; }
     // Decode reads the engram rows on the CPU while the GPU runs the layers before the PLE (see step()).
     if (!options_.trace && i==c_.ple.layer) ZERO_CHECK(current->hold());
+    if (i+1<layers_) ZERO_CHECK(weights_->read_ahead("blk."+std::to_string(i+1)+"."));
     ZERO_CHECK(record_layer(*current,i));
   }
   for (auto& b:trunk_) ZERO_CHECK(b.prepare());
@@ -223,7 +226,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     if (!options_.dflash2.empty()) ZERO_CHECK(initialize_dflash2(directory));
     if (options_.ngram) ZERO_CHECK(initialize_ngram(directory));
   }
-  return {};
+  return weights_->finish();
 }
 
 Status Qwen4Ze::read(const ZeBuffer& device, std::vector<float>& out) {

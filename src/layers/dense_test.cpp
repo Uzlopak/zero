@@ -26,12 +26,42 @@ void refuses_bad_buffers() {
   test_require(!qwen4_ze_pack(GgufType::Q6_K,c.first(210),c.first(212)),"packed in place");
   test_require(!qwen4_ze_pack(GgufType::Q6_K,{},{}),"packed an empty tensor");
 }
+
+// The layouts written out from their description in dense.hpp, independently of the packers.
+void interleaves() {
+  std::mt19937 rng(11);
+  constexpr size_t rows=24, blocks=3;
+  for (const bool q4:{true,false}) {
+    const size_t in=q4?144:136, group=q4?1152:1088;
+    std::vector<uint8_t> raw(rows*blocks*in), want(raw.size()), got(raw.size());
+    for (auto& byte:raw) byte=uint8_t(rng());
+    const auto move=[&](size_t to, size_t from, size_t bytes) {
+      for (size_t i=0;i<bytes;++i) want[to+i]=raw[from+i];
+    };
+    for (size_t row=0;row<rows;++row)
+      for (size_t b=0;b<blocks;++b) {
+        const size_t lane=row%8, at=(row/8*blocks+b)*group, from=(row*blocks+b)*in;
+        move(at+2*lane,from,2);
+        move(at+16+2*lane,from+2,2);
+        if (q4) {
+          for (size_t w=0;w<3;++w) move(at+32+32*w+4*lane,from+4+4*w,4);
+          for (size_t w=0;w<32;++w) move(at+128+32*w+4*lane,from+16+4*w,4);
+        } else {
+          move(at+32+4*lane,from+4,4);
+          for (size_t w=0;w<32;++w) move(at+64+32*w+4*lane,from+8+4*w,4);
+        }
+      }
+    test_ok(q4?qwen4_ze_interleave_q4k(raw,rows,blocks*256,got):qwen4_ze_interleave_iq4xs(raw,rows,blocks*256,got));
+    test_require(got==want,q4?"Q4_K interleave layout":"IQ4_XS interleave layout");
+  }
+}
 }
 
 int main(int argc, char** argv) {
   using namespace zero;
   test_require(argc==2,"usage: qwen4_ze_dense_test KERNEL_DIR");
   refuses_bad_buffers();
+  interleaves();
   auto context=test_value(ZeContext::create());
   {  // A kernel that is not one of the four dense formats, though it takes the same arguments.
     auto module=test_value(ZeModule::load(*context,std::string(argv[1])+"/ple_bf16.bin"));

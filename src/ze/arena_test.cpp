@@ -38,6 +38,13 @@ int main() {
   test_ok(ctx->copy(&back,c.mapped(),4));
   test_require(back==word,"destroying a view freed arena memory");
 
+  // Unfilled blocks, for buffers the caller writes whole.
+  ZeArena raw(*ctx,4*mib,ZeMemory::device_unfilled);
+  auto unfilled=test_value(raw.take(64));
+  test_ok(ctx->copy(unfilled.mapped(),&mib,8));
+  uint64_t wrote=0;
+  test_ok(ctx->copy(&wrote,unfilled.mapped(),8));
+  test_require(wrote==mib && raw.reserved()==4*mib,"an unfilled block is unusable");
   test_require(!arena.take(0),"an empty view was accepted");
   // A size that rounding would wrap, a block that is not whole 2 MiB pages, and a moved-from arena.
   ZeArena odd(*ctx,3*mib);

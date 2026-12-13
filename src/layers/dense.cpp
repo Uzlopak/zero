@@ -2,9 +2,32 @@
 #include "format/qwen4_decode.hpp"
 
 #include <cstring>
+#include <immintrin.h>
 
 namespace zero {
 namespace {
+// The 32 words of each of 8 rows, `stride` bytes apart, as word w of row l at to+32w+4l: four 8x8 transposes.
+__attribute__((target("avx2"))) void interleave_words(const uint8_t* rows, size_t stride, uint8_t* to) {
+  for (size_t k=0;k<4;++k) {
+    __m256i r[8], p[8], q[8];
+    for (size_t lane=0;lane<8;++lane)
+      r[lane]=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(rows+lane*stride+32*k));
+    for (size_t i=0;i<8;i+=2) {
+      p[i]=_mm256_unpacklo_epi32(r[i],r[i+1]);
+      p[i+1]=_mm256_unpackhi_epi32(r[i],r[i+1]);
+    }
+    for (size_t i=0;i<8;i+=4)
+      for (size_t j=0;j<2;++j) {
+        q[i+2*j]=_mm256_unpacklo_epi64(p[i+j],p[i+j+2]);
+        q[i+2*j+1]=_mm256_unpackhi_epi64(p[i+j],p[i+j+2]);
+      }
+    for (size_t w=0;w<4;++w) {
+      auto* out=reinterpret_cast<__m256i*>(to+32*(8*k+w));
+      _mm256_storeu_si256(out,_mm256_permute2x128_si256(q[w],q[w+4],0x20));
+      _mm256_storeu_si256(out+4,_mm256_permute2x128_si256(q[w],q[w+4],0x31));
+    }
+  }
+}
 // The layouts move bytes between rows and lanes, so no byte may be both read and written.
 bool overlaps(std::span<const uint8_t> a, std::span<const uint8_t> b) {
   const auto from=reinterpret_cast<uintptr_t>(a.data()), to=reinterpret_cast<uintptr_t>(b.data());
@@ -48,8 +71,8 @@ Status qwen4_ze_interleave_q4k(std::span<const uint8_t> raw, size_t rows, size_t
         std::memcpy(to+2*lane,from,2);          // d
         std::memcpy(to+16+2*lane,from+2,2);     // dmin
         for (size_t w=0;w<3;++w) std::memcpy(to+32+32*w+4*lane,from+4+4*w,4);
-        for (size_t w=0;w<32;++w) std::memcpy(to+128+32*w+4*lane,from+16+4*w,4);
       }
+      interleave_words(raw.data()+(group*8*blocks+b)*144+16,blocks*144,to+128);
     }
   return {};
 }
@@ -65,8 +88,8 @@ Status qwen4_ze_interleave_iq4xs(std::span<const uint8_t> raw, size_t rows, size
         std::memcpy(to+2*lane,from,2);        // d
         std::memcpy(to+16+2*lane,from+2,2);   // high scale bits
         std::memcpy(to+32+4*lane,from+4,4);   // low scale nibbles
-        for (size_t w=0;w<32;++w) std::memcpy(to+64+32*w+4*lane,from+8+4*w,4);
       }
+      interleave_words(raw.data()+(group*8*blocks+b)*136+8,blocks*136,to+64);
     }
   return {};
 }

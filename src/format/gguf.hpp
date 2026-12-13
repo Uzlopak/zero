@@ -45,11 +45,11 @@ class GgufFile {
   uint64_t data_offset() const { return data_offset_; }
   size_t mapped_size() const { return size_; }
   size_t mapped_length() const;
+  int descriptor() const { return fd_; }
   [[nodiscard]] Status read_into(uint64_t offset,std::span<uint8_t>) const;
   // Asks the kernel to start reading these bytes into the page cache (posix_fadvise WILLNEED): issuing it
   // for several scattered ranges before reading them lets the disk serve them together.
   [[nodiscard]] Status prefetch(uint64_t offset,size_t bytes) const;
-  [[nodiscard]] Status discard_source_pages(std::span<const uint8_t>, uint64_t reclaim_below=6ull<<30) const;
   const uint8_t* data() const { return static_cast<const uint8_t*>(mapping_); }
   const std::unordered_map<std::string, GgufMetadata>& metadata() const { return metadata_; }
   const std::vector<GgufTensor>& tensors() const { return tensors_; }
@@ -58,10 +58,6 @@ class GgufFile {
   void* mapping_{}; size_t size_{},map_length_{}; int fd_{-1}; uint32_t version_{}; uint64_t tensor_count_{},metadata_count_{},alignment_{32},data_offset_{};
   std::unordered_map<std::string,GgufMetadata> metadata_; std::vector<GgufTensor> tensors_;
 };
-
-// Missing pressure telemetry preserves residency. A zero threshold disables reclaim.
-[[nodiscard]] bool gguf_memory_pressure(uint64_t reclaim_below);
-[[nodiscard]] Status prefetch_mapped_pages(std::span<const uint8_t> mapping,std::span<const uint8_t> source);
 
 const char* gguf_type_name(GgufType type);
 bool run_gguf_tests();

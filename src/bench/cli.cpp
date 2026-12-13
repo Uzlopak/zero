@@ -42,7 +42,7 @@ std::string text(const GgufFile& file,const char* key) {
   metadata.model_type=std::move(info.type_label);
   metadata.size_bytes=info.size_bytes; metadata.n_params=info.n_params;
   metadata.build=std::string(ZERO_SOURCE_REVISION)+" "+ZERO_SOURCE_TREE+"; C++23; "+__VERSION__+"; "+ZERO_BENCH_BUILD_TYPE;
-  for (const char* key:{"ZERO_KERNELS","ZERO_GGUF_COPY_THREADS","ZERO_GGUF_RECLAIM_GIB"})
+  for (const char* key:{"ZERO_KERNELS"})
     metadata.settings.emplace_back(key,std::getenv(key)?std::getenv(key):"<unset>");
   std::vector<InferenceBenchResult> results;
   if (metadata.architecture=="qwen4exp") {
