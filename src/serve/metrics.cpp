@@ -123,7 +123,7 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
   family(out, "zero_prefix_starts_total", "counter", "Requests by how they began: fresh, extended, snapshot, file, reset (read again from the start).");
   for (const auto& [name, count] : {std::pair{"fresh", starts_[0]}, {"extended", starts_[1]}, {"snapshot", starts_[2]}, {"file", starts_[3]}, {"reset", starts_[4]}})
     out += std::format("zero_prefix_starts_total{{start=\"{}\"}} {}\n", name, count);
-  counter("zero_snapshots_taken_total", "Long prompts that left a state snapshot.", snapshots_taken_);
+  counter("zero_snapshots_taken_total", "Requests that left a state snapshot.", snapshots_taken_);
   counter("zero_tool_calls_total", "Tool calls in replies.", tool_calls_);
   counter("zero_reasoning_tokens_total", "Generated tokens that were reasoning, not the answer.", reasoning_tokens_);
   counter("zero_prefix_cache_hit_tokens_total", "Prompt tokens found in the prefix cache.", cached_tokens_);

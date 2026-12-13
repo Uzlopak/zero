@@ -87,6 +87,11 @@ ServeEngine fake_engine(uint32_t context) {
     return tagged_parser(request.schemas, false);
   };
   engine.is_stop = [](int32_t token) { return token == int32_t(end_token); };
+  // The last message begins after the last end marker.
+  engine.message_start = [](std::span<const uint32_t> prompt) {
+    const auto last = std::ranges::find_last(prompt, end_token).begin();
+    return last == prompt.end() ? size_t(0) : size_t(last - prompt.begin()) + 1;
+  };
   return engine;
 }
 }

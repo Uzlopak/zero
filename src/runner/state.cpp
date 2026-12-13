@@ -80,42 +80,48 @@ Result<size_t> Qwen4Ze::load_state(const std::string& path, std::span<const uint
   return count;
 }
 
-// The snapshot is the file's content kept in device memory: the same rows in use, so a restore is a copy.
-Status Qwen4Ze::snapshot() {
-  snapshot_tokens_.clear();
+// A snapshot is the file's content kept in device memory: the same rows in use, so a restore is a copy.
+Status Qwen4Ze::snapshot(size_t slot) {
+  if (slot>=snapshots_.size()) return failure("Qwen4: no such snapshot slot");
+  Copy& copy=snapshots_[slot];
+  copy.tokens.clear();
   if (options_.draft || failed_ || tokens_.empty()) return {};
   const auto& states=weights_->states();
-  if (snapshot_.size()!=states.size()) { snapshot_.clear(); snapshot_.resize(states.size()); }
+  if (copy.buffers.size()!=states.size()) { copy.buffers.clear(); copy.buffers.resize(states.size()); }
   for (size_t i=0;i<states.size();++i) {
     const size_t used=state_bytes(states[i].first,states[i].second->size(),tokens_.size());
-    if (snapshot_[i].size()<used) {
+    if (copy.buffers[i].size()<used) {
       auto created=ZeBuffer::create(*context_,used,ZeMemory::device);
       if (!created) {  // no memory for a copy: no snapshot, the sequence goes on
-        snapshot_.clear();  // and the buffers already made are no use without the rest
+        copy.buffers.clear();  // and the buffers already made are no use without the rest
         return {};
       }
-      snapshot_[i]=std::move(*created);
+      copy.buffers[i]=std::move(*created);
     }
-    ZERO_CHECK(context_->copy(snapshot_[i].data<uint8_t>(),states[i].second->data<uint8_t>(),used));
+    ZERO_CHECK(context_->copy(copy.buffers[i].data<uint8_t>(),states[i].second->data<uint8_t>(),used));
   }
-  snapshot_tokens_=tokens_;
+  copy.tokens=tokens_;
   return {};
 }
 
 Result<size_t> Qwen4Ze::restore_snapshot(std::span<const uint32_t> input) {
-  const size_t count=snapshot_tokens_.size();
+  std::array<std::span<const uint32_t>,snapshot_slots> held;
+  for (size_t slot=0;slot<snapshot_slots;++slot) held[slot]=snapshots_[slot].tokens;
+  const size_t slot=qwen4_state_longest(held,input);
+  if (options_.draft || failed_ || slot==snapshot_slots) return size_t(0);
+  const Copy& copy=snapshots_[slot];
   const auto& states=weights_->states();
-  if (options_.draft || failed_ || snapshot_.size()!=states.size() || !qwen4_state_resumes(snapshot_tokens_,input))
-    return size_t(0);
+  if (copy.buffers.size()!=states.size()) return size_t(0);
+  const size_t count=copy.tokens.size();
   reset();
   for (size_t i=0;i<states.size();++i) {
     const size_t used=state_bytes(states[i].first,states[i].second->size(),count);
-    if (const Status copied=context_->copy(states[i].second->data<uint8_t>(),snapshot_[i].data<uint8_t>(),used);!copied) {
+    if (const Status copied=context_->copy(states[i].second->data<uint8_t>(),copy.buffers[i].data<uint8_t>(),used);!copied) {
       reset();
       return std::unexpected(copied.error());
     }
   }
-  tokens_=snapshot_tokens_;
+  tokens_=copy.tokens;
   return count;
 }
 }

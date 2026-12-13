@@ -17,6 +17,14 @@ struct Speculation {
   std::array<uint64_t, positions> proposed_at{}, accepted_at{};  // by draft position, 0 the first draft
 };
 
+// The snapshots a model keeps: one where the prompt's last message begins, one before the prompt's last token.
+enum class Snapshot : size_t { message, prompt };
+inline constexpr size_t snapshot_slots = 2;
+// Where a prompt's last message begins, 0 when there is nothing before it worth keeping apart.
+using MessageStart = std::function<size_t(std::span<const uint32_t>)>;
+// For a template that opens every message, and the reply, with `marker`: the last marker but one.
+[[nodiscard]] size_t last_message_start(std::span<const uint32_t> prompt, uint32_t marker);
+
 // One sequence of a loaded model. Tokens are selected by the model itself, on
 // the device for real backends.
 class ServeModel {
@@ -37,10 +45,10 @@ class ServeModel {
   // Feeds `pending` and returns the following tokens, selected as configured; every input it
   // consumed is `pending` and all but the last returned token.
   [[nodiscard]] virtual Result<std::vector<uint32_t>> draft(uint32_t pending);
-  // A model that cannot rewind keeps one copy of its state: snapshot() takes it as the sequence stands, and
-  // restore_snapshot() returns to it when its tokens are a proper prefix of `input` (the number of tokens, 0: nothing
-  // restored and the state is untouched). A model without snapshots keeps these.
-  [[nodiscard]] virtual Status snapshot() { return {}; }
+  // A model that cannot rewind keeps copies of its state: snapshot() takes one into its slot as the sequence stands,
+  // and restore_snapshot() returns to the longest whose tokens are a proper prefix of `input` (the number of tokens,
+  // 0: nothing restored and the state is untouched). A model without snapshots keeps these.
+  [[nodiscard]] virtual Status snapshot(Snapshot) { return {}; }
   // Drafts verified and accepted since the model was created (0 for a model that does not draft).
   virtual Speculation speculation() const { return {}; }
   [[nodiscard]] virtual Result<size_t> restore_snapshot(std::span<const uint32_t>) { return size_t(0); }
@@ -67,7 +75,7 @@ struct Generation {
   double prompt_ms = 0, predicted_ms = 0;  // reading the prompt up to the first token; the tokens after it
   Speculation drafts;  // this request's
   Start start = Start::fresh;
-  bool snapshot_taken = false;  // a long prompt left a snapshot
+  bool snapshot_taken = false;  // the prompt left a snapshot
 };
 // Returns false to end the reply early.
 using TokenSink = std::function<Result<bool>(int32_t)>;
@@ -75,8 +83,10 @@ using TokenSink = std::function<Result<bool>(int32_t)>;
 // Runs requests on one model, keeping the longest prefix it can reuse.
 class Session {
  public:
-  Session(ServeModel& model, uint32_t context, std::function<bool(int32_t)> is_stop, PromptCache cache = {})
-      : model_(model), context_(context), is_stop_(std::move(is_stop)), cache_(std::move(cache)) {}
+  Session(ServeModel& model, uint32_t context, std::function<bool(int32_t)> is_stop, PromptCache cache = {},
+          MessageStart message_start = {})
+      : model_(model), context_(context), is_stop_(std::move(is_stop)), cache_(std::move(cache)),
+        message_start_(std::move(message_start)) {}
   // Writes the model's sequence to the prompt cache file; nothing without one or before a request.
   [[nodiscard]] Status save();
   // `wanted`, when given, is asked before each prompt chunk.
@@ -90,6 +100,7 @@ class Session {
   const uint32_t context_;
   std::function<bool(int32_t)> is_stop_;
   PromptCache cache_;
+  MessageStart message_start_;
   bool restore_tried_ = false;  // the file is read for the first request only
   std::chrono::steady_clock::time_point first_token_{};  // when the running request selected its first token
   std::vector<uint32_t> consumed_;  // the tokens the model's state holds

@@ -343,6 +343,27 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   const bool snap_same=snap_got.size()==expected.size() && std::equal(snap_got.begin(),snap_got.end(),expected.begin());
   std::cout<<"snapshot of "<<head<<" tokens taken in "<<snap_take_ms<<" ms (again, buffers reused: "<<snap_again_ms<<" ms), restored in "<<snap_ms<<" ms: logits "<<(snap_same?"identical":"DIFFERENT")<<'\n';
   if (!snap_same) return failure("the snapshot continues differently");
+  // Two slots (the server's message checkpoint and prompt end): the longest that fits is restored, and the shorter one
+  // still continues exactly after the longer was used.
+  const size_t mid=head/2;
+  gpu.reset();
+  ZERO_CHECK(gpu.prefill(whole.first(mid)));
+  ZERO_CHECK(gpu.snapshot(0));
+  ZERO_CHECK(gpu.prefill(whole.subspan(mid,head-mid)));
+  ZERO_CHECK(gpu.snapshot(1));
+  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
+  ZERO_ASSIGN(split,gpu.logits());
+  const std::vector<float> from_split(split.begin(),split.end());
+  ZERO_ASSIGN(longest,gpu.restore_snapshot(whole));
+  if (longest!=head) return failure("the longer snapshot was not restored");
+  ZERO_ASSIGN(shorter,gpu.restore_snapshot(whole.first(head)));
+  if (shorter!=mid || gpu.position()!=mid) return failure("the shorter snapshot was not restored");
+  ZERO_CHECK(gpu.prefill(whole.subspan(mid,head-mid)));
+  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
+  ZERO_ASSIGN(again,gpu.logits());
+  const bool two_same=again.size()==from_split.size() && std::equal(again.begin(),again.end(),from_split.begin());
+  std::cout<<"two snapshots, at "<<mid<<" and "<<head<<" tokens: logits "<<(two_same?"identical":"DIFFERENT")<<'\n';
+  if (!two_same) return failure("the shorter snapshot continues differently");
   return {};
 }
 // The drift after prefixes of a text, each one token past a whole number of chunks.

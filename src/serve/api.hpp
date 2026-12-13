@@ -29,6 +29,7 @@ struct ServeEngine {
   std::function<Result<std::string>(int32_t)> piece;
   std::function<std::unique_ptr<ReplyParser>(const ChatRequest&, const ApiRequest&)> parser;
   std::function<bool(int32_t)> is_stop;
+  MessageStart message_start;  // where a chat prompt's last message begins, see generate.hpp
 };
 struct HttpCall {
   std::string method, path, authorization, content_type, host, body;

@@ -38,7 +38,7 @@ not with `--draft`.
   `zero_draft_position_accepted_total{position}` (1 is the first draft: where acceptance falls off along a draft), `zero_gpu_clock_mhz` and
   `zero_gpu_max_clock_mhz` (the xe driver's `act_freq` and `max_freq`), `zero_build_info{commit, tree, model, kv, draft,
   ngram, ...}` (always 1: what this server runs), `zero_prefix_starts_total{start}` (fresh, extended, snapshot, file, or
-  reset: read again from the start), `zero_snapshots_taken_total`, `zero_tool_calls_total`,
+  reset: read again from the start), `zero_snapshots_taken_total` (requests that left one), `zero_tool_calls_total`,
   `zero_reasoning_tokens_total`, and `zero_memory_total_bytes` and `zero_memory_available_bytes`: the integrated GPU shares system RAM, so available is `MemAvailable` plus the driver's
   `GPUReclaim` pool (as Strata reads it). `zero_gpu_throttled` and `zero_gpu_throttle_reason{reason}` (the xe `throttle`
   folder: pl1, pl2, pl4, thermal, ...), `zero_gpu_memory_resident_bytes` (what this server holds on the card, from
@@ -90,8 +90,12 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 ## Behaviour
 
 - One reply is generated at a time; other requests wait.
-- A conversation that extends the previous one only processes the new tokens. Any change to
-  earlier tokens processes the whole prompt again: the runner cannot rewind that far.
+- A conversation that extends the previous one only processes the new tokens. The runner cannot
+  rewind, so after a change to earlier tokens it resumes from one of two copies of its state in
+  device memory: before the last token of a prompt that read 256 tokens or more, or where a chat
+  prompt's last message begins (with 256 tokens or more before it), so an edited last message does
+  not process the history again. A change before both processes the whole prompt. `--draft` takes
+  no copies.
 - A client that disconnects ends its reply, streaming or not: while queued, between 256-token
   pieces of a long prompt, or before the next token.
   A client that only shuts down its sending side counts as disconnected.

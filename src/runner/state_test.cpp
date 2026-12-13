@@ -3,6 +3,7 @@
 #include "runner/state_rows.hpp"
 #include "core/test_support.hpp"
 
+#include <array>
 #include <vector>
 
 int main() {
@@ -28,5 +29,11 @@ int main() {
   test_require(!qwen4_state_resumes(held,shorter),"a shorter prompt was accepted");
   test_require(!qwen4_state_resumes(held,other),"another prefix was accepted");
   test_require(!qwen4_state_resumes({},longer),"an empty sequence was accepted");
+  // Of several snapshots, the longest the prompt goes on from.
+  const std::vector<uint32_t> first{1,2}, second{1,2,3}, apart{1,9}, none;
+  using Held=std::array<std::span<const uint32_t>,3>;
+  test_require(qwen4_state_longest(Held{first,second,apart},longer)==1,"the longest snapshot was passed over");
+  test_require(qwen4_state_longest(Held{second,first,none},std::vector<uint32_t>{1,2,4})==1,"a snapshot that fits was refused");
+  test_require(qwen4_state_longest(Held{apart,none,second},same)==3,"a snapshot with nothing left to read was taken");
   return 0;
 }

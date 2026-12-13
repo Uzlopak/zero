@@ -23,4 +23,11 @@ inline size_t qwen4_state_bytes(std::string_view name, size_t size, size_t count
 inline bool qwen4_state_resumes(std::span<const uint32_t> held, std::span<const uint32_t> input) {
   return !held.empty() && held.size()<input.size() && std::ranges::equal(held,input.first(held.size()));
 }
+// Of several held sequences, the longest the prompt resumes: its index, or held.size() for none.
+inline size_t qwen4_state_longest(std::span<const std::span<const uint32_t>> held, std::span<const uint32_t> input) {
+  size_t best=held.size();
+  for (size_t i=0;i<held.size();++i)
+    if (qwen4_state_resumes(held[i],input) && (best==held.size() || held[i].size()>held[best].size())) best=i;
+  return best;
+}
 }

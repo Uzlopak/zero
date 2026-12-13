@@ -10,9 +10,9 @@ Status configure_chatml(ServeEngine& engine, const std::shared_ptr<Files>& files
   if (source == meta.end() || source->second.text.empty()) return failure("GGUF has no chat template");
   ZERO_ASSIGN(compiled, JinjaTemplate::compile(source->second.text, {}, tokenizer.named_special_tokens()));
   auto format = std::make_shared<JinjaTemplate>(std::move(compiled));
-  const auto end = tokenizer.special_id("<|im_end|>");
+  const auto start = tokenizer.special_id("<|im_start|>"), end = tokenizer.special_id("<|im_end|>");
   const auto think = tokenizer.special_id("<think>"), close = tokenizer.special_id("</think>");
-  if (!end) return failure("tokenizer lacks <|im_end|>");
+  if (!start || !end) return failure("tokenizer lacks <|im_start|> or <|im_end|>");
   engine.encode_text = [files](std::string_view text) { return files->tokenizer->encode(text); };
   engine.piece = [files](int32_t token) { return files->tokenizer->decode(std::span(&token, 1)); };
   engine.encode_chat = [format, files](const std::string& json) {
@@ -20,6 +20,10 @@ Status configure_chatml(ServeEngine& engine, const std::shared_ptr<Files>& files
   };
   engine.is_stop = [files, stop = *end](int32_t token) {
     return token == stop || token == files->tokenizer->eos_id();
+  };
+  // Message text is never tokenized as a control token, so every marker begins a message.
+  engine.message_start = [marker = uint32_t(*start)](std::span<const uint32_t> prompt) {
+    return last_message_start(prompt, marker);
   };
   engine.parser = [think, close](const ChatRequest& request, const ApiRequest& api) {
     const bool open = think && close && prompt_ends_in_think(request.tokens, *think, *close);

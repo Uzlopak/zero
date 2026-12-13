@@ -5,8 +5,19 @@
 
 namespace zero::serve {
 namespace {
-// Prompts at least this long (tokens read this request) leave a snapshot.
+// Prompts at least this long (tokens read this request) leave a snapshot; so does a last message with this much
+// before it.
 constexpr size_t snapshot_prompt = 256;
+}
+
+size_t last_message_start(std::span<const uint32_t> prompt, uint32_t marker) {
+  bool reply_seen = false;
+  for (size_t at = prompt.size(); at-- > 0;) {
+    if (prompt[at] != marker) continue;
+    if (reply_seen) return at;
+    reply_seen = true;
+  }
+  return 0;
 }
 
 Result<std::vector<uint32_t>> ServeModel::draft(uint32_t) { return failure("this model does not draft"); }
@@ -55,13 +66,20 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   const auto rest = prompt.subspan(common);
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
+  // Where the last message begins, the state is kept too: an edited or replaced last message goes on from there.
+  // A state already past it cannot take it; then the one taken on the way there, if any, still holds.
+  const size_t mark = message_start_ ? message_start_(prompt) : 0;
+  const bool checkpoint = mark >= snapshot_prompt && mark > common && mark < prompt.size();
   int32_t token = -1;
   for (auto left = rest; !left.empty();) {
     if (wanted && !wanted()) {
       result.interrupted = true;
       return result;
     }
-    const auto part = left.first(std::min(left.size(), chunk));
+    const size_t at = prompt.size() - left.size();
+    size_t take = std::min(left.size(), chunk);
+    if (checkpoint && at < mark) take = std::min(take, mark - at);  // a chunk ends at the mark
+    const auto part = left.first(take);
     left = left.subspan(part.size());
     if (left.empty()) {
       auto last = part;
@@ -72,7 +90,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
           consumed_.insert(consumed_.end(), part.begin(), part.end() - 1);
           last = part.last(1);
         }
-        ZERO_CHECK(model_.snapshot());
+        ZERO_CHECK(model_.snapshot(Snapshot::prompt));
         result.snapshot_taken = true;
       }
       ZERO_ASSIGN(selected, model_.select(last));
@@ -82,6 +100,10 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     } else {
       ZERO_CHECK(model_.feed(part));
       consumed_.insert(consumed_.end(), part.begin(), part.end());
+      if (checkpoint && at + part.size() == mark) {
+        ZERO_CHECK(model_.snapshot(Snapshot::message));
+        result.snapshot_taken = true;
+      }
     }
   }
   std::vector<uint32_t> drafted;

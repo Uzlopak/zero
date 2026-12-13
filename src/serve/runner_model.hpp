@@ -41,8 +41,11 @@ class RunnerModel : public ServeModel {
       return size_t(0);
     }
   }
-  Status snapshot() override {
-    if constexpr (requires { runner_->snapshot(); }) return runner_->snapshot();
+  Status snapshot(Snapshot slot) override {
+    if constexpr (requires { runner_->snapshot(size_t(slot)); }) {
+      static_assert(Runner::snapshot_slots == zero::serve::snapshot_slots);
+      return runner_->snapshot(size_t(slot));
+    }
     else return {};
   }
   Result<size_t> restore_snapshot(std::span<const uint32_t> input) override {
