@@ -237,15 +237,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     const std::array<uint32_t,3> lists{n,(m+7)/8,1};
     ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),buffer("counts"),buffer("order"),
         buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)}));
-    // moe_iq4xs_f16 takes four tiles of eight tokens and 128 rows per group.
-    const std::array<uint32_t,3> tiles{(m+31)/32,w/128,n};
-    ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16_tiles"),*gate,buffer("counts"),buffer("order"),buffer("starts"),
-        buffer("e_gate"),u(hidden),u(w),u(m)},false));
-    ZERO_CHECK(add("moe_iq4xs_f16",tiles,64,{buffer("x16_tiles"),*up,buffer("counts"),buffer("order"),buffer("starts"),
-        buffer("e_up"),u(hidden),u(w),u(m)}));
-    // SiLU(gate) * up of each entry's own slot, tiled the same way.
-    ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("e_gate"),buffer("e_up"),buffer("counts"),buffer("order"),
-        buffer("starts"),buffer("slot_tiles"),u(w),u(m),u(1),u(1)}));
+    // Both projections retain their FP32 sums, then produce the down operands directly.
+    ZERO_CHECK(add("moe_iq4xs_joint",{(m+31)/32,w/64,n},64,
+        {buffer("x16_tiles"),*gate,buffer("counts"),*up,buffer("starts"),buffer("slot_tiles"),u(hidden),u(w),u(m)}));
     // moe_q4k_f16 takes three tiles of eight entries and 128 rows per group.
     ZERO_CHECK(add("moe_q4k_f16",{(m+23)/24,hidden/128,n},64,{buffer("slot_tiles"),*down,buffer("counts"),buffer("order"),
         buffer("starts"),buffer("outputs"),u(w),u(hidden),u(m)}));
