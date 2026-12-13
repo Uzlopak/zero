@@ -47,6 +47,7 @@ Status Qwen4StateWriter::append(std::span<const uint8_t> bytes) {
 }
 
 Status Qwen4StateWriter::finish() {
+  if (finished_) return failure("state file: already finished");
   if (remaining_ || begun_!=sections_) return failure("state file: sections are missing or short");
   out_.close();
   if (!out_) return failure("cannot write "+temporary_,ErrorCode::io);
@@ -90,7 +91,8 @@ Result<std::optional<Qwen4StateReader>> Qwen4StateReader::open(const std::string
     if (!reader.in_.read(section.name.data(),name_size) || !get(reader.in_,section.size))
       return std::optional<Qwen4StateReader>{};
     section.offset=uint64_t(reader.in_.tellg());
-    if (section.offset+section.size>length) return std::optional<Qwen4StateReader>{};
+    // tellg's failure value is past the end too; the size is compared without adding, which could wrap.
+    if (section.offset>length || section.size>length-section.offset) return std::optional<Qwen4StateReader>{};
     reader.in_.seekg(std::streamoff(section.offset+section.size));
     reader.sections_.push_back(std::move(section));
   }

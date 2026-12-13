@@ -74,6 +74,9 @@ int main() {
   test_require(!weights.plain("absent",GgufType::F32,2,4),"a missing tensor was found");
   test_require(!weights.plain("half",GgufType::F32,1,4),"a tensor of another format was accepted");
   test_require(!weights.source("plain",GgufType::F32,3,4),"a tensor of another shape was accepted");
+  // rows * row bytes would wrap to the tensor's 32 bytes.
+  test_require(!weights.source("plain",GgufType::F32,(size_t(1)<<60)+2,4),"a row count that wraps was accepted");
+  test_require(!weights.q8("plain",2,32),"a plain tensor was handed out as Q8_0");
   test_require(!weights.grouped("half",GgufType::F16,1,4),"a format without a grouped layout was accepted");
 
   const std::vector<float> widened{1.f,2.f,-2.f,0.5f};
@@ -96,6 +99,7 @@ int main() {
   test_require(test_value(weights.state("b",64))==b && test_value(weights.cache("b"))==b,"state was not found again");
   test_require(weights.states().size()==2 && weights.states()[0].first=="b" && weights.states()[1].second==a,
                "the saved buffers are wrong");
+  test_require(!weights.state("b",128),"state was handed out at another size");
   test_require(!weights.zeros(0),"an empty buffer was accepted");
   return 0;
 }

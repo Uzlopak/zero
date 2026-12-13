@@ -11,7 +11,9 @@ Result<Qwen4ZeHead> Qwen4ZeHead::create(ZeContext& context, const std::string& d
 
 Status Qwen4ZeHead::embed(ZeBatch& batch, const ZeBuffer& ids, const ZeBuffer& table, const ZeBuffer& residual,
                           uint32_t hidden, uint32_t streams, uint32_t vocab) const {
-  if (hidden%256 || !streams) return failure("Qwen4: unsupported embedding shape");
+  if (!hidden || hidden%256 || !streams || !vocab) return failure("Qwen4: unsupported embedding shape");
+  ZERO_ASSIGN(block,qwen4_ze_block_bytes(GgufType::Q5_K));
+  if (table.size()<size_t(vocab)*(hidden/256)*block) return failure("Qwen4: the embedding table is too short");
   return batch.add("embedding",embed_.kernel,{hidden/128,1,1},{128,1,1},
       {ids,ZeArg(table).reads(table.size()/vocab),residual,ZeArg::u32(hidden),ZeArg::u32(streams),ZeArg::u32(vocab)});
 }
@@ -19,9 +21,13 @@ Status Qwen4ZeHead::embed(ZeBatch& batch, const ZeBuffer& ids, const ZeBuffer& t
 Status Qwen4ZeHead::record(ZeBatch& batch, const Qwen4ZeHc& hc, const Qwen4ZeHcShape& s, const ZeBuffer& residual,
                            const Qwen4ZeHc::Weights& w, const Qwen4ZeHc::State& state, const Output& out,
                            uint32_t vocab) const {
+  if (!vocab) return failure("Qwen4: a head needs a vocabulary");
+  const uint32_t tiles=(vocab+1023)/1024;
+  ZERO_ASSIGN(block,qwen4_ze_block_bytes(GgufType::Q6_K));
+  if (out.output.size()<size_t(vocab)*(s.width/256)*block || out.logits.size()<size_t(vocab)*4 ||
+      out.partials.size()<size_t(tiles)*8 || out.token.size()<4) return failure("Qwen4: a head buffer is too short");
   ZERO_CHECK(hc.mix(batch,s,residual,w,state,false));
   ZERO_CHECK(qwen4_ze_dense(batch,dense_.kernel,state.mixed,out.output,out.logits,s.width,vocab));
-  const uint32_t tiles=(vocab+1023)/1024;
   const auto pass=[&](uint32_t mode, uint32_t groups) {
     return batch.add("greedy",greedy_.kernel,{groups,1,1},{128,1,1},
         {out.logits,out.partials,out.token,ZeArg::u32(vocab),ZeArg::u32(mode),ZeArg::u32(tiles)});

@@ -5,11 +5,14 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <type_traits>
 #include <unistd.h>
 #include <vector>
 
 namespace {
 using namespace zero;
+// An engram table only comes from open(): one without rows would divide by its row size.
+static_assert(!std::is_default_constructible_v<Qwen4Engram>);
 template<class T> void put(std::string& out, T value) {
   const auto bytes=std::bit_cast<std::array<char,sizeof(T)>>(value);
   out.append(bytes.data(),bytes.size());
@@ -34,6 +37,18 @@ void hash() {
   test_require(rows({10,1,30},1)==std::vector<uint32_t>{5,21,27,57, 7,15,27,53},"EOS did not reset the window");
   std::vector<uint32_t> out;
   test_require(!qwen4_ple_rows(ple(),std::vector<uint32_t>{1},2,out),"accepted a start past the sequence");
+  // Descriptions made by hand are refused whole, even with no token to hash.
+  const auto refused=[&](const Qwen4Ple& p) { return !qwen4_ple_rows(p,std::vector<uint32_t>{},0,out); };
+  Qwen4Ple bad=ple();
+  bad.heads_per_gram=0; bad.offsets.clear(); bad.sizes.clear();
+  test_require(refused(bad),"accepted an n-gram without heads");
+  bad=ple(); bad.sizes[3]=0;
+  test_require(refused(bad),"accepted an empty head");
+  bad=ple(); bad.offsets[3]=UINT32_MAX;
+  test_require(refused(bad),"accepted rows past 32 bits");
+  // A head without a size addresses nothing.
+  bad=ple(); bad.sizes.pop_back();
+  test_require(bad.rows()==41,"rows() read past the sizes");
 }
 void reads() {
   constexpr uint32_t count=60, bytes=34;
@@ -47,8 +62,9 @@ void reads() {
   std::ofstream(path,std::ios::binary).write(file.data(),std::streamsize(file.size()));
   Qwen4Config config{};
   config.ple=ple();
-  const auto table=test_value(Qwen4Engram::open(path,config));
+  auto opened=Qwen4Engram::open(path,config);
   std::remove(path.c_str());
+  const auto table=test_value(std::move(opened));
   const std::vector<uint32_t> wanted{59,0,7,7};
   std::vector<uint8_t> out(wanted.size()*bytes);
   test_ok(table.read(wanted,out));
@@ -56,6 +72,17 @@ void reads() {
     for (uint32_t i=0;i<bytes;++i) test_require(out[r*bytes+i]==uint8_t(wanted[r]*3+i),"wrong row bytes");
   test_require(!table.read(std::vector<uint32_t>{60},std::span(out).first(bytes)),"accepted a row past the table");
   test_require(!table.read(wanted,std::span(out).first(bytes)),"accepted a short destination");
+  // Rows of no width, which only a config made by hand can ask for.
+  std::string none="GGUF";
+  put(none,uint32_t(3)); put(none,uint64_t(1)); put(none,uint64_t(0));
+  text(none,"per_layer_token_embd.weight"); put(none,uint32_t(2)); put(none,uint64_t(0)); put(none,uint64_t(count));
+  put(none,uint32_t(8)); put(none,uint64_t(0));
+  none.resize((none.size()+31)/32*32,'\0');
+  std::ofstream(path,std::ios::binary).write(none.data(),std::streamsize(none.size()));
+  config.ple.width=0;
+  const auto empty=Qwen4Engram::open(path,config);
+  std::remove(path.c_str());
+  test_require(!empty,"accepted rows of no width");
 }
 }
 int main() { hash(); reads(); }

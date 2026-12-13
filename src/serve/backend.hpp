@@ -1,7 +1,7 @@
 #pragma once
 #include "serve/api.hpp"
 
-#include <optional>
+#include <cstdint>
 #include <string>
 #include <vector>
 

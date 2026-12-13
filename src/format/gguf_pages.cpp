@@ -1,7 +1,9 @@
 #include "format/gguf.hpp"
 #include <fcntl.h>
 #include <algorithm>
+#include <chrono>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -23,9 +25,24 @@ std::optional<uint64_t> available_memory() {
   return {};
 }
 }
+namespace {
+// A load asks once per tensor, so one reading serves for 100 ms, far shorter than memory takes to fill.
+std::optional<uint64_t> recent_available_memory() {
+  static std::mutex mutex;
+  static std::chrono::steady_clock::time_point read_at;
+  static std::optional<uint64_t> value;
+  const std::lock_guard lock(mutex);
+  const auto now=std::chrono::steady_clock::now();
+  if (!value || now-read_at>std::chrono::milliseconds(100)) {
+    value=available_memory();
+    read_at=now;
+  }
+  return value;
+}
+}
 bool gguf_memory_pressure(uint64_t reclaim_below) {
   if (!reclaim_below) return false;
-  const auto available=available_memory();
+  const auto available=recent_available_memory();
   return available && *available<reclaim_below;
 }
 Status prefetch_mapped_pages(std::span<const uint8_t> mapping,std::span<const uint8_t> source) {

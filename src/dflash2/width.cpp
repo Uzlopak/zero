@@ -5,11 +5,13 @@
 namespace zero {
 namespace {
 constexpr double prior=4.0, decay=0.995;  // the confidence counts as four observations; old counts fade
-int bin_of(float confidence, int bins) { return std::clamp(int(confidence*float(bins)),0,bins-1); }
+// The confidence as a probability; NaN counts as none.
+float probability(float confidence) { return confidence>0.0f?std::min(confidence,1.0f):0.0f; }
+int bin_of(float c, int bins) { return std::min(int(c*float(bins)),bins-1); }
 }
 
 double Dflash2Width::rate(float confidence) const {
-  const float c=std::clamp(confidence,0.0f,1.0f);
+  const float c=probability(confidence);
   const int b=bin_of(c,bins);
   return (stayed_[size_t(b)]+prior*double(c))/(tried_[size_t(b)]+prior);
 }
@@ -27,8 +29,8 @@ uint32_t Dflash2Width::choose(std::span<const float> confidence) const {
 }
 
 void Dflash2Width::observe(std::span<const float> confidence, uint32_t kept, uint32_t accepted) {
-  for (uint32_t i=0;i<std::min<uint32_t>(kept,accepted+1) && i<confidence.size();++i) {
-    const size_t b=size_t(bin_of(std::clamp(confidence[i],0.0f,1.0f),bins));
+  for (uint32_t i=0;i<kept && i<=accepted && i<confidence.size();++i) {
+    const size_t b=size_t(bin_of(probability(confidence[i]),bins));
     tried_[b]=tried_[b]*decay+1.0;
     stayed_[b]=stayed_[b]*decay+(i<accepted?1.0:0.0);
   }

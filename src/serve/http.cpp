@@ -48,12 +48,18 @@ int handle(mg_connection* connection, void* data) {
   HttpCall call{info->request_method, info->local_uri ? info->local_uri : "", header("Authorization"),
                 header("Content-Type"), header("Host"), {}};
   char block[16384];
-  for (int n; (n = mg_read(connection, block, sizeof block)) > 0;) {
+  int n = 0;
+  while ((n = mg_read(connection, block, sizeof block)) > 0) {
     if (call.body.size() + size_t(n) > max_body) {
       out.send(413, "application/json", R"({"error":{"message":"request too large","type":"invalid_request_error"}})");
       return out.status();
     }
     call.body.append(block, size_t(n));
+  }
+  // A client that stopped sending, or a failed read, leaves part of a body: not a request to act on.
+  if (n < 0 || (info->content_length >= 0 && call.body.size() < size_t(info->content_length))) {
+    out.send(400, "application/json", R"({"error":{"message":"incomplete request body","type":"invalid_request_error"}})");
+    return out.status();
   }
   static_cast<ServeApi*>(data)->handle(call, out);
   return out.status();
@@ -64,7 +70,7 @@ Result<std::unique_ptr<HttpServer>> HttpServer::start(ServeApi& api, const std::
   std::unique_ptr<HttpServer> server(new HttpServer(api));
   mg_init_library(0);
   const bool v6 = host.find(':') != std::string::npos;
-  const std::string address = (v6 ? "[" + host + "]" : host) + ":" + std::to_string(port);
+  const std::string address = (v6 && !host.starts_with('[') ? "[" + host + "]" : host) + ":" + std::to_string(port);
   const char* options[] = {"listening_ports", address.c_str(), "num_threads", "8", "request_timeout_ms", "60000",
                            "enable_keep_alive", "no", "tcp_nodelay", "1", nullptr};
   mg_callbacks callbacks{};

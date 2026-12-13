@@ -12,6 +12,12 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
   if (!width || width%8 || width>widths.front() || (wider && wider->width<width))
     return failure("Qwen4: unsupported chunk width");
   if (!layers || layers>config.layers || !positions) return failure("Qwen4: a prompt graph needs layers and positions");
+  // The batched kernels' fixed shapes: one Q6_K block of low rank, four streams, moe_group's one work-group of
+  // experts and sixteen choices, and the tiles of the matrix products.
+  const uint64_t channels=(2ull*config.key_heads+config.value_heads)*config.state_size;
+  if (config.hc_rank!=256 || config.hc_count!=4 || config.hidden%256 || config.experts>1024 || config.experts_used>16 ||
+      config.expert_width%128 || channels%128 || config.inner%128)
+    return failure("Qwen4: unsupported batched layer shape");
   // The lent buffers hold one score per block, so the lender must have sized them for as many positions.
   if (wider && (&wider->c_!=&config || wider->stride_!=std::max(1u,positions/config.pool)))
     return failure("Qwen4: chunk widths of one model share their buffers");

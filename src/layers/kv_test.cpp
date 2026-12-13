@@ -7,6 +7,7 @@
 #include "core/test_support.hpp"
 #include "ze/batch.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -100,8 +101,11 @@ int main(int argc, char** argv) {
         for (uint32_t i=0;i<width;++i) row[i]=qwen4_bf16(rows_in[size_t(r)*width+i]);
         test_ok(qwen4_nvfp4_store(row,want));
       }
-      test_require(std::memcmp(got+size_t(r)*row_bytes,want.data(),row_bytes)==0,
-          std::string(what)+" row "+std::to_string(r)+" differs from the CPU store");
+      const uint8_t* stored=got+size_t(r)*row_bytes;
+      const size_t at=size_t(std::ranges::mismatch(want,std::span(stored,row_bytes)).in1-want.begin());
+      test_require(at==row_bytes,at==row_bytes?std::string():std::string(what)+" row "+std::to_string(r)+
+          " differs from the CPU store at byte "+std::to_string(at)+": "+std::to_string(stored[at])+" for "+
+          std::to_string(want[at]));
     }
   };
   check("key",keys,keys4);

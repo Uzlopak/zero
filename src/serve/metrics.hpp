@@ -2,12 +2,13 @@
 // Prometheus text for GET /metrics: what the server did, by request.
 #include "serve/device.hpp"
 #include "serve/generate.hpp"
-#include "serve/metrics.hpp"
 
 #include <array>
+#include <cstdint>
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 namespace zero::serve {
 // What a reply held, beside its Generation.

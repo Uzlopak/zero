@@ -19,7 +19,8 @@ class Qwen4StateWriter {
   [[nodiscard]] Status append(std::span<const uint8_t> bytes);
   [[nodiscard]] Status finish();
   Qwen4StateWriter(Qwen4StateWriter&&) = default;
-  Qwen4StateWriter& operator=(Qwen4StateWriter&&) = default;
+  // No assignment: it would drop an unfinished writer's temporary file.
+  Qwen4StateWriter& operator=(Qwen4StateWriter&&) = delete;
   ~Qwen4StateWriter();
 
  private:

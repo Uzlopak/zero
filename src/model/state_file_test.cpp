@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -61,19 +62,39 @@ void unusable_files() {
   { std::ofstream(path)<<"not a state file"; }
   test_require(!test_value(Qwen4StateReader::open(path,1)).has_value(),"a foreign file is not used");
 }
+// A section whose size wraps past 2^64 points back into its own name, which holds a second, consistent header.
+void wrapping_section() {
+  const auto path=scratch("wrapping");
+  std::string file="QZSTATE1";
+  const auto put=[&](uint64_t value, int bytes) { for (int i=0;i<bytes;++i) file+=char(value>>(8*i)); };
+  put(1,8); put(0,4); put(2,4);          // identity, no tokens, two sections
+  put(10,2); put(0,2); put(8,8);         // the first name: a nameless section of 8 bytes
+  put(uint64_t(0)-18,8);                 // the first size: back to the start of that name
+  { std::ofstream(path,std::ios::binary)<<file; }
+  test_require(!test_value(Qwen4StateReader::open(path,1)).has_value(),"a section size that wraps was accepted");
+}
 void writer_contract() {
   const auto path=scratch("contract");
+  std::filesystem::remove(path);   // an earlier run must not decide what this one finds
   auto writer=test_value(Qwen4StateWriter::create(path,1,{},1));
   test_ok(writer.begin("only",4));
   test_require(!writer.append(pattern(5,0)),"more bytes than the section declared fail");
   test_require(!writer.finish(),"an unfinished writer cannot finish");
   std::error_code ignored;
   test_require(!std::filesystem::exists(path,ignored),"an unfinished file is never published under its name");
+  // Assigning over a writer would leave its temporary file behind.
+  static_assert(!std::is_move_assignable_v<Qwen4StateWriter>);
+  // Finishing twice is the caller's mistake, not a file that cannot be written.
+  auto done=test_value(Qwen4StateWriter::create(scratch("finished"),1,{},0));
+  test_ok(done.finish());
+  const Status again=done.finish();
+  test_require(!again && again.error().code!=ErrorCode::io,"finishing twice was reported as a write failure");
 }
 }
 int main() {
   round_trip();
   unusable_files();
+  wrapping_section();
   writer_contract();
   return 0;
 }

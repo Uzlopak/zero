@@ -14,6 +14,8 @@ class Dflash2ZeDraft {
   [[nodiscard]] static Result<Dflash2ZeDraft> create(ZeContext&, const std::string& kernel_directory,
                                                     const std::string& drafter_directory, Qwen4ZeWeights&,
                                                     const Qwen4Config&, const Qwen4ZeTaps& taps);
+  // Whether a drafter of `c` with taps of `slots` x `width` fits the target and the draft kernels.
+  [[nodiscard]] static Status check(const Dflash2Config& c, const Qwen4Config& target, uint32_t slots, uint32_t width);
   const Dflash2Config& config() const { return drafter_.config(); }
   // The path after `anchor` at position `pos`: block - 1 token ids and each one's share of its row's candidates.
   // The context is the taps of the positions before `pos`, which must all be in the ring.

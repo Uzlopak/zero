@@ -7,6 +7,8 @@ int main() {
   Qwen4Config config;
   config.layers=40;
   config.pool=4;
+  config.hidden=2048; config.hc_count=4; config.hc_rank=256; config.experts=512; config.experts_used=8;
+  config.expert_width=512; config.key_heads=16; config.value_heads=32; config.state_size=128; config.inner=4096;
   const auto accepted=[&](uint32_t layers, uint32_t positions, uint32_t width) {
     return bool(Qwen4ZePrefill::check(config,layers,positions,width,nullptr));
   };
@@ -16,5 +18,15 @@ int main() {
   test_require(!accepted(0,4096,8),"a graph of no layers was accepted");
   test_require(!accepted(41,4096,8),"more layers than the model has were accepted");
   test_require(!accepted(40,0,8),"a graph of no positions was accepted");
+  // Shapes the batched kernels cannot take are refused here, before a layer records anything.
+  const Qwen4Config whole=config;
+  const std::pair<uint32_t Qwen4Config::*,uint32_t> bad[]{{&Qwen4Config::hc_rank,128},{&Qwen4Config::hc_count,2},
+      {&Qwen4Config::hidden,2176},{&Qwen4Config::experts,1025},{&Qwen4Config::experts_used,17},
+      {&Qwen4Config::expert_width,192},{&Qwen4Config::inner,4160},{&Qwen4Config::state_size,65}};
+  for (const auto& [field,value]:bad) {
+    config=whole;
+    config.*field=value;
+    test_require(!accepted(40,4096,8),"an unsupported shape was accepted");
+  }
   return 0;
 }

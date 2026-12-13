@@ -1,5 +1,6 @@
 // Creation, the memory check and per-token execution of the Level Zero Qwen4.
 #include "runner/ze.hpp"
+#include "model/tensors.hpp"
 #include "dflash2/model.hpp"
 #include "core/loading_progress.hpp"
 #include "cli/model_sampler.hpp"

@@ -18,7 +18,8 @@ add_library(civetweb STATIC "${CMAKE_CURRENT_SOURCE_DIR}/src/serve/civetweb_peer
 target_include_directories(civetweb PRIVATE "${ZERO_CIVETWEB_DIR}/src")
 target_include_directories(civetweb SYSTEM PUBLIC "${ZERO_CIVETWEB_DIR}/include")
 # A plain HTTP API server: no TLS, CGI, file serving or form uploads.
-target_compile_definitions(civetweb PRIVATE NO_SSL NO_CGI NO_FILES)
+# USE_IPV6: --host takes an IPv6 address too.
+target_compile_definitions(civetweb PRIVATE NO_SSL NO_CGI NO_FILES USE_IPV6)
 target_link_libraries(civetweb PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 if(WIN32)
   target_link_libraries(civetweb PUBLIC ws2_32)

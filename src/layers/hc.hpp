@@ -5,6 +5,7 @@
 #include "ze/batch.hpp"
 
 #include <string>
+#include <utility>
 
 namespace zero {
 struct Qwen4ZeHcShape { uint32_t width, streams, rank; float epsilon; };
@@ -22,7 +23,7 @@ class Qwen4ZeHc {
     bool q5k=false;
   };
   // norms: the per-stream RMS scales hc_down stores for the mix (at least `streams` floats). normed and
-  // gate are used by the head mixer only.
+  // gate are written only by the head mixer (up_scales) and the MTP block (q5k).
   struct State { const ZeBuffer &normed, &low, &gate, &mixed, &norms; };
   // mixed = the block input. `inject` is false for the head mixer, whose down
   // matrix has no scatter rows. The residual has four streams.

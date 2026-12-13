@@ -1,6 +1,7 @@
 #include "dflash2/width.hpp"
 #include "core/test_support.hpp"
 
+#include <limits>
 #include <vector>
 
 namespace zero {
@@ -13,6 +14,12 @@ void choose() {
   const uint32_t mixed=width.choose(std::vector<float>{0.95f,0.9f,0.3f,0.9f,0.9f});
   test_require(mixed>=1 && mixed<=2,"a doubtful draft stops the chain before it pays");
   test_require(width.choose(std::vector<float>{})==0,"no drafts");
+  // A confidence that is not a number counts as none at all, in choosing and in counting.
+  const std::vector<float> broken{std::numeric_limits<float>::quiet_NaN(),0.95f};
+  test_require(width.choose(broken)==0,"a draft without a confidence was verified");
+  width.observe(broken,2,2);
+  // Every verified draft stayed, however many the caller says.
+  width.observe(std::vector<float>{0.95f},1,UINT32_MAX);
 }
 
 // Counts move the estimate from the draft's own confidence toward what verification kept.
@@ -24,7 +31,6 @@ void calibrate() {
   test_require(width.choose(overconfident)==0,"drafts that never stay are not verified");
   Dflash2Width fresh;
   const std::vector<float> doubtful{0.3f,0.3f,0.3f};
-  for (int step=0;step<200;++step) width.observe(doubtful,3,3);
   for (int step=0;step<200;++step) fresh.observe(doubtful,3,3);
   test_require(fresh.choose(doubtful)==3,"drafts that always stay are verified despite a low confidence");
 }

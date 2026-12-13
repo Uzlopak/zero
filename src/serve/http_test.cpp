@@ -5,8 +5,13 @@
 
 #include <civetweb.h>
 
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <atomic>
 #include <chrono>
+#include <iostream>
 #include <thread>
 
 namespace {
@@ -25,6 +30,23 @@ std::pair<int, std::string> exchange(uint16_t port, const std::string& request) 
   for (int n; (n = mg_read(c, block, sizeof block)) > 0;) body.append(block, size_t(n));
   mg_close_connection(c);
   return {status, body};
+}
+
+// What the server answers a client that stops sending: `request` and then the end of the stream.
+std::string cut_short(uint16_t port, const std::string& request) {
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in to{};
+  to.sin_family = AF_INET;
+  to.sin_port = htons(port);
+  to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  test_require(fd >= 0 && ::connect(fd, reinterpret_cast<const sockaddr*>(&to), sizeof to) == 0, "connect");
+  test_require(::send(fd, request.data(), request.size(), 0) == ssize_t(request.size()), "write");
+  ::shutdown(fd, SHUT_WR);
+  std::string reply;
+  char block[512];
+  for (ssize_t n; (n = ::recv(fd, block, sizeof block, 0)) > 0;) reply.append(block, size_t(n));
+  ::close(fd);
+  return reply;
 }
 
 std::string post(const std::string& body) {
@@ -87,6 +109,13 @@ int main() {
   test_require(status == 200 && body.starts_with("data: {") && body.ends_with("data: [DONE]\n\n"), "stream framing");
   std::tie(status, body) = exchange(server->port(), post("{"));
   test_require(status == 400, "error status");
+  // Half a body is not a request, even when the half parses.
+  const std::string half = R"({"messages":[{"role":"user","content":"hi"}]})";
+  auto longer = post(half);
+  longer.replace(longer.find("Content-Length: "), 16 + std::to_string(half.size()).size(),
+                 "Content-Length: " + std::to_string(half.size() + 100));
+  test_require(cut_short(server->port(), longer).starts_with("HTTP/1.1 400"), "a truncated body was processed");
+  test_require(bool(HttpServer::start(api, "[::1]", 0)), "a bracketed IPv6 address was refused");
   test_require(!HttpServer::start(api, "127.0.0.1", server->port()), "a taken port is an error");
   test_require(abandoned(1 << 20) < 200, "during generation");
   test_require(abandoned(4) < 200, "during the prompt");

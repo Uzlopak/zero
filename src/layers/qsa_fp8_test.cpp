@@ -101,8 +101,9 @@ int main(int argc, char** argv) {
     close("scores of E4M3 window "+std::to_string(window),{scores.data<float>(),2},want,1e-5);
   }
 
-  // Keys.
+  // Keys. Two dimensions carry norm weights that take their values past E4M3's 448, where it saturates.
   auto q_norm=upload(*context,noise(W,.5f,1.5f)), k_norm=upload(*context,noise(W,.5f,1.5f));
+  for (auto* weights:{q_norm.data<float>(),k_norm.data<float>()}) weights[0]=weights[1]=3000.f;
   const auto q_weights=std::span<const float>(q_norm.data<float>(),W), k_weights=std::span<const float>(k_norm.data<float>(),W);
   auto q=zeros(*context,4*H*W*4), k=zeros(*context,4*W*4), keys=zeros(*context,positions*W*4),
        pooled=zeros(*context,most*W), step=zeros(*context,5*16), scores=zeros(*context,4*most*4);
@@ -115,9 +116,9 @@ int main(int argc, char** argv) {
         {q,pooled,scores,ZeArg(step,16),u(budget),u(most)}));
     test_ok(batch.prepare());
   }
-  std::vector<float> raw_keys, pooled_cpu;
+  std::vector<float> raw_keys;
   const uint32_t lengths[]{1,4,3,2,1,1,4,2,3};
-  uint32_t position=0, selected=0, compared=0, differing=0;
+  uint32_t position=0, selected=0, compared=0, differing=0, saturated=0;
   for (size_t run=0;position<positions;++run) {
     const uint32_t m=std::min(lengths[run%std::size(lengths)],positions-position);
     const auto query=noise(m*H*W,-1,1), key=noise(m*W,-1,1);
@@ -145,6 +146,7 @@ int main(int argc, char** argv) {
       test_ok(qwen4_qsa_query(want,q_weights,p,shape));
       for (uint32_t i=0;i<H*W;++i) {
         neighbours("query"+at,q.data<float>()[size_t(t)*H*W+i],want[i],differing);
+        saturated+=std::abs(q.data<float>()[size_t(t)*H*W+i])==448.f;
         ++compared;
       }
       // The scores of the stored query over the stored keys, as the CPU scores them.
@@ -154,9 +156,13 @@ int main(int argc, char** argv) {
       test_ok(qwen4_qsa_scores({q.data<float>()+size_t(t)*H*W,H*W},stored,shape,expected));
       close("scores"+at,{scores.data<float>()+size_t(t)*most,visible},expected,1e-5);
     }
+    // The first run sees no whole block: nothing is scored.
+    if (!run)
+      for (size_t i=0;i<4*most;++i) test_require(scores.data<float>()[i]==0,"a score was written without a block");
     position+=m;
   }
   test_require(selected>40,"most tokens select");
+  test_require(saturated>0,"no query value saturated");
   test_require(differing*200<=compared,"at most one value in 200 rounds differently from the CPU: "+
       std::to_string(differing)+" of "+std::to_string(compared));
   return 0;

@@ -23,6 +23,7 @@ class Qwen4Engram {
   [[nodiscard]] Status read(std::span<const uint32_t> rows, std::span<uint8_t> out) const;
   const GgufFile& file() const { return file_; }
  private:
+  Qwen4Engram()=default;
   GgufFile file_;
   uint64_t rows_=0, byte_offset_=0;
   uint32_t row_bytes_=0;

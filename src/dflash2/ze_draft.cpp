@@ -1,16 +1,21 @@
 #include "dflash2/ze_draft.hpp"
-#include "layers/dense.hpp"
 
 #include <algorithm>
-#include <cstring>
 
 namespace zero {
+Status Dflash2ZeDraft::check(const Dflash2Config& c, const Qwen4Config& t, uint32_t slots, uint32_t width) {
+  if (c.hidden!=t.hidden || c.vocab!=t.vocab || c.targets.size()!=slots || width!=c.hidden)
+    return failure("DFlash2: the drafter does not fit the target (hidden, vocabulary or taps)");
+  // dflash2_topk_ze and dflash2_select_ze fix both, and the mask's row is read from the target's table.
+  if (c.top_k!=16 || c.rank!=256 || c.mask_id>=c.vocab) return failure("DFlash2: unsupported selector or mask token");
+  return {};
+}
+
 Result<Dflash2ZeDraft> Dflash2ZeDraft::create(ZeContext& context, const std::string& kernels, const std::string& directory,
                                               Qwen4ZeWeights& target, const Qwen4Config& t, const Qwen4ZeTaps& taps) {
   ZERO_ASSIGN(model,Dflash2Model::open(directory));
   const auto& c=model.config();
-  if (c.hidden!=t.hidden || c.vocab!=t.vocab || c.targets.size()!=taps.slots() || taps.width()!=c.hidden)
-    return failure("DFlash2: the drafter does not fit the target (hidden, vocabulary or taps)");
+  ZERO_CHECK(check(c,t,taps.slots(),taps.width()));
   ZERO_ASSIGN(weights,model.weights());
   ZERO_ASSIGN(books,model.codebooks());
   ZERO_ASSIGN(drafter,Dflash2Ze::create(context,kernels,weights,2048));
@@ -37,6 +42,7 @@ Result<Dflash2ZeDraft> Dflash2ZeDraft::create(ZeContext& context, const std::str
   const auto upload=[&](std::span<const uint16_t> values)->Result<const ZeBuffer*> {
     ZERO_ASSIGN(buffer,ZeBuffer::create(context,values.size()*2,ZeMemory::device));
     ZERO_CHECK(context.copy(buffer.mapped(),values.data(),values.size()*2));
+    buffer.mark_weights();
     return d.drafter_.own(std::move(buffer));
   };
   ZERO_ASSIGN(predecessor,upload(books.predecessor));

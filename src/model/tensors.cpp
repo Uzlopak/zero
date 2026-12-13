@@ -1,5 +1,5 @@
 // The trunk's tensor names and shapes (GGUF order: row width first).
-#include "model/config.hpp"
+#include "model/tensors.hpp"
 
 #include <algorithm>
 #include <initializer_list>
@@ -8,6 +8,8 @@
 
 namespace zero {
 Status qwen4_check_tensors(const GgufFile& file, const Qwen4Config& c) {
+  if (c.recurrent.size()<c.layers || c.ple.layer>=c.layers)
+    return failure("Qwen4: the layer patterns do not cover the trunk",ErrorCode::validation);
   std::unordered_map<std::string_view,const GgufTensor*> tensors;
   for (const auto& tensor:file.tensors()) tensors.emplace(tensor.name,&tensor);
   const auto need=[&](const std::string& name, std::initializer_list<uint64_t> shape)->Status {

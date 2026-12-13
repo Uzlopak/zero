@@ -5,8 +5,14 @@
 #include "serve/reply.hpp"
 
 #include <atomic>
+#include <cstdint>
+#include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace zero::serve {
 // Everything the API needs from a loaded model.

@@ -11,6 +11,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unordered_set>
 #include <utility>
 
 namespace zero {
@@ -352,8 +353,11 @@ Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
       return failure("invalid GGUF general.alignment",ErrorCode::validation);
     f.alignment_ = value.integer;
   }
+  std::unordered_set<std::string> names;
   for (uint64_t i = 0; i < f.tensor_count_; ++i) {
     ZERO_ASSIGN(tensor,read_tensor(r));
+    if (!names.emplace(tensor.name).second)
+      return failure("duplicate GGUF tensor name: "+std::string(tensor.name),ErrorCode::validation);
     f.tensors_.push_back(std::move(tensor));
   }
   ZERO_ASSIGN(data_offset,align_up(r.at,f.alignment_));

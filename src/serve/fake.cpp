@@ -62,6 +62,7 @@ Result<ChatRequest> encode_chat(const std::string& json) {
     request.tokens.insert(request.tokens.end(), encoded.begin(), encoded.end());
     request.tokens.push_back(int32_t(end_token));
   }
+  if (request.tokens.empty()) return failure("invalid template request");
   request.tokens.back() = int32_t(answer_token);
   return request;
 }

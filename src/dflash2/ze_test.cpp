@@ -22,6 +22,15 @@ int main(int argc, char** argv) {
   const auto weights=test_value(model.weights());
   const auto& c=weights.config;
   auto context=test_value(ZeContext::create());
+  // Weights that disagree with their config would be read past their ends: refused before any upload.
+  {
+    Dflash2Weights broken=weights;
+    broken.layers.pop_back();
+    test_require(!Dflash2Ze::create(*context,argv[1],broken,2048),"a missing layer was accepted");
+    broken=weights;
+    broken.layers.back().down.pop_back();
+    test_require(!Dflash2Ze::create(*context,argv[1],broken,2048),"a short tensor was accepted");
+  }
   auto drafter=test_value(Dflash2Ze::create(*context,argv[1],weights,2048));
   auto reference=test_value(Dflash2Reference::create(weights));
   constexpr uint32_t context_rows=11;   // not a multiple of the 8-row tile
@@ -37,6 +46,14 @@ int main(int argc, char** argv) {
   std::vector<float> got;
   test_ok(drafter.read_hidden(got));
   qwen4_test_close("block hidden rows",got,want);
+  // A profile counts the weights each dispatch reads.
+  ZeProfile profile;
+  drafter.set_profile(&profile);
+  test_ok(drafter.forward(embeddings_b,context_rows));
+  drafter.set_profile(nullptr);
+  size_t weight_bytes=0;
+  for (const auto& [name,cost]:profile) weight_bytes+=cost.weight_bytes;
+  test_require(weight_bytes>0,"no dispatch reported weight bytes");
   // A second block from the next position reads the same ring (the batch follows the position).
   const auto taps2=rng.values(size_t(3)*c.targets.size()*c.hidden,1.f);
   test_ok(reference.ingest(taps2,3,context_rows));

@@ -5,6 +5,9 @@
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
 
+#include <string>
+#include <utility>
+
 namespace zero {
 class Qwen4ZeHead {
  public:

@@ -43,6 +43,10 @@ void json_strings() {
   test_require(json_quote("\xc3\xa9") == "\"\xc3\xa9\"", "json keeps UTF-8");
   test_require(json_quote("\xff" "a\xc3") == "\"\xef\xbf\xbd" "a\xef\xbf\xbd\"", "json replaces invalid bytes");
   test_require(utf8_complete("ab\xe2\x82") == 2 && utf8_complete("ab\xe2\x82\xac") == 5, "utf8 prefix");
+  // A prefix no later byte can complete is not held back: a surrogate, beyond U+10FFFF, overlong forms.
+  for (const std::string_view bad : {"a\xed\xa0", "a\xf4\x90", "a\xe0\x80", "a\xf0\x80\x80"})
+    test_require(utf8_complete(bad) == bad.size(), "a prefix that cannot be completed was held");
+  test_require(utf8_complete("a\xed\x9f") == 1 && utf8_complete("a\xf4\x8f") == 1 && utf8_complete("a\xed") == 1, "valid prefixes wait");
 }
 
 void requests() {
@@ -262,6 +266,12 @@ struct ScriptModel : ServeModel {
 
 // Prometheus text: counters, gauges and histograms with cumulative buckets.
 void metric_families() {
+  // Label values are quoted text: a name may hold quotes, backslashes and line ends.
+  Metrics named;
+  named.set_info({{"alias", "x\"y"}});
+  const auto quoted = named.render("a\\b\nc", 8, {});
+  test_require(has(quoted, R"(alias="x\"y")") && has(quoted, R"(model="a\\b\nc")") && has(quoted, R"(zero_max_context_tokens{model="a\\b\nc"} 8)"),
+      "label values are not escaped");
   Metrics metrics;
   metrics.queued();
   metrics.started();
@@ -338,6 +348,19 @@ void device_stats() {
   test_require(stats.own_memory == 128ull * 1024, "this process's memory counts each client once, on this card only");
   test_require(stats.engines.size() == 1 && stats.engines.at("ccs").busy == 50 && stats.engines.at("ccs").total == 200, "engine cycles");
   test_require(stats.memory_available == 24000000ull * 1024 && stats.memory_total == 32000000ull * 1024, "memory");
+  // The kernel moves a size to the next unit when it divides evenly; a bare number is bytes.
+  write(root / "proc" / "fdinfo" / "7", "drm-client-id:\t9\ndrm-pdev:\t0000:00:02.0\ndrm-resident-system:\t2 MiB\n"
+      "drm-resident-gtt:\t512\n");
+  test_require(read_device_stats(root / "drm", root / "meminfo", root / "proc").own_memory == 128ull * 1024 + 2 * 1048576 + 512,
+      "resident memory in other units");
+  // The lowest card number wins, not the first name: card2 before card10.
+  for (const int card : {2, 10}) {
+    const auto at = root / "cards" / ("card" + std::to_string(card)) / "device";
+    fs::create_directories(at / "tile0" / "gt0" / "freq0", ignored);
+    write(at / "vendor", "0x8086\n");
+    write(at / "tile0" / "gt0" / "freq0" / "act_freq", std::to_string(card) + "00\n");
+  }
+  test_require(read_device_stats(root / "cards", root / "meminfo", root / "proc").clock_mhz == 200, "the first card by number");
   const auto none = read_device_stats(root / "missing", root / "missing");
   test_require(!none.clock_mhz && !none.memory_total, "missing files give no values");
   Metrics metrics;
@@ -560,6 +583,7 @@ void interrupted_sessions() {
 }
 
 void api() {
+  test_require(!fake_engine().encode_chat(R"({"messages":[]})"), "the fake engine refuses a chat of no messages");
   ServeApi server(fake_engine(256), {});
   Recorder health;
   server.handle({"GET", "/health", "", "", "localhost", ""}, health);
@@ -651,6 +675,24 @@ void api() {
   call.content_type = "application/json; charset=utf-8";
   call.host = "attacker.example";
   test_require(status(call) == 403, "a rebound host name is refused");
+  for (const char* host : {"[::1]evil.example", "[::1].example:80"}) {
+    call.host = host;
+    test_require(status(call) == 403, std::string("accepted Host ") + host);
+  }
+  call.host = "[::1]:8080";
+  call.content_type = "application/jsonfoo";
+  test_require(status(call) == 415, "a content type that only starts like JSON is refused");
+  // A stop string that completes after a tool call cuts the call too; one that does not leaves it.
+  const auto around_call = [&](std::string_view after) {
+    Recorder r;
+    server.handle(post("/v1/chat/completions", "{\"messages\":[{\"role\":\"user\",\"content\":"
+        "\"x ST<tool_call>\\n<function=f>\\n</function>\\n</tool_call>" + std::string(after) + "\"}],\"stop\":\"STOP\"}"), r);
+    return r.body;
+  };
+  const auto cut = around_call("OP");
+  test_require(has(cut, R"("content":"x ")") && !has(cut, "tool_calls"), "a call past the stop string was kept");
+  const auto kept = around_call("AY");
+  test_require(has(kept, R"("content":"x STAY")") && has(kept, R"("name":"f")"), "a call was lost");
   Recorder overflow;
   server.handle(post("/v1/completions", "{\"prompt\":\"" + std::string(300, 'a') + "\"}"), overflow);
   test_require(overflow.status == 400 && has(overflow.body, "context_length_exceeded"), "context overflow");

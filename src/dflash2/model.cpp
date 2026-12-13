@@ -24,10 +24,17 @@ Result<Dflash2Model> Dflash2Model::open(const std::string& directory) {
   // Probing the shapes now makes a config that disagrees with the tensors fail at open.
   const uint64_t projected=uint64_t(2)*c.conv_kernel*(c.hidden/c.conv_group);
   const std::string layer="layers."+std::to_string(c.layers-1)+".";
-  ZERO_CHECK(model.check("norm.weight",{c.hidden}).transform([](const SafeTensor*) {}));
-  ZERO_CHECK(model.check("fc.weight",{c.hidden,uint64_t(c.targets.size())*c.hidden}).transform([](const SafeTensor*) {}));
-  ZERO_CHECK(model.check(layer+"attention_conv.kernel_projection.weight",{projected,c.hidden}).transform([](const SafeTensor*) {}));
-  ZERO_CHECK(model.check(layer+"mlp_conv.base_kernel",{2,c.conv_kernel,c.hidden}).transform([](const SafeTensor*) {}));
+  // One tensor for each size of the config, so that weights() cannot be the first to find one wrong.
+  const uint64_t heads=uint64_t(c.heads)*c.head_dim, keys=uint64_t(c.kv_heads)*c.head_dim;
+  const std::pair<std::string,std::vector<uint64_t>> probes[]{
+      {"norm.weight",{c.hidden}}, {"hidden_norm.weight",{c.hidden}},
+      {"fc.weight",{c.hidden,uint64_t(c.targets.size())*c.hidden}},
+      {"candidate_selector.hidden_projection.weight",{c.rank,c.hidden}},
+      {layer+"self_attn.q_norm.weight",{c.head_dim}}, {layer+"self_attn.q_proj.weight",{heads,c.hidden}},
+      {layer+"self_attn.k_proj.weight",{keys,c.hidden}}, {layer+"mlp.gate_proj.weight",{c.ff,c.hidden}},
+      {layer+"attention_conv.kernel_projection.weight",{projected,c.hidden}},
+      {layer+"mlp_conv.base_kernel",{2,c.conv_kernel,c.hidden}}};
+  for (const auto& [name,shape]:probes) ZERO_CHECK(model.check(name,shape).transform([](const SafeTensor*) {}));
   if (model.file_.find("layers."+std::to_string(c.layers)+".input_layernorm.weight")) return invalid("more layers than configured");
   return model;
 }
@@ -61,6 +68,9 @@ Result<Dflash2Codebooks> Dflash2Model::codebooks() const {
     if (tensor->dtype!="BF16" || !std::ranges::equal(tensor->shape,std::vector<uint64_t>{c.vocab,c.rank}) ||
         reinterpret_cast<uintptr_t>(tensor->bytes.data())%alignof(uint16_t)) return invalid(std::string("unexpected ")+name);
     *target=std::span(reinterpret_cast<const uint16_t*>(tensor->bytes.data()),size_t(c.vocab)*c.rank);
+    // BF16 with every exponent bit set is an infinity or a NaN.
+    if (std::ranges::any_of(*target,[](uint16_t bits) { return (bits&0x7f80)==0x7f80; }))
+      return invalid(std::string("non-finite values in ")+name);
   }
   return books;
 }

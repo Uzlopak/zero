@@ -30,6 +30,17 @@ std::optional<uint64_t> number(const std::optional<std::string>& text) {
   return *parsed;
 }
 
+// A size as fdinfo prints it: bytes, or a number with its unit.
+std::optional<uint64_t> size_bytes(const std::optional<std::string>& text) {
+  const auto value = number(text);
+  if (!value) return {};
+  uint64_t unit = 1;
+  if (text->ends_with("KiB")) unit = 1024;
+  else if (text->ends_with("MiB")) unit = 1024 * 1024;
+  else if (text->ends_with("GiB")) unit = 1024 * 1024 * 1024;
+  return *value * unit;
+}
+
 // The first Intel card with an xe frequency folder: its device directory, as <drm>/card<N>/device.
 std::optional<fs::path> intel_card(const fs::path& drm) {
   std::error_code error;
@@ -39,7 +50,8 @@ std::optional<fs::path> intel_card(const fs::path& drm) {
     if (name.size() > 4 && name.starts_with("card") && name.find_first_not_of("0123456789", 4) == std::string::npos)
       cards.push_back(entry->path());
   }
-  std::ranges::sort(cards);
+  // By card number: a shorter name is a smaller one.
+  std::ranges::sort(cards, {}, [](const fs::path& card) { return std::pair(card.native().size(), card.native()); });
   for (const auto& card : cards) {
     if (first_line(card / "device" / "vendor") != "0x8086") continue;
     if (fs::exists(card / "device" / "tile0" / "gt0" / "freq0" / "act_freq", error)) return card / "device";
@@ -85,7 +97,7 @@ void read_clients(const fs::path& proc, const std::string& pci, DeviceStats& sta
     if (!fields.contains("drm-client-id") || fields["drm-pdev"] != pci || !seen.insert(fields["drm-client-id"]).second) continue;
     any = true;
     for (const auto& key : {"drm-resident-system", "drm-resident-gtt"})
-      if (const auto kib = number(fields.contains(key) ? std::optional(fields[key]) : std::nullopt)) resident += *kib * 1024;
+      if (const auto size = size_bytes(fields.contains(key) ? std::optional(fields[key]) : std::nullopt)) resident += *size;
     for (const auto& [key, value] : fields) {
       if (!key.starts_with("drm-cycles-")) continue;
       const auto engine = key.substr(11);
@@ -106,7 +118,8 @@ DeviceStats read_device_stats(const fs::path& drm, const fs::path& meminfo, cons
   if (const auto card = intel_card(drm)) {
     const auto folder = *card / "tile0" / "gt0" / "freq0";
     read_throttle(folder / "throttle", stats);
-    read_clients(proc, pci_address(*card), stats);
+    // Without the address, a client that names none would count as this card's.
+    if (const auto pci = pci_address(*card); !pci.empty()) read_clients(proc, pci, stats);
     if (const auto clock = number(first_line(folder / "act_freq"))) stats.clock_mhz = double(*clock);
     if (const auto limit = number(first_line(folder / "max_freq"))) stats.max_clock_mhz = double(*limit);
   }

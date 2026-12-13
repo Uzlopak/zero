@@ -1,9 +1,26 @@
 #include "dflash2/ze.hpp"
 
+#include <algorithm>
 #include <bit>
-#include <cstring>
 
 namespace zero {
+namespace {
+// The kernels index the weights by the config's sizes, so a missing or short tensor would be read past its end.
+bool fits(const Dflash2Weights& w) {
+  const auto& c=w.config;
+  const size_t h=c.hidden, q=size_t(c.heads)*c.head_dim, kv=size_t(c.kv_heads)*c.head_dim,
+               projected=size_t(2)*c.conv_kernel*(h/c.conv_group), base=size_t(2)*c.conv_kernel*h;
+  if (!c.layers || w.layers.size()!=c.layers || w.fc.size()!=h*c.targets.size()*h || w.hidden_norm.size()!=h ||
+      w.norm.size()!=h) return false;
+  return std::ranges::all_of(w.layers,[&](const Dflash2Layer& l) {
+    return l.input_norm.size()==h && l.post_norm.size()==h && l.q_norm.size()==c.head_dim && l.k_norm.size()==c.head_dim &&
+        l.q.size()==q*h && l.k.size()==kv*h && l.v.size()==kv*h && l.o.size()==h*q && l.gate.size()==c.ff*h &&
+        l.up.size()==c.ff*h && l.down.size()==h*c.ff && l.attention_base.size()==base && l.mlp_base.size()==base &&
+        l.attention_projection.size()==projected*h && l.mlp_projection.size()==projected*h;
+  });
+}
+}
+
 Result<const ZeBuffer*> Dflash2Ze::keep(const std::vector<float>& values, bool bf16) {
   std::vector<uint16_t> narrow;
   const void* source=values.data();
@@ -16,6 +33,7 @@ Result<const ZeBuffer*> Dflash2Ze::keep(const std::vector<float>& values, bool b
   }
   ZERO_ASSIGN(buffer,ZeBuffer::create(context_,bytes,ZeMemory::device));
   ZERO_CHECK(context_.copy(buffer.mapped(),source,bytes));
+  buffer.mark_weights();
   buffers_.push_back(std::move(buffer));
   return &buffers_.back();
 }
@@ -33,6 +51,7 @@ Result<Dflash2Ze> Dflash2Ze::create(ZeContext& context, const std::string& direc
   if (c.hidden!=2048 || c.heads!=16 || c.kv_heads!=2 || c.head_dim!=128 || c.ff!=6144 || c.conv_group!=16 ||
       c.conv_kernel!=2 || c.targets.size()!=5 || c.block!=8 || ring_rows<c.window || c.window+c.block>2056)
     return failure("DFlash2 GPU: the kernels run the released geometry only",ErrorCode::unsupported);
+  if (!fits(w)) return failure("DFlash2 GPU: the weights do not have their config's sizes",ErrorCode::validation);
   Dflash2Ze z(context,c);
   z.ring_rows_=ring_rows;
   for (const char* name:{"ple_bf16_batch","hc_norm","dflash2_conv_ze","dflash2_heads_ze","dflash2_attn_ze","add","swiglu","tap_copy"}) {
@@ -73,7 +92,8 @@ Result<Dflash2Ze> Dflash2Ze::create(ZeContext& context, const std::string& direc
   };
   ZERO_CHECK(host(z.block_step_));
   ZERO_CHECK(host(z.ingest_step_));
-  ZERO_ASSIGN(batch,ZeBatch::create(context,160));
+  // record_block: 22 dispatches a layer and the final norm.
+  ZERO_ASSIGN(batch,ZeBatch::create(context,22*c.layers+1));
   z.block_.emplace(std::move(batch));
   ZERO_CHECK(z.record_block(*z.block_));
   ZERO_CHECK(z.block_->prepare());

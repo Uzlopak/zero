@@ -63,6 +63,16 @@ void Metrics::finished(std::string_view reason, const Generation& g, double wait
 }
 
 namespace {
+// A label value as the text format quotes it.
+std::string escaped(std::string_view value) {
+  std::string out;
+  for (const char c : value) {
+    if (c == '\\' || c == '"') out += '\\';
+    if (c == '\n') out += "\\n";
+    else out += c;
+  }
+  return out;
+}
 void family(std::string& out, std::string_view name, std::string_view type, std::string_view help) {
   out += std::format("# HELP {} {}\n# TYPE {} {}\n", name, help, name, type);
 }
@@ -90,7 +100,7 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
     auto labels = info_;
     labels["model"] = std::string(model);
     std::string text;
-    for (const auto& [key, value] : labels) text += std::format("{}{}=\"{}\"", text.empty() ? "" : ",", key, value);
+    for (const auto& [key, value] : labels) text += std::format("{}{}=\"{}\"", text.empty() ? "" : ",", key, escaped(value));
     family(out, "zero_build_info", "gauge", "What this server runs: build, model and speculation settings.");
     out += std::format("zero_build_info{{{}}} 1\n", text);
   }
@@ -150,7 +160,7 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
     family(out, "zero_gpu_cycles_total", "counter", "Cycles of the GPU engine's clock; busy over total, by rate(), is the load.");
     for (const auto& [engine, cycles] : device.engines) out += std::format("zero_gpu_cycles_total{{engine=\"{}\"}} {}\n", engine, cycles.total);
   }
-  gauge("zero_max_context_tokens", "Context length in tokens.", context, std::format("{{model=\"{}\"}}", model));
+  gauge("zero_max_context_tokens", "Context length in tokens.", context, std::format("{{model=\"{}\"}}", escaped(model)));
   return out;
 }
 }

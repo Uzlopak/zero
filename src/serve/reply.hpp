@@ -45,6 +45,8 @@ class StopFilter {
   std::string push(std::string_view text);
   std::string finish();
   bool stopped() const { return stopped_; }
+  // Text is kept back: it may yet turn out to be the start of a stop string.
+  bool holding() const { return !held_.empty(); }
  private:
   std::vector<std::string> stops_;
   std::string held_;

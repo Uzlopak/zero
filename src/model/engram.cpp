@@ -1,6 +1,5 @@
 #include "model/engram.hpp"
 
-#include <span>
 #include <utility>
 
 namespace zero {
@@ -10,7 +9,7 @@ Result<Qwen4Engram> Qwen4Engram::open(const std::string& path, const Qwen4Config
     if (tensor.name!="per_layer_token_embd.weight") continue;
     if (tensor.type!=GgufType::Q8_0)
       return failure("--ple: the engram table must be Q8_0",ErrorCode::unsupported);
-    if (tensor.shape.size()!=2 || tensor.shape[0]!=c.ple.width || tensor.shape[1]<c.ple.rows())
+    if (!c.ple.width || c.ple.width%32 || tensor.shape.size()!=2 || tensor.shape[0]!=c.ple.width || tensor.shape[1]<c.ple.rows())
       return failure("--ple: the engram table does not match the model",ErrorCode::validation);
     Qwen4Engram engram;
     engram.rows_=tensor.shape[1];

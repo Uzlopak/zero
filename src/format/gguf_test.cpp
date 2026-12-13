@@ -123,6 +123,11 @@ void check_invalid_files() {
   b = header(0, 2);
   for (unsigned i = 0; i < 2; ++i) { str(b, "duplicate"); u32(b, 4); u32(b, i); }
   rejected(b, "GGUF accepted duplicate metadata keys");
+  b = header(2);
+  for (unsigned i = 0; i < 2; ++i) { str(b, "twice"); u32(b, 1); u64(b, 1); u32(b, 0); u64(b, 0); }
+  while (b.size() % 32) b.push_back(0);
+  b.resize(b.size() + 4);
+  rejected(b, "GGUF accepted two tensors of one name");
   for (uint32_t alignment : {0u, 4u, 7u, 24u}) {
     b = header(0, 1); str(b, "general.alignment"); u32(b, 4); u32(b, alignment);
     rejected(b, "GGUF accepted invalid alignment");

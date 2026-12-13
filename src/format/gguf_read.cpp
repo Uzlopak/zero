@@ -24,6 +24,7 @@ Status GgufFile::read_into(uint64_t offset,std::span<uint8_t> destination) const
 
 Status GgufFile::prefetch(uint64_t offset,size_t bytes) const {
   if (fd_<0 || offset>size_ || bytes>size_-offset) return failure("GGUF prefetch outside file");
+  if (!bytes) return {};   // posix_fadvise reads a length of 0 as "to the end of the file"
   const int error=posix_fadvise(fd_,off_t(offset),off_t(bytes),POSIX_FADV_WILLNEED);
   if (error) return failure("GGUF prefetch failed: "+std::to_string(error),ErrorCode::io);
   return {};

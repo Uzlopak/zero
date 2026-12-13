@@ -95,6 +95,7 @@ Result<Options> parse(int argc, char** argv) {
   if (!options.trace_graph.empty() && !options.trace_startup) return failure("--trace-graph needs --trace startup");
   if (options.backend.prompt_cache_all && options.backend.prompt_cache.empty())
     return failure("--prompt-cache-all needs --prompt-cache FILE");
+  if (options.host == "[::1]") options.host = "::1";
   options.api.local_only = options.host == "127.0.0.1" || options.host == "::1" || options.host == "localhost";
   if (!options.api.local_only && options.api.api_key.empty())
     return failure("--api-key is required to listen beyond this computer");

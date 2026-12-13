@@ -16,14 +16,20 @@ void reject(Responder& out, int status, std::string_view message, std::string_vi
   out.send(status, "application/json", error_body(message, type, code));
 }
 bool loopback_host(std::string_view host) {
-  if (host.starts_with('[')) return host.starts_with("[::1]");
+  if (host.starts_with('[')) return host == "[::1]" || host.starts_with("[::1]:");
   const auto name = host.substr(0, host.find(':'));
   return name == "localhost" || name == "127.0.0.1";
 }
-bool same_secret(std::string_view a, std::string_view b) {
-  unsigned difference = a.size() != b.size();
-  for (size_t i = 0; i < a.size() && i < b.size(); ++i) difference |= unsigned(a[i] != b[i]);
+// The supplied value sets the running time, so it says nothing about the secret, which is not empty.
+bool same_secret(std::string_view supplied, std::string_view secret) {
+  unsigned difference = supplied.size() != secret.size();
+  for (size_t i = 0; i < supplied.size(); ++i) difference |= unsigned(supplied[i] != secret[i % secret.size()]);
   return !difference;
+}
+// application/json, with or without parameters.
+bool json_content(std::string_view type) {
+  constexpr std::string_view json = "application/json";
+  return type.starts_with(json) && (type.size() == json.size() || type[json.size()] == ';' || type[json.size()] == ' ');
 }
 std::string tool_call(const ToolCall& call, std::string_view id, std::optional<size_t> index) {
   std::string out = "{";
@@ -94,7 +100,7 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
         ",\"max_model_len\":" + context + "}]}");
     return;
   }
-  if (!call.content_type.starts_with("application/json"))
+  if (!json_content(call.content_type))
     return reject(out, 415, "Content-Type must be application/json");
   complete(call, out, chat);
 }
@@ -160,10 +166,15 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   StopFilter stops(request->stop);
   uint32_t reasoning_tokens = 0;
   ReplyDelta whole;
+  std::vector<ToolCall> waiting;   // calls that follow text a stop string may still cut
   const auto deliver = [&](ReplyDelta delta, bool last) {
     delta.content = stops.push(delta.content);
     if (last) delta.content += stops.finish();
-    if (stops.stopped()) delta.calls.clear();
+    // A call goes out only once the text before it cannot be part of a stop string any more.
+    for (auto& entry : delta.calls) waiting.push_back(std::move(entry));
+    delta.calls.clear();
+    if (stops.stopped()) waiting.clear();
+    else if (last || !stops.holding()) delta.calls.swap(waiting);
     if (request->stream) {
       if (!delta.reasoning.empty()) chunk("\"reasoning_content\":" + json_quote(delta.reasoning), {});
       if (!delta.content.empty())
@@ -194,7 +205,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     Generation none;
     const bool ok = bool(generation);
     const char* reason = !ok ? "error" : generation->interrupted ? "abort" : generation->finish == Finish::length ? "length" : "stop";
-    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), {uint32_t(whole.calls.size()), reasoning_tokens});
+    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), {uint32_t(whole.calls.size() + waiting.size()), reasoning_tokens});
     turn.counted = true;
   }
   if (gone) return;

@@ -48,7 +48,7 @@ namespace {
   p.layer=uint32_t(where[0]);
   ZERO_ASSIGN(ngram,integer(file,"ple.ngram_size",2)); p.ngram=ngram;
   ZERO_ASSIGN(per_gram,integer(file,"ple.heads_per_ngram")); p.heads_per_gram=per_gram;
-  ZERO_ASSIGN(taps,integer(file,"ple.conv_kernel")); p.conv_taps=taps;
+  ZERO_ASSIGN(taps,integer(file,"ple.conv_kernel",2)); p.conv_taps=taps;
   ZERO_ASSIGN(eos,integer(file,"ple.eos_token_id",0)); p.eos=eos;
   ZERO_ASSIGN(image,integer(file,"ple.image_token_id",0)); p.image=image;
   ZERO_ASSIGN(width,integer(file,"embedding_length_per_layer_input")); p.width=width;
@@ -68,7 +68,7 @@ namespace {
 
 uint64_t Qwen4Ple::rows() const {
   uint64_t end=0;
-  for (size_t h=0;h<offsets.size();++h) end=std::max(end,offsets[h]+sizes[h]);
+  for (size_t h=0;h<std::min(offsets.size(),sizes.size());++h) end=std::max(end,offsets[h]+sizes[h]);
   return end;
 }
 
@@ -77,7 +77,8 @@ Result<Qwen4Config> Qwen4Config::create(const GgufFile& file) {
   if (architecture==file.metadata().end() || architecture->second.text!="qwen4exp")
     return failure("Qwen4 GGUF: expected architecture qwen4exp",ErrorCode::unsupported);
   const auto shard=file.metadata().find("split.no");
-  if (shard!=file.metadata().end() && shard->second.integer!=0)
+  // Unsigned types are read into `integer`, signed ones into `signed_integer`.
+  if (shard!=file.metadata().end() && (shard->second.integer!=0 || shard->second.signed_integer!=0))
     return failure("Qwen4 GGUF: pass the first shard");
   Qwen4Config c{};
   struct Field { uint32_t Qwen4Config::*member; const char* key; };

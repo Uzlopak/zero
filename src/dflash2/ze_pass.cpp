@@ -71,7 +71,8 @@ Status Dflash2Ze::record_block(ZeBatch& batch) {
 Result<ZeBatch*> Dflash2Ze::ingest_batch(uint32_t rows) {
   if (const auto found=ingests_.find(rows);found!=ingests_.end()) return &found->second;
   const auto& c=config_;
-  ZERO_ASSIGN(batch,ZeBatch::create(context_,48));
+  // The projection and norm of the taps, then five dispatches a layer.
+  ZERO_ASSIGN(batch,ZeBatch::create(context_,5*c.layers+2));
   Ops o{batch,kernels_,rows};
   const auto w=[&](const char* name)->const ZeBuffer& { return *work_.at(name); };
   const uint32_t h=c.hidden, wide=h*uint32_t(c.targets.size()), kv=c.kv_heads*c.head_dim;

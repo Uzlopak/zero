@@ -1,6 +1,9 @@
 #include "dflash2/model.hpp"
 #include "core/file_read.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <simdjson.h>
 
@@ -42,7 +45,10 @@ struct Fields {
 
 Status dflash2_read_config(const std::string& path, Dflash2Config& c) {
   std::ifstream stream(path,std::ios::binary);
-  if (!stream) return {};
+  // No file keeps the defaults; one that is there has to be readable.
+  std::error_code error;
+  if (!std::filesystem::exists(path,error) && !error) return {};
+  if (!stream) return failure("DFlash 2 config: cannot read "+path,ErrorCode::io);
   ZERO_ASSIGN(text,read_text(stream,path));
   const simdjson::padded_string padded(text);
   simdjson::dom::parser parser;
@@ -63,16 +69,21 @@ Status dflash2_read_config(const std::string& path, Dflash2Config& c) {
   ZERO_CHECK(top.real("rms_norm_eps",epsilon));
   c.rope_theta=theta;
   c.epsilon=float(epsilon);
+  if (!std::isfinite(c.epsilon) || c.epsilon<=0) return invalid("invalid rms_norm_eps");
   bool causal=c.causal;
   if (simdjson::dom::element f; !root["is_causal"].get(f) && f.get_bool().get(causal)) return invalid("invalid is_causal");
   c.causal=causal;
   for (const auto key:{"use_gemma_norm","attention_bias","attention_sink_bias","tie_word_embeddings","has_embed_tokens"})
     ZERO_CHECK(top.neutral(key,true));
-  if (simdjson::dom::array types; !root["layer_types"].get(types))
+  // An absent or null list keeps the default; anything else has to be the list it names.
+  if (simdjson::dom::element list; !root["layer_types"].get(list) && !list.is_null()) {
+    simdjson::dom::array types;
+    if (list.get_array().get(types) || types.size()!=c.layers) return invalid("invalid layer_types");
     for (const auto type:types) {
       std::string_view name;
       if (type.get_string().get(name) || name!="sliding_attention") return invalid("only sliding-window layers run");
     }
+  }
   simdjson::dom::object flash;
   if (root["dflash_config"].get(flash)) return invalid("no dflash_config");
   const Fields inner{flash};
@@ -90,11 +101,14 @@ Status dflash2_read_config(const std::string& path, Dflash2Config& c) {
     return invalid("only GQA attention runs");
   if (simdjson::dom::element projector; !flash["projector_type"].get(projector) && !projector.is_null())
     return invalid("unsupported projector_type");
-  if (simdjson::dom::array ids; !flash["target_layer_ids"].get(ids)) {
+  if (simdjson::dom::element list; !flash["target_layer_ids"].get(list) && !list.is_null()) {
+    simdjson::dom::array ids;
+    if (list.get_array().get(ids) || !ids.size()) return invalid("invalid target_layer_ids");
     c.targets.clear();
     for (const auto id:ids) {
       uint64_t value=0;
-      if (id.get_uint64().get(value) || value>UINT32_MAX) return invalid("invalid target_layer_ids");
+      if (id.get_uint64().get(value) || value>UINT32_MAX || std::ranges::count(c.targets,uint32_t(value)))
+        return invalid("invalid target_layer_ids");
       c.targets.push_back(uint32_t(value));
     }
   }

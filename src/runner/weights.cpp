@@ -22,7 +22,7 @@ Result<std::span<const uint8_t>> Qwen4ZeWeights::source(const std::string& name,
   if (found==tensors_.end()) return failure("Qwen4: missing tensor "+name);
   const auto& t=*found->second;
   ZERO_ASSIGN(row,qwen4_row_bytes(type,width));
-  if (t.type!=type || t.byte_size!=rows*row || t.byte_offset>file_.mapped_size() ||
+  if (t.type!=type || (row && rows>SIZE_MAX/row) || t.byte_size!=rows*row || t.byte_offset>file_.mapped_size() ||
       t.byte_size>file_.mapped_size()-t.byte_offset)
     return failure("Qwen4: unsupported format or size of "+name,ErrorCode::unsupported);
   return std::span<const uint8_t>(file_.data()+t.byte_offset,t.byte_size);
@@ -96,7 +96,11 @@ Result<const ZeBuffer*> Qwen4ZeWeights::packed(const std::string& name, GgufType
 }
 
 Result<Qwen4ZeQ8> Qwen4ZeWeights::q8(const std::string& name, size_t rows, size_t width) {
-  if (const auto it=named_.find(name);it!=named_.end()) return Qwen4ZeQ8{it->second,named_.at(name+"#scales")};
+  if (const auto it=named_.find(name);it!=named_.end()) {
+    const auto scales=named_.find(name+"#scales");
+    if (scales==named_.end()) return failure("Qwen4: "+name+" was loaded in another format");
+    return Qwen4ZeQ8{it->second,scales->second};
+  }
   ZERO_ASSIGN(raw,source(name,GgufType::Q8_0,rows,width));
   std::optional<StartupScope> repacking;
   repacking.emplace("Repack weights");
@@ -122,14 +126,18 @@ Result<const ZeBuffer*> Qwen4ZeWeights::widened(const std::string& name, size_t 
   repacking.emplace("Repack weights");
   ZERO_CHECK(qwen4_decode_row(GgufType::F16,raw,values));
   repacking.reset();
-  LoadingProgress::advance(raw.size());
   ZERO_ASSIGN(buffer,upload({reinterpret_cast<const uint8_t*>(values.data()),values.size()*4}));
+  ZERO_CHECK(file_.discard_source_pages(raw));
+  LoadingProgress::advance(raw.size());
   named_[name]=buffer;
   return buffer;
 }
 
 Result<const ZeBuffer*> Qwen4ZeWeights::state(const std::string& name, size_t bytes) {
-  if (const auto it=named_.find(name);it!=named_.end()) return it->second;
+  if (const auto it=named_.find(name);it!=named_.end()) {
+    if (it->second->size()!=bytes) return failure("Qwen4: state "+name+" was made at another size");
+    return it->second;
+  }
   ZERO_ASSIGN(buffer,zeros(bytes));
   named_[name]=buffer;
   states_.emplace_back(name,buffer);
