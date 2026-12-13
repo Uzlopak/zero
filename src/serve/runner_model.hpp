@@ -15,13 +15,14 @@ class RunnerModel : public ServeModel {
     const bool greedy = params.temperature < greedy_temperature;
     return runner_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed);
   }
-  Status feed(std::span<const uint32_t> tokens) override {
-    ZERO_CHECK(runner_->prefill(tokens));
+  Status feed(std::span<const uint32_t> tokens, size_t following) override {
+    if constexpr (requires { runner_->prefill(tokens, following); }) ZERO_CHECK(runner_->prefill(tokens, following));
+    else ZERO_CHECK(runner_->prefill(tokens));
     position_ += uint32_t(tokens.size());
     return {};
   }
   Result<int32_t> select(std::span<const uint32_t> tokens) override {
-    ZERO_CHECK(feed(tokens));
+    ZERO_CHECK(feed(tokens, 0));
     return runner_->selected();
   }
   // The recurrent state cannot step back: only keeping everything or nothing works.
@@ -30,6 +31,11 @@ class RunnerModel : public ServeModel {
     else if (position != position_) return failure("this model cannot rewind");
     position_ = position;
     return {};
+  }
+  // A runner that reads wider prompt pieces than the default names its widest.
+  size_t prefill_chunk() const override {
+    if constexpr (requires { Runner::prefill_piece; }) return Runner::prefill_piece;
+    else return ServeModel::prefill_chunk();
   }
   uint32_t draft_width() const override { return draft_; }
   Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input) override {

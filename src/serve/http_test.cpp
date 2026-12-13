@@ -64,7 +64,7 @@ struct SlowModel : ServeModel {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   Status configure(const SamplingParams& p) override { return inner->configure(p); }
-  Status feed(std::span<const uint32_t> t) override { work(); return inner->feed(t); }
+  Status feed(std::span<const uint32_t> t, size_t following) override { work(); return inner->feed(t, following); }
   Result<int32_t> select(std::span<const uint32_t> t) override { work(); return inner->select(t); }
   Status rewind(uint32_t position) override { return inner->rewind(position); }
   size_t prefill_chunk() const override { return chunk; }

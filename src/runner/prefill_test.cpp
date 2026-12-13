@@ -28,5 +28,12 @@ int main() {
     config.*field=value;
     test_require(!accepted(40,4096,8),"an unsupported shape was accepted");
   }
+  // The tokens run one at a time are the whole prompt's last `tail`, however the prompt is split into calls.
+  const auto exact=Qwen4ZePrefill::exact_tokens;
+  test_require(exact(32,1024,0)==32,"the end of a prompt is exact");
+  test_require(exact(32,1024,1)==31,"tokens that follow count toward the tail");
+  test_require(exact(32,1024,32)==0 && exact(32,1024,5000)==0,"a piece before the tail has no exact tokens");
+  test_require(exact(32,17,1)==17 && exact(32,20,0)==20,"a piece inside the tail is all exact");
+  test_require(exact(0,1024,0)==0,"no tail, no exact tokens");
   return 0;
 }

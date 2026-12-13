@@ -96,7 +96,7 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
   prompt's last message begins (with 256 tokens or more before it), so an edited last message does
   not process the history again. A change before both processes the whole prompt. `--draft` takes
   no copies.
-- A client that disconnects ends its reply, streaming or not: while queued, between 256-token
+- A client that disconnects ends its reply, streaming or not: while queued, between 1024-token
   pieces of a long prompt, or before the next token.
   A client that only shuts down its sending side counts as disconnected.
 - Listening beyond this computer requires `--api-key`. There are no CORS headers, `POST` requires

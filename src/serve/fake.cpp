@@ -11,12 +11,12 @@ constexpr uint32_t end_token = 256, answer_token = 257;
 class EchoModel : public ServeModel {
  public:
   Status configure(const SamplingParams&) override { return {}; }
-  Status feed(std::span<const uint32_t> tokens) override {
+  Status feed(std::span<const uint32_t> tokens, size_t) override {
     state_.insert(state_.end(), tokens.begin(), tokens.end());
     return {};
   }
   Result<int32_t> select(std::span<const uint32_t> tokens) override {
-    ZERO_CHECK(feed(tokens));
+    ZERO_CHECK(feed(tokens, 0));
     return int32_t(next());
   }
   Status rewind(uint32_t position) override {

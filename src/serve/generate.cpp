@@ -86,7 +86,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       if (rest.size() >= snapshot_prompt) {
         // A long prompt keeps its state before the last token, so a repeat or a branch need not read it again.
         if (part.size() > 1) {
-          ZERO_CHECK(model_.feed(part.first(part.size() - 1)));
+          ZERO_CHECK(model_.feed(part.first(part.size() - 1), 1));
           consumed_.insert(consumed_.end(), part.begin(), part.end() - 1);
           last = part.last(1);
         }
@@ -98,7 +98,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       first_token_ = std::chrono::steady_clock::now();
       consumed_.insert(consumed_.end(), last.begin(), last.end());
     } else {
-      ZERO_CHECK(model_.feed(part));
+      ZERO_CHECK(model_.feed(part, left.size()));
       consumed_.insert(consumed_.end(), part.begin(), part.end());
       if (checkpoint && at + part.size() == mark) {
         ZERO_CHECK(model_.snapshot(Snapshot::message));

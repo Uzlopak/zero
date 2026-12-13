@@ -62,7 +62,9 @@ class Qwen4Ze {
   std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
   size_t position() const { return tokens_.size(); }
   void reset();
-  [[nodiscard]] Status prefill(std::span<const uint32_t> tokens);
+  // `following`: more tokens of the same prompt that later calls bring (options.dflash2_exact_tail counts from its end).
+  [[nodiscard]] Status prefill(std::span<const uint32_t> tokens, size_t following=0);
+  static constexpr size_t prefill_piece=Qwen4ZePrefill::widths.front();  // tokens a call best brings
   [[nodiscard]] Status forward(uint32_t token) { return prefill({&token,1}); }
   [[nodiscard]] Result<int32_t> selected() const;
   [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);

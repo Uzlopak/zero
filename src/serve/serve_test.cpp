@@ -217,7 +217,9 @@ struct ScriptModel : ServeModel {
     next = 0;
     return {};
   }
-  Status feed(std::span<const uint32_t> tokens) override {
+  std::vector<size_t> ends;  // per feed, where it said the prompt ends
+  Status feed(std::span<const uint32_t> tokens, size_t following) override {
+    ends.push_back(state.size() + tokens.size() + following);
     if (fail) return failure("device lost", ErrorCode::level_zero);
     state.insert(state.end(), tokens.begin(), tokens.end());
     fed += uint32_t(tokens.size());
@@ -556,6 +558,8 @@ void message_checkpoints() {
   const auto first = test_value(session.run(prompt, params, collect));
   test_require(first.snapshot_taken && model.checkpoints == 1 && model.snapshots == 1, "both snapshots are taken");
   test_require(model.snaps[size_t(Snapshot::message)].size() == 300, "the checkpoint sits where the last message begins");
+  test_require(model.ends.size() > 2 && std::ranges::all_of(model.ends, [&](size_t end) { return end == prompt.size(); }),
+      "every piece says how much of the prompt follows it");
 
   auto edited = history;
   message(edited, 40, 4);

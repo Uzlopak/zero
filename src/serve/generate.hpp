@@ -32,8 +32,8 @@ class ServeModel {
   virtual ~ServeModel() = default;
   // Sampling for the selections that follow; temperature 0 is greedy.
   [[nodiscard]] virtual Status configure(const SamplingParams&) = 0;
-  // Consumes prompt tokens that need no selection.
-  [[nodiscard]] virtual Status feed(std::span<const uint32_t>) = 0;
+  // Consumes prompt tokens that need no selection; `following` more of the same prompt come after them.
+  [[nodiscard]] virtual Status feed(std::span<const uint32_t>, size_t following) = 0;
   // Consumes the tokens and returns the one selected after the last.
   [[nodiscard]] virtual Result<int32_t> select(std::span<const uint32_t>) = 0;
   // Keeps the first `position` tokens; 0 starts over. May refuse other values.

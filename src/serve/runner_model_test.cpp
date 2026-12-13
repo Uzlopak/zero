@@ -44,7 +44,7 @@ void rewind_keeps_everything_or_nothing() {
   auto* runner = stub.get();
   RunnerModel<StubRunner> model(nullptr, std::move(stub), 0);
   const uint32_t tokens[] = {1, 2, 3, 4};
-  test_ok(model.feed(tokens));
+  test_ok(model.feed(tokens, 0));
   test_ok(model.rewind(4));  // unchanged: allowed
   test_require(runner->resets == 0, "runner->resets == 0");
   test_require(!model.rewind(2), "!model.rewind(2)");  // the recurrent state cannot step back
@@ -66,6 +66,28 @@ struct DraftingRunner : StubRunner {
   std::array<uint32_t, 7> drafted_at() const { return {5, 3, 1, 0, 0, 0, 0}; }
   std::array<uint32_t, 7> accepted_at() const { return {4, 2, 0, 0, 0, 0, 0}; }
 };
+
+// A runner that takes wide prompt pieces and is told how much of the prompt follows each.
+struct WideRunner : StubRunner {
+  static constexpr size_t prefill_piece = 1024;
+  size_t following = 0;
+  using StubRunner::prefill;
+  Status prefill(std::span<const uint32_t> tokens, size_t after) { following = after; return prefill(tokens); }
+};
+
+void prompt_pieces() {
+  auto stub = std::make_unique<WideRunner>();
+  auto* runner = stub.get();
+  RunnerModel<WideRunner> model(nullptr, std::move(stub), 0);
+  test_require(model.prefill_chunk() == 1024, "the runner's widest piece");
+  const uint32_t tokens[] = {1, 2, 3};
+  test_ok(model.feed(tokens, 40));
+  test_require(runner->following == 40 && runner->fed == 3, "what follows reaches the runner");
+  test_require(bool(model.select(tokens)), "a selection");
+  test_require(runner->following == 0, "nothing follows a selection");
+  RunnerModel<StubRunner> plain(nullptr, std::make_unique<StubRunner>(), 0);
+  test_require(plain.prefill_chunk() == 256, "a runner that names no piece");
+}
 
 void speculation_counts() {
   RunnerModel<DraftingRunner> model(nullptr, std::make_unique<DraftingRunner>(), 3);
@@ -105,6 +127,7 @@ void drafting_counts_the_consumed_tokens() {
 int main() {
   sampling_and_feeding();
   rewind_keeps_everything_or_nothing();
+  prompt_pieces();
   speculation_counts();
   prompt_cache_passes_through();
   drafting_counts_the_consumed_tokens();

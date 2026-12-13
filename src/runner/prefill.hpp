@@ -25,6 +25,11 @@ class Qwen4ZePrefill {
   // Chunk sizes, widest first. A prompt takes the widest that still leaves a token over.
   static constexpr std::array<uint32_t,8> widths{1024,512,256,128,64,32,16,8};
   const uint32_t width;  // tokens per chunk, a multiple of 8
+  // With the DFlash 2 drafter the prompt's last `tail` tokens run one at a time, so their taps are exact: how many
+  // of a call's `count` tokens those are, when `following` more of the prompt come after the call.
+  static constexpr size_t exact_tokens(size_t tail, size_t count, size_t following) {
+    return following<tail?std::min(tail-following,count):0;
+  }
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr);  // wider: lends its activation buffers; nvfp4: the

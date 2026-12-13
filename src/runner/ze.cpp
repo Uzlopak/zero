@@ -11,7 +11,6 @@
 #include <charconv>
 #include <cstring>
 #include <fstream>
-#include <utility>
 
 namespace zero {
 namespace {
@@ -235,7 +234,7 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
   return adopt(graph);
 }
 
-Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
+Status Qwen4Ze::prefill(std::span<const uint32_t> tokens, size_t following) {
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
   // Validate the whole request first so a rejected call leaves the sequence intact.
   if (tokens.empty() || tokens.size()>positions_-tokens_.size() ||
@@ -243,14 +242,13 @@ Status Qwen4Ze::prefill(std::span<const uint32_t> tokens) {
     return failure("Qwen4: tokens or positions out of range");
   const auto failed=[&](Status status) { failed_=!status; return status; };
   // DFlash 2 reads the taps of the positions before it: the prompt's last tokens run one at a time, the rest in chunks.
-  const uint32_t tail=dflash_ && options_.batched?options_.dflash2_exact_tail:0;
-  if (tail && tokens.size()>tail) {
-    const uint32_t kept=std::exchange(options_.dflash2_exact_tail,0u);
-    const Status head=prefill(tokens.first(tokens.size()-tail));
-    options_.dflash2_exact_tail=kept;
-    if (!head) return head;
+  const size_t exact=dflash_ && options_.batched?
+      Qwen4ZePrefill::exact_tokens(options_.dflash2_exact_tail,tokens.size(),following):0;
+  if (exact) {
+    const size_t head=tokens.size()-exact;
+    if (head) ZERO_CHECK(prefill(tokens.first(head),following+exact));
     selected_=false;
-    for (size_t j=tokens.size()-tail;j<tokens.size();++j)
+    for (size_t j=head;j<tokens.size();++j)
       if (const Status status=step(tokens[j],j+1==tokens.size());!status) return failed(status);
     return {};
   }
