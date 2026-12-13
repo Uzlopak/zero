@@ -1,0 +1,70 @@
+// Tiled activation loads against the existing native Q5_K kernel bit for bit and an independent CPU decode.
+#include "runner/kernel.hpp"
+#include "runner/test_support.hpp"
+#include "ze/batch.hpp"
+
+#include <algorithm>
+#include <cstring>
+
+using namespace zero;
+int main(int argc, char** argv) {
+  test_require(argc==2,"usage: qwen4_ze_dense_q5k_batch_test KERNEL_DIR");
+  auto context=test_value(ZeContext::create());
+  const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
+  const auto pack=load("f16_pack"), tiled_pack=load("f16_pack_tiled");
+  const auto original=load("dense_q5k_f16"), candidate=load("dense_q5k_f16_tiled");
+  test_require(candidate.kernel.info().spill_bytes==0,"tiled Q5_K must not spill registers");
+  test_require(candidate.kernel.info().subgroup_size==8,"tiled Q5_K uses SIMD8");
+  const auto u=[](uint32_t v) { return ZeArg::u32(v); };
+  std::mt19937 rng(71);
+  constexpr uint32_t n=256;
+  constexpr size_t offset=128;
+  for (const uint32_t m:{8u,70u}) for (const uint32_t k:{256u,2048u}) {
+    const uint32_t padded_m=(m+7)/8*8;
+    const auto weights=qwen4_test_blocks(rng,size_t(n)*k/256,176,{0,2},0.002f);
+    const auto x=qwen4_test_noise(rng,size_t(m)*k,1.f);
+    // Nonzero views exercise base offsets; 70 tokens exercises both partial workgroups and partial tiles.
+    std::vector<uint8_t> padded(offset+weights.size(),0);
+    std::memcpy(padded.data()+offset,weights.data(),weights.size());
+    const auto wb=qwen4_test_upload(*context,padded), xb=qwen4_test_upload(*context,x);
+    const auto buffer=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,offset+bytes)); };
+    auto high=buffer(size_t(m)*k*2), low=buffer(size_t(m)*k*2);
+    auto tiled_high=buffer(size_t(padded_m)*k*2), tiled_low=buffer(size_t(padded_m)*k*2);
+    auto expected=buffer(size_t(m+1)*n*4), got=buffer(size_t(m+1)*n*4);
+    std::vector<float> sentinel(expected.size()/4,99.f);
+    std::memcpy(expected.mapped(),sentinel.data(),expected.size());
+    std::memcpy(got.mapped(),sentinel.data(),got.size());
+    auto batch=test_value(ZeBatch::create(*context,4));
+    test_ok(batch.add("f16_pack",pack.kernel,{m*k/256,1,1},{128,1,1},
+        {xb,xb,ZeArg(high,offset),ZeArg(low,offset),u(2)}));
+    test_ok(batch.add("f16_pack_tiled",tiled_pack.kernel,{padded_m*k/256,1,1},{128,1,1},
+        {xb,ZeArg(tiled_high,offset),ZeArg(tiled_low,offset),u(m),u(k)}));
+    test_ok(batch.add("baseline Q5_K",original.kernel,{(m+63)/64,n/128,1},{128,1,1},
+        {ZeArg(high,offset),ZeArg(low,offset),ZeArg(wb,offset),ZeArg(expected,offset),u(m),u(k),u(n)}));
+    test_ok(batch.add("tiled Q5_K",candidate.kernel,{(m+63)/64,n/128,1},{128,1,1},
+        {ZeArg(tiled_high,offset),ZeArg(tiled_low,offset),ZeArg(wb,offset),ZeArg(got,offset),u(m),u(k),u(n)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    test_require(std::memcmp(got.mapped(),expected.mapped(),got.size())==0,"tiled Q5_K changed output bits");
+    for (uint32_t t=0;t<padded_m;++t) for (uint32_t p=0;p<k/2;++p) {
+      const size_t from=offset/4+size_t(std::min(t,m-1))*(k/2)+p;
+      const size_t to=offset/4+size_t(t/8)*(k*4)+(p/16)*128+(p%16/8)*64+(t%8)*8+p%8;
+      test_require(tiled_high.data<uint32_t>()[to]==high.data<uint32_t>()[from],"tiled FP16 value bits differ");
+      test_require(tiled_low.data<uint32_t>()[to]==low.data<uint32_t>()[from],"tiled FP16 error bits differ");
+    }
+    std::vector<float> row(k), want(size_t(m)*n);
+    const size_t row_bytes=test_value(qwen4_row_bytes(GgufType::Q5_K,k));
+    for (uint32_t r=0;r<n;++r) {
+      test_ok(qwen4_decode_row(GgufType::Q5_K,std::span(weights).subspan(r*row_bytes,row_bytes),row));
+      for (uint32_t t=0;t<m;++t) {
+        double sum=0;
+        for (uint32_t c=0;c<k;++c) sum+=double(x[size_t(t)*k+c])*row[c];
+        want[size_t(t)*n+r]=float(sum);
+      }
+    }
+    qwen4_test_close("tiled Q5_K CPU reference",{got.data<float>()+offset/4,want.size()},want);
+    for (size_t i=0;i<offset/4;++i) test_require(got.data<float>()[i]==99.f,"Q5_K wrote before the output view");
+    for (uint32_t i=0;i<n;++i)
+      test_require(got.data<float>()[offset/4+size_t(m)*n+i]==99.f,"Q5_K wrote a token past the batch");
+  }
+}

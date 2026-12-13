@@ -22,12 +22,6 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
                       uint32_t k, uint32_t flags) {
     return add("q8_pack",{(rows*(k/32)+127)/128,1,1},128,{in,up,out,step,u(rows),u(k),u(flags)});
   };
-  // FP16 activations for the matrix engine: x (flags 1: SiLU(x) * gating), `pairs` pairs of values;
-  // flags 2: also their FP16 rounding errors into `low`.
-  const auto halves=[&](const ZeArg& in, const ZeArg& gating, const ZeBuffer& out, const ZeBuffer& low, uint32_t pairs,
-                        uint32_t flags) {
-    return add("f16_pack",{pairs/128,1,1},128,{in,gating,out,low,u(flags)});
-  };
   // y = W x over the chunk, x already packed in the tiled int8 order.
   const auto xmx=[&](const ZeBuffer& x8, const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
                      uint32_t n, bool wait=true)->Status {
@@ -127,14 +121,16 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     const size_t gate_rows=size_t(channels)*(hidden/256)*block_bytes;
     // The recurrent state amplifies FP16 rounding of these activations, so each goes to the matrix
     // engine as FP16 value plus FP16 rounding error, both in one pass over the weights.
-    ZERO_CHECK(halves(buffer("mixed"),buffer("mixed"),buffer("x16"),buffer("x16lo"),m*hidden/2,2));
+    // Eight-token tiles let each copy subgroup read both halves in two block reads.
+    ZERO_CHECK(add("f16_pack_tiled",{m*hidden/256,1,1},128,
+        {buffer("mixed"),buffer("x16"),buffer("x16lo"),u(m),u(hidden)}));
     const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n, bool wait=true)->Status {
       // Work-groups of 64 tokens x 128 rows, at most 512 tokens a dispatch: each row group reads all of a
       // dispatch's activations again, so they must stay cached (FP16 values and errors, 4 MB).
       for (uint32_t at=0;at<m;at+=512) {
         const uint32_t slice=std::min(m-at,512u);
         const size_t x_at=size_t(at)*hidden*2;
-        ZERO_CHECK(add("dense_q5k_f16",{(slice+63)/64,n/128,1},128,
+        ZERO_CHECK(add("dense_q5k_f16_tiled",{(slice+63)/64,n/128,1},128,
             {ZeArg(buffer("x16"),x_at),ZeArg(buffer("x16lo"),x_at),matrix,ZeArg(y,size_t(at)*n*4),u(slice),u(hidden),u(n)},
             wait || at+slice<m));
       }

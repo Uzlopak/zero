@@ -30,9 +30,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   ZERO_CHECK(check(config,layers,positions,width,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   p->taps_=taps;
-  for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16","dense_q8_f16","hc_up_mix_batch","hc_combine","hc_combine_norm","dense_q5k_f16",
+  for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16","dense_q8_f16","hc_up_mix_batch","hc_combine","hc_combine_norm","dense_q5k_f16_tiled",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge","moe_router_batch",
-       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_f16","moe_q4k_f16","f16_pack","moe_sum","ple_decode","ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv",
+       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_f16","moe_q4k_f16","f16_pack_tiled","moe_sum","ple_decode","ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,qwen4_kv_kernel(name,nvfp4).c_str()));
     p->kernels_.emplace(name,std::move(kernel));
