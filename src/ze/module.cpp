@@ -1,5 +1,6 @@
 #include "ze/module.hpp"
 #include "core/file_read.hpp"
+#include "ze/zebin_info.hpp"
 #include <fstream>
 
 namespace zero {
@@ -30,6 +31,7 @@ Result<ZeModule> ZeModule::load(ZeContext& ctx, const std::string& path) {
     return std::unexpected(std::move(error.error()));
   }
   if (log) zeModuleBuildLogDestroy(log);
+  module.binary_=std::move(binary);
   return module;
 }
 
@@ -49,7 +51,9 @@ Result<ZeKernel> ZeModule::kernel(std::string_view name) const {
   ze_kernel_properties_t properties{ZE_STRUCTURE_TYPE_KERNEL_PROPERTIES};
   ZERO_CHECK(ze_check(zeKernelGetProperties(kernel.handle_,&properties),"zeKernelGetProperties"));
   kernel.info_={text,properties.numKernelArgs,properties.spillMemSize,uint32_t(properties.privateMemSize),
-                properties.requiredSubgroupSize};
+                properties.requiredSubgroupSize,
+                properties.requiredSubgroupSize ? properties.requiredSubgroupSize : properties.maxSubgroupSize,
+                properties.localMemSize,zebin_grf_count(binary_,text)};
   return kernel;
 }
 }

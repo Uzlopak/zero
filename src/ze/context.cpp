@@ -1,4 +1,5 @@
 #include "ze/context.hpp"
+#include <cstdlib>
 #include <algorithm>
 #include <cstdio>
 
@@ -51,11 +52,14 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create() {
   self->timer_resolution_ns_=double(properties.timerResolution);
   if (!properties.timerResolution) return failure("device reports no timer resolution",ErrorCode::unsupported);
   self->timestamp_bits_=properties.kernelTimestampValidBits;
+  self->threads_.cores=properties.numSlices*properties.numSubslicesPerSlice;
+  self->threads_.threads_per_core=properties.numEUsPerSubslice*properties.numThreadsPerEU;
 
   ze_device_compute_properties_t compute{ZE_STRUCTURE_TYPE_DEVICE_COMPUTE_PROPERTIES};
   ZERO_CHECK(ze_check(zeDeviceGetComputeProperties(self->device_,&compute),"zeDeviceGetComputeProperties"));
   self->max_workgroup_size_=compute.maxTotalGroupSize;
   self->slm_bytes_=compute.maxSharedLocalMemory;
+  self->threads_.slm_bytes=compute.maxSharedLocalMemory;
   const uint32_t sizes=std::min<uint32_t>(compute.numSubGroupSizes,ZE_SUBGROUPSIZE_COUNT);
   self->subgroup_sizes_.assign(compute.subGroupSizes,compute.subGroupSizes+sizes);
 
@@ -74,6 +78,12 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create() {
   queue.ordinal=self->compute_ordinal_;
   queue.mode=ZE_COMMAND_QUEUE_MODE_SYNCHRONOUS;
   ZERO_CHECK(ze_check(zeCommandListCreateImmediate(self->context_,self->device_,&queue,&self->immediate_),"zeCommandListCreateImmediate"));
+  if (const char* asked=std::getenv("ZET_ENABLE_METRICS"); asked && std::string_view(asked)=="1") {
+    auto metrics=ZeMetrics::create(self->context_,self->device_);
+    self->metrics_note_=metrics ? "counters: ComputeBasic, around the dispatches that run alone"
+        : "no counters: "+metrics.error().message;
+    if (metrics) self->metrics_=std::move(*metrics);
+  }
   return self;
 }
 
@@ -89,6 +99,7 @@ Status ZeContext::copy(void* destination, const void* source, size_t bytes) {
 }
 
 ZeContext::~ZeContext() {
+  metrics_.reset();  // deactivates its group on the context
   if (immediate_) zeCommandListDestroy(immediate_);
   if (context_) zeContextDestroy(context_);
 }

@@ -35,5 +35,27 @@ profiling separately from timing.
 `zero --trace LIST` takes `startup`, `prefill` and `decode`, comma-separated, and prints to stderr: the load phases with
 their times, page faults and bytes, and each turn's GPU time per kernel. `zero serve` takes `startup` only.
 `--trace-graph DIR` also writes `DIR/PHASE.mmd`, a Mermaid flowchart per traced phase (the last turn's); open it with
-`scripts/mermaid_viewer.html`. Its edges show execution order and barriers, not data flow. Tracing adds profiling
-overhead, so measure performance with `zero bench`.
+`scripts/mermaid_viewer.html`. Its edges show execution order and barriers, not data flow.
+`scripts/trace_graph.sh ZERO_ARGS...` runs `zero` with these options and the counters below set up.
+`scripts/trace_graph_startup.sh`, `_prefill.sh` and `_decode.sh` trace that one phase.
+Each kernel's node gives its grid (workgroups)
+and block (workgroup size), shared local memory, registers per thread, logical subgroup size and theoretical occupancy:
+the share of the device's hardware threads its groups can hold at once, the lower of the thread and shared-memory
+limits; nothing is measured. A core's shared memory is taken as the driver's 64 KB per-group limit, so a figure it
+limits may read low. A grid a kernel writes reads N/A. All batches share one compute queue.
+
+Nodes also give the idle gap before the kernel started (in the profiled run, within its batch) and `weight_bw`, the
+weight bytes read over the run time as a share of the 69.5 GB/s the Arc 140T streams; activations and KV are not
+counted, and a figure above 110% is dropped. `[MEM-BOUND]` marks a `weight_bw` of 70% or more, else
+`[LATENCY/LAUNCH-BOUND]` a gap no shorter than the run. Where they apply, nodes also give the spill size, the hardware
+threads launched and the shortest and longest time.
+
+`ZET_ENABLE_METRICS=1` adds hardware counters (`ComputeBasic`) to the dispatches that already run alone; a query counts
+the whole GPU, so those running side by side get none, and nothing is reordered to count them. Such nodes show
+`compute` (XveActive), `stall`, `achieved_occ` (of the threads the kernel's register mode allows: 8 an EU at 128
+registers, 4 at 256), FPU, XMX and send activity, IPC, clock and memory traffic `bw`, which then decides `[MEM-BOUND]`;
+`[COMPUTE-BOUND]` marks `compute` or `xmx` of 70% or more. The traffic counters read a quarter on Arc 140T and are
+scaled by 4. The stock Metrics Library cannot make queries for this GPU with the `xe` driver (the graph then says so);
+put one that can, such as the patched copy `unitrace` uses, first in `LD_LIBRARY_PATH`. Do not combine with `unitrace`.
+Cache hit rates and stall reasons are not in the group. Tracing and counters add overhead (gaps grow), so measure
+performance with `zero bench`.

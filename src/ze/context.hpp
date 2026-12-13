@@ -1,5 +1,7 @@
 #pragma once
+#include "core/dispatch_trace.hpp"
 #include "core/status.hpp"
+#include "ze/metrics.hpp"
 #include <level_zero/ze_api.h>
 #include <cstdint>
 #include <memory>
@@ -33,6 +35,10 @@ class ZeContext {
   std::span<const uint32_t> subgroup_sizes() const noexcept { return subgroup_sizes_; }
   uint32_t max_workgroup_size() const noexcept { return max_workgroup_size_; }
   uint32_t shared_local_memory_bytes() const noexcept { return slm_bytes_; }
+  DeviceThreads threads() const noexcept { return threads_; }
+  // Hardware counters, when ZET_ENABLE_METRICS=1 asked for them and they work; else null, and the note says why.
+  const ZeMetrics* metrics() const noexcept { return metrics_.get(); }
+  const std::string& metrics_note() const noexcept { return metrics_note_; }
   double timer_resolution_ns() const noexcept { return timer_resolution_ns_; }
   // Device-resident memory cannot be mapped: fills and copies go through a synchronous command list.
   [[nodiscard]] Status fill_zero(void* destination, size_t bytes);
@@ -47,6 +53,9 @@ class ZeContext {
   ze_context_handle_t context_{};
   uint32_t compute_ordinal_{}, device_id_{}, simd_width_{}, max_workgroup_size_{}, slm_bytes_{}, timestamp_bits_{};
   double timer_resolution_ns_{};
+  DeviceThreads threads_;
+  std::unique_ptr<ZeMetrics> metrics_;
+  std::string metrics_note_;
   std::string name_;
   std::vector<uint32_t> subgroup_sizes_;
 };

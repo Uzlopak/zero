@@ -4,6 +4,7 @@
 #include "ze/buffer.hpp"
 #include "ze/context.hpp"
 #include "ze/module.hpp"
+#include "core/dispatch_trace.hpp"
 #include "core/test_support.hpp"
 #include <cmath>
 #include <cstring>
@@ -61,6 +62,13 @@ int main(int argc, char** argv) {
     test_require(floats(c)[i]==float(i)+10.f,"c=a+b is wrong");
     test_require(floats(d)[i]==float(i)+20.f,"d=c+b is wrong: the barrier between dispatches did not order them");
     test_require(floats(e)[i]==-1.f,"a closed gate must skip the gated dispatch");
+  }
+  {
+    // A traced submission carries each dispatch's launch configuration.
+    DispatchTrace trace;
+    test_ok(batch.run(true));
+    const auto graph=trace.mermaid("test",1,0.0);
+    test_require(graph.find("grid=(8,1,1) block=(8,1,1) threads=8<br/>smem=0B | regs=128 | sg=8 | occ=")!=std::string::npos,graph);
   }
   const auto times=test_value(batch.timings());
   test_require(times.dispatch_ms.size()==3,"one timing per dispatch");

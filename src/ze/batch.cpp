@@ -1,5 +1,4 @@
 #include "ze/batch.hpp"
-#include "core/dispatch_trace.hpp"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -22,6 +21,8 @@ struct ZeBatch::State {
   ze_command_list_handle_t list{}, timed{};
   ze_command_queue_handle_t queue{};
   std::vector<ze_event_handle_t> events;
+  ZeQueries queries;
+  std::vector<zet_metric_query_handle_t> counted;  // per dispatch; null: not counted
   ~State() {
     for (auto event : events) zeEventDestroy(event);
     if (hold) zeEventDestroy(hold);
@@ -141,6 +142,15 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     }
     flush_gate_=false;
   }
+  // A counter query counts the whole GPU, so only a dispatch that already runs alone gets one; nothing is
+  // reordered or held back for it. A query that cannot be made leaves the dispatch without counters.
+  const ZeMetrics* metrics=state.ctx->metrics();
+  const bool alone=wait && (waits_.empty() || waits_.back());
+  zet_metric_query_handle_t query{};
+  if (metrics && alone)
+    if (auto made_query=state.queries.make(*metrics)) query=*made_query;
+  if (query)
+    ZERO_CHECK(ze_check(zetCommandListAppendMetricQueryBegin(state.timed,query),"zetCommandListAppendMetricQueryBegin"));
   if (gate_) {
     const size_t offset=size_t(gate_->used++)*ZeGate::kStrideBytes;
     std::memcpy(static_cast<char*>(gate_->grids.mapped())+offset,grid.data(),sizeof(ze_group_count_t));
@@ -158,7 +168,17 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   if (wait)
     for (const auto list:{state.list,state.timed})
       ZERO_CHECK(ze_check(zeCommandListAppendBarrier(list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
+  if (query)
+    ZERO_CHECK(ze_check(zetCommandListAppendMetricQueryEnd(state.timed,query,nullptr,0,nullptr),
+                        "zetCommandListAppendMetricQueryEnd"));
+  state.counted.push_back(query);
   broken_=false;
+  DispatchLaunch shape{grid,group,kernel.info().local_bytes,kernel.info().registers,kernel.info().subgroup_size};
+  shape.indirect=gate_ && gate_->on_gpu;
+  shape.spill_bytes=kernel.info().spill_bytes;
+  shape.beside=metrics && !alone;
+  shape.occupancy=occupancy_percent(shape,state.ctx->threads());
+  shapes_.push_back(shape);
   names_.push_back(std::move(name));
   sections_.push_back(section_);
   waits_.push_back(wait);
@@ -212,6 +232,7 @@ Status ZeBatch::start(bool profile) {
   State& state=*state_;
   if (profile)
     for (auto event : state.events) ZERO_CHECK(ze_check(zeEventHostReset(event),"zeEventHostReset"));
+  if (profile) ZERO_CHECK(state.queries.reset());
   if (state.hold) ZERO_CHECK(ze_check(zeEventHostReset(state.hold),"zeEventHostReset"));
   ze_command_list_handle_t list=profile?state.timed:state.list;
   ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(state.queue,1,&list,nullptr),
@@ -240,8 +261,17 @@ Status ZeBatch::finish() {
   if (DispatchTrace* trace=DispatchTrace::current(); trace && profiled_) {
     ZERO_ASSIGN(times,timings());
     std::vector<DispatchInfo> dispatches;
-    for (size_t i=0;i<names_.size();++i) dispatches.push_back({names_[i],sections_[i],waits_[i]});
-    trace->add(state_.get(),dispatches,times.dispatch_ms,times.dispatch_weight_bytes);
+    for (size_t i=0;i<names_.size();++i) dispatches.push_back({names_[i],sections_[i],waits_[i],shapes_[i]});
+    std::vector<DispatchCounters> counters(names_.size());
+    if (const ZeMetrics* metrics=state_->ctx->metrics())
+      for (size_t i=0;i<names_.size();++i) {
+        const bool skipped=launch_[i] && !launch_[i][0];
+        if (!state_->counted[i] || skipped || !(times.dispatch_ms[i]>0)) continue;
+        // Counters that cannot be read are left out; the run itself succeeded.
+        if (auto read=metrics->read(state_->counted[i])) counters[i]=*read;
+      }
+    trace->add(state_.get(),dispatches,times.dispatch_ms,times.dispatch_weight_bytes,times.dispatch_start_ms,counters);
+    trace->note(state_->ctx->metrics_note());
   }
   return {};
 }

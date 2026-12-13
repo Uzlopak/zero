@@ -1,4 +1,5 @@
 #pragma once
+#include "core/dispatch_trace.hpp"
 #include "ze/buffer.hpp"
 #include "ze/module.hpp"
 #include <array>
@@ -117,6 +118,7 @@ class ZeBatch {
   std::vector<std::string> sections_;
   std::vector<bool> waits_;
   std::vector<uint64_t> weight_bytes_;
+  std::vector<DispatchLaunch> shapes_;  // for --trace-graph
   std::vector<const uint32_t*> launch_;  // a host gate's launch arguments for the dispatch, else null
   ZeGate* gate_ = nullptr;
   bool flush_gate_ = false;

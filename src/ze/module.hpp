@@ -11,6 +11,9 @@ struct ZeKernelInfo {
   uint32_t spill_bytes{};             // scratch the kernel spills registers to
   uint32_t private_bytes{};
   uint32_t required_subgroup_size{};  // 0 when the kernel does not pin one
+  uint32_t subgroup_size{};           // the logical one it runs with
+  uint32_t local_bytes{};             // shared local memory a workgroup
+  uint32_t registers{};               // GRFs a thread; 0 when the binary does not say
 };
 
 // One kernel of a module. The module must outlive it.
@@ -54,7 +57,8 @@ class ZeModule {
 
  private:
   ZeModule() = default;
-  void swap(ZeModule& other) noexcept { std::swap(handle_,other.handle_); }
+  void swap(ZeModule& other) noexcept { std::swap(handle_,other.handle_); binary_.swap(other.binary_); }
   ze_module_handle_t handle_{};
+  std::string binary_;  // for what only the binary says of a kernel
 };
 }

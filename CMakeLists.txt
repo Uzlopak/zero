@@ -73,7 +73,7 @@ add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE
   src/format/gguf_pages.cpp src/core/loading_progress.cpp src/core/terminal.cpp src/core/file_read.cpp src/format/gguf_read.cpp
-  src/core/startup_trace.cpp src/core/dispatch_trace.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja.cpp src/text/jinja_time.cpp
+  src/core/startup_trace.cpp src/core/dispatch_trace.cpp src/core/dispatch_label.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja.cpp src/text/jinja_time.cpp
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
   src/format/safetensors.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/options.cpp src/cli/model_sampler.cpp
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
@@ -125,7 +125,7 @@ set(ZERO_ZE_DEVICE arl-h CACHE STRING "ocloc device name of the Level Zero targe
 # Level Zero descriptors are initialised by sType.
 set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/module.cpp src/ze/batch.cpp
   APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
-add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/module.cpp src/ze/batch.cpp)
+add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/metrics.cpp src/ze/batch.cpp)
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER} zero_core)  # zero_core: the startup trace
 add_dependencies(zero_ze no_exceptions_policy)
 function(zero_ze_kernel name)
@@ -160,6 +160,14 @@ add_executable(ze_module_test src/ze/module_test.cpp)
 target_link_libraries(ze_module_test PRIVATE zero_ze)
 add_dependencies(ze_module_test ze_kernel_add)
 add_test(NAME ze_module COMMAND ze_module_test ${CMAKE_CURRENT_BINARY_DIR}/ze/add.bin)
+add_executable(ze_zebin_info_test src/ze/zebin_info_test.cpp)
+target_link_libraries(ze_zebin_info_test PRIVATE zero_ze)
+add_test(NAME ze_zebin_info COMMAND ze_zebin_info_test)
+add_executable(ze_metrics_test src/ze/metrics_test.cpp)
+target_link_libraries(ze_metrics_test PRIVATE zero_ze)
+add_dependencies(ze_metrics_test ze_kernel_add)
+add_test(NAME ze_metrics COMMAND ze_metrics_test ${CMAKE_CURRENT_BINARY_DIR}/ze/add.bin)
+set_tests_properties(ze_metrics PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 add_executable(ze_arena_test src/ze/arena_test.cpp)
 target_link_libraries(ze_arena_test PRIVATE zero_ze)
 add_test(NAME ze_arena COMMAND ze_arena_test)
