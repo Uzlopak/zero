@@ -97,6 +97,8 @@ class Qwen4Ze {
   // returns to the longest whose tokens are a proper prefix of `input` and more than `beyond`, and gives their
   // number (0: none, the sequence untouched).
   [[nodiscard]] Status checkpoint(bool end=false);
+  // Host memory checkpoints leave free for everything else: the oldest go, or none is kept, rather than take it.
+  void set_checkpoint_reserve(uint64_t bytes) { reserve_=bytes; }
   [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond=0);
   size_t checkpoint_count() const { return checkpoints_.entries().size(); }
   size_t checkpoint_bytes() const { return checkpoints_.bytes(); }
@@ -244,6 +246,7 @@ class Qwen4Ze {
   std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
   std::vector<uint32_t> tokens_;
   CheckpointStore checkpoints_;
+  uint64_t reserve_=uint64_t(1)<<30;
   std::vector<std::shared_ptr<Segment>> live_;  // the state's rows from position 0, as checkpoints share them
   std::vector<float> logits_;
   std::vector<float> draft_logits_;

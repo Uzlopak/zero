@@ -7,7 +7,6 @@
 
 namespace zero {
 namespace {
-constexpr uint64_t memory_reserve=uint64_t(1)<<30;  // left free for everything else
 constexpr uint64_t layout_version=2;                // of the saved checkpoints
 
 // Host allocations, which the GPU copies to and from directly and far faster than the heap. Allocating one costs
@@ -92,7 +91,7 @@ Status Qwen4Ze::rewind(size_t position) {
     while (status && live_[i].use_count()>1) {
       const auto free=available_memory();
       if (!free) status=std::unexpected(free.error());
-      else if (*free>=segment.pending+memory_reserve) break;
+      else if (*free>=segment.pending+reserve_) break;
       else if (!checkpoints_.evict()) status=failure("Qwen4: not enough memory",ErrorCode::internal);
     }
     if (status && live_[i].use_count()>1) status=fetch_rows(segment);
@@ -115,7 +114,7 @@ Result<std::shared_ptr<const Checkpoint>> Qwen4Ze::capture(bool end) {
   // The oldest make room when memory is short.
   for (;;) {
     ZERO_ASSIGN(free,available_memory());
-    if (free>=need+memory_reserve) break;
+    if (free>=need+reserve_) break;
     if (!checkpoints_.evict()) return failure("Qwen4: not enough memory for a checkpoint",ErrorCode::unsupported);
   }
   const auto made=std::make_shared<Checkpoint>();

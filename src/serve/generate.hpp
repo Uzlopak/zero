@@ -22,12 +22,11 @@ struct Speculation {
 using MessageStarts = std::function<std::vector<size_t>(std::span<const uint32_t>)>;
 // For a template that opens every message, and the reply, with `marker`: the markers' positions.
 [[nodiscard]] std::vector<size_t> message_starts(std::span<const uint32_t> prompt, uint32_t marker);
-// Where reading a prompt of `size` tokens is split and the state kept, ascending: message starts 1024 or more apart,
-// at most 8192 between two, and where the last message begins (the last start but one, the last being the reply's).
-// Each is rounded down to a multiple of 8, so no piece needs single tokens, and none is below 256. Apart from the
-// last message's, a prompt keeps the places of a shorter one it starts with: a read resumed at one is split, and so
-// computed, as a cold read of the same prompt is.
-[[nodiscard]] std::vector<size_t> checkpoint_positions(std::span<const size_t> starts, size_t size);
+// Where reading a prompt is split so that the state is kept: where its last message begins (the last start but one, the
+// last being the reply's), rounded down to a multiple of 8, so no piece needs single tokens; 0 for none, also below
+// 256 tokens. Nowhere else: a short piece costs as much as reading hundreds of tokens. A read resumed there is split,
+// and so computed, as a cold read of the same prompt is.
+[[nodiscard]] size_t message_place(std::span<const size_t> starts);
 
 // What a model keeps of its checkpoints.
 struct CheckpointUse {

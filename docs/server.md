@@ -94,8 +94,9 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 - A conversation that extends the previous one only processes the new tokens. The recurrent state cannot step
   back, so after a change to earlier tokens the server resumes from a checkpoint of it in host memory. Checkpoints
   are taken where a chat prompt's last message begins (so editing it, or an earlier turn's, does not read the
-  history again), at message starts 1024 or more tokens apart, at least every 8192 tokens, and before the last
-  token of a prompt that read 256 tokens or more. None sit below 256 tokens. Those of one conversation share its
+  history again), after about every 8192 tokens read, and before the last token of a prompt that read 256 tokens or more. None sit
+  below 256 tokens. Only the last message's splits the prompt: a split slows the read, so earlier messages get none
+  of their own. Those of one conversation share its
   KV rows; another conversation in between does not lose them. `-cram, --cache-ram N` limits their memory in MiB
   (default 2048; 0: none) and `-ctxcp, --ctx-checkpoints N` their number (default 32); the least recently used
   go first, also when the machine runs short of memory.

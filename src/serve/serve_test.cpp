@@ -545,17 +545,29 @@ void snapshot_sessions() {
 void checkpoint_places() {
   static constexpr uint32_t mark = 1000;
   test_require(message_starts(std::vector<uint32_t>{mark, 1, mark, 2, mark}, mark) == std::vector<size_t>({0, 2, 4}), "message starts");
-  const auto at = [](std::vector<size_t> starts, size_t size) { return checkpoint_positions(starts, size); };
-  test_require(at({}, 100).empty() && at({0}, 2000).empty(), "one message has none");
-  test_require(at({0, 301, 350}, 360) == std::vector<size_t>({296}), "where the last message begins, rounded down");
-  test_require(at({0, 100, 130}, 200).empty(), "too little before it");
-  test_require(at({0, 600, 1100, 1500, 2300, 2400}, 2410) == std::vector<size_t>({1096, 2296}),
-      "starts 1024 apart, and the last message's");
-  test_require(at({}, 20000) == std::vector<size_t>({8192, 16384}), "a long stretch is split every 8192");
-  test_require(at({0, 9000, 9100}, 9200) == std::vector<size_t>({8192, 9000}), "also before a message");
-  // A longer prompt keeps the places of a shorter one it starts with, apart from the last message's.
-  const auto shorter = at({0, 1100, 1500, 1600}, 1700), longer = at({0, 1100, 1500, 1600, 2600, 2700}, 2800);
-  test_require(shorter == std::vector<size_t>({1096, 1496}) && longer == std::vector<size_t>({1096, 2600}), "a shared prefix");
+  const auto at = [](std::vector<size_t> starts) { return message_place(starts); };
+  test_require(at({}) == 0 && at({0}) == 0, "one message has none");
+  test_require(at({0, 301, 350}) == 296, "where the last message begins, rounded down");
+  test_require(at({0, 100, 130}) == 0, "too little before it");
+  test_require(at({0, 600, 1100, 1500, 2300, 2400}) == 2296, "earlier messages get none: a split costs as much as hundreds of tokens");
+}
+
+// A long read keeps its state on the way without being split for it: after the piece that passes 8192 tokens.
+void long_reads() {
+  for (const auto& [chunk, first] : {std::pair<uint32_t, size_t>{1024, 8192}, {1000, 9000}}) {
+    ScriptModel model;
+    model.chunk = chunk;
+    model.script = {0};
+    Session session(model, 32768, [](int32_t t) { return t == 0; });
+    SamplingParams params;
+    params.temperature = 0;
+    test_value(session.run(std::vector<uint32_t>(20000, 1), params, [](int32_t) -> Result<bool> { return true; }));
+    test_require(model.checkpoints == 2 && model.snapshots == 1 && model.copies.size() == 3 && model.copies[0].size() == first &&
+        model.copies[1].size() == 2 * first && model.copies[2].size() == 19999, "kept every 8192 or so, and at the end");
+    size_t before = 0, short_pieces = 0;  // pieces holds where each one ends
+    for (const size_t at : model.pieces) short_pieces += at - std::exchange(before, at) != chunk;
+    test_require(short_pieces == 2, "only the last two pieces are short");
+  }
 }
 
 // A checkpoint where the last message begins: editing that message need not read what came before it again.
@@ -841,6 +853,7 @@ int main() {
   draft_counts();
   snapshot_sessions();
   checkpoint_places();
+  long_reads();
   message_checkpoints();
   cached_sessions();
   interrupted_sessions();

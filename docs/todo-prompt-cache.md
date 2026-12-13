@@ -14,8 +14,8 @@ Comparisons with other engines are from their source and changelogs, not from ru
 
 ## Gaps
 
-- [x] **More checkpoints, in host RAM**: at the last message's start, at message starts 1024 or more tokens apart, at
-      least every 8192, and before the last prompt token. Those of one conversation share its KV rows.
+- [x] **More checkpoints, in host RAM**: at the last message's start, about every 8192 tokens, and before the last prompt
+      token. Not at earlier message starts: each split cost a cold read 0.1-0.5 s (8 to 280 tokens in a piece). Those of one conversation share its KV rows.
       `--cache-ram` (2048 MiB) and `--ctx-checkpoints` (32) limit them; the least recently used go first.
 - [x] **`--draft` (MTP) checkpoints**: they hold the block's position and the last residual.
 - [x] **`--prompt-cache` with `--draft`**.
@@ -40,17 +40,19 @@ Comparisons with other engines are from their source and changelogs, not from ru
 
 `zero bench` (pp2048, tg128, `-r 5`, three alternating runs each): 491 t/s and 23.2 t/s on both.
 
-`zero serve`, `timings.prompt_ms`, medians of five alternating rounds:
+`zero serve`, `timings.prompt_ms` of cold reads, medians of four alternating rounds:
 
-| Prompt | Cold, e07271c | Cold, new | Follow-up turn, e07271c | Follow-up turn, new |
-| ---: | ---: | ---: | ---: | ---: |
-| 2,144 | 5,117 ms | 5,130 ms (+0.3%) | 598 ms | 234 ms |
-| 4,147 | 9,423 ms | 9,395 ms (-0.3%) | 571 ms | 504 ms |
-| 10,927 | 25,872 ms | 26,290 ms (+1.6%) | 603 ms | 507 ms |
+| Prompt | e07271c | new |
+| ---: | ---: | ---: |
+| 2,158 | 5,151 ms | 5,132 ms (-0.4%) |
+| 4,147 | 9,479 ms | 9,444 ms (-0.4%) |
+| 10,941 | 26,249 ms | 25,968 ms (-1.1%) |
 
-Checkpoints on against `--cache-ram 0`, both the new build, four alternating rounds: 5,134 / 5,094, 9,421 / 9,376 and
-26,159 / 26,232 ms. So they cost about 45 ms on the short prompts and nothing measurable on the long one; the long
-prompt's gap to e07271c is not the copies (the prompt is now also split at message boundaries: not measured apart).
+Follow-up turns (measured before the last change to the splits): 234-507 ms against 571-603 ms.
+
+A split is what costs: the pieces after the last message's split are offset, and a place every 8192 tokens then cut
+one in two (1,000 ms for a 360-token piece). That checkpoint is now taken after whichever piece passes 8192, and
+earlier message starts get none. Checkpoints against `--cache-ram 0` cost about 45 ms on the short prompts.
 
 - Checkpoints are host allocations (`ZeMemory::host`) with one GPU copy each way; a freed recurrent-state block is
   reused. A checkpoint takes about 10 ms, a restore 4-7 ms. Copying into the heap through a pinned buffer took 15-18 ms,

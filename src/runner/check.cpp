@@ -378,6 +378,29 @@ struct Continued {
   ZERO_CHECK(restored(whole,head));
   ZERO_ASSIGN(unsettled,continued(gpu,tail,speculating));
   ZERO_CHECK(same(unsettled,split,"kept through a reset"));
+  // Out of memory: no checkpoint is taken, rows still in the state are given up with those that share them, and the
+  // sequence goes on as before.
+  gpu.reset();
+  ZERO_CHECK(gpu.prefill(prefix.first(mid)));
+  ZERO_CHECK(gpu.checkpoint());
+  gpu.set_checkpoint_reserve(uint64_t(1)<<60);
+  ZERO_CHECK(gpu.prefill(prefix.subspan(mid)));
+  ZERO_CHECK(gpu.checkpoint());
+  if (gpu.checkpoint_count()) return failure("without memory a checkpoint was kept");
+  ZERO_ASSIGN(starved,continued(gpu,tail,speculating));
+  ZERO_CHECK(same(starved,split,"without memory"));
+  gpu.reset();
+  ZERO_ASSIGN(lost,gpu.restore_checkpoint(whole,0));
+  if (lost) return failure("a checkpoint without its rows was restored");
+  gpu.set_checkpoint_reserve(uint64_t(1)<<30);
+  ZERO_CHECK(gpu.prefill(prefix.first(mid)));
+  ZERO_CHECK(gpu.checkpoint());
+  ZERO_CHECK(gpu.prefill(prefix.subspan(mid)));
+  ZERO_CHECK(gpu.checkpoint());
+  ZERO_CHECK(restored(prefix,mid));
+  ZERO_CHECK(gpu.prefill(prefix.subspan(mid)));
+  ZERO_ASSIGN(recovered,continued(gpu,tail,speculating));
+  ZERO_CHECK(same(recovered,split,"with memory again"));
   // Another sequence in between overwrites the state; the checkpoint brings this one back.
   gpu.reset();
   ZERO_CHECK(gpu.prefill(all.subspan(1,head)));

@@ -7,8 +7,8 @@ namespace zero::serve {
 namespace {
 // Prompts at least this long (tokens read this request) keep the state before their last token.
 constexpr size_t snapshot_prompt = 256;
-// Checkpoint places: none below the first, this far apart at least between messages and at most anywhere.
-constexpr size_t first_place = 256, place_spacing = 1024, place_period = 8192;
+// No checkpoint below the first place; a long read keeps one after the piece that passes this many tokens.
+constexpr size_t first_place = 256, place_period = 8192;
 constexpr size_t rounded(size_t at) { return at & ~size_t(7); }
 // Where the last message begins: the last start is the reply's opening.
 size_t last_message(std::span<const size_t> starts) { return starts.size() < 2 ? 0 : starts[starts.size() - 2]; }
@@ -21,22 +21,9 @@ std::vector<size_t> message_starts(std::span<const uint32_t> prompt, uint32_t ma
   return starts;
 }
 
-std::vector<size_t> checkpoint_positions(std::span<const size_t> starts, size_t size) {
-  std::vector<size_t> places;
-  size_t previous = 0;
-  const auto keep = [&](size_t at) {
-    places.push_back(at);
-    previous = at;
-  };
-  for (const size_t start : starts) {
-    while (start > previous + place_period) keep(previous + place_period);
-    if (start >= previous + place_spacing) keep(rounded(start));
-  }
-  while (size > previous + place_period + 1) keep(previous + place_period);
-  if (const size_t last = rounded(last_message(starts)); last >= first_place) places.push_back(last);
-  std::ranges::sort(places);
-  places.erase(std::ranges::unique(places).begin(), places.end());
-  return places;
+size_t message_place(std::span<const size_t> starts) {
+  const size_t at = rounded(last_message(starts));
+  return at >= first_place ? at : 0;
 }
 
 Result<std::vector<uint32_t>> ServeModel::draft(uint32_t) { return failure("this model does not draft"); }
@@ -80,23 +67,21 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
   const auto starts = message_starts_ ? message_starts_(prompt) : std::vector<size_t>{};
-  auto places = checkpoint_positions(starts, prompt.size());
-  std::erase_if(places, [&](size_t at) { return at <= common; });
+  const size_t mark = message_place(starts);
   // Where the last message begins, the state is kept so that an edited or replaced last message goes on from there.
-  // When a continued sequence already passed the rounded place, it is kept at the message's start itself. One resumed
-  // at that place is not: a cold read is not split at the start.
-  if (const size_t last = last_message(starts); last >= first_place && rounded(last) <= common && last >= common &&
-      !(restored && common == rounded(last))) {
-    if (last > common) places.insert(std::ranges::lower_bound(places, last), last);
+  // The piece is split there, unless a continued sequence already passed the rounded place: then it is kept at the
+  // message's start itself. One resumed at the place is not: a cold read is not split at the start.
+  size_t split = mark > common ? mark : 0;
+  if (const size_t last = last_message(starts); mark && mark <= common && last >= common &&
+      !(restored && common == mark)) {
+    if (last > common) split = last;
     else if (!restored) {
       ZERO_CHECK(model_.checkpoint(false));
       result.snapshot_taken = true;
     }
   }
-  // Where the last message begins, rounded; 0 when no checkpoint is kept there.
-  const size_t tail_from = rounded(last_message(starts)) >= first_place ? rounded(last_message(starts)) : 0;
+  size_t kept = common;  // the last checkpoint this read passed
   int32_t token = -1;
-  auto place = places.begin();
   for (size_t at = common; at < prompt.size();) {
     if (wanted && !wanted()) {
       result.interrupted = true;
@@ -105,7 +90,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
     size_t take = std::min(prompt.size() - at, chunk);
     // The last token goes alone, so that a later read of this prompt is split there the same way.
     if (at + 1 < prompt.size()) take = std::min(take, prompt.size() - 1 - at);
-    if (place != places.end()) take = std::min(take, *place - at);
+    if (split > at) take = std::min(take, split - at);
     const auto part = prompt.subspan(at, take);
     at += take;
     if (at == prompt.size()) {
@@ -119,12 +104,13 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
       first_token_ = std::chrono::steady_clock::now();
       consumed_.insert(consumed_.end(), part.begin(), part.end());
     } else {
-      ZERO_CHECK(model_.feed(part, at <= tail_from ? SIZE_MAX : prompt.size() - at));
+      // Only the last message can be the prompt's tail.
+      ZERO_CHECK(model_.feed(part, at <= mark ? SIZE_MAX : prompt.size() - at));
       consumed_.insert(consumed_.end(), part.begin(), part.end());
-      if (place != places.end() && at == *place) {
+      if (at == split || at - kept >= place_period) {
         ZERO_CHECK(model_.checkpoint(false));
         result.snapshot_taken = true;
-        ++place;
+        kept = at;
       }
     }
   }
