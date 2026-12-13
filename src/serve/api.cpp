@@ -57,7 +57,7 @@ std::string timings(const Generation& g) {
 
 ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
     : engine_(std::move(engine)), options_(std::move(options)),
-      session_(*engine_.model, engine_.context, engine_.is_stop, engine_.cache, engine_.message_start) {
+      session_(*engine_.model, engine_.context, engine_.is_stop, engine_.cache, engine_.message_starts) {
   metrics_.set_info(engine_.info);
 }
 

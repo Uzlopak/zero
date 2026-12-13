@@ -159,6 +159,46 @@ void overshoot(const Tokenizer& tokenizer) {
   }
 }
 
+// A model that keeps checkpoints goes back to the last prompt instead of starting over.
+struct Kept : Model {
+  std::vector<Tokens> saved;
+  Status checkpoint(bool) { saved.push_back(tokens); return {}; }
+  Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t) {
+    for (auto one=saved.rbegin();one!=saved.rend();++one)
+      if (one->size()<input.size() && std::ranges::equal(*one,input.first(one->size()))) {
+        tokens=*one;
+        return tokens.size();
+      }
+    return size_t(0);
+  }
+};
+
+void overshoot_with_checkpoints(const Tokenizer& tokenizer) {
+  ChatSessionOptions options;
+  options.draft=true;
+  options.max_tokens=2;
+  Kept model;
+  ChatSession<Kept> session{tokenizer,model,options,plain,64};
+  model.choose({kA});
+  model.drafted_step={kB,kA,kNewline,kA};  // past the end of the history with another token
+  const auto take=[&](std::string_view user) {
+    return session.turn(user,[](std::string_view)->Status { return {}; });
+  };
+  test_require(test_value(take("ab")).generated==2,"the limit holds");
+  test_require(model.saved==std::vector<Tokens>({Tokens{kA}}),"the state before the prompt's last token is kept");
+  model.choose({kImEnd});
+  const auto stats=test_value(take("b"));
+  test_require(!model.resets && stats.prefill_tokens==session.history.size()-1,"it goes on from the checkpoint");
+  test_require(model.tokens==session.history,"the model holds the history again");
+
+  Kept plain_model;
+  options.draft=false;
+  ChatSession<Kept> without{tokenizer,plain_model,options,plain,64};
+  plain_model.choose({kImEnd});
+  test_require(bool(without.turn("ab",[](std::string_view)->Status { return {}; })) && plain_model.saved.empty(),
+      "without drafting the sequence only grows: nothing to keep");
+}
+
 void traced(const Tokenizer& tokenizer) {
   for (const bool decode:{false,true}) {
     Model model;
@@ -211,6 +251,7 @@ int main() {
   split_character(tokenizer);
   limits(tokenizer);
   overshoot(tokenizer);
+  overshoot_with_checkpoints(tokenizer);
   traced(tokenizer);
   graphs(tokenizer);
 }

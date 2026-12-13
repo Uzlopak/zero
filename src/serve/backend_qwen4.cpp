@@ -28,7 +28,6 @@ Result<CliOptions> qwen4_options(const std::vector<std::string>& given) {
 
 Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Files> files) {
   ZERO_ASSIGN(parsed, qwen4_options(options.qwen4));
-  if (!options.prompt_cache.empty() && parsed.draft) return failure("--prompt-cache does not work with --draft (the MTP block)");
   ZERO_ASSIGN(config, Qwen4Config::create(files->file));
   ZERO_ASSIGN(engram, Qwen4Engram::open(parsed.engram, config));
   auto keep = std::make_shared<Qwen4Files>(Qwen4Files{files, std::move(engram)});
@@ -42,6 +41,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.drafts = parsed.drafts;
   gpu.ngram = parsed.ngram;
   gpu.nvfp4_kv = parsed.kv == KvCacheType::nvfp4;
+  gpu.checkpoints = {parsed.checkpoints, size_t(parsed.cache_ram_mib) << 20};
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, ze_kernel_directory(), gpu));
   const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
   engine.cache = {options.prompt_cache, options.prompt_cache_all};

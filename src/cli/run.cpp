@@ -71,6 +71,7 @@ Status generate(const CliOptions& o) {
   gpu.drafts=o.drafts;
   gpu.ngram=o.ngram;
   gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
+  gpu.checkpoints={o.checkpoints,size_t(o.cache_ram_mib)<<20};
   LoadingBar loading(std::cerr,is_terminal(stderr));
   StartupScope creating("Create model");
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));

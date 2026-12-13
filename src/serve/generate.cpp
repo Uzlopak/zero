@@ -5,19 +5,38 @@
 
 namespace zero::serve {
 namespace {
-// Prompts at least this long (tokens read this request) leave a snapshot; so does a last message with this much
-// before it.
+// Prompts at least this long (tokens read this request) keep the state before their last token.
 constexpr size_t snapshot_prompt = 256;
+// Checkpoint places: none below the first, this far apart at least between messages and at most anywhere.
+constexpr size_t first_place = 256, place_spacing = 1024, place_period = 8192;
+constexpr size_t rounded(size_t at) { return at & ~size_t(7); }
+// Where the last message begins: the last start is the reply's opening.
+size_t last_message(std::span<const size_t> starts) { return starts.size() < 2 ? 0 : starts[starts.size() - 2]; }
 }
 
-size_t last_message_start(std::span<const uint32_t> prompt, uint32_t marker) {
-  bool reply_seen = false;
-  for (size_t at = prompt.size(); at-- > 0;) {
-    if (prompt[at] != marker) continue;
-    if (reply_seen) return at;
-    reply_seen = true;
+std::vector<size_t> message_starts(std::span<const uint32_t> prompt, uint32_t marker) {
+  std::vector<size_t> starts;
+  for (size_t at = 0; at < prompt.size(); ++at)
+    if (prompt[at] == marker) starts.push_back(at);
+  return starts;
+}
+
+std::vector<size_t> checkpoint_positions(std::span<const size_t> starts, size_t size) {
+  std::vector<size_t> places;
+  size_t previous = 0;
+  const auto keep = [&](size_t at) {
+    places.push_back(at);
+    previous = at;
+  };
+  for (const size_t start : starts) {
+    while (start > previous + place_period) keep(previous + place_period);
+    if (start >= previous + place_spacing) keep(rounded(start));
   }
-  return 0;
+  while (size > previous + place_period + 1) keep(previous + place_period);
+  if (const size_t last = rounded(last_message(starts)); last >= first_place) places.push_back(last);
+  std::ranges::sort(places);
+  places.erase(std::ranges::unique(places).begin(), places.end());
+  return places;
 }
 
 Result<std::vector<uint32_t>> ServeModel::draft(uint32_t) { return failure("this model does not draft"); }
@@ -39,26 +58,20 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   // At least one token is fed again so that the model selects the next.
   const auto mismatch = std::ranges::mismatch(consumed_, prompt);
   size_t common = std::min(size_t(mismatch.in1 - consumed_.begin()), prompt.size() - 1);
-  if (common < consumed_.size()) {
-    if (!common || !model_.rewind(uint32_t(common))) {
-      // The state cannot step back: resume from the snapshot of an earlier prompt when this one continues it.
-      size_t resumed = 0;
-      if (common) {
-        ZERO_ASSIGN(restored, model_.restore_snapshot(prompt));
-        resumed = restored;
-      }
-      if (resumed) {
-        common = resumed;
-        start = Start::snapshot;
-        consumed_.assign(prompt.begin(), prompt.begin() + std::ptrdiff_t(common));
-      } else {
-        common = 0;
-        ZERO_CHECK(model_.rewind(0));
-        start = Start::reset;
-      }
-    }
-    consumed_.resize(common);
-  }
+  // The state is usable up to `common` when the prompt extends it or the model can step back to there.
+  const bool usable = common == consumed_.size() || (common && model_.rewind(uint32_t(common)));
+  // A checkpoint past that saves more: the recurrent state cannot step back.
+  ZERO_ASSIGN(restored, model_.restore_checkpoint(prompt, usable ? common : 0));
+  if (restored) {
+    common = restored;
+    start = Start::snapshot;
+    consumed_.assign(prompt.begin(), prompt.begin() + std::ptrdiff_t(common));
+  } else if (!usable) {
+    common = 0;
+    ZERO_CHECK(model_.rewind(0));
+    start = Start::reset;
+    consumed_.clear();
+  } else consumed_.resize(common);
   Generation result;
   result.prompt_tokens = uint32_t(prompt.size());
   result.cached_tokens = uint32_t(common);
@@ -66,43 +79,52 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   const auto rest = prompt.subspan(common);
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
-  // Where the last message begins, the state is kept too: an edited or replaced last message goes on from there.
-  // A state already past it cannot take it; then the one taken on the way there, if any, still holds.
-  const size_t mark = message_start_ ? message_start_(prompt) : 0;
-  const bool checkpoint = mark >= snapshot_prompt && mark > common && mark < prompt.size();
+  const auto starts = message_starts_ ? message_starts_(prompt) : std::vector<size_t>{};
+  auto places = checkpoint_positions(starts, prompt.size());
+  std::erase_if(places, [&](size_t at) { return at <= common; });
+  // Where the last message begins, the state is kept so that an edited or replaced last message goes on from there.
+  // When a continued sequence already passed the rounded place, it is kept at the message's start itself. One resumed
+  // at that place is not: a cold read is not split at the start.
+  if (const size_t last = last_message(starts); last >= first_place && rounded(last) <= common && last >= common &&
+      !(restored && common == rounded(last))) {
+    if (last > common) places.insert(std::ranges::lower_bound(places, last), last);
+    else if (!restored) {
+      ZERO_CHECK(model_.checkpoint(false));
+      result.snapshot_taken = true;
+    }
+  }
+  // Where the last message begins, rounded; 0 when no checkpoint is kept there.
+  const size_t tail_from = rounded(last_message(starts)) >= first_place ? rounded(last_message(starts)) : 0;
   int32_t token = -1;
-  for (auto left = rest; !left.empty();) {
+  auto place = places.begin();
+  for (size_t at = common; at < prompt.size();) {
     if (wanted && !wanted()) {
       result.interrupted = true;
       return result;
     }
-    const size_t at = prompt.size() - left.size();
-    size_t take = std::min(left.size(), chunk);
-    if (checkpoint && at < mark) take = std::min(take, mark - at);  // a chunk ends at the mark
-    const auto part = left.first(take);
-    left = left.subspan(part.size());
-    if (left.empty()) {
-      auto last = part;
+    size_t take = std::min(prompt.size() - at, chunk);
+    // The last token goes alone, so that a later read of this prompt is split there the same way.
+    if (at + 1 < prompt.size()) take = std::min(take, prompt.size() - 1 - at);
+    if (place != places.end()) take = std::min(take, *place - at);
+    const auto part = prompt.subspan(at, take);
+    at += take;
+    if (at == prompt.size()) {
+      // A long prompt keeps its state before the last token, so a repeat or a branch need not read it again.
       if (rest.size() >= snapshot_prompt) {
-        // A long prompt keeps its state before the last token, so a repeat or a branch need not read it again.
-        if (part.size() > 1) {
-          ZERO_CHECK(model_.feed(part.first(part.size() - 1), 1));
-          consumed_.insert(consumed_.end(), part.begin(), part.end() - 1);
-          last = part.last(1);
-        }
-        ZERO_CHECK(model_.snapshot(Snapshot::prompt));
+        ZERO_CHECK(model_.checkpoint(true));
         result.snapshot_taken = true;
       }
-      ZERO_ASSIGN(selected, model_.select(last));
+      ZERO_ASSIGN(selected, model_.select(part));
       token = selected;
       first_token_ = std::chrono::steady_clock::now();
-      consumed_.insert(consumed_.end(), last.begin(), last.end());
-    } else {
-      ZERO_CHECK(model_.feed(part, left.size()));
       consumed_.insert(consumed_.end(), part.begin(), part.end());
-      if (checkpoint && at + part.size() == mark) {
-        ZERO_CHECK(model_.snapshot(Snapshot::message));
+    } else {
+      ZERO_CHECK(model_.feed(part, at <= tail_from ? SIZE_MAX : prompt.size() - at));
+      consumed_.insert(consumed_.end(), part.begin(), part.end());
+      if (place != places.end() && at == *place) {
+        ZERO_CHECK(model_.checkpoint(false));
         result.snapshot_taken = true;
+        ++place;
       }
     }
   }
@@ -161,6 +183,9 @@ Result<Generation> Session::run(std::span<const uint32_t> prompt, const Sampling
       result->drafts.proposed_at[i] -= drafts.proposed_at[i];
       result->drafts.accepted_at[i] -= drafts.accepted_at[i];
     }
+    const auto kept = model_.checkpoint_use();
+    result->checkpoints = kept.count;
+    result->checkpoint_bytes = kept.bytes;
   }
   // After a failure the model's state is unknown: start over next time.
   if (!result) dirty_ = true;

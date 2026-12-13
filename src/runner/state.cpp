@@ -1,127 +1,273 @@
-// The prompt cache of Qwen4Ze: the sequence's tokens and state buffers in one file (state_file.hpp).
-#include "model/state_file.hpp"
-#include "runner/state_rows.hpp"
+// Qwen4Ze's checkpoints and prompt cache: copies of its state in host memory (checkpoints.hpp) and in a file.
+#include "core/memory.hpp"
+#include "runner/shared.hpp"
 #include "runner/ze.hpp"
 
 #include <algorithm>
 
 namespace zero {
 namespace {
-constexpr size_t chunk_bytes=16u<<20;
+constexpr uint64_t memory_reserve=uint64_t(1)<<30;  // left free for everything else
+constexpr uint64_t layout_version=2;                // of the saved checkpoints
+
+// Host allocations, which the GPU copies to and from directly and far faster than the heap. Allocating one costs
+// more than copying it, so the last freed block of `reused` bytes (a checkpoint's recurrent state) waits for the next.
+HostAlloc host_allocations(ZeContext& context, size_t reused) {
+  const auto spare=std::make_shared<ZeBuffer>();
+  return [&context,spare,reused](size_t size) -> Result<std::shared_ptr<uint8_t>> {
+    const auto buffer=std::make_shared<ZeBuffer>();
+    if (spare->size()==size) *buffer=std::move(*spare);
+    else {
+      auto made=ZeBuffer::create(context,size,ZeMemory::host);
+      // No memory: the checkpoint is left out, the device goes on.
+      if (!made) return failure(made.error().message,ErrorCode::internal);
+      *buffer=std::move(*made);
+    }
+    return std::shared_ptr<uint8_t>(buffer->data<uint8_t>(),[buffer,spare,reused](uint8_t*) {
+      if (buffer->size()==reused && !spare->size()) *spare=std::move(*buffer);
+    });
+  };
+}
 }
 
-size_t Qwen4Ze::state_bytes(const std::string& name, size_t size, size_t count) const noexcept {
-  return qwen4_state_bytes(name,size,count,positions_,qsa_stride(),c_.pool);
+StateRows Qwen4Ze::state_rows(const std::string& name, size_t size) const noexcept {
+  return qwen4_state_rows(name,size,positions_,qsa_stride(),c_.pool);
 }
 
 // What must match for a saved sequence to mean the same thing: the model file, the shapes the buffers were sized
 // by, and the options that change their layout or contents.
 uint64_t Qwen4Ze::state_identity() const noexcept {
   uint64_t hash=1469598103934665603ull;
-  for (const uint64_t value:{uint64_t(file_.mapped_size()),file_.tensor_count(),uint64_t(c_.layers),uint64_t(c_.kv_heads),
-                             uint64_t(c_.value_heads),uint64_t(c_.state_size),uint64_t(c_.pool),uint64_t(positions_),
-                             uint64_t(options_.nvfp4_kv),uint64_t(options_.qsa),uint64_t(weights_->states().size()),
+  for (const uint64_t value:{layout_version,uint64_t(file_.mapped_size()),file_.tensor_count(),uint64_t(c_.layers),
+                             uint64_t(c_.kv_heads),uint64_t(c_.value_heads),uint64_t(c_.state_size),uint64_t(c_.pool),
+                             uint64_t(positions_),uint64_t(options_.nvfp4_kv),uint64_t(options_.qsa),
+                             uint64_t(options_.draft),uint64_t(weights_->states().size()),
                              // The embeddings come from the engram table, so another table gives another state.
                              uint64_t(engram_.file().mapped_size()),engram_.rows(),uint64_t(engram_.row_bytes())})
     hash=(hash^value)*1099511628211ull;
   return hash;
 }
 
-Status Qwen4Ze::save_state(const std::string& path) {
-  if (options_.draft) return failure("the prompt cache does not support --draft");
-  if (failed_ || tokens_.empty()) return failure("Qwen4: no sequence to save");
-  const auto& states=weights_->states();
-  ZERO_ASSIGN(writer,Qwen4StateWriter::create(path,state_identity(),tokens_,uint32_t(states.size())));
-  ZERO_ASSIGN(staging,ZeBuffer::create(*context_,chunk_bytes));
-  for (const auto& [name,buffer]:states) {
-    const size_t used=state_bytes(name,buffer->size(),tokens_.size());
-    ZERO_CHECK(writer.begin(name,used));
-    for (size_t done=0;done<used;done+=chunk_bytes) {
-      const size_t bytes=std::min(chunk_bytes,used-done);
-      ZERO_CHECK(context_->copy(staging.mapped(),buffer->data<uint8_t>()+done,bytes));
-      ZERO_CHECK(writer.append({staging.data<uint8_t>(),bytes}));
-    }
-  }
-  return writer.finish();
+void Qwen4Ze::keep_checkpoints_in_host_memory() {
+  size_t recurrent=0;
+  for (const auto& [source,size]:whole_buffers()) recurrent+=size;
+  checkpoints_=CheckpointStore(options_.checkpoints,host_allocations(*context_,recurrent));
 }
 
-Result<size_t> Qwen4Ze::load_state(const std::string& path, std::span<const uint32_t> input) {
-  if (options_.draft || failed_) return size_t(0);
-  ZERO_ASSIGN(found,Qwen4StateReader::open(path,state_identity()));
-  if (!found) return size_t(0);
-  auto& reader=*found;
-  const size_t count=reader.tokens().size();
-  if (count>positions_ || !qwen4_state_resumes(reader.tokens(),input))
-    return size_t(0);
-  const auto& states=weights_->states();
-  if (reader.sections().size()!=states.size()) return size_t(0);
-  for (size_t i=0;i<states.size();++i)
-    if (reader.sections()[i].name!=states[i].first ||
-        reader.sections()[i].size!=state_bytes(states[i].first,states[i].second->size(),count))
-      return size_t(0);
-  ZERO_ASSIGN(staging,ZeBuffer::create(*context_,chunk_bytes));
-  reset();
+std::vector<std::pair<const void*,size_t>> Qwen4Ze::whole_buffers() const {
+  std::vector<std::pair<const void*,size_t>> out;
+  for (const auto& [name,buffer]:weights_->states())
+    if (!state_rows(name,buffer->size()).row) out.emplace_back(buffer->mapped(),buffer->size());
+  if (options_.draft) out.emplace_back(s_->residual->mapped(),size_t(c_.hidden)*c_.hc_count*4);
+  return out;
+}
+
+Status Qwen4Ze::fetch_rows(Segment& segment) {
+  if (!segment.rows.empty()) return {};
+  std::vector<const uint8_t*> sources;
+  std::vector<size_t> sizes;
+  for (const auto& [name,buffer]:weights_->states()) {
+    const StateRows rows=state_rows(name,buffer->size());
+    if (!rows.row) continue;
+    const StateRange range=qwen4_state_range(rows,segment.from,segment.to,buffer->size());
+    sources.push_back(buffer->data<uint8_t>()+range.offset);
+    sizes.push_back(range.bytes);
+  }
+  ZERO_ASSIGN(copied,host_block(sizes,checkpoints_.memory()));
+  for (size_t i=0;i<copied.size();++i) ZERO_CHECK(context_->copy(copied[i].data(),sources[i],sizes[i]));
+  segment.rows=std::move(copied);
+  return {};
+}
+
+Status Qwen4Ze::rewind(size_t position) {
+  size_t kept=0;
+  while (kept<live_.size() && live_[kept]->to<=position) ++kept;
+  Status out;
+  for (size_t i=kept;i<live_.size();++i) {
+    Segment& segment=*live_[i];
+    if (!segment.rows.empty()) continue;
+    Status status;
+    if (failed_ || !out) status=failure("Qwen4: rows lost",ErrorCode::internal);
+    // The oldest make room when memory is short; only live_ holds a segment nothing shares any more.
+    while (status && live_[i].use_count()>1) {
+      const auto free=available_memory();
+      if (!free) status=std::unexpected(free.error());
+      else if (*free>=segment.pending+memory_reserve) break;
+      else if (!checkpoints_.evict()) status=failure("Qwen4: not enough memory",ErrorCode::internal);
+    }
+    if (status && live_[i].use_count()>1) status=fetch_rows(segment);
+    if (segment.rows.empty()) checkpoints_.drop(&segment);
+    if (!status && status.error().code==ErrorCode::level_zero) out=status;
+  }
+  live_.resize(kept);
+  return out;
+}
+
+// whole: the buffers of whole_buffers(), in order; a segment's rows: the split buffers of weights_->states().
+Result<std::shared_ptr<const Checkpoint>> Qwen4Ze::capture(bool end) {
+  if (failed_ || tokens_.empty()) return failure("Qwen4: no sequence to keep");
+  const size_t count=tokens_.size(), covered=live_.empty()?0:live_.back()->to;
+  // One position before the last segment's end: the MTP block's row there is written after the segment is made.
+  const size_t from=covered?covered-1:0;
+  const auto whole=whole_buffers();
+  uint64_t need=0;
+  for (const auto& [source,size]:whole) need+=size;
+  // The oldest make room when memory is short.
+  for (;;) {
+    ZERO_ASSIGN(free,available_memory());
+    if (free>=need+memory_reserve) break;
+    if (!checkpoints_.evict()) return failure("Qwen4: not enough memory for a checkpoint",ErrorCode::unsupported);
+  }
+  const auto made=std::make_shared<Checkpoint>();
+  made->tokens=tokens_;
+  made->end=end;
+  made->draft_position=draft_position_;
+  std::vector<size_t> sizes;
+  for (const auto& [source,size]:whole) sizes.push_back(size);
+  ZERO_ASSIGN(copied,host_block(sizes,checkpoints_.memory()));
+  for (size_t i=0;i<whole.size();++i) ZERO_CHECK(context_->copy(copied[i].data(),whole[i].first,whole[i].second));
+  made->whole=std::move(copied);
+  if (covered<count) {
+    auto segment=std::make_shared<Segment>();
+    segment->from=uint32_t(from);
+    segment->to=uint32_t(count);
+    for (const auto& [name,buffer]:weights_->states()) {
+      const StateRows rows=state_rows(name,buffer->size());
+      if (rows.row) segment->pending+=qwen4_state_range(rows,from,count,buffer->size()).bytes;
+    }
+    live_.push_back(std::move(segment));
+  }
+  made->segments=live_;
+  return std::shared_ptr<const Checkpoint>(made);
+}
+
+// Whether the checkpoint's buffers are the ones this model would capture at its length.
+bool Qwen4Ze::fits_state(const Checkpoint& saved) const noexcept {
+  const size_t count=saved.tokens.size();
+  if (!count || count>positions_ || saved.segments.empty()) return false;
+  size_t covered=0;
+  for (const auto& segment:saved.segments) {
+    if (segment->from>covered || segment->to<=covered || segment->to>count) return false;
+    size_t at=0;
+    // Rows not copied out are good only while the state still holds them.
+    if (segment->rows.empty()) {
+      if (std::ranges::find(live_,segment)==live_.end()) return false;
+      covered=segment->to;
+      continue;
+    }
+    for (const auto& [name,buffer]:weights_->states()) {
+      const StateRows rows=state_rows(name,buffer->size());
+      if (!rows.row) continue;
+      if (at>=segment->rows.size() ||
+          segment->rows[at++].size()!=qwen4_state_range(rows,segment->from,segment->to,buffer->size()).bytes) return false;
+    }
+    if (at!=segment->rows.size()) return false;
+    covered=segment->to;
+  }
+  if (covered!=count) return false;
+  size_t at=0;
+  for (const auto& [name,buffer]:weights_->states())
+    if (!state_rows(name,buffer->size()).row && (at>=saved.whole.size() || saved.whole[at++].size()!=buffer->size()))
+      return false;
+  if (options_.draft) {
+    if (at>=saved.whole.size() || saved.whole[at++].size()!=size_t(c_.hidden)*c_.hc_count*4) return false;
+    if (saved.draft_position>count) return false;
+  }
+  return at==saved.whole.size();
+}
+
+Status Qwen4Ze::apply(const Checkpoint& saved) {
+  // The rows of the segments the state already shares with it stay where they are.
+  size_t shared=0;
+  if (!failed_)
+    while (shared<live_.size() && shared<saved.segments.size() && live_[shared]==saved.segments[shared]) ++shared;
+  if (const Status status=rewind(shared?live_[shared-1]->to:0);!status) {
+    reset();
+    return status;
+  }
+  clear_sequence();
   const auto restore=[&]()->Status {
-    for (size_t i=0;i<states.size();++i) {
-      const auto& section=reader.sections()[i];
-      for (uint64_t done=0;done<section.size;done+=chunk_bytes) {
-        const size_t bytes=size_t(std::min<uint64_t>(chunk_bytes,section.size-done));
-        ZERO_CHECK(reader.read(section,done,{staging.data<uint8_t>(),bytes}));
-        ZERO_CHECK(context_->copy(states[i].second->data<uint8_t>()+done,staging.mapped(),bytes));
+    for (const auto& segment:std::span(saved.segments).subspan(shared)) {
+      if (segment->rows.empty()) return failure("Qwen4: a checkpoint's rows are gone",ErrorCode::internal);
+      size_t at=0;
+      for (const auto& [name,buffer]:weights_->states()) {
+        const StateRows rows=state_rows(name,buffer->size());
+        if (!rows.row) continue;
+        const StateRange range=qwen4_state_range(rows,segment->from,segment->to,buffer->size());
+        ZERO_CHECK(context_->copy(buffer->data<uint8_t>()+range.offset,segment->rows[at++].data(),range.bytes));
       }
     }
+    size_t at=0;
+    for (const auto& [name,buffer]:weights_->states())
+      if (!state_rows(name,buffer->size()).row)
+        ZERO_CHECK(context_->copy(buffer->mapped(),saved.whole[at++].data(),buffer->size()));
+    if (options_.draft)
+      ZERO_CHECK(context_->copy(s_->residual->mapped(),saved.whole[at].data(),saved.whole[at].size()));
     return {};
   };
   if (const Status status=restore();!status) {
     reset();
-    return std::unexpected(status.error());
+    return status;
   }
-  tokens_=reader.tokens();
-  return count;
-}
-
-// A snapshot is the file's content kept in device memory: the same rows in use, so a restore is a copy.
-Status Qwen4Ze::snapshot(size_t slot) {
-  if (slot>=snapshots_.size()) return failure("Qwen4: no such snapshot slot");
-  Copy& copy=snapshots_[slot];
-  copy.tokens.clear();
-  if (options_.draft || failed_ || tokens_.empty()) return {};
-  const auto& states=weights_->states();
-  if (copy.buffers.size()!=states.size()) { copy.buffers.clear(); copy.buffers.resize(states.size()); }
-  for (size_t i=0;i<states.size();++i) {
-    const size_t used=state_bytes(states[i].first,states[i].second->size(),tokens_.size());
-    if (copy.buffers[i].size()<used) {
-      auto created=ZeBuffer::create(*context_,used,ZeMemory::device);
-      if (!created) {  // no memory for a copy: no snapshot, the sequence goes on
-        copy.buffers.clear();  // and the buffers already made are no use without the rest
-        return {};
-      }
-      copy.buffers[i]=std::move(*created);
-    }
-    ZERO_CHECK(context_->copy(copy.buffers[i].data<uint8_t>(),states[i].second->data<uint8_t>(),used));
-  }
-  copy.tokens=tokens_;
+  tokens_=saved.tokens;
+  live_=saved.segments;
+  draft_position_=saved.draft_position;
   return {};
 }
 
-Result<size_t> Qwen4Ze::restore_snapshot(std::span<const uint32_t> input) {
-  std::array<std::span<const uint32_t>,snapshot_slots> held;
-  for (size_t slot=0;slot<snapshot_slots;++slot) held[slot]=snapshots_[slot].tokens;
-  const size_t slot=qwen4_state_longest(held,input);
-  if (options_.draft || failed_ || slot==snapshot_slots) return size_t(0);
-  const Copy& copy=snapshots_[slot];
-  const auto& states=weights_->states();
-  if (copy.buffers.size()!=states.size()) return size_t(0);
-  const size_t count=copy.tokens.size();
-  reset();
-  for (size_t i=0;i<states.size();++i) {
-    const size_t used=state_bytes(states[i].first,states[i].second->size(),count);
-    if (const Status copied=context_->copy(states[i].second->data<uint8_t>(),copy.buffers[i].data<uint8_t>(),used);!copied) {
-      reset();
-      return std::unexpected(copied.error());
-    }
+Status Qwen4Ze::checkpoint(bool end) {
+  if (!checkpoints_.limits().bytes || !checkpoints_.limits().count || failed_ || tokens_.empty()) return {};
+  // One that alone exceeds the limit would not be kept: its rows are not copied, or held, either.
+  size_t bytes=0;
+  for (const auto& [name,buffer]:weights_->states()) {
+    const StateRows rows=state_rows(name,buffer->size());
+    bytes+=rows.row?qwen4_state_range(rows,0,tokens_.size(),buffer->size()).bytes:buffer->size();
   }
-  tokens_=copy.tokens;
-  return count;
+  if (bytes>checkpoints_.limits().bytes) {
+    live_.clear();
+    return {};
+  }
+  const auto made=capture(end);
+  if (!made) {
+    // No memory for a copy: no checkpoint, the sequence goes on.
+    if (made.error().code==ErrorCode::level_zero) return std::unexpected(made.error());
+    return {};
+  }
+  checkpoints_.add(*made);
+  return {};
+}
+
+Result<size_t> Qwen4Ze::restore_checkpoint(std::span<const uint32_t> input, size_t beyond) {
+  const auto found=checkpoints_.find(input,beyond);
+  if (!found || !fits_state(*found)) return size_t(0);
+  ZERO_CHECK(apply(*found));
+  return found->tokens.size();
+}
+
+Status Qwen4Ze::save_state(const std::string& path) {
+  ZERO_ASSIGN(current,capture(true));
+  checkpoints_.add(current);
+  // A file needs the rows themselves. They stay in the state as well.
+  for (const auto& segment:live_) ZERO_CHECK(fetch_rows(*segment));
+  // The sequence as it stands is written even when the limits keep no checkpoints.
+  auto entries=checkpoints_.entries();
+  if (std::ranges::find(entries,current)==entries.end()) entries.push_back(current);
+  return write_checkpoints(path,state_identity(),entries);
+}
+
+Result<size_t> Qwen4Ze::load_state(const std::string& path, std::span<const uint32_t> input) {
+  if (failed_) return size_t(0);
+  // The file's longest for this prompt is restored even when the limits keep none of them.
+  std::shared_ptr<const Checkpoint> best;
+  CheckpointStore loaded({SIZE_MAX,SIZE_MAX},checkpoints_.memory());
+  const Status read=read_checkpoints(path,state_identity(),loaded,
+      [](const Checkpoint& c, const void* model) { return static_cast<const Qwen4Ze*>(model)->fits_state(c); },this);
+  // Without the memory for the file's checkpoints the prompt is read as without a cache.
+  if (!read && read.error().code!=ErrorCode::internal) return std::unexpected(read.error());
+  best=loaded.find(input);
+  for (const auto& entry:loaded.entries()) checkpoints_.add(entry);
+  if (!best) return size_t(0);
+  ZERO_CHECK(apply(*best));
+  return best->tokens.size();
 }
 }

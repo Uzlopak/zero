@@ -4,10 +4,16 @@
 namespace zero {
 Result<ZeBuffer> ZeBuffer::create(ZeContext& ctx, size_t bytes, ZeMemory memory) {
   if (!bytes) return failure("buffer size is zero");
-  if (memory!=ZeMemory::shared && memory!=ZeMemory::device) return failure("unknown kind of buffer memory");
+  if (memory!=ZeMemory::shared && memory!=ZeMemory::device && memory!=ZeMemory::host) return failure("unknown kind of buffer memory");
   ze_device_mem_alloc_desc_t device{ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC};
   ze_host_mem_alloc_desc_t host{ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC};
   ZeBuffer buffer;
+  if (memory==ZeMemory::host) {
+    ZERO_CHECK(ze_check(zeMemAllocHost(ctx.context(),&host,bytes,64,&buffer.pointer_),"zeMemAllocHost"));
+    buffer.context_=ctx.context();
+    buffer.size_=bytes;
+    return buffer;
+  }
   if (memory==ZeMemory::device) {
     ZERO_CHECK(ze_check(zeMemAllocDevice(ctx.context(),&device,bytes,64,ctx.device(),&buffer.pointer_),"zeMemAllocDevice"));
     buffer.context_=ctx.context();

@@ -1,4 +1,5 @@
 // USM buffers and views of them. Needs the GPU, not any kernel.
+#include <cstring>
 #include "ze/buffer.hpp"
 #include "core/test_support.hpp"
 
@@ -18,6 +19,16 @@ int main() {
   test_require(!ZeBuffer::create(*ctx,bytes,static_cast<ZeMemory>(99)),"an unknown kind of memory was accepted");
 
   // Both kinds start as zeros and report their size; device memory is read through the context.
+  // Host memory is only copied to and from: the GPU's copy of it comes back as written.
+  {
+    auto host=test_value(ZeBuffer::create(*ctx,bytes,ZeMemory::host));
+    auto device=test_value(ZeBuffer::create(*ctx,bytes,ZeMemory::device));
+    auto back=test_value(ZeBuffer::create(*ctx,bytes,ZeMemory::host));
+    for (size_t i=0;i<bytes;++i) host.data<uint8_t>()[i]=uint8_t(i*7);
+    test_ok(ctx->copy(device.mapped(),host.mapped(),bytes));
+    test_ok(ctx->copy(back.mapped(),device.mapped(),bytes));
+    test_require(std::memcmp(back.mapped(),host.mapped(),bytes)==0,"host memory round trip differs");
+  }
   for (const ZeMemory memory:{ZeMemory::shared,ZeMemory::device}) {
     auto buffer=test_value(ZeBuffer::create(*ctx,bytes,memory));
     test_require(buffer.mapped() && buffer.size()==bytes && !buffer.weights(),"a new buffer is wrong");

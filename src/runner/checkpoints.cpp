@@ -1,0 +1,106 @@
+#include "runner/checkpoints.hpp"
+
+#include <algorithm>
+#include <new>
+#include <unordered_set>
+
+namespace zero {
+Result<HostBytes> HostBytes::create(size_t size, const HostAlloc& alloc) {
+  HostBytes out;
+  if (size && alloc) {
+    ZERO_ASSIGN(made,alloc(size));
+    out.data_=std::move(made);
+  } else {
+    out.data_=std::shared_ptr<uint8_t>(new (std::nothrow) uint8_t[size],std::default_delete<uint8_t[]>());
+    if (!out.data_) return failure("no host memory for "+std::to_string(size)+" bytes",ErrorCode::internal);
+  }
+  out.size_=size;
+  return out;
+}
+
+Result<HostBytes> HostBytes::slice(size_t offset, size_t size) const {
+  if (offset>size_ || size>size_-offset) return failure("slice outside its bytes",ErrorCode::internal);
+  HostBytes out;
+  out.data_=std::shared_ptr<uint8_t>(data_,data_.get()+offset);
+  out.size_=size;
+  return out;
+}
+
+Result<std::vector<HostBytes>> host_block(std::span<const size_t> sizes, const HostAlloc& alloc) {
+  size_t total=0;
+  for (const size_t size:sizes) total+=size;
+  ZERO_ASSIGN(block,HostBytes::create(total,alloc));
+  std::vector<HostBytes> out;
+  size_t at=0;
+  for (const size_t size:sizes) {
+    ZERO_ASSIGN(one,block.slice(at,size));
+    out.push_back(std::move(one));
+    at+=size;
+  }
+  return out;
+}
+
+size_t Segment::bytes() const {
+  if (rows.empty()) return pending;
+  size_t total=0;
+  for (const auto& buffer:rows) total+=buffer.size();
+  return total;
+}
+
+size_t Checkpoint::bytes() const {
+  size_t total=0;
+  for (const auto& buffer:whole) total+=buffer.size();
+  for (const auto& segment:segments) total+=segment->bytes();
+  return total;
+}
+
+size_t CheckpointStore::bytes() const {
+  size_t total=0;
+  std::unordered_set<const Segment*> seen;
+  for (const auto& entry:entries_) {
+    for (const auto& buffer:entry->whole) total+=buffer.size();
+    for (const auto& segment:entry->segments)
+      if (seen.insert(segment.get()).second) total+=segment->bytes();
+  }
+  return total;
+}
+
+bool CheckpointStore::evict() {
+  if (entries_.empty()) return false;
+  entries_.erase(entries_.begin());
+  return true;
+}
+
+void CheckpointStore::drop(const Segment* lost) {
+  std::erase_if(entries_,[&](const auto& entry) {
+    return std::ranges::any_of(entry->segments,[&](const auto& segment) { return segment.get()==lost; });
+  });
+}
+
+void CheckpointStore::add(std::shared_ptr<const Checkpoint> added) {
+  if (!limits_.bytes || !limits_.count || added->bytes()>limits_.bytes) return;
+  std::erase_if(entries_,[&](const auto& entry) {
+    const auto& old=entry->tokens;
+    if (old==added->tokens) return true;
+    return added->end && entry->end && old.size()<added->tokens.size() &&
+           std::ranges::equal(old,std::span(added->tokens).first(old.size()));
+  });
+  entries_.push_back(std::move(added));
+  while (entries_.size()>limits_.count || bytes()>limits_.bytes) evict();
+}
+
+std::shared_ptr<const Checkpoint> CheckpointStore::find(std::span<const uint32_t> input, size_t beyond) {
+  std::vector<std::shared_ptr<const Checkpoint>> path;
+  std::erase_if(entries_,[&](const auto& entry) {
+    const auto& tokens=entry->tokens;
+    if (tokens.empty() || tokens.size()>=input.size() || !std::ranges::equal(tokens,input.first(tokens.size())))
+      return false;
+    path.push_back(entry);
+    return true;
+  });
+  std::ranges::sort(path,{},[](const auto& entry) { return entry->tokens.size(); });
+  entries_.insert(entries_.end(),path.begin(),path.end());
+  if (path.empty() || path.back()->tokens.size()<=beyond) return {};
+  return path.back();
+}
+}

@@ -30,7 +30,9 @@ struct CliOptions {
   uint32_t drafts=3;
   uint32_t ngram=0;          // --spec-ngram-size-n N: with a drafter, drafts from an earlier repeat of the last N tokens when there is one (0: off)
   KvCacheType kv=KvCacheType::f32;
-  std::string prompt_cache;  // --prompt-cache FILE: the prompt's sequence state, saved and restored (not with --draft, the MTP block)
+  std::string prompt_cache;  // --prompt-cache FILE: the sequence state and its checkpoints, saved and restored
+  uint32_t cache_ram_mib=2048;  // --cache-ram N: the most host memory checkpoints take, MiB (0: none)
+  uint32_t checkpoints=32;      // --ctx-checkpoints N: the most kept (0: none)
   bool prompt_cache_ro=false, prompt_cache_all=false;  // llama.cpp's --prompt-cache-ro and --prompt-cache-all
   TracePhases trace;
 };

@@ -37,7 +37,7 @@ independent tests too. Both values in `-pg` must be positive.
 | `-pg P,G` | explicit combined prompt and generation test | none |
 | `-d`, `--n-depth` | untimed context tokens before each test | 0 |
 | `-b`, `--batch-size` | logical prompt batch limit | 2048 |
-| `-ub`, `--ubatch-size` | maximum physical prefill graph capacity | 128 (Qwen4) |
+| `-ub`, `--ubatch-size` | maximum physical prefill graph capacity; Qwen4 takes only its widest chunk | 1024 (Qwen4) |
 | `-r`, `--repetitions` | positive measured repetition count | 5 |
 | `--seed` | unsigned 64-bit synthetic input seed | 0 |
 | `-o`, `--output` | `markdown` or `json`, written to stdout | markdown |

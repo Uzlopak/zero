@@ -17,10 +17,11 @@ build/zero serve -m Qwen4-...-00001-of-00002.gguf --ple Qwen4-...-engram-Q8_0.gg
 
 Level Zero only. `--ple` (the engram table) is required. Speculation and the KV cache take the `zero`
 command-line flags: `--draft` (MTP block), `--model-draft DIR` (DFlash 2), `--spec-type`, `--spec-ngram-size-n`,
-`--spec-draft-n-max`, `-ctk`, `-ctv`. Thinking is off unless `--think` or the request asks (`reasoning_effort`:
-`low`, `high`, `xhigh`; `none` is off). `--prompt-cache FILE` restores the saved sequence when the first request
-continues it and writes it at shutdown (`--prompt-cache-all`: after every reply); about 66 MB plus 47 KB per token,
-not with `--draft`.
+`--spec-draft-n-max`, `-ctk`, `-ctv`, `--cache-ram`, `--ctx-checkpoints`. Thinking is off unless `--think` or the request asks (`reasoning_effort`:
+`low`, `high`, `xhigh`; `none` is off). `--prompt-cache FILE` keeps the state checkpoints (below) and the sequence
+in FILE: the first request restores the longest saved one it continues, and the file is written at shutdown
+(`--prompt-cache-all`: after every reply). Each conversation adds to the file until `--cache-ram` or
+`--ctx-checkpoints` drops its oldest entries. A file takes about 66 MB per checkpoint plus 47 KB per token.
 
 ## Routes
 
@@ -90,12 +91,20 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 ## Behaviour
 
 - One reply is generated at a time; other requests wait.
-- A conversation that extends the previous one only processes the new tokens. The runner cannot
-  rewind, so after a change to earlier tokens it resumes from one of two copies of its state in
-  device memory: before the last token of a prompt that read 256 tokens or more, or where a chat
-  prompt's last message begins (with 256 tokens or more before it), so an edited last message does
-  not process the history again. A change before both processes the whole prompt. `--draft` takes
-  no copies.
+- A conversation that extends the previous one only processes the new tokens. The recurrent state cannot step
+  back, so after a change to earlier tokens the server resumes from a checkpoint of it in host memory. Checkpoints
+  are taken where a chat prompt's last message begins (so editing it, or an earlier turn's, does not read the
+  history again), at message starts 1024 or more tokens apart, at least every 8192 tokens, and before the last
+  token of a prompt that read 256 tokens or more. None sit below 256 tokens. Those of one conversation share its
+  KV rows; another conversation in between does not lose them. `-cram, --cache-ram N` limits their memory in MiB
+  (default 2048; 0: none) and `-ctxcp, --ctx-checkpoints N` their number (default 32); the least recently used
+  go first, also when the machine runs short of memory.
+- A read resumed at a checkpoint is split into the same chunks as a cold one, when the checkpoint is where the
+  edited last message begins or before the last token of a repeated prompt. The reply is then the cold one, byte
+  for byte, if the state up to there was itself read from a prompt. Replies in the history that this server
+  generated were computed one token at a time, which a cold read does in batches, so a later reply can be worded
+  differently, as in any continued conversation. With `--model-draft`, a prompt's last 32 tokens are read one
+  at a time, but none from before its last message, so that a checkpoint there holds what a cold read computes.
 - A client that disconnects ends its reply, streaming or not: while queued, between 1024-token
   pieces of a long prompt, or before the next token.
   A client that only shuts down its sending side counts as disconnected.

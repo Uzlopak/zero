@@ -4,6 +4,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <span>
 #include <string>
@@ -17,13 +18,21 @@ struct Speculation {
   std::array<uint64_t, positions> proposed_at{}, accepted_at{};  // by draft position, 0 the first draft
 };
 
-// The snapshots a model keeps: one where the prompt's last message begins, one before the prompt's last token.
-enum class Snapshot : size_t { message, prompt };
-inline constexpr size_t snapshot_slots = 2;
-// Where a prompt's last message begins, 0 when there is nothing before it worth keeping apart.
-using MessageStart = std::function<size_t(std::span<const uint32_t>)>;
-// For a template that opens every message, and the reply, with `marker`: the last marker but one.
-[[nodiscard]] size_t last_message_start(std::span<const uint32_t> prompt, uint32_t marker);
+// Where each message of a prompt begins, ascending.
+using MessageStarts = std::function<std::vector<size_t>(std::span<const uint32_t>)>;
+// For a template that opens every message, and the reply, with `marker`: the markers' positions.
+[[nodiscard]] std::vector<size_t> message_starts(std::span<const uint32_t> prompt, uint32_t marker);
+// Where reading a prompt of `size` tokens is split and the state kept, ascending: message starts 1024 or more apart,
+// at most 8192 between two, and where the last message begins (the last start but one, the last being the reply's).
+// Each is rounded down to a multiple of 8, so no piece needs single tokens, and none is below 256. Apart from the
+// last message's, a prompt keeps the places of a shorter one it starts with: a read resumed at one is split, and so
+// computed, as a cold read of the same prompt is.
+[[nodiscard]] std::vector<size_t> checkpoint_positions(std::span<const size_t> starts, size_t size);
+
+// What a model keeps of its checkpoints.
+struct CheckpointUse {
+  size_t count = 0, bytes = 0;
+};
 
 // One sequence of a loaded model. Tokens are selected by the model itself, on
 // the device for real backends.
@@ -32,7 +41,8 @@ class ServeModel {
   virtual ~ServeModel() = default;
   // Sampling for the selections that follow; temperature 0 is greedy.
   [[nodiscard]] virtual Status configure(const SamplingParams&) = 0;
-  // Consumes prompt tokens that need no selection; `following` more of the same prompt come after them.
+  // Consumes prompt tokens that need no selection; `following` more of the same prompt come after them, or SIZE_MAX
+  // for tokens before the last message, which are not part of the prompt's tail however short the rest is.
   [[nodiscard]] virtual Status feed(std::span<const uint32_t>, size_t following) = 0;
   // Consumes the tokens and returns the one selected after the last.
   [[nodiscard]] virtual Result<int32_t> select(std::span<const uint32_t>) = 0;
@@ -45,13 +55,18 @@ class ServeModel {
   // Feeds `pending` and returns the following tokens, selected as configured; every input it
   // consumed is `pending` and all but the last returned token.
   [[nodiscard]] virtual Result<std::vector<uint32_t>> draft(uint32_t pending);
-  // A model that cannot rewind keeps copies of its state: snapshot() takes one into its slot as the sequence stands,
-  // and restore_snapshot() returns to the longest whose tokens are a proper prefix of `input` (the number of tokens,
-  // 0: nothing restored and the state is untouched). A model without snapshots keeps these.
-  [[nodiscard]] virtual Status snapshot(Snapshot) { return {}; }
+  // A model that cannot rewind keeps checkpoints of its state: checkpoint() takes one as the sequence stands (`end`:
+  // before the last token of a prompt, replaced by a later one of the same sequence), and restore_checkpoint()
+  // returns to the longest whose tokens are a proper prefix of `input` and more than `beyond` (the number of tokens,
+  // 0: nothing restored and the state is untouched). A model without them keeps these.
+  [[nodiscard]] virtual Status checkpoint(bool end) { (void)end; return {}; }
   // Drafts verified and accepted since the model was created (0 for a model that does not draft).
   virtual Speculation speculation() const { return {}; }
-  [[nodiscard]] virtual Result<size_t> restore_snapshot(std::span<const uint32_t>) { return size_t(0); }
+  [[nodiscard]] virtual Result<size_t> restore_checkpoint(std::span<const uint32_t>, size_t beyond) {
+    (void)beyond;
+    return size_t(0);
+  }
+  virtual CheckpointUse checkpoint_use() const { return {}; }
   // The prompt cache: the sequence state saved to a file, and restored from it when its tokens are a proper prefix
   // of `input` (the number restored, 0 for none). Models that cannot do either keep these.
   [[nodiscard]] virtual Result<size_t> load_state(const std::string&, std::span<const uint32_t>) { return size_t(0); }
@@ -75,7 +90,8 @@ struct Generation {
   double prompt_ms = 0, predicted_ms = 0;  // reading the prompt up to the first token; the tokens after it
   Speculation drafts;  // this request's
   Start start = Start::fresh;
-  bool snapshot_taken = false;  // the prompt left a snapshot
+  bool snapshot_taken = false;  // the prompt left a checkpoint
+  size_t checkpoints = 0, checkpoint_bytes = 0;  // what the model keeps after the request
 };
 // Returns false to end the reply early.
 using TokenSink = std::function<Result<bool>(int32_t)>;
@@ -84,9 +100,9 @@ using TokenSink = std::function<Result<bool>(int32_t)>;
 class Session {
  public:
   Session(ServeModel& model, uint32_t context, std::function<bool(int32_t)> is_stop, PromptCache cache = {},
-          MessageStart message_start = {})
+          MessageStarts message_starts = {})
       : model_(model), context_(context), is_stop_(std::move(is_stop)), cache_(std::move(cache)),
-        message_start_(std::move(message_start)) {}
+        message_starts_(std::move(message_starts)) {}
   // Writes the model's sequence to the prompt cache file; nothing without one or before a request.
   [[nodiscard]] Status save();
   // `wanted`, when given, is asked before each prompt chunk.
@@ -100,7 +116,7 @@ class Session {
   const uint32_t context_;
   std::function<bool(int32_t)> is_stop_;
   PromptCache cache_;
-  MessageStart message_start_;
+  MessageStarts message_starts_;
   bool restore_tried_ = false;  // the file is read for the first request only
   std::chrono::steady_clock::time_point first_token_{};  // when the running request selected its first token
   std::vector<uint32_t> consumed_;  // the tokens the model's state holds

@@ -22,8 +22,8 @@ Status configure_chatml(ServeEngine& engine, const std::shared_ptr<Files>& files
     return token == stop || token == files->tokenizer->eos_id();
   };
   // Message text is never tokenized as a control token, so every marker begins a message.
-  engine.message_start = [marker = uint32_t(*start)](std::span<const uint32_t> prompt) {
-    return last_message_start(prompt, marker);
+  engine.message_starts = [marker = uint32_t(*start)](std::span<const uint32_t> prompt) {
+    return message_starts(prompt, marker);
   };
   engine.parser = [think, close](const ChatRequest& request, const ApiRequest& api) {
     const bool open = think && close && prompt_ends_in_think(request.tokens, *think, *close);

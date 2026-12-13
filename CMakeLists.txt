@@ -282,6 +282,11 @@ add_executable(qwen4_state_file_test src/model/state_file_test.cpp src/model/sta
 target_include_directories(qwen4_state_file_test PRIVATE src)
 add_dependencies(qwen4_state_file_test no_exceptions_policy)
 add_test(NAME qwen4_state_file COMMAND qwen4_state_file_test)
+add_executable(qwen4_checkpoints_test src/runner/checkpoints_test.cpp src/runner/checkpoints.cpp
+    src/runner/checkpoint_file.cpp src/model/state_file.cpp)
+target_include_directories(qwen4_checkpoints_test PRIVATE src)
+add_dependencies(qwen4_checkpoints_test no_exceptions_policy)
+add_test(NAME qwen4_checkpoints COMMAND qwen4_checkpoints_test)
 add_executable(qwen4_kv_nvfp4_test src/reference/kv_nvfp4_test.cpp)
 target_link_libraries(qwen4_kv_nvfp4_test PRIVATE qwen4_reference)
 add_test(NAME qwen4_kv_nvfp4 COMMAND qwen4_kv_nvfp4_test)
@@ -532,7 +537,8 @@ foreach(name ple head screen)
 endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
-add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/record.cpp src/runner/weights.cpp src/layers/dense.cpp
+add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
+    src/runner/checkpoint_file.cpp src/core/memory.cpp src/runner/record.cpp src/runner/weights.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
   src/speculation/taps.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/speculate.cpp src/layers/screen.cpp

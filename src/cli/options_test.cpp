@@ -63,6 +63,14 @@ int main() {
   test_require(!parse({"--model","m","--ple","e","--model-draft"}),"accepted --model-draft without a directory");
   test_require(!parse({"--model","m","--ple","e","--model-draft","d","--draft"}),"accepted the MTP block and a drafter");
   test_require(bool(parse({"--model","m","--ple","e","--model-draft","d","--prompt-cache","c"})),"a prompt cache with a drafter");
+  test_require(bool(parse({"--model","m","--ple","e","--draft","--prompt-cache","c"})),"a prompt cache with the MTP block");
+  // llama.cpp's checkpoint flags: the host memory in MiB and the count.
+  const auto kept=test_value(parse({"--model","m","--ple","e"}));
+  test_require(kept.cache_ram_mib==2048 && kept.checkpoints==32,"2 GiB and 32 checkpoints by default");
+  const auto limited=test_value(parse({"--model","m","--ple","e","--cache-ram","0","--ctx-checkpoints","5"}));
+  test_require(limited.cache_ram_mib==0 && limited.checkpoints==5,"checkpoint limits");
+  test_require(!parse({"--model","m","--ple","e","--cache-ram","x"}) && !parse({"--model","m","--ple","e","--cache-ram"}) &&
+               !parse({"--model","m","--ple","e","--ctx-checkpoints","-1"}),"bad checkpoint limits");
   // llama.cpp's --spec-ngram-size-n: draft from the sequence's own repeats (needs a drafter); 0 or absent is off.
   test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d","--spec-ngram-size-n","6"})).ngram==6,"an n-gram size");
   test_require(test_value(parse({"--model","m","--ple","e","--model-draft","d"})).ngram==0,"no n-gram lookup by default");
@@ -96,7 +104,6 @@ int main() {
   test_require(test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache=="c.state","the prompt cache file");
   test_require(test_value(parse({"--model","m","--ple","e"})).prompt_cache.empty(),"no prompt cache by default");
   test_require(!parse({"--model","m","--ple","e","--prompt-cache"}),"accepted --prompt-cache without a file");
-  test_require(!parse({"--model","m","--ple","e","--prompt-cache","c.state","--draft"}),"accepted a prompt cache with --draft");
   const auto flags=test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state","--prompt-cache-ro","--prompt-cache-all"}));
   test_require(flags.prompt_cache_ro && flags.prompt_cache_all,"the companion flags");
   test_require(!test_value(parse({"--model","m","--ple","e","--prompt-cache","c.state"})).prompt_cache_ro,"read-write by default");

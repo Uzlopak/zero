@@ -81,6 +81,12 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
       o.prompt_cache=argv[++i];
       continue;
     }
+    if (flag=="--cache-ram" || flag=="--ctx-checkpoints") {
+      if (i+1==argc) return failure(std::string(flag)+" needs a number");
+      ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],flag));
+      (flag=="--cache-ram"?o.cache_ram_mib:o.checkpoints)=n;
+      continue;
+    }
     if (flag=="--trace") {
       if (i+1==argc) return failure("--trace needs a list: startup, prefill, decode");
       ZERO_CHECK(add_trace(o.trace,argv[++i]));
@@ -147,7 +153,6 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if ((!o.drafter.empty() || (o.ngram && !o.draft)) && !given) o.drafts=7;
   if (o.drafter.empty() && o.draft && o.drafts>3) return failure("--spec-draft-n-max needs 1 to 3 for the MTP block (up to 7 with --model-draft)");
   if (o.draft && !o.drafter.empty()) return failure("--draft (the MTP block) and --model-draft are exclusive");
-  if (o.draft && !o.prompt_cache.empty()) return failure("--prompt-cache does not work with --draft yet");
   ZERO_ASSIGN(type,kv.both());
   o.kv=type;
   if (!o.trace.graph_dir.empty() && !o.trace.startup && !o.trace.prefill && !o.trace.decode)

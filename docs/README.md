@@ -11,6 +11,7 @@
 | [others.md](others.md) | Ideas from other engines for Qwen4, ranked |
 | [dflash2-others.md](dflash2-others.md) | DFlash 2: approaches still open |
 | [web-ui.md](web-ui.md) | Web UI: assessment of other engines and a prioritized plan |
+| [todo-prompt-cache.md](todo-prompt-cache.md) | Prompt cache and server prompt path: what is left |
 
 Every model runs on Level Zero with hand-kept Xe assembly kernels from `shaders/` (`common`, `qwen4`, `dflash2`, `ngram`); see
 [AGENTS.md](../AGENTS.md) for the kernel workflow and the engine's invariants.

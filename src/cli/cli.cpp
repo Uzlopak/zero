@@ -8,12 +8,13 @@ namespace {
 struct Alias { std::string_view llama, ours; };
 constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},{"--n-predict","--predict"},
     {"-c","--ctx-size"},{"-s","--seed"},{"-cnv","--conversation"},
-    {"-ctk","--cache-type-k"},{"-ctv","--cache-type-v"},{"-md","--model-draft"}};
+    {"-ctk","--cache-type-k"},{"-ctv","--cache-type-v"},{"-md","--model-draft"},
+    {"-cram","--cache-ram"},{"-ctxcp","--ctx-checkpoints"}};
 // Options followed by a value. A new one must be listed here.
 constexpr std::string_view valued[]{
     "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--host",
     "--port","--api-key","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
-    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph"};
+    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-ram","--ctx-checkpoints"};
 }
 std::vector<std::string> cli_llama_aliases(std::span<const char* const> arguments) {
   std::vector<std::string> out(arguments.begin(),arguments.end());
@@ -45,10 +46,12 @@ std::string_view cli_help() {
          "                          view them with scripts/mermaid_viewer.html\n"
          "  -ctk, --cache-type-k T  the KV cache type, f32 (default) or nvfp4 (vLLM's QAT NVFP4, 7x smaller);\n"
          "  -ctv, --cache-type-v T  keys and values share one cache, so give both the same type\n"
-         "        --prompt-cache FILE keep the prompt's state in FILE; a later prompt that starts with the same\n"
-         "                          tokens restores it and processes only the rest (not with --draft)\n"
+         "        --prompt-cache FILE keep the state and its checkpoints in FILE; a later prompt that starts with the\n"
+         "                          same tokens restores the longest and processes only the rest\n"
          "        --prompt-cache-ro   use the cache file but never write it\n"
          "        --prompt-cache-all  save again after the answer (the next prompt must continue the conversation)\n"
+         "  -cram, --cache-ram N    host memory for state checkpoints, MiB (default 2048; 0: none)\n"
+         "  -ctxcp, --ctx-checkpoints N  the most checkpoints kept (default 32)\n"
          "        --draft           speculative decoding, at most --spec-draft-n-max N drafts per step (default 3).\n"
          "                          The MTP block chains up to N drafts, 1 to 3, and stops at drafts unlikely to be kept\n"
          "  -md,  --model-draft DIR a DFlash 2 checkpoint (incoai/Qwen4-35B-A3B-DFlash2) drafts instead, up to N tokens\n"

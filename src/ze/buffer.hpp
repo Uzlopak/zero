@@ -8,7 +8,8 @@ namespace zero {
 // different caching attributes.
 // shared: one allocation both the CPU and the GPU address. device: GPU-only memory with full GPU caching:
 // mapped() is its device address, not for the host to touch; fill and copy it through ZeContext.
-enum class ZeMemory { shared, device };
+// host: host memory the GPU copies to and from directly, not zero-filled; for what is only copied.
+enum class ZeMemory { shared, device, host };
 
 class ZeBuffer {
  public:

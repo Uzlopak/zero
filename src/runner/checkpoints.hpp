@@ -1,0 +1,86 @@
+#pragma once
+// A sequence's checkpoints in host memory, apart from the GPU. A recurrent state cannot step back, so each keeps the
+// whole of it; the KV rows of a sequence are only appended, so checkpoints of one share them, in segments.
+#include "core/status.hpp"
+
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace zero {
+// Where checkpoint bytes come from; empty: the heap. The GPU runner gives memory the GPU copies to and from directly.
+using HostAlloc=std::function<Result<std::shared_ptr<uint8_t>>(size_t)>;
+
+// Bytes in host memory, or a slice of an allocation they keep alive. Made without exceptions: a checkpoint that
+// cannot be allocated is left out.
+class HostBytes {
+ public:
+  [[nodiscard]] static Result<HostBytes> create(size_t size, const HostAlloc& alloc={});
+  [[nodiscard]] Result<HostBytes> slice(size_t offset, size_t size) const;
+  uint8_t* data() const { return data_.get(); }
+  size_t size() const { return size_; }
+  std::span<uint8_t> span() const { return {data_.get(), size_}; }
+ private:
+  std::shared_ptr<uint8_t> data_;
+  size_t size_=0;
+};
+// Buffers of these sizes, back to back in one allocation.
+[[nodiscard]] Result<std::vector<HostBytes>> host_block(std::span<const size_t> sizes, const HostAlloc& alloc);
+
+// Rows are copied out only before something would overwrite them: until then `rows` is empty, the GPU state holds
+// them, and `pending` is their size.
+struct Segment {
+  uint32_t from=0, to=0;
+  std::vector<HostBytes> rows;
+  size_t pending=0;
+  size_t bytes() const;
+};
+
+struct Checkpoint {
+  std::vector<uint32_t> tokens;
+  std::vector<std::shared_ptr<Segment>> segments;  // ascending; the last ends at tokens.size()
+  std::vector<HostBytes> whole;                          // the buffers kept entire
+  uint32_t draft_position=0;                             // of the MTP block
+  bool end=false;  // the sequence as a prompt or a save left it: a longer one of the same sequence replaces it
+  size_t bytes() const;  // whole and every segment, shared or not
+};
+
+struct CheckpointLimits {
+  size_t count=32;
+  size_t bytes=size_t(2048)<<20;  // 0: none are kept
+};
+
+class CheckpointStore {
+ public:
+  explicit CheckpointStore(CheckpointLimits limits={}, HostAlloc memory={}) : limits_(limits), memory_(std::move(memory)) {}
+  const HostAlloc& memory() const { return memory_; }
+  // Keeps it in place of one with the same tokens (and, for an `end` one, of the shorter `end` ones it extends);
+  // the least recently used go until the limits hold. One that alone exceeds them is not kept.
+  void add(std::shared_ptr<const Checkpoint>);
+  // The longest checkpoint whose tokens are a proper prefix of `input` and more than `beyond`; nullptr for none.
+  // Every one on the input's path counts as used, the longest last.
+  [[nodiscard]] std::shared_ptr<const Checkpoint> find(std::span<const uint32_t> input, size_t beyond=0);
+  // Frees the least recently used one; false when there is none.
+  bool evict();
+  // Frees every checkpoint that shares these rows.
+  void drop(const Segment*);
+  const std::vector<std::shared_ptr<const Checkpoint>>& entries() const { return entries_; }  // least recently used first
+  size_t bytes() const;  // a shared segment counted once
+  const CheckpointLimits& limits() const { return limits_; }
+
+ private:
+  CheckpointLimits limits_;
+  HostAlloc memory_;
+  std::vector<std::shared_ptr<const Checkpoint>> entries_;
+};
+
+// The prompt cache's file (model/state_file.hpp) holding these checkpoints, a shared segment written once. Reading
+// adds the file's to `store`, in its order; a file of another identity, or incomplete or malformed, adds none.
+[[nodiscard]] Status write_checkpoints(const std::string& path, uint64_t identity,
+                                       std::span<const std::shared_ptr<const Checkpoint>>);
+using CheckpointValid=bool (*)(const Checkpoint&, const void* context);
+[[nodiscard]] Status read_checkpoints(const std::string& path, uint64_t identity, CheckpointStore& store,
+                                      CheckpointValid valid=nullptr, const void* context=nullptr);
+}

@@ -218,15 +218,18 @@ struct ScriptModel : ServeModel {
     return {};
   }
   std::vector<size_t> ends;  // per feed, where it said the prompt ends
+  std::vector<std::pair<size_t, size_t>> fed_to;  // per feed, the state after it and what it said follows
   Status feed(std::span<const uint32_t> tokens, size_t following) override {
     ends.push_back(state.size() + tokens.size() + following);
+    fed_to.emplace_back(state.size() + tokens.size(), following);
+    pieces.push_back(state.size() + tokens.size());
     if (fail) return failure("device lost", ErrorCode::level_zero);
     state.insert(state.end(), tokens.begin(), tokens.end());
     fed += uint32_t(tokens.size());
     return {};
   }
   Result<int32_t> select(std::span<const uint32_t> tokens) override {
-    if (prompting) fed += uint32_t(tokens.size());
+    if (prompting) { fed += uint32_t(tokens.size()); pieces.push_back(state.size() + tokens.size()); }
     prompting = false;
     if (fail) return failure("device lost", ErrorCode::level_zero);
     state.insert(state.end(), tokens.begin(), tokens.end());
@@ -238,24 +241,27 @@ struct ScriptModel : ServeModel {
     state.resize(position);
     return {};
   }
-  // The snapshots, one per slot; the longest that the input goes on from is restored.
-  std::array<std::vector<uint32_t>, snapshot_slots> snaps;
-  uint32_t snapshots = 0, checkpoints = 0;  // of the prompt's end, of its last message's start
-  Status snapshot(Snapshot slot) override {
-    snaps[size_t(slot)] = state;
-    ++(slot == Snapshot::prompt ? snapshots : checkpoints);
+  // The checkpoints; the longest past `beyond` that the input goes on from is restored.
+  std::vector<std::vector<uint32_t>> copies;
+  uint32_t snapshots = 0, checkpoints = 0;  // of the prompt's end, at the positions within it
+  Status checkpoint(bool end) override {
+    copies.push_back(state);
+    ++(end ? snapshots : checkpoints);
     return {};
   }
-  Result<size_t> restore_snapshot(std::span<const uint32_t> input) override {
+  Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond) override {
     const std::vector<uint32_t>* best = nullptr;
-    for (const auto& snap : snaps)
-      if (!snap.empty() && snap.size() < input.size() && std::ranges::equal(snap, input.first(snap.size())) &&
-          (!best || snap.size() > best->size()))
-        best = &snap;
+    for (const auto& one : copies)
+      if (one.size() > beyond && one.size() < input.size() && std::ranges::equal(one, input.first(one.size())) &&
+          (!best || one.size() > best->size()))
+        best = &one;
     if (!best) return size_t(0);
     state = *best;
     return best->size();
   }
+  CheckpointUse checkpoint_use() const override { return {copies.size(), 100 * copies.size()}; }
+  // The sizes of the pieces a request read, to compare a resumed read with a cold one.
+  std::vector<size_t> pieces;
   // A disk of saved sequences by file name, shared between models, like the prompt cache files.
   std::map<std::string, std::vector<uint32_t>>* disk = nullptr;
   Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input) override {
@@ -305,10 +311,13 @@ void metric_families() {
   resumed.snapshot_taken = true;
   outcomes.queued();
   outcomes.started();
+  resumed.checkpoints = 3;
+  resumed.checkpoint_bytes = 1234;
   outcomes.finished("stop", resumed, 0, 1, {2, 7});
   const auto counted = outcomes.render("m", 4096, {});
   test_require(has(counted, "zero_prefix_starts_total{start=\"snapshot\"} 1") && has(counted, "zero_prefix_starts_total{start=\"reset\"} 0") &&
-      has(counted, "zero_snapshots_taken_total 1") && has(counted, "zero_tool_calls_total 2") &&
+      has(counted, "zero_snapshots_taken_total 1") &&
+      has(counted, "zero_checkpoints 3") && has(counted, "zero_checkpoint_bytes 1234") && has(counted, "zero_tool_calls_total 2") &&
       has(counted, "zero_reasoning_tokens_total 7"), "outcome counters");
   Metrics info;
   info.set_info({{"commit", "abc"}, {"kv", "f32"}});
@@ -531,71 +540,104 @@ void snapshot_sessions() {
   test_require(test_value(session.run(unrelated, params, collect)).start == Start::reset, "an unrelated prompt resets");
 }
 
+// Where a prompt is split and kept: message starts 1024 apart, 8192 at most between them, and where the last message
+// begins, each rounded down to 8 so the pieces need no single tokens.
+void checkpoint_places() {
+  static constexpr uint32_t mark = 1000;
+  test_require(message_starts(std::vector<uint32_t>{mark, 1, mark, 2, mark}, mark) == std::vector<size_t>({0, 2, 4}), "message starts");
+  const auto at = [](std::vector<size_t> starts, size_t size) { return checkpoint_positions(starts, size); };
+  test_require(at({}, 100).empty() && at({0}, 2000).empty(), "one message has none");
+  test_require(at({0, 301, 350}, 360) == std::vector<size_t>({296}), "where the last message begins, rounded down");
+  test_require(at({0, 100, 130}, 200).empty(), "too little before it");
+  test_require(at({0, 600, 1100, 1500, 2300, 2400}, 2410) == std::vector<size_t>({1096, 2296}),
+      "starts 1024 apart, and the last message's");
+  test_require(at({}, 20000) == std::vector<size_t>({8192, 16384}), "a long stretch is split every 8192");
+  test_require(at({0, 9000, 9100}, 9200) == std::vector<size_t>({8192, 9000}), "also before a message");
+  // A longer prompt keeps the places of a shorter one it starts with, apart from the last message's.
+  const auto shorter = at({0, 1100, 1500, 1600}, 1700), longer = at({0, 1100, 1500, 1600, 2600, 2700}, 2800);
+  test_require(shorter == std::vector<size_t>({1096, 1496}) && longer == std::vector<size_t>({1096, 2600}), "a shared prefix");
+}
+
 // A checkpoint where the last message begins: editing that message need not read what came before it again.
 void message_checkpoints() {
   static constexpr uint32_t mark = 1000;  // begins each message and the reply's opening
-  test_require(last_message_start(std::vector<uint32_t>{mark, 1, mark, 2, 3, mark, 4}, mark) == 2, "the last message's start");
-  test_require(last_message_start(std::vector<uint32_t>{mark, 1, 2}, mark) == 0 && last_message_start(std::vector<uint32_t>{1, 2}, mark) == 0,
-      "one message or none has no checkpoint");
   const auto message = [](std::vector<uint32_t>& prompt, size_t length, uint32_t word) {
     prompt.push_back(mark);
     prompt.insert(prompt.end(), length - 1, word);
   };
+  const MessageStarts starts = [](std::span<const uint32_t> prompt) { return message_starts(prompt, mark); };
   ScriptModel model;
   model.refuse_rewind = true;
   model.chunk = 64;  // the checkpoint falls inside a chunk
   model.script = {5, 6, 0};
-  Session session(model, 2048, [](int32_t t) { return t == 0; }, {},
-      [](std::span<const uint32_t> prompt) { return last_message_start(prompt, mark); });
+  Session session(model, 4096, [](int32_t t) { return t == 0; }, {}, starts);
   SamplingParams params;
   params.temperature = 0;
   const TokenSink collect = [](int32_t) -> Result<bool> { return true; };
   std::vector<uint32_t> history;
-  message(history, 300, 1);
+  message(history, 323, 1);  // not a multiple of 8
   auto prompt = history;
   message(prompt, 40, 2);
   message(prompt, 3, 3);  // the reply's opening
   const auto first = test_value(session.run(prompt, params, collect));
-  test_require(first.snapshot_taken && model.checkpoints == 1 && model.snapshots == 1, "both snapshots are taken");
-  test_require(model.snaps[size_t(Snapshot::message)].size() == 300, "the checkpoint sits where the last message begins");
-  test_require(model.ends.size() > 2 && std::ranges::all_of(model.ends, [&](size_t end) { return end == prompt.size(); }),
-      "every piece says how much of the prompt follows it");
+  test_require(first.snapshot_taken && model.checkpoints == 1 && model.snapshots == 1, "both are taken");
+  test_require(model.copies[0].size() == 320 && model.copies[1].size() == prompt.size() - 1,
+      "one where the last message begins, one before the last token");
+  test_require(first.checkpoints == 2 && first.checkpoint_bytes == 200, "what the model keeps is reported");
+  // Only the last message can be the prompt's tail: what ends before it starts says so, so that a checkpoint there
+  // holds what a cold read computes, wherever a longer or shorter last message ends.
+  test_require(model.fed_to.size() > 2 && std::ranges::all_of(model.fed_to, [&](const auto& feed) {
+    return feed.second == (feed.first <= 320 ? SIZE_MAX : prompt.size() - feed.first);
+  }), "every piece says how much of the prompt's tail follows it");
 
   auto edited = history;
   message(edited, 40, 4);
   message(edited, 3, 3);
   model.fed = 0;
+  model.pieces.clear();
   const auto after_edit = test_value(session.run(edited, params, collect));
-  test_require(after_edit.start == Start::snapshot && after_edit.cached_tokens == 300 && model.fed == 43 && model.resets == 0,
+  test_require(after_edit.start == Start::snapshot && after_edit.cached_tokens == 320 && model.fed == 46 && model.resets == 0,
       "an edited last message resumes from where it begins");
   test_require(model.checkpoints == 1, "a checkpoint that was restored is kept");
+  // A cold read of the same prompt is split at the same places past the resume point.
+  ScriptModel cold;
+  cold.chunk = 64;
+  cold.script = {0};
+  Session fresh(cold, 4096, [](int32_t t) { return t == 0; }, {}, starts);
+  test_value(fresh.run(edited, params, collect));
+  test_require(std::ranges::equal(model.pieces, std::span(cold.pieces).last(model.pieces.size())) && cold.pieces.size() > model.pieces.size(),
+      "a resumed read is split as a cold one");
 
-  // The edit read too little for a new end snapshot: its repeat uses the checkpoint, the first prompt's the longer copy.
-  test_require(test_value(session.run(edited, params, collect)).cached_tokens == 300, "a repeat of the edit resumes too");
-  model.fed = 0;
-  const auto again = test_value(session.run(prompt, params, collect));
-  test_require(again.cached_tokens == prompt.size() - 1 && model.fed == 1, "a repeat resumes from the longer snapshot");
+  // Turns keep a checkpoint each, so an earlier message can be edited too.
+  auto second = prompt;
+  second.insert(second.end(), {5, 6});
+  message(second, 30, 7);
+  const size_t second_start = second.size() - 30;
+  message(second, 3, 3);
+  test_value(session.run(second, params, collect));
+  auto third = second;
+  third.insert(third.end(), {5, 6});
+  message(third, 30, 8);
+  message(third, 3, 3);
+  test_value(session.run(third, params, collect));
+  auto older = std::vector<uint32_t>(second.begin(), second.begin() + std::ptrdiff_t(second_start));
+  message(older, 20, 9);
+  message(older, 3, 3);
+  const auto edited_older = test_value(session.run(older, params, collect));
+  // The conversation went on past the rounded place, so the checkpoint is where that message began exactly.
+  test_require(edited_older.start == Start::snapshot && edited_older.cached_tokens == second_start,
+      "an edit of an earlier message resumes where that message began");
 
-  // A short turn: too little is read for a new end snapshot, but the new last message gets its checkpoint.
-  auto next = edited;
-  next.insert(next.end(), {5, 6});
-  message(next, 20, 7);
-  const size_t boundary = next.size() - 20;
-  message(next, 3, 3);
-  const uint32_t ends = model.snapshots;
-  test_value(session.run(next, params, collect));
-  test_require(model.snapshots == ends && model.snaps[size_t(Snapshot::message)].size() == boundary,
-      "a short turn moves the checkpoint");
-  auto reworded = std::vector<uint32_t>(next.begin(), next.begin() + std::ptrdiff_t(boundary));
-  message(reworded, 20, 8);
-  message(reworded, 3, 3);
-  test_require(test_value(session.run(reworded, params, collect)).cached_tokens == boundary, "and it is used");
+  // Another conversation in between does not lose this one's checkpoints.
+  std::vector<uint32_t> other;
+  message(other, 300, 11);
+  test_value(session.run(other, params, collect));
+  test_require(test_value(session.run(edited, params, collect)).cached_tokens == 320, "a conversation is taken up again");
 
   // A short history is cheap to read again.
   ScriptModel small;
   small.script = {0};
-  Session brief(small, 2048, [](int32_t t) { return t == 0; }, {},
-      [](std::span<const uint32_t> tokens) { return last_message_start(tokens, mark); });
+  Session brief(small, 4096, [](int32_t t) { return t == 0; }, {}, starts);
   std::vector<uint32_t> chat;
   message(chat, 100, 1);
   message(chat, 300, 2);
@@ -798,6 +840,7 @@ int main() {
   sampled_drafting();
   draft_counts();
   snapshot_sessions();
+  checkpoint_places();
   message_checkpoints();
   cached_sessions();
   interrupted_sessions();

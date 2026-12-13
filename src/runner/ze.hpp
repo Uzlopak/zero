@@ -3,6 +3,8 @@
 // The CPU only reads the engram rows; sampling runs on the GPU.
 #include "model/config.hpp"
 #include <array>
+#include "runner/checkpoints.hpp"
+#include "runner/state_rows.hpp"
 #include "model/engram.hpp"
 #include "layers/attn.hpp"
 #include "dflash2/width.hpp"
@@ -49,6 +51,7 @@ struct Qwen4ZeOptions {
   std::string dflash2;          // a DFlash 2 drafter directory (dflash2_model.hpp): speculate() drafts with it instead of the
                                 // MTP block (exclusive with draft); sets taps, drafts is 1 to 3 as for the block
   uint32_t ngram=0;             // with dflash2: draft from an earlier repeat of the last this many tokens (ngram.cpp); 0: off
+  CheckpointLimits checkpoints;  // the sequence's checkpoints in host memory (checkpoint())
   std::vector<uint32_t> taps;   // DFlash 2 taps (taps.hpp): the trunk layers whose next attention read is kept per position
 };
 class Qwen4Ze {
@@ -88,19 +91,20 @@ class Qwen4Ze {
   // past `pending` and the drafts before the first wrong one. Returns the tokens now known: the accepted
   // drafts and the token after them; the last is the new selected() token, not yet in the sequence.
   [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending);
-  // The prompt cache: save_state writes the sequence (its tokens and every state buffer, only the rows in use) to
-  // `path`. load_state takes that file when this model and these options wrote it and its tokens are a proper
-  // prefix of `input`, and returns how many tokens it restored; 0 leaves the sequence untouched. Not with
-  // options.draft: the MTP block would also need its position and the last residual.
+  // Checkpoints of the sequence in host memory (checkpoints.hpp), from which a later prompt that starts with its
+  // tokens goes on: the recurrent state cannot step back. checkpoint() keeps the sequence as it stands (`end`: a
+  // later, longer one of it replaces this one); one that memory cannot take is left out. restore_checkpoint()
+  // returns to the longest whose tokens are a proper prefix of `input` and more than `beyond`, and gives their
+  // number (0: none, the sequence untouched).
+  [[nodiscard]] Status checkpoint(bool end=false);
+  [[nodiscard]] Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond=0);
+  size_t checkpoint_count() const { return checkpoints_.entries().size(); }
+  size_t checkpoint_bytes() const { return checkpoints_.bytes(); }
+  // The prompt cache: save_state writes the checkpoints and the sequence as it stands to `path`. load_state adds
+  // the file's checkpoints, when this model and these options wrote it, and restores as restore_checkpoint does
+  // from nothing.
   [[nodiscard]] Status save_state(const std::string& path);
   [[nodiscard]] Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input);
-  // In-memory copies of the sequence (the rows in use of every state buffer, in device memory): snapshot() takes one
-  // into `slot`, restore_snapshot() returns to the longest whose tokens are a proper prefix of `input` and gives their
-  // number (0: not restored, the sequence untouched). Not with options.draft. A copy that cannot be made leaves its
-  // slot empty.
-  static constexpr size_t snapshot_slots=2;
-  [[nodiscard]] Status snapshot(size_t slot=0);
-  [[nodiscard]] Result<size_t> restore_snapshot(std::span<const uint32_t> input);
   // With options.taps: position `position`'s taps, taps().size() * hidden floats (the ring keeps the last `positions()`).
   [[nodiscard]] Status read_taps(uint32_t position, std::vector<float>& out) const;
   // With options.dflash2: the drafter's path after `pending` (the selected token, not yet in the sequence) at the
@@ -133,9 +137,22 @@ class Qwen4Ze {
   // The indexer of the attention layer at `prefix`: its weights, its caches (made here) and the shared scratch;
   // behind the decode gates with `gated`.
   [[nodiscard]] Result<Qwen4ZeAttn::Qsa> indexer(const std::string& prefix, bool gated);
-  // Bytes of a state buffer holding `count` positions, and a hash of what a saved sequence depends on.
-  size_t state_bytes(const std::string& name, size_t size, size_t count) const noexcept;
+  // How the state buffer `name` splits by position, and a hash of what a saved sequence depends on.
+  StateRows state_rows(const std::string& name, size_t size) const noexcept;
   uint64_t state_identity() const noexcept;
+  // The sequence as a checkpoint, its rows shared with those taken or restored before, and back.
+  [[nodiscard]] Result<std::shared_ptr<const Checkpoint>> capture(bool end);
+  // The buffers kept entire: the recurrent ones and, with the MTP block, its residual.
+  std::vector<std::pair<const void*,size_t>> whole_buffers() const;
+  // Once the buffers exist: checkpoints_ takes its bytes from host allocations.
+  void keep_checkpoints_in_host_memory();
+  // KV rows stay in the state until something would overwrite them. rewind() is that moment for the positions from
+  // `position` on: it copies out what checkpoints still share there and takes those segments off live_.
+  [[nodiscard]] Status rewind(size_t position);
+  [[nodiscard]] Status fetch_rows(Segment&);
+  void clear_sequence();  // all of reset() but the rewind
+  [[nodiscard]] Status apply(const Checkpoint&);
+  bool fits_state(const Checkpoint&) const noexcept;
   [[nodiscard]] Status initialize_draft(const std::string& directory);
   [[nodiscard]] Status initialize_dflash2(const std::string& directory);
   [[nodiscard]] Status initialize_ngram(const std::string& directory);
@@ -226,11 +243,8 @@ class Qwen4Ze {
   std::shared_ptr<Shared> s_;                   // activation buffers every layer reuses
   std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
   std::vector<uint32_t> tokens_;
-  struct Copy {
-    std::vector<ZeBuffer> buffers;  // per state buffer, what `tokens` used of it
-    std::vector<uint32_t> tokens;   // empty: no snapshot
-  };
-  std::array<Copy,snapshot_slots> snapshots_;
+  CheckpointStore checkpoints_;
+  std::vector<std::shared_ptr<Segment>> live_;  // the state's rows from position 0, as checkpoints share them
   std::vector<float> logits_;
   std::vector<float> draft_logits_;
   std::vector<std::vector<float>> residuals_;   // with trace

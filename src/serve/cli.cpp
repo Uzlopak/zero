@@ -29,12 +29,12 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]] [--trace startup [--trace-graph DIR]]";
+    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]]\n       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]";
 
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
 bool qwen4_flag(std::string_view flag) {
   return flag == "--ple" || flag == "--model-draft" || flag == "--spec-type" || flag == "--spec-ngram-size-n" ||
-         is_kv_cache_type_flag(flag);
+         flag == "--cache-ram" || flag == "--ctx-checkpoints" || is_kv_cache_type_flag(flag);
 }
 
 struct Options {

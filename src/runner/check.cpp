@@ -13,7 +13,8 @@
 // select from position K + 3 on: the model's 2048 would need prompts the reference takes most of an hour over.
 // --prompt FILE: the file's text, tokenized, follows any TOKEN arguments.
 // --nvfp4: the KV cache as NVFP4 rows (kv_nvfp4.hpp), on the GPU and in the reference.
-// --state --text FILE: the prompt cache (Qwen4Ze::save_state) round trip on the GPU, logits identical.
+// --state --text FILE: checkpoints and the prompt cache on the GPU, logits and the next tokens identical to the
+//        sequence that never stopped; with --draft or --dflash2 DIR the decoding is speculative.
 // --vs-fp32 --text FILE: the logits after prefixes of the text with an FP32 cache against an NVFP4 cache (with --qsa K, the
 // sparse path and its FP8 indexer too), batched and one token at a time: KL(FP32 || NVFP4) and top-token agreement.
 // usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--qsa K] [--nvfp4] [--profile] [--batched] [--draft [--screen]]
@@ -288,82 +289,119 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   }
   return {};
 }
-// The prompt cache: a prefix saved, the sequence cleared and the file loaded must continue exactly as the sequence
-// that never stopped: the same calls, so the same chunks, and so identical logits.
-[[nodiscard]] Status state_round_trip(Qwen4Ze& gpu, const GgufFile& file, const char* path, size_t cap) {
+// What a sequence gives after `rest`: the logits, then the tokens of a few decode steps (speculative with a drafter).
+struct Continued {
+  std::vector<float> logits;
+  std::vector<uint32_t> tokens;
+  bool operator==(const Continued&) const=default;
+};
+[[nodiscard]] Result<Continued> continued(Qwen4Ze& gpu, std::span<const uint32_t> rest, bool speculating) {
+  if (!rest.empty()) ZERO_CHECK(gpu.prefill(rest));
+  Continued out;
+  ZERO_ASSIGN(logits,gpu.logits());
+  out.logits.assign(logits.begin(),logits.end());
+  ZERO_ASSIGN(first,gpu.selected());
+  out.tokens={uint32_t(first)};
+  for (int step=0;step<8;++step) {
+    if (speculating) {
+      ZERO_ASSIGN(more,gpu.speculate(out.tokens.back()));
+      out.tokens.insert(out.tokens.end(),more.begin(),more.end());
+    } else {
+      ZERO_CHECK(gpu.forward(out.tokens.back()));
+      ZERO_ASSIGN(token,gpu.selected());
+      out.tokens.push_back(uint32_t(token));
+    }
+  }
+  return out;
+}
+// Checkpoints and the prompt cache: a sequence restored from either must continue exactly as the one that never
+// stopped. The same calls, so the same chunks, and so identical logits and tokens.
+[[nodiscard]] Status state_round_trip(Qwen4Ze& gpu, const GgufFile& file, const char* path, size_t cap, bool speculating) {
   ZERO_ASSIGN(ids,encode(file,path));
-  const size_t head=std::min<size_t>(cap,ids.size()/2), total=std::min<size_t>(head+100,ids.size());
-  if (head<2 || total<=head+1) return failure("the text is too short for --state");
-  const std::span<const uint32_t> prefix=std::span(ids).first(head), whole=std::span(ids).first(total);
+  const size_t head=std::min<size_t>(cap,ids.size()/2), total=std::min<size_t>(head+100,ids.size()), mid=head/2;
+  if (mid<2 || total<=head+1) return failure("the text is too short for --state");
+  const std::span<const uint32_t> all(ids), prefix=all.first(head), whole=all.first(total), tail=whole.subspan(head);
   const std::string cache=std::string(path)+".state";
+  const auto same=[](const Continued& got, const Continued& want, const std::string& what)->Status {
+    std::cout<<what<<": "<<(got==want?"identical":"DIFFERENT")<<'\n';
+    if (got!=want) return failure(what+" continues differently");
+    return {};
+  };
+  const auto restored=[&](std::span<const uint32_t> input, size_t want)->Status {
+    const auto start=std::chrono::steady_clock::now();
+    ZERO_ASSIGN(got,gpu.restore_checkpoint(input));
+    const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    if (got!=want || (want && gpu.position()!=want))
+      return failure("restored "+std::to_string(got)+" tokens, not "+std::to_string(want));
+    if (want) std::cout<<"restored "<<got<<" tokens in "<<ms<<" ms\n";
+    return {};
+  };
+  // The file.
   gpu.reset();
   ZERO_CHECK(gpu.prefill(prefix));
   ZERO_CHECK(gpu.save_state(cache));
-  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
-  ZERO_ASSIGN(want,gpu.logits());
-  const std::vector<float> expected(want.begin(),want.end());
+  ZERO_ASSIGN(want,continued(gpu,tail,speculating));
   gpu.reset();
   ZERO_ASSIGN(none,gpu.load_state(cache,prefix));
   if (none!=0 || gpu.position()!=0) return failure("a prompt that is not longer than the cache must not load it");
-  ZERO_ASSIGN(other,gpu.load_state(cache,std::span(ids).subspan(1,total-1)));
+  ZERO_ASSIGN(other,gpu.load_state(cache,all.subspan(1,total-1)));
   if (other!=0) return failure("a prompt with another prefix must not load the cache");
-  const auto start=std::chrono::steady_clock::now();
-  ZERO_ASSIGN(restored,gpu.load_state(cache,whole));
-  const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-  if (restored!=head || gpu.position()!=head) return failure("the cache restored "+std::to_string(restored)+" tokens, not "+std::to_string(head));
-  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
-  ZERO_ASSIGN(got,gpu.logits());
-  const bool same=got.size()==expected.size() && std::equal(got.begin(),got.end(),expected.begin());
+  ZERO_ASSIGN(loaded,gpu.load_state(cache,whole));
+  if (loaded!=head || gpu.position()!=head) return failure("the cache restored "+std::to_string(loaded)+" tokens, not "+std::to_string(head));
+  ZERO_ASSIGN(from_file,continued(gpu,tail,speculating));
   std::error_code ignored;
-  std::cout<<head<<" tokens cached ("<<std::filesystem::file_size(cache,ignored)/1024/1024<<" MB, loaded in "<<ms<<" ms), "
-           <<total-head<<" more: logits "<<(same?"identical":"DIFFERENT")<<'\n';
+  std::cout<<head<<" tokens cached, "<<std::filesystem::file_size(cache,ignored)/1024/1024<<" MB\n";
+  ZERO_CHECK(same(from_file,want,"from the file"));
   std::filesystem::remove(cache,ignored);
-  if (!same) return failure("the restored sequence continues differently");
-  // The in-memory snapshot (the server's repeat and branch resume): the same round trip without a file.
+  // Two checkpoints of one sequence, sharing its rows.
   gpu.reset();
-  ZERO_CHECK(gpu.prefill(prefix));
-  const auto snap_taken=std::chrono::steady_clock::now();
-  ZERO_CHECK(gpu.snapshot());
-  const double snap_take_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-snap_taken).count();
-  // The second one reuses the buffers the first allocated: the copy alone.
-  const auto snap_again=std::chrono::steady_clock::now();
-  ZERO_CHECK(gpu.snapshot());
-  const double snap_again_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-snap_again).count();
-  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
+  ZERO_CHECK(gpu.prefill(prefix.first(mid)));
+  ZERO_CHECK(gpu.checkpoint());
+  ZERO_CHECK(gpu.prefill(prefix.subspan(mid)));
+  ZERO_CHECK(gpu.checkpoint());
+  ZERO_ASSIGN(split,continued(gpu,tail,speculating));
+  std::cout<<gpu.checkpoint_count()<<" checkpoints, "<<gpu.checkpoint_bytes()/(1<<20)<<" MB\n";
+  ZERO_CHECK(restored(whole,head));
+  ZERO_ASSIGN(longer,continued(gpu,tail,speculating));
+  ZERO_CHECK(same(longer,split,"the longer checkpoint"));
+  ZERO_CHECK(restored(prefix,mid));
+  ZERO_CHECK(gpu.prefill(prefix.subspan(mid)));
+  ZERO_ASSIGN(shorter,continued(gpu,tail,speculating));
+  ZERO_CHECK(same(shorter,split,"the shorter checkpoint"));
+  // A new sequence right after a checkpoint, while its rows are only in the state: reset copies them out.
   gpu.reset();
-  ZERO_ASSIGN(snap_none,gpu.restore_snapshot(prefix));
-  ZERO_ASSIGN(snap_other,gpu.restore_snapshot(std::span(ids).subspan(1,total-1)));
-  if (snap_none!=0 || snap_other!=0 || gpu.position()!=0) return failure("a snapshot must not restore for a prompt it is not a proper prefix of");
-  const auto snap_start=std::chrono::steady_clock::now();
-  ZERO_ASSIGN(snap_restored,gpu.restore_snapshot(whole));
-  const double snap_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-snap_start).count();
-  if (snap_restored!=head || gpu.position()!=head) return failure("the snapshot restored "+std::to_string(snap_restored)+" tokens, not "+std::to_string(head));
-  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
-  ZERO_ASSIGN(snap_got,gpu.logits());
-  const bool snap_same=snap_got.size()==expected.size() && std::equal(snap_got.begin(),snap_got.end(),expected.begin());
-  std::cout<<"snapshot of "<<head<<" tokens taken in "<<snap_take_ms<<" ms (again, buffers reused: "<<snap_again_ms<<" ms), restored in "<<snap_ms<<" ms: logits "<<(snap_same?"identical":"DIFFERENT")<<'\n';
-  if (!snap_same) return failure("the snapshot continues differently");
-  // Two slots (the server's message checkpoint and prompt end): the longest that fits is restored, and the shorter one
-  // still continues exactly after the longer was used.
-  const size_t mid=head/2;
+  ZERO_CHECK(gpu.prefill(prefix.first(mid)));
+  ZERO_CHECK(gpu.prefill(prefix.subspan(mid)));
+  ZERO_CHECK(gpu.checkpoint());
   gpu.reset();
-  ZERO_CHECK(gpu.prefill(whole.first(mid)));
-  ZERO_CHECK(gpu.snapshot(0));
-  ZERO_CHECK(gpu.prefill(whole.subspan(mid,head-mid)));
-  ZERO_CHECK(gpu.snapshot(1));
-  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
-  ZERO_ASSIGN(split,gpu.logits());
-  const std::vector<float> from_split(split.begin(),split.end());
-  ZERO_ASSIGN(longest,gpu.restore_snapshot(whole));
-  if (longest!=head) return failure("the longer snapshot was not restored");
-  ZERO_ASSIGN(shorter,gpu.restore_snapshot(whole.first(head)));
-  if (shorter!=mid || gpu.position()!=mid) return failure("the shorter snapshot was not restored");
-  ZERO_CHECK(gpu.prefill(whole.subspan(mid,head-mid)));
-  ZERO_CHECK(gpu.prefill(whole.subspan(head)));
-  ZERO_ASSIGN(again,gpu.logits());
-  const bool two_same=again.size()==from_split.size() && std::equal(again.begin(),again.end(),from_split.begin());
-  std::cout<<"two snapshots, at "<<mid<<" and "<<head<<" tokens: logits "<<(two_same?"identical":"DIFFERENT")<<'\n';
-  if (!two_same) return failure("the shorter snapshot continues differently");
+  ZERO_CHECK(gpu.prefill(all.subspan(1,head)));
+  ZERO_CHECK(restored(whole,head));
+  ZERO_ASSIGN(unsettled,continued(gpu,tail,speculating));
+  ZERO_CHECK(same(unsettled,split,"kept through a reset"));
+  // Another sequence in between overwrites the state; the checkpoint brings this one back.
+  gpu.reset();
+  ZERO_CHECK(gpu.prefill(all.subspan(1,head)));
+  ZERO_CHECK(gpu.checkpoint());
+  ZERO_CHECK(restored(whole,head));
+  ZERO_ASSIGN(after,continued(gpu,tail,speculating));
+  ZERO_CHECK(same(after,split,"after another sequence"));
+  // A checkpoint after decoding, where drafted rows lie past the sequence's end.
+  std::vector<uint32_t> sequence(whole.begin(),whole.end());
+  sequence.insert(sequence.end(),after.tokens.begin(),after.tokens.end()-1);
+  const std::vector<uint32_t> next{after.tokens.back()};
+  gpu.reset();
+  ZERO_CHECK(gpu.prefill(prefix.first(mid)));
+  ZERO_CHECK(gpu.prefill(prefix.subspan(mid)));
+  ZERO_ASSIGN(replayed,continued(gpu,tail,speculating));
+  ZERO_CHECK(same(replayed,after,"decoding repeated"));
+  if (gpu.position()!=sequence.size()) return failure("decoding left another length");
+  ZERO_CHECK(gpu.checkpoint());
+  ZERO_ASSIGN(on,continued(gpu,next,speculating));
+  gpu.reset();
+  sequence.push_back(next[0]);
+  ZERO_CHECK(restored(sequence,sequence.size()-1));
+  ZERO_ASSIGN(again,continued(gpu,next,speculating));
+  ZERO_CHECK(same(again,on,"after decoding"));
   return {};
 }
 // The drift after prefixes of a text, each one token past a whole number of chunks.
@@ -467,7 +505,7 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   }
   if (no_draft && speculate) options.draft=false;   // the draftless lookup alone (--ngram)
   if (!dflash2.empty()) {   // --speculate with the DFlash 2 drafter instead of the MTP block
-    if (!speculate) return failure("--dflash2 needs --speculate");
+    if (!speculate && !state) return failure("--dflash2 needs --speculate or --state");
     options.draft=false;
     options.dflash2=dflash2;
   }
@@ -494,7 +532,8 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   if (profile) return report(*gpu,tokens,batched,draft);
   if (!texts.empty()) {
     if (state) {
-      for (const char* path:texts) ZERO_CHECK(state_round_trip(*gpu,file,path,state_head));
+      for (const char* path:texts) ZERO_CHECK(state_round_trip(*gpu,file,path,state_head,
+          options.draft || !options.dflash2.empty()));
       return {};
     }
     for (const char* path:texts) ZERO_CHECK(survey(*gpu,file,path));

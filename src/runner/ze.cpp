@@ -1,5 +1,6 @@
 // Creation, the memory check and per-token execution of the Level Zero Qwen4.
 #include "runner/ze.hpp"
+#include "core/memory.hpp"
 #include "model/tensors.hpp"
 #include "dflash2/model.hpp"
 #include "core/loading_progress.hpp"
@@ -14,21 +15,6 @@
 
 namespace zero {
 namespace {
-// MemAvailable leaves out GPUReclaim, freed GPU pages the driver keeps pooled and
-// gives back under pressure, which can be many gigabytes.
-[[nodiscard]] Result<uint64_t> available_memory() {
-  std::ifstream info("/proc/meminfo");
-  std::string key;
-  uint64_t total=0;
-  bool found=false;
-  for (uint64_t kib=0;info>>key>>kib;info.ignore(64,'\n')) {
-    if (key!="MemAvailable:" && key!="GPUReclaim:") continue;
-    found=found || key=="MemAvailable:";
-    total+=kib*1024;
-  }
-  if (!found) return failure("cannot read MemAvailable",ErrorCode::io);
-  return total;
-}
 // Weights of the layers to load plus room for state and activations. The driver
 // pins device memory and there may be no swap, so running out kills processes.
 // Returns the bytes of weights that will be read. With `draft`, the MTP block after the layers too; `extra`:
@@ -54,7 +40,7 @@ namespace {
 }
 
 Qwen4Ze::Qwen4Ze(const GgufFile& file, const Qwen4Engram& engram, Qwen4Config config, const Qwen4ZeOptions& options)
-    : file_(file), engram_(engram), c_(std::move(config)), options_(options) {}
+    : file_(file), engram_(engram), c_(std::move(config)), options_(options), checkpoints_(options.checkpoints) {}
 
 Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwen4Engram& engram,
     const std::string& directory, const Qwen4ZeOptions& requested) {
@@ -96,6 +82,7 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   LoadingProgress::begin(bytes);
   if (options.trace) model->residuals_.resize(model->layers_);
   ZERO_CHECK(model->initialize(directory));
+  model->keep_checkpoints_in_host_memory();
   LoadingProgress::ready();
   return model;
 }
@@ -107,6 +94,12 @@ Result<ZeBatch*> Qwen4Ze::batch(uint32_t capacity) {
 }
 
 void Qwen4Ze::reset() {
+  // A new sequence writes its rows from the start.
+  if (const Status kept=rewind(0);!kept) failed_=true;
+  clear_sequence();
+}
+
+void Qwen4Ze::clear_sequence() {
   bool cleared=true;
   for (const ZeBuffer* buffer:recurrent_)
     cleared=bool(context_->fill_zero(buffer->mapped(),buffer->size())) && cleared;

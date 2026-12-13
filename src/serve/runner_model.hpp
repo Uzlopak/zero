@@ -47,21 +47,23 @@ class RunnerModel : public ServeModel {
       return size_t(0);
     }
   }
-  Status snapshot(Snapshot slot) override {
-    if constexpr (requires { runner_->snapshot(size_t(slot)); }) {
-      static_assert(Runner::snapshot_slots == zero::serve::snapshot_slots);
-      return runner_->snapshot(size_t(slot));
-    }
+  Status checkpoint(bool end) override {
+    if constexpr (requires { runner_->checkpoint(end); }) return runner_->checkpoint(end);
     else return {};
   }
-  Result<size_t> restore_snapshot(std::span<const uint32_t> input) override {
-    if constexpr (requires { runner_->restore_snapshot(input); }) {
-      ZERO_ASSIGN(restored, runner_->restore_snapshot(input));
+  Result<size_t> restore_checkpoint(std::span<const uint32_t> input, size_t beyond) override {
+    if constexpr (requires { runner_->restore_checkpoint(input, beyond); }) {
+      ZERO_ASSIGN(restored, runner_->restore_checkpoint(input, beyond));
       if (restored) position_ = uint32_t(restored);
       return restored;
     } else {
       return size_t(0);
     }
+  }
+  CheckpointUse checkpoint_use() const override {
+    if constexpr (requires { runner_->checkpoint_count(); runner_->checkpoint_bytes(); })
+      return {runner_->checkpoint_count(), runner_->checkpoint_bytes()};
+    else return {};
   }
   Status save_state(const std::string& path) override {
     if constexpr (requires { runner_->save_state(path); }) return runner_->save_state(path);

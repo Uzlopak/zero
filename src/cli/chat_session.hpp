@@ -67,14 +67,30 @@ template <class Model>
   return {};
 }
 
+// A model that keeps checkpoints of its state (runner/checkpoints.hpp): its recurrent state cannot step back.
+template <class Model>
+concept Checkpointed = requires(Model& model, std::span<const uint32_t> tokens) {
+  { model.checkpoint(true) } -> std::same_as<Status>;
+  { model.restore_checkpoint(tokens,size_t(0)) } -> std::same_as<Result<size_t>>;
+};
+
+// `keep`: a checkpoint before the prompt's last token, for a turn that may run past what the next one can use.
 template <class Model>
 [[nodiscard]] Status prefill_prompt(Model& model, const PromptCache& cache, std::span<const uint32_t> rest,
-                                    std::ostream& notes) {
+                                    std::ostream& notes, bool keep=false) {
   if constexpr (PromptCached<Model>) {
     if (!cache.file.empty() && !cache.read_only && rest.size()>=2) {
       ZERO_CHECK(model.prefill(rest.first(rest.size()-1)));
       if (const Status saved=model.save_state(std::string(cache.file));!saved)
         notes<<"prompt cache: not saved: "<<saved.error().message<<'\n';
+      ZERO_CHECK(model.prefill(rest.last(1)));
+      return {};
+    }
+  }
+  if constexpr (Checkpointed<Model>) {
+    if (keep && rest.size()>=2) {
+      ZERO_CHECK(model.prefill(rest.first(rest.size()-1)));
+      ZERO_CHECK(model.checkpoint(true));
       ZERO_CHECK(model.prefill(rest.last(1)));
       return {};
     }
@@ -164,7 +180,14 @@ struct ChatSession {
     ZERO_CHECK(restore_prompt(model,options.prompt_cache,input,held,std::cerr));
     // A turn that drafted past its end left rows that cannot be rewound, unless they begin this input
     // (an accepted draft of the end token).
-    if (!holds_prefix(held,model.position(),input)) model.reset();
+    if (!holds_prefix(held,model.position(),input)) {
+      size_t resumed=0;
+      if constexpr (Checkpointed<Model>) {
+        ZERO_ASSIGN(restored,model.restore_checkpoint(input,size_t(0)));
+        resumed=restored;
+      }
+      if (!resumed) model.reset();
+    }
     held=input;
     ChatTurnStats stats;
     stats.prefill_tokens=input.size()-model.position();
@@ -172,7 +195,7 @@ struct ChatSession {
     if (options.trace_prefill && !options.graph_dir.empty()) graph.emplace();
     start_trace(model,options.trace_prefill);
     const auto started=clock::now();
-    ZERO_CHECK(prefill_prompt(model,options.prompt_cache,std::span<const uint32_t>(input).subspan(model.position()),std::cerr));
+    ZERO_CHECK(prefill_prompt(model,options.prompt_cache,std::span<const uint32_t>(input).subspan(model.position()),std::cerr,options.draft));
     const auto prompted=clock::now();
     finish_trace(model,options.trace_prefill,"prefill",stats.prefill_tokens,seconds(prompted-started),*trace_out,graph,options.graph_dir);
     if (options.trace_decode && !options.graph_dir.empty()) graph.emplace();
