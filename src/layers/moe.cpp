@@ -19,14 +19,18 @@ Result<Qwen4ZeMoe> Qwen4ZeMoe::create(ZeContext& context, const std::string& dir
 
 Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuffer& x, const ZeBuffer& y,
                           const Weights& w, const Scratch& t, const ZeBuffer& step) const {
-  if (!s.used || s.used>s.experts || s.hidden%256 || s.width%256 || s.shared_width%32)
+  // Everything is checked here, so a refused call leaves the batch as it was.
+  if (!s.used || s.used>s.experts || !s.hidden || s.hidden%256 || !s.width || s.width%256 ||
+      s.width>UINT32_MAX/s.used || !s.shared_width || s.shared_width%32 || (w.q5k && s.width>s.hidden))
     return failure("Qwen4: unsupported mixture-of-experts shape");
+  if (s.used>16 || s.experts>256) return failure("Qwen4: unsupported expert count");  // moe_top
+  for (const ZeBuffer* experts:{&w.gate,&w.up,&w.down})
+    if (!experts->size() || experts->size()%s.experts) return failure("Qwen4: an expert tensor is not whole experts");
   const auto add=[&](Kernel k, std::array<uint32_t,3> grid, uint32_t group, std::initializer_list<ZeArg> args,
                      bool wait=true) {
     return batch.add(names[k],kernels_[k].kernel,grid,{group,1,1},args,wait);
   };
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  if (s.used>16 || s.experts>256) return failure("Qwen4: unsupported expert count");  // moe_top
   const auto dense=[&](const ZeBuffer& in, const Matrix& m, const ZeBuffer& out, uint32_t inputs, uint32_t rows,
                        bool wait) {
     if (w.q5k) return add(q5,{(rows+15)/16,1,1},128,{in,m.words,out,u(inputs),u(rows)},wait);
@@ -43,13 +47,11 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   ZERO_CHECK(dense(x,w.shared_up,t.shared_up,s.hidden,s.shared_width,true));
   ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)},false));
   // swiglu takes four values per work-item.
-  if (s.shared_width%4 || s.width%4) return failure("Qwen4: expert widths must be multiples of 4");
   ZERO_CHECK(add(swiglu,{(s.shared_width/4+127)/128,1,1},128,
       {t.shared_gate,t.shared_up,t.shared_act,step,u(s.shared_width)}));
   if (w.q5k) {
     // moe_q5k and dense_q5k, sixteen rows per group: gate into act and up into outputs (larger than act), SiLU(gate) * up
     // in place, then down from act.
-    if (s.width>s.hidden) return failure("Qwen4: unsupported mixture-of-experts shape");
     const std::array<uint32_t,3> wide{(s.width+15)/16,s.used,1}, narrow{(s.hidden+15)/16,s.used,1};
     ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,false));
     ZERO_CHECK(add(q5e,wide,128,{x,routed(w.gate),t.routes,t.act,u(s.hidden),u(s.width),u(0)},false));
@@ -59,7 +61,6 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
   }
   // moe_iq4xs: gate, up and SiLU, eight rows per subgroup of 8 (the rows are interleaved in eights), 128 per group.
-  if (s.width%8) return failure("Qwen4: expert width must be a multiple of 8");
   ZERO_CHECK(add(iq4,{(s.width+127)/128,s.used,1},128,{x,routed(w.gate),routed(w.up),t.routes,t.act,u(s.hidden),u(s.width)},false));
   ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,true));
   // moe_q4k: eight rows per subgroup of 8.

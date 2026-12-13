@@ -39,6 +39,19 @@ int main(int argc, char** argv) {
   const Qwen4ZeHcShape s{2048,4,256,1e-6f};
   const uint32_t wide=s.width*s.streams;
   const auto f16=[&](uint8_t* to, float value) { const _Float16 d=_Float16(value); std::memcpy(to,&d,2); };
+  {  // Shapes and weight sets mix() and combine() refuse before recording anything.
+    const auto b=upload(*context,std::vector<float>(16));
+    auto refused=test_value(ZeBatch::create(*context,16));
+    const Qwen4ZeHc::Weights plain{b,b,b,b}, both{b,b,b,b,&b,true}, q8_up{b,b,b,b,&b};
+    const Qwen4ZeHc::State state{b,b,b,b,b};
+    for (const Qwen4ZeHcShape& bad:{Qwen4ZeHcShape{0,4,256,1e-6f},{1u<<30,4,256,1e-6f},{2048,4,UINT32_MAX-1,1e-6f}})
+      test_require(!hc.mix(refused,bad,b,plain,state,true),"mixed an unusable shape");
+    test_require(!hc.mix(refused,s,b,both,state,true),"mixed with Q5_K and Q8_0 up weights at once");
+    test_require(!hc.mix(refused,{2048,4,100,1e-6f},b,q8_up,state,false),"mixed a Q8_0 up matrix of part blocks");
+    for (const Qwen4ZeHcShape& bad:{Qwen4ZeHcShape{0,4,256,1e-6f},{1u<<30,4,256,1e-6f}})
+      test_require(!hc.combine(refused,bad,b,b,b),"combined an unusable shape");
+    test_require(refused.size()==0,"a refused shape recorded dispatches");
+  }
   // Q8_0 down and Q6_K up as in the trunk, then Q5_K for both as in the MTP block.
   for (const bool q5k:{false,true})
   for (const bool inject:{true,false}) {

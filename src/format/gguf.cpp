@@ -305,8 +305,9 @@ Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
   f.fd_ = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (f.fd_ < 0) return failure("cannot open GGUF: "+path,ErrorCode::io);
   struct stat st{};
-  if (fstat(f.fd_, &st) != 0 || st.st_size < 24)
-    return failure("invalid GGUF file size",ErrorCode::io);
+  if (fstat(f.fd_, &st) != 0) return failure("cannot stat GGUF: "+path,ErrorCode::io);
+  if (!S_ISREG(st.st_mode)) return failure("GGUF path is not a regular file: "+path,ErrorCode::io);
+  if (st.st_size < 24) return failure("invalid GGUF file size",ErrorCode::io);
   const auto file_size = static_cast<uint64_t>(st.st_size);
   const long page = sysconf(_SC_PAGESIZE);
   ZERO_ASSIGN(mapped,align_up(file_size,page>0?static_cast<uint64_t>(page):4096u));
@@ -347,7 +348,7 @@ Result<GgufFile> GgufFile::open(const std::string& path, bool populate) {
   }
   if (const auto it = f.metadata_.find("general.alignment"); it != f.metadata_.end()) {
     const auto& value = it->second;
-    if (value.type != U32 || value.integer == 0 || value.integer % 8 != 0)
+    if (value.type != U32 || value.integer < 8 || !std::has_single_bit(value.integer))
       return failure("invalid GGUF general.alignment",ErrorCode::validation);
     f.alignment_ = value.integer;
   }

@@ -1,11 +1,13 @@
 #include "ze/arena.hpp"
 
 #include <algorithm>
+#include <limits>
 
 namespace zero {
 Result<ZeBuffer> ZeArena::take(size_t bytes) {
   if (!bytes) return failure("arena view size is zero");
-  constexpr size_t page=size_t(2)<<20, align=256;
+  constexpr size_t align=256;
+  if (bytes>std::numeric_limits<size_t>::max()-page) return failure("arena view size overflows");
   const size_t aligned=(bytes+align-1)/align*align;
   for (Block& b:blocks_)
     if (b.memory.size()-b.used>=aligned) {

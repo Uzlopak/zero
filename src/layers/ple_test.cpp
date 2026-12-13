@@ -4,6 +4,8 @@
 #include "layers/ple.hpp"
 #include "runner/test_support.hpp"
 
+#include <limits>
+
 int main(int argc, char** argv) {
   using namespace zero;
   test_require(argc==2,"usage: qwen4_ze_ple_test KERNEL_DIR");
@@ -28,6 +30,15 @@ int main(int argc, char** argv) {
   const auto history=zeros(size_t(wide)*(s.taps-1)*s.dilation), residual=zeros(wide), embedding=zeros(s.hidden),
       k=zeros(wide), kn=zeros(wide), v=zeros(s.hidden), q=zeros(wide), gated=zeros(wide), normed=zeros(wide);
   const auto rows_b=upload(std::vector<uint8_t>(s.hidden/32*34));
+  {  // Shapes record() refuses: no hidden values, a width past 32 bits, an unusable epsilon.
+    auto refused=test_value(ZeBatch::create(*context,16));
+    for (const Qwen4ZePleShape& bad:{Qwen4ZePleShape{0,4,4,3,1e-6f},{2048,1u<<21,4,3,1e-6f},{2048,4,4,3,0.f},
+         {2048,4,4,3,-1e-6f},{2048,4,4,3,std::numeric_limits<float>::infinity()},
+         {2048,4,4,3,std::numeric_limits<float>::quiet_NaN()}})
+      test_require(!ple.record(refused,bad,residual,rows_b,{key_b,value_b,nk,nq,nc,conv_b},history,
+          {embedding,k,kn,v,q,gated,normed}),"recorded an unusable engram shape");
+    test_require(refused.size()==0,"a refused shape recorded dispatches");
+  }
   auto batch=test_value(ZeBatch::create(*context,16));
   test_ok(ple.record(batch,s,residual,rows_b,{key_b,value_b,nk,nq,nc,conv_b},history,
       {embedding,k,kn,v,q,gated,normed}));

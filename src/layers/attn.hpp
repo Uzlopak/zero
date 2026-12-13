@@ -17,13 +17,15 @@ inline constexpr uint32_t qwen4_attn_segments=32;
 // Tokens a prefill attention dispatch takes at most: its partial sums are the largest per-token buffer.
 inline constexpr uint32_t qwen4_attn_slice=256;
 // The QSA indexer's geometry: four heads of 128, blocks of four positions.
-inline constexpr uint32_t qwen4_qsa_heads=4, qwen4_qsa_width=128, qwen4_qsa_pool=4;
+inline constexpr uint32_t qwen4_qsa_heads=4, qwen4_qsa_width=128, qwen4_qsa_block=4;
 // Dwords of a token's QSA cell row (qsa_select): the count, then up to `blocks` blocks and the tail.
-inline constexpr uint32_t qwen4_qsa_row(uint32_t blocks) { return 1+(blocks+1)*qwen4_qsa_pool-1; }
+inline constexpr uint32_t qwen4_qsa_row(uint32_t blocks) { return 1+(blocks+1)*qwen4_qsa_block-1; }
 // Groups of qsa_score for `stride` blocks: about eight blocks per subgroup of 8.
 inline constexpr uint32_t qwen4_qsa_groups(uint32_t stride) { return stride<128?1:std::min(64u,stride/128); }
 // Whether the token at `position` selects: more complete blocks are visible than `blocks` are kept (qwen4_qsa_selects).
-inline constexpr bool qwen4_qsa_selects_at(uint32_t position, uint32_t blocks) { return (position+1)/qwen4_qsa_pool>blocks; }
+inline constexpr bool qwen4_qsa_selects_at(uint32_t position, uint32_t blocks) {
+  return (uint64_t(position)+1)/qwen4_qsa_block>blocks;
+}
 // Opens the attention path of a run whose last token is at `last`: attn_g8 (dense) until that token selects, then
 // the QSA path (sparse), which covers the run's tokens before it too. Between submissions.
 inline void qwen4_qsa_open(const ZeGate& dense, const ZeGate& sparse, uint32_t last, uint32_t blocks) {

@@ -1,6 +1,7 @@
 #include "core/loading_progress.hpp"
 #include "core/terminal.hpp"
 #include "core/test_support.hpp"
+#include <cerrno>
 #include <cstdio>
 #include <memory>
 #include <sstream>
@@ -11,6 +12,8 @@ int main() {
   using namespace zero;
   const std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(std::tmpfile(), &std::fclose);
   test_require(file && !is_terminal(file.get()), "a regular file must not enable terminal output");
+  errno = EDOM;
+  test_require(!is_terminal(file.get()) && errno == EDOM, "the terminal check must leave errno alone");
   test_require(!is_terminal(nullptr), "an unavailable stream must not enable terminal output");
   std::vector<LoadingUpdate> updates;
   {

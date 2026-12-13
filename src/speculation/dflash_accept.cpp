@@ -4,6 +4,7 @@
 // verify width W (the anchor plus W - 1 drafts): mean(min(prefix, W - 1)) + 1. Acceptance only: it says nothing about the cost of
 // a wider verify.
 // usage: qwen4_ze_dflash_accept MODEL ENGRAM KERNEL_DIR DRAFTER_DIR GENERATE PROMPT_FILE...
+#include "core/file_read.hpp"
 #include "runner/ze.hpp"
 #include "text/tokenizer.hpp"
 
@@ -12,15 +13,15 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <iterator>
 
 namespace {
 using namespace zero;
 
 Result<std::vector<uint32_t>> encode(const GgufFile& file, const char* path) {
   std::ifstream in(path,std::ios::binary);
-  const std::string text{std::istreambuf_iterator<char>(in),{}};
-  if (!in || text.empty()) return failure(std::string("cannot read ")+path);
+  if (!in) return failure(std::string("cannot read ")+path);
+  ZERO_ASSIGN(text,read_text(in,path));
+  if (text.empty()) return failure(std::string("cannot read ")+path);
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(encoded,tokenizer.encode(text));
   return std::vector<uint32_t>(encoded.begin(),encoded.end());

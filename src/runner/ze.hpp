@@ -130,8 +130,8 @@ class Qwen4Ze {
   // behind the decode gates with `gated`.
   [[nodiscard]] Result<Qwen4ZeAttn::Qsa> indexer(const std::string& prefix, bool gated);
   // Bytes of a state buffer holding `count` positions, and a hash of what a saved sequence depends on.
-  size_t state_bytes(const std::string& name, size_t size, size_t count) const;
-  uint64_t state_identity() const;
+  size_t state_bytes(const std::string& name, size_t size, size_t count) const noexcept;
+  uint64_t state_identity() const noexcept;
   [[nodiscard]] Status initialize_draft(const std::string& directory);
   [[nodiscard]] Status initialize_dflash2(const std::string& directory);
   [[nodiscard]] Status initialize_ngram(const std::string& directory);

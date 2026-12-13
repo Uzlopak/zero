@@ -34,6 +34,11 @@ float screen_score(const Qwen4ScreenPack& pack, std::span<const float> x, uint32
 
 int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_screen_test KERNEL_DIR");
+  {  // A row whose Q6_K scale is NaN cannot be packed.
+    std::vector<uint8_t> bad(210);
+    bad[209]=0x7e;
+    test_require(!qwen4_screen_pack(bad,1,256),"packed a non-finite row");
+  }
   auto context=test_value(ZeContext::create());
   std::mt19937 rng(31);
   // A tail tile of 8 rows; logits spread over a few units so the margin keeps only some rows.

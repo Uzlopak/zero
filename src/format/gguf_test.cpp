@@ -123,7 +123,7 @@ void check_invalid_files() {
   b = header(0, 2);
   for (unsigned i = 0; i < 2; ++i) { str(b, "duplicate"); u32(b, 4); u32(b, i); }
   rejected(b, "GGUF accepted duplicate metadata keys");
-  for (uint32_t alignment : {0u, 7u}) {
+  for (uint32_t alignment : {0u, 4u, 7u, 24u}) {
     b = header(0, 1); str(b, "general.alignment"); u32(b, 4); u32(b, alignment);
     rejected(b, "GGUF accepted invalid alignment");
   }
@@ -134,6 +134,35 @@ void check_invalid_files() {
   b = header(1); str(b, "outside"); u32(b, 1); u64(b, 1); u32(b, 0); u64(b, UINT64_MAX);
   while (b.size() % 32) b.push_back(0);
   rejected(b, "GGUF accepted tensor offset outside mapping");
+}
+
+// Arrays of arrays stay serialized in the mapping, to a bounded depth; read_into copies file bytes.
+void check_nested_arrays_and_reads() {
+  auto b = header(0, 1);
+  array(b, "nested", 9, 2);
+  for (uint32_t value : {7u, 8u}) { u32(b, 4); u64(b, 1); u32(b, value); }
+  const auto file = test_value(open_fixture(b));
+  const auto found = file.metadata().find("nested");
+  test_require(found != file.metadata().end() && found->second.array_type == 9 && found->second.array_size == 2 &&
+               found->second.array_bytes.size() == 32, "nested array payload");
+
+  b = header(0, 1);
+  array(b, "deep", 9, 1);
+  for (unsigned i = 0; i < 70; ++i) { u32(b, 9); u64(b, 1); }
+  u32(b, 4); u64(b, 0);
+  test_require(!open_fixture(b), "accepted arrays nested past the limit");
+
+  std::vector<uint8_t> copied(8);
+  test_ok(file.read_into(0, copied));
+  test_require(std::memcmp(copied.data(), file.data(), copied.size()) == 0, "read_into bytes");
+  test_require(!file.read_into(file.mapped_size() - 4, copied) && !file.read_into(UINT64_MAX, copied),
+               "read_into past the file");
+}
+
+void check_directory() {
+  const auto directory = GgufFile::open("/tmp");
+  test_require(!directory && directory.error().message.find("not a regular file") != std::string::npos,
+               "a directory is named as such");
 }
 
 void check_quantized_rows() {
@@ -178,6 +207,8 @@ bool run_gguf_tests(){
       f.tensors()[0].type == GgufType::Q4_K && f.tensors()[1].byte_size == ((768ull * 2048 + 255) / 256) * 144 &&
       check_metadata(f);
   check_invalid_files();
+  check_nested_arrays_and_reads();
+  check_directory();
   check_quantized_rows();
   for (uint64_t threshold : {uint64_t(0),UINT64_MAX}) {
     test_ok(prefetch_mapped_pages(std::span(f.data(),f.mapped_length()),std::span(f.data()+4098,17003)));

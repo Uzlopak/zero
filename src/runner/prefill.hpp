@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 
 namespace zero {
 class Qwen4ZePrefill {
@@ -28,6 +29,9 @@ class Qwen4ZePrefill {
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
+  // What create() refuses before loading anything.
+  [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,
+                                    const Qwen4ZePrefill* wider);
   // Engram rows of the chunk's token t, to be filled by the host before run().
   std::span<uint8_t> rows(uint32_t t);
   // Device address of token t's residual after the last run(), hidden * streams floats.

@@ -16,8 +16,8 @@ Status Qwen4ZeAttn::record(ZeBatch& batch, const Qwen4ZeAttnShape& s, const ZeBu
                            const Weights& w, const Cache& cache, const Scratch& t, const Qsa& a,
                            const ZeBuffer& step) const {
   constexpr uint32_t width=256, index=qwen4_qsa_width, queries=qwen4_qsa_heads*qwen4_qsa_width;
-  if (!s.kv_heads || s.heads!=8*s.kv_heads || s.rope_dims>width || s.hidden%64 || !a.blocks ||
-      bool(a.dense)!=bool(a.sparse))
+  if (!s.kv_heads || s.heads!=8*s.kv_heads || !s.rope_dims || s.rope_dims%2 || s.rope_dims>width || s.hidden%64 ||
+      !a.blocks || !a.stride || bool(a.dense)!=bool(a.sparse))
     return failure("Qwen4: unsupported attention shape");
   const auto u=ZeArg::u32;
   const auto project=[&](const char* name, const ZeBuffer& in, const Matrix& m, const ZeBuffer& out, uint32_t k,
@@ -29,6 +29,11 @@ Status Qwen4ZeAttn::record(ZeBatch& batch, const Qwen4ZeAttnShape& s, const ZeBu
   };
   // Only with gates: without, the batch's own gate (a draft chain's) stays set.
   const auto gate=[&](ZeGate* g) { if (a.sparse) batch.set_gate(g); };
+  // A dispatch that fails behind a gate must not leave the batch gated.
+  struct Ungate {
+    ZeBatch* batch;
+    ~Ungate() { if (batch) batch->set_gate(nullptr); }
+  } const ungate{a.sparse?&batch:nullptr};
   // The projections of the layer input run side by side, one barrier after them; ple_bf16 takes 32 rows a group.
   ZERO_CHECK(project("attn_qg",x,w.q,t.qg,s.hidden,2*width*s.heads,false));
   ZERO_CHECK(project("attn_k",x,w.k,t.k,s.hidden,width*s.kv_heads,false));

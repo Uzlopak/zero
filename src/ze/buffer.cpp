@@ -4,6 +4,7 @@
 namespace zero {
 Result<ZeBuffer> ZeBuffer::create(ZeContext& ctx, size_t bytes, ZeMemory memory) {
   if (!bytes) return failure("buffer size is zero");
+  if (memory!=ZeMemory::shared && memory!=ZeMemory::device) return failure("unknown kind of buffer memory");
   ze_device_mem_alloc_desc_t device{ZE_STRUCTURE_TYPE_DEVICE_MEM_ALLOC_DESC};
   ze_host_mem_alloc_desc_t host{ZE_STRUCTURE_TYPE_HOST_MEM_ALLOC_DESC};
   ZeBuffer buffer;
@@ -26,6 +27,7 @@ Result<ZeBuffer> ZeBuffer::view(const ZeBuffer& owner, size_t offset, size_t byt
   if (!bytes || offset>owner.size_ || bytes>owner.size_-offset) return failure("view outside its buffer");
   ZeBuffer buffer;
   buffer.pointer_=static_cast<char*>(owner.pointer_)+offset;
+  buffer.weights_=owner.weights_;
   buffer.size_=bytes;
   return buffer;
 }

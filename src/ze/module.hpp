@@ -25,8 +25,8 @@ class ZeKernel {
     ZeKernel(std::move(other)).swap(*this);
     return *this;
   }
-  ze_kernel_handle_t handle() const { return handle_; }
-  const ZeKernelInfo& info() const { return info_; }
+  ze_kernel_handle_t handle() const noexcept { return handle_; }
+  const ZeKernelInfo& info() const noexcept { return info_; }
 
  private:
   friend class ZeModule;
@@ -45,7 +45,7 @@ class ZeModule {
   ~ZeModule();
   ZeModule(const ZeModule&) = delete;
   ZeModule& operator=(const ZeModule&) = delete;
-  ZeModule(ZeModule&& other) noexcept { std::swap(handle_,other.handle_); }
+  ZeModule(ZeModule&& other) noexcept { swap(other); }
   ZeModule& operator=(ZeModule&& other) noexcept {
     ZeModule(std::move(other)).swap(*this);
     return *this;

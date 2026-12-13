@@ -72,8 +72,15 @@ ZeBatch::~ZeBatch() = default;
 ZeBatch::ZeBatch(ZeBatch&&) noexcept = default;
 ZeBatch& ZeBatch::operator=(ZeBatch&&) noexcept = default;
 
+Status ZeBatch::usable() const {
+  if (!state_) return failure("batch was moved from");
+  if (broken_) return failure("batch is unusable: an earlier add() failed while recording");
+  return {};
+}
+
 Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_t,3> grid,
                     std::array<uint32_t,3> group, std::initializer_list<ZeArg> arguments, bool wait) {
+  ZERO_CHECK(usable());
   if (prepared_) return failure("batch is already prepared");
   State& state=*state_;
   if (names_.size()>=state.capacity) return failure("batch capacity exceeded");
@@ -86,6 +93,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   uint64_t weights=0;
   for (const ZeArg& argument : arguments) {
     if (argument.buffer()) {
+      if (argument.offset()>=argument.buffer()->size()) return failure(name+": a buffer argument is empty or starts past its end");
       const void* pointer=static_cast<const char*>(argument.buffer()->mapped())+argument.offset();
       ZERO_CHECK(ze_check(zeKernelSetArgumentValue(kernel.handle(),index,sizeof pointer,&pointer),"zeKernelSetArgumentValue"));
     } else {
@@ -95,6 +103,8 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
     weights+=argument.weight_bytes();
     ++index;
   }
+  // From here on a failure leaves the command lists, the events and the gate out of step.
+  broken_=true;
   const uint32_t made=uint32_t(state.events.size());
   if (made==state.pools.size()*State::kBlock) {
     ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
@@ -148,6 +158,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   if (wait)
     for (const auto list:{state.list,state.timed})
       ZERO_CHECK(ze_check(zeCommandListAppendBarrier(list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
+  broken_=false;
   names_.push_back(std::move(name));
   sections_.push_back(section_);
   waits_.push_back(wait);
@@ -158,6 +169,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
 }
 
 Status ZeBatch::prepare() {
+  ZERO_CHECK(usable());
   if (prepared_) return failure("batch is already prepared");
   if (names_.empty()) return failure("batch has no dispatches");
   ZERO_CHECK(ze_check(zeCommandListClose(state_->list),"zeCommandListClose"));
@@ -167,6 +179,7 @@ Status ZeBatch::prepare() {
 }
 
 Status ZeBatch::hold() {
+  ZERO_CHECK(usable());
   if (prepared_) return failure("batch is already prepared");
   State& state=*state_;
   if (state.hold) return failure("batch already holds");
@@ -193,6 +206,7 @@ Status ZeBatch::run(bool profile) {
 }
 
 Status ZeBatch::start(bool profile) {
+  ZERO_CHECK(usable());
   if (!prepared_) return failure("batch is not prepared");
   if (started_) return failure("batch is already running");
   State& state=*state_;
@@ -209,15 +223,19 @@ Status ZeBatch::start(bool profile) {
 }
 
 Status ZeBatch::release() {
+  ZERO_CHECK(usable());
   if (!started_) return failure("batch is not running");
   if (!state_->hold) return {};
   return ze_check(zeEventHostSignal(state_->hold),"zeEventHostSignal");
 }
 
 Status ZeBatch::finish() {
+  ZERO_CHECK(usable());
   if (!started_) return failure("batch is not running");
-  ZERO_CHECK(ze_check(zeCommandQueueSynchronize(state_->queue,std::numeric_limits<uint64_t>::max()),"zeCommandQueueSynchronize"));
+  const Status done=ze_check(zeCommandQueueSynchronize(state_->queue,std::numeric_limits<uint64_t>::max()),
+                             "zeCommandQueueSynchronize");
   started_=false;
+  ZERO_CHECK(done);
   profiled_=profiling_;
   if (DispatchTrace* trace=DispatchTrace::current(); trace && profiled_) {
     ZERO_ASSIGN(times,timings());
@@ -261,6 +279,7 @@ ZeBatch::Times ZeBatch::times_from(const std::vector<std::pair<uint64_t,uint64_t
 }
 
 Result<ZeBatch::Times> ZeBatch::timings() const {
+  ZERO_CHECK(usable());
   if (!profiled_) return failure("the last run was not profiled");
   const ZeContext& ctx=*state_->ctx;
   std::vector<std::pair<uint64_t,uint64_t>> spans;

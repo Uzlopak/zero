@@ -20,7 +20,12 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
   // hc_down_q8 takes two rows per group; hc_up_q6k eight rows per subgroup of 8 and four subgroups per
   // stream, so 32 values of each stream per group (both fixed in the kernels, as are the four streams).
   constexpr uint32_t down_rows=2, up_values=32;
-  if (s.streams!=4 || !s.rank || s.width%128) return failure("Qwen4: invalid hyper-connection shape");
+  if (s.streams!=4 || !s.rank || s.rank>UINT32_MAX-s.streams || !s.width || s.width%128 ||
+      s.width>UINT32_MAX/s.streams)
+    return failure("Qwen4: invalid hyper-connection shape");
+  if (w.q5k && w.up_scales) return failure("Qwen4: a hyper-connection takes Q5_K or Q8_0 up weights, not both");
+  // dense_proj_q8 reads the up matrix in blocks of 32 values.
+  if (w.up_scales && s.rank%32) return failure("Qwen4: the Q8_0 up matrix must be whole blocks wide");
   const uint32_t wide=s.width*s.streams, rows=s.rank+(inject?s.streams:0);
   if (w.q5k) {
     // The MTP block: the norm, the down product, its epilogue (scale, SiLU below rank), the up product, the mix.
@@ -56,7 +61,8 @@ Status Qwen4ZeHc::mix(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& r
 
 Status Qwen4ZeHc::combine(ZeBatch& batch, const Qwen4ZeHcShape& s, const ZeBuffer& residual, const ZeBuffer& block,
                           const ZeBuffer& low) const {
-  if (!s.streams || s.width%128) return failure("Qwen4: invalid hyper-connection shape");
+  if (!s.streams || !s.width || s.width%128 || s.width>UINT32_MAX/s.streams)
+    return failure("Qwen4: invalid hyper-connection shape");
   return batch.add("hc_combine",combine_.kernel,{s.width/128,s.streams,1},{128,1,1},
       {residual,block,ZeArg(low,s.rank*sizeof(float)),ZeArg::u32(s.width),ZeArg::u32(s.streams),ZeArg::u32(0)});
 }

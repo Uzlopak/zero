@@ -18,6 +18,7 @@
 // sparse path and its FP8 indexer too), batched and one token at a time: KL(FP32 || NVFP4) and top-token agreement.
 // usage: qwen4_ze_check MODEL ENGRAM KERNEL_DIR [--layers N] [--qsa K] [--nvfp4] [--profile] [--batched] [--draft [--screen]]
 //        [--speculate N [--dflash2 DIR] [--drafts D] [--all-drafts] [--ngram N] [--full-head] [--temp T]] (TOKEN... [--prompt FILE] | --text FILE...)
+#include "core/file_read.hpp"
 #include "reference/reference.hpp"
 #include "runner/ze.hpp"
 #include "text/tokenizer.hpp"
@@ -30,7 +31,6 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <iomanip>
 #include <iostream>
 
@@ -98,7 +98,7 @@ void ledger(const ZeProfile& profile, double count) {
   }
   std::ranges::sort(rows,std::greater<>());
   std::cout<<std::fixed<<std::setprecision(2);
-  for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms "<<std::setw(5)<<100*ms/sum<<"%  "<<name<<'\n';
+  for (const auto& [ms,name]:rows) std::cout<<std::setw(8)<<ms<<" ms "<<std::setw(5)<<(sum>0?100*ms/sum:0.0)<<"%  "<<name<<'\n';
   ledger(gpu.profile(),count);
   if (draft) std::cout<<"draft "<<drafting<<" ms of the GPU time\n";
   std::cout<<"GPU "<<sum<<" ms, wall "<<wall<<" ms per token\n";
@@ -176,12 +176,12 @@ void ledger(const ZeProfile& profile, double count) {
       double up_ms=0, down_ms=0;
       for (const auto& [name,cost]:gpu.profile()) {
         const double ms=cost.ms;
-        if (name.find("moe_iq4xs")!=std::string::npos) up_ms=ms/steps;
-        if (name.find("moe_q4k")!=std::string::npos) down_ms=ms/steps;
+        if (name.find("moe_iq4xs")!=std::string::npos) up_ms+=ms/steps;
+        if (name.find("moe_q4k")!=std::string::npos) down_ms+=ms/steps;
       }
       std::cout<<"routes: width "<<width<<", "<<distinct<<" distinct experts per layer over "<<layers<<" layers\n"
-               <<"  gate+up "<<gate_up_gb<<" GB in "<<up_ms<<" ms = "<<gate_up_gb/up_ms*1e3<<" GB/s\n"
-               <<"  down    "<<down_gb<<" GB in "<<down_ms<<" ms = "<<down_gb/down_ms*1e3<<" GB/s\n";
+               <<"  gate+up "<<gate_up_gb<<" GB in "<<up_ms<<" ms = "<<(up_ms>0?gate_up_gb/up_ms*1e3:0.0)<<" GB/s\n"
+               <<"  down    "<<down_gb<<" GB in "<<down_ms<<" ms = "<<(down_ms>0?down_gb/down_ms*1e3:0.0)<<" GB/s\n";
     }
   }
   if (size_t(at)<plain.size()) return failure("the tokens differ from position "+std::to_string(at));
@@ -221,8 +221,9 @@ struct Drift { double kl=0; bool same_top=false; };
 // A text file's tokens.
 [[nodiscard]] Result<std::vector<uint32_t>> encode(const GgufFile& file, const char* path) {
   std::ifstream in(path,std::ios::binary);
-  const std::string text{std::istreambuf_iterator<char>(in),{}};
-  if (!in || text.empty()) return failure(std::string("cannot read ")+path);
+  if (!in) return failure(std::string("cannot read ")+path);
+  ZERO_ASSIGN(text,read_text(in,path));
+  if (text.empty()) return failure(std::string("cannot read ")+path);
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(encoded,tokenizer.encode(text));
   return std::vector<uint32_t>(encoded.begin(),encoded.end());
@@ -289,11 +290,8 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
 }
 // The prompt cache: a prefix saved, the sequence cleared and the file loaded must continue exactly as the sequence
 // that never stopped: the same calls, so the same chunks, and so identical logits.
-[[nodiscard]] Status state_round_trip(Qwen4Ze& gpu, const GgufFile& file, const char* path) {
+[[nodiscard]] Status state_round_trip(Qwen4Ze& gpu, const GgufFile& file, const char* path, size_t cap) {
   ZERO_ASSIGN(ids,encode(file,path));
-  // ZERO_STATE_HEAD sets how many tokens the cache holds (300 by default), to time a long one.
-  size_t cap=300;
-  if (const char* text=std::getenv("ZERO_STATE_HEAD")) std::from_chars(text,text+std::strlen(text),cap);
   const size_t head=std::min<size_t>(cap,ids.size()/2), total=std::min<size_t>(head+100,ids.size());
   if (head<2 || total<=head+1) return failure("the text is too short for --state");
   const std::span<const uint32_t> prefix=std::span(ids).first(head), whole=std::span(ids).first(total);
@@ -403,7 +401,11 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
     if (std::string_view(argv[i])=="--full-head") { full_head=true; continue; }
     if (std::string_view(argv[i])=="--all-drafts") { options.adaptive=false; continue; }
     if (std::string_view(argv[i])=="--no-draft") { no_draft=true; continue; }
-    if (std::string_view(argv[i])=="--ngram" && i+1<argc) { options.ngram=uint32_t(std::atoi(argv[++i])); continue; }
+    if (std::string_view(argv[i])=="--ngram" && i+1<argc) {
+      ZERO_ASSIGN(count,number(argv[++i]));
+      options.ngram=count;
+      continue;
+    }
     if (std::string_view(argv[i])=="--drafts" && i+1<argc) {
       ZERO_ASSIGN(count,number(argv[++i]));
       options.drafts=count;
@@ -411,12 +413,14 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
     }
     if (std::string_view(argv[i])=="--temp" && i+1<argc) {
       const std::string_view text=argv[++i];
-      if (std::from_chars(text.data(),text.data()+text.size(),temperature).ptr!=text.data()+text.size() || temperature<0)
+      const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),temperature);
+      if (error!=std::errc{} || end!=text.data()+text.size() || !std::isfinite(temperature) || temperature<0)
         return failure("bad --temp");
       continue;
     }
     if (std::string_view(argv[i])=="--speculate" && i+1<argc) {
       ZERO_ASSIGN(count,number(argv[++i]));
+      if (!count) return failure("--speculate needs a count of at least 1");
       speculate=count;
       options.draft=true;
       options.trace=false;
@@ -424,8 +428,21 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
     }
     if (std::string_view(argv[i])=="--text" && i+1<argc) { texts.push_back(argv[++i]); options.trace=false; continue; }
     if (std::string_view(argv[i])=="--prompt" && i+1<argc) { prompt=argv[++i]; continue; }
+    if (const std::string_view flag=argv[i]; flag.starts_with("--")) {
+      for (const std::string_view valued:{"--layers","--qsa","--exact-tail","--dflash2","--ngram","--drafts","--temp",
+                                          "--speculate","--text","--prompt"})
+        if (flag==valued) return failure(std::string(flag)+" needs a value");
+      return failure("unknown option "+std::string(flag));
+    }
     ZERO_ASSIGN(token,number(argv[i]));
     tokens.push_back(token);
+  }
+  if (speculate && tokens.empty() && !prompt) return failure("--speculate needs a prompt: TOKEN... or --prompt FILE");
+  // ZERO_STATE_HEAD sets how many tokens the --state cache holds, to time a long one.
+  size_t state_head=300;
+  if (const char* text=std::getenv("ZERO_STATE_HEAD"); state && text && *text) {
+    const auto [end,error]=std::from_chars(text,text+std::strlen(text),state_head);
+    if (error!=std::errc{} || *end) return failure("bad ZERO_STATE_HEAD");
   }
   if (no_draft && speculate) options.draft=false;   // the draftless lookup alone (--ngram)
   if (!dflash2.empty()) {   // --speculate with the DFlash 2 drafter instead of the MTP block
@@ -456,7 +473,7 @@ constexpr size_t cache_cuts[]={33,65,129,257,385,513,769,1025};
   if (profile) return report(*gpu,tokens,batched,draft);
   if (!texts.empty()) {
     if (state) {
-      for (const char* path:texts) ZERO_CHECK(state_round_trip(*gpu,file,path));
+      for (const char* path:texts) ZERO_CHECK(state_round_trip(*gpu,file,path,state_head));
       return {};
     }
     for (const char* path:texts) ZERO_CHECK(survey(*gpu,file,path));

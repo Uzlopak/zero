@@ -4,7 +4,6 @@
 #include "ze/batch.hpp"
 
 #include <span>
-#include <vector>
 
 namespace zero {
 // Bytes of a 256-value block as the kernels read it: Q6_K is padded from 210 to

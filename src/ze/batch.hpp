@@ -64,6 +64,7 @@ struct ZeGate {
   void open() const;   // between submissions: the gated dispatches run
   void close() const;  // ... or are skipped
 };
+static_assert(sizeof(ze_group_count_t)<=ZeGate::kStrideBytes);
 
 // Records dependent dispatches once into a command list (and a timed copy for profiled runs) and runs it as
 // often as needed.
@@ -109,6 +110,7 @@ class ZeBatch {
  private:
   struct State;
   ZeBatch() = default;
+  [[nodiscard]] Status usable() const;  // not moved from, and no add() failed half way
   std::unique_ptr<State> state_;
   std::vector<std::string> names_;
   std::string section_;
@@ -119,5 +121,6 @@ class ZeBatch {
   ZeGate* gate_ = nullptr;
   bool flush_gate_ = false;
   bool prepared_ = false, profiled_ = false, started_ = false, profiling_ = false;
+  bool broken_ = false;
 };
 }

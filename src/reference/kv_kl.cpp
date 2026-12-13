@@ -3,6 +3,7 @@
 // tokens agree; then each run's perplexity on the text's own next tokens (KL measures the difference, perplexity
 // which predicts the text better). The first run's log-probabilities are kept (a vocabulary of floats per position).
 // usage: qwen4_kv_kl MODEL ENGRAM TEXT [--tokens N]
+#include "core/file_read.hpp"
 #include "format/gguf.hpp"
 #include "model/config.hpp"
 #include "model/engram.hpp"
@@ -14,7 +15,6 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <string_view>
 #include <vector>
 
@@ -45,8 +45,9 @@ zero::Status run(int argc, char** argv) {
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   ZERO_ASSIGN(model,Qwen4Reference::create(file,engram));
   std::ifstream in(argv[3],std::ios::binary);
-  const std::string text{std::istreambuf_iterator<char>(in),{}};
-  if (!in || text.empty()) return failure(std::string("cannot read ")+argv[3]);
+  if (!in) return failure(std::string("cannot read ")+argv[3]);
+  ZERO_ASSIGN(text,read_text(in,argv[3]));
+  if (text.empty()) return failure(std::string("cannot read ")+argv[3]);
   ZERO_ASSIGN(tokenizer,Tokenizer::create(file));
   ZERO_ASSIGN(encoded,tokenizer.encode(text));
   const std::vector<uint32_t> ids(encoded.begin(),encoded.begin()+ptrdiff_t(std::min(limit,encoded.size())));

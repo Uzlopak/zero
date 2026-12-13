@@ -72,7 +72,7 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
       config.heads!=8*config.kv_heads || config.expert_width%256 || config.hc_rank%256)
     return failure("Qwen4 geometry is not supported by the Level Zero kernels",ErrorCode::unsupported);
   // Sparse attention's kernels assume this indexer; a check may keep fewer positions than the model does.
-  if (config.indexer_heads!=qwen4_qsa_heads || config.indexer_dim!=qwen4_qsa_width || config.pool!=qwen4_qsa_pool ||
+  if (config.indexer_heads!=qwen4_qsa_heads || config.indexer_dim!=qwen4_qsa_width || config.pool!=qwen4_qsa_block ||
       !config.indexer_top_k)
     return failure("Qwen4 indexer geometry is not supported by the Level Zero kernels",ErrorCode::unsupported);
   if (options.qsa) {
@@ -91,7 +91,7 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   for (uint32_t i=0;i<model->layers_;++i) attention+=!model->c_.recurrent[i];
   const uint64_t cache=attention*model->positions_*
       (2*uint64_t(model->c_.kv_heads)*qwen4_kv_row_bytes(options.nvfp4_kv)+qwen4_qsa_width*4+
-       qwen4_qsa_width*qwen4_qsa_pooled_bytes(options.nvfp4_kv)/qwen4_qsa_pool);
+       qwen4_qsa_width*qwen4_qsa_pooled_bytes(options.nvfp4_kv)/qwen4_qsa_block);
   ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen+cache));
   LoadingProgress::begin(bytes);
   if (options.trace) model->residuals_.resize(model->layers_);

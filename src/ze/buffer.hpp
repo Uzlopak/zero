@@ -6,8 +6,8 @@
 namespace zero {
 // Zero-filled, 64-byte aligned USM. On this integrated GPU both kinds are system memory, but they carry
 // different caching attributes.
-// shared: one allocation both the CPU and the GPU address. device: GPU-only memory with full GPU caching
-// (no CPU mapping; mapped() is null); fill and copy it through ZeContext.
+// shared: one allocation both the CPU and the GPU address. device: GPU-only memory with full GPU caching:
+// mapped() is its device address, not for the host to touch; fill and copy it through ZeContext.
 enum class ZeMemory { shared, device };
 
 class ZeBuffer {
@@ -24,12 +24,12 @@ class ZeBuffer {
     ZeBuffer(std::move(other)).swap(*this);
     return *this;
   }
-  void* mapped() const { return pointer_; }
-  size_t size() const { return size_; }
+  void* mapped() const noexcept { return pointer_; }
+  size_t size() const noexcept { return size_; }
   // Model weights: ZeBatch adds their sizes per dispatch, for the bandwidth ledger (qwen4_ze_check --profile).
   void mark_weights() { weights_=true; }
-  bool weights() const { return weights_; }
-  template<class T> T* data() const { return static_cast<T*>(pointer_); }
+  bool weights() const noexcept { return weights_; }
+  template<class T> T* data() const noexcept { return static_cast<T*>(pointer_); }
 
  private:
   void swap(ZeBuffer& other) noexcept {

@@ -4,8 +4,6 @@
 #include "runner/shared.hpp"
 #include "cli/model_sampler.hpp"
 
-#include <cstring>
-
 namespace zero {
 
 Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {

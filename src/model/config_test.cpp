@@ -135,6 +135,7 @@ int main() {
   test_require(!load({.changed={{"attention.value_length",64}}}).config,"accepted mismatched K/V widths");
   test_require(!load({.changed={{"ssm.inner_size",32}}}).config,"accepted an inconsistent inner width");
   test_require(!load({.changed={{"expert_used_count",5}}}).config,"accepted more used experts than exist");
+  test_require(!load({.changed={{"ple.conv_kernel",0}}}).config,"accepted a PLE convolution without taps");
   test_require(!load({.head_sizes={11,13,17}}).config,"accepted a short PLE head list");
   test_require(!load({.head_sizes={11,13,0,19}}).config,"accepted an empty PLE head");
   test_require(!load({.changed={{"embedding_length_per_layer_input",64}}}).config,

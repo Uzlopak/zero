@@ -4,6 +4,9 @@
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
 
+#include <string>
+#include <utility>
+
 namespace zero {
 struct Qwen4ZeGdnShape { uint32_t hidden, key_heads, value_heads; };
 class Qwen4ZeGdn {

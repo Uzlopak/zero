@@ -32,6 +32,12 @@ bool run_status_tests() {
   auto status=failed_operation(events);
   test_require(!status && status.error().code==ErrorCode::io,"Status category propagation");
   test_require(events==std::vector<int>({2,1}),"error return skipped RAII cleanup");
+  test_require(test_value(parse_number<double>("1e-5","f64"))==1e-5 && test_value(parse_number<double>("-2.5","f64"))==-2.5,
+      "floating-point numbers");
+  for (auto text:{"","1.5x"," 1","+1"}) test_require(!parse_number<double>(text,"f64"),"invalid floating-point number accepted");
+  const Error native=failure("native",ErrorCode::level_zero,-7).error();
+  test_require(native.code==ErrorCode::level_zero && native.native_code==-7 && !failure("plain").error().native_code,
+      "native code");
   return true;
 }
 }

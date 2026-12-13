@@ -5,16 +5,21 @@
 #include "format/gguf.hpp"
 #include "ze/arena.hpp"
 
+#include <cstdint>
 #include <deque>
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace zero {
 struct Qwen4ZeQ8 { const ZeBuffer *words=nullptr, *scales=nullptr; };
 class Qwen4ZeWeights {
  public:
   Qwen4ZeWeights(ZeContext&, const GgufFile&);
+  Qwen4ZeWeights(const Qwen4ZeWeights&) = delete;  // the graphs hold pointers into it (no moves either)
+  Qwen4ZeWeights& operator=(const Qwen4ZeWeights&) = delete;
   // The tensor's bytes as stored (FP32, BF16).
   [[nodiscard]] Result<const ZeBuffer*> plain(const std::string& name, GgufType, size_t rows, size_t width);
   // Expert rows interleaved in groups of eight for the expert kernels: Q4_K (qwen4_ze_interleave_q4k,
@@ -29,10 +34,10 @@ class Qwen4ZeWeights {
   [[nodiscard]] Result<const ZeBuffer*> state(const std::string& name, size_t bytes);
   [[nodiscard]] Result<const ZeBuffer*> cache(const std::string& name) const;
   // Every buffer state() made, in creation order: what a saved sequence consists of.
-  const std::vector<std::pair<std::string,const ZeBuffer*>>& states() const { return states_; }
+  const std::vector<std::pair<std::string,const ZeBuffer*>>& states() const noexcept { return states_; }
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
-  size_t device_bytes() const { return total_; }
+  size_t device_bytes() const noexcept { return total_; }
   // The tensor's bytes in the GGUF, for packers that read it on the CPU.
   [[nodiscard]] Result<std::span<const uint8_t>> source(const std::string& name, GgufType, size_t rows,
                                                         size_t width) const;
@@ -43,7 +48,7 @@ class Qwen4ZeWeights {
   ZeArena arena_;
   const GgufFile& file_;
   std::unordered_map<std::string,const GgufTensor*> tensors_;
-  std::deque<ZeBuffer> buffers_;  // views into arena_
+  std::deque<ZeBuffer> buffers_;  // views into arena_, so declared after it: destroyed first
   std::unordered_map<std::string,const ZeBuffer*> named_;
   std::vector<std::pair<std::string,const ZeBuffer*>> states_;
   ZeBuffer staging_;

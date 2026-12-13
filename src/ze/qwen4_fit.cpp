@@ -2,13 +2,14 @@
 // Level Zero device memory? usage: ze_qwen4_fit SHARD1.gguf [context] [floor_gib]
 // There is no swap to fall back on, so it stops before MemAvailable drops below the floor.
 #include "format/gguf.hpp"
-#include "ze/buffer.hpp"
+#include "ze/arena.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
 #include <deque>
 #include <fstream>
 #include <iostream>
+#include <limits>
 
 namespace zero {
 namespace {
@@ -16,7 +17,7 @@ constexpr double kGiB=1073741824.0;
 [[nodiscard]] Result<uint64_t> available() {
   std::ifstream info("/proc/meminfo");
   std::string key;
-  for (uint64_t kib=0;info>>key>>kib;info.ignore(64,'\n'))
+  for (uint64_t kib=0;info>>key>>kib;info.ignore(std::numeric_limits<std::streamsize>::max(),'\n'))
     if (key=="MemAvailable:") return kib*1024;
   return failure("cannot read MemAvailable",ErrorCode::io);
 }
@@ -32,19 +33,21 @@ constexpr double kGiB=1073741824.0;
   ZERO_ASSIGN(before,available());
   std::cout<<"available before: "<<double(before)/kGiB<<" GiB\n";
   ZERO_ASSIGN(staging,ZeBuffer::create(*ze,64u<<20));
+  ZeArena arena(*ze);  // as the engine does: blocks of whole 2 MiB pages
   std::deque<ZeBuffer> buffers;
   uint64_t total=0;
   const auto allocate=[&](uint64_t bytes)->Result<ZeBuffer*> {
     ZERO_ASSIGN(free,available());
-    if (free<floor+bytes) return failure("does not fit: stopped after "+std::to_string(double(total)/kGiB)+
-        " GiB with "+std::to_string(double(free)/kGiB)+" GiB available");
-    ZERO_ASSIGN(buffer,ZeBuffer::create(*ze,bytes,ZeMemory::device));
+    // A take can make the arena allocate a new block, at least 64 MiB.
+    constexpr uint64_t block=64u<<20;
+    if (free<floor || free-floor<std::max(bytes,block)) return failure("does not fit: stopped after "+
+        std::to_string(double(total)/kGiB)+" GiB with "+std::to_string(double(free)/kGiB)+" GiB available");
+    ZERO_ASSIGN(buffer,arena.take(bytes));
     total+=bytes;
     buffers.push_back(std::move(buffer));
     return &buffers.back();
   };
   for (const auto& tensor:file.tensors()) {
-    if (tensor.name.starts_with("blk.40.")) continue;  // the MTP drafter
     if (!tensor.byte_size) return failure("unknown tensor format: "+tensor.name);
     ZERO_ASSIGN(buffer,allocate(tensor.byte_size));
     for (uint64_t at=0;at<tensor.byte_size;at+=staging.size()) {
@@ -53,7 +56,7 @@ constexpr double kGiB=1073741824.0;
       ZERO_CHECK(ze->copy(static_cast<char*>(buffer->mapped())+at,staging.mapped(),bytes));
     }
   }
-  std::cout<<"weights: "<<double(total)/kGiB<<" GiB\n";
+  std::cout<<"weights (the MTP drafter's included): "<<double(total)/kGiB<<" GiB\n";
   const uint64_t weights=total;
   // Per layer. Attention (10): FP32 K and V of 2 heads x 256, and raw|pooled indexer keys.
   for (int layer=0;layer<10;++layer) {
@@ -66,6 +69,7 @@ constexpr double kGiB=1073741824.0;
   ZERO_CHECK(allocate(9*8192*4));
   ZERO_ASSIGN(after,available());
   std::cout<<"state at context "<<context<<": "<<double(total-weights)/kGiB<<" GiB\n"
+      <<"arena blocks: "<<double(arena.reserved())/kGiB<<" GiB\n"
       <<"fits; available after: "<<double(after)/kGiB<<" GiB (scratch buffers not included)\n";
   return {};
 }
@@ -76,6 +80,14 @@ int main(int argc, char** argv) {
   using namespace zero;
   if (argc<2) { std::cerr<<"usage: ze_qwen4_fit SHARD1.gguf [context] [floor_gib]\n"; return 2; }
   const auto context=number(argc>2?argv[2]:"32768"), floor=number(argc>3?argv[3]:"2");
+  if (context && (!*context || *context>std::numeric_limits<uint32_t>::max())) {
+    std::cerr<<"ze_qwen4_fit: context must be 1 to 4294967295\n";
+    return 2;
+  }
+  if (floor && *floor>(std::numeric_limits<uint64_t>::max()>>30)) {
+    std::cerr<<"ze_qwen4_fit: floor_gib must be at most 17179869183\n";
+    return 2;
+  }
   const Status status=!context?Status{std::unexpected(context.error())}
       :!floor?Status{std::unexpected(floor.error())}:probe(argv[1],*context,*floor<<30);
   if (status) return 0;

@@ -13,8 +13,8 @@ constexpr std::size_t kValuesPerWord = 4;
 constexpr std::size_t kBlockWords = kBlockValues / kValuesPerWord;
 
 Result<std::size_t> block_count(std::size_t raw_size) {
-  if (raw_size % kBlockBytes != 0)
-    return failure("Q8_0 data contains a partial block");
+  if (raw_size == 0 || raw_size % kBlockBytes != 0)
+    return failure("Q8_0 data is empty or contains a partial block");
   return raw_size / kBlockBytes;
 }
 
@@ -67,16 +67,9 @@ Result<Q8PackedRows> pack_q8_rows(std::span<const uint8_t> raw) {
   return packed;
 }
 
-bool q8_scales_are_finite(std::span<const uint8_t> raw) {
-  if (raw.size()%kBlockBytes) return false;
-  for (size_t block=0;block<raw.size();block+=kBlockBytes)
-    if ((scale_bits(raw.data()+block)&0x7c00u)==0x7c00u) return false;
-  return true;
-}
-
 Result<std::size_t> q8_row_bytes(uint32_t k) {
-  if (k % kBlockValues != 0)
-    return failure("Q8_0 row width must be a multiple of 32");
+  if (k == 0 || k % kBlockValues != 0)
+    return failure("Q8_0 row width must be a positive multiple of 32");
   return k / kBlockValues * kBlockBytes;
 }
 

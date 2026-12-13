@@ -22,15 +22,16 @@ Result<Qwen4ScreenPack> qwen4_screen_pack(std::span<const uint8_t> raw, uint32_t
           if (!qwen4_decode_row(GgufType::Q6_K,raw.subspan(row*row_bytes,row_bytes),values)) { failed[w]=1; return; }
           for (uint32_t b=0;b<blocks;++b) {
             const auto fitted=screen_fit(std::span<const float,32>(values.data()+size_t(b)*32,32));
+            if (!fitted) { failed[w]=1; return; }
             const size_t at=((row/16)*blocks+b)*16+row%16;
-            pack.codes[2*at]=fitted.codes[0];
-            pack.codes[2*at+1]=fitted.codes[1];
-            pack.steps[at]=fitted.step;
+            pack.codes[2*at]=fitted->codes[0];
+            pack.codes[2*at+1]=fitted->codes[1];
+            pack.steps[at]=fitted->step;
           }
         }
       });
   }
-  if (std::ranges::any_of(failed,[](uint8_t f) { return f!=0; })) return failure("Qwen4 screen: cannot decode a row");
+  if (std::ranges::any_of(failed,[](uint8_t f) { return f!=0; })) return failure("Qwen4 screen: cannot decode or fit a row",ErrorCode::validation);
   return pack;
 }
 

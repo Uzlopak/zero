@@ -7,10 +7,21 @@
 #include <string_view>
 
 namespace zero {
+Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_t positions, uint32_t width,
+                             const Qwen4ZePrefill* wider) {
+  if (!width || width%8 || width>widths.front() || (wider && wider->width<width))
+    return failure("Qwen4: unsupported chunk width");
+  if (!layers || layers>config.layers || !positions) return failure("Qwen4: a prompt graph needs layers and positions");
+  // The lent buffers hold one score per block, so the lender must have sized them for as many positions.
+  if (wider && (&wider->c_!=&config || wider->stride_!=std::max(1u,positions/config.pool)))
+    return failure("Qwen4: chunk widths of one model share their buffers");
+  return {};
+}
+
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes, uint32_t positions,
     uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps) {
-  if (!width || width%8 || (wider && wider->width<width)) return failure("Qwen4: unsupported chunk width");
+  ZERO_CHECK(check(config,layers,positions,width,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   p->taps_=taps;
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16","dense_q8_f16","hc_up_mix_batch","hc_combine","hc_combine_norm","dense_q5k_f16",
@@ -99,7 +110,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   return p;
 }
 
-std::span<uint8_t> Qwen4ZePrefill::rows(uint32_t t) { return {rows_.data<uint8_t>()+t*row_bytes_,row_bytes_}; }
+std::span<uint8_t> Qwen4ZePrefill::rows(uint32_t t) {
+  if (t>=width) return {};
+  return {rows_.data<uint8_t>()+t*row_bytes_,row_bytes_};
+}
 
 const void* Qwen4ZePrefill::residual(uint32_t t) const {
   const auto it=buffers_.find("residual");

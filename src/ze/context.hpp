@@ -12,7 +12,7 @@ namespace zero {
 // Level Zero failure with the call named; `what` is the expression text.
 [[nodiscard]] Status ze_check(ze_result_t result, std::string_view what);
 
-// One GPU: driver, device, context and the first compute queue group. Other
+// The first Arc 140T of any driver: its context and its first compute queue group. Other
 // objects borrow it and must not outlive it.
 class ZeContext {
  public:
@@ -21,23 +21,23 @@ class ZeContext {
   ZeContext(const ZeContext&) = delete;
   ZeContext& operator=(const ZeContext&) = delete;
 
-  ze_driver_handle_t driver() const { return driver_; }
-  ze_device_handle_t device() const { return device_; }
-  ze_context_handle_t context() const { return context_; }
-  uint32_t compute_ordinal() const { return compute_ordinal_; }
-  const std::string& name() const { return name_; }
-  uint32_t device_id() const { return device_id_; }
+  ze_driver_handle_t driver() const noexcept { return driver_; }
+  ze_device_handle_t device() const noexcept { return device_; }
+  ze_context_handle_t context() const noexcept { return context_; }
+  uint32_t compute_ordinal() const noexcept { return compute_ordinal_; }
+  const std::string& name() const noexcept { return name_; }
+  uint32_t device_id() const noexcept { return device_id_; }
   // Lanes the execution unit runs per instruction. Larger subgroup sizes are
   // logical and execute as several passes of this width.
-  uint32_t physical_simd_width() const { return simd_width_; }
-  std::span<const uint32_t> subgroup_sizes() const { return subgroup_sizes_; }
-  uint32_t max_workgroup_size() const { return max_workgroup_size_; }
-  uint32_t shared_local_memory_bytes() const { return slm_bytes_; }
-  double timer_resolution_ns() const { return timer_resolution_ns_; }
+  uint32_t physical_simd_width() const noexcept { return simd_width_; }
+  std::span<const uint32_t> subgroup_sizes() const noexcept { return subgroup_sizes_; }
+  uint32_t max_workgroup_size() const noexcept { return max_workgroup_size_; }
+  uint32_t shared_local_memory_bytes() const noexcept { return slm_bytes_; }
+  double timer_resolution_ns() const noexcept { return timer_resolution_ns_; }
   // Device-resident memory cannot be mapped: fills and copies go through a synchronous command list.
   [[nodiscard]] Status fill_zero(void* destination, size_t bytes);
   [[nodiscard]] Status copy(void* destination, const void* source, size_t bytes);
-  uint32_t timestamp_valid_bits() const { return timestamp_bits_; }
+  uint32_t timestamp_valid_bits() const noexcept { return timestamp_bits_; }
 
  private:
   ZeContext() = default;

@@ -156,4 +156,40 @@ int main(int argc, char** argv) {
   test_ok(held.finish());
   for (uint32_t i=0;i<kCount;++i) test_require(floats(d)[i]==floats(c)[i]+9.f,"a profiled held run is wrong");
   test_require(test_value(held.timings()).dispatch_ms.size()==2,"a profiled held run times its dispatches");
+
+  // A buffer argument must point into its buffer.
+  {
+    auto checked=test_value(ZeBatch::create(*ctx,1));
+    const ZeBuffer empty;
+    test_require(!checked.add("end",add,grid,group,{ZeArg(a,a.size()),b,c}),"an offset at the end was accepted");
+    test_require(!checked.add("past",add,grid,group,{ZeArg(a,a.size()+4),b,c}),"an offset past the end was accepted");
+    test_require(!checked.add("empty",add,grid,group,{empty,b,c}),"an empty buffer was accepted");
+    test_require(checked.size()==0,"a refused dispatch was recorded");
+  }
+
+  // Calls out of order, and a gate in device memory: its arguments start as zeros, so the dispatch behind it
+  // runs only once something has written them.
+  {
+    auto gpu=test_value(ZeGate::create(*ctx,true));
+    auto gated=test_value(ZeBatch::create(*ctx,1));
+    gated.set_gate(&gpu);
+    test_ok(gated.add("e=a+b gpu gated",add,grid,group,{a,b,e}));
+    test_ok(gated.prepare());
+    test_require(!gated.finish(),"finish() before start() must fail");
+    fill(e,-1.f,0.f);
+    test_ok(gated.run());
+    test_require(floats(e)[0]==-1.f,"an unwritten GPU gate launched work");
+    test_ok(ctx->copy(gpu.args.mapped(),gpu.grids.mapped(),gpu.args.size()));
+    test_ok(gated.start(true));
+    test_require(!gated.start(),"a running batch was started again");
+    test_require(!gated.timings(),"a running batch has no timings");
+    test_ok(gated.finish());
+    test_require(floats(e)[1]==floats(a)[1]+floats(b)[1],"a written GPU gate did not launch");
+
+    // A moved-from batch reports errors.
+    auto taken=std::move(gated);
+    test_require(!gated.add("x",add,grid,group,{a,b,c}) && !gated.prepare() && !gated.hold() && !gated.run() &&
+                 !gated.release() && !gated.finish() && !gated.timings(),"a moved-from batch was usable");
+    test_ok(taken.run());
+  }
 }

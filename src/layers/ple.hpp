@@ -4,6 +4,9 @@
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
 
+#include <string>
+#include <vector>
+
 namespace zero {
 struct Qwen4ZePleShape { uint32_t hidden, streams, taps, dilation; float epsilon; };
 class Qwen4ZePle {

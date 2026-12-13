@@ -33,9 +33,13 @@ int main(int argc, char** argv) {
   if (argc < 5) { std::cerr << "usage: ze_screen_bench BASE_DIR CANDIDATE_DIR n k [rows_per_group]\n"; return 2; }
   const uint32_t n = test_value(parse_number<uint32_t>(argv[3], "n")), k = test_value(parse_number<uint32_t>(argv[4], "k"));
   const uint32_t rows = argc > 5 ? test_value(parse_number<uint32_t>(argv[5], "rows_per_group")) : 128, blocks = k / 32;
+  const auto refuse = [](const char* why) { std::cerr << "ze_screen_bench: " << why << "\n"; return 2; };
+  if (!n) return refuse("n must be at least 1");
+  if (!k || k % 32) return refuse("k must be a positive multiple of 32");  // the kernel reads k / 32 blocks
+  if (!rows) return refuse("rows_per_group must be at least 1");
   auto ze = test_value(ZeContext::create());
   std::mt19937 rng(11);
-  const size_t tiles = (n + 15) / 16, code_words = tiles * blocks * 16 * 2, step_words = tiles * blocks * 16 / 2, x_words = blocks + k / 4;
+  const size_t tiles = (size_t(n) + 15) / 16, code_words = tiles * blocks * 16 * 2, step_words = tiles * blocks * 16 / 2, x_words = blocks + k / 4;
   auto staged = [&](size_t words, auto fill) {
     auto device = test_value(ZeBuffer::create(*ze, words * 4, ZeMemory::device));
     auto stage = test_value(ZeBuffer::create(*ze, words * 4));
@@ -50,8 +54,9 @@ int main(int argc, char** argv) {
     for (uint32_t b = 0; b < blocks; ++b) { const float s = 0.001f + float(rng() % 100) / 1000.0f; std::memcpy(&p[b], &s, 4); }
     for (size_t i = blocks; i < x_words; ++i) p[i] = uint32_t(rng());
   });
-  const auto base = run(*ze, argv[1], (n + 127) / 128, x, codes, steps, n, k);
-  const auto candidate = run(*ze, argv[2], (n + rows - 1) / rows, x, codes, steps, n, k);
+  const auto groups = [n](uint32_t per) { return uint32_t((uint64_t(n) + per - 1) / per); };
+  const auto base = run(*ze, argv[1], groups(128), x, codes, steps, n, k);
+  const auto candidate = run(*ze, argv[2], groups(rows), x, codes, steps, n, k);
   const double bytes = double(code_words + step_words) * 4;
   const bool same = std::memcmp(base.y.mapped(), candidate.y.mapped(), size_t(n) * 4) == 0;
   std::cout << n << "x" << k << ": base " << base.ms << " ms (" << bytes / base.ms / 1e6 << " GB/s), candidate " << candidate.ms << " ms ("

@@ -72,6 +72,26 @@ void check_empty_tensor_order() {
   }
 }
 
+// A scalar has one element; a zero dimension has none, however large the dimensions after it.
+void check_shapes() {
+  const TempFile temp(image(
+      "{\"s\":{\"dtype\":\"F32\",\"shape\":[],\"data_offsets\":[0,4]},"
+      "\"z\":{\"dtype\":\"F32\",\"shape\":[0,4294967296,4294967296],\"data_offsets\":[4,4]}}", 4));
+  const auto file=test_value(SafeTensorsFile::open(temp.path));
+  const auto* scalar=test_value(file.find("s"));
+  test_require(scalar->shape.empty() && scalar->elements()==1 && scalar->bytes.size()==4,"scalar tensor");
+  test_require(test_value(file.find("z"))->elements()==0,"elements past a zero dimension");
+}
+
+void check_move_assignment() {
+  const TempFile first(image("{\"a\":{\"dtype\":\"U8\",\"shape\":[1],\"data_offsets\":[0,1]}}", 1));
+  const TempFile second(image("{\"b\":{\"dtype\":\"U8\",\"shape\":[2],\"data_offsets\":[0,2]}}", 2));
+  auto file=test_value(SafeTensorsFile::open(first.path));
+  auto other=test_value(SafeTensorsFile::open(second.path));
+  file=std::move(other);
+  test_require(!file.find("a") && test_value(file.find("b"))->bytes[1]==2,"move-assigned mapping");
+}
+
 void check_rejected(std::string_view name, const std::vector<uint8_t>& bytes) {
   const TempFile temp(bytes);
   const auto result = SafeTensorsFile::open(temp.path);
@@ -108,6 +128,11 @@ void check_bad_files() {
       "\"a\":{\"dtype\":\"F32\",\"shape\":[2],\"data_offsets\":[0,8]}}",8));
   check_rejected("missing field", image("{\"a\":{\"dtype\":\"F32\",\"shape\":[1]}}", 4));
   check_rejected("trailing bytes", image("{} {}", 0));
+  for (const std::string_view metadata : {"123", "[1,2]", "{\"a\":1}", "null"})
+    check_rejected("__metadata__ " + std::string(metadata),
+                   image("{\"__metadata__\":" + std::string(metadata) + "}", 0));
+  check_rejected("empty tensor name", image(
+      "{\"\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}", 4));
   check_rejected("three offsets", image(tensor("F32", "[1]", "[0,4,4]"), 4));
   check_rejected("duplicate name", image(
       "{\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]},"
@@ -121,6 +146,8 @@ bool run_safetensors_tests() {
   check_good_file();
   check_native_fp8();
   check_empty_tensor_order();
+  check_shapes();
+  check_move_assignment();
   check_bad_files();
   std::cout << "PASS safetensors\n";
   return true;

@@ -14,9 +14,16 @@ Result<Qwen4ZeGdn> Qwen4ZeGdn::create(ZeContext& context, const std::string& dir
 Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuffer& x, const ZeBuffer& y,
                           const Weights& w, const State& state, const Scratch& t, const ZeBuffer& step) const {
   constexpr uint32_t width=128;
-  if (!s.key_heads || !s.value_heads || s.value_heads%s.key_heads || s.hidden%256)
+  // Everything is checked here, so a refused call leaves the batch as it was. A layer has at most
+  // 4 * value_heads heads of 128.
+  if (!s.key_heads || !s.value_heads || s.value_heads>UINT32_MAX/(4*width) || s.value_heads%s.key_heads ||
+      !s.hidden || s.hidden%256)
     return failure("Qwen4: invalid delta-net shape");
   const uint32_t inner=s.value_heads*width, heads=2*s.key_heads+s.value_heads, channels=heads*width;
+  const auto holds=[](const ZeBuffer& buffer, size_t floats) { return buffer.size()>=floats*sizeof(float); };
+  if (!holds(t.projected,channels+inner) || !holds(t.beta_alpha,(2*s.value_heads+15)/16*16) ||
+      !holds(t.mixed,channels) || !holds(t.out,inner) || !holds(t.gated,inner))
+    return failure("Qwen4: a delta-net scratch buffer is too small");
   // Both projections of the layer input run side by side, one barrier after them.
   ZERO_CHECK(batch.add("gdn_beta_alpha",q8_.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
       {x,w.beta_alpha_words,w.beta_alpha_scales,t.beta_alpha,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)},false));

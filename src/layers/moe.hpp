@@ -4,6 +4,9 @@
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
 
+#include <string>
+#include <vector>
+
 namespace zero {
 struct Qwen4ZeMoeShape { uint32_t hidden, experts, used, width, shared_width; };
 class Qwen4ZeMoe {

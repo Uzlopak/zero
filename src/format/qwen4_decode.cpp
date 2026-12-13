@@ -11,8 +11,11 @@ float half(const uint8_t* p) {
   std::memcpy(&value,p,2);
   return float(value);
 }
-// Q4_K/Q5_K: 8 sub-blocks of 32 values, each with a 6-bit scale and minimum
-// packed into 12 bytes.
+// Q4_K/Q5_K block of 256 weights, byte offsets: FP16 d at 0, FP16 dmin at 2, 12 packed scale bytes at 4, then at 16
+// the q bytes (Q4_K: 128) or 32 bytes of fifth bits followed by the q bytes (Q5_K). j is a sub-block of 32 weights and
+// l a weight within it. Each sub-block has a 6-bit scale and minimum: bytes 0-3 and 4-7 hold the low six bits for
+// j 0-3; for j 4-7 the low four bits are the nibbles of bytes 8-11 and the top two are bits 6-7 of the first eight.
+// Sub-blocks j and j^1 share 32 q bytes: even j takes the low nibble, odd j the high one. value = d*scale*q - dmin*min.
 void scale_min(unsigned j, const uint8_t* q, unsigned& scale, unsigned& minimum) {
   if (j<4) { scale=q[j]&63u; minimum=q[j+4]&63u; return; }
   scale=(q[j+4]&0xfu)|((q[j-4]>>6u)<<4u);

@@ -1,5 +1,6 @@
 #include "core/terminal.hpp"
 
+#include <cerrno>
 #ifdef _WIN32
 #include <io.h>
 #include <windows.h>
@@ -10,6 +11,11 @@
 namespace zero {
 bool is_terminal(std::FILE* stream) noexcept {
   if (!stream) return false;
+  // Asking must not disturb the errno of a failure the caller is about to report.
+  struct KeepErrno {
+    int value = errno;
+    ~KeepErrno() { errno = value; }
+  } const kept;
 #ifdef _WIN32
   const int fd = ::_fileno(stream);
   if (fd < 0) return false;

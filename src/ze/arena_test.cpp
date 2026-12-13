@@ -2,7 +2,7 @@
 #include "ze/arena.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
-#include <cstring>
+#include <limits>
 #include <vector>
 
 int main() {
@@ -39,6 +39,14 @@ int main() {
   test_require(back==word,"destroying a view freed arena memory");
 
   test_require(!arena.take(0),"an empty view was accepted");
+  // A size that rounding would wrap, a block that is not whole 2 MiB pages, and a moved-from arena.
+  ZeArena odd(*ctx,3*mib);
+  for (const size_t huge:{std::numeric_limits<size_t>::max(),std::numeric_limits<size_t>::max()-100})
+    test_require(!odd.take(huge) && odd.reserved()==0,"a size past the address space reserved memory");
+  const auto kept=test_value(odd.take(1));
+  test_require(odd.reserved()==4*mib,"a block is not whole 2 MiB pages");
+  const ZeArena taken=std::move(odd);
+  test_require(taken.reserved()==4*mib && odd.reserved()==0,"a moved-from arena still reports memory");
   test_require(!ZeBuffer::view(b,2000,2000),"a view past its owner was accepted");
   auto inner=test_value(ZeBuffer::view(b,256,512));
   test_require(address(inner)==address(b)+256 && inner.size()==512,"view offset or size is wrong");

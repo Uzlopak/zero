@@ -51,7 +51,8 @@ int main(int argc, char** argv) {
     for (float& x:v) x=scale*float(int(rng()%2001)-1000)/1000.f;
     return v;
   };
-  const Qwen4ZeGdnShape s{2048,16,32};
+  // Eight value heads fill only part of gdn_out_sigmoid's and dense_proj_q8's groups of sixteen rows.
+  for (const Qwen4ZeGdnShape s:{Qwen4ZeGdnShape{2048,16,32},{2048,4,8}}) {
   const uint32_t width=128, keys=s.key_heads*width, inner=s.value_heads*width, channels=2*keys+inner;
   const float epsilon=1e-6f;
   const auto random_blocks=[&](size_t blocks, size_t block, size_t scale_at, float scale) {
@@ -80,11 +81,27 @@ int main(int argc, char** argv) {
   const auto conv_b=upload(*context,conv), dt_b=upload(*context,dt), a_b=upload(*context,a), norm_b=upload(*context,norm);
   const auto history=upload(*context,std::vector<float>(size_t(channels)*3));
   const auto memory=upload(*context,std::vector<float>(size_t(s.value_heads)*width*width));
-  const auto projected=upload(*context,std::vector<float>(channels+inner)), small=upload(*context,std::vector<float>(64));
+  const auto projected=upload(*context,std::vector<float>(channels+inner)), small=upload(*context,std::vector<float>((2*s.value_heads+15)/16*16));
   const auto mixed=upload(*context,std::vector<float>(channels)), attended=upload(*context,std::vector<float>(inner)),
       gated=upload(*context,std::vector<float>(inner));
   const auto x_b=upload(*context,std::vector<float>(s.hidden)), y_b=upload(*context,std::vector<float>(s.hidden));
   const auto step=upload(*context,std::vector<uint32_t>{0,1,std::bit_cast<uint32_t>(epsilon),0});
+  {  // What record() refuses, before it records anything.
+    auto refused=test_value(ZeBatch::create(*context,8));
+    const auto recorded=[&](const Qwen4ZeGdnShape& shape, const Qwen4ZeGdn::Scratch& scratch) {
+      return bool(gdn.record(refused,shape,x_b,y_b,{qkv_b,ba_w,ba_s,out_w,out_s,conv_b,dt_b,a_b,norm_b},{history,memory},
+          scratch,step));
+    };
+    const Qwen4ZeGdn::Scratch whole{projected,small,mixed,attended,gated};
+    for (const Qwen4ZeGdnShape& bad:{Qwen4ZeGdnShape{0,s.key_heads,s.value_heads},{2048,16,1u<<23}})
+      test_require(!recorded(bad,whole),"recorded an unusable delta-net shape");
+    const auto one=upload(*context,std::vector<float>(1));
+    for (const Qwen4ZeGdn::Scratch& short_one:{Qwen4ZeGdn::Scratch{one,small,mixed,attended,gated},
+         {projected,one,mixed,attended,gated},{projected,small,one,attended,gated},
+         {projected,small,mixed,one,gated},{projected,small,mixed,attended,one}})
+      test_require(!recorded(s,short_one),"recorded into a scratch buffer too small for the shape");
+    test_require(refused.size()==0,"a refused call recorded dispatches");
+  }
   auto batch=test_value(ZeBatch::create(*context,8));
   test_ok(gdn.record(batch,s,x_b,y_b,{qkv_b,ba_w,ba_s,out_w,out_s,conv_b,dt_b,a_b,norm_b},{history,memory},
       {projected,small,mixed,attended,gated},step));
@@ -94,6 +111,7 @@ int main(int argc, char** argv) {
   for (uint32_t token=0;token<5;++token) {
     const auto x=noise(s.hidden,1.f);
     std::memcpy(x_b.mapped(),x.data(),x.size()*sizeof(float));
+    *step.data<uint32_t>()=token;
     test_ok(batch.run());
 
     const auto all=mul(GgufType::Q5_K,qkv,x,channels+inner);
@@ -120,5 +138,6 @@ int main(int argc, char** argv) {
     close("state"+at,{memory.data<float>(),state.size()},state);
     close("gated"+at,{gated.data<float>(),heads.size()},heads);
     close("output"+at,{y_b.data<float>(),y.size()},y);
+  }
   }
 }

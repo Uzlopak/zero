@@ -1,4 +1,5 @@
 #include "ze/context.hpp"
+#include <algorithm>
 #include <cstdio>
 
 namespace zero {
@@ -9,15 +10,37 @@ Status ze_check(ze_result_t result, std::string_view what) {
   return failure(std::string(what)+" failed with "+code,ErrorCode::level_zero,static_cast<int32_t>(result));
 }
 
+namespace {
+// The kernels are native Xe binaries written for Arc 140T, so that is the device, wherever it is listed.
+constexpr uint32_t kArc140T=0x7d51;  // PCI device ID
+
+Status find_device(ze_driver_handle_t& driver, ze_device_handle_t& device) {
+  uint32_t count=0;
+  ZERO_CHECK(ze_check(zeDriverGet(&count,nullptr),"zeDriverGet"));
+  std::vector<ze_driver_handle_t> drivers(count);
+  ZERO_CHECK(ze_check(zeDriverGet(&count,drivers.data()),"zeDriverGet"));
+  for (const auto candidate:drivers) {
+    uint32_t found=0;
+    ZERO_CHECK(ze_check(zeDeviceGet(candidate,&found,nullptr),"zeDeviceGet"));
+    std::vector<ze_device_handle_t> devices(found);
+    ZERO_CHECK(ze_check(zeDeviceGet(candidate,&found,devices.data()),"zeDeviceGet"));
+    for (const auto each:devices) {
+      ze_device_properties_t properties{ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES};
+      ZERO_CHECK(ze_check(zeDeviceGetProperties(each,&properties),"zeDeviceGetProperties"));
+      if (properties.deviceId!=kArc140T) continue;
+      driver=candidate;
+      device=each;
+      return {};
+    }
+  }
+  return failure("no Arc 140T (device ID 0x7d51) among the Level Zero GPUs",ErrorCode::unsupported);
+}
+}
+
 Result<std::unique_ptr<ZeContext>> ZeContext::create() {
   std::unique_ptr<ZeContext> self(new ZeContext);
   ZERO_CHECK(ze_check(zeInit(ZE_INIT_FLAG_GPU_ONLY),"zeInit"));
-  uint32_t drivers=1;
-  ZERO_CHECK(ze_check(zeDriverGet(&drivers,&self->driver_),"zeDriverGet"));
-  if (!drivers) return failure("no Level Zero driver",ErrorCode::unsupported);
-  uint32_t devices=1;
-  ZERO_CHECK(ze_check(zeDeviceGet(self->driver_,&devices,&self->device_),"zeDeviceGet"));
-  if (!devices) return failure("no Level Zero GPU device",ErrorCode::unsupported);
+  ZERO_CHECK(find_device(self->driver_,self->device_));
 
   ze_device_properties_t properties{ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES};
   ZERO_CHECK(ze_check(zeDeviceGetProperties(self->device_,&properties),"zeDeviceGetProperties"));
@@ -26,13 +49,15 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create() {
   self->simd_width_=properties.physicalEUSimdWidth;
   // With this structure type the driver reports the timer resolution in nanoseconds.
   self->timer_resolution_ns_=double(properties.timerResolution);
+  if (!properties.timerResolution) return failure("device reports no timer resolution",ErrorCode::unsupported);
   self->timestamp_bits_=properties.kernelTimestampValidBits;
 
   ze_device_compute_properties_t compute{ZE_STRUCTURE_TYPE_DEVICE_COMPUTE_PROPERTIES};
   ZERO_CHECK(ze_check(zeDeviceGetComputeProperties(self->device_,&compute),"zeDeviceGetComputeProperties"));
   self->max_workgroup_size_=compute.maxTotalGroupSize;
   self->slm_bytes_=compute.maxSharedLocalMemory;
-  self->subgroup_sizes_.assign(compute.subGroupSizes,compute.subGroupSizes+compute.numSubGroupSizes);
+  const uint32_t sizes=std::min<uint32_t>(compute.numSubGroupSizes,ZE_SUBGROUPSIZE_COUNT);
+  self->subgroup_sizes_.assign(compute.subGroupSizes,compute.subGroupSizes+sizes);
 
   uint32_t groups=0;
   ZERO_CHECK(ze_check(zeDeviceGetCommandQueueGroupProperties(self->device_,&groups,nullptr),"zeDeviceGetCommandQueueGroupProperties"));
@@ -53,11 +78,13 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create() {
 }
 
 Status ZeContext::fill_zero(void* destination, size_t bytes) {
+  if (!bytes) return {};
   const uint8_t zero=0;
   return ze_check(zeCommandListAppendMemoryFill(immediate_,destination,&zero,1,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryFill");
 }
 
 Status ZeContext::copy(void* destination, const void* source, size_t bytes) {
+  if (!bytes) return {};
   return ze_check(zeCommandListAppendMemoryCopy(immediate_,destination,source,bytes,nullptr,0,nullptr),"zeCommandListAppendMemoryCopy");
 }
 

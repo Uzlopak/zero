@@ -8,11 +8,38 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <vector>
+
+namespace {
+using namespace zero;
+// What the layout functions refuse before any byte moves.
+void refuses_bad_buffers() {
+  // Row counts whose byte size wraps to zero: 2^60 * 144 and 2^61 * 136 are multiples of 2^64.
+  test_require(!qwen4_ze_interleave_q4k({},size_t(1)<<60,256,{}),"Q4_K interleave took a wrapping row count");
+  test_require(!qwen4_ze_interleave_iq4xs({},size_t(1)<<61,256,{}),"IQ4_XS interleave took a wrapping row count");
+  std::vector<uint8_t> q4(8*144+1), iq(8*136+1), q6(210+212);
+  const std::span<uint8_t> a(q4), b(iq), c(q6);
+  for (const size_t shift:{size_t(0),size_t(1)}) {
+    test_require(!qwen4_ze_interleave_q4k(a.first(8*144),8,256,a.subspan(shift,8*144)),"Q4_K interleave in place");
+    test_require(!qwen4_ze_interleave_iq4xs(b.first(8*136),8,256,b.subspan(shift,8*136)),"IQ4_XS interleave in place");
+  }
+  test_require(!qwen4_ze_pack(GgufType::Q6_K,c.first(210),c.first(212)),"packed in place");
+  test_require(!qwen4_ze_pack(GgufType::Q6_K,{},{}),"packed an empty tensor");
+}
+}
 
 int main(int argc, char** argv) {
   using namespace zero;
   test_require(argc==2,"usage: qwen4_ze_dense_test KERNEL_DIR");
+  refuses_bad_buffers();
   auto context=test_value(ZeContext::create());
+  {  // A kernel that is not one of the four dense formats, though it takes the same arguments.
+    auto module=test_value(ZeModule::load(*context,std::string(argv[1])+"/ple_bf16.bin"));
+    auto other=test_value(module.kernel("ple_bf16"));
+    auto buffer=test_value(ZeBuffer::create(*context,1024));
+    auto batch=test_value(ZeBatch::create(*context,1));
+    test_require(!qwen4_ze_dense(batch,other,buffer,buffer,buffer,256,1),"ran another kernel as a dense one");
+  }
   std::mt19937 rng(7);
   for (const auto type:{GgufType::IQ4_XS,GgufType::Q4_K,GgufType::Q5_K,GgufType::Q6_K}) {
     const std::string name=test_value(qwen4_ze_kernel(type));

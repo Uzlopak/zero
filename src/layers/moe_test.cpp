@@ -97,6 +97,20 @@ int main(int argc, char** argv) {
     test_ok(qwen4_ze_pack(type,raw,packed));
     return upload(*context,packed);
   };
+  {  // What record() refuses, before it records anything.
+    const auto b=upload(*context,std::vector<float>(64)), ragged=upload(*context,std::vector<float>(25));
+    auto refused=test_value(ZeBatch::create(*context,16));
+    const auto recorded=[&](const Qwen4ZeMoeShape& shape, const ZeBuffer& experts, bool q5k) {
+      return bool(moe.record(refused,shape,b,b,{b,b,experts,experts,experts,{b,b},{b,b},{b,b},q5k},
+          {b,b,b,b,b,b,b,b,b},b));
+    };
+    for (const Qwen4ZeMoeShape& bad:{Qwen4ZeMoeShape{0,32,8,512,512},{2048,32,8,0,512},{2048,32,8,512,0},
+         {2048,32,16,1u<<29,512}})
+      for (const bool q5k:{false,true}) test_require(!recorded(bad,b,q5k),"recorded an unusable expert shape");
+    test_require(!recorded({256,32,8,512,512},b,true),"recorded Q5_K experts wider than the hidden size");
+    test_require(!recorded(s,ragged,false),"recorded an expert tensor that is not whole experts");
+    test_require(refused.size()==0,"a refused shape recorded dispatches");
+  }
   // The trunk's formats (IQ4_XS gate and up, Q4_K down, Q8_0 shared expert), then Q5_K everywhere as in the
   // MTP block.
   for (const bool q5k:{false,true}) {

@@ -1,13 +1,13 @@
 #include "ze/module.hpp"
+#include "core/file_read.hpp"
 #include <fstream>
-#include <iterator>
-#include <vector>
 
 namespace zero {
 Result<ZeModule> ZeModule::load(ZeContext& ctx, const std::string& path) {
   std::ifstream file(path,std::ios::binary);
   if (!file) return failure("cannot open module "+path,ErrorCode::io);
-  const std::vector<char> binary((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());
+  // read_text, not istreambuf_iterator: a failed read (of a directory) there ends the process.
+  ZERO_ASSIGN(binary,read_text(file,"module "+path));
   if (binary.empty()) return failure("module is empty: "+path,ErrorCode::io);
   ze_module_desc_t description{ZE_STRUCTURE_TYPE_MODULE_DESC};
   description.format=ZE_MODULE_FORMAT_NATIVE;
@@ -22,6 +22,7 @@ Result<ZeModule> ZeModule::load(ZeContext& ctx, const std::string& path) {
     if (log && zeModuleBuildLogGetString(log,&bytes,nullptr)==ZE_RESULT_SUCCESS && bytes) {
       text.resize(bytes);
       if (zeModuleBuildLogGetString(log,&bytes,text.data())!=ZE_RESULT_SUCCESS) text.clear();
+      while (!text.empty() && (text.back()=='\0' || text.back()=='\n')) text.pop_back();  // the log ends in a NUL
     }
     if (log) zeModuleBuildLogDestroy(log);
     auto error=ze_check(result,"zeModuleCreate("+path+")");
@@ -37,6 +38,7 @@ ZeModule::~ZeModule() {
 }
 
 Result<ZeKernel> ZeModule::kernel(std::string_view name) const {
+  if (!handle_) return failure("module was moved from");
   const std::string text(name);
   ze_kernel_desc_t description{ZE_STRUCTURE_TYPE_KERNEL_DESC};
   description.pKernelName=text.c_str();

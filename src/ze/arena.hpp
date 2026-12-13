@@ -5,13 +5,21 @@
 // read at 26 GB/s in a buffer of its own size and at 66 GB/s in a 2 MiB one.
 #include "ze/buffer.hpp"
 
+#include <algorithm>
 #include <deque>
+#include <utility>
 
 namespace zero {
 class ZeArena {
  public:
-  // Blocks are `block` bytes (a multiple of 2 MiB); a larger request gets a block of its own.
-  explicit ZeArena(ZeContext& context, size_t block = size_t(64) << 20) : context_(context), block_(block) {}
+  static constexpr size_t page=size_t(2)<<20;
+  // Blocks are `block` bytes, rounded up to whole pages; a larger request gets a block of its own.
+  explicit ZeArena(ZeContext& context, size_t block = size_t(64) << 20)
+      : context_(context), block_(std::max(block/page+(block%page?1:0),size_t(1))*page) {}
+  // A moved-from arena holds nothing and reports nothing.
+  ZeArena(ZeArena&& other) noexcept
+      : context_(other.context_), block_(other.block_), reserved_(std::exchange(other.reserved_,0)),
+        blocks_(std::move(other.blocks_)) {}
   // A zero-filled, 256-byte aligned view of `bytes`, first fit. Valid while the arena lives.
   [[nodiscard]] Result<ZeBuffer> take(size_t bytes);
   // Bytes allocated from the driver.

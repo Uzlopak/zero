@@ -121,7 +121,15 @@ Status SafeTensorsFile::parse() {
     return invalid("header: " + std::string(simdjson::error_message(error)));
   const std::span<const uint8_t> data{base + 8 + length, size_ - 8 - size_t(length)};
   for (const auto field : header) {
-    if (field.key == "__metadata__") continue;
+    if (field.key == "__metadata__") {
+      // The format allows an object of strings here; nothing in it is used.
+      simdjson::dom::object metadata;
+      if (field.value.get_object().get(metadata)) return invalid("__metadata__ is not an object");
+      for (const auto item : metadata)
+        if (!item.value.is_string()) return invalid("__metadata__ holds a value that is not a string");
+      continue;
+    }
+    if (field.key.empty()) return invalid("empty tensor name");
     ZERO_ASSIGN(tensor, tensor_view(std::string(field.key), field.value, data));
     tensors_.push_back(std::move(tensor));
   }
