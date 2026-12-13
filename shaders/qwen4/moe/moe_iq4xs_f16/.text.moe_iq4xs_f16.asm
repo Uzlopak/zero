@@ -1,3 +1,6 @@
+// Scalar bookkeeping stays in r6.6 (expert) and, after local IDs die, r1.0..7:
+// count-base+7, K/32, tile start, weight row offset, empty-tile flag,
+// second, third and fourth tile offsets. No scratch or extra GRFs.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -17,7 +20,6 @@ L0:
 (W)     send.dc0 (8|M0)          r5       r127    null:0  0x0            0x022843FD           {A@1,$2} // wr:1h+0, rd:2; oword aligned block read x4
 (W)     mov (8|M0)               r2.0<1>:ud    r0.0<1;1,0>:ud                   {$0.dst}
         sync.nop                             null                             {Compacted,$2.dst}
-(W)     and (1|M0)               r6.6<1>:ud    r2.5<0;1,0>:ud    0xFFFFFC00:ud              {I@1}
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
 (W)     mov (1|M0)               r4.0<1>:d     r2.7<0;1,0>:d                    {A@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.2<0;1,0>:d                    {A@1}
@@ -25,7 +27,7 @@ L0:
 (W)     mov (8|M0)               r3.0<1>:f     r4.0<1;1,0>:f                    {Compacted,I@2}
 (W)     shl (1|M0)               r127.2<1>:d   r2.1<0;1,0>:d     5:w              
 (W)     shl (1|M0)               r6.7<1>:d     r3.0<0;1,0>:d     2:w               {Compacted,F@1}
-(W)     send.dc0 (8|M0)          null     r2      r4:1    0x0            0x020F0000           {$3} // wr:1h+1, rd:0; hword scratch block write x1
+(W)     mov (1|M0)               r6.6<1>:ud    r4.0<0;1,0>:ud
 (W)     mov (1|M0)               r7.0<1>:ud    r6.7<0;1,0>:d                    {I@1}
 (W)     send.ugm (1|M0)          r127     r7      null:0  a0.0        0x22108500           {ExBSO,A@1,$4} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
 (W)     mov (1|M0)               r127.4<1>:d   r127.0<0;1,0>:d                  {$4.dst}
@@ -124,7 +126,8 @@ L1544:
 (W)     shl (1|M0)               r127.0<1>:d   r2.6<0;1,0>:d     7:w               {Compacted}
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r124.0<0;1,0>:d   0:w               {F@1}
 (W)     shl (1|M0)               r6.2<1>:d     r2.8<0;1,0>:ub    4:w              
-(W)     send.dc0 (16|M0)         null     r2      r8:2    0x0            0x020F1001           {A@4,$11} // wr:1h+2, rd:0; hword scratch block write x2
+(W)     mov (1|M0)               r1.0<1>:ud    r8.0<0;1,0>:ud                   {A@4}
+(W)     mov (1|M0)               r1.1<1>:ud    r9.0<0;1,0>:ud
 (W)     add (1|M0)               r127.3<1>:d   r127.4<0;1,0>:d   -r127.2<0;1,0>:d
 (W)     add (1|M0)               r6.7<1>:d     r127.0<0;1,0>:d   r6.2<0;1,0>:d    {I@2}
 (~f0.0) goto (8|M0)                          L2824                  L2824                
@@ -198,7 +201,9 @@ L2824:
         join (8|M0)                          L8600                                
 L2840:
         sync.nop                             null                             {Compacted,$3.src}
-(W)     send.dc0 (16|M0)         r3       r2      null:0  0x0            0x022C1000           {$12} // wr:1h+0, rd:2; hword scratch block read x2
+(W)     mov (1|M0)               r3.0<1>:ud    r6.6<0;1,0>:ud
+(W)     mov (1|M0)               r4.0<1>:ud    r1.0<0;1,0>:ud
+        sync.nop                             null                             {I@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.4<0;1,0>:d                    {A@1}
 (W)     shl (1|M0)               r74.0<1>:d    r5.4<0;1,0>:d     4:w               {Compacted}
 (W)     mov (1|M0)               r6.2<1>:d     252645135:d                              
@@ -289,24 +294,30 @@ L2840:
 (W)     mul (1|M0)               r4.0<1>:d     r5.4<0;1,0>:d     48:w               {Compacted}
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r127.0<0;1,0>:d   0:w               {I@2}
 (W)     add3 (1|M0)              r127.0<1>:d   r127.4<0;0>:d     -r127.2<0;0>:d    7:w              
-(W)     send.dc0 (16|M0)         null     r2      r3:2    0x0            0x020F1007           {A@3,$14} // wr:1h+2, rd:0; hword scratch block write x2
+(W)     mov (1|M0)               r1.6<1>:ud    r3.0<0;1,0>:ud                   {A@3}
+(W)     mov (1|M0)               r1.7<1>:ud    r4.0<0;1,0>:ud
 (W)     mov (1|M0)               r73.0<1>:uw   f0.0<0;1,0>:uw                   {Compacted}
 (W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r127.0<0;1,0>:ud  0xF:uw              {I@2}
-(W)     send.dc0 (16|M0)         null     r2      r71:4   0x0            0x020F2003           {A@2,$15} // wr:1h+4, rd:0; hword scratch block write x4
+(W)     mov (1|M0)               r1.2<1>:ud    r71.0<0;1,0>:ud                  {A@2}
+(W)     mov (1|M0)               r1.3<1>:ud    r72.0<0;1,0>:ud
+(W)     mov (1|M0)               r1.4<1>:ud    r73.0<0;1,0>:ud
+(W)     mov (1|M0)               r1.5<1>:ud    r74.0<0;1,0>:ud
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r127.0<0;1,0>:ud  0x17:uw             
 (W)     cmp (8|M0)    (gt)f0.0   null<1>:ud    r127.0<0;1,0>:ud  0x1F:uw             
 (W)     mov (1|M0)               r127.0<1>:d   0:w                              
 L3912:
         sync.nop                             null                             {Compacted,$12.dst}
         sync.nop                             null                             {Compacted,$15.src}
-(W)     send.dc0 (16|M0)         r72      r2      null:0  0x0            0x021C0004           {$0} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r72.0<1>:ud   r1.3<0;1,0>:ud
+        sync.nop                             null                             {I@1}
         sync.nop                             null                             {Compacted,$6.dst}
 (W)     shr (1|M0)               r89.0<1>:ud   r127.0<0;1,0>:ud  3:w               {I@1}
 (W)     and (1|M0)               r100.0<1>:d   r127.0<0;1,0>:d   7:w               {Compacted}
 (W)     mul (1|M0)               r98.0<1>:d    r89.0<0;1,0>:d    1088:w               {Compacted,I@2}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.1<0;1,0>:d                    {A@1}
 (W)     shl (1|M0)               r105.0<1>:d   r100.0<0;1,0>:d   7:w               {Compacted,I@3}
-(W)     send.dc0 (16|M0)         r112     r2      null:0  0x0            0x021C0005           {$13} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r112.0<1>:ud  r1.4<0;1,0>:ud
+        sync.nop                             null                             {I@1}
         sync.nop                             null                             {Compacted,$0.dst}
 (W)     add3 (1|M0)              r86.1<1>:d    r5.7<0;0>:d       r72.0<0;0>:d      r98.0<0>:d       {I@3}
 (W)     add (1|M0)               r86.0<1>:d    r5.7<0;1,0>:d     r72.0<0;1,0>:d   {Compacted}
@@ -488,7 +499,8 @@ L4392:
         shr (8|M0)               acc0.0<1>:ud  r112.0<1;1,0>:ud  4:w               {I@2}
         send.slm (8|M0)          r86      r111    null:0  0x0            0x02100500           {A@2,$7} // wr:1+0, rd:1; load.slm.d32.a32
         sync.nop                             null                             {Compacted,$7.src}
-(W)     send.dc0 (16|M0)         r111     r2      null:0  0x0            0x021C0003           {$10} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r111.0<1>:ud  r1.2<0;1,0>:ud
+        sync.nop                             null                             {I@1}
 (W)     shl (1|M0)               r127.6<1>:d   r127.0<0;1,0>:d   9:w               {Compacted}
         and (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   1020:w               {Compacted}
         bfn.0xEA (8|M0)          r112.0<1>:ud  acc0.0<1;0>:ud    r77.0<1;0>:ud     r6.2<0>:ud       // s0|s1&s2
@@ -560,7 +572,8 @@ L4392:
         mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f      r3.0<1;0>:f       r78.0<1>:f       {Compacted}
 (~f1.0) goto (8|M0)                          L8504                  L8504                
 L7272:
-(W)     send.dc0 (16|M0)         r71      r2      null:0  0x0            0x021C0006           {A@7,$0} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r71.0<1>:ud   r1.5<0;1,0>:ud                   {A@7}
+        sync.nop                             null                             {I@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.0<0;1,0>:d                    {A@1}
 (W)     add (1|M0)               r117.0<1>:d   r6.4<0;1,0>:d     r71.0<0;1,0>:d   {Compacted,$0.dst}
 (W)     add3 (1|M0)              r71.0<1>:d    r6.4<0;0>:d       r71.0<0;0>:d      256:w              
@@ -598,7 +611,8 @@ L7272:
         mad (8|M0)               r14.0<1>:f    r14.0<1;0>:f      r3.0<1;0>:f       r78.0<1>:f       {Compacted}
 (~f0.1) goto (8|M0)                          L8504                  L8504                
 L7688:
-(W)     send.dc0 (16|M0)         r71      r2      null:0  0x0            0x021C0007           {A@7,$15} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r71.0<1>:ud   r1.6<0;1,0>:ud                   {A@7}
+        sync.nop                             null                             {I@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.0<0;1,0>:d                    {A@1}
 (W)     add (1|M0)               r116.0<1>:d   r6.4<0;1,0>:d     r71.0<0;1,0>:d   {Compacted,$15.dst}
 (W)     add3 (1|M0)              r71.0<1>:d    r6.4<0;0>:d       r71.0<0;0>:d      256:w              
@@ -636,7 +650,8 @@ L7688:
         mad (8|M0)               r54.0<1>:f    r54.0<1;0>:f      r3.0<1;0>:f       r78.0<1>:f       {Compacted}
 (~f0.0) goto (8|M0)                          L8504                  L8504                
 L8104:
-(W)     send.dc0 (16|M0)         r71      r2      null:0  0x0            0x021C0008           {A@7,$14} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r71.0<1>:ud   r1.7<0;1,0>:ud                   {A@7}
+        sync.nop                             null                             {I@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.0<0;1,0>:d                    {A@1}
 (W)     add (1|M0)               r115.0<1>:d   r6.4<0;1,0>:d     r71.0<0;1,0>:d   {Compacted,$14.dst}
 (W)     add3 (1|M0)              r71.0<1>:d    r6.4<0;0>:d       r71.0<0;0>:d      256:w              
@@ -677,7 +692,8 @@ L8504:
 L8520:
         sync.nop                             null                             {Compacted,F@1}
         sync.nop                             null                             {Compacted,$3.dst}
-(W)     send.dc0 (16|M0)         r78      r2      null:0  0x0            0x021C0002           {$13} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r78.0<1>:ud   r1.1<0;1,0>:ud
+        sync.nop                             null                             {I@1}
 (W)     add (1|M0)               r127.0<1>:d   r127.0<0;1,0>:d   1:w               {Compacted}
         sync.nop                             null                             {Compacted,$13.dst}
 (W)     cmp (8|M0)    (lt)f1.1   null<1>:ud    r127.0<0;1,0>:ud  r78.0<0;1,0>:ud  {I@1}
@@ -686,13 +702,15 @@ L8600:
         join (8|M0)                          L17032                                
 L8616:
         sync.nop                             null                             {Compacted,$3.dst}
-(W)     send.dc0 (16|M0)         r77      r2      null:0  0x0            0x021C0001           {$14} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r77.0<1>:ud   r1.0<0;1,0>:ud
+        sync.nop                             null                             {I@1}
 (W)     shr (1|M0)               r127.0<1>:ud  r77.0<0;1,0>:ud   3:w               {$14.dst}
 (W)     cmp (8|M0)    (eq)f1.1   null<1>:d     r127.0<0;1,0>:d   0:w               {I@1}
 (f1.1)  goto (8|M0)                          L17032                  L17032                
 L8688:
         sync.nop                             null                             {Compacted,$12.dst}
-(W)     send.dc0 (16|M0)         r71      r2      null:0  0x0            0x021C0000           {$15} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r71.0<1>:ud   r6.6<0;1,0>:ud
+        sync.nop                             null                             {I@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.3<0;1,0>:d                    {A@1}
 (W)     cmp (8|M0)    (eq)f1.0   null<1>:d     r127.4<0;1,0>:d   r127.2<0;1,0>:d 
 (W)     mul (1|M0)               acc0.0<1>:d   r71.0<0;1,0>:d    r5.12<0;1,0>:uw  {Compacted,$15.dst}
@@ -875,7 +893,8 @@ L10776:
         join (8|M0)                          L17032                                
 L10792:
         sync.nop                             null                             {Compacted,$8.src}
-(W)     send.dc0 (16|M0)         r74      r2      null:0  0x0            0x021C0001           {$9} // wr:1h+0, rd:1; hword scratch block read x1
+(W)     mov (1|M0)               r74.0<1>:ud   r1.0<0;1,0>:ud
+        sync.nop                             null                             {I@1}
         sync.allrd                           ($7,$13,$15)                
 (W)     shr (1|M0)               r5.1<1>:ud    r74.0<0;1,0>:ud   3:w               {$9.dst}
 (W)     cmp (8|M0)    (eq)f1.1   null<1>:d     r5.1<0;1,0>:d     1:w               {I@1}

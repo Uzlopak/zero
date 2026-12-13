@@ -17,7 +17,7 @@ kernels:
       required_work_group_size: [ 64, 1, 1 ]
       simd_size:       8
       slm_size:        1024
-      spill_size:      288
+      spill_size:      0
       subgroup_independent_forward_progress: true
       eu_thread_count: 8
     payload_arguments:
@@ -125,10 +125,6 @@ kernels:
       - arg_type:        local_id
         offset:          0
         size:            96
-    per_thread_memory_buffers:
-      - type:            scratch
-        usage:           single_space
-        size:            512
 kernels_misc_info:
   - name:            moe_iq4xs_f16
     args_info:

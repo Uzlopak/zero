@@ -32,12 +32,15 @@ std::vector<float> reference(GgufType type, std::span<const uint8_t> weights, st
 }
 }
 int main(int argc, char** argv) {
-  test_require(argc==2,"usage: qwen4_ze_group_experts_test KERNEL_DIR");
+  test_require(argc==2 || argc==3,"usage: qwen4_ze_group_experts_test KERNEL_DIR [BASELINE_KERNEL_DIR]");
   auto context=test_value(ZeContext::create());
   const auto pack=test_value(Qwen4ZeKernel::load(*context,argv[1],"f16_pack"));
   const auto tile=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_tile_f16"));
   const auto group=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_group"));
   const auto product=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_iq4xs_f16"));
+  test_require(product.kernel.info().spill_bytes==0,"grouped IQ4_XS must not spill registers");
+  test_require(product.kernel.info().registers==128 && product.kernel.info().subgroup_size==8,
+      "grouped IQ4_XS retains its 128-GRF SIMD8 occupancy");
   const auto down=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_q4k_f16"));
   constexpr uint32_t experts=16, used=4, capacity=40, tokens=37, k=512, n=256, slots=capacity*used;
   std::mt19937 rng(31);
@@ -79,6 +82,17 @@ int main(int argc, char** argv) {
   const size_t size=size_t(slots)*n;
   qwen4_test_close("grouped IQ4_XS experts",{y.data<float>(),size},
       reference(GgufType::IQ4_XS,weights,routes,x,tokens*used,used,k,n,true,size));
+  if (argc==3) {
+    const auto baseline=test_value(Qwen4ZeKernel::load(*context,argv[2],"moe_iq4xs_f16"));
+    auto expected=test_value(ZeBuffer::create(*context,y.size()));
+    std::memset(expected.mapped(),0,expected.size());
+    auto comparison=test_value(ZeBatch::create(*context,1));
+    test_ok(comparison.add("baseline IQ4_XS",baseline.kernel,{(capacity+31)/32,(n+127)/128,experts},{64,1,1},
+        {tiles,wb,counts,order,starts,expected,ZeArg::u32(k),ZeArg::u32(n),ZeArg::u32(capacity)}));
+    test_ok(comparison.prepare());
+    test_ok(comparison.run());
+    test_require(std::memcmp(y.mapped(),expected.mapped(),y.size())==0,"IQ4_XS changed baseline output bits");
+  }
 
   // Q4_K down: the input is SiLU(gate) * up, one row per routed slot.
   const auto dw=qwen4_test_blocks(rng,size_t(experts)*n*(k/256),144,{0,2},0.002f);
