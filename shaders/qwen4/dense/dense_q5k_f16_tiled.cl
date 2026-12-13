@@ -40,7 +40,7 @@ kernel void dense_q5k_f16_tiled(global const uint* restrict words, global const 
   if (blocks == 0) return;
   // 0x3C00 is 1.0 in FP16: the product with ones sums the activations.
   const int8 ones = as_int8((uint8)(0x3C003C00u));
-  // Copy role: token tile sg % 8, values (sg < 8) or errors. Lane i: token i's row (past m: the last).
+  // Copy role: token tile sg % 8, values (sg < 8) or errors; its tile pointer is uniform.
   const uint ct = sg % 8, ca = sg / 8;
   // Extra copy roles in a short workgroup reuse the last valid tile; their outputs are masked below.
   global const uint* src = (ca ? low : words) + (size_t)min(token0 / 8 + ct, (m - 1) / 8) * (k * 4);
@@ -87,7 +87,7 @@ kernel void dense_q5k_f16_tiled(global const uint* restrict words, global const 
     intel_sub_group_block_write8(to->b[sg][0], vload8(0, right));
     intel_sub_group_block_write8(to->b[sg][1], vload8(1, right));
     {
-      // Token i's 16 words of this step, one block read per token (the subgroup's lanes are its eight tokens).
+      // Each 16-channel half holds eight consecutive words per token, with the eight tokens together.
       uint lo[8], hi[8];
       // Logical subgroup 8 is native SIMD8: lane l reads word l of each token (stride 8 words).
       // The SLM block stores retain that mapping: adjacent lanes occupy consecutive words across banks.

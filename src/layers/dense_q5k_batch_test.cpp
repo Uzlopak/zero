@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
   std::mt19937 rng(71);
   constexpr uint32_t n=256;
   constexpr size_t offset=128;
-  for (const uint32_t m:{8u,70u}) for (const uint32_t k:{256u,2048u}) {
+  for (const uint32_t m:{8u,70u,512u}) for (const uint32_t k:{256u,2048u}) {
     const uint32_t padded_m=(m+7)/8*8;
     const auto weights=qwen4_test_blocks(rng,size_t(n)*k/256,176,{0,2},0.002f);
     const auto x=qwen4_test_noise(rng,size_t(m)*k,1.f);
