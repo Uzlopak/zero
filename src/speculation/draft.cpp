@@ -89,7 +89,8 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
     verify_.push_back(std::move(verify));
   }
   if(options_.draft_prefill && !chunks_.empty()) {
-    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_));
+    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_,
+        options_.draft_prefill_tile,options_.draft_prefill_join));
     draft_cache_=std::move(cache);
   }
   if(draft_cache_) for(const auto& chunk:chunks_) {
@@ -98,7 +99,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
       return draft_cache_->record(commands,ids,step,residual,tokens);
     };
     ZERO_ASSIGN(prefill,Qwen4ZeMtpPrefill::create(ze,chunk->residuals(),chunk->width,
-        c_.hidden*c_.hc_count,positions_,record,c_.epsilon,c_.rope_base));
+        c_.hidden*c_.hc_count,positions_,record,c_.epsilon,c_.rope_base,options_.draft_prefill_tile));
     draft_prefill_.push_back(std::move(prefill));
   }
   return {};

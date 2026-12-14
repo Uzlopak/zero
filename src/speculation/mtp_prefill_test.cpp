@@ -11,7 +11,7 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: mtp_prefill_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   auto copy=test_value(Qwen4ZeKernel::load(*context,argv[1],"tap_copy"));
-  constexpr uint32_t width=16, row=128, capacity=64;
+  constexpr uint32_t width=32, row=128, capacity=64;
   auto source=test_value(ZeBuffer::create(*context,width*row*4,ZeMemory::device));
   auto output=test_value(ZeBuffer::create(*context,capacity*row*4));
   std::vector<float> values(width*row);
@@ -29,8 +29,12 @@ int main(int argc, char** argv) {
   };
   test_require(!Qwen4ZeMtpPrefill::create(*context,source,1,row,capacity,record),"one token has no interior");
   test_require(!Qwen4ZeMtpPrefill::create(*context,source,width+1,row,capacity,record),"source bounds");
-  auto graph=test_value(Qwen4ZeMtpPrefill::create(*context,source,width,row,capacity,record));
-  test_require(ids.size()==2 && counts==std::vector<uint32_t>{8,6},"full and partial eight-token tiles");
+  test_require(!Qwen4ZeMtpPrefill::create(*context,source,width,row,capacity,record,0,0,32),"tile bounds");
+  for(uint32_t tile:{8u,16u}) {
+  ids.clear();steps.clear();counts.clear();
+  auto graph=test_value(Qwen4ZeMtpPrefill::create(*context,source,width,row,capacity,record,0,0,tile));
+  test_require(counts==(tile==8?std::vector<uint32_t>{8,8,8,6}:std::vector<uint32_t>{16,14}),
+      "full and partial tiles");
   std::vector<uint32_t> tokens(width);
   for(uint32_t t=0;t<width;++t) tokens[t]=t+100;
   test_require(!graph->run(std::span(tokens).first(width-1),0),"fixed chunk width");
@@ -39,12 +43,13 @@ int main(int argc, char** argv) {
     test_ok(graph->run(tokens,start));
     for(size_t group=0;group<ids.size();++group)
       for(uint32_t t=0;t<counts[group];++t) {
-        const size_t at=group*8+t;
-        test_require(ids[group][t]==tokens[at+1] && *steps[group]==start+group*8 &&
+        const size_t at=group*tile+t;
+        test_require(ids[group][t]==tokens[at+1] && *steps[group]==start+group*tile &&
             steps[group][1]==counts[group],"ID/residual position pairing");
         test_require(std::memcmp(output.data<float>()+size_t(start+at)*row,values.data()+at*row,row*4)==0,
             "residual copied to the wrong MTP position");
       }
+  }
   }
   std::cout << "MTP prefill recording tests passed\n";
 }

@@ -74,7 +74,8 @@ class Qwen4ZeAttn {
   [[nodiscard]] Status record_cache(ZeBatch&,const Qwen4ZeAttnShape&,const ZeBuffer& x,
       const Weights&,const Cache&,const Scratch&,const Qsa&,const ZeBuffer& step,uint32_t tokens=1) const;
  private:
-  enum Kernel : uint8_t { dense, prep, attend, merge, q5k, bf16, keys, score, select, sparse, q5k_m,bf16_m,count };
+  enum Kernel : uint8_t { dense, prep, attend, merge, q5k, bf16, keys, score, select, sparse, q5k_m,bf16_m,
+    q5k_m16,bf16_m16,count };
   explicit Qwen4ZeAttn(std::vector<Qwen4ZeKernel> kernels) : k_(std::move(kernels)) {}
   const ZeKernel& kernel(Kernel k) const { return k_[k].kernel; }
   std::vector<Qwen4ZeKernel> k_;  // by Kernel

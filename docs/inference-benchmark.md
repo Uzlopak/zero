@@ -111,8 +111,23 @@ residual, so the discarded attention/FFN outputs do not feed a later row. The
 boundary and final full MTP block preserve the scalar end state and checkpoint
 contract. FP32 and NVFP4 use the same path; dot products retain the scalar order.
 
-The opt-in model check compares trunk and draft logits against scalar MTP
-preparation, across chunk boundaries, sparse attention and follow-up prompts:
+`Qwen4ZeOptions::draft_prefill_tile=16` selects an experimental exact variant.
+It batches the join and permutes its FP32 operands losslessly for native EH
+block loads. Its SIMD8 kernels use the 128-GRF mode without spills or private
+scratch. The default remains eight: repeated unprofiled 32k tests found only
+about 0.1% higher throughput, close to the observed variation.
+
+Eight-token tiles use a batched join by default, retaining their row-major
+inputs and original Q5_K GEMM.
+It reduces the interior cache dispatches per 1024-token chunk from 2941 to 2047
+without another activation buffer. Six unprofiled pp8192 samples per variant
+measured only +0.22%, close to the variation. Set
+`Qwen4ZeOptions::draft_prefill_join=false` to select the previous per-token join
+for comparisons.
+
+The opt-in model check compares every trunk and draft logit bit for both
+eight-token joins and sixteen-token tiles against scalar MTP preparation, across chunk boundaries,
+sparse attention and follow-up prompts, with both FP32 and NVFP4 KV:
 
 ```sh
 ./build/qwen4_ze_mtp_prefill_check MODEL.gguf ENGRAM build/ze

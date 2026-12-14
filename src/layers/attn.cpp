@@ -5,12 +5,12 @@ Status Qwen4ZeAttn::record_cache(ZeBatch& batch,const Qwen4ZeAttnShape& s,const 
     const Weights& w,const Cache& cache,const Scratch& t,const Qsa& a,const ZeBuffer& step,uint32_t tokens) const {
   constexpr uint32_t width=256,index=qwen4_qsa_width;
   if(!s.kv_heads || s.heads!=8*s.kv_heads || !s.rope_dims || s.rope_dims%2 || s.rope_dims>width ||
-      !s.hidden || s.hidden%64 || !a.blocks || !a.stride || !tokens || tokens>8 ||
+      !s.hidden || s.hidden%64 || !a.blocks || !a.stride || !tokens || tokens>16 ||
       (tokens>1 && (!w.k.q5k || !w.v.q5k))) return failure("Qwen4: unsupported cache preparation shape");
   const auto u=ZeArg::u32;
   const auto project=[&](const char* name,const Matrix& matrix,const ZeBuffer& out) {
     const uint32_t n=width*s.kv_heads;
-    if(tokens>1) return batch.add(name,kernel(q5k_m),{(n+15)/16,1,1},{128,1,1},
+    if(tokens>1) return batch.add(name,kernel(tokens>8?q5k_m16:q5k_m),{(n+15)/16,1,1},{128,1,1},
         {x,matrix.words,out,out,u(s.hidden),u(n),u(n),u(tokens)},false);
     if(matrix.q5k) return batch.add(name,kernel(q5k),{(n+15)/16,1,1},{128,1,1},
         {x,matrix.words,out,u(s.hidden),u(n)},false);
@@ -19,7 +19,7 @@ Status Qwen4ZeAttn::record_cache(ZeBatch& batch,const Qwen4ZeAttnShape& s,const 
   };
   ZERO_CHECK(project("mtp_k",w.k,t.k));
   ZERO_CHECK(project("mtp_v",w.v,t.v));
-  ZERO_CHECK(batch.add("mtp_index_k",kernel(bf16_m),{index/32,1,1},{128,1,1},
+  ZERO_CHECK(batch.add("mtp_index_k",kernel(tokens>8?bf16_m16:bf16_m),{index/32,1,1},{128,1,1},
       {x,a.k_proj,a.k,u(s.hidden),u(index),u(tokens)}));
   // Zero query heads selects only attn_prep's KV groups. UINT32_MAX skips indexer queries while
   // retaining identical raw/pooled keys. The ignored query buffers are never consumed here.
@@ -34,7 +34,7 @@ Result<Qwen4ZeAttn> Qwen4ZeAttn::create(ZeContext& context, const std::string& d
   // In Kernel order.
   std::vector<Qwen4ZeKernel> kernels;
   for (const char* name:{"dense_proj_q8","attn_prep","attn_g8","attn_merge","dense_q5k","ple_bf16","qsa_keys","qsa_score",
-       "qsa_select","attn_qsa","dense_q5k_m8","ple_bf16_m"}) {
+       "qsa_select","attn_qsa","dense_q5k_m8","ple_bf16_m","dense_q5k_m16","ple_bf16_m16"}) {
     ZERO_ASSIGN(loaded,Qwen4ZeKernel::load(context,directory,qwen4_kv_kernel(name,nvfp4).c_str()));
     kernels.push_back(std::move(loaded));
   }
