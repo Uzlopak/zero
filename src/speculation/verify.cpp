@@ -45,8 +45,8 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     v->route_log_.emplace();
     ZERO_CHECK(host(*v->route_log_,size_t(config.layers)*width*2*config.experts_used*4));
   }
-  // The sampler records 16 gated passes per row; the sparse path under 12 dispatches per token and attention layer, a layer at a time.
-  ZERO_ASSIGN(gate,ZeGate::create(context,false,std::max(ZeGate::kSlots,16*width)));
+  // The sampler records 16 gated passes over all rows. Sparse attention gates one layer at a time.
+  ZERO_ASSIGN(gate,ZeGate::create(context));
   v->sample_gate_.emplace(std::move(gate));
   ZERO_ASSIGN(dense,ZeGate::create(context));
   v->dense_gate_.emplace(std::move(dense));
@@ -71,9 +71,9 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"sample_partials",m*((config.vocab+kSampleChunk-1)/kSampleChunk)*kSampleBins}};
   for (const auto& [name,count]:sizes) ZERO_CHECK(v->scratch(name,count));
 
-  // A layer records at most 48 + 6 * width dispatches, the embeddings and the head under 64, the sampler 16 per
-  // row; the commit two per delta-net layer and one more.
-  ZERO_ASSIGN(trunk,ZeBatch::create(context,(48+6*width)*config.layers+64+16*width));
+  // A layer records at most 48 + 6 * width dispatches; embeddings, head and sampler together under 80.
+  // The commit records two per delta-net layer and one more.
+  ZERO_ASSIGN(trunk,ZeBatch::create(context,(48+6*width)*config.layers+80));
   v->trunk_.emplace(std::move(trunk));
   ZERO_ASSIGN(commit,ZeBatch::create(context,2*config.layers+8));
   v->commit_.emplace(std::move(commit));

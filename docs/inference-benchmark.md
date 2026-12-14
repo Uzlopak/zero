@@ -134,6 +134,10 @@ a single token in the grid's second dimension.
 The remaining engram stages use three chunk-wide norms, one gate, one causal
 convolution and one history commit. The verifier also batches its embedding,
 engram decode and gate dispatches across all candidate tokens.
+Its selection head uses two token-grid greedy passes and, with sampling enabled,
+16 token-grid sampling passes. The rows retain separate state and draws; barriers
+between dependent passes preserve the scalar reduction order. This verifier path
+is exercised by speculative decoding checks rather than `zero bench`.
 Qwen4 prefill submits all prepared layer command lists together and waits once
 per physical chunk. Per-dispatch profiling instead runs layers separately to
 read back their expert counts; its submission overhead differs from the benchmark.

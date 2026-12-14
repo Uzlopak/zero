@@ -26,6 +26,11 @@ uint2 reduce_subgroup(uint2 best) {
 
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void greedy(global const float* logits, global uint2* partials, global int* result, uint vocab, uint mode, uint tiles) {
+  // Grid Y selects a verifier row; Y=0 also serves ordinary one-token decoding.
+  const size_t row = get_group_id(1);
+  logits += row * vocab;
+  partials += row * tiles;
+  result += row * 16;  // 64-byte row, shared with the sampler's state
   local uint2 subgroup_best[16];
   const uint tile = get_group_id(0), local_index = get_local_id(0), lane = get_sub_group_local_id();
   uint2 best = (uint2)(NO_TOKEN, NEGATIVE_INF);

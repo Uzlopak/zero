@@ -46,6 +46,13 @@ uint distance_bits(global const float* logits, float peak, float inverse_fractio
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void sample(global const float* logits, global uint* state, global float* partial, global const uint* params,
                    global int* result, uint vocab, uint mode) {
+  // Match the verifier's row slots without changing the scalar reduction or draw order.
+  const size_t row = get_group_id(1);
+  logits += row * vocab;
+  state += row * 16;
+  partial += row * ((vocab - 1) / CHUNK + 1) * BINS;
+  params += row * 4;
+  result += row * 4;
   // Lane rows 65 floats apart: a SIMD8 access to eight lanes' rows then spreads over the banks (64 would put them on one).
   local float bins[128 * ROW];
   local float bin_total[BINS], group_inside[16];

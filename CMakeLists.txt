@@ -392,6 +392,12 @@ add_dependencies(qwen4_sampling_test ze_kernel_sample ze_kernel_sample_mass ze_k
 add_test(NAME qwen4_sampling COMMAND qwen4_sampling_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_sampling PROPERTIES RUN_SERIAL TRUE)
 
+add_executable(qwen4_verify_selection_test src/speculation/selection_test.cpp)
+target_link_libraries(qwen4_verify_selection_test PRIVATE zero_ze)
+add_dependencies(qwen4_verify_selection_test ze_kernel_greedy ze_kernel_sample)
+add_test(NAME qwen4_verify_selection COMMAND qwen4_verify_selection_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_verify_selection PROPERTIES RUN_SERIAL TRUE)
+
 # Qwen4 K-quant projections on Level Zero.
 foreach(format iq4xs q4k q5k q6k)
   zero_ze_kernel(dense_${format})

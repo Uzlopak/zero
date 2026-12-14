@@ -29,6 +29,45 @@ L0:
 (W)     send.dc0 (8|M0)          r5       r127    null:0  0x0            0x021842FD           {A@1,$2} // wr:1h+0, rd:1; oword aligned block read x2
 (W)     mov (8|M0)               r2.0<1>:ud    r0.0<1;1,0>:ud                   {$0.dst}
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
+// Grid Y selects a row; Y=0 keeps the ordinary decoder's original addresses.
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r2.6<0;1,0>:ud 0:ud {A@1}
+(f0.0)  goto (8|M0) LRowDone LRowDone
+LRowOffsets:
+        sync.nop null {$0.dst}
+        sync.nop null {$1.dst}
+        sync.nop null {$2.dst}
+(W)     mov (1|M0) r110.0<1>:ud r2.6<0;1,0>:ud {A@1}
+(W)     mul (1|M0) acc0.0<1>:ud r110.0<0;1,0>:ud r4.12<0;1,0>:uw {I@1}
+(W)     mach (1|M0) r112.0<1>:ud r110.0<0;1,0>:ud r4.6<0;1,0>:ud {AccWrEn}
+(W)     mov (1|M0) r111.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
+(W)     shl (1|M0) r113.0<1>:ud r111.0<0;1,0>:ud 2:uw {I@1}
+(W)     shr (1|M0) r114.0<1>:ud r111.0<0;1,0>:ud 30:uw
+(W)     shl (1|M0) r112.0<1>:ud r112.0<0;1,0>:ud 2:uw {I@3}
+(W)     or (1|M0) r114.0<1>:ud r114.0<0;1,0>:ud r112.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r115.0<1>:ud r4.0<0;1,0>:ud r113.0<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r116.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add3 (1|M0) r4.1<1>:ud r116.0<0;0>:ud r114.0<0;0>:ud r4.1<0>:ud {I@1}
+(W)     mov (1|M0) r4.0<1>:ud r115.0<0;1,0>:ud {I@3}
+(W)     mul (1|M0) acc0.0<1>:ud r110.0<0;1,0>:ud r5.0<0;1,0>:uw {I@1}
+(W)     mach (1|M0) r112.0<1>:ud r110.0<0;1,0>:ud r5.0<0;1,0>:ud {AccWrEn}
+(W)     mov (1|M0) r111.0<1>:ud acc0.0<0;1,0>:ud {Compacted}
+(W)     shl (1|M0) r113.0<1>:ud r111.0<0;1,0>:ud 3:uw {I@1}
+(W)     shr (1|M0) r114.0<1>:ud r111.0<0;1,0>:ud 29:uw
+(W)     shl (1|M0) r112.0<1>:ud r112.0<0;1,0>:ud 3:uw {I@3}
+(W)     or (1|M0) r114.0<1>:ud r114.0<0;1,0>:ud r112.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r115.0<1>:ud r4.2<0;1,0>:ud r113.0<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r116.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add3 (1|M0) r4.3<1>:ud r116.0<0;0>:ud r114.0<0;0>:ud r4.3<0>:ud {I@1}
+(W)     mov (1|M0) r4.2<1>:ud r115.0<0;1,0>:ud {I@3}
+(W)     shl (1|M0) r113.0<1>:ud r110.0<0;1,0>:ud 6:uw {I@1}
+(W)     shr (1|M0) r114.0<1>:ud r110.0<0;1,0>:ud 26:uw
+(W)     addc (1|M0) r115.0<1>:ud r4.4<0;1,0>:ud r113.0<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (1|M0) r116.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add3 (1|M0) r4.5<1>:ud r116.0<0;0>:ud r114.0<0;0>:ud r4.5<0>:ud {I@1}
+(W)     mov (1|M0) r4.4<1>:ud r115.0<0;1,0>:ud {I@3}
+LRowDone:
+        join (8|M0) LRowBody
+LRowBody:
 (W)     cmp (8|M0)    (eq)f0.1   null<1>:d     r4.7<0;1,0>:d     0:w               {A@1}
         sync.nop                             null                             {Compacted,$1.dst}
 (W)     mov (1|M0)               r3.0<1>:d     r2.1<0;1,0>:d                    {I@3}
