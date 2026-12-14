@@ -111,6 +111,7 @@ add_test(NAME serve_http COMMAND serve_http_test)
 add_executable(serve_runner_model_test src/serve/runner_model_test.cpp)
 target_link_libraries(serve_runner_model_test PRIVATE zero_serve)
 add_test(NAME serve_runner_model COMMAND serve_runner_model_test)
+add_test(NAME agentic_fixture COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/check_agentic_fixture.sh)
 
 # GCC reports a false null dereference inside simdjson's inlined array access.
 set_source_files_properties(src/serve/serve_test.cpp
