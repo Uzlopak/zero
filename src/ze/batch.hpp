@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -91,6 +92,9 @@ class ZeBatch {
   [[nodiscard]] Status hold();
   // Returns when the GPU is done. With profiling the per-dispatch timestamps are kept.
   [[nodiscard]] Status run(bool profile = false);
+  // Submit prepared lists in order on the first batch's queue and wait once, without profiling.
+  // All must share a context, end in a barrier, and have no hold or pending execution.
+  [[nodiscard]] static Status run_all(std::span<ZeBatch> batches);
   // run() in steps: start() submits, release() lets a held batch go past its hold, finish() waits for the GPU.
   // After start(), release() and finish() must follow, even when the host's own work failed.
   [[nodiscard]] Status start(bool profile = false);

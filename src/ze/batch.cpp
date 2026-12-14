@@ -225,6 +225,27 @@ Status ZeBatch::run(bool profile) {
   return finish();
 }
 
+Status ZeBatch::run_all(std::span<ZeBatch> batches) {
+  if (batches.empty() || batches.size()>UINT32_MAX) return failure("invalid batch group size");
+  std::vector<ze_command_list_handle_t> lists;
+  lists.reserve(batches.size());
+  // Validate the entire group before submitting anything. A final barrier in each
+  // list orders the next list's accesses to the same device scratch buffers.
+  for (auto& batch:batches) {
+    ZERO_CHECK(batch.usable());
+    if (!batch.prepared_ || batch.started_ || batch.state_->hold || !batch.waits_.back())
+      return failure("grouped batches must be prepared, idle, unheld and end in a barrier");
+    if (batch.state_->ctx!=batches.front().state_->ctx) return failure("grouped batches must share a context");
+    lists.push_back(batch.state_->list);
+  }
+  const auto queue=batches.front().state_->queue;
+  ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(queue,uint32_t(lists.size()),lists.data(),nullptr),
+                      "zeCommandQueueExecuteCommandLists"));
+  for (auto& batch:batches) batch.profiled_=false;
+  return ze_check(zeCommandQueueSynchronize(queue,std::numeric_limits<uint64_t>::max()),
+                   "zeCommandQueueSynchronize");
+}
+
 Status ZeBatch::start(bool profile) {
   ZERO_CHECK(usable());
   if (!prepared_) return failure("batch is not prepared");

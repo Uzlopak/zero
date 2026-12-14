@@ -12,12 +12,12 @@
 #include "ze/batch.hpp"
 
 #include <array>
-#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace zero {
 class Qwen4ZePrefill {
@@ -56,7 +56,7 @@ class Qwen4ZePrefill {
   const Qwen4ZeTaps* taps_=nullptr;
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
-  std::deque<ZeBatch> batches_;
+  std::vector<ZeBatch> batches_;
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,

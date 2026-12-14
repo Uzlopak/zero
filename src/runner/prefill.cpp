@@ -96,6 +96,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   }
 
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
+  p->batches_.reserve(layers);
   for (uint32_t i=0;i<layers;++i) {
     ZERO_ASSIGN(batch,ZeBatch::create(context,40*width+64));
     p->batches_.push_back(std::move(batch));
@@ -134,13 +135,15 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   step[0]=position;
   for (uint32_t t=0;t<width;++t) step[(t+1)*4]=position+t;
   qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool);
-  if (profile && !counts_.size()) {
+  // Every layer ends in a barrier and reuses the same device scratch. Submit
+  // their lists together; profiling keeps layer boundaries for count readback.
+  if (!profile) return ZeBatch::run_all(batches_);
+  if (!counts_.size()) {
     ZERO_ASSIGN(counts,ZeBuffer::create(context_,size_t(c_.experts)*4));
     counts_=std::move(counts);
   }
   for (auto& batch:batches_) {
-    ZERO_CHECK(batch.run(profile!=nullptr));
-    if (!profile) continue;
+    ZERO_CHECK(batch.run(true));
     ZERO_ASSIGN(times,batch.timings());
     // The expert kernels read the experts with a non-empty list; moe_group left this layer's lists.
     ZERO_CHECK(context_.copy(counts_.mapped(),buffers_.at("counts")->mapped(),counts_.size()));
