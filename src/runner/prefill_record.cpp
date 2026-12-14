@@ -73,7 +73,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
   }
 
   const uint32_t lows=rank+streams;
-  // A connection's combine also norms the next connection's streams (hc_combine_norm) when that norm is the
+  // A connection's combine also norms the next connection's streams (hc_combine_norm_tile32) when that norm is the
   // next to read the residual: within a layer, and into the next layer unless it is the last or the engram's,
   // whose convolution adds into the residual first. That connection then skips its own norm.
   const auto follows=[&](uint32_t layer) { return layer>0 && layer<layers && layer!=c_.ple.layer; };
@@ -84,10 +84,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     // The norm writes the matrix engine's operands straight away: each normed value as FP16 value plus
     // FP16 rounding error (close to FP32), and the per-stream norms for the mix.
     if (!normed)
-      ZERO_CHECK(add("hc_norm_f16",{streams*m,1,1},128,{buffer("residual"),*norm,buffer("wide16"),buffer("wide16lo"),
+      ZERO_CHECK(add("hc_norm_f16_tile32",{streams*m,1,1},128,{buffer("residual"),*norm,buffer("wide16"),buffer("wide16lo"),
           buffer("norms"),u(hidden),f(c_.epsilon),u(streams),u(2)}));
     // Its store scales by 1/streams and puts the first `rank` rows through SiLU, as hc_down_q8 does for one token.
-    ZERO_CHECK(add("dense_q8_f16",{(lows+15)/16,(m+7)/8,1},64,
+    ZERO_CHECK(add("dense_q8_f16_tile32",{(lows+15)/16,(m+7)/8,1},64,
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
          f(1.f/float(streams))}));
     // Full sixteen-token tiles reuse each decoded Q6_K row twice as long; partial tiles retain the eight-token kernel.
@@ -99,9 +99,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     const ZeArg inject(buffer("low"),size_t(rank)*4);
     if (next.empty())
       return add("hc_combine",{hidden/128,m*streams,1},128,{buffer("residual"),buffer("block"),inject,u(hidden),u(streams),u(lows)});
-    if (hidden!=2048) return failure("Qwen4: hc_combine_norm takes 2048 values per stream");
+    if (hidden!=2048) return failure("Qwen4: hc_combine_norm_tile32 takes 2048 values per stream");
     ZERO_ASSIGN(following,w_.plain(next+"_norm.weight",GgufType::F32,1,wide));
-    return add("hc_combine_norm",{streams*m,1,1},128,{buffer("residual"),buffer("block"),inject,*following,
+    return add("hc_combine_norm_tile32",{streams*m,1,1},128,{buffer("residual"),buffer("block"),inject,*following,
         buffer("wide16"),buffer("wide16lo"),buffer("norms"),u(hidden),u(streams),u(lows),f(c_.epsilon)});
   };
 
