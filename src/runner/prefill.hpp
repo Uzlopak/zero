@@ -32,7 +32,8 @@ class Qwen4ZePrefill {
   }
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t positions, uint32_t width,
-      const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr);  // wider: lends its activation buffers; nvfp4: the
+      const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,
+      bool qsa_pair=true);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
   // What create() refuses before loading anything.
   [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,
@@ -60,6 +61,7 @@ class Qwen4ZePrefill {
   std::vector<ZeBatch> batches_;
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
+  bool qsa_pair_=false;                           // two exact E4M3 queries per score subgroup
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
   // (the last entry is unused).
   ZeBuffer ids_, step_, rows_, counts_;  // counts_: the expert list lengths, read back when profiling

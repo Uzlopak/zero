@@ -119,6 +119,18 @@ preparation, across chunk boundaries, sparse attention and follow-up prompts:
 ./build/zero bench -m MODEL.gguf --ple ENGRAM --draft -p 2048 -n 128 -r 3 -o json
 ```
 
+NVFP4 prefill chunks of at least 128 tokens score two QSA queries together. The
+native SIMD8 kernel packs the already rounded E4M3 query bits losslessly into
+BF16 register operands, retains FP32 accumulation order, and uses 128 GRFs
+without scratch. One to eight active groups amortize query preparation over
+the visible context. Smaller chunks, ordinary decode and FP32 caches use the
+original scorer. The opt-in model check compares every trunk/draft logit bit
+and selected ID, including chunk boundaries and follow-up prompts:
+
+```sh
+./build/qwen4_ze_qsa_pair_check MODEL.gguf ENGRAM build/ze
+```
+
 When GGUF `tokenizer.ggml.add_bos_token` is true, the first input of each
 synthetic phase is replaced with the validated `bos_token_id`: the depth
 prefix if present, the measured prompt if present, and the first generation

@@ -179,12 +179,16 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
         *values,chunk,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
     ZERO_CHECK(add("qsa_keys",{m,1,1},128,{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,chunk,
         u(c_.rope_dims),u(blocks)}));
-    // Each token attends to the cache up to its own position, or to the cells it selected; grid z is the token,
-    // whose step entry follows the chunk's.
+    // Every row uses its own visible prefix. Score tiles share keys across two E4M3 queries;
+    // selection and attention still index each token's step entry following the chunk's.
     const uint32_t cells=qwen4_qsa_row(blocks);
     batch.set_gate(&*sparse_gate_);
-    ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,m},128,{buffer("index_q"),*pooled,buffer("scores"),
-        ZeArg(step_,16),u(blocks),u(stride_)}));
+    if(qsa_pair_)
+      ZERO_CHECK(add("qsa_score",{8,1,(m+1)/2},128,{buffer("index_q"),*pooled,buffer("scores"),
+          ZeArg(step_,16),u(blocks),u(stride_),u(m)}));
+    else
+      ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,m},128,{buffer("index_q"),*pooled,buffer("scores"),
+          ZeArg(step_,16),u(blocks),u(stride_)}));
     ZERO_CHECK(add("qsa_select",{m,1,1},128,{buffer("scores"),buffer("cells"),ZeArg(step_,16),u(blocks),u(stride_),
         u(cells)}));
     // The segments' partial sums live only until attn_merge joins them: a slice of the chunk's tokens at a time,

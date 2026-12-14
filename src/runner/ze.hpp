@@ -38,6 +38,7 @@ struct Qwen4ZeOptions {
   bool trace=false;       // one submission per layer, so residuals can be read
   bool batched=true;      // prompts in chunks (approximate, see prefill.hpp)
   bool draft_prefill=true; // record MTP cache preparation per prompt chunk; false: scalar oracle
+  bool qsa_pair=true;     // exact two-query NVFP4 score tiles in prefill; false: one-query oracle
   bool nvfp4_kv=false;    // the KV cache as NVFP4 rows (qwen4_kv_row_bytes), 144 bytes a head row instead of 1 KB
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
   uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on

@@ -493,7 +493,7 @@ set_tests_properties(qwen4_ze_gdn PROPERTIES RUN_SERIAL TRUE)
 zero_ze_kernel(attn_g8)
 # Qwen4 sparse attention (QSA).
 foreach(name qsa_keys qsa_score qsa_select attn_qsa attn_prep_nvfp4 attn_g8_nvfp4 attn_qsa_nvfp4 qsa_keys_nvfp4
-    qsa_score_nvfp4)
+    qsa_score_nvfp4 qsa_score_nvfp4_pair)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_qsa_test src/layers/qsa_test.cpp)
@@ -507,6 +507,11 @@ target_link_libraries(qwen4_ze_qsa_fp8_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_qsa_fp8_test ze_kernel_qsa_keys_nvfp4 ze_kernel_qsa_score_nvfp4)
 add_test(NAME qwen4_ze_qsa_fp8 COMMAND qwen4_ze_qsa_fp8_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_qsa_fp8 PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_qsa_pair_test src/layers/qsa_pair_test.cpp)
+target_link_libraries(qwen4_ze_qsa_pair_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_qsa_pair_test ze_kernel_qsa_score_nvfp4 ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select)
+add_test(NAME qwen4_ze_qsa_pair COMMAND qwen4_ze_qsa_pair_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_qsa_pair PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_kv_test src/layers/kv_test.cpp)
 target_link_libraries(qwen4_ze_kv_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_kv_test ze_kernel_attn_prep ze_kernel_attn_prep_nvfp4)
@@ -655,7 +660,9 @@ add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_ke
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_combine_norm
-  ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
+  ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
+add_executable(qwen4_ze_qsa_pair_check src/runner/qsa_pair_check.cpp)
+target_link_libraries(qwen4_ze_qsa_pair_check PRIVATE qwen4_ze qwen4_reference)
 add_executable(qwen4_ze_check src/runner/check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze qwen4_reference)
 add_executable(qwen4_ze_weights_test src/runner/weights_test.cpp)
