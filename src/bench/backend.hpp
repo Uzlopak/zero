@@ -6,9 +6,17 @@ namespace zero {
 template <class Model>
 class InferenceBenchRunnerBackend final : public InferenceBenchBackend {
  public:
-  explicit InferenceBenchRunnerBackend(Model& model):model_(model) {}
+  explicit InferenceBenchRunnerBackend(Model& model,const InferenceBenchOptions& o={}):
+      model_(model),temperature_(o.temperature),top_p_(o.top_p),seed_(o.seed) {}
   // A failed Level Zero clear faults the runner, which the next step reports.
-  [[nodiscard]] Status reset() override { model_.reset(); return {}; }
+  [[nodiscard]] Status reset() override {
+    model_.reset();
+    // Reset draw state outside timing so warmup and every repetition replay the same sampler workload.
+    if constexpr(requires {model_.set_sampling(temperature_,top_p_,seed_);})
+      return model_.set_sampling(temperature_,top_p_,seed_);
+    if(temperature_>0)return failure("runner does not support sampling",ErrorCode::unsupported);
+    return {};
+  }
   [[nodiscard]] Status prefill(std::span<const uint32_t> ids,bool) override {
     ZERO_CHECK(model_.prefill(ids));
     // The GPU already selects a token; reject invalid logits before publishing timings.
@@ -24,5 +32,7 @@ class InferenceBenchRunnerBackend final : public InferenceBenchBackend {
   uint32_t position() const override { return uint32_t(model_.position()); }
  private:
   Model& model_;
+  double temperature_,top_p_;
+  uint64_t seed_;
 };
 }

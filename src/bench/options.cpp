@@ -1,6 +1,7 @@
 #include "bench/bench.hpp"
 #include <algorithm>
 #include <set>
+#include <cmath>
 
 namespace zero {
 std::string InferenceBenchCase::name() const {
@@ -10,6 +11,8 @@ std::string InferenceBenchCase::name() const {
 }
 Result<std::vector<InferenceBenchCase>> inference_bench_cases(const InferenceBenchOptions& o) {
   if (!o.batch || !o.repetitions) return failure("batch size and repetitions must be positive");
+  if(!std::isfinite(o.temperature) || o.temperature<0 || !std::isfinite(o.top_p) || !(o.top_p>0 && o.top_p<=1))
+    return failure("benchmark temperature must be finite and nonnegative; top-p must be in (0,1]");
   // The union of what the architectures accept; each runner checks its own range.
   if (o.ubatch!=1 && (!o.ubatch || o.ubatch%16 || o.ubatch>1024))
     return failure("--ubatch-size must be 1 or a multiple of 16 up to 1024",ErrorCode::unsupported);
@@ -51,6 +54,8 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (flag=="--ple") key="ple";
     else if (is_kv_cache_type_flag(flag)) key=flag.ends_with('k')?"ctk":"ctv";
     else if (flag=="--seed") key="seed";
+    else if (flag=="--temp") key="temperature";
+    else if (flag=="--top-p") key="top_p";
     else if (flag=="-o" || flag=="--output") key="output";
     else return failure("unknown benchmark option: "+std::string(flag));
     if (!seen.insert(key).second || ++i==args.size())
@@ -64,6 +69,11 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
       o.json=value=="json"; continue;
     }
     if (key=="seed") { ZERO_ASSIGN(seed,parse_number<uint64_t>(value,flag)); o.seed=seed; continue; }
+    if(key=="temperature" || key=="top_p") {
+      ZERO_ASSIGN(n,parse_number<double>(value,flag));
+      if(key=="temperature")o.temperature=n;else o.top_p=n;
+      continue;
+    }
     if (key=="combined") {
       const auto comma=value.find(',');
       if (comma==value.npos) return failure("-pg expects P,G");

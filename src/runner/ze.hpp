@@ -14,6 +14,7 @@
 #include "layers/head.hpp"
 #include "layers/moe.hpp"
 #include "layers/ple.hpp"
+#include "model/engram_reader.hpp"
 #include "runner/prefill.hpp"
 #include "layers/screen.hpp"
 #include "speculation/taps.hpp"
@@ -132,7 +133,8 @@ class Qwen4Ze {
   Qwen4Ze(const GgufFile&, const Qwen4Engram&, Qwen4Config, const Qwen4ZeOptions&);
   [[nodiscard]] Status initialize(const std::string& directory);
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
-  [[nodiscard]] Status record_head(ZeBatch&);
+  [[nodiscard]] Status record_logits(ZeBatch&);
+  [[nodiscard]] Status select_logits();
   // Blocks sparse attention keeps, and the most the caches hold.
   uint32_t qsa_blocks() const { return c_.indexer_top_k/c_.pool; }
   uint32_t qsa_stride() const { return std::max(1u,positions_/c_.pool); }
@@ -207,7 +209,7 @@ class Qwen4Ze {
   std::optional<Qwen4ZePle> ple_;
   std::optional<Qwen4ZeHead> head_;
   std::optional<Qwen4ZeTaps> taps_;                  // with options.taps
-  std::optional<Qwen4ZeKernel> sample_;
+  std::optional<Qwen4ZeKernel> sample_,sample_mass_,sample_pick_;
   std::optional<Qwen4ZeKernel> mtp_join_, dense_q5k_;   // with options.draft
   Dflash2Width width_;                                 // with options.dflash2 and adaptive: the verify width (dflash2_width.hpp)
   std::optional<Dflash2ZeDraft> dflash_;               // with options.dflash2
@@ -219,6 +221,7 @@ class Qwen4Ze {
   std::vector<std::unique_ptr<Qwen4ZePrefill>> chunks_;  // widest first; empty when no prompt can fill one
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
+  std::optional<ZeBatch> sample_nucleus_,sample_categorical_;
   std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
   std::optional<ZeBatch> draft_block_;        // the block alone (follow())
   // By count - 2: 2 .. options.drafts chained drafts in one submission, each drafting on the one before's
@@ -233,10 +236,11 @@ class Qwen4Ze {
   const Qwen4ZeVerify* last_verify_=nullptr;
   uint32_t drafts_=0, hits_=0;
   std::array<uint32_t,7> drafts_at_{}, hits_at_{};
-  std::optional<ZeGate> sample_gate_;
+  std::optional<ZeGate> decode_head_gate_;
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // decode attention, see qwen4_qsa_open
   // Written or read by the host each token.
   ZeBuffer ids_, step_, rows_, state_, params_, token_;
+  std::unique_ptr<Qwen4EngramReader> engram_reader_;  // drains before rows_ is destroyed
   ZeBuffer draft_ids_, draft_step_, draft_state_;
   std::vector<ZeBuffer> chain_steps_, chain_states_;  // drafts after the first: step and choice per draft
   uint32_t draft_position_=0;

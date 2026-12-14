@@ -62,6 +62,13 @@ void json() {
   test_require(document["results"].get(rows)==simdjson::SUCCESS && rows.size()==1,"wrong JSON result count");
   simdjson::dom::array samples;
   test_require(document.at_pointer("/results/0/samples").get(samples)==simdjson::SUCCESS && samples.size()==2,"raw JSON samples missing");
+  o.temperature=0.7;o.top_p=1;
+  std::ostringstream sampled;write_inference_bench(sampled,o,meta,std::span(&result,1));
+  test_require(parser.parse(sampled.str()).get(document)==simdjson::SUCCESS,"sampled benchmark JSON invalid");
+  bool enabled=false;double temperature=0,top_p=0;
+  test_require(document.at_pointer("/runtime/sampling").get(enabled)==simdjson::SUCCESS && enabled &&
+      document["temperature"].get(temperature)==simdjson::SUCCESS && temperature==0.7 &&
+      document["top_p"].get(top_p)==simdjson::SUCCESS && top_p==1,"sampling metadata missing");
 }
 void compact_markdown() {
   InferenceBenchOptions o;

@@ -1,5 +1,7 @@
 #include "model/engram.hpp"
+#include "model/engram_reader.hpp"
 #include "core/test_support.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdio>
@@ -72,6 +74,29 @@ void reads() {
     for (uint32_t i=0;i<bytes;++i) test_require(out[r*bytes+i]==uint8_t(wanted[r]*3+i),"wrong row bytes");
   test_require(!table.read(std::vector<uint32_t>{60},std::span(out).first(bytes)),"accepted a row past the table");
   test_require(!table.read(wanted,std::span(out).first(bytes)),"accepted a short destination");
+  {
+    auto reader=test_value(Qwen4EngramReader::create(table));
+    test_require(!reader->finish(),"finished without a request");
+    for(const std::vector<uint32_t> ids:{wanted,std::vector<uint32_t>{3,2,1,0},wanted}) {
+      std::fill(out.begin(),out.end(),0);
+      test_ok(reader->start(ids,out));
+      test_require(!reader->start(ids,out),"overwrote an outstanding request");
+      test_ok(reader->finish());
+      for(size_t row=0;row<ids.size();++row)for(size_t i=0;i<bytes;++i)
+        test_require(out[row*bytes+i]==uint8_t(ids[row]*3+i),"background row differs");
+      test_require(!reader->finish(),"consumed a request twice");
+    }
+    const std::vector<uint32_t> invalid{count};
+    test_ok(reader->start(invalid,out));
+    test_require(!reader->finish(),"lost an asynchronous read error");
+    test_ok(reader->start(wanted,std::span(out).first(bytes)));
+    test_require(!reader->finish(),"accepted a short asynchronous destination");
+    test_ok(reader->start(wanted,out));
+    test_ok(reader->finish());
+    test_ok(reader->start(wanted,out));  // destruction must drain a borrowed output before returning
+  }
+  for(size_t row=0;row<wanted.size();++row)for(size_t i=0;i<bytes;++i)
+    test_require(out[row*bytes+i]==uint8_t(wanted[row]*3+i),"reader destruction did not drain its request");
   // Rows of no width, which only a config made by hand can ask for.
   std::string none="GGUF";
   put(none,uint32_t(3)); put(none,uint64_t(1)); put(none,uint64_t(0));

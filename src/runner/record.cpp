@@ -3,6 +3,7 @@
 #include "runner/ze.hpp"
 #include "runner/shared.hpp"
 #include "cli/model_sampler.hpp"
+#include "runner/sampling.hpp"
 
 namespace zero {
 
@@ -106,7 +107,7 @@ Result<Qwen4ZeAttn::Qsa> Qwen4Ze::indexer(const std::string& p, bool gated) {
       qsa_stride(),gated?&*dense_gate_:nullptr,gated?&*sparse_gate_:nullptr};
 }
 
-Status Qwen4Ze::record_head(ZeBatch& batch) {
+Status Qwen4Ze::record_logits(ZeBatch& batch) {
   batch.set_section("head");
   auto& w=*weights_;
   const Shared& s=*s_;
@@ -117,17 +118,6 @@ Status Qwen4Ze::record_head(ZeBatch& batch) {
   ZERO_CHECK(head_->record(batch,*hc_,{c_.hidden,c_.hc_count,c_.hc_rank,c_.epsilon},*s.residual,
       {*norm,*down.words,*down.scales,*up.words,up.scales},{*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},
       {*s.output,*s.vocab_logits,*s.vocab_partials,state_},c_.vocab));
-  // Temperature and top-p sampling over the same logits, skipped at temperature zero.
-  const uint32_t chunks=(c_.vocab+kSampleChunk-1)/kSampleChunk;
-  batch.set_gate(&*sample_gate_);
-  const auto pass=[&](uint32_t mode, uint32_t groups)->Status {
-    return batch.add("sample",sample_->kernel,{groups,1,1},{128,1,1},
-        {*s.vocab_logits,state_,*s.sample_partials,params_,token_,ZeArg::u32(c_.vocab),ZeArg::u32(mode)});
-  };
-  ZERO_CHECK(pass(0,1));
-  for (int narrowing=0;narrowing<6;++narrowing) { ZERO_CHECK(pass(1,chunks)); ZERO_CHECK(pass(2,1)); }
-  ZERO_CHECK(pass(3,chunks)); ZERO_CHECK(pass(4,1)); ZERO_CHECK(pass(5,1));
-  batch.set_gate(nullptr);
   return {};
 }
 
@@ -147,11 +137,12 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   ZERO_ASSIGN(ple,Qwen4ZePle::create(ze,directory)); ple_.emplace(std::move(ple));
   ZERO_ASSIGN(head,Qwen4ZeHead::create(ze,directory)); head_.emplace(std::move(head));
   ZERO_ASSIGN(sample,Qwen4ZeKernel::load(ze,directory,"sample")); sample_.emplace(std::move(sample));
+  ZERO_ASSIGN(mass,Qwen4ZeKernel::load(ze,directory,"sample_mass"));sample_mass_.emplace(std::move(mass));
+  ZERO_ASSIGN(pick,Qwen4ZeKernel::load(ze,directory,"sample_pick_pairs"));sample_pick_.emplace(std::move(pick));
   if (!options_.taps.empty()) {
     ZERO_ASSIGN(taps,Qwen4ZeTaps::create(ze,directory,*weights_,options_.taps,layers_,positions_,c_.hidden));
     taps_.emplace(std::move(taps));
   }
-  ZERO_ASSIGN(gate,ZeGate::create(ze)); sample_gate_.emplace(std::move(gate));
   ZERO_ASSIGN(dense,ZeGate::create(ze)); dense_gate_.emplace(std::move(dense));
   ZERO_ASSIGN(sparse,ZeGate::create(ze,false,qwen4_qsa_gate_slots)); sparse_gate_.emplace(std::move(sparse));
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
@@ -165,6 +156,10 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   ZERO_CHECK(host(state_,64));
   ZERO_CHECK(host(params_,sizeof(SampleParams)));
   ZERO_CHECK(host(token_,4));
+  if(!options_.trace) {
+    ZERO_ASSIGN(reader,Qwen4EngramReader::create(engram_));
+    engram_reader_=std::move(reader);
+  }
 
   s_=std::make_shared<Shared>();
   Shared& s=*s_;
@@ -210,6 +205,12 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     if (i+1<layers_) ZERO_CHECK(weights_->read_ahead("blk."+std::to_string(i+1)+"."));
     ZERO_CHECK(record_layer(*current,i));
   }
+  if(layers_==c_.layers && !options_.trace) {
+    ZERO_ASSIGN(gate,ZeGate::create(ze));decode_head_gate_.emplace(std::move(gate));
+    current->set_gate(&*decode_head_gate_);
+    ZERO_CHECK(record_logits(*current));
+    current->set_gate(nullptr);
+  }
   for (auto& b:trunk_) ZERO_CHECK(b.prepare());
   for (const uint32_t width:Qwen4ZePrefill::widths) {
     if (options_.trace || positions_<=width) continue;
@@ -220,8 +221,17 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   if (layers_==c_.layers) {
     ZERO_ASSIGN(tail,ZeBatch::create(ze,32));
     tail_.emplace(std::move(tail));
-    ZERO_CHECK(record_head(*tail_));
+    ZERO_CHECK(record_logits(*tail_));
     ZERO_CHECK(tail_->prepare());
+    const Qwen4SampleBuffers sampling{*s.vocab_logits,state_,*s.sample_partials,params_,token_};
+    ZERO_ASSIGN(nucleus,ZeBatch::create(ze,16));sample_nucleus_.emplace(std::move(nucleus));
+    ZERO_CHECK(qwen4_record_sample(*sample_nucleus_,sample_->kernel,sampling,c_.vocab,true,&sample_mass_->kernel,
+        &sample_pick_->kernel));
+    ZERO_CHECK(sample_nucleus_->prepare());
+    ZERO_ASSIGN(categorical,ZeBatch::create(ze,4));sample_categorical_.emplace(std::move(categorical));
+    ZERO_CHECK(qwen4_record_sample(*sample_categorical_,sample_->kernel,sampling,c_.vocab,false,&sample_mass_->kernel,
+        &sample_pick_->kernel));
+    ZERO_CHECK(sample_categorical_->prepare());
     if (options_.draft) ZERO_CHECK(initialize_draft(directory));
     if (!options_.dflash2.empty()) ZERO_CHECK(initialize_dflash2(directory));
     if (options_.ngram) ZERO_CHECK(initialize_ngram(directory));

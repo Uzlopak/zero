@@ -32,6 +32,8 @@ struct Fake final : InferenceBenchBackend {
     events.push_back("clock"); return time; }
 };
 void options() {
+  const auto sampled=parse({"-m","m","--temp","0.7","--top-p","1","--seed","123"});
+  test_require(sampled.temperature==0.7 && sampled.top_p==1 && sampled.seed==123,"sampling options lost");
   const auto defaults=parse({"--model","model"});
   const auto tests=test_value(inference_bench_cases(defaults));
   test_require(tests.size()==2 && tests[0].name()=="pp512" && tests[1].name()=="tg128",
@@ -51,6 +53,9 @@ void options() {
        {"-m","m","-pg","2,3,4"},{"-m","m","--seed","bad"},{"-m","m","-o","csv"},
        {"-m","m","-p"},{"-m","m","--bogus"},{"-m","m","-p","1","--n-prompt","2"}})
     test_require(!parse_inference_bench(args),"invalid options accepted");
+  for(const auto args:{std::vector<std::string_view>{"-m","m","--temp","nan"},
+       {"-m","m","--temp","-1"},{"-m","m","--top-p","0"},{"-m","m","--top-p","1.1"}})
+    test_require(!parse_inference_bench(args),"invalid sampling options accepted");
   auto depth=parse({"-m","m","-p","7","-n","3","-d","4","-b","3","-ub","64"});
   test_require(test_value(inference_bench_capacity(depth,11))==11,"independent capacities added together");
   test_require(!inference_bench_capacity(depth,10),"context overflow accepted");
@@ -163,7 +168,13 @@ void selected_token_validation() {
   struct Model {
     bool valid=true;
     uint32_t pos=0, checks=0;
+    uint32_t configured=0;
+    double temperature=0,top_p=0;
+    uint64_t seed=0;
     void reset() { pos=0; }
+    [[nodiscard]] Status set_sampling(double t,double p,uint64_t s) {
+      ++configured;temperature=t;top_p=p;seed=s;return {};
+    }
     [[nodiscard]] Status prefill(std::span<const uint32_t> ids) { pos+=uint32_t(ids.size()); return {}; }
     [[nodiscard]] Status forward(uint32_t) { ++pos; return {}; }
     [[nodiscard]] Result<int32_t> selected() {
@@ -173,6 +184,11 @@ void selected_token_validation() {
     }
     uint32_t position() const { return pos; }
   } model;
+  InferenceBenchOptions sampled;sampled.temperature=0.7;sampled.top_p=1;sampled.seed=123;
+  InferenceBenchRunnerBackend sampled_backend(model,sampled);
+  test_ok(sampled_backend.reset());test_ok(sampled_backend.reset());
+  test_require(model.configured==2 && model.temperature==0.7 && model.top_p==1 && model.seed==123,
+      "warmup/repetition must reset sampler configuration and seed outside timing");
   InferenceBenchRunnerBackend backend(model);
   const uint32_t ids[]{1,2};
   test_ok(backend.prefill(ids,true));

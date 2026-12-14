@@ -163,44 +163,50 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
   const uint32_t values[4]{position,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
   std::memcpy(step_.mapped(),values,sizeof values);
   qwen4_qsa_open(*dense_gate_,*sparse_gate_,position,qsa_blocks());
-  const auto read_rows=[&]()->Status {
-    std::vector<uint32_t> rows;
-    ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,position,rows));
-    return engram_.read(rows,{rows_.data<uint8_t>(),rows_.size()});
-  };
+  std::vector<uint32_t> rows;
+  ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,position,rows));
+  if(decode_head_gate_) {
+    if(last)decode_head_gate_->open();else decode_head_gate_->close();
+  }
   if (options_.trace) {
-    ZERO_CHECK(read_rows());
+    ZERO_CHECK(engram_.read(rows,{rows_.data<uint8_t>(),rows_.size()}));
     for (size_t b=0;b<trunk_.size();++b) {
       ZERO_CHECK(submit(trunk_[b]));
       if (b) ZERO_CHECK(keep_residual(uint32_t(b-1)));
     }
   } else {
-    // The trunk holds before the PLE layer: the GPU runs the layers before it while the CPU reads the rows
-    // from disk (milliseconds once the model fills memory). The GPU is released and waited for even when
-    // the read fails.
+    // Start I/O before queue submission, overlapping both its CPU setup and the layers before PLE.
+    // Always drain the borrowed spans; an I/O failure still releases and finishes a submitted GPU batch.
     ZeBatch& trunk=trunk_.front();
-    ZERO_CHECK(trunk.start(profiling_));
-    const Status read=read_rows();
+    ZERO_CHECK(engram_reader_->start(rows,{rows_.data<uint8_t>(),rows_.size()}));
+    const Status launched=trunk.start(profiling_);
+    const Status read=engram_reader_->finish();
+    ZERO_CHECK(launched);
     ZERO_CHECK(trunk.release());
     ZERO_CHECK(trunk.finish());
     ZERO_CHECK(read);
     ZERO_CHECK(collect(trunk));
   }
-  return last?select():Status{};
+  if(!last)return {};
+  return decode_head_gate_?select_logits():select();
 }
 
 Status Qwen4Ze::select() {
   if (!tail_) return {};
+  ZERO_CHECK(submit(*tail_));
+  return select_logits();
+}
+
+Status Qwen4Ze::select_logits() {
+  if(!tail_)return {};
   speculated_=false;
   sampled_=temperature_>0;
   if (sampled_) {
     ZERO_ASSIGN(params,sample_params(temperature_,top_p_,draw()));
     *params_.data<SampleParams>()=params;
-    sample_gate_->open();
-  } else {
-    sample_gate_->close();
+    // Match the FP32 top-p that the kernel sees, including values rounding to one.
+    ZERO_CHECK(submit(params.top_p==1.f?*sample_categorical_:*sample_nucleus_));
   }
-  ZERO_CHECK(submit(*tail_));
   selected_=true;
   return {};
 }

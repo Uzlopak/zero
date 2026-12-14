@@ -28,6 +28,8 @@ std::string text(const GgufFile& file,const char* key) {
         "  -ctv, --cache-type-v T the same type as -ctk: one cache holds keys and values\n"
         "  -r, --repetitions N    measured repetitions (default 5)\n"
         "  --seed N              reproducible uint64 seed (default 0)\n"
+        "  --temp T              GPU sampling temperature (default 0, greedy)\n"
+        "  --top-p P             GPU nucleus cutoff (default 0.9; 1 unrestricted)\n"
         "  -o, --output FORMAT    markdown or json (default markdown)\n"
         "See docs/inference-benchmark.md for timing, logits and batching contracts.\n";
     return 0;

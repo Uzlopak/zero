@@ -230,7 +230,7 @@ Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
       ZERO_CHECK(add("greedy",{pass?1:tiles,1,1},{ZeArg(buffer("vocab_logits"),size_t(t)*c_.vocab*4),
           ZeArg(buffer("vocab_partials"),size_t(t)*tiles*2*4),ZeArg(picks_,t*64),u(c_.vocab),u(pass),u(tiles)},t+1==m));
   // With draws (the gate open), each row samples after its greedy choice with the passes one-token decoding
-  // runs (Qwen4Ze::record_head): the row's logits, its state after the choice, its partials, its draw and its
+  // uses for nucleus sampling: the row's logits, its state after the choice, its partials, its draw and its
   // token. The rows run each pass side by side.
   const uint32_t chunks=(c_.vocab+kSampleChunk-1)/kSampleChunk;
   const auto pass=[&](uint32_t mode, uint32_t groups)->Status {

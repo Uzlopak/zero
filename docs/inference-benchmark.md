@@ -40,6 +40,8 @@ independent tests too. Both values in `-pg` must be positive.
 | `-ub`, `--ubatch-size` | maximum physical prefill graph capacity; Qwen4 takes only its widest chunk | 1024 (Qwen4) |
 | `-r`, `--repetitions` | positive measured repetition count | 5 |
 | `--seed` | unsigned 64-bit synthetic input seed | 0 |
+| `--temp` | GPU sampling temperature; zero selects greedy | 0 |
+| `--top-p` | nucleus cutoff; one samples without truncation | 0.9 |
 | `-o`, `--output` | `markdown` or `json`, written to stdout | markdown |
 
 ## Default output
@@ -75,8 +77,10 @@ including partial final batches (capacities per architecture are listed with the
 
 State persists across all batches and steps within a test. Before warmup and
 each measured repetition, `reset()` clears the retained KV and recurrent state, sequence positions and
-related cursors. No speculative
-verifier, drafter, sampling or chat template is used. Attention KV and recurrent state are FP32 unless Qwen4 selects an NVFP4 KV cache (`-ctk nvfp4`). Every successful repetition checks the final
+related cursors. Sampling is disabled by default; `--temp T --top-p P` enables the production GPU sampler.
+Its draw seed is reset outside timing before warmup and every repetition. Inputs still replay the same synthetic
+token IDs, rather than following sampled tokens. No speculative verifier, drafter or chat template is used.
+Attention KV and recurrent state are FP32 unless Qwen4 selects an NVFP4 KV cache (`-ctk nvfp4`). Every successful repetition checks the final
 position against `D + P`, `D + G`, or `D + P + G`.
 
 Context allocation is the maximum required by any enabled test, including

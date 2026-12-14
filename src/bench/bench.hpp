@@ -21,6 +21,7 @@ struct InferenceBenchOptions {
   std::string model;
   uint32_t prompt=512, generation=128, depth=0, batch=2048, ubatch=512, repetitions=5;
   uint64_t seed=0;
+  double temperature=0,top_p=0.9;
   std::optional<InferenceBenchCase> combined;
   bool json=false, help=false;
   bool ubatch_set=false;       // otherwise each architecture picks its own
@@ -35,7 +36,7 @@ struct InferenceBenchResult {
   double mean=0, stddev=0;
 };
 // Testable sequence boundary. Production calls ModelRunner without profiling,
-// sampling or speculation; synchronize() must complete all prior device work.
+// speculation. Sampling is opt-in; synchronize() must complete all prior device work.
 class InferenceBenchBackend {
  public:
   virtual ~InferenceBenchBackend()=default;

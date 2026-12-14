@@ -77,7 +77,7 @@ target_sources(zero_core PRIVATE
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
   src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/options.cpp src/cli/model_sampler.cpp
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
-  src/model/config.cpp src/model/tensors.cpp src/model/engram.cpp src/model/ple_hash.cpp)
+  src/model/config.cpp src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 enable_testing()
@@ -218,6 +218,8 @@ zero_refuses(ze_screen_bench_rows "rows_per_group must be" ze_screen_bench /none
 zero_refuses(ze_screen_bench_n "n must be" ze_screen_bench /nonexistent /nonexistent 0 32)
 zero_refuses(ze_screen_bench_k "k must be" ze_screen_bench /nonexistent /nonexistent 16 40)
 zero_ze_kernel(sample)
+zero_ze_kernel(sample_mass)
+zero_ze_kernel(sample_pick_pairs)
 zero_ze_kernel(screen)
 target_link_libraries(zero PRIVATE zero_ze)
 
@@ -379,6 +381,11 @@ add_test(NAME chat_turn COMMAND chat_turn_test)
 add_executable(model_sampler_test src/cli/model_sampler_test.cpp)
 target_link_libraries(model_sampler_test PRIVATE zero_core)
 add_test(NAME model_sampler COMMAND model_sampler_test)
+add_executable(qwen4_sampling_test src/runner/sampling_test.cpp src/runner/sampling.cpp)
+target_link_libraries(qwen4_sampling_test PRIVATE zero_ze)
+add_dependencies(qwen4_sampling_test ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs)
+add_test(NAME qwen4_sampling COMMAND qwen4_sampling_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_sampling PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 K-quant projections on Level Zero.
 foreach(format iq4xs q4k q5k q6k)
@@ -579,14 +586,14 @@ endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
 add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
-    src/runner/checkpoint_file.cpp src/core/memory.cpp src/runner/record.cpp src/runner/weights.cpp src/runner/upload.cpp src/layers/dense.cpp
+    src/runner/checkpoint_file.cpp src/core/memory.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
   src/speculation/taps.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
-  ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
+  ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
   ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16 ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch ze_kernel_ple_bf16_wide
   ze_kernel_f16_pack_tiled ze_kernel_dense_q5k_f16_tiled ze_kernel_moe_iq4xs_joint
