@@ -1,4 +1,6 @@
 // ze-options: -cl-intel-greater-than-4GB-buffer-required -cl-intel-256-GRF-per-thread
+// Numerical baseline: the hand-kept native assembly also caches packed headers
+// across sub-blocks and uses contiguous block reads for the scalar SLM fields.
 // A batch's Q5_K projection on the matrix engine with tiled FP16 activations (f16_pack_tiled)
 // and their FP16 rounding errors (low), multiplied by the same weights in the same
 // pass. y[token * n + row]; n a multiple of 128, k of 256. The 5-bit q is exact in FP16; a value is
@@ -7,7 +9,7 @@
 // Work-group of 16 subgroups of 8 = 64 tokens x 128 rows, k in steps of 32 (one sub-block). Each step
 // every subgroup decodes one row tile (lane = row) into ready B operands, and each copies one
 // token tile's values or errors into SLM; then every subgroup multiplies 4 token tiles by 2 row tiles
-// from SLM. SLM is one buffer (17.5 KB, so two work-groups fit on a core): a barrier after the stores
+// from SLM. SLM is one 17.5 KB buffer: a barrier after the stores
 // orders them before the reads, and a barrier at the end of the step orders its reads before the next
 // step rewrites the buffer.
 // Grid (m / 64, n / 128).

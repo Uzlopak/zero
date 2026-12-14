@@ -245,7 +245,17 @@ L2464:
         add3 (8|M0)              r200.0<1>:ud  acc0.0<1;0>:ud    r114.0<1;0>:ud    r4.0<0>:ud      
         mov (8|M0)               r6.0<2>:d     r199.0<1;1,0>:d                  {I@2}
         mov (8|M0)               r6.1<2>:d     r200.0<1;1,0>:d                  {I@2}
-        send.ugm (8|M0)          r201     r6      null:0  0x0            0x04403580           {A@1,$2} // wr:2+0, rd:4; load.ugm.d32x4.a64
+// Retain the exact header bits across eight K32 sub-blocks in spare GRFs.
+(W) mov (1|M0) r245.0<1>:uw f1.1<0;1,0>:uw
+(W) cmp (8|M0) (eq)f1.1 null<1>:ud r198.1<0;1,0>:ud 0:ud
+(f1.1) send.ugm (8|M0)          r233     r6      null:0  0x0            0x04403580           {A@1,$2} // wr:2+0, rd:4; load.ugm.d32x4.a64
+sync.nop null {$2.dst}
+(W) mov (8|M0) r201.0<1>:ud r233.0<1;1,0>:ud
+(W) mov (8|M0) r202.0<1>:ud r234.0<1;1,0>:ud
+(W) mov (8|M0) r203.0<1>:ud r235.0<1;1,0>:ud
+(W) mov (8|M0) r204.0<1>:ud r236.0<1;1,0>:ud
+sync.nop null {I@1}
+(W) mov (1|M0) f1.1<1>:uw r245.0<0;1,0>:uw
         mov (8|M0)               r205.0<1>:f   r202.0<1;1,0>:f                  {Compacted,$2.dst}
         mov (8|M0)               r206.0<1>:f   r203.0<1;1,0>:f                  {Compacted}
         mov (8|M0)               r207.0<1>:uw  r201.0<2;1,0>:uw                
@@ -300,8 +310,24 @@ L2952:
         add (8|M0)               r22.1<2>:ud   r4.0<1;1,0>:ud    r200.0<1;1,0>:ud {Compacted,I@2}
         mov (8|M0)               r22.0<2>:d    r3.0<1;1,0>:d                   
         sync.nop                             null                             {Compacted,$1.src}
+// Issue the fifth-bit load before the nibble load; operand waits remain explicit.
+sync.nop null {A@1}
+// Retain the exact fifth-bit plane for the same eight sub-blocks.
+(W) mov (1|M0) r245.0<1>:uw f1.1<0;1,0>:uw
+(W) cmp (8|M0) (eq)f1.1 null<1>:ud r198.1<0;1,0>:ud 0:ud
+(f1.1) send.ugm (8|M0)          r237      r22     null:0  0x0            0x04804580           {A@1,$6} // wr:2+0, rd:8; load.ugm.d32x8.a64
+sync.nop null {$6.dst}
+(W) mov (8|M0) r24.0<1>:ud r237.0<1;1,0>:ud
+(W) mov (8|M0) r25.0<1>:ud r238.0<1;1,0>:ud
+(W) mov (8|M0) r26.0<1>:ud r239.0<1;1,0>:ud
+(W) mov (8|M0) r27.0<1>:ud r240.0<1;1,0>:ud
+(W) mov (8|M0) r28.0<1>:ud r241.0<1;1,0>:ud
+(W) mov (8|M0) r29.0<1>:ud r242.0<1;1,0>:ud
+(W) mov (8|M0) r30.0<1>:ud r243.0<1;1,0>:ud
+(W) mov (8|M0) r31.0<1>:ud r244.0<1;1,0>:ud
+sync.nop null {I@1}
+(W) mov (1|M0) f1.1<1>:uw r245.0<0;1,0>:uw
         send.ugm (8|M0)          r14      r12     null:0  0x0            0x04804580           {A@3,$5} // wr:2+0, rd:8; load.ugm.d32x8.a64
-        send.ugm (8|M0)          r24      r22     null:0  0x0            0x04804580           {A@1,$6} // wr:2+0, rd:8; load.ugm.d32x8.a64
         shr (8|M0)               acc0.0<1>:ud  r14.0<1;1,0>:ud   r2.3<0;1,0>:d    {$5.dst}
         shr (8|M0)               acc2.0<1>:ud  r15.0<1;1,0>:ud   r2.3<0;1,0>:d   
         shr (8|M0)               acc4.0<1>:ud  r16.0<1;1,0>:ud   r2.3<0;1,0>:d   
@@ -498,7 +524,9 @@ L2952:
 (W)     mov (1|M0)               r4.0<1>:f     r119.0<0;1,0>:f                  {Compacted,$15.src}
 (W)     mov (1|M0)               r3.0<1>:ud    r117.6<0;1,0>:ud                
 (W)     mov (1|M0)               r9.0<1>:ud    r119.1<0;1,0>:ud                 {$14.src}
-        send.slm (8|M0)          r10      r120    null:0  0x0            0x02100500           {A@4,$3} // wr:1+0, rd:1; load.slm.d32.a32
+// The SIMD1 block message returns eight consecutive words in one GRF.
+// Logical/native SIMD8 lane l consumes word l: unit word stride across SLM banks.
+(W) send.slm (1|M0)          r10      r120    null:0  0x0            0x0210C500           {A@4,$3} // wr:1+0, rd:1; load.slm.d32x8t.a32
 (W)     add (1|M0)               r7.0<1>:ud    r6.0<0;1,0>:ud    0x80:uw              {I@3}
         sync.nop                             null                             {Compacted,F@1}
 (W)     add (1|M0)               r8.0<1>:ud    r4.0<0;1,0>:ud    0x80:uw             
@@ -519,10 +547,10 @@ L2952:
 (W)     send.slm (1|M0)          r52      r218    null:0  0x0            0x0280F500           {A@1,$15} // wr:1+0, rd:8; load.slm.d32x64t.a32
 (W)     mov (1|M0)               r9.0<1>:ud    r119.5<0;1,0>:ud                 {$15.src}
         sync.nop                             null                             {Compacted,$8.src}
-        send.slm (8|M0)          r5       r121    null:0  0x0            0x02100500           {$0} // wr:1+0, rd:1; load.slm.d32.a32
+(W) send.slm (1|M0)          r5       r121    null:0  0x0            0x0210C500           {$0} // wr:1+0, rd:1; load.slm.d32x8t.a32
         sync.nop                             null                             {Compacted,$11.src}
-        send.slm (8|M0)          r6       r123    null:0  0x0            0x02100500           {$1} // wr:1+0, rd:1; load.slm.d32.a32
-        send.slm (8|M0)          r11      r122    null:0  0x0            0x02100500           {$2} // wr:1+0, rd:1; load.slm.d32.a32
+(W) send.slm (1|M0)          r6       r123    null:0  0x0            0x0210C500           {$1} // wr:1+0, rd:1; load.slm.d32x8t.a32
+(W) send.slm (1|M0)          r11      r122    null:0  0x0            0x0210C500           {$2} // wr:1+0, rd:1; load.slm.d32x8t.a32
 (W)     add (1|M0)               r79.0<1>:ud   r9.0<0;1,0>:ud    0x80:uw              {I@1}
         sync.allwr                           ($8,$10,$12)
         dpas.8x8 (8|M0)          r60:f         null:f            r44:hf            r12.0:hf         {$5}
@@ -560,10 +588,10 @@ L2952:
         mad (8|M0)               r196.0<1>:f   acc6.0<1;0>:f     r11.0<1;0>:f      r5.6<0>:f        {Compacted}
         mad (8|M0)               r197.0<1>:f   acc7.0<1;0>:f     r11.0<1;0>:f      r5.7<0>:f        {Compacted}
 (W)     mov (1|M0)               r3.0<1>:ud    r119.6<0;1,0>:ud                
-        send.slm (8|M0)          r4       r125    null:0  0x0            0x02100500           {$12} // wr:1+0, rd:1; load.slm.d32.a32
-        send.slm (8|M0)          r10      r124    null:0  0x0            0x02100500           {$13} // wr:1+0, rd:1; load.slm.d32.a32
-        send.slm (8|M0)          r8       r128    null:0  0x0            0x02100500           {$14} // wr:1+0, rd:1; load.slm.d32.a32
-        send.slm (8|M0)          r68      r127    null:0  0x0            0x02100500           {$15} // wr:1+0, rd:1; load.slm.d32.a32
+(W) send.slm (1|M0)          r4       r125    null:0  0x0            0x0210C500           {$12} // wr:1+0, rd:1; load.slm.d32x8t.a32
+(W) send.slm (1|M0)          r10      r124    null:0  0x0            0x0210C500           {$13} // wr:1+0, rd:1; load.slm.d32x8t.a32
+(W) send.slm (1|M0)          r8       r128    null:0  0x0            0x0210C500           {$14} // wr:1+0, rd:1; load.slm.d32x8t.a32
+(W) send.slm (1|M0)          r68      r127    null:0  0x0            0x0210C500           {$15} // wr:1+0, rd:1; load.slm.d32x8t.a32
 (W)     add (1|M0)               r7.0<1>:ud    r3.0<0;1,0>:ud    0x80:uw              {I@1}
 (W)     send.slm (1|M0)          r60      r221    null:0  0x0            0x0280F500           {A@1,$2} // wr:1+0, rd:8; load.slm.d32x64t.a32
         sync.allwr                           ($0,$2)                
@@ -608,16 +636,16 @@ L2952:
 (W)     add (1|M0)               r14.0<1>:ud   r13.0<0;1,0>:ud   0x80:uw             
 (W)     send.slm (1|M0)          r79      r224    null:0  0x0            0x0280F500           {A@2,$11} // wr:1+0, rd:8; load.slm.d32x64t.a32
 (W)     mov (1|M0)               r18.0<1>:ud   r129.1<0;1,0>:ud                
-        send.slm (8|M0)          r15      r132    null:0  0x0            0x02100500           {$12} // wr:1+0, rd:1; load.slm.d32.a32
+(W) send.slm (1|M0)          r15      r132    null:0  0x0            0x0210C500           {$12} // wr:1+0, rd:1; load.slm.d32x8t.a32
         sync.allwr                           ($5,$6,$8)                
         dpas.8x8 (8|M0)          r87:f         r87:f             r52:hf            r22.0:hf         {Atomic}
         dpas.8x8 (8|M0)          r95:f         r95:f             r60:hf            r22.0:hf         {$5}
         sync.nop                             null                             {Compacted,$5.src}
 (W)     send.slm (1|M0)          r22      r225    null:0  0x0            0x0280F500           {A@2,$14} // wr:1+0, rd:8; load.slm.d32x64t.a32
         sync.nop                             null                             {Compacted,$13.src}
-        send.slm (8|M0)          r13      r131    null:0  0x0            0x02100500           {$15} // wr:1+0, rd:1; load.slm.d32.a32
+(W) send.slm (1|M0)          r13      r131    null:0  0x0            0x0210C500           {$15} // wr:1+0, rd:1; load.slm.d32x8t.a32
         sync.nop                             null                             {Compacted,$14.src}
-        send.slm (8|M0)          r14      r130    null:0  0x0            0x02100500           {$0} // wr:1+0, rd:1; load.slm.d32.a32
+(W) send.slm (1|M0)          r14      r130    null:0  0x0            0x0210C500           {$0} // wr:1+0, rd:1; load.slm.d32x8t.a32
         sync.nop                             null                             {Compacted,$14.dst}
         dpas.8x8 (8|M0)          r103:f        null:f            r71:hf            r22.0:hf         {$13}
         sync.nop                             null                             {Compacted,$0.dst}
@@ -676,7 +704,7 @@ L2952:
 (W)     send.slm (1|M0)          r30      r227    null:0  0x0            0x0280F500           {A@3,$7} // wr:1+0, rd:8; load.slm.d32x64t.a32
 (W)     send.slm (1|M0)          r79      r228    null:0  0x0            0x0280F500           {A@2,$9} // wr:1+0, rd:8; load.slm.d32x64t.a32
         sync.nop                             null                             {Compacted,$5.src}
-        send.slm (8|M0)          r3       r133    null:0  0x0            0x02100500           {$10} // wr:1+0, rd:1; load.slm.d32.a32
+(W) send.slm (1|M0)          r3       r133    null:0  0x0            0x0210C500           {$10} // wr:1+0, rd:1; load.slm.d32x8t.a32
 (W)     send.slm (1|M0)          r87      r229    null:0  0x0            0x0280F500           {A@1,$11} // wr:1+0, rd:8; load.slm.d32x64t.a32
         sync.allwr                           ($2,$5,$7,$13)                
         dpas.8x8 (8|M0)          r95:f         r95:f             r52:hf            r30.0:hf         {Atomic}
