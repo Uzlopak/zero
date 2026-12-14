@@ -70,8 +70,11 @@ class Qwen4ZeAttn {
   // `step` is {position, 1, epsilon, rope_base}. y receives `hidden` values.
   [[nodiscard]] Status record(ZeBatch&, const Qwen4ZeAttnShape&, const ZeBuffer& x, const ZeBuffer& y,
                               const Weights&, const Cache&, const Scratch&, const Qsa&, const ZeBuffer& step) const;
+  // Only keys, values and raw/pooled indexer keys: MTP prompt tokens have no downstream recurrence.
+  [[nodiscard]] Status record_cache(ZeBatch&,const Qwen4ZeAttnShape&,const ZeBuffer& x,
+      const Weights&,const Cache&,const Scratch&,const Qsa&,const ZeBuffer& step,uint32_t tokens=1) const;
  private:
-  enum Kernel : uint8_t { dense, prep, attend, merge, q5k, bf16, keys, score, select, sparse, count };
+  enum Kernel : uint8_t { dense, prep, attend, merge, q5k, bf16, keys, score, select, sparse, q5k_m,bf16_m,count };
   explicit Qwen4ZeAttn(std::vector<Qwen4ZeKernel> kernels) : k_(std::move(kernels)) {}
   const ZeKernel& kernel(Kernel k) const { return k_[k].kernel; }
   std::vector<Qwen4ZeKernel> k_;  // by Kernel

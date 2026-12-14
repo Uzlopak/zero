@@ -42,6 +42,10 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
   for (size_t i=0;i<args.size();++i) {
     const auto flag=args[i];
     if (flag=="--help" || flag=="-h") { o.help=true; continue; }
+    if (flag=="--draft") {
+      if(!seen.insert("draft").second) return failure("duplicate --draft");
+      o.draft=true; continue;
+    }
     std::string key;
     if (flag=="-m" || flag=="--model") key="model";
     else if (flag=="-p" || flag=="--n-prompt") key="prompt";

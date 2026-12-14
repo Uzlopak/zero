@@ -41,6 +41,7 @@ class Qwen4ZePrefill {
   std::span<uint8_t> rows(uint32_t t);
   // Device address of token t's residual after the last run(), hidden * streams floats.
   const void* residual(uint32_t t) const;
+  const ZeBuffer& residuals() const { return *buffers_.at("residual"); }
   // Runs `width` tokens starting at `position`. With `profile`, adds each dispatch's GPU time to its name.
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position,
                            ZeProfile* profile=nullptr);

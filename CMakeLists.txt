@@ -528,6 +528,7 @@ set_tests_properties(qwen4_ze_attn_merge PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_attn_test src/layers/attn_test.cpp src/layers/attn.cpp src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_attn_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_attn_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_ple_bf16
+  ze_kernel_dense_q5k_m8 ze_kernel_ple_bf16_m
   ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa
   ze_kernel_dense_proj_q8 ze_kernel_dense_q5k)
 add_test(NAME qwen4_ze_attn COMMAND qwen4_ze_attn_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
@@ -535,6 +536,7 @@ set_tests_properties(qwen4_ze_attn PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_attn_sparse_test src/layers/attn_sparse_test.cpp src/layers/attn.cpp)
 target_link_libraries(qwen4_ze_attn_sparse_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_attn_sparse_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_ple_bf16
+  ze_kernel_dense_q5k_m8 ze_kernel_ple_bf16_m
   ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa
   ze_kernel_dense_proj_q8 ze_kernel_dense_q5k)
 add_test(NAME qwen4_ze_attn_sparse COMMAND qwen4_ze_attn_sparse_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
@@ -639,6 +641,7 @@ add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/sta
     src/runner/checkpoint_file.cpp src/core/memory.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
+  src/speculation/mtp_prefill.cpp src/speculation/mtp_cache.cpp
   src/speculation/taps.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
@@ -648,7 +651,7 @@ add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_ke
   ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16 ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch ze_kernel_ple_bf16_wide
   ze_kernel_f16_pack_tiled ze_kernel_dense_q5k_f16_tiled ze_kernel_moe_iq4xs_joint
   ze_kernel_hc_norm_f16_tile32 ze_kernel_dense_q8_f16_tile32 ze_kernel_hc_combine_norm_tile32
-  ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
+  ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_dense_q5k_m ze_kernel_dense_q5k_m8 ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_combine_norm
@@ -670,6 +673,13 @@ add_test(NAME qwen4_state COMMAND qwen4_state_test)
 add_executable(qwen4_ze_prefill_test src/runner/prefill_test.cpp)
 target_link_libraries(qwen4_ze_prefill_test PRIVATE qwen4_ze)
 add_test(NAME qwen4_ze_prefill COMMAND qwen4_ze_prefill_test)
+add_executable(qwen4_ze_mtp_prefill_test src/speculation/mtp_prefill_test.cpp)
+target_link_libraries(qwen4_ze_mtp_prefill_test PRIVATE qwen4_ze)
+add_dependencies(qwen4_ze_mtp_prefill_test ze_kernel_tap_copy)
+add_test(NAME qwen4_ze_mtp_prefill COMMAND qwen4_ze_mtp_prefill_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_mtp_prefill PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_mtp_prefill_check src/speculation/mtp_prefill_check.cpp)
+target_link_libraries(qwen4_ze_mtp_prefill_check PRIVATE qwen4_ze)
 
 
 # The check harness refuses bad arguments before it opens a model.

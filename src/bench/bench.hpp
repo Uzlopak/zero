@@ -25,6 +25,7 @@ struct InferenceBenchOptions {
   std::optional<InferenceBenchCase> combined;
   bool json=false, help=false;
   bool ubatch_set=false;       // otherwise each architecture picks its own
+  bool draft=false;            // maintain MTP prompt/decode caches; generation still replays fixed inputs
   std::string engram;          // --ple, which Qwen4 needs
   KvCacheType kv=KvCacheType::f32;  // -ctk/-ctv; nvfp4 is Qwen4 only
 };

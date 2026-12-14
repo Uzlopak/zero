@@ -40,6 +40,7 @@ independent tests too. Both values in `-pg` must be positive.
 | `-ub`, `--ubatch-size` | maximum physical prefill graph capacity; Qwen4 takes only its widest chunk | 1024 (Qwen4) |
 | `-r`, `--repetitions` | positive measured repetition count | 5 |
 | `--seed` | unsigned 64-bit synthetic input seed | 0 |
+| `--draft` | maintain MTP caches during prefill and fixed-input decode; no speculative generation | off |
 | `--temp` | GPU sampling temperature; zero selects greedy | 0 |
 | `--top-p` | nucleus cutoff; one samples without truncation | 0.9 |
 | `-o`, `--output` | `markdown` or `json`, written to stdout | markdown |
@@ -79,7 +80,8 @@ State persists across all batches and steps within a test. Before warmup and
 each measured repetition, `reset()` clears the retained KV and recurrent state, sequence positions and
 related cursors. Sampling is disabled by default; `--temp T --top-p P` enables the production GPU sampler.
 Its draw seed is reset outside timing before warmup and every repetition. Inputs still replay the same synthetic
-token IDs, rather than following sampled tokens. No speculative verifier, drafter or chat template is used.
+token IDs, rather than following sampled tokens. No speculative verifier or chat template is used.
+MTP cache maintenance is opt-in with `--draft`; it does not generate draft predictions in this benchmark.
 Attention KV and recurrent state are FP32 unless Qwen4 selects an NVFP4 KV cache (`-ctk nvfp4`). Every successful repetition checks the final
 position against `D + P`, `D + G`, or `D + P + G`.
 
@@ -97,7 +99,25 @@ uniform valid IDs. Each test restarts the stream from the reported seed and
 prepares its whole input outside timing. Identical IDs are reused for warmup
 and every repetition, independent of which other tests are enabled. Random
 EOS and other special tokens never stop a run. Generation never reads
-predictions to choose its next input.
+predictions to choose its next input. With `--draft`, MTP caches follow those same
+inputs. Its prediction head and speculative verifier are not used; the option
+measures prompt preparation and cache maintenance separately from speculation.
+
+MTP prompt preparation records the interior cache updates of each trunk chunk
+into one submission. It reads the chunk's residuals directly, reuses Q5_K weights
+across up to eight tokens, and only computes the keys, values and pooled indexer
+keys that later drafts consume. Every prompt row starts from its own trunk
+residual, so the discarded attention/FFN outputs do not feed a later row. The
+boundary and final full MTP block preserve the scalar end state and checkpoint
+contract. FP32 and NVFP4 use the same path; dot products retain the scalar order.
+
+The opt-in model check compares trunk and draft logits against scalar MTP
+preparation, across chunk boundaries, sparse attention and follow-up prompts:
+
+```sh
+./build/qwen4_ze_mtp_prefill_check MODEL.gguf ENGRAM build/ze
+./build/zero bench -m MODEL.gguf --ple ENGRAM --draft -p 2048 -n 128 -r 3 -o json
+```
 
 When GGUF `tokenizer.ggml.add_bos_token` is true, the first input of each
 synthetic phase is replaced with the validated `bos_token_id`: the depth

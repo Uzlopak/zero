@@ -21,6 +21,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   Qwen4ZeOptions gpu;
   gpu.positions=capacity;
   gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
+  gpu.draft=o.draft;
   ZERO_ASSIGN(capture,inference_bench_metric_stream(m));
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
   m.context_capacity=capacity; m.vocab=policy.vocab; m.bos=policy.bos;

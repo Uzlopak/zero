@@ -88,6 +88,19 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
         options_.nvfp4_kv,taps_?&*taps_:nullptr));
     verify_.push_back(std::move(verify));
   }
+  if(options_.draft_prefill && !chunks_.empty()) {
+    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_));
+    draft_cache_=std::move(cache);
+  }
+  if(draft_cache_) for(const auto& chunk:chunks_) {
+    const Qwen4ZeMtpPrefill::Recorder record=[&](ZeBatch& commands,const ZeBuffer& ids,const ZeBuffer& step,
+                                                const ZeBuffer& residual,uint32_t tokens) {
+      return draft_cache_->record(commands,ids,step,residual,tokens);
+    };
+    ZERO_ASSIGN(prefill,Qwen4ZeMtpPrefill::create(ze,chunk->residuals(),chunk->width,
+        c_.hidden*c_.hc_count,positions_,record,c_.epsilon,c_.rope_base));
+    draft_prefill_.push_back(std::move(prefill));
+  }
   return {};
 }
 

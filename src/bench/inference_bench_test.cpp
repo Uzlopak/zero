@@ -32,6 +32,9 @@ struct Fake final : InferenceBenchBackend {
     events.push_back("clock"); return time; }
 };
 void options() {
+  test_require(parse({"-m","m","--draft"}).draft,"MTP cache maintenance option lost");
+  test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--draft","--draft"}),
+      "duplicate MTP option accepted");
   const auto sampled=parse({"-m","m","--temp","0.7","--top-p","1","--seed","123"});
   test_require(sampled.temperature==0.7 && sampled.top_p==1 && sampled.seed==123,"sampling options lost");
   const auto defaults=parse({"--model","model"});
