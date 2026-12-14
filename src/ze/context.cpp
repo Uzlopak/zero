@@ -38,7 +38,7 @@ Status find_device(ze_driver_handle_t& driver, ze_device_handle_t& device) {
 }
 }
 
-Result<std::unique_ptr<ZeContext>> ZeContext::create() {
+Result<std::unique_ptr<ZeContext>> ZeContext::create(bool query_metrics) {
   std::unique_ptr<ZeContext> self(new ZeContext);
   ZERO_CHECK(ze_check(zeInit(ZE_INIT_FLAG_GPU_ONLY),"zeInit"));
   ZERO_CHECK(find_device(self->driver_,self->device_));
@@ -78,7 +78,10 @@ Result<std::unique_ptr<ZeContext>> ZeContext::create() {
   queue.ordinal=self->compute_ordinal_;
   queue.mode=ZE_COMMAND_QUEUE_MODE_SYNCHRONOUS;
   ZERO_CHECK(ze_check(zeCommandListCreateImmediate(self->context_,self->device_,&queue,&self->immediate_),"zeCommandListCreateImmediate"));
-  if (const char* asked=std::getenv("ZET_ENABLE_METRICS"); asked && std::string_view(asked)=="1") {
+  const char* stream=std::getenv("ZERO_ZE_METRIC_STREAM");
+  // Streaming observes the ordinary lists; per-dispatch event queries must not activate a competing group.
+  if (const char* asked=std::getenv("ZET_ENABLE_METRICS");
+      query_metrics && !(stream && *stream) && asked && std::string_view(asked)=="1") {
     auto metrics=ZeMetrics::create(self->context_,self->device_);
     self->metrics_note_=metrics ? "counters: ComputeBasic, around the dispatches that run alone"
         : "no counters: "+metrics.error().message;

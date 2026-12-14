@@ -62,6 +62,13 @@ void json() {
   test_require(document["results"].get(rows)==simdjson::SUCCESS && rows.size()==1,"wrong JSON result count");
   simdjson::dom::array samples;
   test_require(document.at_pointer("/results/0/samples").get(samples)==simdjson::SUCCESS && samples.size()==2,"raw JSON samples missing");
+  meta.profiling=true;
+  std::ostringstream traced;write_inference_bench(traced,o,meta,std::span(&result,1));
+  test_require(parser.parse(traced.str()).get(document)==simdjson::SUCCESS,"profiled benchmark JSON invalid");
+  bool profiling=false;
+  test_require(document.at_pointer("/runtime/profiling").get(profiling)==simdjson::SUCCESS && profiling,
+      "hardware streaming must be marked as profiling");
+  meta.profiling=false;
   o.temperature=0.7;o.top_p=1;
   std::ostringstream sampled;write_inference_bench(sampled,o,meta,std::span(&result,1));
   test_require(parser.parse(sampled.str()).get(document)==simdjson::SUCCESS,"sampled benchmark JSON invalid");

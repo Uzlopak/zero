@@ -152,6 +152,44 @@ description, build revision/tree/compiler,
 batch/depth/capacity, state precision and runtime settings. Loading progress
 and errors use stderr so redirected JSON stays parseable.
 
+## Continuous hardware sampling
+
+For whole-run memory traffic, Qwen4 benchmarks can sample the device's
+time-based `ComputeBasic` counters without per-dispatch timestamp events or
+counter queries. Run this separately from performance acceptance:
+
+```sh
+ZET_ENABLE_METRICS=1 ZERO_ZE_METRIC_STREAM=build/decode-native \
+  ZERO_ZE_METRIC_PERIOD_NS=250000 \
+  ./build/zero bench -m MODEL.gguf --ple ENGRAM -p 0 -n 128 -d 512 -r 3 \
+  -o json > build/decode-native.json
+tail -n 2 build/decode-native-tg128-0.csv
+```
+
+Each measured repetition writes `PREFIX-TEST-REPETITION.csv`; depth preparation
+and warmup are excluded. Setup, the final drain and CSV conversion are outside
+the benchmark timer. The reader runs during measurement, so compare throughput
+with an ordinary run to quantify its influence. JSON marks these runs with
+`runtime.profiling=true` and records both environment settings. The default
+period is 250,000 ns; the CSV records the period actually selected by the driver.
+Collection requires working time-based metrics and permission to access them.
+
+CSV metadata includes paired host/device clock boundaries. Its final comments
+report clipped read/write bytes, sample coverage and average read+write GB/s
+over the host window. Summary traffic applies the calibrated Arc 140T GTI factor
+of four; raw metric columns retain the driver's values. OA timestamps wrap at
+32 bits and 38.4 MHz, independently of the device timestamp clock; the summary
+unwraps successive reports and clips partial reports at the window boundaries.
+These are device-wide interface counters, not a direct DDR busy percentage.
+Other GPU work also contributes.
+
+Reports remain in a bounded 128 MiB memory buffer until the interval finishes.
+Overflow, dropped reports, read failures and output failures invalidate the
+benchmark. Use a longer sampling period for a longer capture. Check coverage
+when interpreting the result; sampling and the hardware's power state can leave
+uncovered boundary intervals. A streaming bandwidth reference gives an optimistic
+bound, not a guarantee that mixed read/write decode can attain that rate.
+
 ## Differences from llama-bench
 
 The workload names, independent default tests, depth and throughput statistics

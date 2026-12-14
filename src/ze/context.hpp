@@ -18,7 +18,8 @@ namespace zero {
 // objects borrow it and must not outlive it.
 class ZeContext {
  public:
-  [[nodiscard]] static Result<std::unique_ptr<ZeContext>> create();
+  // Disable event-based queries for contexts used by continuous metric streaming.
+  [[nodiscard]] static Result<std::unique_ptr<ZeContext>> create(bool query_metrics=true);
   ~ZeContext();
   ZeContext(const ZeContext&) = delete;
   ZeContext& operator=(const ZeContext&) = delete;

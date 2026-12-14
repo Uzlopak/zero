@@ -46,6 +46,13 @@ class InferenceBenchBackend {
   [[nodiscard]] virtual Status synchronize()=0;
   virtual uint32_t position() const=0;
 };
+// Optional diagnostics bracket measured repetitions, outside their timers and excluding depth/warmup.
+class InferenceBenchObserver {
+ public:
+  virtual ~InferenceBenchObserver()=default;
+  [[nodiscard]] virtual Status begin(const InferenceBenchCase&,uint32_t repetition)=0;
+  [[nodiscard]] virtual Status end()=0;
+};
 struct InferenceBenchMetadata {
   std::string model_name, architecture, quantization, device, build;
   uint32_t context_capacity=0, vocab=0;
@@ -53,6 +60,7 @@ struct InferenceBenchMetadata {
   std::vector<std::pair<std::string,std::string>> settings{};
   uint64_t size_bytes=0, n_params=0;
   std::string model_type{};
+  bool profiling=false;
   // How the measured runner works, as printed in the report; defaults describe Inkling.
   std::string backend="Level Zero";
   std::string state="FP32 KV and ShortConv";
@@ -71,7 +79,7 @@ struct InferenceBenchModelInfo {
 [[nodiscard]] Result<InferenceBenchTokens> inference_bench_tokens(const class GgufFile&,uint32_t vocab);
 [[nodiscard]] Result<std::vector<InferenceBenchResult>> run_inference_bench(
     const InferenceBenchOptions&,InferenceBenchTokens,InferenceBenchBackend&,
-    std::function<double()> now={});
+    std::function<double()> now={},InferenceBenchObserver* observer=nullptr);
 void write_inference_bench(std::ostream&,const InferenceBenchOptions&,
     const InferenceBenchMetadata&,std::span<const InferenceBenchResult>);
 int run_inference_bench_cli(int argc,char** argv);

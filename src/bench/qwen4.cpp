@@ -1,5 +1,6 @@
 #include "bench/qwen4.hpp"
 #include "bench/backend.hpp"
+#include "bench/metric_stream.hpp"
 #include "ze/kernels.hpp"
 #include "runner/ze.hpp"
 #include "runner/prefill.hpp"
@@ -20,6 +21,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   Qwen4ZeOptions gpu;
   gpu.positions=capacity;
   gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
+  ZERO_ASSIGN(capture,inference_bench_metric_stream(m));
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
   m.context_capacity=capacity; m.vocab=policy.vocab; m.bos=policy.bos;
   m.backend="Level Zero";
@@ -32,6 +34,6 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   m.synchronization="the host waits for every submission; prompts run in chunks of 1024 to 8 tokens, approximate, the "
       "last chunk ending at the batch's last token; the first (length mod 8) tokens run one at a time";
   InferenceBenchRunnerBackend backend(*model,o);
-  return run_inference_bench(o,policy,backend);
+  return run_inference_bench(o,policy,backend,{},capture.get());
 }
 }

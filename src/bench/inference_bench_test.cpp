@@ -198,5 +198,30 @@ void selected_token_validation() {
   test_require(!backend.prefill(ids,true),"benchmark accepted invalid prefill logits");
   test_require(!backend.forward(3),"benchmark accepted invalid generation logits");
 }
+void observation() {
+  const auto o=parse({"-m","m","-p","0","-n","3","-r","2"});
+  Fake f;
+  struct Observer final:InferenceBenchObserver {
+    Fake& f; bool failed=false,end_failed=false;
+    explicit Observer(Fake& from):f(from){}
+    [[nodiscard]] Status begin(const InferenceBenchCase& c,uint32_t r) override {
+      test_require(c.generation==3 && r<2,"wrong observation boundary");
+      f.events.push_back("observe start");return failed?failure("capture start failed"):Status{};
+    }
+    [[nodiscard]] Status end() override {f.events.push_back("observe end");return end_failed?failure("capture end failed"):Status{};}
+  } observer(f);
+  test_value(run_inference_bench(o,{7,{}},f,[&]{return f.now();},&observer));
+  test_require(std::ranges::count(f.events,"observe start")==2 &&
+      std::ranges::count(f.events,"observe end")==2,"warmup observed or repetition omitted");
+  const auto start=std::ranges::find(f.events,"observe start")-f.events.begin();
+  test_require(f.events[size_t(start)+1]=="clock","observation start is timed");
+  const auto stop=std::ranges::find(f.events,"observe end")-f.events.begin();
+  test_require(stop>0 && f.events[size_t(stop)-1]=="clock","observation end is timed");
+  observer.failed=true;
+  test_require(!run_inference_bench(o,{7,{}},f,[&]{return f.now();},&observer),"capture failure lost");
+  observer.failed=false;observer.end_failed=true;
+  test_require(!run_inference_bench(o,{7,{}},f,[&]{return f.now();},&observer),"capture end failure lost");
 }
-int main() { options(); qwen_options(); execution(); depth_and_combined(); statistics_and_failures(); selected_token_validation(); }
+
+}
+int main() { observation(); options(); qwen_options(); execution(); depth_and_combined(); statistics_and_failures(); selected_token_validation(); }

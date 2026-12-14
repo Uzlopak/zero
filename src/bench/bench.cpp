@@ -30,7 +30,7 @@ namespace {
 }
 }
 Result<std::vector<InferenceBenchResult>> run_inference_bench(const InferenceBenchOptions& o,
-    InferenceBenchTokens policy,InferenceBenchBackend& backend,std::function<double()> now) {
+    InferenceBenchTokens policy,InferenceBenchBackend& backend,std::function<double()> now,InferenceBenchObserver* observer) {
   ZERO_ASSIGN(cases,inference_bench_cases(o));
   ZERO_CHECK(inference_bench_capacity(o,UINT32_MAX));
   if (!policy.vocab || (policy.bos && *policy.bos>=policy.vocab)) return failure("invalid benchmark vocabulary/BOS");
@@ -68,11 +68,13 @@ Result<std::vector<InferenceBenchResult>> run_inference_bench(const InferenceBen
     result.samples.reserve(o.repetitions);
     for (uint32_t repetition=0;repetition<o.repetitions;++repetition) {
       ZERO_CHECK(prepare(backend,depth,o.batch));
+      if(observer)ZERO_CHECK(observer->begin(test,repetition));
       const double start=now();
       ZERO_CHECK(prompt(backend,prefill,o.batch,true));
       ZERO_CHECK(generate(backend,generation));
       ZERO_CHECK(backend.synchronize());
       const double seconds=now()-start;
+      if(observer)ZERO_CHECK(observer->end());
       if (!(seconds>0) || !std::isfinite(seconds)) return failure("invalid benchmark elapsed time",ErrorCode::internal);
       if (backend.position()!=uint64_t(o.depth)+test.tokens())
         return failure("benchmark processed-token count mismatch",ErrorCode::validation);

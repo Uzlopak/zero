@@ -123,9 +123,9 @@ find_library(ZERO_ZE_LOADER ze_loader REQUIRED)
 find_program(ZERO_OCLOC ocloc REQUIRED)
 set(ZERO_ZE_DEVICE arl-h CACHE STRING "ocloc device name of the Level Zero target (Arc 140T)")
 # Level Zero descriptors are initialised by sType.
-set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/module.cpp src/ze/batch.cpp src/ze/copier.cpp
+set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/module.cpp src/ze/batch.cpp src/ze/copier.cpp src/ze/metric_stream.cpp
   APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
-add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/metrics.cpp src/ze/batch.cpp)
+add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/metrics.cpp src/ze/batch.cpp src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER} zero_core)  # zero_core: the startup trace
 add_dependencies(zero_ze no_exceptions_policy)
 function(zero_ze_kernel name)
@@ -168,6 +168,14 @@ target_link_libraries(ze_metrics_test PRIVATE zero_ze)
 add_dependencies(ze_metrics_test ze_kernel_add)
 add_test(NAME ze_metrics COMMAND ze_metrics_test ${CMAKE_CURRENT_BINARY_DIR}/ze/add.bin)
 set_tests_properties(ze_metrics PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+add_executable(ze_metric_window_test src/ze/metric_window_test.cpp src/ze/metric_window.cpp)
+target_link_libraries(ze_metric_window_test PRIVATE zero_core)
+add_test(NAME ze_metric_window COMMAND ze_metric_window_test)
+add_executable(ze_metric_stream_test src/ze/metric_stream_test.cpp)
+target_link_libraries(ze_metric_stream_test PRIVATE zero_ze)
+add_dependencies(ze_metric_stream_test ze_kernel_add)
+add_test(NAME ze_metric_stream COMMAND ze_metric_stream_test ${CMAKE_CURRENT_BINARY_DIR}/ze/add.bin)
+set_tests_properties(ze_metric_stream PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 add_executable(ze_arena_test src/ze/arena_test.cpp)
 target_link_libraries(ze_arena_test PRIVATE zero_ze)
 add_test(NAME ze_arena COMMAND ze_arena_test)
@@ -274,7 +282,7 @@ add_test(NAME kv_cache_type COMMAND kv_cache_type_test)
 
 # `zero serve` and `zero bench`.
 target_sources(zero PRIVATE src/serve/cli.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp src/bench/cli.cpp
-  src/bench/qwen4.cpp)
+  src/bench/qwen4.cpp src/bench/metric_stream.cpp)
 target_link_libraries(zero PRIVATE zero_serve zero_ze)
 target_include_directories(zero PRIVATE ${CMAKE_BINARY_DIR})
 target_compile_definitions(zero PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")

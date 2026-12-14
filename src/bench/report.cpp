@@ -40,7 +40,7 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
        <<",\n  \"state_precision\": "<<quote(m.state)<<",\n  \"logits\": "<<quote(m.logits)
        <<",\n  \"synchronization\": "<<quote(m.synchronization)
        <<",\n  \"runtime\": {\"speculation\": false, \"sampling\": "<<(o.temperature>0?"true":"false")
-       <<", \"profiling\": false, \"packed_prefill\": true";
+       <<", \"profiling\": "<<(m.profiling?"true":"false")<<", \"packed_prefill\": true";
     for (const auto& [key,value]:m.settings) out<<", "<<quote(key)<<": "<<quote(value);
     out<<"},\n  \"results\": [";
     for (size_t i=0;i<results.size();++i) {
@@ -79,7 +79,8 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
   out<<"\nseed: "<<o.seed<<"; repetitions: "<<o.repetitions<<"; batch: "<<o.batch
      <<"; ubatch: "<<o.ubatch<<"; depth: "<<o.depth<<"; context capacity: "<<m.context_capacity
      <<"; state: "<<markdown(m.state)<<"; packed prefill; "
-     <<(o.temperature>0?"speculation/profiling off; sampling on":"speculation/sampling/profiling off")
+     <<"speculation off; sampling "<<(o.temperature>0?"on":"off")
+     <<"; profiling "<<(m.profiling?"on":"off")
      <<".\n"
      <<"\nDevice: "<<markdown(m.device)<<"\n\nBuild: "<<markdown(m.build)<<"\n";
   if(o.temperature>0)out<<"\nTemperature: "<<o.temperature<<"; top-p: "<<o.top_p<<"\n";
