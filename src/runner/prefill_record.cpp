@@ -203,7 +203,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
       ZERO_CHECK(add("attn_g8",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
           ZeArg(step_,16+size_t(at)*16),u(kv)}));
       batch.set_gate(nullptr);
-      ZERO_CHECK(add("attn_merge",{heads,slice,1},128,{buffer("partials"),ZeArg(buffer("qg"),size_t(at)*heads*2*d*4),
+      ZERO_CHECK(add("attn_merge_live",{heads,slice,1},128,{buffer("partials"),ZeArg(buffer("qg"),size_t(at)*heads*2*d*4),
           ZeArg(buffer("attended"),size_t(at)*heads*d*4),chunk,u(heads),u(d),u(segments)}));
     }
     ZERO_CHECK(pack(buffer("attended"),buffer("attended"),buffer("wide8"),chunk,m,d*heads,5));

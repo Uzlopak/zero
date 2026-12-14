@@ -188,6 +188,7 @@ zero_ze_kernel(conv)
 zero_ze_kernel(conv_commit)
 zero_ze_kernel(gdn_out)
 zero_ze_kernel(attn_merge)
+zero_ze_kernel(attn_merge_live)
 zero_ze_kernel(attn_prep)
 zero_ze_kernel(gdn)
 zero_ze_kernel(q8_xmx)
@@ -499,6 +500,12 @@ add_test(NAME qwen4_ze_kv_attn COMMAND qwen4_ze_kv_attn_test ${CMAKE_CURRENT_BIN
 set_tests_properties(qwen4_ze_kv_attn PROPERTIES RUN_SERIAL TRUE)
 # attn_g8_nvfp4.cl and attn_qsa_nvfp4.cl must be what the generator makes of their shared body.
 add_test(NAME attn_nvfp4_generated COMMAND sh ${CMAKE_SOURCE_DIR}/scripts/gen_attn_nvfp4.sh --check)
+add_executable(qwen4_ze_attn_merge_test src/layers/attn_merge_test.cpp)
+target_link_libraries(qwen4_ze_attn_merge_test PRIVATE zero_ze)
+add_dependencies(qwen4_ze_attn_merge_test ze_kernel_attn_merge ze_kernel_attn_merge_live)
+add_test(NAME qwen4_ze_attn_merge COMMAND qwen4_ze_attn_merge_test
+  ${CMAKE_CURRENT_BINARY_DIR}/ze ${CMAKE_CURRENT_BINARY_DIR}/ze attn_merge_live)
+set_tests_properties(qwen4_ze_attn_merge PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_attn_test src/layers/attn_test.cpp src/layers/attn.cpp src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_attn_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_attn_test ze_kernel_attn_g8 ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_ple_bf16
@@ -594,7 +601,7 @@ add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/sta
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
 add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
-  ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
+  ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_attn_merge_live ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
   ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16 ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch ze_kernel_ple_bf16_wide
   ze_kernel_f16_pack_tiled ze_kernel_dense_q5k_f16_tiled ze_kernel_moe_iq4xs_joint
   ze_kernel_hc_norm_f16_tile32 ze_kernel_dense_q8_f16_tile32 ze_kernel_hc_combine_norm_tile32
