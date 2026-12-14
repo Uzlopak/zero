@@ -543,6 +543,12 @@ set_tests_properties(qwen4_ze_attn_sparse PROPERTIES RUN_SERIAL TRUE)
 foreach(name moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k moe_q5k mtp_join mtp_gate moe_group moe_tile_f16 moe_iq4xs_f16 moe_q4k_f16 f16_pack dense_q5k_f16 dense_q8_f16 moe_router_batch ple_bf16_batch ple_bf16_wide)
   zero_ze_kernel(${name})
 endforeach()
+add_executable(qwen4_ze_moe_q4k_test src/layers/moe_q4k_test.cpp src/layers/dense.cpp)
+target_link_libraries(qwen4_ze_moe_q4k_test PRIVATE zero_ze)
+add_dependencies(qwen4_ze_moe_q4k_test ze_kernel_moe_q4k)
+add_test(NAME qwen4_ze_moe_q4k COMMAND qwen4_ze_moe_q4k_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_moe_q4k PROPERTIES RUN_SERIAL TRUE)
+
 add_executable(qwen4_ze_moe_test src/layers/moe_test.cpp src/layers/moe.cpp src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_moe_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_moe_test ze_kernel_moe_iq4xs ze_kernel_moe_q4k ze_kernel_moe_router_block ze_kernel_moe_top
