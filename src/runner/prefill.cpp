@@ -38,6 +38,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     p->kernels_.emplace(name,std::move(kernel));
   }
   p->row_bytes_=size_t(config.ple.heads())*row_bytes;
+  if (p->row_bytes_!=size_t(config.hidden/32)*34)
+    return failure("Qwen4: batched engram rows must contain exactly hidden Q8_0 values");
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
     ZERO_ASSIGN(made,ZeBuffer::create(context,bytes));
     buffer=std::move(made);
@@ -98,11 +100,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     ZERO_ASSIGN(batch,ZeBatch::create(context,40*width+64));
     p->batches_.push_back(std::move(batch));
     if (!i)
-      for (uint32_t t=0;t<width;++t)
-        ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,1,1},
-            {128,1,1},{ZeArg(p->ids_,t*4),ZeArg(*table).reads(table->size()/config.vocab),
-             ZeArg(*p->buffers_.at("residual"),t*wide*4),ZeArg::u32(config.hidden),
-             ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)},t+1==width));
+      ZERO_CHECK(p->batches_.back().add("embedding",p->kernels_.at("embed_q5k").kernel,{config.hidden/128,width,1},
+          {128,1,1},{p->ids_,ZeArg(*table).reads(table->size()/config.vocab*width),*p->buffers_.at("residual"),
+           ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
     ZERO_CHECK(p->record_layer(p->batches_.back(),i,layers));
     ZERO_CHECK(p->batches_.back().prepare());
   }

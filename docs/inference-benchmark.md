@@ -128,6 +128,9 @@ logit transfer, CPU logit scan, sampling or token printing. Normal host inferenc
 queue submission, execution and synchronization overhead are timed. RNG,
 state clearing, depth preparation, warmup and result formatting are excluded.
 Normal graph boundary timestamps remain; per-dispatch profiling is disabled.
+Qwen4 embedding and packed engram decode each use one token-grid dispatch per
+physical prompt chunk. Decode and speculative paths reuse these kernels with
+a single token in the grid's second dimension.
 
 For repetition i, throughput is `N / seconds_i`, where N is P for pp, G for tg
 or P+G for pg. The report averages those throughputs arithmetically and reports

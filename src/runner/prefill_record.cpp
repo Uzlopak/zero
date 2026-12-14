@@ -51,10 +51,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
     ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
-    // Every token's engram row, projected eight tokens at a time.
-    for (uint32_t t=0;t<m;++t)
-      ZERO_CHECK(add("ple_decode",{hidden/128,1,1},128,{ZeArg(rows_,t*row_bytes_),row("embedding",t,hidden),u(hidden)},
-          t+1==m));
+    // The packed Q8_0 rows are contiguous across tokens, matching the token grid.
+    ZERO_CHECK(add("ple_decode",{hidden/128,m,1},128,{rows_,buffer("embedding"),u(hidden)}));
     ZERO_CHECK(project(buffer("embedding"),*key,buffer("key"),wide,false));
     ZERO_CHECK(project(buffer("embedding"),*value,buffer("value"),hidden));
     // The convolution carries history, so the tokens go through the rest of the engram one after another.
