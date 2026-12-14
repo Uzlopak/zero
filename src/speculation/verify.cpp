@@ -78,10 +78,9 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   ZERO_ASSIGN(commit,ZeBatch::create(context,2*config.layers+8));
   v->commit_.emplace(std::move(commit));
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
-  for (uint32_t t=0;t<width;++t)
-    ZERO_CHECK(v->trunk_->add("embedding",v->kernels_.at("embed_q5k").kernel,{config.hidden/128,1,1},{128,1,1},
-        {ZeArg(v->ids_,t*4),ZeArg(*table).reads(table->size()/config.vocab),ZeArg(*v->buffers_.at("residual"),t*wide*4),ZeArg::u32(config.hidden),
-         ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)},t+1==width));
+  ZERO_CHECK(v->trunk_->add("embedding",v->kernels_.at("embed_q5k").kernel,{config.hidden/128,width,1},{128,1,1},
+      {v->ids_,ZeArg(*table).reads(table->size()/config.vocab*width),*v->buffers_.at("residual"),ZeArg::u32(config.hidden),
+       ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
   for (uint32_t i=0;i<config.layers;++i) {
     // The GPU runs the layers before the engram while the host reads its rows.
     if (i==config.ple.layer) ZERO_CHECK(v->trunk_->hold());

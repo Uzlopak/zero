@@ -131,6 +131,9 @@ Normal graph boundary timestamps remain; per-dispatch profiling is disabled.
 Qwen4 embedding and packed engram decode each use one token-grid dispatch per
 physical prompt chunk. Decode and speculative paths reuse these kernels with
 a single token in the grid's second dimension.
+The remaining engram stages use three chunk-wide norms, one gate, one causal
+convolution and one history commit. The verifier also batches its embedding,
+engram decode and gate dispatches across all candidate tokens.
 Qwen4 prefill submits all prepared layer command lists together and waits once
 per physical chunk. Per-dispatch profiling instead runs layers separately to
 read back their expert counts; its submission overhead differs from the benchmark.

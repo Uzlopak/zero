@@ -13,8 +13,6 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const auto f=[](float v) { return ZeArg::f32(v); };
   const auto buffer=[&](const char* name)->const ZeBuffer& { return *buffers_.at(name); };
-  // `values` floats per token into a buffer of the run.
-  const auto row=[&](const char* name, uint32_t t, size_t values) { return ZeArg(buffer(name),t*values*4); };
   const auto add=[&](const char* kernel, std::array<uint32_t,3> grid, std::initializer_list<ZeArg> args,
                      bool wait=true) {
     return batch.add(kernel,kernels_.at(kernel).kernel,grid,{128,1,1},args,wait);
@@ -38,17 +36,14 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
     ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
-    for (uint32_t t=0;t<m;++t) {
-      ZERO_CHECK(add("ple_decode",{hidden/128,1,1},{ZeArg(rows_,t*row_bytes_),row("embedding",t,hidden),u(hidden)}));
-    }
+    ZERO_CHECK(add("ple_decode",{hidden/128,m,1},{rows_,buffer("embedding"),u(hidden)}));
     // The engram projections of every row at once: each weight row is read once, each token's sum as ple_bf16 takes it.
     ZERO_CHECK(add("ple_bf16_m",{(wide+31)/32,1,1},{buffer("embedding"),*key,buffer("key"),u(hidden),u(wide),u(m)},false));
     ZERO_CHECK(add("ple_bf16_m",{(hidden+31)/32,1,1},{buffer("embedding"),*value,buffer("value"),u(hidden),u(hidden),u(m)}));
     ZERO_CHECK(normed(buffer("key"),*nk,buffer("key_normed")));
     ZERO_CHECK(normed(buffer("residual"),*nq,buffer("query")));
-    for (uint32_t t=0;t<m;++t)
-      ZERO_CHECK(add("ple_gate",{streams,1,1},{row("key_normed",t,wide),row("query",t,wide),row("value",t,hidden),
-          row("ple_gated",t,wide),u(hidden)},t+1==m));
+    ZERO_CHECK(add("ple_gate",{streams,m,1},
+        {buffer("key_normed"),buffer("query"),buffer("value"),buffer("ple_gated"),u(hidden),u(streams)}));
     ZERO_CHECK(normed(buffer("ple_gated"),*nc,buffer("ple_normed")));
     // The history is read, not written; the commit appends the accepted tokens' normed inputs.
     ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,

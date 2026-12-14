@@ -581,6 +581,12 @@ add_test(NAME qwen4_ze_dense_q5k_batch COMMAND qwen4_ze_dense_q5k_batch_test ${C
 set_tests_properties(qwen4_ze_dense_q5k_batch PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 engram input, token embedding and output head on Level Zero.
+add_executable(qwen4_ze_ple_batch_test src/layers/ple_batch_test.cpp)
+target_link_libraries(qwen4_ze_ple_batch_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_ple_batch_test ze_kernel_hc_norm ze_kernel_ple_gate ze_kernel_ple_conv
+  ze_kernel_ple_conv_m ze_kernel_ple_accept)
+add_test(NAME qwen4_ze_ple_batch COMMAND qwen4_ze_ple_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_ze_ple_batch PROPERTIES RUN_SERIAL TRUE)
 foreach(name embed_q5k ple_decode ple_bf16 ple_gate ple_conv)
   zero_ze_kernel(${name})
 endforeach()

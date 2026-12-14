@@ -1,6 +1,7 @@
-// ple_gate: per stream, gated = value * sigmoid(signed sqrt of key.query / sqrt(width)); one group per stream.
+// ple_gate: per token and stream, gated = value * sigmoid(signed sqrt of key.query / sqrt(width)).
 // Source of truth (bootstrapped from ../ple_gate.cl). SIMD16 logical, stateless 64-bit addressing.
-// Arguments: key, query, value, gated (64-bit) from r4, r5.0 = width. r2.1 = stream, r6 = local id, r8 = lane dot.
+// Arguments: key, query, value, gated from r4; r5.0 = width, r5.1 = streams (before reuse).
+// r2.1 = stream, r2.6 = token, r6 = local id, r8 = lane dot.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -23,8 +24,25 @@ L0:
         mov (16|M0)              r6.0<1>:d     r1.0<1;1,0>:uw                   {A@1}
         sync.nop                             null                             {Compacted,$2.dst}
         cmp (16|M0)   (gt)f0.0   null<1>:d     r5.0<0;1,0>:ud    r6.0<1;1,0>:ud   {I@1}
-(W)     mul (1|M0)               acc0.0<1>:d   r2.1<0;1,0>:d     r5.0<0;1,0>:uw   {Compacted}
-(W)     mach (1|M0)              r3.0<1>:d     r2.1<0;1,0>:d     r5.0<0;1,0>:d    {Compacted,$1.dst}
+// Rebase value by token*width and the key/query/output element index by
+// token*streams*width. The existing logical-SIMD16 arithmetic stays unchanged.
+(W)     mov (1|M0)               r100.0<1>:d   r2.6<0;1,0>:d {A@1}
+(W)     mul (1|M0)               acc0.0<1>:d   r100.0<0;1,0>:d   r5.2<0;1,0>:uw {Compacted,I@1}
+(W)     mach (1|M0)              r101.0<1>:d   r100.0<0;1,0>:d   r5.1<0;1,0>:d {Compacted,$1.dst}
+(W)     add (1|M0)               r102.0<1>:d   r101.0<0;1,0>:d   r2.1<0;1,0>:d {I@1}
+(W)     mul (1|M0)               acc0.0<1>:d   r102.0<0;1,0>:d   r5.0<0;1,0>:uw {Compacted,I@1}
+(W)     mach (1|M0)              r3.0<1>:d     r102.0<0;1,0>:d   r5.0<0;1,0>:d {Compacted}
+(W)     mul (1|M0)               acc0.0<1>:ud  r100.0<0;1,0>:ud  r5.0<0;1,0>:uw
+(W)     mach (1|M0)              r104.0<1>:ud  r100.0<0;1,0>:ud  r5.0<0;1,0>:ud {AccWrEn}
+(W)     mov (1|M0)               r103.0<1>:ud  acc0.0<0;1,0>:ud
+(W)     shl (1|M0)               r105.0<1>:ud  r103.0<0;1,0>:ud  2:w {I@1}
+(W)     shr (1|M0)               r106.0<1>:ud  r103.0<0;1,0>:ud  30:w
+(W)     shl (1|M0)               r104.0<1>:ud  r104.0<0;1,0>:ud  2:w {I@3}
+(W)     or (1|M0)                r106.0<1>:ud  r106.0<0;1,0>:ud  r104.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0)              r105.0<1>:ud  r4.4<0;1,0>:ud    r105.0<0;1,0>:ud {AccWrEn}
+(W)     mov (1|M0)               r107.0<1>:ud  acc0.0<0;1,0>:ud
+(W)     add3 (1|M0)              r4.5<1>:ud    r107.0<0;0>:ud    r106.0<0;0>:ud   r4.5<0>:ud {I@1}
+(W)     mov (1|M0)               r4.4<1>:ud    r105.0<0;1,0>:ud {I@3}
 (f0.0)  goto (16|M0)                         L392                  L392                
 L360:
         mov (16|M0)              r8.0<1>:ud    0x0:ud                             

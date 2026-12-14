@@ -1,5 +1,5 @@
-// One layer of the batched prompt graph, in the order of the one-token graph. The engram, whose
-// convolution carries history from token to token, is dispatched once per token.
+// One layer of the batched prompt graph. The engram computes its pointwise stages over the chunk,
+// then its causal convolution reads the prior history and the chunk's inputs before committing history.
 #include "runner/prefill.hpp"
 #include "layers/dense.hpp"
 
@@ -11,8 +11,6 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const auto f=[](float v) { return ZeArg::f32(v); };
   const auto buffer=[&](const char* name)->const ZeBuffer& { return *buffers_.at(name); };
-  // `values` floats per token into a buffer of the chunk.
-  const auto row=[&](const char* name, uint32_t t, size_t values) { return ZeArg(buffer(name),t*values*4); };
   const auto add=[&](const char* kernel, std::array<uint32_t,3> grid, uint32_t group,
                      std::initializer_list<ZeArg> args, bool wait=true) {
     return batch.add(kernel,kernels_.at(kernel).kernel,grid,{group,1,1},args,wait);
@@ -55,19 +53,19 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_CHECK(add("ple_decode",{hidden/128,m,1},128,{rows_,buffer("embedding"),u(hidden)}));
     ZERO_CHECK(project(buffer("embedding"),*key,buffer("key"),wide,false));
     ZERO_CHECK(project(buffer("embedding"),*value,buffer("value"),hidden));
-    // The convolution carries history, so the tokens go through the rest of the engram one after another.
-    for (uint32_t t=0;t<m;++t) {
-      const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out, bool wait=true) {
-        return add("hc_norm",{streams,1,1},128,{in,weight,out,u(hidden),f(c_.epsilon),u(streams)},wait);
-      };
-      ZERO_CHECK(normed(row("key",t,wide),*nk,row("key_normed",t,wide),false));
-      ZERO_CHECK(normed(row("residual",t,wide),*nq,row("query",t,wide)));
-      ZERO_CHECK(add("ple_gate",{streams,1,1},128,{row("key_normed",t,wide),row("query",t,wide),
-          row("value",t,hidden),row("ple_gated",t,wide),u(hidden)}));
-      ZERO_CHECK(normed(row("ple_gated",t,wide),*nc,row("ple_normed",t,wide)));
-      ZERO_CHECK(add("ple_conv",{wide/128,1,1},128,{row("ple_normed",t,wide),row("ple_gated",t,wide),*conv,*history,
-          row("residual",t,wide),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)}));
-    }
+    const auto normed=[&](const ZeBuffer& in, const ZeBuffer& weight, const ZeBuffer& out, bool wait=true) {
+      return add("hc_norm",{streams*m,1,1},128,{in,weight,out,u(hidden),f(c_.epsilon),u(streams)},wait);
+    };
+    ZERO_CHECK(normed(buffer("key"),*nk,buffer("key_normed"),false));
+    ZERO_CHECK(normed(buffer("residual"),*nq,buffer("query")));
+    ZERO_CHECK(add("ple_gate",{streams,m,1},128,
+        {buffer("key_normed"),buffer("query"),buffer("value"),buffer("ple_gated"),u(hidden),u(streams)}));
+    ZERO_CHECK(normed(buffer("ple_gated"),*nc,buffer("ple_normed")));
+    // Both kernels keep the sequential convolution's operation order and history contents.
+    ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},128,{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
+        buffer("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(m)}));
+    ZERO_CHECK(add("ple_accept",{wide/128,1,1},128,
+        {buffer("ple_normed"),*history,chunk,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)}));
   }
 
   const uint32_t lows=rank+streams;

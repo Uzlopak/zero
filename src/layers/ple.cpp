@@ -36,7 +36,7 @@ Status Qwen4ZePle::record(ZeBatch& batch, const Qwen4ZePleShape& s, const ZeBuff
   ZERO_CHECK(add(bf16,(s.hidden+31)/32,{t.embedding,w.value,t.value,u(s.hidden),u(s.hidden)},false));
   ZERO_CHECK(normed(residual,w.norm_query,t.query));
   ZERO_CHECK(normed(t.key,w.norm_key,t.key_normed));
-  ZERO_CHECK(add(gate,s.streams,{t.key_normed,t.query,t.value,t.gated,u(s.hidden)}));
+  ZERO_CHECK(add(gate,s.streams,{t.key_normed,t.query,t.value,t.gated,u(s.hidden),u(s.streams)}));
   ZERO_CHECK(normed(t.gated,w.norm_conv,t.normed));
   return add(conv,wide/128,{t.normed,t.gated,w.conv,history,residual,u(wide),u(s.taps),u(s.dilation)});
 }
