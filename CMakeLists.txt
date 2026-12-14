@@ -421,7 +421,7 @@ add_test(NAME qwen4_ze_hc COMMAND qwen4_ze_hc_test ${CMAKE_CURRENT_BINARY_DIR}/z
 set_tests_properties(qwen4_ze_hc PROPERTIES RUN_SERIAL TRUE)
 # The batched hyper-connection passes fused for prefill: the norm against hc_norm + f16_pack, the
 # up projection and mix against the CPU reference.
-foreach(name hc_norm_f16 hc_up_mix_batch hc_combine_norm)
+foreach(name hc_norm_f16 hc_up_mix_batch hc_up_mix_batch16 hc_combine_norm)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_hc_batch_test src/layers/hc_batch_test.cpp)
@@ -430,6 +430,12 @@ add_dependencies(qwen4_ze_hc_batch_test ze_kernel_hc_norm ze_kernel_f16_pack ze_
   ze_kernel_hc_combine ze_kernel_hc_combine_norm)
 add_test(NAME qwen4_ze_hc_batch COMMAND qwen4_ze_hc_batch_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
 set_tests_properties(qwen4_ze_hc_batch PROPERTIES RUN_SERIAL TRUE)
+add_executable(qwen4_ze_hc_layout_test src/layers/hc_layout_test.cpp)
+target_link_libraries(qwen4_ze_hc_layout_test PRIVATE qwen4_reference zero_ze)
+add_dependencies(qwen4_ze_hc_layout_test ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16)
+add_test(NAME qwen4_ze_hc_layout COMMAND qwen4_ze_hc_layout_test
+  ${CMAKE_CURRENT_BINARY_DIR}/ze ${CMAKE_CURRENT_BINARY_DIR}/ze 16 32 hc_up_mix_batch16)
+set_tests_properties(qwen4_ze_hc_layout PROPERTIES RUN_SERIAL TRUE)
 
 # DFlash 2 taps: a window's mixed rows into the drafter's per-position ring.
 zero_ze_kernel(tap_copy)
@@ -578,7 +584,7 @@ add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_ke
   ze_kernel_dense_q5k ze_kernel_moe_q5k ze_kernel_hc_low ze_kernel_mtp_join ze_kernel_dense_q5k_m ze_kernel_dense_q6k_m
   ze_kernel_hc_down_q8_m ze_kernel_hc_up_q6k_m ze_kernel_dense_proj_q8_m ze_kernel_gdn_accept ze_kernel_ple_conv_m
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
-  ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_combine_norm
+  ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_combine_norm
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
 add_executable(qwen4_ze_check src/runner/check.cpp)
 target_link_libraries(qwen4_ze_check PRIVATE qwen4_ze qwen4_reference)

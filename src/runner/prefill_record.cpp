@@ -90,8 +90,9 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_CHECK(add("dense_q8_f16",{(lows+15)/16,(m+7)/8,1},64,
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
          f(1.f/float(streams))}));
-    // The up projection mixes the streams itself, rebuilding the normed values from the residual and norms.
-    ZERO_CHECK(add("hc_up_mix_batch",{m/8,hidden/32,1},128,
+    // Full sixteen-token tiles reuse each decoded Q6_K row twice as long; partial tiles retain the eight-token kernel.
+    const uint32_t mix_tokens=m%16?8:16;
+    ZERO_CHECK(add(mix_tokens==16?"hc_up_mix_batch16":"hc_up_mix_batch",{m/mix_tokens,hidden/32,1},128,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
     if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
     ZERO_CHECK(block());
