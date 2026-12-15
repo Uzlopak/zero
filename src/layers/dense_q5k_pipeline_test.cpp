@@ -15,6 +15,7 @@ int main(int argc,char** argv) {
   auto linear_pack=test_value(Qwen4ZeKernel::load(*context,argv[1],"f16_pack"));
   auto original=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q5k_f16"));
   auto candidate=test_value(Qwen4ZeKernel::load(*context,argv[2],argv[3]));
+  test_require(candidate.kernel.info().registers==256,"tiled Q5_K must keep the 256-GRF allocation");
   test_require(candidate.kernel.info().subgroup_size==8 && !candidate.kernel.info().spill_bytes &&
       !candidate.kernel.info().private_bytes,"pipeline requires native SIMD8 without scratch");
   constexpr size_t offset=128;
@@ -58,6 +59,16 @@ int main(int argc,char** argv) {
     record(original.kernel,want,false);record(candidate.kernel,got,true);
     test_ok(batch.prepare());
     for(int reuse=0;reuse<2;++reuse) {
+      if (reuse) {
+        // Force different low and high nibbles and alternate fifth bits across
+        // adjacent K blocks so a stale panel changes the next projection.
+        for (size_t block=0;block<raw.size()/176;++block) {
+          auto* p=padded.data()+offset+176*block;
+          std::fill_n(p+16,32,block%2?0x55:0xaa);
+          for (size_t j=0;j<128;++j) p[48+j]=uint8_t(((j+j/32)%16)*17u ^ (block%2?0xf0u:0x0fu));
+        }
+        test_ok(context->copy(weights.mapped(),padded.data(),padded.size()));
+      }
       test_ok(batch.run());
       const auto a=read(want),b=read(got);
       test_require(a==b,"pipeline differs: m="+std::to_string(m)+" k="+std::to_string(k)+" n="+std::to_string(n));
