@@ -63,7 +63,8 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
     ZERO_CHECK(add("hc_down_q8_m",{(lows+1)/2,1,1},{buffer("residual"),*norm,*down.words,*down.scales,buffer("low"),
         buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
-    ZERO_CHECK(add("hc_up_q6k_m",{hidden/32,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
+    // Four SIMD8 subgroups per stream each project two columns of the same gate tile.
+    ZERO_CHECK(add("hc_up_q6k_m",{hidden/8,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
         buffer("mixed"),u(hidden),u(lows),u(m)}));
     if(prefix.ends_with("hc_attn")) {
       if(!segments_.empty())ZERO_CHECK(joint_taps(batch,i));

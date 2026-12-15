@@ -1,7 +1,7 @@
 // hc_up_q6k_m8: hc_up_q6k_m for up to 8 tokens (the same expressions in the same order, so each token's result is bit-identical); the verify trunk uses it above 4 tokens.
 // ze-options:
 // Stateful addressing: weights, x, residual, w, norms and mixed are all under 4 GB.
-// hc_up_q6k over m <= 8 tokens (the verify trunk): each row's block is decoded once and multiplied into every
+// hc_up_q6k over m <= 8 tokens (the verify trunk): each row's block is decoded once per pair and used for each
 // token's gate with hc_up_q6k's own expressions in its order, so each token's results are bit-identical to
 // hc_up_q6k run on it alone. x: m rows of xstride (the first 256 used); residual: m rows of [STREAMS][width];
 // norms: m rows of STREAMS; mixed: m rows of width. As hc_up_q6k: the up matrix is Q6_K, one block wide,
@@ -16,7 +16,7 @@
 // a pair's missing second token reads the last token again and drops its sums.
 // The gates meet in SLM. Grid: width / (4R).
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
-#define R 8
+#define R 2
 #define STREAMS 4
 #define TOKENS 8
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
@@ -24,6 +24,7 @@ kernel void hc_up_q6k_m8(global const float* restrict x, global const uchar* res
                         global const float* restrict residual, global const float* restrict w,
                         global const float* restrict norms, global float* restrict mixed, uint width, uint xstride,
                         uint m) {
+  // One SIMD8 lane per column in the mix, with consecutive lanes reading consecutive SLM words.
   local float gates[TOKENS][STREAMS][4 * R];
   const uint group = get_sub_group_id(), lane = get_sub_group_local_id(), stream = group / 4;
   const uint c0 = get_group_id(0) * 4 * R, local_first = (group % 4) * R;
@@ -86,9 +87,9 @@ kernel void hc_up_q6k_m8(global const float* restrict x, global const uchar* res
     }
   }
   barrier(CLK_LOCAL_MEM_FENCE);
-  // Item t * 4R + j mixes value c0 + j of token t; 128 items take four tokens, so eight take two rounds.
-  const uint id = get_local_id(0), j = id % (4 * R);
-  for (uint t = id / (4 * R); t < m; t += 4) {
+  // Item t * 4R + j mixes value c0 + j of token t; each SIMD8 subgroup mixes one token.
+  const uint id = get_local_id(0), t = id / (4 * R), j = id % (4 * R);
+  if (t < m) {
     const uint c = c0 + j;
     global const float* res = residual + t * STREAMS * width;
     float sum = 0.0f;

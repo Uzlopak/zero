@@ -119,7 +119,14 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
   const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m").c_str()));
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
   const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_up_q6k_m").c_str()));
-  for (const auto* k:{&down_m,&up_m}) test_require(k->kernel.info().spill_bytes==0,"an hc kernel spills");
+  for (const auto* k:{&down_m,&up_m}) {
+    const auto& info=k->kernel.info();
+    test_require(info.subgroup_size==8 && info.registers==128 && info.spill_bytes==0,
+                 "expected spill-free SIMD8 HC verification with 128 GRFs");
+  }
+  constexpr uint32_t columns=8;
+  test_require(up_m.kernel.info().local_bytes==(wide?8u:4u)*streams*columns*sizeof(float),
+               "HC up SLM must hold one eight-column gate tile per stream and token");
   std::vector<uint32_t> words(size_t(n)*total/4);
   for (auto& v:words) v=uint32_t(rng());
   std::vector<_Float16> scales(size_t(n)*total/32);
@@ -132,8 +139,13 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
   for (const uint32_t m:widths()) {
     const auto residual=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*total,2.f));
     const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
-    auto low=make(size_t(m)*n), low_m=make(size_t(m)*n), norms=make(m*streams), norms_m=make(m*streams);
-    auto mixed=make(size_t(m)*width), mixed_m=make(size_t(m)*width);
+    const auto guarded=[&](size_t stride) {
+      auto out=make((m+1)*stride);
+      std::fill_n(out.data<float>(),(m+1)*stride,-777.f);
+      return out;
+    };
+    auto low=make(size_t(m)*n), low_m=guarded(n), norms=make(m*streams), norms_m=guarded(streams);
+    auto mixed=make(size_t(m)*width), mixed_m=guarded(width);
     auto batch=test_value(ZeBatch::create(context,2*m+2));
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
@@ -147,7 +159,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
       test_ok(batch.add("hc_up_q6k",up.kernel,{width/32,1,1},{128,1,1},
           {ZeArg(low,size_t(t)*n*4),q6,ZeArg(residual,size_t(t)*total*4),norm,ZeArg(norms,size_t(t)*streams*4),
            ZeArg(mixed,size_t(t)*width*4),u(width)}));
-    test_ok(batch.add("hc_up_q6k_m",up_m.kernel,{width/32,1,1},{128,1,1},
+    test_ok(batch.add("hc_up_q6k_m",up_m.kernel,{width/columns,1,1},{128,1,1},
         {low,q6,residual,norm,norms,mixed_m,u(width),u(n),u(m)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
@@ -155,6 +167,14 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
     identical("hc_down_q8_m"+at,low,low_m,size_t(m)*n);
     identical("hc_down_q8_m norms"+at,norms,norms_m,size_t(m)*streams);
     identical("hc_up_q6k_m"+at,mixed,mixed_m,size_t(m)*width);
+    const auto check_tail=[&](const ZeBuffer& out,size_t stride,const char* name) {
+      const auto* tail=out.data<float>()+m*stride;
+      test_require(std::all_of(tail,tail+stride,[](float x) { return x==-777.f; }),
+                   std::string(name)+" wrote an inactive token"+at);
+    };
+    check_tail(low_m,n,"HC down");
+    check_tail(norms_m,streams,"HC norms");
+    check_tail(mixed_m,width,"HC up");
   }
 }
 // dense_proj_q8_m against dense_proj_q8 (Q8_0), and the prompt path's moe_router_batch and the verify

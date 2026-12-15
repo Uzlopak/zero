@@ -16,7 +16,8 @@ __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void hc_down_q8_m8(global const float* restrict x, global const float* restrict w, global const uint* restrict words,
                          global const half* restrict scales, global float* restrict y, global float* restrict norms,
                          uint width, uint n, uint rank, float scale, float epsilon, uint m) {
-  local float partial[TOKENS][R][STREAMS][PARTS], squares[TOKENS][STREAMS][PARTS];
+  // SIMD8 lanes finish adjacent rows. Each reads four consecutive parts, with a four-word stride between lanes.
+  local float partial[STREAMS][PARTS / 4][TOKENS][R][4], squares[STREAMS][PARTS / 4][TOKENS][4];
   const uint lane = get_sub_group_local_id(), part = get_sub_group_id(), first = get_group_id(0) * R;
   const uint k = STREAMS * width;
   // Row r's int8 words and FP16 scales (rows past n repeat the last), offset by at / 4 and at / 32 per chunk.
@@ -79,11 +80,11 @@ kernel void hc_down_q8_m8(global const float* restrict x, global const float* re
       #pragma unroll
       for (uint s = 0; s < STREAMS; ++s) {
         const float total = sub_group_reduce_add(square[t][s]);
-        if (lane == 0) squares[t][s][part] = total;
+        if (lane == 0) squares[s][part / 4][t][part % 4] = total;
         #pragma unroll
         for (uint r = 0; r < R; ++r) {
           const float dot_ = sub_group_reduce_add(sum[t][r][s]);
-          if (lane == 0) partial[t][r][s][part] = dot_;
+          if (lane == 0) partial[s][part / 4][t][r][part % 4] = dot_;
         }
       }
     }
@@ -136,11 +137,11 @@ kernel void hc_down_q8_m8(global const float* restrict x, global const float* re
       for (uint t = 0; t < TOKENS; ++t) {
         if (t >= m) break;
         const float total = sub_group_reduce_add(square[t]);
-        if (lane == 0) squares[t][s][part] = total;
+        if (lane == 0) squares[s][part / 4][t][part % 4] = total;
         #pragma unroll
         for (uint r = 0; r < R; ++r) {
           const float dot_ = sub_group_reduce_add(sum[t][r]);
-          if (lane == 0) partial[t][r][s][part] = dot_;
+          if (lane == 0) partial[s][part / 4][t][r][part % 4] = dot_;
         }
       }
     }
@@ -155,8 +156,8 @@ kernel void hc_down_q8_m8(global const float* restrict x, global const float* re
       float sq = 0.0f, d = 0.0f;
       #pragma unroll
       for (uint p = 0; p < PARTS; ++p) {
-        sq += squares[t][s][p];
-        d += partial[t][r][s][p];
+        sq += squares[s][p / 4][t][p % 4];
+        d += partial[s][p / 4][t][r][p % 4];
       }
       total = fma(d, native_rsqrt(sq / (float)width + epsilon), total);
     }
@@ -167,7 +168,7 @@ kernel void hc_down_q8_m8(global const float* restrict x, global const float* re
   if (get_group_id(0) == 0 && id >= 64 && nt < m) {
     float sq = 0.0f;
     #pragma unroll
-    for (uint p = 0; p < PARTS; ++p) sq += squares[nt][ns][p];
+    for (uint p = 0; p < PARTS; ++p) sq += squares[ns][p / 4][nt][p % 4];
     norms[nt * STREAMS + ns] = native_rsqrt(sq / (float)width + epsilon);
   }
 }
