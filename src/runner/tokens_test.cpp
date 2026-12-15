@@ -39,7 +39,7 @@ void same(ZeContext& context, const std::string& what, uint32_t k, uint32_t n, u
 }
 
 // dense_<format> against dense_<format>_m on random blocks (rows that are not a multiple of 16 included).
-// dense_q5k_m takes at most two tokens and sends the rows from `split` on to a second buffer.
+// The Q5_K variants send rows from `split` onward to a second buffer.
 void dense(ZeContext& context, const std::string& directory, GgufType type, std::mt19937& rng) {
   const std::string name=test_value(qwen4_ze_kernel(type));
   const auto one=test_value(Qwen4ZeKernel::load(context,directory,name.c_str()));
@@ -47,12 +47,15 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
   test_require(all.kernel.info().spill_bytes==0,name+"_m spills");
   const size_t block=test_value(qwen4_ze_block_bytes(type));
   const size_t scale=type==GgufType::Q6_K?208:0;
-  for (const auto& [k,n]:{std::pair{256u,19u},{2048u,64u}}) {
+  const bool q5k=type==GgufType::Q5_K;
+  if (q5k) test_require(all.kernel.info().subgroup_size==8 && all.kernel.info().registers==128,
+                         "Q5_K verification requires SIMD8 with 128 GRFs");
+  for (const auto& [k,n]:{std::pair{256u,19u},{768u,33u},{2048u,64u}}) {
+    if (k==768 && !q5k) continue;
     const size_t raw_row=test_value(qwen4_row_bytes(type,k));
     const auto raw=qwen4_test_blocks(rng,n*(k/256),raw_row/(k/256),{scale},0.001f);
     auto weights=test_value(ZeBuffer::create(context,n*(k/256)*block));
     test_ok(qwen4_ze_pack(type,raw,{weights.data<uint8_t>(),weights.size()}));
-    const bool q5k=type==GgufType::Q5_K;
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (const uint32_t m:widths()) {
       same(context,name+" k="+std::to_string(k),k,n,m,rng,
@@ -64,15 +67,20 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
       if (!q5k) continue;
       // The split: rows below it in y, the rest in z, each m rows; together the unsplit result.
       const uint32_t split=n/2+3;
-      auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*k,1.f));
+      // Start one float into the allocation, with no trailing padding for a speculative next row.
+      auto x=qwen4_test_upload(context,qwen4_test_noise(rng,1+size_t(m)*k,1.f));
+      const ZeArg input(x,sizeof(float));
       auto whole=test_value(ZeBuffer::create(context,size_t(m)*n*4));
-      auto y=test_value(ZeBuffer::create(context,size_t(m)*split*4));
-      auto z=test_value(ZeBuffer::create(context,size_t(m)*(n-split)*4));
-      auto batch=test_value(ZeBatch::create(context,2));
-      test_ok(batch.add(name+"_m",all.kernel,{(n+15)/16,1,1},{128,1,1},{x,weights,whole,whole,u(k),u(n),u(n),u(m)}));
-      test_ok(batch.add(name+"_m",all.kernel,{(n+15)/16,1,1},{128,1,1},{x,weights,y,z,u(k),u(n),u(split),u(m)}));
+      auto y=qwen4_test_upload(context,std::vector<float>(size_t(m)*split+1,-777.f));
+      auto z=qwen4_test_upload(context,std::vector<float>(size_t(m)*(n-split)+1,-777.f));
+      auto batch=test_value(ZeBatch::create(context,m+1));
+      for (uint32_t t=0;t<m;++t)
+        test_ok(qwen4_ze_dense(batch,one.kernel,ZeArg(x,(1+size_t(t)*k)*4),weights,ZeArg(whole,size_t(t)*n*4),k,n));
+      test_ok(batch.add(name+"_m",all.kernel,{(n+15)/16,1,1},{128,1,1},{input,weights,y,z,u(k),u(n),u(split),u(m)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
+      test_require(y.data<float>()[size_t(m)*split]==-777.f && z.data<float>()[size_t(m)*(n-split)]==-777.f,
+                   name+"_m wrote past a split output");
       for (uint32_t t=0;t<m;++t)
         for (uint32_t row=0;row<n;++row) {
           const float want=whole.data<float>()[t*n+row];
