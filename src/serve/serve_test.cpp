@@ -81,6 +81,7 @@ void requests() {
   test_require(has(effort(R"(,"reasoning_effort":"low")"), R"("reasoning_effort":"low")") &&
       has(effort(R"(,"reasoning_effort":"low")"), R"("enable_thinking":true)"), "low");
   test_require(has(effort(R"(,"reasoning_effort":"medium")"), R"("reasoning_effort":"high")"), "medium is high");
+  test_require(has(effort(R"(,"reasoning_effort":"xhigh")"), R"("reasoning_effort":"xhigh")"), "xhigh");
   test_require(has(effort(R"(,"reasoning_effort":"none")"), R"("reasoning_effort":"off")"), "none is off");
   test_require(has(effort(R"(,"enable_thinking":true)"), R"("reasoning_effort":"high")"), "thinking on defaults to high");
 

@@ -34,8 +34,10 @@ void metadata() {
 }
 void authentication() {
   ApiOptions policy;policy.api_key="fixture-secret";ServeApi api(fake_engine(),policy);
+  test_require(call(api,"/v1/streams/lookup","POST").status==401,"stream discovery requires the key");
+  test_require(call(api,"/tokenize","POST").status==401,"tokenizer requires the key");
   test_require(call(api,"/health").status==200,"health is public");
-  for(const auto path:{"/v1/models","/props","/metrics","/v1/chat/completions","/v1/completions"}) {
+  for(const auto path:{"/v1/models","/props","/metrics","/tools","/slots","/queue","/v1/chat/completions","/v1/completions"}) {
     const bool completion=std::string_view(path).ends_with("completions");
     const auto body=std::string_view(path)=="/v1/completions"?R"({"prompt":"Hi"})":R"({"messages":[{"role":"user","content":"Hi"}]})";
     for(const std::string_view key:{"","Bearer wrong","fixture-secret","Bearer fixture-secret-extra","Bearer fixture-secre"}) {
@@ -47,9 +49,15 @@ void authentication() {
   }
 }
 void routing() {
+  // A read-only list lets Llama Chat discover that this server has no built-in tools.
   ServeApi api(fake_engine(),{});
+  const auto lookup=call(api,"/v1/streams/lookup","POST",{},"localhost","application/json",R"({"conversation_ids":["unknown"]})");
+  test_require(lookup.status==200&&lookup.body=="[]"&&call(api,"/v1/streams/lookup","POST").status==400,
+      "no resumable sessions and invalid lookup rejected");
+  test_require(call(api,"/tools").body=="[]" && call(api,"/tools","POST").status==405,"no server-side tools");
+  test_require(call(api,"/slots","POST").status==405 && call(api,"/tokenize","GET").status==405,"web route methods");
   for(const std::string_view host:{"attacker.example","localhost.attacker.example","localhost@attacker.example",
-      "127.0.0.1.attacker.example","[::1]attacker.example","[::1].attacker.example:80"})
+      "127.0.0.1.attacker.example","[::1]attacker.example","[::1].attacker.example:80","localhost:8080.evil","127.0.0.1:bad","[::1]:80@evil"})
     test_require(call(api,"/health","GET",{},std::string(host)).status==403,"DNS-rebinding Host is rejected");
   for(const std::string_view type:{"","text/plain","application/x-www-form-urlencoded","multipart/form-data","application/jsonfoo"})
     test_require(call(api,"/v1/chat/completions","POST",{},"localhost",std::string(type)).status==415,"non-JSON completion body is rejected");
@@ -57,8 +65,8 @@ void routing() {
       "normal JSON content-type parameters");
   for(const auto method:{"GET","PUT","OPTIONS","DELETE"})
     test_require(call(api,"/v1/chat/completions",method).status==405,"unsupported completion methods");
-  for(const auto path:{"/completion","/slots","/tokenize","/detokenize","/embedding","/v1/embeddings",
-      "/reranking","/v1/responses","/tools","/lora-adapters","/infill"})
+  for(const auto path:{"/completion","/detokenize","/embedding","/v1/embeddings",
+      "/reranking","/v1/responses","/lora-adapters","/infill"})
     test_require(call(api,path,"POST").status==404,"unimplemented API is rejected explicitly");
   ApiOptions network;network.local_only=false;ServeApi remote(fake_engine(),network);
   test_require(call(remote,"/health","GET",{},"model.internal:8080").status==200,"configured network mode accepts its Host");

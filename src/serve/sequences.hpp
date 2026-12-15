@@ -1,6 +1,9 @@
 #pragma once
 #include "serve/scheduler.hpp"
+#include <atomic>
+#include <deque>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace zero::serve {
@@ -16,13 +19,21 @@ class SequenceSlots {
     Lease(const Lease&)=delete;
     Lease& operator=(const Lease&)=delete;
     ~Lease();
+    void progress(const Generation&, uint32_t processed);
+    void decoded(uint32_t count, bool thinking) {
+      auto& slot = *owner_->slots_[index_];
+      slot.decode.store({count, thinking}, std::memory_order_relaxed);
+    }
     Session& session() const { return *owner_->slots_[index_]->session; }
     ServeModel& model() const { return owner_->slots_[index_]->model; }
    private:
     SequenceSlots* owner_;
     size_t index_;
   };
-  [[nodiscard]] Lease acquire(std::span<const uint32_t> prompt);
+  [[nodiscard]] Lease acquire(std::span<const uint32_t> prompt, const std::string& id,
+                              const std::function<void(size_t)>& queued);
+  std::string slots_json();
+  std::string queue_json();
   [[nodiscard]] Status save();
   CheckpointUse checkpoint_use() const;
   size_t size() const { return slots_.size(); }
@@ -32,6 +43,12 @@ class SequenceSlots {
     ScheduledModel model;
     std::unique_ptr<Session> session;
     bool busy=false;
+    std::string request;
+    uint32_t total=0, cached=0, processed=0;
+    std::optional<Start> start;
+    // A snapshot must not acquire the admission lock on every generated token.
+    struct Decode { uint32_t count; bool thinking; };
+    std::atomic<Decode> decode{};
     uint64_t used=0;
     Slot(ServeModel& m,SequenceScheduler& s):model(m,s) {}
   };
@@ -40,6 +57,6 @@ class SequenceSlots {
   std::mutex mutex_;
   std::condition_variable ready_;
   uint64_t uses_=0;
-  uint64_t next_=0,serving_=0;
+  std::deque<std::string> waiting_;
 };
 }

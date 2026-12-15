@@ -110,6 +110,9 @@ struct Generation {
 // Returns false to end the reply early.
 using TokenSink = std::function<Result<bool>(int32_t)>;
 
+// Completed prompt positions include the cached prefix. A false return cancels before further work.
+using PromptProgress = std::function<bool(const Generation&, uint32_t)>;
+
 // Runs requests on one model, keeping the longest prefix it can reuse.
 class Session {
  public:
@@ -121,7 +124,7 @@ class Session {
   [[nodiscard]] Status save();
   // `wanted`, when given, is asked before each prompt chunk.
   [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&,
-                                       const std::function<bool()>& wanted = {});
+                                       const std::function<bool()>& wanted = {}, const PromptProgress& progress = {});
   uint32_t context() const { return context_; }
   size_t prefix_match(std::span<const uint32_t> prompt) const {
     if (dirty_) return 0;
@@ -131,7 +134,7 @@ class Session {
   }
  private:
   [[nodiscard]] Result<Generation> generate(std::span<const uint32_t>, const SamplingParams&, const TokenSink&,
-                                            const std::function<bool()>& wanted);
+                                            const std::function<bool()>& wanted, const PromptProgress& progress);
   ServeModel& model_;
   const uint32_t context_;
   std::function<bool(int32_t)> is_stop_;

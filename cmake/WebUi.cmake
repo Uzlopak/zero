@@ -1,0 +1,30 @@
+set(ZERO_WEB_UI_DIR "" CACHE PATH "Optional built web UI directory containing index.html")
+find_package(ZLIB QUIET)
+find_program(ZERO_GZIP gzip)
+
+function(zero_embed_ui target directory)
+  if(NOT EXISTS "${directory}/index.html" OR NOT ZLIB_FOUND OR NOT ZERO_GZIP)
+    message(FATAL_ERROR "Embedding requires a built index.html, gzip and zlib development files")
+  endif()
+  file(GLOB_RECURSE inputs CONFIGURE_DEPENDS LIST_DIRECTORIES false "${directory}/*")
+  set(output "${CMAKE_CURRENT_BINARY_DIR}/${target}_ui.cpp")
+  set(generator "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/EmbedUi.cmake")
+  # Changes to the list (including removal of a hashed asset) must regenerate the bundle.
+  file(GENERATE OUTPUT "${output}.inputs" CONTENT "${inputs}")
+  add_custom_command(OUTPUT "${output}"
+    COMMAND "${CMAKE_COMMAND}" "-Droot=${directory}" "-Doutput=${output}" "-Dgzip=${ZERO_GZIP}" -P "${generator}"
+    DEPENDS "${generator}" "${output}.inputs" ${inputs} VERBATIM)
+  target_sources(${target} PRIVATE src/serve/assets.cpp "${output}")
+  target_link_libraries(${target} PRIVATE ZLIB::ZLIB)
+  target_compile_definitions(${target} PRIVATE ZERO_WEB_UI)
+endfunction()
+
+if(ZERO_WEB_UI_DIR)
+  zero_embed_ui(zero "${ZERO_WEB_UI_DIR}")
+endif()
+if(ZLIB_FOUND AND ZERO_GZIP)
+  add_executable(serve_assets_test src/serve/assets_test.cpp)
+  target_link_libraries(serve_assets_test PRIVATE zero_serve)
+  zero_embed_ui(serve_assets_test "${CMAKE_CURRENT_SOURCE_DIR}/src/serve/web_fixture")
+  add_test(NAME serve_assets COMMAND serve_assets_test)
+endif()

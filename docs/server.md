@@ -81,13 +81,51 @@ in FILE: the first request restores the longest saved one it continues, and the 
 (`--prompt-cache-all`: after every reply). Each conversation adds to the file until `--cache-ram` or
 `--ctx-checkpoints` drops its oldest entries. A file takes about 66 MB per checkpoint plus 47 KB per token.
 
+## Optional embedded browser assets
+
+The default build serves the API only and returns 404 for `/`. To embed a trusted
+production build of Llama Chat, point CMake at its output directory. This step
+uses gzip and the zlib development files. No Node installation or asset directory
+is needed at runtime.
+
+```sh
+cmake -S . -B build -DZERO_WEB_UI_DIR=/path/to/ui/apps/chat/dist
+cmake --build build --parallel 4 --target zero
+build/zero serve --fake --api-key example
+```
+
+Open `http://127.0.0.1:8080/` and enter the key when the client prompts.
+Reset with `-DZERO_WEB_UI_DIR=` and rebuild to remove the bundle. This repository
+does not yet vendor or build the frontend. The embedder expects SvelteKit's
+single inline startup script, which it moves to a same-origin file. It omits
+Apple splash images, serves gzip or identity with separate ETags and marks
+`/_app/immutable/` files immutable. Other files revalidate on every visit.
+
+Only include files intended for public download in that directory. The page and
+its assets must be readable before login. API routes other than health still
+require a bearer key when configured. The server rejects foreign browser origins
+and disallows framing. Preserve the external Host when using a TLS reverse proxy.
+Use TLS for remote access because the built-in HTTP listener is unencrypted.
+
 ## Routes
 
 - `POST /v1/chat/completions`: streaming and not, tools, `reasoning_content`, `stop`, `usage`.
 - `POST /v1/completions`: a raw string prompt.
-- `GET /v1/models`, `GET /health`.
+- `GET /v1/models` lists one text model and its context limit. `GET /health` is public.
+- `GET /tools` returns an empty list. The server does not execute tools.
+- `POST /v1/streams/lookup` accepts a `conversation_ids` array of strings and returns
+  an empty list. Disconnecting cancels generation. There is no replay buffer.
+- `POST /tokenize` with `{"content":"text"}` returns `{"tokens":[...]}` without chat formatting.
+- `GET /slots` returns one object per sequence. Each has `id`, `is_processing`, `request_id`,
+  `phase` (idle, loading, prompt, thinking or answering), `n_ctx`, `total`, `processed`, `cache`,
+  `cache_start` (fresh, extended, snapshot, file or reset), `n_decoded` and `context_used`.
+  Counts describe the current or last request. Context usage counts processed prompt and
+  emitted tokens. Idle slots have a null request ID.
+- `GET /queue` returns waiting requests in admission order with `request_id`, `phase` and
+  one-based `position`. Neither endpoint includes prompts, replies, cache filenames or keys.
 - `GET /props`: llama.cpp's start-up object (`model_alias`, `default_generation_settings.n_ctx` and `params`,
-  `total_slots` equal to `--parallel`, `modalities`), for web interfaces.
+  `total_slots` equal to `--parallel`, `modalities`, `role`, `chat_template` and
+  `chat_template_caps.reasoning_effort_levels` for Qwen4), for web interfaces.
 - `GET /metrics`: Prometheus text (behind `--api-key` when set): `zero_requests_running`, `zero_requests_waiting`,
   token counters (`zero_prompt_tokens_total`, `zero_generation_tokens_total`, `zero_prefix_cache_hit_tokens_total`,
   `zero_prefix_cache_query_tokens_total`), `zero_requests_finished_total{finish_reason}` (stop, length, abort,
@@ -103,9 +141,18 @@ in FILE: the first request restores the longest saved one it continues, and the 
   folder: pl1, pl2, pl4, thermal, ...), `zero_gpu_memory_resident_bytes` (what this server holds on the card, from
   its own `/proc/self/fdinfo`), and `zero_gpu_busy_cycles_total` / `zero_gpu_cycles_total` by engine (the load of
   this server is the rate of busy over total). A value the machine does not give is left out, never reported as zero.
-- Every non-streamed reply, and the streamed one with `stream_options.include_usage`, carries llama.cpp's
-  `timings` beside `usage`: `cache_n`, `prompt_n`, `prompt_ms`, `prompt_per_second`, `predicted_n`,
+- With `stream:true` and `return_progress:true`, a queued request first receives its
+  `queue_position` and completion ID. Poll `/queue` by that ID for the current position.
+  After prefix reuse and at each completed prefill chunk, `prompt_progress` reports
+  `total`, `cache`, `processed` (including cache) and elapsed `time_ms`. These events
+  have empty `choices`. An error after streaming starts is delivered in the stream.
+- Every successful reply carries one llama.cpp `timings` object. Streams include it
+  with the finish choice or, for `stream_options.include_usage:true`, in the separate
+  usage event before `[DONE]`. Fields include `cache_n`, `prompt_n`, `prompt_ms`, `prompt_per_second`, `predicted_n`,
   `predicted_ms`, `predicted_per_second`, and `draft_n`, `draft_n_accepted` (llama.cpp's names).
+
+The Llama Chat sentinel `max_tokens: -1` allows generation up to the context limit.
+`max_completion_tokens` still requires a positive integer.
 
 Per request: `temperature`, `top_p`, `seed`, `max_tokens` / `max_completion_tokens`, `stop`,
 `tool_choice` (`auto`, `none`, `required`, named function), `response_format` (`text`,

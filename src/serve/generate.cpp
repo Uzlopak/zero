@@ -36,7 +36,7 @@ Result<std::vector<uint32_t>> ServeModel::draft(uint32_t pending,uint32_t maximu
 }
 
 Result<Generation> Session::generate(std::span<const uint32_t> prompt, const SamplingParams& params,
-                                     const TokenSink& emit, const std::function<bool()>& wanted) {
+                                     const TokenSink& emit, const std::function<bool()>& wanted, const PromptProgress& progress) {
   if (dirty_) {
     ZERO_CHECK(model_.rewind(0));
     consumed_.clear();
@@ -74,6 +74,10 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   result.prompt_tokens = uint32_t(prompt.size());
   result.cached_tokens = uint32_t(common);
   result.start = start;
+  if (progress && !progress(result, result.cached_tokens)) {
+    result.interrupted = true;
+    return result;
+  }
   const auto rest = prompt.subspan(common);
   const size_t chunk = std::max<size_t>(1, model_.prefill_chunk());
   ZERO_CHECK(model_.configure(params));
@@ -124,6 +128,10 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
         kept = at;
       }
     }
+    if (progress && !progress(result, uint32_t(at))) {
+      result.interrupted = true;
+      return result;
+    }
   }
   std::vector<uint32_t> drafted;
   size_t next = 0;
@@ -164,12 +172,12 @@ Status Session::save() {
 }
 
 Result<Generation> Session::run(std::span<const uint32_t> prompt, const SamplingParams& params, const TokenSink& emit,
-                                const std::function<bool()>& wanted) {
+                                const std::function<bool()>& wanted, const PromptProgress& progress) {
   if (prompt.empty() || prompt.size() >= context_) return failure("the prompt does not fit the context");
   const auto start = std::chrono::steady_clock::now();
   first_token_ = {};
   const auto drafts = model_.speculation();
-  auto result = generate(prompt, params, emit, wanted);
+  auto result = generate(prompt, params, emit, wanted, progress);
   const auto end = std::chrono::steady_clock::now();
   if (result) {
     const auto first = first_token_ == std::chrono::steady_clock::time_point{} ? end : first_token_;
