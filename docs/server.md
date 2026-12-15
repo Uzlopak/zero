@@ -114,6 +114,27 @@ require a bearer key when configured. The server rejects foreign browser origins
 and disallows framing. Preserve the external Host when using a TLS reverse proxy.
 Use TLS for remote access because the built-in HTTP listener is unencrypted.
 
+## Statistics overview
+
+With the bundled UI enabled, open **Statistics** in the chat sidebar or visit
+`http://127.0.0.1:8080/console`. The sidebar opens a separate tab so the
+current chat can keep streaming. The console uses the chat client's saved
+key when available. A key entered directly on the console stays in memory
+until the page closes or reloads.
+
+- Totals and average time to first token cover the server's lifetime. Cache
+  hit rate counts tokens. The charts run from oldest to newest over the last
+  20, 50 or 100 requests. Hover over either plot to inspect both rates for
+  the same request. A one-token reply has no measured decode step.
+- Live activity shows slot phases, context use and waiting requests. Rates
+  appear after two samples of the same request and phase. A request can finish
+  between samples and still appear in the searchable history.
+- Hardware readings depend on the driver. Available memory includes reclaimable
+  GPU pages. Missing measurements appear as a dash. Speculation shows accepted
+  drafts overall and by position when the server has verified drafts.
+- The page polls every two seconds by default. Change the interval, pause or
+  refresh manually with the controls at the top. Hidden tabs stop polling.
+
 ## Routes
 
 - `POST /v1/chat/completions`: streaming and not, tools, `reasoning_content`, `stop`, `usage`.
@@ -128,8 +149,15 @@ Use TLS for remote access because the built-in HTTP listener is unencrypted.
   `cache_start` (fresh, extended, snapshot, file or reset), `n_decoded` and `context_used`.
   Counts describe the current or last request. Context usage counts processed prompt and
   emitted tokens. Idle slots have a null request ID.
+- `GET /requests` returns the last 100 measured completions, newest first,
+  including aborted and failed generations. Each entry has `request_id`,
+  `finish_reason`, `finished_ms` (Unix milliseconds), `prompt_tokens` (including
+  `cached_tokens`), `cached_tokens`, `completion_tokens`, `prefill_tps`,
+  `decode_tps`, `wait_ms` and `duration_ms`. Rates use the same definitions as
+  `/metrics`. History stays in memory, contains no prompt or response text and
+  resets on restart. The server applies the same authentication as for `/metrics`.
 - `GET /queue` returns waiting requests in admission order with `request_id`, `phase` and
-  one-based `position`. Neither endpoint includes prompts, replies, cache filenames or keys.
+  one-based `position`. The queue omits prompts, replies, cache filenames or keys.
 - `GET /props`: llama.cpp's start-up object (`model_alias`, `default_generation_settings.n_ctx` and `params`,
   `total_slots` equal to `--parallel`, `modalities`, `role`, `chat_template` and
   `chat_template_caps.reasoning_effort_levels` for Qwen4), for web interfaces.

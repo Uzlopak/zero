@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <string>
@@ -14,6 +15,7 @@ namespace zero::serve {
 // What a reply held, beside its Generation.
 struct ReplyContents {
   uint32_t tool_calls = 0, reasoning_tokens = 0;
+  std::string_view request_id{};
 };
 
 class Metrics {
@@ -26,6 +28,7 @@ class Metrics {
   void finished(std::string_view reason, const Generation&, double wait_seconds, double total_seconds, ReplyContents = {});
   // Constant labels of zero_build_info (commit, kv, speculation, ...), set once.
   void set_info(std::map<std::string, std::string> labels);
+  [[nodiscard]] std::string requests_json() const;
   [[nodiscard]] std::string render(std::string_view model, uint32_t context, const DeviceStats&) const;
 
  private:
@@ -36,6 +39,14 @@ class Metrics {
     double sum = 0;
     void add(double value);
   };
+  // Only server-assigned IDs and scalar measurements enter this bounded history.
+  struct Recent {
+    std::string id, reason;
+    int64_t finished_ms;
+    uint32_t prompt, cached, generated;
+    double prefill, decode, wait_ms, duration_ms;
+  };
+  std::deque<Recent> recent_;
   mutable std::mutex mutex_;
   uint64_t running_ = 0, waiting_ = 0, prompt_tokens_ = 0, cached_tokens_ = 0, query_tokens_ = 0, generated_ = 0;
   uint64_t drafted_ = 0, accepted_ = 0;

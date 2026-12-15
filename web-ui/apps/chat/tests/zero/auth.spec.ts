@@ -19,4 +19,8 @@ test('a protected server accepts the key entered in the login form', async ({ pa
 	await expect(page.getByRole('group', { name: 'Assistant message with actions' })).toContainText(
 		'authorized'
 	);
+	url.pathname = '/console';
+	await page.goto(url.href);
+	await expect(page.getByText('zero-fake', { exact: true })).toBeVisible();
+	await expect(page.getByRole('row').filter({ hasText: 'Stop' }).first()).toBeVisible();
 });

@@ -65,6 +65,7 @@ bool unpack(const Asset& asset, std::string& output) {
 
 int serve_asset(mg_connection* connection, std::string_view path) {
   if (path == "/") path = "/index.html";
+  if (path == "/console") path = "/console/index.html";
   const auto assets = embedded_assets();
   const auto found = std::ranges::find(assets, path, &Asset::path);
   if (found == assets.end()) return 0;

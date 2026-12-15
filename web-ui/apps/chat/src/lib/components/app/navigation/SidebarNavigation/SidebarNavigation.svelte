@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { Button } from '@ggml-org/llama-ui/ui/button';
-	import { PanelLeftClose, PanelLeftOpen, Search, Settings, SquarePen } from '@lucide/svelte';
+	import {
+		ChartNoAxesColumn,
+		PanelLeftClose,
+		PanelLeftOpen,
+		Search,
+		Settings,
+		SquarePen
+	} from '@lucide/svelte';
 	import {
 		ActionIcon,
 		DialogConversationArchive,
@@ -31,7 +38,8 @@
 		SIDEBAR_OVERSTRETCH_PX,
 		SIDEBAR_REVEAL_ACTION_DELAY_MS,
 		SIDEBAR_SETTLE_MS,
-		SIDEBAR_TOGGLE_MS
+		SIDEBAR_TOGGLE_MS,
+		ZERO_UI
 	} from '#lib/constants/index.ts';
 	import { SidebarAction, TooltipSide } from '#lib/enums/index.ts';
 	import { useKeyboardShortcuts } from '#lib/hooks/use-keyboard-shortcuts.svelte.ts';
@@ -722,6 +730,21 @@
 						onAction={handleSidebarAction}
 						onNavigate={navigateBehind}
 					/>
+				{/if}
+
+				{#if ZERO_UI}
+					<div class="px-2">
+						<Button
+							class="w-full justify-start gap-2 rounded-(--surface-row-radius) px-2.5 max-md:h-12 max-md:text-body"
+							href="./console"
+							rel="noopener"
+							target="_blank"
+							variant="ghost"
+						>
+							<ChartNoAxesColumn class="size-icon-md" />
+							Statistics
+						</Button>
+					</div>
 				{/if}
 
 				<!-- on a phone only the conversations scroll, fading out above the pinned keys -->

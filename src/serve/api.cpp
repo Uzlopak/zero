@@ -206,7 +206,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     Generation none;
     const bool ok = bool(generation);
     const char* reason = !ok ? "error" : generation->interrupted ? "abort" : !status ? "error" : generation->finish == Finish::length ? "length" : "stop";
-    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), {uint32_t(whole.calls.size() + waiting.size()), reasoning_tokens});
+    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), {uint32_t(whole.calls.size() + waiting.size()), reasoning_tokens, id});
     turn.counted = true;
   }
   if (gone) return;

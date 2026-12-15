@@ -13,6 +13,31 @@ ApiTestResponse call(ServeApi& api,std::string path,std::string method="GET",std
     std::string type="application/json",std::string body=R"({"messages":[{"role":"user","content":"Hi"}]})") {
   ApiTestResponse response;api.handle({std::move(method),std::move(path),std::move(key),std::move(type),std::move(host),std::move(body)},response);return response;
 }
+void history() {
+  ServeApi api(fake_engine(), {});
+  test_require(call(api, "/requests").body == "[]" && call(api, "/requests", "POST").status == 405,
+               "request history starts empty and is read-only");
+  for (int i = 0; i < 102; ++i) {
+    const auto reply = call(api, "/v1/completions", "POST", {}, "localhost", "application/json",
+                            R"({"prompt":"private-text","max_tokens":3})");
+    test_require(reply.status == 200, "completion counted");
+  }
+  const auto response = call(api, "/requests");
+  simdjson::dom::parser parser;
+  simdjson::dom::array rows;
+  test_require(response.status == 200 && !response.body.contains("private") &&
+               !parser.parse(response.body).get(rows) && rows.size() == 100, "bounded metadata only");
+  int number = 102;
+  for (const auto row : rows) {
+    std::string_view id, reason;
+    uint64_t tokens = 0;
+    double elapsed = 0;
+    test_require(!row["request_id"].get(id) && id.ends_with("-" + std::to_string(number--)) &&
+                 !row["finish_reason"].get(reason) && reason == "length" &&
+                 !row["completion_tokens"].get(tokens) && tokens == 3 &&
+                 !row["duration_ms"].get(elapsed) && elapsed >= 0, "newest request first with timing and outcome");
+  }
+}
 void metadata() {
   auto engine=fake_engine(262144);engine.model_id="zero/agent\"🦊";ServeApi api(std::move(engine),{});
   for(const std::string_view host:{"localhost","localhost:8080","127.0.0.1","127.0.0.1:8080","[::1]","[::1]:8080"})
@@ -37,7 +62,7 @@ void authentication() {
   test_require(call(api,"/v1/streams/lookup","POST").status==401,"stream discovery requires the key");
   test_require(call(api,"/tokenize","POST").status==401,"tokenizer requires the key");
   test_require(call(api,"/health").status==200,"health is public");
-  for(const auto path:{"/v1/models","/props","/metrics","/tools","/slots","/queue","/v1/chat/completions","/v1/completions"}) {
+  for(const auto path:{"/v1/models","/props","/metrics","/requests","/tools","/slots","/queue","/v1/chat/completions","/v1/completions"}) {
     const bool completion=std::string_view(path).ends_with("completions");
     const auto body=std::string_view(path)=="/v1/completions"?R"({"prompt":"Hi"})":R"({"messages":[{"role":"user","content":"Hi"}]})";
     for(const std::string_view key:{"","Bearer wrong","fixture-secret","Bearer fixture-secret-extra","Bearer fixture-secre"}) {
@@ -72,4 +97,4 @@ void routing() {
   test_require(call(remote,"/health","GET",{},"model.internal:8080").status==200,"configured network mode accepts its Host");
 }
 }
-int main(){metadata();authentication();routing();std::cout<<"metadata, authenticated operations, routing and security contracts passed\n";}
+int main(){metadata();history();authentication();routing();std::cout<<"metadata, authenticated operations, routing and security contracts passed\n";}

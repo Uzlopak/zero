@@ -21,6 +21,10 @@ Run the upstream npm build and the CMake frontend build one at a time.
 
 ## Adaptations
 
+- Zero owns the standalone `apps/console` directory. CMake copies it into the
+  chat build after Vite finishes. Preserve this directory when updating upstream.
+  The Zero sidebar links to `/console` in a new tab.
+
 - The app constants, greeting, search title, Vite logo alias, favicon generator,
   SVG mark and PWA manifest identify the Zero build.
 - The settings registry and keys, attachment menu, voice hook and chat form
@@ -44,6 +48,7 @@ The browser suites use installed Chrome locally and Playwright Chromium in CI.
 Set `ZERO_BINARY` to an absolute path for a different build directory.
 
 ```sh
+node --test ../console/metrics.test.mjs
 npm run check
 npm run test:unit -- --run
 npm run test:client -- --run --browser.headless

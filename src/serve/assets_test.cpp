@@ -41,6 +41,10 @@ int main() {
   auto server = test_value(HttpServer::start(api, "127.0.0.1", 0, serve_asset));
   const auto port = server->port();
   const auto page = get(port, "/");
+  const auto overview = get(port, "/console");
+  test_require(overview.status == 200 && overview.type.starts_with("text/html") && overview.body.contains("Statistics"),
+               "embedded statistics page");
+  test_require(get(plain->port(), "/console").status == 404, "API-only server has no statistics page");
   test_require(page.status == 200 && page.type.starts_with("text/html") && page.cache == "no-cache" &&
       page.body.contains("zero-bootstrap.js") && !page.body.contains("apple-splash") && !page.body.contains("private-key"),
       "public index before authentication");

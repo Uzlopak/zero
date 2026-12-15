@@ -1,4 +1,5 @@
 #include "serve/metrics.hpp"
+#include <chrono>
 
 #include <algorithm>
 #include <format>
@@ -57,6 +58,13 @@ void Metrics::finished(std::string_view reason, const Generation& g, double wait
   // The first output is selected from the last prompt logits, before decode timing starts.
   const uint32_t steps = g.completion_tokens ? g.completion_tokens - 1 : 0;
   decode_rate_ = g.predicted_ms > 0 ? steps * 1000.0 / g.predicted_ms : 0;
+  if (!extras.request_id.empty()) {
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    recent_.push_front({std::string(extras.request_id), std::string(reason),
+        std::chrono::duration_cast<std::chrono::milliseconds>(now).count(),
+        g.prompt_tokens, g.cached_tokens, g.completion_tokens, prefill_rate_, decode_rate_, wait * 1000, total * 1000});
+    if (recent_.size() > 100) recent_.pop_back();
+  }
   if (reason == "error") return;
   checkpoints_ = g.checkpoints;
   checkpoint_bytes_ = g.checkpoint_bytes;

@@ -51,10 +51,10 @@ The Zero variant disables agent tools, model management, voice and Hugging Face
 sharing. It supports text attachments and PDF text extraction. Sampling controls
 match Zero's API. Conversations stay in IndexedDB.
 
-**Statistics today** — Settings → Show statistics controls the token count,
-elapsed time and speed shown under replies. A server-wide overview at
-`/console` remains planned. The server already publishes [metrics, slot state
-and queue positions](server.md#routes).
+**Statistics** — The chat setting controls per-reply measurements. The sidebar's
+[Statistics overview](server.md#statistics-overview) opens `/console` in a new tab.
+It reads protected server metrics, live slots, the queue and the last 100 requests.
+Only timing, token counts, server-assigned IDs and outcomes are kept for the history.
 
 ## Classification
 
@@ -127,7 +127,7 @@ Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where t
    Chrome tests cover streaming, regeneration, persistence, reasoning, cancellation, settings, API keys, mobile text attachments and a cached 4k-token follow-up.
    A Qwen4 smoke test also verified reasoning, the final answer and stopping an active reply.
 2. **Phase 2, timing and progress (P1):** C7, C8, C6, C18 using S4 and S7; the stats line and the prefill bar are what make a 300 tok/s prefill tolerable.
-3. **Phase 3, server overview (P1).** Build a separate `/console` page with live throughput, request activity, speculation and GPU information (M1–M4). Use the existing metrics, slots and queue endpoints. The benchmark button (M5) needs approval.
+3. **Server overview implemented.** The standalone `/console` page covers throughput, request activity, speculation and GPU information. Hardware readings depend on available counters. The benchmark button (M5) remains out of scope.
 4. **Phase 4, polish (P2):** C9/C10/C12 come with option A; add M6-M8, i18n, queue position (S8).
 5. P3 items stay out unless asked.
 

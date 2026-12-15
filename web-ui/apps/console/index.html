@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Statistics · Zero</title>
+  <link rel="icon" href="./favicon.svg">
+  <link rel="stylesheet" href="./console/style.css">
+  <script type="module" src="./console/main.mjs"></script>
+</head>
+<body>
+  <header><div class="wrap bar">
+    <a class="brand" href="./"><img src="./favicon.svg" alt="" width="26" height="26">Zero</a>
+    <span class="divider"></span><span class="subtitle">Server console</span>
+    <a class="control chat" href="./"><svg viewBox="0 0 24 24"><path d="M20 14a4 4 0 0 1-4 4H9l-5 3V7a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4Z"/></svg>Chat</a>
+    <button id="theme" aria-label="Toggle dark mode" title="Toggle dark mode"><svg viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></svg></button>
+  </div></header>
+  <main class="wrap">
+    <div class="heading">
+      <div>
+        <div class="title"><h1>Statistics</h1><span id="state" role="status">Connecting</span></div>
+        <div class="identity"><span id="model"></span><span id="context"></span></div>
+      </div>
+      <div class="controls">
+        <time id="updated"></time>
+        <select id="interval" aria-label="Refresh interval">
+          <option value="2000">Every 2s</option><option value="5000">Every 5s</option><option value="10000">Every 10s</option>
+        </select>
+        <button id="pause" aria-label="Pause updates" title="Pause updates"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+        <button id="refresh" aria-label="Refresh now" title="Refresh now"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></svg></button>
+      </div>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <form id="login" class="panel" hidden>
+      <h2>Connect to Zero</h2>
+      <p>Enter the server API key to view statistics. This page keeps it in memory until you leave.</p>
+      <label>API key<input id="key" type="password" autocomplete="off" required></label>
+      <button>Connect</button>
+    </form>
+    <div id="dashboard" hidden>
+      <section class="summary panel" aria-label="Since server start">
+        <div><h3><svg viewBox="0 0 24 24"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>Requests</h3><strong id="finished"></strong><small id="running"></small></div>
+        <div><h3><svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>Generated tokens</h3><strong id="tokens"></strong><small id="prompt"></small></div>
+        <div><h3><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 3V2m6 5 2-2m-8 8 3-4"/></svg>Time to first token</h3><strong id="ttft"></strong><small>Average including queue</small></div>
+        <div><h3><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/></svg>Prefix cache hit rate</h3><strong id="hit"></strong><small id="cached"></small></div>
+      </section>
+      <div class="grid">
+        <section class="panel throughput">
+          <div class="row"><h2>Throughput</h2>
+            <select id="range" aria-label="Request range">
+              <option value="20">Last 20 requests</option><option value="50">Last 50 requests</option><option value="100">Last 100 requests</option>
+            </select>
+          </div>
+          <div id="plots">
+            <div class="plot" id="prefill"><h3>Prefill</h3><strong>—</strong> <small>tok/s</small><div class="chart"></div></div>
+            <div class="plot" id="decode"><h3>Decode</h3><strong>—</strong> <small>tok/s</small><div class="chart"></div></div>
+          </div>
+          <div class="row foot"><span id="point">No completed requests</span><span id="duration"></span></div>
+        </section>
+        <section class="panel hardware"><h2>Hardware</h2><dl id="hardware"></dl></section>
+        <section class="panel activity">
+          <div class="row"><h2>Live activity</h2><small id="active"></small></div>
+          <div id="slots"></div><div id="queue"></div>
+        </section>
+        <section class="panel speculation"><div class="row"><h2>Speculation</h2><small id="draft"></small></div>
+          <div id="acceptance"></div><div id="positions"></div>
+        </section>
+      </div>
+      <section class="panel recent">
+        <div class="row"><h2>Recent requests</h2>
+          <div class="controls">
+            <input id="search" type="search" placeholder="Find request ID" aria-label="Find request ID">
+            <select id="outcome" aria-label="Filter by outcome"><option value="">All outcomes</option>
+              <option value="stop">Stop</option><option value="length">Length</option><option value="abort">Abort</option><option value="error">Error</option>
+            </select>
+          </div>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>Finished</th><th>Request ID</th><th>Outcome</th><th>Prompt</th><th>Cached</th><th>Output</th><th>Prefill t/s</th><th>Decode t/s</th><th>Wait</th><th>Duration</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table></div>
+        <div class="row foot"><span id="matches"></span><div class="controls"><button id="prev">Previous</button><button id="next">Next</button></div></div>
+      </section>
+      <footer class="row"><span>Totals since server start · History limited to 100 requests</span><span id="build"></span></footer>
+    </div>
+  </main>
+</body>
+</html>

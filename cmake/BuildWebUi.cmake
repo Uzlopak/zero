@@ -25,5 +25,18 @@ add_custom_command(OUTPUT "${dist}/index.html"
   WORKING_DIRECTORY "${app}"
   DEPENDS "${installed}" "${manifest}" ${ui_sources} ${ui_config} "${CMAKE_CURRENT_LIST_FILE}"
   VERBATIM)
-add_custom_target(web-ui DEPENDS "${dist}/index.html")
-zero_embed_ui(zero "${dist}" GENERATED)
+
+# Vite recreates dist. Stage the independent console after it, without rebuilding
+# the Svelte client for changes confined to the dashboard.
+set(console_assets "")
+foreach(file index.html style.css main.mjs metrics.mjs view.mjs chart.mjs)
+  set(asset "${dist}/console/${file}")
+  add_custom_command(OUTPUT "${asset}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${dist}/console"
+    COMMAND "${CMAKE_COMMAND}" -E copy "${ui_root}/apps/console/${file}" "${asset}"
+    DEPENDS "${dist}/index.html" "${ui_root}/apps/console/${file}"
+    VERBATIM)
+  list(APPEND console_assets "${asset}")
+endforeach()
+add_custom_target(web-ui DEPENDS "${dist}/index.html" ${console_assets})
+zero_embed_ui(zero "${dist}" "${dist}/index.html" ${console_assets})
