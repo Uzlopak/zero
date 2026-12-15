@@ -119,6 +119,11 @@ L296:
         mov (8|M0)               r51.0<1>:f    0.0:f                               {Compacted}
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:ud    r125.5<0;1,0>:ud  0:w              
 (W&f0.0) jmpi                                L7352                                
+// A pair a + 256*b times 257 leaves a and b in bytes 0 and 2.
+// Insert these nibbles as FP16 mantissas at exponent 10, then subtract
+// 1024 exactly to obtain the original integers in DPAS pair order.
+(W) mov (1|M0) r127.0<1>:ud 0x000F000F:ud
+(W) mov (1|M0) r127.1<1>:ud 0x64006400:ud
 L1376:
 (W)     and (1|M0)               r126.4<1>:d   r125.6<0;1,0>:d   7:w              
 (W)     shr (1|M0)               r2.0<1>:ud    r125.6<0;1,0>:ud  3:w              
@@ -132,50 +137,34 @@ L1376:
 (W)     shl (1|M0)               r126.5<1>:d   r126.5<0;1,0>:d   2:w               {I@1}
 (W)     shl (1|M0)               r2.3<1>:d     r125.6<0;1,0>:d   9:w              
 (W)     add (1|M0)               r2.3<1>:d     r2.3<0;1,0>:d     r125.7<0;1,0>:d  {I@1}
-(W)     mov (1|M0)               r121.0<1>:d   r2.0<0;1,0>:d                   
-(W)     add (1|M0)               r122.0<1>:d   r2.0<0;1,0>:d     32:w               {Compacted}
-(W)     add (1|M0)               r123.0<1>:d   r2.0<0;1,0>:d     64:w               {Compacted}
-(W)     add (1|M0)               r124.0<1>:d   r2.0<0;1,0>:d     96:w               {Compacted}
-(W)     sync.nop                             null                             {Compacted,I@4}
-(W)     send.ugm (1|M0)          r108     r121    null:0  a0.1        0x2210C500           {ExBSO,$0} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,I@3}
-(W)     send.ugm (1|M0)          r109     r122    null:0  a0.1        0x2210C500           {ExBSO,$1} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,I@2}
-(W)     send.ugm (1|M0)          r110     r123    null:0  a0.1        0x2210C500           {ExBSO,$2} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          r111     r124    null:0  a0.1        0x2210C500           {ExBSO,$3} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,$0.src}
-(W)     add (1|M0)               r121.0<1>:d   r2.0<0;1,0>:d     r2.2<0;1,0>:d    {Compacted,I@7}
-(W)     sync.nop                             null                             {Compacted,$1.src}
-(W)     add (1|M0)               r122.0<1>:d   r121.0<0;1,0>:d   128:w               {Compacted,I@1}
-(W)     send.ugm (1|M0)          r52      r121    null:0  a0.1        0x2240E500           {ExBSO,$4} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          r56      r122    null:0  a0.1        0x2240E500           {ExBSO,$5} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.1]
-(W)     mov (1|M0)               r121.0<1>:d   r2.1<0;1,0>:d                    {$4.src}
-(W)     add (1|M0)               r122.0<1>:d   r2.1<0;1,0>:d     32:w               {Compacted,$5.src}
-(W)     add (1|M0)               r123.0<1>:d   r2.1<0;1,0>:d     64:w               {Compacted,$2.src}
-(W)     add (1|M0)               r124.0<1>:d   r2.1<0;1,0>:d     96:w               {Compacted,$3.src}
-(W)     sync.nop                             null                             {Compacted,I@4}
-(W)     send.ugm (1|M0)          r112     r121    null:0  a0.1        0x2210C500           {ExBSO,$6} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,I@3}
-(W)     send.ugm (1|M0)          r113     r122    null:0  a0.1        0x2210C500           {ExBSO,$7} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,I@2}
-(W)     send.ugm (1|M0)          r114     r123    null:0  a0.1        0x2210C500           {ExBSO,$8} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          r115     r124    null:0  a0.1        0x2210C500           {ExBSO,$9} // wr:1+0, rd:1; load.ugm.d32x8t.a32.bss[a0.1]
-(W)     add (1|M0)               r121.0<1>:d   r2.1<0;1,0>:d     r2.2<0;1,0>:d    {$6.src}
-(W)     sync.nop                             null                             {Compacted,$7.src}
-(W)     add (1|M0)               r122.0<1>:d   r121.0<0;1,0>:d   128:w               {Compacted,I@1}
-(W)     send.ugm (1|M0)          r68      r121    null:0  a0.1        0x2240E500           {ExBSO,$10} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.1]
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          r72      r122    null:0  a0.1        0x2240E500           {ExBSO,$11} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.1]
+// Eight interleaved rows give a 128-byte header (d, dmin, packed
+// scales/minima) followed by four 256-byte nibble panels.
+// Header bytes 32 and 64 begin the scale and minimum words. For j < 4
+// use their low six bits per byte. For j >= 4 their top two bits extend
+// the low and high nibbles of the corresponding byte at offset 96.
+// r2.2 is the byte offset to panel j/2. r126.5 selects the low or high nibble.
+(W)     mov (1|M0) r121.0<1>:d r2.0<0;1,0>:d
+(W)     mov (1|M0) r122.0<1>:d r2.1<0;1,0>:d
+(W)     add (1|M0) r123.0<1>:d r2.0<0;1,0>:d r2.2<0;1,0>:d
+(W)     add (1|M0) r124.0<1>:d r2.1<0;1,0>:d r2.2<0;1,0>:d
+(W)     send.ugm (1|M0) r108 r121 null:0 a0.1 0x2240E500 {ExBSO,A@4,$4}
+(W)     send.ugm (1|M0) r112 r122 null:0 a0.1 0x2240E500 {ExBSO,A@3,$5}
+(W)     send.ugm (1|M0) r52 r123 null:0 a0.1 0x2280F500 {ExBSO,A@2,$6}
+(W)     send.ugm (1|M0) r68 r124 null:0 a0.1 0x2280F500 {ExBSO,A@1,$7}
+// Prefetch the first live activation tile before unpacking either panel.
+// Its two consecutive FP16 halves stay in r84..99 until the first DPAS.
+(W)     sync.allrd ($4,$5)
+(W)     mov (1|M0) r121.0<1>:d r2.3<0;1,0>:d {I@1}
+(W)     add (1|M0) r122.0<1>:d r2.3<0;1,0>:d 256:w
+(W)     send.ugm (1|M0) r84 r121 null:0 a0.0 0x2280F500 {ExBSO,A@2,$1}
+(W)     send.ugm (1|M0) r92 r122 null:0 a0.0 0x2280F500 {ExBSO,A@1,$2}
 (W)     add (1|M0)               r126.6<1>:d   r126.4<0;1,0>:d   -4:w              
 (W)     shl (1|M0)               r126.6<1>:d   r126.6<0;1,0>:d   3:w               {I@1}
 (W)     add (1|M0)               r126.7<1>:d   r126.6<0;1,0>:d   6:w               {I@1}
 (W)     shl (1|M0)               r2.3<1>:d     r126.4<0;1,0>:d   3:w              
 (W)     cmp (8|M0)    (lt)f0.1   null<1>:ud    r126.4<0;1,0>:ud  4:w              
 (W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
+(W)     sync.allwr ($4,$5,$6,$7)
 (W&~f0.1) jmpi                               L2168                                
 L2088:
         shr (8|M0)               r117.0<1>:ud  r109.0<1;1,0>:ud  r2.3<0;1,0>:d    {I@3}
@@ -205,92 +194,84 @@ L2344:
         mul (8|M0)               r118.0<1>:f   r118.0<1;1,0>:f   r116.0<1;1,0>:f  {Compacted,F@1}
         shr (8|M0)               r116.0<1>:ud  r59.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@1}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r66.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r67.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r66.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r67.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r66.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r66.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r67.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r67.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r58.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r64.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r65.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r64.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r65.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r64.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r64.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r65.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r65.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r57.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r62.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r63.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r62.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r63.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r62.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r62.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r63.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r63.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r56.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r60.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r61.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r60.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r61.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r60.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r60.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r61.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r61.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r55.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r58.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r59.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r58.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r59.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r58.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r58.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r59.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r59.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r54.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r56.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r57.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r56.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r57.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r56.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r56.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r57.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r57.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r53.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r54.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r55.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r54.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r55.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r54.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r54.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r55.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r55.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r52.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r52.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r53.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r52.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r53.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r52.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r52.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r53.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r53.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
 (W)     cmp (8|M0)    (lt)f0.1   null<1>:ud    r126.4<0;1,0>:ud  4:w              
 (W&~f0.1) jmpi                               L3928                                
 L3848:
@@ -321,110 +302,90 @@ L4104:
         mul (8|M0)               r120.0<1>:f   r120.0<1;1,0>:f   r116.0<1;1,0>:f  {Compacted,F@1}
         shr (8|M0)               r116.0<1>:ud  r75.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@1}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@7}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r82.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r83.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r82.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r83.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r82.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r82.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r83.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r83.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r74.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r80.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r81.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r80.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r81.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r80.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r80.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r81.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r81.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r73.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r78.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r79.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r78.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r79.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r78.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r78.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r79.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r79.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r72.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r76.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r77.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r76.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r77.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r76.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r76.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r77.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r77.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r71.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r74.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r75.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r74.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r75.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r74.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r74.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r75.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r75.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r70.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r72.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r73.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r72.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r73.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r72.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r72.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r73.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r73.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r69.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r70.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r71.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r70.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r71.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r70.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r70.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r71.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r71.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
         shr (8|M0)               r116.0<1>:ud  r68.0<1;1,0>:ud   r126.5<0;1,0>:d  {F@4}
         and (8|M0)               r116.0<1>:ud  r116.0<1;1,0>:ud  0xF0F0F0F:ud              {I@1}
-        mov (8|M0)               r121.0<4>:ub  r116.1<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r122.0<4>:ub  r116.2<4;1,0>:ub                 {F@2}
-        mov (8|M0)               r123.0<4>:ub  r116.3<4;1,0>:ub                
-        mov (8|M0)               r68.0<2>:hf   r116.0<4;1,0>:ub                
-        mov (8|M0)               r124.0<2>:hf  r121.0<4;1,0>:ub                 {I@3}
-        mov (8|M0)               r69.0<2>:hf   r122.0<4;1,0>:ub                 {I@2}
-        mov (8|M0)               r121.0<2>:hf  r123.0<4;1,0>:ub                 {I@1}
-        mov (8|M0)               r68.1<2>:uw   r124.0<2;1,0>:uw                 {F@3}
-        mov (8|M0)               r69.1<2>:uw   r121.0<2;1,0>:uw                 {F@1}
+        mul (8|M0) r121.0<1>:ud r116.0<2;1,0>:uw 257:uw {I@1}
+        mul (8|M0) r122.0<1>:ud r116.1<2;1,0>:uw 257:uw
+        bfn.0xF8 (8|M0) r123.0<1>:ud r121.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        bfn.0xF8 (8|M0) r124.0<1>:ud r122.0<1;0>:ud r127.0<0;0>:ud r127.1<0>:ud {I@2}
+        add (8|M0) r68.0<1>:hf r123.0<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r68.8<1>:hf r123.8<1;1,0>:hf -1024.0:hf {I@2}
+        add (8|M0) r69.0<1>:hf r124.0<1;1,0>:hf -1024.0:hf {I@1}
+        add (8|M0) r69.8<1>:hf r124.8<1;1,0>:hf -1024.0:hf {I@1}
 (W)     shl (1|M0)               r2.3<1>:d     r125.6<0;1,0>:d   9:w              
 (W)     add (1|M0)               r2.3<1>:d     r2.3<0;1,0>:d     r125.7<0;1,0>:d  {I@1}
-(W)     mov (1|M0)               r121.0<1>:d   r2.3<0;1,0>:d                    {I@1}
-(W)     add (1|M0)               r122.0<1>:d   r2.3<0;1,0>:d     128:w               {Compacted,F@2}
-(W)     add (1|M0)               r123.0<1>:d   r2.3<0;1,0>:d     256:w               {Compacted}
-(W)     add (1|M0)               r124.0<1>:d   r2.3<0;1,0>:d     384:w               {Compacted}
-(W)     sync.nop                             null                             {Compacted,I@4}
-(W)     send.ugm (1|M0)          r84      r121    null:0  a0.0        0x2240E500           {ExBSO,$0} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@3}
-(W)     send.ugm (1|M0)          r88      r122    null:0  a0.0        0x2240E500           {ExBSO,$1} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@2}
-(W)     send.ugm (1|M0)          r92      r123    null:0  a0.0        0x2240E500           {ExBSO,$2} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          r96      r124    null:0  a0.0        0x2240E500           {ExBSO,$3} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,$1.dst}
-        dpas.8x8 (8|M0)          r108:f        null:f            r52:hf            r84.0:hf         {$0}
-(W)     sync.nop                             null                             {Compacted,$2.dst}
-(W)     sync.nop                             null                             {Compacted,$3.dst}
+(W)     sync.nop null {A@1}
+(W)     sync.nop null {$1.dst}
+        dpas.8x8 (8|M0) r108:f null:f r52:hf r84.0:hf {$0}
+(W)     sync.nop null {$2.dst}
         dpas.8x8 (8|M0)          r108:f        r108:f            r60:hf            r92.0:hf         {$0}
         mad (8|M0)               r4.0<1>:f     r4.0<1;0>:f       r117.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
         mad (8|M0)               r5.0<1>:f     r5.0<1;0>:f       r117.0<1;0>:f     r109.0<1>:f      {Compacted}
@@ -468,23 +429,13 @@ L4104:
 (W&~f0.1) jmpi                               L7304                                
 L6168:
 (W)     add (1|M0)               r2.3<1>:d     r2.3<0;1,0>:d     r3.6<0;1,0>:d   
-(W)     mov (1|M0)               r121.0<1>:d   r2.3<0;1,0>:d                    {I@1}
-(W)     add (1|M0)               r122.0<1>:d   r2.3<0;1,0>:d     128:w               {Compacted}
-(W)     add (1|M0)               r123.0<1>:d   r2.3<0;1,0>:d     256:w               {Compacted}
-(W)     add (1|M0)               r124.0<1>:d   r2.3<0;1,0>:d     384:w               {Compacted}
-(W)     sync.nop                             null                             {Compacted,I@4}
-(W)     send.ugm (1|M0)          r84      r121    null:0  a0.0        0x2240E500           {ExBSO,$0} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@3}
-(W)     send.ugm (1|M0)          r88      r122    null:0  a0.0        0x2240E500           {ExBSO,$1} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@2}
-(W)     send.ugm (1|M0)          r92      r123    null:0  a0.0        0x2240E500           {ExBSO,$2} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          r96      r124    null:0  a0.0        0x2240E500           {ExBSO,$3} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,$1.dst}
-(W)     sync.nop                             null                             {Compacted,F@1}
-        dpas.8x8 (8|M0)          r108:f        null:f            r52:hf            r84.0:hf         {$0}
-(W)     sync.nop                             null                             {Compacted,$2.dst}
-(W)     sync.nop                             null                             {Compacted,$3.dst}
+(W)     mov (1|M0) r121.0<1>:d r2.3<0;1,0>:d {I@1}
+(W)     add (1|M0) r122.0<1>:d r2.3<0;1,0>:d 256:w
+(W)     send.ugm (1|M0) r84 r121 null:0 a0.0 0x2280F500 {ExBSO,A@2,$1}
+(W)     send.ugm (1|M0) r92 r122 null:0 a0.0 0x2280F500 {ExBSO,A@1,$2}
+(W)     sync.nop null {$1.dst}
+        dpas.8x8 (8|M0) r108:f null:f r52:hf r84.0:hf {$0}
+(W)     sync.nop null {$2.dst}
         dpas.8x8 (8|M0)          r108:f        r108:f            r60:hf            r92.0:hf         {$0}
         mad (8|M0)               r20.0<1>:f    r20.0<1;0>:f      r117.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
         mad (8|M0)               r21.0<1>:f    r21.0<1;0>:f      r117.0<1;0>:f     r109.0<1>:f      {Compacted}
@@ -528,23 +479,13 @@ L6168:
 (W&~f0.1) jmpi                               L7304                                
 L6752:
 (W)     add (1|M0)               r2.3<1>:d     r2.3<0;1,0>:d     r3.6<0;1,0>:d   
-(W)     mov (1|M0)               r121.0<1>:d   r2.3<0;1,0>:d                    {I@1}
-(W)     add (1|M0)               r122.0<1>:d   r2.3<0;1,0>:d     128:w               {Compacted}
-(W)     add (1|M0)               r123.0<1>:d   r2.3<0;1,0>:d     256:w               {Compacted}
-(W)     add (1|M0)               r124.0<1>:d   r2.3<0;1,0>:d     384:w               {Compacted}
-(W)     sync.nop                             null                             {Compacted,I@4}
-(W)     send.ugm (1|M0)          r84      r121    null:0  a0.0        0x2240E500           {ExBSO,$0} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@3}
-(W)     send.ugm (1|M0)          r88      r122    null:0  a0.0        0x2240E500           {ExBSO,$1} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@2}
-(W)     send.ugm (1|M0)          r92      r123    null:0  a0.0        0x2240E500           {ExBSO,$2} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          r96      r124    null:0  a0.0        0x2240E500           {ExBSO,$3} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
-(W)     sync.nop                             null                             {Compacted,$1.dst}
-(W)     sync.nop                             null                             {Compacted,F@1}
-        dpas.8x8 (8|M0)          r108:f        null:f            r52:hf            r84.0:hf         {$0}
-(W)     sync.nop                             null                             {Compacted,$2.dst}
-(W)     sync.nop                             null                             {Compacted,$3.dst}
+(W)     mov (1|M0) r121.0<1>:d r2.3<0;1,0>:d {I@1}
+(W)     add (1|M0) r122.0<1>:d r2.3<0;1,0>:d 256:w
+(W)     send.ugm (1|M0) r84 r121 null:0 a0.0 0x2280F500 {ExBSO,A@2,$1}
+(W)     send.ugm (1|M0) r92 r122 null:0 a0.0 0x2280F500 {ExBSO,A@1,$2}
+(W)     sync.nop null {$1.dst}
+        dpas.8x8 (8|M0) r108:f null:f r52:hf r84.0:hf {$0}
+(W)     sync.nop null {$2.dst}
         dpas.8x8 (8|M0)          r108:f        r108:f            r60:hf            r92.0:hf         {$0}
         mad (8|M0)               r36.0<1>:f    r36.0<1;0>:f      r117.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
         mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f      r117.0<1;0>:f     r109.0<1>:f      {Compacted}

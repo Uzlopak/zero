@@ -10,11 +10,14 @@
 
 using namespace zero;
 int main(int argc, char** argv) {
-  test_require(argc==2,"usage: qwen4_ze_moe_joint_test KERNEL_DIR");
+  test_require(argc==2 || argc==3,"usage: qwen4_ze_moe_joint_test KERNEL_DIR [BASELINE_KERNEL_DIR]");
   auto context=test_value(ZeContext::create());
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
   const auto group=load("moe_group"), pack=load("moe_tile_f16"), product=load("moe_iq4xs_f16");
   const auto joint=load("moe_iq4xs_joint"), down=load("moe_q4k_f16");
+  const auto baseline=test_value(Qwen4ZeKernel::load(*context,argc==3?argv[2]:argv[1],"moe_q4k_f16"));
+  test_require(down.kernel.info().subgroup_size==8 && down.kernel.info().registers==128 &&
+      down.kernel.info().spill_bytes==0,"down kernel must retain SIMD8 and 128 GRFs without spills");
   test_require(joint.kernel.info().subgroup_size==8,"joint kernel retains native SIMD8");
   test_require(joint.kernel.info().registers==128 && joint.kernel.info().spill_bytes==0,
       "joint kernel must retain 128 GRFs without spills");
@@ -34,20 +37,21 @@ int main(int argc, char** argv) {
     for (uint32_t s=0;s<used;++s) routes[t*2*used+s]=s?ids[s-1]:0;
   }
   const auto rb=upload(routes), xb=upload(qwen4_test_noise(rng,size_t(capacity)*hidden,1.f));
-  const auto weights=[&](GgufType type, uint32_t rows, uint32_t columns) {
+  const auto weights=[&](GgufType type, uint32_t rows, uint32_t columns, uint32_t offset) {
     const bool iq=type==GgufType::IQ4_XS;
     const auto raw=iq?qwen4_test_blocks(rng,size_t(experts)*rows*(columns/256),136,{0},0.0002f):
         qwen4_test_blocks(rng,size_t(experts)*rows*(columns/256),144,{0,2},0.0002f);
-    // Both weight arguments must honor surface offsets, as views of the model's weight arena do.
-    std::vector<uint8_t> interleaved(raw.size()+32);
-    const auto body=std::span(interleaved).subspan(32);
+    // Unequal offsets expose accidental reuse of the gate view for the up weights.
+    std::vector<uint8_t> interleaved(raw.size()+offset);
+    const auto body=std::span(interleaved).subspan(offset);
     if (iq) test_ok(qwen4_ze_interleave_iq4xs(raw,size_t(experts)*rows,columns,body));
     else test_ok(qwen4_ze_interleave_q4k(raw,size_t(experts)*rows,columns,body));
     return upload(interleaved);
   };
-  const auto gw=weights(GgufType::IQ4_XS,width,hidden), uw=weights(GgufType::IQ4_XS,width,hidden);
-  const auto dw=weights(GgufType::Q4_K,hidden,width);
-  const ZeArg gate_weights(gw,32), up_weights(uw,32), down_weights(dw,32);
+  constexpr uint32_t gate_at=32, up_at=96, down_at=160;
+  const auto gw=weights(GgufType::IQ4_XS,width,hidden,gate_at), uw=weights(GgufType::IQ4_XS,width,hidden,up_at);
+  const auto dw=weights(GgufType::Q4_K,hidden,width,down_at);
+  const ZeArg gate_weights(gw,gate_at), up_weights(uw,up_at), down_weights(dw,down_at);
   auto counts=device(experts*4), order=device(size_t(experts)*capacity*4), starts=device(experts*4);
   const size_t entries=size_t(slots)+8*experts;
   auto input=device(entries*hidden*2), gate=device(size_t(slots)*width*4), up=device(gate.size());
@@ -86,9 +90,11 @@ int main(int argc, char** argv) {
     // ABI: input, gate weights, counts, up weights, starts8, FP16 tiles, K, N, capacity.
     test_ok(batch.add("joint",joint.kernel,{(capacity+31)/32,width/64,experts},{64,1,1},
         {input,gate_weights,counts,up_weights,starts,got,u(hidden),u(width),u(capacity)}));
-    for (const auto& pair:{std::pair{&expected,&expected_down},std::pair{&got,&got_down}})
-      test_ok(batch.add("down",down.kernel,{(capacity+23)/24,hidden/128,experts},{64,1,1},
-          {*pair.first,down_weights,counts,order,starts,*pair.second,u(width),u(hidden),u(capacity)}));
+    const std::array<uint32_t,3> grid{(capacity+23)/24,hidden/128,experts};
+    test_ok(batch.add("reference down",baseline.kernel,grid,{64,1,1},
+        {expected,down_weights,counts,order,starts,expected_down,u(width),u(hidden),u(capacity)}));
+    test_ok(batch.add("down",down.kernel,grid,{64,1,1},
+        {got,down_weights,counts,order,starts,got_down,u(width),u(hidden),u(capacity)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
     const std::string label="joint FP16 tiles for "+std::to_string(tokens)+" tokens";
