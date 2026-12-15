@@ -1,0 +1,67 @@
+// Normal and rejected server operations adapted from llama.cpp basic/security tests.
+#include "serve/fake.hpp"
+#include "serve/response_test_fixture.hpp"
+#include "core/test_support.hpp"
+#include <array>
+#include <iostream>
+#include <simdjson.h>
+
+using namespace zero;
+using namespace zero::serve;
+namespace {
+ApiTestResponse call(ServeApi& api,std::string path,std::string method="GET",std::string key={},std::string host="localhost",
+    std::string type="application/json",std::string body=R"({"messages":[{"role":"user","content":"Hi"}]})") {
+  ApiTestResponse response;api.handle({std::move(method),std::move(path),std::move(key),std::move(type),std::move(host),std::move(body)},response);return response;
+}
+void metadata() {
+  auto engine=fake_engine(262144);engine.model_id="zero/agent\"🦊";ServeApi api(std::move(engine),{});
+  for(const std::string_view host:{"localhost","localhost:8080","127.0.0.1","127.0.0.1:8080","[::1]","[::1]:8080"})
+    test_require(call(api,"/health","GET",{},std::string(host)).status==200,"valid loopback Host");
+  const auto models=call(api,"/v1/models");simdjson::dom::parser parser;simdjson::dom::element root;
+  test_require(models.status==200&&!parser.parse(models.body).get(root),"model discovery");
+  simdjson::dom::array data;test_require(!root["data"].get(data)&&data.size()==1,"one served model");
+  const auto model=*data.begin();std::string_view id,object;uint64_t context=0;
+  test_require(!model["id"].get(id)&&id=="zero/agent\"🦊"&&!model["object"].get(object)&&object=="model"&&
+      !model["context_length"].get(context)&&context==262144,"escaped model alias and context");
+  const auto props=call(api,"/props");simdjson::dom::parser props_parser;
+  test_require(props.status==200&&!props_parser.parse(props.body).get(root)&&!root["total_slots"].get(context)&&context==1,
+      "single-sequence capabilities");
+  bool vision=true,audio=true;
+  test_require(!root["modalities"]["vision"].get(vision)&&!vision&&!root["modalities"]["audio"].get(audio)&&!audio,
+      "unsupported modalities are not advertised");
+  const auto metrics=call(api,"/metrics");test_require(metrics.status==200&&metrics.body.contains("zero_requests_running 0")&&
+      metrics.body.contains("zero_requests_waiting 0"),"initial idle metrics");
+}
+void authentication() {
+  ApiOptions policy;policy.api_key="fixture-secret";ServeApi api(fake_engine(),policy);
+  test_require(call(api,"/health").status==200,"health is public");
+  for(const auto path:{"/v1/models","/props","/metrics","/v1/chat/completions","/v1/completions"}) {
+    const bool completion=std::string_view(path).ends_with("completions");
+    const auto body=std::string_view(path)=="/v1/completions"?R"({"prompt":"Hi"})":R"({"messages":[{"role":"user","content":"Hi"}]})";
+    for(const std::string_view key:{"","Bearer wrong","fixture-secret","Bearer fixture-secret-extra","Bearer fixture-secre"}) {
+      const auto rejected=call(api,path,completion?"POST":"GET",std::string(key),"localhost","application/json",body);
+      test_require(rejected.status==401&&rejected.events.empty()&&rejected.body.contains("invalid_api_key"),"protected endpoint requires exact credential");
+    }
+    const auto accepted=call(api,path,completion?"POST":"GET","Bearer fixture-secret","localhost","application/json",body);
+    test_require(accepted.status==200,"authenticated operation after rejection");
+  }
+}
+void routing() {
+  ServeApi api(fake_engine(),{});
+  for(const std::string_view host:{"attacker.example","localhost.attacker.example","localhost@attacker.example",
+      "127.0.0.1.attacker.example","[::1]attacker.example","[::1].attacker.example:80"})
+    test_require(call(api,"/health","GET",{},std::string(host)).status==403,"DNS-rebinding Host is rejected");
+  for(const std::string_view type:{"","text/plain","application/x-www-form-urlencoded","multipart/form-data","application/jsonfoo"})
+    test_require(call(api,"/v1/chat/completions","POST",{},"localhost",std::string(type)).status==415,"non-JSON completion body is rejected");
+  test_require(call(api,"/v1/chat/completions","POST",{},"localhost","application/json; charset=utf-8").status==200,
+      "normal JSON content-type parameters");
+  for(const auto method:{"GET","PUT","OPTIONS","DELETE"})
+    test_require(call(api,"/v1/chat/completions",method).status==405,"unsupported completion methods");
+  for(const auto path:{"/completion","/slots","/tokenize","/detokenize","/embedding","/v1/embeddings",
+      "/reranking","/v1/responses","/tools","/lora-adapters","/infill"})
+    test_require(call(api,path,"POST").status==404,"unimplemented API is rejected explicitly");
+  ApiOptions network;network.local_only=false;ServeApi remote(fake_engine(),network);
+  test_require(call(remote,"/health","GET",{},"model.internal:8080").status==200,"configured network mode accepts its Host");
+}
+}
+int main(){metadata();authentication();routing();std::cout<<"metadata, authenticated operations, routing and security contracts passed\n";}

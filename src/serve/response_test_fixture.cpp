@@ -16,6 +16,8 @@ Result<ApiTestReply> ApiTestResponse::reply() const {
     const auto choice=*choices.begin();
     std::string_view finish;
     if(!choice["finish_reason"].get(finish))result.finish=finish;
+    std::string_view raw_piece;
+    if(!choice["text"].get(raw_piece))result.content+=raw_piece;
     const auto message=choice[stream?"delta":"message"];
     const auto append=[&](const char* key,std::string& output){
       std::string_view piece;if(!message[key].get(piece))output+=piece;

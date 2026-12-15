@@ -47,7 +47,10 @@ std::optional<Element> field(Element object, std::string_view key) {
   if (top_p) request.sampling.top_p = *top_p;
   for (const std::string_view key : {"max_tokens", "max_completion_tokens"}) {
     ZERO_ASSIGN(limit, number(root, key, 1, double(UINT32_MAX)));
-    if (limit) request.sampling.max_tokens = uint32_t(*limit);
+    if (limit) {
+      if(std::trunc(*limit)!=*limit)return failure(std::string(key)+" must be an integer");
+      request.sampling.max_tokens = uint32_t(*limit);
+    }
   }
   if (const auto seed = field(root, "seed")) {
     int64_t value = 0;

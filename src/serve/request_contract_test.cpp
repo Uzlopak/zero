@@ -1,0 +1,42 @@
+#include "serve/request.hpp"
+#include "core/test_support.hpp"
+#include <cmath>
+#include <iostream>
+
+using namespace zero;
+using namespace zero::serve;
+namespace {
+Result<ApiRequest> request(std::string_view fields) {
+  return parse_chat_request("{\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],"+std::string(fields)+"}",{});
+}
+void sampling() {
+  for(const std::string_view temp:{"0","0.00001","0.7","2"})for(const std::string_view top:{"0.1","0.9","1"}) {
+    const auto value=test_value(request("\"temperature\":"+std::string(temp)+",\"top_p\":"+std::string(top)+",\"seed\":42,\"max_tokens\":8"));
+    test_require(std::isfinite(value.sampling.temperature)&&value.sampling.top_p>0&&value.sampling.max_tokens==8&&value.seed==42,
+        "valid sampling settings");
+  }
+  for(const std::string_view seed:{"-1","0","42","9223372036854775807","-9223372036854775808"})
+    test_value(request("\"seed\":"+std::string(seed)));
+  for(const std::string_view limit:{"2","2.0","2e0"})
+    test_require(test_value(request("\"max_tokens\":"+std::string(limit))).sampling.max_tokens==2,"integral JSON numbers remain valid budgets");
+  for(const std::string_view field:{R"("temperature":-1)",R"("temperature":2.1)",R"("temperature":"0.7")",R"("top_p":0)",
+      R"("top_p":1.1)",R"("top_p":false)",R"("seed":1.5)",R"("seed":"42")",R"("seed":9223372036854775808)",
+      R"("max_tokens":0)",R"("max_tokens":-1)",R"("max_tokens":4294967296)",R"("max_tokens":"8")",
+      R"("max_tokens":2.5)",R"("max_completion_tokens":2.5)"})
+    test_require(!request(field),"invalid sampling/token-budget setting accepted: "+std::string(field));
+}
+void bodies() {
+  for(const std::string_view invalid:{"", "[]", "{}",R"({"messages":[]})",R"({"messages":[null]})",
+      R"({"messages":[{"role":1,"content":"x"}]})",R"({"messages":[{"role":"user","content":"x"}],"stream":"yes"})",
+      R"({"messages":[{"role":"user","content":"x"}],"stop":["a","b","c","d","e"]})",
+      R"({"messages":[{"role":"user","content":"x"}],"stop":[1]})"})
+    test_require(!parse_chat_request(invalid,{}),"invalid chat request accepted: "+std::string(invalid));
+  for(const std::string_view invalid:{R"({"prompt":[]})",R"({"prompt":[1,2]})",R"({"prompt":{}})",R"({"prompt":""})"})
+    test_require(!parse_completion_request(invalid,{}),"unsupported raw prompt shape accepted");
+  const auto ordinary=test_value(parse_chat_request(R"({"messages":[{"role":"system","content":"Be brief."},
+    {"role":"user","content":[{"type":"text","text":"hi"}]},{"role":"assistant","content":"Hello"},
+    {"role":"user","content":"continue"}],"stream":true,"stream_options":{"include_usage":true}})",{}));
+  test_require(ordinary.stream&&ordinary.include_usage&&ordinary.template_json.contains("Be brief."),"normal multi-turn text-parts chat");
+}
+}
+int main(){sampling();bodies();std::cout<<"normal sampling, multi-turn requests and input rejection passed\n";}
