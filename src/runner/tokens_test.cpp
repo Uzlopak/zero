@@ -309,6 +309,9 @@ template<uint32_t used>
 void experts(ZeContext& context, const std::string& directory, std::mt19937& rng) {
   constexpr uint32_t hidden=2048, width=512, count=used==8?24:6;
   const auto iq4=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs"));
+  const auto& iq_info=iq4.kernel.info();
+  test_require(iq_info.subgroup_size==8 && iq_info.registers==128 && iq_info.spill_bytes==0,
+               "moe_iq4xs requires SIMD8 with 128 GRFs and no spills");
   const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_iq4xs_m").c_str()));
   const uint32_t iq_rows=wide?32:128;
   test_require(iq4_m.kernel.info().spill_bytes==0,"moe_iq4xs_m spills");
@@ -354,8 +357,10 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*hidden,1.f));
       const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
       const size_t activations=size_t(m)*used*width;
-      auto act=make(activations), act_m=make(activations+width);
+      auto act=make(activations+width), act_m=make(activations+width);
+      auto* single_tail=act.template data<float>()+activations;
       auto* act_tail=act_m.template data<float>()+activations;
+      std::fill_n(single_tail,width,-777.f);
       std::fill_n(act_tail,width,-777.f);
       auto batch=test_value(ZeBatch::create(context,m+1));
       for (uint32_t t=0;t<m;++t)
@@ -367,6 +372,8 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       test_ok(batch.run());
       const std::string at=" m="+std::to_string(m)+" used="+std::to_string(used)+" set "+std::to_string(pattern);
       identical("moe_iq4xs_m"+at,act,act_m,activations);
+      test_require(std::all_of(single_tail,single_tail+width,[](float value){ return value==-777.f; }),
+                   "moe_iq4xs wrote past the last expert"+at);
       test_require(std::all_of(act_tail,act_tail+width,[](float value){ return value==-777.f; }),
                    "moe_iq4xs_m wrote an inactive row"+at);
       // The down projections of the same routes: moe_q4k_m against moe_q4k per token, each slot's input its own row.
