@@ -224,25 +224,38 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
 // The delta net's recurrences over m tokens with their state writes deferred (conv and gdn flags 2), then
 // committed for the first `accepted` tokens (conv_commit, gdn_accept), against one-token decoding: outputs
 // for every token and the committed states must be bit-identical.
-void recurrent(ZeContext& context, const std::string& directory, std::mt19937& rng) {
-  constexpr uint32_t key_heads=2, vh=4, heads=2*key_heads+vh, channels=heads*128;
+void recurrent(ZeContext& context, const std::string& directory, std::mt19937& rng,
+               uint32_t key_heads, uint32_t vh, const std::vector<uint32_t>& lengths) {
+  const uint32_t heads=2*key_heads+vh, channels=heads*128;
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(context,directory,name)); };
   const auto conv=load("conv"), gdn=load("gdn"), conv_commit=load("conv_commit"), gdn_accept=load("gdn_accept");
+  const auto& info=gdn_accept.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==128 && info.spill_bytes==0,
+               "gdn_accept requires SIMD8 with 128 GRFs and no spills");
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const auto step=[&](uint32_t tokens) {
     return qwen4_test_upload(context,std::vector<uint32_t>{0,tokens,std::bit_cast<uint32_t>(1e-6f),0});
   };
   const auto weights=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(channels)*4,0.5f));
-  const auto dt=qwen4_test_upload(context,qwen4_test_noise(rng,vh,1.f));
+  auto bias=qwen4_test_noise(rng,vh,1.f);
+  test_require(bias.size()>=2,"softplus fixture needs two value heads");
+  bias[0]=bias[1]=0.5f;
+  const auto dt=qwen4_test_upload(context,bias);
   auto a=qwen4_test_noise(rng,vh,1.f);
   for (float& v:a) v=-std::abs(v)-0.1f;
   const auto rate=qwen4_test_upload(context,a);
   const auto history0=qwen4_test_noise(rng,size_t(channels)*3,1.f);
-  const auto memory0=qwen4_test_noise(rng,size_t(vh)*128*128,0.05f);
-  for (const uint32_t m:few())
-    for (uint32_t accepted=1;accepted<=m;++accepted) {
+  auto memory0=qwen4_test_noise(rng,size_t(vh)*128*128,0.05f);
+  memory0.resize(memory0.size()+128,-777.f);
+  for (const uint32_t m:lengths)
+    for (uint32_t accepted=0;accepted<=m;++accepted) {
       const auto qkv=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*channels,1.f));
-      const auto alpha=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*vh,2.f));
+      auto logits=qwen4_test_noise(rng,size_t(m)*vh,2.f);
+      // Exercise both softplus branches, including the strict threshold.
+      test_require(logits.size()>=2,"softplus fixture needs two logits");
+      logits[0]=21.f-bias[0];
+      logits[1]=20.f-bias[1];
+      const auto alpha=qwen4_test_upload(context,logits);
       const auto beta=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*vh,2.f));
       const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
       // Decoding: every token for the outputs (history, memory), the accepted ones alone for the states.
@@ -275,11 +288,13 @@ void recurrent(ZeContext& context, const std::string& directory, std::mt19937& r
           {mixed_m,dt,rate,deferred_memory,alpha,deltas,commit,u(vh),u(key_heads)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
-      const std::string at=" m="+std::to_string(m)+" accepted="+std::to_string(accepted);
+      const std::string at=" key_heads="+std::to_string(key_heads)+" m="+std::to_string(m)+" accepted="+std::to_string(accepted);
       identical("conv deferred"+at,mixed,mixed_m,size_t(m)*channels);
       identical("gdn deferred"+at,out,out_m,size_t(m)*vh*128);
       identical("conv_commit"+at,kept,deferred_history,size_t(channels)*3);
       identical("gdn_accept"+at,kept_memory,deferred_memory,size_t(vh)*128*128);
+      const auto* tail=deferred_memory.data<float>()+size_t(vh)*128*128;
+      test_require(std::all_of(tail,tail+128,[](float v){return v==-777.f;}),"gdn_accept wrote past state"+at);
     }
 }
 // The engram convolution over m tokens without history writes (ple_conv_m), then the accepted tokens
@@ -362,12 +377,19 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
   constexpr uint32_t later[2][7][4]={
     {{3,5,1,4},{5,0,4,2},{2,3,5,1},{0,1,2,3},{1,2,3,4},{4,3,2,5},{5,4,0,1}},
     {{4,5,2,0},{1,3,5,4},{0,1,2,3},{2,0,5,4},{3,2,1,0},{5,1,0,2},{4,0,3,1}}};
-  for (uint32_t pattern=0;pattern<(used==8?3u:2u);++pattern)
+  constexpr uint32_t patterns=used==8?3:2;
+  for (uint32_t pattern=0;pattern<patterns+uint32_t(wide);++pattern)
     for (const uint32_t m:widths()) {
+      // Only one SIMD8 subgroup has rows in the last group. All four must
+      // initialize the codebook when a new expert first appears late.
+      const bool partial=pattern==patterns;
+      if (partial && m!=5 && m!=8) continue;
+      const uint32_t rows=partial?104:width;
       std::vector<uint32_t> routes(m*2*used);
       for (uint32_t t=0;t<m;++t) for (uint32_t s=0;s<used;++s) {
         auto& id=routes[t*2*used+s];
-        if constexpr (used==8) {
+        if (partial) id=(s+t)%used+(t+2>=m?used/2:0);
+        else if constexpr (used==8) {
           id=(s+t)%used;
           if (pattern==1) id=(s+7*t)%count;
           if (pattern==2 && id<t) id+=used;
@@ -376,18 +398,19 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       const auto routes_b=qwen4_test_upload(context,routes);
       const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*hidden,1.f));
       const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
-      const size_t activations=size_t(m)*used*width;
+      const size_t activations=size_t(m)*used*rows;
       auto act=make(activations+width), act_m=make(activations+width);
       auto* single_tail=act.template data<float>()+activations;
       auto* act_tail=act_m.template data<float>()+activations;
       std::fill_n(single_tail,width,-777.f);
+      std::fill_n(act_m.template data<float>(),activations,-778.f);
       std::fill_n(act_tail,width,-777.f);
       auto batch=test_value(ZeBatch::create(context,m+1));
       for (uint32_t t=0;t<m;++t)
-        test_ok(batch.add("moe_iq4xs",iq4.kernel,{width/128,used,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
-            ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(act,size_t(t)*used*width*4),u(hidden),u(width)}));
-      test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{width/iq_rows,m*used,1},{iq_rows,1,1},
-          {x,gate,up,routes_b,act_m,u(hidden),u(width),u(used),u(m)}));
+        test_ok(batch.add("moe_iq4xs",iq4.kernel,{(rows+127)/128,used,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
+            ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(act,size_t(t)*used*rows*4),u(hidden),u(rows)}));
+      test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{(rows+iq_rows-1)/iq_rows,m*used,1},{iq_rows,1,1},
+          {x,gate,up,routes_b,act_m,u(hidden),u(rows),u(used),u(m)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
       const std::string at=" m="+std::to_string(m)+" used="+std::to_string(used)+" set "+std::to_string(pattern);
@@ -396,6 +419,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
                    "moe_iq4xs wrote past the last expert"+at);
       test_require(std::all_of(act_tail,act_tail+width,[](float value){ return value==-777.f; }),
                    "moe_iq4xs_m wrote an inactive row"+at);
+      if (partial) continue;
       // The down projections of the same routes: moe_q4k_m against moe_q4k per token, each slot's input its own row.
       const auto e_act=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*used*width,1.f));
       const size_t values=size_t(m)*used*hidden;
@@ -425,7 +449,8 @@ int main(int argc, char** argv) {
   for (const auto type:{GgufType::Q5_K,GgufType::Q6_K}) dense(*context,argv[1],type,rng);
   hyper(*context,argv[1],rng);
   batched(*context,argv[1],rng);
-  recurrent(*context,argv[1],rng);
+  recurrent(*context,argv[1],rng,2,4,few());
+  if (wide) recurrent(*context,argv[1],rng,3,9,{3});
   engram(*context,argv[1],rng);
   experts<4>(*context,argv[1],rng);
   experts<8>(*context,argv[1],rng);
