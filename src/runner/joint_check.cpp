@@ -63,10 +63,14 @@ Status check(int argc,char** argv) {
     uint32_t round=0;
     while(got_a.size()<24||got_b.size()<24) {
       std::vector<Qwen4Ze::BatchStep> steps;
-      const auto add=[&](Qwen4Ze* gpu,const std::vector<uint32_t>& out) {
-        if(out.size()<24)steps.push_back({gpu,out.back(),std::min<uint32_t>(3,uint32_t(23-out.size()))});
+      const auto add=[&](Qwen4Ze* gpu,const std::vector<uint32_t>& out,uint32_t cap) {
+        if(out.size()<24)steps.push_back({gpu,out.back(),std::min(cap,uint32_t(23-out.size()))});
       };
-      add(a.get(),got_a);add(b.get(),got_b);
+      // Exercise joint widths 2, 3 and 4, including a peer with no draft.
+      // Every third round still runs the sequences separately.
+      constexpr uint32_t first_caps[]{0,1,3,1},second_caps[]{0,0,3,1};
+      add(a.get(),got_a,round<std::size(first_caps)?first_caps[round]:3u);
+      add(b.get(),got_b,round<std::size(second_caps)?second_caps[round]:3u);
       std::vector<std::vector<uint32_t>> known;
       if(++round%3==0)for(const auto& step:steps) {
         ZERO_ASSIGN(one,Qwen4Ze::speculate_batch({&step,1}));known.push_back(std::move(one[0]));

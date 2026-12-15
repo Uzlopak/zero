@@ -19,9 +19,29 @@ int main(int argc,char** argv) {
   };
   constexpr uint32_t experts=32,pad=32,guard=0x5ac0de00u;
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
+  {
+    // Eight rows of unit weights. Exercise the last four columns of each
+    // 64-column pair in isolation, including the carry into the next pair.
+    std::vector<uint32_t> block(288,0x11111111);
+    std::fill_n(block.begin(),4,0x3c003c00);
+    std::fill_n(block.begin()+4,4,0);
+    std::fill_n(block.begin()+8,8,0x01010101);
+    std::vector<float> x(4*257);
+    for (size_t slot=0;slot<4;++slot)
+      std::fill_n(x.data()+slot*257+slot*64+60,4,1.f);
+    auto weights=upload(block),inputs=upload(x),routes=upload(std::array<uint32_t,4>{});
+    auto output=test_value(ZeBuffer::create(*context,32*sizeof(float)));
+    auto batch=test_value(ZeBatch::create(*context,1));
+    test_ok(batch.add("moe_q4k",kernel.kernel,{1,4,1},{128,1,1},
+        {inputs,weights,routes,output,u(256),u(8),u(257)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    for (size_t i=0;i<32;++i)
+      test_require(output.data<float>()[i]==4.f,"Q4_K pair contaminated another pair");
+  }
   std::mt19937 rng(249);
   struct Shape { uint32_t n,k,used,stride; };
-  for(const auto s:std::array{Shape{8,256,1,256},Shape{136,256,3,288},
+  for(const auto s:std::array{Shape{8,256,1,256},Shape{136,256,3,288},Shape{264,768,5,769},
                             Shape{2048,512,8,512},Shape{256,1024,16,1056}}) {
     auto raw=qwen4_test_blocks(rng,size_t(experts)*s.n*(s.k/256),144,{0,2},0.0002f);
     std::vector<uint8_t> packed(raw.size());

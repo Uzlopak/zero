@@ -185,6 +185,31 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
     check_tail(mixed_m,width,"HC up");
   }
 }
+// The shared router uses one matrix row, with the result in word zero of each 16-word gate row.
+void shared_router(ZeContext& context, const std::string& directory) {
+  const auto scalar=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_block"));
+  const auto router=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_router_m").c_str()));
+  const auto u=ZeArg::u32;
+  std::mt19937 rng(936);
+  for (const uint32_t k:{128u,144u,2048u,4096u}) {
+    const auto weights=qwen4_test_upload(context,qwen4_test_noise(rng,k,0.01f));
+    for (const uint32_t m:widths()) {
+      const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(k)*m,1.f));
+      for (const uint32_t stride:{1u,16u}) {
+        const std::vector<float> guard(size_t(m+1)*stride,-777.f);
+        auto want=qwen4_test_upload(context,guard), got=qwen4_test_upload(context,guard);
+        auto batch=test_value(ZeBatch::create(context,m+1));
+        for (uint32_t t=0;t<m;++t)
+          test_ok(batch.add("shared_gate",scalar.kernel,{1,1,1},{128,1,1},
+              {ZeArg(x,size_t(t)*k*4),weights,ZeArg(want,size_t(t)*stride*4),u(k),u(1)}));
+        test_ok(batch.add("shared_router_m",router.kernel,{1,1,1},{128,1,1},{x,weights,got,u(m),u(k),u(1),u(stride)}));
+        test_ok(batch.prepare());
+        test_ok(batch.run());
+        identical("shared router k="+std::to_string(k)+" m="+std::to_string(m),want,got,guard.size());
+      }
+    }
+  }
+}
 // dense_proj_q8_m against dense_proj_q8 (Q8_0), and the prompt path's moe_router_batch and the verify
 // trunk's moe_router_m against moe_router_block (FP32), per token.
 void batched(ZeContext& context, const std::string& directory, std::mt19937& rng) {
@@ -196,7 +221,7 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
   const auto router_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_router_m").c_str()));
   test_require(router_m.kernel.info().spill_bytes==0,"moe_router_m spills");
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u}}) {
+  for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u},{320u,17u},{512u,32u}}) {
     std::vector<uint32_t> words(size_t(n)*k/4);
     for (auto& v:words) v=uint32_t(rng());
     std::vector<_Float16> scales(size_t(n)*k/32);
@@ -391,7 +416,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       // Only one SIMD8 subgroup has rows in the last group. All four must
       // initialize the codebook when a new expert first appears late.
       const bool partial=pattern==patterns;
-      if (partial && m!=5 && m!=8) continue;
+      if (partial && (m<2 || (m>5 && m!=8))) continue;
       const uint32_t rows=partial?104:width;
       std::vector<uint32_t> routes(m*2*used);
       for (uint32_t t=0;t<m;++t) for (uint32_t s=0;s<used;++s) {
@@ -456,6 +481,7 @@ int main(int argc, char** argv) {
   std::mt19937 rng(11);
   for (const auto type:{GgufType::Q5_K,GgufType::Q6_K}) dense(*context,argv[1],type,rng);
   hyper(*context,argv[1],rng);
+  shared_router(*context,argv[1]);
   batched(*context,argv[1],rng);
   recurrent(*context,argv[1],rng,2,4,few());
   if (wide) recurrent(*context,argv[1],rng,3,9,{3});

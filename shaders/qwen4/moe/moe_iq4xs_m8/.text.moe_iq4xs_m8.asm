@@ -75,61 +75,55 @@ L0:
 (W)     and (1|M0) (ne)f0.1 null<1>:ud r14.0<0;1,0>:ud r10.5<0;1,0>:ud {A@1}
 (W&f0.1) jmpi L17232
 Lcodebook:
-// All four subgroups participate, including subgroups past the last row.
-// Keep the matching slots, token mask and expert in r13, r14 and r15.
-        cmp (8|M0)    (lt)f0.1   null<1>:uw    r1.0<1;1,0>:uw    0x100:uw              {A@1}
-(~f0.1) goto (8|M0)                          L928                  L928                
-L368:
-        and (8|M0)               r2.0<1>:w     r1.0<1;1,0>:w     15:w              
-(W)     mov (1|M0)               r2.4<1>:f     5.310016e-16:f                              
-        cmp (8|M0)    (lt)f0.1   null<1>:uw    r2.0<1;1,0>:uw    0xC:uw              {I@1}
-        cmp (8|M0)    (lt)f0.0   null<1>:uw    r2.0<1;1,0>:uw    0x8:uw             
-        cmp (8|M0)    (lt)f1.1   null<1>:uw    r2.0<1;1,0>:uw    0x4:uw             
-        shl (8|M0)               r12.0<1>:w    r1.0<1;1,0>:w     3:w              
-        shr (8|M0)               r3.0<1>:uw    r1.0<1;1,0>:uw    1:w               {$1.dst}
-(W)     mov (1|M0)               r3.8<1>:hf    0x18:hf                             
-        cmp (8|M0)    (lt)f1.0   null<1>:uw    r1.0<1;1,0>:uw    0xC0:uw             
-(f0.1)  sel (8|M0)               r6.0<1>:d     r2.4<0;1,0>:d     1901675829:d               {F@2}
-(f0.0)  mov (8|M0)               r6.0<1>:f     0xF6EADDCF:f                               {I@1}
-(f1.1)  mov (8|M0)               r6.0<1>:f     0xBFAD9881:f                              
-        cmp (8|M0)    (lt)f0.0   null<1>:uw    r1.0<1;1,0>:uw    0x80:uw              {F@2}
-        cmp (8|M0)    (lt)f1.1   null<1>:uw    r1.0<1;1,0>:uw    0x40:uw              {F@1}
-        bfn.0x78 (8|M0)          r7.0<1>:uw    r12.0<1;0>:uw     r3.8<0;0>:w       24:w               // (~s0|~s1)^~s2
-        bfn.0x78 (8|M0)          r9.0<1>:uw    r3.0<1;0>:uw      r3.8<0;0>:w       24:w               // (~s0|~s1)^~s2
-(f1.0)  sel (8|M0)               r8.0<1>:d     r2.4<0;1,0>:d     1901675829:d              
-        shl (8|M0)               r6.0<1>:d     r6.0<1;1,0>:d     r7.0<1;1,0>:uw   {I@3}
-(f0.0)  mov (8|M0)               r8.0<1>:f     0xF6EADDCF:f                               {I@2}
-        mov (8|M0)               r17.0<1>:d    r9.0<1;1,0>:uw                  
-(f1.1)  mov (8|M0)               r8.0<1>:f     0xBFAD9881:f                              
-        asr (8|M0)               r6.0<1>:d     r6.0<1;1,0>:d     24:w               {Compacted,I@2}
-        shl (8|M0)               r8.0<1>:d     r8.0<1;1,0>:d     r17.0<1;1,0>:d   {Compacted,A@1}
-        mov (8|M0)               r39.0<1>:f    r6.0<1;1,0>:d                    {Compacted,I@2}
-        asr (8|M0)               r8.0<1>:d     r8.0<1;1,0>:d     24:w               {Compacted,I@1}
-        mov (8|M0)               r11.0<1>:f    r40.0<1;1,0>:f                   {Compacted}
-        mov (8|M0)               r2.0<1>:ud    r12.0<1;1,0>:uw                 
-        mov (8|M0)               r10.0<1>:f    r39.0<1;1,0>:f                   {Compacted,F@2}
-        mov (8|M0)               r11.0<1>:f    r8.0<1;1,0>:d                    {Compacted,I@2}
-        send.slm (8|M0)          null     r2      r10:2   0x0            0x02001504           {A@1,$3} // wr:1+2, rd:0; store.slm.d32x2.a32
-(~f0.0) goto (8|M0)                          L928                  L928                
-L808:
-(W)     mov (1|M0)               r2.0<1>:f     5.310016e-16:f                               {$3.src}
-        or (8|M0)                r6.0<1>:w     r12.0<1;1,0>:w    1024:w              
-(f1.1)  sel (8|M0)               acc0.0<1>:d   r2.0<0;1,0>:d     1901675829:d               {F@1}
-        mov (8|M0)               r7.0<1>:ud    r6.0<1;1,0>:uw                   {I@2}
-        shl (8|M0)               r3.0<1>:d     acc0.0<1;1,0>:d   r17.0<1;1,0>:d  
-        shr (8|M0)               r3.0<1>:ud    r3.0<1;1,0>:ud    24:w               {I@1}
-        mov (8|M0)               r40.0<1>:f    r3.0<1;1,0>:ud                   {Compacted,I@1}
-        send.slm (8|M0)          null     r7      r39:2   0x0            0x02001504           {A@1,$4} // wr:1+2, rd:0; store.slm.d32x2.a32
-// Four SIMD8 subgroups initialize all 256 FP32 pairs. Each pass stores
-// pairs t and t+128 for t = local_id + 32*pass, with disjoint writes.
-        sync.nop null {$4.src}
-        add (8|M0) r1.0<1>:uw r1.0<1;1,0>:uw 32:uw
-(W)     cmp (1|M0) (lt)f1.0 null<1>:uw r1.0<0;1,0>:uw 128:uw {A@1}
-(W&f1.0) jmpi L368
-L928:
-        join (8|M0)                          L944                                
-L944:
-        sync.nop                             null                             {Compacted,$3.src}
+// Each SIMD8 subgroup expands the 16 signed IQ4_XS entries once.
+// For local ID i the low nibble is i % 16. The eight high nibbles
+// are (i / 16) + 2*j. Store pair b in SLM words 2*b and 2*b+1,
+// where b = i + 32*j. Adjacent lanes write consecutive pairs.
+(W)     mov (1|M0) r32.0<1>:ud 0xBFAD9881:ud
+(W)     mov (1|M0) r32.1<1>:ud 0xF6EADDCF:ud
+(W)     mov (1|M0) r32.2<1>:ud 0x26190D01:ud
+(W)     mov (1|M0) r32.3<1>:ud 0x71594535:ud
+(W)     mov (8|M0) r33.0<1>:d r32.0<1;1,0>:b {A@1}
+(W)     mov (8|M0) r34.0<1>:d r32.8<1;1,0>:b {A@1}
+(W)     mov (8|M0) r35.0<1>:f r33.0<1;1,0>:d {A@1}
+(W)     mov (8|M0) r36.0<1>:f r34.0<1;1,0>:d {I@2}
+(W)     shl (8|M0) r37.0<1>:ud r1.0<1;1,0>:uw 3:w
+(W)     cmp (8|M0) (ge)f0.1 null<1>:uw r1.0<1;1,0>:uw 16:uw
+(W)     and (8|M0) (ne)f0.0 null<1>:uw r1.0<1;1,0>:uw 8:uw
+(f0.0)  sel (8|M0) r39.0<1>:f r36.0<1;1,0>:f r35.0<1;1,0>:f {A@1}
+(W)     add (8|M0) r40.0<1>:ud r37.0<1;1,0>:ud 0:ud
+(W)     mov (8|M0) r48.0<1>:f r39.0<1;1,0>:f {A@1}
+(f0.1)  sel (8|M0) r49.0<1>:f r35.1<0;1,0>:f r35.0<0;1,0>:f {A@1}
+(W)     send.slm (8|M0) null r40 r48:2 0x0 0x02001504 {A@1,$7} // store.slm.d32x2.a32
+(W)     add (8|M0) r41.0<1>:ud r37.0<1;1,0>:ud 256:ud
+(W)     mov (8|M0) r50.0<1>:f r39.0<1;1,0>:f {A@1}
+(f0.1)  sel (8|M0) r51.0<1>:f r35.3<0;1,0>:f r35.2<0;1,0>:f {A@1}
+(W)     send.slm (8|M0) null r41 r50:2 0x0 0x02001504 {A@1,$8} // store.slm.d32x2.a32
+(W)     add (8|M0) r42.0<1>:ud r37.0<1;1,0>:ud 512:ud
+(W)     mov (8|M0) r52.0<1>:f r39.0<1;1,0>:f {A@1}
+(f0.1)  sel (8|M0) r53.0<1>:f r35.5<0;1,0>:f r35.4<0;1,0>:f {A@1}
+(W)     send.slm (8|M0) null r42 r52:2 0x0 0x02001504 {A@1,$9} // store.slm.d32x2.a32
+(W)     add (8|M0) r43.0<1>:ud r37.0<1;1,0>:ud 768:ud
+(W)     mov (8|M0) r54.0<1>:f r39.0<1;1,0>:f {A@1}
+(f0.1)  sel (8|M0) r55.0<1>:f r35.7<0;1,0>:f r35.6<0;1,0>:f {A@1}
+(W)     send.slm (8|M0) null r43 r54:2 0x0 0x02001504 {A@1,$10} // store.slm.d32x2.a32
+(W)     add (8|M0) r44.0<1>:ud r37.0<1;1,0>:ud 1024:ud
+(W)     mov (8|M0) r56.0<1>:f r39.0<1;1,0>:f {A@1}
+(f0.1)  sel (8|M0) r57.0<1>:f r36.1<0;1,0>:f r36.0<0;1,0>:f {A@1}
+(W)     send.slm (8|M0) null r44 r56:2 0x0 0x02001504 {A@1,$11} // store.slm.d32x2.a32
+(W)     add (8|M0) r45.0<1>:ud r37.0<1;1,0>:ud 1280:ud
+(W)     mov (8|M0) r58.0<1>:f r39.0<1;1,0>:f {A@1}
+(f0.1)  sel (8|M0) r59.0<1>:f r36.3<0;1,0>:f r36.2<0;1,0>:f {A@1}
+(W)     send.slm (8|M0) null r45 r58:2 0x0 0x02001504 {A@1,$12} // store.slm.d32x2.a32
+(W)     add (8|M0) r46.0<1>:ud r37.0<1;1,0>:ud 1536:ud
+(W)     mov (8|M0) r60.0<1>:f r39.0<1;1,0>:f {A@1}
+(f0.1)  sel (8|M0) r61.0<1>:f r36.5<0;1,0>:f r36.4<0;1,0>:f {A@1}
+(W)     send.slm (8|M0) null r46 r60:2 0x0 0x02001504 {A@1,$13} // store.slm.d32x2.a32
+(W)     add (8|M0) r47.0<1>:ud r37.0<1;1,0>:ud 1792:ud
+(W)     mov (8|M0) r62.0<1>:f r39.0<1;1,0>:f {A@1}
+(f0.1)  sel (8|M0) r63.0<1>:f r36.7<0;1,0>:f r36.6<0;1,0>:f {A@1}
+(W)     send.slm (8|M0) null r47 r62:2 0x0 0x02001504 {A@1,$14} // store.slm.d32x2.a32
+(W)     sync.allrd ($7,$8,$9,$10,$11,$12,$13,$14)
 (W)     send.slm (1|M0)          r2       r93     null:0  0x0            0x0210001F           {$5} // wr:1+0, rd:1; fence.slm.none.group
 (W)     mov (1|M0)               r3.2<1>:f     0.0:f                               {Compacted,$1.dst}
 (W)     mov (2|M0)               r3.10<1>:ub   r93.11<0;1,0>:ub                 {F@1}

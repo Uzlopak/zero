@@ -7,29 +7,45 @@ Status Qwen4ZeVerify::joint_attn(ZeBatch& batch,const std::string& p,const ZeBuf
   const uint32_t d=c_.head_dim,heads=c_.heads,kv=c_.kv_heads,nseg=qwen4_attn_segments;
   const uint32_t iw=qwen4_qsa_width,iq=qwen4_qsa_heads*iw,blocks=c_.indexer_top_k/c_.pool,cells=qwen4_qsa_row(blocks);
   const auto u=ZeArg::u32;
+  const auto add=[&](const char* name,std::array<uint32_t,3> grid,std::initializer_list<ZeArg> args,bool wait) {
+    return batch.add(name,kernels_.at(name).kernel,grid,{128,1,1},args,wait);
+  };
+  // Separate caches and non-overlapping token slices let each stage share one barrier.
+  // A segment opens exactly one attention gate, so the two paths can share their output.
+  struct Cache { const ZeBuffer *keys,*values,*pooled; };
+  std::array<Cache,max_width> caches{};
+  const auto at=[&](const Segment& s,const char* name,size_t row){
+    return ZeArg(*buffers_.at(name),size_t(s.first)*row*4);
+  };
   for(auto& s:segments_) {
     ZERO_ASSIGN(keys,s.weights->cache(p+"keys"));ZERO_ASSIGN(values,s.weights->cache(p+"values"));
     ZERO_ASSIGN(raw,s.weights->cache(p+"index_keys"));ZERO_ASSIGN(pooled,s.weights->cache(p+"index_pooled"));
-    const auto at=[&](const char* name,size_t row){return ZeArg(*buffers_.at(name),size_t(s.first)*row*4);};
-    const auto add=[&](const char* name,std::array<uint32_t,3> grid,std::initializer_list<ZeArg> args,bool wait=true) {
-      return batch.add(name,kernels_.at(name).kernel,grid,{128,1,1},args,wait);
-    };
-    ZERO_CHECK(add("attn_prep",{heads+kv,s.count,1},{at("qg",2*d*heads),qn,kn,at("q",d*heads),at("k",d*kv),
-      at("v",d*kv),*keys,*values,s.step,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
-    ZERO_CHECK(add("qsa_keys",{s.count,1,1},{at("index_q",iq),at("index_k",iw),*raw,*pooled,index_qn,index_kn,
-      s.step,u(c_.rope_dims),u(blocks)}));
-    const ZeArg per_row(step_,size_t(s.first+1)*16);
-    batch.set_gate(&s.sparse);
-    ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,s.count},{at("index_q",iq),*pooled,at("scores",stride_),
-      per_row,u(blocks),u(stride_)}));
-    ZERO_CHECK(add("qsa_select",{s.count,1,1},{at("scores",stride_),at("cells",cells),per_row,u(blocks),u(stride_),u(cells)}));
-    ZERO_CHECK(add("attn_qsa",{kv,s.count,nseg},{at("q",d*heads),at("partials",size_t(heads)*nseg*(d+2)),
-      *keys,*values,at("cells",cells),u(cells),u(kv)}));
-    batch.set_gate(&s.dense);
-    ZERO_CHECK(add("attn_g8",{kv,s.count,nseg},{at("q",d*heads),at("partials",size_t(heads)*nseg*(d+2)),
-      *keys,*values,per_row,u(kv)}));
-    batch.set_gate(nullptr);
+    caches[s.first]={keys,values,pooled};
+    ZERO_CHECK(add("attn_prep",{heads+kv,s.count,1},{at(s,"qg",2*d*heads),qn,kn,at(s,"q",d*heads),at(s,"k",d*kv),
+      at(s,"v",d*kv),*keys,*values,s.step,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
+    ZERO_CHECK(add("qsa_keys",{s.count,1,1},{at(s,"index_q",iq),at(s,"index_k",iw),*raw,*pooled,index_qn,index_kn,
+      s.step,u(c_.rope_dims),u(blocks)},s.first+s.count==width));
   }
+  for(auto& s:segments_) {
+    batch.set_gate(&s.sparse);
+    ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,s.count},{at(s,"index_q",iq),*caches[s.first].pooled,
+      at(s,"scores",stride_),ZeArg(step_,size_t(s.first+1)*16),u(blocks),u(stride_)},s.first+s.count==width));
+  }
+  for(auto& s:segments_) {
+    batch.set_gate(&s.sparse);
+    ZERO_CHECK(add("qsa_select",{s.count,1,1},{at(s,"scores",stride_),at(s,"cells",cells),
+      ZeArg(step_,size_t(s.first+1)*16),u(blocks),u(stride_),u(cells)},s.first+s.count==width));
+  }
+  for(auto& s:segments_) {
+    const auto& cache=caches[s.first];
+    const auto q=at(s,"q",d*heads),partials=at(s,"partials",size_t(heads)*nseg*(d+2));
+    batch.set_gate(&s.sparse);
+    ZERO_CHECK(add("attn_qsa",{kv,s.count,nseg},{q,partials,*cache.keys,*cache.values,at(s,"cells",cells),u(cells),u(kv)},false));
+    batch.set_gate(&s.dense);
+    ZERO_CHECK(add("attn_g8",{kv,s.count,nseg},{q,partials,*cache.keys,*cache.values,
+      ZeArg(step_,size_t(s.first+1)*16),u(kv)},s.first+s.count==width));
+  }
+  batch.set_gate(nullptr);
   return {};
 }
 }

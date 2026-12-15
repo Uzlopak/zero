@@ -27,7 +27,7 @@ namespace zero {
 class Qwen4ZeGrammar;
 class Qwen4ZeVerify {
  public:
-  static constexpr uint32_t max_width=8;  // the m-token kernels' limit: four, and above four their eight-token forks
+  static constexpr uint32_t max_width=8;
   struct SegmentSpec { Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t rows; };
   struct SegmentRun { std::span<const uint32_t> tokens;uint32_t position;std::span<const SampleParams> draws;Qwen4ZeGrammar* grammar; };
   const uint32_t width;
@@ -56,6 +56,8 @@ class Qwen4ZeVerify {
   const ZeBuffer& logits() const { return *buffers_.at("vocab_logits"); }
 
  private:
+  // The eight-row expert kernels gather one top-8 route per SIMD8 lane even for short batches.
+  bool wide_experts() const { return width>4 || c_.experts_used==8; }
   Qwen4ZeVerify(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
       : width(tokens), context_(context), w_(weights), c_(config) {}
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);

@@ -20,14 +20,16 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     ZERO_CHECK(v->initialize_segments(segments));
   }
   v->taps_=taps;
-  // Above four tokens the m-token kernels are their eight-token forks (X8): the same results, more tokens per read of the weights.
+  // Keep the expert pair on the same route layout and use the matching IQ4_XS group size in record_layer.
   constexpr std::string_view widened[]{"hc_down_q8_m","hc_up_q6k_m","dense_q5k_m","dense_proj_q8_m","dense_q6k_m",
-                                       "moe_router_m","moe_iq4xs_m","moe_q4k_m"};
+                                       "moe_router_m"};
   for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m","hc_up_q6k_m","hc_mix","hc_combine","dense_q5k_m",
        "dense_proj_q8_m","dense_q6k_m","conv","gdn","gdn_out_sigmoid","conv_commit","gdn_accept","attn_prep","attn_g8",
        "attn_merge","ple_bf16_m","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum","ple_decode",
        "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
-    const bool fork=width>4 && std::ranges::contains(widened,std::string_view(name));
+    const std::string_view key(name);
+    const bool fork=(key=="moe_iq4xs_m" || key=="moe_q4k_m") ? v->wide_experts() :
+                    width>4 && std::ranges::contains(widened,key);
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(fork?"8":"")).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }
