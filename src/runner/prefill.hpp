@@ -22,8 +22,14 @@
 namespace zero {
 class Qwen4ZePrefill {
  public:
-  // Chunk sizes, widest first. A prompt takes the widest that still leaves a token over.
+  // Widest first so narrower graphs can borrow the first graph's scratch buffers.
   static constexpr std::array<uint32_t,8> widths{1024,512,256,128,64,32,16,8};
+  [[nodiscard]] static constexpr std::span<const uint32_t> widths_for(uint32_t positions) {
+    std::span<const uint32_t> fits=widths;
+    // The head reads the last residual directly, so it needs no spare KV position.
+    while (!fits.empty() && positions<fits.front()) fits=fits.subspan(1);
+    return fits;
+  }
   const uint32_t width;  // tokens per chunk, a multiple of 8
   // With the DFlash 2 drafter the prompt's last `tail` tokens run one at a time, so their taps are exact: how many
   // of a call's `count` tokens those are, when `following` more of the prompt come after the call.

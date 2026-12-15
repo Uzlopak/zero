@@ -214,8 +214,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     current->set_gate(nullptr);
   }
   for (auto& b:trunk_) ZERO_CHECK(b.prepare());
-  for (const uint32_t width:Qwen4ZePrefill::widths) {
-    if (options_.trace || positions_<=width) continue;
+  if (!options_.trace) for (const uint32_t width:Qwen4ZePrefill::widths_for(positions_)) {
     ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_.row_bytes(),positions_,width,
         chunks_.empty()?nullptr:chunks_.front().get(),options_.nvfp4_kv,taps_?&*taps_:nullptr,options_.qsa_pair));
     chunks_.push_back(std::move(chunks));

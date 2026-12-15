@@ -1,6 +1,7 @@
 // What a prompt graph refuses before it loads anything. No GPU and no model needed.
 #include "runner/prefill.hpp"
 #include "core/test_support.hpp"
+#include <algorithm>
 
 int main() {
   using namespace zero;
@@ -12,7 +13,15 @@ int main() {
   const auto accepted=[&](uint32_t layers, uint32_t positions, uint32_t width) {
     return bool(Qwen4ZePrefill::check(config,layers,positions,width,nullptr));
   };
-  for (const uint32_t width:Qwen4ZePrefill::widths) test_require(accepted(40,4096,width),"a chunk width was refused");
+  for (const uint32_t width:Qwen4ZePrefill::widths) {
+    test_require(accepted(40,4096,width),"a chunk width was refused");
+    const auto exact=Qwen4ZePrefill::widths_for(width);
+    const auto below=Qwen4ZePrefill::widths_for(width-1);
+    test_require(!exact.empty() && exact.front()==width,"a full context must fit one chunk");
+    test_require(std::ranges::equal(exact.subspan(1),below),"smaller contexts must keep all narrower chunks");
+    test_require(std::ranges::equal(exact,Qwen4ZePrefill::widths_for(width+1)),"spare position changed chunk widths");
+  }
+  test_require(Qwen4ZePrefill::widths_for(7).empty(),"a short context cannot fit any chunk");
   test_require(accepted(1,4096,8),"a one-layer graph was refused");
   for (const uint32_t width:{0u,4u,12u,1032u,0x80000000u}) test_require(!accepted(40,4096,width),"a bad chunk width");
   test_require(!accepted(0,4096,8),"a graph of no layers was accepted");
