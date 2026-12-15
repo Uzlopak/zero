@@ -136,6 +136,12 @@ add_test(NAME serve_concurrency_contract COMMAND serve_concurrency_contract_test
 add_executable(serve_session_contract_test src/serve/session_contract_test.cpp)
 target_link_libraries(serve_session_contract_test PRIVATE zero_serve)
 add_test(NAME serve_session_contract COMMAND serve_session_contract_test)
+add_executable(serve_chat_request_compat_test src/serve/chat_request_compat_test.cpp src/text/inkling_chat_test_fixture.cpp)
+target_link_libraries(serve_chat_request_compat_test PRIVATE structured_test_fixtures simdjson)
+add_test(NAME serve_chat_request_compat COMMAND serve_chat_request_compat_test)
+add_executable(serve_chat_cache_compat_test src/serve/chat_cache_compat_test.cpp)
+target_link_libraries(serve_chat_cache_compat_test PRIVATE structured_test_fixtures simdjson)
+add_test(NAME serve_chat_cache_compat COMMAND serve_chat_cache_compat_test)
 add_executable(structured_check src/serve/structured_check.cpp)
 target_link_libraries(structured_check PRIVATE structured_test_fixtures simdjson)
 add_test(NAME structured_check_fixture COMMAND bash ${CMAKE_SOURCE_DIR}/tests/structured/check_fixture.sh

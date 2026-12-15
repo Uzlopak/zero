@@ -57,7 +57,7 @@ Result<ChatRequest> encode_chat(const std::string& json) {
     if (!message["content"].get(content)) text = content;
     else if (!message["content"].get(parts))
       for (auto part : parts)
-        if (!part["text"].get(content)) text += content;
+        if (!part.get(content) || !part["text"].get(content)) text += content;
     const auto encoded = bytes(text);
     request.tokens.insert(request.tokens.end(), encoded.begin(), encoded.end());
     request.tokens.push_back(int32_t(end_token));

@@ -12,6 +12,10 @@ retained in `LICENSE.llama.cpp`. No upstream test code or Python runtime is need
 | `tools/server/tests/unit/test_tool_call.py` | Required/none tool selection, continuation, streamed results and typed arguments; named selection is an additional Zero case. |
 | `scripts/server-test-structured.py` | Book, sentiment, recipe, shopping and research scenarios, plus semantic checks after canned tool results. |
 
+Further chat, request-validation and cache/usage adaptations are mapped by named
+upstream scenario in [the server coverage inventory](llama-server-coverage.md),
+including unsupported features and cases still requiring real-model checks.
+
 `schema-cases.json` records schema validity separately from generation acceptance.
 JSON Schema does not make object order significant or impose llama.cpp's former
 integer digit limit. The adapted instances use Zero's canonical key order,
@@ -73,3 +77,10 @@ Historical calls now use the same JSON format as newly generated calls, while
 call/result IDs remain validated. Focused artifacts are under
 `build/structured/shopping-history-20261215/`. Use `--cases FILE` on
 `check_structured.sh` to run a nonempty named subset with the same matrix.
+
+The subsequent full matrix at the constrained-history checkpoint `8667d8b`
+passes 64/64 scenarios and all 32 plain/MTP transcript comparisons. Artifacts are
+under `build/structured/history-regression-20261215/`; the matching OpenCode run
+passes all three independent task checks under
+`build/agentic/opencode-history-20261215/`. These are archived model runs, not
+additional model runs performed by the fast CPU compatibility tests.

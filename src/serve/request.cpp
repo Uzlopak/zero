@@ -128,10 +128,27 @@ std::optional<Element> field(Element object, std::string_view key) {
   return out + "]";
 }
 
+[[nodiscard]] Status message_content(Element value, std::string_view role) {
+  const auto content = field(value, "content");
+  if (!content) return role == "assistant" ? Status{} : failure("message content is missing");
+  if (content->is_string()) return {};
+  Array parts;
+  if (content->get(parts)) return failure("message content must be text or text parts");
+  for (auto part : parts) {
+    if (part.is_string()) continue;
+    std::string_view type, text;
+    const auto error = part["type"].get(type);
+    if ((error != simdjson::NO_SUCH_FIELD && (error || (type != "text" && type != "input_text"))) ||
+        part["text"].get(text)) return failure("chat requests support text content parts");
+  }
+  return {};
+}
+
 [[nodiscard]] Result<std::string> message(Element value, const RequestDefaults& defaults, std::string_view suffix = {}) {
   Object fields;
   std::string_view role;
   if (value.get(fields) || value["role"].get(role)) return failure("each message needs a role");
+  ZERO_CHECK(message_content(value, role));
   std::string out = "{\"role\":" + json_quote(role == "developer" ? "system" : role);
   bool content=false;
   for (auto [key, item] : fields) {
