@@ -101,7 +101,7 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 # OpenAI-compatible server. The core and HTTP layer are testable without a device.
 include(cmake/Civetweb.cmake)
 add_library(zero_serve STATIC src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
-  src/serve/tool_schema.cpp src/serve/request.cpp src/serve/reply.cpp src/serve/reply_call.cpp
+  src/serve/tool_schema.cpp src/serve/request.cpp src/serve/constrained_history.cpp src/serve/reply.cpp src/serve/reply_call.cpp
   src/serve/reply_channels.cpp src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/metrics.cpp src/serve/device.cpp src/serve/api.cpp src/serve/fake.cpp src/serve/http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
 add_executable(serve_test src/serve/serve_test.cpp src/text/inkling_chat_test_fixture.cpp)
@@ -133,6 +133,9 @@ add_test(NAME serve_constraints COMMAND serve_constraints_test)
 add_executable(serve_constrained_reply_test src/serve/constrained_reply_test.cpp)
 target_link_libraries(serve_constrained_reply_test PRIVATE zero_serve)
 add_test(NAME serve_constrained_reply COMMAND serve_constrained_reply_test)
+add_executable(serve_constrained_history_test src/serve/constrained_history_test.cpp src/text/inkling_chat_test_fixture.cpp)
+target_link_libraries(serve_constrained_history_test PRIVATE zero_serve)
+add_test(NAME serve_constrained_history COMMAND serve_constrained_history_test)
 add_executable(serve_tool_validation_test src/serve/tool_validation_test.cpp)
 target_link_libraries(serve_tool_validation_test PRIVATE zero_serve)
 add_test(NAME serve_tool_validation COMMAND serve_tool_validation_test)

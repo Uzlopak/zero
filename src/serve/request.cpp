@@ -1,4 +1,5 @@
 #include "serve/request.hpp"
+#include "serve/constrained_history.hpp"
 #include "serve/json.hpp"
 #include "serve/tool_schema.hpp"
 #include "serve/constraints.hpp"
@@ -232,6 +233,9 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
   json += ",\"add_generation_prompt\":true,\"enable_thinking\":";
   json += enabled ? "true" : "false";
   request.template_json = json + ",\"reasoning_effort\":" + (defaults.named_effort ? json_quote(effort) : effort) + "}";
+  if(request.constraint_reply==ApiRequest::ConstraintReply::tool) {
+    ZERO_ASSIGN(history,constrained_tool_history(request.template_json));request.template_json=std::move(history);
+  }
   return request;
 }
 

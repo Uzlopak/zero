@@ -10,7 +10,8 @@ namespace zero {
 namespace {
 using Element = simdjson::dom::element;
 using Type = simdjson::dom::element_type;
-[[nodiscard]] Status flatten(Element value, std::vector<JinjaNode>& nodes, unsigned depth, bool text = true) {
+[[nodiscard]] Status flatten(Element value, std::vector<JinjaNode>& nodes, unsigned depth, bool text = true,
+                             bool json_tools = false) {
   if (depth > 128) return failure("chat request exceeds 128 nesting levels");
   const auto type = value.type();
   JinjaNode node{static_cast<uint8_t>(type)};
@@ -19,7 +20,7 @@ using Type = simdjson::dom::element_type;
       const auto items = value.get_array().value_unsafe();
       node.number = items.size();
       nodes.push_back(node);
-      for (auto item : items) ZERO_CHECK(flatten(item, nodes, depth + 1));
+      for (auto item : items) ZERO_CHECK(flatten(item, nodes, depth + 1, true, json_tools));
       return {};
     }
     case Type::OBJECT: {
@@ -27,15 +28,20 @@ using Type = simdjson::dom::element_type;
       node.number = fields.size();
       const auto root_index = nodes.size();
       nodes.push_back(node);
+      std::string_view role;
+      const bool hide_calls=json_tools&&depth==2&&!value["role"].get(role)&&role=="assistant";
       std::set<std::string_view> keys;
       for (auto [key, item] : fields) {
         if (!keys.emplace(key).second) return failure("duplicate JSON field in chat request");
-        if (depth == 0 && key == "return_assistant_tokens_mask") {
+        // Call/result IDs are validated before flattening. Only the rendered
+        // assistant metadata is hidden; its JSON envelope lives in content.
+        if ((depth == 0 && (key == "return_assistant_tokens_mask" || key == "__zero_constrained_tools")) ||
+            (hide_calls && key == "tool_calls")) {
           --nodes[root_index].number;
           continue;
         }
         nodes.push_back({'"', 0, key.data(), key.size()});
-        ZERO_CHECK(flatten(item, nodes, depth + 1, key != "role"));
+        ZERO_CHECK(flatten(item, nodes, depth + 1, key != "role", json_tools));
       }
       return {};
     }
@@ -142,8 +148,12 @@ Result<ChatRequest> JinjaTemplate::encode_request(const Tokenizer& tokenizer, st
     return failure(std::string("invalid chat request JSON: ") + simdjson::error_message(err));
   ChatRequest request;
   ZERO_CHECK(validate(root, request));
+  bool json_tools=false;
+  Element hint;
+  if(!root["__zero_constrained_tools"].get(hint) && hint.get(json_tools))
+    return failure("constrained tool rendering marker must be a boolean");
   std::vector<JinjaNode> nodes;
-  ZERO_CHECK(flatten(root, nodes, 0));
+  ZERO_CHECK(flatten(root, nodes, 0, true, json_tools));
   for (auto key : {"add_generation_prompt", "return_assistant_tokens_mask"}) {
     bool enabled{};
     const auto err = root[key].get(enabled);

@@ -3,16 +3,20 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 model= ple= out= context=262144 port=18886 zero="$root/build/zero"
+cases="$root/tests/structured/scenarios.json"
 temperatures='0 0.7'
-usage(){ echo 'usage: check_structured.sh --model FILE --ple FILE [--out DIR] [--zero EXE] [--context N] [--port N]'; }
+usage(){ echo 'usage: check_structured.sh --model FILE --ple FILE [--out DIR] [--zero EXE] [--context N] [--port N] [--cases FILE]'; }
 while (($#)); do
   [[ $1 != --help ]] || { usage; exit 0; }
   (($#>=2)) || { usage >&2; exit 2; }
   case $1 in --model)model=$2;;--ple)ple=$2;;--out)out=$2;;--zero)zero=$2;;--context)context=$2;;--port)port=$2;;
+    --cases)cases=$2;;
     *)usage >&2;exit 2;;esac
   shift 2
 done
-[[ -f $model && -f $ple && -x $zero && -x $root/build/structured_check ]] || { usage >&2; exit 2; }
+[[ -f $model && -f $ple && -f $cases && -x $zero && -x $root/build/structured_check ]] || { usage >&2; exit 2; }
+jq -e '(.cases|length)>0 and all(.cases[];.name|test("^[a-zA-Z0-9_-]+$")) and
+  ([.cases[].name]|unique|length)==(.cases|length)' "$cases" >/dev/null
 for x in "$context" "$port"; do [[ $x =~ ^[0-9]+$ && ${#x} -lt 9 ]] && ((10#$x>0)) || exit 2; done
 ((10#$port<65536)) || exit 2
 for x in curl jq cmp; do command -v "$x" >/dev/null; done
@@ -20,7 +24,7 @@ model=$(realpath "$model");ple=$(realpath "$ple");zero=$(realpath "$zero")
 out=${out:-"$root/build/structured/$(date -u +%Y%m%dT%H%M%SZ)"}
 mkdir -p "$out";out=$(realpath "$out")
 [[ ! -e $out/results.jsonl ]] || { echo 'output already contains a run' >&2; exit 2; }
-cp "$root/tests/structured/scenarios.json" "$out/scenarios.json"
+cp "$cases" "$out/scenarios.json"
 cases="$out/scenarios.json";count=$(jq '.cases|length' "$cases")
 base="http://127.0.0.1:$port"
 if curl --max-time 1 -fsS "$base/health" >/dev/null 2>&1; then echo 'test port already occupied' >&2;exit 2;fi

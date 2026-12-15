@@ -58,6 +58,12 @@ constraints. No CPU vocabulary scan or grammar-state update runs per token.
 Reasoning may precede the JSON value when thinking is enabled; constraints
 require the closing `</think>` before the structured answer.
 
+Constrained tool requests present historical calls in that same JSON envelope.
+Their original call IDs and argument metadata are validated before the native
+template's XML tool rendering is suppressed. Ordinary tool requests retain their
+native template. This prevents a JSON output protocol from alternating with XML
+in the conversation history.
+
 The supported Draft 2020-12 profile includes:
 
 - Typed scalar values and nullable type unions, finite `enum` and `const`.
@@ -136,6 +142,13 @@ outcomes and correction record are retained. Run
 `bash scripts/recheck_structured.sh OUT tests/structured/scenarios.json build/structured_check`
 to reproduce the evaluation. The live suite exits unsuccessfully while the
 shopping task-completion gap remains; routine correctness gates still pass.
+
+The follow-up history correction passes all eight focused shopping variants
+with the original prompt, data and lookup requirements. Each run retrieves both
+products; all four plain/MTP transcript pairs are identical. Its artifacts are
+under `build/structured/shopping-history-20261215/`. The general action instruction
+alone still failed all eight variants; consistent historical call rendering was
+needed. The full model/OpenCode regression is separate from this focused result.
 
 The opt-in native benchmark uses the actual vocabulary, shared production
 selection recording and an independent byte-transition oracle. It alternates

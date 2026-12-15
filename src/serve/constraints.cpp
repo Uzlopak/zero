@@ -89,8 +89,13 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
     request.format_instruction="Return one JSON object for this turn. For a tool call use {\"name\":FUNCTION_NAME,\"parameters\":ARGUMENT_OBJECT}.";
     if (choice=="required") request.format_instruction+=" Call "+(named.empty()?std::string("one of the offered functions"):std::string(named))+".";
     else request.format_instruction+=" For a final answer use {\"content\":ANSWER}. Use this only after completing the user's requested work. "
-        "When file inspection, editing or command execution is needed, issue the corresponding function call now. "
-        "A statement that you will read, edit or run something must be a function call, not a final answer.";
+        "Complete every requested lookup or action before answering. When a request covers multiple items, "
+        "call the relevant function for each item whose required information is still missing. "
+        "A result for one item does not supply details for another item. Missing information requires a lookup; "
+        "do not treat it as evidence that the information does not exist. "
+        "Use the returned results and do not invent facts for items you have not checked. "
+        "When a lookup, file inspection, edit or command execution is pending, issue its function call now. "
+        "A statement that you will perform an action must be a function call, not a final answer.";
     if (formatted) request.format_instruction+=" The answer must match this JSON response schema: "+answer_schema;
     request.format_instruction="Available functions: "+request.tools_json+"\n\n"+request.format_instruction;
   } else {

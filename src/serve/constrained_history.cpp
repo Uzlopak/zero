@@ -1,0 +1,70 @@
+#include "serve/constrained_history.hpp"
+#include "serve/json_document.hpp"
+#include "serve/json.hpp"
+#include <simdjson.h>
+
+namespace zero::serve {
+namespace {
+using Element=simdjson::dom::element;
+std::string pointer_key(std::string_view key) {
+  std::string out;for(char c:key)out+=c=='~'?"~0":c=='/'?"~1":std::string(1,c);return out;
+}
+[[nodiscard]] Result<std::string> content(Element message) {
+  Element value;if(message["content"].get(value)||value.is_null())return std::string{};
+  std::string_view text;if(!value.get(text))return std::string(text);
+  simdjson::dom::array parts;if(value.get(parts))return failure("assistant content must be text or text parts");
+  std::string out;for(const auto part:parts) {
+    if(!part.get(text)){out+=text;continue;}
+    if(part["text"].get(text))return failure("assistant content parts must contain text");out+=text;
+  }
+  return out;
+}
+}
+Result<std::string> constrained_tool_history(std::string_view json) {
+  ZERO_ASSIGN(document,JsonDocument::parse(json));
+  simdjson::dom::parser parser;Element root;simdjson::dom::array messages;
+  if(parser.parse(json).get(root)||root["messages"].get(messages))return failure("invalid constrained tool history");
+  Element flag;
+  if(!root["__zero_constrained_tools"].get(flag)) {
+    bool normalized=false;
+    if(flag.get(normalized)||!normalized)return failure("invalid constrained history marker");return std::string(json);
+  }
+  const auto raw=[&](const std::string& path)->Result<std::string>{
+    ZERO_ASSIGN(value,document.member(path));if(!value)return failure("missing constrained history field: "+path);return std::move(*value);
+  };
+  std::string out=R"({"messages":[)";size_t index=0;
+  for(const auto message:messages) {
+    const std::string base="/messages/"+std::to_string(index);
+    if(index++)out+=',';
+    std::string_view role;simdjson::dom::array calls;
+    const bool convert=!message["role"].get(role)&&role=="assistant"&&!message["tool_calls"].get(calls)&&calls.size();
+    std::string history;
+    if(convert) {
+      ZERO_ASSIGN(text,content(message));
+      if(!text.empty())history="{\"content\":"+json_quote(text)+"}\n";
+      size_t call_index=0;
+      for(const auto call:calls) {
+        std::string_view name;if(call["function"]["name"].get(name))return failure("historical tool call needs a function name");
+        ZERO_ASSIGN(arguments,raw(base+"/tool_calls/"+std::to_string(call_index++)+"/function/arguments"));
+        if(call_index>1)history+='\n';
+        history+="{\"name\":"+json_quote(name)+",\"parameters\":"+arguments+"}";
+      }
+    }
+    simdjson::dom::object fields;if(message.get(fields))return failure("history messages must be objects");
+    out+='{';bool first=true,has_content=false;
+    for(auto [key,value]:fields) {
+      (void)value;if(!first)out+=',';first=false;out+=json_quote(key)+":";
+      has_content|=key=="content";
+      if(convert&&key=="content")out+=json_quote(history);
+      else {ZERO_ASSIGN(text,raw(base+"/"+pointer_key(key)));out+=text;}
+    }
+    if(convert&&!has_content){if(!first)out+=',';out+="\"content\":"+json_quote(history);}
+    out+='}';
+  }
+  out+=']';simdjson::dom::object fields;if(root.get(fields))return failure("history request must be an object");
+  for(auto [key,value]:fields)if(key!="messages") {
+    (void)value;ZERO_ASSIGN(text,raw("/"+pointer_key(key)));out+=","+json_quote(key)+":"+text;
+  }
+  return out+",\"__zero_constrained_tools\":true}";
+}
+}

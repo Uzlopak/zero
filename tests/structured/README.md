@@ -66,3 +66,10 @@ is retained as a quality signal rather than weakening the lookup requirement.
 The initial over-strict greeting oracle was corrected and the same archived
 responses re-evaluated. Artifacts and the correction note are under
 `build/structured/llama-adapted-20261215/`.
+
+The constrained-history follow-up passes 8/8 shopping variants and 4/4 plain/MTP
+transcript comparisons, without changing the scenario or lookup requirement.
+Historical calls now use the same JSON format as newly generated calls, while
+call/result IDs remain validated. Focused artifacts are under
+`build/structured/shopping-history-20261215/`. Use `--cases FILE` on
+`check_structured.sh` to run a nonempty named subset with the same matrix.
