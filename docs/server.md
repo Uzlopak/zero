@@ -9,11 +9,20 @@ build/zero serve -m MODEL.gguf                 # Qwen4 (needs --ple FILE), on ht
 Options: `--host`, `--port`, `-c`, `--alias`, `--api-key`, `--temp`, `--top-p`,
 `-n`, `--think`, and the Qwen4 flags of `zero --help`.
 
+For OpenCode, see [the project setup and coding-task checks](agentic.md).
+
 ## Qwen4
 
 ```sh
-build/zero serve -m Qwen4-...-00001-of-00002.gguf --ple Qwen4-...-engram-Q8_0.gguf_file --ignore-unsupported
+build/zero serve -m Qwen4-...-00001-of-00002.gguf \
+  --ple Qwen4-...-engram-Q8_0.gguf_file \
+  -c 262144 -ctk nvfp4 -ctv nvfp4 --draft
 ```
+
+Recommended for Qwen4/OpenCode: 262144 tokens of context, NVFP4 attention KV
+(both keys and values) and MTP. Match the client's context limit to the server;
+the [OpenCode example](examples/opencode.json) uses 262144. These explicit flags
+select the recommended setup; the command-line defaults are unchanged.
 
 Level Zero only. `--ple` (the engram table) is required. Speculation and the KV cache take the `zero`
 command-line flags: `--draft` (MTP block), `--model-draft DIR` (DFlash 2), `--spec-type`, `--spec-ngram-size-n`,

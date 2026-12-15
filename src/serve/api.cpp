@@ -222,8 +222,8 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     return;
   }
 
-  const std::string_view finish = !whole.calls.empty() ? "tool_calls"
-      : generation->finish == Finish::length && !stops.stopped() ? "length" : "stop";
+  const std::string_view finish = generation->finish == Finish::length && !stops.stopped() ? "length"
+      : !whole.calls.empty() ? "tool_calls" : "stop";
   if (request->stream) {
     chunk({}, finish);
     if (request->include_usage && alive)

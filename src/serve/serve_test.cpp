@@ -716,6 +716,30 @@ void interrupted_sessions() {
   test_require(!done.interrupted && done.cached_tokens == 8 && model.fed == 10, "fed chunks are reused");
 }
 
+void truncated_tool_replies() {
+  const std::string complete = "<tool_call>\n<function=f>\n</function>\n</tool_call>";
+  const std::string partial = "<tool_call>\n<function=g>\n<parameter=command>\necho unfinished";
+  for (const bool stream : {false, true}) {
+    for (const bool first_complete : {false, true}) {
+      ServeApi server(fake_engine(), {});
+      const std::string prefix = first_complete ? complete : "";
+      const auto limit = prefix.size() + partial.size();
+      const std::string reply = prefix + partial + "\n</parameter>\n</function>\n</tool_call>";
+      Recorder out;
+      server.handle(post("/v1/chat/completions", "{\"messages\":[{\"role\":\"user\",\"content\":" +
+          json_quote(reply) + "}],\"max_tokens\":" + std::to_string(limit) +
+          ",\"stream\":" + (stream ? "true" : "false") + "}"), out);
+      std::string response = out.body;
+      for (const auto& event : out.events) response += event;
+      test_require(out.status == 200 && has(response, R"("finish_reason":"length")"),
+          "a completed call must not hide a later truncated call");
+      test_require(has(response, R"("name":"f")") == first_complete && !has(response, R"("name":"g")") &&
+          !has(response, "unfinished"), "only complete calls are delivered at the token limit");
+      if (stream) test_require(out.ended && out.events.back() == "[DONE]", "a truncated stream still ends");
+    }
+  }
+}
+
 void api() {
   test_require(!fake_engine().encode_chat(R"({"messages":[]})"), "the fake engine refuses a chat of no messages");
   ServeApi server(fake_engine(256), {});
@@ -858,6 +882,7 @@ int main() {
   cached_sessions();
   interrupted_sessions();
   api();
+  truncated_tool_replies();
   template_string_methods();
   std::cout << "serve tests passed\n";
 }

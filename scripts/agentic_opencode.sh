@@ -80,7 +80,11 @@ for ((round=1; round<=repetitions; ++round)); do
     jq --arg url "$base/v1" --argjson context "$context" \
       '.providers.zero.settings.baseURL=$url | .providers.zero.models.qwen4.limit.context=$context |
        .policies=[{"action":"provider.use","resource":"*","effect":"deny"},
-                  {"action":"provider.use","resource":"zero","effect":"allow"}]' \
+                  {"action":"provider.use","resource":"zero","effect":"allow"},
+                  {"action":"tool.use","resource":"subagent:*","effect":"deny"},
+                  {"action":"websearch.use","resource":"*","effect":"deny"},
+                  {"action":"tool.use","resource":"webfetch:*","effect":"deny"},
+                  {"action":"mcp.use","resource":"*","effect":"deny"}]' \
       "$root/docs/examples/opencode.json" > "$project/opencode.json"
     curl -fsS "$base/metrics" > "$artifact/before.prom"
     session= complete=true
