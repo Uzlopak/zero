@@ -41,24 +41,23 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
 
 Status Qwen4Ze::exact_prefix(std::span<const uint32_t> tokens) {
   const uint32_t start=uint32_t(tokens_.size()),width=uint32_t(tokens.size());
-  if (!prefix_ || prefix_->width!=width) {
-    ZERO_ASSIGN(graph,Qwen4ZeVerify::create(*context_,kernel_directory_,*weights_,c_,engram_.row_bytes(),positions_,
-        width,options_.nvfp4_kv,nullptr,{},Qwen4ZeVerify::Mode::prefix));
-    prefix_=std::move(graph);
-  }
+  ZERO_ASSIGN(prefix,prefixes_.get(width,[&] {
+    return Qwen4ZeVerify::create(*context_,kernel_directory_,*weights_,c_,engram_.row_bytes(),positions_,
+        width,options_.nvfp4_kv,nullptr,{},Qwen4ZeVerify::Mode::prefix);
+  }));
   tokens_.insert(tokens_.end(),tokens.begin(),tokens.end());
   const auto read_rows=[&]() -> Status {
     std::vector<uint32_t> rows;
     for (uint32_t t=0;t<width;++t) {
       rows.clear();
       ZERO_CHECK(qwen4_ple_rows(c_.ple,std::span(tokens_).first(start+t+1),start+t,rows));
-      ZERO_CHECK(engram_.read(rows,prefix_->rows(t)));
+      ZERO_CHECK(engram_.read(rows,prefix->rows(t)));
     }
     return {};
   };
   auto* profile=profiling_?&profile_:nullptr;
-  ZERO_CHECK(prefix_->run(tokens,start,read_rows,{},profile));
-  return prefix_->commit(width,profile);
+  ZERO_CHECK(prefix->run(tokens,start,read_rows,{},profile));
+  return prefix->commit(width,profile);
 }
 
 Status Qwen4Ze::prefill(std::span<const uint32_t> tokens, size_t following) {
@@ -105,14 +104,13 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
       if (const Status status=step(tokens[i],false);!status) return failed(status);
     const Qwen4ZePrefill* last=nullptr;
     if (plan.combined) {
-      if (!combined_ || combined_->width!=plan.combined) {
-        auto made=Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_.row_bytes(),positions_,
+      auto graph=combined_.get(plan.combined,[&] {
+        return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_.row_bytes(),positions_,
             plan.combined,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair);
-        if (!made) return failed(std::unexpected(made.error()));
-        combined_=std::move(*made);
-      }
-      if (const Status status=chunk(*combined_,tokens.subspan(i));!status) return failed(status);
-      last=combined_.get();
+      });
+      if (!graph) return failed(std::unexpected(graph.error()));
+      last=*graph;
+      if (const Status status=chunk(**graph,tokens.subspan(i));!status) return failed(status);
     } else for (const auto& graph:chunks_)
       for (;tokens.size()-i>=graph->width;i+=graph->width) {
         if (const Status status=chunk(*graph,tokens.subspan(i,graph->width));!status) return failed(status);

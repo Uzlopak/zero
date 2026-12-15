@@ -16,6 +16,7 @@
 #include "layers/ple.hpp"
 #include "model/engram_reader.hpp"
 #include "runner/prefill.hpp"
+#include "runner/prompt_graphs.hpp"
 #include "layers/screen.hpp"
 #include "speculation/taps.hpp"
 #include "speculation/verify.hpp"
@@ -247,10 +248,10 @@ class Qwen4Ze {
   std::optional<ZeBuffer> ngram_history_, ngram_out_, ngram_params_;
   std::optional<Qwen4ZeScreen> screen_;                // with options.draft and options.screen
   std::vector<std::unique_ptr<Qwen4ZePrefill>> chunks_;  // widest first; empty when no prompt can fill one
-  // Keep the most recent shape of each kind. An arbitrary sequence of prompt lengths
-  // must not accumulate command lists or private verification scratch.
-  std::unique_ptr<Qwen4ZeVerify> prefix_;
-  std::unique_ptr<Qwen4ZePrefill> combined_;
+  // Exact remainders and combined batches vary independently. Fixed power-of-two
+  // graphs stay in chunks_ and never displace these dynamically recorded widths.
+  PromptGraphs<Qwen4ZeVerify,3> prefixes_;
+  PromptGraphs<Qwen4ZePrefill,3> combined_;
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
   std::optional<ZeBatch> sample_nucleus_,sample_categorical_;
