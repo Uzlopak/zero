@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -22,7 +23,8 @@ struct Qwen4ZeQ8 { const ZeBuffer *words=nullptr, *scales=nullptr; };
 class Qwen4ZeWeights {
  public:
   // `staging` is the size of each of the two upload slots.
-  Qwen4ZeWeights(ZeContext&, const GgufFile&, size_t staging = size_t(64) << 20);
+  [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> create(ZeContext&, const GgufFile&,
+                                                                      size_t staging = size_t(64) << 20);
   Qwen4ZeWeights(const Qwen4ZeWeights&) = delete;  // the graphs hold pointers into it (no moves either)
   Qwen4ZeWeights& operator=(const Qwen4ZeWeights&) = delete;
   // Uploads return with their last copy still running: the buffers hold their bytes once this has returned, so
@@ -54,6 +56,7 @@ class Qwen4ZeWeights {
   [[nodiscard]] Status read_ahead(const std::string& prefix);
 
  private:
+  Qwen4ZeWeights(ZeContext&, const GgufFile&, size_t staging, ZeArena&& arena, ZeArena&& weights);
   // Writes bytes [at, at+out.size()) of a tensor's device layout into `out`; both are multiples of the
   // upload's unit. Called from several threads, on ranges apart.
   using Fill = std::function<Status(size_t at, std::span<uint8_t> out)>;

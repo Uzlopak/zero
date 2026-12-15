@@ -162,11 +162,11 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
   *ids_.data<uint32_t>()=token;
   const uint32_t values[4]{position,1,std::bit_cast<uint32_t>(c_.epsilon),std::bit_cast<uint32_t>(c_.rope_base)};
   std::memcpy(step_.mapped(),values,sizeof values);
-  qwen4_qsa_open(*dense_gate_,*sparse_gate_,position,qsa_blocks());
+  ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,position,qsa_blocks()));
   std::vector<uint32_t> rows;
   ZERO_CHECK(qwen4_ple_rows(c_.ple,tokens_,position,rows));
   if(decode_head_gate_) {
-    if(last)decode_head_gate_->open();else decode_head_gate_->close();
+    if(last)ZERO_CHECK(decode_head_gate_->open());else ZERO_CHECK(decode_head_gate_->close());
   }
   if (options_.trace) {
     ZERO_CHECK(engram_.read(rows,{rows_.data<uint8_t>(),rows_.size()}));

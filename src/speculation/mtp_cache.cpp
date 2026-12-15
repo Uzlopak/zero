@@ -58,7 +58,7 @@ Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer
   // Attribute the norm vectors per token, as in the scalar join's profile accounting.
   if(tile_==16 || batched_join_)
     ZERO_CHECK(add(tile_==8?"mtp_join_m":"mtp_join_m_packed",{streams,m,1},{b("embedding"),residuals,
-        ZeArg(*enorm).reads(enorm->size()*m),ZeArg(*hnorm).reads(hnorm->size()*m),b("joined"),u(h),f(c_.epsilon)}));
+        ZeArg(*enorm).traffic(enorm->size()*m),ZeArg(*hnorm).traffic(hnorm->size()*m),b("joined"),u(h),f(c_.epsilon)}));
   else for(uint32_t t=0;t<m;++t)
     ZERO_CHECK(add("mtp_join",{streams*4,1,1},{ZeArg(b("embedding"),size_t(t)*h*4),
         ZeArg(residuals,size_t(t)*wide*4),*enorm,*hnorm,ZeArg(b("joined"),size_t(t)*2*wide*4),u(h),f(c_.epsilon)}));

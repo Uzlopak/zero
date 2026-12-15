@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
     const auto x=noise(s.hidden,1.f);
     std::memcpy(x_b.mapped(),x.data(),x.size()*sizeof(float));
     *step.data<uint32_t>()=p;
-    qwen4_qsa_open(dense_gate,sparse_gate,p,budget);
+    test_ok(qwen4_qsa_open(dense_gate,sparse_gate,p,budget));
     test_ok(batch.run());
     const auto queries=mul(wq,x,2*d*s.heads);
     auto new_keys=mul(wk,x,d*s.kv_heads);

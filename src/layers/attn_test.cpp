@@ -106,7 +106,7 @@ int main(int argc, char** argv) {
       {qg,k,v,q,partials,out},{index_q,index_k,index_norm,index_norm,raw,pooled,iq,ik,scores,cells,blocks,positions/4,
        q5k?nullptr:&dense_gate,q5k?nullptr:&sparse_gate},step));
   test_ok(batch.prepare());
-  qwen4_qsa_open(dense_gate,sparse_gate,0,blocks);
+  test_ok(qwen4_qsa_open(dense_gate,sparse_gate,0,blocks));
 
   std::vector<float> key_cache, value_cache;
   const auto token=[&](uint32_t position, bool check) {

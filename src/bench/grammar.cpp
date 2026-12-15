@@ -59,7 +59,7 @@ int main(int argc,char** argv) {
       test_ok(context->fill_zero(a.picks.mapped(),a.picks.size()));
       const std::vector<uint32_t> ids(rows,proposal);
       test_ok(context->copy(a.ids.mapped(),ids.data(),a.ids.size()));
-      a.gate.close();
+      test_ok(a.gate.close());
       test_ok(a.grammar->configure(&program));
       test_ok(a.grammar->record(a.batch,{a.logits,a.partials,a.picks,a.masses,a.params,a.sampled,a.ids},rows,a.gate));
       test_ok(a.batch.prepare());

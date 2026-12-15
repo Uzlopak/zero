@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
     auto batch = test_value(ZeBatch::create(*context,24));
     test_ok(grammar->record(batch,{logits,partials,picks,masses,params,sampled,ids},rows,gate));
     test_ok(batch.prepare());
-    if (sampling) gate.open(); else gate.close();
+    if (sampling) test_ok(gate.open()); else test_ok(gate.close());
     uint32_t state = program.words[1];
     const std::vector<uint32_t> scalar_path{6,3,7,9,9};
     for (uint32_t step = 0; step < (rows == 1 ? scalar_path.size() : 1); ++step) {

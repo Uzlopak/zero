@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -29,12 +30,20 @@ class ZeArg {
   ZeArg(const ZeBuffer& buffer, size_t byte_offset) : buffer_(&buffer), offset_(byte_offset) {}
   [[nodiscard]] static ZeArg u32(uint32_t value) { return ZeArg(value); }
   [[nodiscard]] static ZeArg f32(float value) { return ZeArg(std::bit_cast<uint32_t>(value)); }
-  // For a dispatch that reads only `bytes` of the weight buffer, e.g. the routed experts.
-  [[nodiscard]] ZeArg reads(uint64_t bytes) const { ZeArg part=*this; part.read_=bytes; return part; }
+  // A contiguous extent from the argument's offset, e.g. the routed experts; checked by add().
+  [[nodiscard]] ZeArg reads(uint64_t bytes) const { ZeArg part=*this; part.read_=bytes; part.extent_=true; return part; }
+  // Total traffic including repeated reads of the same buffer; may exceed its allocation.
+  [[nodiscard]] ZeArg traffic(uint64_t bytes) const { ZeArg part=*this; part.read_=bytes; part.extent_=false; return part; }
+  [[nodiscard]] Status validate() const {
+    if (!buffer_) return read_ ? Status{failure("a scalar argument has no buffer to read")} : Status{};
+    if (offset_>=buffer_->size()) return failure("a buffer argument is empty or starts past its end");
+    if (extent_ && *read_>buffer_->size()-offset_) return failure("a read extent exceeds its buffer");
+    return {};
+  }
   // What the dispatch reads of the weights: 0 unless the buffer is tagged as weights.
   uint64_t weight_bytes() const {
-    if (!buffer_ || !buffer_->weights()) return 0;
-    return read_!=kAll ? read_ : buffer_->size()-offset_;
+    if (!buffer_ || !buffer_->weights() || offset_>=buffer_->size()) return 0;
+    return read_.value_or(buffer_->size()-offset_);
   }
   const ZeBuffer* buffer() const { return buffer_; }
   uint32_t word() const { return word_; }
@@ -44,8 +53,8 @@ class ZeArg {
   const ZeBuffer* buffer_{};
   size_t offset_{};
   uint32_t word_{};
-  static constexpr uint64_t kAll=~uint64_t(0);
-  uint64_t read_=kAll;
+  std::optional<uint64_t> read_;
+  bool extent_=false;
 };
 
 // Indirect launch arguments over a run of dispatches, so the host (or a kernel) can skip
@@ -63,8 +72,8 @@ struct ZeGate {
   ZeBuffer args, grids;
   uint32_t used = 0, slots = kSlots;
   bool on_gpu = false;
-  void open() const;   // between submissions: the gated dispatches run
-  void close() const;  // ... or are skipped
+  [[nodiscard]] Status open() const;   // between submissions: the gated dispatches run; GPU gates are rejected
+  [[nodiscard]] Status close() const;  // ... or are skipped
 };
 static_assert(sizeof(ze_group_count_t)<=ZeGate::kStrideBytes);
 
@@ -83,6 +92,7 @@ class ZeBatch {
   [[nodiscard]] Status add(std::string name, const ZeKernel&, std::array<uint32_t,3> grid,
                            std::array<uint32_t,3> group, std::initializer_list<ZeArg>, bool wait = true);
   // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
+  // Record a GPU producer outside the gate, then set_gate() after every write to rearm its flush.
   void set_gate(ZeGate* gate) { gate_ = gate; flush_gate_ = gate && gate->on_gpu; }
   // The part of the model the following dispatches belong to, for --trace-graph.
   void set_section(std::string section) { section_ = std::move(section); }

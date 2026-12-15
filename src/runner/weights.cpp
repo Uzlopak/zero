@@ -8,10 +8,16 @@
 #include <cstring>
 
 namespace zero {
-Qwen4ZeWeights::Qwen4ZeWeights(ZeContext& context, const GgufFile& file, size_t staging)
-    : context_(context), arena_(context), weights_(context,size_t(64)<<20,ZeMemory::device_unfilled), file_(file),
+Qwen4ZeWeights::Qwen4ZeWeights(ZeContext& context, const GgufFile& file, size_t staging, ZeArena&& arena, ZeArena&& weights)
+    : context_(context), arena_(std::move(arena)), weights_(std::move(weights)), file_(file),
       staging_(staging) {
   for (const auto& t:file.tensors()) tensors_.emplace(t.name,&t);
+}
+
+Result<std::unique_ptr<Qwen4ZeWeights>> Qwen4ZeWeights::create(ZeContext& context, const GgufFile& file, size_t staging) {
+  ZERO_ASSIGN(arena,ZeArena::create(context));
+  ZERO_ASSIGN(weights,ZeArena::create(context,size_t(64)<<20,ZeMemory::device_unfilled));
+  return std::unique_ptr<Qwen4ZeWeights>(new Qwen4ZeWeights(context,file,staging,std::move(arena),std::move(weights)));
 }
 
 Result<std::span<const uint8_t>> Qwen4ZeWeights::source(const std::string& name, GgufType type, size_t rows,

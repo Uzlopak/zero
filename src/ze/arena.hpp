@@ -5,7 +5,6 @@
 // read at 26 GB/s in a buffer of its own size and at 66 GB/s in a 2 MiB one.
 #include "ze/buffer.hpp"
 
-#include <algorithm>
 #include <deque>
 #include <utility>
 
@@ -14,19 +13,24 @@ class ZeArena {
  public:
   static constexpr size_t page=size_t(2)<<20;
   // Blocks are `block` bytes, rounded up to whole pages; a larger request gets a block of its own.
-  // `memory` is device or device_unfilled.
-  explicit ZeArena(ZeContext& context, size_t block = size_t(64) << 20, ZeMemory memory = ZeMemory::device)
-      : context_(context), block_(std::max(block/page+(block%page?1:0),size_t(1))*page), memory_(memory) {}
-  // A moved-from arena holds nothing and reports nothing.
+  // Zero selects one page. Only device and device_unfilled are accepted; no memory is allocated yet.
+  [[nodiscard]] static Result<ZeArena> create(ZeContext&, size_t block = size_t(64) << 20,
+                                              ZeMemory memory = ZeMemory::device);
+  ZeArena(const ZeArena&) = delete;
+  ZeArena& operator=(const ZeArena&) = delete;
+  ZeArena& operator=(ZeArena&&) = delete;
+  // A moved-from arena holds nothing and may be reused with the same configuration.
   ZeArena(ZeArena&& other) noexcept
       : context_(other.context_), block_(other.block_), memory_(other.memory_), reserved_(std::exchange(other.reserved_,0)),
-        blocks_(std::move(other.blocks_)) {}
+        blocks_(std::move(other.blocks_)) { other.blocks_.clear(); }
   // A 256-byte aligned view (zero-filled from a device arena) of `bytes`, first fit. Valid while the arena lives.
   [[nodiscard]] Result<ZeBuffer> take(size_t bytes);
   // Bytes allocated from the driver.
   size_t reserved() const { return reserved_; }
 
  private:
+  ZeArena(ZeContext& context, size_t block, ZeMemory memory)
+      : context_(context), block_(block), memory_(memory) {}
   struct Block {
     ZeBuffer memory;
     size_t used=0;

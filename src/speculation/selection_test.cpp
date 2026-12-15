@@ -87,7 +87,7 @@ int main(int argc,char** argv) {
         std::vector<uint32_t> initial((*arm)[f].size()/4,guard);
         test_ok(context->copy((*arm)[f].mapped(),initial.data(),(*arm)[f].size()));
       }
-      if(sampling){scalar_gate.open();grid_gate.open();}else{scalar_gate.close();grid_gate.close();}
+      if(sampling){test_ok(scalar_gate.open());test_ok(grid_gate.open());}else{test_ok(scalar_gate.close());test_ok(grid_gate.close());}
       test_ok(individual.run());test_ok(together.run());
       for(uint32_t f=0;f<fields;++f) {
         const auto want=read(scalar[f]), got=read(grid[f]);

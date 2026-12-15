@@ -78,7 +78,8 @@ void chunked(ZeContext& context) {
   auto file=test_value(GgufFile::open(path));
   std::filesystem::remove(path);
   for (const size_t staging:{size_t(5000),size_t(64)<<20}) {
-    Qwen4ZeWeights weights(context,file,staging);
+    auto owned=test_value(Qwen4ZeWeights::create(context,file,staging));
+    auto& weights=*owned;
     std::vector<uint8_t> want(q4.size());
     test_ok(qwen4_ze_interleave_q4k(span_of(q4),rows,width,want));
     test_require(holds(context,*done(weights,weights.grouped("q4",GgufType::Q4_K,rows,width)),want.data(),want.size()),
@@ -102,8 +103,8 @@ void chunked(ZeContext& context) {
     test_require(holds(context,*done(weights,weights.widened("half",1,values.size())),values.data(),values.size()*4),
                  "chunked FP16 widening differs");
   }
-  Qwen4ZeWeights narrow(context,file,100);
-  test_require(!narrow.grouped("q4",GgufType::Q4_K,rows,width),"a row group larger than the staging was accepted");
+  auto narrow=test_value(Qwen4ZeWeights::create(context,file,100));
+  test_require(!narrow->grouped("q4",GgufType::Q4_K,rows,width),"a row group larger than the staging was accepted");
 }
 }
 
@@ -117,7 +118,8 @@ int main() {
   auto file=test_value(GgufFile::open(path));
   std::filesystem::remove(path);
   auto context=test_value(ZeContext::create());
-  Qwen4ZeWeights weights(*context,file);
+  auto owned=test_value(Qwen4ZeWeights::create(*context,file));
+  auto& weights=*owned;
   test_require(!weights.device_bytes() && weights.states().empty(),"a new set of weights holds something");
 
   // A tensor is uploaded once, as stored; a wrong name, format or shape is refused.

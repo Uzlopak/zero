@@ -33,8 +33,8 @@ Status Qwen4Ze::select_constrained() {
   speculated_=false; sampled_=temperature_>0;
   if (sampled_) {
     ZERO_ASSIGN(params,sample_params(temperature_,top_p_,draw())); *params_.data<SampleParams>()=params;
-    grammar_sample_gate_->open();
-  } else grammar_sample_gate_->close();
+    ZERO_CHECK(grammar_sample_gate_->open());
+  } else ZERO_CHECK(grammar_sample_gate_->close());
   ZERO_CHECK(submit(*grammar_batch_)); selected_=true;
   return {};
 }

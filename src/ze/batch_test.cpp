@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
   const auto late=batch.add("late",add,grid,group,{a,b,c});
   test_require(!late,"add() after prepare() must fail");
 
-  gate.close();
+  test_ok(gate.close());
   test_ok(batch.run(true));
   for (uint32_t i=0;i<kCount;++i) {
     test_require(floats(c)[i]==float(i)+10.f,"c=a+b is wrong");
@@ -79,6 +79,11 @@ int main(int argc, char** argv) {
   test_require(times.dispatch_weight_bytes.size()==3 && !times.dispatch_weight_bytes[0],"untagged buffers count");
   auto weights=test_value(ZeBuffer::create(*ctx,kCount*4));
   weights.mark_weights();
+  {
+    auto invalid=test_value(ZeBatch::create(*ctx,1));
+    test_require(!invalid.add("oversized read",add,grid,group,{ZeArg(weights).reads(weights.size()+1),b,c}),
+                 "a contiguous read past the weight buffer was accepted");
+  }
   auto counted=test_value(ZeBatch::create(*ctx,3));
   test_ok(counted.add("whole",add,grid,group,{weights,b,c}));
   test_ok(counted.add("part",add,grid,group,{ZeArg(weights).reads(16),b,c}));
@@ -86,7 +91,7 @@ int main(int argc, char** argv) {
   test_ok(counted.add("skipped",add,grid,group,{weights,b,e}));
   counted.set_gate(nullptr);
   test_ok(counted.prepare());
-  gate.close();
+  test_ok(gate.close());
   test_ok(counted.run(true));
   const auto bytes=test_value(counted.timings()).dispatch_weight_bytes;
   test_require(bytes==std::vector<uint64_t>{kCount*4,16,0},"weight bytes per dispatch are wrong");
@@ -107,7 +112,7 @@ int main(int argc, char** argv) {
   }
 
   // Runs without profiling execute a copy of the batch without timestamps: the same work in the same order.
-  gate.open();
+  test_ok(gate.open());
   fill(a,100.f,2.f);  // a batch can be run again after its inputs change
   test_ok(batch.run());
   test_require(!batch.timings(),"an unprofiled run keeps no timings");

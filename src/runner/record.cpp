@@ -128,7 +128,8 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   phase.emplace("Create Level Zero context");
   ZERO_ASSIGN(context,ZeContext::create());
   context_=std::move(context);
-  weights_=std::make_unique<Qwen4ZeWeights>(*context_,file_);
+  ZERO_ASSIGN(weights,Qwen4ZeWeights::create(*context_,file_));
+  weights_=std::move(weights);
   auto& ze=*context_;
   phase.emplace("Load kernels and record graphs");
   ZERO_ASSIGN(hc,Qwen4ZeHc::create(ze,directory)); hc_.emplace(std::move(hc));

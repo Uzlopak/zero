@@ -24,10 +24,14 @@ int main(int argc, char** argv) {
   auto a=test_value(ZeBuffer::create(*ctx,bytes,ZeMemory::device)), b=test_value(ZeBuffer::create(*ctx,bytes,ZeMemory::device)),
        c=test_value(ZeBuffer::create(*ctx,bytes,ZeMemory::device));
   const std::array<uint32_t,3> grid{uint32_t(bytes/4/8),1,1}, group{8,1,1};
-  auto batch=test_value(ZeBatch::create(*ctx,3));
+  auto gate=test_value(ZeGate::create(*ctx,false,1));
+  auto batch=test_value(ZeBatch::create(*ctx,4));
   test_ok(batch.add("alone",add,grid,group,{a,b,c}));
   test_ok(batch.add("first",add,grid,group,{a,b,c},false));
   test_ok(batch.add("second",add,grid,group,{a,b,c}));
+  batch.set_gate(&gate);
+  test_ok(batch.add("skipped counters",add,grid,group,{a,b,c}));
+  batch.set_gate(nullptr);test_ok(gate.close());
   test_ok(batch.prepare());
   DispatchTrace trace;
   for (int round=0;round<2;++round) test_ok(batch.run(true));  // a query is reset and used again

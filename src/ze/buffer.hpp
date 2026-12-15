@@ -4,7 +4,7 @@
 #include <utility>
 
 namespace zero {
-// Zero-filled, 64-byte aligned USM. On this integrated GPU both kinds are system memory, but they carry
+// Zero-filled USM, 64-byte aligned by default. On this integrated GPU both kinds are system memory, but they carry
 // different caching attributes.
 // shared: one allocation both the CPU and the GPU address. device: GPU-only memory with full GPU caching:
 // mapped() is its device address, not for the host to touch; fill and copy it through ZeContext.
@@ -14,9 +14,14 @@ enum class ZeMemory { shared, device, host, device_unfilled };
 
 class ZeBuffer {
  public:
+  // Borrows its ZeContext: destroy buffers before that context, after all commands using their storage finish.
+  // Moving an owner transfers its allocation; replacing or destroying it invalidates every view of that allocation.
   ZeBuffer() = default;
-  [[nodiscard]] static Result<ZeBuffer> create(ZeContext&, size_t bytes, ZeMemory memory = ZeMemory::shared);
-  // `bytes` of `owner` from `offset`, owning nothing: valid while the owner lives (see ZeArena).
+  // Alignment must be a nonzero power of two and is requested from the driver explicitly.
+  [[nodiscard]] static Result<ZeBuffer> create(ZeContext&, size_t bytes, ZeMemory memory = ZeMemory::shared,
+                                               size_t alignment = 64);
+  // Non-owning byte range: valid while the backing allocation lives, including after its owner moves (see ZeArena).
+  // Arbitrary byte offsets are allowed; a view does not inherit the allocation's alignment.
   [[nodiscard]] static Result<ZeBuffer> view(const ZeBuffer& owner, size_t offset, size_t bytes);
   ~ZeBuffer();
   ZeBuffer(const ZeBuffer&) = delete;
@@ -26,11 +31,15 @@ class ZeBuffer {
     ZeBuffer(std::move(other)).swap(*this);
     return *this;
   }
+  // Constness applies to this handle, not the storage: like span<T>, a const handle permits writes.
   void* mapped() const noexcept { return pointer_; }
   size_t size() const noexcept { return size_; }
-  // Model weights: ZeBatch adds their sizes per dispatch, for the bandwidth ledger (qwen4_ze_check --profile).
+  // Per-handle weight tag for ZeBatch's bandwidth ledger. New views copy it; existing views are unchanged.
+  // Tag before creating views, or mark each view directly (as weight views from ZeArena are marked).
   void mark_weights() { weights_=true; }
   bool weights() const noexcept { return weights_; }
+  // Unchecked address cast: dereferencing needs alignment for T, enough bytes and host-accessible storage.
+  // In particular, access an unaligned byte view as bytes; copy device memory through ZeContext.
   template<class T> T* data() const noexcept { return static_cast<T*>(pointer_); }
 
  private:

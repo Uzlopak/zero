@@ -62,7 +62,7 @@ int main(int argc,char** argv) {
           scores[size_t(row)*vocab+preferred]=100.f;
         }
         test_ok(grammar->configure(&program));test_ok(context->copy(logits.mapped(),scores.data(),logits.size()));
-        if(sampling)gate.open();else gate.close();test_ok(batch.run());
+        if(sampling)test_ok(gate.open());else test_ok(gate.close());test_ok(batch.run());
         std::vector<uint32_t> actual(scores.size());test_ok(context->copy(actual.data(),logits.mapped(),logits.size()));
         uint32_t prefix=program.words[1];
         for(uint32_t row=0;row<rows;++row) {

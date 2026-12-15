@@ -137,7 +137,7 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   uint32_t* step=step_.data<uint32_t>();
   step[0]=position;
   for (uint32_t t=0;t<width;++t) step[(t+1)*4]=position+t;
-  qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool);
+  ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool));
   // Every layer ends in a barrier and reuses the same device scratch. Submit
   // their lists together; profiling keeps layer boundaries for count readback.
   if (!profile) return ZeBatch::run_all(batches_);

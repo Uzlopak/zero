@@ -137,14 +137,14 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   sampling_=!draws.empty();
   if (sampling_) {
     for (uint32_t t=0;t<width;++t) std::memcpy(params_.data<uint8_t>()+t*16,&draws[t],sizeof(SampleParams));
-    sample_gate_->open();
+    ZERO_CHECK(sample_gate_->open());
   } else {
-    sample_gate_->close();
+    ZERO_CHECK(sample_gate_->close());
   }
   std::memcpy(ids_.mapped(),tokens.data(),width*4);
   uint32_t* step=step_.data<uint32_t>();
   for (uint32_t t=0;t<=width;++t) step[t*4]=position+(t?t-1:0);
-  qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool);
+  ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool));
   commit_step_.data<uint32_t>()[0]=position;
   // As decode: the GPU is released and waited for even when the read fails.
   ZERO_CHECK(trunk_->start(profile!=nullptr));

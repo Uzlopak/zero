@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
   // Both gate states and changed inputs survive replay. The sequential path is
   // the oracle; device-only intermediates expose missing inter-list barriers.
   for (const bool open:{true,false}) {
-    if (open) gate.open(); else gate.close();
+    if (open) test_ok(gate.open()); else test_ok(gate.close());
     for (uint32_t i=0;i<count;++i) input[i]=float(i)+(open?100.f:200.f);
     test_ok(ctx->copy(a.mapped(),input.data(),bytes));
     test_ok(ctx->fill_zero(d.mapped(),bytes));

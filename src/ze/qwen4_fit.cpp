@@ -33,7 +33,7 @@ constexpr double kGiB=1073741824.0;
   ZERO_ASSIGN(before,available());
   std::cout<<"available before: "<<double(before)/kGiB<<" GiB\n";
   ZERO_ASSIGN(staging,ZeBuffer::create(*ze,64u<<20));
-  ZeArena arena(*ze);  // as the engine does: blocks of whole 2 MiB pages
+  ZERO_ASSIGN(arena,ZeArena::create(*ze));  // as the engine does: blocks of whole 2 MiB pages
   std::deque<ZeBuffer> buffers;
   uint64_t total=0;
   const auto allocate=[&](uint64_t bytes)->Result<ZeBuffer*> {
