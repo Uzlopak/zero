@@ -109,6 +109,7 @@ int main(int argc, char** argv) {
       for (const bool q5k:{false,true}) test_require(!recorded(bad,b,q5k),"recorded an unusable expert shape");
     test_require(!recorded({256,32,8,512,512},b,true),"recorded Q5_K experts wider than the hidden size");
     test_require(!recorded(s,ragged,false),"recorded an expert tensor that is not whole experts");
+    test_require(!recorded({256,4,2,256,256},b,false),"recorded a truncated router");
     test_require(refused.size()==0,"a refused shape recorded dispatches");
   }
   // The trunk's formats (IQ4_XS gate and up, Q4_K down, Q8_0 shared expert), then Q5_K everywhere as in the

@@ -75,7 +75,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
   };
   const auto experts=[&]()->Status {
     const size_t rows=size_t(c_.experts)*c_.expert_width;
-    ZERO_ASSIGN(router,w.plain(p+"ffn_gate_inp.weight",GgufType::F32,c_.experts,c_.hidden));
+    ZERO_ASSIGN(router,w.router(p+"ffn_gate_inp.weight",c_.experts,c_.hidden));
     ZERO_ASSIGN(shared_row,w.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,c_.hidden));
     ZERO_ASSIGN(gate,w.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,c_.hidden));
     ZERO_ASSIGN(up,w.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,c_.hidden));

@@ -8,6 +8,9 @@
 #define R 2
 __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
 kernel void moe_router_block(global const float* restrict x, global const float* restrict w, global float* restrict y, uint k, uint n) {
+  // The host sets bit 31 only for whole 128-column tiles with all FP32 low words zero.
+  const uint high = n >> 31;
+  n &= 0x7fffffffu;
   const uint first = (get_group_id(0) * 8 + get_sub_group_id()) * R, lane = get_sub_group_local_id();
   if (first >= n) return;
   // Element offsets (32-bit, so the loads use the stateful 32-bit addressing): row r at rows[r], x at at.
@@ -28,7 +31,12 @@ kernel void moe_router_block(global const float* restrict x, global const float*
     float8 b[R];
     #pragma unroll
     for (uint r = 0; r < R; ++r) {
-      b[r] = as_float8(intel_sub_group_block_read8(weights + rows[r]));
+      if (high) {
+        global const ushort* words = (global const ushort*)w + rows[r] + lane;
+        for (uint j = 0; j < 8; ++j) b[r][j] = as_float((uint)words[16*j] << 16);
+      } else {
+        b[r] = as_float8(intel_sub_group_block_read8(weights + rows[r]));
+      }
       rows[r] += 128;
     }
     #pragma unroll

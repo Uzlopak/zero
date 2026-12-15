@@ -120,6 +120,32 @@ void identical(const std::string& what, const ZeBuffer& apart, const ZeBuffer& t
           std::to_string(apart.data<float>()[i]));
 }
 
+// Odd row counts, inactive subgroups, and widths needing a second pass over the chunks.
+void down_edges(ZeContext& context, const Qwen4ZeKernel& one, const Qwen4ZeKernel& many) {
+  std::mt19937 rng(31);
+  const auto u=ZeArg::u32;
+  for (uint32_t width:{128u,384u,2176u,4096u}) {
+    constexpr uint32_t rows=3;
+    const uint32_t total=4*width;
+    std::vector<uint32_t> words(rows*total/4);
+    for (auto& v:words) v=uint32_t(rng());
+    const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,total,2.f));
+    const auto w=qwen4_test_upload(context,qwen4_test_noise(rng,total,1.f));
+    const auto q=qwen4_test_upload(context,words);
+    const auto s=qwen4_test_upload(context,std::vector<_Float16>(rows*total/32,_Float16(.003f)));
+    const auto out=[&] { return qwen4_test_upload(context,std::vector<float>(8,-777.f)); };
+    auto a=out(),b=out(),na=out(),nb=out();
+    auto batch=test_value(ZeBatch::create(context,2));
+    const auto scale=ZeArg::f32(.25f), eps=ZeArg::f32(1e-6f);
+    test_ok(batch.add("one",one.kernel,{2,1,1},{128,1,1},{x,w,q,s,a,na,u(width),u(rows),u(1),scale,eps}));
+    test_ok(batch.add("many",many.kernel,{2,1,1},{128,1,1},{x,w,q,s,b,nb,u(width),u(rows),u(1),scale,eps,u(1)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    identical("HC norms width="+std::to_string(width),na,nb,8);
+    identical("HC rows width="+std::to_string(width),a,b,8);
+  }
+}
+
 // hc_down_q8 and hc_up_q6k per token against hc_down_q8_m and hc_up_q6k_m, at the model's shape.
 void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) {
   constexpr uint32_t streams=4, width=2048, total=streams*width, rank=256, n=rank+streams;
@@ -127,10 +153,11 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
   const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m").c_str()));
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
   const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_up_q6k_m").c_str()));
-  for (const auto* k:{&down_m,&up_m}) {
+  down_edges(context,down,down_m);
+  for (const auto* k:{&down,&up,&down_m,&up_m}) {
     const auto& info=k->kernel.info();
     test_require(info.subgroup_size==8 && info.registers==128 && info.spill_bytes==0,
-                 "expected spill-free SIMD8 HC verification with 128 GRFs");
+                 "expected spill-free SIMD8 HC kernels with 128 GRFs");
   }
   constexpr uint32_t columns=8;
   test_require(up_m.kernel.info().local_bytes==(wide?8u:4u)*streams*columns*sizeof(float),
@@ -152,8 +179,8 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
       std::fill_n(out.data<float>(),(m+1)*stride,-777.f);
       return out;
     };
-    auto low=make(size_t(m)*n), low_m=guarded(n), norms=make(m*streams), norms_m=guarded(streams);
-    auto mixed=make(size_t(m)*width), mixed_m=guarded(width);
+    auto low=guarded(n), low_m=guarded(n), norms=guarded(streams), norms_m=guarded(streams);
+    auto mixed=guarded(width), mixed_m=guarded(width);
     auto batch=test_value(ZeBatch::create(context,2*m+2));
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
@@ -180,6 +207,9 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
       test_require(std::all_of(tail,tail+stride,[](float x) { return x==-777.f; }),
                    std::string(name)+" wrote an inactive token"+at);
     };
+    check_tail(low,n,"single HC down");
+    check_tail(norms,streams,"single HC norms");
+    check_tail(mixed,width,"single HC up");
     check_tail(low_m,n,"HC down");
     check_tail(norms_m,streams,"HC norms");
     check_tail(mixed_m,width,"HC up");
@@ -217,6 +247,26 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
   const auto proj_m=test_value(Qwen4ZeKernel::load(context,directory,variant("dense_proj_q8_m").c_str()));
   test_require(proj_m.kernel.info().spill_bytes==0,"dense_proj_q8_m spills");
   const auto block=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_block"));
+  const auto& info=block.kernel.info();
+  test_require(info.subgroup_size==16 && info.registers==128 && !info.spill_bytes,"router register usage");
+  for (const auto& [k,n]:{std::pair{128u,1u},{384u,17u},{2048u,256u}}) {
+    std::vector<uint16_t> high;
+    std::vector<uint32_t> words;
+    for (float value:qwen4_test_noise(rng,size_t(k)*n,0.05f)) {
+      words.push_back(std::bit_cast<uint32_t>(value)&0xffff0000u);
+      high.push_back(uint16_t(words.back()>>16));
+    }
+    const auto full=qwen4_test_upload(context,words), compact=qwen4_test_upload(context,high);
+    same(context,"router high words k="+std::to_string(k),k,n,1,rng,
+        [&](ZeBatch& b,const ZeArg& x,const ZeArg& y) {
+          test_ok(b.add("full",block.kernel,{(n+15)/16,1,1},{128,1,1},
+                        {x,full,y,ZeArg::u32(k),ZeArg::u32(n)}));
+        },
+        [&](ZeBatch& b,const ZeBuffer& x,const ZeBuffer& y) {
+          test_ok(b.add("compact",block.kernel,{(n+15)/16,1,1},{128,1,1},
+                        {x,compact,y,ZeArg::u32(k),ZeArg::u32(n|0x80000000u)}));
+        });
+  }
   const auto router=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_batch"));
   const auto router_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_router_m").c_str()));
   test_require(router_m.kernel.info().spill_bytes==0,"moe_router_m spills");

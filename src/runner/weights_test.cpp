@@ -66,6 +66,31 @@ template<class T> T done(Qwen4ZeWeights& weights, Result<T> uploaded) {
   return value;
 }
 
+void routers(ZeContext& context) {
+  constexpr size_t rows=17, width=256;
+  std::vector<uint16_t> high(rows*width);
+  std::vector<uint32_t> words(rows*width);
+  for (size_t i=0;i<words.size();++i) {
+    high[i]=uint16_t(i*359);
+    words[i]=uint32_t(high[i])<<16;
+  }
+  auto full=words;
+  full.back()|=1;
+  const auto path=write({{"exact",width,rows,0,bytes_of(words)},{"full",width,rows,0,bytes_of(full)}});
+  auto file=test_value(GgufFile::open(path));
+  std::filesystem::remove(path);
+  std::shared_ptr<Qwen4ZeWeights> weights=test_value(Qwen4ZeWeights::create(context,file,5000));
+  const auto* compact=done(*weights,weights->router("exact",rows,width));
+  test_require(holds(context,*compact,high.data(),high.size()*2),"high words differ");
+  test_require(holds(context,*done(*weights,weights->plain("exact",GgufType::F32,rows,width)),
+                     words.data(),words.size()*4),"prefill lost original router");
+  const auto* plain=done(*weights,weights->plain("full",GgufType::F32,rows,width));
+  test_require(done(*weights,weights->router("full",rows,width))==plain &&
+               holds(context,*plain,full.data(),full.size()*4),"last low bit must force full router");
+  auto child=test_value(Qwen4ZeWeights::sequence(weights));
+  test_require(test_value(child->router("exact",rows,width))==compact,"duplicate decode router");
+}
+
 // Tensors of several staging chunks give the bytes the whole-tensor packers give.
 void chunked(ZeContext& context) {
   constexpr size_t rows=40, width=512;
@@ -174,5 +199,6 @@ int main() {
   test_require(holds(*context,*test_value(child->plain("plain",GgufType::F32,2,4)),plain.data(),32),
                "shared weights must outlive the original sequence handle");
   chunked(*context);
+  routers(*context);
   return 0;
 }

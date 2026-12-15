@@ -1,3 +1,5 @@
+// moe_router_block(x, w, y, k, n). Bit 31 of n means every FP32 low word
+// is zero and w stores just the high words. The shared gate always uses full FP32.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -7,6 +9,8 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
+(W)     and (1|M0) r2.4<1>:ud r1.7<0;1,0>:ud 0x80000000:ud
+(W)     and (1|M0) r1.7<1>:ud r1.7<0;1,0>:ud 0x7FFFFFFF:ud {I@1}
 (W)     shl (1|M0)               r2.3<1>:d     r24.1<0;1,0>:d    4:w               {A@1}
 (W)     shl (1|M0)               r3.0<1>:d     r24.8<0;1,0>:ub   1:w              
 (W)     add (1|M0)               r25.0<1>:d    r2.3<0;1,0>:d     r3.0<0;1,0>:d    {Compacted,I@1}
@@ -37,6 +41,63 @@ L408:
         mov (16|M0)              r94.0<1>:f    0.0:f                               {Compacted}
 (W)     mov (1|M0)               r25.2<1>:d    128:w                              
 (W)     mov (1|M0)               r43.4<1>:d    0:w                              
+(W)     cmp (16|M0) (eq)f0.0 null<1>:ud r2.4<0;1,0>:ud 0:uw
+(W&f0.0) jmpi L464
+// High words only. Each logical subgroup of 16 owns two rows. Lane l
+// sums columns l + 16*j in order. This path always has whole 128-column tiles.
+(W)     mov (1|M0) a0.2<1>:ud r2.0<0;1,0>:d {A@1}
+(W)     mov (1|M0) a0.0<1>:ud r2.1<0;1,0>:d {A@1}
+(W)     mov (1|M0) r3.0<1>:ud 0:ud
+(W)     mov (1|M0) r6.0<1>:ud 256:ud
+(W)     shl (1|M0) r4.0<1>:ud r43.0<0;1,0>:ud 1:w
+(W)     shl (1|M0) r5.0<1>:ud r44.0<0;1,0>:ud 1:w
+Lhigh:
+(W)     send.ugm (1|M0) r8 r3 null:0 a0.2 0x2280F500 {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     send.ugm (1|M0) r16 r6 null:0 a0.2 0x2280F500 {ExBSO,A@1,$2} // load.ugm.d32x64t.a32.bss[a0.2]
+(W)     send.ugm (1|M0) r64 r4 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0) r72 r5 null:0 a0.0 0x2280F500 {ExBSO,A@1,$4} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     cmp (16|M0) (lt)f0.0 null<1>:ud r25.2<0;1,0>:ud r1.6<0;1,0>:ud
+(W)     add (1|M0) r25.2<1>:ud r25.2<0;1,0>:ud 128:uw {I@1}
+(W)     add (1|M0) r3.0<1>:ud r3.0<0;1,0>:ud 512:uw {$1.src}
+(W)     add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 256:uw {$3.src}
+(W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud 256:uw {$4.src}
+(W)     add (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 512:uw {$2.src}
+// Reconstruct the original FP32 bits before each multiply-add.
+(W)     shl (16|M0) r26.0<1>:ud r64.0<1;1,0>:uw 16:ud {$3.dst}
+(W)     shl (16|M0) r46.0<1>:ud r72.0<1;1,0>:uw 16:ud {$4.dst}
+(W)     shl (16|M0) r28.0<1>:ud r65.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r48.0<1>:ud r73.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r30.0<1>:ud r66.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r50.0<1>:ud r74.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r32.0<1>:ud r67.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r52.0<1>:ud r75.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r34.0<1>:ud r68.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r54.0<1>:ud r76.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r36.0<1>:ud r69.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r56.0<1>:ud r77.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r38.0<1>:ud r70.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r58.0<1>:ud r78.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r40.0<1>:ud r71.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r60.0<1>:ud r79.0<1;1,0>:uw 16:ud
+(W)     sync.nop null {I@1}
+(W)     mad (16|M0) acc0.0<1>:f r94.0<1;0>:f r8.0<1;0>:f r26.0<1>:f {$1.dst}
+(W)     mad (16|M0) acc2.0<1>:f r92.0<1;0>:f r8.0<1;0>:f r46.0<1>:f
+(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r10.0<1;0>:f r28.0<1>:f
+(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r10.0<1;0>:f r48.0<1>:f
+(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r12.0<1;0>:f r30.0<1>:f
+(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r12.0<1;0>:f r50.0<1>:f
+(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r14.0<1;0>:f r32.0<1>:f
+(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r14.0<1;0>:f r52.0<1>:f
+(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r16.0<1;0>:f r34.0<1>:f {$2.dst}
+(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r16.0<1;0>:f r54.0<1>:f
+(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r18.0<1;0>:f r36.0<1>:f
+(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r18.0<1;0>:f r56.0<1>:f
+(W)     mad (16|M0) acc0.0<1>:f acc0.0<1;0>:f r20.0<1;0>:f r38.0<1>:f
+(W)     mad (16|M0) acc2.0<1>:f acc2.0<1;0>:f r20.0<1;0>:f r58.0<1>:f
+(W)     mad (16|M0) r94.0<1>:f acc0.0<1;0>:f r22.0<1;0>:f r40.0<1>:f
+(W)     mad (16|M0) r92.0<1>:f acc2.0<1;0>:f r22.0<1;0>:f r60.0<1>:f
+(W&f0.0) jmpi Lhigh
+(W)     jmpi L1576
 L464:
 (W)     mov (1|M0)               a0.2<1>:ud    r2.0<0;1,0>:d                    {A@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r2.1<0;1,0>:d                    {A@1}

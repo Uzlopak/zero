@@ -24,6 +24,9 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
       s.width>UINT32_MAX/s.used || !s.shared_width || s.shared_width%32 || (w.q5k && s.width>s.hidden))
     return failure("Qwen4: unsupported mixture-of-experts shape");
   if (s.used>16 || s.experts>256) return failure("Qwen4: unsupported expert count");  // moe_top
+  const size_t elements=size_t(s.experts)*s.hidden;
+  const bool high=w.router.size()==elements*2;
+  if (!high && w.router.size()!=elements*4) return failure("Qwen4: unsupported router size");
   for (const ZeBuffer* experts:{&w.gate,&w.up,&w.down})
     if (!experts->size() || experts->size()%s.experts) return failure("Qwen4: an expert tensor is not whole experts");
   const auto add=[&](Kernel k, std::array<uint32_t,3> grid, uint32_t group, std::initializer_list<ZeArg> args,
@@ -40,7 +43,9 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   const auto routed=[&](const ZeBuffer& experts) { return ZeArg(experts).reads(experts.size()/s.experts*s.used); };
   // Dispatches between two barriers run side by side: each group below reads only what the groups
   // before it wrote. First everything that reads the layer input alone.
-  ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(s.experts)},false));
+  // Bit 31 of n selects a lossless FP32 layout with the zero low words omitted.
+  const uint32_t router_rows=s.experts|(high?0x80000000u:0u);
+  ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(router_rows)},false));
   ZERO_CHECK(batch.add("shared_gate",kernels_[router].kernel,{1,1,1},{128,1,1},{x,w.shared_gate_row,t.gate_sum,
       u(s.hidden),u(1)},false));
   ZERO_CHECK(dense(x,w.shared_gate,t.shared_gate,s.hidden,s.shared_width,false));

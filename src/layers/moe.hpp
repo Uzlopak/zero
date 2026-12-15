@@ -14,7 +14,7 @@ class Qwen4ZeMoe {
   [[nodiscard]] static Result<Qwen4ZeMoe> create(ZeContext&, const std::string& kernel_directory);
   struct Matrix { const ZeBuffer &words, &scales; };  // Q8_0
   struct Weights {
-    const ZeBuffer &router, &shared_gate_row;   // F32 [experts][hidden], [hidden]
+    const ZeBuffer &router, &shared_gate_row;   // FP32 [experts][hidden] (optionally high words only), FP32 [hidden]
     const ZeBuffer &gate, &up, &down;           // experts: IQ4_XS, IQ4_XS, Q4_K, packed
     Matrix shared_gate, shared_up, shared_down;
     // Every matrix Q5_K, packed by qwen4_ze_pack (the MTP block): the experts then run gate, up, SwiGLU and

@@ -37,6 +37,8 @@ class Qwen4ZeWeights {
   [[nodiscard]] Status finish();
   // The tensor's bytes as stored (FP32, BF16).
   [[nodiscard]] Result<const ZeBuffer*> plain(const std::string& name, GgufType, size_t rows, size_t width);
+  // Decode can omit an all-zero low word plane. Prefill still uses plain FP32.
+  [[nodiscard]] Result<const ZeBuffer*> router(const std::string& name, size_t rows, size_t width);
   // Expert rows interleaved in groups of eight for the expert kernels: Q4_K (qwen4_ze_interleave_q4k,
   // down) or IQ4_XS (qwen4_ze_interleave_iq4xs, gate and up).
   [[nodiscard]] Result<const ZeBuffer*> grouped(const std::string& name, GgufType, size_t rows, size_t width);

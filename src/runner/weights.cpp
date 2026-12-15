@@ -65,6 +65,34 @@ Result<const ZeBuffer*> Qwen4ZeWeights::plain(const std::string& name, GgufType 
   return buffer;
 }
 
+Result<const ZeBuffer*> Qwen4ZeWeights::router(const std::string& name, size_t rows, size_t width) {
+  if (width%128) return plain(name,GgufType::F32,rows,width);
+  const auto key=name+"#decode";
+  if (const auto it=named_.find(key);it!=named_.end()) return it->second;
+  ZERO_ASSIGN(raw,source(name,GgufType::F32,rows,width));
+  auto full=named_.find(name);
+  if (full==named_.end()) {
+    ZERO_ASSIGN(buffer,copied(raw));
+    full=named_.emplace(name,buffer).first;
+    LoadingProgress::advance(raw.size());
+  }
+  // Test the whole matrix as little-endian words. Even one nonzero low bit
+  // requires the original FP32 buffer, including subnormals and NaN payloads.
+  for (size_t i=0;i<raw.size();i+=4) {
+    if (raw[i] || raw[i+1]) {
+      const auto* buffer=full->second;
+      named_[key]=buffer;
+      return buffer;
+    }
+  }
+  ZERO_ASSIGN(high,upload(raw.size()/2,2,[raw](size_t at,std::span<uint8_t> out)->Status {
+    for (size_t i=0;i<out.size();i+=2) std::memcpy(out.data()+i,raw.data()+2*(at+i)+2,2);
+    return {};
+  }));
+  named_[key]=high;
+  return high;
+}
+
 Result<const ZeBuffer*> Qwen4ZeWeights::grouped(const std::string& name, GgufType type, size_t rows, size_t width) {
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   if (type!=GgufType::Q4_K && type!=GgufType::IQ4_XS) return failure("Qwen4: no grouped layout for "+name);
