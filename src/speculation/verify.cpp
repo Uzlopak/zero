@@ -12,12 +12,15 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, size_t row_bytes, uint32_t positions, uint32_t width,
-    bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments) {
+    bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode) {
+  const bool prefix_only=mode==Mode::prefix;
+  if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
-  if(!segments.empty()) {
-    ZERO_ASSIGN(arena,ZeArena::create(context));v->joint_arena_.emplace(std::move(arena));
-    ZERO_CHECK(v->initialize_segments(segments));
+  if(!segments.empty() || prefix_only) {
+    ZERO_ASSIGN(arena,ZeArena::create(context,prefix_only?size_t(8)<<20:size_t(64)<<20));
+    v->private_arena_.emplace(std::move(arena));
+    if(!segments.empty()) ZERO_CHECK(v->initialize_segments(segments));
   }
   v->taps_=taps;
   // Keep the expert pair on the same route layout and use the matching IQ4_XS group size in record_layer.
@@ -28,6 +31,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
        "attn_merge","ple_bf16_m","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum","ple_decode",
        "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const std::string_view key(name);
+    if (prefix_only && (key=="sample" || key=="greedy")) continue;
     const bool fork=(key=="moe_iq4xs_m" || key=="moe_q4k_m") ? v->wide_experts() :
                     width>4 && std::ranges::contains(widened,key);
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(fork?"8":"")).c_str()));
@@ -43,9 +47,13 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   ZERO_CHECK(host(v->step_,(width+1)*16));
   ZERO_CHECK(host(v->commit_step_,16));
   ZERO_CHECK(host(v->rows_,width*v->row_bytes_));
-  ZERO_CHECK(host(v->picks_,width*64));
-  ZERO_CHECK(host(v->params_,width*16));
-  ZERO_CHECK(host(v->sampled_,width*16));
+  if (!prefix_only) {
+    ZERO_CHECK(host(v->picks_,width*64));
+    ZERO_CHECK(host(v->params_,width*16));
+    ZERO_CHECK(host(v->sampled_,width*16));
+    ZERO_ASSIGN(gate,ZeGate::create(context));
+    v->sample_gate_.emplace(std::move(gate));
+  }
   if (std::getenv("ZERO_ZE_ROUTES")) {  // a measurement: every layer's routes of the last run, read with route_log()
     ZERO_ASSIGN(log,Qwen4ZeKernel::load(context,directory,"route_log"));
     v->kernels_.emplace("route_log",std::move(log));
@@ -53,8 +61,6 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     ZERO_CHECK(host(*v->route_log_,size_t(config.layers)*width*2*config.experts_used*4));
   }
   // The sampler records 16 gated passes over all rows. Sparse attention gates one layer at a time.
-  ZERO_ASSIGN(gate,ZeGate::create(context));
-  v->sample_gate_.emplace(std::move(gate));
   ZERO_ASSIGN(dense,ZeGate::create(context));
   v->dense_gate_.emplace(std::move(dense));
   ZERO_ASSIGN(sparse,ZeGate::create(context,false,std::max(qwen4_qsa_gate_slots,16*width+64)));
@@ -74,9 +80,13 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"gate_sum",m*16},{"e_act",acts},{"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},
       {"s_up",m*config.shared_width},{"s_act",m*config.shared_width},{"shared",m*hidden},{"embedding",m*hidden},
       {"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},{"query",m*wide},{"ple_gated",m*wide},
-      {"ple_normed",m*wide},{"vocab_logits",m*config.vocab},{"vocab_partials",m*((config.vocab+1023)/1024*2)},
-      {"sample_partials",m*((config.vocab+kSampleChunk-1)/kSampleChunk)*kSampleBins}};
+      {"ple_normed",m*wide}};
   for (const auto& [name,count]:sizes) ZERO_CHECK(v->scratch(name,count));
+  if (!prefix_only) {
+    ZERO_CHECK(v->scratch("vocab_logits",m*config.vocab));
+    ZERO_CHECK(v->scratch("vocab_partials",m*((config.vocab+1023)/1024*2)));
+    ZERO_CHECK(v->scratch("sample_partials",m*((config.vocab+kSampleChunk-1)/kSampleChunk)*kSampleBins));
+  }
 
   // A layer records at most 48 + 6 * width dispatches; embeddings, head and sampler together under 80.
   // The commit records two per delta-net layer and one more.
@@ -93,7 +103,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     if (i==config.ple.layer) ZERO_CHECK(v->trunk_->hold());
     ZERO_CHECK(v->record_layer(*v->trunk_,i));
   }
-  ZERO_CHECK(v->record_head(*v->trunk_));
+  if (!prefix_only) ZERO_CHECK(v->record_head(*v->trunk_));
   for(uint32_t s=0;s<v->segments_.size();++s)ZERO_CHECK(v->record_segment_sample(s));
   ZERO_CHECK(v->trunk_->prepare());
   ZERO_CHECK(v->commit_->prepare());
@@ -108,8 +118,8 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
 }
 
 Result<const ZeBuffer*> Qwen4ZeVerify::scratch(const std::string& name, size_t floats) {
-  if(joint_arena_) {
-    ZERO_ASSIGN(buffer,joint_arena_->take(floats*4));owned_.push_back(std::move(buffer));
+  if(private_arena_) {
+    ZERO_ASSIGN(buffer,private_arena_->take(floats*4));owned_.push_back(std::move(buffer));
     buffers_[name]=&owned_.back();return &owned_.back();
   }
   ZERO_ASSIGN(buffer,w_.zeros(floats*4));
@@ -128,7 +138,7 @@ const void* Qwen4ZeVerify::residual(uint32_t t) const {
 }
 
 int32_t Qwen4ZeVerify::pick(uint32_t t) const {
-  if (!ran_ || t>=width) return -1;
+  if (!sample_gate_ || !ran_ || t>=width) return -1;
   bool sample=sampling_;
   for(const auto& segment:segments_)if(t>=segment.first&&t<segment.first+segment.count)sample=segment.sampled;
   return sample?sampled_.data<int32_t>()[t*4]:picks_.data<int32_t>()[t*16];
@@ -137,6 +147,7 @@ int32_t Qwen4ZeVerify::pick(uint32_t t) const {
 Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
                           std::span<const SampleParams> draws, ZeProfile* profile, Qwen4ZeGrammar* grammar) {
   if (tokens.size()!=width) return failure("Qwen4: a verify run has a fixed width");
+  if (!sample_gate_ && (!draws.empty() || grammar)) return failure("Qwen4: a prompt prefix cannot sample");
   if (!draws.empty() && draws.size()!=width) return failure("Qwen4: a verify run takes one draw per row");
   ran_=false;
   constrained_=grammar && grammar->enabled();
@@ -151,7 +162,7 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   if (sampling_) {
     for (uint32_t t=0;t<width;++t) std::memcpy(params_.data<uint8_t>()+t*16,&draws[t],sizeof(SampleParams));
     ZERO_CHECK(sample_gate_->open());
-  } else {
+  } else if (sample_gate_) {
     ZERO_CHECK(sample_gate_->close());
   }
   std::memcpy(ids_.mapped(),tokens.data(),width*4);

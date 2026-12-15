@@ -1,0 +1,98 @@
+// Opt-in real-model oracle. Reproduce the original scalar prefix and descending power-of-two chunks.
+#include "runner/ze.hpp"
+#include <algorithm>
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <unistd.h>
+
+namespace {
+using namespace zero;
+[[nodiscard]] Status original(Qwen4Ze& gpu,std::span<const uint32_t> input) {
+  while (input.size()%8) {
+    ZERO_CHECK(gpu.forward(input.front()));
+    input=input.subspan(1);
+  }
+  for (uint32_t width:Qwen4ZePrefill::widths) while (input.size()>=width) {
+    ZERO_CHECK(gpu.prefill(input.first(width)));
+    input=input.subspan(width);
+  }
+  return {};
+}
+struct Snapshot {
+  char path[64]="/tmp/zero-prefill-XXXXXX";
+  bool created=false;
+  ~Snapshot() { if (created) std::remove(path); }
+};
+[[nodiscard]] Result<std::vector<uint32_t>> inspect(Qwen4Ze& gpu,std::span<const uint32_t> input,
+                                                   bool reference,Snapshot& state) {
+  gpu.reset();
+  ZERO_CHECK(gpu.set_sampling(0,1,42));
+  // End on a complete QSA pool. The cache file also stores unused bytes of a partial pool.
+  for (size_t i=0;i<(4-input.size()%4)%4;++i) ZERO_CHECK(gpu.forward(103));
+  ZERO_CHECK(gpu.prefill(input.first(8)));
+  input=input.subspan(8);
+  const bool select=input.size()==11 || input.size()==14 || input.size()==520 || input.size()==1023;
+  if (reference) ZERO_CHECK(original(gpu,input));
+  else if (select) ZERO_CHECK(gpu.prefill(input));
+  else {
+    ZERO_CHECK(gpu.prefill_only(input,1));
+    if (gpu.selected() || gpu.logits()) return failure("prefix exposed stale selection");
+  }
+  const int fd=mkstemp(state.path);
+  if (fd<0) return failure("cannot create temporary state file");
+  state.created=true;
+  if (close(fd)!=0) return failure("cannot close temporary state file");
+  ZERO_CHECK(gpu.save_state(state.path));
+  ZERO_CHECK(gpu.set_sampling(0.7,0.95,42));
+  std::vector<uint32_t> bits;
+  uint32_t token=456;
+  for (unsigned i=select?0:1;i<=3;++i) {
+    if (i) ZERO_CHECK(gpu.forward(token));
+    ZERO_ASSIGN(logits,gpu.logits());
+    for (float value:logits) bits.push_back(std::bit_cast<uint32_t>(value));
+    ZERO_ASSIGN(next,gpu.selected());
+    token=uint32_t(next);
+    bits.push_back(token);
+  }
+  return bits;
+}
+[[nodiscard]] Status run(int argc,char** argv) {
+  if (argc!=4) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR");
+  ZERO_ASSIGN(file,GgufFile::open(argv[1]));
+  ZERO_ASSIGN(config,Qwen4Config::create(file));
+  ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
+  std::vector<uint32_t> tokens(1040);
+  for (size_t i=0;i<tokens.size();++i) tokens[i]=uint32_t(100+i*31%10000);
+  for (bool nvfp4:{false,true}) {
+    Qwen4ZeOptions options;
+    options.positions=1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
+    ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
+    for (int count:{1,8,9,10,11,12,13,14,15,24,40,120,520,523,536,1023}) {
+      const auto input=std::span(tokens).first(size_t(count)+8);
+      Snapshot a,b;
+      ZERO_ASSIGN(before,inspect(*gpu,input,true,a));
+      ZERO_ASSIGN(after,inspect(*gpu,input,false,b));
+      std::ifstream left(a.path,std::ios::binary),right(b.path,std::ios::binary);
+      if (!left || !right) return failure("cannot open saved states");
+      char x[8192],y[8192];
+      do {
+        left.read(x,sizeof x); right.read(y,sizeof y);
+        if (left.gcount()!=right.gcount() || !std::equal(x,x+left.gcount(),y)) {
+          std::cerr << "state mismatch for " << count << " logits equal " << (before==after) << '\n';
+          return failure("prompt state changed");
+        }
+      } while (left && right);
+      if (!left.eof() || !right.eof() || before!=after) return failure("state read or continuation mismatch");
+      std::cout << (nvfp4?"nvfp4 ":"f32 ") << count << " identical" << std::endl;
+    }
+  }
+  return {};
+}
+}
+int main(int argc,char** argv) {
+  const auto status=run(argc,argv);
+  if (!status) { std::cerr << status.error().message << '\n';return 1; }
+}

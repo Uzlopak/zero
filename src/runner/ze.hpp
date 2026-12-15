@@ -84,6 +84,8 @@ class Qwen4Ze {
   void reset();
   // `following`: more tokens of the same prompt that later calls bring (options.dflash2_exact_tail counts from its end).
   [[nodiscard]] Status prefill(std::span<const uint32_t> tokens, size_t following=0);
+  // Advance prompt state without selecting a token or consuming a sampling draw.
+  [[nodiscard]] Status prefill_only(std::span<const uint32_t> tokens, size_t following);
   static constexpr size_t prefill_piece=Qwen4ZePrefill::widths.front();  // tokens a call best brings
   [[nodiscard]] Status forward(uint32_t token) { return prefill({&token,1}); }
   [[nodiscard]] Result<int32_t> selected() const;
@@ -205,6 +207,8 @@ class Qwen4Ze {
   // position the block has seen (draft() ran there).
   [[nodiscard]] Status follow(uint32_t token, size_t position);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
+  [[nodiscard]] Status prefill_impl(std::span<const uint32_t>, size_t following, bool select_last);
+  [[nodiscard]] Status exact_prefix(std::span<const uint32_t>);
   [[nodiscard]] Status step(uint32_t token, bool last);
   [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
   // Copies a chunk's last residual into the one-token path's, for the head.
@@ -243,6 +247,10 @@ class Qwen4Ze {
   std::optional<ZeBuffer> ngram_history_, ngram_out_, ngram_params_;
   std::optional<Qwen4ZeScreen> screen_;                // with options.draft and options.screen
   std::vector<std::unique_ptr<Qwen4ZePrefill>> chunks_;  // widest first; empty when no prompt can fill one
+  // Keep the most recent shape of each kind. An arbitrary sequence of prompt lengths
+  // must not accumulate command lists or private verification scratch.
+  std::unique_ptr<Qwen4ZeVerify> prefix_;
+  std::unique_ptr<Qwen4ZePrefill> combined_;
   std::deque<ZeBatch> trunk_;
   std::optional<ZeBatch> tail_;
   std::optional<ZeBatch> sample_nucleus_,sample_categorical_;

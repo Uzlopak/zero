@@ -71,6 +71,12 @@ struct DraftingRunner : StubRunner {
 struct WideRunner : StubRunner {
   static constexpr size_t prefill_piece = 1024;
   size_t following = 0;
+  bool skipped = false;
+  Status prefill_only(std::span<const uint32_t> tokens, size_t after) {
+    skipped = true;
+    following = after;
+    return StubRunner::prefill(tokens);
+  }
   using StubRunner::prefill;
   Status prefill(std::span<const uint32_t> tokens, size_t after) { following = after; return prefill(tokens); }
 };
@@ -83,7 +89,10 @@ void prompt_pieces() {
   const uint32_t tokens[] = {1, 2, 3};
   test_ok(model.feed(tokens, 40));
   test_require(runner->following == 40 && runner->fed == 3, "what follows reaches the runner");
+  test_require(runner->skipped, "intermediate prompt pieces skip the output head");
+  runner->skipped = false;
   test_require(bool(model.select(tokens)), "a selection");
+  test_require(!runner->skipped, "selection runs the output head");
   test_require(runner->following == 0, "nothing follows a selection");
   RunnerModel<StubRunner> plain(nullptr, std::make_unique<StubRunner>(), 0);
   test_require(plain.prefill_chunk() == 256, "a runner that names no piece");

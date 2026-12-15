@@ -12,6 +12,7 @@
 #include "ze/batch.hpp"
 
 #include <array>
+#include <bit>
 #include <map>
 #include <memory>
 #include <optional>
@@ -30,6 +31,19 @@ class Qwen4ZePrefill {
     while (!fits.empty() && positions<fits.front()) fits=fits.subspan(1);
     return fits;
   }
+  // Preserve scalar arithmetic for the leading remainder. Each original graph chooses its
+  // attention path from its last row, so leave sparse and crossing runs on their original schedule.
+  struct Plan { uint32_t prefix=0,combined=0; };
+  static constexpr Plan plan(uint32_t count,uint32_t start,uint32_t blocks,uint32_t capacity) {
+    if (count<widths.back()) return {};
+    const uint32_t first=count%widths.back(),batch=count-first;
+    Plan result;
+    if (first>=2 && !qwen4_qsa_selects_at(start+first-1,blocks)) result.prefix=first;
+    if (!std::has_single_bit(batch) && batch<=capacity && !qwen4_qsa_selects_at(start+count-1,blocks))
+      result.combined=batch;
+    return result;
+  }
+  uint32_t capacity() const { return capacity_; }
   const uint32_t width;  // tokens per chunk, a multiple of 8
   // With the DFlash 2 drafter the prompt's last `tail` tokens run one at a time, so their taps are exact: how many
   // of a call's `count` tokens those are, when `following` more of the prompt come after the call.
@@ -67,6 +81,7 @@ class Qwen4ZePrefill {
   std::vector<ZeBatch> batches_;
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
+  uint32_t capacity_=0;
   bool qsa_pair_=false;                           // two exact E4M3 queries per score subgroup
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
   // (the last entry is unused).
