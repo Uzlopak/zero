@@ -65,8 +65,12 @@ threads launched and the shortest and longest time.
 the whole GPU, so those running side by side get none, and nothing is reordered to count them. Such nodes show
 `compute` (XveActive), `stall`, `achieved_occ` (of the threads the kernel's register mode allows: 8 an EU at 128
 registers, 4 at 256), FPU, XMX and send activity, IPC, clock and memory traffic `bw`, which then decides `[MEM-BOUND]`;
-`[COMPUTE-BOUND]` marks `compute` or `xmx` of 70% or more. The traffic counters read a quarter on Arc 140T and are
-scaled by 4. The stock Metrics Library cannot make queries for this GPU with the `xe` driver (the graph then says so);
+`[COMPUTE-BOUND]` marks `compute` or `xmx` of 70% or more. The traffic counters read a quarter on Intel Arc 140T
+(PCI ID `8086:7d51`) and are scaled by 4 for that device only; other devices keep the driver's scale.
+Event queries and continuous sampling select the lowest matching ComputeBasic domain, including groups with
+multiple sampling capability bits. Query readout reuses scratch storage owned by each batch.
+Set `ZET_ENABLE_METRICS=1` before process startup; the metrics tests receive it from CTest.
+The stock Metrics Library cannot make queries for this GPU with the `xe` driver (the graph then says so);
 put one that can, such as the patched copy `unitrace` uses, first in `LD_LIBRARY_PATH`. Do not combine with `unitrace`.
 Cache hit rates and stall reasons are not in the group. Tracing and counters add overhead (gaps grow), so measure
 performance with `zero bench`.

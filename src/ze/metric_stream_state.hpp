@@ -13,6 +13,7 @@ struct ZeMetricStream::State {
   std::vector<std::pair<size_t,size_t>> chunks;
   uint32_t period{},actual_period{};
   uint64_t device_hz{},start_host{},end_host{},start_gpu{},end_gpu{};
+  double gti_scale=1;
   size_t used{};
   pthread_t thread{};
   bool live=false,active=false;

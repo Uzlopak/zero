@@ -2,7 +2,6 @@
 #include "ze/metric_stream.hpp"
 #include "ze/batch.hpp"
 #include "core/test_support.hpp"
-#include <cstdlib>
 #include <algorithm>
 #include <iostream>
 #include <sstream>
@@ -10,7 +9,6 @@ using namespace zero;
 int main(int argc,char**argv){
   test_require(argc==2,"usage: ze_metric_stream_test add.bin");
   test_require(!ZeMetricStream::create(0),"accepted zero sampling period");
-  setenv("ZET_ENABLE_METRICS","1",1);
   auto opened=ZeMetricStream::create(250000);
   if(!opened){std::cout<<opened.error().message<<'\n';return 77;}
   auto stream=std::move(*opened);

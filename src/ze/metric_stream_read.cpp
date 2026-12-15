@@ -48,9 +48,8 @@ Status ZeMetricStream::State::write(std::ostream& out) const {
     if(count%names.size())return failure("incomplete metric row");
     rows+=count/names.size();
     for(size_t j=0;j<count;j+=names.size())
-      // GTI reports a quarter of Arc 140T traffic; calibrated with a known-size streaming read.
       ZERO_CHECK(window.add(number(values[j+time]),number(values[j+duration]),
-          4*number(values[j+read]),4*number(values[j+write])));
+          gti_scale*number(values[j+read]),gti_scale*number(values[j+write])));
     for(size_t j=0;j<count;++j){
       if(j%names.size())out<<',';
       const auto& v=values[j];

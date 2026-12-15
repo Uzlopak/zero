@@ -5,13 +5,11 @@
 #include "core/dispatch_trace.hpp"
 #include "core/test_support.hpp"
 
-#include <cstdlib>
 #include <iostream>
 
 int main(int argc, char** argv) {
   using namespace zero;
   test_require(argc==2,"usage: ze_metrics_test add.bin");
-  setenv("ZET_ENABLE_METRICS","1",1);
   auto ctx=test_value(ZeContext::create());
   if (!ctx->metrics()) {
     test_require(!ctx->metrics_note().empty(),"counters that were asked for and are off need a reason");

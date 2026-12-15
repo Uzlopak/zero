@@ -9,6 +9,11 @@
 #include <vector>
 
 namespace zero {
+struct ZeMetricScratch {
+  std::vector<uint8_t> raw;
+  std::vector<zet_typed_value_t> values;
+};
+
 class ZeMetrics {
  public:
   // Activates the group on the context; the failure says why there are no counters.
@@ -17,14 +22,15 @@ class ZeMetrics {
   ZeMetrics(const ZeMetrics&) = delete;
   ZeMetrics& operator=(const ZeMetrics&) = delete;
   [[nodiscard]] Result<zet_metric_query_pool_handle_t> pool(uint32_t queries) const;
-  // The counters of a query whose submission has completed.
-  [[nodiscard]] Result<DispatchCounters> read(zet_metric_query_handle_t) const;
+  // The counters of a completed query. Each independent reader owns its reusable scratch.
+  [[nodiscard]] Result<DispatchCounters> read(zet_metric_query_handle_t, ZeMetricScratch&) const;
 
  private:
   ZeMetrics() = default;
   ze_context_handle_t context_{};
   ze_device_handle_t device_{};
   zet_metric_group_handle_t group_{};
+  double gti_scale_=1;
   std::vector<std::string> names_;  // the group's metrics, in the order of its values
 };
 

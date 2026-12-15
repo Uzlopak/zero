@@ -1,4 +1,6 @@
 #include "ze/metric_stream_state.hpp"
+#include "ze/metric_device.hpp"
+#include "ze/metric_group.hpp"
 #include <chrono>
 #include <thread>
 namespace zero {
@@ -14,17 +16,8 @@ Result<std::unique_ptr<ZeMetricStream>> ZeMetricStream::create(uint32_t period_n
   auto self=std::unique_ptr<ZeMetricStream>(new ZeMetricStream);
   self->state_=std::make_unique<State>();auto& s=*self->state_;
   ZERO_ASSIGN(ctx,ZeContext::create(false));s.ctx=std::move(ctx);
+  ZERO_ASSIGN(group,ze_metric_group(s.ctx->device(),ZET_METRIC_GROUP_SAMPLING_TYPE_FLAG_TIME_BASED));s.group=group;
   uint32_t count=0;
-  ZERO_CHECK(ze_check(zetMetricGroupGet(s.ctx->device(),&count,nullptr),"zetMetricGroupGet"));
-  std::vector<zet_metric_group_handle_t> groups(count);
-  ZERO_CHECK(ze_check(zetMetricGroupGet(s.ctx->device(),&count,groups.data()),"zetMetricGroupGet"));
-  for(const auto group:groups){
-    zet_metric_group_properties_t p{ZET_STRUCTURE_TYPE_METRIC_GROUP_PROPERTIES};
-    ZERO_CHECK(ze_check(zetMetricGroupGetProperties(group,&p),"zetMetricGroupGetProperties"));
-    if(std::string_view(p.name)=="ComputeBasic" && (p.samplingType&ZET_METRIC_GROUP_SAMPLING_TYPE_FLAG_TIME_BASED))s.group=group;
-  }
-  if(!s.group)return failure("no time-based ComputeBasic metrics (set ZET_ENABLE_METRICS=1 before startup)",ErrorCode::unsupported);
-  count=0;
   ZERO_CHECK(ze_check(zetMetricGet(s.group,&count,nullptr),"zetMetricGet"));
   std::vector<zet_metric_handle_t> metrics(count);
   ZERO_CHECK(ze_check(zetMetricGet(s.group,&count,metrics.data()),"zetMetricGet"));
@@ -36,6 +29,7 @@ Result<std::unique_ptr<ZeMetricStream>> ZeMetricStream::create(uint32_t period_n
   ze_device_properties_t properties{ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES_1_2};
   ZERO_CHECK(ze_check(zeDeviceGetProperties(s.ctx->device(),&properties),"zeDeviceGetProperties"));
   s.device_hz=properties.timerResolution;
+  s.gti_scale=metric_gti_scale(properties.vendorId,properties.deviceId);
   if(!s.device_hz)return failure("device has no timestamp frequency",ErrorCode::unsupported);
   ZERO_CHECK(ze_check(zetContextActivateMetricGroups(s.ctx->context(),s.ctx->device(),1,&s.group),"zetContextActivateMetricGroups"));
   s.active=true;s.period=period_ns;

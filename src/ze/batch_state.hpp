@@ -27,6 +27,7 @@ struct ZeBatch::State {
   ze_command_queue_handle_t execution_queue() const { return (group_queue?group_queue:queue)->handle; }
   std::vector<ze_event_handle_t> events;
   ZeQueries queries;
+  ZeMetricScratch metric_scratch;
   std::vector<zet_metric_query_handle_t> counted;  // per dispatch; null: not counted
   ~State() {
     // Recorded commands borrow kernels, buffers and events until their queue completes, including a held run.

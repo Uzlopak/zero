@@ -86,7 +86,7 @@ Status ZeBatch::finish() {
         const bool skipped=launch_[i] && !launch_[i][0];
         if (!state_->counted[i] || skipped || !(times.dispatch_ms[i]>0)) continue;
         // Counters that cannot be read are left out; the run itself succeeded.
-        if (auto read=metrics->read(state_->counted[i])) counters[i]=*read;
+        if (auto read=metrics->read(state_->counted[i],state_->metric_scratch)) counters[i]=*read;
       }
     trace->add(state_.get(),dispatches,times.dispatch_ms,times.dispatch_weight_bytes,times.dispatch_start_ms,counters);
     trace->note(state_->ctx->metrics_note());
