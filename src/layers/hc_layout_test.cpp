@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
     return value;
   };
   const uint32_t tokens=number(argv[3]),channels=number(argv[4]);
-  test_require(tokens<=32 && (channels==16 || channels==32 || channels==64),"unsupported layout");
+  test_require(tokens<=32 && (channels==16 || channels==32 || channels==64 || channels==128),"unsupported layout");
   auto context=test_value(ZeContext::create());
   auto baseline=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_up_mix_batch"));
   auto candidate=test_value(Qwen4ZeKernel::load(*context,argv[2],argc==6?argv[5]:"hc_up_mix_batch"));
@@ -24,6 +24,10 @@ int main(int argc, char** argv) {
   test_require(candidate.kernel.info().private_bytes==0,"candidate uses private scratch");
   test_require(candidate.kernel.info().subgroup_size==8 || candidate.kernel.info().subgroup_size==16,
       "unexpected logical subgroup size");
+  const bool registers=channels==128;
+  if (registers)
+    test_require(candidate.kernel.info().local_bytes==0 && candidate.kernel.info().registers==128 &&
+                 candidate.kernel.info().subgroup_size==8,"register mix requires SIMD8, 128 GRFs and no SLM");
   constexpr uint32_t capacity=1032,width=2048,streams=4,rank=256,wide=width*streams;
   std::mt19937 rng(83);
   const auto device=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device)); };
@@ -51,7 +55,8 @@ int main(int argc, char** argv) {
       auto batch=test_value(ZeBatch::create(*context,2));
       test_ok(batch.add("retained mix",baseline.kernel,{(m+7)/8,width/32,1},{128,1,1},
           {x,up,residual,weight,norms,want,u(m),u(width),u(stride)}));
-      test_ok(batch.add("candidate mix",candidate.kernel,{(m+tokens-1)/tokens,width/channels,1},{4*channels,1,1},
+      const uint32_t threads=registers?channels:4*channels;
+      test_ok(batch.add("candidate mix",candidate.kernel,{(m+tokens-1)/tokens,width/channels,1},{threads,1,1},
           {x,up,residual,weight,norms,got,u(m),u(width),u(stride)}));
       test_ok(batch.prepare());test_ok(batch.run());
       test_ok(context->copy(expected.mapped(),want.mapped(),want.size()));

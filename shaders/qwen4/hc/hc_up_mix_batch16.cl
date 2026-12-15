@@ -1,4 +1,6 @@
 // ze-options:
+// This OpenCL baseline uses 32 channels per group. The hand-written Xe
+// kernel keeps gates in registers and takes 128 channels per group.
 // Stateful addressing: x, weights, residual, w, norms and mixed are each under 4 GB.
 // hc_up_q6k_batch with hc_mix folded in, as hc_up_q6k does for one token: the gates never leave SLM.
 // gate[t][s][c] = dot(Q6_K row s * width + c, x + t * xstride), k = 256, in FP32 and in hc_up_q6k_batch's

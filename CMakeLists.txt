@@ -611,7 +611,7 @@ add_executable(qwen4_ze_hc_layout_test src/layers/hc_layout_test.cpp)
 target_link_libraries(qwen4_ze_hc_layout_test PRIVATE qwen4_reference zero_ze)
 add_dependencies(qwen4_ze_hc_layout_test ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16)
 add_test(NAME qwen4_ze_hc_layout COMMAND qwen4_ze_hc_layout_test
-  ${CMAKE_CURRENT_BINARY_DIR}/ze ${CMAKE_CURRENT_BINARY_DIR}/ze 16 32 hc_up_mix_batch16)
+  ${CMAKE_CURRENT_BINARY_DIR}/ze ${CMAKE_CURRENT_BINARY_DIR}/ze 16 128 hc_up_mix_batch16)
 set_tests_properties(qwen4_ze_hc_layout PROPERTIES RUN_SERIAL TRUE)
 add_executable(qwen4_ze_hc_tiled_test src/layers/hc_tiled_test.cpp)
 target_link_libraries(qwen4_ze_hc_tiled_test PRIVATE qwen4_reference zero_ze)
