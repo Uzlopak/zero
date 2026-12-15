@@ -1,0 +1,485 @@
+{
+  "revision": "9a576d6078994d9aa1af51e33daaa3bba677a5b2",
+  "cases": [
+    {
+      "name": "book",
+      "source": "scripts/server-test-structured.py",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "genre": {
+            "type": "string",
+            "enum": [
+              "fiction",
+              "non-fiction",
+              "fantasy",
+              "sci-fi",
+              "mystery",
+              "biography",
+              "history",
+              "other"
+            ]
+          },
+          "page_count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title",
+          "author",
+          "year",
+          "genre",
+          "page_count"
+        ]
+      },
+      "prompt": "Extract these facts exactly: title The Hobbit; author J. R. R. Tolkien; year 1937; genre fantasy; page_count 310.",
+      "expected": {
+        "title": "The Hobbit",
+        "author": "J. R. R. Tolkien",
+        "year": 1937,
+        "genre": "fantasy",
+        "page_count": 310
+      }
+    },
+    {
+      "name": "sentiment",
+      "source": "scripts/server-test-structured.py",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sentiment": {
+            "type": "string",
+            "enum": [
+              "positive",
+              "negative",
+              "neutral"
+            ]
+          },
+          "confidence": {
+            "type": "number"
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "sentiment",
+          "confidence",
+          "keywords"
+        ]
+      },
+      "prompt": "Classify this review: I love this wonderful, reliable product! Return confidence between 0 and 1 and one to five nonempty keywords.",
+      "expected": {
+        "sentiment": "positive"
+      },
+      "ranges": {
+        "confidence": [
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "name": "recipe",
+      "source": "scripts/server-test-structured.py",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "servings": {
+            "type": "integer"
+          },
+          "ingredients": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "item": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item",
+                "quantity"
+              ]
+            }
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "string"
+            }
+          },
+          "prep_time_minutes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "servings",
+          "ingredients",
+          "steps",
+          "prep_time_minutes"
+        ]
+      },
+      "prompt": "Give a very concise tomato salad recipe for exactly 2 servings. Use exactly two ingredients and two short steps.",
+      "expected": {
+        "servings": 2
+      }
+    },
+    {
+      "name": "shopping",
+      "source": "scripts/server-test-structured.py",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "recommendation": {
+            "type": "string"
+          },
+          "ranked_candidates": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "product_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "score": {
+                  "type": "number"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "product_id",
+                "title",
+                "score",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "recommendation",
+          "ranked_candidates"
+        ]
+      },
+      "prompt": "Use search_products to find laptops. Then call get_product_details for each of the two returned IDs before answering. Compare both for programming; favor RAM. Do the lookups now.",
+      "expected": {},
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "search_products",
+            "description": "Search a product catalogue by keyword.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "query": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "query"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "get_product_details",
+            "description": "Get detailed specs for a product by ID.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "product_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "product_id"
+              ]
+            }
+          }
+        }
+      ],
+      "required_tools": [
+        "search_products",
+        "get_product_details"
+      ],
+      "replies": {
+        "search_products": {
+          "products": [
+            {
+              "product_id": "laptop-a",
+              "title": "Atlas",
+              "price": 900
+            },
+            {
+              "product_id": "laptop-b",
+              "title": "Boreal",
+              "price": 1100
+            }
+          ]
+        },
+        "get_product_details": {
+          "laptop-a": {
+            "product_id": "laptop-a",
+            "title": "Atlas",
+            "price": 900,
+            "ram_gb": 16,
+            "battery_hours": 12
+          },
+          "laptop-b": {
+            "product_id": "laptop-b",
+            "title": "Boreal",
+            "price": 1100,
+            "ram_gb": 32,
+            "battery_hours": 9
+          }
+        }
+      },
+      "lookup": {
+        "get_product_details": "product_id"
+      },
+      "allowed_ids": [
+        "laptop-a",
+        "laptop-b"
+      ],
+      "after_tools": true
+    },
+    {
+      "name": "research",
+      "source": "scripts/server-test-structured.py",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "country": {
+            "type": "string"
+          },
+          "capital": {
+            "type": "string"
+          },
+          "population": {
+            "type": "integer"
+          },
+          "climate_summary": {
+            "type": "string"
+          },
+          "highlights": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "items": {
+              "type": "string"
+            }
+          },
+          "suitable_for_tourism": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "country",
+          "capital",
+          "population",
+          "climate_summary",
+          "highlights",
+          "suitable_for_tourism"
+        ]
+      },
+      "prompt": "Use both get_country_stats and get_climate_info for Norway before answering. Use the actual tool results. Provide a concise report with two highlights.",
+      "expected": {
+        "country": "Norway",
+        "capital": "Oslo",
+        "population": 5500000
+      },
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_country_stats",
+            "description": "Fetch basic statistics for a country (population, GDP, capital).",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "country": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "country"
+              ]
+            }
+          }
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "get_climate_info",
+            "description": "Fetch climate information for a country.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "country": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "country"
+              ]
+            }
+          }
+        }
+      ],
+      "required_tools": [
+        "get_country_stats",
+        "get_climate_info"
+      ],
+      "replies": {
+        "get_country_stats": {
+          "country": "Norway",
+          "capital": "Oslo",
+          "population": 5500000
+        },
+        "get_climate_info": {
+          "country": "Norway",
+          "climate_summary": "Cold winters and mild summers.",
+          "highlights": [
+            "Fjords",
+            "Northern lights"
+          ]
+        }
+      },
+      "after_tools": true
+    },
+    {
+      "name": "required",
+      "source": "tools/server/tests/unit/test_tool_call.py",
+      "prompt": "Call test with success true.",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "test",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "success": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "success"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": "required",
+      "expect_call": "test",
+      "expected_arguments": {
+        "success": true
+      }
+    },
+    {
+      "name": "named",
+      "source": "tools/server/tests/unit/test_tool_call.py (named-choice extension)",
+      "prompt": "Find the current weather in Paris. Call weather now.",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "weather",
+            "description": "Get the current weather for a city.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": {
+        "type": "function",
+        "function": {
+          "name": "weather"
+        }
+      },
+      "expect_call": "weather",
+      "expected_arguments": {
+        "city": "Paris"
+      }
+    },
+    {
+      "name": "none",
+      "source": "tools/server/tests/unit/test_tool_call.py",
+      "prompt": "Say exactly hello.",
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "weather",
+            "description": "Get the current weather for a city.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      ],
+      "tool_choice": "none",
+      "expect_no_calls": true
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 #pragma once
 #include "serve/request.hpp"
 #include "core/status.hpp"
+#include "core/grammar.hpp"
 
 #include <array>
 #include <chrono>
@@ -40,6 +41,11 @@ class ServeModel {
   virtual ~ServeModel() = default;
   // Sampling for the selections that follow; temperature 0 is greedy.
   [[nodiscard]] virtual Status configure(const SamplingParams&) = 0;
+  // Configuration is uploaded before generation; no CPU matcher runs per token.
+  [[nodiscard]] virtual Status constrain(const ByteGrammar* program) {
+    if (program) return failure("this backend does not support GPU generation constraints", ErrorCode::unsupported);
+    return {};
+  }
   // Consumes prompt tokens that need no selection; `following` more of the same prompt come after them, or SIZE_MAX
   // for tokens before the last message, which are not part of the prompt's tail however short the rest is.
   [[nodiscard]] virtual Status feed(std::span<const uint32_t>, size_t following) = 0;

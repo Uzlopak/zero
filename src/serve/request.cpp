@@ -1,6 +1,7 @@
 #include "serve/request.hpp"
 #include "serve/json.hpp"
 #include "serve/tool_schema.hpp"
+#include "serve/constraints.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -66,7 +67,8 @@ std::optional<Element> field(Element object, std::string_view key) {
   }
   if (const auto format = field(root, "response_format")) {
     std::string_view type;
-    if (!ignore && ((*format)["type"].get(type) || type != "text")) return failure("only the text response_format is supported");
+    if (!ignore && ((*format)["type"].get(type) || (type != "text" && type != "json_schema")))
+      return failure("response_format supports text and json_schema");
   }
   if (const auto stop = field(root, "stop")) {
     std::string_view one;
@@ -122,19 +124,30 @@ std::optional<Element> field(Element object, std::string_view key) {
   return out + "]";
 }
 
-[[nodiscard]] Result<std::string> message(Element value, const RequestDefaults& defaults) {
+[[nodiscard]] Result<std::string> message(Element value, const RequestDefaults& defaults, std::string_view suffix = {}) {
   Object fields;
   std::string_view role;
   if (value.get(fields) || value["role"].get(role)) return failure("each message needs a role");
   std::string out = "{\"role\":" + json_quote(role == "developer" ? "system" : role);
+  bool content=false;
   for (auto [key, item] : fields) {
     if (key == "role" || item.is_null()) continue;
     out += "," + json_quote(key) + ":";
-    if (key == "tool_calls") {
+    if (key == "content" && !suffix.empty()) {
+      content=true;
+      std::string_view text;
+      if (!item.get(text)) out+=json_quote(std::string(text)+"\n\n"+std::string(suffix));
+      else if (item.is_array()) {
+        std::string parts=simdjson::minify(item); parts.pop_back();
+        if (parts.size()>1) parts+=',';
+        out+=parts+"{\"type\":\"text\",\"text\":"+json_quote("\n\n"+std::string(suffix))+"}]";
+      } else return failure("system content must be text or text parts");
+    } else if (key == "tool_calls") {
       ZERO_ASSIGN(calls, tool_calls(item));
       out += calls;
     } else out += simdjson::minify(item);
   }
+  if (!suffix.empty() && !content) out+=",\"content\":"+json_quote(suffix);
   if (role == "assistant" && !field(value, "content") && defaults.fill_empty_assistant) out += ",\"content\":\"\"";
   return out + "}";
 }
@@ -193,34 +206,29 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
   ZERO_CHECK(parse_common(root, request, defaults));
   Array messages;
   if (root["messages"].get(messages) || !messages.size()) return failure("messages must be a nonempty array");
+  std::string effort;
+  ZERO_ASSIGN(enabled, thinking(root, defaults.thinking, defaults.named_effort, effort));
+  request.thinking = enabled;
+  ZERO_CHECK(prepare_constraints(body,request,defaults));
   std::string json = "{\"messages\":[";
   bool first = true;
   for (auto value : messages) {
-    ZERO_ASSIGN(rendered, message(value, defaults));
+    std::string_view suffix;
+    if (first && !request.format_instruction.empty()) {
+      std::string_view role;
+      if (!value["role"].get(role) && (role=="system" || role=="developer")) suffix=request.format_instruction;
+      else { json+="{\"role\":\"system\",\"content\":"+json_quote(request.format_instruction)+"}"; first=false; }
+    }
+    ZERO_ASSIGN(rendered, message(value, defaults, suffix));
     if (!first) json += ',';
     first = false;
     json += rendered;
   }
   json += "]";
-
-  std::string_view choice = "auto";
-  if (const auto value = field(root, "tool_choice"))
-    if (value->get(choice) || (choice != "auto" && choice != "none")) {
-      if (!defaults.ignore_unsupported) return failure("tool_choice supports auto and none");
-      choice = "auto";  // required and named functions cannot be forced: the model decides
-    }
-  if (const auto tools = field(root, "tools")) {
-    Array list;
-    if (tools->get(list)) return failure("tools must be an array");
-    if (list.size() && choice != "none") {
-      const auto definitions = simdjson::minify(list);
-      ZERO_CHECK(collect_tool_schemas(definitions, request.schemas, request.validators));
-      json += ",\"tools\":" + definitions;
-    }
-  }
-  std::string effort;
-  ZERO_ASSIGN(enabled, thinking(root, defaults.thinking, defaults.named_effort, effort));
-  request.thinking = enabled;
+  // Constrained calls use the JSON envelope described in the system message;
+  // native template tool instructions would ask for the model's XML format.
+  if (!request.tools_json.empty() && request.constraint_reply!=ApiRequest::ConstraintReply::tool)
+    json+=",\"tools\":"+request.tools_json;
   json += ",\"add_generation_prompt\":true,\"enable_thinking\":";
   json += enabled ? "true" : "false";
   request.template_json = json + ",\"reasoning_effort\":" + (defaults.named_effort ? json_quote(effort) : effort) + "}";
@@ -233,6 +241,10 @@ Result<ApiRequest> parse_completion_request(std::string_view body, const Request
   ZERO_CHECK(parse_root(parser, body, root));
   ApiRequest request;
   ZERO_CHECK(parse_common(root, request, defaults));
+  if (const auto format=field(root,"response_format")) {
+    std::string_view type;
+    if (!(*format)["type"].get(type) && type=="json_schema") return failure("JSON Schema formatting requires chat/completions");
+  }
   std::string_view prompt;
   if (root["prompt"].get(prompt) || prompt.empty()) return failure("prompt must be a nonempty string");
   request.prompt = prompt;

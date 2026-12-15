@@ -22,6 +22,7 @@
 #include <string>
 
 namespace zero {
+class Qwen4ZeGrammar;
 class Qwen4ZeVerify {
  public:
   static constexpr uint32_t max_width=8;  // the m-token kernels' limit: four, and above four their eight-token forks
@@ -37,7 +38,8 @@ class Qwen4ZeVerify {
   // sampler does with that draw; without, each row is greedy. With `profile`, adds each dispatch's GPU time
   // under "verify <name>".
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
-                           std::span<const SampleParams> draws={}, ZeProfile* profile=nullptr);
+                           std::span<const SampleParams> draws={}, ZeProfile* profile=nullptr, Qwen4ZeGrammar* grammar=nullptr);
+  [[nodiscard]] Result<uint32_t> constrained_acceptance() const;
   // After run(): row t's choice, -1 for unusable logits.
   int32_t pick(uint32_t t) const;
   // Applies the recurrent updates of the first `accepted` tokens of the last run, 1 <= accepted <= width.
@@ -64,11 +66,13 @@ class Qwen4ZeVerify {
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   std::optional<ZeBatch> trunk_, commit_;
+  std::optional<ZeBatch> grammar_batch_;
+  Qwen4ZeGrammar* grammar_owner_=nullptr;
   // step_: the run's {position, tokens, epsilon, rope_base}, then the same for each token alone; commit_step_:
   // {position, accepted, ...}. picks_: 64 bytes per row, its greedy choice and then the sampler's state
   // (sample.cl); params_ and sampled_: 16 bytes per row, its draw (SampleParams) and its sampled token.
   ZeBuffer ids_, step_, commit_step_, rows_, picks_, params_, sampled_;
   size_t row_bytes_=0;
-  bool ran_=false, sampling_=false;
+  bool ran_=false, sampling_=false, constrained_=false;
 };
 }

@@ -2,6 +2,7 @@
 #include "speculation/verify.hpp"
 #include "layers/attn.hpp"
 #include "cli/model_sampler.hpp"
+#include "runner/grammar.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -121,10 +122,18 @@ int32_t Qwen4ZeVerify::pick(uint32_t t) const {
 }
 
 Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
-                          std::span<const SampleParams> draws, ZeProfile* profile) {
+                          std::span<const SampleParams> draws, ZeProfile* profile, Qwen4ZeGrammar* grammar) {
   if (tokens.size()!=width) return failure("Qwen4: a verify run has a fixed width");
   if (!draws.empty() && draws.size()!=width) return failure("Qwen4: a verify run takes one draw per row");
   ran_=false;
+  constrained_=grammar && grammar->enabled();
+  if (constrained_ && !grammar_batch_) {
+    ZERO_ASSIGN(batch,ZeBatch::create(context_,24)); grammar_batch_.emplace(std::move(batch));
+    ZERO_CHECK(grammar->record(*grammar_batch_,{*buffers_.at("vocab_logits"),*buffers_.at("vocab_partials"),picks_,
+        *buffers_.at("sample_partials"),params_,sampled_,ids_},width,*sample_gate_));
+    ZERO_CHECK(grammar_batch_->prepare()); grammar_owner_=grammar;
+  }
+  if (constrained_ && grammar_owner_!=grammar) return failure("a verifier's grammar owner must remain alive and stable");
   sampling_=!draws.empty();
   if (sampling_) {
     for (uint32_t t=0;t<width;++t) std::memcpy(params_.data<uint8_t>()+t*16,&draws[t],sizeof(SampleParams));
@@ -143,6 +152,7 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   ZERO_CHECK(trunk_->release());
   ZERO_CHECK(trunk_->finish());
   ZERO_CHECK(read);
+  if (constrained_) ZERO_CHECK(grammar_batch_->run(profile!=nullptr));
   ran_=true;
   if (!profile) return {};
   ZERO_ASSIGN(times,trunk_->timings());
@@ -154,6 +164,15 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
     busy+=times.dispatch_ms[i];
   }
   (*profile)["verify (between dispatches)"].ms+=times.total_ms-busy;
+  if (constrained_) {
+    ZERO_ASSIGN(selection,grammar_batch_->timings());
+    double selection_busy=0;
+    for(size_t i=0;i<selection.dispatch_ms.size();++i) {
+      (*profile)["verify constrained "+grammar_batch_->name(i)].ms+=selection.dispatch_ms[i];
+      selection_busy+=selection.dispatch_ms[i];
+    }
+    (*profile)["verify constrained (between dispatches)"].ms+=selection.total_ms-selection_busy;
+  }
   return {};
 }
 
@@ -166,5 +185,12 @@ Status Qwen4ZeVerify::commit(uint32_t accepted, ZeProfile* profile) {
   ZERO_ASSIGN(times,commit_->timings());
   for (size_t i=0;i<times.dispatch_ms.size();++i) (*profile)["verify "+commit_->name(i)].ms+=times.dispatch_ms[i];
   return {};
+}
+
+Result<uint32_t> Qwen4ZeVerify::constrained_acceptance() const {
+  if (!ran_ || !constrained_) return failure("no constrained verification has completed");
+  const uint32_t accepted=picks_.data<uint32_t>()[9];
+  if (accepted>=width) return failure("invalid GPU grammar acceptance count",ErrorCode::validation);
+  return accepted;
 }
 }

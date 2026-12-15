@@ -8,6 +8,11 @@ add_custom_command(OUTPUT "${schema_archive}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildJinja.cmake"
   DEPENDS cmake/BuildJinja.cmake cmake/CargoArtifact.cmake "${schema_crate}/Cargo.toml" "${schema_crate}/Cargo.lock"
     "${schema_crate}/src/lib.rs" "${schema_crate}/src/value.rs"
+    "${schema_crate}/src/dfa.rs" "${schema_crate}/src/nfa.rs"
+    "${schema_crate}/src/grammar.rs" "${schema_crate}/src/grammar_shape.rs"
+    "${schema_crate}/src/grammar_string.rs" "${schema_crate}/src/grammar_number.rs"
+    "${schema_crate}/src/grammar_object.rs" "${schema_crate}/src/grammar_array.rs"
+    "${schema_crate}/src/json_document.rs"
   COMMENT "Building the static JSON Schema validator" VERBATIM)
 add_custom_target(json_schema_archive DEPENDS "${schema_archive}")
 add_library(zero_schema STATIC IMPORTED)

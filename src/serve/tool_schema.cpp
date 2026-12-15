@@ -1,5 +1,6 @@
 #include "serve/tool_schema.hpp"
 #include "serve/reply.hpp"
+#include "serve/json_document.hpp"
 
 #include <simdjson.h>
 
@@ -23,29 +24,33 @@ std::string parameter_type(simdjson::dom::element root, simdjson::dom::element s
 }
 
 Status collect_tool_schemas(std::string_view tools, ToolSchemas& types, ToolValidators& validators) {
+  ZERO_ASSIGN(document,JsonDocument::parse(tools));
   simdjson::dom::parser parser;
   simdjson::dom::array list;
   if (parser.parse(tools.data(), tools.size()).get(list)) return failure("tools must be an array");
+  size_t index=0;
   for (auto tool : list) {
     simdjson::dom::element function, parameters, strict, kind;
     std::string_view name, type;
     if (!tool["type"].get(kind) && (kind.get(type) || type != "function"))
       return failure("only function tools are supported");
-    if (tool["function"].get(function)) function = tool;
+    const bool wrapped=!tool["function"].get(function);
+    if (!wrapped) function = tool;
+    const std::string path="/"+std::to_string(index++)+(wrapped?"/function":"");
     if (function["name"].get(name) || name.empty()) return failure("a tool needs a nonempty function name");
     if (validators.contains(name)) return failure("duplicate tool name: " + std::string(name));
-    if (!function["strict"].get(strict) && !strict.is_null()) {
-      bool enabled = false;
-      if (strict.get(enabled) || enabled) return failure("strict tool generation is not supported");
-    }
+    bool enabled=false;
+    if (!function["strict"].get(strict) && !strict.is_null() && strict.get(enabled)) return failure("strict must be a boolean");
     std::string schema = R"({"type":"object","additionalProperties":false})";
     const bool has_parameters = !function["parameters"].get(parameters);
     if (has_parameters) {
       if (!parameters.is_object()) return failure("function parameters must be a schema object");
-      schema = simdjson::minify(parameters);
+      ZERO_ASSIGN(source,document.member(path+"/parameters"));
+      if (!source) return failure("missing tool parameter schema");
+      schema = std::move(*source);
     }
     ZERO_ASSIGN(compiled, JsonSchema::compile(schema));
-    validators.emplace(std::string(name), std::move(compiled));
+    validators.emplace(std::string(name), ToolDefinition{std::move(compiled),schema,enabled});
     auto& fields = types[std::string(name)];
     simdjson::dom::object properties;
     if (!has_parameters || parameters["properties"].get(properties)) continue;
@@ -64,7 +69,7 @@ Status validate_tool_call(const ToolCall& call, const ToolValidators& validators
   simdjson::dom::object arguments;
   if (parser.parse(call.arguments).get(arguments))
     return failure("tool arguments must be a JSON object", ErrorCode::validation);
-  if (const auto status = found->second.validate(call.arguments); !status)
+  if (const auto status = found->second.validator.validate(call.arguments); !status)
     return failure("tool '" + call.name + "': " + status.error().message, ErrorCode::validation);
   return {};
 }

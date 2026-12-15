@@ -49,7 +49,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
                  {"draft", parsed.draft ? "mtp" : parsed.drafter.empty() ? "none" : "dflash2"}, {"ngram", std::to_string(parsed.ngram)},
                  {"draft_tokens", speculating ? std::to_string(parsed.drafts) : "0"}};
   engine.named_effort = true;  // its template takes xhigh, high, low or off
-  engine.model = std::make_unique<RunnerModel<Qwen4Ze>>(keep, std::move(runner), speculating ? parsed.drafts : 0u);
+  engine.model = std::make_unique<RunnerModel<Qwen4Ze>>(keep, std::move(runner), speculating ? parsed.drafts : 0u, &*files->tokenizer);
   ZERO_CHECK(configure_chatml(engine, files));
   return engine;
 }

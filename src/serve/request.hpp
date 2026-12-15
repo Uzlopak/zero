@@ -1,6 +1,7 @@
 #pragma once
 #include "core/status.hpp"
 #include "serve/json_schema.hpp"
+#include "core/grammar.hpp"
 
 #include <cstdint>
 #include <map>
@@ -19,15 +20,18 @@ struct SamplingParams {
 };
 // XML argument encoding hints: "string" preserves text; other types permit JSON parsing.
 using ToolSchemas = std::map<std::string, std::map<std::string, std::string>, std::less<>>;
-using ToolValidators = std::map<std::string, JsonSchema, std::less<>>;
+struct ToolDefinition { JsonSchema validator; std::string source; bool strict = false; };
+using ToolValidators = std::map<std::string, ToolDefinition, std::less<>>;
 struct RequestDefaults {
   SamplingParams sampling;
   bool thinking = false;
   bool fill_empty_assistant = true;  // templates that reject a null content
   bool named_effort = false;         // the template wants reasoning_effort as xhigh, high, low or off
   bool ignore_unsupported = false;  // options the server cannot honour (not n above 1) are dropped, not rejected
+  bool constrain_tools = false;  // opt in when a client sends only ordinary automatic tool calls
 };
 struct ApiRequest {
+  enum class ConstraintReply { native, json, tool };
   std::string template_json;  // chat: the request the chat template renders
   std::string prompt;         // completions: raw text
   std::string model;
@@ -35,6 +39,12 @@ struct ApiRequest {
   std::vector<std::string> stop;
   ToolSchemas schemas;
   ToolValidators validators;
+  std::optional<ByteGrammar> grammar;
+  std::optional<JsonSchema> response_schema;
+  ConstraintReply constraint_reply = ConstraintReply::native;
+  std::string format_instruction;
+  std::string tools_json;
+  bool constraint_content_json = false;
   std::optional<uint64_t> seed;
   bool stream = false, include_usage = false, thinking = false;
 };

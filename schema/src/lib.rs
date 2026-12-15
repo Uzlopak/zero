@@ -1,4 +1,13 @@
 mod value;
+mod dfa;
+mod nfa;
+mod grammar;
+mod grammar_array;
+mod grammar_object;
+mod grammar_shape;
+mod grammar_number;
+mod grammar_string;
+mod json_document;
 
 use jsonschema::{Draft, PatternOptions, Validator};
 use std::ffi::c_void;
@@ -17,6 +26,34 @@ impl Bytes {
     }
 }
 type Sink = extern "C" fn(*mut c_void, *const u8, usize);
+type WordsSink = extern "C" fn(*mut c_void, *const u32, usize);
+
+#[no_mangle]
+pub unsafe extern "C" fn zero_grammar_compile(
+    source: Bytes, thinking: bool, sink: WordsSink, result: *mut c_void, errors: Sink, output: *mut c_void,
+) -> bool {
+    let error = match catch_unwind(|| grammar::compile(source.get(),thinking)) {
+        Ok(Ok(program)) => {
+            let words = program.words(); sink(result, words.as_ptr(), words.len()); return true;
+        }
+        Ok(Err(error)) => error,
+        Err(_) => "GPU grammar compilation failed".into(),
+    };
+    errors(output, error.as_ptr(), error.len()); false
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn zero_grammar_expand(source: Bytes, sink: Sink, output: *mut c_void) -> bool {
+    let error = match catch_unwind(|| {
+        compile(source.get())?;
+        serde_json::to_string(&grammar_shape::expand(&value::parse(source.get())?)?).map_err(|error| error.to_string())
+    }) {
+        Ok(Ok(text)) => { sink(output,text.as_ptr(),text.len()); return true; }
+        Ok(Err(error)) => error,
+        Err(_) => "schema reference expansion failed".into(),
+    };
+    sink(output,error.as_ptr(),error.len()); false
+}
 
 fn compile(bytes: &[u8]) -> Result<Validator, String> {
     let schema = value::parse(bytes)?;

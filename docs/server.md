@@ -7,16 +7,23 @@ build/zero serve -m MODEL.gguf                 # Qwen4 (needs --ple FILE), on ht
 ```
 
 Options: `--host`, `--port`, `-c`, `--alias`, `--api-key`, `--temp`, `--top-p`,
-`-n`, `--think`, and the Qwen4 flags of `zero --help`.
+`-n`, `--think`, `--constrain-tools`, and the Qwen4 flags of `zero --help`.
 
 For OpenCode, see [the project setup and coding-task checks](agentic.md).
+
+Common flags mirror llama.cpp names, but this is a subset: supported values and
+defaults can differ. `--spec-type draft-mtp` selects MTP; `--draft` is Zero's
+boolean shorthand. `--ple`, `--constrain-tools` and the NVFP4 KV format are
+Zero-specific. JSON Schema constraints currently enter through the chat API's
+`response_format`; llama.cpp's `--grammar`, `--json-schema` and
+`--json-schema-file` CLI options are not implemented here.
 
 ## Qwen4
 
 ```sh
 build/zero serve -m Qwen4-...-00001-of-00002.gguf \
   --ple Qwen4-...-engram-Q8_0.gguf_file \
-  -c 262144 -ctk nvfp4 -ctv nvfp4 --draft
+  -c 262144 -ctk nvfp4 -ctv nvfp4 --draft --constrain-tools
 ```
 
 Recommended for Qwen4/OpenCode: 262144 tokens of context, NVFP4 attention KV
@@ -59,17 +66,19 @@ in FILE: the first request restores the longest saved one it continues, and the 
   `predicted_ms`, `predicted_per_second`, and `draft_n`, `draft_n_accepted` (llama.cpp's names).
 
 Per request: `temperature`, `top_p`, `seed`, `max_tokens` / `max_completion_tokens`, `stop`,
-`tool_choice` (`auto`, `none`), `reasoning_effort`, `enable_thinking`. Options that would change
+`tool_choice` (`auto`, `none`, `required`, named function), `response_format` (`text`,
+`json_schema`), `reasoning_effort`, `enable_thinking`. Options that would change
 the reply but are not implemented (`n` > 1, penalties, `logit_bias`, `logprobs`,
-`response_format`, forced tool calls) are rejected with HTTP 400. `--ignore-unsupported` drops them
-instead (`tool_choice` `required` or a named function then acts as `auto`, the model decides); `n` > 1 is
-still rejected. Agent clients that send these fields by default need it.
+unsupported response formats) are rejected with HTTP 400. `--ignore-unsupported` drops
+unimplemented optional fields; `n` > 1 is still rejected. Implemented JSON Schema and
+forced-tool requests remain checked and are never silently weakened.
 
 Completed tool calls must name an offered function and pass its JSON Schema;
 invalid generated calls are reported as errors before tool delivery.
 See [tool validation, schema support and generation constraints](tool-calls.md).
-`function.strict: true` remains unsupported and is rejected even with
-`--ignore-unsupported`.
+`function.strict: true`, required/named choices and JSON Schema responses use GPU
+constraints. `--constrain-tools` also enables these for automatic tools with
+`strict: false`, as sent by OpenCode. Unsupported schema features fail before streaming.
 
 ## The fake model
 
@@ -93,6 +102,9 @@ Oslo
 Model work runs on the GPU: the token embedding, every layer, and token selection (greedy, or
 temperature and top-p). The host handles HTTP, the chat template, text and token conversion,
 reply parsing, stop strings and the random number behind each draw.
+Schema compilation happens once per request on the CPU. Vocabulary masks and
+grammar-state updates run on the GPU, including accepted MTP prefixes; completed
+results receive a final CPU schema check.
 
 With `--draft`, proposing, checking, accepting and committing run in one GPU submission;
 the host reads the resulting tokens. It applies at every temperature: each checked position is

@@ -4,13 +4,18 @@
 
 #include <memory>
 
+namespace zero { class Tokenizer; }
 namespace zero::serve {
 template <class Runner>
 class RunnerModel : public ServeModel {
  public:
   // `keep` holds what the runner borrows (the mapped GGUF, the tokenizer, the engram).
-  RunnerModel(std::shared_ptr<void> keep, std::unique_ptr<Runner> runner, uint32_t draft)
-      : keep_(std::move(keep)), runner_(std::move(runner)), draft_(draft) {}
+  RunnerModel(std::shared_ptr<void> keep, std::unique_ptr<Runner> runner, uint32_t draft, const Tokenizer* tokenizer = nullptr)
+      : keep_(std::move(keep)), runner_(std::move(runner)), draft_(draft), tokenizer_(tokenizer) {}
+  Status constrain(const ByteGrammar* program) override {
+    if constexpr (requires { runner_->set_grammar(program, tokenizer_); }) return runner_->set_grammar(program, tokenizer_);
+    else return ServeModel::constrain(program);
+  }
   Status configure(const SamplingParams& params) override {
     const bool greedy = params.temperature < greedy_temperature;
     return runner_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed);
@@ -22,6 +27,7 @@ class RunnerModel : public ServeModel {
     return {};
   }
   Result<int32_t> select(std::span<const uint32_t> tokens) override {
+    Selection scope(*runner_);
     ZERO_CHECK(feed(tokens, 0));
     return runner_->selected();
   }
@@ -85,15 +91,26 @@ class RunnerModel : public ServeModel {
     return counts;
   }
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
+    Selection scope(*runner_);
     ZERO_ASSIGN(selected, runner_->speculate(pending));
     position_ += uint32_t(selected.size());
     return selected;
   }
 
  private:
+  struct Selection {
+    Runner& runner;
+    explicit Selection(Runner& value) : runner(value) {
+      if constexpr (requires { runner.constraint_selection(true); }) runner.constraint_selection(true);
+    }
+    ~Selection() {
+      if constexpr (requires { runner.constraint_selection(false); }) runner.constraint_selection(false);
+    }
+  };
   std::shared_ptr<void> keep_;
   std::unique_ptr<Runner> runner_;
   const uint32_t draft_;
+  const Tokenizer* tokenizer_;
   uint32_t position_ = 0;
 };
 }

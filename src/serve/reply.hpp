@@ -38,6 +38,7 @@ struct ChannelIds {
 std::unique_ptr<ReplyParser> channel_parser(ChannelIds, std::optional<int32_t> open_channel);
 // Passes bytes through unchanged: raw completions.
 std::unique_ptr<ReplyParser> raw_parser();
+[[nodiscard]] Result<std::unique_ptr<ReplyParser>> constrained_parser(const ApiRequest&);
 
 // Cuts a stream before the first stop string.
 class StopFilter {

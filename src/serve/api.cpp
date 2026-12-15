@@ -107,7 +107,8 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
 }
 
 void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
-  const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant, engine_.named_effort, options_.ignore_unsupported};
+  const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant, engine_.named_effort,
+      options_.ignore_unsupported, options_.constrain_tools};
   auto request = chat ? parse_chat_request(call.body, defaults) : parse_completion_request(call.body, defaults);
   if (!request) return reject(out, 400, request.error().message);
 
@@ -146,6 +147,8 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   if (prompt.size() >= engine_.context)
     return reject(out, 400, "the prompt has " + std::to_string(prompt.size()) + " tokens; the context holds " +
                   std::to_string(engine_.context), "context_length_exceeded");
+  if (const auto configured=engine_.model->constrain(request->grammar?&*request->grammar:nullptr);!configured)
+    return reject(out,configured.error().code==ErrorCode::unsupported?400:500,configured.error().message);
 
   const auto number = ++requests_;
   const auto created = std::to_string(std::time(nullptr));
@@ -163,7 +166,12 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
                                (finish.empty() ? std::string("null") : json_quote(finish)) + "}]}");
   };
 
-  auto parser = chat ? engine_.parser(encoded, *request) : raw_parser();
+  std::unique_ptr<ReplyParser> parser;
+  if (request->grammar) {
+    auto constrained=constrained_parser(*request);
+    if (!constrained) return reject(out,500,constrained.error().message);
+    parser=std::move(*constrained);
+  } else parser=chat?engine_.parser(encoded,*request):raw_parser();
   StopFilter stops(request->stop);
   uint32_t reasoning_tokens = 0;
   ReplyDelta whole;

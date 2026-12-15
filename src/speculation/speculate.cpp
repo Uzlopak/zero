@@ -95,19 +95,27 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
     }
     return {};
   };
-  if (const Status ran=verify.run(row_tokens,uint32_t(position),read_rows,draws,profiling_?&profile_:nullptr);!ran) {
+  Qwen4ZeGrammar* grammar=grammar_select_ && grammar_ && grammar_->enabled()?grammar_.get():nullptr;
+  if (const Status ran=verify.run(row_tokens,uint32_t(position),read_rows,draws,profiling_?&profile_:nullptr,grammar);!ran) {
     tokens_.resize(position);
     ZERO_CHECK(failed(ran));
   }
   // Row t's choice is the token after row t's token: draft t + 1 stands while every row before agrees.
   std::vector<uint32_t> picks;
-  for (uint32_t t=0;t<width;++t) {
-    const int32_t pick=verify.pick(t);
-    if (pick<0) ZERO_CHECK(failed(failure("Qwen4: invalid or empty logits",ErrorCode::validation)));
-    picks.push_back(uint32_t(pick));
-  }
   uint32_t accepted=0;
-  while (accepted<kept && picks[accepted]==row_tokens[accepted+1]) ++accepted;
+  if (grammar) {
+    ZERO_ASSIGN(prefix,verify.constrained_acceptance()); accepted=prefix;
+    const int32_t pick=verify.pick(accepted);
+    if (pick<0 || uint32_t(pick)>=c_.vocab) ZERO_CHECK(failed(failure("Qwen4: invalid constrained logits",ErrorCode::validation)));
+    picks.resize(width); picks[accepted]=uint32_t(pick);
+  } else {
+    for (uint32_t t=0;t<width;++t) {
+      const int32_t pick=verify.pick(t);
+      if (pick<0) ZERO_CHECK(failed(failure("Qwen4: invalid or empty logits",ErrorCode::validation)));
+      picks.push_back(uint32_t(pick));
+    }
+    while (accepted<kept && picks[accepted]==row_tokens[accepted+1]) ++accepted;
+  }
   drafts_+=kept;
   hits_+=accepted;
   for (uint32_t i=0;i<kept && i<drafts_at_.size();++i) { ++drafts_at_[i]; if (i<accepted) ++hits_at_[i]; }

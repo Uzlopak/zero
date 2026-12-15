@@ -18,7 +18,7 @@ Start the server in one terminal:
 
 ```sh
 build/zero serve -m MODEL.gguf --ple ENGRAM.gguf_file \
-  --alias zero-agent -c 262144 -ctk nvfp4 -ctv nvfp4 --draft --temp 0
+  --alias zero-agent -c 262144 -ctk nvfp4 -ctv nvfp4 --draft --temp 0 --constrain-tools
 ```
 
 Copy `docs/examples/opencode.json` into the project where OpenCode should work,
@@ -32,7 +32,9 @@ The provider settings follow OpenCode's
 The server currently generates one reply at a time: subagents share that queue.
 Completed tool calls are checked against the offered functions and their JSON
 Schemas; see [tool validation and its supported profile](tool-calls.md).
-Forced tool selection and schema-constrained generation remain unsupported. Output
+GPU constraints cover required/named tool choices, JSON Schema responses and
+automatic tools with `--constrain-tools`. OpenCode 2.4.3 sends `strict: false`,
+so this server flag enables its constrained path. Output
 that reaches the token limit reports `finish_reason: "length"`, even when a
 previous tool call completed; unfinished calls are not sent as executable tools.
 
@@ -49,9 +51,10 @@ an already running server on that port. Use `--zero EXE` to select a baseline
 executable and `--port N` to change the port. It does not install or update
 OpenCode. Dependencies: OpenCode, a C++23 compiler, jq, curl, timeout, and the
 normal shell utilities. Each OpenCode turn has a ten-minute time limit.
-The harness uses FP32 KV with MTP off and overrides the example's context to
-32768 by default, matching the initial checks below. Its `--context` option
-changes capacity only; KV type and MTP are not configurable in this harness yet.
+The harness defaults to FP32 KV, MTP off and 32768 context, matching the initial
+checks below. To exercise the recommended constrained setup, add
+`--context 262144 --kv-type nvfp4 --draft --constrain-tools`. The manifest records
+these options. The fake backend does not support these GPU options.
 
 Each of the three tasks has three turns: diagnose and fix a bug, implement a
 function with tests, and recover from a failing test followed by an additional
@@ -91,9 +94,8 @@ commands, tool-result continuation and prefix reuse work together in this
 configuration. It is an initial compatibility check, not the 15-task acceptance
 or a long-context quality result.
 
-The recommended 262144-token NVFP4/MTP setup above has not yet passed this
-OpenCode agent-task check, nor a filled-context OpenCode session test. The
-results in this section describe the 32k FP32 configuration only.
+The results in this section describe the 32k FP32 configuration only. A server
+configured for 262144 tokens does not establish filled-context OpenCode quality.
 
 The local baseline artifacts are under
 `build/agentic/opencode-model-20261215/` (commit `07bb6ac`); the run used a copy of
@@ -108,17 +110,52 @@ tasks (nine turns, 29 completed tool calls and no client or server generation
 errors), using the same 32k FP32 configuration. Its local artifacts are under
 `build/agentic/opencode-schema-20261215/`.
 
+## Structured-generation model check (2026-12-15)
+
+With NVFP4 KV and 262144 context capacity, JSON Schema responses, positive
+temperature sampling, required/named tools, reasoning and SSE completed in
+real-model tests. Fixed-seed messages were byte-identical with MTP on and off.
+The prompts were short; this does not test a filled 262k context. Local artifacts
+are under `build/agentic/structured-e2e/`.
+
+The first constrained OpenCode run passed one of three independent coding
+oracles. Tool arguments were valid, but the model sometimes returned a promise
+to act as a final answer. The format instruction now requires actual calls for
+pending actions. The initial failed run remains under
+`build/agentic/opencode-constrained-20261215/`; correctness of a call's arguments
+does not establish that the agent completes its task.
+
+With the clarified instruction, all three tasks passed (nine turns, 17 calls)
+using 262144 context capacity, NVFP4, MTP and `--constrain-tools`. That run is under
+`build/agentic/opencode-constrained-prompt-20261215/`. This is a compatibility
+check with short prompts, not the repeated 15-task acceptance or a filled-context
+quality test.
+
+A later optional commentary-and-call envelope regressed the independent checks
+and was discarded. The retained format emits one call or one final answer per
+turn; the stronger action instruction remains.
+
+An unprofiled ABBA comparison of the normal, unconstrained path used `zero bench`
+with pp512, tg64, seed 42, NVFP4 and MTP cache maintenance (`--draft` in this
+harness does not generate speculative tokens). Each arm had six samples.
+Baseline/new means were 396.56/425.50 prompt tokens/s and 21.33/21.72 decode
+tokens/s. The observed comparison shows no default-path regression; these
+differences are not attributed to the inactive constraints. Identical fixtures,
+kernel directory and timing settings were used. Raw samples, build identities
+and the executable snapshot are under `build/agentic/grammar-asm/` and
+`build/agentic/zero-before-constraints`.
+
 ## Implementation checkpoints
 
 - Integration harness and configuration: implemented; initial model check passed.
 - Completed tool-schema validation and explicit truncation/error reporting: implemented.
-- GPU constraints for forced tools and broad JSON Schema: pending.
+- GPU constraints for forced tools and a documented JSON Schema profile: implemented.
 - Independent sequence state and continuous batching: pending.
 - Repeated throughput, isolation and agent-quality acceptance: pending.
 
-Constrained generation will cover a documented Draft 2020-12 profile, with local
+Constrained generation covers a documented Draft 2020-12 profile, with local
 references, combinators, conditions and regular patterns. Unsupported features
 must be rejected before streaming. Constraints run on the GPU; CPU validation
 of completed tool arguments does not replace constrained token selection.
 Continuous batching will retain one shared weight allocation and independent
-sequence state. Neither feature is currently advertised as available.
+sequence state; it remains pending.

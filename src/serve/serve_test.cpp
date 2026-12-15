@@ -101,8 +101,8 @@ void requests() {
   // A client that sends options the server cannot honour can opt in to having them ignored; n above 1 still fails.
   RequestDefaults lenient;
   lenient.ignore_unsupported = true;
-  for (const char* ignored : {R"(,"tool_choice":"required")", R"(,"tool_choice":{"type":"function","function":{"name":"f"}})",
-       R"(,"response_format":{"type":"json_schema"})", R"(,"logprobs":true)", R"(,"presence_penalty":1)",
+  for (const char* ignored : {R"(,"tool_choice":"unsupported")", R"(,"response_format":{"type":"json_object"})",
+       R"(,"logprobs":true)", R"(,"presence_penalty":1)",
        R"(,"logit_bias":{"5":10})"})
     test_value(parse_chat_request(std::string(R"({"messages":[{"role":"user","content":"x"}])") + ignored + "}", lenient));
   test_require(!parse_chat_request(R"({"messages":[{"role":"user","content":"x"}],"n":2})", lenient), "n above 1 stays rejected");

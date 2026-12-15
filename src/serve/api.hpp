@@ -51,6 +51,7 @@ struct ApiOptions {
   bool thinking = false;
   bool local_only = true;  // bound to loopback: refuse foreign Host names
   bool ignore_unsupported = false;  // --ignore-unsupported, see RequestDefaults
+  bool constrain_tools = false;  // force GPU constraints for automatic tool calling
 };
 // The OpenAI-compatible routes. Thread-safe; replies are generated one at a time.
 class ServeApi {

@@ -84,7 +84,7 @@ target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUIL
 enable_testing()
 
 # CPU ops shared by the reference and the kernel tests.
-add_library(reference_ops STATIC src/reference/base/ops.cpp)
+add_library(reference_ops STATIC src/reference/base/ops.cpp src/reference/base/grammar.cpp)
 target_link_libraries(reference_ops PUBLIC zero_core Threads::Threads)
 add_dependencies(reference_ops no_exceptions_policy)
 add_executable(reference_ops_test src/reference/base/ops_test.cpp)
@@ -100,9 +100,9 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 
 # OpenAI-compatible server. The core and HTTP layer are testable without a device.
 include(cmake/Civetweb.cmake)
-add_library(zero_serve STATIC src/serve/json.cpp src/serve/json_schema.cpp
+add_library(zero_serve STATIC src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
   src/serve/tool_schema.cpp src/serve/request.cpp src/serve/reply.cpp src/serve/reply_call.cpp
-  src/serve/reply_channels.cpp src/serve/generate.cpp src/serve/metrics.cpp src/serve/device.cpp src/serve/api.cpp src/serve/fake.cpp src/serve/http.cpp)
+  src/serve/reply_channels.cpp src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/metrics.cpp src/serve/device.cpp src/serve/api.cpp src/serve/fake.cpp src/serve/http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
 add_executable(serve_test src/serve/serve_test.cpp src/text/inkling_chat_test_fixture.cpp)
 target_link_libraries(serve_test PRIVATE zero_serve simdjson)
@@ -110,6 +110,29 @@ add_test(NAME serve COMMAND serve_test)
 add_executable(serve_json_schema_test src/serve/json_schema_test.cpp)
 target_link_libraries(serve_json_schema_test PRIVATE zero_serve)
 add_test(NAME serve_json_schema COMMAND serve_json_schema_test)
+add_executable(serve_grammar_test src/serve/grammar_test.cpp)
+target_link_libraries(serve_grammar_test PRIVATE zero_serve reference_ops)
+add_test(NAME serve_grammar COMMAND serve_grammar_test)
+add_library(structured_test_fixtures STATIC src/serve/schema_test_fixture.cpp src/serve/response_test_fixture.cpp)
+target_link_libraries(structured_test_fixtures PUBLIC zero_serve PRIVATE simdjson)
+add_executable(serve_schema_corpus_test src/serve/schema_corpus_test.cpp)
+target_link_libraries(serve_schema_corpus_test PRIVATE structured_test_fixtures reference_ops)
+add_test(NAME serve_schema_corpus COMMAND serve_schema_corpus_test ${CMAKE_SOURCE_DIR}/tests/structured/schema-cases.json)
+add_executable(serve_structured_api_test src/serve/structured_api_test.cpp)
+target_link_libraries(serve_structured_api_test PRIVATE structured_test_fixtures)
+add_test(NAME serve_structured_api COMMAND serve_structured_api_test)
+add_executable(structured_check src/serve/structured_check.cpp)
+target_link_libraries(structured_check PRIVATE structured_test_fixtures simdjson)
+add_test(NAME structured_check_fixture COMMAND bash ${CMAKE_SOURCE_DIR}/tests/structured/check_fixture.sh
+  $<TARGET_FILE:structured_check> ${CMAKE_SOURCE_DIR}/tests/structured/scenarios.json)
+add_test(NAME structured_recheck_fixture COMMAND bash ${CMAKE_SOURCE_DIR}/tests/structured/recheck_fixture.sh
+  $<TARGET_FILE:structured_check> ${CMAKE_SOURCE_DIR}/scripts/recheck_structured.sh)
+add_executable(serve_constraints_test src/serve/constraints_test.cpp)
+target_link_libraries(serve_constraints_test PRIVATE zero_serve reference_ops)
+add_test(NAME serve_constraints COMMAND serve_constraints_test)
+add_executable(serve_constrained_reply_test src/serve/constrained_reply_test.cpp)
+target_link_libraries(serve_constrained_reply_test PRIVATE zero_serve)
+add_test(NAME serve_constrained_reply COMMAND serve_constrained_reply_test)
 add_executable(serve_tool_validation_test src/serve/tool_validation_test.cpp)
 target_link_libraries(serve_tool_validation_test PRIVATE zero_serve)
 add_test(NAME serve_tool_validation COMMAND serve_tool_validation_test)
@@ -137,6 +160,15 @@ set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/module.cpp src/z
 add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/metrics.cpp src/ze/batch.cpp src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER} zero_core)  # zero_core: the startup trace
 add_dependencies(zero_ze no_exceptions_policy)
+add_executable(qwen4_grammar_test src/runner/grammar_test.cpp src/runner/grammar.cpp)
+target_link_libraries(qwen4_grammar_test PRIVATE zero_ze zero_serve)
+add_test(NAME qwen4_grammar COMMAND qwen4_grammar_test ${CMAKE_BINARY_DIR}/ze)
+add_executable(qwen4_grammar_corpus_test src/runner/grammar_corpus_test.cpp src/runner/grammar.cpp)
+target_link_libraries(qwen4_grammar_corpus_test PRIVATE zero_ze structured_test_fixtures)
+add_test(NAME qwen4_grammar_corpus COMMAND qwen4_grammar_corpus_test ${CMAKE_BINARY_DIR}/ze ${CMAKE_SOURCE_DIR}/tests/structured/schema-cases.json)
+set_tests_properties(qwen4_grammar_corpus PROPERTIES RUN_SERIAL TRUE)
+add_executable(ze_grammar_bench src/bench/grammar.cpp src/runner/grammar.cpp)
+target_link_libraries(ze_grammar_bench PRIVATE zero_ze zero_serve)
 function(zero_ze_kernel name)
   # The kernel's directory is shaders/<group>/<name> or shaders/qwen4/<family>/<name>; names are unique.
   file(GLOB source LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*/${name} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*/*/${name})
@@ -159,6 +191,13 @@ function(zero_ze_kernel name)
     ${source} ${ZERO_OCLOC} ${ZERO_ZE_DEVICE} ${CMAKE_BINARY_DIR}/ze_check)
 endfunction()
 zero_ze_kernel(add)
+zero_ze_kernel(grammar_prefix)
+zero_ze_kernel(grammar_mask)
+zero_ze_kernel(grammar_commit)
+add_dependencies(qwen4_grammar_test ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit
+  ze_kernel_greedy ze_kernel_sample)
+add_dependencies(qwen4_grammar_corpus_test ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit
+  ze_kernel_greedy ze_kernel_sample)
 add_executable(ze_context_test src/ze/context_test.cpp)
 target_link_libraries(ze_context_test PRIVATE zero_ze)
 add_test(NAME ze_context COMMAND ze_context_test)
@@ -656,6 +695,7 @@ endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
 add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
+  src/runner/grammar.cpp src/runner/grammar_runtime.cpp
     src/runner/checkpoint_file.cpp src/core/memory.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
@@ -663,6 +703,7 @@ add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/sta
   src/speculation/taps.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
+add_dependencies(qwen4_ze ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
 add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_attn_merge_live ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx

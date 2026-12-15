@@ -3,25 +3,34 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 model= ple= out= repetitions=5 context=32768 port=18881 fake=false
+constrain_tools=false draft=false kv=f32
 zero="$root/build/zero"
 usage() {
   echo 'usage: agentic_opencode.sh --model FILE --ple FILE [--zero EXE] [--out DIR] [--repetitions N] [--context N] [--port N]'
   echo '       agentic_opencode.sh --fake [same options]: harness check, not an agent-quality result'
+  echo '       optional model flags: --constrain-tools --draft --kv-type f32|nvfp4'
 }
 while (($#)); do
   case "$1" in
     --fake) fake=true; shift;;
+    --constrain-tools) constrain_tools=true; shift;;
+    --draft) draft=true; shift;;
     --help) usage; exit 0;;
-    --model|--ple|--zero|--out|--repetitions|--context|--port)
+    --model|--ple|--zero|--out|--repetitions|--context|--port|--kv-type)
       (($# >= 2)) || { usage >&2; exit 2; }
       case "$1" in
         --model) model=$2;; --ple) ple=$2;; --zero) zero=$2;; --out) out=$2;;
         --repetitions) repetitions=$2;; --context) context=$2;; --port) port=$2;;
+        --kv-type) kv=$2;;
       esac
       shift 2;;
     *) usage >&2; exit 2;;
   esac
 done
+[[ $kv == f32 || $kv == nvfp4 ]] || { usage >&2; exit 2; }
+if $fake && { $constrain_tools || $draft || [[ $kv != f32 ]]; }; then
+  echo 'GPU constraints, KV type and MTP need a real model' >&2; exit 2
+fi
 for value in "$repetitions" "$context" "$port"; do
   [[ $value =~ ^[0-9]+$ && ${#value} -lt 9 ]] && ((10#$value > 0)) || exit 2
 done
@@ -49,6 +58,9 @@ cleanup() {
 }
 trap cleanup EXIT
 args=(serve --host 127.0.0.1 --port "$port" --alias zero-agent -c "$context" --temp 0)
+args+=(-ctk "$kv" -ctv "$kv")
+$constrain_tools && args+=(--constrain-tools)
+$draft && args+=(--draft)
 if $fake; then args+=(--fake); else args+=(-m "$model" --ple "$ple"); fi
 "$zero" "${args[@]}" > "$out/server.log" 2>&1 &
 server_pid=$!
@@ -62,9 +74,11 @@ $ready || { echo 'server startup timed out' >&2; exit 1; }
 jq -n --arg commit "$(git -C "$root" rev-parse HEAD)" --arg version "$(opencode --version)" \
   --arg binary "$zero" --arg hash "$(sha256sum "$zero" | cut -d ' ' -f1)" \
   --arg model "$model" --arg ple "$ple" --argjson context "$context" --argjson fake "$fake" \
+  --arg kv "$kv" --argjson draft "$draft" --argjson constrain_tools "$constrain_tools" \
   --argjson repetitions "$repetitions" --arg dirty "$(git -C "$root" status --porcelain)" \
   '{commit:$commit,dirty:$dirty,opencode:$version,binary:$binary,binary_sha256:$hash,model:$model,ple:$ple,
-    context:$context,output_limit:4096,temperature:0,profile:false,fake:$fake,repetitions:$repetitions}' > "$out/manifest.json"
+    context:$context,kv:$kv,draft:$draft,constrain_tools:$constrain_tools,
+    output_limit:4096,temperature:0,profile:false,fake:$fake,repetitions:$repetitions}' > "$out/manifest.json"
 curl -fsS "$base/v1/models" > "$out/models.json"
 : > "$out/results.jsonl"
 for ((round=1; round<=repetitions; ++round)); do

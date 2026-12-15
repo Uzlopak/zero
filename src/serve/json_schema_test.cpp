@@ -63,6 +63,9 @@ void invalid_documents() {
   const auto email = test_value(JsonSchema::compile(R"({"type":"string","format":"email"})"));
   test_ok(email.validate(R"("user@example.com")"));
   test_require(!email.validate(R"("invalid")"), "format assertions are enforced");
+  test_ok(accept.validate(R"({"$serde_json::private::Number":"an ordinary object member"})"));
+  const auto fractional = test_value(JsonSchema::compile(R"({"type":"number","not":{"type":"integer"}})"));
+  test_ok(fractional.validate("1.000000000000000000000000000001"));
 }
 }
 

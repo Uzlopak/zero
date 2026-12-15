@@ -29,7 +29,7 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]]\n       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]";
+    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]]\n       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]";
 
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
 bool qwen4_flag(std::string_view flag) {
@@ -53,6 +53,7 @@ Result<Options> parse(int argc, char** argv) {
     const std::string_view flag = argv[i];
     if (flag == "--fake") { options.fake = true; continue; }
     if (flag == "--ignore-unsupported") { options.api.ignore_unsupported = true; continue; }
+    if (flag == "--constrain-tools") { options.api.constrain_tools = true; continue; }
     if (flag == "--think") { options.api.thinking = true; continue; }
     if (flag == "--prompt-cache-all") { options.backend.prompt_cache_all = true; continue; }
     if (flag == "--draft") { options.backend.qwen4.push_back("--draft"); continue; }

@@ -122,6 +122,40 @@ void drafting_counts_the_consumed_tokens() {
   test_ok(model.rewind(3));  // position follows the returned count
   test_require(!model.rewind(2), "!model.rewind(2)");
 }
+
+struct ConstraintRunner : StubRunner {
+  const ByteGrammar* grammar = nullptr;
+  bool active = false, fail = false;
+  std::vector<bool> selections;
+  Status set_grammar(const ByteGrammar* program, const Tokenizer*) { grammar = program; return {}; }
+  void constraint_selection(bool on) { active = on; }
+  Status prefill(std::span<const uint32_t> tokens) {
+    selections.push_back(active);
+    if (fail) return failure("test feed failure");
+    return StubRunner::prefill(tokens);
+  }
+  Result<std::vector<uint32_t>> speculate(uint32_t pending) {
+    selections.push_back(active); return StubRunner::speculate(pending);
+  }
+};
+void constraint_lifecycle() {
+  auto stub = std::make_unique<ConstraintRunner>(); auto* runner = stub.get();
+  RunnerModel<ConstraintRunner> model(nullptr, std::move(stub), 2);
+  ByteGrammar grammar;
+  test_ok(model.constrain(&grammar));
+  test_require(runner->grammar == &grammar, "the constraint reaches the native runner");
+  const uint32_t input[] = {1,2};
+  test_ok(model.feed(input,0));
+  test_require(!runner->selections.back(), "prompt-only feeds do not advance the output grammar");
+  test_value(model.select(input));
+  test_require(runner->selections.back() && !runner->active, "the first output selection uses the grammar");
+  test_value(model.draft(1));
+  test_require(runner->selections.back() && !runner->active, "speculative selection uses the grammar");
+  runner->fail = true;
+  test_require(!model.select(input) && !runner->active, "errors restore the selection window");
+  test_ok(model.constrain(nullptr));
+  test_require(!runner->grammar, "the following ordinary request clears the constraint");
+}
 }
 
 int main() {
@@ -131,4 +165,5 @@ int main() {
   speculation_counts();
   prompt_cache_passes_through();
   drafting_counts_the_consumed_tokens();
+  constraint_lifecycle();
 }

@@ -21,6 +21,7 @@ class Tokenizer {
   [[nodiscard]] static Result<Tokenizer> create(GgufFile&&) = delete;
 
   size_t size() const { return tokens_.size(); }
+  bool byte_bpe() const { return bpe_; }  // individual pieces have no sentence-prefix adjustment
   std::optional<int32_t> bos_id() const { return bos_; }
   std::optional<int32_t> eos_id() const { return eos_; }
   std::optional<int32_t> eot_id() const { return eot_; }

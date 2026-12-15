@@ -122,6 +122,7 @@ Status Qwen4Ze::record_logits(ZeBatch& batch) {
 }
 
 Status Qwen4Ze::initialize(const std::string& directory) {
+  kernel_directory_ = directory;
   StartupScope initializing("Initialize GPU");
   std::optional<StartupScope> phase;
   phase.emplace("Create Level Zero context");

@@ -199,6 +199,7 @@ Status Qwen4Ze::select() {
 
 Status Qwen4Ze::select_logits() {
   if(!tail_)return {};
+  if(grammar_select_ && grammar_ && grammar_->enabled())return select_constrained();
   speculated_=false;
   sampled_=temperature_>0;
   if (sampled_) {

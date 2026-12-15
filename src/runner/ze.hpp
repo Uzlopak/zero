@@ -21,6 +21,8 @@
 #include "speculation/verify.hpp"
 #include "speculation/mtp_prefill.hpp"
 #include "runner/weights.hpp"
+#include "runner/grammar.hpp"
+#include "text/tokenizer.hpp"
 
 #include <deque>
 #include <map>
@@ -77,6 +79,8 @@ class Qwen4Ze {
   [[nodiscard]] Status forward(uint32_t token) { return prefill({&token,1}); }
   [[nodiscard]] Result<int32_t> selected() const;
   [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
+  [[nodiscard]] Status set_grammar(const ByteGrammar*, const Tokenizer*);
+  void constraint_selection(bool on) { grammar_select_ = on; }
   // Copies of device memory, for checking: the last logits, and with `trace` the
   // residual after `layer` of the last token. Valid until the next call.
   // While enabled, each submission's GPU time per dispatch name is summed into profile().
@@ -140,6 +144,7 @@ class Qwen4Ze {
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_logits(ZeBatch&);
   [[nodiscard]] Status select_logits();
+  [[nodiscard]] Status select_constrained();
   // Blocks sparse attention keeps, and the most the caches hold.
   uint32_t qsa_blocks() const { return c_.indexer_top_k/c_.pool; }
   uint32_t qsa_stride() const { return std::max(1u,positions_/c_.pool); }
@@ -239,6 +244,11 @@ class Qwen4Ze {
   std::deque<ZeGate> chain_gates_;
   Qwen4DraftThreshold threshold_;
   // Verify trunks by width - 2: the selected token and 1 .. options.drafts drafts.
+  std::unique_ptr<Qwen4ZeGrammar> grammar_;
+  std::optional<ZeGate> grammar_sample_gate_;
+  std::optional<ZeBatch> grammar_batch_;
+  std::string kernel_directory_;
+  bool grammar_select_ = false;
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
   const Qwen4ZeVerify* last_verify_=nullptr;
   uint32_t drafts_=0, hits_=0;
