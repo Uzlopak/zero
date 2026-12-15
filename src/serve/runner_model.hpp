@@ -49,6 +49,35 @@ class RunnerModel : public ServeModel {
     else return ServeModel::prefill_chunk();
   }
   uint32_t draft_width() const override { return draft_; }
+  const void* batch_group() const override {
+    if constexpr(requires { runner_->sequence_group(); })return runner_->sequence_group();
+    else return nullptr;
+  }
+  void enable_profile(bool on) override {
+    if constexpr(requires {runner_->enable_profile(on);})runner_->enable_profile(on);
+  }
+  [[nodiscard]] Result<std::vector<std::vector<uint32_t>>> batch(std::span<const ModelStep> steps) override {
+    if constexpr(requires { typename Runner::BatchStep; }) {
+      std::vector<RunnerModel*> peers;
+      struct Cleanup {
+        std::vector<RunnerModel*>& peers;
+        ~Cleanup(){for(auto* p:peers)if constexpr(requires {p->runner_->constraint_selection(false);})p->runner_->constraint_selection(false);}
+      } cleanup{peers};
+      std::vector<typename Runner::BatchStep> inputs;
+      for(const auto& step:steps) {
+        auto* peer=dynamic_cast<RunnerModel*>(step.model);
+        if(!peer||peer->batch_group()!=batch_group())return failure("incompatible joint model");
+        ZERO_CHECK(peer->begin_selection());
+        if constexpr(requires {peer->runner_->constraint_selection(true);})peer->runner_->constraint_selection(true);
+        peers.push_back(peer);
+        inputs.push_back({peer->runner_.get(),step.token,step.drafts?std::min(step.maximum,peer->draft_):0u});
+      }
+      ZERO_ASSIGN(known,Runner::speculate_batch(inputs));
+      if(known.size()!=peers.size())return failure("invalid joint result count",ErrorCode::internal);
+      for(size_t i=0;i<peers.size();++i)peers[i]->position_+=uint32_t(known[i].size());
+      return known;
+    }else return ServeModel::batch(steps);
+  }
   Result<size_t> load_state(const std::string& path, std::span<const uint32_t> input) override {
     if constexpr (requires { runner_->load_state(path, input); }) {
       ZERO_ASSIGN(restored, runner_->load_state(path, input));
@@ -95,10 +124,25 @@ class RunnerModel : public ServeModel {
     }
     return counts;
   }
-  Result<std::vector<uint32_t>> draft(uint32_t pending) override {
+  Result<std::vector<uint32_t>> draft(uint32_t pending) override { return draft(pending,UINT32_MAX); }
+  [[nodiscard]] Result<std::vector<uint32_t>> draft(uint32_t pending,uint32_t maximum) override {
+    const uint32_t cap=std::min(maximum,draft_);
+    if constexpr (!requires { runner_->speculate(pending,cap); }) {
+      if (!cap) {
+        ZERO_ASSIGN(token,select({&pending,1}));return std::vector<uint32_t>{uint32_t(token)};
+      }
+      if (cap<draft_)return failure("this runner does not support a per-step draft limit",ErrorCode::unsupported);
+    }
     Selection scope(*runner_);
     ZERO_CHECK(begin_selection());
-    ZERO_ASSIGN(selected, runner_->speculate(pending));
+    const auto run=[&]() {
+      if constexpr (requires { runner_->speculate(pending,cap); }) {
+        if(maximum==UINT32_MAX)return runner_->speculate(pending);
+        return runner_->speculate(pending,cap);
+      }
+      else return runner_->speculate(pending);
+    };
+    ZERO_ASSIGN(selected,run());
     position_ += uint32_t(selected.size());
     return selected;
   }

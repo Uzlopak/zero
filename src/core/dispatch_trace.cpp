@@ -49,11 +49,17 @@ void DispatchTrace::add(const void* key, std::span<const DispatchInfo> dispatche
                         std::span<const uint64_t> weight_bytes,
                         std::span<const double> start_ms,
                         std::span<const DispatchCounters> counters) {
-  auto found=std::ranges::find(batches_,key,&Batch::key);
-  if (found==batches_.end()) found=batches_.insert(batches_.end(),Batch{key,0,{}});
+  const size_t count=std::min({dispatches.size(),ms.size(),weight_bytes.size()});
+  const auto matches=[&](const Batch& b) {
+    if(b.key!=key||b.context!=context_||b.nodes.size()!=count)return false;
+    for(size_t i=0;i<count;++i)if(b.nodes[i].name!=dispatches[i].name||b.nodes[i].section!=dispatches[i].section||
+        b.nodes[i].launch.grid!=dispatches[i].launch.grid||b.nodes[i].launch.block!=dispatches[i].launch.block)return false;
+    return true;
+  };
+  auto found=std::ranges::find_if(batches_,matches);
+  if (found==batches_.end()) found=batches_.insert(batches_.end(),Batch{key,context_,0,{}});
   Batch& batch=*found;
   ++batch.submissions;
-  const size_t count=std::min({dispatches.size(),ms.size(),weight_bytes.size()});
   if (batch.nodes.size()<count) batch.nodes.resize(count);
   double end=-1;  // when the dispatches recorded so far had all finished; below 0: none ran
   for (size_t i=0;i<count;++i) {
@@ -78,21 +84,26 @@ void DispatchTrace::add(const void* key, std::span<const DispatchInfo> dispatche
   }
 }
 
-std::string DispatchTrace::mermaid(std::string_view phase, size_t tokens, double seconds) const {
+double DispatchTrace::kernel_ms() const {
   double gpu=0;
   for (const Batch& batch:batches_)
     for (const Node& node:batch.nodes) gpu+=node.ms;
+  return gpu;
+}
+std::string DispatchTrace::mermaid(std::string_view phase, size_t tokens, double seconds) const {
+  const double gpu=kernel_ms();
   std::string out="flowchart TD\n  classDef hot fill:#f8a18b\n  classDef warm fill:#ffdc97\n";
   out+=std::format("  summary[\"{}: {} tokens, {:.3f} s wall, {:.3f} s GPU<br/>times and weight MB are means per run; "
       "edges are execution order<br/>sg: logical subgroup; occ: theoretical share of hardware threads, not measured; "
-      "one compute queue<br/>weight_bw: weight bytes over time, of 69.5 GB/s (activations and KV not counted); "
+      "kernel sums may overlap<br/>weight_bw: weight bytes over time, of 69.5 GB/s (activations and KV not counted); "
       "gap: idle before the start, in the profiled run<br/>MEM-BOUND: weight_bw of 70% or more; "
       "else LATENCY/LAUNCH-BOUND: gap no shorter than the run{}\"]\n",mermaid_text(phase),tokens,seconds,gpu/1000,
       note_.empty() ? std::string{} : "<br/>"+mermaid_text(note_));
   std::string edges;
   for (size_t b=0;b<batches_.size();++b) {
     const Batch& batch=batches_[b];
-    out+=std::format("  subgraph b{}[\"batch {}: {} submissions\"]\n",b,b,batch.submissions);
+    out+=std::format("  subgraph b{}[\"batch {}: {} submissions{}\"]\n",b,b,batch.submissions,
+        batch.context.empty()?std::string{}:" | "+mermaid_text(batch.context));
     std::string_view section;
     size_t sections=0;
     std::vector<size_t> before, together;  // the stage waited for, and the one being filled

@@ -35,7 +35,6 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(nq,w_.plain(p+"ple_norm_query.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
-    ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
     ZERO_CHECK(add("ple_decode",{hidden/128,m,1},{rows_,buffer("embedding"),u(hidden)}));
     // The engram projections of every row at once: each weight row is read once, each token's sum as ple_bf16 takes it.
     ZERO_CHECK(add("ple_bf16_m",{(wide+31)/32,1,1},{buffer("embedding"),*key,buffer("key"),u(hidden),u(wide),u(m)},false));
@@ -46,10 +45,14 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
         {buffer("key_normed"),buffer("query"),buffer("value"),buffer("ple_gated"),u(hidden),u(streams)}));
     ZERO_CHECK(normed(buffer("ple_gated"),*nc,buffer("ple_normed")));
     // The history is read, not written; the commit appends the accepted tokens' normed inputs.
+    if(!segments_.empty())ZERO_CHECK(joint_ple(batch,p,*conv));
+    else {
+    ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
     ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
         buffer("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(m)}));
     ZERO_CHECK(commit_->add("ple_accept",kernels_.at("ple_accept").kernel,{wide/128,1,1},{128,1,1},
         {buffer("ple_normed"),*history,commit_step_,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)},false));
+    }
   }
 
   const uint32_t lows=rank+streams;
@@ -62,7 +65,10 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
         buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon),u(m)}));
     ZERO_CHECK(add("hc_up_q6k_m",{hidden/32,1,1},{buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),
         buffer("mixed"),u(hidden),u(lows),u(m)}));
-    if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
+    if(prefix.ends_with("hc_attn")) {
+      if(!segments_.empty())ZERO_CHECK(joint_taps(batch,i));
+      else if(taps_)ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
+    }
     ZERO_CHECK(block());
     return add("hc_combine",{hidden/128,m*streams,1},{buffer("residual"),buffer("block"),ZeArg(buffer("low"),size_t(rank)*4),
         u(hidden),u(streams),u(lows)});
@@ -78,8 +84,6 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(dt,w_.plain(p+"ssm_dt.bias",GgufType::F32,1,vh));
     ZERO_ASSIGN(a,w_.plain(p+"ssm_a",GgufType::F32,1,vh));
     ZERO_ASSIGN(norm,w_.plain(p+"ssm_norm.weight",GgufType::F32,1,state));
-    ZERO_ASSIGN(history,w_.state(p+"history",size_t(channels)*(c_.conv_taps-1)*4));
-    ZERO_ASSIGN(memory,w_.state(p+"memory",size_t(vh)*state*state*4));
     // What the commit reads stays per layer: the conv input and output, alpha and the deltas.
     ZERO_ASSIGN(input,scratch(p+"qkv",size_t(m)*channels));
     ZERO_ASSIGN(mixed,scratch(p+"conv",size_t(m)*channels));
@@ -93,14 +97,19 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(add("dense_q5k_m",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
         u(channels+inner),u(channels),u(m)}));
     // flags 2: the history and the memory are read, not written; gdn records the deltas.
+    if(!segments_.empty())ZERO_CHECK(joint_gdn(batch,p,*input,*mixed,*alpha,*deltas,*conv,*dt,*a));
+    else {
+    ZERO_ASSIGN(history,w_.state(p+"history",size_t(channels)*(c_.conv_taps-1)*4));
+    ZERO_ASSIGN(memory,w_.state(p+"memory",size_t(vh)*state*state*4));
     ZERO_CHECK(add("conv",{heads,1,1},{*input,*conv,*mixed,*history,run,u(heads),u(2*kh),u(2)}));
     ZERO_CHECK(add("gdn",{state/16,vh,1},{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,buffer("beta"),*deltas,run,
         u(vh),u(kh),u(2)}));
-    ZERO_CHECK(add("gdn_out_sigmoid",{(vh+15)/16,m,1},{buffer("delta"),*norm,buffer("z"),buffer("gated"),run,u(vh)}));
     ZERO_CHECK(commit_->add("conv_commit",kernels_.at("conv_commit").kernel,{(channels+127)/128,1,1},{128,1,1},
         {*input,*history,commit_step_,u(channels)},false));
     ZERO_CHECK(commit_->add("gdn_accept",kernels_.at("gdn_accept").kernel,{state/16,vh,1},{128,1,1},
         {*mixed,*dt,*a,*memory,*alpha,*deltas,commit_step_,u(vh),u(kh)},false));
+    }
+    ZERO_CHECK(add("gdn_out_sigmoid",{(vh+15)/16,m,1},{buffer("delta"),*norm,buffer("z"),buffer("gated"),run,u(vh)}));
     return q8("gdn_proj",buffer("gated"),*out.words,*out.scales,buffer("block"),inner,hidden);
   };
 
@@ -130,6 +139,8 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     batch.set_gate(&*sparse_gate_);
     ZERO_CHECK(add("ple_bf16_m",{iq/32,1,1},{buffer("mixed"),*index_q,buffer("index_q"),u(hidden),u(iq),u(m)}));
     batch.set_gate(nullptr);
+    if(!segments_.empty())ZERO_CHECK(joint_attn(batch,p,*qn,*kn,*index_qn,*index_kn));
+    else {
     ZERO_CHECK(add("attn_prep",{heads+kv,m,1},{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,*values,
         run,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
     ZERO_CHECK(add("qsa_keys",{m,1,1},{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,run,
@@ -147,6 +158,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     batch.set_gate(&*dense_gate_);
     ZERO_CHECK(add("attn_g8",{kv,m,segments},{buffer("q"),buffer("partials"),*keys,*values,ZeArg(step_,16),u(kv)}));
     batch.set_gate(nullptr);
+    }
     ZERO_CHECK(add("attn_merge",{heads,m,1},{buffer("partials"),buffer("qg"),buffer("attended"),run,u(heads),u(d),
         u(segments)}));
     return q8("attn_out",buffer("attended"),*wo.words,*wo.scales,buffer("block"),d*heads,hidden);

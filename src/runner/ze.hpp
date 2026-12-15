@@ -1,5 +1,5 @@
 #pragma once
-// The Qwen4 trunk on Level Zero, one token at a time, with an FP32 KV cache.
+// The Qwen4 trunk on Level Zero; FP32 or NVFP4 KV, independent sequence state.
 // The CPU only reads the engram rows; sampling runs on the GPU.
 #include "model/config.hpp"
 #include <array>
@@ -44,6 +44,7 @@ struct Qwen4ZeOptions {
   bool draft_prefill_join=true; // batched eight-token join; false: previous per-token join oracle
   bool qsa_pair=true;     // exact two-query NVFP4 score tiles in prefill; false: one-query oracle
   bool nvfp4_kv=false;    // the KV cache as NVFP4 rows (qwen4_kv_row_bytes), 144 bytes a head row instead of 1 KB
+  bool paged_state=false; // fixed cache addresses, device pages added as this sequence grows
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
   uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on
                           // its own output streams (the MTP layer is trained for several steps)
@@ -64,11 +65,19 @@ struct Qwen4ZeOptions {
 };
 class Qwen4Ze {
  public:
+  ~Qwen4Ze();
+  // Sibling sequences, one pending token plus capped drafts each, at most eight
+  // rows together. Results keep input order and each sequence's scalar RNG path.
+  struct BatchStep { Qwen4Ze* sequence;uint32_t pending,maximum; };
+  [[nodiscard]] static Result<std::vector<std::vector<uint32_t>>> speculate_batch(std::span<const BatchStep>);
+  const void* sequence_group() const { return options_.trace||layers_!=c_.layers?nullptr:group_.get(); }
   static constexpr uint32_t default_positions=8192;
   // The GGUF and the engram are borrowed and must outlive the model. Fails
   // before loading if the weights would not fit in available memory.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4Ze>> create(const GgufFile&, const Qwen4Engram&,
       const std::string& kernel_directory, const Qwen4ZeOptions& = {});
+  // Shares only context and immutable weights. Calls of sibling sequences must be serialized.
+  [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence() const;
   uint32_t positions() const { return positions_; }
   std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
   size_t position() const { return tokens_.size(); }
@@ -100,7 +109,7 @@ class Qwen4Ze {
   // options.drafts tokens after it, one trunk pass (Qwen4ZeVerify) checks them all, and the sequence advances
   // past `pending` and the drafts before the first wrong one. Returns the tokens now known: the accepted
   // drafts and the token after them; the last is the new selected() token, not yet in the sequence.
-  [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending);
+  [[nodiscard]] Result<std::vector<uint32_t>> speculate(uint32_t pending,uint32_t maximum=UINT32_MAX);
   // Checkpoints of the sequence in host memory (checkpoints.hpp), from which a later prompt that starts with its
   // tokens goes on: the recurrent state cannot step back. checkpoint() keeps the sequence as it stands (`end`: a
   // later, longer one of it replaces this one); one that memory cannot take is left out. restore_checkpoint()
@@ -141,6 +150,11 @@ class Qwen4Ze {
   struct Layer;
   Qwen4Ze(const GgufFile&, const Qwen4Engram&, Qwen4Config, const Qwen4ZeOptions&);
   [[nodiscard]] Status initialize(const std::string& directory);
+  void initialize_group();
+  struct Proposal { std::vector<uint32_t> tokens;std::vector<float> chances;bool dflash=false; };
+  [[nodiscard]] Result<Proposal> propose(uint32_t pending,uint32_t maximum);
+  struct Group;
+  std::shared_ptr<Group> group_;
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_logits(ZeBatch&);
   [[nodiscard]] Status select_logits();
@@ -171,11 +185,11 @@ class Qwen4Ze {
   [[nodiscard]] Status initialize_dflash2(const std::string& directory);
   [[nodiscard]] Status initialize_ngram(const std::string& directory);
   // With options.ngram: the step when the sequence repeats its last tokens; nullopt when it does not (the model drafter or a plain step follows).
-  [[nodiscard]] Result<std::optional<std::vector<uint32_t>>> speculate_ngram(uint32_t pending, size_t position);
+  [[nodiscard]] Result<std::optional<std::vector<uint32_t>>> speculate_ngram(uint32_t pending, size_t position,uint32_t maximum);
   // Verifies row_tokens (the pending token and its drafts) in one trunk pass and returns the tokens now known.
   [[nodiscard]] Result<std::vector<uint32_t>> verify_drafts(const std::vector<uint32_t>& row_tokens, size_t position,
                                                            const std::vector<float>& chances);
-  [[nodiscard]] Result<std::vector<uint32_t>> speculate_dflash(uint32_t pending);
+  [[nodiscard]] Result<std::vector<uint32_t>> speculate_dflash(uint32_t pending,uint32_t maximum);
   // The host-visible buffers of one draft: its token id, its step (position, token count, epsilon, RoPE base)
   // and the greedy choice (state word 0), which a chained draft after it reads as its id.
   struct DraftIo {
@@ -210,8 +224,8 @@ class Qwen4Ze {
   Qwen4Config c_;
   Qwen4ZeOptions options_;
   uint32_t positions_=0, layers_=0;
-  std::unique_ptr<ZeContext> context_;
-  std::unique_ptr<Qwen4ZeWeights> weights_;
+  std::shared_ptr<ZeContext> context_;
+  std::shared_ptr<Qwen4ZeWeights> weights_;
   std::optional<Qwen4ZeHc> hc_;
   std::optional<Qwen4ZeGdn> gdn_;
   std::optional<Qwen4ZeAttn> attn_;

@@ -144,7 +144,15 @@ Result<const ZeBuffer*> Qwen4ZeWeights::state(const std::string& name, size_t by
     if (it->second->size()!=bytes) return failure("Qwen4: state "+name+" was made at another size");
     return it->second;
   }
-  ZERO_ASSIGN(buffer,zeros(bytes));
+  const StateRows rows=positions_?qwen4_state_rows(name,bytes,positions_,blocks_,pool_):StateRows{};
+  const ZeBuffer* buffer=nullptr;
+  if (rows.row) {
+    ZERO_ASSIGN(memory,ZePagedMemory::create(context_,bytes));
+    // Level Zero binds pointer arguments while recording: establish device backing before that binding.
+    ZERO_CHECK(memory->commit(std::min<size_t>(bytes,1)));
+    buffer=&memory->buffer();
+    paged_.push_back({rows,std::move(memory)});
+  } else { ZERO_ASSIGN(made,zeros(bytes));buffer=made; }
   named_[name]=buffer;
   states_.emplace_back(name,buffer);
   return buffer;

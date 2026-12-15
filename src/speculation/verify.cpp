@@ -12,9 +12,13 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, size_t row_bytes, uint32_t positions, uint32_t width,
-    bool nvfp4, const Qwen4ZeTaps* taps) {
+    bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments) {
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
+  if(!segments.empty()) {
+    ZERO_ASSIGN(arena,ZeArena::create(context));v->joint_arena_.emplace(std::move(arena));
+    ZERO_CHECK(v->initialize_segments(segments));
+  }
   v->taps_=taps;
   // Above four tokens the m-token kernels are their eight-token forks (X8): the same results, more tokens per read of the weights.
   constexpr std::string_view widened[]{"hc_down_q8_m","hc_up_q6k_m","dense_q5k_m","dense_proj_q8_m","dense_q6k_m",
@@ -76,7 +80,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   // The commit records two per delta-net layer and one more.
   ZERO_ASSIGN(trunk,ZeBatch::create(context,(48+6*width)*config.layers+80));
   v->trunk_.emplace(std::move(trunk));
-  ZERO_ASSIGN(commit,ZeBatch::create(context,2*config.layers+8));
+  ZERO_ASSIGN(commit,ZeBatch::create(context,(2*config.layers+8)*uint32_t(std::max<size_t>(1,segments.size()))));
   v->commit_.emplace(std::move(commit));
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
   ZERO_CHECK(v->trunk_->add("embedding",v->kernels_.at("embed_q5k").kernel,{config.hidden/128,width,1},{128,1,1},
@@ -88,6 +92,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     ZERO_CHECK(v->record_layer(*v->trunk_,i));
   }
   ZERO_CHECK(v->record_head(*v->trunk_));
+  for(uint32_t s=0;s<v->segments_.size();++s)ZERO_CHECK(v->record_segment_sample(s));
   ZERO_CHECK(v->trunk_->prepare());
   ZERO_CHECK(v->commit_->prepare());
   const float epsilon=config.epsilon, base=config.rope_base;
@@ -101,6 +106,10 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
 }
 
 Result<const ZeBuffer*> Qwen4ZeVerify::scratch(const std::string& name, size_t floats) {
+  if(joint_arena_) {
+    ZERO_ASSIGN(buffer,joint_arena_->take(floats*4));owned_.push_back(std::move(buffer));
+    buffers_[name]=&owned_.back();return &owned_.back();
+  }
   ZERO_ASSIGN(buffer,w_.zeros(floats*4));
   buffers_[name]=buffer;
   return buffer;
@@ -118,7 +127,9 @@ const void* Qwen4ZeVerify::residual(uint32_t t) const {
 
 int32_t Qwen4ZeVerify::pick(uint32_t t) const {
   if (!ran_ || t>=width) return -1;
-  return sampling_?sampled_.data<int32_t>()[t*4]:picks_.data<int32_t>()[t*16];
+  bool sample=sampling_;
+  for(const auto& segment:segments_)if(t>=segment.first&&t<segment.first+segment.count)sample=segment.sampled;
+  return sample?sampled_.data<int32_t>()[t*4]:picks_.data<int32_t>()[t*16];
 }
 
 Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
@@ -187,7 +198,13 @@ Status Qwen4ZeVerify::commit(uint32_t accepted, ZeProfile* profile) {
   return {};
 }
 
-Result<uint32_t> Qwen4ZeVerify::constrained_acceptance() const {
+Result<uint32_t> Qwen4ZeVerify::constrained_acceptance(uint32_t segment) const {
+  if(!segments_.empty()) {
+    if(!ran_||segment>=segments_.size()||!segments_[segment].constrained)return failure("no constrained segment");
+    const auto& s=segments_[segment];const auto accepted=picks_.data<uint32_t>()[s.first*16+9];
+    if(accepted>=s.count)return failure("invalid constrained segment acceptance");
+    return accepted;
+  }
   if (!ran_ || !constrained_) return failure("no constrained verification has completed");
   const uint32_t accepted=picks_.data<uint32_t>()[9];
   if (accepted>=width) return failure("invalid GPU grammar acceptance count",ErrorCode::validation);

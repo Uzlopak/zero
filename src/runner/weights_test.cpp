@@ -157,6 +157,22 @@ int main() {
                "the saved buffers are wrong");
   test_require(!weights.state("b",128),"state was handed out at another size");
   test_require(!weights.zeros(0),"an empty buffer was accepted");
+  std::shared_ptr<Qwen4ZeWeights> shared=std::move(owned);
+  test_require(!Qwen4ZeWeights::sequence(nullptr),"null sequence weight owner");
+  auto child=test_value(Qwen4ZeWeights::sequence(shared));
+  test_require(test_value(child->plain("plain",GgufType::F32,2,4))==first,
+               "sequences must share immutable device weights");
+  test_require(test_value(child->q8("q8",2,32)).scales==q8.scales,"Q8 scales must be shared too");
+  test_require(!child->cache("b"),"sequence inherited another sequence's state");
+  const auto* child_b=test_value(child->state("b",64));
+  test_require(child_b!=b&&holds(*context,*child_b,zeros.data(),64),"sequence state needs independent zeroed storage");
+  test_ok(context->fill_zero(b->mapped(),64));
+  const uint32_t marker=0x12345678;
+  test_ok(context->copy(child_b->mapped(),&marker,sizeof(marker)));
+  test_require(holds(*context,*b,zeros.data(),64)&&child->states().size()==1,"one sequence changed another");
+  shared.reset();
+  test_require(holds(*context,*test_value(child->plain("plain",GgufType::F32,2,4)),plain.data(),32),
+               "shared weights must outlive the original sequence handle");
   chunked(*context);
   return 0;
 }

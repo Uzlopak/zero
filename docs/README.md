@@ -53,7 +53,8 @@ Each kernel's node gives its grid (workgroups)
 and block (workgroup size), shared local memory, registers per thread, logical subgroup size and theoretical occupancy:
 the share of the device's hardware threads its groups can hold at once, the lower of the thread and shared-memory
 limits; nothing is measured. A core's shared memory is taken as the driver's 64 KB per-group limit, so a figure it
-limits may read low. A grid a kernel writes reads N/A. All batches share one compute queue.
+limits may read low. A grid a kernel writes reads N/A. The server serializes GPU
+model calls; their native command queues may differ.
 
 Nodes also give the idle gap before the kernel started (in the profiled run, within its batch) and `weight_bw`, the
 weight bytes read over the run time as a share of the 69.5 GB/s the Arc 140T streams; activations and KV are not
@@ -74,3 +75,41 @@ The stock Metrics Library cannot make queries for this GPU with the `xe` driver 
 put one that can, such as the patched copy `unitrace` uses, first in `LD_LIBRARY_PATH`. Do not combine with `unitrace`.
 Cache hit rates and stall reasons are not in the group. Tracing and counters add overhead (gaps grow), so measure
 performance with `zero bench`.
+
+For measured two-agent prefill and decode, build `qwen4_parallel_trace` and run:
+
+```sh
+ZERO_KERNELS="$PWD/build/ze" ./build/qwen4_parallel_trace MODEL PLE build/trace/two-agents-RUN --mtp
+```
+
+This uses two concurrent calls through the production API, sessions and scheduler
+in one process, without HTTP sockets. Both slots have NVFP4 and 262144 capacity;
+the actual fixtures are much shorter. `--mtp` enables MTP; omit it for Plain or
+use `--dflash2 DIR` for that drafter. An unprofiled control must produce exactly
+the same replies before the capture is accepted. `--tokens N` defaults to 64
+(32..256); `--temp T` defaults to greedy.
+
+`profiled/schedule.mmd` contains measured model-call order, slot IDs, wall
+intervals, kernel-duration sums and gaps between calls. `prefill.mmd`,
+`decode.mmd` and `mixed.mmd` contain the full kernel graphs with slot context.
+`mixed` includes a joint pass that selects one prompt's first output alongside
+another sequence's decode. Draft proposals are recorded separately inside the
+same scheduling turn. Kernel sums may include overlapping work; wall includes
+CPU, graph setup, memory copies and profiling. They are diagnostic timings,
+not normal decode throughput or a measurement of CPU idle time. Inter-call
+gaps can contain untraced copies and checkpoints. Proposal/selector/follow
+segment numbers follow the listed slot order; `shared target` and `shared
+commit` identify the common passes. A static weight-byte ledger can overcount
+routed expert loads; prefer the hardware traffic counters where available.
+
+Large captures can exceed the viewer's edge limit. Split them into native batch
+graphs, retaining all original nodes, counters and edges:
+
+```sh
+scripts/split_trace_graph.sh build/trace/two-agents-RUN/profiled/decode.mmd build/trace/two-agents-RUN/profiled/decode-batches
+```
+
+The new directory's `index.txt` maps each file to its slot context. Open a batch
+file or the schedule with `scripts/mermaid_viewer.html`. Each slice labels its
+summary and time shares as whole-phase totals. Use the same Metrics Library environment as
+`scripts/trace_graph.sh` to include hardware counters.

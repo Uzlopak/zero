@@ -41,7 +41,9 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.drafts = parsed.drafts;
   gpu.ngram = parsed.ngram;
   gpu.nvfp4_kv = parsed.kv == KvCacheType::nvfp4;
-  gpu.checkpoints = {parsed.checkpoints, size_t(parsed.cache_ram_mib) << 20};
+  if (!options.parallel||options.parallel>8) return failure("--parallel must be from 1 to 8");
+  gpu.paged_state=options.parallel>1;
+  gpu.checkpoints = {parsed.checkpoints, (size_t(parsed.cache_ram_mib) << 20)/options.parallel};
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, ze_kernel_directory(), gpu));
   const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
   engine.cache = {options.prompt_cache, options.prompt_cache_all};
@@ -49,6 +51,11 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
                  {"draft", parsed.draft ? "mtp" : parsed.drafter.empty() ? "none" : "dflash2"}, {"ngram", std::to_string(parsed.ngram)},
                  {"draft_tokens", speculating ? std::to_string(parsed.drafts) : "0"}};
   engine.named_effort = true;  // its template takes xhigh, high, low or off
+  for (uint32_t slot=1;slot<options.parallel;++slot) {
+    ZERO_ASSIGN(sequence,runner->new_sequence());
+    engine.sequences.push_back(std::make_unique<RunnerModel<Qwen4Ze>>(keep,std::move(sequence),speculating?parsed.drafts:0u,&*files->tokenizer));
+  }
+  engine.info["sequences"]=std::to_string(options.parallel);
   engine.model = std::make_unique<RunnerModel<Qwen4Ze>>(keep, std::move(runner), speculating ? parsed.drafts : 0u, &*files->tokenizer);
   ZERO_CHECK(configure_chatml(engine, files));
   return engine;

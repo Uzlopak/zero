@@ -28,7 +28,7 @@ volatile std::sig_atomic_t stop_requested = 0;
 void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
-    "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--alias NAME]\n"
+    "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--alias NAME]\n"
     "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]]\n       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]";
 
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
@@ -62,6 +62,16 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--model") options.backend.gguf = value;
     else if (qwen4_flag(flag)) options.backend.qwen4.insert(options.backend.qwen4.end(), {std::string(flag), std::string(value)});
     else if (flag == "--prompt-cache") options.backend.prompt_cache = value;
+    else if (flag == "--parallel") {
+      ZERO_ASSIGN(n,parse_number<uint32_t>(value,"--parallel"));
+      if (!n||n>8) return failure("--parallel must be from 1 to 8");
+      options.backend.parallel=n;
+    }
+    else if (flag == "--draft-budget") {
+      ZERO_ASSIGN(n,parse_number<uint32_t>(value,"--draft-budget"));
+      if (n>8) return failure("--draft-budget must be from 0 to 8");
+      options.api.draft_budget=n;
+    }
     else if (flag == "--trace") {
       if (value != "startup") return failure("--trace takes startup");
       options.trace_startup = true;
@@ -105,7 +115,7 @@ Result<Options> parse(int argc, char** argv) {
 
 Status run(const Options& options) {
   ServeEngine engine;
-  if (options.fake) engine = fake_engine(options.backend.context ? options.backend.context : 8192);
+  if (options.fake) engine = fake_engine(options.backend.context ? options.backend.context : 8192,options.backend.parallel);
   else {
     std::optional<StartupTrace> trace;
     if (options.trace_startup) trace.emplace();

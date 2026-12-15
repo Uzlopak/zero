@@ -12,6 +12,8 @@
 #include <vector>
 
 namespace zero::serve {
+class ServeModel;
+struct ModelStep { ServeModel* model;uint32_t token,maximum;bool drafts; };
 // Drafts verified and accepted: since a model was created, or for one request.
 struct Speculation {
   static constexpr size_t positions = 7;  // the most drafts one step verifies
@@ -60,6 +62,13 @@ class ServeModel {
   // Feeds `pending` and returns the following tokens, selected as configured; every input it
   // consumed is `pending` and all but the last returned token.
   [[nodiscard]] virtual Result<std::vector<uint32_t>> draft(uint32_t pending);
+  [[nodiscard]] virtual Result<std::vector<uint32_t>> draft(uint32_t pending,uint32_t maximum);
+  virtual const void* batch_group() const { return nullptr; }
+  // Diagnostic harnesses enable timestamps only while holding the GPU turn.
+  virtual void enable_profile(bool) {}
+  [[nodiscard]] virtual Result<std::vector<std::vector<uint32_t>>> batch(std::span<const ModelStep>) {
+    return failure("this backend does not support joint decoding",ErrorCode::unsupported);
+  }
   // A model that cannot rewind keeps checkpoints of its state: checkpoint() takes one as the sequence stands (`end`:
   // before the last token of a prompt, replaced by a later one of the same sequence), and restore_checkpoint()
   // returns to the longest whose tokens are a proper prefix of `input` and more than `beyond` (the number of tokens,
@@ -114,6 +123,12 @@ class Session {
   [[nodiscard]] Result<Generation> run(std::span<const uint32_t> prompt, const SamplingParams&, const TokenSink&,
                                        const std::function<bool()>& wanted = {});
   uint32_t context() const { return context_; }
+  size_t prefix_match(std::span<const uint32_t> prompt) const {
+    if (dirty_) return 0;
+    size_t n=0;
+    while (n<consumed_.size()&&n<prompt.size()&&consumed_[n]==prompt[n])++n;
+    return n;
+  }
  private:
   [[nodiscard]] Result<Generation> generate(std::span<const uint32_t>, const SamplingParams&, const TokenSink&,
                                             const std::function<bool()>& wanted);

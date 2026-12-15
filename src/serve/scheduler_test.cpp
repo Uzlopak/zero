@@ -1,0 +1,100 @@
+#include "serve/scheduler.hpp"
+#include "core/test_support.hpp"
+#include <future>
+
+namespace zero::serve {
+// Wait only for enqueueing, without sleeps or GPU/timing workloads.
+struct SequenceSchedulerTest {
+  static void queued(SequenceScheduler& scheduler,size_t count) {
+    std::unique_lock lock(scheduler.mutex_);
+    scheduler.ready_.wait(lock,[&]{return scheduler.pending_.size()==count;});
+  }
+};
+}
+using namespace zero;
+using namespace zero::serve;
+struct BatchModel:ServeModel {
+  const void* group;unsigned& batches;bool fail=false,bad_count=false;uint32_t last_cap=UINT32_MAX;
+  BatchModel(const void* g,unsigned& count):group(g),batches(count) {}
+  Status configure(const SamplingParams&) override{return {};}
+  Status feed(std::span<const uint32_t>,size_t) override{return {};}
+  Result<int32_t> select(std::span<const uint32_t> in) override{return int32_t(in[0]+100);}
+  Status rewind(uint32_t) override{return {};}
+  uint32_t draft_width() const override{return 7;}
+  Result<std::vector<uint32_t>> draft(uint32_t token) override{return draft(token,7);}
+  Result<std::vector<uint32_t>> draft(uint32_t token,uint32_t cap) override{last_cap=cap;return std::vector<uint32_t>(cap+1,token+100);}
+  const void* batch_group() const override{return group;}
+  Result<std::vector<std::vector<uint32_t>>> batch(std::span<const ModelStep> steps) override {
+    ++batches;
+    if(fail)return failure("batch failed",ErrorCode::validation,42);
+    if(bad_count)return std::vector<std::vector<uint32_t>>{};
+    std::vector<std::vector<uint32_t>> out;
+    for(const auto& step:steps) {
+      test_require(step.maximum==3&&step.model->batch_group()==group,"share eight rows among compatible sequences");
+      out.push_back({step.token+100});
+    }
+    return out;
+  }
+};
+void joint_calls() {
+  for(unsigned failure:{0u,1u,2u}) {
+    SequenceScheduler scheduler;int group=0;unsigned batches=0;
+    BatchModel a(&group,batches),b(&group,batches);a.fail=failure==1;a.bad_count=failure==2;
+    std::promise<void> release,entered;
+    auto hold=std::async(std::launch::async,[&]{auto turn=scheduler.turn();entered.set_value();release.get_future().wait();});
+    entered.get_future().wait();
+    auto first=std::async(std::launch::async,[&]{return scheduler.execute({&a,1,7,true});});
+    SequenceSchedulerTest::queued(scheduler,1);
+    auto second=std::async(std::launch::async,[&]{return scheduler.execute({&b,2,7,true});});
+    SequenceSchedulerTest::queued(scheduler,2);release.set_value();hold.get();
+    auto left=first.get(),right=second.get();
+    if(failure==1)test_require(!left&&!right&&left.error().native_code==42&&right.error().native_code==42,"wake all peers on a batch error");
+    else if(failure==2)test_require(!left&&!right&&left.error().code==ErrorCode::internal&&right.error().code==ErrorCode::internal,"wake all peers when the backend returns the wrong count");
+    else test_require(test_value(std::move(left))==std::vector<uint32_t>{101}&&test_value(std::move(right))==std::vector<uint32_t>{102},"deliver each peer its own output");
+    test_require(batches==1&&scheduler.joint_stats().sequences==2,"one shared call processes two sequences");
+    scheduler.inactive(&a);scheduler.inactive(&b);
+    test_require(test_value(scheduler.execute({&a,3,0,false}))==std::vector<uint32_t>{103},"a following scalar call recovers");
+  }
+}
+void separate_groups_and_limits() {
+  SequenceScheduler scheduler;unsigned batches=0;int ga=0,gb=0;
+  BatchModel a(&ga,batches),b(&gb,batches);
+  test_require(!scheduler.execute({nullptr,0,0,false}),"reject a null task before enqueueing");
+  std::promise<void> release,entered;
+  auto hold=std::async(std::launch::async,[&]{auto turn=scheduler.turn();entered.set_value();release.get_future().wait();});
+  entered.get_future().wait();
+  auto first=std::async(std::launch::async,[&]{return scheduler.execute({&a,1,0,false});});
+  SequenceSchedulerTest::queued(scheduler,1);
+  auto second=std::async(std::launch::async,[&]{return scheduler.execute({&b,2,0,false});});
+  SequenceSchedulerTest::queued(scheduler,2);release.set_value();hold.get();
+  test_require(test_value(first.get())==std::vector<uint32_t>{101}&&test_value(second.get())==std::vector<uint32_t>{102}&&batches==0,"incompatible groups take individual turns");
+  for(uint32_t budget:{0u,1u,4u,8u}) {
+    SequenceScheduler limited(budget);
+    test_value(limited.execute({&a,1,7,true}));
+    test_require(a.last_cap==(budget?budget-1:7),"an explicit row budget also limits a lone drafter");
+    test_value(limited.execute({&a,1,0,true}));
+    test_require(a.last_cap==0,"an explicit per-call zero draft cap is honored");
+  }
+}
+int main() {
+  joint_calls();
+  separate_groups_and_limits();
+  using Work=SequenceScheduler::Work;
+  for (bool exhausted:{false,true}) {
+    SequenceScheduler scheduler;
+    if (exhausted) for(unsigned i=0;i<7;++i) {auto turn=scheduler.turn();}
+    std::promise<void> release,entered;
+    auto held=std::async(std::launch::async,[&]{
+      auto turn=scheduler.turn();entered.set_value();release.get_future().wait();
+    });
+    entered.get_future().wait();
+    std::vector<char> order;
+    auto prefill=std::async(std::launch::async,[&]{auto turn=scheduler.turn(Work::prefill);order.push_back('p');});
+    SequenceSchedulerTest::queued(scheduler,1);
+    auto decode=std::async(std::launch::async,[&]{auto turn=scheduler.turn();order.push_back('d');});
+    SequenceSchedulerTest::queued(scheduler,2);
+    release.set_value();held.get();prefill.get();decode.get();
+    test_require(order==(exhausted?std::vector<char>{'p','d'}:std::vector<char>{'d','p'}),
+        "decode priority must yield to prefill when its bounded budget is exhausted");
+  }
+}

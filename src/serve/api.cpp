@@ -60,13 +60,12 @@ std::string timings(const Generation& g) {
 
 ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
     : engine_(std::move(engine)), options_(std::move(options)),
-      session_(*engine_.model, engine_.context, engine_.is_stop, engine_.cache, engine_.message_starts) {
+      slots_(*engine_.model,engine_.sequences,engine_.context,engine_.is_stop,engine_.cache,engine_.message_starts,options_.draft_budget) {
   metrics_.set_info(engine_.info);
 }
 
 Status ServeApi::save_cache() {
-  const std::lock_guard lock(generating_);
-  return session_.save();
+  return slots_.save();
 }
 
 void ServeApi::handle(const HttpCall& call, Responder& out) {
@@ -83,13 +82,16 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   if (!options_.api_key.empty() && !same_secret(call.authorization, "Bearer " + options_.api_key))
     return reject(out, 401, "missing or wrong API key", "invalid_api_key");
   if (metrics) {
-    out.send(200, "text/plain; version=0.0.4", metrics_.render(engine_.model_id, engine_.context, read_device_stats()));
+    auto body=metrics_.render(engine_.model_id,engine_.context,read_device_stats());const auto joint=slots_.joint_stats();
+    body+="# HELP zero_joint_batches_total Shared target passes across sequences.\n# TYPE zero_joint_batches_total counter\nzero_joint_batches_total "+std::to_string(joint.batches)+
+      "\n# HELP zero_joint_sequences_total Sequence steps in shared target passes.\n# TYPE zero_joint_sequences_total counter\nzero_joint_sequences_total "+std::to_string(joint.sequences)+"\n";
+    out.send(200,"text/plain; version=0.0.4",body);
     return;
   }
   if (props) {
     // llama.cpp's /props, which its web interface reads at start: the defaults a request starts from.
     const auto& s = options_.sampling;
-    out.send(200, "application/json", "{\"model_alias\":" + json_quote(engine_.model_id) + ",\"total_slots\":1," +
+    out.send(200, "application/json", "{\"model_alias\":" + json_quote(engine_.model_id) + ",\"total_slots\":"+std::to_string(slots_.size())+"," +
         "\"default_generation_settings\":{\"n_ctx\":" + std::to_string(engine_.context) + ",\"params\":{\"temperature\":" +
         std::to_string(s.temperature) + ",\"top_p\":" + std::to_string(s.top_p) + ",\"n_predict\":" +
         std::to_string(s.max_tokens ? int64_t(s.max_tokens) : -1) + ",\"reasoning\":" + (options_.thinking ? "true" : "false") +
@@ -116,16 +118,6 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
 
   const auto arrived = std::chrono::steady_clock::now();
   const auto since = [](auto from) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); };
-  metrics_.queued();
-  // One model, one sequence: tokenizing and generating run one request at a time.
-  const std::lock_guard lock(generating_);
-  const double waited = since(arrived);
-  metrics_.started();
-  struct Turn {
-    Metrics& metrics;
-    bool counted = false;
-    ~Turn() { if (!counted) metrics.left(); }
-  } turn{metrics_};
   if (cancelled_) return reject(out, 503, "the server is shutting down");
   // A client that left, also while queued, gets no further work or reply.
   bool gone = false;
@@ -135,21 +127,36 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   };
   if (!present()) return;
   ChatRequest encoded;
-  if (chat) {
-    auto rendered = engine_.encode_chat(request->template_json);
-    if (!rendered) return reject(out, 400, rendered.error().message);
-    encoded = std::move(*rendered);
-  } else {
-    auto tokens = engine_.encode_text(request->prompt);
-    if (!tokens) return reject(out, 400, tokens.error().message);
-    encoded.tokens = std::move(*tokens);
+  {
+    // Rendering is shared CPU setup; each leased sequence owns all generation state.
+    const std::lock_guard lock(generating_);
+    if (chat) {
+      auto rendered = engine_.encode_chat(request->template_json);
+      if (!rendered) return reject(out, 400, rendered.error().message);
+      encoded = std::move(*rendered);
+    } else {
+      auto tokens = engine_.encode_text(request->prompt);
+      if (!tokens) return reject(out, 400, tokens.error().message);
+      encoded.tokens = std::move(*tokens);
+    }
   }
   const std::vector<uint32_t> prompt(encoded.tokens.begin(), encoded.tokens.end());
   if (prompt.empty()) return reject(out, 400, "the prompt is empty");
   if (prompt.size() >= engine_.context)
     return reject(out, 400, "the prompt has " + std::to_string(prompt.size()) + " tokens; the context holds " +
                   std::to_string(engine_.context), "context_length_exceeded");
-  if (const auto configured=engine_.model->constrain(request->grammar?&*request->grammar:nullptr);!configured)
+  metrics_.queued();
+  auto lease=slots_.acquire(prompt);
+  const double waited=since(arrived);
+  metrics_.started();
+  struct Turn {
+    Metrics& metrics;
+    bool counted=false;
+    ~Turn() { if (!counted)metrics.left(); }
+  } turn{metrics_};
+  if (cancelled_) return reject(out,503,"the server is shutting down");
+  if (!present()) return;
+  if (const auto configured=lease.model().constrain(request->grammar?&*request->grammar:nullptr);!configured)
     return reject(out,configured.error().code==ErrorCode::unsupported?400:500,configured.error().message);
 
   const auto number = ++requests_;
@@ -208,7 +215,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     if (!out.begin_stream()) return;
     if (chat) chunk("\"role\":\"assistant\"", {});
   }
-  auto generation = session_.run(prompt, request->sampling, [&](int32_t token) -> Result<bool> {
+  auto generation = lease.session().run(prompt, request->sampling, [&](int32_t token) -> Result<bool> {
     ZERO_ASSIGN(piece, engine_.piece(token));
     ZERO_ASSIGN(delta, parser->push(token, piece));
     if (!delta.reasoning.empty()) ++reasoning_tokens;
@@ -216,6 +223,10 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     return alive && present() && !cancelled_ && !stops.stopped();
   }, [&] { return present() && !cancelled_; });
   Status status;
+  if (generation) {
+    const auto use=slots_.checkpoint_use();
+    generation->checkpoints=use.count;generation->checkpoint_bytes=use.bytes;
+  }
   if (!generation) status = std::unexpected(generation.error());
   else if (generation->interrupted) status = failure("the server is shutting down");
   else if (!gone) {

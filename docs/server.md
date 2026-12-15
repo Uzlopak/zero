@@ -6,7 +6,7 @@ build/zero serve --fake                       # no weights, no GPU: for client d
 build/zero serve -m MODEL.gguf                 # Qwen4 (needs --ple FILE), on http://127.0.0.1:8080/v1
 ```
 
-Options: `--host`, `--port`, `-c`, `--alias`, `--api-key`, `--temp`, `--top-p`,
+Options: `--host`, `--port`, `-c`, `--parallel` (`-np`), `--alias`, `--api-key`, `--temp`, `--top-p`,
 `-n`, `--think`, `--constrain-tools`, and the Qwen4 flags of `zero --help`.
 
 For OpenCode, see [the project setup and coding-task checks](agentic.md).
@@ -31,6 +31,48 @@ Recommended for Qwen4/OpenCode: 262144 tokens of context, NVFP4 attention KV
 the [OpenCode example](examples/opencode.json) uses 262144. These explicit flags
 select the recommended setup; the command-line defaults are unchanged.
 
+For concurrent agent requests, add `--parallel 2` (1 to 8, default 1). Each slot
+has the full configured context capacity, its own KV/GDN/PLE and MTP state,
+grammar and sampling sequence; packed model tensors share one device allocation.
+Ready decode steps share one target-model pass: projection and expert kernels
+process rows from multiple sequences together, while attention and recurrent
+updates keep their separate histories. This also combines MTP and DFlash2
+verification across requests; draft proposal work still runs per sequence.
+One mandatory row per ready sequence is reserved before distributing draft
+rows fairly within an eight-row pass. Two ready sequences can receive up to
+three drafts each, three receive 2/2/1 with a rotating remainder, and four
+receive one each. Configured draft ceilings remain in force. A lone sequence
+uses its normal speculative path. `--draft-budget N` (1 to 8, default 0 for
+automatic) optionally lowers the row budget; mandatory rows take priority.
+
+Completed prefill pieces (at most 1024 tokens) alternate with decode passes.
+Decode/control calls receive bounded priority: after eight sequence steps a
+waiting prefill piece runs. The scheduler waits at most 200 microseconds for
+another active decoder to enqueue its next step; a lone decoder does not wait.
+Network streaming holds no GPU turn. Per-sequence arithmetic, sampling draws
+and constraints retain the serial result. Joint graphs are cached for up to
+16 sequence/row compositions and release their scratch when evicted. Kernel
+timestamp profiling supports the shared path; layer-by-layer residual tracing
+uses individual steps.
+
+Multi-slot caches reserve stable virtual addresses and add zeroed device pages
+as their token counts grow. They retain their allocated pages for reuse; unused
+262144-token capacity is not physically allocated per slot at startup. Sequence
+state, prompt workspaces and draft buffers still cost additional memory. Startup
+and cache growth check available memory and return errors if room runs out;
+they never reduce context or change precision. The checkpoint RAM budget is
+divided among slots. `--prompt-cache FILE` uses FILE for slot 0 and FILE.slotN
+for each additional slot.
+The target and MTP tensors are shared; DFlash2 currently retains its own drafter
+weights and workspaces per slot.
+
+`/metrics` exposes `zero_joint_batches_total` and `zero_joint_sequences_total`
+to distinguish shared target passes from interleaved individual passes.
+See the [two-stream correctness and throughput results](../tests/structured/README.md):
+Plain was fastest for those fixtures, even though all three modes improved
+relative to their individual-pass controls. Drafting is not automatically a
+throughput win at every concurrency level.
+
 Level Zero only. `--ple` (the engram table) is required. Speculation and the KV cache take the `zero`
 command-line flags: `--draft` (MTP block), `--model-draft DIR` (DFlash 2), `--spec-type`, `--spec-ngram-size-n`,
 `--spec-draft-n-max`, `-ctk`, `-ctv`, `--cache-ram`, `--ctx-checkpoints`. Thinking is off unless `--think` or the request asks (`reasoning_effort`:
@@ -45,7 +87,7 @@ in FILE: the first request restores the longest saved one it continues, and the 
 - `POST /v1/completions`: a raw string prompt.
 - `GET /v1/models`, `GET /health`.
 - `GET /props`: llama.cpp's start-up object (`model_alias`, `default_generation_settings.n_ctx` and `params`,
-  `total_slots` 1, `modalities`), for web interfaces.
+  `total_slots` equal to `--parallel`, `modalities`), for web interfaces.
 - `GET /metrics`: Prometheus text (behind `--api-key` when set): `zero_requests_running`, `zero_requests_waiting`,
   token counters (`zero_prompt_tokens_total`, `zero_generation_tokens_total`, `zero_prefix_cache_hit_tokens_total`,
   `zero_prefix_cache_query_tokens_total`), `zero_requests_finished_total{finish_reason}` (stop, length, abort,
@@ -119,7 +161,9 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 
 ## Behaviour
 
-- One reply is generated at a time; other requests wait.
+- Up to `--parallel` replies are active; further requests wait for a free sequence.
+  Idle sequences retain their conversations, and admission prefers the best
+  matching available prefix. One slot remains the default.
 - A conversation that extends the previous one only processes the new tokens. The recurrent state cannot step
   back, so after a change to earlier tokens the server resumes from a checkpoint of it in host memory. Checkpoints
   are taken where a chat prompt's last message begins (so editing it, or an earlier turn's, does not read the

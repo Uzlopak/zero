@@ -6,6 +6,8 @@
 #include "format/read_ahead.hpp"
 #include "ze/arena.hpp"
 #include "ze/copier.hpp"
+#include "ze/paged.hpp"
+#include "runner/state_rows.hpp"
 
 #include <cstdint>
 #include <deque>
@@ -25,6 +27,9 @@ class Qwen4ZeWeights {
   // `staging` is the size of each of the two upload slots.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> create(ZeContext&, const GgufFile&,
                                                                       size_t staging = size_t(64) << 20);
+  // Called after the parent's uploads finish; only immutable, marked weight buffers are inherited.
+  [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> sequence(std::shared_ptr<const Qwen4ZeWeights>);
+  [[nodiscard]] Status commit_state(size_t positions);
   Qwen4ZeWeights(const Qwen4ZeWeights&) = delete;  // the graphs hold pointers into it (no moves either)
   Qwen4ZeWeights& operator=(const Qwen4ZeWeights&) = delete;
   // Uploads return with their last copy still running: the buffers hold their bytes once this has returned, so
@@ -47,7 +52,7 @@ class Qwen4ZeWeights {
   const std::vector<std::pair<std::string,const ZeBuffer*>>& states() const noexcept { return states_; }
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
-  size_t device_bytes() const noexcept { return total_; }
+  size_t device_bytes() const noexcept;
   // The tensor's bytes in the GGUF, for packers that read it on the CPU. They stay until the next call here or
   // the second read_ahead() after this one.
   [[nodiscard]] Result<std::span<const uint8_t>> source(const std::string& name, GgufType, size_t rows,
@@ -56,6 +61,8 @@ class Qwen4ZeWeights {
   [[nodiscard]] Status read_ahead(const std::string& prefix);
 
  private:
+  friend class Qwen4Ze;
+  void page_state(size_t positions,size_t blocks,size_t pool) { positions_=positions;blocks_=blocks;pool_=pool; }
   Qwen4ZeWeights(ZeContext&, const GgufFile&, size_t staging, ZeArena&& arena, ZeArena&& weights);
   // Writes bytes [at, at+out.size()) of a tensor's device layout into `out`; both are multiples of the
   // upload's unit. Called from several threads, on ranges apart.
@@ -75,5 +82,9 @@ class Qwen4ZeWeights {
   std::optional<ReadAhead> reader_;  // made at the first read, freed by finish()
   [[nodiscard]] Status open_reader();
   size_t total_=0;
+  std::shared_ptr<const Qwen4ZeWeights> inherited_;
+  struct Paged { StateRows rows; std::unique_ptr<ZePagedMemory> memory; };
+  std::vector<Paged> paged_;
+  size_t positions_=0,blocks_=1,pool_=1;
 };
 }

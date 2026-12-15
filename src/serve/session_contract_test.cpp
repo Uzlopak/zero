@@ -24,11 +24,24 @@ struct Counter : ServeModel {
   }
   uint32_t draft_width() const override{return width;}
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
+    if(!width)return failure("this fixture has no drafter");
     state.push_back(pending);std::vector<uint32_t> selected;
     for(uint32_t i=1;i<=width+1;++i)selected.push_back(pending+i);
     state.insert(state.end(),selected.begin(),selected.end()-1);return selected;
   }
 };
+void capped_fallback() {
+  for(uint32_t width:{0u,3u}) {
+    Counter model;model.width=width;ServeModel& base=model;
+    const auto known=test_value(base.draft(5,0));
+    test_require(known==std::vector<uint32_t>{6}&&model.state==std::vector<uint32_t>{5},"zero drafts always use one scalar selection, even without a drafter");
+    if(width) {
+      const auto prior=model.state;
+      test_require(!base.draft(6,2)&&model.state==prior,"an unsupported partial cap does not consume input");
+      test_require(test_value(base.draft(6,width)).size()==width+1,"the full ceiling keeps the ordinary drafter");
+    }
+  }
+}
 struct Cached final : Counter {
   std::optional<size_t> file_count,checkpoint_count;
   std::vector<std::vector<uint32_t>> snapshots;
@@ -99,4 +112,4 @@ void cache() {
   test_value(invalid.run(a,params,collect));test_require(corrupt.state==a&&corrupt.loads==1,"failed cache is not retried on every request");
 }
 }
-int main(){cache();budgets();std::cout<<"96 scalar/draft budget combinations, cache switching and restore recovery passed\n";}
+int main(){capped_fallback();cache();budgets();std::cout<<"96 scalar/draft budget combinations, cache switching and restore recovery passed\n";}

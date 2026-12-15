@@ -1,0 +1,89 @@
+// Opt-in real-model oracle: independent scalar decoding versus a shared verifier pass.
+#include "runner/ze.hpp"
+#include "serve/grammar.hpp"
+#include <cstring>
+#include <iostream>
+
+using namespace zero;
+namespace {
+struct Answer { std::vector<uint32_t> tokens;std::vector<float> logits; };
+struct Constraint {const Tokenizer* tokenizer=nullptr;const ByteGrammar* program=nullptr;};
+Status begin(Qwen4Ze& gpu,std::span<const uint32_t> prompt,double temp,uint64_t seed,Constraint constraint) {
+  gpu.constraint_selection(false);
+  gpu.reset();ZERO_CHECK(gpu.set_sampling(temp,0.9,seed));
+  ZERO_CHECK(gpu.prefill(prompt.first(prompt.size()-1),1));
+  ZERO_CHECK(gpu.set_grammar(constraint.program,constraint.tokenizer));gpu.constraint_selection(true);
+  ZERO_CHECK(gpu.set_sampling(temp,0.9,seed));return gpu.forward(prompt.back());
+}
+Result<Answer> scalar(Qwen4Ze& gpu,std::span<const uint32_t> prompt,double temp,uint64_t seed,Constraint constraint) {
+  ZERO_CHECK(begin(gpu,prompt,temp,seed,constraint));ZERO_ASSIGN(first,gpu.selected());
+  Answer out;out.tokens.push_back(uint32_t(first));
+  while(out.tokens.size()<24) {ZERO_CHECK(gpu.forward(out.tokens.back()));ZERO_ASSIGN(t,gpu.selected());out.tokens.push_back(uint32_t(t));}
+  ZERO_CHECK(gpu.forward(out.tokens.back()));ZERO_ASSIGN(logits,gpu.logits());out.logits.assign(logits.begin(),logits.end());return out;
+}
+Status check(int argc,char** argv) {
+  if(argc<4)return failure("usage: qwen4_joint_check MODEL PLE KERNELS [--nvfp4] [--grammar] [--profile-joint] [--mtp|--dflash2 DIR]");
+  Qwen4ZeOptions options;options.positions=4096;bool constrained=false,profile_joint=false;
+  for(int i=4;i<argc;++i) {
+    const std::string_view flag=argv[i];
+    if(flag=="--nvfp4")options.nvfp4_kv=true;
+    else if(flag=="--grammar")constrained=true;
+    else if(flag=="--profile-joint")profile_joint=true;
+    else if(flag=="--mtp") {options.draft=true;options.drafts=3;}
+    else if(flag=="--dflash2"&&i+1<argc) {options.dflash2=argv[++i];options.drafts=7;}
+    else return failure("unknown option");
+  }
+  ZERO_ASSIGN(file,GgufFile::open(argv[1]));ZERO_ASSIGN(config,Qwen4Config::create(file));
+  std::optional<Tokenizer> tokenizer;std::optional<ByteGrammar> grammar,peer_grammar;
+  if(constrained) {
+    ZERO_ASSIGN(t,Tokenizer::create(file));tokenizer.emplace(std::move(t));
+    ZERO_ASSIGN(g,serve::compile_grammar(R"({"type":"object","properties":{"reply":{"type":"string","maxLength":64}},"required":["reply"],"additionalProperties":false})"));grammar.emplace(std::move(g));
+    ZERO_ASSIGN(p,serve::compile_grammar(R"({"type":"object","properties":{"answer":{"enum":["yes","no"]}},"required":["answer"],"additionalProperties":false})"));peer_grammar.emplace(std::move(p));
+  }
+  const Constraint ca{tokenizer?&*tokenizer:nullptr,grammar?&*grammar:nullptr},cb{tokenizer?&*tokenizer:nullptr,peer_grammar?&*peer_grammar:nullptr};
+  ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));ZERO_ASSIGN(a,Qwen4Ze::create(file,engram,argv[3],options));
+  ZERO_ASSIGN(b,a->new_sequence());
+  const Qwen4Ze::BatchStep null[]{ {nullptr,0,0} },duplicate[]{ {a.get(),0,0},{a.get(),0,0} },invalid[]{ {a.get(),config.vocab,0} };
+  if(Qwen4Ze::speculate_batch({})||Qwen4Ze::speculate_batch(null)||Qwen4Ze::speculate_batch(duplicate)||Qwen4Ze::speculate_batch(invalid)||a->position()||b->position())
+    return failure("invalid joint input mutated a sequence");
+  a->enable_profile(true);const Qwen4Ze::BatchStep profiled[]{ {a.get(),0,0},{b.get(),0,0} };
+  if(Qwen4Ze::speculate_batch(profiled))return failure("mixed profiling flags must fail before execution");
+  a->enable_profile(false);
+  std::vector<uint32_t> pa(2050),pb(1201);
+  for(size_t i=0;i<pa.size();++i)pa[i]=uint32_t(50+i*7%2000);
+  for(size_t i=0;i<pb.size();++i)pb[i]=uint32_t(70+i*11%2000);
+  for(auto temperatures:{std::pair{0.0,0.0},std::pair{0.7,0.7},std::pair{0.0,0.7}}) {
+    a->enable_profile(false);b->enable_profile(false);
+    const auto [temp,peer_temp]=temperatures;
+    ZERO_ASSIGN(want_a,scalar(*a,pa,temp,42,ca));ZERO_ASSIGN(want_b,scalar(*a,pb,peer_temp,43,cb));
+    ZERO_CHECK(begin(*a,pa,temp,42,ca));ZERO_CHECK(begin(*b,pb,peer_temp,43,cb));
+    a->enable_profile(profile_joint);b->enable_profile(profile_joint);
+    ZERO_ASSIGN(first_a,a->selected());ZERO_ASSIGN(first_b,b->selected());
+    std::vector<uint32_t> got_a{uint32_t(first_a)},got_b{uint32_t(first_b)};
+    uint32_t round=0;
+    while(got_a.size()<24||got_b.size()<24) {
+      std::vector<Qwen4Ze::BatchStep> steps;
+      const auto add=[&](Qwen4Ze* gpu,const std::vector<uint32_t>& out) {
+        if(out.size()<24)steps.push_back({gpu,out.back(),std::min<uint32_t>(3,uint32_t(23-out.size()))});
+      };
+      add(a.get(),got_a);add(b.get(),got_b);
+      std::vector<std::vector<uint32_t>> known;
+      if(++round%3==0)for(const auto& step:steps) {
+        ZERO_ASSIGN(one,Qwen4Ze::speculate_batch({&step,1}));known.push_back(std::move(one[0]));
+      }else {ZERO_ASSIGN(together,Qwen4Ze::speculate_batch(steps));known=std::move(together);}
+      size_t i=0;
+      if(got_a.size()<24)got_a.insert(got_a.end(),known[i].begin(),known[i].end()),++i;
+      if(got_b.size()<24)got_b.insert(got_b.end(),known[i].begin(),known[i].end());
+    }
+    if(got_a!=want_a.tokens||got_b!=want_b.tokens)return failure("joint token sequence differs",ErrorCode::validation);
+    for(auto pair:{std::pair{a.get(),&want_a},std::pair{b.get(),&want_b}}) {
+      ZERO_CHECK(pair.first->forward(pair.second->tokens.back()));ZERO_ASSIGN(logits,pair.first->logits());
+      if(logits.size()!=pair.second->logits.size()||std::memcmp(logits.data(),pair.second->logits.data(),logits.size()*4))
+        return failure("joint continuation logits differ",ErrorCode::validation);
+    }
+    std::cout<<"temperatures "<<temp<<"/"<<peer_temp<<": joint tokens and continuation logits bit-identical"<<std::endl;
+  }
+  return {};
+}
+}
+int main(int argc,char** argv) {const auto status=check(argc,argv);if(!status){std::cerr<<status.error().message<<'\n';return 1;}return 0;}

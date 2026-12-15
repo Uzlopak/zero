@@ -29,7 +29,14 @@ automatic tool selection and does not need `--ignore-unsupported`.
 
 The provider settings follow OpenCode's
 [custom provider configuration](https://opencode.ai/docs/providers).
-The server currently generates one reply at a time: subagents share that queue.
+The server defaults to one active reply. Add `--parallel 2` for concurrent
+subagents: each sequence retains its own KV/GDN/PLE, MTP, grammar and sampling
+state while sharing the packed model weights. Ready decode and speculative
+verification rows share target-model passes, with mandatory decode rows taking
+priority over drafts. Both MTP and DFlash2 work with this scheduler; prefill
+pieces alternate with decode passes. The configured context applies to each sequence;
+cache pages grow with use, and additional workspaces still need memory. See
+[the serving details](server.md).
 Completed tool calls are checked against the offered functions and their JSON
 Schemas; see [tool validation and its supported profile](tool-calls.md).
 GPU constraints cover required/named tool choices, JSON Schema responses and
@@ -150,12 +157,14 @@ and the executable snapshot are under `build/agentic/grammar-asm/` and
 - Integration harness and configuration: implemented; initial model check passed.
 - Completed tool-schema validation and explicit truncation/error reporting: implemented.
 - GPU constraints for forced tools and a documented JSON Schema profile: implemented.
-- Independent sequence state and continuous batching: pending.
-- Repeated throughput, isolation and agent-quality acceptance: pending.
+- Independent sequence state and shared decode/verifier passes: implemented.
+- Two-sequence isolation and repeated throughput: checked with scoped fixtures;
+  broader concurrent agent-quality acceptance remains pending.
 
 Constrained generation covers a documented Draft 2020-12 profile, with local
 references, combinators, conditions and regular patterns. Unsupported features
 must be rejected before streaming. Constraints run on the GPU; CPU validation
 of completed tool arguments does not replace constrained token selection.
-Continuous batching will retain one shared weight allocation and independent
-sequence state; it remains pending.
+Target projections and expert work batch ready rows across sequences. Draft
+proposal work remains separate for each sequence; prefill chunks yield between
+calls rather than sharing a projection pass with decode rows.

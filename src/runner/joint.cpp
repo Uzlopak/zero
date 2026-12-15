@@ -1,0 +1,137 @@
+#include "runner/ze.hpp"
+#include "runner/shared.hpp"
+#include "model/ple_hash.hpp"
+#include <algorithm>
+
+namespace zero {
+struct Qwen4Ze::Group {
+  struct Entry { std::vector<std::pair<uintptr_t,uint32_t>> key;std::unique_ptr<Qwen4ZeVerify> verify;uint64_t used; };
+  std::vector<Entry> entries;
+  uint64_t clock=0;
+};
+void Qwen4Ze::initialize_group() {if(!group_)group_=std::make_shared<Group>();}
+Qwen4Ze::~Qwen4Ze() {
+  if(group_)std::erase_if(group_->entries,[&](const auto& entry){
+    return std::ranges::any_of(entry.key,[&](const auto& p){return p.first==reinterpret_cast<uintptr_t>(this);});
+  });
+}
+Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
+  if(steps.empty()||steps.size()>Qwen4ZeVerify::max_width)return failure("invalid decode batch size");
+  auto* first=steps.front().sequence;
+  if(!first)return failure("null decode sequence");
+  uint32_t bound=0;
+  for(size_t i=0;i<steps.size();++i) {
+    const auto& input=steps[i];auto* s=input.sequence;
+    if(!s||s->group_!=first->group_||s->failed_||s->profiling_!=first->profiling_||s->options_.trace||s->layers_!=s->c_.layers||input.pending>=s->c_.vocab||s->tokens_.size()>=s->positions_)
+      return failure("incompatible or invalid decode sequence");
+    for(size_t j=0;j<i;++j)if(steps[j].sequence==s)return failure("duplicate decode sequence");
+    const auto cap=s->draft_||s->dflash_||s->ngram_batch_?std::min(input.maximum,s->options_.drafts):0u;
+    bound+=1+std::min<uint32_t>(cap,uint32_t(s->positions_-s->tokens_.size()-1));
+    if(bound>Qwen4ZeVerify::max_width)return failure("decode batch exceeds eight rows");
+  }
+  if(steps.size()==1) {
+    auto& s=*first;
+    if(steps[0].maximum&&!s.verify_.empty()) {
+      ZERO_ASSIGN(known,s.speculate(steps[0].pending,steps[0].maximum));return std::vector<std::vector<uint32_t>>{std::move(known)};
+    }
+    ZERO_CHECK(s.forward(steps[0].pending));ZERO_ASSIGN(token,s.selected());
+    return std::vector<std::vector<uint32_t>>{{uint32_t(token)}};
+  }
+  struct Plan {
+    Qwen4Ze* seq;Proposal proposal;size_t position;uint32_t first=0,accepted=0;
+    std::vector<double> uniforms;std::vector<SampleParams> draws;std::vector<uint32_t> known;
+  };
+  std::vector<Plan> plans;plans.reserve(steps.size());uint32_t width=0;
+  const auto work=[&]()->Result<std::vector<std::vector<uint32_t>>> {
+    for(const auto& input:steps) {
+      auto& s=*input.sequence;const size_t pos=s.tokens_.size();
+      std::optional<DispatchTrace::Scope> stage;
+      if(auto* trace=s.profiling_?DispatchTrace::current():nullptr)
+        stage.emplace(*trace,std::string(trace->context())+" | proposal segment "+std::to_string(plans.size()));
+      ZERO_ASSIGN(proposal,s.propose(input.pending,input.maximum));
+      Plan p{&s,std::move(proposal),pos,width,0,{},{},{}};
+      ZERO_CHECK(s.weights_->commit_state(pos+p.proposal.tokens.size()));
+      if(s.temperature_!=0)for(size_t row=0;row<p.proposal.tokens.size();++row) {
+        p.uniforms.push_back(s.draw());ZERO_ASSIGN(params,sample_params(s.temperature_,s.top_p_,p.uniforms.back()));p.draws.push_back(params);
+      }
+      s.tokens_.insert(s.tokens_.end(),p.proposal.tokens.begin(),p.proposal.tokens.end());
+      width+=uint32_t(p.proposal.tokens.size());plans.push_back(std::move(p));
+    }
+    if(width<2)return failure("a joint verifier needs at least two rows");
+    std::vector<std::pair<uintptr_t,uint32_t>> key;
+    std::vector<Qwen4ZeVerify::SegmentSpec> specs;
+    std::vector<Qwen4ZeVerify::SegmentRun> runs;
+    for(auto& p:plans) {
+      auto& s=*p.seq;const auto rows=uint32_t(p.proposal.tokens.size());
+      key.emplace_back(reinterpret_cast<uintptr_t>(&s),rows);
+      specs.push_back({s.weights_.get(),s.taps_?&*s.taps_:nullptr,rows});
+      runs.push_back({p.proposal.tokens,uint32_t(p.position),p.draws,s.grammar_select_&&s.grammar_&&s.grammar_->enabled()?s.grammar_.get():nullptr});
+    }
+    auto& group=*first->group_;
+    auto found=std::ranges::find(group.entries,key,&Group::Entry::key);
+    if(found==group.entries.end()) {
+      if(group.entries.size()>=16)group.entries.erase(std::ranges::min_element(group.entries,{},&Group::Entry::used));
+      ZERO_ASSIGN(verify,Qwen4ZeVerify::create(*first->context_,first->kernel_directory_,*first->weights_,first->c_,
+        first->engram_.row_bytes(),first->positions_,width,first->options_.nvfp4_kv,nullptr,specs));
+      group.entries.push_back({std::move(key),std::move(verify),0});found=group.entries.end()-1;
+    }
+    found->used=++group.clock;auto& verify=*found->verify;
+    const auto read=[&]()->Status {
+      for(const auto& p:plans)for(uint32_t row=0;row<p.proposal.tokens.size();++row) {
+        std::vector<uint32_t> ids;auto& s=*p.seq;
+        ZERO_CHECK(qwen4_ple_rows(s.c_.ple,std::span<const uint32_t>(s.tokens_).first(p.position+row+1),p.position+row,ids));
+        ZERO_CHECK(s.engram_.read(ids,verify.rows(p.first+row)));
+      }
+      return {};
+    };
+    auto* profile=first->profiling_?&first->profile_:nullptr;
+    {
+      std::optional<DispatchTrace::Scope> stage;
+      if(auto* trace=profile?DispatchTrace::current():nullptr)
+        stage.emplace(*trace,std::string(trace->context())+" | shared target");
+      ZERO_CHECK(verify.run_joint(runs,read,profile));
+    }
+    std::vector<uint32_t> accepted;
+    for(size_t i=0;i<plans.size();++i) {
+      auto& p=plans[i];auto& s=*p.seq;const uint32_t kept=uint32_t(p.proposal.tokens.size()-1);
+      if(runs[i].grammar) {ZERO_ASSIGN(n,verify.constrained_acceptance(uint32_t(i)));p.accepted=n;}
+      else while(p.accepted<kept&&verify.pick(p.first+p.accepted)==int32_t(p.proposal.tokens[p.accepted+1]))++p.accepted;
+      const auto pick=verify.pick(p.first+p.accepted);
+      if(pick<0||uint32_t(pick)>=s.c_.vocab)return failure("invalid joint selected token",ErrorCode::validation);
+      p.known.assign(p.proposal.tokens.begin()+1,p.proposal.tokens.begin()+1+p.accepted);p.known.push_back(uint32_t(pick));
+      accepted.push_back(1+p.accepted);
+    }
+    {
+      std::optional<DispatchTrace::Scope> stage;
+      if(auto* trace=profile?DispatchTrace::current():nullptr)
+        stage.emplace(*trace,std::string(trace->context())+" | shared commit");
+      ZERO_CHECK(verify.commit_joint(accepted,profile));
+    }
+    std::vector<std::vector<uint32_t>> result;
+    for(auto& p:plans) {
+      auto& s=*p.seq;const auto kept=uint32_t(p.proposal.tokens.size()-1);
+      s.drafts_+=kept;s.hits_+=p.accepted;
+      for(uint32_t i=0;i<kept;++i){++s.drafts_at_[i];if(i<p.accepted)++s.hits_at_[i];}
+      if(s.draft_block_)s.threshold_.observe(p.proposal.chances,p.accepted);
+      if(p.proposal.dflash&&s.options_.adaptive)s.width_.observe(p.proposal.chances,kept,p.accepted);
+      if(p.uniforms.size()>p.accepted+1)s.pending_draws_.insert(s.pending_draws_.begin(),p.uniforms.begin()+p.accepted+1,p.uniforms.end());
+      s.tokens_.resize(p.position+1+p.accepted);
+      if(s.draft_block_) {
+        std::optional<DispatchTrace::Scope> stage;
+        if(auto* trace=s.profiling_?DispatchTrace::current():nullptr)
+          stage.emplace(*trace,std::string(trace->context())+" | MTP follow segment "+std::to_string(result.size()));
+        const auto bytes=size_t(s.c_.hidden)*s.c_.hc_count*4;
+        for(uint32_t i=0;i<p.accepted;++i) {
+          ZERO_CHECK(s.context_->copy(s.s_->residual->mapped(),verify.residual(p.first+i),bytes));
+          ZERO_CHECK(s.run_block(*s.draft_block_,p.proposal.tokens[i+1]));
+        }
+        ZERO_CHECK(s.context_->copy(s.s_->residual->mapped(),verify.residual(p.first+p.accepted),bytes));
+      }
+      *s.state_.data<int32_t>()=int32_t(p.known.back());s.sampled_=false;s.speculated_=true;s.selected_=true;s.last_verify_=nullptr;
+      result.push_back(std::move(p.known));
+    }
+    return result;
+  };
+  auto result=work();if(!result)for(const auto& s:steps)s.sequence->failed_=true;return result;
+}
+}

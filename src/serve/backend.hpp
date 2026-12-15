@@ -9,6 +9,7 @@ namespace zero::serve {
 struct BackendOptions {
   std::string gguf;
   uint32_t context = 0;  // 0: the architecture's default
+  uint32_t parallel = 1; // independent sequences; full context capacity per sequence
   // Qwen4: --ple, --model-draft, --spec-type, --spec-ngram-size-n, -ctk, -ctv, --draft and --spec-draft-n-max as the
   // Qwen4 command line takes them (cli/options.hpp), kept as typed.
   std::vector<std::string> qwen4;

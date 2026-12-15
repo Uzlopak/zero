@@ -15,6 +15,8 @@
 #include "ze/batch.hpp"
 
 #include <functional>
+#include <array>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -26,10 +28,14 @@ class Qwen4ZeGrammar;
 class Qwen4ZeVerify {
  public:
   static constexpr uint32_t max_width=8;  // the m-token kernels' limit: four, and above four their eight-token forks
+  struct SegmentSpec { Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t rows; };
+  struct SegmentRun { std::span<const uint32_t> tokens;uint32_t position;std::span<const SampleParams> draws;Qwen4ZeGrammar* grammar; };
   const uint32_t width;
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t positions, uint32_t width,
-      bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr);  // nvfp4: the KV cache's format (qwen4_kv_row_bytes); taps: kept per position
+      bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,std::span<const SegmentSpec> segments={});
+  [[nodiscard]] Status run_joint(std::span<const SegmentRun>,const std::function<Status()>& read_rows,ZeProfile* profile=nullptr);
+  [[nodiscard]] Status commit_joint(std::span<const uint32_t> accepted,ZeProfile* profile=nullptr);
   // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
   std::span<uint8_t> rows(uint32_t t);
   // With ZERO_ZE_ROUTES=1: per layer, per token, the chosen expert ids then their weights (2 * experts_used words), of the last run.
@@ -39,7 +45,7 @@ class Qwen4ZeVerify {
   // under "verify <name>".
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
                            std::span<const SampleParams> draws={}, ZeProfile* profile=nullptr, Qwen4ZeGrammar* grammar=nullptr);
-  [[nodiscard]] Result<uint32_t> constrained_acceptance() const;
+  [[nodiscard]] Result<uint32_t> constrained_acceptance(uint32_t segment=0) const;
   // After run(): row t's choice, -1 for unusable logits.
   int32_t pick(uint32_t t) const;
   // Applies the recurrent updates of the first `accepted` tokens of the last run, 1 <= accepted <= width.
@@ -54,6 +60,16 @@ class Qwen4ZeVerify {
       : width(tokens), context_(context), w_(weights), c_(config) {}
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_head(ZeBatch&);
+  [[nodiscard]] Status joint_ple(ZeBatch&,const std::string&,const ZeBuffer& conv);
+  [[nodiscard]] Status joint_gdn(ZeBatch&,const std::string&,const ZeBuffer& input,const ZeBuffer& mixed,
+      const ZeBuffer& alpha,const ZeBuffer& deltas,const ZeBuffer& conv,const ZeBuffer& dt,const ZeBuffer& a);
+  [[nodiscard]] Status joint_attn(ZeBatch&,const std::string&,const ZeBuffer& qn,const ZeBuffer& kn,
+      const ZeBuffer& index_qn,const ZeBuffer& index_kn);
+  [[nodiscard]] Status joint_taps(ZeBatch&,uint32_t layer);
+  [[nodiscard]] Status initialize_segments(std::span<const SegmentSpec>);
+  [[nodiscard]] Status record_segment_sample(uint32_t);
+  [[nodiscard]] Status collect_joint(const ZeBatch&,ZeProfile*);
+  [[nodiscard]] Result<const ZeBuffer*> view(const ZeBuffer&,size_t offset,size_t bytes);
   [[nodiscard]] Result<const ZeBuffer*> scratch(const std::string& name, size_t floats);
   ZeContext& context_;
   Qwen4ZeWeights& w_;
@@ -61,6 +77,18 @@ class Qwen4ZeVerify {
   const Qwen4ZeTaps* taps_=nullptr;
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations and per-layer commit inputs, by name
+  struct Segment {
+    Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t first,count;
+    ZeBuffer step,commit;
+    ZeGate dense,sparse,sample;
+    std::optional<ZeBatch> sampling,grammar;
+    Qwen4ZeGrammar* grammar_owner=nullptr;
+    bool sampled=false,constrained=false;
+    std::array<const ZeBuffer*,7> selection{};
+  };
+  std::optional<ZeArena> joint_arena_;
+  std::deque<ZeBuffer> owned_,views_;
+  std::vector<Segment> segments_;
   std::optional<ZeBuffer> route_log_;
   std::optional<ZeGate> sample_gate_;              // the sampler passes run only with draws
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open

@@ -2,6 +2,7 @@
 #include "core/test_support.hpp"
 
 #include <array>
+#include <thread>
 
 namespace {
 using namespace zero;
@@ -128,6 +129,35 @@ void counters() {
 void nothing() {
   test_require(!DispatchTrace::current(),"no recorder outside a traced phase");
 }
+void worker_scope() {
+  DispatchTrace trace;
+  const std::array<DispatchInfo,1> dispatches{{{"kernel","layer 0",true}}};
+  const std::array<double,1> ms{2};const std::array<uint64_t,1> bytes{100};int batch=0;
+  const auto record=[&] {
+    test_require(!DispatchTrace::current(),"workers start without a recorder");
+    {
+      DispatchTrace::Scope scope(trace,"slots 0+1");
+      test_require(DispatchTrace::current()==&trace,"bind a serialized worker to its recorder");
+      trace.add(&batch,dispatches,ms,bytes);
+      {
+        DispatchTrace::Scope nested(trace,"nested stage");
+        test_require(trace.context()=="nested stage","nested stage labels are visible");
+      }
+      test_require(trace.context()=="slots 0+1","nested stage restores its caller label");
+      {
+        DispatchTrace nested;
+        test_require(DispatchTrace::current()==&nested,"nested recorders restore the worker scope");
+      }
+      test_require(DispatchTrace::current()==&trace,"nested recorder released");
+    }
+    test_require(!DispatchTrace::current(),"worker scope does not leak");
+  };
+  std::thread first(record);first.join();std::thread second(record);second.join();
+  test_require(DispatchTrace::current()==&trace,"worker binding leaves the main thread alone");
+  const auto graph=trace.mermaid("decode",2,.1);
+  at(graph,"batch 0: 2 submissions | slots 0+1");
+  test_require(trace.kernel_ms()==4,"kernel totals include both serialized workers");
+}
 }
 
 int main() {
@@ -137,5 +167,6 @@ int main() {
   occupancy();
   bottlenecks();
   counters();
+  worker_scope();
   nothing();
 }

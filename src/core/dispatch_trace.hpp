@@ -49,6 +49,23 @@ class DispatchTrace {
   DispatchTrace(const DispatchTrace&)=delete;
   DispatchTrace& operator=(const DispatchTrace&)=delete;
   static DispatchTrace* current() { return current_; }
+  std::string_view context() const {return context_;}
+  // Bind serialized GPU workers to one recorder. The caller owns serialization
+  // and keeps the recorder alive until every bound worker has returned.
+  class Scope {
+   public:
+    Scope(DispatchTrace& trace,std::string context)
+      :trace_(trace),previous_(current_),context_(std::move(trace.context_)) {
+      current_=&trace;trace.context_=std::move(context);
+    }
+    ~Scope() {trace_.context_=std::move(context_);current_=previous_;}
+    Scope(const Scope&)=delete;
+    Scope& operator=(const Scope&)=delete;
+   private:
+    DispatchTrace& trace_;
+    DispatchTrace* previous_;
+    std::string context_;
+  };
   // One submission of the batch `batch`: a time (0: it did not run), the weight bytes read and, where known, the
   // start and hardware counters per dispatch.
   void add(const void* batch, std::span<const DispatchInfo>, std::span<const double> ms, std::span<const uint64_t> weight_bytes,
@@ -58,6 +75,7 @@ class DispatchTrace {
   void note(std::string text) { note_=std::move(text); }
   // Times and bytes are means per run; the edges are execution order and barriers, not data flow.
   std::string mermaid(std::string_view phase, size_t tokens, double seconds) const;
+  double kernel_ms() const;
 
  private:
   struct Node {
@@ -70,6 +88,7 @@ class DispatchTrace {
   };
   struct Batch {
     const void* key;
+    std::string context;
     uint64_t submissions=0;
     std::vector<Node> nodes;
   };
@@ -77,6 +96,7 @@ class DispatchTrace {
   DispatchTrace* previous_;
   std::vector<Batch> batches_;
   std::string note_;
+  std::string context_;
 };
 
 // A label's text inside a Mermaid ["..."].

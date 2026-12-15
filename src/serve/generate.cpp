@@ -27,6 +27,13 @@ size_t message_place(std::span<const size_t> starts) {
 }
 
 Result<std::vector<uint32_t>> ServeModel::draft(uint32_t) { return failure("this model does not draft"); }
+Result<std::vector<uint32_t>> ServeModel::draft(uint32_t pending,uint32_t maximum) {
+  if (!maximum) {
+    ZERO_ASSIGN(token,select({&pending,1}));return std::vector<uint32_t>{uint32_t(token)};
+  }
+  if (maximum>=draft_width())return draft(pending);
+  return failure("this backend does not support a per-step draft limit",ErrorCode::unsupported);
+}
 
 Result<Generation> Session::generate(std::span<const uint32_t> prompt, const SamplingParams& params,
                                      const TokenSink& emit, const std::function<bool()>& wanted) {

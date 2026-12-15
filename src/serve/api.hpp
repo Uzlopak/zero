@@ -3,6 +3,7 @@
 #include "serve/generate.hpp"
 #include "serve/metrics.hpp"
 #include "serve/reply.hpp"
+#include "serve/sequences.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -24,6 +25,7 @@ struct ServeEngine {
   PromptCache cache;          // --prompt-cache, for a model that can save its state
   std::map<std::string, std::string> info;  // labels of zero_build_info
   std::unique_ptr<ServeModel> model;
+  std::vector<std::unique_ptr<ServeModel>> sequences;  // additional independent sequences sharing the loaded weights
   std::function<Result<ChatRequest>(const std::string& json)> encode_chat;
   std::function<Result<std::vector<int32_t>>(std::string_view)> encode_text;
   std::function<Result<std::string>(int32_t)> piece;
@@ -52,20 +54,22 @@ struct ApiOptions {
   bool local_only = true;  // bound to loopback: refuse foreign Host names
   bool ignore_unsupported = false;  // --ignore-unsupported, see RequestDefaults
   bool constrain_tools = false;  // force GPU constraints for automatic tool calling
+  uint32_t draft_budget = 0;     // experimental rows shared over ready decode turns; 0: configured draft widths
 };
-// The OpenAI-compatible routes. Thread-safe; replies are generated one at a time.
+// Independent sequence leases; GPU work interleaves at completed prefill/decode calls.
 class ServeApi {
  public:
   ServeApi(ServeEngine engine, ApiOptions options);
   void handle(const HttpCall&, Responder&);
   void cancel() { cancelled_ = true; }  // ends replies in progress
+  size_t sequence_count() const { return slots_.size(); }
   // Saves the sequence to the prompt cache file once no reply is running.
   [[nodiscard]] Status save_cache();
  private:
   void complete(const HttpCall&, Responder&, bool chat);
   ServeEngine engine_;
   ApiOptions options_;
-  Session session_;
+  SequenceSlots slots_;
   Metrics metrics_;
   std::mutex generating_;
   std::atomic<bool> cancelled_{false};

@@ -79,7 +79,7 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   const uint64_t cache=attention*model->positions_*
       (2*uint64_t(model->c_.kv_heads)*qwen4_kv_row_bytes(options.nvfp4_kv)+qwen4_qsa_width*4+
        qwen4_qsa_width*qwen4_qsa_pooled_bytes(options.nvfp4_kv)/qwen4_qsa_block);
-  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen+cache));
+  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen+(options.paged_state?0:cache)));
   LoadingProgress::begin(bytes);
   if (options.trace) model->residuals_.resize(model->layers_);
   ZERO_CHECK(model->initialize(directory));
@@ -253,6 +253,7 @@ Status Qwen4Ze::prefill(std::span<const uint32_t> tokens, size_t following) {
   if (tokens.empty() || tokens.size()>positions_-tokens_.size() ||
       std::ranges::any_of(tokens,[&](uint32_t id) { return id>=c_.vocab; }))
     return failure("Qwen4: tokens or positions out of range");
+  ZERO_CHECK(weights_->commit_state(tokens_.size()+tokens.size()));
   const auto failed=[&](Status status) { failed_=!status; return status; };
   // DFlash 2 reads the taps of the positions before it: the prompt's last tokens run one at a time, the rest in chunks.
   const size_t exact=dflash_ && options_.batched?

@@ -2,6 +2,7 @@
 #include "serve/civetweb_peer.h"
 
 #include <civetweb.h>
+#include <algorithm>
 
 namespace zero::serve {
 namespace {
@@ -71,7 +72,8 @@ Result<std::unique_ptr<HttpServer>> HttpServer::start(ServeApi& api, const std::
   mg_init_library(0);
   const bool v6 = host.find(':') != std::string::npos;
   const std::string address = (v6 && !host.starts_with('[') ? "[" + host + "]" : host) + ":" + std::to_string(port);
-  const char* options[] = {"listening_ports", address.c_str(), "num_threads", "8", "request_timeout_ms", "60000",
+  const auto threads=std::to_string(std::max<size_t>(8,api.sequence_count()+4));
+  const char* options[] = {"listening_ports", address.c_str(), "num_threads", threads.c_str(), "request_timeout_ms", "60000",
                            "enable_keep_alive", "no", "tcp_nodelay", "1", nullptr};
   mg_callbacks callbacks{};
   mg_init_data init{};

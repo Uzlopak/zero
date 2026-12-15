@@ -148,6 +148,75 @@ sampling draws; the server adapter now resets the request's sampler once before
 its first output, then lets output draws advance normally. Native CLI/benchmark
 sampling and GPU selection kernels are unchanged.
 
+`scripts/check_parallel_server.sh` checks two concurrent agent requests against
+serial responses, with NVFP4 KV, plain and MTP generation, temperatures 0 and 0.7,
+seeds 42/43 and warm-cache replay. Pass `--model`, `--ple`, a new `--out` directory
+and optionally `--baseline EXE`; context defaults to 262144. It verifies that the
+short request finishes before a cold long request emits its first content,
+normalizes JSON/SSE with `structured_check`, requires actual shared target passes
+in the parallel groups, and compares serial/joint and plain/MTP answers exactly.
+Add `--dflash2 DIR` to check the DFlash2 drafter with a ceiling of seven drafts,
+alongside the plain and MTP modes (48 responses and 40 exact comparisons).
+The DFlash2 serial control also reserves two paged slots, sending its requests
+one at a time, so its full-context tap ring does not allocate eager backing.
+DFlash2 is compared with serial DFlash2: its existing 32-token scalar prompt
+tail can already change a reply relative to Plain/MTP batched prefill. Those
+cross-mode answers are not an identity oracle. Run
+`scripts/recheck_parallel_server.sh OUT` to replay the raw checks without a GPU;
+its results go in `OUT/recheck/`, preserving the original archive.
+Actual prompt lengths are in the archived accounting;
+this does not fill the context or benchmark aggregate throughput.
+
+The opt-in native `qwen4_sequences_check MODEL PLE build/ze [--nvfp4] [--draft]`
+compares eager serial execution against two interleaved runners sharing weights,
+including an 8194-token prompt that grows device backing after graph recording.
+It checks exact token IDs, available FP32 logits, positions and MTP counters at
+temperatures 0 and 0.7. Routine tests use small GPU allocations or CPU model
+fixtures; they do not load model weights or add timing benchmark loops.
+
+The 2026-12-15 run in `build/structured/parallel-sequences-priority-20261215/`
+passes 32 responses and 32 exact serial/interleaved and plain/MTP comparisons
+against the saved pre-scheduler executable. In both plain and MTP groups the
+short request finishes before the cold long request emits its first content.
+Each slot has 262144 context capacity; the long request contains 7772 prompt
+tokens. Native growing-cache checks also pass with an 8194-token prompt for
+NVFP4/MTP and FP32/plain, at temperatures 0 and 0.7. These are scoped correctness
+and progress results, not full-context or aggregate-throughput measurements.
+
+`qwen4_joint_check MODEL PLE build/ze [--nvfp4] [--grammar] [--mtp|--dflash2 DIR]`
+compares shared target passes against scalar decoding at different sequence
+positions. It checks every generated token and every bit of continuation logits
+for greedy, sampled and mixed-temperature peers. Individual calls alternate
+with joint calls, and `--grammar` uses two different schemas. Invalid batch
+inputs must fail without advancing either sequence. This opt-in real-model
+check supplements the scheduler/adapter CPU tests; it is not a timing test.
+
+For unprofiled aggregate throughput, run `scripts/bench_parallel_server.sh`
+with `--zero`, `--baseline`, `--model`, `--ple`, a new `--out`, and optionally
+`--dflash2 DIR`. Both binaries use two slots, NVFP4, 262144 capacity and the same
+two seeded prompts. An untimed concurrent warmup precedes three measured waves
+of up to 128 outputs per stream. The report divides completed output tokens by
+wall time until both streams finish, including scheduling and HTTP overhead.
+It also requires exact output/finish/token-count matches and nonzero joint
+counters for the candidate. This complements ordinary `zero bench` pp/tg
+regression checks, which replay fixed token IDs and do not exercise speculation
+or simultaneous HTTP requests.
+
+The parallel MTP group's counters record 160 proposed and 66 accepted draft
+tokens across its eight completed requests. The ordinary single-sequence
+`zero bench` comparison in `build/agentic/sequences-throughput/` uses NVFP4 KV,
+MTP cache maintenance, seed 42, pp512 and tg64 without profiling or speculative
+generation. Three fresh runs per executable, three repetitions each, give:
+
+| Test | Saved executable (tok/s) | Candidate (tok/s) | Change |
+| --- | ---: | ---: | ---: |
+| pp512 | 465.80 | 464.19 | -0.35% |
+| tg64 | 22.4568 | 22.4054 | -0.23% |
+
+Raw samples and settings are retained. The small negative differences and run
+variation do not establish an aggregate batching speedup or a clear regression;
+the scheduler acceptance here is exact output and progress during long prefill.
+
 `serve_metrics_compat` adapts API metrics scenarios with fixed-duration numeric
 oracles and byte-token CPU replies. Usage, `predicted_n` and generated-token
 counters include every emitted token. Decode rates exclude the first output,
@@ -158,3 +227,34 @@ reply. The separately documented time-per-output-token histogram retains its
 existing convention: post-first-token duration divided by all emitted tokens.
 Timing assertions describe accounting and finiteness; they are not performance
 acceptance or GPU decode measurements.
+
+The shared-pass follow-up is archived under
+`build/structured/joint-sequences-validated-20261215/`. All 48 responses complete,
+and `recheck/results.json` confirms 40 exact comparisons: serial/joint in Plain,
+MTP and DFlash2, plus Plain/MTP parity. All three parallel groups make progress
+during the long prefill and report nonzero joint-pass counters. The original
+result retains an overly broad Plain/DFlash2 comparison failure; the replay
+preserves that archive and applies the documented per-mode oracle.
+
+Unprofiled two-stream throughput is in
+`build/agentic/joint-server-throughput-20261215/`. Both arms use two slots,
+NVFP4, 262144 capacity per slot, and identical 804-token prompts with 803 cached
+tokens on measured replays. Three waves each produce 128 outputs per stream;
+all 18 baseline/candidate response pairs match exactly. These prompts share
+garden context; this is not a filled-262k or general agent-workload benchmark.
+
+| Mode | Separate passes (total tok/s) | Joint passes (total tok/s) | Change |
+| --- | ---: | ---: | ---: |
+| Plain | 23.00 | 35.27 | +53.34% |
+| MTP | 28.60 | 32.30 | +12.93% |
+| DFlash2 | 20.94 | 22.89 | +9.29% |
+
+Draft ceilings are three for MTP and seven for DFlash2; the joint scheduler
+shares its eight target rows dynamically. Draft proposals still run separately,
+so Plain is fastest for these two-stream fixtures. Ordinary NVFP4/MTP-cache
+`zero bench` checks in `build/agentic/joint-single-throughput-20261215/` use two
+fresh runs per arm, three repetitions each, in ABBA order. pp512 changes from
+470.96 to 468.63 tok/s (-0.49%) and tg64 from 22.7990 to 22.8261 (+0.12%);
+the small differences do not establish a regression. The native joint oracle
+also passes FP32/MTP with two grammars, mixed temperatures, alternating single
+and shared steps, and bit-identical continuation logits.

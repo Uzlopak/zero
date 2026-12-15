@@ -246,7 +246,60 @@ void sampling_error_cleanup() {
 }
 }
 
+namespace {
+struct LimitedRunner:StubRunner {
+  std::vector<uint32_t> caps;
+  using StubRunner::speculate;
+  Result<std::vector<uint32_t>> speculate(uint32_t,uint32_t cap) {
+    caps.push_back(cap);fed+=cap+1;return std::vector<uint32_t>(cap+1,7);
+  }
+};
+struct JointRunner:ConstraintRunner {
+  struct BatchStep {JointRunner* sequence;uint32_t pending,maximum;};
+  const void* sequence_group() const {static const int group=0;return &group;}
+  static Result<std::vector<std::vector<uint32_t>>> speculate_batch(std::span<const BatchStep> steps) {
+    std::vector<std::vector<uint32_t>> out;
+    for(const auto& step:steps) {
+      test_require(step.sequence->active,"every batched peer must enable output constraints");
+      if(step.sequence->fail)return failure("joint runner failed",ErrorCode::validation);
+      step.sequence->fed+=step.maximum+1;out.emplace_back(step.maximum+1,step.pending+100);
+    }
+    return out;
+  }
+};
+void joint_selection_scope() {
+  auto a=std::make_unique<JointRunner>(),b=std::make_unique<JointRunner>();auto* ra=a.get();auto* rb=b.get();
+  RunnerModel<JointRunner> left(nullptr,std::move(a),7),right(nullptr,std::move(b),3);
+  for(bool failed:{false,true}) {
+    SamplingParams params;params.temperature=.7;params.seed=42;test_ok(left.configure(params));
+    params.seed=43;test_ok(right.configure(params));rb->fail=failed;
+    const ModelStep steps[]{{&left,1,6,false},{&right,2,6,true}};
+    const auto known=left.batch(steps);
+    if(failed)test_require(!known,"joint errors propagate");
+    else {
+      test_require(known&&(*known)[0]==std::vector<uint32_t>{101}&&(*known)[1]==std::vector<uint32_t>(4,102),"plain rows get no drafts and each peer keeps its ceiling");
+      test_ok(left.rewind(1));test_ok(right.rewind(4));
+    }
+    test_require(!ra->active&&!rb->active,"joint success and failure clear every constraint scope");
+    test_require(ra->seed==42&&rb->seed==43,"sampling configuration remains private to each peer");
+  }
+}
+void limited_drafts() {
+  auto stub=std::make_unique<LimitedRunner>();auto* runner=stub.get();
+  RunnerModel<LimitedRunner> model(nullptr,std::move(stub),7);
+  test_value(model.draft(1));
+  test_require(runner->caps.empty(),"ordinary drafting must preserve the runner's default stacking policy");
+  for(uint32_t cap:{7u,3u,0u,2u,99u}) {
+    auto known=test_value(model.draft(1,cap));
+    test_require(known.size()==std::min(cap,7u)+1&&runner->caps.back()==std::min(cap,7u),
+        "pass the per-call maximum without raising the configured ceiling");
+  }
+  test_require(model.draft_width()==7,"a transient budget must not change the configured width");
+}
+}
 int main() {
+  joint_selection_scope();
+  limited_drafts();
   sampling_and_feeding();
   rewind_keeps_everything_or_nothing();
   prompt_pieces();

@@ -126,10 +126,10 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   StartupScope initializing("Initialize GPU");
   std::optional<StartupScope> phase;
   phase.emplace("Create Level Zero context");
-  ZERO_ASSIGN(context,ZeContext::create());
-  context_=std::move(context);
-  ZERO_ASSIGN(weights,Qwen4ZeWeights::create(*context_,file_));
-  weights_=std::move(weights);
+  if (!context_) { ZERO_ASSIGN(context,ZeContext::create());context_=std::move(context); }
+  if (!weights_) { ZERO_ASSIGN(weights,Qwen4ZeWeights::create(*context_,file_));weights_=std::move(weights); }
+  if (options_.paged_state) weights_->page_state(positions_,qsa_stride(),c_.pool);
+  initialize_group();
   auto& ze=*context_;
   phase.emplace("Load kernels and record graphs");
   ZERO_ASSIGN(hc,Qwen4ZeHc::create(ze,directory)); hc_.emplace(std::move(hc));

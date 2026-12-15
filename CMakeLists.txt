@@ -74,7 +74,7 @@ add_custom_target(source_identity
 add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE
-  src/core/loading_progress.cpp src/core/terminal.cpp src/core/file_read.cpp src/format/gguf_read.cpp
+  src/core/loading_progress.cpp src/core/terminal.cpp src/core/file_read.cpp src/core/memory.cpp src/format/gguf_read.cpp
   src/core/startup_trace.cpp src/core/dispatch_trace.cpp src/core/dispatch_label.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja.cpp src/text/jinja_time.cpp
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
   src/format/safetensors.cpp src/core/parallel.cpp src/format/read_ahead.cpp src/format/q8_codec.cpp src/core/kv_cache_type.cpp src/cli/cli.cpp src/cli/options.cpp src/cli/model_sampler.cpp
@@ -107,7 +107,7 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 include(cmake/Civetweb.cmake)
 add_library(zero_serve STATIC src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
   src/serve/tool_schema.cpp src/serve/request.cpp src/serve/constrained_history.cpp src/serve/reply.cpp src/serve/reply_call.cpp
-  src/serve/reply_channels.cpp src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/metrics.cpp src/serve/device.cpp src/serve/api.cpp src/serve/fake.cpp src/serve/http.cpp)
+  src/serve/reply_channels.cpp src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/device.cpp src/serve/api.cpp src/serve/fake.cpp src/serve/http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
 add_executable(serve_test src/serve/serve_test.cpp src/text/inkling_chat_test_fixture.cpp)
 target_link_libraries(serve_test PRIVATE zero_serve simdjson)
@@ -138,6 +138,20 @@ add_test(NAME serve_metadata_contract COMMAND serve_metadata_contract_test)
 add_executable(serve_concurrency_contract_test src/serve/concurrency_contract_test.cpp)
 target_link_libraries(serve_concurrency_contract_test PRIVATE structured_test_fixtures simdjson)
 add_test(NAME serve_concurrency_contract COMMAND serve_concurrency_contract_test)
+add_executable(serve_sequences_test src/serve/sequences_test.cpp)
+target_link_libraries(serve_sequences_test PRIVATE structured_test_fixtures)
+add_test(NAME serve_sequences COMMAND serve_sequences_test)
+set_tests_properties(serve_sequences PROPERTIES TIMEOUT 20)
+add_executable(serve_scheduler_test src/serve/scheduler_test.cpp)
+target_link_libraries(serve_scheduler_test PRIVATE zero_serve)
+add_test(NAME serve_scheduler COMMAND serve_scheduler_test)
+add_executable(serve_model_trace_test src/serve/model_trace_test.cpp)
+target_link_libraries(serve_model_trace_test PRIVATE zero_serve)
+add_test(NAME serve_model_trace COMMAND serve_model_trace_test)
+add_executable(serve_draft_budget_test src/serve/draft_budget_test.cpp)
+target_link_libraries(serve_draft_budget_test PRIVATE zero_serve)
+add_test(NAME serve_draft_budget COMMAND serve_draft_budget_test)
+set_tests_properties(serve_scheduler PROPERTIES TIMEOUT 20)
 add_executable(serve_session_contract_test src/serve/session_contract_test.cpp)
 target_link_libraries(serve_session_contract_test PRIVATE zero_serve)
 add_test(NAME serve_session_contract COMMAND serve_session_contract_test)
@@ -189,11 +203,11 @@ find_library(ZERO_ZE_LOADER ze_loader REQUIRED)
 find_program(ZERO_OCLOC ocloc REQUIRED)
 set(ZERO_ZE_DEVICE arl-h CACHE STRING "ocloc device name of the Level Zero target (Arc 140T)")
 # Level Zero descriptors are initialised by sType.
-set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/module.cpp src/ze/batch.cpp src/ze/batch_record.cpp src/ze/copier.cpp src/ze/metric_stream.cpp
+set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/paged.cpp src/ze/module.cpp src/ze/batch.cpp src/ze/batch_record.cpp src/ze/copier.cpp src/ze/metric_stream.cpp
   APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 set(zero_ze_batch_sources src/ze/batch.cpp src/ze/batch_record.cpp src/ze/batch_run.cpp src/ze/batch_times.cpp src/ze/gate.cpp)
 set(zero_ze_metric_sources src/ze/metrics.cpp src/ze/metrics_read.cpp src/ze/metric_queries.cpp src/ze/metric_group.cpp)
-add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/zebin_section.cpp ${zero_ze_metric_sources} ${zero_ze_batch_sources} src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
+add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/paged.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/zebin_section.cpp ${zero_ze_metric_sources} ${zero_ze_batch_sources} src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
 set_property(SOURCE src/ze/metrics.cpp src/ze/metric_group.cpp APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER} zero_core)  # zero_core: the startup trace
 add_dependencies(zero_ze no_exceptions_policy)
@@ -242,6 +256,9 @@ add_executable(ze_buffer_test src/ze/buffer_test.cpp src/ze/buffer.cpp)
 target_link_libraries(ze_buffer_test PRIVATE zero_ze)
 target_link_options(ze_buffer_test PRIVATE -Wl,--wrap=zeMemFree)
 add_test(NAME ze_buffer COMMAND ze_buffer_test)
+add_executable(ze_paged_test src/ze/paged_test.cpp)
+target_link_libraries(ze_paged_test PRIVATE zero_ze)
+add_test(NAME ze_paged COMMAND ze_paged_test)
 add_executable(ze_module_test src/ze/module_test.cpp)
 target_link_libraries(ze_module_test PRIVATE zero_ze)
 add_dependencies(ze_module_test ze_kernel_add)
@@ -345,6 +362,9 @@ function(zero_refuses test message)
   set_tests_properties(${test} PROPERTIES PASS_REGULAR_EXPRESSION "${message}")
 endfunction()
 zero_refuses(ze_qwen4_fit_context "context must be" ze_qwen4_fit /nonexistent 0)
+zero_refuses(serve_parallel_zero "parallel must be from 1 to 8" zero serve --fake --parallel 0)
+zero_refuses(serve_parallel_huge "parallel must be from 1 to 8" zero serve --fake --parallel 9)
+zero_refuses(serve_parallel_negative "invalid --parallel" zero serve --fake -np -1)
 zero_refuses(ze_qwen4_fit_huge_context "context must be" ze_qwen4_fit /nonexistent 4294967296)
 zero_refuses(ze_qwen4_fit_floor "floor_gib must be" ze_qwen4_fit /nonexistent 32 17179869184)
 zero_refuses(ze_screen_bench_rows "rows_per_group must be" ze_screen_bench /nonexistent /nonexistent 16 32 0)
@@ -769,15 +789,21 @@ foreach(name ple head screen)
 endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
-add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
+add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
   src/runner/grammar.cpp src/runner/grammar_runtime.cpp
-    src/runner/checkpoint_file.cpp src/core/memory.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/upload.cpp src/layers/dense.cpp
+    src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
   src/layers/head.cpp src/runner/prefill.cpp src/runner/prefill_record.cpp src/speculation/draft.cpp
   src/speculation/mtp_prefill.cpp src/speculation/mtp_cache.cpp
-  src/speculation/taps.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/speculate.cpp src/layers/screen.cpp
+  src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
+add_executable(qwen4_sequences_check src/runner/sequences_check.cpp)
+target_link_libraries(qwen4_sequences_check PRIVATE qwen4_ze)
+add_executable(qwen4_joint_check src/runner/joint_check.cpp)
+target_link_libraries(qwen4_joint_check PRIVATE qwen4_ze zero_serve)
+add_executable(qwen4_parallel_trace src/runner/parallel_trace.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp)
+target_link_libraries(qwen4_parallel_trace PRIVATE qwen4_ze structured_test_fixtures)
 add_dependencies(qwen4_ze ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
 add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn

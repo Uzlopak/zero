@@ -176,6 +176,7 @@ bool Qwen4Ze::fits_state(const Checkpoint& saved) const noexcept {
 }
 
 Status Qwen4Ze::apply(const Checkpoint& saved) {
+  ZERO_CHECK(weights_->commit_state(saved.tokens.size()));
   // The rows of the segments the state already shares with it stay where they are.
   size_t shared=0;
   if (!failed_)

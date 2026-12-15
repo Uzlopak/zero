@@ -43,6 +43,7 @@ class ZeBuffer {
   template<class T> T* data() const noexcept { return static_cast<T*>(pointer_); }
 
  private:
+  friend class ZePagedMemory;
   void swap(ZeBuffer& other) noexcept {
     std::swap(context_,other.context_);
     std::swap(pointer_,other.pointer_);

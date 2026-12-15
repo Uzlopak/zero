@@ -21,18 +21,18 @@ Status Qwen4Ze::initialize_dflash2(const std::string& directory) {
   return {};
 }
 
-Result<std::vector<uint32_t>> Qwen4Ze::speculate_dflash(uint32_t pending) {
+Result<std::vector<uint32_t>> Qwen4Ze::speculate_dflash(uint32_t pending,uint32_t maximum) {
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
   if (pending>=c_.vocab) return failure("Qwen4: token out of range");
   const size_t position=tokens_.size();
-  const uint32_t drafts=uint32_t(std::min<size_t>(options_.drafts,position+1<positions_?positions_-position-1:0));
+  const uint32_t drafts=uint32_t(std::min<size_t>({options_.drafts,maximum,position+1<positions_?positions_-position-1:0}));
   if (position==0 || drafts==0) {
     ZERO_CHECK(forward(pending));
     ZERO_ASSIGN(token,selected());
     return std::vector<uint32_t>{uint32_t(token)};
   }
   // A repeat of the last options.ngram tokens: the drafter does not run (it catches up on the taps it missed at its next pass).
-  ZERO_ASSIGN(stacked,speculate_ngram(pending,position));
+  ZERO_ASSIGN(stacked,speculate_ngram(pending,position,maximum));
   if (stacked) return *std::move(stacked);
   selected_=false;
   std::vector<uint32_t> path;

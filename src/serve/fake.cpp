@@ -68,11 +68,12 @@ Result<ChatRequest> encode_chat(const std::string& json) {
 }
 }
 
-ServeEngine fake_engine(uint32_t context) {
+ServeEngine fake_engine(uint32_t context,uint32_t sequences) {
   ServeEngine engine;
   engine.model_id = "zero-fake";
   engine.context = context;
   engine.model = std::make_unique<EchoModel>();
+  for (uint32_t i=1;i<sequences;++i) engine.sequences.push_back(std::make_unique<EchoModel>());
   engine.encode_chat = encode_chat;
   engine.encode_text = [](std::string_view text) -> Result<std::vector<int32_t>> {
     auto tokens = bytes(text);

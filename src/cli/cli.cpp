@@ -9,12 +9,12 @@ struct Alias { std::string_view llama, ours; };
 constexpr Alias aliases[]{{"-m","--model"},{"-p","--prompt"},{"-n","--predict"},{"--n-predict","--predict"},
     {"-c","--ctx-size"},{"-s","--seed"},{"-cnv","--conversation"},
     {"-ctk","--cache-type-k"},{"-ctv","--cache-type-v"},{"-md","--model-draft"},
-    {"-cram","--cache-ram"},{"-ctxcp","--ctx-checkpoints"}};
+    {"-cram","--cache-ram"},{"-ctxcp","--ctx-checkpoints"},{"-np","--parallel"}};
 // Options followed by a value. A new one must be listed here.
 constexpr std::string_view valued[]{
     "--model","--prompt","--predict","--ctx-size","--seed","--temp","--top-p","--ple","--host",
     "--port","--api-key","--alias","--spec-draft-n-max","--cache-type-k","--cache-type-v","--prompt-cache",
-    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-ram","--ctx-checkpoints"};
+    "--model-draft","--spec-ngram-size-n","--spec-type","--trace","--trace-graph","--cache-ram","--ctx-checkpoints","--parallel","--draft-budget"};
 }
 std::vector<std::string> cli_llama_aliases(std::span<const char* const> arguments) {
   std::vector<std::string> out(arguments.begin(),arguments.end());

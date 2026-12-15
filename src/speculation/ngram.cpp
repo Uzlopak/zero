@@ -46,11 +46,11 @@ Result<std::vector<uint32_t>> Qwen4Ze::ngram_draft(uint32_t pending, uint32_t li
 namespace zero {
 // The step of a stacked draftless lookup (llama.cpp's ngram-mod before a model drafter): the draft is the repeat's
 // continuation; with the MTP block loaded, the block still takes the pending token's position so it stays level with the sequence.
-Result<std::optional<std::vector<uint32_t>>> Qwen4Ze::speculate_ngram(uint32_t pending, size_t position) {
+Result<std::optional<std::vector<uint32_t>>> Qwen4Ze::speculate_ngram(uint32_t pending, size_t position,uint32_t maximum) {
   if (!ngram_batch_) return std::optional<std::vector<uint32_t>>{};
   uint32_t matched=0;
   const uint32_t room=position+1<positions_?uint32_t(positions_-position-1):0;
-  ZERO_ASSIGN(found,ngram_draft(pending,std::min<uint32_t>(room,uint32_t(verify_.size())),matched));
+  ZERO_ASSIGN(found,ngram_draft(pending,std::min<uint32_t>({room,uint32_t(verify_.size()),maximum}),matched));
   if (found.empty()) return std::optional<std::vector<uint32_t>>{};
   selected_=false;
   if (draft_block_) {
