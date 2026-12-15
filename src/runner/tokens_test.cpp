@@ -447,8 +447,8 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
   constexpr uint32_t hidden=2048, width=512, count=used==8?24:6;
   const auto iq4=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs"));
   const auto& iq_info=iq4.kernel.info();
-  test_require(iq_info.subgroup_size==8 && iq_info.registers==128 && iq_info.spill_bytes==0,
-               "moe_iq4xs requires SIMD8 with 128 GRFs and no spills");
+  test_require(iq_info.subgroup_size==8 && iq_info.registers==128 && !iq_info.spill_bytes && !iq_info.private_bytes,
+               "moe_iq4xs requires SIMD8 with 128 GRFs and no spills or scratch");
   const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_iq4xs_m").c_str()));
   const uint32_t iq_rows=wide?32:128;
   test_require(iq4_m.kernel.info().spill_bytes==0,"moe_iq4xs_m spills");
@@ -480,8 +480,10 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
     {{3,5,1,4},{5,0,4,2},{2,3,5,1},{0,1,2,3},{1,2,3,4},{4,3,2,5},{5,4,0,1}},
     {{4,5,2,0},{1,3,5,4},{0,1,2,3},{2,0,5,4},{3,2,1,0},{5,1,0,2},{4,0,3,1}}};
   constexpr uint32_t patterns=used==8?3:2;
-  for (uint32_t pattern=0;pattern<patterns+uint32_t(wide);++pattern)
+  for (uint32_t pattern=0;pattern<patterns+(wide?2u:0u);++pattern)
     for (const uint32_t m:widths()) {
+      const bool edges=pattern==patterns+1;
+      if (edges && m!=8) continue;
       // Only one SIMD8 subgroup has rows in the last group. All four must
       // initialize the codebook when a new expert first appears late.
       const bool partial=pattern==patterns;
@@ -490,7 +492,8 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       std::vector<uint32_t> routes(m*2*used);
       for (uint32_t t=0;t<m;++t) for (uint32_t s=0;s<used;++s) {
         auto& id=routes[t*2*used+s];
-        if (partial) id=(s+t)%used+(t+2>=m?used/2:0);
+        if (edges) id=s;
+        else if (partial) id=(s+t)%used+(t+2>=m?used/2:0);
         else if constexpr (used==8) {
           id=(s+t)%used;
           if (pattern==1) id=(s+7*t)%count;
@@ -498,7 +501,17 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
         } else id=t?later[pattern][t-1][s]:s;
       }
       const auto routes_b=qwen4_test_upload(context,routes);
-      const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*hidden,1.f));
+      // Isolate each 32-value scale group in a separate token. Check both ends of
+      // each half of a paired load, including the last pair of the final block.
+      auto input=edges?std::vector<float>(size_t(m)*hidden):qwen4_test_noise(rng,size_t(m)*hidden,1.f);
+      if (edges) {
+        for (uint32_t t=0;t<m;++t) {
+          const size_t start=size_t(t)*hidden+hidden-256+32*t;
+          input[start]=1.f;
+          input[start+31]=-0.5f;
+        }
+      }
+      const auto x=qwen4_test_upload(context,input);
       const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
       const size_t activations=size_t(m)*used*rows;
       auto act=make(activations+width), act_m=make(activations+width);
@@ -521,7 +534,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
                    "moe_iq4xs wrote past the last expert"+at);
       test_require(std::all_of(act_tail,act_tail+width,[](float value){ return value==-777.f; }),
                    "moe_iq4xs_m wrote an inactive row"+at);
-      if (partial) continue;
+      if (partial || edges) continue;
       // The down projections of the same routes: moe_q4k_m against moe_q4k per token, each slot's input its own row.
       const auto e_act=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*used*width,1.f));
       const size_t values=size_t(m)*used*hidden;
