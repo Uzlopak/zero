@@ -14,11 +14,13 @@ struct Counter : ServeModel {
   Status configure(const SamplingParams&) override{return {};}
   Status feed(std::span<const uint32_t> input,size_t) override{state.insert(state.end(),input.begin(),input.end());return {};}
   Result<int32_t> select(std::span<const uint32_t> input) override {
-    if(input.empty())return failure("selection requires input");ZERO_CHECK(feed(input,0));return int32_t(input.back()+1);
+    if(input.empty())return failure("selection requires input");
+    ZERO_CHECK(feed(input,0));return int32_t(input.back()+1);
   }
   Status rewind(uint32_t position) override {
     if(position>state.size())return failure("cannot rewind forward");
-    if(!position)++resets;state.resize(position);return {};
+    if(!position)++resets;
+    state.resize(position);return {};
   }
   uint32_t draft_width() const override{return width;}
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
@@ -42,7 +44,8 @@ struct Cached final : Counter {
     size_t best=0;
     for(const auto& item:snapshots)if(item.size()>beyond&&item.size()<prompt.size()&&item.size()>best&&
         std::equal(item.begin(),item.end(),prompt.begin()))best=item.size();
-    if(best)state.assign(prompt.begin(),prompt.begin()+std::ptrdiff_t(best));return best;
+    if(best)state.assign(prompt.begin(),prompt.begin()+std::ptrdiff_t(best));
+    return best;
   }
 };
 void budgets() {
@@ -69,19 +72,31 @@ void cache() {
   const auto restored=test_value(session.run(a,params,collect));
   test_require(restored.start==Start::snapshot&&restored.cached_tokens==2&&model.state==a&&model.loads==1,
       "checkpoint restores an earlier dialogue without rereading the file");
-  for(bool file:{true,false}) {
-    Cached broken;if(file)broken.file_count=a.size();else broken.checkpoint_count=a.size();
+  for(bool file:{true,false})for(const size_t count:{a.size(),a.size()+1,SIZE_MAX}) {
+    Cached broken;if(file)broken.file_count=count;else broken.checkpoint_count=count;
     Session invalid(broken,16,[](int32_t t){return t==9999;},file?PromptCache{"memory",false}:PromptCache{});
     size_t emitted=0;
     const auto rejected=invalid.run(a,params,[&](int32_t)->Result<bool>{++emitted;return false;});
-    test_require(!rejected&&emitted==0,"restore must return a proper prefix, never the entire prompt");
+    test_require(!rejected&&rejected.error().code==ErrorCode::internal&&emitted==0,
+        "restore must return a proper prefix, never the entire prompt or an out-of-range length");
     broken.file_count=0;broken.checkpoint_count=0;
     const auto recovered=test_value(invalid.run(a,params,collect));
     test_require(!recovered.cached_tokens&&broken.state==a&&broken.resets>0,"bad restore is recoverable without stale state");
+  }
+  for(const size_t count:{size_t(1),size_t(2)}) {
+    Cached broken;broken.file_count=2;broken.checkpoint_count=count;
+    Session invalid(broken,16,[](int32_t t){return t==9999;},{"memory",false});
+    size_t emitted=0;
+    const auto rejected=invalid.run(a,params,[&](int32_t)->Result<bool>{++emitted;return false;});
+    test_require(!rejected&&rejected.error().code==ErrorCode::internal&&emitted==0,
+        "checkpoint must advance strictly beyond the usable prefix");
+    broken.checkpoint_count=0;
+    test_require(!test_value(invalid.run(a,params,collect)).cached_tokens&&broken.state==a&&broken.resets>0,
+        "non-advancing checkpoint recovery resets stale state");
   }
   Cached corrupt;corrupt.file_error=true;Session invalid(corrupt,16,[](int32_t t){return t==9999;},{"bad-file",false});
   test_require(!invalid.run(a,params,collect),"cache read failure propagates");corrupt.file_error=false;
   test_value(invalid.run(a,params,collect));test_require(corrupt.state==a&&corrupt.loads==1,"failed cache is not retried on every request");
 }
 }
-int main(){cache();budgets();std::cout<<"128 scalar/draft budget combinations, cache switching and restore recovery passed\n";}
+int main(){cache();budgets();std::cout<<"96 scalar/draft budget combinations, cache switching and restore recovery passed\n";}

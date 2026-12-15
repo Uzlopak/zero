@@ -39,6 +39,7 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   if (!cache_.file.empty() && !restore_tried_ && consumed_.empty()) {
     restore_tried_ = true;
     ZERO_ASSIGN(restored, model_.load_state(cache_.file, prompt));
+    if (restored >= prompt.size()) return failure("cached state must be a proper prompt prefix", ErrorCode::internal);
     if (restored) start = Start::file;
     consumed_.assign(prompt.begin(), prompt.begin() + std::ptrdiff_t(restored));
   }
@@ -48,7 +49,10 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   // The state is usable up to `common` when the prompt extends it or the model can step back to there.
   const bool usable = common == consumed_.size() || (common && model_.rewind(uint32_t(common)));
   // A checkpoint past that saves more: the recurrent state cannot step back.
-  ZERO_ASSIGN(restored, model_.restore_checkpoint(prompt, usable ? common : 0));
+  const size_t beyond = usable ? common : 0;
+  ZERO_ASSIGN(restored, model_.restore_checkpoint(prompt, beyond));
+  if (restored && (restored >= prompt.size() || restored <= beyond))
+    return failure("checkpoint must be a proper prompt prefix beyond the usable state", ErrorCode::internal);
   if (restored) {
     common = restored;
     start = Start::snapshot;
@@ -116,11 +120,14 @@ Result<Generation> Session::generate(std::span<const uint32_t> prompt, const Sam
   }
   std::vector<uint32_t> drafted;
   size_t next = 0;
+  // Speculative state can lead the output; count emitted tokens against the free context instead.
+  const uint32_t available = context_ - uint32_t(prompt.size());
+  const uint32_t output_limit = params.max_tokens ? std::min(params.max_tokens, available) : available;
   while (!is_stop_(token)) {
     ZERO_ASSIGN(more, emit(token));
     ++result.completion_tokens;
     if (!more) return result;
-    if (result.completion_tokens == params.max_tokens || consumed_.size() >= context_) {
+    if (result.completion_tokens >= output_limit) {
       result.finish = Finish::length;
       return result;
     }
