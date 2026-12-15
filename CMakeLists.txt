@@ -794,7 +794,7 @@ foreach(name ple head screen)
 endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
-add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
+add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
   src/runner/grammar.cpp src/runner/grammar_runtime.cpp
     src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
@@ -821,6 +821,8 @@ add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_ke
   ze_kernel_ple_accept ze_kernel_conv_commit ze_kernel_moe_router_m ze_kernel_screen ze_kernel_dense_q6k_screened
   ze_kernel_moe_iq4xs_m ze_kernel_moe_q4k_m ze_kernel_hc_norm_f16 ze_kernel_hc_up_mix_batch ze_kernel_hc_up_mix_batch16 ze_kernel_hc_combine_norm
   ze_kernel_tap_copy ze_kernel_mtp_gate ze_kernel_qsa_keys ze_kernel_qsa_score ze_kernel_qsa_score_nvfp4_pair ze_kernel_qsa_select ze_kernel_attn_qsa ze_kernel_route_log ze_kernel_ple_bf16_m ze_kernel_ngram_draft)
+add_executable(qwen4_ze_prefill_exact_check src/runner/prefill_exact_check.cpp)
+target_link_libraries(qwen4_ze_prefill_exact_check PRIVATE qwen4_ze)
 add_executable(qwen4_ze_qsa_pair_check src/runner/qsa_pair_check.cpp)
 target_link_libraries(qwen4_ze_qsa_pair_check PRIVATE qwen4_ze qwen4_reference)
 add_executable(qwen4_ze_check src/runner/check.cpp)

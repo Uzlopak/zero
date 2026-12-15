@@ -25,7 +25,10 @@ class RunnerModel : public ServeModel {
     return {};
   }
   Status feed(std::span<const uint32_t> tokens, size_t following) override {
-    if constexpr (requires { runner_->prefill(tokens, following); }) ZERO_CHECK(runner_->prefill(tokens, following));
+    if constexpr (requires { runner_->prefill_only(tokens, following); }) {
+      if (following) ZERO_CHECK(runner_->prefill_only(tokens, following));
+      else ZERO_CHECK(runner_->prefill(tokens, following));
+    } else if constexpr (requires { runner_->prefill(tokens, following); }) ZERO_CHECK(runner_->prefill(tokens, following));
     else ZERO_CHECK(runner_->prefill(tokens));
     position_ += uint32_t(tokens.size());
     return {};
@@ -150,7 +153,7 @@ class RunnerModel : public ServeModel {
  private:
   [[nodiscard]] Status begin_selection() {
     if (!pending_sampling_) return {};
-    // Prompt-only prefill samples too: restart once so cache reuse and chunking cannot shift output draws.
+    // Some runners sample during prompt-only prefill: restart once so cache reuse and chunking cannot shift output draws.
     ZERO_CHECK(runner_->set_sampling(pending_sampling_->temperature, pending_sampling_->top_p, pending_sampling_->seed));
     pending_sampling_.reset();
     return {};

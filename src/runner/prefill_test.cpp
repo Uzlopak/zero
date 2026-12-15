@@ -22,6 +22,15 @@ int main() {
     test_require(std::ranges::equal(exact,Qwen4ZePrefill::widths_for(width+1)),"spare position changed chunk widths");
   }
   test_require(Qwen4ZePrefill::widths_for(7).empty(),"a short context cannot fit any chunk");
+  const auto plan=Qwen4ZePrefill::plan;
+  const auto split=plan(523,0,512,520);
+  test_require(split.prefix==3 && split.combined==520,"merge only the rows that already used batched arithmetic");
+  test_require(plan(519,0,512,512).prefix==7 && !plan(519,0,512,512).combined,"retain a full power of two");
+  test_require(!plan(513,0,512,1024).prefix,"one leading row stays scalar");
+  test_require(!plan(520,0,512,512).combined,"a combined graph must fit shared scratch");
+  test_require(!plan(523,2049,512,1024).prefix,"keep the original steps across the sparse boundary");
+  test_require(!plan(520,1532,512,1024).combined,"never move the sparse gate to an earlier chunk");
+  test_require(!plan(7,0,512,1024).prefix,"short prompts retain their last-token selection");
   test_require(accepted(1,4096,8),"a one-layer graph was refused");
   for (const uint32_t width:{0u,4u,12u,1032u,0x80000000u}) test_require(!accepted(40,4096,width),"a bad chunk width");
   test_require(!accepted(0,4096,8),"a graph of no layers was accepted");

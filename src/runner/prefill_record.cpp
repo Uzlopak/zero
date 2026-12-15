@@ -31,14 +31,15 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
   // BF16 y = W x over the chunk; sixteen tokens per group where the chunk allows, with the same sums.
   // Its slices stay in order, so each keeps its activations cached; `wait` is for the last.
   const auto project=[&](const ZeArg& x, const ZeBuffer& weight, const ZeBuffer& y, uint32_t n, bool wait=true)->Status {
-    const uint32_t tokens=m%16?8:16;
-    if (tokens==8) return add("ple_bf16_batch",{(n+15)/16,m/8,1},128,{x,weight,y,u(m),u(hidden),u(n)},wait);
+    const uint32_t full=m/16*16;
     // A slice's activations (FP32) and one row tile of the weights stay cached while the slice runs.
-    for (uint32_t at=0;at<m;at+=512u) {
-      const uint32_t slice=std::min<uint32_t>(m-at,512u);
+    for (uint32_t at=0;at<full;at+=512u) {
+      const uint32_t slice=std::min<uint32_t>(full-at,512u);
       ZERO_CHECK(add("ple_bf16_wide",{slice/16,(n+15)/16,1},128,{ZeArg(*x.buffer(),x.offset()+size_t(at)*hidden*4),weight,
           ZeArg(y,size_t(at)*n*4),u(slice),u(hidden),u(n)},wait || at+slice<m));
     }
+    if (full<m) return add("ple_bf16_batch",{(n+15)/16,1,1},128,
+        {ZeArg(*x.buffer(),x.offset()+size_t(full)*hidden*4),weight,ZeArg(y,size_t(full)*n*4),u(8),u(hidden),u(n)},wait);
     return {};
   };
 
@@ -89,10 +90,14 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
          f(1.f/float(streams))}));
     // The register mixer owns all four streams per lane. The eight-token SLM
     // kernel splits the same 128 work-items across the four streams.
-    const uint32_t mix_tokens=m%16 || hidden%128 ? 8 : 16;
-    const uint32_t mix_channels=mix_tokens==16?128:32;
-    ZERO_CHECK(add(mix_tokens==16?"hc_up_mix_batch16":"hc_up_mix_batch",{m/mix_tokens,hidden/mix_channels,1},128,
-        {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(m),u(hidden),u(lows)}));
+    const uint32_t full=m/16*16;
+    if (full) ZERO_CHECK(add("hc_up_mix_batch16",{full/16,hidden/128,1},128,
+        {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(full),u(hidden),u(lows)},full==m));
+    if (full<m) {
+      const auto tail=[&](const char* name,uint32_t stride) { return ZeArg(buffer(name),size_t(full)*stride*4); };
+      ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,{tail("low",lows),*up,tail("residual",wide),
+          *norm,tail("norms",streams),tail("mixed",hidden),u(8),u(hidden),u(lows)}));
+    }
     if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
     ZERO_CHECK(block());
     const ZeArg inject(buffer("low"),size_t(rank)*4);

@@ -80,7 +80,7 @@ State persists across all batches and steps within a test. Before warmup and
 each measured repetition, `reset()` clears the retained KV and recurrent state, sequence positions and
 related cursors. Sampling is disabled by default; `--temp T --top-p P` enables the production GPU sampler.
 Its draw seed is reset outside timing before warmup and every repetition. Inputs still replay the same synthetic
-token IDs, rather than following sampled tokens. No speculative verifier or chat template is used.
+token IDs, rather than following sampled tokens. The benchmark uses neither speculative decoding nor a chat template.
 MTP cache maintenance is opt-in with `--draft`; it does not generate draft predictions in this benchmark.
 Attention KV and recurrent state are FP32 unless Qwen4 selects an NVFP4 KV cache (`-ctk nvfp4`). Every successful repetition checks the final
 position against `D + P`, `D + G`, or `D + P + G`.
@@ -260,9 +260,30 @@ model benchmark runs are performed separately.
 
 ## Qwen4
 
-Qwen4 also needs `--ple ENGRAM`. It runs on Level Zero only, with at most 2048
-positions. Prompts run in chunks of 128, 64, 32, 16 or 8 tokens (`-ub` is fixed
-at 128), the last chunk ending at the prompt's last token, whose logits come from it;
-only the first (length mod 8) tokens run one at a time. Chunked results
-differ slightly from one-token processing (`qwen4_ze_check --text` measures it).
-A prompt shorter than 8 tokens is never chunked.
+Qwen4 needs `--ple ENGRAM` and runs on Level Zero. The maximum physical
+chunk is 1024 tokens (`-ub 1024`). Each logical batch ends with a multiple
+of eight tokens using the batched projections. The leading remainder uses
+decode arithmetic. Prompts shorter than eight tokens use ordinary decode.
+Batched projections differ slightly from one-token processing
+(`qwen4_ze_check --text` measures it).
+
+For dense attention without drafting or taps, two to seven leading rows can
+share one exact verification pass with the output head disabled. All rows
+commit. The remaining rows can share a single graph when they fit the
+available scratch space. A final eight-row tile keeps its original kernels
+while full sixteen-row tiles use the wide kernels. Each sequence retains
+only its most recent additional graph of each kind. Recording a new shape
+has a first-use cost, which a repeated benchmark can hide during warmup.
+
+The HTTP server can save a checkpoint before the last prompt token without
+running selection on the prefix. The final token still runs separately.
+`zero bench -p 524 -b 523` reproduces the split and retains selection after
+each logical batch, so it measures the scheduling changes alone.
+
+Run the model check to compare serialized state, logit bits and selected
+tokens against the original scalar prefix and descending power-of-two
+chunks with both FP32 and NVFP4 KV.
+
+```sh
+./build/qwen4_ze_prefill_exact_check MODEL.gguf ENGRAM build/ze
+```

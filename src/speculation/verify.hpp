@@ -30,10 +30,13 @@ class Qwen4ZeVerify {
   static constexpr uint32_t max_width=8;
   struct SegmentSpec { Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t rows; };
   struct SegmentRun { std::span<const uint32_t> tokens;uint32_t position;std::span<const SampleParams> draws;Qwen4ZeGrammar* grammar; };
+  // Prefix mode commits every input row without projecting vocabulary logits.
+  enum class Mode { verify, prefix };
   const uint32_t width;
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t positions, uint32_t width,
-      bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,std::span<const SegmentSpec> segments={});
+      bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,std::span<const SegmentSpec> segments={},
+      Mode mode=Mode::verify);
   [[nodiscard]] Status run_joint(std::span<const SegmentRun>,const std::function<Status()>& read_rows,ZeProfile* profile=nullptr);
   [[nodiscard]] Status commit_joint(std::span<const uint32_t> accepted,ZeProfile* profile=nullptr);
   // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
@@ -52,8 +55,8 @@ class Qwen4ZeVerify {
   [[nodiscard]] Status commit(uint32_t accepted, ZeProfile* profile=nullptr);
   // Device address of token t's residual after the last layer of the last run, hidden * streams floats.
   const void* residual(uint32_t t) const;
-  // Device buffer of the last run's logits, width rows of vocab.
-  const ZeBuffer& logits() const { return *buffers_.at("vocab_logits"); }
+  // Device buffer of the last run's logits, width rows of vocab. Prefix graphs have no head.
+  const ZeBuffer* logits() const { return sample_gate_?buffers_.at("vocab_logits"):nullptr; }
 
  private:
   // The eight-row expert kernels gather one top-8 route per SIMD8 lane even for short batches.
@@ -88,7 +91,7 @@ class Qwen4ZeVerify {
     bool sampled=false,constrained=false;
     std::array<const ZeBuffer*,7> selection{};
   };
-  std::optional<ZeArena> joint_arena_;
+  std::optional<ZeArena> private_arena_;
   std::deque<ZeBuffer> owned_,views_;
   std::vector<Segment> segments_;
   std::optional<ZeBuffer> route_log_;

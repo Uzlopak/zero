@@ -9,7 +9,7 @@
 namespace zero {
 Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_t positions, uint32_t width,
                              const Qwen4ZePrefill* wider) {
-  if (!width || width%8 || width>widths.front() || (wider && wider->width<width))
+  if (!width || width%8 || width>widths.front() || (wider && wider->capacity()<width))
     return failure("Qwen4: unsupported chunk width");
   if (!layers || layers>config.layers || !positions) return failure("Qwen4: a prompt graph needs layers and positions");
   // The batched kernels' fixed shapes: one Q6_K block of low rank, four streams, moe_group's one work-group of
@@ -57,7 +57,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->sparse_gate_.emplace(std::move(sparse));
   p->stride_=std::max(1u,positions/config.pool);
 
-  const size_t m=width, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
+  // Allow a short tail to share the largest graph even in a tight context.
+  p->capacity_=wider?wider->capacity():std::max(width,std::min({positions/8*8,width+64,widths.front()}));
+  const size_t m=p->capacity_, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
   const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner, vh=config.value_heads;
   const auto packed=[&](size_t rows, size_t k) { return rows*(k/32+k/4); };
   const std::pair<const char*,size_t> sizes[]{

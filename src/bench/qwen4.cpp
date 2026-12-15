@@ -33,7 +33,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   if(o.temperature>0)m.logits="GPU temperature/top-p sampling after the last prompt token of each logical batch and "
       "every generation step; synthetic inputs remain fixed; no CPU logit scan";
   m.synchronization="the host waits for every submission; prompts run in chunks of 1024 to 8 tokens, approximate, the "
-      "last chunk ending at the batch's last token; the first (length mod 8) tokens run one at a time";
+      "last chunk ending at the batch's last token; the first (length mod 8) tokens use exact decode arithmetic";
   InferenceBenchRunnerBackend backend(*model,o);
   return run_inference_bench(o,policy,backend,{},capture.get());
 }
