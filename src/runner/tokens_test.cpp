@@ -5,6 +5,7 @@
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <functional>
 
@@ -304,11 +305,15 @@ void engram(ZeContext& context, const std::string& directory, std::mt19937& rng)
 // token, and their down projections, moe_q4k_m against moe_q4k. An expert several tokens route to is read
 // once for all of them; the results must still be bit-identical, wherever the shared expert sits in each
 // token's slots.
+template<uint32_t used>
 void experts(ZeContext& context, const std::string& directory, std::mt19937& rng) {
-  constexpr uint32_t hidden=2048, width=512, count=6, used=4;
+  constexpr uint32_t hidden=2048, width=512, count=used==8?24:6;
   const auto iq4=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs"));
   const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_iq4xs_m").c_str()));
+  const uint32_t iq_rows=wide?32:128;
   test_require(iq4_m.kernel.info().spill_bytes==0,"moe_iq4xs_m spills");
+  if (wide) test_require(iq4_m.kernel.info().subgroup_size==8 && iq4_m.kernel.info().registers==128,
+                         "moe_iq4xs_m8 requires SIMD8 and the 128-GRF layout");
   // Interleaved in groups of eight rows, as the loader stores them.
   const auto interleaved=[&] {
     const auto raw=qwen4_test_blocks(rng,size_t(count)*width*(hidden/256),136,{0},0.002f);
@@ -320,6 +325,8 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
   const auto q4k=test_value(Qwen4ZeKernel::load(context,directory,"moe_q4k"));
   const auto q4k_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_q4k_m").c_str()));
   test_require(q4k_m.kernel.info().spill_bytes==0,"moe_q4k_m spills");
+  if (wide) test_require(q4k_m.kernel.info().subgroup_size==8 && q4k_m.kernel.info().registers==128,
+                         "moe_q4k_m8 route gather requires SIMD8 and the 128-GRF layout");
   const auto down=[&] {
     const auto raw=qwen4_test_blocks(rng,size_t(count)*hidden*(width/256),144,{0,2},0.002f);
     std::vector<uint8_t> mixed(raw.size());
@@ -327,35 +334,47 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
     return qwen4_test_upload(context,mixed);
   }();
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  // Tokens 1 to 7 share experts with the tokens before them in other slots (in the first set token 3 shares
-  // with all three before it, token 2 with 0 and 1; later tokens share with several), or few; the route weights follow
-  // the ids. A run of m tokens uses the first m rows.
-  using Ids=std::array<uint32_t,used>;
-  for (const auto& later:{std::array<Ids,7>{Ids{3,5,1,4},Ids{5,0,4,2},Ids{2,3,5,1},Ids{0,1,2,3},Ids{1,2,3,4},Ids{4,3,2,5},Ids{5,4,0,1}},
-                          std::array<Ids,7>{Ids{4,5,2,0},Ids{1,3,5,4},Ids{0,1,2,3},Ids{2,0,5,4},Ids{3,2,1,0},Ids{5,1,0,2},Ids{4,0,3,1}}})
+  // Rotate all eight experts, mix shared and disjoint rows, then exercise
+  // every reuse count in one batch. Only active rows have route storage.
+  constexpr uint32_t later[2][7][4]={
+    {{3,5,1,4},{5,0,4,2},{2,3,5,1},{0,1,2,3},{1,2,3,4},{4,3,2,5},{5,4,0,1}},
+    {{4,5,2,0},{1,3,5,4},{0,1,2,3},{2,0,5,4},{3,2,1,0},{5,1,0,2},{4,0,3,1}}};
+  for (uint32_t pattern=0;pattern<(used==8?3u:2u);++pattern)
     for (const uint32_t m:widths()) {
-      std::vector<uint32_t> routes{0,1,2,3,0,0,0,0};
-      for (const Ids& ids:later) {
-        routes.insert(routes.end(),ids.begin(),ids.end());
-        routes.insert(routes.end(),used,0u);
+      std::vector<uint32_t> routes(m*2*used);
+      for (uint32_t t=0;t<m;++t) for (uint32_t s=0;s<used;++s) {
+        auto& id=routes[t*2*used+s];
+        if constexpr (used==8) {
+          id=(s+t)%used;
+          if (pattern==1) id=(s+7*t)%count;
+          if (pattern==2 && id<t) id+=used;
+        } else id=t?later[pattern][t-1][s]:s;
       }
       const auto routes_b=qwen4_test_upload(context,routes);
       const auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*hidden,1.f));
       const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
-      auto act=make(size_t(m)*used*width), act_m=make(size_t(m)*used*width);
+      const size_t activations=size_t(m)*used*width;
+      auto act=make(activations), act_m=make(activations+width);
+      auto* act_tail=act_m.template data<float>()+activations;
+      std::fill_n(act_tail,width,-777.f);
       auto batch=test_value(ZeBatch::create(context,m+1));
       for (uint32_t t=0;t<m;++t)
         test_ok(batch.add("moe_iq4xs",iq4.kernel,{width/128,used,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
             ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(act,size_t(t)*used*width*4),u(hidden),u(width)}));
-      test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{width/128,m*used,1},{128,1,1},
+      test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{width/iq_rows,m*used,1},{iq_rows,1,1},
           {x,gate,up,routes_b,act_m,u(hidden),u(width),u(used),u(m)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
-      const std::string at=" m="+std::to_string(m)+" set "+std::to_string(later[0][0]);
-      identical("moe_iq4xs_m"+at,act,act_m,size_t(m)*used*width);
+      const std::string at=" m="+std::to_string(m)+" used="+std::to_string(used)+" set "+std::to_string(pattern);
+      identical("moe_iq4xs_m"+at,act,act_m,activations);
+      test_require(std::all_of(act_tail,act_tail+width,[](float value){ return value==-777.f; }),
+                   "moe_iq4xs_m wrote an inactive row"+at);
       // The down projections of the same routes: moe_q4k_m against moe_q4k per token, each slot's input its own row.
       const auto e_act=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*used*width,1.f));
-      auto out=make(size_t(m)*used*hidden), out_m=make(size_t(m)*used*hidden);
+      const size_t values=size_t(m)*used*hidden;
+      auto out=make(values), out_m=make(values+hidden);
+      auto* tail=out_m.template data<float>()+values;
+      std::fill_n(tail,hidden,-777.f);
       auto downs=test_value(ZeBatch::create(context,m+1));
       for (uint32_t t=0;t<m;++t)
         test_ok(downs.add("moe_q4k",q4k.kernel,{hidden/128,used,1},{128,1,1},{ZeArg(e_act,size_t(t)*used*width*4),down,
@@ -364,7 +383,9 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
           {e_act,down,routes_b,out_m,u(width),u(hidden),u(width),u(used),u(m)}));
       test_ok(downs.prepare());
       test_ok(downs.run());
-      identical("moe_q4k_m"+at,out,out_m,size_t(m)*used*hidden);
+      identical("moe_q4k_m"+at,out,out_m,values);
+      test_require(std::all_of(tail,tail+hidden,[](float value){ return value==-777.f; }),
+                   "moe_q4k_m wrote an inactive row"+at);
     }
 }
 }
@@ -379,6 +400,7 @@ int main(int argc, char** argv) {
   batched(*context,argv[1],rng);
   recurrent(*context,argv[1],rng);
   engram(*context,argv[1],rng);
-  experts(*context,argv[1],rng);
+  experts<4>(*context,argv[1],rng);
+  experts<8>(*context,argv[1],rng);
   bf16(*context,argv[1],rng);
 }

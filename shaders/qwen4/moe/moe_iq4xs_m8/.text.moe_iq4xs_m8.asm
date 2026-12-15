@@ -64,6 +64,12 @@ L808:
         shr (8|M0)               r3.0<1>:ud    r3.0<1;1,0>:ud    24:w               {I@1}
         mov (8|M0)               r16.0<1>:f    r3.0<1;1,0>:ud                   {Compacted,I@1}
         send.slm (8|M0)          null     r7      r15:2   0x0            0x02001504           {A@1,$4} // wr:1+2, rd:0; store.slm.d32x2.a32
+// Four SIMD8 subgroups initialize all 256 FP32 pairs. Each pass stores
+// pairs t and t+128 for t = local_id + 32*pass, with disjoint writes.
+        sync.nop null {$4.src}
+        add (8|M0) r1.0<1>:uw r1.0<1;1,0>:uw 32:uw
+(W)     cmp (1|M0) (lt)f1.0 null<1>:uw r1.0<0;1,0>:uw 128:uw {A@1}
+(W&f1.0) jmpi L368
 L928:
         join (8|M0)                          L944                                
 L944:
@@ -74,7 +80,7 @@ L944:
 (W)     mov (8|M0)               null<1>:ud    r2.0<1;1,0>:ud                   {$5.dst}
 (W)     send.gtwy (1|M0)         null     r3      null:0  0x0            0x02000004           {A@2,$6} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null                            
-(W)     shl (1|M0)               r5.6<1>:d     r12.4<0;1,0>:d    7:w               {$2.dst}
+(W)     shl (1|M0)               r5.6<1>:d     r12.4<0;1,0>:d    5:w               {$2.dst}
 (W)     shl (1|M0)               r5.7<1>:d     r93.8<0;1,0>:ub   3:w              
 (W)     add (1|M0)               r124.6<1>:d   r5.6<0;1,0>:d     r5.7<0;1,0>:d    {I@1}
 (W)     cmp (8|M0)    (lt)f0.1   null<1>:ud    r124.6<0;1,0>:ud  r5.3<0;1,0>:ud   {I@1}
@@ -83,6 +89,102 @@ L1120:
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r5.4<0;1,0>:d     0:w              
 (W)     mov (1|M0)               r123.7<1>:d   r93.6<0;1,0>:d                  
 (W)     mov (8|M0)               r124.0<1>:w   0x76543210:v                              
+// Eight experts per row. SIMD8 lane t reads row t's eight ids in one gather.
+// Clamp inactive addresses to row zero, then exclude those lanes from the mask.
+// r123.7 is the flattened slot, r124.0:uw holds lanes 0..7 for the epilogue.
+(W)     cmp (1|M0) (ne)f0.1 null<1>:ud r5.4<0;1,0>:ud 8:uw
+(W&f0.1) jmpi LgeneralRoutes
+        sync.nop null {$4.src}
+(W)     mov (8|M0) r126.0<1>:ud r124.0<1;1,0>:uw {A@1}
+(W)     cmp (8|M0) (lt)f1.0 null<1>:ud r126.0<1;1,0>:ud r5.5<0;1,0>:ud {A@1}
+(f1.0)  sel (8|M0) r24.0<1>:ud r126.0<1;1,0>:ud 0:uw {A@1}
+(W)     shl (8|M0) r25.0<1>:ud r24.0<1;1,0>:ud 6:uw {A@1}
+(W)     addc (8|M0) r6.0<1>:ud r25.0<1;1,0>:ud r4.6<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (8|M0) r7.0<1>:ud acc0.0<1;1,0>:ud
+(W)     mov (8|M0) r8.0<2>:ud r6.0<1;1,0>:ud {A@1}
+(W)     add (8|M0) r8.1<2>:ud r7.0<1;1,0>:ud r4.7<0;1,0>:ud {A@1}
+(W)     send.ugm (8|M0) r16 r8 null:0 0x0 0x04804580 {A@1,$3} // load.ugm.d32x8.a64
+// r16..23 are slot-major. Fetch this group's expert from [slot % 8][slot / 8].
+(W)     shr (1|M0) r10.0<1>:ud r123.7<0;1,0>:ud 3:uw
+(W)     and (1|M0) r10.1<1>:ud r123.7<0;1,0>:ud 7:uw
+(W)     shl (1|M0) r10.2<1>:ud r10.0<0;1,0>:ud 2:uw {A@1}
+(W)     shl (1|M0) r10.3<1>:ud r10.1<0;1,0>:ud 5:uw {A@1}
+(W)     add3 (1|M0) r10.4<1>:ud r10.2<0;0>:ud r10.3<0;0>:ud 512:uw {A@1}
+(W)     mov (1|M0) a0.0<1>:uw r10.8<0;1,0>:uw {A@1}
+(W)     mov (8|M0) r11.0<1>:ud 1:uw
+(W)     shl (1|M0) r10.5<1>:ud r11.0<0;1,0>:ud r10.0<0;1,0>:ud {A@1}
+(W)     add (1|M0) r10.5<1>:ud r10.5<0;1,0>:ud -1:w {A@1}
+(W)     mov (8|M0) r13.0<1>:d -1:w
+(W)     sync.nop null {$3.dst}
+(W)     mov (1|M0) r15.0<1>:ud r[a0.0]<0;1,0>:ud {A@1}
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r16.0<1;1,0>:ud r15.0<0;1,0>:ud {A@1}
+(f0.0)  mov (8|M0) r13.0<1>:ud 0:uw {A@1}
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r17.0<1;1,0>:ud r15.0<0;1,0>:ud {A@1}
+(f0.0)  mov (8|M0) r13.0<1>:ud 1:uw {A@1}
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r18.0<1;1,0>:ud r15.0<0;1,0>:ud {A@1}
+(f0.0)  mov (8|M0) r13.0<1>:ud 2:uw {A@1}
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r19.0<1;1,0>:ud r15.0<0;1,0>:ud {A@1}
+(f0.0)  mov (8|M0) r13.0<1>:ud 3:uw {A@1}
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r20.0<1;1,0>:ud r15.0<0;1,0>:ud {A@1}
+(f0.0)  mov (8|M0) r13.0<1>:ud 4:uw {A@1}
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r21.0<1;1,0>:ud r15.0<0;1,0>:ud {A@1}
+(f0.0)  mov (8|M0) r13.0<1>:ud 5:uw {A@1}
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r22.0<1;1,0>:ud r15.0<0;1,0>:ud {A@1}
+(f0.0)  mov (8|M0) r13.0<1>:ud 6:uw {A@1}
+(W)     cmp (8|M0) (eq)f0.0 null<1>:ud r23.0<1;1,0>:ud r15.0<0;1,0>:ud {A@1}
+(f0.0)  mov (8|M0) r13.0<1>:ud 7:uw {A@1}
+(W)     cmp (8|M0) (ne)f0.0 null<1>:d r13.0<1;1,0>:d -1:w {A@1}
+(W)     mov (1|M0) r14.2<1>:uw f1.0<0;1,0>:uw {A@1}
+(W)     and (1|M0) f0.0<1>:uw f0.0<0;1,0>:uw r14.2<0;1,0>:uw {A@1}
+(W)     and (1|M0) r14.0<1>:ud f0.0<0;1,0>:uw 255:uw {A@1}
+(W)     and (1|M0) (ne)f0.1 null<1>:ud r14.0<0;1,0>:ud r10.5<0;1,0>:ud {A@1}
+(W&f0.1) jmpi L17232
+// Only the first owner proceeds. Peel the lowest set bit (the owner) and
+// gather subsequent matching slots in token order into the dot loop's registers.
+(W)     cbit (1|M0) r4.6<1>:ud r14.0<0;1,0>:ud {A@1}
+(W)     shl (8|M0) r27.0<1>:ud r126.0<1;1,0>:ud 3:uw
+(W)     add (8|M0) r28.0<1>:ud r27.0<1;1,0>:ud r13.0<1;1,0>:ud {A@1}
+(W)     mov (8|M0) r30.0<1>:ud 0:uw
+(W)     mov (1|M0) a0.1<1>:uw 964:uw
+LnextRoute:
+(W)     add (1|M0) r14.1<1>:ud r14.0<0;1,0>:ud -1:w {A@1}
+(W)     and (1|M0) (eq)f0.1 r14.0<1>:ud r14.0<0;1,0>:ud r14.1<0;1,0>:ud {A@1}
+(W&f0.1) jmpi LdoneRoutes
+(W)     fbl (1|M0) r24.0<1>:ud r14.0<0;1,0>:ud {A@1}
+(W)     shl (1|M0) r25.0<1>:ud r24.0<0;1,0>:ud 2:uw {A@1}
+(W)     add (1|M0) a0.0<1>:uw r25.0<0;1,0>:uw 896:uw {A@1}
+(W)     mov (1|M0) r26.0<1>:ud r[a0.0]<0;1,0>:ud {A@1}
+(W)     mov (1|M0) r[a0.1]<1>:ud r26.0<0;1,0>:ud {A@1}
+(W)     add (1|M0) a0.1<1>:uw a0.1<0;1,0>:uw 4:uw {A@1}
+(W)     jmpi LnextRoute
+LdoneRoutes:
+// Compact output slots in r30. For each token, the activation pointer is
+// x + (slot >> 3) * k * 4 bytes. Keep both halves of the product and carry.
+(W)     mov (1|M0) r30.0<1>:ud r123.7<0;1,0>:ud {A@1}
+(W)     shr (8|M0) r31.0<1>:ud r30.0<1;1,0>:ud 3:uw {A@1}
+(W)     shl (8|M0) r31.0<1>:ud r31.0<1;1,0>:ud 2:uw {A@1}
+(W)     mul (8|M0) acc0.0<1>:ud r31.0<1;1,0>:ud r5.4<0;1,0>:uw {A@1}
+(W)     mach (8|M0) r32.0<1>:ud r31.0<1;1,0>:ud r5.2<0;1,0>:ud {AccWrEn}
+(W)     mov (8|M0) r33.0<1>:ud acc0.0<1;1,0>:ud
+(W)     addc (8|M0) r34.0<1>:ud r33.0<1;1,0>:ud r4.0<0;1,0>:ud {AccWrEn,I@1}
+(W)     mov (8|M0) r35.0<1>:ud acc0.0<1;1,0>:ud
+(W)     mov (8|M0) r36.0<2>:ud r34.0<1;1,0>:ud {I@2}
+(W)     add3 (8|M0) r36.1<2>:ud r35.0<1;0>:ud r32.0<1;0>:ud r4.1<0>:ud {I@2}
+(W)     mov (1|M0) r17.0<1>:ud r15.0<0;1,0>:ud
+(W)     mov (1|M0) r95.0<1>:ud r30.1<0;1,0>:ud
+(W)     mov (4|M0) r94.4<1>:ud r30.2<1;1,0>:ud
+(W)     mov (2|M0) r94.0<1>:ud r30.6<1;1,0>:ud
+(W)     mov (1|M0) r95.2<1>:ud r36.0<0;1,0>:ud {A@1}
+(W)     mov (1|M0) r4.7<1>:ud r36.1<0;1,0>:ud
+(W)     mov (4|M0) r95.4<1>:ud r36.2<1;1,0>:ud
+(W)     mov (2|M0) r15.0<1>:ud r36.6<1;1,0>:ud
+(W)     mov (4|M0) r15.2<1>:ud r37.0<1;1,0>:ud
+(W)     mov (2|M0) r15.6<1>:ud r37.4<1;1,0>:ud
+(W)     mov (2|M0) r16.0<1>:ud r37.6<1;1,0>:ud
+(W)     mov (2|M0) r124.4<1>:ud 0:uw
+(W)     sync.nop null {A@1}
+(W)     jmpi L4144
+LgeneralRoutes:
 (~f0.0) goto (8|M0)                          L1216                  L1216                
 L1184:
 (W)     mov (2|M0)               r16.4<1>:d    -1:w                               {$4.src}

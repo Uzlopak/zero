@@ -1,6 +1,6 @@
 // moe_iq4xs_m8: moe_iq4xs_m for up to 8 tokens (the same expressions in the same order, so each token's result is bit-identical); the verify trunk uses it above 4 tokens.
 // moe_iq4xs over m <= 8 tokens in one dispatch (the verify trunk): act[t][slot][r] = silu(gate_e[r] . x[t]) *
-// (up_e[r] . x[t]) with e = routes[t][slot]. Grid (n / 128, m * used), 128 work-items; group y is token
+// (up_e[r] . x[t]) with e = routes[t][slot]. Grid (n / 32, m * used), 32 work-items; group y is token
 // y / used's slot y % used. An expert several tokens route to is computed by the group of the first of them,
 // for all of them, from one read of its weights; the others' groups for it leave (consecutive tokens share
 // about 3.5 of 8 experts). Each 32-weight sub-block is decoded once, then each token's sums take it in
@@ -50,13 +50,13 @@ int scale_of(uint high, uint low, uint j) {
 }
 
 #define TOKENS 8
-__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(32, 1, 1)))
 kernel void moe_iq4xs_m8(global const float* x, global const uchar* gate, global const uchar* up,
                         global const uint* routes, global float* act, uint k, uint n, uint used, uint m) {
   local float2 pairs[256];
-  for (uint e = get_local_id(0); e < 256; e += 128) pairs[e] = (float2)(codebook(e & 15u), codebook(e >> 4));
+  for (uint e = get_local_id(0); e < 256; e += 32) pairs[e] = (float2)(codebook(e & 15u), codebook(e >> 4));
   barrier(CLK_LOCAL_MEM_FENCE);
-  const uint first = get_group_id(0) * 128 + get_sub_group_id() * 8, lane = get_sub_group_local_id();
+  const uint first = get_group_id(0) * 32 + get_sub_group_id() * 8, lane = get_sub_group_local_id();
   if (first >= n) return;
   const uint slot = get_group_id(1), t = slot / used, own = slot % used;
   const uint expert = routes[t * 2 * used + own];
