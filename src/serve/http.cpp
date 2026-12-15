@@ -10,7 +10,12 @@ constexpr size_t max_body = size_t(8) << 20;
 
 class Connection : public Responder {
  public:
-  explicit Connection(mg_connection* connection) : connection_(connection) {}
+  Connection(mg_connection* connection, AssetHandler assets) : connection_(connection), assets_(assets) {}
+  bool asset(std::string_view path) override {
+    if (!assets_) return false;
+    status_ = assets_(connection_, path);
+    return status_ != 0;
+  }
   bool send(int status, std::string_view type, std::string_view body) override {
     status_ = status;
     return write(header(status, type) + "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n") && write(body);
@@ -36,18 +41,26 @@ class Connection : public Responder {
     return data.empty() || mg_write(connection_, data.data(), data.size()) == int(data.size());
   }
   mg_connection* connection_;
+  AssetHandler assets_;
   int status_ = 500;
 };
 
-int handle(mg_connection* connection, void* data) {
+int handle(mg_connection* connection, ServeApi& api, AssetHandler assets) {
   const mg_request_info* info = mg_get_request_info(connection);
   const auto header = [&](const char* name) {
     const char* value = mg_get_header(connection, name);
     return std::string(value ? value : "");
   };
-  Connection out(connection);
+  Connection out(connection, assets);
   HttpCall call{info->request_method, info->local_uri ? info->local_uri : "", header("Authorization"),
                 header("Content-Type"), header("Host"), {}};
+  const auto site = header("Sec-Fetch-Site");
+  const auto origin = header("Origin");
+  if ((!site.empty() && site != "same-origin" && site != "none") ||
+      (!origin.empty() && origin != "http://" + call.host && origin != "https://" + call.host)) {
+    out.send(403, "application/json", R"({"error":{"message":"cross-origin request denied"}})");
+    return out.status();
+  }
   char block[16384];
   int n = 0;
   while ((n = mg_read(connection, block, sizeof block)) > 0) {
@@ -62,12 +75,13 @@ int handle(mg_connection* connection, void* data) {
     out.send(400, "application/json", R"({"error":{"message":"incomplete request body","type":"invalid_request_error"}})");
     return out.status();
   }
-  static_cast<ServeApi*>(data)->handle(call, out);
+  api.handle(call, out);
   return out.status();
 }
 }
 
-Result<std::unique_ptr<HttpServer>> HttpServer::start(ServeApi& api, const std::string& host, uint16_t port) {
+Result<std::unique_ptr<HttpServer>> HttpServer::start(ServeApi& api, const std::string& host, uint16_t port,
+                                                      AssetHandler assets) {
   std::unique_ptr<HttpServer> server(new HttpServer(api));
   mg_init_library(0);
   const bool v6 = host.find(':') != std::string::npos;
@@ -85,7 +99,11 @@ Result<std::unique_ptr<HttpServer>> HttpServer::start(ServeApi& api, const std::
   error.text_buffer_size = sizeof text;
   server->context_ = mg_start2(&init, &error);
   if (!server->context_) return failure("cannot listen on " + address + ": " + text, ErrorCode::io);
-  mg_set_request_handler(server->context_, "/", handle, &server->api_);
+  server->assets_ = assets;
+  mg_set_request_handler(server->context_, "/", [](mg_connection* connection, void* data) {
+    auto& owner = *static_cast<HttpServer*>(data);
+    return handle(connection, owner.api_, owner.assets_);
+  }, server.get());
   mg_server_port bound{};
   if (mg_get_server_ports(server->context_, 1, &bound) != 1) return failure("cannot read the bound port", ErrorCode::io);
   server->port_ = uint16_t(bound.port);

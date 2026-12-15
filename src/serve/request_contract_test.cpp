@@ -10,6 +10,7 @@ Result<ApiRequest> request(std::string_view fields) {
   return parse_chat_request("{\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],"+std::string(fields)+"}",{});
 }
 void sampling() {
+  test_require(test_value(request(R"("max_tokens":-1)")).sampling.max_tokens==0,"unlimited llama chat budget");
   for(const std::string_view temp:{"0","0.00001","0.7","2"})for(const std::string_view top:{"0.1","0.9","1"}) {
     const auto value=test_value(request("\"temperature\":"+std::string(temp)+",\"top_p\":"+std::string(top)+",\"seed\":42,\"max_tokens\":8"));
     test_require(std::isfinite(value.sampling.temperature)&&value.sampling.top_p>0&&value.sampling.max_tokens==8&&value.seed==42,
@@ -21,7 +22,7 @@ void sampling() {
     test_require(test_value(request("\"max_tokens\":"+std::string(limit))).sampling.max_tokens==2,"integral JSON numbers remain valid budgets");
   for(const std::string_view field:{R"("temperature":-1)",R"("temperature":2.1)",R"("temperature":"0.7")",R"("top_p":0)",
       R"("top_p":1.1)",R"("top_p":false)",R"("seed":1.5)",R"("seed":"42")",R"("seed":9223372036854775808)",
-      R"("max_tokens":0)",R"("max_tokens":-1)",R"("max_tokens":4294967296)",R"("max_tokens":"8")",
+      R"("max_tokens":0)",R"("max_tokens":-2)",R"("max_completion_tokens":-1)",R"("return_progress":1)",R"("max_tokens":4294967296)",R"("max_tokens":"8")",
       R"("max_tokens":2.5)",R"("max_completion_tokens":2.5)"})
     test_require(!request(field),"invalid sampling/token-budget setting accepted: "+std::string(field));
 }

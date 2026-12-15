@@ -18,7 +18,8 @@
 namespace zero::serve {
 // Everything the API needs from a loaded model.
 struct ServeEngine {
-  std::string model_id;
+  std::string model_id, chat_template;
+  std::function<Result<std::vector<int32_t>>(std::string_view)> tokenize;
   uint32_t context = 0;
   bool fill_empty_assistant = true;
   bool named_effort = false;  // see RequestDefaults
@@ -40,6 +41,7 @@ struct HttpCall {
 class Responder {
  public:
   virtual ~Responder() = default;
+  virtual bool asset(std::string_view) { return false; }
   virtual bool send(int status, std::string_view type, std::string_view body) = 0;
   virtual bool begin_stream() = 0;
   virtual bool event(std::string_view data) = 0;  // one server-sent event
@@ -66,6 +68,9 @@ class ServeApi {
   // Saves the sequence to the prompt cache file once no reply is running.
   [[nodiscard]] Status save_cache();
  private:
+  static void reject(Responder&, int status, std::string_view message, std::string_view code = {});
+  void tokenize(const HttpCall&, Responder&);
+  void metadata(bool props, Responder&) const;
   void complete(const HttpCall&, Responder&, bool chat);
   ServeEngine engine_;
   ApiOptions options_;

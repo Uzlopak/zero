@@ -46,8 +46,10 @@ std::optional<Element> field(Element object, std::string_view key) {
   if (top_p && *top_p == 0) return failure("top_p must be positive");
   if (top_p) request.sampling.top_p = *top_p;
   for (const std::string_view key : {"max_tokens", "max_completion_tokens"}) {
-    ZERO_ASSIGN(limit, number(root, key, 1, double(UINT32_MAX)));
+    ZERO_ASSIGN(limit, number(root, key, key == "max_tokens" ? -1 : 1, double(UINT32_MAX)));
     if (limit) {
+      if (*limit == -1) { request.sampling.max_tokens = 0; continue; }
+      if (*limit == 0) return failure("max_tokens is out of range");
       if(std::trunc(*limit)!=*limit)return failure(std::string(key)+" must be an integer");
       request.sampling.max_tokens = uint32_t(*limit);
     }
@@ -89,6 +91,8 @@ std::optional<Element> field(Element object, std::string_view key) {
   }
   ZERO_ASSIGN(stream, boolean(root, "stream", false));
   request.stream = stream;
+  ZERO_ASSIGN(progress, boolean(root, "return_progress", false));
+  request.return_progress = stream && progress;
   if (const auto options = field(root, "stream_options")) {
     ZERO_ASSIGN(usage, boolean(*options, "include_usage", false));
     request.include_usage = usage;
@@ -191,7 +195,8 @@ std::string effort_name(std::string_view given, double value) {
     double value = 0;
     if (!level->get(name)) {
       given = name;
-      if (name == "none") value = 0;
+      if (name == "none" || (named && name == "off")) value = 0;
+      else if (named && name == "xhigh") value = 1;
       else if (name == "minimal") value = 0.1;
       else if (name == "low") value = 0.2;
       else if (name == "medium") value = 0.5;

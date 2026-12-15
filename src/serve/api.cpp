@@ -12,26 +12,6 @@ std::string error_body(std::string_view message, std::string_view type, std::str
   return "{\"error\":{\"message\":" + json_quote(message) + ",\"type\":" + json_quote(type) +
          ",\"code\":" + (code.empty() ? std::string("null") : json_quote(code)) + "}}";
 }
-void reject(Responder& out, int status, std::string_view message, std::string_view code = {}) {
-  const auto type = status < 500 ? "invalid_request_error" : "server_error";
-  out.send(status, "application/json", error_body(message, type, code));
-}
-bool loopback_host(std::string_view host) {
-  if (host.starts_with('[')) return host == "[::1]" || host.starts_with("[::1]:");
-  const auto name = host.substr(0, host.find(':'));
-  return name == "localhost" || name == "127.0.0.1";
-}
-// The supplied value sets the running time, so it says nothing about the secret, which is not empty.
-bool same_secret(std::string_view supplied, std::string_view secret) {
-  unsigned difference = supplied.size() != secret.size();
-  for (size_t i = 0; i < supplied.size(); ++i) difference |= unsigned(supplied[i] != secret[i % secret.size()]);
-  return !difference;
-}
-// application/json, with or without parameters.
-bool json_content(std::string_view type) {
-  constexpr std::string_view json = "application/json";
-  return type.starts_with(json) && (type.size() == json.size() || type[json.size()] == ';' || type[json.size()] == ' ');
-}
 std::string tool_call(const ToolCall& call, std::string_view id, std::optional<size_t> index) {
   std::string out = "{";
   if (index) out += "\"index\":" + std::to_string(*index) + ",";
@@ -58,6 +38,11 @@ std::string timings(const Generation& g) {
 }
 }
 
+void ServeApi::reject(Responder& out, int status, std::string_view message, std::string_view code) {
+  const auto type = status < 500 ? "invalid_request_error" : "server_error";
+  out.send(status, "application/json", error_body(message, type, code));
+}
+
 ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
     : engine_(std::move(engine)), options_(std::move(options)),
       slots_(*engine_.model,engine_.sequences,engine_.context,engine_.is_stop,engine_.cache,engine_.message_starts,options_.draft_budget) {
@@ -66,48 +51,6 @@ ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
 
 Status ServeApi::save_cache() {
   return slots_.save();
-}
-
-void ServeApi::handle(const HttpCall& call, Responder& out) {
-  // Without CORS headers and with these checks, web pages cannot use a local server.
-  if (options_.local_only && !loopback_host(call.host)) return reject(out, 403, "unexpected Host header");
-  const bool chat = call.path == "/v1/chat/completions", text = call.path == "/v1/completions";
-  const bool health = call.path == "/health", models = call.path == "/v1/models", props = call.path == "/props", metrics = call.path == "/metrics";
-  if (!chat && !text && !health && !models && !props && !metrics) return reject(out, 404, "unknown route");
-  if (call.method != (chat || text ? "POST" : "GET")) return reject(out, 405, "method not allowed");
-  if (health) {
-    out.send(200, "application/json", "{\"status\":\"ok\"}");
-    return;
-  }
-  if (!options_.api_key.empty() && !same_secret(call.authorization, "Bearer " + options_.api_key))
-    return reject(out, 401, "missing or wrong API key", "invalid_api_key");
-  if (metrics) {
-    auto body=metrics_.render(engine_.model_id,engine_.context,read_device_stats());const auto joint=slots_.joint_stats();
-    body+="# HELP zero_joint_batches_total Shared target passes across sequences.\n# TYPE zero_joint_batches_total counter\nzero_joint_batches_total "+std::to_string(joint.batches)+
-      "\n# HELP zero_joint_sequences_total Sequence steps in shared target passes.\n# TYPE zero_joint_sequences_total counter\nzero_joint_sequences_total "+std::to_string(joint.sequences)+"\n";
-    out.send(200,"text/plain; version=0.0.4",body);
-    return;
-  }
-  if (props) {
-    // llama.cpp's /props, which its web interface reads at start: the defaults a request starts from.
-    const auto& s = options_.sampling;
-    out.send(200, "application/json", "{\"model_alias\":" + json_quote(engine_.model_id) + ",\"total_slots\":"+std::to_string(slots_.size())+"," +
-        "\"default_generation_settings\":{\"n_ctx\":" + std::to_string(engine_.context) + ",\"params\":{\"temperature\":" +
-        std::to_string(s.temperature) + ",\"top_p\":" + std::to_string(s.top_p) + ",\"n_predict\":" +
-        std::to_string(s.max_tokens ? int64_t(s.max_tokens) : -1) + ",\"reasoning\":" + (options_.thinking ? "true" : "false") +
-        "}},\"modalities\":{\"vision\":false,\"audio\":false},\"build_info\":\"zero\"}");
-    return;
-  }
-  if (models) {
-    const auto context = std::to_string(engine_.context);
-    out.send(200, "application/json", "{\"object\":\"list\",\"data\":[{\"id\":" + json_quote(engine_.model_id) +
-        ",\"object\":\"model\",\"owned_by\":\"zero\",\"context_length\":" + context +
-        ",\"max_model_len\":" + context + "}]}");
-    return;
-  }
-  if (!json_content(call.content_type))
-    return reject(out, 415, "Content-Type must be application/json");
-  complete(call, out, chat);
 }
 
 void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
@@ -145,20 +88,6 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   if (prompt.size() >= engine_.context)
     return reject(out, 400, "the prompt has " + std::to_string(prompt.size()) + " tokens; the context holds " +
                   std::to_string(engine_.context), "context_length_exceeded");
-  metrics_.queued();
-  auto lease=slots_.acquire(prompt);
-  const double waited=since(arrived);
-  metrics_.started();
-  struct Turn {
-    Metrics& metrics;
-    bool counted=false;
-    ~Turn() { if (!counted)metrics.left(); }
-  } turn{metrics_};
-  if (cancelled_) return reject(out,503,"the server is shutting down");
-  if (!present()) return;
-  if (const auto configured=lease.model().constrain(request->grammar?&*request->grammar:nullptr);!configured)
-    return reject(out,configured.error().code==ErrorCode::unsupported?400:500,configured.error().message);
-
   const auto number = ++requests_;
   const auto created = std::to_string(std::time(nullptr));
   const std::string id = std::string(chat ? "chatcmpl-" : "cmpl-") + created + "-" + std::to_string(number);
@@ -168,17 +97,43 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
            ",\"model\":" + json_quote(engine_.model_id) + ",\"choices\":";
   };
   const std::string_view chunk_object = chat ? "chat.completion.chunk" : "text_completion";
+  const auto stream_head = request->stream ? head(chunk_object) : std::string{};
+  bool streaming = false;
+  const auto queue_event = [&](size_t position) {
+    if (!request->return_progress) return;
+    streaming = out.begin_stream();
+    gone = !streaming || !out.event(stream_head + "[],\"queue_position\":" + std::to_string(position) + "}");
+  };
+  const auto fail = [&](int status, std::string_view message) {
+    if (!streaming) return reject(out, status, message);
+    out.event(error_body(message, status < 500 ? "invalid_request_error" : "server_error", {}));
+    out.end_stream();
+  };
+  metrics_.queued();
+  auto lease=slots_.acquire(prompt, id, queue_event);
+  const double waited=since(arrived);
+  metrics_.started();
+  struct Turn {
+    Metrics& metrics;
+    bool counted=false;
+    ~Turn() { if (!counted)metrics.left(); }
+  } turn{metrics_};
+  if (!present()) return;
+  if (cancelled_) return fail(503,"the server is shutting down");
+  if (const auto configured=lease.model().constrain(request->grammar?&*request->grammar:nullptr);!configured)
+    return fail(configured.error().code==ErrorCode::unsupported?400:500,configured.error().message);
+
   bool alive = true;
-  const auto chunk = [&](const std::string& delta, std::string_view finish) {
+  const auto chunk = [&](const std::string& delta, std::string_view finish, const std::string& extra = {}) {
     const std::string body = chat ? "\"delta\":{" + delta + "}" : "\"text\":" + (delta.empty() ? "\"\"" : delta);
-    alive = alive && out.event(head(chunk_object) + "[{\"index\":0," + body + ",\"finish_reason\":" +
-                               (finish.empty() ? std::string("null") : json_quote(finish)) + "}]}");
+    alive = alive && out.event(stream_head + "[{\"index\":0," + body + ",\"finish_reason\":" +
+                               (finish.empty() ? std::string("null") : json_quote(finish)) + "}]" + extra + "}");
   };
 
   std::unique_ptr<ReplyParser> parser;
   if (request->grammar) {
     auto constrained=constrained_parser(*request);
-    if (!constrained) return reject(out,500,constrained.error().message);
+    if (!constrained) return fail(500,constrained.error().message);
     parser=std::move(*constrained);
   } else parser=chat?engine_.parser(encoded,*request):raw_parser();
   StopFilter stops(request->stop);
@@ -212,16 +167,29 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   };
 
   if (request->stream) {
-    if (!out.begin_stream()) return;
+    if (!streaming && !out.begin_stream()) return;
     if (chat) chunk("\"role\":\"assistant\"", {});
   }
+  const auto prefill_start = request->return_progress ? std::chrono::steady_clock::now() : arrived;
+  const auto progress = [&](const Generation& g, uint32_t processed) {
+    lease.progress(g, processed);
+    if (!request->return_progress) return true;
+    alive = alive && out.event(stream_head + "[],\"prompt_progress\":{\"total\":" +
+        std::to_string(g.prompt_tokens) + ",\"cache\":" + std::to_string(g.cached_tokens) +
+        ",\"processed\":" + std::to_string(processed) + ",\"time_ms\":" +
+        std::to_string(since(prefill_start) * 1000) + "}}");
+    gone = !alive;
+    return alive;
+  };
+  uint32_t decoded = 0;
   auto generation = lease.session().run(prompt, request->sampling, [&](int32_t token) -> Result<bool> {
     ZERO_ASSIGN(piece, engine_.piece(token));
     ZERO_ASSIGN(delta, parser->push(token, piece));
     if (!delta.reasoning.empty()) ++reasoning_tokens;
+    lease.decoded(++decoded, !delta.reasoning.empty());
     ZERO_CHECK(deliver(std::move(delta), false));
     return alive && present() && !cancelled_ && !stops.stopped();
-  }, [&] { return present() && !cancelled_; });
+  }, [&] { return present() && !cancelled_; }, progress);
   Status status;
   if (generation) {
     const auto use=slots_.checkpoint_use();
@@ -253,9 +221,9 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   const std::string_view finish = generation->finish == Finish::length && !stops.stopped() ? "length"
       : !whole.calls.empty() ? "tool_calls" : "stop";
   if (request->stream) {
-    chunk({}, finish);
+    chunk({}, finish, request->include_usage ? "" : ",\"timings\":" + timings(*generation));
     if (request->include_usage && alive)
-      alive = out.event(head(chunk_object) + "[],\"usage\":" + usage(*generation) + ",\"timings\":" + timings(*generation) + "}");
+      alive = out.event(stream_head + "[],\"usage\":" + usage(*generation) + ",\"timings\":" + timings(*generation) + "}");
     if (alive) out.event("[DONE]");
     out.end_stream();
     return;

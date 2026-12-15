@@ -46,7 +46,7 @@ struct ApiRequest {
   std::string tools_json;
   bool constraint_content_json = false;
   std::optional<uint64_t> seed;
-  bool stream = false, include_usage = false, thinking = false;
+  bool stream = false, return_progress = false, include_usage = false, thinking = false;
 };
 [[nodiscard]] Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaults&);
 [[nodiscard]] Result<ApiRequest> parse_completion_request(std::string_view body, const RequestDefaults&);

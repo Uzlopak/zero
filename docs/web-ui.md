@@ -1,18 +1,18 @@
 # Web UI for zero: assessment of the other engines and a prioritized plan
 
 Written 2026-12-11. Sources read: `llama.cpp/ui` (Llama Chat, SvelteKit), `inferzero/webui` + `docs/server.md` + `docs/features.md`,
-`granit/serve/web` (the Basalt console), `Strata/terminal/serve/web` + `docs/TERMINAL.md`, `vllm/examples`. Nothing was run; sizes and
-feature lists come from the trees and docs. Licences: llama.cpp MIT, granit MIT, Strata MIT, inferzero Apache-2.0, vllm Apache-2.0.
+`granit/serve/web` (the Basalt console), `Strata/terminal/serve/web` + `docs/TERMINAL.md`, `vllm/examples`. The initial comparison used source trees and documentation for sizes and feature lists. Licences: llama.cpp MIT, granit MIT, Strata MIT, inferzero Apache-2.0, vllm Apache-2.0.
 
-## Where zero stands
+## Where zero stands on 2026-12-15
 
-- `zero serve` (civetweb, `src/serve_*.cpp`, `docs/server.md`) is an OpenAI-compatible API only: `POST /v1/chat/completions`,
-  `POST /v1/completions`, `GET /v1/models`, `GET /health`. No page, no `/props`, no `/metrics`, no per-request timings, no slot or cache
-  introspection. It serves one reply at a time; others wait. CORS is off, a loopback server refuses foreign `Host` names, a non-loopback
-  one needs `--api-key`.
-- **`serve_backend.cpp` / `serve_cli.cpp` have no Qwen4 mention** (grep, 2026-12-11): the server names Inkling and Qwen3.5. Qwen4 runs from
-  the CLI (`zero -m ... --ple ...`, `--prompt-cache`, `--draft`). A UI for Qwen4 therefore needs the Qwen4 backend in `zero serve` first.
-  This is the real prerequisite, and it is outside the UI work itself.
+- The [server](server.md) supports Qwen4, `--fake`, up to eight parallel slots, prompt caching,
+  speculation and authenticated API access. Server prerequisites S1 through S8 are implemented.
+- `-DZERO_WEB_UI_DIR=/path/to/dist` embeds a **prebuilt** client. The default build still returns 404
+  at `/`. Vendoring, building and adapting the pinned client and its browser suites remain frontend work.
+- The API exposes model capabilities, text tokenization, live slot and queue snapshots, Prometheus
+  metrics and final timings. Streaming clients can opt in to prefill and queue events. See the
+  [route contracts](server.md#routes) for field names and authentication.
+
 - Constraints from `AGENTS.md`: no Python in `scripts/` (shell or compiled tools only); per-token model work stays on the GPU (a UI only
   displays); files stay small and single-purpose. Memory: the user wants low RAM and a single binary (`zero`), llama.cpp flag names.
 - What the engine already knows and a UI could show: prefill and decode tok/s, MTP/draft acceptance counts and kept-draft length, prompt-cache
@@ -41,43 +41,43 @@ Recommendation: **C**, built in the order of the priorities below. **Decided 202
 
 ## Decision (user, 2026-12-11): vendor the source and build from it
 
-Not yet executed. The plan:
+The frontend source import is pending.
 
 - **Vendor** `llama.cpp/ui` at d3178706c (MIT) under `third_party/llama-ui/`: `apps/chat` (`src` 6.7 MB, `static` 240 KB, `scripts` 76 KB, `package.json`,
   `package-lock.json`, Vite/Svelte/TS configs) and the libraries it compiles from source: `lib/ui` (2.2 MB), `lib/harness`, `lib/mcp`, `lib/voice`.
-  `lib/huggingface` and `lib/demo` stay out unless a build needs them (the app has a `huggingface-disabled` stub). About 10 MB of text; no `node_modules`,
+  Include `lib/demo` for the local package dependency. Disable Hugging Face with `VITE_PUBLIC_HUGGING_FACE=false` and verify the build before omitting `lib/huggingface`. About 10 MB of text; no `node_modules`,
   no `dist`. `VENDOR.md` records the upstream commit, the licence text and every local change.
 - **Tests migrate too**: Vitest unit tests (`tests/unit`), Vitest browser component tests (`tests/client`), Storybook stories run as tests
-  (`tests/stories`) and Playwright end-to-end tests (`tests/e2e`). The e2e suite expects a llama-server; it runs against `zero serve --fake`
+  (`tests/stories`) and Playwright end-to-end tests (`tests/e2e`). The pinned Playwright configuration serves `dist` with `http-server` and some tests mock the API. Add integration coverage against `zero serve --fake`
   (no weights, no GPU), so it can run on any machine with Chrome or Playwright's Chromium. Tests that need llama-server-only features (router mode,
   model download, Hugging Face) are adapted or marked skipped with a reason in `VENDOR.md`, not deleted silently.
-- **Build**: an optional CMake target runs `npm ci` and `npm run build` (Node 20 or later; this machine has v26), then a CMake-only script, modelled on
-  llama.cpp's `ui-assets.cmake`, generates `ui.cpp` with the gzipped files (Apple splash PNGs left out). The default `cmake --build` does not need Node; without
+- **Planned frontend build** — An optional CMake target will run `npm ci` and `npm run build` (Node 20 or later; this machine has v26), then pass the output directory to
+  the existing CMake embedder (gzip, zlib, Apple splash PNGs left out). The default `cmake --build` does not need Node; without
   the target `/` answers 404 and the API is unaffected. `npm ci` needs the network, and the lockfile pins ~9,400 entries: documented.
 - **Local changes kept small and listed**: app name and branding, router-mode and Hugging Face parts hidden, image and audio attachments hidden (no Qwen4
   vision in zero). Everything zero-specific goes on the separate `/console` page, so the vendored app stays mergeable with upstream.
 - **Refresh procedure**: copy a newer upstream tree over `third_party/llama-ui/`, review the diff against the list in `VENDOR.md`, rerun the migrated tests.
-- **Open**: repo size (~10 MB; alternative: a pinned download or submodule), and whether CI runs the browser suites or only Vitest unit tests.
+- **Open** — Decide which migrated browser suites run in CI.
 
 ## Classification
 
 Priority: **P0** must have for a usable UI; **P1** should have, high value for zero's use; **P2** later, nice to have; **P3** skip (does not fit zero).
 Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where the idea was seen. "Needs" lists server or engine work.
 
-### Server prerequisites (not UI, but nothing works without them)
+### Server prerequisites
 
-| # | Item | Pri | Effort | Src | Needs |
-| --- | --- | --- | --- | --- | --- |
-| S1 | Qwen4 backend in `zero serve` (chat template with reasoning effort, tool calls, `--ple`, `--prompt-cache`, `--draft`) | **P0** | M-L | all | engine glue, outside the UI |
-| S2 | Static file serving from civetweb with embedded assets (generated `ui.cpp`, gzip, ETag, `Cache-Control: immutable` for hashed files, `index.html` no-cache) | **P0** | S | llama.cpp `ui-assets.cmake` | CMake script, no Python |
-| S3 | `GET /props` (model name, context size, default sampling, `chat_template` caps, modalities none) and `GET /v1/models` extras | **P0** | S | llama.cpp | trivial JSON |
-| S4 | Per-reply `timings` in the final SSE chunk (prompt tokens/s, predicted tokens/s, cached tokens, draft accepted/total) and `prompt_progress` chunks during prefill | **P0** | S-M | llama.cpp, inferzero (`: prefill N/M`) | engine counters; progress needs a callback between prefill chunks (we already poll for disconnects there) |
-| S5 | Security for a page: same-origin only, `Content-Security-Policy`, `X-Frame-Options: DENY`, API key via a login prompt in the UI for non-loopback | **P0** | S | inferzero, granit | extends the existing Host and key checks |
-| S6 | `GET /metrics` (Prometheus text): tokens, tok/s, queue, acceptance, GPU clock and memory | P1 | S-M | granit, vllm | engine counters, a sampling thread that reads sysfs |
-| S7 | `GET /slots`-like JSON: current request, phase (queued, loading, prefilling N/M, decoding), context fill, prompt-cache state | P1 | S | llama.cpp `/slots`, Strata field matrix | single slot today, so simple |
-| S8 | Request queue with visible position instead of an invisible wait | P1 | M | Strata, inferzero | `serve_http` currently blocks other requests |
-| S9 | Resumable streams after a dropped connection (conv id + offset) | P2 | M | llama.cpp | reply buffer per request |
-| S10 | Server-kept chats / files / memory / projects | P3 | L | inferzero | stateless server is a feature; browser storage suffices |
+| # | Item | Pri | Status |
+| --- | --- | --- | --- |
+| S1 | Qwen4 serving | P0 | Implemented with chat templates, tools, PLE, cache and draft flags |
+| S2 | Embedded assets | P0 | Optional CMake build from a trusted distribution directory, gzip, ETags and cache policy |
+| S3 | Model discovery | P0 | `/props`, `/v1/models`, `/tokenize` and an empty server tool list at `/tools` |
+| S4 | Timings and prefill | P0 | Final SSE timings and opt-in `return_progress` events |
+| S5 | Browser security | P0 | Host and origin checks, CSP, framing denied, public login assets, bearer-protected API |
+| S6 | Prometheus metrics | P1 | Implemented, including device information when available |
+| S7 | Slot status | P1 | `/slots` reports per-sequence phase, context usage, cache source and counts |
+| S8 | Queue visibility | P1 | `/queue` reports FIFO positions by request ID. Opt-in streams announce the initial position |
+| S9 | Resumable streams after a dropped connection | P2 | Deferred. `/v1/streams/lookup` reports no resumable sessions. Replay requires a reply buffer |
+| S10 | Server-kept chats, files, memory and projects | P3 | Out of scope. Use browser storage |
 
 ### Chat features
 
@@ -126,16 +126,15 @@ Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where t
 
 ## Proposed phases
 
-1. **Phase 1, chat that works (P0):** S2, S3, S5 (+ S1 in parallel by whoever owns the Qwen4 server), then vendor the Llama Chat source, build it with the optional CMake target, run the migrated Vitest, Storybook and Playwright suites against `zero serve --fake`, and embed the build (Apple splash images removed, gzip on). Check in a real browser: stream, stop, reasoning block, settings from `/props`, a 4k-token follow-up hitting the
+1. **Phase 1, chat that works (P0):** Vendor the Llama Chat source, build it with the optional CMake target, run the migrated Vitest, Storybook and Playwright suites against `zero serve --fake`, and embed the build (Apple splash images removed, gzip on). Check in a real browser: stream, stop, reasoning block, settings from `/props`, a 4k-token follow-up hitting the
    prompt cache. Acceptance: no console errors, first byte of the page < 100 ms, binary growth reported.
-2. **Phase 2, timing and progress (P1):** S4, C7, C8, C6, C18, S7; the stats line and the prefill bar are what make a 300 tok/s prefill tolerable.
-3. **Phase 3, console (P1):** S6, M1, M2, M3, M4, M5 as a separate `/console` page in vanilla JS (granit's structure: topbar, hero, tabs).
+2. **Phase 2, timing and progress (P1):** C7, C8, C6, C18 using S4 and S7; the stats line and the prefill bar are what make a 300 tok/s prefill tolerable.
+3. **Phase 3, console (P1):** M1, M2, M3, M4, M5 using S6 as a separate `/console` page in vanilla JS (granit's structure: topbar, hero, tabs).
 4. **Phase 4, polish (P2):** C9/C10/C12 come with option A; add M6-M8, i18n, queue position (S8).
 5. P3 items stay out unless asked.
 
 ## Open questions for the user
 
-- Repo size of the vendored source (~10 MB), and whether CI runs the browser suites or only Vitest unit tests (decided: vendor the source and migrate all tests).
+- Should CI run the browser suites on every change or only run Vitest unit tests by default?
 - Should the UI be allowed to show prompt/answer text in the request log (privacy), or only metadata? Strata logs metadata only by default.
-- Is the Qwen4 backend in `zero serve` already planned? Without it there is nothing to put a UI on.
 - Any UI feature that would run a timing loop (M5, M6) needs your yes before it ships, per the benchmarking rule.

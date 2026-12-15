@@ -14,6 +14,8 @@ Status configure_chatml(ServeEngine& engine, const std::shared_ptr<Files>& files
   const auto think = tokenizer.special_id("<think>"), close = tokenizer.special_id("</think>");
   if (!start || !end) return failure("tokenizer lacks <|im_start|> or <|im_end|>");
   engine.encode_text = [files](std::string_view text) { return files->tokenizer->encode(text); };
+  engine.chat_template = source->second.text;
+  engine.tokenize = engine.encode_text;
   engine.piece = [files](int32_t token) { return files->tokenizer->decode(std::span(&token, 1)); };
   engine.encode_chat = [format, files](const std::string& json) {
     return format->encode_request(*files->tokenizer, json);

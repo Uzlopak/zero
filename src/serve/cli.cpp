@@ -146,7 +146,12 @@ Status run(const Options& options) {
   const auto model = engine.model_id;
   const auto context = engine.context;
   ServeApi api(std::move(engine), options.api);
-  ZERO_ASSIGN(server, HttpServer::start(api, options.host, options.port));
+#ifdef ZERO_WEB_UI
+  constexpr AssetHandler assets = serve_asset;
+#else
+  constexpr AssetHandler assets = nullptr;
+#endif
+  ZERO_ASSIGN(server, HttpServer::start(api, options.host, options.port, assets));
   std::signal(SIGINT, request_stop);
   std::signal(SIGTERM, request_stop);
   std::cerr << "serving " << model << " (context " << context << ") on http://" << options.host << ':'
