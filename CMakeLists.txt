@@ -41,6 +41,7 @@ foreach(file IN ITEMS simdjson.h simdjson.cpp)
 endforeach()
 add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
+include(cmake/RapidYaml.cmake)
 include(cmake/JinjaTemplate.cmake)
 include(cmake/JsonSchema.cmake)
 # Project compiler options start after the vendored simdjson target.
@@ -63,7 +64,7 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:${zero_duplicated_branches}>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fstack-usage>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wstack-usage=32768>)
-add_library(zero_core src/format/gguf.cpp
+add_library(zero_core src/core/yaml.cpp src/format/gguf.cpp
   src/format/qwen4_decode.cpp src/format/screen_codec.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity
@@ -80,8 +81,12 @@ target_sources(zero_core PRIVATE
   src/bench/bench.cpp src/bench/options.cpp src/bench/report.cpp src/bench/model_info.cpp src/bench/tokens.cpp src/cli/model_chat_loop.cpp
   src/model/config.cpp src/model/tensors.cpp src/model/engram.cpp src/model/engram_reader.cpp src/model/ple_hash.cpp)
 target_link_libraries(zero_core PRIVATE simdjson Threads::Threads zero_jinja ${CMAKE_DL_LIBS})
+target_link_libraries(zero_core PUBLIC rapidyaml)
 target_compile_definitions(zero_core PRIVATE ZERO_BENCH_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
 enable_testing()
+add_executable(yaml_test src/core/yaml_test.cpp)
+target_link_libraries(yaml_test PRIVATE zero_core Threads::Threads)
+add_test(NAME yaml COMMAND yaml_test)
 
 # CPU ops shared by the reference and the kernel tests.
 add_library(reference_ops STATIC src/reference/base/ops.cpp src/reference/base/grammar.cpp)
@@ -187,7 +192,7 @@ set(ZERO_ZE_DEVICE arl-h CACHE STRING "ocloc device name of the Level Zero targe
 set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/module.cpp src/ze/batch.cpp src/ze/batch_record.cpp src/ze/copier.cpp src/ze/metric_stream.cpp
   APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 set(zero_ze_batch_sources src/ze/batch.cpp src/ze/batch_record.cpp src/ze/batch_run.cpp src/ze/batch_times.cpp src/ze/gate.cpp)
-add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/metrics.cpp ${zero_ze_batch_sources} src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
+add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/zebin_section.cpp src/ze/metrics.cpp ${zero_ze_batch_sources} src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER} zero_core)  # zero_core: the startup trace
 add_dependencies(zero_ze no_exceptions_policy)
 add_executable(qwen4_grammar_test src/runner/grammar_test.cpp src/runner/grammar.cpp)

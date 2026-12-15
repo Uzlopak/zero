@@ -28,6 +28,15 @@ cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ```
 
+YAML parsing uses [rapidyaml 0.16.0](https://github.com/biojppm/rapidyaml/releases/tag/v0.16.0),
+downloaded and verified by SHA-256 during configuration. For offline builds, set
+`ZERO_RAPIDYAML_DIR` to a directory containing that release's `singlehdr.hpp` asset
+renamed to `ryml.hpp`. New YAML readers should use `core/yaml.hpp`: it owns the parsed
+input and returns parse errors through `Result` without exceptions or global callbacks.
+The current reader extracts kernel register counts only from the ELF `.ze_info`
+section and the exact `kernels[].execution_env.grf_count` field; missing or invalid
+metadata produces the existing unknown value, 0.
+
 Keep routine tests free of benchmark timing loops. Serialize GPU benchmarks with
 `scripts/benchmark_gpu_guard.sh`, freeze binaries and the launcher before a comparison, and run
 profiling separately from timing.

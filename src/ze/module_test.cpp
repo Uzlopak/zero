@@ -37,6 +37,7 @@ int main(int argc, char** argv) {
   auto add=test_value(module.kernel("add"));
   test_require(add.handle() && add.info().name=="add" && add.info().argument_count==3,"kernel metadata is wrong");
   test_require(add.info().spill_bytes==0 && add.info().required_subgroup_size==8,"add spills or is not SIMD8");
+  test_require(add.info().registers==128,"add .ze_info register count");
 
   // Moves hand the handle and the metadata over.
   ZeKernel kernel;
