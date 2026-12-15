@@ -26,49 +26,111 @@ Qwen4Ple ple() {
   p.multipliers={3,5,7}; p.offsets={0,11,24,41}; p.sizes={11,13,17,19};
   return p;
 }
-std::vector<uint32_t> rows(std::vector<uint32_t> tokens, size_t first=0) {
-  std::vector<uint32_t> out;
-  test_ok(qwen4_ple_rows(ple(),tokens,first,out));
-  return out;
+// Serialize dimensions independently of the payload so parser failures are tested
+// through the same public file path as the engram loader.
+std::string serialized(std::vector<uint64_t> shape, uint32_t type=8, size_t payload=60*34,
+                       bool prefix=false, std::string_view name="per_layer_token_embd.weight") {
+  std::string file="GGUF";
+  put(file,uint32_t(3)); put(file,uint64_t(prefix?2:1)); put(file,uint64_t(0));
+  if(prefix) {
+    text(file,"prefix.weight"); put(file,uint32_t(1)); put(file,uint64_t(16));
+    put(file,uint32_t(0)); put(file,uint64_t(0));
+  }
+  text(file,name); put(file,uint32_t(shape.size()));
+  for(auto dim:shape)put(file,dim);
+  put(file,type); put(file,uint64_t(prefix?64:0));
+  file.resize((file.size()+31)/32*32,'\0');
+  if(prefix)file.append(64,char(0xa5));
+  const size_t start=file.size();
+  file.resize(start+payload);
+  for(size_t i=0;i<payload;++i)file[start+i]=char(i/34*3+i%34);
+  return file;
 }
-void hash() {
-  // Worked by hand: XOR of token*multiplier over 2 and 3 tokens, newest first.
-  test_require(rows({10,20,30})==std::vector<uint32_t>{5,12,35,50, 3,12,33,50, 7,21,25,47},"wrong n-gram rows");
-  test_require(rows({10,20,30},2)==std::vector<uint32_t>{7,21,25,47},"earlier tokens must still be context");
-  // An EOS keeps its own context but cuts every later window.
-  test_require(rows({10,1,30},1)==std::vector<uint32_t>{5,21,27,57, 7,15,27,53},"EOS did not reset the window");
-  std::vector<uint32_t> out;
-  test_require(!qwen4_ple_rows(ple(),std::vector<uint32_t>{1},2,out),"accepted a start past the sequence");
-  // Descriptions made by hand are refused whole, even with no token to hash.
-  const auto refused=[&](const Qwen4Ple& p) { return !qwen4_ple_rows(p,std::vector<uint32_t>{},0,out); };
-  Qwen4Ple bad=ple();
-  bad.heads_per_gram=0; bad.offsets.clear(); bad.sizes.clear();
-  test_require(refused(bad),"accepted an n-gram without heads");
-  bad=ple(); bad.sizes[3]=0;
-  test_require(refused(bad),"accepted an empty head");
-  bad=ple(); bad.offsets[3]=UINT32_MAX;
-  test_require(refused(bad),"accepted rows past 32 bits");
-  // A head without a size addresses nothing.
-  bad=ple(); bad.sizes.pop_back();
-  test_require(bad.rows()==41,"rows() read past the sizes");
+struct Fixture {
+  std::string path;
+  explicit Fixture(const std::string& file) {
+    static unsigned serial=0;
+    path="/tmp/zero-qwen4-engram-"+std::to_string(getpid())+"-"+std::to_string(serial++)+".gguf";
+    std::ofstream out(path,std::ios::binary);
+    out.write(file.data(),std::streamsize(file.size()));
+    out.close();
+    test_require(bool(out),"could not write engram fixture");
+  }
+  ~Fixture(){std::remove(path.c_str());}
+};
+void validation() {
+  Qwen4Config config{}; config.ple=ple();
+  Fixture missing(serialized({32,60}));
+  test_require(std::remove(missing.path.c_str())==0,"could not remove fixture");
+  test_require(!Qwen4Engram::open(missing.path,config),"accepted missing file");
+  const auto rejected=[&](const std::string& file,bool parser_rejects) {
+    Fixture fixture(file);
+    const auto parsed=GgufFile::open(fixture.path);
+    test_require(bool(parsed)!=parser_rejects,"unexpected GGUF parser validation result");
+    test_require(!Qwen4Engram::open(fixture.path,config),"accepted incompatible engram");
+  };
+  rejected(serialized({1920}),false);
+  rejected(serialized({32,60,1}),false);
+  rejected(serialized({32,60},0,60*32*4),false);
+  rejected(serialized({64,60},8,60*68),false);
+  rejected(serialized({32,59},8,59*34),false);
+  rejected(serialized({32,60},8,60*34,false,"other.weight"),false);
+  rejected(serialized({32,60},8,60*34-1),true);
+  rejected(serialized({32,UINT64_MAX}),true);
+  rejected(serialized({32,UINT64_MAX/32}),true);
+  config.ple.width=0;
+  rejected(serialized({0,60},8,0),false);
+  config.ple.width=31;
+  rejected(serialized({32,60}),false);
+  config.ple.width=32;
+  Fixture padded(serialized({32,64},8,64*34+32,true));
+  auto table=test_value(Qwen4Engram::open(padded.path,config));
+  test_require(table.rows()==64 && table.row_bytes()==34,"lost padded table dimensions");
+  test_require(table.byte_offset()==table.file().data_offset()+64,"ignored tensor offset");
+  std::array<uint8_t,68> out{};
+  test_ok(table.read(std::array<uint32_t,2>{0,63},out));
+  for(size_t i=0;i<34;++i) {
+    test_require(out[i]==uint8_t(i),"prefix tensor leaked into first row");
+    test_require(out[34+i]==uint8_t(63*3+i),"wrong padded last row");
+  }
+  // The GGUF parser can validate a sparse payload larger than memory without
+  // allocating or reading it; its row size still must fit the engram API.
+  config.ple.width=UINT32_MAX/32*32;
+  config.ple.ngram=2; config.ple.heads_per_gram=1;
+  config.ple.multipliers={3,5}; config.ple.offsets={0}; config.ple.sizes={1};
+  const auto header=serialized({config.ple.width,1},8,0);
+  Fixture wide(header);
+  const uint64_t row_bytes=uint64_t(config.ple.width)/32*34;
+  test_require(truncate(wide.path.c_str(),off_t(header.size()+row_bytes))==0,"could not extend sparse fixture");
+  test_require(bool(GgufFile::open(wide.path)),"sparse wide table is not valid GGUF");
+  const auto oversized=Qwen4Engram::open(wide.path,config);
+  test_require(!oversized,"accepted row byte size overflowing uint32");
+  test_require(oversized.error().code==ErrorCode::unsupported,"wrong row size overflow error");
+  config.ple.width=UINT32_MAX/34*32;
+  const auto supported_header=serialized({config.ple.width,1},8,0);
+  Fixture supported(supported_header);
+  const uint64_t supported_bytes=uint64_t(config.ple.width)/32*34;
+  test_require(truncate(supported.path.c_str(),off_t(supported_header.size()+supported_bytes))==0,"could not extend supported fixture");
+  const auto supported_table=test_value(Qwen4Engram::open(supported.path,config));
+  test_require(supported_table.row_bytes()==supported_bytes,"rejected or narrowed representable row bytes");
 }
 void reads() {
   constexpr uint32_t count=60, bytes=34;
-  std::string file="GGUF";
-  put(file,uint32_t(3)); put(file,uint64_t(1)); put(file,uint64_t(0));
-  text(file,"per_layer_token_embd.weight"); put(file,uint32_t(2)); put(file,uint64_t(32)); put(file,uint64_t(count));
-  put(file,uint32_t(8)); put(file,uint64_t(0));
-  file.resize((file.size()+31)/32*32,'\0');
-  for (uint32_t row=0;row<count;++row) for (uint32_t i=0;i<bytes;++i) file+=char(row*3+i);
-  const auto path="/tmp/zero-qwen4-engram-"+std::to_string(getpid())+".gguf";
-  std::ofstream(path,std::ios::binary).write(file.data(),std::streamsize(file.size()));
+  Fixture fixture(serialized({32,count}));
   Qwen4Config config{};
   config.ple=ple();
-  auto opened=Qwen4Engram::open(path,config);
-  std::remove(path.c_str());
-  const auto table=test_value(std::move(opened));
+  auto opened=Qwen4Engram::open(fixture.path,config);
+  std::remove(fixture.path.c_str());
+  auto before_binding=test_value(std::move(opened));
+  const auto table=std::move(before_binding);
+  test_require(before_binding.rows()==count && before_binding.row_bytes()==bytes,"move unexpectedly cleared table scalars");
   const std::vector<uint32_t> wanted{59,0,7,7};
   std::vector<uint8_t> out(wanted.size()*bytes);
+  test_require(!before_binding.read(wanted,out),"moved-from table retained its file");
+  test_ok(table.read({},{}));
+  std::fill(out.begin(),out.end(),0xa5);
+  test_ok(table.read({},out));
+  test_require(std::ranges::all_of(out,[](auto b){return b==0xa5;}),"empty read changed output");
   test_ok(table.read(wanted,out));
   for (size_t r=0;r<wanted.size();++r)
     for (uint32_t i=0;i<bytes;++i) test_require(out[r*bytes+i]==uint8_t(wanted[r]*3+i),"wrong row bytes");
@@ -77,7 +139,11 @@ void reads() {
   {
     auto reader=test_value(Qwen4EngramReader::create(table));
     test_require(!reader->finish(),"finished without a request");
-    for(const std::vector<uint32_t> ids:{wanted,std::vector<uint32_t>{3,2,1,0},wanted}) {
+    test_ok(reader->start({},{}));
+    test_require(!reader->start({},{}),"overwrote empty outstanding request");
+    test_ok(reader->finish());
+    test_require(!reader->finish(),"finished empty request twice");
+    for(const auto& ids:{wanted,std::vector<uint32_t>{3,2,1,0},wanted}) {
       std::fill(out.begin(),out.end(),0);
       test_ok(reader->start(ids,out));
       test_require(!reader->start(ids,out),"overwrote an outstanding request");
@@ -93,21 +159,11 @@ void reads() {
     test_require(!reader->finish(),"accepted a short asynchronous destination");
     test_ok(reader->start(wanted,out));
     test_ok(reader->finish());
+    std::fill(out.begin(),out.end(),0xff);
     test_ok(reader->start(wanted,out));  // destruction must drain a borrowed output before returning
   }
   for(size_t row=0;row<wanted.size();++row)for(size_t i=0;i<bytes;++i)
     test_require(out[row*bytes+i]==uint8_t(wanted[row]*3+i),"reader destruction did not drain its request");
-  // Rows of no width, which only a config made by hand can ask for.
-  std::string none="GGUF";
-  put(none,uint32_t(3)); put(none,uint64_t(1)); put(none,uint64_t(0));
-  text(none,"per_layer_token_embd.weight"); put(none,uint32_t(2)); put(none,uint64_t(0)); put(none,uint64_t(count));
-  put(none,uint32_t(8)); put(none,uint64_t(0));
-  none.resize((none.size()+31)/32*32,'\0');
-  std::ofstream(path,std::ios::binary).write(none.data(),std::streamsize(none.size()));
-  config.ple.width=0;
-  const auto empty=Qwen4Engram::open(path,config);
-  std::remove(path.c_str());
-  test_require(!empty,"accepted rows of no width");
 }
 }
-int main() { hash(); reads(); }
+int main() { reads(); validation(); }

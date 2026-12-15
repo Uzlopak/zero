@@ -53,8 +53,10 @@ void Metrics::finished(std::string_view reason, const Generation& g, double wait
   }
   prompt_seconds_ += g.prompt_ms / 1000;
   decode_seconds_ += g.predicted_ms / 1000;
-  if (g.prompt_ms > 0 && read) prefill_rate_ = read * 1000.0 / g.prompt_ms;
-  if (g.predicted_ms > 0 && g.completion_tokens) decode_rate_ = g.completion_tokens * 1000.0 / g.predicted_ms;
+  prefill_rate_ = g.prompt_ms > 0 ? read * 1000.0 / g.prompt_ms : 0;
+  // The first output is selected from the last prompt logits, before decode timing starts.
+  const uint32_t steps = g.completion_tokens ? g.completion_tokens - 1 : 0;
+  decode_rate_ = g.predicted_ms > 0 ? steps * 1000.0 / g.predicted_ms : 0;
   if (reason == "error") return;
   checkpoints_ = g.checkpoints;
   checkpoint_bytes_ = g.checkpoint_bytes;
@@ -144,7 +146,7 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
   histogram(out, "zero_time_per_output_token_seconds", "Time per generated token.", Histogram::bounds,
             per_token_.below, per_token_.count, per_token_.sum);
   gauge("zero_prefill_tokens_per_second", "Prompt reading speed of the last request.", prefill_rate_);
-  gauge("zero_decode_tokens_per_second", "Generation speed of the last request.", decode_rate_);
+  gauge("zero_decode_tokens_per_second", "Decode speed of the last request, excluding its first output token.", decode_rate_);
   // A value the machine does not give is left out, never reported as zero.
   if (device.clock_mhz) gauge("zero_gpu_clock_mhz", "The GPU's current clock (xe act_freq).", *device.clock_mhz);
   if (device.max_clock_mhz) gauge("zero_gpu_max_clock_mhz", "The GPU's clock limit.", *device.max_clock_mhz);

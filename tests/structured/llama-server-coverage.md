@@ -68,14 +68,16 @@ use and plain/MTP transcript comparisons for its documented scenarios.
 
 Remaining real-model priorities:
 
-1. Compare repeated requests at the same seed and nonzero temperature through the
-   server, with warm cache and after unrelated dialogue, against independent cold
-   sessions. Also check different seeds produce meaningfully different samples.
+1. Extend the live same-seed/cache matrix to more prompts and model configurations.
+   The documented 2026-12-15 Qwen4 run now covers cold, warm, unrelated-dialogue
+   return and streaming at temperatures 0.7 and 0, with actual checkpoint reuse.
+   Different-seed diversity remains diagnostic rather than a universal requirement.
 2. Compare actual GPU selections across supported prefill batch sizes for greedy
    and nonzero-temperature requests; exact fixture usage counts do not prove this.
-3. Extend server plain/MTP comparisons to the cache/continuation sequences above.
-   The existing structured live matrix and native corpus already provide scoped
-   MTP evidence; they do not cover every server scenario listed here.
+3. Extend server plain/MTP comparisons beyond the six requests at two temperatures
+   in the now-passing consistency matrix, including generated multi-turn histories.
+   The structured live matrix and native corpus provide additional scoped MTP
+   evidence; they do not cover every server scenario listed here.
 4. Extend server end-to-end file/checkpoint restoration checks to draft mode and
    successive restored branches. Real state/draft restoration is already tested
    by `src/runner/check.cpp::state`/`Continued` (including `--state` with draft/MTP)
@@ -89,3 +91,40 @@ policies, four renderer rejection/recovery pairs) and `serve_chat_cache_compat`
 (54 exact-count cache/continuation/checkpoint cases). Use the normal CPU
 build/test harness, with no benchmark loops, GPU model server or throughput
 claims in these tests.
+
+Additional metric and consistency adaptations use the same pinned revision,
+including
+[`test_metrics.py`](https://github.com/ggml-org/llama.cpp/blob/9a576d6078994d9aa1af51e33daaa3bba677a5b2/tools/server/tests/unit/test_metrics.py)
+and
+[`test_speculative.py`](https://github.com/ggml-org/llama.cpp/blob/9a576d6078994d9aa1af51e33daaa3bba677a5b2/tools/server/tests/unit/test_speculative.py).
+Their MIT provenance remains [LICENSE.llama.cpp](LICENSE.llama.cpp).
+
+| Upstream named scenario | Additional Zero coverage and limits |
+| --- | --- |
+| `test_metrics_prometheus_format` | Existing `serve_test.cpp::metric_families`, metadata contracts and the Prometheus renderer cover Zero's HELP/TYPE families. New `metrics_compat_test.cpp` reads actual API metrics with checked finite/nonnegative numeric parsing; Zero's names differ and no upstream HTTP start-time header is claimed. |
+| `test_metrics_prompt_processed_and_cached` | New `api_accounting` checks four identical 17-token requests: processed total 20, cached total 48, queried total 68, for raw/chat × stream off/on. Live archive replay additionally reconciles usage sums with before/after Prometheus counters. |
+| `test_metrics_predicted_total_matches_requests` | New `api_accounting` checks cumulative totals for 1, 4, 16, 1 outputs, rejection without counter growth and successful recovery. Counters and `predicted_n` retain all emitted tokens. |
+| `test_metrics_generation_rate_excludes_first_token` | Red-tested API and Prometheus corrections: first output comes from last-prompt logits; a one-output reply reports zero decode rate. Fixed fixture with ten outputs/500 ms expects nine decode steps, or 18/s. Latest rate resets after zero/one-output and zero-duration replies. Existing time-per-output histogram semantics are preserved. No new per-token-ms extension. |
+| `test_metrics_timings_are_finite` | New API cases check finite nonnegative prompt/decode timing and rate fields for zero/one/many outputs; fixed durations give deterministic numeric oracles without sleeps or timing workloads. This is accounting proof, not GPU speed evidence. |
+| `test_metrics_disabled` | Unsupported global toggle; metrics remain available behind normal authentication. |
+| `test_metrics_timings_on_prompt_progress` | Progress endpoint/stream extensions remain unsupported. Aggregate reply timings are tested; no progress feature was added. |
+| `test_metrics_slots_idle_after_completion` | API running/waiting gauges drain after replies and rejected requests, followed by recovery; existing concurrency contract covers queued clients. Zero has no `/slots` endpoint or idle-slot fields. |
+| `test_metrics_embedding_prompt_is_counted` | Embeddings remain unsupported; no embedding accounting claim. |
+| `test_consistent_result_same_seed` | New opt-in `check_server_consistency.sh`/replay compare exact normalized content/reasoning/finish/calls at seed 42, temperature 0.7 and 0: cold, warm, after unrelated traffic, streaming. Four fresh server launches keep each baseline cold; real long prompts and cache reuse are required. The documented 2026-12-15 Qwen4 run passes all 12 same-seed comparisons after fixing discarded prompt draws shifting the output sampler. Capacity was 262144, actual long prompt 2420 tokens. |
+| `test_different_result_different_seed` | Seed 43 versus 42 is a diversity diagnostic, never a universal inequality requirement. The CPU fixture accepts both different-output and same-output different-seed archives. |
+| `test_with_and_without_draft`, `test_mtp_draft_matches_target` | The opt-in matrix compares corresponding plain/MTP outputs for all six requests at both temperatures and requires draft proposals in each MTP group. The documented 2026-12-15 Qwen4 run passes all 12 plain/MTP comparisons. It compares normalized answers rather than a returned GPU token array; existing native model checker and structured corpus provide separate token/state evidence. No external draft-model download or synthetic acceptance override. |
+| `test_consistent_result_different_batch_size`, `test_draft_n_ubatch_smaller_than_target` | No server `--ubatch-size` flag exists. Prefill batch-size parity is a separate gap, not simulated by the fixture or added as a new feature. |
+| `test_different_draft_min_draft_max`, `test_synth_is_deterministic`, `test_synth_ignores_target_tokens`, `test_draft_token_probs` | Draft-width/synthetic-rate sweeps and probability endpoints are outside this matrix. Existing session draft-budget tests and GPU/model checker evidence retain their own scope; no blanket speculative equivalence claim. |
+| `test_slot_ctx_not_exceeded`, `test_with_ctx_shift`, `test_multi_requests_parallel` | Existing capacity and queued-client contracts cover supported behavior. Context shifting and parallel GPU model slots remain unsupported. |
+
+New CPU gates: `serve_metrics_compat` has four controlled-duration metric cases
+and 26 completion/error/recovery cases; `server_consistency_fixture` replays two
+valid 24-response matrices (24 comparisons each) and rejects altered same-seed
+content/reasoning, MTP differences, malformed/empty/incomplete responses, stale
+hashes/requests, usage/cache errors, failed transport, unused draft mode and
+Prometheus counter mismatches. Replayed fixtures contain canned data and cannot
+establish actual sampling, GPU MTP, model-state parity or performance. The opt-in
+invocation and retained artifacts are documented in [README.md](README.md).
+File/slot restoration and prefill batch-size parity remain separate from this
+server matrix; existing runner draft save/restore tests still apply as described
+above.

@@ -1,5 +1,5 @@
 // The engram's n-gram hash, as llama.cpp's qwen4exp computes it.
-#include "model/engram.hpp"
+#include "model/ple_hash.hpp"
 
 namespace zero {
 Status qwen4_ple_rows(const Qwen4Ple& p, std::span<const uint32_t> tokens, size_t first,

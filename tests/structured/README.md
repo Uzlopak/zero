@@ -84,3 +84,77 @@ under `build/structured/history-regression-20261215/`; the matching OpenCode run
 passes all three independent task checks under
 `build/agentic/opencode-history-20261215/`. These are archived model runs, not
 additional model runs performed by the fast CPU compatibility tests.
+
+The separate opt-in server consistency matrix checks repeated sampling and cache
+state through real chat requests. It adapts the pinned upstream same-seed and
+plain/draft scenarios; its [coverage inventory](llama-server-coverage.md) records
+what is covered and what still needs model evidence. Build `zero` and
+`structured_check` first, then run:
+
+```sh
+MODEL=/home/aras/models/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+PLE=/home/aras/models/Qwen4-35B-A3B-GGUF/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file
+bash scripts/check_server_consistency.sh --zero build/zero \
+  --model "$MODEL" --ple "$PLE" \
+  --out build/structured/server-consistency-RUN --context 262144 --port 18887
+```
+
+This launches four servers serially: plain at temperature 0.7 and 0, then MTP at
+0.7 and 0. Each starts cold and receives six requests: the long fixed prompt,
+immediate warm replay, a short unrelated dialogue, a return to the long prompt,
+streamed replay, and seed 43. The primary comparisons use seed 42. A bounded JSON
+reply keeps completion length manageable without prescribing its wording. Real
+usage must show at least 256 prompt tokens for the long cases, cache reuse on
+warm/return/stream cases, and actual draft use in each MTP group. The resulting
+24 responses produce 12 same-seed comparisons and 12 plain/MTP comparisons of
+exact normalized content, reasoning, finish and calls, excluding IDs and timing.
+Different-seed diversity is recorded as a diagnostic; matching outputs for seeds
+42 and 43 are accepted.
+
+The matrix is unprofiled, defaults to NVFP4 KV and 262144 context, and has no
+throughput acceptance threshold. It rejects an existing output directory or an
+occupied TCP port, stops only its own server, and retains logs and an incomplete
+result if model loading fails. It never frees memory by stopping other apps.
+There is no server prefill batch-size flag or file/slot restore sweep in this
+matrix. These checks are independent of the structured task-quality scenarios
+above and do not establish that every request or model behaves identically.
+
+Artifacts include the executable and response checker, shader hashes when
+available, manifest/settings, exact requests and raw JSON/SSE, HTTP headers,
+transport status, normalized answers, per-case accounting, server logs, metrics,
+comparison results and input checksums. Re-evaluate the archive without a model:
+
+```sh
+bash scripts/recheck_server_consistency.sh build/structured/server-consistency-RUN \
+  build/structured/server-consistency-RUN/binaries/structured_check
+```
+
+Replay verifies input hashes and usage/cache/Prometheus totals, reconstructs all
+answers through the existing `structured_check fold`, and clears old normalized
+success before validating. A mismatch remains a failure with both normalized
+answers available for inspection. `server_consistency_fixture` tests two valid
+canned matrices and corruption cases entirely on the CPU; it is not GPU/model
+sampling evidence.
+
+The 2026-12-15 Qwen4-35B-A3B UD-IQ4_XS run with Q8_0 PLE and NVFP4 KV
+passes all 24 responses, all 24 exact comparisons and all four metric groups in
+`build/structured/server-consistency-review-fixed-20261215/`. Context capacity
+was 262144; the long request actually contained 2420 prompt tokens, with 2419
+reused on warm and returned requests. This was not a filled-262k test or a
+throughput benchmark. The preceding archive,
+`build/structured/server-consistency-review-20261215/`, retains six same-seed
+cold/cache mismatches at temperature 0.7. Prompt-only prefill consumed discarded
+sampling draws; the server adapter now resets the request's sampler once before
+its first output, then lets output draws advance normally. Native CLI/benchmark
+sampling and GPU selection kernels are unchanged.
+
+`serve_metrics_compat` adapts API metrics scenarios with fixed-duration numeric
+oracles and byte-token CPU replies. Usage, `predicted_n` and generated-token
+counters include every emitted token. Decode rates exclude the first output,
+which is selected from the last prompt logits before decode timing starts:
+`max(predicted_n - 1, 0) * 1000 / predicted_ms` (zero if duration is zero).
+Latest prompt/decode rate gauges reset to zero for a zero-duration/zero-step
+reply. The separately documented time-per-output-token histogram retains its
+existing convention: post-first-token duration divided by all emitted tokens.
+Timing assertions describe accounting and finiteness; they are not performance
+acceptance or GPU decode measurements.

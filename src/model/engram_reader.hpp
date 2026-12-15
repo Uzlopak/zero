@@ -6,7 +6,10 @@
 
 namespace zero {
 class Qwen4Engram;
-// One persistent I/O worker. Requests borrow their spans until finish() or destruction returns.
+// One persistent I/O worker, borrowing a table that must outlive it and stay at
+// the same address without move/replacement. Requests borrow their spans until
+// finish() or destruction returns; keep their storage alive, rows unchanged,
+// and output exclusively available to the worker until then.
 class Qwen4EngramReader {
  public:
   [[nodiscard]] static Result<std::unique_ptr<Qwen4EngramReader>> create(const Qwen4Engram&);

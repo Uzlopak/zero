@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
+#include <limits>
 
 namespace zero {
 namespace {
@@ -12,32 +12,41 @@ namespace {
   if (found==file.metadata().end()) return failure("Qwen4 GGUF: missing metadata "+name);
   return &found->second;
 }
-[[nodiscard]] Result<uint32_t> integer(const GgufFile& file, std::string_view key, uint32_t minimum=1) {
-  ZERO_ASSIGN(m,entry(file,key));
-  const bool is_signed=m->type==1 || m->type==3 || m->type==5;
-  const bool is_unsigned=m->type==0 || m->type==2 || m->type==4;
-  const uint64_t value=is_signed?uint64_t(m->signed_integer):m->integer;
-  if ((!is_signed && !is_unsigned) || (is_signed && m->signed_integer<0) || value<minimum || value>UINT32_MAX)
+[[nodiscard]] Result<uint32_t> integer(const GgufMetadata& m, std::string_view key, uint32_t minimum) {
+  const bool is_signed=m.type==1 || m.type==3 || m.type==5 || m.type==11;
+  const bool is_unsigned=m.type==0 || m.type==2 || m.type==4 || m.type==10;
+  const uint64_t value=is_signed?uint64_t(m.signed_integer):m.integer;
+  if ((!is_signed && !is_unsigned) || (is_signed && m.signed_integer<0) || value<minimum || value>UINT32_MAX)
     return failure("Qwen4 GGUF: invalid integer "+std::string(key));
   return uint32_t(value);
 }
+[[nodiscard]] Result<uint32_t> integer(const GgufFile& file, std::string_view key, uint32_t minimum=1) {
+  ZERO_ASSIGN(m,entry(file,key));
+  return integer(*m,key,minimum);
+}
 [[nodiscard]] Result<float> real(const GgufFile& file, std::string_view key) {
   ZERO_ASSIGN(m,entry(file,key));
-  if ((m->type!=6 && m->type!=12) || !std::isfinite(float(m->real)) || !(float(m->real)>0))
+  if ((m->type!=6 && m->type!=12) || !std::isfinite(m->real) || !(m->real>0) ||
+      m->real>std::numeric_limits<float>::max())
     return failure("Qwen4 GGUF: expected a positive real "+std::string(key));
-  return float(m->real);
+  const auto value=float(m->real);
+  if (!(value>0)) return failure("Qwen4 GGUF: expected a positive real "+std::string(key));
+  return value;
 }
-// Booleans or non-negative 32/64-bit integers.
+// GGUF arrays store little-endian integers or canonical 0/1 booleans.
 [[nodiscard]] Result<std::vector<uint64_t>> list(const GgufFile& file, std::string_view key) {
   ZERO_ASSIGN(m,entry(file,key));
   const uint32_t t=m->array_type;
-  const size_t width=t==7?1:t==4||t==5?4:t==10||t==11?8:0;
+  const size_t width=t<=1||t==7?1:t<=3?2:t<=5?4:t==10||t==11?8:0;
   if (m->type!=9 || !width || m->array_bytes.size()/width<m->array_size)
     return failure("Qwen4 GGUF: invalid array "+std::string(key));
   std::vector<uint64_t> values(m->array_size,0);
   for (size_t i=0;i<values.size();++i) {
-    std::memcpy(&values[i],m->array_bytes.data()+i*width,width);  // little-endian
-    if ((t==5 || t==11) && (values[i]>>(width*8-1))) return failure("Qwen4 GGUF: negative value in "+std::string(key));
+    for (size_t byte=0;byte<width;++byte)
+      values[i]|=uint64_t(m->array_bytes[i*width+byte])<<(byte*8);
+    if ((t==1 || t==3 || t==5 || t==11) && (values[i]>>(width*8-1)))
+      return failure("Qwen4 GGUF: negative value in "+std::string(key));
+    if (t==7 && values[i]>1) return failure("Qwen4 GGUF: invalid boolean in "+std::string(key));
   }
   return values;
 }
@@ -77,9 +86,10 @@ Result<Qwen4Config> Qwen4Config::create(const GgufFile& file) {
   if (architecture==file.metadata().end() || architecture->second.text!="qwen4exp")
     return failure("Qwen4 GGUF: expected architecture qwen4exp",ErrorCode::unsupported);
   const auto shard=file.metadata().find("split.no");
-  // Unsigned types are read into `integer`, signed ones into `signed_integer`.
-  if (shard!=file.metadata().end() && (shard->second.integer!=0 || shard->second.signed_integer!=0))
-    return failure("Qwen4 GGUF: pass the first shard");
+  if (shard!=file.metadata().end()) {
+    ZERO_ASSIGN(index,integer(shard->second,"split.no",0));
+    if (index!=0) return failure("Qwen4 GGUF: pass the first shard");
+  }
   Qwen4Config c{};
   struct Field { uint32_t Qwen4Config::*member; const char* key; };
   for (const Field field:{Field{&Qwen4Config::hidden,"embedding_length"},{&Qwen4Config::layers,"block_count"},
@@ -101,7 +111,8 @@ Result<Qwen4Config> Qwen4Config::create(const GgufFile& file) {
   ZERO_ASSIGN(base,real(file,"rope.freq_base")); c.rope_base=base;
   ZERO_ASSIGN(value_dim,integer(file,"attention.value_length"));
   const auto tokens=file.metadata().find("tokenizer.ggml.tokens");
-  if (tokens==file.metadata().end() || !tokens->second.array_size || tokens->second.array_size>UINT32_MAX)
+  if (tokens==file.metadata().end() || tokens->second.type!=9 || tokens->second.array_type!=8 ||
+      !tokens->second.array_size || tokens->second.array_size>UINT32_MAX)
     return failure("Qwen4 GGUF: missing vocabulary");
   c.vocab=uint32_t(tokens->second.array_size);
   const uint32_t total=c.layers;

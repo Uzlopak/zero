@@ -326,7 +326,8 @@ void metric_families() {
   test_require(has(text, "zero_time_to_first_token_seconds_bucket{le=\"1\"} 1") &&
       has(text, "zero_time_to_first_token_seconds_bucket{le=\"10\"} 2") &&
       has(text, "zero_time_to_first_token_seconds_count 2") && has(text, "zero_time_to_first_token_seconds_sum 7.5"), "histogram");
-  test_require(has(text, "zero_decode_tokens_per_second 20") && has(text, "zero_max_context_tokens{model=\"m\"} 4096"), "gauges");
+  // Two outputs contain one decode step: the first was selected during prefill.
+  test_require(has(text, "zero_decode_tokens_per_second 10") && has(text, "zero_max_context_tokens{model=\"m\"} 4096"), "gauges");
 }
 
 // The device numbers come from files; a missing one is absent from the stats and from the metrics.

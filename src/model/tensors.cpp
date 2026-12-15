@@ -8,8 +8,9 @@
 
 namespace zero {
 Status qwen4_check_tensors(const GgufFile& file, const Qwen4Config& c) {
-  if (c.recurrent.size()<c.layers || c.ple.layer>=c.layers)
+  if (!c.layers || c.recurrent.size()<c.layers || c.ple.layer>=c.layers)
     return failure("Qwen4: the layer patterns do not cover the trunk",ErrorCode::validation);
+  // GgufFile::open rejects duplicate tensor names before constructing the file.
   std::unordered_map<std::string_view,const GgufTensor*> tensors;
   for (const auto& tensor:file.tensors()) tensors.emplace(tensor.name,&tensor);
   const auto need=[&](const std::string& name, std::initializer_list<uint64_t> shape)->Status {
@@ -56,6 +57,7 @@ Status qwen4_check_tensors(const GgufFile& file, const Qwen4Config& c) {
       ZERO_CHECK(need(at+"indexer.k_norm.weight",{index}));
     }
     if (il==c.ple.layer) {
+      // The per_layer_token_embd.weight table is checked by Qwen4Engram::open in the separate --ple file.
       ZERO_CHECK(need(at+"ple_key.weight",{n,wide}));
       ZERO_CHECK(need(at+"ple_value.weight",{n,n}));
       ZERO_CHECK(need(at+"ple_conv1d.weight",{c.ple.conv_taps,wide}));

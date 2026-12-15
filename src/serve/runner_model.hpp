@@ -3,6 +3,7 @@
 #include "serve/generate.hpp"
 
 #include <memory>
+#include <optional>
 
 namespace zero { class Tokenizer; }
 namespace zero::serve {
@@ -18,7 +19,10 @@ class RunnerModel : public ServeModel {
   }
   Status configure(const SamplingParams& params) override {
     const bool greedy = params.temperature < greedy_temperature;
-    return runner_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed);
+    ZERO_CHECK(runner_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed));
+    pending_sampling_ = params;
+    pending_sampling_->temperature = greedy ? 0.0 : params.temperature;
+    return {};
   }
   Status feed(std::span<const uint32_t> tokens, size_t following) override {
     if constexpr (requires { runner_->prefill(tokens, following); }) ZERO_CHECK(runner_->prefill(tokens, following));
@@ -28,6 +32,7 @@ class RunnerModel : public ServeModel {
   }
   Result<int32_t> select(std::span<const uint32_t> tokens) override {
     Selection scope(*runner_);
+    ZERO_CHECK(begin_selection());
     ZERO_CHECK(feed(tokens, 0));
     return runner_->selected();
   }
@@ -92,12 +97,20 @@ class RunnerModel : public ServeModel {
   }
   Result<std::vector<uint32_t>> draft(uint32_t pending) override {
     Selection scope(*runner_);
+    ZERO_CHECK(begin_selection());
     ZERO_ASSIGN(selected, runner_->speculate(pending));
     position_ += uint32_t(selected.size());
     return selected;
   }
 
  private:
+  [[nodiscard]] Status begin_selection() {
+    if (!pending_sampling_) return {};
+    // Prompt-only prefill samples too: restart once so cache reuse and chunking cannot shift output draws.
+    ZERO_CHECK(runner_->set_sampling(pending_sampling_->temperature, pending_sampling_->top_p, pending_sampling_->seed));
+    pending_sampling_.reset();
+    return {};
+  }
   struct Selection {
     Runner& runner;
     explicit Selection(Runner& value) : runner(value) {
@@ -112,5 +125,6 @@ class RunnerModel : public ServeModel {
   const uint32_t draft_;
   const Tokenizer* tokenizer_;
   uint32_t position_ = 0;
+  std::optional<SamplingParams> pending_sampling_;
 };
 }

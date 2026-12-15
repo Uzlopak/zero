@@ -3,16 +3,11 @@
 #include "model/config.hpp"
 #include <span>
 #include <string>
-#include <vector>
 
 namespace zero {
-// Appends the table rows (ple.heads() per token) of tokens[first..]; earlier
-// tokens are context, and anything before an EOS or the start reads as EOS.
-[[nodiscard]] Status qwen4_ple_rows(const Qwen4Ple&, std::span<const uint32_t> tokens, size_t first,
-                                    std::vector<uint32_t>& rows);
-
 // The engram table given with --ple. It stays on disk; the CPU reads the rows
-// each token selects.
+// each token selects. Move it into its final location before binding a reader;
+// it must outlive that reader and must not be moved or replaced while bound.
 class Qwen4Engram {
  public:
   [[nodiscard]] static Result<Qwen4Engram> open(const std::string& path, const Qwen4Config&);

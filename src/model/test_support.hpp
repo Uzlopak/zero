@@ -72,8 +72,34 @@ inline std::vector<Tensor> trunk() {
   return t;
 }
 
+struct MetadataValue { uint32_t type{}; std::string bytes; };
+inline MetadataValue metadata_integer(uint32_t type, uint64_t value) {
+  std::string out;
+  if (type==0 || type==1 || type==7) put(out,uint8_t(value));
+  else if (type==2 || type==3) put(out,uint16_t(value));
+  else if (type==4 || type==5) put(out,uint32_t(value));
+  else { test_require(type==10 || type==11,"invalid fixture integer type"); put(out,value); }
+  return {type,std::move(out)};
+}
+inline MetadataValue metadata_array(uint32_t type, const std::vector<uint64_t>& values) {
+  std::string out; put(out,type); put(out,uint64_t(values.size()));
+  for (auto value:values) out+=metadata_integer(type,value).bytes;
+  return {9,std::move(out)};
+}
+inline MetadataValue metadata_strings(const std::vector<std::string>& values) {
+  std::string out; put(out,uint32_t(8)); put(out,uint64_t(values.size()));
+  for (const auto& value:values) text(out,value);
+  return {9,std::move(out)};
+}
+inline MetadataValue metadata_real(uint32_t type, double value) {
+  std::string out;
+  if (type==6) put(out,float(value));
+  else { test_require(type==12,"invalid fixture real type"); put(out,value); }
+  return {type,std::move(out)};
+}
 struct Model { std::map<std::string,uint32_t> changed{}; std::string arch="qwen4exp"; uint16_t shard=0; uint32_t shard_type=2;
-    std::vector<uint64_t> head_sizes{11,13,17,19}; };
+    std::vector<uint64_t> head_sizes{11,13,17,19};
+    std::map<std::string,MetadataValue> metadata{}; std::vector<std::string> omitted{}; };
 inline std::string model(const Model& m, const std::vector<Tensor>& tensors) {
   std::map<std::string,uint32_t> fields{{"embedding_length",128},{"block_count",5},{"nextn_predict_layers",1},
       {"context_length",1024},{"attention.head_count",2},{"attention.head_count_kv",1},{"attention.key_length",32},
@@ -85,22 +111,23 @@ inline std::string model(const Model& m, const std::vector<Tensor>& tensors) {
       {"ple.heads_per_ngram",2},{"ple.conv_kernel",4},{"ple.eos_token_id",1},{"ple.image_token_id",0},
       {"embedding_length_per_layer_input",32}};
   for (const auto& [key,value]:m.changed) fields[key]=value;
+  std::string architecture; text(architecture,m.arch);
+  std::map<std::string,MetadataValue> metadata{{"general.architecture",{8,std::move(architecture)}},
+      {"split.no",metadata_integer(m.shard_type,m.shard)}};
+  for (const auto& [name,value]:fields) metadata["qwen4exp."+name]=metadata_integer(4,value);
+  metadata["qwen4exp.attention.layer_norm_rms_epsilon"]=metadata_real(6,1e-6f);
+  metadata["qwen4exp.rope.freq_base"]=metadata_real(6,1e7f);
+  metadata["qwen4exp.attention.recurrent_layers"]=metadata_array(7,{1,1,1,0,0});
+  metadata["qwen4exp.attention.compress_ratios"]=metadata_array(4,{0,0,0,4,4});
+  metadata["qwen4exp.ple.layers"]=metadata_array(4,{1});
+  metadata["qwen4exp.ple.layer_multipliers"]=metadata_array(10,{3,5,7});
+  metadata["qwen4exp.ple.head_offsets"]=metadata_array(10,{0,11,24,41});
+  metadata["qwen4exp.ple.head_vocab_sizes"]=metadata_array(10,m.head_sizes);
+  metadata["tokenizer.ggml.tokens"]=metadata_strings({"a","b"});
+  for (const auto& [name,value]:m.metadata) metadata[name]=value;
+  for (const auto& name:m.omitted) metadata.erase(name);
   std::string out;
-  uint64_t count=0;
-  const auto key=[&](std::string_view name, uint32_t type) { text(out,name); put(out,type); ++count; };
-  const auto array=[&](std::string_view name, uint32_t type, uint64_t n) { key(name,9); put(out,type); put(out,n); };
-  key("general.architecture",8); text(out,m.arch);
-  key("split.no",m.shard_type); put(out,m.shard);
-  for (const auto& [name,value]:fields) { key("qwen4exp."+name,4); put(out,value); }
-  key("qwen4exp.attention.layer_norm_rms_epsilon",6); put(out,1e-6f);
-  key("qwen4exp.rope.freq_base",6); put(out,1e7f);
-  array("qwen4exp.attention.recurrent_layers",7,5); out+=std::string{1,1,1,0,0};
-  array("qwen4exp.attention.compress_ratios",4,5); for (uint32_t r:{0u,0u,0u,4u,4u}) put(out,r);
-  array("qwen4exp.ple.layers",4,1); put(out,uint32_t(1));
-  array("qwen4exp.ple.layer_multipliers",10,3); for (uint64_t v:{3u,5u,7u}) put(out,v);
-  array("qwen4exp.ple.head_offsets",10,4); for (uint64_t v:{0u,11u,24u,41u}) put(out,v);
-  array("qwen4exp.ple.head_vocab_sizes",10,m.head_sizes.size()); for (uint64_t v:m.head_sizes) put(out,v);
-  array("tokenizer.ggml.tokens",8,2); text(out,"a"); text(out,"b");
-  return write(out,count,tensors);
+  for (const auto& [name,value]:metadata) { text(out,name); put(out,value.type); out+=value.bytes; }
+  return write(out,metadata.size(),tensors);
 }
 }

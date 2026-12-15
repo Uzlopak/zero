@@ -156,6 +156,94 @@ void constraint_lifecycle() {
   test_ok(model.constrain(nullptr));
   test_require(!runner->grammar, "the following ordinary request clears the constraint");
 }
+
+// Native prefill selects even when its sampled token is discarded by feed().
+struct SamplingRunner : ConstraintRunner {
+  size_t configurations = 0;
+  uint32_t draws = 0;
+  int32_t last = -1;
+  bool sampling_error = false, selection_error = false, draft_error = false;
+  Status set_sampling(double t, double p, uint64_t s) {
+    ++configurations;
+    if (sampling_error) return failure("sampling configuration failed", ErrorCode::validation, 71);
+    draws = 0; return StubRunner::set_sampling(t,p,s);
+  }
+  int32_t sample() { return temperature == 0 ? 7 : int32_t((seed % 1000) * 100 + draws++); }
+  Status prefill(std::span<const uint32_t> tokens) {
+    ZERO_CHECK(ConstraintRunner::prefill(tokens));last = sample();return {};
+  }
+  Result<int32_t> selected() const {
+    if (selection_error) return failure("selected token unavailable", ErrorCode::internal);
+    return last;
+  }
+  Result<std::vector<uint32_t>> speculate(uint32_t) {
+    selections.push_back(active);
+    if (draft_error) return failure("draft selection failed", ErrorCode::internal);
+    fed += 3;
+    return std::vector<uint32_t>{uint32_t(sample()),uint32_t(sample()),uint32_t(sample())};
+  }
+};
+void sampling_ignores_discarded_prompt_selections() {
+  const uint32_t input[] = {1};
+  for (size_t feeds : {size_t(0),size_t(1),size_t(2),size_t(7)}) for (bool draft_first : {false,true}) {
+    auto stub = std::make_unique<SamplingRunner>();auto* runner = stub.get();
+    RunnerModel<SamplingRunner> model(nullptr,std::move(stub),2);
+    SamplingParams params;params.temperature=0.7;params.top_p=0.9;params.seed=42;
+    test_ok(model.configure(params));
+    for(size_t i=0;i<feeds;++i)test_ok(model.feed(input,1));
+    uint32_t expected=4200;
+    if(draft_first)for(const auto token:test_value(model.draft(1)))
+      test_require(token==expected++,"first draft must ignore discarded prompt draws");
+    else test_require(test_value(model.select(input))==int32_t(expected++),
+        "cold/warm first output must ignore discarded prompt draws");
+    const auto configurations=runner->configurations;
+    test_require(test_value(model.select(input))==int32_t(expected++),"continued selection must not reseed");
+    for(const auto token:test_value(model.draft(1)))test_require(token==expected++,"draft continues the output random stream");
+    test_require(runner->configurations==configurations&&!runner->active,"continued output does not reconfigure sampling or leak scope");
+    test_ok(model.configure(params));test_ok(model.feed(input,1));
+    test_require(test_value(model.select(input))==4200,"a new request resets output draws");
+    params.seed=0;test_ok(model.configure(params));test_ok(model.feed(input,1));
+    const auto zero=test_value(model.draft(1));
+    test_require(zero==std::vector<uint32_t>{0,1,2}&&test_value(model.select(input))==3,
+        "explicit seed zero resets once and then advances normally");
+  }
+  for(const double temperature:{0.0,greedy_temperature/2,greedy_temperature}) {
+    auto stub=std::make_unique<SamplingRunner>();auto* runner=stub.get();
+    RunnerModel<SamplingRunner> model(nullptr,std::move(stub),2);
+    SamplingParams params;params.temperature=temperature;params.seed=0;
+    test_ok(model.configure(params));test_ok(model.feed(input,1));
+    const auto token=test_value(model.select(input));
+    test_require(runner->temperature==(temperature<greedy_temperature?0:temperature)&&
+        token==(temperature<greedy_temperature?7:0),"greedy threshold normalization survives the delayed sampling reset");
+  }
+}
+void sampling_error_cleanup() {
+  const uint32_t input[]={1};
+  auto stub=std::make_unique<SamplingRunner>();auto* runner=stub.get();
+  RunnerModel<SamplingRunner> model(nullptr,std::move(stub),2);
+  SamplingParams params;params.temperature=0.7;params.seed=42;
+  test_ok(model.configure(params));
+  runner->sampling_error=true;auto invalid=params;invalid.seed=43;invalid.temperature=1.1;
+  const auto configured=model.configure(invalid);
+  test_require(!configured&&configured.error().code==ErrorCode::validation&&configured.error().native_code==71,
+      "initial configuration failures preserve the native error");
+  const auto first=model.select(input);
+  test_require(!first&&first.error().native_code==71&&!runner->active&&runner->fed==0,
+      "delayed configuration failure does not consume prompt/output and clears the selection scope");
+  runner->sampling_error=false;test_ok(model.feed(input,1));
+  test_require(test_value(model.select(input))==4200&&runner->seed==42&&runner->temperature==0.7,
+      "failed configuration never replaces the last successful request parameters");
+  for(unsigned failure=0;failure<3;++failure) {
+    test_ok(model.configure(params));
+    runner->fail=failure==0;runner->selection_error=failure==1;runner->draft_error=failure==2;
+    if(failure==2)test_require(!model.draft(1),"first draft failure propagates");
+    else test_require(!model.select(input),"first feed/selected-token failure propagates");
+    test_require(!runner->active,"first-output failure clears the selection scope");
+    runner->fail=false;runner->selection_error=false;runner->draft_error=false;
+    test_ok(model.rewind(0));test_ok(model.configure(params));test_ok(model.feed(input,1));
+    test_require(test_value(model.select(input))==4200,"the next configured request recovers with its own first draw");
+  }
+}
 }
 
 int main() {
@@ -166,4 +254,6 @@ int main() {
   prompt_cache_passes_through();
   drafting_counts_the_consumed_tokens();
   constraint_lifecycle();
+  sampling_ignores_discarded_prompt_selections();
+  sampling_error_cleanup();
 }

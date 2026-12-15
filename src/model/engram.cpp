@@ -11,10 +11,13 @@ Result<Qwen4Engram> Qwen4Engram::open(const std::string& path, const Qwen4Config
       return failure("--ple: the engram table must be Q8_0",ErrorCode::unsupported);
     if (!c.ple.width || c.ple.width%32 || tensor.shape.size()!=2 || tensor.shape[0]!=c.ple.width || tensor.shape[1]<c.ple.rows())
       return failure("--ple: the engram table does not match the model",ErrorCode::validation);
+    const uint64_t row_bytes=uint64_t(c.ple.width)/32*34;
+    if (row_bytes>UINT32_MAX)
+      return failure("--ple: the engram row byte size exceeds 32 bits",ErrorCode::unsupported);
     Qwen4Engram engram;
     engram.rows_=tensor.shape[1];
     engram.byte_offset_=tensor.byte_offset;
-    engram.row_bytes_=c.ple.width/32*34;
+    engram.row_bytes_=uint32_t(row_bytes);
     engram.file_=std::move(file);
     return engram;
   }

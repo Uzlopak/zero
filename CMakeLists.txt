@@ -142,10 +142,15 @@ add_test(NAME serve_chat_request_compat COMMAND serve_chat_request_compat_test)
 add_executable(serve_chat_cache_compat_test src/serve/chat_cache_compat_test.cpp)
 target_link_libraries(serve_chat_cache_compat_test PRIVATE structured_test_fixtures simdjson)
 add_test(NAME serve_chat_cache_compat COMMAND serve_chat_cache_compat_test)
+add_executable(serve_metrics_compat_test src/serve/metrics_compat_test.cpp)
+target_link_libraries(serve_metrics_compat_test PRIVATE structured_test_fixtures simdjson)
+add_test(NAME serve_metrics_compat COMMAND serve_metrics_compat_test)
 add_executable(structured_check src/serve/structured_check.cpp)
 target_link_libraries(structured_check PRIVATE structured_test_fixtures simdjson)
 add_test(NAME structured_check_fixture COMMAND bash ${CMAKE_SOURCE_DIR}/tests/structured/check_fixture.sh
   $<TARGET_FILE:structured_check> ${CMAKE_SOURCE_DIR}/tests/structured/scenarios.json)
+add_test(NAME server_consistency_fixture COMMAND bash ${CMAKE_SOURCE_DIR}/tests/structured/consistency_fixture.sh
+  ${CMAKE_SOURCE_DIR}/scripts/recheck_server_consistency.sh $<TARGET_FILE:structured_check>)
 add_test(NAME structured_recheck_fixture COMMAND bash ${CMAKE_SOURCE_DIR}/tests/structured/recheck_fixture.sh
   $<TARGET_FILE:structured_check> ${CMAKE_SOURCE_DIR}/scripts/recheck_structured.sh)
 add_executable(serve_constraints_test src/serve/constraints_test.cpp)
@@ -366,6 +371,9 @@ endforeach()
 add_executable(qwen4_engram_test src/model/engram_test.cpp)
 target_link_libraries(qwen4_engram_test PRIVATE zero_core)
 add_test(NAME qwen4_engram COMMAND qwen4_engram_test)
+add_executable(qwen4_ple_hash_test src/model/ple_hash_test.cpp)
+target_link_libraries(qwen4_ple_hash_test PRIVATE zero_core)
+add_test(NAME qwen4_ple_hash COMMAND qwen4_ple_hash_test)
 
 # llama.cpp option names for `zero` and `zero serve`.
 

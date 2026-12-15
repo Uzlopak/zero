@@ -48,11 +48,13 @@ std::string usage(const Generation& g) {
 std::string timings(const Generation& g) {
   const auto rate = [](double count, double ms) { return ms > 0 ? count * 1000.0 / ms : 0.0; };
   const uint32_t read = g.prompt_tokens - g.cached_tokens;
+  // The first output uses the last prompt logits; predicted_ms measures the following decode work.
+  const uint32_t steps = g.completion_tokens ? g.completion_tokens - 1 : 0;
   return "{\"cache_n\":" + std::to_string(g.cached_tokens) + ",\"prompt_n\":" + std::to_string(read) +
          ",\"prompt_ms\":" + std::to_string(g.prompt_ms) + ",\"prompt_per_second\":" + std::to_string(rate(read, g.prompt_ms)) +
          ",\"predicted_n\":" + std::to_string(g.completion_tokens) + ",\"predicted_ms\":" + std::to_string(g.predicted_ms) +
          ",\"draft_n\":" + std::to_string(g.drafts.proposed) + ",\"draft_n_accepted\":" + std::to_string(g.drafts.accepted) +
-         ",\"predicted_per_second\":" + std::to_string(rate(g.completion_tokens, g.predicted_ms)) + "}";
+         ",\"predicted_per_second\":" + std::to_string(rate(steps, g.predicted_ms)) + "}";
 }
 }
 

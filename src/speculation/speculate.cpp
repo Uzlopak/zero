@@ -8,6 +8,7 @@
 // as often as rejection sampling: draft i with probability p(draft i), given the ones before it.
 // verify_drafts is the part after the drafts are known; the DFlash 2 drafter (dflash.cpp) shares it.
 #include "runner/ze.hpp"
+#include "model/ple_hash.hpp"
 #include "runner/shared.hpp"
 
 #include <algorithm>
