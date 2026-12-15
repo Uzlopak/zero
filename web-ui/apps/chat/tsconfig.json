@@ -1,6 +1,7 @@
 {
 	"extends": "$app/tsconfig",
 	"compilerOptions": {
+		"preserveSymlinks": true,
 		"paths": {
 			"@ggml-org/llama-ui/ui/*": ["../../lib/ui/src/lib/components/ui/*/index.ts"],
 			"@ggml-org/llama-ui/app/*": ["../../lib/ui/src/lib/components/app/*/index.ts"],

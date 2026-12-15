@@ -1,5 +1,5 @@
 import { DEFAULT_AGENTIC_CONFIG } from './agentic.constants';
-import { AGENT_ENABLED } from './app.constants';
+import { AGENT_ENABLED, ZERO_UI } from './app.constants';
 import { CLI_FLAGS } from './cli-flags.constants';
 import { COMPACTION } from './compaction.constants';
 import { DEFAULT_MCP_CONFIG } from './mcp.constants';
@@ -46,7 +46,10 @@ export const SETTINGS_SECTIONS = {
 	IMPORT_EXPORT: { slug: 'import-export', title: 'Data' },
 	MESSAGES: { slug: 'messages', title: 'Messages' },
 	MODELS: { slug: 'models', title: 'Models' },
-	SAMPLING_PENALTIES: { slug: 'sampling-penalties', title: 'Sampling & Penalties' },
+	SAMPLING_PENALTIES: {
+		slug: 'sampling-penalties',
+		title: ZERO_UI ? 'Generation' : 'Sampling & Penalties'
+	},
 	TOOLS: { slug: 'tools', title: 'Tools' },
 	VOICE: { slug: 'voice', title: 'Voice' }
 } as const;
@@ -868,6 +871,44 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 	}
 ];
 
+const zeroSampling = new Set<string>([
+	SETTINGS_KEYS.TEMPERATURE,
+	SETTINGS_KEYS.TOP_P,
+	SETTINGS_KEYS.MAX_TOKENS,
+	SETTINGS_KEYS.SEED
+]);
+const zeroHidden = new Set<string>([
+	SETTINGS_KEYS.SHOW_MODELS_MANAGER,
+	SETTINGS_KEYS.USE_HUGGING_FACE_HUB,
+	SETTINGS_KEYS.PDF_AS_IMAGE,
+	SETTINGS_KEYS.PDF_DPI,
+	SETTINGS_KEYS.MAX_IMAGE_RESOLUTION,
+	SETTINGS_KEYS.DISABLE_REASONING_PARSING,
+	SETTINGS_KEYS.CUSTOM_JSON,
+	SETTINGS_KEYS.PRE_ENCODE_CONVERSATION,
+	SETTINGS_KEYS.SHOW_BUILD_VERSION
+]);
+
+function zeroField(section: SettingsSectionEntry, key: string): boolean {
+	if (section.slug === SETTINGS_SECTION_SLUGS.VOICE) return false;
+	if (section.slug === SETTINGS_SECTION_SLUGS.SAMPLING_PENALTIES) return zeroSampling.has(key);
+
+	return !zeroHidden.has(key);
+}
+
+if (ZERO_UI) {
+	const sampling = SETTINGS_REGISTRY.find(
+		(s) => s.slug === SETTINGS_SECTION_SLUGS.SAMPLING_PENALTIES
+	);
+	sampling?.settings.push({
+		defaultValue: undefined,
+		key: SETTINGS_KEYS.SEED,
+		label: 'Seed',
+		help: 'Integer sampling seed. Leave blank to use the server default.',
+		type: SettingsFieldType.INPUT
+	});
+}
+
 function getAllSettings(): SettingsEntry[] {
 	const result: SettingsEntry[] = [];
 
@@ -897,7 +938,7 @@ export const SETTING_CONFIG_DETAILS: Record<string, string> = Object.fromEntries
 function toSettingsSection(section: SettingsSectionEntry): SettingsSection {
 	return {
 		fields: section.settings
-			.filter((s) => s.standaloneField !== false)
+			.filter((s) => s.standaloneField !== false && (!ZERO_UI || zeroField(section, s.key)))
 			.map((s) => ({
 				dependsOn: s.dependsOn,
 				details: s.details,

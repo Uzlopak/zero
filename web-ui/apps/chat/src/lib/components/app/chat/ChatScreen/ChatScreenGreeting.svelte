@@ -1,5 +1,10 @@
 <script lang="ts">
-	import { CHAT_FORM_RESIZE_MS, CHAT_GREETING_ENTER_DELAY_MS } from '#lib/constants/index.ts';
+	import {
+		APP_NAME,
+		ZERO_UI,
+		CHAT_FORM_RESIZE_MS,
+		CHAT_GREETING_ENTER_DELAY_MS
+	} from '#lib/constants/index.ts';
 	import { serverStore } from '#lib/stores/index.ts';
 
 	interface Props {
@@ -60,11 +65,16 @@
 	]}
 >
 	<div style:transition-delay="{CHAT_GREETING_ENTER_DELAY_MS}ms" class={enterClass}>
-		<h1 class="mb-2 text-heading tracking-tight md:text-display">Hello there</h1>
+		<h1 class="mb-2 text-heading tracking-tight md:text-display">
+			{ZERO_UI ? APP_NAME : 'Hello there'}
+		</h1>
 
 		<p class="text-muted-foreground md:text-title md:font-normal">
-			{serverStore.props?.modalities?.audio ? 'Record audio, type a message ' : 'Type a message'} or upload
-			files to get started
+			{#if ZERO_UI}Ask a question or attach a text file.
+			{:else}
+				{serverStore.props?.modalities?.audio ? 'Record audio, type a message ' : 'Type a message'} or
+				upload files to get started
+			{/if}
 		</p>
 	</div>
 </div>

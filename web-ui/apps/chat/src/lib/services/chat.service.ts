@@ -1,3 +1,5 @@
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
+import { zeroRequest } from './zero-request';
 /**
  * ChatService - Stateless chat completion and streaming API layer
  *
@@ -123,6 +125,8 @@ export class ChatService {
 	 * Cancels the server-side replay buffer for a conversation, freeing its slot.
 	 */
 	static async cancelServerStream(conversationId: string, model?: string | null): Promise<void> {
+		// Zero cancels on disconnect and has no detached reply to delete.
+		if (ZERO_UI) return;
 		if (!conversationId) return;
 
 		try {
@@ -871,6 +875,7 @@ export class ChatService {
 	 * conv::model identity when a model was bound at POST time.
 	 */
 	static async lookupStreamSessions(conversationIds: string[]): Promise<ApiStreamSession[]> {
+		if (ZERO_UI) return [];
 		const resp = await fetch(API_STREAM.LOOKUP, {
 			body: JSON.stringify({ conversation_ids: conversationIds }),
 			headers: getJsonHeaders(),
@@ -942,6 +947,7 @@ export class ChatService {
 		signal?: AbortSignal,
 		tools?: OpenAIToolDefinition[]
 	): Promise<ChatMessageTimings | null> {
+		if (ZERO_UI) return null;
 		const normalizedMessages: ApiChatMessageData[] = await ChatService.normalizeMessagesForApi(
 			messages,
 			model
@@ -1350,7 +1356,7 @@ export class ChatService {
 			// tag streaming requests with the conversation id, this single header is the opt in for the
 			// server side replay buffer and powers discoverActiveStream on tab reopen. with an explicit
 			// model the ::model suffix keeps the per model session distinct
-			if (stream && conversationId) {
+			if (!ZERO_UI && stream && conversationId) {
 				headers[HEADERS.X_CONVERSATION_ID_HEADER] = streamIdentity(conversationId, options.model);
 				// persist the pending stream before the fetch: a reload during the model load or
 				// the prompt processing must still find its way back to the session once it exists
@@ -1358,7 +1364,7 @@ export class ChatService {
 			}
 
 			const response = await fetch(API_CHAT.COMPLETIONS, {
-				body: JSON.stringify(requestBody),
+				body: JSON.stringify(ZERO_UI ? zeroRequest(requestBody, options.seed) : requestBody),
 				headers,
 				method: 'POST',
 				signal
@@ -1391,7 +1397,7 @@ export class ChatService {
 					onModel,
 					onCompletionId,
 					onTimings,
-					conversationId,
+					ZERO_UI ? undefined : conversationId,
 					signal,
 					onConnectionState,
 					options.model

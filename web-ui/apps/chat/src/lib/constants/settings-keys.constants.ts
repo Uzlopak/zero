@@ -75,6 +75,7 @@ export const SETTINGS_KEYS = {
 	SYMBOLIC_MATH_ENABLED: 'symbolicMathEnabled',
 	SYSTEM_MESSAGE: 'systemMessage',
 	// Sampling
+	SEED: 'seed',
 	TEMPERATURE: 'temperature',
 	// General
 	THEME: 'theme',

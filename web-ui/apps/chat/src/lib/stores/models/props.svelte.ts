@@ -1,3 +1,4 @@
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
 /**
  * ModelPropsManager - Per-model props cache, modalities and thinking detection
  *
@@ -256,6 +257,8 @@ export class ModelPropsManager {
 		}
 
 		const levels: string[] = props?.chat_template_caps?.reasoning_effort_levels ?? [];
+		if (ZERO_UI && !levels.length)
+			return [ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH];
 
 		return levels.filter((level): level is ReasoningEffort => level in REASONING_EFFORT_LABELS);
 	}

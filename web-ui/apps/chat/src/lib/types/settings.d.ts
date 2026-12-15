@@ -99,6 +99,7 @@ export interface SettingsSection {
 }
 
 export interface SettingsChatServiceOptions {
+	seed?: number;
 	stream?: boolean;
 	// Model (required in ROUTER mode, optional in MODEL mode)
 	model?: string;

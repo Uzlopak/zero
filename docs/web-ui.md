@@ -3,12 +3,13 @@
 Written 2026-12-11. Sources read: `llama.cpp/ui` (Llama Chat, SvelteKit), `inferzero/webui` + `docs/server.md` + `docs/features.md`,
 `granit/serve/web` (the Basalt console), `Strata/terminal/serve/web` + `docs/TERMINAL.md`, `vllm/examples`. The initial comparison used source trees and documentation for sizes and feature lists. Licences: llama.cpp MIT, granit MIT, Strata MIT, inferzero Apache-2.0, vllm Apache-2.0.
 
-## Where zero stands on 2026-12-15
+## Where zero stands on 2026-12-16
 
 - The [server](server.md) supports Qwen4, `--fake`, up to eight parallel slots, prompt caching,
   speculation and authenticated API access. Server prerequisites S1 through S8 are implemented.
-- `-DZERO_WEB_UI_DIR=/path/to/dist` embeds a **prebuilt** client. The default build still returns 404
-  at `/`. Vendoring, building and adapting the pinned client and its browser suites remain frontend work.
+- `-DZERO_BUILD_WEB_UI=ON` builds and embeds the [pinned chat client](../web-ui/VENDOR.md).
+  The default build returns 404 at `/`. A prebuilt client is also supported.
+  See the [build instructions](server.md#optional-embedded-browser-assets).
 - The API exposes model capabilities, text tokenization, live slot and queue snapshots, Prometheus
   metrics and final timings. Streaming clients can opt in to prefill and queue events. See the
   [route contracts](server.md#routes) for field names and authentication.
@@ -41,23 +42,19 @@ Recommendation: **C**, built in the order of the priorities below. **Decided 202
 
 ## Decision (user, 2026-12-11): vendor the source and build from it
 
-The frontend source import is pending.
+The optional chat UI uses the MIT-licensed llama.cpp source at `d3178706c` in
+[web-ui/](../web-ui/). [VENDOR.md](../web-ui/VENDOR.md) lists the imported libraries,
+local changes, refresh steps and browser test commands. The source build keeps
+the npm lockfile and excludes generated dependencies and assets from Git.
 
-- **Vendor** `llama.cpp/ui` at d3178706c (MIT) under `third_party/llama-ui/`: `apps/chat` (`src` 6.7 MB, `static` 240 KB, `scripts` 76 KB, `package.json`,
-  `package-lock.json`, Vite/Svelte/TS configs) and the libraries it compiles from source: `lib/ui` (2.2 MB), `lib/harness`, `lib/mcp`, `lib/voice`.
-  Include `lib/demo` for the local package dependency. Disable Hugging Face with `VITE_PUBLIC_HUGGING_FACE=false` and verify the build before omitting `lib/huggingface`. About 10 MB of text; no `node_modules`,
-  no `dist`. `VENDOR.md` records the upstream commit, the licence text and every local change.
-- **Tests migrate too**: Vitest unit tests (`tests/unit`), Vitest browser component tests (`tests/client`), Storybook stories run as tests
-  (`tests/stories`) and Playwright end-to-end tests (`tests/e2e`). The pinned Playwright configuration serves `dist` with `http-server` and some tests mock the API. Add integration coverage against `zero serve --fake`
-  (no weights, no GPU), so it can run on any machine with Chrome or Playwright's Chromium. Tests that need llama-server-only features (router mode,
-  model download, Hugging Face) are adapted or marked skipped with a reason in `VENDOR.md`, not deleted silently.
-- **Planned frontend build** — An optional CMake target will run `npm ci` and `npm run build` (Node 20 or later; this machine has v26), then pass the output directory to
-  the existing CMake embedder (gzip, zlib, Apple splash PNGs left out). The default `cmake --build` does not need Node; without
-  the target `/` answers 404 and the API is unaffected. `npm ci` needs the network, and the lockfile pins ~9,400 entries: documented.
-- **Local changes kept small and listed**: app name and branding, router-mode and Hugging Face parts hidden, image and audio attachments hidden (no Qwen4
-  vision in zero). Everything zero-specific goes on the separate `/console` page, so the vendored app stays mergeable with upstream.
-- **Refresh procedure**: copy a newer upstream tree over `third_party/llama-ui/`, review the diff against the list in `VENDOR.md`, rerun the migrated tests.
-- **Open** — Decide which migrated browser suites run in CI.
+The Zero variant disables agent tools, model management, voice and Hugging Face
+sharing. It supports text attachments and PDF text extraction. Sampling controls
+match Zero's API. Conversations stay in IndexedDB.
+
+**Statistics today** — Settings → Show statistics controls the token count,
+elapsed time and speed shown under replies. A server-wide overview at
+`/console` remains planned. The server already publishes [metrics, slot state
+and queue positions](server.md#routes).
 
 ## Classification
 
@@ -69,7 +66,7 @@ Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where t
 | # | Item | Pri | Status |
 | --- | --- | --- | --- |
 | S1 | Qwen4 serving | P0 | Implemented with chat templates, tools, PLE, cache and draft flags |
-| S2 | Embedded assets | P0 | Optional CMake build from a trusted distribution directory, gzip, ETags and cache policy |
+| S2 | Embedded assets | P0 | Optional bundled source or prebuilt directory, gzip, ETags and cache policy |
 | S3 | Model discovery | P0 | `/props`, `/v1/models`, `/tokenize` and an empty server tool list at `/tools` |
 | S4 | Timings and prefill | P0 | Final SSE timings and opt-in `return_progress` events |
 | S5 | Browser security | P0 | Host and origin checks, CSP, framing denied, public login assets, bearer-protected API |
@@ -124,12 +121,13 @@ Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where t
 | M10 | Expert hit-rate / heat map | P3 | M | Strata `experts.js` | all experts are resident in zero |
 | M11 | Remote access (tunnel, password, install as phone app) | P3 | L | inferzero | `--api-key` plus the user's own reverse proxy covers it |
 
-## Proposed phases
+## Implementation phases
 
-1. **Phase 1, chat that works (P0):** Vendor the Llama Chat source, build it with the optional CMake target, run the migrated Vitest, Storybook and Playwright suites against `zero serve --fake`, and embed the build (Apple splash images removed, gzip on). Check in a real browser: stream, stop, reasoning block, settings from `/props`, a 4k-token follow-up hitting the
-   prompt cache. Acceptance: no console errors, first byte of the page < 100 ms, binary growth reported.
+1. **Phase 1, chat (P0) implemented.** The source build embeds the gzip assets and omits Apple splash images.
+   Chrome tests cover streaming, regeneration, persistence, reasoning, cancellation, settings, API keys, mobile text attachments and a cached 4k-token follow-up.
+   A Qwen4 smoke test also verified reasoning, the final answer and stopping an active reply.
 2. **Phase 2, timing and progress (P1):** C7, C8, C6, C18 using S4 and S7; the stats line and the prefill bar are what make a 300 tok/s prefill tolerable.
-3. **Phase 3, console (P1):** M1, M2, M3, M4, M5 using S6 as a separate `/console` page in vanilla JS (granit's structure: topbar, hero, tabs).
+3. **Phase 3, server overview (P1).** Build a separate `/console` page with live throughput, request activity, speculation and GPU information (M1–M4). Use the existing metrics, slots and queue endpoints. The benchmark button (M5) needs approval.
 4. **Phase 4, polish (P2):** C9/C10/C12 come with option A; add M6-M8, i18n, queue position (S8).
 5. P3 items stay out unless asked.
 

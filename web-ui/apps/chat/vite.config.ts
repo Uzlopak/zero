@@ -116,6 +116,14 @@ export default defineConfig(({ mode }) => {
 
 		resolve: {
 			alias: [
+				...(env.VITE_PUBLIC_ZERO === 'true'
+					? [
+							{
+								find: '@ggml-org/llama-brand/logo/svg/icon/icon-light.svg?raw',
+								replacement: resolve(__dirname, 'scripts/zero-mark.svg') + '?raw'
+							}
+						]
+					: []),
 				// Llama Voice has no build step in the repo: the app compiles it from source. Exact
 				// matches, so the package's root does not swallow its ./svelte entry
 				{

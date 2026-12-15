@@ -78,7 +78,9 @@ export const PWA_MANIFEST = {
 export function pwaManifest(env: Record<string, string | undefined>) {
 	const name = env.VITE_PUBLIC_APP_NAME || PWA_MANIFEST.name;
 
-	return { ...PWA_MANIFEST, name, short_name: name };
+	const description =
+		env.VITE_PUBLIC_ZERO === 'true' ? 'Local chat with Zero' : PWA_MANIFEST.description;
+	return { ...PWA_MANIFEST, name, short_name: name, description };
 }
 
 /** Apple device dimensions (logical points) and DPR, from Apple HIG. */

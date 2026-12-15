@@ -1,3 +1,4 @@
+import { ZERO_UI } from './app.constants';
 import { FILE_TYPE_ICONS } from '#lib/constants/index.ts';
 import {
 	AttachmentAction,
@@ -10,7 +11,7 @@ import type { AttachmentMenuItem } from '#lib/types/index.ts';
  * File attachment menu items shown in both the desktop dropdown and mobile sheet.
  * The "Tools" submenu is handled separately by each component.
  */
-export const ATTACHMENT_FILE_ITEMS: AttachmentMenuItem[] = [
+const FILE_ITEMS: AttachmentMenuItem[] = [
 	{
 		action: AttachmentAction.FILE_UPLOAD,
 		class: 'images-button',
@@ -55,6 +56,10 @@ export const ATTACHMENT_FILE_ITEMS: AttachmentMenuItem[] = [
 		label: 'PDF Files'
 	}
 ];
+
+export const ATTACHMENT_FILE_ITEMS = ZERO_UI
+	? FILE_ITEMS.filter((item) => item.enabledWhen === AttachmentItemEnabledWhen.ALWAYS)
+	: FILE_ITEMS;
 
 /**
  * What the add button offers: tools only with the agent features on, and MCP servers only

@@ -1,0 +1,65 @@
+# Zero chat client
+
+The source comes from [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/d3178706c44cca43ac5f4c37b60715f9aa254938/ui)
+commit `d3178706c44cca43ac5f4c37b60715f9aa254938`. The [MIT license](LICENSE)
+is copied from that commit. Paths below are relative to this directory.
+
+The import preserves `ui/README.md`, `ui/apps/chat` and the sibling libraries
+`ui/lib/{demo,harness,huggingface,mcp,ui,voice}`, with the leading `ui/` removed.
+The app compiles the libraries from source. It imports Hub constants even with
+sharing disabled. The demo package is a local dependency of the locked install.
+
+## Build and run
+
+Follow the [server instructions](../docs/server.md#optional-embedded-browser-assets).
+CMake runs the locked install on the first build and when its inputs change.
+It sets `LLAMA_UI_OUT_DIR` under the build tree and enables the Zero variant
+with `VITE_PUBLIC_ZERO=true`, `VITE_PUBLIC_APP_NAME=Zero`,
+`VITE_PUBLIC_AGENTIC=false` and `VITE_PUBLIC_HUGGING_FACE=false`.
+The chat project also writes ignored build intermediates in its source directory.
+Run the upstream npm build and the CMake frontend build one at a time.
+
+## Adaptations
+
+- The app constants, greeting, search title, Vite logo alias, favicon generator,
+  SVG mark and PWA manifest identify the Zero build.
+- The settings registry and keys, attachment menu, voice hook and chat form
+  hide unsupported controls. Text files and PDF text extraction remain available.
+  The server supplies the initial sampling values through `/props`.
+- The model properties store uses the advertised reasoning levels and falls back
+  to Zero's three named presets for numeric effort. The chat store and settings
+  types carry an optional seed. The request adapter and API types restrict the
+  payload to supported parameters and request stream usage and prompt progress.
+- The chat service skips pre-encoding, detached streams and resume probes. Stop
+  aborts the HTTP request. The skip-reasoning endpoint is unavailable.
+- The TypeScript configuration preserves the demo package link so that its
+  Playwright imports resolve against the app's locked dependencies.
+- The Zero request unit tests, Playwright configuration and `tests/zero` exercise
+  the integration. No upstream tests were removed or disabled.
+
+## Verification
+
+Run the following from `web-ui/apps/chat` after building the embedded executable.
+The browser suites use installed Chrome locally and Playwright Chromium in CI.
+Set `ZERO_BINARY` to an absolute path for a different build directory.
+
+```sh
+npm run check
+npm run test:unit -- --run
+npm run test:client -- --run --browser.headless
+npm run test:ui -- --run
+npm run test:e2e -- --workers=3
+npx --no-install playwright test -c playwright.zero.config.ts
+```
+
+The upstream suites use their original fixtures, including mocked APIs and a
+static build for Playwright. The final command launches the embedded Zero
+executable with `serve --fake` on loopback ports 18547 and 18548 and exercises real HTTP
+requests in the browser. It needs no GPU or weights.
+
+## Refreshing the pin
+
+Export the listed paths from the new commit to a temporary directory with
+`git archive`. Compare with the old upstream export, review additions and
+deletions, then reapply the adaptations above. Refresh the license, pin and
+file list together. Rebuild and run both sets of tests before updating the pin.

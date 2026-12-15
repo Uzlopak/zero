@@ -1,3 +1,4 @@
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
 /**
  * Voice input for the chat form.
  *
@@ -414,7 +415,7 @@ export function useChatFormVoice(options: UseChatFormVoiceOptions) {
 		},
 		/** Whether the form shows a microphone button at all. */
 		get showButton() {
-			return resolution.mode !== VoiceMode.UNAVAILABLE || anyAudioModel;
+			return !ZERO_UI && (resolution.mode !== VoiceMode.UNAVAILABLE || anyAudioModel);
 		},
 		start,
 		get state() {

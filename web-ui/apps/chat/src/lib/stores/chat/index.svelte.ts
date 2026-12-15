@@ -467,6 +467,8 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			apiOptions.thinkingBudgetTokens = budgetTokens;
 		}
 
+		if (hasValue(currentConfig.seed)) apiOptions.seed = Number(currentConfig.seed);
+
 		if (hasValue(currentConfig.temperature))
 			apiOptions.temperature = Number(currentConfig.temperature);
 

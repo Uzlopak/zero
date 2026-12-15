@@ -308,6 +308,9 @@ export interface ApiLlamaCppServerProps {
 }
 
 export interface ApiChatCompletionRequest {
+	chat_template_kwargs?: { enable_thinking?: boolean };
+	reasoning_control?: boolean;
+	thinking_budget_tokens?: number;
 	messages: Array<{
 		role: ChatRole;
 		content: string | ApiChatMessageContentPart[];

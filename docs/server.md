@@ -83,21 +83,28 @@ in FILE: the first request restores the longest saved one it continues, and the 
 
 ## Optional embedded browser assets
 
-The default build serves the API only and returns 404 for `/`. To embed a trusted
-production build of Llama Chat, point CMake at its output directory. This step
-uses gzip and the zlib development files. No Node installation or asset directory
-is needed at runtime.
+The default build serves the API only and returns 404 for `/`. To include the
+[Zero chat client](../web-ui/VENDOR.md), enable the source build. Install Node
+22.18 or newer, npm, gzip and the zlib development files. The first build runs
+`npm ci` with the checked-in lockfile and needs registry access or a populated
+cache. The resulting executable runs without Node or a separate asset directory.
 
 ```sh
-cmake -S . -B build -DZERO_WEB_UI_DIR=/path/to/ui/apps/chat/dist
+cmake -S . -B build -DZERO_BUILD_WEB_UI=ON
 cmake --build build --parallel 4 --target zero
 build/zero serve --fake --api-key example
 ```
 
 Open `http://127.0.0.1:8080/` and enter the key when the client prompts.
-Reset with `-DZERO_WEB_UI_DIR=` and rebuild to remove the bundle. This repository
-does not yet vendor or build the frontend. The embedder expects SvelteKit's
-single inline startup script, which it moves to a same-origin file. It omits
+Use Settings → Show advanced settings → Generation to override server defaults.
+Chat history stays in the browser. Escape stops a reply.
+
+To build the frontend alone, use the `web-ui` target with the option enabled.
+Its output lands in `build/web-ui/dist`. A trusted prebuilt directory can also
+be embedded with `-DZERO_BUILD_WEB_UI=OFF -DZERO_WEB_UI_DIR=/path/to/dist`.
+Set `-DZERO_BUILD_WEB_UI=OFF -DZERO_WEB_UI_DIR=` and rebuild for API-only use.
+
+The embedder moves SvelteKit’s single inline startup script to a same-origin file. It omits
 Apple splash images, serves gzip or identity with separate ETags and marks
 `/_app/immutable/` files immutable. Other files revalidate on every visit.
 

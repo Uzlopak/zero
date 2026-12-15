@@ -22,7 +22,11 @@ export function writeBrandFavicons(outDir: string = DEFAULT_OUT_DIR): void {
 	mkdirSync(outDir, { recursive: true });
 
 	for (const [fileName, specifier] of Object.entries(BRAND_FAVICONS)) {
-		copyFileSync(require.resolve(specifier), resolve(outDir, fileName));
+		const source =
+			process.env.VITE_PUBLIC_ZERO === 'true'
+				? resolve(HERE, 'zero-mark.svg')
+				: require.resolve(specifier);
+		copyFileSync(source, resolve(outDir, fileName));
 		chmodSync(resolve(outDir, fileName), 0o644);
 	}
 }

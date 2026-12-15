@@ -1,3 +1,4 @@
+export const ZERO_UI = import.meta.env?.VITE_PUBLIC_ZERO === 'true';
 export const APP_NAME = import.meta.env?.VITE_PUBLIC_APP_NAME || 'Llama Chat';
 
 /**
