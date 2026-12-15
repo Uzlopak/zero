@@ -65,10 +65,18 @@ the reply but are not implemented (`n` > 1, penalties, `logit_bias`, `logprobs`,
 instead (`tool_choice` `required` or a named function then acts as `auto`, the model decides); `n` > 1 is
 still rejected. Agent clients that send these fields by default need it.
 
+Completed tool calls must name an offered function and pass its JSON Schema;
+invalid generated calls are reported as errors before tool delivery.
+See [tool validation, schema support and generation constraints](tool-calls.md).
+`function.strict: true` remains unsupported and is rejected even with
+`--ignore-unsupported`.
+
 ## The fake model
 
 It repeats the last message, one token per byte. Put `<think>...</think>` or a
-`<tool_call>` block in the message to get reasoning or tool calls back:
+`<tool_call>` block in the message to get reasoning or tool calls back. A tool
+block also needs a matching function declaration in the request's `tools` array;
+its arguments are validated just like real model output:
 
 ```
 <tool_call>

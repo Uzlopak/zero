@@ -147,8 +147,7 @@ void tagged_replies() {
   test_require(reply.calls[0].name == "f" && reply.calls[0].arguments == R"({"n":5,"s":"7\nx"})", "typed arguments");
   test_require(reply.calls[1].name == "g" && reply.calls[1].arguments == "{}", "empty arguments");
   auto broken = tagged_parser({}, false);
-  test_require(parse_bytes(*broken, "<tool_call>nonsense</tool_call>").content == "<tool_call>nonsense</tool_call>",
-      "a malformed call stays visible");
+  test_require(!broken->push(0, "<tool_call>nonsense</tool_call>"), "a malformed call is an explicit error");
 }
 
 void channel_replies() {
@@ -728,7 +727,8 @@ void truncated_tool_replies() {
       Recorder out;
       server.handle(post("/v1/chat/completions", "{\"messages\":[{\"role\":\"user\",\"content\":" +
           json_quote(reply) + "}],\"max_tokens\":" + std::to_string(limit) +
-          ",\"stream\":" + (stream ? "true" : "false") + "}"), out);
+          ",\"tools\":[{\"function\":{\"name\":\"f\"}},{\"function\":{\"name\":\"g\"}}],\"stream\":" +
+          (stream ? "true" : "false") + "}"), out);
       std::string response = out.body;
       for (const auto& event : out.events) response += event;
       test_require(out.status == 200 && has(response, R"("finish_reason":"length")"),
@@ -780,7 +780,7 @@ void api() {
   Recorder stream;
   server.handle(post("/v1/chat/completions", R"({"messages":[{"role":"user",
       "content":"<think>a</think>b<tool_call>\n<function=f>\n</function>\n</tool_call>"}],
-      "stream":true,"stream_options":{"include_usage":true}})"), stream);
+      "tools":[{"function":{"name":"f"}}],"stream":true,"stream_options":{"include_usage":true}})"), stream);
   test_require(stream.ended && stream.events.size() > 4 && stream.events.back() == "[DONE]", "stream ends");
   std::string all;
   for (const auto& e : stream.events) all += e;
@@ -844,7 +844,8 @@ void api() {
   const auto around_call = [&](std::string_view after) {
     Recorder r;
     server.handle(post("/v1/chat/completions", "{\"messages\":[{\"role\":\"user\",\"content\":"
-        "\"x ST<tool_call>\\n<function=f>\\n</function>\\n</tool_call>" + std::string(after) + "\"}],\"stop\":\"STOP\"}"), r);
+        "\"x ST<tool_call>\\n<function=f>\\n</function>\\n</tool_call>" + std::string(after) +
+        "\"}],\"tools\":[{\"function\":{\"name\":\"f\"}}],\"stop\":\"STOP\"}"), r);
     return r.body;
   };
   const auto cut = around_call("OP");

@@ -42,6 +42,7 @@ endforeach()
 add_library(simdjson STATIC ${ZERO_SIMDJSON_DIR}/simdjson.cpp)
 target_include_directories(simdjson SYSTEM PUBLIC ${ZERO_SIMDJSON_DIR})
 include(cmake/JinjaTemplate.cmake)
+include(cmake/JsonSchema.cmake)
 # Project compiler options start after the vendored simdjson target.
 # GCC emits per-function .su reports and warns above 32 KiB of stack.
 set(zero_duplicated_branches -Wduplicated-branches)
@@ -99,12 +100,19 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 
 # OpenAI-compatible server. The core and HTTP layer are testable without a device.
 include(cmake/Civetweb.cmake)
-add_library(zero_serve STATIC src/serve/json.cpp src/serve/request.cpp src/serve/reply.cpp
+add_library(zero_serve STATIC src/serve/json.cpp src/serve/json_schema.cpp
+  src/serve/tool_schema.cpp src/serve/request.cpp src/serve/reply.cpp src/serve/reply_call.cpp
   src/serve/reply_channels.cpp src/serve/generate.cpp src/serve/metrics.cpp src/serve/device.cpp src/serve/api.cpp src/serve/fake.cpp src/serve/http.cpp)
-target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson)
+target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
 add_executable(serve_test src/serve/serve_test.cpp src/text/inkling_chat_test_fixture.cpp)
 target_link_libraries(serve_test PRIVATE zero_serve simdjson)
 add_test(NAME serve COMMAND serve_test)
+add_executable(serve_json_schema_test src/serve/json_schema_test.cpp)
+target_link_libraries(serve_json_schema_test PRIVATE zero_serve)
+add_test(NAME serve_json_schema COMMAND serve_json_schema_test)
+add_executable(serve_tool_validation_test src/serve/tool_validation_test.cpp)
+target_link_libraries(serve_tool_validation_test PRIVATE zero_serve)
+add_test(NAME serve_tool_validation COMMAND serve_tool_validation_test)
 add_executable(serve_http_test src/serve/http_test.cpp)
 target_link_libraries(serve_http_test PRIVATE zero_serve)
 add_test(NAME serve_http COMMAND serve_http_test)

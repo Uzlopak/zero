@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include "serve/json.hpp"
+#include "serve/tool_schema.hpp"
 
 #include <ctime>
 
@@ -167,7 +168,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   uint32_t reasoning_tokens = 0;
   ReplyDelta whole;
   std::vector<ToolCall> waiting;   // calls that follow text a stop string may still cut
-  const auto deliver = [&](ReplyDelta delta, bool last) {
+  const auto deliver = [&](ReplyDelta delta, bool last) -> Status {
     delta.content = stops.push(delta.content);
     if (last) delta.content += stops.finish();
     // A call goes out only once the text before it cannot be part of a stop string any more.
@@ -175,6 +176,8 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     delta.calls.clear();
     if (stops.stopped()) waiting.clear();
     else if (last || !stops.holding()) delta.calls.swap(waiting);
+    // Validate a complete call before any executable tool delta reaches the client.
+    for (const auto& entry : delta.calls) ZERO_CHECK(validate_tool_call(entry, request->validators));
     if (request->stream) {
       if (!delta.reasoning.empty()) chunk("\"reasoning_content\":" + json_quote(delta.reasoning), {});
       if (!delta.content.empty())
@@ -188,6 +191,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     whole.content += delta.content;
     whole.reasoning += delta.reasoning;
     for (auto& entry : delta.calls) whole.calls.push_back(std::move(entry));
+    return {};
   };
 
   if (request->stream) {
@@ -198,22 +202,25 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     ZERO_ASSIGN(piece, engine_.piece(token));
     ZERO_ASSIGN(delta, parser->push(token, piece));
     if (!delta.reasoning.empty()) ++reasoning_tokens;
-    deliver(std::move(delta), false);
+    ZERO_CHECK(deliver(std::move(delta), false));
     return alive && present() && !cancelled_ && !stops.stopped();
   }, [&] { return present() && !cancelled_; });
+  Status status;
+  if (!generation) status = std::unexpected(generation.error());
+  else if (generation->interrupted) status = failure("the server is shutting down");
+  else if (!gone) {
+    if (auto rest = parser->finish(generation->finish == Finish::length || stops.stopped()))
+      status = deliver(std::move(*rest), true);
+    else status = std::unexpected(rest.error());
+  }
   {
     Generation none;
     const bool ok = bool(generation);
-    const char* reason = !ok ? "error" : generation->interrupted ? "abort" : generation->finish == Finish::length ? "length" : "stop";
+    const char* reason = !ok ? "error" : generation->interrupted ? "abort" : !status ? "error" : generation->finish == Finish::length ? "length" : "stop";
     metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), {uint32_t(whole.calls.size() + waiting.size()), reasoning_tokens});
     turn.counted = true;
   }
   if (gone) return;
-  Status status;
-  if (!generation) status = std::unexpected(generation.error());
-  else if (generation->interrupted) status = failure("the server is shutting down");
-  else if (auto rest = parser->finish()) deliver(std::move(*rest), true);
-  else status = std::unexpected(rest.error());
   if (!status) {
     const int code = generation && generation->interrupted ? 503 : 500;
     if (!request->stream) return reject(out, code, status.error().message);

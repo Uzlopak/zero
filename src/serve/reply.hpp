@@ -18,7 +18,8 @@ class ReplyParser {
   virtual ~ReplyParser() = default;
   // `piece` is the token's bytes.
   [[nodiscard]] virtual Result<ReplyDelta> push(int32_t token, std::string_view piece) = 0;
-  [[nodiscard]] virtual Result<ReplyDelta> finish() = 0;
+  // An intentional token/stop limit may leave a call incomplete; ordinary EOF may not.
+  [[nodiscard]] virtual Result<ReplyDelta> finish(bool truncated = false) = 0;
 };
 // Whether a prompt leaves the model inside its think block: it ends with <think>, or with <think> and one more
 // token (Qwen3.5 adds a newline) unless that token closes the block (Qwen4 with thinking off ends <think></think>).

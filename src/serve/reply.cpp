@@ -1,8 +1,8 @@
 #include "serve/reply.hpp"
+#include "serve/reply_call.hpp"
 #include "serve/json.hpp"
 
 #include <algorithm>
-#include <simdjson.h>
 
 namespace zero::serve {
 namespace {
@@ -15,51 +15,6 @@ size_t partial(std::string_view text, std::string_view marker) {
   return 0;
 }
 
-std::string_view strip_newline(std::string_view text) {
-  if (text.starts_with('\n')) text.remove_prefix(1);
-  if (text.ends_with('\n')) text.remove_suffix(1);
-  return text;
-}
-
-// <function=name> followed by <parameter=key> blocks.
-std::optional<ToolCall> parse_call(std::string_view body, const ToolSchemas& schemas) {
-  const auto skip = [&] { body.remove_prefix(std::min(body.find_first_not_of(whitespace), body.size())); };
-  const auto tagged = [&](std::string_view open) -> std::optional<std::string_view> {
-    skip();
-    const auto close = body.find('>');
-    if (!body.starts_with(open) || close == std::string_view::npos) return {};
-    const auto name = body.substr(open.size(), close - open.size());
-    body.remove_prefix(close + 1);
-    return name;
-  };
-  const auto name = tagged("<function=");
-  if (!name || name->empty()) return {};
-  const auto types = schemas.find(*name);
-  std::string arguments = "{";
-  while (true) {
-    skip();
-    if (body.starts_with("</function>")) break;
-    const auto key = tagged("<parameter=");
-    if (!key) return {};
-    const auto end = body.find("</parameter>");
-    if (end == std::string_view::npos) return {};
-    const auto value = strip_newline(body.substr(0, end));
-    body.remove_prefix(end + std::string_view("</parameter>").size());
-    std::string encoded = json_quote(value);
-    if (types != schemas.end()) {
-      const auto type = types->second.find(std::string(*key));
-      if (type != types->second.end() && type->second != "string") {
-        simdjson::dom::parser parser;
-        simdjson::dom::element parsed;
-        if (!parser.parse(value.data(), value.size()).get(parsed)) encoded = simdjson::minify(parsed);
-      }
-    }
-    if (arguments.size() > 1) arguments += ',';
-    arguments += json_quote(*key) + ":" + encoded;
-  }
-  return ToolCall{std::string(*name), arguments + "}"};
-}
-
 class TaggedParser : public ReplyParser {
  public:
   TaggedParser(ToolSchemas schemas, bool reasoning)
@@ -68,12 +23,17 @@ class TaggedParser : public ReplyParser {
   Result<ReplyDelta> push(int32_t, std::string_view piece) override {
     held_ += piece;
     ReplyDelta delta;
-    while (step(delta)) {}
+    while (true) {
+      ZERO_ASSIGN(again, step(delta));
+      if (!again) break;
+    }
     return delta;
   }
-  Result<ReplyDelta> finish() override {
+  Result<ReplyDelta> finish(bool truncated) override {
     ReplyDelta delta;
-    // An unfinished tool call is dropped; unfinished markers were plain text.
+    if (mode_ == Mode::call && !truncated)
+      return failure("the model ended an incomplete tool call", ErrorCode::validation);
+    // At an intentional limit the caller reports truncation; ordinary EOF above is an error.
     if (mode_ != Mode::call) {
       const auto last = held_.find_last_not_of(whitespace);
       emit(delta, std::string_view(held_).substr(0, last == std::string::npos ? 0 : last + 1));
@@ -92,14 +52,13 @@ class TaggedParser : public ReplyParser {
     (mode_ == Mode::reasoning ? delta.reasoning : delta.content) += text;
   }
   // Emits what cannot belong to a marker; returns true after consuming one.
-  bool step(ReplyDelta& delta) {
+  Result<bool> step(ReplyDelta& delta) {
     constexpr std::string_view think = "<think>", thought = "</think>", call = "<tool_call>", called = "</tool_call>";
     if (mode_ == Mode::call) {
       const auto end = held_.find(called);
       if (end == std::string::npos) return false;
-      if (auto parsed = parse_call(std::string_view(held_).substr(0, end), schemas_))
-        delta.calls.push_back(std::move(*parsed));
-      else delta.content += std::string(call) + held_.substr(0, end + called.size());
+      ZERO_ASSIGN(parsed, parse_tagged_call(std::string_view(held_).substr(0, end), schemas_));
+      delta.calls.push_back(std::move(parsed));
       held_.erase(0, end + called.size());
       mode_ = Mode::content;
       started_ = false;
@@ -149,7 +108,7 @@ class RawParser : public ReplyParser {
     held_.erase(0, n);
     return delta;
   }
-  Result<ReplyDelta> finish() override { return ReplyDelta{std::exchange(held_, {}), {}, {}}; }
+  Result<ReplyDelta> finish(bool) override { return ReplyDelta{std::exchange(held_, {}), {}, {}}; }
  private:
   std::string held_;
 };

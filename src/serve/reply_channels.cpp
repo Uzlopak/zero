@@ -26,8 +26,10 @@ class ChannelParser : public ReplyParser {
     }
     return delta;
   }
-  Result<ReplyDelta> finish() override {
+  Result<ReplyDelta> finish(bool truncated) override {
     ReplyDelta delta;
+    if (channel_ == ids_.invoke && !truncated)
+      return failure("the model ended an incomplete tool call", ErrorCode::validation);
     if (channel_ >= 0 && channel_ != ids_.invoke) flush(delta, held_.size());
     held_.clear();
     return delta;

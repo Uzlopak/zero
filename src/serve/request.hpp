@@ -1,5 +1,6 @@
 #pragma once
 #include "core/status.hpp"
+#include "serve/json_schema.hpp"
 
 #include <cstdint>
 #include <map>
@@ -16,8 +17,9 @@ struct SamplingParams {
   uint64_t seed = 0;
   uint32_t max_tokens = 0;  // 0: up to the context
 };
-// Declared JSON type of each tool parameter: schemas[tool][parameter].
+// XML argument encoding hints: "string" preserves text; other types permit JSON parsing.
 using ToolSchemas = std::map<std::string, std::map<std::string, std::string>, std::less<>>;
+using ToolValidators = std::map<std::string, JsonSchema, std::less<>>;
 struct RequestDefaults {
   SamplingParams sampling;
   bool thinking = false;
@@ -32,6 +34,7 @@ struct ApiRequest {
   SamplingParams sampling;
   std::vector<std::string> stop;
   ToolSchemas schemas;
+  ToolValidators validators;
   std::optional<uint64_t> seed;
   bool stream = false, include_usage = false, thinking = false;
 };

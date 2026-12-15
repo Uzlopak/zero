@@ -30,7 +30,9 @@ automatic tool selection and does not need `--ignore-unsupported`.
 The provider settings follow OpenCode's
 [custom provider configuration](https://opencode.ai/docs/providers).
 The server currently generates one reply at a time: subagents share that queue.
-Forced tool selection and schema-constrained output remain unsupported. Output
+Completed tool calls are checked against the offered functions and their JSON
+Schemas; see [tool validation and its supported profile](tool-calls.md).
+Forced tool selection and schema-constrained generation remain unsupported. Output
 that reaches the token limit reports `finish_reason: "length"`, even when a
 previous tool call completed; unfinished calls are not sent as executable tools.
 
@@ -101,15 +103,20 @@ calls, no client error events); those artifacts are under
 `build/agentic/opencode-candidate-20261215/`. Model weights and artifacts are not
 checked into Git.
 
+With completed tool-schema validation enabled, another run passed all three
+tasks (nine turns, 29 completed tool calls and no client or server generation
+errors), using the same 32k FP32 configuration. Its local artifacts are under
+`build/agentic/opencode-schema-20261215/`.
+
 ## Implementation checkpoints
 
 - Integration harness and configuration: implemented; initial model check passed.
-- Explicit token-limit reporting: implemented; full tool-schema validation pending.
+- Completed tool-schema validation and explicit truncation/error reporting: implemented.
 - GPU constraints for forced tools and broad JSON Schema: pending.
 - Independent sequence state and continuous batching: pending.
 - Repeated throughput, isolation and agent-quality acceptance: pending.
 
-Schema generation will cover a documented Draft 2020-12 profile, with local
+Constrained generation will cover a documented Draft 2020-12 profile, with local
 references, combinators, conditions and regular patterns. Unsupported features
 must be rejected before streaming. Constraints run on the GPU; CPU validation
 of completed tool arguments does not replace constrained token selection.

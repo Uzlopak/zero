@@ -1,5 +1,6 @@
 #include "serve/request.hpp"
 #include "serve/json.hpp"
+#include "serve/tool_schema.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -138,22 +139,6 @@ std::optional<Element> field(Element object, std::string_view key) {
   return out + "}";
 }
 
-void collect_schemas(Array tools, ToolSchemas& schemas) {
-  for (auto tool : tools) {
-    Element function;
-    if (tool["function"].get(function)) function = tool;
-    std::string_view name;
-    Object properties;
-    if (function["name"].get(name)) continue;
-    auto& types = schemas[std::string(name)];
-    if (function["parameters"]["properties"].get(properties)) continue;
-    for (auto [key, schema] : properties) {
-      std::string_view type;
-      if (!schema["type"].get(type)) types[std::string(key)] = type;
-    }
-  }
-}
-
 // The effort as a name for templates that take one: the nearest of xhigh, high, low and off.
 std::string effort_name(std::string_view given, double value) {
   if (given == "none" || given == "off") return "off";
@@ -228,8 +213,9 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
     Array list;
     if (tools->get(list)) return failure("tools must be an array");
     if (list.size() && choice != "none") {
-      json += ",\"tools\":" + simdjson::minify(list);
-      collect_schemas(list, request.schemas);
+      const auto definitions = simdjson::minify(list);
+      ZERO_CHECK(collect_tool_schemas(definitions, request.schemas, request.validators));
+      json += ",\"tools\":" + definitions;
     }
   }
   std::string effort;
