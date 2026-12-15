@@ -17,7 +17,8 @@ int main(int argc, char** argv) {
   const auto joint=load("moe_iq4xs_joint"), down=load("moe_q4k_f16");
   const auto baseline=test_value(Qwen4ZeKernel::load(*context,argc==3?argv[2]:argv[1],"moe_q4k_f16"));
   test_require(down.kernel.info().subgroup_size==8 && down.kernel.info().registers==128 &&
-      down.kernel.info().spill_bytes==0,"down kernel must retain SIMD8 and 128 GRFs without spills");
+      !down.kernel.info().spill_bytes && !down.kernel.info().private_bytes,
+      "down kernel must retain SIMD8 and 128 GRFs without scratch");
   test_require(joint.kernel.info().subgroup_size==8,"joint kernel retains native SIMD8");
   test_require(joint.kernel.info().registers==128 && joint.kernel.info().spill_bytes==0,
       "joint kernel must retain 128 GRFs without spills");
@@ -73,7 +74,9 @@ int main(int argc, char** argv) {
           ": got "+std::to_string(av[i])+", expected "+std::to_string(bv[i]));
     }
   };
-  for (const uint32_t tokens:{0u,1u,7u,8u,9u,23u,24u,25u,31u,32u,33u,65u,129u,517u,1025u,0u}) {
+  // Expert zero gets every token. Exercise both sides of each eight-entry
+  // store tile, including the last tile of a 24-entry down projection.
+  for (const uint32_t tokens:{0u,1u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,65u,129u,517u,1025u,0u}) {
     for (const auto* out:{&expected,&got,&expected_down,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
     auto batch=test_value(ZeBatch::create(*context,8));
     test_ok(batch.add("group",group.kernel,{1,1,1},{experts,1,1},
@@ -100,7 +103,10 @@ int main(int argc, char** argv) {
     const std::string label="joint FP16 tiles for "+std::to_string(tokens)+" tokens";
     same(label.c_str(),got,expected);
     same("joint down outputs",got_down,expected_down);
-    for (size_t i=0;i<got_down.size()/4;++i)
+    const size_t active=size_t(tokens)*used*hidden;
+    for (size_t i=0;i<active;++i)
       test_require(std::isfinite(readback.data<float>()[i]),"non-finite joint down output");
+    for (size_t i=active;i<got_down.size()/4;++i)
+      test_require(readback.data<uint32_t>()[i]==0,"down projection wrote an inactive route");
   }
 }

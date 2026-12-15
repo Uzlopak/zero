@@ -387,43 +387,45 @@ L4104:
         dpas.8x8 (8|M0) r108:f null:f r52:hf r84.0:hf {$0}
 (W)     sync.nop null {$2.dst}
         dpas.8x8 (8|M0)          r108:f        r108:f            r60:hf            r92.0:hf         {$0}
+// Pair the two eight-column accumulators of each route in consecutive
+// GRFs. The FP32 update order within each column stays unchanged.
         mad (8|M0)               r4.0<1>:f     r4.0<1;0>:f       r117.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r5.0<1>:f     r5.0<1;0>:f       r117.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r6.0<1>:f     r6.0<1;0>:f       r117.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r7.0<1>:f     r7.0<1;0>:f       r117.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r8.0<1>:f     r8.0<1;0>:f       r117.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r9.0<1>:f     r9.0<1;0>:f       r117.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r10.0<1>:f    r10.0<1;0>:f      r117.0<1;0>:f     r114.0<1>:f      {Compacted}
-        mad (8|M0)               r11.0<1>:f    r11.0<1;0>:f      r117.0<1;0>:f     r115.0<1>:f      {Compacted}
+        mad (8|M0)               r6.0<1>:f     r6.0<1;0>:f       r117.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r8.0<1>:f     r8.0<1;0>:f       r117.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r10.0<1>:f     r10.0<1;0>:f       r117.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r12.0<1>:f     r12.0<1;0>:f       r117.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r14.0<1>:f     r14.0<1;0>:f       r117.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r16.0<1>:f    r16.0<1;0>:f      r117.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r18.0<1>:f    r18.0<1;0>:f      r117.0<1;0>:f     r115.0<1>:f      {Compacted}
 (W)     sync.nop                             null                             {Compacted,A@1}
         dpas.8x8 (8|M0)          r108:f        null:f            r68:hf            r84.0:hf         {$0}
         dpas.8x8 (8|M0)          r108:f        r108:f            r76:hf            r92.0:hf         {$0}
-        mad (8|M0)               r12.0<1>:f    r12.0<1;0>:f      r119.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r13.0<1>:f    r13.0<1;0>:f      r119.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r14.0<1>:f    r14.0<1;0>:f      r119.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r15.0<1>:f    r15.0<1;0>:f      r119.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r16.0<1>:f    r16.0<1;0>:f      r119.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r17.0<1>:f    r17.0<1;0>:f      r119.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r18.0<1>:f    r18.0<1;0>:f      r119.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r5.0<1>:f    r5.0<1;0>:f      r119.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
+        mad (8|M0)               r7.0<1>:f    r7.0<1;0>:f      r119.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r9.0<1>:f    r9.0<1;0>:f      r119.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r11.0<1>:f    r11.0<1;0>:f      r119.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r13.0<1>:f    r13.0<1;0>:f      r119.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r15.0<1>:f    r15.0<1;0>:f      r119.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r17.0<1>:f    r17.0<1;0>:f      r119.0<1;0>:f     r114.0<1>:f      {Compacted}
         mad (8|M0)               r19.0<1>:f    r19.0<1;0>:f      r119.0<1;0>:f     r115.0<1>:f      {Compacted}
 (W)     sync.nop                             null                             {Compacted,F@1}
         dpas.8x8 (8|M0)          r108:f        null:f            r100:hf           r84.0:hf         {$0}
         dpas.8x8 (8|M0)          r108:f        r108:f            r100:hf           r92.0:hf         {$0}
         mad (8|M0)               r4.0<1>:f     r4.0<1;0>:f       r118.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r5.0<1>:f     r5.0<1;0>:f       r118.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r6.0<1>:f     r6.0<1;0>:f       r118.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r7.0<1>:f     r7.0<1;0>:f       r118.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r8.0<1>:f     r8.0<1;0>:f       r118.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r9.0<1>:f     r9.0<1;0>:f       r118.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r10.0<1>:f    r10.0<1;0>:f      r118.0<1;0>:f     r114.0<1>:f      {Compacted}
-        mad (8|M0)               r11.0<1>:f    r11.0<1;0>:f      r118.0<1;0>:f     r115.0<1>:f      {Compacted}
-        mad (8|M0)               r12.0<1>:f    r12.0<1;0>:f      r120.0<1;0>:f     r108.0<1>:f      {Compacted}
-        mad (8|M0)               r13.0<1>:f    r13.0<1;0>:f      r120.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r14.0<1>:f    r14.0<1;0>:f      r120.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r15.0<1>:f    r15.0<1;0>:f      r120.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r16.0<1>:f    r16.0<1;0>:f      r120.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r17.0<1>:f    r17.0<1;0>:f      r120.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r18.0<1>:f    r18.0<1;0>:f      r120.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r6.0<1>:f     r6.0<1;0>:f       r118.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r8.0<1>:f     r8.0<1;0>:f       r118.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r10.0<1>:f     r10.0<1;0>:f       r118.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r12.0<1>:f     r12.0<1;0>:f       r118.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r14.0<1>:f     r14.0<1;0>:f       r118.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r16.0<1>:f    r16.0<1;0>:f      r118.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r18.0<1>:f    r18.0<1;0>:f      r118.0<1;0>:f     r115.0<1>:f      {Compacted}
+        mad (8|M0)               r5.0<1>:f    r5.0<1;0>:f      r120.0<1;0>:f     r108.0<1>:f      {Compacted}
+        mad (8|M0)               r7.0<1>:f    r7.0<1;0>:f      r120.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r9.0<1>:f    r9.0<1;0>:f      r120.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r11.0<1>:f    r11.0<1;0>:f      r120.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r13.0<1>:f    r13.0<1;0>:f      r120.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r15.0<1>:f    r15.0<1;0>:f      r120.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r17.0<1>:f    r17.0<1;0>:f      r120.0<1;0>:f     r114.0<1>:f      {Compacted}
         mad (8|M0)               r19.0<1>:f    r19.0<1;0>:f      r120.0<1;0>:f     r115.0<1>:f      {Compacted}
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r125.4<0;1,0>:ud  1:w              
 (W&~f0.1) jmpi                               L7304                                
@@ -438,42 +440,42 @@ L6168:
 (W)     sync.nop null {$2.dst}
         dpas.8x8 (8|M0)          r108:f        r108:f            r60:hf            r92.0:hf         {$0}
         mad (8|M0)               r20.0<1>:f    r20.0<1;0>:f      r117.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r21.0<1>:f    r21.0<1;0>:f      r117.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r22.0<1>:f    r22.0<1;0>:f      r117.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r23.0<1>:f    r23.0<1;0>:f      r117.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r24.0<1>:f    r24.0<1;0>:f      r117.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r25.0<1>:f    r25.0<1;0>:f      r117.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r26.0<1>:f    r26.0<1;0>:f      r117.0<1;0>:f     r114.0<1>:f      {Compacted}
-        mad (8|M0)               r27.0<1>:f    r27.0<1;0>:f      r117.0<1;0>:f     r115.0<1>:f      {Compacted}
+        mad (8|M0)               r22.0<1>:f    r22.0<1;0>:f      r117.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r24.0<1>:f    r24.0<1;0>:f      r117.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r26.0<1>:f    r26.0<1;0>:f      r117.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r28.0<1>:f    r28.0<1;0>:f      r117.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r30.0<1>:f    r30.0<1;0>:f      r117.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r32.0<1>:f    r32.0<1;0>:f      r117.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r34.0<1>:f    r34.0<1;0>:f      r117.0<1;0>:f     r115.0<1>:f      {Compacted}
 (W)     sync.nop                             null                             {Compacted,F@1}
         dpas.8x8 (8|M0)          r108:f        null:f            r68:hf            r84.0:hf         {$0}
         dpas.8x8 (8|M0)          r108:f        r108:f            r76:hf            r92.0:hf         {$0}
-        mad (8|M0)               r28.0<1>:f    r28.0<1;0>:f      r119.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r29.0<1>:f    r29.0<1;0>:f      r119.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r30.0<1>:f    r30.0<1;0>:f      r119.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r31.0<1>:f    r31.0<1;0>:f      r119.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r32.0<1>:f    r32.0<1;0>:f      r119.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r33.0<1>:f    r33.0<1;0>:f      r119.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r34.0<1>:f    r34.0<1;0>:f      r119.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r21.0<1>:f    r21.0<1;0>:f      r119.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
+        mad (8|M0)               r23.0<1>:f    r23.0<1;0>:f      r119.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r25.0<1>:f    r25.0<1;0>:f      r119.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r27.0<1>:f    r27.0<1;0>:f      r119.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r29.0<1>:f    r29.0<1;0>:f      r119.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r31.0<1>:f    r31.0<1;0>:f      r119.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r33.0<1>:f    r33.0<1;0>:f      r119.0<1;0>:f     r114.0<1>:f      {Compacted}
         mad (8|M0)               r35.0<1>:f    r35.0<1;0>:f      r119.0<1;0>:f     r115.0<1>:f      {Compacted}
 (W)     sync.nop                             null                             {Compacted,F@1}
         dpas.8x8 (8|M0)          r108:f        null:f            r100:hf           r84.0:hf         {$0}
         dpas.8x8 (8|M0)          r108:f        r108:f            r100:hf           r92.0:hf         {$0}
         mad (8|M0)               r20.0<1>:f    r20.0<1;0>:f      r118.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r21.0<1>:f    r21.0<1;0>:f      r118.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r22.0<1>:f    r22.0<1;0>:f      r118.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r23.0<1>:f    r23.0<1;0>:f      r118.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r24.0<1>:f    r24.0<1;0>:f      r118.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r25.0<1>:f    r25.0<1;0>:f      r118.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r26.0<1>:f    r26.0<1;0>:f      r118.0<1;0>:f     r114.0<1>:f      {Compacted}
-        mad (8|M0)               r27.0<1>:f    r27.0<1;0>:f      r118.0<1;0>:f     r115.0<1>:f      {Compacted}
-        mad (8|M0)               r28.0<1>:f    r28.0<1;0>:f      r120.0<1;0>:f     r108.0<1>:f      {Compacted}
-        mad (8|M0)               r29.0<1>:f    r29.0<1;0>:f      r120.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r30.0<1>:f    r30.0<1;0>:f      r120.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r31.0<1>:f    r31.0<1;0>:f      r120.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r32.0<1>:f    r32.0<1;0>:f      r120.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r33.0<1>:f    r33.0<1;0>:f      r120.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r34.0<1>:f    r34.0<1;0>:f      r120.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r22.0<1>:f    r22.0<1;0>:f      r118.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r24.0<1>:f    r24.0<1;0>:f      r118.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r26.0<1>:f    r26.0<1;0>:f      r118.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r28.0<1>:f    r28.0<1;0>:f      r118.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r30.0<1>:f    r30.0<1;0>:f      r118.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r32.0<1>:f    r32.0<1;0>:f      r118.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r34.0<1>:f    r34.0<1;0>:f      r118.0<1;0>:f     r115.0<1>:f      {Compacted}
+        mad (8|M0)               r21.0<1>:f    r21.0<1;0>:f      r120.0<1;0>:f     r108.0<1>:f      {Compacted}
+        mad (8|M0)               r23.0<1>:f    r23.0<1;0>:f      r120.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r25.0<1>:f    r25.0<1;0>:f      r120.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r27.0<1>:f    r27.0<1;0>:f      r120.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r29.0<1>:f    r29.0<1;0>:f      r120.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r31.0<1>:f    r31.0<1;0>:f      r120.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r33.0<1>:f    r33.0<1;0>:f      r120.0<1;0>:f     r114.0<1>:f      {Compacted}
         mad (8|M0)               r35.0<1>:f    r35.0<1;0>:f      r120.0<1;0>:f     r115.0<1>:f      {Compacted}
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r125.4<0;1,0>:ud  2:w              
 (W&~f0.1) jmpi                               L7304                                
@@ -488,709 +490,184 @@ L6752:
 (W)     sync.nop null {$2.dst}
         dpas.8x8 (8|M0)          r108:f        r108:f            r60:hf            r92.0:hf         {$0}
         mad (8|M0)               r36.0<1>:f    r36.0<1;0>:f      r117.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f      r117.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f      r117.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r39.0<1>:f    r39.0<1;0>:f      r117.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r40.0<1>:f    r40.0<1;0>:f      r117.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f      r117.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r42.0<1>:f    r42.0<1;0>:f      r117.0<1;0>:f     r114.0<1>:f      {Compacted}
-        mad (8|M0)               r43.0<1>:f    r43.0<1;0>:f      r117.0<1;0>:f     r115.0<1>:f      {Compacted}
+        mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f      r117.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r40.0<1>:f    r40.0<1;0>:f      r117.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r42.0<1>:f    r42.0<1;0>:f      r117.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r44.0<1>:f    r44.0<1;0>:f      r117.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r46.0<1>:f    r46.0<1;0>:f      r117.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r48.0<1>:f    r48.0<1;0>:f      r117.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r50.0<1>:f    r50.0<1;0>:f      r117.0<1;0>:f     r115.0<1>:f      {Compacted}
 (W)     sync.nop                             null                             {Compacted,F@1}
         dpas.8x8 (8|M0)          r108:f        null:f            r68:hf            r84.0:hf         {$0}
         dpas.8x8 (8|M0)          r108:f        r108:f            r76:hf            r92.0:hf         {$0}
-        mad (8|M0)               r44.0<1>:f    r44.0<1;0>:f      r119.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r45.0<1>:f    r45.0<1;0>:f      r119.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r46.0<1>:f    r46.0<1;0>:f      r119.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r47.0<1>:f    r47.0<1;0>:f      r119.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r48.0<1>:f    r48.0<1;0>:f      r119.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r49.0<1>:f    r49.0<1;0>:f      r119.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r50.0<1>:f    r50.0<1;0>:f      r119.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f      r119.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
+        mad (8|M0)               r39.0<1>:f    r39.0<1;0>:f      r119.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f      r119.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r43.0<1>:f    r43.0<1;0>:f      r119.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r45.0<1>:f    r45.0<1;0>:f      r119.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r47.0<1>:f    r47.0<1;0>:f      r119.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r49.0<1>:f    r49.0<1;0>:f      r119.0<1;0>:f     r114.0<1>:f      {Compacted}
         mad (8|M0)               r51.0<1>:f    r51.0<1;0>:f      r119.0<1;0>:f     r115.0<1>:f      {Compacted}
 (W)     sync.nop                             null                             {Compacted,F@1}
         dpas.8x8 (8|M0)          r108:f        null:f            r100:hf           r84.0:hf         {$0}
         dpas.8x8 (8|M0)          r108:f        r108:f            r100:hf           r92.0:hf         {$0}
         mad (8|M0)               r36.0<1>:f    r36.0<1;0>:f      r118.0<1;0>:f     r108.0<1>:f      {Compacted,$0.dst}
-        mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f      r118.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f      r118.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r39.0<1>:f    r39.0<1;0>:f      r118.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r40.0<1>:f    r40.0<1;0>:f      r118.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f      r118.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r42.0<1>:f    r42.0<1;0>:f      r118.0<1;0>:f     r114.0<1>:f      {Compacted}
-        mad (8|M0)               r43.0<1>:f    r43.0<1;0>:f      r118.0<1;0>:f     r115.0<1>:f      {Compacted}
-        mad (8|M0)               r44.0<1>:f    r44.0<1;0>:f      r120.0<1;0>:f     r108.0<1>:f      {Compacted}
-        mad (8|M0)               r45.0<1>:f    r45.0<1;0>:f      r120.0<1;0>:f     r109.0<1>:f      {Compacted}
-        mad (8|M0)               r46.0<1>:f    r46.0<1;0>:f      r120.0<1;0>:f     r110.0<1>:f      {Compacted}
-        mad (8|M0)               r47.0<1>:f    r47.0<1;0>:f      r120.0<1;0>:f     r111.0<1>:f      {Compacted}
-        mad (8|M0)               r48.0<1>:f    r48.0<1;0>:f      r120.0<1;0>:f     r112.0<1>:f      {Compacted}
-        mad (8|M0)               r49.0<1>:f    r49.0<1;0>:f      r120.0<1;0>:f     r113.0<1>:f      {Compacted}
-        mad (8|M0)               r50.0<1>:f    r50.0<1;0>:f      r120.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f      r118.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r40.0<1>:f    r40.0<1;0>:f      r118.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r42.0<1>:f    r42.0<1;0>:f      r118.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r44.0<1>:f    r44.0<1;0>:f      r118.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r46.0<1>:f    r46.0<1;0>:f      r118.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r48.0<1>:f    r48.0<1;0>:f      r118.0<1;0>:f     r114.0<1>:f      {Compacted}
+        mad (8|M0)               r50.0<1>:f    r50.0<1;0>:f      r118.0<1;0>:f     r115.0<1>:f      {Compacted}
+        mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f      r120.0<1;0>:f     r108.0<1>:f      {Compacted}
+        mad (8|M0)               r39.0<1>:f    r39.0<1;0>:f      r120.0<1;0>:f     r109.0<1>:f      {Compacted}
+        mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f      r120.0<1;0>:f     r110.0<1>:f      {Compacted}
+        mad (8|M0)               r43.0<1>:f    r43.0<1;0>:f      r120.0<1;0>:f     r111.0<1>:f      {Compacted}
+        mad (8|M0)               r45.0<1>:f    r45.0<1;0>:f      r120.0<1;0>:f     r112.0<1>:f      {Compacted}
+        mad (8|M0)               r47.0<1>:f    r47.0<1;0>:f      r120.0<1;0>:f     r113.0<1>:f      {Compacted}
+        mad (8|M0)               r49.0<1>:f    r49.0<1;0>:f      r120.0<1;0>:f     r114.0<1>:f      {Compacted}
         mad (8|M0)               r51.0<1>:f    r51.0<1;0>:f      r120.0<1;0>:f     r115.0<1>:f      {Compacted}
 L7304:
 (W)     add (1|M0)               r125.6<1>:d   r125.6<0;1,0>:d   1:w              
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r125.6<0;1,0>:ud  r125.5<0;1,0>:ud {I@1}
 (W&f0.0) jmpi                                L1376                                
 L7352:
-        mov (8|M0)               r121.0<1>:w   0x76543210:v                              
-        mov (8|M0)               r121.0<1>:d   r121.0<1;1,0>:w                  {I@1}
-        shl (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   2:w               {Compacted,I@1}
-        add (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   r126.2<0;1,0>:d  {Compacted,I@1}
-        add (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   0:w               {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-        send.ugm (8|M0)          r122     r121    null:0  a0.2        0x22100500           {ExBSO,$0} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.2]
-(W)     add (1|M0)               r2.0<1>:d     r125.3<0;1,0>:d   -r125.1<0;1,0>:d
-(W)     add (1|M0)               r2.0<1>:d     r2.0<0;1,0>:d     0:w               {Compacted,I@1}
-(W)     sel (1|M0)    (lt)f0.0   r2.1<1>:ud    r2.0<0;1,0>:ud    8:w               {I@1}
-(W)     shl (1|M0)               r2.2<1>:d     r125.2<0;1,0>:d   2:w              
-(W)     add (1|M0)               r2.3<1>:d     r2.2<0;1,0>:d     32:w               {I@1}
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    0:w               {I@3}
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-(W&~f1.0) jmpi                               L7680                                
-L7568:
-(W)     mul (1|M0)               r127.0<1>:d   r122.0<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.0<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r4:1    a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L7680:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    1:w              
-(W&~f1.0) jmpi                               L7824                                
-L7712:
-(W)     mul (1|M0)               r127.0<1>:d   r122.1<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.1<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r5:1    a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L7824:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    2:w              
-(W&~f1.0) jmpi                               L7968                                
-L7856:
-(W)     mul (1|M0)               r127.0<1>:d   r122.2<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.2<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r6:1    a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L7968:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    3:w              
-(W&~f1.0) jmpi                               L8112                                
-L8000:
-(W)     mul (1|M0)               r127.0<1>:d   r122.3<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.3<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r7:1    a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L8112:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    4:w              
-(W&~f1.0) jmpi                               L8256                                
-L8144:
-(W)     mul (1|M0)               r127.0<1>:d   r122.4<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.4<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r8:1    a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L8256:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    5:w              
-(W&~f1.0) jmpi                               L8400                                
-L8288:
-(W)     mul (1|M0)               r127.0<1>:d   r122.5<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.5<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r9:1    a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L8400:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    6:w              
-(W&~f1.0) jmpi                               L8544                                
-L8432:
-(W)     mul (1|M0)               r127.0<1>:d   r122.6<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.6<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r10:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L8544:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    7:w              
-(W&~f1.0) jmpi                               L8688                                
-L8576:
-(W)     mul (1|M0)               r127.0<1>:d   r122.7<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.7<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r11:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L8688:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    0:w              
-(W&~f1.0) jmpi                               L8832                                
-L8720:
-(W)     mul (1|M0)               r127.0<1>:d   r122.0<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.0<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r12:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L8832:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    1:w              
-(W&~f1.0) jmpi                               L8976                                
-L8864:
-(W)     mul (1|M0)               r127.0<1>:d   r122.1<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.1<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r13:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L8976:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    2:w              
-(W&~f1.0) jmpi                               L9120                                
-L9008:
-(W)     mul (1|M0)               r127.0<1>:d   r122.2<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.2<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r14:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L9120:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    3:w              
-(W&~f1.0) jmpi                               L9264                                
-L9152:
-(W)     mul (1|M0)               r127.0<1>:d   r122.3<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.3<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r15:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L9264:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    4:w              
-(W&~f1.0) jmpi                               L9408                                
-L9296:
-(W)     mul (1|M0)               r127.0<1>:d   r122.4<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.4<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r16:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L9408:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    5:w              
-(W&~f1.0) jmpi                               L9552                                
-L9440:
-(W)     mul (1|M0)               r127.0<1>:d   r122.5<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.5<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r17:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L9552:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    6:w              
-(W&~f1.0) jmpi                               L9696                                
-L9584:
-(W)     mul (1|M0)               r127.0<1>:d   r122.6<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.6<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r18:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L9696:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    7:w              
-(W&~f1.0) jmpi                               L9840                                
-L9728:
-(W)     mul (1|M0)               r127.0<1>:d   r122.7<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.7<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r19:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L9840:
-(W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r125.4<0;1,0>:ud  1:w              
-(W&~f0.1) jmpi                               L14800                                
-L9872:
-        mov (8|M0)               r121.0<1>:w   0x76543210:v                              
-        mov (8|M0)               r121.0<1>:d   r121.0<1;1,0>:w                  {I@1}
-        shl (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   2:w               {Compacted,I@1}
-        add (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   r126.2<0;1,0>:d  {Compacted,I@1}
-        add (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   32:w               {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-        send.ugm (8|M0)          r122     r121    null:0  a0.2        0x22100500           {ExBSO,$0} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.2]
-(W)     add (1|M0)               r2.0<1>:d     r125.3<0;1,0>:d   -r125.1<0;1,0>:d
-(W)     add (1|M0)               r2.0<1>:d     r2.0<0;1,0>:d     -8:w               {Compacted,I@1}
-(W)     sel (1|M0)    (lt)f0.0   r2.1<1>:ud    r2.0<0;1,0>:ud    8:w               {I@1}
-(W)     shl (1|M0)               r2.2<1>:d     r125.2<0;1,0>:d   2:w              
-(W)     add (1|M0)               r2.3<1>:d     r2.2<0;1,0>:d     32:w               {I@1}
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    0:w               {I@3}
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-(W&~f1.0) jmpi                               L10200                                
-L10088:
-(W)     mul (1|M0)               r127.0<1>:d   r122.0<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.0<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r20:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L10200:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    1:w              
-(W&~f1.0) jmpi                               L10344                                
-L10232:
-(W)     mul (1|M0)               r127.0<1>:d   r122.1<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.1<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r21:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L10344:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    2:w              
-(W&~f1.0) jmpi                               L10488                                
-L10376:
-(W)     mul (1|M0)               r127.0<1>:d   r122.2<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.2<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r22:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L10488:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    3:w              
-(W&~f1.0) jmpi                               L10632                                
-L10520:
-(W)     mul (1|M0)               r127.0<1>:d   r122.3<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.3<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r23:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L10632:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    4:w              
-(W&~f1.0) jmpi                               L10776                                
-L10664:
-(W)     mul (1|M0)               r127.0<1>:d   r122.4<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.4<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r24:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L10776:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    5:w              
-(W&~f1.0) jmpi                               L10920                                
-L10808:
-(W)     mul (1|M0)               r127.0<1>:d   r122.5<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.5<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r25:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L10920:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    6:w              
-(W&~f1.0) jmpi                               L11064                                
-L10952:
-(W)     mul (1|M0)               r127.0<1>:d   r122.6<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.6<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r26:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L11064:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    7:w              
-(W&~f1.0) jmpi                               L11208                                
-L11096:
-(W)     mul (1|M0)               r127.0<1>:d   r122.7<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.7<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r27:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L11208:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    0:w              
-(W&~f1.0) jmpi                               L11352                                
-L11240:
-(W)     mul (1|M0)               r127.0<1>:d   r122.0<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.0<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r28:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L11352:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    1:w              
-(W&~f1.0) jmpi                               L11496                                
-L11384:
-(W)     mul (1|M0)               r127.0<1>:d   r122.1<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.1<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r29:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L11496:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    2:w              
-(W&~f1.0) jmpi                               L11640                                
-L11528:
-(W)     mul (1|M0)               r127.0<1>:d   r122.2<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.2<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r30:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L11640:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    3:w              
-(W&~f1.0) jmpi                               L11784                                
-L11672:
-(W)     mul (1|M0)               r127.0<1>:d   r122.3<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.3<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r31:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L11784:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    4:w              
-(W&~f1.0) jmpi                               L11928                                
-L11816:
-(W)     mul (1|M0)               r127.0<1>:d   r122.4<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.4<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r32:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L11928:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    5:w              
-(W&~f1.0) jmpi                               L12072                                
-L11960:
-(W)     mul (1|M0)               r127.0<1>:d   r122.5<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.5<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r33:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L12072:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    6:w              
-(W&~f1.0) jmpi                               L12216                                
-L12104:
-(W)     mul (1|M0)               r127.0<1>:d   r122.6<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.6<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r34:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L12216:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    7:w              
-(W&~f1.0) jmpi                               L12360                                
-L12248:
-(W)     mul (1|M0)               r127.0<1>:d   r122.7<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.7<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r35:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L12360:
-(W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r125.4<0;1,0>:ud  2:w              
-(W&~f0.1) jmpi                               L14800                                
-L12392:
-        mov (8|M0)               r121.0<1>:w   0x76543210:v                              
-        mov (8|M0)               r121.0<1>:d   r121.0<1;1,0>:w                  {I@1}
-        shl (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   2:w               {Compacted,I@1}
-        add (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   r126.2<0;1,0>:d  {Compacted,I@1}
-        add (8|M0)               r121.0<1>:d   r121.0<1;1,0>:d   64:w               {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-        send.ugm (8|M0)          r122     r121    null:0  a0.2        0x22100500           {ExBSO,$0} // wr:1+0, rd:1; load.ugm.d32.a32.bss[a0.2]
-(W)     add (1|M0)               r2.0<1>:d     r125.3<0;1,0>:d   -r125.1<0;1,0>:d
-(W)     add (1|M0)               r2.0<1>:d     r2.0<0;1,0>:d     -16:w               {Compacted,I@1}
-(W)     sel (1|M0)    (lt)f0.0   r2.1<1>:ud    r2.0<0;1,0>:ud    8:w               {I@1}
-(W)     shl (1|M0)               r2.2<1>:d     r125.2<0;1,0>:d   2:w              
-(W)     add (1|M0)               r2.3<1>:d     r2.2<0;1,0>:d     32:w               {I@1}
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    0:w               {I@3}
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-(W&~f1.0) jmpi                               L12720                                
-L12608:
-(W)     mul (1|M0)               r127.0<1>:d   r122.0<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.0<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r36:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L12720:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    1:w              
-(W&~f1.0) jmpi                               L12864                                
-L12752:
-(W)     mul (1|M0)               r127.0<1>:d   r122.1<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.1<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r37:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L12864:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    2:w              
-(W&~f1.0) jmpi                               L13008                                
-L12896:
-(W)     mul (1|M0)               r127.0<1>:d   r122.2<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.2<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r38:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L13008:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    3:w              
-(W&~f1.0) jmpi                               L13152                                
-L13040:
-(W)     mul (1|M0)               r127.0<1>:d   r122.3<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.3<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r39:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L13152:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    4:w              
-(W&~f1.0) jmpi                               L13296                                
-L13184:
-(W)     mul (1|M0)               r127.0<1>:d   r122.4<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.4<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r40:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L13296:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    5:w              
-(W&~f1.0) jmpi                               L13440                                
-L13328:
-(W)     mul (1|M0)               r127.0<1>:d   r122.5<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.5<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     sync.nop                             null                             {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r41:1   a0.3        0x2200B704           {ExBSO,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L13440:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    6:w              
-(W&~f1.0) jmpi                               L13576                                
-L13472:
-(W)     mul (1|M0)               r127.0<1>:d   r122.6<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.6<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r42:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L13576:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    7:w              
-(W&~f1.0) jmpi                               L13712                                
-L13608:
-(W)     mul (1|M0)               r127.0<1>:d   r122.7<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.7<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.2<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r43:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L13712:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    0:w              
-(W&~f1.0) jmpi                               L13848                                
-L13744:
-(W)     mul (1|M0)               r127.0<1>:d   r122.0<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.0<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r44:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L13848:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    1:w              
-(W&~f1.0) jmpi                               L13984                                
-L13880:
-(W)     mul (1|M0)               r127.0<1>:d   r122.1<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.1<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r45:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L13984:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    2:w              
-(W&~f1.0) jmpi                               L14120                                
-L14016:
-(W)     mul (1|M0)               r127.0<1>:d   r122.2<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.2<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r46:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L14120:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    3:w              
-(W&~f1.0) jmpi                               L14256                                
-L14152:
-(W)     mul (1|M0)               r127.0<1>:d   r122.3<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.3<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r47:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L14256:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    4:w              
-(W&~f1.0) jmpi                               L14392                                
-L14288:
-(W)     mul (1|M0)               r127.0<1>:d   r122.4<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.4<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r48:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L14392:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    5:w              
-(W&~f1.0) jmpi                               L14528                                
-L14424:
-(W)     mul (1|M0)               r127.0<1>:d   r122.5<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.5<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r49:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L14528:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    6:w              
-(W&~f1.0) jmpi                               L14664                                
-L14560:
-(W)     mul (1|M0)               r127.0<1>:d   r122.6<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.6<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r50:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
-L14664:
-(W)     cmp (8|M0)    (gt)f1.0   null<1>:ud    r2.1<0;1,0>:ud    7:w              
-(W&~f1.0) jmpi                               L14800                                
-L14696:
-(W)     mul (1|M0)               r127.0<1>:d   r122.7<0;1,0>:d   r126.6<0;1,0>:uw
-(W)     mul (1|M0)               r127.1<1>:d   r122.7<0;1,0>:d   r126.7<0;1,0>:uw
-(W)     shl (1|M0)               r127.1<1>:d   r127.1<0;1,0>:d   16:w               {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted,I@1}
-(W)     add (1|M0)               r123.0<1>:d   r123.0<0;1,0>:d   r2.3<0;1,0>:d    {Compacted,I@1}
-(W)     send.ugm (1|M0)          null     r123    r51:1   a0.3        0x2200B704           {ExBSO,A@1,$0} // wr:1+1, rd:0; store.ugm.d64x4t.a32.bss[a0.3]
-(W)     sync.allrd                           null                            
-(W)     sync.allwr                           null                            
+// Each tile has room for eight route IDs, including the partial final tile.
+// A32 byte offset = (route * output width + first column) * 4.
+// r126.6:uw and r126.7:uw are the low and high halves of that row stride.
+(W)     sync.allrd null
+(W)     sync.allwr null
+(W)     sync.nop null {A@1}
+(W)     shl (1|M0) r2.2<1>:d r125.2<0;1,0>:d 2:w
+(W)     add (1|M0) r2.0<1>:d r125.3<0;1,0>:d -r125.1<0;1,0>:d
+(W)     add (1|M0) r121.0<1>:d r126.2<0;1,0>:d 0:w
+(W)     send.ugm (1|M0) r122 r121 null:0 a0.2 0x2210C500 {ExBSO,A@1,$0}
+(W)     mul (8|M0) r60.0<1>:d r122.0<1;1,0>:d r126.6<0;1,0>:uw {$0.dst}
+(W)     mul (8|M0) r61.0<1>:d r122.0<1;1,0>:d r126.7<0;1,0>:uw
+(W)     shl (8|M0) r61.0<1>:d r61.0<1;1,0>:d 16:w {I@1}
+(W)     add (8|M0) r60.0<1>:d r60.0<1;1,0>:d r2.2<0;1,0>:d {I@3}
+(W)     add (8|M0) r62.0<1>:d r60.0<1;1,0>:d r61.0<1;1,0>:d {I@1}
+(W)     sync.nop null {I@1}
+(W)     mov (1|M0) r52.0<1>:ud r62.0<0;1,0>:ud
+(W)     mov (1|M0) r53.0<1>:ud r62.1<0;1,0>:ud
+(W)     mov (1|M0) r54.0<1>:ud r62.2<0;1,0>:ud
+(W)     mov (1|M0) r55.0<1>:ud r62.3<0;1,0>:ud
+(W)     mov (1|M0) r56.0<1>:ud r62.4<0;1,0>:ud
+(W)     mov (1|M0) r57.0<1>:ud r62.5<0;1,0>:ud
+(W)     mov (1|M0) r58.0<1>:ud r62.6<0;1,0>:ud
+(W)     mov (1|M0) r59.0<1>:ud r62.7<0;1,0>:ud
+(W)     sync.nop null {I@1}
+(W)     send.ugm (1|M0) null r52 r4:2 a0.3 0x2200C704 {ExBSO,$1}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 1:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r53 r6:2 a0.3 0x2200C704 {ExBSO,$2}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 2:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r54 r8:2 a0.3 0x2200C704 {ExBSO,$3}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 3:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r55 r10:2 a0.3 0x2200C704 {ExBSO,$4}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 4:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r56 r12:2 a0.3 0x2200C704 {ExBSO,$5}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 5:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r57 r14:2 a0.3 0x2200C704 {ExBSO,$6}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 6:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r58 r16:2 a0.3 0x2200C704 {ExBSO,$7}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 7:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r59 r18:2 a0.3 0x2200C704 {ExBSO,$8}
+(W)     sync.allrd null
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 8:w
+(W&~f1.0) jmpi LstoresDone
+LstoreTile1:
+(W)     add (1|M0) r121.0<1>:d r126.2<0;1,0>:d 32:w
+(W)     send.ugm (1|M0) r122 r121 null:0 a0.2 0x2210C500 {ExBSO,A@1,$0}
+(W)     mul (8|M0) r60.0<1>:d r122.0<1;1,0>:d r126.6<0;1,0>:uw {$0.dst}
+(W)     mul (8|M0) r61.0<1>:d r122.0<1;1,0>:d r126.7<0;1,0>:uw
+(W)     shl (8|M0) r61.0<1>:d r61.0<1;1,0>:d 16:w {I@1}
+(W)     add (8|M0) r60.0<1>:d r60.0<1;1,0>:d r2.2<0;1,0>:d {I@3}
+(W)     add (8|M0) r62.0<1>:d r60.0<1;1,0>:d r61.0<1;1,0>:d {I@1}
+(W)     sync.nop null {I@1}
+(W)     mov (1|M0) r52.0<1>:ud r62.0<0;1,0>:ud
+(W)     mov (1|M0) r53.0<1>:ud r62.1<0;1,0>:ud
+(W)     mov (1|M0) r54.0<1>:ud r62.2<0;1,0>:ud
+(W)     mov (1|M0) r55.0<1>:ud r62.3<0;1,0>:ud
+(W)     mov (1|M0) r56.0<1>:ud r62.4<0;1,0>:ud
+(W)     mov (1|M0) r57.0<1>:ud r62.5<0;1,0>:ud
+(W)     mov (1|M0) r58.0<1>:ud r62.6<0;1,0>:ud
+(W)     mov (1|M0) r59.0<1>:ud r62.7<0;1,0>:ud
+(W)     sync.nop null {I@1}
+(W)     send.ugm (1|M0) null r52 r20:2 a0.3 0x2200C704 {ExBSO,$1}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 9:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r53 r22:2 a0.3 0x2200C704 {ExBSO,$2}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 10:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r54 r24:2 a0.3 0x2200C704 {ExBSO,$3}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 11:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r55 r26:2 a0.3 0x2200C704 {ExBSO,$4}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 12:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r56 r28:2 a0.3 0x2200C704 {ExBSO,$5}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 13:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r57 r30:2 a0.3 0x2200C704 {ExBSO,$6}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 14:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r58 r32:2 a0.3 0x2200C704 {ExBSO,$7}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 15:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r59 r34:2 a0.3 0x2200C704 {ExBSO,$8}
+(W)     sync.allrd null
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 16:w
+(W&~f1.0) jmpi LstoresDone
+LstoreTile2:
+(W)     add (1|M0) r121.0<1>:d r126.2<0;1,0>:d 64:w
+(W)     send.ugm (1|M0) r122 r121 null:0 a0.2 0x2210C500 {ExBSO,A@1,$0}
+(W)     mul (8|M0) r60.0<1>:d r122.0<1;1,0>:d r126.6<0;1,0>:uw {$0.dst}
+(W)     mul (8|M0) r61.0<1>:d r122.0<1;1,0>:d r126.7<0;1,0>:uw
+(W)     shl (8|M0) r61.0<1>:d r61.0<1;1,0>:d 16:w {I@1}
+(W)     add (8|M0) r60.0<1>:d r60.0<1;1,0>:d r2.2<0;1,0>:d {I@3}
+(W)     add (8|M0) r62.0<1>:d r60.0<1;1,0>:d r61.0<1;1,0>:d {I@1}
+(W)     sync.nop null {I@1}
+(W)     mov (1|M0) r52.0<1>:ud r62.0<0;1,0>:ud
+(W)     mov (1|M0) r53.0<1>:ud r62.1<0;1,0>:ud
+(W)     mov (1|M0) r54.0<1>:ud r62.2<0;1,0>:ud
+(W)     mov (1|M0) r55.0<1>:ud r62.3<0;1,0>:ud
+(W)     mov (1|M0) r56.0<1>:ud r62.4<0;1,0>:ud
+(W)     mov (1|M0) r57.0<1>:ud r62.5<0;1,0>:ud
+(W)     mov (1|M0) r58.0<1>:ud r62.6<0;1,0>:ud
+(W)     mov (1|M0) r59.0<1>:ud r62.7<0;1,0>:ud
+(W)     sync.nop null {I@1}
+(W)     send.ugm (1|M0) null r52 r36:2 a0.3 0x2200C704 {ExBSO,$1}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 17:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r53 r38:2 a0.3 0x2200C704 {ExBSO,$2}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 18:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r54 r40:2 a0.3 0x2200C704 {ExBSO,$3}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 19:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r55 r42:2 a0.3 0x2200C704 {ExBSO,$4}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 20:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r56 r44:2 a0.3 0x2200C704 {ExBSO,$5}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 21:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r57 r46:2 a0.3 0x2200C704 {ExBSO,$6}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 22:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r58 r48:2 a0.3 0x2200C704 {ExBSO,$7}
+(W)     cmp (1|M0) (gt)f1.0 null<1>:ud r2.0<0;1,0>:ud 23:w
+(W&~f1.0) jmpi LstoresDone
+(W)     send.ugm (1|M0) null r59 r50:2 a0.3 0x2200C704 {ExBSO,$8}
+LstoresDone:
+(W)     sync.allrd null
+(W)     sync.allwr null
 L14800:
 (W)     mov (8|M0)               r127.0<1>:f   r1.0<1;1,0>:f                    {Compacted}
 (W)     sync.nop                             null                             {Compacted,F@1}
