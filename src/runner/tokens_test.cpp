@@ -247,8 +247,13 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
   const auto proj_m=test_value(Qwen4ZeKernel::load(context,directory,variant("dense_proj_q8_m").c_str()));
   test_require(proj_m.kernel.info().spill_bytes==0,"dense_proj_q8_m spills");
   const auto block=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_block"));
-  const auto& info=block.kernel.info();
-  test_require(info.subgroup_size==16 && info.registers==128 && !info.spill_bytes,"router register usage");
+  const auto router=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_batch"));
+  const auto router_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_router_m").c_str()));
+  for (const auto* kernel:{&block,&router,&router_m}) {
+    const auto& info=kernel->kernel.info();
+    test_require(info.subgroup_size==16 && info.registers==128 && !info.spill_bytes,"router register usage");
+  }
+  const auto u=ZeArg::u32;
   for (const auto& [k,n]:{std::pair{128u,1u},{384u,17u},{2048u,256u}}) {
     std::vector<uint16_t> high;
     std::vector<uint32_t> words;
@@ -257,20 +262,34 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
       high.push_back(uint16_t(words.back()>>16));
     }
     const auto full=qwen4_test_upload(context,words), compact=qwen4_test_upload(context,high);
-    same(context,"router high words k="+std::to_string(k),k,n,1,rng,
-        [&](ZeBatch& b,const ZeArg& x,const ZeArg& y) {
-          test_ok(b.add("full",block.kernel,{(n+15)/16,1,1},{128,1,1},
-                        {x,full,y,ZeArg::u32(k),ZeArg::u32(n)}));
-        },
-        [&](ZeBatch& b,const ZeBuffer& x,const ZeBuffer& y) {
-          test_ok(b.add("compact",block.kernel,{(n+15)/16,1,1},{128,1,1},
-                        {x,compact,y,ZeArg::u32(k),ZeArg::u32(n|0x80000000u)}));
-        });
+    const uint32_t stride=n==1?16:n, encoded=n|0x80000000u;
+    auto counts=widths();
+    counts.push_back(13);  // A second, partial prefill tile.
+    for (uint32_t m:counts) {
+      auto x=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*k,1.f));
+      const auto output=[&] { return qwen4_test_upload(context,std::vector<float>(size_t(m+1)*stride,-777.f)); };
+      auto expected=output(),prompt=output(),verify=output(),decode=output();
+      auto batch=test_value(ZeBatch::create(context,2*m+2));
+      for (uint32_t t=0;t<m;++t) {
+        const ZeArg input(x,size_t(t)*k*4);
+        const size_t at=size_t(t)*stride*4;
+        test_ok(batch.add("full",block.kernel,{(n+15)/16,1,1},{128,1,1},
+                          {input,full,ZeArg(expected,at),u(k),u(n)}));
+        test_ok(batch.add("compact",block.kernel,{(n+15)/16,1,1},{128,1,1},
+                          {input,compact,ZeArg(decode,at),u(k),u(encoded)}));
+      }
+      test_ok(batch.add("prompt",router.kernel,{(n+15)/16,(m+7)/8,1},{128,1,1},
+                        {x,compact,prompt,u(m),u(k),u(encoded),u(stride)}));
+      if (m<=8) test_ok(batch.add("verify",router_m.kernel,{(n+15)/16,1,1},{128,1,1},
+                                  {x,compact,verify,u(m),u(k),u(encoded),u(stride)}));
+      test_ok(batch.prepare());
+      test_ok(batch.run());
+      const std::string shape=" k="+std::to_string(k)+" m="+std::to_string(m);
+      identical("compact decode"+shape,expected,decode,expected.size()/4);
+      identical("compact prefill"+shape,expected,prompt,expected.size()/4);
+      if (m<=8) identical("compact verify"+shape,expected,verify,expected.size()/4);
+    }
   }
-  const auto router=test_value(Qwen4ZeKernel::load(context,directory,"moe_router_batch"));
-  const auto router_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_router_m").c_str()));
-  test_require(router_m.kernel.info().spill_bytes==0,"moe_router_m spills");
-  const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u},{320u,17u},{512u,32u}}) {
     std::vector<uint32_t> words(size_t(n)*k/4);
     for (auto& v:words) v=uint32_t(rng());

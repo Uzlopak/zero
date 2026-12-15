@@ -10,6 +10,12 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
 (W)     shl (1|M0)               r29.1<1>:d    r28.6<0;1,0>:d    3:w               {A@1}
 (W)     shl (1|M0)               r2.2<1>:d     r28.1<0;1,0>:d    4:w               {$0.dst}
+// Bit 31 selects compact weights. Form byte shifts and the row pointer increment once.
+(W)     shr (1|M0) r114.0<1>:ud r2.0<0;1,0>:ud 31:w
+(W)     and (1|M0) r2.0<1>:ud r2.0<0;1,0>:ud 0x7FFFFFFF:ud {I@1}
+(W)     add (1|M0) r114.1<1>:d -r114.0<0;1,0>:d 2:w {I@2}
+(W)     add (1|M0) r114.2<1>:d r114.0<0;1,0>:d 30:w
+(W)     shl (1|M0) r114.3<1>:ud r114.1<0;1,0>:ud 5:w {I@2}
 (W)     shl (1|M0)               r2.3<1>:d     r28.8<0;1,0>:ub   1:w              
 (W)     cmp (16|M0)   (lt)f1.0   null<1>:d     r29.1<0;1,0>:ud   r1.6<0;1,0>:ud   {I@3}
 (W)     add (1|M0)               r29.0<1>:d    r2.2<0;1,0>:d     r2.3<0;1,0>:d    {I@2}
@@ -138,22 +144,22 @@ L832:
 (W)     or (1|M0)                r78.7<1>:d    r4.0<0;1,0>:d     r9.0<0;1,0>:d    {Compacted}
 (W)     or (1|M0)                r79.1<1>:d    r2.3<0;1,0>:d     r2.2<0;1,0>:d   
 // Loop over the k / 16 blocks.
-L1688:
+// Build both weight pointers and the eight clamped input pointers only once.
 (W)     addc (1|M0)              r3.0<1>:ud    r29.2<0;1,0>:ud   r79.4<0;1,0>:ud  {AccWrEn}
-(W)     shl (1|M0)               r2.2<1>:d     r3.0<0;1,0>:d     2:w               {Compacted,I@1}
+(W)     shl (1|M0)               r2.2<1>:d     r3.0<0;1,0>:d     r114.1<0;1,0>:ud               {I@1}
 (W)     mov (1|M0)               r4.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r5.0<1>:ud    r2.2<0;1,0>:ud    r29.4<0;1,0>:ud  {AccWrEn,I@2}
 (W)     add (1|M0)               r2.3<1>:ud    r4.0<0;1,0>:ud    r29.3<0;1,0>:ud  {I@2}
 (W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r7.0<1>:ud    r29.7<0;1,0>:ud   r79.4<0;1,0>:ud  {AccWrEn}
-(W)     shr (1|M0)               r5.1<1>:ud    r3.0<0;1,0>:ud    30:w              
-(W)     shl (1|M0)               r3.1<1>:d     r7.0<0;1,0>:d     2:w               {Compacted,I@2}
+(W)     shr (1|M0)               r5.1<1>:ud    r3.0<0;1,0>:ud    r114.2<0;1,0>:ud
+(W)     shl (1|M0)               r3.1<1>:d     r7.0<0;1,0>:d     r114.1<0;1,0>:ud               {I@2}
 (W)     mov (1|M0)               r8.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r9.0<1>:ud    r3.1<0;1,0>:ud    r29.4<0;1,0>:ud  {AccWrEn,I@2}
 (W)     add (1|M0)               r2.4<1>:ud    r8.0<0;1,0>:ud    r33.0<0;1,0>:ud  {Compacted,I@2}
 (W)     mov (1|M0)               r10.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r11.0<1>:ud   r33.2<0;1,0>:ud   r79.4<0;1,0>:ud  {AccWrEn}
-(W)     shl (1|M0)               r5.2<1>:d     r2.3<0;1,0>:d     2:w              
+(W)     shl (1|M0)               r5.2<1>:d     r2.3<0;1,0>:d     r114.1<0;1,0>:ud
 (W)     shl (1|M0)               r4.1<1>:d     r11.0<0;1,0>:d    2:w               {Compacted,I@2}
 (W)     mov (1|M0)               r12.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r13.0<1>:ud   r4.1<0;1,0>:ud    r33.4<0;1,0>:ud  {AccWrEn,I@2}
@@ -166,10 +172,10 @@ L1688:
 (W)     shl (1|M0)               r3.1<1>:d     r2.2<0;1,0>:d     2:w               {I@6}
 (W)     mov (1|M0)               r19.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r17.0<1>:ud   r13.0<0;1,0>:ud   r78.2<0;1,0>:ud  {AccWrEn}
-(W)     shr (1|M0)               r5.3<1>:ud    r7.0<0;1,0>:ud    30:w              
+(W)     shr (1|M0)               r5.3<1>:ud    r7.0<0;1,0>:ud    r114.2<0;1,0>:ud
 (W)     mov (1|M0)               r22.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r20.0<1>:ud   r13.0<0;1,0>:ud   r78.4<0;1,0>:ud  {AccWrEn}
-(W)     shl (1|M0)               r5.4<1>:d     r2.4<0;1,0>:d     2:w              
+(W)     shl (1|M0)               r5.4<1>:d     r2.4<0;1,0>:d     r114.1<0;1,0>:ud
 (W)     mov (1|M0)               r23.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
 (W)     addc (1|M0)              r21.0<1>:ud   r13.0<0;1,0>:ud   r78.6<0;1,0>:ud  {AccWrEn}
 (W)     or (1|M0)                r5.5<1>:d     r3.1<0;1,0>:d     r2.5<0;1,0>:d    {I@7}
@@ -212,7 +218,97 @@ L1688:
 (W)     mov (2|M0)               r16.0<1>:ud   r3.4<1;1,0>:ud                   {I@7}
 (W)     mov (2|M0)               r17.0<1>:ud   r3.6<1;1,0>:ud                   {I@7}
         sync.nop                             null                             {Compacted,F@3}
-// Block read: 16 floats of one of the two rows or of one of the eight tokens.
+(W)     sync.nop null {A@1}
+(W)     cmp (16|M0) (eq)f0.0 null<1>:ud r114.0<0;1,0>:ud 0:uw
+(W&f0.0) jmpi L1688
+// Compact rows have whole 128-column tiles. Process two consecutive groups
+// of 16 at once. Lane l owns l and l+16 and updates its FP32 sums in order.
+Lcompact:
+(W)     send.ugm (1|M0) r20 r5 null:0 0x0 0x0220D580 {A@1,$1} // load.ugm.d32x16t.a64
+(W)     send.ugm (1|M0) r24 r6 null:0 0x0 0x0220D580 {A@1,$2} // load.ugm.d32x16t.a64
+(W)     send.ugm (1|M0) r80 r9 null:0 0x0 0x0240E580 {A@1,$3} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0) r84 r10 null:0 0x0 0x0240E580 {A@1,$4} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0) r88 r12 null:0 0x0 0x0240E580 {A@1,$5} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0) r92 r13 null:0 0x0 0x0240E580 {A@1,$6} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0) r96 r14 null:0 0x0 0x0240E580 {A@1,$7} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0) r100 r15 null:0 0x0 0x0240E580 {A@1,$8} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0) r104 r16 null:0 0x0 0x0240E580 {A@1,$9} // load.ugm.d32x32t.a64
+(W)     send.ugm (1|M0) r108 r17 null:0 0x0 0x0240E580 {A@1,$10} // load.ugm.d32x32t.a64
+(W)     add (1|M0) r79.4<1>:d r79.4<0;1,0>:d 32:w
+(W)     cmp (16|M0) (lt)f1.1 null<1>:ud r79.4<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
+// Advance both weight and all eight activation pointers while the reads are in flight.
+// Copy each carry out of acc0 before updating its pointer high word.
+(W)     addc (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud 64:ud {AccWrEn,$1.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r5.1<1>:ud r5.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud 64:ud {AccWrEn,$2.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r6.1<1>:ud r6.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 128:ud {AccWrEn,$3.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r9.1<1>:ud r9.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 128:ud {AccWrEn,$4.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r10.1<1>:ud r10.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r12.0<1>:ud r12.0<0;1,0>:ud 128:ud {AccWrEn,$5.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r12.1<1>:ud r12.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r13.0<1>:ud r13.0<0;1,0>:ud 128:ud {AccWrEn,$6.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r13.1<1>:ud r13.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud 128:ud {AccWrEn,$7.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r14.1<1>:ud r14.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r15.0<1>:ud r15.0<0;1,0>:ud 128:ud {AccWrEn,$8.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r15.1<1>:ud r15.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r16.0<1>:ud r16.0<0;1,0>:ud 128:ud {AccWrEn,$9.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r16.1<1>:ud r16.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r17.0<1>:ud r17.0<0;1,0>:ud 128:ud {AccWrEn,$10.src}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r17.1<1>:ud r17.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     shl (16|M0) r116.0<1>:ud r20.0<1;1,0>:uw 16:ud {$1.dst}
+(W)     shl (16|M0) r118.0<1>:ud r24.0<1;1,0>:uw 16:ud {$2.dst}
+(W)     shl (16|M0) r120.0<1>:ud r21.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r122.0<1>:ud r25.0<1;1,0>:uw 16:ud
+(W)     sync.nop null {I@1}
+        mad (16|M0) r72.0<1>:f r72.0<1;0>:f r80.0<1;0>:f r116.0<1>:f {$3.dst}
+        mad (16|M0) r54.0<1>:f r54.0<1;0>:f r80.0<1;0>:f r118.0<1>:f {F@7}
+        mad (16|M0) r70.0<1>:f r70.0<1;0>:f r84.0<1;0>:f r116.0<1>:f {$4.dst}
+        mad (16|M0) r52.0<1>:f r52.0<1;0>:f r84.0<1;0>:f r118.0<1>:f {F@7}
+        mad (16|M0) r68.0<1>:f r68.0<1;0>:f r88.0<1;0>:f r116.0<1>:f {$5.dst}
+        mad (16|M0) r48.0<1>:f r48.0<1;0>:f r88.0<1;0>:f r118.0<1>:f {F@7}
+        mad (16|M0) r66.0<1>:f r66.0<1;0>:f r92.0<1;0>:f r116.0<1>:f {$6.dst}
+        mad (16|M0) r40.0<1>:f r40.0<1;0>:f r92.0<1;0>:f r118.0<1>:f {F@7}
+        mad (16|M0) r64.0<1>:f r64.0<1;0>:f r96.0<1;0>:f r116.0<1>:f {$7.dst}
+        mad (16|M0) r44.0<1>:f r44.0<1;0>:f r96.0<1;0>:f r118.0<1>:f {F@7}
+        mad (16|M0) r60.0<1>:f r60.0<1;0>:f r100.0<1;0>:f r116.0<1>:f {$8.dst}
+        mad (16|M0) r36.0<1>:f r36.0<1;0>:f r100.0<1;0>:f r118.0<1>:f {F@7}
+        mad (16|M0) r58.0<1>:f r58.0<1;0>:f r104.0<1;0>:f r116.0<1>:f {$9.dst}
+        mad (16|M0) r74.0<1>:f r74.0<1;0>:f r104.0<1;0>:f r118.0<1>:f {F@7}
+        mad (16|M0) r56.0<1>:f r56.0<1;0>:f r108.0<1;0>:f r116.0<1>:f {$10.dst}
+        mad (16|M0) r76.0<1>:f r76.0<1;0>:f r108.0<1;0>:f r118.0<1>:f {F@7}
+        mad (16|M0) r72.0<1>:f r72.0<1;0>:f r82.0<1;0>:f r120.0<1>:f {F@7}
+        mad (16|M0) r54.0<1>:f r54.0<1;0>:f r82.0<1;0>:f r122.0<1>:f {F@7}
+        mad (16|M0) r70.0<1>:f r70.0<1;0>:f r86.0<1;0>:f r120.0<1>:f {F@7}
+        mad (16|M0) r52.0<1>:f r52.0<1;0>:f r86.0<1;0>:f r122.0<1>:f {F@7}
+        mad (16|M0) r68.0<1>:f r68.0<1;0>:f r90.0<1;0>:f r120.0<1>:f {F@7}
+        mad (16|M0) r48.0<1>:f r48.0<1;0>:f r90.0<1;0>:f r122.0<1>:f {F@7}
+        mad (16|M0) r66.0<1>:f r66.0<1;0>:f r94.0<1;0>:f r120.0<1>:f {F@7}
+        mad (16|M0) r40.0<1>:f r40.0<1;0>:f r94.0<1;0>:f r122.0<1>:f {F@7}
+        mad (16|M0) r64.0<1>:f r64.0<1;0>:f r98.0<1;0>:f r120.0<1>:f {F@7}
+        mad (16|M0) r44.0<1>:f r44.0<1;0>:f r98.0<1;0>:f r122.0<1>:f {F@7}
+        mad (16|M0) r60.0<1>:f r60.0<1;0>:f r102.0<1;0>:f r120.0<1>:f {F@7}
+        mad (16|M0) r36.0<1>:f r36.0<1;0>:f r102.0<1;0>:f r122.0<1>:f {F@7}
+        mad (16|M0) r58.0<1>:f r58.0<1;0>:f r106.0<1;0>:f r120.0<1>:f {F@7}
+        mad (16|M0) r74.0<1>:f r74.0<1;0>:f r106.0<1;0>:f r122.0<1>:f {F@7}
+        mad (16|M0) r56.0<1>:f r56.0<1;0>:f r110.0<1;0>:f r120.0<1>:f {F@7}
+        mad (16|M0) r76.0<1>:f r76.0<1;0>:f r110.0<1;0>:f r122.0<1>:f {F@7}
+(W&f1.1) jmpi Lcompact
+(W)     jmpi L3024
+// Full FP32 rows can have just 16 columns left.
+L1688:
 (W)     send.ugm (1|M0)          r20      r5      null:0  0x0            0x0220D580           {$1} // wr:1+0, rd:2; load.ugm.d32x16t.a64
 // Block read: 16 floats of one of the two rows or of one of the eight tokens.
 (W)     send.ugm (1|M0)          r24      r6      null:0  0x0            0x0220D580           {A@7,$2} // wr:1+0, rd:2; load.ugm.d32x16t.a64
@@ -253,6 +349,38 @@ L1688:
         mad (16|M0)              r74.0<1>:f    r74.0<1;0>:f      r50.0<1;0>:f      r24.0<1>:f       {Compacted}
         mad (16|M0)              r56.0<1>:f    r56.0<1;0>:f      r62.0<1;0>:f      r20.0<1>:f       {Compacted,$10.dst}
         mad (16|M0)              r76.0<1>:f    r76.0<1;0>:f      r62.0<1;0>:f      r24.0<1>:f       {Compacted}
+// A64 carries are independent for each row and token. All loads have retired.
+(W)     addc (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud r114.3<0;1,0>:ud {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r5.1<1>:ud r5.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r6.0<1>:ud r6.0<0;1,0>:ud r114.3<0;1,0>:ud {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r6.1<1>:ud r6.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 64:uw {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r9.1<1>:ud r9.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 64:uw {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r10.1<1>:ud r10.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r12.0<1>:ud r12.0<0;1,0>:ud 64:uw {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r12.1<1>:ud r12.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r13.0<1>:ud r13.0<0;1,0>:ud 64:uw {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r13.1<1>:ud r13.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r14.0<1>:ud r14.0<0;1,0>:ud 64:uw {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r14.1<1>:ud r14.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r15.0<1>:ud r15.0<0;1,0>:ud 64:uw {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r15.1<1>:ud r15.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r16.0<1>:ud r16.0<0;1,0>:ud 64:uw {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r16.1<1>:ud r16.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     addc (1|M0) r17.0<1>:ud r17.0<0;1,0>:ud 64:uw {AccWrEn}
+(W)     mov (1|M0) r115.0<1>:ud acc0.0<0;1,0>:ud
+(W)     add (1|M0) r17.1<1>:ud r17.1<0;1,0>:ud r115.0<0;1,0>:ud {I@1}
+(W)     sync.nop null {I@1}
 // Next block.
 (f1.1)  goto.b (16|M0)                       L3024                  L1688                
 // Sum each (row, token) over the lanes; lane 0 stores those inside n and m.

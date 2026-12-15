@@ -6,16 +6,19 @@
 __attribute__((intel_reqd_sub_group_size(16), reqd_work_group_size(128, 1, 1)))
 kernel void moe_router_batch(global const float* restrict x, global const float* restrict w, global float* restrict y,
                              uint m, uint k, uint n, uint stride) {
+  // Bit 31 marks a matrix whose low FP32 words are all zero.
+  const uint high = n >> 31;
+  n &= 0x7fffffffu;
   const uint first = (get_group_id(0) * 8 + get_sub_group_id()) * R, lane = get_sub_group_local_id();
   const uint token = get_group_id(1) * T;
   if (first >= n || token >= m) return;
   const uint live = min(m - token, (uint)T);
   global const uint* values = (global const uint*)x + (size_t)token * k;
-  global const uint* rows[R];
+  size_t rows[R];
   float sum[R][T];
   #pragma unroll
   for (uint r = 0; r < R; ++r) {
-    rows[r] = (global const uint*)w + (size_t)min(first + r, n - 1) * k;
+    rows[r] = (size_t)min(first + r, n - 1) * k;
     #pragma unroll
     for (uint t = 0; t < T; ++t) sum[r][t] = 0.0f;
   }
@@ -23,7 +26,11 @@ kernel void moe_router_batch(global const float* restrict x, global const float*
   for (uint i = 0; i < k; i += 16) {
     float weight[R];
     #pragma unroll
-    for (uint r = 0; r < R; ++r) weight[r] = as_float(intel_sub_group_block_read(rows[r] + i));
+    for (uint r = 0; r < R; ++r) {
+      const size_t at = rows[r] + i;
+      weight[r] = high ? as_float((uint)((global const ushort*)w)[at + lane] << 16)
+                       : as_float(intel_sub_group_block_read((global const uint*)w + at));
+    }
     #pragma unroll
     for (uint t = 0; t < T; ++t) {
       const float a = as_float(intel_sub_group_block_read(values + (size_t)min(t, live - 1) * k + i));

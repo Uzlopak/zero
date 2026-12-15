@@ -1,3 +1,4 @@
+// n bit 31 selects the zero-low-word FP32 layout for whole 128-column tiles.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             
@@ -7,6 +8,8 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
+(W)     and (1|M0) r2.7<1>:ud r2.0<0;1,0>:ud 0x80000000:ud
+(W)     and (1|M0) r2.0<1>:ud r2.0<0;1,0>:ud 0x7FFFFFFF:ud {I@1}
 (W)     shl (1|M0)               r2.5<1>:d     r96.1<0;1,0>:d    4:w               {A@1}
 (W)     shl (1|M0)               r2.6<1>:d     r96.8<0;1,0>:ub   1:w              
 (W)     add (1|M0)               r97.3<1>:d    r2.5<0;1,0>:d     r2.6<0;1,0>:d    {I@1}
@@ -56,6 +59,34 @@ L504:
 (W)     mov (1|M0)               r97.5<1>:d    128:w                              
 (W)     mov (1|M0)               r97.0<1>:d    0:w                              
 L696:
+(W)     cmp (16|M0) (eq)f1.1 null<1>:ud r2.7<0;1,0>:ud 0:uw
+(W&f1.1) jmpi Lfull
+// One 256-byte block per row. Expand each high word into its original
+// FP32 bit pattern in the same lane and column order as the full loads.
+(W)     shl (1|M0) r3.0<1>:ud r99.0<0;1,0>:ud 1:w
+(W)     shl (1|M0) r4.0<1>:ud r98.0<0;1,0>:ud 1:w
+(W)     mov (1|M0) a0.0<1>:ud r2.3<0;1,0>:d {A@1}
+(W)     send.ugm (1|M0) r24 r3 null:0 a0.0 0x2280F500 {ExBSO,A@1,$3} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     send.ugm (1|M0) r32 r4 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1} // load.ugm.d32x64t.a32.bss[a0.0]
+(W)     shl (16|M0) r64.0<1>:ud r24.0<1;1,0>:uw 16:ud {$3.dst}
+(W)     shl (16|M0) r48.0<1>:ud r32.0<1;1,0>:uw 16:ud {$1.dst}
+(W)     shl (16|M0) r66.0<1>:ud r25.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r50.0<1>:ud r33.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r68.0<1>:ud r26.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r52.0<1>:ud r34.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r70.0<1>:ud r27.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r54.0<1>:ud r35.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r72.0<1>:ud r28.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r56.0<1>:ud r36.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r74.0<1>:ud r29.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r58.0<1>:ud r37.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r76.0<1>:ud r30.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r60.0<1>:ud r38.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r78.0<1>:ud r31.0<1;1,0>:uw 16:ud
+(W)     shl (16|M0) r62.0<1>:ud r39.0<1;1,0>:uw 16:ud
+(W)     sync.nop null {I@1}
+(W)     jmpi Lweights
+Lfull:
 (W)     shl (1|M0)               r3.0<1>:d     r99.0<0;1,0>:d    2:w               {Compacted,$3.src}
 (W)     shl (1|M0)               r4.0<1>:d     r98.0<0;1,0>:d    2:w               {Compacted,$1.src}
 (W)     mov (1|M0)               a0.0<1>:ud    r2.3<0;1,0>:d                    {A@1}
@@ -75,6 +106,7 @@ L696:
 (W)     send.ugm (1|M0)          r52      r8      null:0  a0.0        0x2240E500           {ExBSO,A@3,$8} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
 (W)     send.ugm (1|M0)          r56      r9      null:0  a0.0        0x2240E500           {ExBSO,A@2,$4} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
 (W)     send.ugm (1|M0)          r60      r10     null:0  a0.0        0x2240E500           {ExBSO,A@1,$2} // wr:1+0, rd:4; load.ugm.d32x32t.a32.bss[a0.0]
+Lweights:
 (W)     mov (1|M0)               f1.1<1>:uw    r97.14<0;1,0>:uw                
 (W)     add (1|M0)               r99.0<1>:d    r99.0<0;1,0>:d    128:w               {Compacted}
 (W)     add (1|M0)               r98.0<1>:d    r98.0<0;1,0>:d    128:w               {Compacted}

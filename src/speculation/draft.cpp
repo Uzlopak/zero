@@ -157,8 +157,8 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
   };
   const auto experts=[&]()->Status {
     const size_t rows=size_t(c_.experts)*c_.expert_width;
-    ZERO_ASSIGN(router,w.plain(p+"ffn_gate_inp.weight",GgufType::F32,c_.experts,hidden));
-    ZERO_ASSIGN(shared_row,w.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,hidden));
+    ZERO_ASSIGN(router,w.router(p+"ffn_gate_inp.weight",c_.experts,hidden));
+    ZERO_ASSIGN(shared_row,w.router(p+"ffn_gate_inp_shexp.weight",1,hidden));
     ZERO_ASSIGN(gate,q5k(p+"ffn_gate_exps.weight",rows,hidden));
     ZERO_ASSIGN(up,q5k(p+"ffn_up_exps.weight",rows,hidden));
     ZERO_ASSIGN(down,q5k(p+"ffn_down_exps.weight",size_t(c_.experts)*hidden,c_.expert_width));

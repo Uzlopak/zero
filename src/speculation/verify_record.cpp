@@ -2,6 +2,7 @@
 // kernel where one exists (bit-identical per token) and the one-token kernel once per token where none does.
 // The recurrences run deferred and keep, per layer, what their commit needs.
 #include "speculation/verify.hpp"
+#include "layers/moe.hpp"
 #include "layers/attn.hpp"
 #include "cli/model_sampler.hpp"
 
@@ -168,8 +169,10 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
   const auto experts=[&]()->Status {
     const uint32_t n=c_.experts, used=c_.experts_used, width_=c_.expert_width, shared=c_.shared_width;
     const size_t rows=size_t(n)*width_;
-    ZERO_ASSIGN(router,w_.plain(p+"ffn_gate_inp.weight",GgufType::F32,n,hidden));
-    ZERO_ASSIGN(shared_row,w_.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,hidden));
+    ZERO_ASSIGN(router,w_.router(p+"ffn_gate_inp.weight",n,hidden));
+    ZERO_ASSIGN(shared_row,w_.router(p+"ffn_gate_inp_shexp.weight",1,hidden));
+    ZERO_ASSIGN(router_rows,qwen4_router_rows(*router,n,hidden));
+    ZERO_ASSIGN(shared_rows,qwen4_router_rows(*shared_row,1,hidden));
     ZERO_ASSIGN(gate,w_.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
     ZERO_ASSIGN(up,w_.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
     ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(n)*hidden,width_));
@@ -178,10 +181,10 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
     if (used>16 || n>256 || width_%128 || hidden%128) return failure("Qwen4: unsupported mixture-of-experts shape");
     // moe_router_m sums as moe_router_block does; the shared gate's value of each token 16 floats apart.
-    ZERO_CHECK(add("moe_router_m",{(n+15)/16,1,1},{buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(n),
+    ZERO_CHECK(add("moe_router_m",{(n+15)/16,1,1},{buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),
         u(n)},false));
     ZERO_CHECK(batch.add("shared_router_m",kernels_.at("moe_router_m").kernel,{1,1,1},{128,1,1},{buffer("mixed"),
-        *shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)},false));
+        *shared_row,buffer("gate_sum"),u(m),u(hidden),u(shared_rows),u(16)},false));
     ZERO_CHECK(q8("shared_gate",buffer("mixed"),*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
     ZERO_CHECK(q8("shared_up",buffer("mixed"),*su.words,*su.scales,buffer("s_up"),hidden,shared));
     ZERO_CHECK(batch.add("moe_top",kernels_.at("moe_top").kernel,{m,1,1},{16,1,1},

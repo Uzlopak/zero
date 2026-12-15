@@ -1,5 +1,5 @@
 // moe_router_block(x, w, y, k, n). Bit 31 of n means every FP32 low word
-// is zero and w stores just the high words. The shared gate always uses full FP32.
+// is zero and w stores just the high words. Each matrix selects its own layout.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             
 (W)     and (1|M0)               r127.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud             

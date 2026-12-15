@@ -76,19 +76,26 @@ void routers(ZeContext& context) {
   }
   auto full=words;
   full.back()|=1;
-  const auto path=write({{"exact",width,rows,0,bytes_of(words)},{"full",width,rows,0,bytes_of(full)}});
+  const std::vector<uint32_t> tail(144,0x3f800000u);
+  const auto path=write({{"exact",width,rows,0,bytes_of(words)},{"full",width,rows,0,bytes_of(full)},
+                         {"tail",tail.size(),1,0,bytes_of(tail)}});
   auto file=test_value(GgufFile::open(path));
   std::filesystem::remove(path);
   std::shared_ptr<Qwen4ZeWeights> weights=test_value(Qwen4ZeWeights::create(context,file,5000));
   const auto* compact=done(*weights,weights->router("exact",rows,width));
   test_require(holds(context,*compact,high.data(),high.size()*2),"high words differ");
-  test_require(holds(context,*done(*weights,weights->plain("exact",GgufType::F32,rows,width)),
-                     words.data(),words.size()*4),"prefill lost original router");
-  const auto* plain=done(*weights,weights->plain("full",GgufType::F32,rows,width));
-  test_require(done(*weights,weights->router("full",rows,width))==plain &&
+  test_require(weights->device_bytes()==high.size()*2,"router allocated a second copy");
+  test_require(!weights->plain("exact",GgufType::F32,rows,width),"compact router returned as FP32");
+  const auto* plain=done(*weights,weights->router("full",rows,width));
+  test_require(test_value(weights->plain("full",GgufType::F32,rows,width))==plain &&
                holds(context,*plain,full.data(),full.size()*4),"last low bit must force full router");
+  test_require(weights->device_bytes()==high.size()*2+full.size()*4,"duplicate fallback router");
+  test_require(holds(context,*done(*weights,weights->router("tail",1,tail.size())),tail.data(),tail.size()*4),
+               "router with a partial tile must keep all FP32 words");
   auto child=test_value(Qwen4ZeWeights::sequence(weights));
-  test_require(test_value(child->router("exact",rows,width))==compact,"duplicate decode router");
+  test_require(test_value(child->router("exact",rows,width))==compact &&
+               test_value(child->router("full",rows,width))==plain && !child->device_bytes(),
+               "sequences must inherit both router layouts");
 }
 
 // Tensors of several staging chunks give the bytes the whole-tensor packers give.

@@ -1,6 +1,7 @@
 // One layer of the batched prompt graph. The engram computes its pointwise stages over the chunk,
 // then its causal convolution reads the prior history and the chunk's inputs before committing history.
 #include "runner/prefill.hpp"
+#include "layers/moe.hpp"
 #include "layers/dense.hpp"
 
 namespace zero {
@@ -213,8 +214,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
   const auto experts=[&]()->Status {
     const uint32_t n=c_.experts, used=c_.experts_used, w=c_.expert_width, shared=c_.shared_width;
     const size_t rows=size_t(n)*w;
-    ZERO_ASSIGN(router,w_.plain(p+"ffn_gate_inp.weight",GgufType::F32,n,hidden));
-    ZERO_ASSIGN(shared_row,w_.plain(p+"ffn_gate_inp_shexp.weight",GgufType::F32,1,hidden));
+    ZERO_ASSIGN(router,w_.router(p+"ffn_gate_inp.weight",n,hidden));
+    ZERO_ASSIGN(shared_row,w_.router(p+"ffn_gate_inp_shexp.weight",1,hidden));
+    ZERO_ASSIGN(router_rows,qwen4_router_rows(*router,n,hidden));
+    ZERO_ASSIGN(shared_rows,qwen4_router_rows(*shared_row,1,hidden));
     ZERO_ASSIGN(gate,w_.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
     ZERO_ASSIGN(up,w_.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
     ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(n)*hidden,w));
@@ -225,10 +228,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
     ZERO_CHECK(add("moe_router_batch",{(n+15)/16,m/8,1},128,
-        {buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(n),u(n)},false));
+        {buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),u(n)},false));
     // One row; each token's value 16 floats apart, as moe_sum reads it.
     ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
-        {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(1),u(16)}));
+        {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(shared_rows),u(16)}));
     ZERO_CHECK(add("moe_top",{m,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)}));
     // One work-group, a work-item per expert: the lists and where each begins in the tiles; its SLM slot
     // words hold choices 0..15.
