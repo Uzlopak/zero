@@ -70,8 +70,11 @@ struct Snapshot {
     Qwen4ZeOptions options;
     options.positions=1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
     ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
-    for (int count:{1,8,9,10,11,12,13,14,15,24,40,120,520,523,536,1023}) {
-      const auto input=std::span(tokens).first(size_t(count)+8);
+    // Change the input when revisiting a cached width, including after eviction.
+    size_t offset=0;
+    for (int count:{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530}) {
+      const auto input=std::span(tokens).subspan(offset%8,size_t(count)+8);
+      ++offset;
       Snapshot a,b;
       ZERO_ASSIGN(before,inspect(*gpu,input,true,a));
       ZERO_ASSIGN(after,inspect(*gpu,input,false,b));

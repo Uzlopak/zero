@@ -271,9 +271,20 @@ For dense attention without drafting or taps, two to seven leading rows can
 share one exact verification pass with the output head disabled. All rows
 commit. The remaining rows can share a single graph when they fit the
 available scratch space. A final eight-row tile keeps its original kernels
-while full sixteen-row tiles use the wide kernels. Each sequence retains
-only its most recent additional graph of each kind. Recording a new shape
-has a first-use cost, which a repeated benchmark can hide during warmup.
+while full sixteen-row tiles use the wide kernels.
+
+Each sequence keeps the three most recently used exact prefix widths and
+the three most recently used combined batch widths in separate caches.
+A hit reuses the recorded commands with fresh token IDs, engram rows and
+positions. Combined graphs borrow the widest batch's activation buffers.
+Exact prefix graphs each own scratch for their deferred recurrent updates.
+Resetting the sequence retains the graphs. A new width still pays its
+recording cost, which a fixed-width benchmark can hide during warmup.
+
+To exercise reuse, run `zero bench -m MODEL.gguf --ple ENGRAM -p 160 -b 85 -n 0 -r 5`.
+Each repetition alternates between 85 tokens (5 exact and 80 batched)
+and 75 tokens (3 exact and 72 batched). Use the same model and seed for
+the fixed-width controls and measure generation separately.
 
 The HTTP server can save a checkpoint before the last prompt token without
 running selection on the prefix. The final token still runs separately.
