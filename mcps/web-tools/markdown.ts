@@ -1,4 +1,5 @@
 import TurndownService from 'turndown';
+import { prepareTables } from './markdown-tables.ts';
 import { gfm } from 'turndown-plugin-gfm';
 
 function fencedExample(node: HTMLElement) {
@@ -11,35 +12,6 @@ function fencedExample(node: HTMLElement) {
   }
   const fence = '`'.repeat(width);
   return '\n\n' + fence + language + '\n' + code + '\n' + fence + '\n\n';
-}
-
-// GFM needs one heading row. An implicit header following a caption or
-// colgroup is otherwise missed, causing the plugin to emit raw HTML.
-function prepareTable(table: HTMLTableElement) {
-  const doc = table.ownerDocument;
-  if (table.caption) {
-    const caption = doc.createElement('p');
-    caption.append(...table.caption.childNodes);
-    table.before(caption);
-    table.deleteCaption();
-  }
-  const row = table.rows[0];
-  if (!row) {
-    table.remove();
-    return;
-  }
-  const head = table.createTHead();
-  if (!head.rows.length) {
-    if ([...row.cells].every((cell) => cell.tagName === 'TH')) head.append(row);
-    else {
-      const header = head.insertRow();
-      for (const _ of row.cells) header.append(doc.createElement('th'));
-    }
-  } else if (head.rows.length > 1) {
-    const extra = doc.createElement('tbody');
-    extra.append(...[...head.rows].slice(1));
-    head.after(extra);
-  }
 }
 
 function subOrSuperscript(content: string, node: HTMLElement) {
@@ -86,7 +58,7 @@ function prepareOrderedList(list: HTMLOListElement) {
 
 export function markdown(main: HTMLElement) {
   for (const list of main.querySelectorAll('ol')) prepareOrderedList(list);
-  for (const table of main.querySelectorAll('table')) prepareTable(table);
+  prepareTables(main);
   return new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
     .use(gfm)
     .addRule('taskState', {
