@@ -1,4 +1,4 @@
-import { boundedText, fetchResponse, ResponseError } from './network.ts';
+import { boundedText, discardBody, fetchResponse, ResponseError } from './network.ts';
 
 function retryHint(response: Response) {
   if (response.status !== 429 && response.status !== 503) return '';
@@ -27,7 +27,7 @@ export async function backend(
     throw new Error(provider + ' request failed. Check the endpoint and connection.');
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    discardBody(response);
     signal.throwIfAborted();
     throw new Error(provider + ' returned HTTP ' + response.status + '.' + retryHint(response));
   }

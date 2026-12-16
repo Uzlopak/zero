@@ -36,9 +36,15 @@ export function publicUrl(raw: string): URL {
 
 export class ResponseError extends Error {}
 
+// Stream cancellation starts synchronously, but the upstream cleanup can
+// reject or stall after the response status has already decided the outcome.
+export function discardBody(response: Response) {
+  void response.body?.cancel().catch(() => {});
+}
+
 async function boundedBytes(response: Response, limit: number) {
   if (!response.ok || !response.body) {
-    await response.body?.cancel();
+    discardBody(response);
     throw new Error('HTTP ' + response.status);
   }
   const reader = response.body.getReader();
@@ -52,8 +58,11 @@ async function boundedBytes(response: Response, limit: number) {
       if (length > limit) throw new ResponseError('Response exceeds byte limit of ' + limit);
       chunks.push(value);
     }
+  } catch (error) {
+    void reader.cancel().catch(() => {});
+    throw error;
   } finally {
-    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
 }
 
@@ -73,7 +82,7 @@ export async function fetchResponse(url: URL, init: RequestInit & { signal: Abor
   init.signal.throwIfAborted();
   const response = await globalThis.fetch(url, init);
   if (init.signal.aborted) {
-    void response.body?.cancel().catch(() => {});
+    discardBody(response);
     init.signal.throwIfAborted();
   }
   return response;
@@ -122,7 +131,7 @@ export async function readPublic(
       const response = await fetchResponse(url, init);
       const location = response.headers.get('location');
       if ([301, 302, 303, 307, 308].includes(response.status) && location) {
-        await response.body?.cancel();
+        discardBody(response);
         url = publicUrl(new URL(location, url).href);
         continue;
       }
@@ -132,7 +141,7 @@ export async function readPublic(
         response.ok &&
         !['text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown'].includes(type)
       ) {
-        await response.body?.cancel();
+        discardBody(response);
         throw new Error('Unsupported content type: ' + (type || 'missing'));
       }
       const bytes = await boundedBytes(response, 2 * 1024 * 1024);
