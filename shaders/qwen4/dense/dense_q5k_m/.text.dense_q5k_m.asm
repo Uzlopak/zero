@@ -55,6 +55,12 @@ L384:
 L448:
         join (8|M0)                          L8776                                
 L464:
+// Bit 31 of m selects MTP EH. The first k/2 columns share one embedding.
+// r118.0 is free until the output address calculation.
+(W)     asr (1|M0)               r118.0<1>:d   r2.3<0;1,0>:d     31:w
+(W)     and (1|M0)               r2.3<1>:ud    r2.3<0;1,0>:ud    0x7FFFFFFF:ud
+(W)     and (1|M0)               r118.0<1>:ud  r118.0<0;1,0>:ud  r75.1<0;1,0>:ud   {I@2}
+(W)     shr (1|M0)               r118.0<1>:ud  r118.0<0;1,0>:ud  1:w               {I@1}
 // Loop setup: the token flags, the token strides (t * 4k bytes, 64-bit), the constants, the sums zeroed, b = 0.
 (W)     mul (1|M0)               acc0.0<1>:ud  r2.0<0;1,0>:ud    0xC:uw             
 (W)     mach (1|M0)              r5.0<1>:ud    r2.0<0;1,0>:ud    0xC:ud              {AccWrEn}
@@ -82,6 +88,7 @@ L464:
         mov (8|M0)               r82.0<1>:d    r3.0<1;1,0>:uw                  
 (W)     mov (1|M0)               r76.5<1>:ud   r4.0<0;1,0>:ud                  
 L808:
+(W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r77.3<0;1,0>:ud   r118.0<0;1,0>:ud  {I@1}
 // Block loop. The lane's x address x + 4 * (256 b + 4 lane), then the block's header and the eight sub-blocks of
 // token 0's activations, all issued before the decoding so the loads overlap it.
 (W)     shl (1|M0)               r2.4<1>:d     r77.3<0;1,0>:d    8:w               {I@5}
@@ -459,6 +466,8 @@ L808:
         add (8|M0)               acc0.0<1>:f   acc0.0<1;1,0>:f   acc1.0<1;1,0>:f 
         mad (8|M0)               acc1.0<1>:f   acc2.0<1;0>:f     r64.0<1;0>:f      r113.0<1>:f      {F@3}
         add (8|M0)               r81.0<1>:f    acc0.0<1;1,0>:f   acc1.0<1;1,0>:f 
+// Uniform jump leaves the SIMD mask unchanged, bypassing the other streams' loads.
+(W&f0.0) jmpi                                Lshared
 // m < 2: the block is done.
 (~f1.1) goto (8|M0)                          L8648                  L8648                
 L5496:
@@ -748,6 +757,13 @@ L8664:
 L8744:
 (W)     mov (1|M0)               r77.4<1>:d    r117.0<0;1,0>:d                 
 (W)     jmpi                                 L808                                
+Lshared:
+// Copy the FP32 partial sums before any horizontal reduction. The next block
+// accumulates in exactly the same order as four independent scalar projections.
+        mov (8|M0)               r80.0<1>:f    r81.0<1;1,0>:f                   {F@1}
+        mov (8|M0)               r79.0<1>:f    r81.0<1;1,0>:f
+        mov (8|M0)               r78.0<1>:f    r81.0<1;1,0>:f
+(W)     jmpi                                 L8664
 L8776:
         join (8|M0)                          L10056                                
 L8792:

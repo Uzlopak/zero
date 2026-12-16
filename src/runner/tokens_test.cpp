@@ -91,6 +91,37 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
     }
   }
 }
+// The EH input has a shared embedding followed by a different residual in each stream.
+void shared_embedding(ZeContext& context,const std::string& directory,std::mt19937& rng) {
+  const auto one=test_value(Qwen4ZeKernel::load(context,directory,"dense_q5k"));
+  const auto all=test_value(Qwen4ZeKernel::load(context,directory,"dense_q5k_m"));
+  const auto u=ZeArg::u32;
+  for (const uint32_t h:{256u,2048u}) {
+    const uint32_t k=2*h,n=33;
+    const auto raw=qwen4_test_blocks(rng,n*(k/256),176,{0,2},0.001f);
+    auto weights=test_value(ZeBuffer::create(context,raw.size()));
+    test_ok(qwen4_ze_pack(GgufType::Q5_K,raw,{weights.data<uint8_t>(),weights.size()}));
+    for (const uint32_t m:widths()) {
+      auto joined=qwen4_test_noise(rng,m*k,1.f);
+      for (uint32_t t=1;t<m;++t) std::copy_n(joined.begin(),h,joined.begin()+t*k);
+      const auto original=qwen4_test_upload(context,joined);
+      // Poison the redundant copies so reading them independently cannot pass.
+      for (uint32_t t=1;t<m;++t) std::fill_n(joined.begin()+t*k,h,123.f);
+      const auto input=qwen4_test_upload(context,joined);
+      auto want=test_value(ZeBuffer::create(context,m*n*4));
+      auto got=qwen4_test_upload(context,std::vector<float>(m*n+1,-777.f));
+      auto batch=test_value(ZeBatch::create(context,m+1));
+      for (uint32_t t=0;t<m;++t)
+        test_ok(qwen4_ze_dense(batch,one.kernel,ZeArg(original,t*k*4),weights,ZeArg(want,t*n*4),k,n));
+      test_ok(batch.add("eh_proj",all.kernel,{(n+15)/16,1,1},{128,1,1},
+          {input,weights,got,got,u(k),u(n),u(n),u(m|qwen4_shared_embedding)}));
+      test_ok(batch.prepare());
+      test_ok(batch.run());
+      test_require(std::memcmp(want.mapped(),got.mapped(),want.size())==0,"EH differs from scalar projections");
+      test_require(got.data<float>()[m*n]==-777.f,"EH wrote past the final stream");
+    }
+  }
+}
 // ple_bf16 per token against ple_bf16_m (the engram and indexer projections of every verify row at once), 1 to 8 tokens, odd row counts too.
 void bf16(ZeContext& context, const std::string& directory, std::mt19937& rng) {
   const auto one=test_value(Qwen4ZeKernel::load(context,directory,"ple_bf16"));
@@ -563,6 +594,7 @@ int main(int argc, char** argv) {
   auto context=test_value(ZeContext::create());
   std::mt19937 rng(11);
   for (const auto type:{GgufType::Q5_K,GgufType::Q6_K}) dense(*context,argv[1],type,rng);
+  if (!wide) shared_embedding(*context,argv[1],rng);
   hyper(*context,argv[1],rng);
   shared_router(*context,argv[1]);
   batched(*context,argv[1],rng);

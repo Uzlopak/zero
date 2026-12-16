@@ -5,7 +5,9 @@
 // (draft_gate.hpp). Every block matrix is Q5_K (the modules' q5k paths).
 #include "runner/ze.hpp"
 #include "runner/shared.hpp"
+#include "layers/dense.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstring>
 
@@ -14,7 +16,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   auto& ze=*context_;
   ZERO_ASSIGN(join,Qwen4ZeKernel::load(ze,directory,"mtp_join"));
   mtp_join_.emplace(std::move(join));
-  ZERO_ASSIGN(dense,Qwen4ZeKernel::load(ze,directory,"dense_q5k"));
+  ZERO_ASSIGN(dense,Qwen4ZeKernel::load(ze,directory,"dense_q5k_m"));
   dense_q5k_.emplace(std::move(dense));
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
     ZERO_ASSIGN(made,ZeBuffer::create(ze,bytes));
@@ -123,9 +125,8 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
     return w.packed(name,GgufType::Q5_K,rows,width);
   };
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  // The input: the token's embedding and the trunk's last residual, normed and joined per stream (mtp_join,
-  // four groups per stream), then eh_proj per stream into the block's own residual streams. The four products
-  // are independent and run side by side; dense_q5k takes sixteen rows per group.
+  // mtp_join produces identical embedding halves. Decode each EH weight block once
+  // and continue the shared embedding's lane sums with each stream's own residual.
   ZERO_ASSIGN(table,q5k("token_embd.weight",c_.vocab,hidden));
   ZERO_ASSIGN(enorm,w.plain(p+"nextn.enorm.weight",GgufType::F32,1,hidden));
   ZERO_ASSIGN(hnorm,w.plain(p+"nextn.hnorm.weight",GgufType::F32,1,wide));
@@ -133,10 +134,13 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
   ZERO_CHECK(head_->embed(batch,*io.ids,*table,*s.draft_embedding,hidden,1,c_.vocab));
   ZERO_CHECK(batch.add("mtp_join",mtp_join_->kernel,{c_.hc_count*4,1,1},{128,1,1},
       {*s.draft_embedding,chained?*s.draft_residual:*s.residual,*enorm,*hnorm,*s.joined,u(hidden),ZeArg::f32(c_.epsilon)}));
-  for (uint32_t t=0;t<c_.hc_count;++t)
+  for (uint32_t t=0;t<c_.hc_count;t+=4) {
+    const uint32_t streams=std::min(4u,c_.hc_count-t);
+    const ZeArg out(*s.draft_residual,size_t(t)*hidden*4);
     ZERO_CHECK(batch.add("eh_proj",dense_q5k_->kernel,{(hidden+15)/16,1,1},{128,1,1},
-        {ZeArg(*s.joined,size_t(t)*2*hidden*4),*eh,ZeArg(*s.draft_residual,size_t(t)*hidden*4),u(2*hidden),
-         u(hidden)},t+1==c_.hc_count));
+        {ZeArg(*s.joined,size_t(t)*2*hidden*4),*eh,out,out,u(2*hidden),u(hidden),u(hidden),
+         u(streams|qwen4_shared_embedding)},t+streams==c_.hc_count));
+  }
   const auto connect=[&](const std::string& prefix, auto&& block)->Status {
     ZERO_ASSIGN(norm,w.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,q5k(prefix+"_down_inject.weight",c_.hc_rank+c_.hc_count,wide));

@@ -17,6 +17,9 @@ kernel void dense_q5k_m(global const float* x, global const uchar* weights, glob
   const uint row = get_group_id(0) * 16 + get_sub_group_id(), lane = get_sub_group_local_id();
   if (row >= n) return;
   const uint blocks = k / 256;
+  // MTP EH shares the embedding half. Keep the unrounded lane sums in dot order.
+  const uint shared_blocks = (m >> 31) ? blocks / 2 : 0;
+  m &= 0x7fffffffu;
   global const uchar* block = weights + (size_t)row * blocks * 176;
   float sum[TOKENS] = {0.0f, 0.0f, 0.0f, 0.0f};
   #pragma nounroll
@@ -56,6 +59,10 @@ kernel void dense_q5k_m(global const float* x, global const uchar* weights, glob
     #pragma unroll
     for (uint t = 1; t < TOKENS; ++t) {
       if (t >= m) break;
+      if (b < shared_blocks) {
+        sum[t] = sum[0];
+        continue;
+      }
       #pragma unroll
       for (uint j = 0; j < 8; ++j) xs[j] = vload4(0, x + (size_t)t * k + b * 256 + j * 32 + 4 * lane);
       #pragma unroll

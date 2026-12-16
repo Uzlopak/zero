@@ -57,6 +57,8 @@ int main(int argc, char** argv) {
   test_ok(qwen4_stream_norm(h_n,hnorm,streams,epsilon));
   for (uint32_t s=0;s<streams;++s) {
     const float* got=joined.data<float>()+2*size_t(s)*width;
+    test_require(std::memcmp(got,joined.data<float>(),width*sizeof(float))==0,
+                 "EH projection needs the same embedding bits in every stream");
     const std::string at=" of stream "+std::to_string(s);
     close("normed embedding"+at,{got,width},e_n);
     close("normed residual"+at,{got+width,width},std::span(h_n).subspan(size_t(s)*width,width));
