@@ -25,12 +25,14 @@ export function publicUrl(raw: string): URL {
     url.username ||
     url.password ||
     url.port ||
-    /(^|\.)(localhost|local|internal|onion)$/.test(host) ||
-    raw.length > 4096
+    /(^|\.)(localhost|local|internal|onion)$/.test(host)
   )
     throw new Error('Use a public HTTP(S) URL without credentials or a custom port');
   if (isIP(host)) checkedAddresses([host]);
   url.hash = '';
+  // Search hands the serialized URL to the next fetch. Apply the limit
+  // to that exact address, after percent encoding and fragment removal.
+  if (url.href.length > 4096) throw new Error('Request URL exceeds 4096 characters after encoding');
   return url;
 }
 

@@ -233,3 +233,15 @@ test('backend JSON rejects malformed UTF-8 before parsing and accepts a leading 
   bytes = Buffer.from('\ufeff{"text":"Café 😀 �"}');
   assert.deepEqual(await backend(url, t.signal), { text: 'Café 😀 �' });
 });
+
+test('the URL limit applies to the actual request after encoding and removing the fragment', () => {
+  const base = 'https://docs.test/';
+  const fits = base + 'a'.repeat(4096 - base.length);
+  assert.equal(publicUrl(fits + '#local').href, fits);
+  assert.equal(publicUrl(base + 'guide#' + 'x'.repeat(4096)).href, base + 'guide');
+  for (const raw of [fits + 'a', base + '旅'.repeat(460), base + '?q=' + '😀'.repeat(350)]) {
+    assert.throws(() => publicUrl(raw), /4096/);
+  }
+  const normalized = publicUrl(base + '旅'.repeat(450)).href;
+  assert.equal(publicUrl(normalized).href, normalized);
+});

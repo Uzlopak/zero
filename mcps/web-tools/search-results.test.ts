@@ -233,3 +233,17 @@ test('a successful redirect to an earlier failed result replaces its excerpt wit
   assert.equal(results[0].author, 'Ada');
   assert.equal(results[0].notice, undefined);
 });
+
+test('a provider URL too long to open after encoding leaves room for the next search result', async (t) => {
+  const next = 'https://docs.test/guide';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      results: [{ url: 'https://docs.test/' + '旅'.repeat(460) }, { url: next }]
+    })
+  );
+  const hits = await snippets().find('web_search', { query: 'guide', numResults: 1 }, t.signal);
+  assert.deepEqual(
+    hits.map((hit) => hit.url),
+    [next]
+  );
+});
