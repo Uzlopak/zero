@@ -3,7 +3,25 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { listen, settings } from './service.ts';
-import { HttpCalls } from './http-calls.ts';
+import { HttpCalls, withSessionIds } from './http-calls.ts';
+
+test('session detection passes non-JSON requests to the SDK without reading or parsing them', async (t) => {
+  const handler = withSessionIds({
+    async fetch(request, options) {
+      assert.equal(options?.parsedBody, undefined);
+      assert.equal(request.bodyUsed, false);
+      return new Response(null, { status: 415 });
+    }
+  });
+  for (const body of ['not json', '{"method":"initialize"}']) {
+    const request = new Request('http://localhost/mcp', { method: 'POST', body });
+    const clone = t.mock.method(request, 'clone');
+    const response = await handler.fetch(request);
+    assert.equal(response.status, 415);
+    assert.equal(clone.mock.callCount(), 0);
+    assert.equal(response.headers.get('mcp-session-id'), null);
+  }
+});
 
 for (const batch of [false, true]) {
   test(

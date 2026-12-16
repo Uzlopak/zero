@@ -1,20 +1,23 @@
 import { randomUUID } from 'node:crypto';
 import {
   isInitializeRequest,
+  isJsonContentType,
   isJSONRPCRequest,
   type McpHttpHandler,
   type RequestId
 } from '@modelcontextprotocol/server';
 
 const sessionHeader = 'mcp-session-id';
+type HttpHandler = Pick<McpHttpHandler, 'fetch'>;
 
 // A legacy HTTP cancellation arrives on a separate POST. Give each client
 // its own request ID namespace without retaining idle sessions or transports.
-export function withSessionIds(handler: McpHttpHandler): Pick<McpHttpHandler, 'fetch'> {
+export function withSessionIds(handler: HttpHandler): HttpHandler {
   return {
     async fetch(request, options) {
       if (
         request.method !== 'POST' ||
+        !isJsonContentType(request.headers.get('content-type')) ||
         request.headers.has(sessionHeader) ||
         request.headers.has('mcp-method')
       )

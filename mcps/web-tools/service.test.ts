@@ -75,6 +75,25 @@ for (const mode of ['http', 'stdio'])
       assert.equal(challenge.status, 401);
       assert.equal(challenge.headers.get('www-authenticate'), 'Bearer');
       assert.equal(challenge.headers.get('access-control-allow-origin'), origin);
+      for (const [authorization, status] of [
+        ['Bearer wrong', 401],
+        ['Bearer secret', 415]
+      ] as const) {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: {
+            origin,
+            authorization,
+            'content-type': 'text/plain',
+            accept: 'application/json, text/event-stream'
+          },
+          body: 'not json'
+        });
+        assert.equal(response.status, status);
+        assert.equal(response.headers.get('access-control-allow-origin'), origin);
+        assert.equal(response.headers.get('mcp-session-id'), null);
+        assert.doesNotMatch(await response.text(), /wrong|secret|not json/);
+      }
       const malformed = await fetch(url, {
         method: 'POST',
         headers: {
