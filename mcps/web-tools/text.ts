@@ -19,3 +19,24 @@ export function truncate(text: string, limit: number) {
   // Zero rejects lone UTF-16 surrogates in JSON.
   return text.slice(0, prefixEnd(text, limit)).toWellFormed();
 }
+
+// A cut inside a fenced example would turn the next page or source header
+// into code. Reserve the closing line inside the original character budget.
+export function truncateMarkdown(text: string, limit: number) {
+  const excerpt = truncate(text, limit);
+  if (excerpt.length === text.length) return excerpt;
+  let open: RegExpExecArray | undefined;
+  for (const line of excerpt.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm)) {
+    const [, marker, info] = line;
+    if (!open) {
+      if (marker[0] !== '`' || !info.includes('`')) open = line;
+    } else if (marker.startsWith(open[1]) && !info.trim()) {
+      open = undefined;
+    }
+  }
+  if (!open) return excerpt;
+  const marker = open[1];
+  const body = truncate(excerpt, limit - marker.length - 1);
+  if (body.length <= open.index + open[0].length + 1) return excerpt.slice(0, open.index) || '…';
+  return body.replace(/(?:\r\n?|\n)$/, '') + '\n' + marker;
+}

@@ -2,7 +2,7 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import { markdown } from './markdown.ts';
 import { count, mapLimit, publicUrl, readPublic, reason, type DocumentBody } from './network.ts';
-import { truncate } from './text.ts';
+import { truncate, truncateMarkdown } from './text.ts';
 
 export type Page = {
   url: string;
@@ -119,7 +119,7 @@ export async function fetchPages(
       const lines = ['# ' + page.title, 'URL: ' + page.url];
       if (page.published) lines.push('Published: ' + page.published);
       if (page.author) lines.push('Author: ' + page.author);
-      return { ok: true, text: [...lines, '', truncate(page.text, limit)].join('\n') };
+      return { ok: true, text: [...lines, '', truncateMarkdown(page.text, limit)].join('\n') };
     } catch (error) {
       signal.throwIfAborted();
       return { ok: false, text: 'Error fetching URL ' + (index + 1) + ': ' + reason(error) };

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extract, readPage } from './pages.ts';
+import { extract, fetchPages, readPage } from './pages.ts';
 
 const url = 'https://docs.test/guide';
 
@@ -143,4 +143,23 @@ test('inline styles on MathML elements do not discard the entire article', () =>
   });
   assert.match(page.text, /Variable x is positive/);
   assert.doesNotMatch(page.text, /hidden/);
+});
+
+test('a clipped code block does not absorb the next fetched page', async (t) => {
+  const urls = [url, 'https://docs.test/next'];
+  const first = '```ts\nconst x = "😀";\nconst y = 2;\n```';
+  const page = await fetchPages(
+    { urls, maxCharacters: 24 },
+    async (address) => ({
+      url: address,
+      title: address === url ? 'First' : 'Next',
+      text: address === url ? first : 'Second page',
+      links: []
+    }),
+    t.signal
+  );
+  const clipped = page.text.split('\n\n')[1];
+  assert.equal(clipped, '```ts\nconst x = "😀";\n```');
+  assert([...clipped].length <= 24);
+  assert.match(page.text, /\n```\n\n# Next/);
 });

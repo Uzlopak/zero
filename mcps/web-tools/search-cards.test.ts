@@ -19,3 +19,13 @@ test('escaping a card separator preserves surrounding blank lines and indentatio
   const text = 'Heading\n\n---\n\n    indented\n\nend';
   assert.equal(searchCards([{ ...source, text }], 1000), header + text.replace('---', '—'));
 });
+
+test('a context limit closes a Markdown fence without cutting through its delimiters', () => {
+  const text = 'Intro\n~~~~js\nfirst\n~~~\nlast line\n~~~~';
+  const cards = (budget: number) =>
+    searchCards([{ ...source, text }], header.length + budget).slice(header.length);
+  assert.equal(cards(100), text);
+  assert.equal(cards(15), 'Intro\n');
+  assert.equal(cards(27), 'Intro\n~~~~js\nfirst\n~~~\n~~~~');
+  assert.equal(cards(10), 'Intro\n');
+});

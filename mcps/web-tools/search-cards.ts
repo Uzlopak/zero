@@ -1,5 +1,5 @@
 import type { Source } from './search.ts';
-import { truncate } from './text.ts';
+import { truncate, truncateMarkdown } from './text.ts';
 
 export function searchCards(sources: Source[], limit: number) {
   if (!sources.length) return truncate('No search results found.', limit);
@@ -37,7 +37,7 @@ export function searchCards(sources: Source[], limit: number) {
       limit -= reserved;
     }
     const body = source.text.replace(/^[^\S\r\n]*---[^\S\r\n]*$/gm, '—');
-    const excerpt = truncate(body, limit);
+    const excerpt = truncateMarkdown(body, limit);
     result += excerpt + notice;
     if (excerpt.length < body.length) break;
     limit -= [...excerpt].length;

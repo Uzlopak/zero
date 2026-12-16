@@ -2,7 +2,7 @@ import { reason } from './network.ts';
 import type { Page, Reader } from './pages.ts';
 import { publicationDate, type Options } from './search-options.ts';
 import type { Source, Summarize } from './search.ts';
-import { truncate } from './text.ts';
+import { truncate, truncateMarkdown } from './text.ts';
 
 function ranked(items: string[], hints?: string[]) {
   if (!hints?.length) return items;
@@ -84,7 +84,7 @@ export async function pageContent(
   if (o.enableHighlights) parts.push(passages(page.text, o));
   if (o.enableSummary && summarize)
     parts.push(await summarize(page, o.summaryQuery?.trim() || o.query, signal));
-  if (o.showText) parts.push(truncate(page.text, o.textMaxCharacters));
+  if (o.showText) parts.push(truncateMarkdown(page.text, o.textMaxCharacters));
   if (subpageLimit) {
     const origin = new URL(page.url).origin;
     const seen = new Set([page.url]);
@@ -98,7 +98,7 @@ export async function pageContent(
         if (seen.has(child.url) || new URL(child.url).origin !== origin) continue;
         seen.add(child.url);
         if (matchesText(child.text, o))
-          parts.push('Subpage: ' + child.url + '\n' + truncate(child.text, o.textMaxCharacters));
+          parts.push('Subpage: ' + child.url + '\n' + truncateMarkdown(child.text, o.textMaxCharacters));
       } catch (error) {
         signal.throwIfAborted();
         parts.push('Subpage unavailable: ' + reason(error));
