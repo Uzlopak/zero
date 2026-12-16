@@ -175,3 +175,30 @@ test('context before a late focus term cannot turn a partial URL into a differen
   });
   assert.match(passages(text, full), /https:\/\/docs.test\/releases\/next\/2026\/more\/updates\/details/);
 });
+
+test('fallback snippets respect the requested highlight focus and sentence count', async (t) => {
+  const content = 'General introduction. More background. Orbital period is 42 days. Further reading.';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [{ url, content }] }));
+  const search = new Search('https://search.test/', async () => {
+    throw new Error('offline');
+  });
+  const [hit] = await search.find(
+    'web_search_advanced',
+    {
+      query: 'guide',
+      enableHighlights: true,
+      highlightsQuery: 'orbital period',
+      highlightsNumSentences: 1,
+      highlightsMaxCharacters: 38
+    },
+    t.signal
+  );
+  assert.equal(hit.text, 'Orbital period is 42 days.');
+  assert.match(hit.notice ?? '', /Search excerpt only/);
+  const [plain] = await search.find(
+    'web_search_advanced',
+    { query: 'guide', textMaxCharacters: 21 },
+    t.signal
+  );
+  assert.equal(plain.text, 'General introduction.');
+});

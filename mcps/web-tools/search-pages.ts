@@ -35,9 +35,9 @@ export async function enrich(
       o.subpages
     )
       return;
-    const limit = o.showText ? o.textMaxCharacters : o.highlightsMaxCharacters;
     const notice = '[Search excerpt only. Page read failed: ' + reason(error) + ']';
-    return { ...src, text: truncateProse(src.text, limit), notice };
+    const text = o.showText ? truncateProse(src.text, o.textMaxCharacters) : passages(src.text, o);
+    return { ...src, text, notice };
   }
   // The provider's PDF designation applies only to the screened URL.
   if (page.url !== src.url && !o.allowedResult(new URL(page.url))) return;
