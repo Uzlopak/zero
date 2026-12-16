@@ -1,31 +1,9 @@
+import { passages, ranked } from './highlights.ts';
 import { reason } from './network.ts';
 import { shareReads, type Page, type Reader } from './pages.ts';
 import { publicationDate, type Options } from './search-options.ts';
 import type { Source, Summarize } from './search.ts';
 import { truncate, truncateMarkdown } from './text.ts';
-
-function ranked(items: string[], hints?: string[]) {
-  if (!hints?.length) return items;
-  const terms = new Set(hints.map((hint) => hint.toLowerCase()));
-  return items
-    .map((s) => {
-      const lower = s.toLowerCase();
-      let rank = 0;
-      for (const term of terms) if (lower.includes(term)) rank++;
-      return { s, rank };
-    })
-    .sort((a, b) => b.rank - a.rank)
-    .map((x) => x.s);
-}
-
-function passages(text: string, o: Options) {
-  const terms = (o.highlightsQuery?.trim() || o.query).split(/\s+/, 20);
-  const sentences = text.split(/(?<=[.!?])\s+|\n+/, 1500).filter((s) => s.trim());
-  const selected = ranked(sentences, terms)
-    .slice(0, o.highlightsNumSentences ?? 5)
-    .join(' ');
-  return truncate(selected, o.highlightsMaxCharacters);
-}
 
 function matchesText(text: string, o: Options) {
   if (!o.includeText?.length && !o.excludeText?.length) return true;
@@ -103,7 +81,8 @@ export async function pageContent(
   if (subpageLimit) {
     const origin = new URL(page.url).origin;
     const seen = new Set([page.url]);
-    for (const link of ranked(page.links, o.subpageTarget)) {
+    const links = o.subpageTarget ? ranked(page.links, o.subpageTarget, page.links.length) : page.links;
+    for (const link of links) {
       if (!subpageLimit) break;
       if (seen.has(link) || new URL(link).origin !== origin) continue;
       signal.throwIfAborted();
