@@ -24,6 +24,7 @@ test(
       reads = 0;
     const finish = Promise.withResolvers<void>();
     const releaseSearch = Promise.withResolvers<void>();
+    let stopped = false;
     t.after(() => releaseSearch.resolve());
     t.after(() => finish.resolve());
     let modelCalls = 0;
@@ -38,6 +39,13 @@ test(
         return;
       }
       searches++;
+      if (searches === 1) {
+        res.once('close', () => {
+          stopped = true;
+        });
+        res.write('{"results":[');
+        return;
+      }
       await releaseSearch.promise;
       res.setHeader('content-type', 'application/json');
       res.end(
@@ -145,6 +153,11 @@ test(
     assert.match(await decide('Deny'), /denied/);
     assert.equal(searches, 0);
     await send('web_search', 'query', 'Node');
+    await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+    await t.waitFor(() => assert.equal(searches, 1));
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await t.waitFor(() => assert(stopped, 'Stop must close the upstream search'));
+    await send('web_search', 'query', 'Node');
     const [results] = await Promise.all([
       decide('Allow once'),
       page
@@ -154,7 +167,7 @@ test(
         .finally(() => releaseSearch.resolve())
     ]);
     assert.match(results, /Title: Node guide/);
-    assert.equal(searches, 1);
+    assert.equal(searches, 2);
     await page.getByText('Searched web for "Node"', { exact: true }).first().click();
     await page.locator('a[href="https://guide.test/page"]').first().waitFor();
     await send('web_fetch', 'urls', '["https://guide.test/page"]');
@@ -166,7 +179,7 @@ test(
     assert.match(fetched, /Reference version 42/);
     assert.match(fetched, /😀$/);
     assert.equal(reads, 1);
-    assert.equal(searches, 1);
+    assert.equal(searches, 2);
     await page.close();
 
     expected = ['deep_researcher_check', 'deep_researcher_start'];
@@ -182,6 +195,6 @@ test(
     assert.match(await decide('Allow once'), /Research complete/);
     assert.equal(modelCalls, 2);
     assert.equal(reads, 2);
-    assert.equal(searches, 2);
+    assert.equal(searches, 3);
   }
 );
