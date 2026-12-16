@@ -1,6 +1,5 @@
 #include "serve/backend_qwen4.hpp"
 
-#include "speculation/draft_length.hpp"
 #include "ze/kernels.hpp"
 #include "cli/options.hpp"
 #include "model/config.hpp"

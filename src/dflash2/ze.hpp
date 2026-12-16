@@ -32,7 +32,6 @@ class Dflash2Ze {
   // Device copies of host weights (BF16 keeps the top half of each float) and zeroed activations, owned here.
   [[nodiscard]] Result<const ZeBuffer*> keep(const std::vector<float>&, bool bf16);
   [[nodiscard]] Result<const ZeBuffer*> scratch(size_t floats);
-  uint32_t ring_rows() const { return ring_rows_; }
   // With a sink, each submission runs timed and adds its dispatch times (and the gaps between) under prefix + dispatch name.
   void set_profile(ZeProfile* sink) { profile_=sink; }
   [[nodiscard]] static Status add_times(const ZeBatch&, const std::string& prefix, ZeProfile& sink);

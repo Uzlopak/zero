@@ -84,8 +84,11 @@ void test_qwen4_lookup() {
         "Qwen4 whole-piece lookup and byte fallback keep piece boundaries");
   check(encode(tokenizer, "bcd") == Ids{kBcd}, "Qwen4 ignores missing merges for whole tokens");
   fixture.id("padding_token_id", kBcd);
+  fixture.id("eot_token_id", kAb);
   const auto special_file = test_value(fixture.open());
   const auto special = test_value(Tokenizer::create(special_file));
+  check(special.special_id("ab") == kAb && encode(special, "ab") == Ids{'a', 'b'},
+        "end-of-turn metadata reserves the token for explicit control lookup");
   check(encode(special, "bcd") == Ids{'b', 'c', 'd'},
         "a metadata control ID is excluded even when its vocabulary type is normal");
   std::string bytes;

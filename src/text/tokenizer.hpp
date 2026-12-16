@@ -24,7 +24,6 @@ class Tokenizer {
   bool byte_bpe() const { return bpe_; }  // individual pieces have no sentence-prefix adjustment
   std::optional<int32_t> bos_id() const { return bos_; }
   std::optional<int32_t> eos_id() const { return eos_; }
-  std::optional<int32_t> eot_id() const { return eot_; }
   std::optional<int32_t> pad_id() const { return pad_; }
   auto named_special_tokens() const { return std::span(named_tokens_); }
   std::optional<int32_t> special_id(std::string_view piece) const;
@@ -58,7 +57,7 @@ class Tokenizer {
   std::vector<int32_t> user_defined_;
   std::unordered_map<uint64_t, Merge> merges_;
   std::array<int32_t, 256> byte_ids_{};
-  std::optional<int32_t> bos_, eos_, eot_, pad_, unk_;
+  std::optional<int32_t> bos_, eos_, pad_, unk_;
   std::vector<std::pair<std::string_view, std::string_view>> named_tokens_;
   std::vector<std::vector<std::string_view>> special_prefix_{256};
 };

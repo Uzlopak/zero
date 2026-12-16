@@ -209,7 +209,6 @@ Status Tokenizer::initialize(const GgufFile& file) {
     special_.emplace(tokens_[size_t(id)], id);
     if (key == "tokenizer.ggml.bos_token_id") bos_ = id;
     else if (key == "tokenizer.ggml.eos_token_id") eos_ = id;
-    else if (key == "tokenizer.ggml.eot_token_id") eot_ = id;
     else if (key == "tokenizer.ggml.padding_token_id") pad_ = id;
     else if (key == "tokenizer.ggml.unknown_token_id") unk_ = id;
     else if (key == "tokenizer.ggml.separator_token_id" ||

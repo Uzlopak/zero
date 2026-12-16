@@ -1,5 +1,4 @@
 #include "text/jinja.hpp"
-#include "text/jinja_arguments.hpp"
 #include "text/jinja_input.hpp"
 
 #include <bit>
@@ -132,12 +131,6 @@ using Type = simdjson::dom::element_type;
   }
   return {};
 }
-}
-
-Status validate_jinja_arguments(simdjson::dom::element arguments) {
-  // request -> messages -> message -> tool_calls -> call -> function -> arguments
-  std::vector<JinjaNode> nodes;
-  return flatten(arguments, nodes, 6);
 }
 
 Result<ChatRequest> JinjaTemplate::encode_request(const Tokenizer& tokenizer, std::string_view json,
