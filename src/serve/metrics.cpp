@@ -121,7 +121,8 @@ void histogram(std::string& out, std::string_view name, std::string_view help, c
 }
 }
 
-std::string Metrics::render(std::string_view model, uint32_t context, const DeviceStats& device) const {
+std::string Metrics::render(std::string_view model, uint32_t context, const DeviceStats& device,
+                            const ExpertLoadMetrics* experts) const {
   const std::lock_guard lock(mutex_);
   std::string out;
   const auto gauge = [&](std::string_view name, std::string_view help, auto value, std::string_view labels = {}) {
@@ -143,6 +144,12 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
   }
   gauge("zero_requests_running", "Requests being answered.", running_);
   gauge("zero_requests_waiting", "Requests waiting for the model.", waiting_);
+  if (experts) {
+    gauge("zero_experts_loaded", "Routed experts currently resident across all layers.",
+          experts->loaded.load(std::memory_order_relaxed));
+    counter("zero_expert_cache_loads_total", "Experts loaded on cache misses, including reloads and prompt overflow.",
+            experts->cache_loads.load(std::memory_order_relaxed));
+  }
   counter("zero_prompt_tokens_total", "Prompt tokens read (not those taken from the prefix cache).", prompt_tokens_);
   counter("zero_generation_tokens_total", "Tokens generated.", generated_);
   counter("zero_draft_tokens_total", "Draft tokens verified.", drafted_);

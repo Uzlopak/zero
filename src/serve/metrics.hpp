@@ -1,5 +1,6 @@
 #pragma once
 // Prometheus text for GET /metrics: what the server did, by request.
+#include "core/experts.hpp"
 #include "serve/device.hpp"
 #include "serve/generate.hpp"
 
@@ -44,7 +45,8 @@ class Metrics {
   // Constant labels of zero_build_info (commit, kv, speculation, ...), set once.
   void set_info(std::map<std::string, std::string> labels);
   [[nodiscard]] std::string requests_json() const;
-  [[nodiscard]] std::string render(std::string_view model, uint32_t context, const DeviceStats&) const;
+  [[nodiscard]] std::string render(std::string_view model, uint32_t context, const DeviceStats&,
+                                   const ExpertLoadMetrics* experts=nullptr) const;
 
  private:
   struct Histogram {

@@ -35,6 +35,7 @@ struct ServeEngine {
   std::function<bool(int32_t)> is_stop;
   MessageStarts message_starts;  // where a chat prompt's messages begin, see generate.hpp
   std::shared_ptr<const ExpertActivity> experts;
+  std::shared_ptr<const ExpertLoadMetrics> expert_loads;
 };
 struct HttpCall {
   std::string method, path, authorization, content_type, host, body;

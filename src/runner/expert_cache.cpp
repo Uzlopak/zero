@@ -116,12 +116,19 @@ Status ExpertCache::service(uint32_t i) {
       // The abort jump skips every consumer. A short preadv can overwrite
       // any victim, so discard ownership before the next submitted planner.
       std::lock_guard lock(mutex_);
-      valid_=0;
+      invalidate_above(0);
       return result;
     }
   }
-  ++reads_.requests;
-  reads_.experts+=mail[1];
+  ++requests_;
+  loads_->cache_loads.fetch_add(mail[1],std::memory_order_relaxed);
+  // expert_plan fills empty slots in ascending order. The highest one-based
+  // destination extends that prefix, while overflow has destination zero.
+  auto& loaded=layers_[i].loaded;
+  if (count>loaded) {
+    loads_->loaded.fetch_add(count-loaded,std::memory_order_relaxed);
+    loaded=uint32_t(count);
+  }
   return {};
 }
 

@@ -42,7 +42,8 @@ class ExpertCache final : private ZeBatchResource {
   ExpertPlanes planes(uint32_t layer,bool scalar) const;
   const ZeBuffer& slots() const { return slots_; }
   uint32_t capacity() const { return capacity_; }
-  ExpertReads reads() const { return reads_; }
+  ExpertReads reads() const { return {requests_,loads_->cache_loads.load(std::memory_order_relaxed)}; }
+  std::shared_ptr<const ExpertLoadMetrics> load_metrics() const { return loads_; }
   size_t committed_bytes() const;
   size_t device_bytes() const;
  private:
@@ -51,6 +52,7 @@ class ExpertCache final : private ZeBatchResource {
   struct Layer {
     std::array<std::unique_ptr<ZePagedMemory>,3> backing;
     ZeBuffer gate,up,down,state;
+    uint32_t loaded=0;
     size_t committed() const;
   };
   uint32_t requested_slots() const;
@@ -65,13 +67,15 @@ class ExpertCache final : private ZeBatchResource {
   Fill fill_;
   Place place_;
   std::vector<ExpertTarget> targets_;
-  ExpertReads reads_;
+  uint64_t requests_=0;
+  std::shared_ptr<ExpertLoadMetrics> loads_=std::make_shared<ExpertLoadMetrics>();
   uint32_t capacity_{},n_{},used_{},gu_{},dn_{};
   [[nodiscard]] Status acquire() override;
   void release() override;
   [[nodiscard]] Status monitor(ExpertCachePolicy);
   [[nodiscard]] Status maintain();
   [[nodiscard]] Status trim(uint32_t keep);
+  void invalidate_above(uint32_t keep);
   size_t mapped_bytes() const;
   ZeContext& ctx_;
   ExpertCachePolicy policy_;

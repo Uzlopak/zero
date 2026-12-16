@@ -59,7 +59,8 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
     return;
   }
   if (metrics) {
-    auto body=metrics_.render(engine_.model_id,engine_.context,read_device_stats());const auto joint=slots_.joint_stats();
+    auto body=metrics_.render(engine_.model_id,engine_.context,read_device_stats(),engine_.expert_loads.get());
+    const auto joint=slots_.joint_stats();
     body+="# HELP zero_joint_batches_total Shared target passes across sequences.\n# TYPE zero_joint_batches_total counter\nzero_joint_batches_total "+std::to_string(joint.batches)+
       "\n# HELP zero_joint_sequences_total Sequence steps in shared target passes.\n# TYPE zero_joint_sequences_total counter\nzero_joint_sequences_total "+std::to_string(joint.sequences)+"\n";
     out.send(200,"text/plain; version=0.0.4",body);

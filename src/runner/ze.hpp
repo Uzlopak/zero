@@ -88,6 +88,10 @@ class Qwen4Ze {
   // Siblings share the context, immutable weights and optional activity totals. Serialize their calls.
   [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence() const;
   std::shared_ptr<const ExpertActivity> expert_activity() const { return activity_; }
+  std::shared_ptr<const ExpertLoadMetrics> expert_load_metrics() const {
+    if (auto* cache=weights_->experts()) return cache->load_metrics();
+    return std::make_shared<ExpertLoadMetrics>(uint64_t(layers_)*c_.experts);
+  }
   std::string expert_cache_file() const;
   size_t expert_cache_bytes() const {
     return weights_->experts()?weights_->experts()->committed_bytes():0;

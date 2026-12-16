@@ -63,6 +63,7 @@ int main(int argc,char** argv) {
     return free_bytes.load();
   };
   auto growing=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill,policy));
+  const auto metrics=growing->load_metrics();
   const size_t initial=growing->committed_bytes();
   test_require(initial<=6u<<20,"allocated the maximum at startup");
   auto ids=test_value(ZeBuffer::create(*ctx,64));
@@ -72,12 +73,14 @@ int main(int argc,char** argv) {
   for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=i;
   fail=true;
   test_require(!grow.run() && growing->committed_bytes()==initial,"failed read grew cache");
+  test_require(metrics->loaded==0 && metrics->cache_loads==0,"failed read counted as an expert load");
   fail=false;
   test_ok(grow.run());
   const size_t first=growing->committed_bytes();
   test_require(first>=13u<<20 && first<=19u<<20,"wrong initial demand backing");
   test_ok(grow.run());
   test_require(first==growing->committed_bytes() && growing->reads().requests==1,"hit grew cache");
+  test_require(metrics->loaded==8 && metrics->cache_loads==8,"hit counted as an expert load");
   for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=8+i;
   test_ok(grow.run(true));
   test_require(growing->committed_bytes()>=26u<<20 && growing->committed_bytes()<=32u<<20,
@@ -95,6 +98,7 @@ int main(int argc,char** argv) {
   seconds=29;
   test_ok(grow.run());
   test_require(growing->reads().requests==3 && growing->committed_bytes()==first,"idle pages or stale owners retained");
+  test_require(metrics->loaded==8 && metrics->cache_loads==24,"idle eviction and reload accounting");
   for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=i;
   test_ok(grow.run());
   test_require(growing->committed_bytes()==full,"cache failed to regrow");
@@ -102,6 +106,7 @@ int main(int argc,char** argv) {
   seconds=31;
   test_ok(grow.run(true));
   test_require(growing->committed_bytes()==first,"low memory did not shrink backing");
+  test_require(metrics->loaded==8,"pressure eviction retained discarded slots");
   for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=8+i;
   test_ok(grow.run());
   test_require(growing->committed_bytes()==first,"pressure allowed immediate regrowth");
@@ -118,6 +123,7 @@ int main(int argc,char** argv) {
   seconds=48;
   test_require(checked.try_acquire_for(5s) && growing->committed_bytes()==initial,
                "idle monitor failed to release memory without another request");
+  test_require(metrics->loaded==0,"idle monitor retained loaded experts");
   const auto before=growing->reads().requests;
   test_ok(grow.run());
   test_require(growing->reads().requests==before+1 && growing->committed_bytes()==first,
@@ -178,8 +184,11 @@ int main(int argc,char** argv) {
     run(0,7,{0,7,16,23});
     seconds+=86400;
     run(7,0,{});run(7,9,{9,25});run(7,11,{11,27});
+    const auto totals=cache->load_metrics();
+    test_require(totals->loaded==6 && totals->cache_loads==8,"replacement or multi-layer accounting");
     routes.data<uint32_t>()[0]=2;fail=true;
     test_require(!batch.run(),"read error lost");fail=false;
+    test_require(totals->loaded==(direct?0u:6u) && totals->cache_loads==8,"failed placement accounting");
     if (direct) run(7,11,{7,11,23,27});
     run(2,11,{2,18});
     auto prompt=test_value(ZeBatch::create(*ctx,4,true));
@@ -188,7 +197,9 @@ int main(int argc,char** argv) {
     test_ok(prompt.prepare());
     std::fill_n(counts.data<uint32_t>(),16,1);
     counts.data<uint32_t>()[15]=8;
+    const auto prior=cache->reads().experts;
     test_ok(prompt.run());
+    test_require(totals->loaded==6 && totals->cache_loads==prior+13,"overflow counted as persistent");
     uint32_t overflow=0;
     for (uint32_t e=0;e<16;e++) if (counts.data<uint32_t>()[e]) {
       check(0,e,e,false);

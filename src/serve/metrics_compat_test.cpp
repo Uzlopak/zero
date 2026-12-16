@@ -105,6 +105,26 @@ std::string metrics(ServeApi& api) {
   ApiTestResponse response;api.handle({"GET","/metrics","","","localhost",""},response);
   test_require(response.status==200,"metrics available after completion");return response.body;
 }
+void expert_loads() {
+  auto engine=fake_engine();
+  auto loads=std::make_shared<ExpertLoadMetrics>();
+  engine.expert_loads=loads;
+  ServeApi api(std::move(engine),{});
+  const auto initial=metrics(api);
+  test_require(initial.contains("# TYPE zero_experts_loaded gauge\n") &&
+      initial.contains("# TYPE zero_expert_cache_loads_total counter\n") &&
+      metric(initial,"zero_experts_loaded")==0 && metric(initial,"zero_expert_cache_loads_total")==0,
+      "expert metrics start empty");
+  loads->loaded=12;
+  loads->cache_loads=21;
+  const auto active=metrics(api);
+  test_require(metric(active,"zero_experts_loaded")==12 && metric(active,"zero_expert_cache_loads_total")==21,
+      "live expert metrics without activity tracing");
+  loads->loaded=0;
+  const auto idle=metrics(api);
+  test_require(metric(idle,"zero_experts_loaded")==0 && metric(idle,"zero_expert_cache_loads_total")==21,
+      "eviction and scrapes preserve cumulative loads");
+}
 void api_accounting() {
   for(bool chat:{false,true})for(bool stream:{false,true}) {
     ServeApi api(fake_engine(),{});uint64_t total=0;
@@ -179,4 +199,4 @@ void api_accounting() {
   }
 }
 }
-int main(){analytics();interval_buckets();fixed_rates();api_accounting();std::cout<<"Server timing and accounting cases passed\n";}
+int main(){analytics();interval_buckets();fixed_rates();expert_loads();api_accounting();std::cout<<"Server timing and accounting cases passed\n";}

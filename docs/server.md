@@ -263,6 +263,15 @@ Neither view measures expert weight residency or execution time.
   `zero_prefix_cache_query_tokens_total`), `zero_requests_finished_total{finish_reason}` (stop, length, abort,
   error), histograms of the time to the first token (queue included), the request and the time per output token,
   the last request's prompt and decode tokens per second, and `zero_max_context_tokens`.
+  Qwen4 exposes two expert metrics even when `--expert-activity` is off.
+  `zero_experts_loaded` counts routed experts currently resident across all
+  trunk layers. Shared weights count once across sequences. With dynamic
+  loading, the gauge starts at zero, excludes temporary prompt overflow and
+  falls when the cache evicts experts. With resident loading it stays at the
+  model total (10,240 for Qwen4-35B-A3B).
+  `zero_expert_cache_loads_total` counts experts successfully loaded on cache
+  misses since startup, including reloads and prompt overflow. Cache hits and
+  fully resident loading leave this counter unchanged.
   `zero_queue_wait_seconds` records one observation per non-error request and
   `zero_inter_token_latency_seconds` records each gap between successive tokens
   in those requests. These Prometheus histograms use cumulative buckets.

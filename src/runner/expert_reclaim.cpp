@@ -31,10 +31,20 @@ ExpertCache::~ExpertCache() {
   (void)pthread_join(worker_,nullptr);
 }
 
-Status ExpertCache::trim(uint32_t keep) {
-  // The driver needs the first binding page for every recorded base pointer.
+void ExpertCache::invalidate_above(uint32_t keep) {
   // Remember invalidated owners even if the limit rises before the next batch.
   valid_=std::min(valid_,keep);
+  uint64_t total=0;
+  for (auto& layer:layers_) {
+    layer.loaded=std::min(layer.loaded,keep);
+    total+=layer.loaded;
+  }
+  loads_->loaded.store(total,std::memory_order_relaxed);
+}
+
+Status ExpertCache::trim(uint32_t keep) {
+  invalidate_above(keep);
+  // The driver needs the first binding page for every recorded base pointer.
   for (auto& layer:layers_) {
     for (size_t j=0;j<3;j++) {
       const auto bytes=size_t(keep)*(j==2?dn_:gu_);

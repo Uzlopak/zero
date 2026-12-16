@@ -1,5 +1,6 @@
 #pragma once
 #include "core/status.hpp"
+#include <atomic>
 #include <cstdint>
 
 namespace zero {
@@ -16,5 +17,11 @@ inline constexpr uint32_t default_expert_cache_read_threads=16;
 // Accumulated on the host from miss callbacks, with no extra GPU readback.
 struct ExpertReads {
   uint64_t requests=0,experts=0;
+};
+
+// The server can scrape these while inference or idle eviction is running.
+struct ExpertLoadMetrics {
+  explicit ExpertLoadMetrics(uint64_t resident=0):loaded(resident) {}
+  std::atomic<uint64_t> loaded,cache_loads{0};
 };
 }
