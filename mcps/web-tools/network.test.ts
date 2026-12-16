@@ -199,3 +199,16 @@ test('a page that arrives after cancellation is discarded before reading its bod
   await assert.rejects(readPublic('https://docs.test/', stop.signal), /abort/i);
   assert.equal(cancel.mock.callCount(), 1);
 });
+
+test('backend JSON rejects malformed UTF-8 before parsing and accepts a leading UTF-8 BOM', async (t) => {
+  const url = new URL('http://provider.test/');
+  let bytes = Buffer.concat([Buffer.from('{"text":"private'), Buffer.of(0xff), Buffer.from('"}')]);
+  t.mock.method(globalThis, 'fetch', async () => new Response(new Uint8Array(bytes)));
+  await assert.rejects(backend(url, t.signal), (error: Error) => {
+    assert.match(error.message, /UTF-8/);
+    assert.doesNotMatch(error.message, /private/);
+    return true;
+  });
+  bytes = Buffer.from('\ufeff{"text":"Café 😀 �"}');
+  assert.deepEqual(await backend(url, t.signal), { text: 'Café 😀 �' });
+});

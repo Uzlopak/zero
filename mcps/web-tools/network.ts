@@ -56,7 +56,13 @@ async function boundedBytes(response: Response, limit: number) {
 }
 
 export async function boundedText(response: Response, limit: number): Promise<string> {
-  return (await boundedBytes(response, limit)).toString('utf8');
+  const bytes = await boundedBytes(response, limit);
+  try {
+    // Replacement characters could silently change a source URL or model value.
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('Invalid UTF-8 response from backend');
+  }
 }
 
 export type DocumentBody = { url: string; type: string; body: string };
