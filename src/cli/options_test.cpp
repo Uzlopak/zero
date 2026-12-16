@@ -15,6 +15,8 @@ int main() {
     test_require(!parse({"--model","m","--ple","e","--prompt","hi",old,"1"}),"a former spelling was accepted");
   const auto plain=test_value(parse({"--model","m","--ple","e","--prompt","hi"}));
   test_require(!plain.chat && plain.prompt=="hi" && plain.temperature==0,"prompt defaults");
+  test_require(!plain.precise_prefill && test_value(parse({"--model","m","--ple","e","--precise-prefill"})).precise_prefill,
+      "higher precision prefill must be opt-in");
   test_require(plain.max_expert_cache==0,"experts should be resident by default");
   test_require(test_value(parse({"--model","m","--ple","e","--experts-cache-max-slots","32"})).max_expert_cache==32,
                "plural cache spelling");

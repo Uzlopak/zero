@@ -47,6 +47,11 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
       if(!seen.insert("expert-activity").second) return failure("duplicate --expert-activity");
       o.expert_activity=true; continue;
     }
+    if (flag=="--precise-prefill") {
+      if (o.precise_prefill) return failure("duplicate --precise-prefill");
+      o.precise_prefill=true;
+      continue;
+    }
     if (flag=="--draft") {
       if(!seen.insert("draft").second) return failure("duplicate --draft");
       o.draft=true; continue;

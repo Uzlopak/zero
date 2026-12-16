@@ -27,6 +27,7 @@ struct InferenceBenchOptions {
   bool json=false, help=false;
   bool ubatch_set=false;       // otherwise each architecture picks its own
   bool expert_activity=false;
+  bool precise_prefill=false;  // 16-bit activations for batched Q8_0 projections
   bool draft=false;            // maintain MTP prompt/decode caches; generation still replays fixed inputs
   std::string engram;          // --ple, which Qwen4 needs
   std::string expert_cache_unpacked_path;

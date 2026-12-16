@@ -27,9 +27,12 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
 
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, const Qwen4Engram& engram, uint32_t positions,
-    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair) {
+    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair, bool precise_prefill) {
   ZERO_CHECK(check(config,layers,positions,width,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
+  if (wider && wider->precise_prefill_!=precise_prefill)
+    return failure("Qwen4: shared prefill graphs need the same activation precision");
+  p->precise_prefill_=precise_prefill;
   p->taps_=taps;
   p->ple_decoder_=qwen4_ple_decoder(engram.type());
   p->qsa_pair_=qsa_pair && nvfp4 && width>=128;
@@ -38,7 +41,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     p->kernels_.emplace("gdn_rates",std::move(rates));
   }
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16_tile32","dense_q8_f16_tile32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","hc_combine_norm_tile32","dense_q5k_f16_tiled",
-       "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge_live","moe_router_batch",
+       precise_prefill?"q16_pack":"q8_pack",precise_prefill?"q8_xmx_a16":"q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge_live","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_q4k_f16","f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const auto binary=p->qsa_pair_ && std::string_view(name)=="qsa_score" ? "qsa_score_nvfp4_pair"
@@ -92,6 +95,11 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"slot_tiles",(m*config.experts_used+8*config.experts)*config.expert_width/2},
       // FP16 value and rounding error of the normed residual streams, for hc_down.
       {"wide16",m*wide/2},{"wide16lo",m*wide/2}};
+  // The HC down projection finishes before the batched Q8_0 projections.
+  // Its high plane can hold 32 signed words and one FP32 scale per 32 channels.
+  const size_t widest=std::max<size_t>({hidden,config.inner,d*config.heads,config.shared_width});
+  if (precise_prefill && (config.inner%256 || (d*config.heads)%256 || config.shared_width%256 || widest/32*17>wide/2))
+    return failure("Qwen4: unsupported precise prefill width",ErrorCode::unsupported);
   // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, the batched
   // expert kernels (tiles and outputs), dense_q8_f16_tile32 on the hyper-connection down projection, and f16_pack.
   for (const auto& [name,count]:sizes) {
@@ -105,6 +113,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   // Activations are scratch within a chunk, and chunks run one at a time: all widths share them.
   if (wider) p->buffers_=wider->buffers_;
   else for (const auto& [name,count]:sizes) {
+    if (precise_prefill && (std::string_view(name)=="x8" || std::string_view(name)=="wide8")) continue;
     ZERO_ASSIGN(buffer,weights.zeros(count*4));
     p->buffers_[name]=buffer;
   }
