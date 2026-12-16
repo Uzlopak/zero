@@ -195,6 +195,7 @@ export function parseOptions(tool: string, args: SearchOptions) {
     livecrawlTimeout,
     contextMaxCharacters,
     highlightsMaxCharacters,
+    research: tool === 'deep_search',
     textMaxCharacters,
     showText: fetchPages && ((!args.enableHighlights && !args.enableSummary) || !!args.textMaxCharacters)
   };

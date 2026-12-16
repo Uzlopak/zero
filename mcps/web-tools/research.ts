@@ -117,8 +117,16 @@ export async function research(
     }
     const [primary, ...additionalQueries] = queries;
     const sources = await search.find(
-      'web_search_advanced',
-      { query: primary, additionalQueries, numResults: n, textMaxCharacters: limit },
+      'deep_search',
+      {
+        query: primary,
+        additionalQueries,
+        numResults: n,
+        enableHighlights: true,
+        highlightsMaxCharacters: limit,
+        highlightsNumSentences: 30,
+        highlightsQuery: query
+      },
       abort
     );
     return synthesize(

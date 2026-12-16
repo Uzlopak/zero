@@ -84,9 +84,29 @@ function* candidates(text: string, terms: string[], limit: number) {
   yield* sentences(text.slice(start));
 }
 
+// Share the term budget across planned searches and the local objective.
+// A lengthy first query should not displace all the later ones.
+function evidenceTerms(o: Options) {
+  const queries = [o.query, ...(o.additionalQueries ?? []), o.highlightsQuery ?? ''];
+  const groups = queries.map((query) => query.toLowerCase().split(/\s+/, 20));
+  const terms = new Set<string>();
+  for (let i = 0; i < 20; i++) {
+    for (const group of groups) {
+      if (group[i]) terms.add(group[i]);
+      if (terms.size === 20) return [...terms];
+    }
+  }
+  return [...terms];
+}
+
 export function passages(text: string, o: Options) {
-  const terms = (o.highlightsQuery?.trim() || o.query).split(/\s+/, 20);
   const limit = o.highlightsMaxCharacters;
+  if (o.research) {
+    if (!exceedsCharacters(text, limit)) return text;
+    // A word in the path of a clipped link is not evidence for a claim.
+    if (/^\s*<?(?:https?:\/\/|www\.)\S+\s*$/i.test(text)) return '';
+  }
+  const terms = o.research ? evidenceTerms(o) : (o.highlightsQuery?.trim() || o.query).split(/\s+/, 20);
   const selected = ranked(candidates(text, terms, limit), terms, o.highlightsNumSentences ?? 5);
   let joined = '';
   let previousCode = false;
