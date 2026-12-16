@@ -45,9 +45,10 @@ struct Server {
   Script* script;
   std::string prompt;
   bool stream;
-  Server(std::shared_ptr<Files> f, bool streaming, bool constrained = false) : files(f), stream(streaming) {
+  Server(std::shared_ptr<Files> f, bool streaming, bool constrained = false, uint32_t context = 32768)
+      : files(f), stream(streaming) {
     ServeEngine e;
-    e.context = 32768;
+    e.context = context;
     e.named_effort = true;
     test_ok(configure_chatml(e, files));
     e.encode_chat = [this, encode = e.encode_chat](const std::string& json) -> Result<ChatRequest> {
@@ -65,7 +66,8 @@ struct Server {
     options.constrain_tools = constrained;
     api = std::make_unique<ServeApi>(std::move(e), options);
   }
-  ApiTestReply send(const std::string& history, const std::string& output, std::string extra = "", int status = 200) {
+  ApiTestReply send(const std::string& history, const std::string& output, std::string extra = "", int status = 200,
+                    std::string_view error = {}) {
     script->tokens = test_value(files->tokenizer->encode(output));
     ApiTestResponse r;
     const auto body = "{\"messages\":[" + history + "],\"tools\":" + defs + ",\"stream\":" +
@@ -74,7 +76,8 @@ struct Server {
     test_require(r.status == status, "unexpected response " + r.body);
     auto reply = test_value(r.reply());
     if (status == 200) test_require(!reply.error && (!stream || (r.ended && reply.done)), "response failed");
-    else test_require(reply.error && r.events.empty(), "request must fail before streaming");
+    else test_require(reply.error && r.events.empty() && !r.ended && r.body.contains(error),
+                      "request must fail before streaming with expected error: " + r.body);
     return reply;
   }
 };
@@ -133,6 +136,11 @@ void native(Server& s, bool real_template) {
   test_require(done.content == "Finished." && done.finish == "stop" && done.calls.empty(), "final response");
   test_require(s.prompt.contains("SECOND_RESULT") && s.prompt.contains("FIRST_RESULT"), "both results rendered");
   if (real_template) test_require(s.prompt.find("FIRST_RESULT") < s.prompt.find("SECOND_RESULT"), "Qwen4 result order");
+  Server constrained(s.files, s.stream, true);
+  const auto replay = constrained.send(hist, R"({"final_answer":"Finished."})");
+  test_require(replay.content == "Finished." && constrained.prompt.contains("SECOND_RESULT") &&
+      constrained.prompt.find("FIRST_RESULT") < constrained.prompt.find("SECOND_RESULT"),
+      "constrained replay of native parallel calls must preserve Qwen4 result order");
   auto cut = s.send(user, xml(1), R"(,"max_tokens":5)");
   test_require(cut.finish == "length" && cut.calls.empty(), "truncated call must not execute");
   test_require(s.send(user, xml(1) + xml(2), R"(,"parallel_tool_calls":true)").calls.size() == 2, "retry after cut");
@@ -164,14 +172,41 @@ void resume(const std::shared_ptr<Files>& files, bool stream, bool constrained) 
   }
 }
 
+// Like llama.cpp's disabled context shift, overflow must leave the client free to compact and retry.
+void compact_history(const std::shared_ptr<Files>& files, bool stream, bool constrained) {
+  Server before(files, stream, constrained);
+  const auto initial = before.send(user, constrained ? R"({"name":"read","parameters":{"line":1}})" : xml(1));
+  test_require(initial.calls.size() == 1, "initial call before compaction");
+  Server server(files, stream, constrained, 4096);
+  const auto& old = initial.calls.front();
+  const ApiTestCall recent{"call_recent", "read", R"({"line":2})"};
+  std::string large = "DISCARDED_FILE";
+  for (int i = 0; i < 5000; ++i) large += " 42";
+  const auto tail = turn(recent, "RETAINED_RESULT");
+  server.send(user + turn(old, large) + tail, "", "", 400, "context_length_exceeded");
+  const std::string summary = R"({"role":"user","content":"Summary: adjustment is 37. Continue."})";
+  server.send(summary + result(recent, "orphan"), "", "", 400, "unmatched tool result");
+  const auto retry = server.send(summary + tail, constrained ? R"({"name":"read","parameters":{"line":3}})" : xml(3));
+  test_require(retry.calls.size() == 1 && retry.calls[0].id != recent.id &&
+      server.prompt.contains("adjustment is 37") && server.prompt.contains("RETAINED_RESULT") &&
+      !server.prompt.contains("DISCARDED_FILE"), "compact retry retains the summary and paired tool result");
+  test_require(retry.calls[0].id != old.id, "restart must not reuse an ID omitted by compaction");
+}
+
 void resumed_pair(bool stream) {
   ServeApi api(fake_engine(4096), {});
-  const ApiTestCall a{"call_1_0", "read", R"({"line":1})"}, b{"call_1_1", "read", R"({"line":2})"};
-  const auto history = user + turn(a, "first") + turn(b, xml(3) + xml(4));
-  ApiTestResponse response;
-  api.handle({"POST", "/v1/chat/completions", "", "application/json", "localhost",
-      "{\"messages\":[" + history + "],\"tools\":" + defs + ",\"stream\":" + (stream ? "true" : "false") + "}"}, response);
-  const auto reply = test_value(response.reply());
+  const auto send = [&](const std::string& history) {
+    ApiTestResponse response;
+    api.handle({"POST", "/v1/chat/completions", "", "application/json", "localhost",
+        "{\"messages\":[" + history + "],\"tools\":" + defs + ",\"stream\":" + (stream ? "true" : "false") + "}"}, response);
+    return test_value(response.reply());
+  };
+  // Deliberately supply both IDs the next request would normally allocate.
+  const auto first = send("{\"role\":\"user\",\"content\":" + json_quote(xml(1)) + "}");
+  test_require(first.calls.size() == 1 && first.calls[0].id.ends_with("_1_0"), "first echo call ID");
+  const auto prefix = first.calls[0].id.substr(0, first.calls[0].id.size() - 4);
+  const ApiTestCall a{prefix + "_2_0", "read", R"({"line":1})"}, b{prefix + "_2_1", "read", R"({"line":2})"};
+  const auto reply = send(user + turn(a, "first") + turn(b, xml(3) + xml(4)));
   test_require(reply.calls.size() == 2 && reply.calls[0].id != reply.calls[1].id, "two distinct IDs");
   for (const auto& c : reply.calls)
     test_require(!c.id.empty() && c.id != a.id && c.id != b.id, "skip all historical IDs in the echo backend");
@@ -185,7 +220,10 @@ int main(int argc, char** argv) {
   files->tokenizer = test_value(Tokenizer::create(files->file));
   for (bool stream : {false, true}) {
     resumed_pair(stream);
-    for (bool constrained : {false, true}) resume(files, stream, constrained);
+    for (bool constrained : {false, true}) {
+      resume(files, stream, constrained);
+      compact_history(files, stream, constrained);
+    }
     Server server(files, stream);
     if (stream) disconnect(server);
     native(server, argc == 2);

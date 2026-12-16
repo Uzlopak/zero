@@ -5,9 +5,17 @@
 #include "serve/tool_schema.hpp"
 
 #include <ctime>
+#include <unistd.h>
 
 namespace zero::serve {
 namespace {
+// A compacted transcript can omit IDs that still exist in the client's session.
+std::string call_prefix() {
+  uint64_t instance = 0;
+  if (::getentropy(&instance, sizeof(instance)) != 0)
+    instance = static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
+  return "call_" + std::to_string(instance) + "_";
+}
 std::string error_body(std::string_view message, std::string_view type, std::string_view code) {
   return "{\"error\":{\"message\":" + json_quote(message) + ",\"type\":" + json_quote(type) +
          ",\"code\":" + (code.empty() ? std::string("null") : json_quote(code)) + "}}";
@@ -45,7 +53,8 @@ void ServeApi::reject(Responder& out, int status, std::string_view message, std:
 
 ServeApi::ServeApi(ServeEngine engine, ApiOptions options)
     : engine_(std::move(engine)), options_(std::move(options)),
-      slots_(*engine_.model,engine_.sequences,engine_.context,engine_.is_stop,engine_.cache,engine_.message_starts,options_.draft_budget) {
+      slots_(*engine_.model,engine_.sequences,engine_.context,engine_.is_stop,engine_.cache,engine_.message_starts,options_.draft_budget),
+      call_prefix_(call_prefix()) {
   metrics_.set_info(engine_.info);
 }
 
@@ -89,12 +98,12 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     return reject(out, 400, "the prompt has " + std::to_string(prompt.size()) + " tokens; the context holds " +
                   std::to_string(engine_.context), "context_length_exceeded");
   const auto number = ++requests_;
-  // A resumed transcript may already contain IDs from a previous server's request counter.
+  // Clients may also supply their own IDs, so still check the visible history.
   size_t next_call = 0;
   const auto call_id = [&] {
     std::string candidate;
     do {
-      candidate = "call_" + std::to_string(number) + "_" + std::to_string(next_call++);
+      candidate = call_prefix_ + std::to_string(number) + "_" + std::to_string(next_call++);
     } while (encoded.call_ids.contains(candidate));
     return candidate;
   };

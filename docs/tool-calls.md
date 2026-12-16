@@ -18,8 +18,13 @@ Native automatic tool selection allows multiple calls by default. Set
 `"parallel_tool_calls": false` to end generation at the first complete call.
 The same schema checks apply before delivery in streaming and ordinary replies.
 Constrained selection always emits at most one call. When resuming a session,
-send the original tool-call IDs with their results. Zero skips IDs already
-present in the supplied history, including after a server restart.
+send the original tool-call IDs with their results. Zero checks IDs against
+the supplied history and gives each server instance a fresh prefix so that a
+restart does not reuse the counter alone after compaction removes old calls.
+When constrained generation resumes a native parallel turn, Zero puts each
+contiguous group of text results in the original call order if every ID matches
+the preceding assistant turn. A name-only result keeps the group in arrival
+order. Unknown IDs still fail validation.
 
 For structured answers, chat requests accept:
 

@@ -69,5 +69,25 @@ int main(){
   const auto value=test_value(document.member("/messages/0/content"));
   test_require(value&&*value==json_quote("{\"content\":\"Working.\"}\n{\"name\":\"read\",\"parameters\":{\"id\":\"a\"}}\n"
       "{\"name\":\"read\",\"parameters\":{\"id\":\"b\"}}"),"history must preserve commentary and every past call");
+  const std::string calls=R"({"role":"assistant","tool_calls":[
+    {"id":"a","function":{"name":"read","arguments":{}}},
+    {"id":"b","function":{"name":"read","arguments":{}}}]})";
+  const std::string a=R"({"role":"tool","tool_call_id":"a","content":[{"type":"text","text":"first"}]})";
+  const std::string b=R"({"role":"tool","tool_call_id":"b","content":"second"})";
+  const std::string name_only=R"({"role":"tool","name":"read","content":"unranked"})";
+  const auto replay_batch=[&](const std::string& results) {
+    return test_value(constrained_tool_history("{\"messages\":["+calls+","+results+"]}"));
+  };
+  test_require(replay_batch(b+","+a)==replay_batch(a+","+b)&&replay_batch(a+","+b).contains(a+","+b),
+      "move whole parallel results with their IDs and structured content");
+  const auto mixed=b+","+a+","+name_only;
+  test_require(replay_batch(mixed).contains(mixed),"a name-only result preserves the entire batch's arrival order");
+  const auto other=b+R"(,{"role":"tool","tool_call_id":"a","content":[{"type":"input_text","text":"first"}]})";
+  test_require(replay_batch(other).contains(other),"Qwen4 only sorts strings and explicit text parts");
+  const std::string more=R"({"role":"tool","tool_call_id":"a","content":"more"})";
+  test_require(replay_batch(b+","+a+","+more).contains(a+","+more+","+b),
+      "preserve arrival order among results for the same ID");
+  const auto split=b+R"(,{"role":"user","content":"continue"},)"+a;
+  test_require(replay_batch(split).contains(split),"results must not cross a conversation boundary");
   std::cout<<"constrained tool history and validated rendering passed\n";
 }

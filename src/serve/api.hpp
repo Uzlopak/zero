@@ -83,5 +83,6 @@ class ServeApi {
   std::mutex generating_;
   std::atomic<bool> cancelled_{false};
   std::atomic<uint64_t> requests_{0};
+  const std::string call_prefix_;
 };
 }
