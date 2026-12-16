@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { errorMonitor } from 'node:events';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createMcpHandler } from '@modelcontextprotocol/server';
-import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { localhostHostValidation, toNodeHandler } from '@modelcontextprotocol/node';
 import { Jobs } from './jobs.ts';
 import { HttpCalls, withSessionIds } from './http-calls.ts';
@@ -117,8 +117,20 @@ export function listen(config: Config, read: Reader = readPage) {
 export function stdio(config: Config, selection?: string, read: Reader = readPage) {
   const tools = selected(selection, config.enabled);
   const jobs = new Jobs(config.db);
-  const handle = serveStdio(() => registry(tools, 'stdio', jobs, read, config.endpoint, config.model));
-  process.stdin.once('end', () => jobs.close());
+  const transport = new StdioServerTransport();
+  const handle = serveStdio(() => registry(tools, 'stdio', jobs, read, config.endpoint, config.model), {
+    transport
+  });
+  // The SDK can close the wire on a failed write while stdin remains open.
+  // Keep the SDK's own teardown and stop retained work on every terminal path.
+  const onclose = transport.onclose;
+  transport.onclose = () => {
+    try {
+      onclose?.();
+    } finally {
+      jobs.close();
+    }
+  };
   return () => {
     jobs.close();
     void handle.close();
