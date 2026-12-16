@@ -1,15 +1,20 @@
 import { marked, type Token, type Tokens, type MarkedToken } from 'marked';
 import { decodeHTMLStrict } from 'entities';
 
-// Only text and emphasis can form a numbered label. Do not silently drop
-// images, code or other tokens and mistake the remaining digits for an ID.
-export function proseLabel(tokens: Token[] | undefined): string | undefined {
+// A numbered citation must be plain or emphasized prose. Navigation links
+// can also name an API with inline code or escaped punctuation.
+export function proseLabel(
+  tokens: Token[] | undefined,
+  purpose: 'citation' | 'navigation' = 'citation'
+): string | undefined {
   if (!tokens) return;
   let text = '';
   for (const token of tokens) {
     if (token.type === 'text') text += decodeHTMLStrict(token.raw);
+    else if (purpose === 'navigation' && (token.type === 'codespan' || token.type === 'escape'))
+      text += token.text;
     else if (token.type === 'strong' || token.type === 'em') {
-      const inner = proseLabel(token.tokens);
+      const inner = proseLabel(token.tokens, purpose);
       if (inner === undefined) return;
       text += inner;
     } else return;

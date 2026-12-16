@@ -30,7 +30,8 @@ export function pageLinks(url: string, labels?: Map<string, string>) {
 export function markdownLinks(url: string, body: string, labels?: Map<string, string>) {
   const { links, resolve } = pageLinks(url, labels);
   walkProse(body, (token) => {
-    if (links.size < maxLinks) resolve(token.href, url, true, labels && proseLabel(token.tokens));
+    if (links.size < maxLinks)
+      resolve(token.href, url, true, labels && proseLabel(token.tokens, 'navigation'));
   });
   return [...links];
 }

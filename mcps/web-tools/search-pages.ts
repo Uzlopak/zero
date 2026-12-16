@@ -64,12 +64,21 @@ export function subpageReader(o: Options, read: Reader, signal: AbortSignal) {
   });
 }
 
-function linkDescription(page: Page, link: string) {
+function targetedLinks(page: Page, origin: string, hints: string[]) {
+  // All eligible links share the origin. A hint like "docs" on docs.test
+  // should still distinguish a matching path or label from unrelated links.
+  const relative = (value: string) => value.replaceAll(origin + '/', '/');
+  return ranked(page.links, hints.map(relative), page.links.length, (link) =>
+    linkDescription(relative(link), relative(page.linkLabels?.get(link) ?? ''))
+  );
+}
+
+function linkDescription(path: string, label: string) {
   // Decode only for ranking. Keep the original URL for scope checks and reads.
-  let description = link + '\n' + (page.linkLabels?.get(link) ?? '');
-  if (link.includes('%')) {
+  let description = path + '\n' + label;
+  if (path.includes('%')) {
     try {
-      description += '\n' + decodeURIComponent(link);
+      description += '\n' + decodeURIComponent(path);
     } catch {
       // Some valid URLs contain literal percent signs.
     }
@@ -99,9 +108,7 @@ export async function pageContent(
   if (subpageLimit) {
     const origin = new URL(page.url).origin;
     const seen = new Set([page.url]);
-    const links = o.subpageTarget
-      ? ranked(page.links, o.subpageTarget, page.links.length, (link) => linkDescription(page, link))
-      : page.links;
+    const links = o.subpageTarget ? targetedLinks(page, origin, o.subpageTarget) : page.links;
     for (const link of links) {
       if (!subpageLimit) break;
       if (seen.has(link) || new URL(link).origin !== origin) continue;
