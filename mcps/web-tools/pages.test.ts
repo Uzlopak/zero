@@ -33,6 +33,22 @@ test('preserve section anchors in Markdown while fetching each subpage once', ()
   assert.deepEqual(page.links, ['https://docs.test/api']);
 });
 
+test('link discovery never joins split addresses into new subpage destinations', () => {
+  const html = extract({
+    url,
+    type: 'text/html',
+    body: '<p><a href="/split&#9;path">Invalid</a> <a href="https://do&#10;cs.test/page">Broken host</a> <a href="/good%09path#part">Valid</a></p>'
+  });
+  const md = extract({
+    url,
+    type: 'text/markdown',
+    body: '[Invalid](/split&#9;path) [Broken host](https://do&#10;cs.test/page) [Valid](/good%09path#part)'
+  });
+  for (const page of [html, md]) assert.deepEqual(page.links, ['https://docs.test/good%09path']);
+  assert.doesNotMatch(html.text, /splitpath|docs\.test\/page/);
+  assert.match(html.text, /good%09path#part/);
+});
+
 test('resolve relative links against the document base and retain same-origin read limits', () => {
   const page = extract({
     url,

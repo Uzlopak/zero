@@ -21,6 +21,10 @@ export function checkedAddresses(addresses: string[]) {
 }
 
 export function publicUrl(raw: string, base?: URL): URL {
+  return resolvePublicLink(raw, base).target;
+}
+
+export function resolvePublicLink(raw: string, base?: string | URL) {
   // URL would silently join split hosts and paths, or replace a lone surrogate.
   if (!raw.isWellFormed() || /[\r\n\t]/.test(raw.trim())) throw new DestinationError('Malformed URL');
   const url = URL.parse(raw, base);
@@ -35,12 +39,14 @@ export function publicUrl(raw: string, base?: URL): URL {
   )
     throw new DestinationError('Use a public HTTP(S) URL without credentials or a custom port');
   if (isIP(host)) checkedAddresses([host]);
+  // Keep the fragment for readers, but never send it in a document request.
+  const href = url.href;
   url.hash = '';
   // Search hands the serialized URL to the next fetch. Apply the limit
   // to that exact address, after percent encoding and fragment removal.
   if (url.href.length > 4096)
     throw new DestinationError('Request URL exceeds 4096 characters after encoding');
-  return url;
+  return { href, target: url };
 }
 
 export class ResponseError extends Error {}
