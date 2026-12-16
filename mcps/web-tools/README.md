@@ -168,6 +168,9 @@ support simple typed objects, arrays, bounds, enums and required fields within
 8,192 characters and eight nested levels. References, patterns and combinators
 are rejected. The process caches the last successfully compiled output schema
 for identical requests. The cache keeps no research rows or model answers.
+Model output must contain valid Unicode and numbers that round-trip through
+JSON without changing value. Request strings for high-precision decimals and
+large identifiers.
 Only the `searxng` provider is implemented. Dollar budgets cannot
 be enforced and return an error.
 

@@ -91,3 +91,37 @@ test('model answer limit counts Unicode code points before parsing JSON', async 
   answer.text += 'a';
   await assert.rejects(complete(model, 'summary', {}, t.signal), /oversized/);
 });
+
+test('model numbers cannot be rounded into valid citations or structured output', async (t) => {
+  const model = { name: 'fixture', url: 'https://model.test' };
+  const sources = [{ title: 'Guide', url: 'https://docs.test/', text: 'evidence' }];
+  const validate = outputValidator({ type: 'integer' });
+  let content = '';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [{ message: { content } }] }));
+  const report = (number: string, id = '1') => {
+    content = '{"text":"Result [1]","sourceIds":[' + id + '],"structured":' + number + '}';
+    return synthesize(model, sources, {}, validate, t.signal);
+  };
+  for (const number of ['9007199254740993', '1e-400', '1.00000000000000001', '-9007199254740993']) {
+    await assert.rejects(report(number), /number/i, number);
+  }
+  await assert.rejects(report('1', '1.00000000000000001'), /number/i);
+  for (const number of ['42.0', '4.20e1', '4200e-2', '0.04200E+3']) {
+    assert.equal((await report(number)).structured, 42);
+  }
+});
+
+test('invalid Unicode in model text, structured keys and values fails before storage', async (t) => {
+  const model = { name: 'fixture', url: 'https://model.test' };
+  let content = '';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [{ message: { content } }] }));
+  for (const invalid of [{ text: '\ud800' }, { structured: ['\udc00'] }, { structured: { ['\ud800']: 1 } }]) {
+    content = JSON.stringify(invalid);
+    await assert.rejects(complete(model, 'report', {}, t.signal), /Unicode/);
+  }
+  content = '{"text":"\\ud83d\\ude00","structured":[1.25e-3,0.10,-0.000]}';
+  assert.deepEqual(await complete(model, 'report', {}, t.signal), {
+    text: '😀',
+    structured: [0.00125, 0.1, 0]
+  });
+});

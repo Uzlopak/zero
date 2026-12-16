@@ -1,4 +1,5 @@
 import { Ajv } from '@modelcontextprotocol/server/validators/ajv';
+import { parseModelOutput } from './model-output.ts';
 import { exceedsCharacters } from './text.ts';
 import { backend } from './network.ts';
 import { phrase } from './search-options.ts';
@@ -107,18 +108,7 @@ export async function complete(
     first.message.function_call
   )
     throw new Error('Model returned an incomplete or oversized answer');
-  try {
-    // JSON.stringify would silently replace an overflowing number with null
-    // after schema validation and before storing the report.
-    const parsed = JSON.parse(content, (_, value) => {
-      if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('Numeric overflow');
-      return value;
-    });
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-  } catch {
-    throw new Error('Expected valid JSON with finite numbers from the model');
-  }
-  throw new Error('Expected a JSON object from the model');
+  return parseModelOutput(content);
 }
 
 function validCitations(text: string, declared: Set<number>) {
