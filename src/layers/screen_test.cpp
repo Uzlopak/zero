@@ -7,11 +7,47 @@
 #include "runner/test_support.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <stdfloat>
 
 namespace {
 using namespace zero;
+// Exercise all 256 packed bytes in each of the eight byte positions. Powers of four
+// distinguish the four codes within a byte. Unit scales make every score an exact integer.
+void unpack_codes(ZeContext& context, const char* directory) {
+  constexpr uint32_t rows=8*256, width=256, blocks=width/32;
+  std::vector<uint32_t> x(blocks+width/4), codes(rows*blocks*2);
+  std::vector<uint16_t> steps(rows*blocks,std::bit_cast<uint16_t>(std::float16_t(2.f)));
+  x[0]=std::bit_cast<uint32_t>(1.f);
+  for (uint32_t i=0;i<32;++i) {
+    const int value=(i<16?1:-1)*(1<<(2*((i/4+i%4)%4)));
+    x[blocks+i/4]|=uint32_t(uint8_t(value))<<(8*(i%4));
+  }
+  std::vector<float> expected(rows);
+  for (uint32_t row=0;row<rows;++row) {
+    const uint32_t byte=row/256, at=(row/16)*blocks*16+row%16;
+    ScreenBlock block{{0xffffffffu,0xffffffffu},steps[at]};
+    block.codes[byte/4]^=(row%256)<<(8*(byte%4));
+    std::copy_n(block.codes.begin(),2,&codes[2*at]);
+    int dot=0;
+    for (uint32_t i=0;i<32;++i) {
+      const auto a=std::bit_cast<int8_t>(uint8_t(x[blocks+i/4]>>(8*(i%4))));
+      dot+=screen_level(block,i)*a;
+    }
+    expected[row]=float(dot);
+  }
+  const auto screen=test_value(Qwen4ZeKernel::load(context,directory,"screen"));
+  const auto input=qwen4_test_upload(context,x), packed=qwen4_test_upload(context,codes),
+      scales=qwen4_test_upload(context,steps), scores=qwen4_test_upload(context,std::vector<float>(rows,-10000.f));
+  auto batch=test_value(ZeBatch::create(context,1));
+  test_ok(batch.add("screen",screen.kernel,{rows/128,1,1},{128,1,1},
+      {input,packed,scales,scores,ZeArg::u32(width),ZeArg::u32(rows)}));
+  test_ok(batch.prepare());
+  test_ok(batch.run());
+  test_require(std::ranges::equal(expected,std::span(scores.data<float>(),rows)),"packed screen byte decoding");
+}
+
 // The screen kernel's score of one row: per 32 values, the integer dot of the levels (-3, -1, 1, 3) with
 // q8_pack's int8 x, times step / 2 and x's block scale.
 float screen_score(const Qwen4ScreenPack& pack, std::span<const float> x, uint32_t row) {
@@ -40,6 +76,7 @@ int main(int argc, char** argv) {
     test_require(!qwen4_screen_pack(bad,1,256),"packed a non-finite row");
   }
   auto context=test_value(ZeContext::create());
+  unpack_codes(*context,argv[1]);
   std::mt19937 rng(31);
   // A tail tile of 8 rows; logits spread over a few units so the margin keeps only some rows.
   const uint32_t width=2048, rows=3000;

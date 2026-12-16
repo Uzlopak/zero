@@ -72,7 +72,7 @@ Status Qwen4ZeScreen::record(ZeBatch& batch, const Buffers& b) const {
   // x as int8 with a scale per 32 (q8_pack: one token, plain input).
   ZERO_CHECK(batch.add("screen pack",pack_.kernel,{(width_/32+127)/128,1,1},{128,1,1},
       {b.x,b.x,activation_,b.step,u(1),u(width_),u(0)}));
-  // The approximate logits: a subgroup of 16 per tile of 16 rows, eight tiles per group.
+  // The approximate logits: two SIMD8 subgroups per tile of 16 rows, eight tiles per group.
   ZERO_CHECK(batch.add("screen",screen_.kernel,{(tiles+7)/8,1,1},{128,1,1},
       {activation_,codes_,steps_,scores_,u(width_),u(rows_)}));
   const auto greedy=[&](const ZeBuffer& logits, const ZeBuffer& token)->Status {

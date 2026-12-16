@@ -2,7 +2,7 @@
 // 2-bit draft screen: approximate logits of every output row from its 2-bit codes and the int8
 // activation of q8_pack. x: K/32 block scales (float bits) then K int8 values, four per word. codes/steps: the 16-row tile layout of
 // the screen pack, group (tile, block, lane) at ((tile*blocks + block)*16 + lane), 8 code bytes and an FP16 step each.
-// One subgroup of 16 per tile of 16 rows (lane = row), eight tiles per workgroup of 128. Integer dots are exact, so only the float
+// Two SIMD8 subgroups per tile of 16 rows (lane = row), eight tiles per workgroup of 128. Integer dots are exact, so only the float
 // accumulation order (one fma per block, in block order) must not change.
 #pragma OPENCL FP_CONTRACT OFF
 #pragma OPENCL EXTENSION cl_khr_integer_dot_product : enable
@@ -28,9 +28,8 @@ kernel void screen(global const uint* x, global const uint2* codes, global const
     #pragma unroll
     for (uint i = 0; i < 8; ++i) {
       const uint v = (i < 4 ? packed_codes.x : packed_codes.y) >> ((i % 4) * 2);
-      // Codes 0..3 become bytes -3,-1,1,3 without cross-byte carries.
-      const uint low = (~v >> 1) & 0x01010101u;
-      const uint levels = 0x01010101u | ((v & 0x01010101u) << 1) | (low * 252u);
+      // 125 + 2*code fits in one byte. Flipping its sign bit yields -3, -1, 1 or 3.
+      const uint levels = (((v << 1) & 0x06060606u) + 0x7d7d7d7du) ^ 0x80808080u;
       // Four signed byte products, exact in int.
       dots += dot(as_char4(levels), as_char4(((const uint*)&word)[i]));
     }
