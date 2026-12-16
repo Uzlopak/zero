@@ -49,6 +49,8 @@ for (const mode of ['http', 'stdio'])
   test(mode + ' all tools with local search and model fixtures', async (t) => {
     const queries: URL[] = [];
     const reads: string[] = [];
+    const stopSearch = new AbortController();
+    let searchClosed = false;
     let modelCalls = 0;
     let planningGate: Promise<void> | undefined;
     let answer = 'A fact [1]';
@@ -62,6 +64,14 @@ for (const mode of ['http', 'stdio'])
       }
       if (url.pathname === '/search') {
         queries.push(url);
+        if (url.searchParams.get('q') === 'cancel this search') {
+          res.once('close', () => {
+            searchClosed = true;
+          });
+          res.write('{"results":[');
+          stopSearch.abort();
+          return;
+        }
         res.end(
           JSON.stringify({
             results: [
@@ -147,6 +157,16 @@ for (const mode of ['http', 'stdio'])
     }
     assert.equal(modelCalls, 0);
     assert.equal(queries.length, 0);
+    await assert.rejects(
+      client.callTool(
+        { name: 'web_search', arguments: { query: 'cancel this search' } },
+        { signal: stopSearch.signal, timeout: 5000 }
+      )
+    );
+    assert(stopSearch.signal.aborted);
+    await t.waitFor(() => assert(searchClosed, 'cancelled provider connection is still open'), {
+      timeout: 2000
+    });
     await call('web_search', { query: 'category:news Node releases' });
     assert.equal(queries.at(-1)?.searchParams.get('categories'), 'news');
     assert.equal(queries.at(-1)?.searchParams.get('q'), 'Node releases');

@@ -8,6 +8,7 @@ import {
 import { fetchPages, type Reader } from './pages.ts';
 import { Search } from './search.ts';
 import { Jobs } from './jobs.ts';
+import type { HttpCalls } from './http-calls.ts';
 import { research } from './research.ts';
 import { complete, type Model, type Json } from './synthesis.ts';
 import { reason } from './network.ts';
@@ -74,9 +75,14 @@ export function registry(
   read: Reader,
   endpoint?: string,
   model?: Model,
-  disconnect?: AbortSignal
+  disconnect?: AbortSignal,
+  calls?: ReturnType<HttpCalls['scope']>
 ) {
   const server = new McpServer({ name: 'zero-web-tools', version: '0.1.0' });
+  if (calls)
+    server.server.setNotificationHandler('notifications/cancelled', ({ params }) => {
+      if (params.requestId !== undefined) calls.cancel(params.requestId);
+    });
   const search = new Search(
     endpoint,
     read,
@@ -98,8 +104,10 @@ export function registry(
     const invoke = async (args: Json, ctx: ServerContext): Promise<CallToolResult> => {
       const signals = [ctx.mcpReq.signal, AbortSignal.timeout(name === 'deep_search' ? 120000 : 45000)];
       if (disconnect) signals.push(disconnect);
-      const signal = AbortSignal.any(signals);
       try {
+        using call = calls?.begin(ctx.mcpReq.id);
+        if (call) signals.push(call.signal);
+        const signal = AbortSignal.any(signals);
         signal.throwIfAborted();
         if (exceedsCharacters(JSON.stringify(args), 65536))
           throw new Error('Tool arguments exceed 65536 characters');

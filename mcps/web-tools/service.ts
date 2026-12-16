@@ -5,6 +5,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { localhostHostValidation, toNodeHandler } from '@modelcontextprotocol/node';
 import { Jobs } from './jobs.ts';
+import { HttpCalls, withSessionIds } from './http-calls.ts';
 import { registry, selected } from './registry.ts';
 import { readPage, type Reader } from './pages.ts';
 
@@ -42,18 +43,20 @@ export function listen(config: Config, read: Reader = readPage) {
   const jobs = new Jobs(config.db);
   const hostOK = localhostHostValidation();
   const maxRequestBodySize = 256 * 1024;
+  const calls = new HttpCalls();
   const handler = createMcpHandler(
-    ({ requestInfo }) => {
+    ({ requestInfo, era }) => {
       const url = new URL(requestInfo!.url);
       const tools = selected(url.searchParams.get('tools') ?? undefined, config.enabled);
       const owner = digest(
         'http:' + config.token + ':' + (requestInfo!.headers.get('origin') ?? '')
       ).toString('hex');
-      return registry(tools, owner, jobs, read, config.endpoint, config.model, requestInfo!.signal);
+      const scope = era === 'legacy' ? calls.scope(requestInfo!, owner) : undefined;
+      return registry(tools, owner, jobs, read, config.endpoint, config.model, requestInfo!.signal, scope);
     },
     { maxRequestBodySize }
   );
-  const handle = toNodeHandler(handler, { maxRequestBodySize });
+  const handle = toNodeHandler(withSessionIds(handler), { maxRequestBodySize });
   const server = createServer((req, res) => {
     if (!hostOK(req, res)) return;
     if (req.url?.split('?')[0] !== '/mcp') return res.writeHead(404).end();

@@ -86,6 +86,11 @@ Use the same names with `--tools=` for stdio. The [tool catalog](implementation-
 links to every input contract. A tool with a missing backend returns a configuration
 error. Other tools continue to work.
 
+Cancelling a foreground call stops its provider requests. For 2025-era HTTP
+clients, send the `Mcp-Session-Id` returned by `initialize` on both tool calls
+and cancellation notifications. Clients without that ID can close the HTTP
+request to cancel it. A retained research job survives cancellation of its wait.
+
 **Zero compatibility.** The server advertises the complete Draft 7 schemas.
 The current Zero compiler accepts the full catalog together under
 `--constrain-tools`. The [generation profile](../../docs/tool-calls.md#gpu-generation-profile)
