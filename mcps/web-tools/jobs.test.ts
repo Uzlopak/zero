@@ -83,29 +83,33 @@ test(
   }
 );
 
-test(
-  'a failed SQLite update settles the wait and prevents a permanently running status',
-  { timeout: 1000 },
-  async (t) => {
-    using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
-    const path = join(dir.path, 'jobs.sqlite');
-    new Jobs(path).close();
-    const db = new DatabaseSync(path);
-    db.exec("CREATE TRIGGER fail_save BEFORE UPDATE ON jobs BEGIN SELECT RAISE(FAIL, 'write failed'); END");
-    db.close();
-    const jobs = new Jobs(path);
-    try {
-      const id = jobs.start('owner', 10000, async () => ({ text: 'ready' }));
-      const result = await jobs.wait('owner', id, t.signal);
-      assert.equal(result.status, 'failed');
-      assert.equal(result.outputReady, false);
-      assert.match(result.error?.message ?? '', /save/i);
-      assert.deepEqual(jobs.get('owner', id), result);
-    } finally {
-      jobs.close();
+for (const [mode, action] of [
+  ['failed', "FAIL, 'write failed'"],
+  ['skipped', 'IGNORE']
+])
+  test(
+    'a ' + mode + ' SQLite update settles the wait and prevents a permanently running status',
+    { timeout: 1000 },
+    async (t) => {
+      using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
+      const path = join(dir.path, 'jobs.sqlite');
+      new Jobs(path).close();
+      const db = new DatabaseSync(path);
+      db.exec('CREATE TRIGGER fail_save BEFORE UPDATE ON jobs BEGIN SELECT RAISE(' + action + '); END');
+      db.close();
+      const jobs = new Jobs(path);
+      try {
+        const id = jobs.start('owner', 10000, async () => ({ text: 'ready' }));
+        const result = await jobs.wait('owner', id, t.signal);
+        assert.equal(result.status, 'failed');
+        assert.equal(result.outputReady, false);
+        assert.match(result.error?.message ?? '', /save/i);
+        assert.deepEqual(jobs.get('owner', id), result);
+      } finally {
+        jobs.close();
+      }
     }
-  }
-);
+  );
 
 test('a second job store cannot cancel live work as if the server had restarted', async (t) => {
   using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
@@ -149,5 +153,29 @@ test('startup cancels an orphaned running row once the database is free', () => 
     assert.match(result.error?.message ?? '', /restarted/);
   } finally {
     next.close();
+  }
+});
+
+test('a failed insert at the retention limit leaves all saved reports available', () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
+  const path = join(dir.path, 'jobs.sqlite');
+  new Jobs(path).close();
+  const db = new DatabaseSync(path);
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<96)
+    INSERT INTO jobs SELECT 'saved-' || i, 'owner', (unixepoch()+3600)*1000,
+      json_object('id', 'saved-' || i, 'status', 'completed', 'output', json_object('text', i || ' saved'))
+    FROM n;
+    CREATE TRIGGER fail_start BEFORE INSERT ON jobs BEGIN
+      SELECT CASE WHEN NEW.owner='skip' THEN RAISE(IGNORE) ELSE RAISE(ABORT, 'insert failed') END;
+    END`);
+  db.close();
+  const jobs = new Jobs(path);
+  try {
+    assert.throws(() => jobs.start('owner', 10000, async () => ({ text: 'unused' })), /insert failed/);
+    assert.throws(() => jobs.start('skip', 10000, async () => ({ text: 'unused' })), /create research job/);
+    assert.equal(jobs.get('owner', 'saved-1').output?.text, '1 saved');
+    assert.equal(jobs.get('owner', 'saved-96').output?.text, '96 saved');
+  } finally {
+    jobs.close();
   }
 });

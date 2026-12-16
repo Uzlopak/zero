@@ -55,7 +55,8 @@ export class Jobs {
     this.db.prepare('DELETE FROM jobs WHERE expires <= ?').run(Date.now());
   }
   private save(state: State) {
-    this.db.prepare('UPDATE jobs SET state=? WHERE id=?').run(JSON.stringify(state), state.id);
+    const result = this.db.prepare('UPDATE jobs SET state=? WHERE id=?').run(JSON.stringify(state), state.id);
+    if (result.changes !== 1) throw new Error('Could not save research result');
   }
   private stop(id: string, message: string) {
     this.save({ id, success: false, status: 'cancelled', outputReady: false, error: { message } });
@@ -68,17 +69,31 @@ export class Jobs {
     // A failed terminal write can leave a running row without a worker.
     return state.status === 'running' && !this.active.has(id) ? saveFailure(id) : state;
   }
+  private insert(owner: string, state: State) {
+    // Evict old reports only if their replacement is stored successfully.
+    this.db.exec('BEGIN');
+    try {
+      this.expire();
+      this.db
+        .prepare(
+          `DELETE FROM jobs WHERE id IN (
+          SELECT id FROM jobs WHERE id NOT IN (SELECT value FROM json_each(?))
+          ORDER BY expires DESC, rowid DESC LIMIT -1 OFFSET 95
+        )`
+        )
+        .run(JSON.stringify([...this.active.keys()]));
+      const result = this.db
+        .prepare('INSERT INTO jobs VALUES (?,?,?,?)')
+        .run(state.id, owner, Date.now() + 86400000, JSON.stringify(state));
+      if (result.changes !== 1) throw new Error('Could not create research job');
+      this.db.exec('COMMIT');
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   start(owner: string, ms: number, work: (signal: AbortSignal) => Promise<Report>) {
-    this.expire();
     if (this.active.size >= 4) throw new Error('At most four concurrent runs');
-    this.db
-      .prepare(
-        `DELETE FROM jobs WHERE id IN (
-        SELECT id FROM jobs WHERE id NOT IN (SELECT value FROM json_each(?))
-        ORDER BY expires DESC, rowid DESC LIMIT -1 OFFSET 95
-      )`
-      )
-      .run(JSON.stringify([...this.active.keys()]));
     const id = 'agent_run_' + randomUUID();
     const state: State = {
       id,
@@ -87,9 +102,7 @@ export class Jobs {
       outputReady: false,
       message: 'Wait with agent_run and this runId.'
     };
-    this.db
-      .prepare('INSERT INTO jobs VALUES (?,?,?,?)')
-      .run(id, owner, Date.now() + 86400000, JSON.stringify(state));
+    this.insert(owner, state);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]);
     const { promise: pending, resolve } = Promise.withResolvers<State>();
