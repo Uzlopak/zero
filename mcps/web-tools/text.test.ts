@@ -129,3 +129,18 @@ test('search snippet limits and fallback notices do not preserve half of an addr
   );
   assert.equal(passage.text, 'See …');
 });
+
+test('cutting immediately before sentence punctuation preserves a complete bare URL', () => {
+  const page = 'https://docs.test/api?v=1';
+  const sentence = 'Read ' + page;
+  for (const tail of ['. More', ', then', '! Next', '?', ': notes', '; then', '...\nNext']) {
+    const original = marked.parse(sentence + tail, { async: false });
+    assert(original.includes('href="' + page + '"'));
+    assert.equal(truncateMarkdown(sentence + tail, sentence.length), sentence, tail);
+  }
+  for (const tail of ['.json', '?next=details', ',more', ':version', ';part=2', '!important']) {
+    assert.equal(truncateMarkdown(sentence + tail, sentence.length), 'Read …', tail);
+  }
+  const link = '[API](' + page;
+  assert.equal(truncateMarkdown(link + '. "More")', link.length), '[API]…');
+});

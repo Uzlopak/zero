@@ -57,6 +57,7 @@ function trimCutAddress(text: string, excerpt: string) {
     }
     start--;
   } else if (excerpt[start - 1] === '<') start--;
+  else if (/^[.,!?:;]+(?:\s|$)/.test(text.slice(end))) return excerpt;
   return excerpt.slice(0, start) + '…';
 }
 
