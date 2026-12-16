@@ -22,6 +22,32 @@ export type Reader = (
 export const readPage: Reader = async (url, signal, timeout, allowed) =>
   extract(await readPublic(url, signal, timeout, allowed));
 export const singleLine = (text: string) => truncate(text.replace(/\s+/g, ' ').trim(), 512);
+const noContent = 'No readable content. This page may require JavaScript.';
+
+function cleanDocument(doc: Document) {
+  doc
+    .querySelectorAll(
+      'script,style,noscript,iframe,object,embed,canvas,svg,form,nav,footer,template,[hidden],[aria-hidden="true" i],base'
+    )
+    .forEach((n) => n.remove());
+  for (const node of doc.querySelectorAll('[style]')) {
+    // jsdom does not expose a CSS declaration on every MathML element.
+    let style: CSSStyleDeclaration;
+    if (node instanceof doc.defaultView!.HTMLElement) style = node.style;
+    else {
+      style = doc.createElement('span').style;
+      style.cssText = node.getAttribute('style')!;
+    }
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse' ||
+      style.contentVisibility === 'hidden'
+    )
+      node.remove();
+  }
+  if (!doc.body) throw new Error(noContent);
+}
 
 function fencedExample(node: HTMLElement) {
   const code = (node.textContent ?? '').replace(/\n$/, '');
@@ -78,14 +104,7 @@ export function extract({ url, body, type }: DocumentBody): Page {
     const origin = new URL(url).origin;
     const published = doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content');
     const byline = doc.querySelector('meta[name=author]')?.getAttribute('content');
-    doc
-      .querySelectorAll(
-        'script,style,noscript,iframe,object,embed,canvas,svg,form,nav,footer,template,[hidden],[aria-hidden=true],base'
-      )
-      .forEach((n) => n.remove());
-    for (const node of doc.querySelectorAll<HTMLElement>('[style]')) {
-      if (node.style.display === 'none' || node.style.visibility === 'hidden') node.remove();
-    }
+    cleanDocument(doc);
     const links = new Set<string>();
     for (const el of doc.querySelectorAll<HTMLAnchorElement | HTMLImageElement>('a[href],img[src]')) {
       const attr = el.tagName === 'A' ? 'href' : 'src';
@@ -131,7 +150,7 @@ export function extract({ url, body, type }: DocumentBody): Page {
       })
       .turndown(main)
       .trim();
-    if (!text) throw new Error('No readable content. This page may require JavaScript.');
+    if (!text) throw new Error(noContent);
     return {
       url,
       title: singleLine(parsed?.title || doc.title || new URL(url).hostname),

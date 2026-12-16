@@ -115,3 +115,32 @@ test('empty and multi-row table headers produce exactly one Markdown divider', (
     if (header.includes('Number')) assert.match(page.text, /\| Number \| Name \|/);
   }
 });
+
+test('hidden sections cannot contribute excerpts or subpage links', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<main><p><a href="/visible" aria-hidden="false">Visible</a></p>' +
+      '<section aria-hidden="TRUE"><a href="/aria">Hidden by ARIA</a></section>' +
+      '<section style="content-visibility: hidden"><a href="/content">Hidden content</a></section>' +
+      '<section style="visibility: collapse"><a href="/collapse">Collapsed</a></section></main>'
+  });
+  assert.deepEqual(page.links, ['https://docs.test/visible']);
+  assert.equal(page.text, '[Visible](https://docs.test/visible)');
+});
+
+test('a hidden document root reports an unreadable page instead of a DOM error', () => {
+  for (const body of ['<body hidden>hidden</body>', '<html style="display:none"><body>hidden</body></html>'])
+    assert.throws(() => extract({ url, type: 'text/html', body }), /No readable content/);
+});
+
+test('inline styles on MathML elements do not discard the entire article', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body: '<main><p>Variable <math><mi style="color:red">x</mi><mi style="display:none">hidden</mi></math> is positive.</p></main>'
+  });
+  assert.match(page.text, /Variable x is positive/);
+  assert.doesNotMatch(page.text, /hidden/);
+});
