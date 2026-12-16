@@ -52,9 +52,21 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   ZERO_CHECK(record_draft(*draft_,true,false,io));
   ZERO_CHECK(decide(*draft_,0,draft_state_,nullptr));
   ZERO_CHECK(draft_->prepare());
+  if(options_.draft_prefill) {
+    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_,
+        options_.draft_prefill_tile,options_.draft_prefill_join));
+    draft_cache_=std::move(cache);
+  }
   ZERO_ASSIGN(block,ZeBatch::create(ze,80));
   draft_block_.emplace(std::move(block));
-  ZERO_CHECK(record_draft(*draft_block_,false,false,io));
+  // Follow and accepted rows always restart from the trunk residual. Only a prediction
+  // chain consumes the MTP block's own output. Checkpoints retain the trunk residual.
+  if(draft_cache_) {
+    draft_block_->set_section("mtp follow cache");
+    ZERO_CHECK(draft_cache_->record(*draft_block_,draft_ids_,draft_step_,*s.residual,1));
+  } else {
+    ZERO_CHECK(record_draft(*draft_block_,false,false,io));
+  }
   ZERO_CHECK(draft_block_->prepare());
   if (options_.drafts<1 || options_.drafts>3) return failure("Qwen4: the MTP block chains 1 to 3 drafts per step");
   // Draft i > 0 of a chain: its own step and choice, its id the choice of draft i - 1 (state word 0).
@@ -87,11 +99,6 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
     ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),positions_,width,
         options_.nvfp4_kv,taps_?&*taps_:nullptr));
     verify_.push_back(std::move(verify));
-  }
-  if(options_.draft_prefill && !chunks_.empty()) {
-    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_,
-        options_.draft_prefill_tile,options_.draft_prefill_join));
-    draft_cache_=std::move(cache);
   }
   if(draft_cache_) for(const auto& chunk:chunks_) {
     const Qwen4ZeMtpPrefill::Recorder record=[&](ZeBatch& commands,const ZeBuffer& ids,const ZeBuffer& step,

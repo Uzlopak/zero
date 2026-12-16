@@ -29,8 +29,8 @@ class Qwen4ZeMtpCache {
   std::map<std::string,ZeBuffer> buffers_;
 };
 
-// One submission for the interior MTP cache updates of a trunk chunk. The boundary and final full
-// block remain with the runner: token t + 1 pairs with trunk residual t at MTP position start + t.
+// One submission for all pairs within a trunk chunk. Token t + 1 pairs with trunk residual t
+// at MTP position start + t. The runner handles the pair spanning two chunks.
 class Qwen4ZeMtpPrefill {
  public:
   using Recorder=std::function<Status(ZeBatch&,const ZeBuffer&,const ZeBuffer&,const ZeBuffer&,uint32_t)>;

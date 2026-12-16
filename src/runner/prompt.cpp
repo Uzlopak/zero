@@ -21,19 +21,16 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
   // The block follows the chunk: token t + 1 with the residual after token t, then the last residual stays
   // for the next token's turn.
   const size_t bytes=size_t(c_.hidden)*c_.hc_count*4;
-  uint32_t first=0;
   if(!draft_prefill_.empty()) {
     const auto index=std::ranges::find_if(chunks_,[&](const auto& candidate){return candidate.get()==&graph;});
     if(index==chunks_.end()) return failure("Qwen4: unknown MTP prefill chunk",ErrorCode::internal);
     const size_t at=size_t(index-chunks_.begin());
     if(at>=draft_prefill_.size()) return failure("Qwen4: missing MTP prefill graph",ErrorCode::internal);
     ZERO_CHECK(draft_prefill_[at]->run(tokens,start,profiling_?&profile_:nullptr));
-    draft_position_+=uint32_t(tokens.size())-2;
-    first=uint32_t(tokens.size())-2;
+    draft_position_+=uint32_t(tokens.size())-1;
+    return adopt(graph);
   }
-  // The interior only builds caches. Keep the final full block so its residual and the shared scratch
-  // match scalar follow(), including checkpoints and the first chained draft after this prompt.
-  for (uint32_t t=first;t+1<tokens.size();++t) {
+  for (uint32_t t=0;t+1<tokens.size();++t) {
     ZERO_CHECK(context_->copy(s_->residual->mapped(),graph.residual(t),bytes));
     ZERO_CHECK(follow(tokens[t+1],start+t+1));
   }
@@ -119,7 +116,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
         last=graph.get();
       }
     if (!select_last) return {};
-    if (const Status status=adopt(*last);!status) return failed(status);
+    if (!draft_block_) ZERO_CHECK(failed(adopt(*last)));
     return failed(select());
   }
   for (;i<tokens.size();++i)

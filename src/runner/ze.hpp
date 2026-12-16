@@ -44,7 +44,7 @@ struct Qwen4ZeOptions {
   bool trace=false;       // one submission per layer, so residuals can be read
   bool expert_activity=false;  // collect per-layer counts for completed target passes
   bool batched=true;      // prompts in chunks (approximate, see prefill.hpp)
-  bool draft_prefill=true; // record MTP cache preparation per prompt chunk; false: scalar oracle
+  bool draft_prefill=true; // cache-only MTP updates for prompts and follow rows; false: full-block oracle
   uint32_t draft_prefill_tile=8; // 16 selects the exact experimental cache projections
   bool draft_prefill_join=true; // batched eight-token join; false: previous per-token join oracle
   bool qsa_pair=true;     // exact two-query NVFP4 score tiles in prefill; false: one-query oracle
@@ -286,7 +286,7 @@ class Qwen4Ze {
   std::optional<ZeBatch> tail_;
   std::optional<ZeBatch> sample_nucleus_,sample_categorical_;
   std::optional<ZeBatch> draft_;              // the MTP block and its head, with options.draft
-  std::optional<ZeBatch> draft_block_;        // the block alone (follow())
+  std::optional<ZeBatch> draft_block_;        // one MTP cache update (follow or accepted draft)
   std::unique_ptr<Qwen4ZeMtpCache> draft_cache_;
   std::vector<std::unique_ptr<Qwen4ZeMtpPrefill>> draft_prefill_; // same order as chunks_
   // By count - 2: 2 .. options.drafts chained drafts in one submission, each drafting on the one before's
