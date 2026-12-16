@@ -1,3 +1,4 @@
+import { percentiles } from './history.mjs';
 const plots = document.querySelector('#plots');
 const range = document.querySelector('#range');
 const point = document.querySelector('#point');
@@ -62,6 +63,17 @@ let history = [];
 let selected;
 function draw() {
   const rows = history.slice(0, Number(range.value)).reverse();
+  const durations = rows.filter(r => r.finish_reason === "stop" || r.finish_reason === "length").map(r=>r.duration_ms);
+  const latency = document.getElementById("latency");
+  latency.replaceChildren();
+  if (durations.length) {
+    latency.append("Latency");
+    percentiles(durations).forEach((value,i)=>{
+      const span=document.createElement("span");
+      span.textContent=["P50","P90","P99"][i]+"  "+format.format(value/1000)+" s";
+      latency.append(span);
+    });
+  }
   const views = ['prefill','decode'].map(id => plot(id,rows));
   const select = index => {
     const row = rows[index];

@@ -10,6 +10,8 @@
 namespace zero::serve {
 struct DeviceStats {
   std::optional<double> clock_mhz, max_clock_mhz;
+  std::optional<double> temperature_celsius, power_watts, energy_joules;
+  std::optional<double> power_limit_watts, cpu_package_celsius, cpu_package_joules;
   std::optional<uint64_t> memory_available, memory_total;  // bytes
   std::optional<bool> throttled;                 // the card is held below its clock limit
   std::map<std::string, bool> throttle_reasons;  // by name (pl1, thermal, ...): which hold it

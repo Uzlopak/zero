@@ -365,6 +365,45 @@ void device_stats() {
   test_require(stats.own_memory == 128ull * 1024, "this process's memory counts each client once, on this card only");
   test_require(stats.engines.size() == 1 && stats.engines.at("ccs").busy == 50 && stats.engines.at("ccs").total == 200, "engine cycles");
   test_require(stats.memory_available == 24000000ull * 1024 && stats.memory_total == 32000000ull * 1024, "memory");
+  const auto hwmon = device / "hwmon" / "hwmon2";
+  fs::create_directories(hwmon, ignored);
+  write(hwmon / "temp1_input", "62750\n");
+  write(hwmon / "power1_average", "12750000\n");
+  write(hwmon / "power1_cap", "45000000\n");
+  const auto sensors = [&] { return read_device_stats(root / "drm", root / "meminfo", root / "proc"); };
+  const auto readings = Metrics{}.render("m", 8, sensors());
+  test_require(has(readings, "zero_gpu_temperature_celsius 62.75") &&
+               has(readings, "zero_gpu_power_watts 12.75"), "GPU sensor units");
+  write(hwmon / "temp1_input", "52000C\n");
+  write(hwmon / "power1_average", "-1\n");
+  write(hwmon / "energy1_input", "3000000\n");
+  const auto missing = Metrics{}.render("m", 8, sensors());
+  test_require(!has(missing, "zero_gpu_temperature_celsius") && !has(missing, "zero_gpu_power_watts") &&
+               has(missing, "zero_gpu_energy_joules_total 3"), "ignore malformed sensors and power limits");
+  write(hwmon / "power1_input", "0\n");
+  const auto platform = root / "hwmon" / "hwmon9";
+  fs::create_directories(platform, ignored);
+  write(platform / "name", "thinkpad\n");
+  write(platform / "temp1_label", "CPU\n");
+  write(platform / "temp1_input", "67000\n");
+  write(platform / "temp2_label", "GPU\n");
+  write(platform / "temp2_input", "47500\n");
+  const auto fallback = Metrics{}.render("m", 8, sensors());
+  test_require(has(fallback, "zero_gpu_temperature_celsius 47.5") && has(fallback, "zero_gpu_power_watts 0"),
+               "GPU-labelled platform sensor and real zero consumption");
+  write(hwmon / "temp1_input", "45000\n");
+  write(hwmon / "temp2_label", "pkg\n");
+  write(hwmon / "temp2_input", "52000\n");
+  write(hwmon / "energy3_label", "pkg\n");
+  write(hwmon / "energy3_input", "8500000\n");
+  const auto cpu = root / "hwmon" / "hwmon5";
+  fs::create_directories(cpu, ignored);
+  write(cpu / "name", "coretemp\n");
+  write(cpu / "temp1_label", "Package id 0\n");
+  write(cpu / "temp1_input", "64000\n");
+  const auto labeled = Metrics{}.render("m", 8, sensors());
+  test_require(has(labeled, "zero_gpu_temperature_celsius 52") && has(labeled, "zero_gpu_power_limit_watts 45") &&
+               has(labeled, "zero_cpu_package_temperature_celsius 64"), "distinct GPU package and CPU sensors");
   // The kernel moves a size to the next unit when it divides evenly; a bare number is bytes.
   write(root / "proc" / "fdinfo" / "7", "drm-client-id:\t9\ndrm-pdev:\t0000:00:02.0\ndrm-resident-system:\t2 MiB\n"
       "drm-resident-gtt:\t512\n");

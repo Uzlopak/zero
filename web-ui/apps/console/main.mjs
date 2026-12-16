@@ -52,11 +52,12 @@ async function refresh() {
   const timeout = setTimeout(()=>controller.abort(), 8000);
   try {
     const metrics = await read('metrics',controller.signal);
+    const sampleTime = performance.now();
     const [slots,queue,requests] = await Promise.all(['slots','queue','requests'].map(name=>read(name,controller.signal)));
     get('login').hidden = get('error').hidden = true;
     get('dashboard').hidden = false;
-    render(metrics,before,slots,queue,requests);
-    before = { metrics, slots, sampleTime: performance.now() };
+    render(metrics,before,slots,queue,requests,sampleTime);
+    before = { metrics, slots, sampleTime };
     get('updated').textContent = new Date().toLocaleTimeString();
     status(paused ? 'Paused' : 'Live',paused ? '' : 'live');
   } catch (error) {

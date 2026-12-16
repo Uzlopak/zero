@@ -48,7 +48,7 @@ The browser suites use installed Chrome locally and Playwright Chromium in CI.
 Set `ZERO_BINARY` to an absolute path for a different build directory.
 
 ```sh
-node --test ../console/metrics.test.mjs
+node --test ../console/*.test.mjs
 npm run check
 npm run test:unit -- --run
 npm run test:client -- --run --browser.headless

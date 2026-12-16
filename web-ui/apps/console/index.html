@@ -56,8 +56,20 @@
             <div class="plot" id="decode"><h3>Decode</h3><strong>—</strong> <small>tok/s</small><div class="chart"></div></div>
           </div>
           <div class="row foot"><span id="point">No completed requests</span><span id="duration"></span></div>
+          <div id="latency" class="row" title="End-to-end duration of successful requests in the selected range"></div>
         </section>
         <section class="panel hardware"><h2>Hardware</h2><dl id="hardware"></dl></section>
+        <section class="panel gpu">
+          <div class="row"><h2>Hardware history</h2>
+            <select id="gpu-range" aria-label="Hardware time range">
+              <option value="1">Last minute</option><option value="5">Last 5 minutes</option><option value="15">Last 15 minutes</option>
+            </select>
+          </div>
+          <div id="gpu-plots"></div>
+          <div class="row foot">
+            <span id="sample-start"></span><span class="legend">Orange marks show throttling</span><span id="sample-time"></span>
+          </div>
+        </section>
         <section class="panel activity">
           <div class="row"><h2>Live activity</h2><small id="active"></small></div>
           <div id="slots"></div><div id="queue"></div>

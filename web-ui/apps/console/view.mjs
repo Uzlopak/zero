@@ -1,3 +1,4 @@
+import { updateGpu } from './gpu.mjs';
 import { summary, utilization, liveRate } from './metrics.mjs';
 import { plotHistory } from './chart.mjs';
 
@@ -28,7 +29,7 @@ function pair(label, value) {
   return row;
 }
 
-function hardware(m, before) {
+function hardware(m, loads) {
   const clock = m.gpu_clock_mhz;
   const reasons = Object.entries(m.gpu_throttle_reason ?? {}).filter(([,v])=>v).map(([k])=>k);
   const entries = [
@@ -39,7 +40,8 @@ function hardware(m, before) {
     ['Available memory', memory(m.memory_available_bytes)],
     ['System memory', memory(m.memory_total_bytes)]
   ];
-  for (const {engine,load} of utilization(before,m)) entries.push([engine.toUpperCase()+' load',pct(load)]);
+  if (m.gpu_power_limit_watts != null) entries.push(['GPU power limit',fmt(m.gpu_power_limit_watts)+' W']);
+  for (const {engine,load} of loads) entries.push([engine.toUpperCase()+' load',pct(load)]);
   get('hardware').replaceChildren(...entries.flatMap(([label,value])=>[node('dt',label),node('dd',value)]));
 }
 
@@ -92,7 +94,7 @@ get('search').oninput = get('outcome').onchange = () => { page = 0; table(); };
 get('prev').onclick = () => { page--; table(); };
 get('next').onclick = () => { page++; table(); };
 
-export function render(m, before, slots, queue, history) {
+export function render(m, before, slots, queue, history, sampleTime) {
   const data = summary(m);
   set('model',m.build.model);
   set('context',fmt(m.max_context_tokens)+' context'+(m.build.kv ? ' · '+m.build.kv.toUpperCase()+' KV' : ''));
@@ -114,7 +116,9 @@ export function render(m, before, slots, queue, history) {
     row.firstChild.after(bar(label,rate));
     return row;
   }));
-  hardware(m,before?.metrics);
+  const loads = utilization(before?.metrics,m);
+  hardware(m,loads);
+  updateGpu(m,before,loads,sampleTime);
   activity(slots,queue,before);
   plotHistory(history);
   if (rows[0]?.request_id !== history[0]?.request_id || rows.length !== history.length) {

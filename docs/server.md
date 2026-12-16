@@ -126,6 +126,17 @@ until the page closes or reloads.
   hit rate counts tokens. The charts run from oldest to newest over the last
   20, 50 or 100 requests. Hover over either plot to inspect both rates for
   the same request. A one-token reply has no measured decode step.
+- The throughput panel shows P50, P90 and P99 end-to-end latency over the
+  selected requests that ended in `stop` or `length`. These are nearest-rank
+  percentiles. With fewer than 100 observations, P99 is the slowest reply.
+- Hardware history covers the last 1, 5 or 15 minutes sampled by this tab,
+  up to 1,000 observations. Reloading clears it. Hover or use the arrow keys
+  on a graph to compare all measurements at the same time. Orange marks show
+  throttling. Gaps indicate missing samples, including time spent paused.
+- GPU power comes from a driver reading or the change in GPU energy divided
+  by elapsed time. The latter needs two samples. Package power can include the
+  integrated GPU, so do not add the two. A CPU package temperature remains
+  labeled separately even when GPU temperature is unavailable.
 - Live activity shows slot phases, context use and waiting requests. Rates
   appear after two samples of the same request and phase. A request can finish
   between samples and still appear in the searchable history.
@@ -176,6 +187,14 @@ until the page closes or reloads.
   folder: pl1, pl2, pl4, thermal, ...), `zero_gpu_memory_resident_bytes` (what this server holds on the card, from
   its own `/proc/self/fdinfo`), and `zero_gpu_busy_cycles_total` / `zero_gpu_cycles_total` by engine (the load of
   this server is the rate of busy over total). A value the machine does not give is left out, never reported as zero.
+  Optional sensor gauges include `zero_gpu_temperature_celsius`,
+  `zero_gpu_power_watts`, `zero_gpu_power_limit_watts` and
+  `zero_cpu_package_temperature_celsius`. Linux can also supply
+  `zero_gpu_energy_joules_total` and `zero_cpu_package_energy_joules_total`.
+  The console derives average watts between consecutive readings and ignores
+  counter resets. Zero checks the card’s [hwmon directory](https://docs.kernel.org/hwmon/sysfs-interface.html) and, for the Intel
+  integrated GPU, the platform's labeled sensors and dedicated Linux perf
+  energy events. Permissions and driver support determine which values appear.
 - With `stream:true` and `return_progress:true`, a queued request first receives its
   `queue_position` and completion ID. Poll `/queue` by that ID for the current position.
   After prefix reuse and at each completed prefill chunk, `prompt_progress` reports

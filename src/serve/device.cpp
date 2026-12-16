@@ -1,4 +1,5 @@
 #include "serve/device.hpp"
+#include "serve/gpu_sensors.hpp"
 
 #include "core/status.hpp"
 
@@ -118,8 +119,10 @@ DeviceStats read_device_stats(const fs::path& drm, const fs::path& meminfo, cons
   if (const auto card = intel_card(drm)) {
     const auto folder = *card / "tile0" / "gt0" / "freq0";
     read_throttle(folder / "throttle", stats);
+    const auto pci = pci_address(*card);
+    read_gpu_sensors(*card, drm, pci, stats);
     // Without the address, a client that names none would count as this card's.
-    if (const auto pci = pci_address(*card); !pci.empty()) read_clients(proc, pci, stats);
+    if (!pci.empty()) read_clients(proc, pci, stats);
     if (const auto clock = number(first_line(folder / "act_freq"))) stats.clock_mhz = double(*clock);
     if (const auto limit = number(first_line(folder / "max_freq"))) stats.max_clock_mhz = double(*limit);
   }

@@ -63,3 +63,38 @@ test('the overview recovers from an unavailable server without erasing its last 
 	await expect(page.getByRole('status')).toHaveText('Live');
 	await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('GPU history records real clock samples and separates measured power and temperature', async ({
+	page
+}) => {
+	let samples = 0;
+	await page.route('**/metrics', async (route) => {
+		const response = await route.fetch();
+		const data = (await response.text())
+			.split('\n')
+			.filter((line) => !/^zero_(gpu_(temperature|power|energy|clock)|cpu_package)/.test(line));
+		data.push(
+			'zero_gpu_clock_mhz ' + (1200 + 100 * samples++),
+			'zero_gpu_power_watts 14.5',
+			'zero_cpu_package_temperature_celsius 61'
+		);
+		await route.fulfill({ response, body: data.join('\n') });
+	});
+	await page.goto('/console');
+	const plots = page.locator('#gpu-plots');
+	await expect(plots).toContainText('14.5 W');
+	await expect(plots).toContainText('61 °C');
+	await expect(page.locator('#gpuTemp')).toContainText('Unavailable');
+	await page.getByRole('button', { name: 'Pause updates' }).click();
+	await page.getByRole('button', { name: 'Refresh now' }).click();
+	await expect(page.locator('#clock')).toContainText('1,300 MHz');
+	await page.getByLabel('Hardware time range').selectOption('15');
+	await expect(plots.locator('svg')).toHaveCount(8);
+	await page.locator('#clock .trace').focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(page.locator('#clock')).toContainText('1,200 MHz');
+	await page.keyboard.press('End');
+	await expect(page.locator('#clock')).toContainText('1,300 MHz');
+	await page.setViewportSize({ width: 390, height: 844 });
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

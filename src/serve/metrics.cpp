@@ -156,6 +156,12 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
   gauge("zero_prefill_tokens_per_second", "Prompt reading speed of the last request.", prefill_rate_);
   gauge("zero_decode_tokens_per_second", "Decode speed of the last request, excluding its first output token.", decode_rate_);
   // A value the machine does not give is left out, never reported as zero.
+  if (device.temperature_celsius) gauge("zero_gpu_temperature_celsius", "GPU sensor temperature.", *device.temperature_celsius);
+  if (device.power_watts) gauge("zero_gpu_power_watts", "GPU power reported by the driver.", *device.power_watts);
+  if (device.energy_joules) counter("zero_gpu_energy_joules_total", "GPU energy in joules. Use its rate for watts.", *device.energy_joules);
+  if (device.power_limit_watts) gauge("zero_gpu_power_limit_watts", "GPU power limit.", *device.power_limit_watts);
+  if (device.cpu_package_celsius) gauge("zero_cpu_package_temperature_celsius", "CPU package temperature.", *device.cpu_package_celsius);
+  if (device.cpu_package_joules) counter("zero_cpu_package_energy_joules_total", "CPU package energy in joules, including shared components.", *device.cpu_package_joules);
   if (device.clock_mhz) gauge("zero_gpu_clock_mhz", "The GPU's current clock (xe act_freq).", *device.clock_mhz);
   if (device.max_clock_mhz) gauge("zero_gpu_max_clock_mhz", "The GPU's clock limit.", *device.max_clock_mhz);
   if (device.memory_total) gauge("zero_memory_total_bytes", "System memory, which the integrated GPU shares.", *device.memory_total);
