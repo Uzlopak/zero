@@ -1,7 +1,7 @@
 import { backend } from './backend.ts';
 import { mapLimit } from './network.ts';
 import type { Page, Reader } from './pages.ts';
-import { maxPageReads, parseOptions, type SearchOptions } from './search-options.ts';
+import { maxPageReads, parseOptions, type Options, type SearchOptions } from './search-options.ts';
 import { candidates, resultBatch } from './search-results.ts';
 import { enrich, pageContent, subpageReader } from './search-pages.ts';
 import { searchCards } from './search-cards.ts';
@@ -80,8 +80,15 @@ export class Search {
       if (o.moderation !== undefined) params.set('safesearch', o.moderation ? '2' : '0');
       return resultBatch(await backend(url, signal, 'SearXNG'));
     });
-    const results = candidates(batches, o);
-    if (!o.fetchPages) return results;
+    const incomplete = batches.some((batch) => batch.incomplete);
+    const rows = candidates(batches, o);
+    const results = o.fetchPages && rows.length ? await this.readResults(rows, o, signal) : rows;
+    // A provider can return rows even when none survive local source and text filters.
+    if (!results.length && incomplete)
+      throw new Error('No matching results and some SearXNG engines were unavailable. Try again later.');
+    return results;
+  }
+  private async readResults(results: Source[], o: Options, signal: AbortSignal) {
     const matches = new Map<string, Source>();
     const rendered = new Map<string, Promise<string>>();
     let remaining = maxPageReads;

@@ -153,9 +153,9 @@ five additional queries and 30 total page reads including same-origin subpages.
   add query terms. Only publicly indexed profiles are available.
 - `userLocation` supplies a language and region hint. `moderation` requests
   SearXNG SafeSearch. Availability and ranking depend on the configured engines.
-  If every query returns zero results and SearXNG reports unavailable engines,
-  the tool flags the incomplete search as an error. It keeps results when any
-  query succeeds with matches.
+  If SearXNG reports unavailable engines and no matches remain after filtering,
+  the tool flags the incomplete search as an error. It keeps usable matches
+  from any query.
 - Highlights rank sentences across the page. A fenced code example counts as one
   passage. If the example exceeds the highlight budget, the reader selects its
   best matching line and keeps the code fence. Summaries require the model.

@@ -69,6 +69,42 @@ test('additional queries can recover from an empty degraded search without losin
   );
 });
 
+test('engine failures remain visible when all candidates are discarded or filtered', async (t) => {
+  const search = new Search(endpoint, async (url) => ({
+    url,
+    text: 'Article about birds',
+    title: 'Guide',
+    links: []
+  }));
+  let degraded = true;
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    const query = url.searchParams.get('q');
+    return Response.json({
+      results: query === 'invalid' ? [null, { url: 'bad' }] : [{ url: 'https://docs.test/guide' }],
+      unresponsive_engines: degraded ? [['private engine', 'timeout']] : []
+    });
+  });
+  const cases = [
+    { query: 'invalid', type: 'lite' },
+    { query: 'guide', type: 'lite', includeDomains: ['other.test'] },
+    { query: 'guide', includeText: ['missing'] }
+  ];
+  for (const options of cases) {
+    await assert.rejects(search.cards(tool, options, t.signal), (error: Error) => {
+      assert.match(error.message, /engines were unavailable/);
+      assert.doesNotMatch(error.message, /private engine/);
+      return true;
+    });
+  }
+  assert.match(
+    await search.cards(tool, { query: 'guide', includeText: ['birds'] }, t.signal),
+    /Article about birds/
+  );
+  degraded = false;
+  for (const options of cases)
+    assert.equal(await search.cards(tool, options, t.signal), 'No search results found.');
+});
+
 test('paper results use author lists and valid fallback dates without losing the article link', async (t) => {
   const article = 'https://journals.test/abs/123';
   t.mock.method(globalThis, 'fetch', async () =>

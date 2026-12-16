@@ -47,8 +47,6 @@ export function resultBatch(data: Record<string, unknown>): Batch {
 // Interleave by rank without materializing a second array of provider rows.
 function* interleave(batches: Batch[]) {
   const size = Math.max(...batches.map((batch) => batch.results.length));
-  if (!size && batches.some((batch) => batch.incomplete))
-    throw new Error('Search returned no results and some SearXNG engines were unavailable. Try again later.');
   for (let i = 0; i < size; i++) {
     for (const { results } of batches) if (i < results.length) yield results[i];
   }

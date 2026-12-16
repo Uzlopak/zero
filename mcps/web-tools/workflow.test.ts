@@ -77,9 +77,10 @@ for (const mode of ['http', 'stdio'])
           res.writeHead(429, { 'retry-after': '5' }).end('private response body');
           return;
         }
-        if (query === 'empty' || query === 'unavailable') {
+        if (query === 'empty' || query === 'unavailable' || query === 'filtered outage') {
           const failures = query === 'empty' ? [] : [['private engine name', 'timeout']];
-          res.end(JSON.stringify({ results: [], unresponsive_engines: failures }));
+          const results = query === 'filtered outage' ? [{ url: 'https://outside.test/' }] : [];
+          res.end(JSON.stringify({ results, unresponsive_engines: failures }));
           return;
         }
         if (url.searchParams.get('q') === 'cancel this search') {
@@ -233,6 +234,16 @@ for (const mode of ['http', 'stdio'])
     const incomplete = await call('web_search', { query: 'unavailable' }, true);
     assert.match(incomplete, /engines were unavailable/);
     assert.doesNotMatch(incomplete, /private engine name/);
+    const filtered = await call(
+      'web_search_advanced',
+      {
+        query: 'filtered outage',
+        includeDomains: ['docs.test']
+      },
+      true
+    );
+    assert.match(filtered, /engines were unavailable/);
+    assert.doesNotMatch(filtered, /private engine name|outside\.test/);
     await call('web_search', { query: 'category:news Node releases' });
     assert.equal(queries.at(-1)?.searchParams.get('categories'), 'news');
     assert.equal(queries.at(-1)?.searchParams.get('q'), 'Node releases');
