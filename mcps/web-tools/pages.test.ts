@@ -58,3 +58,26 @@ test('literal pipes and line breaks stay inside their Markdown table cells', () 
   });
   assert.equal(page.text, '| A | B |\n| --- | --- |\n| red \\| green blue | ok |');
 });
+
+test('preformatted examples keep whitespace, token spans and language hints', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<main><pre>  first\n  second</pre>' +
+      '<pre class="language-js"><span>const</span> n = 1;<br>  print(n);</pre>' +
+      '<pre>\n<code class="language-ts">const n: number = 1;</code>\n</pre></main>'
+  });
+  assert.match(page.text, /```\n  first\n  second\n```/);
+  assert.match(page.text, /```js\nconst n = 1;\n  print\(n\);\n```/);
+  assert.match(page.text, /```ts\nconst n: number = 1;\n```/);
+});
+
+test('Markdown examples cannot close their surrounding fence', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body: '<pre><code class="language-markdown">text\n  ```\n  code\n  ```\nend</code></pre>'
+  });
+  assert.equal(page.text, '````markdown\ntext\n  ```\n  code\n  ```\nend\n````');
+});

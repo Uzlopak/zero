@@ -23,6 +23,18 @@ export const readPage: Reader = async (url, signal, timeout, allowed) =>
   extract(await readPublic(url, signal, timeout, allowed));
 export const singleLine = (text: string) => truncate(text.replace(/\s+/g, ' ').trim(), 512);
 
+function fencedExample(node: HTMLElement) {
+  const code = (node.textContent ?? '').replace(/\n$/, '');
+  const hint = node.dataset.language ?? '';
+  const language = /^[\w+#.-]+$/.test(hint) ? hint : '';
+  let width = 3;
+  for (const match of code.matchAll(/^ {0,3}(`{3,})/gm)) {
+    width = Math.max(width, match[1].length + 1);
+  }
+  const fence = '`'.repeat(width);
+  return '\n\n' + fence + language + '\n' + code + '\n' + fence + '\n\n';
+}
+
 export function extract({ url, body, type }: DocumentBody): Page {
   if (!['text/plain', 'text/markdown', 'text/html', 'application/xhtml+xml'].includes(type))
     throw new Error('Unsupported content type: ' + type);
@@ -59,6 +71,14 @@ export function extract({ url, body, type }: DocumentBody): Page {
         el.removeAttribute(attr);
       }
     }
+    // Readability strips syntax classes. Preserve only the language hint and
+    // explicit line breaks needed for Markdown examples.
+    for (const pre of doc.querySelectorAll('pre')) {
+      const classes = [pre.querySelector('code')?.className, pre.className, pre.parentElement?.className];
+      const hint = /(?:^|\s)(?:language-|lang-|highlight-source-)([\w+#.-]+)(?=\s|$)/.exec(classes.join(' '));
+      if (hint) pre.dataset.language = hint[1];
+      for (const br of pre.querySelectorAll('br')) br.replaceWith('\n');
+    }
     const parsed = new Readability(doc.cloneNode(true) as Document, {
       serializer: (node) => node as HTMLElement
     }).parse();
@@ -78,10 +98,17 @@ export function extract({ url, body, type }: DocumentBody): Page {
     }
     const text = new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
       .use(gfm)
+      .addRule('preformatted', {
+        filter: 'pre',
+        replacement: (_, node) => fencedExample(node)
+      })
       .addRule('tableCell', {
         filter: ['td', 'th'],
         replacement(content, node) {
-          const value = content.trim().replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|');
+          const value = content
+            .trim()
+            .replace(/\s*\n\s*/g, ' ')
+            .replace(/\|/g, '\\|');
           return (node.previousElementSibling ? ' ' : '| ') + value + ' |';
         }
       })
