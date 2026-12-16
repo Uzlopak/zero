@@ -211,3 +211,18 @@ test('subpage discovery skips inline code examples and deleted Markdown links', 
   ].join('\n');
   assert.deepEqual(extract({ url, type: 'text/markdown', body }).links, ['https://docs.test/live']);
 });
+
+test('Markdown links resolve character references before URL and origin checks', () => {
+  const body = [
+    '[First](/details?edition=2&amp;lang=en)',
+    '[Again](/details?edition=2&lang=en)',
+    '[Elsewhere](&#47;&#47;other.test/page)',
+    '[Related][ref]',
+    '',
+    '[ref]: /next?x=1&#38;y=2'
+  ].join('\n');
+  assert.deepEqual(extract({ url, type: 'text/markdown', body }).links, [
+    'https://docs.test/details?edition=2&lang=en',
+    'https://docs.test/next?x=1&y=2'
+  ]);
+});

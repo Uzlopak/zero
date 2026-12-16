@@ -1,4 +1,21 @@
 import { marked, type Token } from 'marked';
+import { decodeHTMLStrict } from 'entities';
+
+// Only text and emphasis can form a numbered label. Do not silently drop
+// images, code or other tokens and mistake the remaining digits for an ID.
+export function proseLabel(tokens: Token[] | undefined): string | undefined {
+  if (!tokens) return;
+  let text = '';
+  for (const token of tokens) {
+    if (token.type === 'text') text += decodeHTMLStrict(token.raw);
+    else if (token.type === 'strong' || token.type === 'em') {
+      const inner = proseLabel(token.tokens);
+      if (inner === undefined) return;
+      text += inner;
+    } else return;
+  }
+  return text;
+}
 
 // Marked separates inline HTML tags from their contents. An example can
 // contain apparent citations and links that are not part of the prose.
@@ -22,8 +39,13 @@ export function walkProse(markdown: string, visit: (token: Token) => void) {
       token.tokens = [];
       return;
     }
-    if (!ignored.size && (token.type === 'link' || (token.type === 'text' && !token.tokens))) visit(token);
-    // A link is a single reference. Its label cannot supply a second citation.
-    if (token.type === 'link') token.tokens = [];
+    if (token.type === 'link') {
+      // Marked leaves character references in explicit Markdown destinations.
+      // Autolinks and bare URLs already represent the literal address.
+      if (token.raw.startsWith('[')) token.href = decodeHTMLStrict(token.href);
+      if (!ignored.size) visit(token);
+      // A link is a single reference. Its label cannot supply a second citation.
+      token.tokens = [];
+    } else if (!ignored.size && token.type === 'text' && !token.tokens) visit(token);
   });
 }

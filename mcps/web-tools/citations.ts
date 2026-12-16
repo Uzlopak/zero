@@ -1,4 +1,4 @@
-import { walkProse } from './markdown-prose.ts';
+import { proseLabel, walkProse } from './markdown-prose.ts';
 import type { Source } from './search.ts';
 
 function citationGroup(group: string, declared: Set<number>, cited: Set<number>) {
@@ -32,9 +32,10 @@ export function grounding(text: string, ids: unknown, sources: Source[]) {
         if (/\d/.test(group)) citationGroup(group, declared, cited);
       }
     } else if (token.type === 'link') {
-      if (!/^[\d\s,;–—-]+$/.test(token.text) || !/\d/.test(token.text)) return;
-      if (!/^\s*\d+\s*$/.test(token.text)) throw new Error('A citation link must identify one source');
-      const id = Number(token.text);
+      const label = proseLabel(token.tokens);
+      if (!label || !/^[\d\s,;–—-]+$/.test(label) || !/\d/.test(label)) return;
+      if (!/^\s*\d+\s*$/.test(label)) throw new Error('A citation link must identify one source');
+      const id = Number(label);
       const link = URL.parse(token.href);
       if (link) link.hash = '';
       if (!declared.has(id) || link?.href !== sources[id - 1].url)

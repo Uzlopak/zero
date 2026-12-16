@@ -85,3 +85,22 @@ test('inline examples, deleted claims and HTML link labels cannot supply citatio
   text = 'Read <code>items[99]</code> first [1].';
   assert.equal((await report()).text, text);
 });
+
+test('numbered links use the visible label and decoded Markdown destination', async (t) => {
+  const sources = [{ title: 'Guide', url: 'https://docs.test/page?edition=2&lang=en', text: 'Example' }];
+  let text = '';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      choices: [{ message: { content: JSON.stringify({ text, sourceIds: [1] }) } }]
+    })
+  );
+  const report = () => synthesize(model, sources, {}, undefined, t.signal);
+  for (const label of ['**1**', '_1_', '&#49;', '1']) {
+    text = 'See [' + label + '](https://docs.test/page?edition=2&amp;lang=en#intro)';
+    assert.equal((await report()).grounding?.[0].url, sources[0].url);
+    text = 'Correct [1]. Wrong [' + label + '](https://elsewhere.test/).';
+    await assert.rejects(report(), /citation link/, label);
+  }
+  text = 'Code [`1`](https://docs.test/page?edition=2&lang=en).';
+  await assert.rejects(report(), /Missing citation/);
+});
