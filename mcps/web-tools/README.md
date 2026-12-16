@@ -121,6 +121,7 @@ five additional queries and 30 total page reads including same-origin subpages.
   30-read limit. Publication filters require a valid provider date.
 - If a page read fails and a search excerpt is available, the excerpt respects
   the requested text or highlight limit. A separate notice identifies the fallback.
+  If the context cannot fit even a short notice, only the source header is shown.
 - Redirects to the same final URL share one result and summary. The context
   limit can shorten highlights or omit later results. If the first card's
   header cannot fit, the tool reports the minimum required character count.

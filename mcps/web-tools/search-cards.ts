@@ -23,9 +23,22 @@ export function searchCards(sources: Source[], limit: number) {
       break;
     }
     limit -= size;
-    const body = source.text.replace(/^\s*---\s*$/gm, '—') + (source.notice ? '\n' + source.notice : '');
+    result += header;
+    // Reserve room for provenance before truncating a failed read's snippet.
+    let notice = '';
+    if (source.notice) {
+      notice = '\n' + source.notice;
+      let reserved = [...notice].length;
+      if (reserved >= limit) {
+        notice = '\n[Search excerpt only]';
+        reserved = notice.length;
+      }
+      if (reserved >= limit) break;
+      limit -= reserved;
+    }
+    const body = source.text.replace(/^[^\S\r\n]*---[^\S\r\n]*$/gm, '—');
     const excerpt = truncate(body, limit);
-    result += header + excerpt;
+    result += excerpt + notice;
     if (excerpt.length < body.length) break;
     limit -= [...excerpt].length;
     if (!limit) break;
