@@ -3,7 +3,7 @@ import { reason } from './network.ts';
 import { shareReads, type Page, type Reader } from './pages.ts';
 import { publicationDate, type Options } from './search-options.ts';
 import type { Source, Summarize } from './search.ts';
-import { truncate, truncateMarkdown } from './text.ts';
+import { truncateProse, truncateMarkdown } from './text.ts';
 
 function matchesText(text: string, o: Options) {
   if (!o.includeText?.length && !o.excludeText?.length) return true;
@@ -37,7 +37,7 @@ export async function enrich(
       return;
     const limit = o.showText ? o.textMaxCharacters : o.highlightsMaxCharacters;
     const notice = '[Search excerpt only. Page read failed: ' + reason(error) + ']';
-    return { ...src, text: truncate(src.text, limit), notice };
+    return { ...src, text: truncateProse(src.text, limit), notice };
   }
   // The provider's PDF designation applies only to the screened URL.
   if (page.url !== src.url && !o.allowedResult(new URL(page.url))) return;

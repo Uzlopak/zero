@@ -3,7 +3,7 @@ import { Readability } from '@mozilla/readability';
 import { markdown } from './markdown.ts';
 import { markdownLinks, pageLinks } from './page-links.ts';
 import { count, mapLimit, publicUrl, readPublic, reason, type DocumentBody } from './network.ts';
-import { truncate, truncateMarkdown } from './text.ts';
+import { truncateProse, truncateMarkdown } from './text.ts';
 
 export type Page = {
   url: string;
@@ -21,7 +21,7 @@ export type Reader = (
 ) => Promise<Page>;
 export const readPage: Reader = async (url, signal, timeout, allowed) =>
   extract(await readPublic(url, signal, timeout, allowed));
-export const singleLine = (text: string) => truncate(text.replace(/\s+/g, ' ').trim(), 512);
+export const singleLine = (text: string) => truncateProse(text.replace(/\s+/g, ' ').trim(), 512);
 export function metadataLabel(value: unknown) {
   const text = typeof value === 'string' ? singleLine(value) : '';
   return text === 'N/A' ? '' : text;

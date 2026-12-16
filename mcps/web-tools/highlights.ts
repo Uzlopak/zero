@@ -1,5 +1,5 @@
 import type { Options } from './search-options.ts';
-import { exceedsCharacters, fencedBlocks, truncate, truncateMarkdown } from './text.ts';
+import { exceedsCharacters, fencedBlocks, truncate, truncateMarkdown, truncateProse } from './text.ts';
 
 // Each distinct term adds one point. Keep the first few entries at each
 // score so a late match can win without storing and sorting the whole page.
@@ -27,8 +27,8 @@ function* sentences(text: string, separator = /(?<=[.!?])\s+|[\r\n]+/g) {
   if (last.trim()) yield last;
 }
 
-function focusedLine(line: string, terms: string[], limit: number) {
-  const prefix = truncate(line, limit);
+function focusedLine(line: string, terms: string[], limit: number, clip = truncateProse) {
+  const prefix = clip(line, limit);
   if (prefix.length === line.length || limit <= 0) return prefix;
   // Match against the original string. Lowercasing can change its length
   // and shift offsets, for example when the line contains a capital İ.
@@ -42,7 +42,7 @@ function focusedLine(line: string, terms: string[], limit: number) {
     const left = Math.floor((spare - 1) / 2);
     const before = line.slice(Math.max(0, match.index - left * 2), match.index);
     const context = [...before].slice(-left);
-    return '…' + context.join('') + truncate(line.slice(match.index), limit - 1 - context.length);
+    return '…' + context.join('') + clip(line.slice(match.index), limit - 1 - context.length);
   }
   return prefix;
 }
@@ -63,7 +63,12 @@ function* candidates(text: string, terms: string[], limit: number) {
       if (!best) continue;
       const available = limit - open[1].length - 2;
       if (exceedsCharacters(open[0], available - 1)) yield '…';
-      else yield open[0] + '\n' + focusedLine(best, terms, available - [...open[0]].length) + '\n' + open[1];
+      else
+        yield open[0] +
+          '\n' +
+          focusedLine(best, terms, available - [...open[0]].length, truncate) +
+          '\n' +
+          open[1];
     }
   }
   yield* sentences(text.slice(start));
