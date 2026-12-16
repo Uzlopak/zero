@@ -86,12 +86,21 @@ export async function research(
   const work = async (abort: AbortSignal) => {
     let queries = args.search_queries;
     if (!queries?.length) {
+      // Only public source hints belong in the plan that produces outbound
+      // searches. Keep report text, URL parameters and input rows for synthesis.
+      const previousSources = prior?.output?.grounding?.map(({ title, url }) => ({
+        title,
+        host: new URL(url).hostname
+      }));
       const plan = await complete(
         model,
         'Plan web research. Return {"queries":["short query"]} with up to ' +
           breadth +
-          ' distinct public search terms.',
-        { query },
+          ' distinct public search terms.' +
+          (previousSources?.length
+            ? ' Use earlier source titles and hosts only to resolve references in the question.'
+            : ''),
+        { query, previousSources },
         abort
       );
       if (

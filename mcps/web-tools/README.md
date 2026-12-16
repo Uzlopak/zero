@@ -139,7 +139,10 @@ One research approval can issue multiple searches, page reads and model calls.
 `deep_search` returns a cited report in one call. `agent_run` starts with
 `query` and waits up to eight seconds. If still running, use the returned `id`
 as `runId` with `agent_run_status` for immediate status or `agent_run` to wait
-again. A new query can use a completed `previousRunId`. For a background job,
+again. A new query can use a completed `previousRunId`. The search planner
+receives the prior source titles and hostnames to interpret follow-up questions.
+The model sees the previous report and input rows during synthesis only.
+For a background job,
 call `deep_researcher_start` with `instructions` and pass its `researchId` to
 `deep_researcher_check`. The three research presets select low, medium and high
 effort on the same configured model.
