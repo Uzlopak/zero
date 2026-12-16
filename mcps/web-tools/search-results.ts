@@ -23,6 +23,24 @@ function byline(row: Record<string, unknown>) {
   return singleLine(names);
 }
 
+function parseLink(value: unknown) {
+  if (typeof value !== 'string' || !value) return;
+  try {
+    return publicUrl(value);
+  } catch {
+    return;
+  }
+}
+
+function resultUrl(row: Record<string, unknown>, o: Options) {
+  const primary = parseLink(row.url);
+  if (primary && o.allowedResult(primary)) return primary;
+  if (o.category !== 'pdf') return;
+  // SearXNG paper records can name an extensionless PDF beside the abstract.
+  const download = parseLink(row.pdf_url);
+  if (download && o.allowedHost(download)) return download;
+}
+
 export function resultBatch(data: Record<string, unknown>): Batch {
   if (!Array.isArray(data.results)) throw new Error('Expected SearXNG JSON results');
   return {
@@ -47,13 +65,8 @@ export function candidates(batches: Batch[], o: Options) {
   for (const entry of interleave(batches)) {
     if (!entry || typeof entry !== 'object') continue;
     const r = entry as Record<string, unknown>;
-    let url: URL;
-    try {
-      url = publicUrl(string(r.url));
-    } catch {
-      continue;
-    }
-    if (!o.allowedResult(url) || sources.has(url.href)) continue;
+    const url = resultUrl(r, o);
+    if (!url || sources.has(url.href)) continue;
     const published =
       publicationDate(string(r.publishedDate).trim()) ||
       publicationDate(string(r.published_date).trim()) ||

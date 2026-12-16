@@ -61,7 +61,9 @@ export async function enrich(
     const notice = '[Search excerpt only. Page read failed: ' + reason(error) + ']';
     return { ...src, text: truncate(src.text, limit), notice };
   }
-  if (!o.allowedResult(new URL(page.url)) || !matchesText(page.text, o)) return;
+  // The provider's PDF designation applies only to the screened URL.
+  if (page.url !== src.url && !o.allowedResult(new URL(page.url))) return;
+  if (!matchesText(page.text, o)) return;
   signal.throwIfAborted();
   return {
     ...src,

@@ -136,7 +136,9 @@ five additional queries and 30 total page reads including same-origin subpages.
   limit can shorten highlights or omit later results. If the first card's
   header cannot fit, the tool reports the minimum required character count.
 - News uses the news category. GitHub, PDF and LinkedIn searches restrict result
-  URLs. Company, publication, financial report, personal site and people searches
+  URLs. PDF search accepts direct `.pdf` links and explicit `pdf_url` downloads
+  from paper results. Domain filters apply to the selected link. Company,
+  publication, financial report, personal site and people searches
   add query terms. Only publicly indexed profiles are available.
 - `userLocation` supplies a language and region hint. `moderation` requests
   SearXNG SafeSearch. Availability and ranking depend on the configured engines.

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Search } from './search.ts';
+import { readPage } from './pages.ts';
 
 const tool = 'web_search_advanced';
 const endpoint = 'https://search.test/';
@@ -92,4 +93,75 @@ test('article metadata replaces missing provider values but preserves real title
       ['Provider title', 'Provider author']
     ]
   );
+});
+
+test('PDF searches select explicit paper downloads and apply scope and deduplication to the chosen URL', async (t) => {
+  const article = 'https://journal.test/abs/123';
+  const download = 'https://papers.test/pdf/123';
+  const direct = 'https://papers.test/456.PDF?v=2';
+  const results = [
+    { url: article, pdf_url: 'https://outside.test/file.pdf' },
+    { url: article, pdf_url: 'https://excluded.papers.test/pdf/123' },
+    { url: article, pdf_url: 'http://127.0.0.1/file.pdf' },
+    { url: article, pdf_url: download + '#p1', title: 'Paper' },
+    { url: article, pdf_url: download + '#p2', title: 'Duplicate' },
+    { url: direct, pdf_url: 'https://papers.test/other.pdf' },
+    { url: 'https://papers.test/abstract' }
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results }));
+  const query = { query: 'paper', category: 'pdf', type: 'lite' };
+  const scoped = await snippets().find(
+    tool,
+    { ...query, includeDomains: ['papers.test'], excludeDomains: ['excluded.papers.test'] },
+    t.signal
+  );
+  assert.deepEqual(
+    scoped.map((s) => s.url),
+    [download, direct]
+  );
+  assert.equal(scoped[0].title, 'Paper');
+  const unscoped = await snippets().find(tool, query, t.signal);
+  assert(!unscoped.some((s) => s.url.includes('127.0.0.1')));
+});
+
+test('extensionless PDF declarations apply only to the original download, never a redirect', async (t) => {
+  const pdf = 'https://docs.test/download';
+  const results = [
+    { url: 'https://docs.test/abs', pdf_url: pdf },
+    { url: 'https://docs.test/another', pdf_url: pdf + '/old' }
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results }));
+  const search = new Search(endpoint, async (url) => ({
+    url: url === pdf ? url : 'https://docs.test/login',
+    title: 'Paper',
+    text: 'Excerpt',
+    links: []
+  }));
+  const hits = await search.find(tool, { query: 'paper', category: 'pdf' }, t.signal);
+  assert.deepEqual(
+    hits.map((hit) => hit.url),
+    [pdf]
+  );
+});
+
+test('actual PDF bytes yield a clearly marked provider excerpt', async (t) => {
+  const pdf = 'https://papers.test/download/123';
+  const reads: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    if (url.hostname === 'search.test')
+      return Response.json({
+        results: [{ url: 'https://papers.test/abstract', pdf_url: pdf, content: 'Abstract text' }]
+      });
+    reads.push(url.href);
+    return new Response('%PDF-1.7', { headers: { 'content-type': 'application/pdf' } });
+  });
+  const [paper] = await new Search(endpoint, readPage).find(
+    tool,
+    { query: 'paper', category: 'pdf' },
+    t.signal
+  );
+  assert.deepEqual(reads, [pdf]);
+  assert.equal(paper.url, pdf);
+  assert.equal(paper.text, 'Abstract text');
+  assert.match(paper.notice ?? '', /Search excerpt only.*application\/pdf/);
 });
