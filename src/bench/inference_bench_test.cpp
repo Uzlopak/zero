@@ -33,10 +33,8 @@ struct Fake final : InferenceBenchBackend {
     events.push_back("clock"); return time; }
 };
 void options() {
-  test_require(!parse({"-m","m"}).precise_prefill && parse({"-m","m","--precise-prefill"}).precise_prefill,
-      "higher precision prefill must be opt-in");
-  test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--precise-prefill","--precise-prefill"}),
-      "duplicate prefill precision flag");
+  test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--precise-prefill"}),
+      "obsolete prefill option accepted");
   test_require(!parse({"-m","m"}).expert_activity && parse({"-m","m","--expert-activity"}).expert_activity,
       "expert collection is opt-in");
   test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--expert-activity","--expert-activity"}),

@@ -30,7 +30,6 @@ std::string text(const GgufFile& file,const char* key) {
         "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
         "  --expert-cache-memory-reserve-mib N  target available memory in MiB (default 2048, 0 disables pressure eviction)\n"
         "  --expert-cache-read-threads N  disk reader threads (1 to 768, default 16)\n"
-        "  --precise-prefill     use 16-bit activations in batched Q8_0 projections\n"
         "  --draft               maintain MTP caches, without speculative generation\n"
         "  -ctk, --cache-type-k T Qwen4: KV cache type, f32 (default) or nvfp4\n"
         "  -ctv, --cache-type-v T the same type as -ctk: one cache holds keys and values\n"

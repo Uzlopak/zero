@@ -1,27 +1,17 @@
-// Compare the retained segment fold with optimized native kernels, including
-// poisoned empty segments, holes, token tails and repeated buffer use.
+// Poisoned empty segments must behave exactly like zero-filled segments.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
 
 #include <algorithm>
 #include <bit>
-#include <charconv>
 
 using namespace zero;
 int main(int argc,char** argv) {
-  test_require(argc==4 || argc==5,"usage: attn_merge_test BASE_DIR CANDIDATE_DIR NAME [GROUP]");
-  uint32_t group=128;
-  if(argc==5) {
-    const std::string_view value=argv[4];
-    const auto parsed=std::from_chars(value.data(),value.data()+value.size(),group);
-    test_require(parsed.ec==std::errc{} && parsed.ptr==value.data()+value.size() && group,
-        "invalid workgroup size");
-  }
+  test_require(argc==2,"usage: attn_merge_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
-  auto baseline=test_value(Qwen4ZeKernel::load(*context,argv[1],"attn_merge"));
-  auto candidate=test_value(Qwen4ZeKernel::load(*context,argv[2],argv[3]));
-  test_require(!candidate.kernel.info().spill_bytes && !candidate.kernel.info().private_bytes,
+  auto merge=test_value(Qwen4ZeKernel::load(*context,argv[1],"attn_merge"));
+  test_require(!merge.kernel.info().spill_bytes && !merge.kernel.info().private_bytes,
       "merge kernel spills or uses private scratch");
   std::mt19937 rng(173);
   constexpr uint32_t width=256,heads=16,guard=0x5ac0de00u;
@@ -46,14 +36,11 @@ int main(int argc,char** argv) {
     auto partials=upload(partial),qg=upload(qwen4_test_noise(rng,queries*2*width,4.f));
     auto step=upload(std::vector<uint32_t>{1024,tokens,0,0});
     const std::vector<uint32_t> initial(queries*width+32,guard);
-    auto want=upload(initial),got=upload(initial);
-    auto a=test_value(ZeBatch::create(*context,1)),b=test_value(ZeBatch::create(*context,1));
-    const auto record=[&](ZeBatch& batch,const ZeKernel& kernel,const ZeBuffer& out,uint32_t block) {
-      test_ok(batch.add("attn_merge",kernel,{heads,tokens,1},{block,1,1},
-          {partials,qg,ZeArg(out,64),step,ZeArg::u32(heads),ZeArg::u32(width),ZeArg::u32(segments)}));
-      test_ok(batch.prepare());
-    };
-    record(a,baseline.kernel,want,128);record(b,candidate.kernel,got,group);
+    auto got=upload(initial);
+    auto batch=test_value(ZeBatch::create(*context,1));
+    test_ok(batch.add("attn_merge",merge.kernel,{heads,tokens,1},{128,1,1},
+        {partials,qg,ZeArg(got,64),step,ZeArg::u32(heads),ZeArg::u32(width),ZeArg::u32(segments)}));
+    test_ok(batch.prepare());
     for(const uint32_t pattern:{0u,1u,2u,3u}) {
       // Dense causal prefixes, sparse holes, all-live and single-segment queries.
       for(size_t query=0;query<queries;++query)for(uint32_t s=0;s<segments;++s) {
@@ -67,8 +54,14 @@ int main(int argc,char** argv) {
               std::bit_cast<float>((i%3)==0?0x7fc12345u:(i%3)==1?0xff800000u:0x80000000u);
       }
       test_ok(context->copy(partials.mapped(),partial.data(),partials.size()));
-      test_ok(a.run());test_ok(b.run());
-      const auto reference=read(want),output=read(got);
+      test_ok(batch.run());
+      const auto output=read(got);
+      for(size_t at=0;at<partial.size();at+=stride)
+        if(partial[at+width]==-INFINITY) std::fill_n(partial.data()+at,width,0.f);
+      test_ok(context->copy(partials.mapped(),partial.data(),partials.size()));
+      test_ok(context->copy(got.mapped(),initial.data(),got.size()));
+      test_ok(batch.run());
+      const auto reference=read(got);
       test_require(reference==output,"merge bits differ: segments="+std::to_string(segments)+
           " tokens="+std::to_string(tokens)+" pattern="+std::to_string(pattern));
       for(size_t i=0;i<16;++i)
@@ -80,7 +73,7 @@ int main(int argc,char** argv) {
     const uint32_t active=tokens/2;
     test_ok(context->copy(static_cast<uint8_t*>(step.mapped())+4,&active,4));
     test_ok(context->copy(got.mapped(),initial.data(),got.size()));
-    test_ok(b.run());
+    test_ok(batch.run());
     const auto tail=read(got);
     for(size_t i=16+size_t(active)*heads*width;i<tail.size();++i)
       test_require(tail[i]==guard,"inactive token was written");

@@ -17,19 +17,16 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     return batch.add(kernel,kernels_.at(kernel).kernel,grid,{group,1,1},args,wait);
   };
   const ZeArg chunk(step_,0);
-  const auto& input=buffer(precise_prefill_?"wide16":"x8");
-  const auto& projected=buffer(precise_prefill_?"wide16":"wide8");
-  const auto pack=[&](const ZeArg& in, const ZeArg& up, const ZeBuffer& out, const ZeArg& step, uint32_t rows,
-                      uint32_t k, uint32_t flags) {
-    if (precise_prefill_)
-      return add("q16_pack",{rows*k/512,1,1},128,{in,up,out,step,u(rows),u(k),u(flags)});
-    return add("q8_pack",{(rows*(k/32)+127)/128,1,1},128,{in,up,out,step,u(rows),u(k),u(flags)});
+  // Pack once for projections that share an input. DeltaNet and attention
+  // outputs write the same scratch tiles directly in their fused kernels.
+  const auto& tiles=buffer("wide16");
+  const auto pack=[&](const ZeBuffer& in, const ZeBuffer& up, uint32_t k, uint32_t flags) {
+    return add("q16_pack",{m*k/512,1,1},128,{in,up,tiles,chunk,u(m),u(k),u(flags)});
   };
-  // y = W x over the chunk, x already packed in the selected tile order.
-  const auto xmx=[&](const ZeBuffer& x8, const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
+  const auto xmx=[&](const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
                      uint32_t n, bool wait=true)->Status {
     if (k%256 || n%8) return failure("Qwen4: unsupported Q8_0 projection shape");
-    return add(precise_prefill_?"q8_xmx_a16":"q8_xmx",{(m+15)/16,(n+127)/128,1},64,{x8,words,scales,y,chunk,u(m),u(k),u(n)},wait);
+    return add("q8_xmx_a16",{(m+15)/16,(n+127)/128,1},64,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
   };
 
   // BF16 y = W x over the chunk; sixteen tokens per group where the chunk allows, with the same sums.
@@ -152,20 +149,18 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
       ZERO_CHECK(add("gdn_rates",{4,m/8,1},64,
           {buffer("x16"),buffer("x16lo"),*rates.words,*rates.scales,buffer("beta"),buffer("alpha")}));
     } else {
-      ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),input,chunk,m,hidden,5));
-      ZERO_CHECK(xmx(input,*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
-      ZERO_CHECK(xmx(input,ZeArg(*rates.words,size_t(vh)*hidden),ZeArg(*rates.scales,size_t(vh)*hidden/16),
+      ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
+      ZERO_CHECK(xmx(*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
+      ZERO_CHECK(xmx(ZeArg(*rates.words,size_t(vh)*hidden),ZeArg(*rates.scales,size_t(vh)*hidden/16),
           buffer("alpha"),hidden,vh));
     }
     ZERO_CHECK(add("conv",{heads,1,1},128,{buffer("qkv"),*conv,buffer("conv"),*history,chunk,u(heads),
         u(2*c_.key_heads),u(0)}));
     ZERO_CHECK(add("gdn",{state/16,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,buffer("alpha"),
         buffer("beta"),buffer("qkv") /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
-    const auto& gated=precise_prefill_?projected:buffer("gated");
-    ZERO_CHECK(add(precise_prefill_?"gdn_out_q16":"gdn_out_sigmoid",{(vh+15)/16,m,1},128,
-        {buffer("delta"),*norm,buffer("z"),gated,chunk,u(vh)}));
-    if (!precise_prefill_) ZERO_CHECK(pack(gated,gated,projected,chunk,m,inner,5));
-    return xmx(projected,*out.words,*out.scales,buffer("block"),inner,hidden);
+    ZERO_CHECK(add("gdn_out_q16",{(vh+15)/16,m,1},128,
+        {buffer("delta"),*norm,buffer("z"),tiles,chunk,u(vh)}));
+    return xmx(*out.words,*out.scales,buffer("block"),inner,hidden);
   };
 
   const auto attention=[&]()->Status {
@@ -178,10 +173,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(kn,w_.plain(p+"attn_k_norm.weight",GgufType::F32,1,d));
     ZERO_ASSIGN(keys,w_.cache(p+"keys"));
     ZERO_ASSIGN(values,w_.cache(p+"values"));
-    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),input,chunk,m,hidden,5));
-    ZERO_CHECK(xmx(input,*wq.words,*wq.scales,buffer("qg"),hidden,2*d*heads,false));
-    ZERO_CHECK(xmx(input,*wk.words,*wk.scales,buffer("k"),hidden,d*kv,false));
-    ZERO_CHECK(xmx(input,*wv.words,*wv.scales,buffer("v"),hidden,d*kv,false));
+    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
+    ZERO_CHECK(xmx(*wq.words,*wq.scales,buffer("qg"),hidden,2*d*heads,false));
+    ZERO_CHECK(xmx(*wk.words,*wk.scales,buffer("k"),hidden,d*kv,false));
+    ZERO_CHECK(xmx(*wv.words,*wv.scales,buffer("v"),hidden,d*kv,false));
     // The indexer (Qwen4ZeAttn) with its projections over the chunk: the sparse path behind sparse_gate_, attn_g8
     // behind dense_gate_.
     const uint32_t iw=qwen4_qsa_width, iq=qwen4_qsa_heads*iw, blocks=c_.indexer_top_k/c_.pool;
@@ -224,18 +219,12 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
           ZeArg(step_,16+size_t(at)*16),u(kv)}));
       batch.set_gate(nullptr);
       const ZeArg gates(buffer("qg"),size_t(at)*heads*2*d*4);
-      if (precise_prefill_) {
-        // Partials are local to this slice. Store scales and DPAS tiles at their chunk offsets.
-        // Every dense slot has the same Z count. When closed, Z is zero and QSA has the full stride.
-        ZERO_CHECK(add("attn_merge_q16_compact",{heads,slice,1},64,
-            {buffer("partials"),gates,projected,u(m),u(heads),u(at),dense_gate_->args}));
-      } else {
-        ZERO_CHECK(add("attn_merge_live",{heads,slice,1},128,{buffer("partials"),gates,
-            ZeArg(buffer("attended"),size_t(at)*heads*d*4),chunk,u(heads),u(d),u(segments)}));
-      }
+      // Partials are local to this slice. Store scales and DPAS tiles at their chunk offsets.
+      // Every dense slot has the same Z count. When closed, Z is zero and QSA has the full stride.
+      ZERO_CHECK(add("attn_merge_q16_compact",{heads,slice,1},64,
+          {buffer("partials"),gates,tiles,u(m),u(heads),u(at),dense_gate_->args}));
     }
-    if (!precise_prefill_) ZERO_CHECK(pack(buffer("attended"),buffer("attended"),projected,chunk,m,d*heads,5));
-    return xmx(projected,*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
+    return xmx(*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
   };
 
   const auto experts=[&]()->Status {
@@ -286,11 +275,11 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     if (cache) ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m));
     ZERO_CHECK(project_lists(planes,n,0));
     if (cache) ZERO_CHECK(project_lists(cache->planes(i,true),cache->capacity(),n*4));
-    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),input,chunk,m,hidden,5));
-    ZERO_CHECK(xmx(input,*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
-    ZERO_CHECK(xmx(input,*su.words,*su.scales,buffer("s_up"),hidden,shared));
-    ZERO_CHECK(pack(buffer("s_gate"),buffer("s_up"),projected,chunk,m,shared,7));  // SiLU(gate) * up
-    ZERO_CHECK(xmx(projected,*sd.words,*sd.scales,buffer("shared"),shared,hidden));
+    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
+    ZERO_CHECK(xmx(*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
+    ZERO_CHECK(xmx(*su.words,*su.scales,buffer("s_up"),hidden,shared));
+    ZERO_CHECK(pack(buffer("s_gate"),buffer("s_up"),shared,7));  // SiLU(gate) * up
+    ZERO_CHECK(xmx(*sd.words,*sd.scales,buffer("shared"),shared,hidden));
     return add("moe_sum",{(hidden+127)/128,m,1},128,{buffer("shared"),buffer("gate_sum"),buffer("outputs"),
         buffer("routes"),buffer("block"),u(hidden),u(used)});
   };

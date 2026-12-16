@@ -13,7 +13,7 @@ int main(int argc,char** argv) {
   test_require(argc==2,"usage: attn_merge_q16_compact_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto load=[&](const char* name){return test_value(Qwen4ZeKernel::load(*context,argv[1],name));};
-  const auto merge=load("attn_merge_live"),pack=load("q16_pack"),fused=load("attn_merge_q16_compact");
+  const auto merge=load("attn_merge"),pack=load("q16_pack"),fused=load("attn_merge_q16_compact");
   const auto info=fused.kernel.info();
   test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
       "unexpected merge + Q16 kernel resources");
@@ -35,7 +35,7 @@ int main(int argc,char** argv) {
     for (uint32_t at=0;at<m;at+=slice) {
       const auto count=std::min(m-at,slice);
       const ZeArg gates(qg,at*2*k*4);
-      test_ok(a.add("attn_merge_live",merge.kernel,{heads,count,1},{128,1,1},
+      test_ok(a.add("attn_merge",merge.kernel,{heads,count,1},{128,1,1},
           {partials,gates,ZeArg(y,at*k*4),step,u(heads),u(width),u(segments)}));
       test_ok(b.add("attn_merge_q16_compact",fused.kernel,{heads,count,1},{64,1,1},
           {compact,gates,got,u(m),u(heads),u(at),grid}));

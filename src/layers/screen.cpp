@@ -44,11 +44,11 @@ Result<Qwen4ZeScreen> Qwen4ZeScreen::create(ZeContext& context, const std::strin
                                             std::span<const uint8_t> raw, uint32_t rows, uint32_t width) {
   if (width%256) return failure("Qwen4 screen: the width must be whole Q6_K blocks");
   ZERO_ASSIGN(pack,qwen4_screen_pack(raw,rows,width));
-  ZERO_ASSIGN(q8_pack,Qwen4ZeKernel::load(context,directory,"q8_pack"));
+  ZERO_ASSIGN(screen_pack,Qwen4ZeKernel::load(context,directory,"screen_pack"));
   ZERO_ASSIGN(screen,Qwen4ZeKernel::load(context,directory,"screen"));
   ZERO_ASSIGN(greedy,Qwen4ZeKernel::load(context,directory,"greedy"));
   ZERO_ASSIGN(rescore,Qwen4ZeKernel::load(context,directory,"dense_q6k_screened"));
-  Qwen4ZeScreen made(std::move(q8_pack),std::move(screen),std::move(greedy),std::move(rescore));
+  Qwen4ZeScreen made(std::move(screen_pack),std::move(screen),std::move(greedy),std::move(rescore));
   made.rows_=rows;
   made.width_=width;
   const auto device=[&](ZeBuffer& buffer, size_t bytes, const void* source)->Status {
@@ -69,9 +69,9 @@ Result<Qwen4ZeScreen> Qwen4ZeScreen::create(ZeContext& context, const std::strin
 Status Qwen4ZeScreen::record(ZeBatch& batch, const Buffers& b) const {
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const uint32_t tiles=(rows_+15)/16, argmax_tiles=(rows_+1023)/1024;
-  // x as int8 with a scale per 32 (q8_pack: one token, plain input).
+  // The screen reads a single vector with one activation scale per 32 channels.
   ZERO_CHECK(batch.add("screen pack",pack_.kernel,{(width_/32+127)/128,1,1},{128,1,1},
-      {b.x,b.x,activation_,b.step,u(1),u(width_),u(0)}));
+      {b.x,activation_,u(width_/32)}));
   // The approximate logits: two SIMD8 subgroups per tile of 16 rows, eight tiles per group.
   ZERO_CHECK(batch.add("screen",screen_.kernel,{(tiles+7)/8,1,1},{128,1,1},
       {activation_,codes_,steps_,scores_,u(width_),u(rows_)}));

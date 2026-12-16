@@ -29,7 +29,7 @@ volatile std::sig_atomic_t stop_requested = 0;
 void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
-    "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--expert-activity] [--precise-prefill] [--alias NAME]\n"
+    "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--expert-activity] [--alias NAME]\n"
     "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n"
     "       --ple FILE [--expert-cache-max-slots N] [--expert-cache-idle-timeout SEC]\n"
     "       [--expert-cache-memory-reserve-mib N] [--expert-cache-read-threads N]\n"
@@ -72,7 +72,7 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--constrain-tools") { options.api.constrain_tools = true; continue; }
     if (flag == "--think") { options.api.thinking = true; continue; }
     if (flag == "--prompt-cache-all") { options.backend.prompt_cache_all = true; continue; }
-    if (flag == "--draft" || flag == "--precise-prefill") { options.backend.qwen4.emplace_back(flag); continue; }
+    if (flag == "--draft") { options.backend.qwen4.emplace_back(flag); continue; }
     if (i + 1 == argc) return failure(std::string(usage));
     const std::string_view value = argv[++i];
     if (flag == "--model") options.backend.gguf = value;

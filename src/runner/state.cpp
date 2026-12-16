@@ -7,7 +7,7 @@
 
 namespace zero {
 namespace {
-constexpr uint64_t layout_version=2;                // of the saved checkpoints
+constexpr uint64_t layout_version=3;                // of the saved checkpoints
 
 // Host allocations, which the GPU copies to and from directly and far faster than the heap. Allocating one costs
 // more than copying it, so the last freed block of `reused` bytes (a checkpoint's recurrent state) waits for the next.
@@ -44,8 +44,6 @@ uint64_t Qwen4Ze::state_identity() const noexcept {
                              // The embeddings come from the engram table, so another table gives another state.
                              uint64_t(engram_.file().mapped_size()),engram_.rows(),uint64_t(engram_.row_bytes())})
     hash=(hash^value)*1099511628211ull;
-  // A precise prefill can produce different KV and recurrent state for the same tokens.
-  if (options_.precise_prefill) hash=(hash^1ull)*1099511628211ull;
   return hash;
 }
 

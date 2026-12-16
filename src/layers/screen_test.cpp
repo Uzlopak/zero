@@ -13,6 +13,35 @@
 
 namespace {
 using namespace zero;
+// One scale per block, followed by linear signed bytes for a single draft vector.
+void pack_activation(ZeContext& context, const char* directory) {
+  const auto pack=test_value(Qwen4ZeKernel::load(context,directory,"screen_pack"));
+  const auto& info=pack.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes && !info.private_bytes,
+      "screen packing must use native SIMD8 without scratch");
+  constexpr uint32_t blocks=136, guard=0x5ac0de00u;
+  std::vector<float> x(blocks*32);
+  std::vector<uint32_t> expected(blocks*9+1);
+  expected.back()=guard;
+  for (uint32_t b=1;b<blocks;++b) {
+    const float peak=float(1u<<(b%8));
+    expected[b]=std::bit_cast<uint32_t>(peak*(1.f/127.f));
+    for (uint32_t i=0;i<32;++i) {
+      const int v=i==0?-127:i==1?127:int((i*37+b)%255)-127;
+      x[b*32+i]=float(v)*peak/127.f;
+      expected[blocks+b*8+i/4]|=uint32_t(uint8_t(v))<<(8*(i%4));
+    }
+  }
+  const auto input=qwen4_test_upload(context,x);
+  const auto output=qwen4_test_upload(context,std::vector<uint32_t>(expected.size(),guard));
+  auto batch=test_value(ZeBatch::create(context,1));
+  test_ok(batch.add("screen pack",pack.kernel,{2,1,1},{128,1,1},{input,output,ZeArg::u32(blocks)}));
+  test_ok(batch.prepare());
+  test_ok(batch.run());
+  test_require(std::ranges::equal(expected,std::span(output.data<uint32_t>(),expected.size())),
+      "screen activation scale, byte order or padding changed");
+}
+
 // Move a single nonzero code through all 32 positions. Distinct signed bytes
 // expose a transposed dot operand, and the nonzero sum tests the -3 bias.
 void single_block(ZeContext& context, const char* directory) {
@@ -94,7 +123,7 @@ void unpack_codes(ZeContext& context, const char* directory) {
 }
 
 // The screen kernel's score of one row: per 32 values, the integer dot of the levels (-3, -1, 1, 3) with
-// q8_pack's int8 x, times step / 2 and x's block scale.
+// screen_pack's int8 x, times step / 2 and x's block scale.
 float screen_score(const Qwen4ScreenPack& pack, std::span<const float> x, uint32_t row) {
   const uint32_t blocks=uint32_t(x.size()/32);
   float sum=0.f;
@@ -121,6 +150,7 @@ int main(int argc, char** argv) {
     test_require(!qwen4_screen_pack(bad,1,256),"packed a non-finite row");
   }
   auto context=test_value(ZeContext::create());
+  pack_activation(*context,argv[1]);
   single_block(*context,argv[1]);
   unpack_codes(*context,argv[1]);
   std::mt19937 rng(31);
@@ -142,14 +172,14 @@ int main(int argc, char** argv) {
       "pack size");
 
   const auto upload=[&](const auto& v) { return qwen4_test_upload(*context,v); };
-  const auto x_b=upload(x), output=upload(packed), step=upload(std::vector<uint32_t>{0,1,0,0}),
+  const auto x_b=upload(x), output=upload(packed),
       full=upload(std::vector<float>(rows)), logits=upload(std::vector<float>(rows)),
       partials=upload(std::vector<float>((rows+1023)/1024*2)), token=upload(std::vector<int32_t>{-1});
   auto screen=test_value(Qwen4ZeScreen::create(*context,argv[1],raw,rows,width));
   auto dense=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q6k"));
   auto batch=test_value(ZeBatch::create(*context,8));
   test_ok(qwen4_ze_dense(batch,dense.kernel,x_b,output,full,width,rows));
-  test_ok(screen.record(batch,{x_b,output,step,logits,partials,token}));
+  test_ok(screen.record(batch,{x_b,output,logits,partials,token}));
   test_ok(batch.prepare());
   test_ok(batch.run());
 

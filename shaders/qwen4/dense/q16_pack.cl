@@ -2,7 +2,6 @@
 // Prompt chunks have a multiple of eight live tokens. One native SIMD8 subgroup
 // handles a 32-channel block. Each lane holds four adjacent channels. The two
 // 256-byte planes each have eight consecutive token rows ready for a DPAS load.
-// The step argument keeps the same dispatch interface as q8_pack.
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
 __attribute__((intel_reqd_sub_group_size(8),reqd_work_group_size(128,1,1)))
 kernel void q16_pack(global const float4* x,global const float4* up,global uint* words,

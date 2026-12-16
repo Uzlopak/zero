@@ -59,7 +59,6 @@ std::string_view cli_help() {
          "        --prompt-cache-all  save again after the answer (the next prompt must continue the conversation)\n"
          "  -cram, --cache-ram N    host memory for state checkpoints, MiB (default 2048; 0: none)\n"
          "  -ctxcp, --ctx-checkpoints N  the most checkpoints kept (default 32)\n"
-         "        --precise-prefill  use 16-bit activations in batched Q8_0 projections\n"
          "        --draft           speculative decoding, at most --spec-draft-n-max N drafts per step (default 3).\n"
          "                          The MTP block chains up to N drafts, 1 to 3, and stops at drafts unlikely to be kept\n"
          "  -md,  --model-draft DIR a DFlash 2 checkpoint (incoai/Qwen4-35B-A3B-DFlash2) drafts instead, up to N tokens\n"

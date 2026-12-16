@@ -1,6 +1,6 @@
 #pragma once
 // The draft head's screened greedy choice on Level Zero. A 2-bit copy of the Q6_K output matrix ranks every
-// row from an int8 copy of x (q8_pack, then the screen kernel); the rows within `margin` logits of the
+// row from an int8 copy of x (screen_pack, then the screen kernel); the rows within `margin` logits of the
 // screen's best are scored exactly by dense_q6k_screened, dense_q6k's own code, so their logits equal the full
 // head's; every other logit is -inf, and the greedy choice over them is the draft. The copy reads ~2.5 bits a
 // weight against Q6_K's 6.6. It is packed on the CPU once at load; everything per token runs on the GPU.
@@ -29,9 +29,9 @@ class Qwen4ZeScreen {
   // `raw`: the GGUF's Q6_K matrix of `rows` rows of `width` values; the copy goes to device memory.
   [[nodiscard]] static Result<Qwen4ZeScreen> create(ZeContext&, const std::string& kernel_directory,
                                                     std::span<const uint8_t> raw, uint32_t rows, uint32_t width);
-  // x: width floats; output: the matrix as qwen4_ze_pack gives it; step: step[1] = 1 (q8_pack's live tokens);
+  // x: width floats; output: the matrix as qwen4_ze_pack gives it;
   // logits: rows; partials: two per 1024 rows; token: the greedy choice, -1 for unusable logits.
-  struct Buffers { const ZeBuffer &x, &output, &step, &logits, &partials, &token; };
+  struct Buffers { const ZeBuffer &x, &output, &logits, &partials, &token; };
   [[nodiscard]] Status record(ZeBatch&, const Buffers&) const;
   // The screen's approximate logits of the last run.
   const ZeBuffer& scores() const { return scores_; }

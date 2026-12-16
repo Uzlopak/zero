@@ -7,7 +7,7 @@ int main() {
   using namespace zero;
   Qwen4Config config;
   config.layers=40;
-  config.pool=4;
+  config.pool=4; config.heads=16; config.head_dim=256; config.shared_width=512;
   config.hidden=2048; config.hc_count=4; config.hc_rank=256; config.experts=512; config.experts_used=8;
   config.expert_width=512; config.key_heads=16; config.value_heads=32; config.state_size=128; config.inner=4096;
   const auto accepted=[&](uint32_t layers, uint32_t positions, uint32_t width) {
@@ -44,7 +44,9 @@ int main() {
   const Qwen4Config whole=config;
   const std::pair<uint32_t Qwen4Config::*,uint32_t> bad[]{{&Qwen4Config::hc_rank,128},{&Qwen4Config::hc_count,2},
       {&Qwen4Config::hidden,2176},{&Qwen4Config::experts,1025},{&Qwen4Config::experts_used,17},
-      {&Qwen4Config::expert_width,192},{&Qwen4Config::inner,4160},{&Qwen4Config::state_size,65}};
+      {&Qwen4Config::expert_width,192},{&Qwen4Config::inner,4160},{&Qwen4Config::state_size,65},
+      {&Qwen4Config::head_dim,128},{&Qwen4Config::state_size,256},{&Qwen4Config::inner,4224},
+      {&Qwen4Config::shared_width,384},{&Qwen4Config::heads,32}};
   for (const auto& [field,value]:bad) {
     config=whole;
     config.*field=value;

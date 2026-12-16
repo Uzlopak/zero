@@ -15,10 +15,14 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
   if (!layers || layers>config.layers || !positions) return failure("Qwen4: a prompt graph needs layers and positions");
   // The batched kernels' fixed shapes: one Q6_K block of low rank, four streams, moe_group's one work-group of
   // experts and sixteen choices, and the tiles of the matrix products.
-  const uint64_t channels=(2ull*config.key_heads+config.value_heads)*config.state_size;
   if (config.hc_rank!=256 || config.hc_count!=4 || config.hidden%256 || config.experts>1024 || config.experts_used>16 ||
-      config.expert_width%128 || channels%128 || config.inner%128)
+      config.expert_width%128 || config.head_dim!=256 || config.state_size!=128 || config.inner%256 || config.shared_width%256)
     return failure("Qwen4: unsupported batched layer shape");
+  // The HC down projection finishes before the Q8_0 projections. Reuse its high plane
+  // for 32 INT16 activations and one FP32 scale per block (17 dwords).
+  const size_t widest=std::max<size_t>({config.hidden,config.inner,size_t(config.head_dim)*config.heads,config.shared_width});
+  if (widest/32*17>size_t(config.hidden)*config.hc_count/2)
+    return failure("Qwen4: packed prefill activations exceed scratch space",ErrorCode::unsupported);
   // The lent buffers hold one score per block, so the lender must have sized them for as many positions.
   if (wider && (&wider->c_!=&config || wider->stride_!=std::max(1u,positions/config.pool)))
     return failure("Qwen4: chunk widths of one model share their buffers");
@@ -27,12 +31,9 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
 
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, const Qwen4Engram& engram, uint32_t positions,
-    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair, bool precise_prefill) {
+    uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair) {
   ZERO_CHECK(check(config,layers,positions,width,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
-  if (wider && wider->precise_prefill_!=precise_prefill)
-    return failure("Qwen4: shared prefill graphs need the same activation precision");
-  p->precise_prefill_=precise_prefill;
   p->taps_=taps;
   p->ple_decoder_=qwen4_ple_decoder(engram.type());
   p->qsa_pair_=qsa_pair && nvfp4 && width>=128;
@@ -41,9 +42,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     p->kernels_.emplace("gdn_rates",std::move(rates));
   }
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16_tile32","dense_q8_f16_tile32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","hc_combine_norm_tile32","dense_q5k_f16_tiled",
-       precise_prefill?"q16_pack":"q8_pack",precise_prefill?"q8_xmx_a16":"q8_xmx","conv","gdn",
-       precise_prefill?"gdn_out_q16":"gdn_out_sigmoid","attn_prep","attn_g8",
-       precise_prefill?"attn_merge_q16_compact":"attn_merge_live","moe_router_batch",
+       "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_q4k_f16","f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const auto binary=p->qsa_pair_ && std::string_view(name)=="qsa_score" ? "qsa_score_nvfp4_pair"
@@ -74,22 +73,19 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->capacity_=wider?wider->capacity():std::max(width,std::min({positions/8*8,width+64,widths.front()}));
   const size_t m=p->capacity_, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
   const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner, vh=config.value_heads;
-  const auto packed=[&](size_t rows, size_t k) { return rows*(k/32+k/4); };
   const size_t lists=config.experts*(weights.experts()?2u:1u);
   const std::pair<const char*,size_t> sizes[]{
       {"residual",m*wide},{"block",m*hidden},{"norms",m*config.hc_count},{"low",m*(config.hc_rank+16)},
       {"mixed",m*hidden},{"qkv",m*channels},{"z",m*config.inner},{"beta",m*vh},{"alpha",m*vh},{"conv",m*channels},
-      {"delta",m*config.inner},{"gated",m*config.inner},{"qg",m*2*d*config.heads},{"k",m*d*config.kv_heads},
+      {"delta",m*config.inner},{"qg",m*2*d*config.heads},{"k",m*d*config.kv_heads},
       {"v",m*d*config.kv_heads},{"q",m*d*config.heads},{"partials",std::min<size_t>(m,qwen4_attn_slice)*config.heads*qwen4_attn_segments*(d+2)},
       {"index_q",m*qwen4_qsa_heads*qwen4_qsa_width},{"index_k",m*qwen4_qsa_width},{"scores",m*p->stride_},
       {"cells",m*qwen4_qsa_row(config.indexer_top_k/config.pool)},
-      {"attended",m*d*config.heads},{"logits",m*config.experts},{"routes",m*2*config.experts_used},
+      {"logits",m*config.experts},{"routes",m*2*config.experts_used},
       {"gate_sum",m*16},{"counts",lists*(weights.experts()?layers:1)},{"order",lists*m},
       {"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},
       {"shared",m*hidden},{"embedding",m*hidden},{"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},
       {"query",m*wide},{"ple_gated",m*wide},{"ple_normed",m*wide},
-      // int8 activations: of the layer input (shared by its projections), and of one other matrix input.
-      {"x8",packed(m,hidden)},{"wide8",packed(m,std::max<size_t>(config.inner,d*config.heads))},
       // FP16 activations: of the layer input with their rounding errors; and per expert list (moe_tile_f16),
       // each list rounded up to tiles of 8 entries, of the layer input and of every routed slot.
       {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"starts",lists},
@@ -97,12 +93,6 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"slot_tiles",(m*config.experts_used+8*config.experts)*config.expert_width/2},
       // FP16 value and rounding error of the normed residual streams, for hc_down.
       {"wide16",m*wide/2},{"wide16lo",m*wide/2}};
-  // The HC down projection finishes before the batched Q8_0 projections.
-  // Its high plane can hold 32 signed words and one FP32 scale per 32 channels.
-  const size_t widest=std::max<size_t>({hidden,config.inner,d*config.heads,config.shared_width});
-  if (precise_prefill && (d!=256 || config.state_size!=128 || config.inner%256 || config.shared_width%256 ||
-                          widest/32*17>wide/2))
-    return failure("Qwen4: unsupported precise prefill width",ErrorCode::unsupported);
   // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, the batched
   // expert kernels (tiles and outputs), dense_q8_f16_tile32 on the hyper-connection down projection, and f16_pack.
   for (const auto& [name,count]:sizes) {
@@ -116,9 +106,6 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   // Activations are scratch within a chunk, and chunks run one at a time: all widths share them.
   if (wider) p->buffers_=wider->buffers_;
   else for (const auto& [name,count]:sizes) {
-    // The fused kernels write packed tiles in wide16, bypassing both FP32 intermediates.
-    const std::string_view key=name;
-    if (precise_prefill && (key=="x8" || key=="wide8" || key=="attended" || key=="gated")) continue;
     ZERO_ASSIGN(buffer,weights.zeros(count*4));
     p->buffers_[name]=buffer;
   }
@@ -170,14 +157,12 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   uint32_t* step=step_.data<uint32_t>();
   step[0]=position;
   for (uint32_t t=0;t<width;++t) step[(t+1)*4]=position+t;
-  if (precise_prefill_) {
-    // All dense gate slots dispatch attn_g8. On each replay set Z before
-    // opening the gate, including when a short prompt follows a long one.
-    const uint32_t runs=dense_segments(position,width);
-    auto* grids=dense_gate_->grids.data<uint32_t>();
-    for (uint32_t slot=0;slot<dense_gate_->used;++slot)
-      grids[slot*(ZeGate::kStrideBytes/sizeof(uint32_t))+2]=runs;
-  }
+  // All dense gate slots dispatch attn_g8. On each replay set Z before
+  // opening the gate, including when a short prompt follows a long one.
+  const uint32_t runs=dense_segments(position,width);
+  auto* grids=dense_gate_->grids.data<uint32_t>();
+  for (uint32_t slot=0;slot<dense_gate_->used;++slot)
+    grids[slot*(ZeGate::kStrideBytes/sizeof(uint32_t))+2]=runs;
   ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool));
   // A streaming graph shares a single request loop across layers, including
   // on all-hit runs where only completion wakes the host.

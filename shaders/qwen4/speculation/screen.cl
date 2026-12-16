@@ -1,6 +1,6 @@
 // ze-options: -cl-std=CL3.0 -cl-intel-greater-than-4GB-buffer-required
 // 2-bit draft screen: approximate logits of every output row from its 2-bit codes and the int8
-// activation of q8_pack. x: K/32 block scales (float bits) then K int8 values, four per word. codes/steps: the 16-row tile layout of
+// activation of screen_pack. x: K/32 block scales (float bits) then K int8 values, four per word. codes/steps: the 16-row tile layout of
 // the screen pack, group (tile, block, lane) at ((tile*blocks + block)*16 + lane), 8 code bytes and an FP16 step each.
 // Two SIMD8 subgroups per tile of 16 rows (lane = row), eight tiles per workgroup of 128. Integer dots are exact, so only the float
 // accumulation order (one fma per block, in block order) must not change.

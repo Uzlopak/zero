@@ -1,6 +1,6 @@
 #pragma once
-// A chunk of prompt tokens through the whole trunk at once. Most Q8_0 projections use INT8
-// activations by default or INT16 with --precise-prefill. The 35B DeltaNet alpha and beta
+// A chunk of prompt tokens through the whole trunk at once. Most Q8_0 projections use INT16
+// activations. The 35B DeltaNet alpha and beta
 // projections share the Q5_K projection's FP16 activations and rounding errors.
 // Experts use FP16 and are grouped over the chunk.
 // Results differ slightly from the one-token path. No head: Qwen4Ze runs its own on the residual
@@ -60,7 +60,7 @@ class Qwen4ZePrefill {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,
-      bool qsa_pair=true, bool precise_prefill=false);  // wider: lends its activation buffers; nvfp4: the
+      bool qsa_pair=true);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
   // What create() refuses before loading anything.
   [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,
@@ -90,7 +90,6 @@ class Qwen4ZePrefill {
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   uint32_t capacity_=0;
-  bool precise_prefill_=false;
   bool qsa_pair_=false;                           // two exact E4M3 queries per score subgroup
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
   // (the last entry is unused).
