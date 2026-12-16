@@ -1,5 +1,5 @@
 import { reason } from './network.ts';
-import type { Page, Reader } from './pages.ts';
+import { shareReads, type Page, type Reader } from './pages.ts';
 import { publicationDate, type Options } from './search-options.ts';
 import type { Source, Summarize } from './search.ts';
 import { truncate, truncateMarkdown } from './text.ts';
@@ -72,10 +72,20 @@ export async function enrich(
   };
 }
 
+export function subpageReader(o: Options, read: Reader, signal: AbortSignal) {
+  return shareReads(async (link) => {
+    const origin = new URL(link).origin;
+    const child = await read(link, signal, o.livecrawlTimeout, (url) => url.origin === origin);
+    signal.throwIfAborted();
+    if (new URL(child.url).origin !== origin || !matchesText(child.text, o)) return;
+    return { url: child.url, text: truncateMarkdown(child.text, o.textMaxCharacters) };
+  });
+}
+
 export async function pageContent(
   page: Page,
   o: Options,
-  read: Reader,
+  readChild: ReturnType<typeof subpageReader>,
   signal: AbortSignal,
   subpageLimit: number,
   summarize?: Summarize
@@ -90,15 +100,14 @@ export async function pageContent(
     const seen = new Set([page.url]);
     for (const link of ranked(page.links, o.subpageTarget)) {
       if (!subpageLimit) break;
-      if (seen.has(link)) continue;
+      if (seen.has(link) || new URL(link).origin !== origin) continue;
       signal.throwIfAborted();
       subpageLimit--;
       try {
-        const child = await read(link, signal, o.livecrawlTimeout, (url) => url.origin === origin);
-        if (seen.has(child.url) || new URL(child.url).origin !== origin) continue;
+        const child = await readChild(link);
+        if (!child || seen.has(child.url)) continue;
         seen.add(child.url);
-        if (matchesText(child.text, o))
-          parts.push('Subpage: ' + child.url + '\n' + truncateMarkdown(child.text, o.textMaxCharacters));
+        parts.push('Subpage: ' + child.url + '\n' + child.text);
       } catch (error) {
         signal.throwIfAborted();
         parts.push('Subpage unavailable: ' + reason(error));

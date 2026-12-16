@@ -127,7 +127,8 @@ five additional queries and 30 total page reads including same-origin subpages.
 - Domain exclusions win over inclusions. Phrase filters apply to each page and
   subpage before truncation. Search tries later results in provider order to
   replace filtered pages. Failed reads and subpages count toward the same
-  30-read limit. Publication filters require a valid provider date.
+  30-read limit. When several pages link to the same subpage, it uses one
+  read per search. Publication filters require a valid provider date.
 - If a page read fails and a search excerpt is available, the excerpt respects
   the requested text or highlight limit. A separate notice identifies the fallback.
   If the context cannot fit even a short notice, only the source header is shown.

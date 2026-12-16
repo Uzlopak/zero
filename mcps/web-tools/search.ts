@@ -7,7 +7,7 @@ import {
   type SearchOptions,
   type Options
 } from './search-options.ts';
-import { enrich, pageContent } from './search-pages.ts';
+import { enrich, pageContent, subpageReader } from './search-pages.ts';
 import { searchCards } from './search-cards.ts';
 
 export type Source = {
@@ -124,6 +124,7 @@ export class Search {
       remaining--;
       return this.read(...args);
     };
+    const readChild = subpageReader(o, read, signal);
     // Reserve room for each batch's subpages. Only attempted reads consume
     // the budget, so a rejected page leaves room for lower-ranked candidates.
     let next = 0;
@@ -138,7 +139,7 @@ export class Search {
       const content = (page: Page) => {
         let pending = rendered.get(page.url);
         if (!pending) {
-          pending = pageContent(page, o, read, signal, subpages, this.summarize);
+          pending = pageContent(page, o, readChild, signal, subpages, this.summarize);
           rendered.set(page.url, pending);
         }
         return pending;

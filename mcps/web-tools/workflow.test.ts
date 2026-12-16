@@ -197,7 +197,7 @@ for (const mode of ['http', 'stdio'])
     assert.equal(reads.length, 0);
     for (const name of ['web_fetch', 'crawling']) {
       const page = 'https://docs.test/page';
-      const before = reads.length;
+      const before: number = reads.length;
       const mixed = await call(name, { urls: [page + '#intro', 'invalid', page + '#end'] });
       assert.match(mixed, /Useful evidence[\s\S]*Error fetching URL 2[\s\S]*Useful evidence/);
       assert.deepEqual(reads.slice(before), [page]);

@@ -310,3 +310,58 @@ test('cancellation during the final summary prevents a late result and further p
   );
   assert.deepEqual(reads, [url(0)]);
 });
+
+test('shared subpages are read once per search even across batches and on failure', async (t) => {
+  provider(t, 5);
+  const reads: string[] = [];
+  const search = new Search('https://search.test', async (address, _, __, allowed) => {
+    reads.push(address);
+    if (address === url(10) || address === url(11)) {
+      assert(allowed);
+      assert(allowed(new URL(address)));
+      assert(!allowed(new URL('https://elsewhere.test/')));
+      if (address === url(11)) throw new Error('offline');
+      return { url: address, title: 'Child', text: 'match details', links: [] };
+    }
+    const text = address === url(2) ? 'skip' : 'match';
+    return { url: address, title: 'Guide', text, links: [url(10), url(11), url(12)] };
+  });
+  for (let i = 0; i < 2; i++) {
+    reads.length = 0;
+    const results = await search.find(
+      tool,
+      { query: 'x', numResults: 3, includeText: ['match'], subpages: 2 },
+      t.signal
+    );
+    assert.deepEqual(
+      results.map((s) => s.url),
+      [url(0), url(1), url(3)]
+    );
+    for (const result of results)
+      assert.equal(
+        result.text,
+        'match\nSubpage: ' + url(10) + '\nmatch details\nSubpage unavailable: offline'
+      );
+    assert.deepEqual(reads.sort(), [0, 1, 2, 3, 10, 11].map(url).sort());
+  }
+});
+
+test('a shared subpage leaves the last read in the budget for a replacement', async (t) => {
+  provider(t, 30);
+  const reads: string[] = [];
+  const search = new Search('https://search.test', async (address) => {
+    reads.push(address);
+    const match = [url(0), url(1), url(28), url(99)].includes(address);
+    return { url: address, title: 'Guide', text: match ? 'match' : 'skip', links: [url(99)] };
+  });
+  const results = await search.find(
+    tool,
+    { query: 'x', numResults: 3, includeText: ['match'], subpages: 1 },
+    t.signal
+  );
+  assert.deepEqual(
+    results.map((s) => s.url),
+    [url(0), url(1), url(28)]
+  );
+  assert.equal(reads.length, 30);
+});
