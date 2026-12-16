@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { reason } from './network.ts';
 import { checkAgentOutput } from './agent-output.ts';
+import { AgentProgress, type Notify } from './agent-progress.ts';
 
 export type Report = {
   text: string;
@@ -47,7 +48,14 @@ function storedState(id: string, raw: unknown): State {
 
 export class Jobs {
   private db: DatabaseSync;
-  private active = new Map<string, { controller: AbortController; waiters: Set<(state: State) => void> }>();
+  private active = new Map<
+    string,
+    {
+      controller: AbortController;
+      waiters: Set<(state: State) => void>;
+      progress: AgentProgress;
+    }
+  >();
   private closed = false;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -113,7 +121,7 @@ export class Jobs {
       throw error;
     }
   }
-  start(owner: string, ms: number, work: (signal: AbortSignal) => Promise<Report>) {
+  start(owner: string, ms: number, work: (signal: AbortSignal, progress: AgentProgress) => Promise<Report>) {
     if (this.active.size >= 4) throw new Error('At most four concurrent runs');
     const id = 'agent_run_' + randomUUID();
     const state: State = {
@@ -147,17 +155,18 @@ export class Jobs {
         error: { message: reason(error) }
       });
     const abort = () => fail(signal.reason);
-    this.active.set(id, { controller, waiters });
+    const progress = new AgentProgress(id);
+    this.active.set(id, { controller, waiters, progress });
     signal.addEventListener('abort', abort, { once: true });
     void Promise.resolve()
       .then(() => {
         signal.throwIfAborted();
-        return work(signal);
+        return work(signal, progress);
       })
       .then((output) => finish({ id, success: true, status: 'completed', outputReady: true, output }), fail);
     return id;
   }
-  async wait(owner: string, id: string, signal: AbortSignal) {
+  async wait(owner: string, id: string, signal: AbortSignal, notify?: Notify, created = false) {
     signal.throwIfAborted();
     const state = this.get(owner, id);
     const task = this.active.get(id);
@@ -169,6 +178,7 @@ export class Jobs {
     task.waiters.add(resolve);
     const timer = setTimeout(release, 8000);
     signal.addEventListener('abort', release, { once: true });
+    const finish = notify && task.progress.watch(notify, signal, created);
     try {
       const result = await promise;
       signal.throwIfAborted();
@@ -177,6 +187,7 @@ export class Jobs {
       clearTimeout(timer);
       signal.removeEventListener('abort', release);
       task.waiters.delete(resolve);
+      finish?.();
     }
   }
   close() {

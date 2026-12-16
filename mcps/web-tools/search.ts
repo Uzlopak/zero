@@ -1,4 +1,5 @@
 import { backend } from './backend.ts';
+import type { AgentProgress } from './agent-progress.ts';
 import { mapLimit } from './network.ts';
 import type { Page, Reader } from './pages.ts';
 import { maxPageReads, parseOptions, type Options, type SearchOptions } from './search-options.ts';
@@ -44,10 +45,10 @@ export class Search {
     this.read = read;
     this.summarize = summarize;
   }
-  async find(tool: string, args: SearchOptions, parent: AbortSignal) {
+  async find(tool: string, args: SearchOptions, parent: AbortSignal, progress?: AgentProgress) {
     const controller = new AbortController();
     try {
-      const results = await this.collect(tool, args, AbortSignal.any([parent, controller.signal]));
+      const results = await this.collect(tool, args, AbortSignal.any([parent, controller.signal]), progress);
       parent.throwIfAborted();
       for (const source of results) source.title ||= new URL(source.url).hostname.replace(/\.$/, '');
       return results;
@@ -56,12 +57,13 @@ export class Search {
       throw error;
     }
   }
-  private async collect(tool: string, args: SearchOptions, signal: AbortSignal) {
+  private async collect(tool: string, args: SearchOptions, signal: AbortSignal, progress?: AgentProgress) {
     signal.throwIfAborted();
     const o = parseOptions(tool, args);
     if (!this.endpoint) throw new Error('Set SEARXNG_URL to the JSON search endpoint');
     if (o.enableSummary && !this.summarize) throw new Error('Set MODEL_URL for generated summaries');
     const queries = new Set([o.query, ...(o.additionalQueries ?? [])]);
+    progress?.update('searching');
     const batches = await mapLimit([...queries], async (query) => {
       const url = new URL(this.endpoint!);
       const params = url.searchParams;
@@ -78,17 +80,20 @@ export class Search {
             .join('-')
         );
       if (o.moderation !== undefined) params.set('safesearch', o.moderation ? '2' : '0');
-      return resultBatch(await backend(url, signal, 'SearXNG'));
+      const batch = resultBatch(await backend(url, signal, 'SearXNG'));
+      progress?.update('query');
+      return batch;
     });
     const incomplete = batches.some((batch) => batch.incomplete);
     const rows = candidates(batches, o);
-    const results = o.fetchPages && rows.length ? await this.readResults(rows, o, signal) : rows;
+    const results = o.fetchPages && rows.length ? await this.readResults(rows, o, signal, progress) : rows;
     // A provider can return rows even when none survive local source and text filters.
     if (!results.length && incomplete)
       throw new Error('No matching results and some SearXNG engines were unavailable. Try again later.');
     return results;
   }
-  private async readResults(results: Source[], o: Options, signal: AbortSignal) {
+  private async readResults(results: Source[], o: Options, signal: AbortSignal, progress?: AgentProgress) {
+    progress?.update('reading');
     const matches = new Map<string, Source>();
     const rendered = new Map<string, Promise<string>>();
     let remaining = maxPageReads;
@@ -98,6 +103,7 @@ export class Search {
       const page = await this.read(...args);
       signal.throwIfAborted();
       if (!usable(page.text)) throw new Error('Page has no usable text');
+      progress?.update('page');
       return page;
     };
     const readChild = subpageReader(o, read, signal);
@@ -126,8 +132,10 @@ export class Search {
         // looking before this result takes a place in the citation list.
         if (!source || !usable(source.text)) continue;
         const prior = matches.get(source.url);
-        if (!prior) matches.set(source.url, source);
-        else if (prior.notice && !source.notice) {
+        if (!prior) {
+          matches.set(source.url, source);
+          progress?.update('source');
+        } else if (prior.notice && !source.notice) {
           // A redirect recovered the full page. Keep the original result's
           // position and label, but replace the fallback and its warning.
           matches.set(source.url, {

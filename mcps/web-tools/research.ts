@@ -1,4 +1,5 @@
 import { Jobs } from './jobs.ts';
+import type { AgentProgress, Notify } from './agent-progress.ts';
 import { count, publicUrl } from './network.ts';
 import { metadataLabel } from './pages.ts';
 import { phrase } from './search-options.ts';
@@ -64,7 +65,7 @@ export async function research(
   search: Search,
   model: Model | undefined,
   signal: AbortSignal,
-  onRunStarted?: (id: string) => void | Promise<void>
+  notify?: Notify
 ) {
   signal.throwIfAborted();
   if (name === 'deep_researcher_check') {
@@ -81,7 +82,7 @@ export async function research(
   if (name === 'agent_run_status') return jobs.get(owner, args.runId!);
   if (args.runId) {
     if (Object.keys(args).length !== 1) throw new Error('A continuation accepts only runId');
-    return jobs.wait(owner, args.runId, signal);
+    return jobs.wait(owner, args.runId, signal, notify);
   }
   const query = phrase(args.query ?? args.objective ?? args.instructions ?? '', 'research objective', 8000);
   if (args.budget?.maxCostDollars !== undefined)
@@ -109,7 +110,7 @@ export async function research(
   if (!model || !search.endpoint) throw new Error('Research requires MODEL_URL and SEARXNG_URL');
   if ((args.search_queries?.length ?? 0) > 5) throw new Error('At most five search_queries');
   const supplied = args.search_queries?.map((q) => phrase(q, 'search_queries', 200));
-  const work = async (abort: AbortSignal) => {
+  const work = async (abort: AbortSignal, progress?: AgentProgress) => {
     const queries = new Set(supplied);
     if (!queries.size) {
       const plan = await complete(
@@ -146,8 +147,10 @@ export async function research(
         highlightsNumSentences: 30,
         highlightsQuery: query
       },
-      abort
+      abort,
+      progress
     );
+    progress?.update('writing');
     return synthesize(
       model,
       sources,
@@ -169,8 +172,5 @@ export async function research(
   if (name === 'deep_search') return work(signal);
   const id = jobs.start(owner, ms, work);
   if (name === 'deep_researcher_start') return { researchId: id, status: 'running' };
-  // The job already exists. A closed or stalled progress channel must
-  // never turn that success into an error that invites a duplicate run.
-  if (onRunStarted) void Promise.try(onRunStarted, id).catch(() => {});
-  return jobs.wait(owner, id, signal);
+  return jobs.wait(owner, id, signal, notify, true);
 }

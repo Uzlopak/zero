@@ -130,14 +130,16 @@ export function registry(
           return text(result.text, result.isError);
         }
         if (structured || name.startsWith('deep_')) {
-          const result = await research(name, args, owner, jobs, search, model, signal, (id) => {
-            const progressToken = ctx.mcpReq._meta?.progressToken;
-            if (progressToken === undefined) return;
-            return ctx.mcpReq.notify({
-              method: 'notifications/progress',
-              params: { progressToken, progress: 0, message: 'Research started. Resume with runId ' + id }
-            });
-          });
+          const progressToken = ctx.mcpReq._meta?.progressToken;
+          const notify =
+            progressToken === undefined
+              ? undefined
+              : (progress: number, message: string) =>
+                  ctx.mcpReq.notify({
+                    method: 'notifications/progress',
+                    params: { progressToken, progress, message }
+                  });
+          const result = await research(name, args, owner, jobs, search, model, signal, notify);
           return {
             ...text(JSON.stringify(result), 'status' in result && result.status === 'failed'),
             ...(structured ? { structuredContent: { ...result } } : {})

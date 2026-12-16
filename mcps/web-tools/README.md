@@ -187,10 +187,21 @@ call `deep_researcher_start` with `instructions` and pass its `researchId` to
 `deep_researcher_check`. The three research presets select low, medium and high
 effort on the same configured model.
 
-Stopping a wait leaves the job running. Clients requesting MCP progress
-notifications receive the new run ID before the first wait finishes. Save
-that ID to resume after a disconnect. If your client does not support progress,
+Stopping a wait leaves the job running. When an `agent_run` request includes
+an MCP progress token, its first notification includes the run ID. Save that
+ID to resume after a disconnect. If your client does not support progress,
 use `deep_researcher_start` for an immediate ID. Checking an ID never repeats work.
+
+Each active wait starts its progress counter at zero. Updates report the
+current phase and counts of completed searches, successful page reads and
+distinct sources. Phase changes are immediate. The server groups rapid count
+updates over one second. After three seconds without activity it sends a
+heartbeat with elapsed time since the job started, repeating every three
+seconds while idle. Notifications stop when the call returns or disconnects.
+A resumed wait picks up the current activity with a fresh counter. Only the
+tool result reports the job's final status or returns a running job for later
+resumption.
+
 Failed jobs set the MCP error flag and retain their ID, status and error
 details. The agent tools return the same JSON in text and structured content.
 Zero blocks duplicate status calls in one turn. Ask again in a later message.

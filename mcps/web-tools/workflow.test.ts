@@ -327,7 +327,31 @@ for (const mode of ['http', 'stdio'])
     assert.match(await call('deep_search', { objective: 'research', outputSchema }), /"value":42/);
     const multilingual = { objective: '𐐀'.repeat(1000), systemPrompt: '😀'.repeat(32000), outputSchema };
     assert.match(await call('deep_search', multilingual), /"value":42/);
-    const run = JSON.parse(await call('agent_run', { query: 'research', outputSchema }));
+    const updates: { progress: number; total?: number; message?: string }[] = [];
+    const created = await client.callTool(
+      { name: 'agent_run', arguments: { query: 'private objective', outputSchema } },
+      {
+        onprogress(event) {
+          updates.push(event);
+        }
+      }
+    );
+    assert(!created.isError);
+    assert(created.content[0].type === 'text');
+    const run = JSON.parse(created.content[0].text);
+    assert.deepEqual(created.structuredContent, run);
+    assert.deepEqual(
+      updates.map((event) => event.progress),
+      updates.map((_, i) => i)
+    );
+    assert(updates.every((event) => event.total === undefined && (event.message?.length ?? 0) <= 200));
+    const messages = updates.map((event) => event.message).join('\n');
+    assert(messages.includes(run.id));
+    assert.match(
+      messages,
+      /Planning[\s\S]*Searching[\s\S]*Reading pages[\s\S]*Writing.*1 search, 3 pages, 3 sources/
+    );
+    assert.doesNotMatch(messages, /private objective|further reading|docs\.test|Useful evidence|A fact/);
     const id = run.id;
     const final = JSON.parse(await call('agent_run', { runId: id }));
     assert.equal(final.status, 'completed', JSON.stringify(final));
@@ -366,13 +390,25 @@ for (const mode of ['http', 'stdio'])
       const state = JSON.parse(await call('agent_run_status', { runId }));
       assert.equal(state.status, 'running');
       assert.equal(state.id, runId);
+      const resumed: typeof updates = [];
+      const result = await client.callTool(
+        { name: 'agent_run', arguments: { runId } },
+        {
+          onprogress(event) {
+            resumed.push(event);
+            gate.resolve();
+          }
+        }
+      );
+      assert.equal(resumed[0]?.progress, 0);
+      assert.match(resumed[0].message ?? '', /resumed.*Planning/);
+      assert(resumed[0].message?.includes(runId));
+      assert.match(resumed.at(-1)?.message ?? '', /Writing report/);
+      assert.partialDeepStrictEqual(result.structuredContent, { id: runId, status: 'completed' });
     } finally {
       planningGate = undefined;
       gate.resolve();
     }
-    const resumed = JSON.parse(await call('agent_run', { runId }));
-    assert.equal(resumed.id, runId);
-    assert.equal(resumed.status, 'completed');
     assert.equal(modelCalls, startCalls + 2);
     assert.equal(queries.length, n + 1);
     const job = JSON.parse(await call('deep_researcher_start', { instructions: 'another' }));
