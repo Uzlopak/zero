@@ -73,6 +73,22 @@ static build for Playwright. The final command launches the embedded Zero
 executable with `serve --fake` on loopback ports 18547 and 18548 and exercises real HTTP
 requests in the browser. It needs no GPU or weights.
 
+### Live Qwen4 agent test
+
+Run this separately from GPU benchmarks. From `web-ui/apps/chat`, set the
+absolute paths to the first Qwen4 35B-A3B model shard and its engram file.
+
+```sh
+ZERO_MODEL=/path/to/model.gguf ZERO_PLE=/path/to/engram.gguf_file \
+  npx --no-install playwright test -c playwright.zero-live.config.ts
+```
+
+The test starts the embedded server on loopback port 18551 with draft decoding,
+temperature zero and constrained tools. A local MCP fixture on port 18552
+returns a book ID, then a title. The browser approves each call separately
+and checks the actual arguments, call IDs, tool results and final answer.
+Playwright saves screenshots of both approvals and the reply in its test output.
+
 ## Refreshing the pin
 
 Export the listed paths from the new commit to a temporary directory with

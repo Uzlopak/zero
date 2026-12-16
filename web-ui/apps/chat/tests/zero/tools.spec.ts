@@ -1,6 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
+import { startMcpFixture } from '../helpers/zero-mcp';
 
 const input = (page: Page) => page.getByRole('textbox', { name: 'Type a message...' });
 async function ask(page: Page, content: string) {
@@ -77,57 +76,22 @@ test('MCP discovery and permission-gated execution over an allowed origin keep t
 	page,
 	baseURL
 }) => {
-	const auth: string[] = [];
-	const calls: string[] = [];
-	const server = createServer(async (req, res) => {
-		res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:18548');
-		res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
-		res.setHeader(
-			'Access-Control-Allow-Headers',
-			req.headers['access-control-request-headers'] || '*'
-		);
-		if (req.method !== 'POST') {
-			res.writeHead(req.method === 'OPTIONS' ? 204 : 405).end();
-			return;
-		}
-		auth.push(req.headers.authorization || '');
-		let body = '';
-		for await (const chunk of req) body += chunk;
-		const { id, method, params } = JSON.parse(body);
-		if (id == null) {
-			res.writeHead(202).end();
-			return;
-		}
-		let result: unknown = {};
-		if (method === 'initialize')
-			result = {
-				protocolVersion: params.protocolVersion,
-				serverInfo: { name: 'example', version: '1' },
-				capabilities: { tools: {} }
-			};
-		if (method === 'tools/list')
-			result = {
-				tools: [
-					{
-						name: 'sample_lookup',
-						description: 'Get the sample',
-						inputSchema: { type: 'object', properties: {} }
-					}
-				]
-			};
-		if (method === 'tools/call') {
-			calls.push(params.name);
-			result = { content: [{ type: 'text', text: 'Sample ready' }] };
-		}
-		res
-			.writeHead(200, { 'Content-Type': 'application/json' })
-			.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
-	});
-	server.listen(18549, '127.0.0.1');
-	await once(server, 'listening');
+	const url = new URL('/', baseURL);
+	url.port = '18548';
+	const fixture = await startMcpFixture(
+		url.origin,
+		18549,
+		[
+			{
+				name: 'sample_lookup',
+				description: 'Get the sample',
+				inputSchema: { type: 'object', properties: {} }
+			}
+		],
+		() => 'Sample ready'
+	);
+	const { auth, calls } = fixture;
 	try {
-		const url = new URL('/', baseURL);
-		url.port = '18548';
 		await page.addInitScript(() =>
 			localStorage.setItem('LlamaUi.config', JSON.stringify({ apiKey: 'zero-test' }))
 		);
@@ -139,7 +103,7 @@ test('MCP discovery and permission-gated execution over an allowed origin keep t
 		await page.getByRole('button', { name: 'Expand navigation' }).first().click();
 		await page.getByRole('button', { name: 'MCP', exact: true }).click();
 		await page.getByRole('button', { name: 'Add New Server' }).click();
-		await page.getByLabel('Server URL').fill('http://127.0.0.1:18549/mcp');
+		await page.getByLabel('Server URL').fill(fixture.url);
 		await page.getByRole('switch', { name: 'Authorization' }).click();
 		await page.getByPlaceholder('Paste token here').fill('fixture');
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -152,11 +116,10 @@ test('MCP discovery and permission-gated execution over an allowed origin keep t
 		await expect(page.getByRole('button', { name: 'Deny', exact: true })).toBeVisible();
 		expect(calls).toEqual([]);
 		expect(await respond(page)).toContain('Sample ready');
-		expect(calls).toEqual(['sample_lookup']);
+		expect(calls).toEqual([{ name: 'sample_lookup', arguments: {} }]);
 		expect(auth.length).toBeGreaterThan(1);
 		expect(auth.every((v) => v === 'Bearer fixture')).toBe(true);
 	} finally {
-		server.close();
-		server.closeAllConnections();
+		fixture.close();
 	}
 });
