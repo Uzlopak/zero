@@ -8,6 +8,7 @@ import {
 import { fetchPages, type Reader } from './pages.ts';
 import { Search } from './search.ts';
 import { Jobs } from './jobs.ts';
+import { registerHelp } from './help.ts';
 import { agentOutput } from './agent-output.ts';
 import type { HttpCalls } from './http-calls.ts';
 import { research } from './research.ts';
@@ -93,6 +94,7 @@ export function registry(
   calls?: ReturnType<HttpCalls['scope']>
 ) {
   const server = new McpServer({ name: 'zero-web-tools', version: '0.1.0' });
+  registerHelp(server, tools, description);
   if (calls)
     server.server.setNotificationHandler('notifications/cancelled', ({ params }) => {
       if (params.requestId !== undefined) calls.cancel(params.requestId);

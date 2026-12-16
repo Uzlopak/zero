@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import { readPage } from './pages.ts';
 import { checkedAddresses } from './network.ts';
 import { Search } from './search.ts';
@@ -65,6 +66,7 @@ test('a blocked redirect cannot reappear as a snippet ahead of the next matching
 });
 
 test('a transient failure after an allowed redirect still supports a labeled excerpt', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const reads: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: URL) => {
     if (url.hostname === 'search.test') return Response.json({ results });
@@ -73,9 +75,15 @@ test('a transient failure after an allowed redirect still supports a labeled exc
     return new Response('private body', { status: 503 });
   });
   const options = { query: 'guide', includeDomains: ['docs.test'], numResults: 1 };
-  const [hit] = await search.find('web_search_advanced', options, t.signal);
+  const pending = search.find('web_search_advanced', options, t.signal);
+  await setImmediate();
+  t.mock.timers.tick(200);
+  await setImmediate();
+  t.mock.timers.tick(400);
+  const [hit] = await pending;
   assert.equal(hit.url, first);
   assert.equal(hit.text, 'Stale snippet');
   assert.match(hit.notice ?? '', /excerpt only.*HTTP 503/);
-  assert.deepEqual(reads, [first, 'https://docs.test/current']);
+  const target = 'https://docs.test/current';
+  assert.deepEqual(reads, [first, target, target, target]);
 });

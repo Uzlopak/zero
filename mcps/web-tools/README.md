@@ -65,8 +65,14 @@ A search returning HTTP 403 can mean that JSON is disabled. The model must
 follow instructions to return JSON objects. Provider URLs must respond directly.
 The server rejects backend redirects and never starts a model or selects
 another backend on failure. HTTP errors identify the provider. For HTTP 429
-and 503, a valid `Retry-After` delay or date is shown when available. The
-service does not automatically retry calls.
+and 503, a valid `Retry-After` delay or date is shown when available.
+
+Search and page GET requests can retry twice after a temporary connection
+failure or HTTP 408, 429, 500, 502, 503 or 504. The delays start at 200 ms
+and 400 ms. A valid `Retry-After` can extend either wait to two seconds.
+Longer or malformed hints return the error immediately. Retries share the
+original timeout and stop on cancellation. Model requests, job creation and
+partially read responses are never replayed by this policy.
 
 Use separate printable ASCII tokens without whitespace for the service and
 the model. Browser requests must match the configured
@@ -89,6 +95,24 @@ An explicit list replaces the defaults. The operator allowlist always applies.
 Use the same names with `--tools=` for stdio. The [tool catalog](implementation-plan.md#tool-catalog)
 links to every input contract. A tool with a missing backend returns a configuration
 error. Other tools continue to work.
+
+### Prompts and resources
+
+Use the `web_search_help` prompt without arguments to plan a search or
+page review. The `tools_list` resource at `zero://tools/list` is a JSON
+catalog. Its `enabled` flags reflect the selection for this connection.
+
+Selecting `agent_run` also makes the following available.
+
+| Name | Use |
+| --- | --- |
+| `agent_research_help` | Pass an optional `task` string to plan research with the attached guide. |
+| `agent_research_guide` | Read `zero://agent/skill` for starting, resuming and checking a run. |
+| `agent_schema_templates` | Copy the `brief` or `comparison` schema from `zero://agent/schema-templates` into `outputSchema`. |
+
+Retrieving help never starts a job or calls a provider.
+
+### Tool calls
 
 Tool arguments must fit in 65,536 characters of compact JSON. Use valid
 Unicode and finite numbers, including in research input rows and schemas.
@@ -201,6 +225,11 @@ seconds while idle. Notifications stop when the call returns or disconnects.
 A resumed wait picks up the current activity with a fresh counter. Only the
 tool result reports the job's final status or returns a running job for later
 resumption.
+
+Zero chat displays MCP progress below the running call. The text disappears
+when the wait ends and stays out of conversation history and model input.
+When an MCP session expires, chat reconnects for future requests. It does
+not automatically replay a tool marked `idempotentHint: false`.
 
 Failed jobs set the MCP error flag and retain their ID, status and error
 details. The agent tools return the same JSON in text and structured content.

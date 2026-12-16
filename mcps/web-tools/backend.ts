@@ -1,17 +1,11 @@
-import { boundedText, discardBody, fetchResponse, ResponseError } from './network.ts';
+import { boundedText, ResponseError } from './network.ts';
+import { discardBody, fetchResponse, retryAfter } from './retry.ts';
 import { parseModelOutput } from './model-output.ts';
 
 function retryHint(response: Response) {
   if (response.status !== 429 && response.status !== 503) return '';
-  const value = response.headers.get('retry-after');
-  if (!value) return '';
-  if (/^\d{1,9}$/.test(value)) {
-    const seconds = Number(value);
-    return ' Retry after ' + seconds + (seconds === 1 ? ' second.' : ' seconds.');
-  }
-  // Accept a canonical HTTP date only. Arbitrary header text is private.
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) && date.toUTCString() === value ? ' Retry after ' + value + '.' : '';
+  const hint = retryAfter(response);
+  return hint ? ' Retry after ' + hint.label + '.' : '';
 }
 
 export async function backend(

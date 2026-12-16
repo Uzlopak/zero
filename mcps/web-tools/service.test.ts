@@ -9,6 +9,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { listen, settings } from './service.ts';
 import { selected } from './registry.ts';
+import { outputValidator } from './synthesis.ts';
 
 test('selection is deterministic, closed and bounded by the operator', () => {
   assert.deepEqual(selected(undefined, 'all'), ['web_search', 'web_fetch']);
@@ -141,6 +142,35 @@ for (const mode of ['http', 'stdio'])
     }
     const { tools } = await client.listTools();
     assert.equal(tools.length, 13);
+    const prompts = (await client.listPrompts()).prompts;
+    assert.deepEqual(prompts.map((p) => p.name).sort(), ['agent_research_help', 'web_search_help']);
+    assert.equal(prompts.find((p) => p.name === 'agent_research_help')?.arguments?.[0]?.name, 'task');
+    const help = await client.getPrompt({ name: 'web_search_help' });
+    assert.match(JSON.stringify(help.messages), /search the web/i);
+    const list = (await client.listResources()).resources;
+    assert.deepEqual(list.map((r) => r.name).sort(), [
+      'agent_research_guide',
+      'agent_schema_templates',
+      'tools_list'
+    ]);
+    const guide = (await client.readResource({ uri: 'zero://agent/skill' })).contents[0];
+    assert.equal(guide.mimeType, 'text/markdown');
+    assert('text' in guide);
+    assert.match(guide.text, /agent_run_status/);
+    const generic = await client.getPrompt({ name: 'agent_research_help' });
+    assert.match(JSON.stringify(generic.messages[0]), /research objective/);
+    const prompt = await client.getPrompt({
+      name: 'agent_research_help',
+      arguments: { task: 'Compare languages' }
+    });
+    assert.match(JSON.stringify(prompt.messages[0]), /Compare languages/);
+    assert.deepEqual(prompt.messages[1].content, { type: 'resource', resource: guide });
+    const templates = (await client.readResource({ uri: 'zero://agent/schema-templates' })).contents[0];
+    assert.equal(templates.mimeType, 'application/json');
+    assert('text' in templates);
+    const schemas = Object.values(JSON.parse(templates.text) as Record<string, Record<string, unknown>>);
+    assert(schemas.length >= 2);
+    for (const schema of schemas) assert(outputValidator(schema));
     for (const tool of tools) {
       const expected = JSON.parse(
         readFileSync(new URL('./schemas/' + tool.name + '.schema.json', import.meta.url), 'utf8')
@@ -211,6 +241,28 @@ test('the HTTP adapter enforces the selection and validates legacy discovery', a
     ['web_fetch']
   );
   await assert.rejects(c.callTool({ name: 'web_search', arguments: { query: 'denied' } }), /not found/i);
+  assert.deepEqual(
+    (await c.listPrompts()).prompts.map((p) => p.name),
+    ['web_search_help']
+  );
+  const prompt = await c.getPrompt({ name: 'web_search_help' });
+  assert.match(JSON.stringify(prompt.messages), /web_fetch/);
+  assert.doesNotMatch(JSON.stringify(prompt.messages), /web_search|agent_run/);
+  assert.deepEqual(
+    (await c.listResources()).resources.map((r) => r.name),
+    ['tools_list']
+  );
+  const catalog = (await c.readResource({ uri: 'zero://tools/list' })).contents[0];
+  assert.equal(catalog.mimeType, 'application/json');
+  assert('text' in catalog);
+  const entries = JSON.parse(catalog.text) as { id: string; enabled: boolean }[];
+  assert.deepEqual(
+    entries.filter((e) => e.enabled).map((e) => e.id),
+    ['web_fetch']
+  );
+  assert(entries.some((e) => e.id === 'agent_run' && !e.enabled));
+  await assert.rejects(c.getPrompt({ name: 'agent_research_help' }));
+  await assert.rejects(c.readResource({ uri: 'zero://agent/skill' }));
 });
 
 test('a failed HTTP bind releases the research database for a retry', async (t) => {

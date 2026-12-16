@@ -4,6 +4,7 @@ import { MIMEType } from 'node:util';
 import sniffEncoding from 'html-encoding-sniffer';
 import { Agent } from 'undici';
 import ipaddr from 'ipaddr.js';
+import { discardBody, fetchResponse } from './retry.ts';
 
 // A rejected destination must also be excluded from search excerpt fallback.
 export class DestinationError extends Error {}
@@ -51,12 +52,6 @@ export function resolvePublicLink(raw: string, base?: string | URL) {
 
 export class ResponseError extends Error {}
 
-// Stream cancellation starts synchronously, but the upstream cleanup can
-// reject or stall after the response status has already decided the outcome.
-export function discardBody(response: Response) {
-  void response.body?.cancel().catch(() => {});
-}
-
 async function boundedBytes(response: Response, limit: number) {
   // No caller requests byte ranges. Even a fragment that parses as JSON
   // cannot establish that the provider sent a complete answer.
@@ -98,16 +93,6 @@ export async function boundedText(response: Response, limit: number): Promise<st
 }
 
 export type DocumentBody = { url: string; type: string; body: string };
-
-export async function fetchResponse(url: URL, init: RequestInit & { signal: AbortSignal }) {
-  init.signal.throwIfAborted();
-  const response = await globalThis.fetch(url, init);
-  if (init.signal.aborted) {
-    discardBody(response);
-    init.signal.throwIfAborted();
-  }
-  return response;
-}
 
 export async function readPublic(
   raw: string,
