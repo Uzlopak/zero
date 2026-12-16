@@ -152,7 +152,9 @@ five additional queries and 30 total page reads including same-origin subpages.
   If every query returns zero results and SearXNG reports unavailable engines,
   the tool flags the incomplete search as an error. It keeps results when any
   query succeeds with matches.
-- Highlights use local sentence scoring. Summaries require the model. Page reads
+- Highlights rank sentences across the page. A fenced code example counts as one
+  passage. If the example exceeds the highlight budget, the reader selects its
+  best matching line and keeps the code fence. Summaries require the model. Page reads
   are always fresh. Crawl-date filters and `highlightsPerUrl` return errors.
   Use `highlightsMaxCharacters` for the passage budget.
 

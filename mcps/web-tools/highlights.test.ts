@@ -55,3 +55,54 @@ test('ranking stops consuming input once enough passages match every distinct te
   }
   assert.deepEqual(ranked(items(), ['match', 'MATCH'], 2), ['First match', 'Second match']);
 });
+
+test('a matched code example stays intact and separated from prose', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [{ url }] }));
+  const code = '~~~~ts\nfunction install() {\n  log("Step one. Step two.");\n}\n~~~~';
+  const text = 'Introduction.\n' + code + '\nInstall instructions.';
+  const search = new Search('https://search.test/', async (url) => ({
+    url,
+    text,
+    title: 'Guide',
+    links: []
+  }));
+  const [hit] = await search.find(
+    'web_search_advanced',
+    { query: 'install log', enableHighlights: true, highlightsNumSentences: 2 },
+    t.signal
+  );
+  assert.equal(hit.text, code + '\nInstall instructions.');
+});
+
+test('a code match near the end of a long example fits inside the highlight limit', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [{ url }] }));
+  const text = '```js\n' + '// unrelated line\n'.repeat(10) + 'const answer = 42;\n```';
+  const search = new Search('https://search.test/', async (url) => ({
+    url,
+    text,
+    title: 'Guide',
+    links: []
+  }));
+  const [hit] = await search.find(
+    'web_search_advanced',
+    { query: 'answer', enableHighlights: true, highlightsMaxCharacters: 40, highlightsNumSentences: 1 },
+    t.signal
+  );
+  assert.match(hit.text, /^```js\n[\s\S]*const answer = 42;\n```$/);
+  assert([...hit.text].length <= 40);
+});
+
+test('a highlight from an EOF-terminated example cannot hide a generated summary', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [{ url }] }));
+  const search = new Search(
+    'https://search.test/',
+    async (url) => ({ url, text: '~~~ts\nexample()', title: 'Guide', links: [] }),
+    async () => 'Explanation'
+  );
+  const [hit] = await search.find(
+    'web_search_advanced',
+    { query: 'example', enableHighlights: true, enableSummary: true },
+    t.signal
+  );
+  assert.equal(hit.text, '~~~ts\nexample()\n~~~\nExplanation');
+});

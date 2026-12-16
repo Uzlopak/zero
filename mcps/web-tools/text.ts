@@ -20,21 +20,28 @@ export function truncate(text: string, limit: number) {
   return text.slice(0, prefixEnd(text, limit)).toWellFormed();
 }
 
+export function* fencedBlocks(text: string) {
+  if (!text.includes('```') && !text.includes('~~~')) return;
+  let open: RegExpExecArray | undefined;
+  for (const line of text.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm)) {
+    const [, marker, info] = line;
+    if (!open) {
+      if (marker[0] !== '`' || !info.includes('`')) open = line;
+    } else if (marker.startsWith(open[1]) && !info.trim()) {
+      yield { open, close: line };
+      open = undefined;
+    }
+  }
+  if (open) yield { open, close: undefined };
+}
+
 // A fence can end implicitly at EOF. When joining documents, reserve an
 // explicit closing line so the next page or notice doesn't become code.
 export function truncateMarkdown(text: string, limit: number, followed = false) {
   const excerpt = truncate(text, limit);
   if (!followed && excerpt.length === text.length) return excerpt;
-  if (!excerpt.includes('```') && !excerpt.includes('~~~')) return excerpt;
   let open: RegExpExecArray | undefined;
-  for (const line of excerpt.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm)) {
-    const [, marker, info] = line;
-    if (!open) {
-      if (marker[0] !== '`' || !info.includes('`')) open = line;
-    } else if (marker.startsWith(open[1]) && !info.trim()) {
-      open = undefined;
-    }
-  }
+  for (const block of fencedBlocks(excerpt)) if (!block.close) open = block.open;
   if (!open) return excerpt;
   const marker = open[1];
   const body = truncate(excerpt, limit - marker.length - 1);
