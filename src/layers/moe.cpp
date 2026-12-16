@@ -35,8 +35,11 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   if (s.used>16 || s.experts>256) return failure("Qwen4: unsupported expert count");  // moe_top
   ZERO_ASSIGN(router_rows,qwen4_router_rows(w.router,s.experts,s.hidden));
   ZERO_ASSIGN(shared_rows,qwen4_router_rows(w.shared_gate_row,1,s.hidden));
+  const uint32_t count=w.slots?w.capacity:s.experts;
+  if (count<s.used || count>s.experts || (w.slots && (w.q5k || !w.prepare || w.slots->size()<4*s.used)))
+    return failure("Qwen4: invalid expert cache binding");
   for (const ZeBuffer* experts:{&w.gate,&w.up,&w.down})
-    if (!experts->size() || experts->size()%s.experts) return failure("Qwen4: an expert tensor is not whole experts");
+    if (!experts->size() || experts->size()%count) return failure("Qwen4: an expert tensor is not whole experts");
   const auto add=[&](Kernel k, std::array<uint32_t,3> grid, uint32_t group, std::initializer_list<ZeArg> args,
                      bool wait=true) {
     return batch.add(names[k],kernels_[k].kernel,grid,{group,1,1},args,wait);
@@ -48,7 +51,7 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     return add(q8,{(rows+15)/16,1,1},128,{in,m.words,m.scales,out,u(inputs),u(rows)},wait);
   };
   // The expert kernels read the routed experts of each tensor, not all of them.
-  const auto routed=[&](const ZeBuffer& experts) { return ZeArg(experts).reads(experts.size()/s.experts*s.used); };
+  const auto routed=[&](const ZeBuffer& experts) { return ZeArg(experts).reads(experts.size()/count*s.used); };
   // Dispatches between two barriers run side by side: each group below reads only what the groups
   // before it wrote. First everything that reads the layer input alone.
   ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(router_rows)},false));
@@ -71,11 +74,13 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
     ZERO_CHECK(add(q5e,narrow,128,{t.act,routed(w.down),t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
     return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
   }
+  if (w.slots) ZERO_CHECK(w.prepare());
+  const auto& ids=w.slots?*w.slots:t.routes;
   // moe_iq4xs: gate, up and SiLU, eight rows per subgroup of 8 (the rows are interleaved in eights), 128 per group.
-  ZERO_CHECK(add(iq4,{(s.width+127)/128,s.used,1},128,{x,routed(w.gate),routed(w.up),t.routes,t.act,u(s.hidden),u(s.width)},false));
+  ZERO_CHECK(add(iq4,{(s.width+127)/128,s.used,1},128,{x,routed(w.gate),routed(w.up),ids,t.act,u(s.hidden),u(s.width)},false));
   ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,true));
   // moe_q4k: eight rows per subgroup of 8.
-  ZERO_CHECK(add(q4,{(s.hidden+127)/128,s.used,1},128,{t.act,routed(w.down),t.routes,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
+  ZERO_CHECK(add(q4,{(s.hidden+127)/128,s.used,1},128,{t.act,routed(w.down),ids,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
   return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
 }
 }

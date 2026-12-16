@@ -24,6 +24,10 @@ class Qwen4ZeMoe {
     // Every matrix Q5_K, packed by qwen4_ze_pack (the MTP block): the experts then run gate, up, SwiGLU and
     // down as separate products (moe_q5k), the shared matrices as dense_q5k with their `words` (scales unused).
     bool q5k=false;
+    // Optional cache remap. The sum still uses the original routing weights.
+    const ZeBuffer* slots=nullptr;
+    uint32_t capacity=0;
+    std::function<Status()> prepare={};
   };
   // logits: experts; routes: 2 used; gate_sum: 1; act: used * width;
   // outputs: used * hidden; shared_gate, shared_up, shared_act: shared_width; shared: hidden.

@@ -1,4 +1,5 @@
 #include "cli/options.hpp"
+#include "cli/expert_options.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -71,6 +72,11 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
       o.engram=argv[++i];
       continue;
     }
+    if (is_expert_cache_flag(flag)) {
+      if (i+1==argc) return failure(std::string(flag)+" needs a value");
+      ZERO_CHECK(set_expert_cache_option(o,flag,argv[++i]));
+      continue;
+    }
     if (is_kv_cache_type_flag(flag)) {
       if (i+1==argc) return failure(std::string(flag)+" needs a type: f32 or nvfp4");
       ZERO_CHECK(kv.set(flag,argv[++i]));
@@ -84,7 +90,8 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
     if (flag=="--cache-ram" || flag=="--ctx-checkpoints") {
       if (i+1==argc) return failure(std::string(flag)+" needs a number");
       ZERO_ASSIGN(n,parse_number<uint32_t>(argv[++i],flag));
-      (flag=="--cache-ram"?o.cache_ram_mib:o.checkpoints)=n;
+      if (flag=="--cache-ram") o.cache_ram_mib=n;
+      else o.checkpoints=n;
       continue;
     }
     if (flag=="--trace") {
@@ -157,6 +164,8 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   o.kv=type;
   if (!o.trace.graph_dir.empty() && !o.trace.startup && !o.trace.prefill && !o.trace.decode)
     return failure("--trace-graph needs --trace LIST");
+  if (!o.expert_cache_unpacked_path.empty() && !o.max_expert_cache)
+    return failure("--expert-cache-unpacked-path requires a positive --expert-cache-max-slots");
   ZERO_CHECK(parse_chat(o,rest));
   if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");
   return o;

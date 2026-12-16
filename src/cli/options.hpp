@@ -5,6 +5,7 @@
 // --model-draft DIR drafts with a DFlash 2 checkpoint instead, the same N.
 // -ctk/-ctv pick the KV cache type (kv_cache_type.hpp).
 #include "core/kv_cache_type.hpp"
+#include "core/experts.hpp"
 #include "core/status.hpp"
 
 #include <string>
@@ -25,6 +26,11 @@ struct CliOptions {
   double temperature=0, top_p=0.9;  // chat defaults to temperature 0.7
   uint64_t seed=0;
   std::string engram;
+  std::string expert_cache_unpacked_path;
+  uint32_t max_expert_cache=0;    // maximum disk-backed expert slots per layer, 0 keeps all experts resident
+  uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
+  uint32_t expert_cache_memory_reserve_mib=default_expert_cache_memory_reserve_mib;
+  uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
   bool draft=false;
   std::string drafter;       // --model-draft DIR: a DFlash 2 drafter (dflash2_model.hpp) drafts instead of the MTP block
   uint32_t drafts=3;

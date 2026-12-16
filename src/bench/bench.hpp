@@ -1,6 +1,7 @@
 #pragma once
 #include "core/kv_cache_type.hpp"
 #include "core/status.hpp"
+#include "core/experts.hpp"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -27,10 +28,15 @@ struct InferenceBenchOptions {
   bool ubatch_set=false;       // otherwise each architecture picks its own
   bool draft=false;            // maintain MTP prompt/decode caches; generation still replays fixed inputs
   std::string engram;          // --ple, which Qwen4 needs
+  std::string expert_cache_unpacked_path;
+  uint32_t max_expert_cache=0;     // maximum disk-backed expert slots per layer, 0 keeps all experts resident
+  uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
+  uint32_t expert_cache_memory_reserve_mib=default_expert_cache_memory_reserve_mib;
+  uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
   KvCacheType kv=KvCacheType::f32;  // -ctk/-ctv; nvfp4 is Qwen4 only
 };
 struct InferenceBenchTokens { uint32_t vocab; std::optional<uint32_t> bos; };
-struct InferenceBenchSample { double seconds, tokens_per_second; };
+struct InferenceBenchSample { double seconds, tokens_per_second; ExpertReads reads{}; };
 struct InferenceBenchResult {
   InferenceBenchCase test;
   std::vector<InferenceBenchSample> samples;
@@ -46,6 +52,7 @@ class InferenceBenchBackend {
   [[nodiscard]] virtual Status forward(uint32_t)=0;
   [[nodiscard]] virtual Status synchronize()=0;
   virtual uint32_t position() const=0;
+  virtual ExpertReads expert_reads() const { return {}; }
 };
 // Optional diagnostics bracket measured repetitions, outside their timers and excluding depth/warmup.
 class InferenceBenchObserver {
@@ -61,6 +68,7 @@ struct InferenceBenchMetadata {
   std::vector<std::pair<std::string,std::string>> settings{};
   uint64_t size_bytes=0, n_params=0;
   std::string model_type{};
+  std::string expert_cache_file{};
   bool profiling=false;
   // How the measured runner works, as printed in the report; defaults describe Inkling.
   std::string backend="Level Zero";

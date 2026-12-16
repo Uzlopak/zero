@@ -1,6 +1,6 @@
 #pragma once
 // The Qwen4 trunk on Level Zero; FP32 or NVFP4 KV, independent sequence state.
-// The CPU only reads the engram rows; sampling runs on the GPU.
+// The CPU reads engram rows and optional expert misses. Sampling runs on the GPU.
 #include "model/config.hpp"
 #include <array>
 #include "runner/checkpoints.hpp"
@@ -33,7 +33,9 @@
 #include <vector>
 
 namespace zero {
+class ExpertFile;
 struct Qwen4ZeOptions {
+  std::string model_path,expert_cache_unpacked_path;
   uint32_t positions=0;   // the KV caches' length; 0: Qwen4Ze::default_positions (at most the model's context)
   uint32_t qsa=0;         // positions sparse attention keeps, a multiple of 4, for checks at short context; 0: the
                           // model's indexer top-k (2048)
@@ -63,6 +65,10 @@ struct Qwen4ZeOptions {
   uint32_t ngram=0;             // with dflash2: draft from an earlier repeat of the last this many tokens (ngram.cpp); 0: off
   CheckpointLimits checkpoints;  // the sequence's checkpoints in host memory (checkpoint())
   std::vector<uint32_t> taps;   // DFlash 2 taps (taps.hpp): the trunk layers whose next attention read is kept per position
+  uint32_t max_expert_cache=0;  // resident by default, otherwise maximum device slots per trunk layer
+  uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
+  uint32_t expert_cache_memory_reserve_mib=default_expert_cache_memory_reserve_mib;
+  uint32_t expert_cache_read_threads=default_expert_cache_read_threads;
 };
 class Qwen4Ze {
  public:
@@ -79,6 +85,13 @@ class Qwen4Ze {
       const std::string& kernel_directory, const Qwen4ZeOptions& = {});
   // Shares only context and immutable weights. Calls of sibling sequences must be serialized.
   [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence() const;
+  std::string expert_cache_file() const;
+  size_t expert_cache_bytes() const {
+    return weights_->experts()?weights_->experts()->committed_bytes():0;
+  }
+  ExpertReads expert_reads() const {
+    return weights_->experts()?weights_->experts()->reads():ExpertReads{};
+  }
   uint32_t positions() const { return positions_; }
   std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
   size_t position() const { return tokens_.size(); }
@@ -228,6 +241,7 @@ class Qwen4Ze {
   const Qwen4Engram& engram_;
   Qwen4Config c_;
   Qwen4ZeOptions options_;
+  std::shared_ptr<ExpertFile> expert_file_;
   uint32_t positions_=0, layers_=0;
   std::shared_ptr<ZeContext> context_;
   std::shared_ptr<Qwen4ZeWeights> weights_;

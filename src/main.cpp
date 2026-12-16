@@ -1,5 +1,6 @@
 // The `zero` binary: one front end with llama.cpp-style subcommands. Models run on Level Zero.
 #include "cli/cli.hpp"
+#include "cli/split_experts.hpp"
 #include "format/gguf.hpp"
 #include "bench/bench.hpp"
 #include "cli/run.hpp"
@@ -13,6 +14,7 @@ namespace {
 // `--prompt` and `--conversation` pick the model's front end; without either a Qwen model opens the chat.
 zero::Result<int> run_model_command(int argc, char** argv) {
   const std::string_view mode = argc > 1 ? argv[1] : "";
+  if (mode == "split-experts") return zero::run_split_experts(argc, argv);
   if (mode == "--inspect-model") {
     if (argc != 4 || std::string_view(argv[2]) != "--model") return zero::failure("usage: zero --inspect-model --model FILE");
     ZERO_CHECK(zero::inspect_gguf(argv[3], true));

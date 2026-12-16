@@ -4,6 +4,7 @@
 #include "ze/module.hpp"
 #include <array>
 #include <bit>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -77,12 +78,20 @@ struct ZeGate {
 };
 static_assert(sizeof(ze_group_count_t)<=ZeGate::kStrideBytes);
 
+// A resource borrowed by a conditional graph, including across deferred continuations.
+struct ZeBatchResource {
+  [[nodiscard]] virtual Status acquire()=0;
+  virtual void release()=0;
+ protected:
+  ~ZeBatchResource()=default;
+};
+
 // Records dependent dispatches once into a command list (and a timed copy for profiled runs) and runs it as
 // often as needed.
 // A dispatch waits for the one before it unless that one was added with wait = false (independent work).
 class ZeBatch {
  public:
-  [[nodiscard]] static Result<ZeBatch> create(ZeContext&, uint32_t capacity);
+  [[nodiscard]] static Result<ZeBatch> create(ZeContext&, uint32_t capacity, bool conditional = false);
   ~ZeBatch();
   ZeBatch(ZeBatch&&) noexcept;
   ZeBatch& operator=(ZeBatch&&) noexcept;
@@ -91,6 +100,13 @@ class ZeBatch {
 
   [[nodiscard]] Status add(std::string name, const ZeKernel&, std::array<uint32_t,3> grid,
                            std::array<uint32_t,3> group, std::initializer_list<ZeArg>, bool wait = true);
+  // A conditional list jumps over a host handshake when the GPU-written device word is 1.
+  // On 0, finish() invokes service before the next dispatch. Failure skips the rest of the list.
+  // When needs_idle requests it, drain the queue before service and resume at
+  // the following list. This permits mapping device pages between submissions.
+  [[nodiscard]] Status on_miss(const ZeBuffer& hit, std::function<Status()> service,
+                               std::function<bool()> needs_idle={});
+  [[nodiscard]] Status use(ZeBatchResource&);
   // Dispatches added while a gate is set launch indirectly through it; nullptr ends.
   // Record a GPU producer outside the gate, then set_gate() after every write to rearm its flush.
   void set_gate(ZeGate* gate) { gate_ = gate; flush_gate_ = gate && gate->on_gpu; }
@@ -103,7 +119,7 @@ class ZeBatch {
   // Returns when the GPU is done. With profiling the per-dispatch timestamps are kept.
   [[nodiscard]] Status run(bool profile = false);
   // Submit prepared lists in order on the first batch's queue and wait once, without profiling.
-  // All must share a context, end in a barrier, and have no hold or pending execution.
+  // All must share a context, end in a barrier, and have no hold, conditional service or pending execution.
   [[nodiscard]] static Status run_all(std::span<ZeBatch> batches);
   // run() in steps: start() submits, release() lets a held batch go past its hold, finish() waits for the GPU.
   // After start(), release() and finish() must follow, even when the host's own work failed.

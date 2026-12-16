@@ -29,6 +29,10 @@ class InferenceBenchRunnerBackend final : public InferenceBenchBackend {
     return {};
   }
   [[nodiscard]] Status synchronize() override { return {}; }
+  ExpertReads expert_reads() const override {
+    if constexpr(requires {model_.expert_reads();}) return model_.expert_reads();
+    return {};
+  }
   uint32_t position() const override { return uint32_t(model_.position()); }
  private:
   Model& model_;

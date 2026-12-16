@@ -98,7 +98,7 @@ add_test(NAME reference_ops COMMAND reference_ops_test)
 add_executable(screen_codec_test src/format/screen_codec_test.cpp)
 target_link_libraries(screen_codec_test PRIVATE zero_core)
 add_test(NAME screen_codec COMMAND screen_codec_test)
-add_executable(zero src/main.cpp)
+add_executable(zero src/main.cpp src/cli/split_experts.cpp)
 add_executable(tokenizer_pretokenize_test src/text/tokenizer_pretokenize_test.cpp)
 target_link_libraries(tokenizer_pretokenize_test PRIVATE zero_core)
 add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
@@ -207,11 +207,11 @@ find_library(ZERO_ZE_LOADER ze_loader REQUIRED)
 find_program(ZERO_OCLOC ocloc REQUIRED)
 set(ZERO_ZE_DEVICE arl-h CACHE STRING "ocloc device name of the Level Zero target (Arc 140T)")
 # Level Zero descriptors are initialised by sType.
-set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/paged.cpp src/ze/module.cpp src/ze/batch.cpp src/ze/batch_record.cpp src/ze/copier.cpp src/ze/metric_stream.cpp
+set_property(SOURCE src/ze/context.cpp src/ze/buffer.cpp src/ze/paged.cpp src/ze/dma_page.cpp src/ze/module.cpp src/ze/batch.cpp src/ze/conditional.cpp src/ze/batch_record.cpp src/ze/copier.cpp src/ze/metric_stream.cpp
   APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
-set(zero_ze_batch_sources src/ze/batch.cpp src/ze/batch_record.cpp src/ze/batch_run.cpp src/ze/batch_times.cpp src/ze/gate.cpp)
+set(zero_ze_batch_sources src/ze/batch.cpp src/ze/conditional.cpp src/ze/batch_record.cpp src/ze/batch_run.cpp src/ze/batch_times.cpp src/ze/gate.cpp)
 set(zero_ze_metric_sources src/ze/metrics.cpp src/ze/metrics_read.cpp src/ze/metric_queries.cpp src/ze/metric_group.cpp)
-add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/paged.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/zebin_section.cpp ${zero_ze_metric_sources} ${zero_ze_batch_sources} src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
+add_library(zero_ze src/ze/kernels.cpp src/ze/context.cpp src/ze/buffer.cpp src/ze/paged.cpp src/ze/dma_page.cpp src/ze/arena.cpp src/ze/copier.cpp src/ze/module.cpp src/ze/zebin_info.cpp src/ze/zebin_section.cpp ${zero_ze_metric_sources} ${zero_ze_batch_sources} src/ze/metric_stream.cpp src/ze/metric_stream_read.cpp src/ze/metric_window.cpp)
 set_property(SOURCE src/ze/metrics.cpp src/ze/metric_group.cpp APPEND PROPERTY COMPILE_OPTIONS -Wno-missing-field-initializers)
 target_link_libraries(zero_ze PUBLIC ${ZERO_ZE_LOADER} zero_core)  # zero_core: the startup trace
 add_dependencies(zero_ze no_exceptions_policy)
@@ -700,7 +700,7 @@ add_test(NAME qwen4_ze_attn_sparse COMMAND qwen4_ze_attn_sparse_test ${CMAKE_CUR
 set_tests_properties(qwen4_ze_attn_sparse PROPERTIES RUN_SERIAL TRUE)
 
 # Qwen4 mixture of experts on Level Zero.
-foreach(name moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k moe_q5k mtp_join mtp_gate moe_group moe_tile_f16 moe_iq4xs_f16 moe_q4k_f16 f16_pack dense_q5k_f16 dense_q8_f16 moe_router_batch ple_bf16_batch ple_bf16_wide)
+foreach(name expert_plan expert_fill expert_lists moe_iq4xs moe_q4k moe_router_block moe_top moe_sum hc_up_q6k moe_q5k mtp_join mtp_gate moe_group moe_tile_f16 moe_iq4xs_f16 moe_q4k_f16 f16_pack dense_q5k_f16 dense_q8_f16 moe_router_batch ple_bf16_batch ple_bf16_wide)
   zero_ze_kernel(${name})
 endforeach()
 add_executable(qwen4_ze_moe_q4k_test src/layers/moe_q4k_test.cpp src/layers/dense.cpp)
@@ -794,7 +794,8 @@ foreach(name ple head screen)
 endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
-add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
+add_library(qwen4_ze STATIC src/runner/expert_file.cpp src/runner/expert_scatter.cpp src/runner/expert_split.cpp src/runner/expert_reclaim.cpp
+    src/runner/expert_cache.cpp src/runner/expert_place.cpp src/runner/expert_reader.cpp src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
   src/runner/grammar.cpp src/runner/grammar_runtime.cpp
     src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
@@ -809,7 +810,7 @@ add_executable(qwen4_joint_check src/runner/joint_check.cpp)
 target_link_libraries(qwen4_joint_check PRIVATE qwen4_ze zero_serve)
 add_executable(qwen4_parallel_trace src/runner/parallel_trace.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp)
 target_link_libraries(qwen4_parallel_trace PRIVATE qwen4_ze structured_test_fixtures)
-add_dependencies(qwen4_ze ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
+add_dependencies(qwen4_ze ze_kernel_expert_plan ze_kernel_expert_fill ze_kernel_expert_lists ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
 add_dependencies(qwen4_ze ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_attn_merge_live ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx
@@ -831,6 +832,19 @@ add_executable(qwen4_ze_weights_test src/runner/weights_test.cpp)
 target_link_libraries(qwen4_ze_weights_test PRIVATE qwen4_ze)
 add_test(NAME qwen4_ze_weights COMMAND qwen4_ze_weights_test)
 set_tests_properties(qwen4_ze_weights PROPERTIES RUN_SERIAL TRUE)
+add_executable(ze_conditional_test src/ze/conditional_test.cpp)
+target_link_libraries(ze_conditional_test PRIVATE zero_ze)
+add_dependencies(ze_conditional_test ze_kernel_route_log)
+add_test(NAME ze_conditional COMMAND ze_conditional_test ${CMAKE_CURRENT_BINARY_DIR}/ze/route_log.bin)
+add_executable(expert_cache_check src/runner/expert_cache_check.cpp)
+target_link_libraries(expert_cache_check PRIVATE qwen4_ze)
+add_executable(expert_cache_test src/runner/expert_cache_test.cpp)
+target_link_libraries(expert_cache_test PRIVATE qwen4_ze)
+add_test(NAME expert_cache COMMAND expert_cache_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(ze_conditional expert_cache PROPERTIES RUN_SERIAL TRUE TIMEOUT 30)
+add_executable(expert_reader_test src/runner/expert_reader_test.cpp)
+target_link_libraries(expert_reader_test PRIVATE qwen4_ze)
+add_test(NAME expert_reader COMMAND expert_reader_test)
 add_executable(qwen4_ze_kernel_test src/runner/kernel_test.cpp)
 target_link_libraries(qwen4_ze_kernel_test PRIVATE zero_ze)
 add_dependencies(qwen4_ze_kernel_test ze_kernel_add)

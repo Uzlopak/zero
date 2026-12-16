@@ -79,6 +79,7 @@ class Qwen4ZePrefill {
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   std::vector<ZeBatch> batches_;
+  std::vector<ZeBuffer> layer_counts_;  // streaming records all layers together, retain counts for profiling
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   uint32_t capacity_=0;

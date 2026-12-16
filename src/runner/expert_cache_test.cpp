@@ -1,0 +1,215 @@
+#include "runner/expert_cache.hpp"
+#include "core/test_support.hpp"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <semaphore>
+using namespace zero;
+int main(int argc,char** argv) {
+  test_require(argc==2,"expected kernel directory");
+  auto ctx=test_value(ZeContext::create());
+  for (const char* name:{"expert_plan","expert_fill","expert_lists"}) {
+    auto module=test_value(Qwen4ZeKernel::load(*ctx,argv[1],name));
+    const auto& info=module.kernel.info();
+    test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes,"expert kernel resources");
+  }
+  Qwen4Config c;
+  c.hidden=c.expert_width=256;c.experts=16;c.experts_used=2;
+  constexpr size_t gu=256*136,dn=256*144;
+  std::vector<uint32_t> reads;
+  bool fail=false;
+  auto fill=[&](uint32_t layer,std::span<const uint32_t> ids,std::span<uint8_t> out)->Status {
+    if (fail) return failure("failed read",ErrorCode::io);
+    for (auto e:ids) {
+      reads.push_back(layer*16+e);
+      for (uint32_t i=0;i<3;i++) {
+        const auto size=i==2?dn:gu;
+        std::fill_n(out.data(),size,layer*64+3*e+i);
+        out=out.subspan(size);
+      }
+    }
+    return {};
+  };
+  test_require(!ExpertCache::startup_bytes(c,2,1) && !ExpertCache::startup_bytes(c,2,17),"bad cache size accepted");
+  test_require(test_value(ExpertCache::startup_bytes(c,2,3))==test_value(ExpertCache::startup_bytes(c,2,16)),
+               "startup admission depends on unused slots");
+  const auto saved=test_value(ExpertCache::startup_bytes(c,2,3))-test_value(ExpertCache::startup_bytes(c,2,3,true));
+  test_require(saved==c.experts*(2*gu+dn),"direct placement reserved staging");
+  // Real projection sizes exercise virtual growth across multiple physical pages.
+  Qwen4Config big=c;
+  big.hidden=2048;big.expert_width=512;big.experts=128;big.experts_used=8;
+  auto big_fill=[&](uint32_t,std::span<const uint32_t> requested,std::span<uint8_t> out)->Status {
+    if (fail) return failure("failed read",ErrorCode::io);
+    for (auto e:requested) {
+      constexpr size_t bytes=4096*416;
+      std::fill_n(out.data(),bytes,e+1);
+      out=out.subspan(bytes);
+    }
+    return {};
+  };
+  using namespace std::chrono_literals;
+  std::atomic<int> seconds=0;
+  std::atomic<uint64_t> free_bytes=8ull<<30;
+  std::binary_semaphore checked(0);
+  ExpertCachePolicy policy;
+  test_require(policy.eviction_idle_seconds==300,"wrong default idle timeout");
+  test_require(policy.memory_reserve_mib==2048,"wrong default memory reserve");
+  policy.memory_reserve_mib=4096;
+  policy.eviction_idle_seconds=15;
+  policy.now=[&]{return std::chrono::steady_clock::time_point{}+std::chrono::seconds(seconds.load());};
+  policy.available=[&]()->Result<uint64_t>{
+    if (seconds==48) checked.release();
+    return free_bytes.load();
+  };
+  auto growing=test_value(ExpertCache::create(*ctx,argv[1],big,1,128,big_fill,policy));
+  const size_t initial=growing->committed_bytes();
+  test_require(initial<=6u<<20,"allocated the maximum at startup");
+  auto ids=test_value(ZeBuffer::create(*ctx,64));
+  auto grow=test_value(ZeBatch::create(*ctx,2,true));
+  test_ok(growing->record(grow,0,ids,1));
+  test_ok(grow.prepare());
+  for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=i;
+  fail=true;
+  test_require(!grow.run() && growing->committed_bytes()==initial,"failed read grew cache");
+  fail=false;
+  test_ok(grow.run());
+  const size_t first=growing->committed_bytes();
+  test_require(first>=13u<<20 && first<=19u<<20,"wrong initial demand backing");
+  test_ok(grow.run());
+  test_require(first==growing->committed_bytes() && growing->reads().requests==1,"hit grew cache");
+  for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=8+i;
+  test_ok(grow.run(true));
+  test_require(growing->committed_bytes()>=26u<<20 && growing->committed_bytes()<=32u<<20,
+               "miss failed to grow cache");
+  const auto grown=growing->planes(0,true);
+  for (unsigned slot:{0u,7u,8u,15u}) {
+    uint8_t sample=0;
+    test_ok(ctx->copy(&sample,grown.down->data<uint8_t>()+(slot+1)*4096*144-1,1));
+    test_require(sample==slot+1,"paged contents lost across growth");
+  }
+  const auto full=growing->committed_bytes();
+  seconds=14;
+  test_ok(grow.run());
+  test_require(growing->reads().requests==2,"premature idle eviction");
+  seconds=29;
+  test_ok(grow.run());
+  test_require(growing->reads().requests==3 && growing->committed_bytes()==first,"idle pages or stale owners retained");
+  for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=i;
+  test_ok(grow.run());
+  test_require(growing->committed_bytes()==full,"cache failed to regrow");
+  free_bytes=3ull<<30;
+  seconds=31;
+  test_ok(grow.run(true));
+  test_require(growing->committed_bytes()==first,"low memory did not shrink backing");
+  for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=8+i;
+  test_ok(grow.run());
+  test_require(growing->committed_bytes()==first,"pressure allowed immediate regrowth");
+  free_bytes=4608ull<<20;
+  seconds=32;
+  for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=i;
+  test_ok(grow.run());
+  test_require(growing->committed_bytes()==first,"regrew within recovery margin");
+  free_bytes=8ull<<30;
+  seconds=33;
+  for (unsigned i=0;i<8;i++) ids.data<uint32_t>()[i]=8+i;
+  test_ok(grow.run());
+  test_require(growing->committed_bytes()==full,"memory recovery failed");
+  seconds=48;
+  test_require(checked.try_acquire_for(5s) && growing->committed_bytes()==initial,
+               "idle monitor failed to release memory without another request");
+  const auto before=growing->reads().requests;
+  test_ok(grow.run());
+  test_require(growing->reads().requests==before+1 && growing->committed_bytes()==first,
+               "replay used discarded expert weights");
+  ExpertCachePolicy disabled;
+  disabled.eviction_idle_seconds=0;
+  disabled.memory_reserve_mib=0;
+  disabled.available=[]()->Result<uint64_t>{return failure("disabled reserve queried memory");};
+  disabled.now=policy.now;
+  for (bool direct:{false,true}) {
+    ExpertCache::Place place;
+    if (direct) place=[&](uint32_t layer,std::span<const uint32_t> requested,std::span<ExpertTarget> targets)->Status {
+      for (size_t j=0;j<requested.size();++j) {
+        auto id=requested[j];
+        reads.push_back(layer*16+id);
+        size_t offset=0;
+        for (auto v:targets[j]) {
+          std::fill_n(static_cast<uint8_t*>(v.iov_base),v.iov_len,uint8_t(layer*64+3*id+offset/gu));
+          if (fail) return failure("partial write");
+          offset+=v.iov_len;
+        }
+        test_require(offset==2*gu+dn,"incomplete target");
+      }
+      return {};
+    };
+    auto cache=test_value(ExpertCache::create(*ctx,argv[1],c,2,3,fill,disabled,place));
+    test_require(cache->direct()==direct,"unexpected placement mode");
+    auto routes=test_value(ZeBuffer::create(*ctx,64));
+    auto counts=test_value(ZeBuffer::create(*ctx,128));
+    auto starts=test_value(ZeBuffer::create(*ctx,128));
+    auto order=test_value(ZeBuffer::create(*ctx,128*8));
+    for (uint32_t i=0;i<16;++i) {
+      starts.data<uint32_t>()[i]=8*i;
+      order.data<uint32_t>()[8*i]=i;
+    }
+    auto batch=test_value(ZeBatch::create(*ctx,8,true));
+    for (uint32_t i=0;i<2;++i) test_ok(cache->record(batch,i,routes,1));
+    test_ok(batch.prepare());
+    auto check=[&](uint32_t layer,uint32_t e,uint32_t slot,bool scalar) {
+      auto planes=cache->planes(layer,scalar);
+      uint8_t expected=uint8_t(layer*64+3*e);
+      for (const auto* p:{planes.gate,planes.up,planes.down}) {
+        std::vector<uint8_t> data(p==planes.down?dn:gu);
+        test_ok(ctx->copy(data.data(),p->data<uint8_t>()+slot*data.size(),data.size()));
+        test_require(std::ranges::all_of(data,[&](auto v){return v==expected;}),"wrong cached expert");
+        ++expected;
+      }
+    };
+    auto run=[&](uint32_t a,uint32_t b,std::vector<uint32_t> expected) {
+      routes.data<uint32_t>()[0]=a;routes.data<uint32_t>()[1]=b;reads.clear();
+      test_ok(batch.run());
+      test_require(reads==expected,"incorrect misses");
+      std::array<uint32_t,2> slots;
+      test_ok(ctx->copy(slots.data(),cache->slots().mapped(),sizeof(slots)));
+      // Slot IDs are scratch. The last layer alone owns this remap after execution.
+      check(1,a,slots[0],true);check(1,b,slots[1],true);
+    };
+    run(0,7,{0,7,16,23});
+    seconds+=86400;
+    run(7,0,{});run(7,9,{9,25});run(7,11,{11,27});
+    routes.data<uint32_t>()[0]=2;fail=true;
+    test_require(!batch.run(),"read error lost");fail=false;
+    if (direct) run(7,11,{7,11,23,27});
+    run(2,11,{2,18});
+    auto prompt=test_value(ZeBatch::create(*ctx,4,true));
+    test_ok(cache->record(prompt,0,counts,0));
+    test_ok(cache->split(prompt,counts,starts,order,8));
+    test_ok(prompt.prepare());
+    std::fill_n(counts.data<uint32_t>(),16,1);
+    counts.data<uint32_t>()[15]=8;
+    test_ok(prompt.run());
+    uint32_t overflow=0;
+    for (uint32_t e=0;e<16;e++) if (counts.data<uint32_t>()[e]) {
+      check(0,e,e,false);
+      ++overflow;
+    }
+    test_require(overflow==13,"wrong overflow count");
+    for (uint32_t s=0;s<3;s++) {
+      auto e=order.data<uint32_t>()[8*(16+s)];
+      test_require(e<16 && !counts.data<uint32_t>()[e] && starts.data<uint32_t>()[16+s]==8*e &&
+                   counts.data<uint32_t>()[16+s]==(e==15?8u:1u),"wrong remapped list");
+      check(0,e,s,true);
+    }
+    auto verify=test_value(ZeBatch::create(*ctx,4,true));
+    test_ok(cache->record(verify,1,routes,2));
+    test_ok(verify.prepare());
+    std::ranges::copy(std::array{1u,11u,0xffffffffu,0u,11u,5u,0u,0u},routes.data<uint32_t>());
+    reads.clear();test_ok(verify.run(true));
+    test_require(reads==std::vector<uint32_t>{17,21},"verify misses");
+    for (unsigned i:{1u,5u,11u}) check(1,i,i,false);
+    std::ranges::copy(std::array{1u,2u,0u,0u,3u,4u,0u,0u},routes.data<uint32_t>());
+    test_ok(verify.run());
+    for (unsigned i:{1u,2u,3u,4u}) check(1,i,i,false);
+  }
+}

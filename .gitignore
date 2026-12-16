@@ -2,6 +2,8 @@
 build/
 *.spv
 *.gguf
+*.experts/
+experts.bin.tmp.*
 *.bin
 
 # Local benchmark captures and profiler output.

@@ -8,6 +8,36 @@ int main() {
   auto ctx=test_value(ZeContext::create());
   test_require(!ZePagedMemory::create(*ctx,0),"empty reservation");
   test_require(!ZePagedMemory::create(*ctx,std::numeric_limits<size_t>::max()),"overflow reservation");
+  auto exported=test_value(ZePagedMemory::create(*ctx,8u<<20,true));
+  test_ok(exported->commit_unfilled(1));
+  const size_t boundary=exported->committed();
+  test_ok(exported->commit_unfilled(boundary+64));
+  for (uint8_t pat:{uint8_t(17),uint8_t(23)}) {
+    ZeDmaWrites writes;
+    std::vector<iovec> vec;
+    test_require(!writes.append(*exported,exported->committed(),1,vec),"unbacked CPU write");
+    test_ok(writes.append(*exported,boundary-32,64,vec));
+    test_require(vec.size()==2,"expected two backing pages");
+    for (auto v:vec) std::fill_n(static_cast<uint8_t*>(v.iov_base),v.iov_len,pat);
+    test_ok(writes.finish());
+    std::array<uint8_t,64> bytes{};
+    test_ok(ctx->copy(bytes.data(),exported->buffer().data<uint8_t>()+boundary-32,64));
+    for (auto v:bytes) test_require(v==pat,"DMA mapping readback");
+    test_ok(exported->trim(1));
+    test_ok(exported->commit_unfilled(boundary+64));
+  }
+  auto weights=test_value(ZePagedMemory::create(*ctx,8u<<20));
+  test_ok(weights->commit_unfilled(1));
+  test_require(weights->committed()>0 && weights->committed()<=2u<<20,"unbounded initial mapping");
+  const auto* start=weights->buffer().mapped();
+  test_ok(weights->commit_unfilled(5u<<20));
+  test_require(weights->buffer().mapped()==start && weights->committed()>=5u<<20,"weight growth changed binding");
+  test_require(!weights->commit_unfilled(9u<<20),"overcommitted weight backing");
+  test_require(!weights->trim(9u<<20),"trim beyond reservation");
+  test_ok(weights->trim(1));
+  test_require(weights->committed()<=2u<<20 && weights->buffer().mapped()==start,"did not return weight pages");
+  test_ok(weights->commit_unfilled(5u<<20));
+  test_require(weights->committed()>=5u<<20 && weights->buffer().mapped()==start,"failed to remap weights");
   auto memory=test_value(ZePagedMemory::create(*ctx,5u<<20));
   const auto* address=memory->buffer().mapped();
   test_require(memory->committed()==0&&memory->buffer().size()==5u<<20,"reservation allocates no physical pages");

@@ -3,6 +3,7 @@
 // layouts the kernels read. Owns every buffer it returns: views into one arena of 2 MiB-paged
 // device memory (see ze_arena.hpp).
 #include "format/gguf.hpp"
+#include "runner/expert_cache.hpp"
 #include "format/read_ahead.hpp"
 #include "ze/arena.hpp"
 #include "ze/copier.hpp"
@@ -54,6 +55,8 @@ class Qwen4ZeWeights {
   const std::vector<std::pair<std::string,const ZeBuffer*>>& states() const noexcept { return states_; }
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
+  ExpertCache* experts() const { return experts_.get(); }
+  [[nodiscard]] Result<ExpertPlanes> expert_planes(const Qwen4Config&,uint32_t layer,bool scalar);
   size_t device_bytes() const noexcept;
   // The tensor's bytes in the GGUF, for packers that read it on the CPU. They stay until the next call here or
   // the second read_ahead() after this one.
@@ -72,6 +75,7 @@ class Qwen4ZeWeights {
   [[nodiscard]] Result<const ZeBuffer*> upload(size_t bytes, size_t unit, const Fill&);
   [[nodiscard]] Result<const ZeBuffer*> copied(std::span<const uint8_t>);  // upload, as stored
   ZeContext& context_;
+  std::unique_ptr<ExpertCache> experts_;
   ZeArena arena_;    // zero-filled: state and activations
   ZeArena weights_;  // not filled: every weight buffer is written whole
   const GgufFile& file_;

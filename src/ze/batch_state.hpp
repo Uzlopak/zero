@@ -1,5 +1,6 @@
 #pragma once
 #include "ze/batch.hpp"
+#include "ze/conditional.hpp"
 #include <limits>
 
 namespace zero {
@@ -20,10 +21,26 @@ struct ZeBatch::State {
   // The same dispatches twice: plain, and timed with an event per dispatch for profiling. Events cost Qwen4
   // decode about 6% (a host reset each before submission and a timestamp write after each kernel), so runs
   // without profiling execute the plain list.
-  ze_command_list_handle_t list{}, timed{};
+  std::vector<ze_command_list_handle_t> plain,timed;
+  uint32_t segment_size=0;
+  [[nodiscard]] Status open_lists();
+  [[nodiscard]] Status close_lists(bool last);
+  [[nodiscard]] Status next_step();
   // After a failed grouped wait each list retains the submitting queue until it has drained its work.
   std::shared_ptr<Queue> queue, group_queue;
+  std::unique_ptr<ZeConditional> conditional;
+  [[nodiscard]] Status flush_device();
   bool pending=false;
+  ZeBatchResource* resource=nullptr;
+  bool acquired=false;
+  void relinquish() {
+    if (acquired) resource->release();
+    acquired=false;
+  }
+  struct ReleaseIfIdle {
+    State& state;
+    ~ReleaseIfIdle() { if (!state.pending) state.relinquish(); }
+  };
   ze_command_queue_handle_t execution_queue() const { return (group_queue?group_queue:queue)->handle; }
   std::vector<ze_event_handle_t> events;
   ZeQueries queries;
@@ -33,15 +50,17 @@ struct ZeBatch::State {
     // Recorded commands borrow kernels, buffers and events until their queue completes, including a held run.
     if (pending) {
       if (hold) zeEventHostSignal(hold);
+      if (conditional) (void)conditional->cancel();
       zeCommandQueueSynchronize(execution_queue(),std::numeric_limits<uint64_t>::max());
     }
+    relinquish();
     for (auto event : events) zeEventDestroy(event);
     if (hold) zeEventDestroy(hold);
     if (hold_pool) zeEventPoolDestroy(hold_pool);
     if (flush) zeEventDestroy(flush);
     if (flush_pool) zeEventPoolDestroy(flush_pool);
-    if (list) zeCommandListDestroy(list);
-    if (timed) zeCommandListDestroy(timed);
+    for (auto list:plain) zeCommandListDestroy(list);
+    for (auto list:timed) zeCommandListDestroy(list);
     for (auto pool : pools) zeEventPoolDestroy(pool);
   }
 };

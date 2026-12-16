@@ -15,6 +15,42 @@ int main() {
     test_require(!parse({"--model","m","--ple","e","--prompt","hi",old,"1"}),"a former spelling was accepted");
   const auto plain=test_value(parse({"--model","m","--ple","e","--prompt","hi"}));
   test_require(!plain.chat && plain.prompt=="hi" && plain.temperature==0,"prompt defaults");
+  test_require(plain.max_expert_cache==0,"experts should be resident by default");
+  test_require(test_value(parse({"--model","m","--ple","e","--experts-cache-max-slots","32"})).max_expert_cache==32,
+               "plural cache spelling");
+  test_require(test_value(parse({"--model","m","--ple","e","--expert-cache-unpacked-path","my dir",
+      "--expert-cache-max-slots","64"})).expert_cache_unpacked_path=="my dir","expert directory lost");
+  test_require(!parse({"--model","m","--ple","e","--expert-cache-unpacked-path","dir"}),"resident unpack");
+  test_require(!parse({"--model","m","--ple","e","--expert-cache-max-slots","8","--expert-cache-unpacked-path",""}),
+               "empty expert directory");
+  test_require(plain.eviction_idle_seconds==300,"default expert eviction timeout");
+  test_require(plain.expert_cache_memory_reserve_mib==2048 && plain.expert_cache_read_threads==16,
+               "expert cache tuning defaults");
+  const auto tuned=test_value(parse({"--model","m","--ple","e","--expert-cache-max-slots","64",
+      "--expert-cache-memory-reserve-mib","4096","--expert-cache-read-threads","1"}));
+  test_require(tuned.expert_cache_memory_reserve_mib==4096 && tuned.expert_cache_read_threads==1,
+               "expert tuning values lost");
+  for (const char* flag:{"--expert-cache-memory-reserve-mib","--expert-cache-read-threads"}) {
+    test_require(!parse({"--model","m","--ple","e",flag}),"missing expert setting accepted");
+    for (const char* value:{"-1","1.5","x","4294967296"})
+      test_require(!parse({"--model","m","--ple","e",flag,value}),"invalid expert setting accepted");
+  }
+  for (const char* count:{"0","769"})
+    test_require(!parse({"--model","m","--ple","e","--expert-cache-read-threads",count}),"invalid worker count");
+  test_require(test_value(parse({"--model","m","--ple","e","--expert-cache-max-slots","64",
+      "--expert-cache-idle-timeout","45"})).eviction_idle_seconds==45,"custom expert eviction timeout");
+  test_require(test_value(parse({"--model","m","--ple","e","--expert-cache-idle-timeout","0"})).eviction_idle_seconds==0,
+               "cannot disable idle eviction");
+  for (const char* value:{"-1","1.5","3m","4294967296",""})
+    test_require(!parse({"--model","m","--ple","e","--expert-cache-idle-timeout",value}),"invalid idle timeout accepted");
+  test_require(!parse({"--model","m","--ple","e","--expert-cache-idle-timeout"}),"missing idle timeout accepted");
+  test_require(test_value(parse({"--model","m","--ple","e","--expert-cache-max-slots","64"})).max_expert_cache==64,
+      "expert cache size lost");
+  test_require(test_value(parse({"--model","m","--ple","e","--expert-cache-max-slots","0"})).max_expert_cache==0,
+      "explicit resident mode");
+  for (const char* size:{"-1","257","x","2.5"})
+    test_require(!parse({"--model","m","--ple","e","--expert-cache-max-slots",size}),"invalid expert cache size accepted");
+  test_require(!parse({"--model","m","--ple","e","--expert-cache-max-slots"}),"missing expert cache size accepted");
   const auto chat=test_value(parse({"--conversation","--model","m","--ple","e","--ctx-size","512","--predict","9"}));
   test_require(chat.chat && chat.temperature==0.7 && chat.context==512 && chat.max_tokens==9,"chat options");
   const auto sampled=test_value(parse({"--model","m","--ple","e","--prompt","x","--temp","1","--seed","4","--top-p","0.5"}));

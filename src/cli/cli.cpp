@@ -1,4 +1,5 @@
 #include "cli/cli.hpp"
+#include "cli/expert_options.hpp"
 
 #include <algorithm>
 #include <string_view>
@@ -21,7 +22,7 @@ std::vector<std::string> cli_llama_aliases(std::span<const char* const> argument
   for (size_t i=1;i<out.size();++i) {
     const auto found=std::ranges::find(aliases,std::string_view(out[i]),&Alias::llama);
     if (found!=std::end(aliases)) out[i]=found->ours;
-    if (std::ranges::contains(valued,std::string_view(out[i]))) ++i;
+    if (is_expert_cache_flag(out[i]) || std::ranges::contains(valued,std::string_view(out[i]))) ++i;
   }
   return out;
 }
@@ -29,10 +30,16 @@ std::string_view cli_help() {
   return "usage: zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
          "       zero serve -m FILE [options]              OpenAI-compatible server\n"
          "       zero bench -m FILE [options]              prompt and generation speed, as llama-bench\n"
+         "       zero split-experts -m FILE [--verify]     pack or verify routed experts beside the GGUF\n"
          "\n"
          "options of zero -m FILE (Qwen4):\n"
          "  -m,   --model FILE      the GGUF model; for a split model, its first file\n"
          "        --ple FILE        required: the engram table (*-engram-Q8_0.gguf_file)\n"
+         "        --expert-cache-max-slots N       cache up to N experts per layer (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
+         "        --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
+         "        --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
+         "        --expert-cache-memory-reserve-mib N  target available memory in MiB (default 2048, 0 disables pressure eviction)\n"
+         "        --expert-cache-read-threads N  disk reader threads (1 to 768, default 16)\n"
          "  -p,   --prompt TEXT     answer TEXT and exit\n"
          "  -cnv, --conversation    chat in the terminal (the default without -p); /reset clears it, /exit ends it\n"
          "  -n,   --predict N       at most N tokens per answer (default 256)\n"

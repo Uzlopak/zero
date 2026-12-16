@@ -40,10 +40,23 @@ Status Qwen4ZeWeights::open_reader() {
   return {};
 }
 
+Result<ExpertPlanes> Qwen4ZeWeights::expert_planes(const Qwen4Config& c,uint32_t layer,bool scalar) {
+  if (layer>=c.layers) return failure("Qwen4: expert layer out of range");
+  if (experts_) return experts_->planes(layer,scalar);
+  const auto p="blk."+std::to_string(layer)+".";
+  const size_t rows=size_t(c.experts)*c.expert_width;
+  ZERO_ASSIGN(gate,grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,c.hidden));
+  ZERO_ASSIGN(up,grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,c.hidden));
+  ZERO_ASSIGN(down,grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(c.experts)*c.hidden,c.expert_width));
+  return ExpertPlanes{gate,up,down};
+}
+
 Status Qwen4ZeWeights::read_ahead(const std::string& prefix) {
   std::vector<FileRange> ranges;
   for (const auto& t:file_.tensors())
-    if (t.name.starts_with(prefix) && t.byte_size && !named_.contains(t.name)) ranges.push_back({t.byte_offset,t.byte_size});
+    if (t.name.starts_with(prefix) && t.byte_size && !named_.contains(t.name) &&
+        !(experts_ && t.name.ends_with("_exps.weight")))
+      ranges.push_back({t.byte_offset,t.byte_size});
   if (ranges.empty()) return {};
   ZERO_CHECK(open_reader());
   return reader_->ahead(ranges);

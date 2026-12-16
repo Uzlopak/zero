@@ -40,6 +40,11 @@ independent tests too. Both values in `-pg` must be positive.
 | `-ub`, `--ubatch-size` | maximum physical prefill graph capacity; Qwen4 takes only its widest chunk | 1024 (Qwen4) |
 | `-r`, `--repetitions` | positive measured repetition count | 5 |
 | `--seed` | unsigned 64-bit synthetic input seed | 0 |
+| `--expert-cache-max-slots N` | [disk-backed experts](expert-streaming.md) with up to N slots per trunk layer | 0 (resident) |
+| `--expert-cache-unpacked-path DIR` | Create packed experts in a new or empty directory before timing, or reuse a matching file. Requires a positive slot limit. | `MODEL.experts/` beside the GGUF |
+| `--expert-cache-idle-timeout SEC` | Idle timeout for disk-backed experts in whole seconds. Set to 0 to disable only idle eviction. | 300 |
+| `--expert-cache-memory-reserve-mib N` | Target available system memory in MiB. Set to 0 to disable pressure eviction. | 2048 |
+| `--expert-cache-read-threads N` | Number of workers for expert reads and packing, from 1 to 768. | 16 |
 | `--draft` | maintain MTP caches during prefill and fixed-input decode; no speculative generation | off |
 | `--temp` | GPU sampling temperature; zero selects greedy | 0 |
 | `--top-p` | nucleus cutoff; one samples without truncation | 0.9 |
@@ -81,6 +86,18 @@ each measured repetition, `reset()` clears the retained KV and recurrent state, 
 related cursors. Sampling is disabled by default; `--temp T --top-p P` enables the production GPU sampler.
 Its draw seed is reset outside timing before warmup and every repetition. Inputs still replay the same synthetic
 token IDs, rather than following sampled tokens. The benchmark uses neither speculative decoding nor a chat template.
+With `--expert-cache-max-slots N`, weights and mapped cache pages survive resets across
+warmup and measured repetitions, subject to [idle and memory-pressure eviction](expert-streaming.md#when-memory-is-released).
+JSON reports the settings in `runtime` as `max_expert_cache_slots_per_layer`,
+`eviction_idle_seconds`, `expert_cache_memory_reserve_mib` and
+`expert_cache_read_threads`. The `expert_cache_file` field gives the detected
+packed file path or `null`. When the file is missing, a suggestion to run
+`zero split-experts -m FILE` goes to stderr. Each streaming sample includes `expert_requests`
+(layers that requested host service) and `experts_read` (total experts fetched).
+Both exclude warmup and depth. For a generation-only sample, divide requests by
+`n_gen` to get requests per token. A request that grows the cache also drains the
+queue before mapping new pages. Repeated inputs can produce unusually high hit rates.
+
 MTP cache maintenance is opt-in with `--draft`; it does not generate draft predictions in this benchmark.
 Attention KV and recurrent state are FP32 unless Qwen4 selects an NVFP4 KV cache (`-ctk nvfp4`). Every successful repetition checks the final
 position against `D + P`, `D + G`, or `D + P + G`.

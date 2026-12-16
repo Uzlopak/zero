@@ -31,6 +31,19 @@ Recommended for Qwen4/OpenCode: 262144 tokens of context, NVFP4 attention KV
 the [OpenCode example](examples/opencode.json) uses 262144. These explicit flags
 select the recommended setup; the command-line defaults are unchanged.
 
+With `--parallel 1`, use `--expert-cache-max-slots 128 --expert-cache-idle-timeout 60` to
+cache up to 128 [disk-backed experts](expert-streaming.md) per layer and release
+cached weights after 60 idle seconds. The timeout defaults to 300 seconds.
+Setting it to 0 disables idle eviction and leaves memory-pressure eviction active.
+Use `--expert-cache-memory-reserve-mib` to adjust the available-memory target
+(default 2048 MiB, 0 disables pressure eviction) and `--expert-cache-read-threads`
+to set the number of disk readers (default 16). With caching enabled, startup
+uses matching [packed experts](expert-streaming.md#optional-packed-experts)
+beside the GGUF or suggests the split command on stderr if the file is missing.
+The server continues loading without waiting for input. Add
+`--expert-cache-unpacked-path DIR` to build the packed file in a new or empty
+directory before serving, then reuse it on subsequent starts.
+
 For concurrent agent requests, add `--parallel 2` (1 to 8, default 1). Each slot
 has the full configured context capacity, its own KV/GDN/PLE and MTP state,
 grammar and sampling sequence; packed model tensors share one device allocation.

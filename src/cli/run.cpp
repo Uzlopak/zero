@@ -7,6 +7,7 @@
 #include "cli/options.hpp"
 #include "ze/kernels.hpp"
 #include "runner/ze.hpp"
+#include <iostream>
 
 #include <filesystem>
 #include <optional>
@@ -71,6 +72,12 @@ Status generate(const CliOptions& o) {
   gpu.drafts=o.drafts;
   gpu.ngram=o.ngram;
   gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
+  gpu.max_expert_cache=o.max_expert_cache;
+  gpu.model_path=o.gguf;
+  gpu.expert_cache_unpacked_path=o.expert_cache_unpacked_path;
+  gpu.eviction_idle_seconds=o.eviction_idle_seconds;
+  gpu.expert_cache_memory_reserve_mib=o.expert_cache_memory_reserve_mib;
+  gpu.expert_cache_read_threads=o.expert_cache_read_threads;
   gpu.checkpoints={o.checkpoints,size_t(o.cache_ram_mib)<<20};
   LoadingBar loading(std::cerr,is_terminal(stderr));
   StartupScope creating("Create model");
