@@ -1,4 +1,4 @@
-import { marked } from 'marked';
+import { walkProse } from './markdown-prose.ts';
 import type { Source } from './search.ts';
 
 function citationGroup(group: string, declared: Set<number>, cited: Set<number>) {
@@ -26,14 +26,13 @@ export function grounding(text: string, ids: unknown, sources: Source[]) {
   const cited = new Set<number>();
   // Inspect Markdown without rendering it. Only prose and numbered source
   // links can establish evidence, never array indexes in code or image labels.
-  marked.walkTokens(marked.lexer(text), (token) => {
-    if (token.type === 'text' && !token.tokens) {
+  walkProse(text, (token) => {
+    if (token.type === 'text') {
       for (const [, group] of token.raw.matchAll(/\[([\d\s,;–—-]+)\]/g)) {
         if (/\d/.test(group)) citationGroup(group, declared, cited);
       }
-    } else if (token.type === 'link' || token.type === 'image') {
-      token.tokens = [];
-      if (token.type !== 'link' || !/^[\d\s,;–—-]+$/.test(token.text) || !/\d/.test(token.text)) return;
+    } else if (token.type === 'link') {
+      if (!/^[\d\s,;–—-]+$/.test(token.text) || !/\d/.test(token.text)) return;
       if (!/^\s*\d+\s*$/.test(token.text)) throw new Error('A citation link must identify one source');
       const id = Number(token.text);
       const link = URL.parse(token.href);

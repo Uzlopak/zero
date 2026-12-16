@@ -202,3 +202,12 @@ test('batch fetch shares reads by document and reports failures at each original
   assert.equal(failed.text, 'Error fetching URL 1: not found\n\nError fetching URL 2: not found');
   assert.deepEqual(calls, [url, other, url]);
 });
+
+test('subpage discovery skips inline code examples and deleted Markdown links', () => {
+  const body = [
+    'Example <code>[old](/example)</code>',
+    'Removed ~~[obsolete](/obsolete)~~',
+    'Visit **[live](/live)**'
+  ].join('\n');
+  assert.deepEqual(extract({ url, type: 'text/markdown', body }).links, ['https://docs.test/live']);
+});

@@ -1,4 +1,4 @@
-import { marked } from 'marked';
+import { walkProse } from './markdown-prose.ts';
 import { publicUrl } from './network.ts';
 
 const maxLinks = 200;
@@ -22,8 +22,7 @@ export function pageLinks(url: string) {
 
 export function markdownLinks(url: string, body: string) {
   const { links, resolve } = pageLinks(url);
-  marked.walkTokens(marked.lexer(body), (token) => {
-    if (token.type === 'image') token.tokens = [];
+  walkProse(body, (token) => {
     if (token.type === 'link' && links.size < maxLinks) resolve(token.href, url, true);
   });
   return [...links];

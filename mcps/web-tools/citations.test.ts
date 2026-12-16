@@ -55,3 +55,33 @@ test('grounding lists only the actually cited sources in order of first use', as
     [3, 2]
   );
 });
+
+test('inline examples, deleted claims and HTML link labels cannot supply citations', async (t) => {
+  let text = '';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      choices: [{ message: { content: JSON.stringify({ text, sourceIds: [1, 2] }) } }]
+    })
+  );
+  const report = () => synthesize(model, sources, {}, undefined, t.signal);
+  for (const sample of [
+    'Example <code class="js">items[1]</code>',
+    'Example <code>items[1]\n\n</code>\n\n',
+    'Output <samp>items[1]</samp>',
+    'Press <kbd>[1]</kbd>',
+    'Link <a href="https://elsewhere.test/">[1]</a>',
+    'Example <CODE>[1](https://docs.test/A)</CODE>',
+    'Withdrawn ~~claim [1]~~'
+  ]) {
+    text = sample;
+    await assert.rejects(report(), /Missing citation/, sample);
+    text = sample + ' Actual citation [2].';
+    assert.deepEqual(
+      (await report()).grounding?.map((ref) => ref.id),
+      [2],
+      sample
+    );
+  }
+  text = 'Read <code>items[99]</code> first [1].';
+  assert.equal((await report()).text, text);
+});
