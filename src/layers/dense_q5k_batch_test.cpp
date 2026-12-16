@@ -41,7 +41,7 @@ int main(int argc, char** argv) {
         {xb,ZeArg(tiled_high,offset),ZeArg(tiled_low,offset),u(m),u(k)}));
     test_ok(batch.add("baseline Q5_K",original.kernel,{(m+63)/64,n/128,1},{128,1,1},
         {ZeArg(high,offset),ZeArg(low,offset),ZeArg(wb,offset),ZeArg(expected,offset),u(m),u(k),u(n)}));
-    test_ok(batch.add("tiled Q5_K",candidate.kernel,{(m+47)/48,n/128,1},{128,1,1},
+    test_ok(batch.add("tiled Q5_K",candidate.kernel,{(m+63)/64,(n+255)/256,1},{128,1,1},
         {ZeArg(tiled_high,offset),ZeArg(tiled_low,offset),ZeArg(wb,offset),ZeArg(got,offset),u(m),u(k),u(n)}));
     test_ok(batch.prepare());
     test_ok(batch.run());

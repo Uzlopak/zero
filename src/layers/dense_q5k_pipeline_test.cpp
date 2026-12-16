@@ -15,7 +15,7 @@ int main(int argc,char** argv) {
   auto linear_pack=test_value(Qwen4ZeKernel::load(*context,argv[1],"f16_pack"));
   auto original=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q5k_f16"));
   auto candidate=test_value(Qwen4ZeKernel::load(*context,argv[2],argv[3]));
-  test_require(candidate.kernel.info().registers==128,"tiled Q5_K must use the 128-GRF allocation");
+  test_require(candidate.kernel.info().registers==256,"tiled Q5_K must use the 256-GRF allocation");
   test_require(candidate.kernel.info().subgroup_size==8 && !candidate.kernel.info().spill_bytes &&
       !candidate.kernel.info().private_bytes,"pipeline requires native SIMD8 without scratch");
   constexpr size_t offset=128;
@@ -33,8 +33,10 @@ int main(int argc,char** argv) {
   };
   const auto filled=[&](size_t words) { return upload(std::vector<uint32_t>(offset/4+words+32,guard)); };
   const auto u=ZeArg::u32;
-  for(const uint32_t m:{0u,1u,7u,8u,13u,47u,48u,49u,95u,96u,97u,63u,64u,70u,129u,512u})
-  for(const uint32_t k:{256u,768u,2048u})for(const uint32_t n:{128u,256u}) {
+  for(const uint32_t m:{0u,1u,7u,8u,13u,47u,48u,49u,63u,64u,65u,70u,95u,96u,97u,127u,128u,129u,512u})
+  for(const uint32_t k:{256u,768u,2048u})for(const uint32_t n:{128u,256u,384u,4096u,8192u}) {
+    // Prefetch hazards can surface only with both the full K loop and many row groups.
+    if(n>384 && (m!=512 || k!=2048))continue;
     const uint32_t capacity=std::max(64u,(m+7)/8*8);
     const auto raw=qwen4_test_blocks(rng,size_t(n)*k/256,176,{0,2},0.002f);
     std::vector<uint8_t> padded(offset+raw.size()+128,0);
@@ -52,7 +54,7 @@ int main(int argc,char** argv) {
     test_ok(prepare.prepare());test_ok(prepare.run());
     auto batch=test_value(ZeBatch::create(*context,2));
     const auto record=[&](const ZeKernel& kernel,const ZeBuffer& out,bool tiled) {
-      test_ok(batch.add("Q5_K",kernel,{std::max(1u,tiled?(m+47)/48:(m+63)/64),n/128,1},{128,1,1},
+      test_ok(batch.add("Q5_K",kernel,{std::max(1u,(m+63)/64),tiled?(n+255)/256:n/128,1},{128,1,1},
           {ZeArg(tiled?high:linear_high,offset),ZeArg(tiled?low:linear_low,offset),ZeArg(weights,offset),
            ZeArg(out,offset),u(m),u(k),u(n)}));
     };

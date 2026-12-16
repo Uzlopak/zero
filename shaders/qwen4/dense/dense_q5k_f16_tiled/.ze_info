@@ -8,16 +8,16 @@ kernels:
       reqd_work_group_size: [ 128, 1, 1 ]
     execution_env:
       barrier_count:   1
-      grf_count:       128
+      grf_count:       256
       has_4gb_buffers: true
       has_dpas:        true
       has_no_stateless_write: true
       inline_data_payload_size: 32
       required_work_group_size: [ 128, 1, 1 ]
       simd_size:       8
-      slm_size:        13056
+      slm_size:        17408
       subgroup_independent_forward_progress: true
-      eu_thread_count: 8
+      eu_thread_count: 4
     payload_arguments:
       - arg_type:        arg_bypointer
         offset:          0
