@@ -57,3 +57,36 @@ test('one unreadable job cannot prevent recovery of a separate interrupted job',
     '{"text":"private data"'
   );
 });
+
+test('recover missing legacy flags but reject inconsistent or malformed terminal states', () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
+  const path = join(dir.path, 'jobs.sqlite');
+  new Jobs(path).close();
+  const legacy = { id: 'legacy', status: 'completed', output: { text: 'saved' } };
+  const bad = [
+    { ...legacy, id: 'conflict', success: false },
+    { ...legacy, id: 'pending', outputReady: false },
+    { ...legacy, id: 'extra', internal: 'private' },
+    { id: 'broken', status: 'failed', error: 'private' }
+  ];
+  {
+    using db = new DatabaseSync(path);
+    const insert = db.prepare('INSERT INTO jobs VALUES (?,?,?,?)');
+    for (const row of [legacy, ...bad]) insert.run(row.id, 'owner', Date.now() + 60000, JSON.stringify(row));
+  }
+  const jobs = new Jobs(path);
+  try {
+    assert.deepEqual(jobs.get('owner', legacy.id), { ...legacy, success: true, outputReady: true });
+    for (const { id } of bad) {
+      assert.deepEqual(jobs.get('owner', id), {
+        id,
+        status: 'failed',
+        success: false,
+        outputReady: false,
+        error: { message: 'Could not read research result' }
+      });
+    }
+  } finally {
+    jobs.close();
+  }
+});

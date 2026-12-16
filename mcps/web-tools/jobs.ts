@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { reason } from './network.ts';
+import { checkAgentOutput } from './agent-output.ts';
 
 export type Report = {
   text: string;
@@ -30,7 +31,13 @@ function storageFailure(id: string, operation: 'save' | 'read'): State {
 function storedState(id: string, raw: unknown): State {
   try {
     const state = JSON.parse(String(raw));
-    if (state?.id === id && ['running', 'completed', 'failed', 'cancelled'].includes(state.status))
+    if (state?.id !== id) return storageFailure(id, 'read');
+    const outputReady = state.status === 'completed';
+    const success = outputReady || state.status === 'running';
+    // Older rows can omit the derived flags. Never override contradictory values.
+    if (state.success === undefined) state.success = success;
+    if (state.outputReady === undefined) state.outputReady = outputReady;
+    if (state.success === success && state.outputReady === outputReady && checkAgentOutput(state).valid)
       return state;
   } catch {
     // Keep an unreadable row intact and its contents out of diagnostics.

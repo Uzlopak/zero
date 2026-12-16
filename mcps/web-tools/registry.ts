@@ -8,6 +8,7 @@ import {
 import { fetchPages, type Reader } from './pages.ts';
 import { Search } from './search.ts';
 import { Jobs } from './jobs.ts';
+import { agentOutput } from './agent-output.ts';
 import type { HttpCalls } from './http-calls.ts';
 import { research } from './research.ts';
 import { complete, type Model, type Json } from './synthesis.ts';
@@ -63,7 +64,6 @@ function schema(name: string) {
   return fromJsonSchema<Json>(contract);
 }
 const inputs = new Map(names.map((name) => [name, schema(name)]));
-const output = schema('agent_run.output');
 const text = (value: string, isError = false): CallToolResult => ({
   content: [{ type: 'text', text: value }],
   isError
@@ -163,7 +163,7 @@ export function registry(
           openWorldHint: name !== 'agent_run_status' && name !== 'deep_researcher_check'
         },
         inputSchema: inputs.get(name)!,
-        outputSchema: structured ? output : undefined
+        outputSchema: structured ? agentOutput : undefined
       },
       invoke
     );
