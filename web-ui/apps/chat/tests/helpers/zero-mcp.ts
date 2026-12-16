@@ -8,7 +8,7 @@ export async function startMcpFixture(
 	origin: string,
 	port: number,
 	tools: object[],
-	run: (name: string, args: Arguments) => string
+	run: (name: string, args: Arguments) => string | { error: string }
 ) {
 	const auth: string[] = [];
 	const calls: { name: string; arguments: Arguments }[] = [];
@@ -41,7 +41,11 @@ export async function startMcpFixture(
 		if (method === 'tools/list') result = { tools };
 		if (method === 'tools/call') {
 			calls.push({ name: params.name, arguments: params.arguments });
-			result = { content: [{ type: 'text', text: run(params.name, params.arguments) }] };
+			const reply = run(params.name, params.arguments);
+			result = {
+				content: [{ type: 'text', text: typeof reply === 'string' ? reply : reply.error }],
+				isError: typeof reply !== 'string'
+			};
 		}
 		res
 			.writeHead(200, { 'Content-Type': 'application/json' })

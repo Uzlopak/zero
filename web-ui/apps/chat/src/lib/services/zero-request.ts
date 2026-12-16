@@ -1,4 +1,5 @@
 import type { ApiChatCompletionRequest, ApiChatCompletionTool } from '../types/api';
+import { pairedHistory } from './zero-agent';
 
 // The GPU grammar needs a closed object for tools that declare no arguments.
 // Leave maps, references and compound schemas supplied by MCP servers intact.
@@ -25,7 +26,7 @@ function toolDefinition(tool: ApiChatCompletionTool): ApiChatCompletionTool {
 // prepares sampler and stream-control options that Zero does not implement.
 export function zeroRequest(body: ApiChatCompletionRequest, seed?: number) {
 	return {
-		messages: body.messages,
+		messages: pairedHistory(body.messages),
 		tools: body.tools?.length ? body.tools.map(toolDefinition) : undefined,
 		model: body.model,
 		stream: body.stream,

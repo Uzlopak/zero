@@ -9,6 +9,8 @@ vi.mock('#lib/extensions/mcp/client.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/extensions/mcp/client.ts')>()),
 	MCPService: {
 		connect: vi.fn(),
+		callTool: vi.fn(),
+		isSessionExpiredError: vi.fn(),
 		disconnect: vi.fn(async () => {})
 	}
 }));
@@ -92,6 +94,55 @@ describe('mcpStore.autoReconnect', () => {
 		await loop;
 
 		expect(disconnectMock).toHaveBeenCalledWith(CONNECTION);
+		expect(mcpStore.getConnections().size).toBe(0);
+	});
+});
+
+describe('session expiry during an approved call', () => {
+	const old = {
+		...CONNECTION,
+		tools: [{ name: 'read', inputSchema: { type: 'object' as const } }]
+	};
+	const invoke = vi.mocked(MCPService.callTool);
+	beforeEach(() => {
+		vi.spyOn(mcpStore, 'isFeatureEnabled', 'get').mockReturnValue(true);
+		vi.spyOn(mcpStore, 'getServerById').mockReturnValue({
+			enabled: true,
+			id: 'docs',
+			url: CONFIG.url
+		});
+		mcpStore.registerServerConfig('docs', CONFIG);
+		mcpStore.getConnections().set('docs', old);
+		invoke
+			.mockReset()
+			.mockRejectedValueOnce(new Error('expired'))
+			.mockResolvedValue({ content: 'ok', isError: false });
+		vi.mocked(MCPService.isSessionExpiredError).mockReturnValue(true);
+		connectMock.mockReset().mockResolvedValue({ ...old });
+	});
+	afterEach(async () => {
+		await mcpStore.shutdown();
+		vi.restoreAllMocks();
+	});
+	it('retries once on a fresh session with the same tool', async () => {
+		expect(await mcpStore.executeToolByName('read', {}, undefined, 'docs')).toMatchObject({
+			content: 'ok'
+		});
+		expect(connectMock).toHaveBeenCalledOnce();
+		expect(invoke).toHaveBeenCalledTimes(2);
+	});
+	it('never forwards an approved call after the tool disappears', async () => {
+		connectMock.mockResolvedValue(CONNECTION);
+		await expect(mcpStore.executeToolByName('read', {}, undefined, 'docs')).rejects.toThrow();
+		expect(invoke).toHaveBeenCalledOnce();
+	});
+	it('discards the new connection if MCP is disabled during reconnect', async () => {
+		connectMock.mockImplementationOnce(async () => {
+			await mcpStore.shutdown();
+			return old;
+		});
+		await expect(mcpStore.executeToolByName('read', {}, undefined, 'docs')).rejects.toThrow();
+		expect(invoke).toHaveBeenCalledOnce();
 		expect(mcpStore.getConnections().size).toBe(0);
 	});
 });

@@ -5,11 +5,13 @@
 	// thumbnails under it. Expanding it lists each call as its own row.
 
 	import ToolCallElapsed from './ToolCallElapsed.svelte';
+	import { isToolCallStep } from '@ggml-org/llama-harness';
 	import {
 		ChatAttachmentsGalleryImage,
 		CollapsibleContentBlock,
 		ScrollCarousel
 	} from '#lib/components/app/index.ts';
+	import { ZERO_UI } from '#lib/constants/index.ts';
 	import { ScrollCarouselVariant } from '#lib/enums/index.ts';
 	import { settingsStore } from '#lib/stores/index.ts';
 	import type { AgenticSection } from '#lib/types/index.ts';
@@ -54,7 +56,12 @@
 				toolCallShownArg(settingsStore.config, toolName)
 			)
 	);
-	const summary = $derived(activity ?? summarizeToolCalls(sections));
+	const summary = $derived(
+		activity ??
+			(ZERO_UI
+				? `${sections.filter((section) => isToolCallStep(section)).length} tool requests`
+				: summarizeToolCalls(sections))
+	);
 
 	const images = $derived(sections.flatMap((section) => imageExtras(section.toolResultExtras)));
 </script>

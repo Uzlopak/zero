@@ -17,7 +17,8 @@ import {
 	REASONING_EFFORT_TOKENS,
 	SETTINGS_KEYS,
 	SYSTEM_MESSAGE_PLACEHOLDER,
-	TITLE_GENERATION
+	TITLE_GENERATION,
+	ZERO_UI
 } from '#lib/constants/index.ts';
 import {
 	ErrorDialogType,
@@ -345,6 +346,10 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 	async continueAssistantMessage(messageId: string): Promise<void> {
 		return this.flows.continueAssistantMessage(messageId);
+	}
+
+	async resumeAgent(): Promise<void> {
+		return this.flows.resumeAgent();
 	}
 
 	async createAssistantMessage(parentId?: string): Promise<DatabaseMessage> {
@@ -1326,6 +1331,21 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			});
 
 			if (agenticResult.handled) {
+				if (
+					ZERO_UI &&
+					(agenticResult.error || abortController.signal.aborted) &&
+					(currentMessageId !== assistantMessage.id ||
+						allMessages.at(-1)?.role === MessageRole.TOOL)
+				) {
+					const interrupted = { agentInterrupted: true };
+					await DatabaseService.updateMessage(currentMessageId, interrupted);
+					if (conversationsStore.activeConversation?.id === convId) {
+						conversationsStore.updateMessageAtIndex(
+							conversationsStore.findMessageIndex(currentMessageId),
+							interrupted
+						);
+					}
+				}
 				// Generate LLM based title for new conversations after agentic flow completes
 				if (firstUserMessageContent) {
 					await this.generateTitleWithLLM(firstUserMessageContent, streamedContent, convId);

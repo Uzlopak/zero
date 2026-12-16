@@ -26,7 +26,8 @@ import {
 	COMPACTION,
 	DEFAULT_AGENTIC_CONFIG,
 	NEWLINE,
-	SETTINGS_KEYS
+	SETTINGS_KEYS,
+	ZERO_UI
 } from '#lib/constants/index.ts';
 import {
 	AUDIO_MIME_TO_EXTENSION,
@@ -47,6 +48,7 @@ import {
 } from '#lib/enums/index.ts';
 import { extensions } from '#lib/extensions/index.ts';
 import { ChatService } from '#lib/services/index.ts';
+import { BLOCKED_CALL, UNKNOWN_OUTCOME, ZeroRun } from '#lib/services/zero-agent.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { AgenticGates } from '#lib/stores/agentic/gates.svelte.ts';
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
@@ -475,19 +477,38 @@ class AgenticStore {
 		const startedAt = this.sessions.get(conversationId)?.startedAt ?? Date.now();
 		const effectiveModel = options.model || modelsStore.models[0]?.model || '';
 		const harness = createHarness(this.inferenceClient(options, conversationId));
+		const run = ZERO_UI ? new ZeroRun(messages) : undefined;
+		const streamedResults = new SvelteMap<string, { content: string; messageId: string }>();
+		// Commit the result slot before dispatch. A tab closing after the server
+		// acts must leave an uncertain outcome instead of a replayable request.
+		const checkpoint = async (id: string) => {
+			if (!createToolResultMessage || !updateToolResultMessage)
+				throw new Error('Cannot save a tool checkpoint.');
+			const message = await createToolResultMessage(id, UNKNOWN_OUTCOME);
+			streamedResults.set(id, { content: UNKNOWN_OUTCOME, messageId: message.id });
+		};
 		const harnessTools: Tool[] = tools.map((entry) => ({
 			definition: entry.definition,
-			execute: (toolCall, context) =>
-				this.executeTool({ callbacks, context, conversationId, effectiveModel, entry, toolCall })
+			execute: async (toolCall, context) => {
+				if (run?.blocked(toolCall)) return { content: BLOCKED_CALL, isError: true };
+				return this.executeTool({
+					callbacks,
+					context,
+					conversationId,
+					effectiveModel,
+					entry,
+					toolCall,
+					run,
+					checkpoint
+				});
+			}
 		}));
-		// result messages of streaming tools, created while the tool runs, by tool call id
-		const streamedResults = new SvelteMap<string, { content: string; messageId: string }>();
 
 		// what the last request read and wrote, to measure the context before the next one
 		let lastTimings: ChatMessageTimings | undefined;
 
 		const events = harness.run(toAgenticMessages(messages) as Message[], harnessTools, signal, {
-			interrupted: () => this.gates.hasPendingSteeringMessage(conversationId),
+			interrupted: () => !!run?.paused || this.gates.hasPendingSteeringMessage(conversationId),
 			maxTurns: agenticConfig.maxTurns,
 			onTurnLimit: async () => {
 				// Turn limit reached - ask user whether to continue
@@ -675,6 +696,8 @@ class AgenticStore {
 	 */
 	private async executeTool(params: {
 		callbacks: AgenticFlowCallbacks;
+		checkpoint: (id: string) => Promise<void>;
+		run?: ZeroRun;
 		context: ToolContext;
 		conversationId: string;
 		effectiveModel: string;
@@ -709,22 +732,26 @@ class AgenticStore {
 		this.updateSession(conversationId, { executingToolCallId: toolCall.id });
 
 		try {
-			execution =
-				permission === ToolPermissionDecision.DENY
-					? { content: 'Tool execution was denied by the user.', isError: true }
-					: await this.dispatchTool({
-							callbacks,
-							context,
-							conversationId,
-							effectiveModel,
-							entry,
-							toolCall
-						});
+			if (permission === ToolPermissionDecision.DENY) {
+				execution = { content: 'Tool execution was denied by the user.', isError: true };
+			} else {
+				if (params.run) await params.checkpoint(toolCall.id);
+				throwIfAborted(context.signal);
+				execution = await this.dispatchTool({
+					callbacks,
+					context,
+					conversationId,
+					effectiveModel,
+					entry,
+					toolCall
+				});
+				if (execution.isError) params.run?.failed(toolCall);
+			}
 		} catch (error) {
-			if (isAbortError(error)) throw error;
+			if (context.signal?.aborted || (!params.run && isAbortError(error))) throw error;
 
 			execution = {
-				content: `Error: ${error instanceof Error ? error.message : String(error)}`,
+				content: `Error: ${params.run ? UNKNOWN_OUTCOME + ' ' : ''}${error instanceof Error ? error.message : String(error)}`,
 				isError: true
 			};
 		} finally {

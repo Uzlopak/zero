@@ -375,6 +375,7 @@ export interface ApiChatCompletionToolCall extends ApiChatCompletionToolCallDelt
 }
 
 export interface ApiChatCompletionStreamChunk {
+	error?: { message?: string };
 	id?: string;
 	object?: string;
 	model?: string;

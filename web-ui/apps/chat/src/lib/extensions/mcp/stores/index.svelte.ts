@@ -436,18 +436,39 @@ class MCPStore implements McpHealthHost {
 
 		if (!connection) throw new Error(`Server "${serverName}" is not connected`);
 
+		const config = this.serverConfigs.get(serverName);
+		const definition = connection.tools.find((tool) => tool.name === toolName);
 		try {
 			return await MCPService.callTool(connection, { arguments: args, name: toolName }, signal);
 		} catch (error) {
 			if (MCPService.isSessionExpiredError(error, connection)) {
+				signal?.throwIfAborted();
+				if (
+					config !== this.serverConfigs.get(serverName) ||
+					connection !== this.connections.get(serverName)
+				)
+					throw error;
 				await this.reconnectServer(serverName);
 
 				const newConnection = this.connections.get(serverName);
 
-				if (!newConnection) {
-					throw new Error(`Failed to reconnect to "${serverName}"`, { cause: error });
+				// A fresh session may have a different tool set, or the user may
+				// have withdrawn access while the replacement was connecting.
+				const current = newConnection?.tools.find((tool) => tool.name === toolName);
+				if (
+					!newConnection ||
+					!current ||
+					config !== this.serverConfigs.get(serverName) ||
+					JSON.stringify(current) !== JSON.stringify(definition) ||
+					(serverId &&
+						(!this.isFeatureEnabled ||
+							!this.getServerById(serverId)?.enabled ||
+							this.getServerById(serverId)?.url !== config?.url))
+				) {
+					throw new Error(`Cannot safely retry "${toolName}" after reconnecting`, { cause: error });
 				}
 
+				signal?.throwIfAborted();
 				return MCPService.callTool(newConnection, { arguments: args, name: toolName }, signal);
 			}
 
@@ -1444,6 +1465,10 @@ class MCPStore implements McpHealthHost {
 
 		const connection = await this.connectServer(serverName, serverConfig);
 
+		if (this.serverConfigs.get(serverName) !== serverConfig || this.connections.has(serverName)) {
+			await MCPService.disconnect(connection).catch(console.warn);
+			throw new Error(`MCP connection changed while reconnecting to "${serverName}"`);
+		}
 		this.connections.set(serverName, connection);
 		this.indexServerTools(serverName, connection.tools);
 

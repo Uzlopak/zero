@@ -675,6 +675,9 @@ export class ChatService {
 
 							try {
 								const parsed: ApiChatCompletionStreamChunk = JSON.parse(data);
+								if (ZERO_UI && parsed.error) {
+									throw new Error(parsed.error.message || 'Zero could not finish the reply.');
+								}
 								const choice = parsed.choices?.[0];
 
 								if (choice?.finish_reason) finishReason = choice.finish_reason;
@@ -729,6 +732,7 @@ export class ChatService {
 
 								processToolCallDelta(toolCalls);
 							} catch (e) {
+								if (ZERO_UI) throw e;
 								console.error('Error parsing JSON chunk:', e);
 							}
 						}
@@ -837,6 +841,17 @@ export class ChatService {
 
 			if (abortSignal?.aborted) return;
 
+			// A parseable delta alone is not authorization to offer a tool. Zero
+			// can reject the reply later in the stream, even after a complete call.
+			if (
+				ZERO_UI &&
+				(!streamFinished ||
+					(aggregatedToolCalls.length > 0 &&
+						finishReason !== 'tool_calls' &&
+						finishReason !== 'length'))
+			) {
+				throw new Error('The stream ended before Zero confirmed the reply.');
+			}
 			if (streamFinished) {
 				finalizeOpenToolCallBatch();
 
@@ -1420,7 +1435,7 @@ export class ChatService {
 				);
 			}
 		} catch (error) {
-			if (isAbortError(error)) {
+			if (isAbortError(error) && (!ZERO_UI || signal?.aborted)) {
 				console.log('Chat completion request was aborted');
 
 				return;
@@ -1429,7 +1444,9 @@ export class ChatService {
 			let userFriendlyError: Error;
 
 			if (error instanceof Error) {
-				if (error.name === 'TypeError' && error.message.includes('fetch')) {
+				if (ZERO_UI && isAbortError(error)) {
+					userFriendlyError = new Error('The stream ended before Zero confirmed the reply.');
+				} else if (error.name === 'TypeError' && error.message.includes('fetch')) {
 					userFriendlyError = new Error(
 						'Unable to connect to server - please check if the server is running'
 					);

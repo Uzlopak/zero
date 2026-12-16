@@ -87,7 +87,10 @@ The test starts the embedded server on loopback port 18551 with draft decoding,
 temperature zero and constrained tools. A local MCP fixture on port 18552
 returns a book ID, then a title. The browser approves each call separately
 and checks the actual arguments, call IDs, tool results and final answer.
-Playwright saves screenshots of both approvals and the reply in its test output.
+A second workflow rejects a retired ID, accepts a replacement and records
+a simulated hold. The test reloads the tab, resumes from the saved receipt
+and checks that the status is correct and exactly one hold was placed.
+Playwright saves screenshots in its test output.
 
 ## Refreshing the pin
 

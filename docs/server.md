@@ -176,6 +176,29 @@ name, the first enabled match in Settings supplies the definition and runs
 the call. To select a different server, disable the first match in **+ → Tools**
 before sending your message.
 
+### Recovering a browser agent run
+
+If a tab closes during a run, reopen the chat and choose **Resume agent**.
+The browser starts a new model turn from the last saved result. Unapproved
+calls are omitted from the request and any new call still needs approval.
+An interrupted answer stays on its original branch. A reply stream that
+ends before Zero confirms a tool call cannot trigger execution.
+
+Before dispatch, chat saves a pending result in IndexedDB. If the browser
+loses the reply, it reports **Tool outcome unknown**. Check the external
+service before asking for a retry. A timeout or disconnect cannot prove
+whether an action took effect. An expired MCP session can be reconnected
+once if the same server and tool are still available.
+
+Within one user request, chat blocks a repeated tool name and equivalent
+JSON arguments. The model gets a chance to use the previous result. A
+second consecutive repeat pauses the run. When a tool explicitly reports
+failure, the model can request one identical retry with fresh approval
+during that run. Resume treats saved results conservatively, including
+failures. Send a new message to request an intentional repeat. These
+checks apply to Zero's browser chat. External clients such as OpenCode
+control their own tool loops.
+
 ## Statistics overview
 
 With the bundled UI enabled, open **Statistics** in the chat sidebar or visit

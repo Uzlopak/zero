@@ -139,6 +139,8 @@ export interface DatabaseMessage {
 	reasoningContent?: string;
 	/** Serialized JSON array of tool calls made by assistant messages */
 	toolCalls?: string;
+	/** Partial answer after a saved tool result. Resume from that result. */
+	agentInterrupted?: boolean;
 	/** Chat completion id streamed by the server, used to target realtime control (e.g. end reasoning) */
 	completionId?: string;
 	/** Tool call ID for tool result messages (role: 'tool') */

@@ -16,6 +16,7 @@ import {
 } from '#lib/enums/index.ts';
 import { ChatService } from '#lib/services/chat.service.ts';
 import { DatabaseService } from '#lib/services/database.service.ts';
+import { resumeAnchor } from '#lib/services/zero-agent.ts';
 import type { ChatProcessingStore } from '#lib/stores/chat/processing.svelte.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { conversationsStore } from '#lib/stores/conversations/index.svelte.ts';
@@ -73,6 +74,13 @@ export interface ChatFlowsHost {
 
 export class ChatMessageFlows {
 	constructor(private host: ChatFlowsHost) {}
+
+	async resumeAgent(): Promise<void> {
+		const active = conversationsStore.activeConversation;
+		if (!active || this.host.isChatLoadingInternal(active.id)) return;
+		const index = resumeAnchor(conversationsStore.activeMessages);
+		if (index >= 0) await this.continueAsNextAgenticTurn(index);
+	}
 
 	async continueAssistantMessage(messageId: string): Promise<void> {
 		const activeConv = conversationsStore.activeConversation;
@@ -705,7 +713,7 @@ export class ChatMessageFlows {
 			const allMessages = await conversationsStore.getConversationMessages(activeConv.id);
 			const anchorMessage = findMessageById(allMessages, anchor.id);
 
-			if (!anchorMessage) {
+			if (!anchorMessage || conversationsStore.activeConversation?.id !== activeConv.id) {
 				this.host.setChatLoading(activeConv.id, false);
 
 				return;
@@ -725,6 +733,10 @@ export class ChatMessageFlows {
 				anchorMessage.id
 			);
 
+			if (conversationsStore.activeConversation?.id !== activeConv.id) {
+				this.host.setChatLoading(activeConv.id, false);
+				return;
+			}
 			await conversationsStore.updateCurrentNode(newAssistantMessage.id);
 			conversationsStore.updateConversationTimestamp();
 			await conversationsStore.refreshActiveMessages();

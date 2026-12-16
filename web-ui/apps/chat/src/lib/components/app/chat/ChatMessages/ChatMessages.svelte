@@ -1,7 +1,9 @@
 <script lang="ts">
 	import LazyChatMessage from './LazyChatMessage.svelte';
 	import { ChatMessageUserPending } from '#lib/components/app/index.ts';
-	import { LANDING_EAGER_ROWS } from '#lib/constants/index.ts';
+	import { LANDING_EAGER_ROWS, ZERO_UI } from '#lib/constants/index.ts';
+	import { BLOCKED_CALL, UNKNOWN_OUTCOME, resumeAnchor } from '#lib/services/zero-agent.ts';
+	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { MessageRole } from '#lib/enums/index.ts';
 	import { agenticStore, chatStore, conversationsStore, settingsStore } from '#lib/stores/index.ts';
 	import type { ChatMessageActions } from '#lib/types/index.ts';
@@ -22,6 +24,13 @@
 	let allConversationMessages = $state<DatabaseMessage[]>([]);
 
 	const currentConfig = settingsStore.config;
+	const checkpoint = $derived.by(() => {
+		const id = conversationsStore.activeConversation?.id;
+		if (!ZERO_UI || !id || chatStore.isChatLoadingInternal(id) || agenticStore.isRunning(id))
+			return;
+		const rows = conversationsStore.activeMessages;
+		return rows[resumeAnchor(rows)];
+	});
 
 	const chatActions: ChatMessageActions = {
 		continueAssistantMessage: async (message: DatabaseMessage) => {
@@ -254,6 +263,25 @@
 				{toolMessages}
 			/>
 		{/each}
+
+		{#if checkpoint}
+			<div
+				class="mx-auto mt-4 flex w-full max-w-3xl flex-wrap items-center gap-3 rounded-lg border bg-card p-3 text-body-sm"
+			>
+				<span class="flex-1">
+					{#if checkpoint.content === UNKNOWN_OUTCOME}
+						Tool outcome unknown. Check the external state before retrying.
+					{:else if checkpoint.content === BLOCKED_CALL}
+						Repeated tool call blocked. The agent paused.
+					{:else if checkpoint.role === MessageRole.TOOL}
+						Agent paused. Resume from saved results.
+					{:else}
+						Agent paused before approval.
+					{/if}
+				</span>
+				<Button onclick={() => chatStore.resumeAgent()} size="sm">Resume agent</Button>
+			</div>
+		{/if}
 
 		{#if conversationsStore.activeConversation && agenticStore.getPendingSteeringMessageContent(conversationsStore.activeConversation!.id)}
 			{@const convId = conversationsStore.activeConversation!.id}
