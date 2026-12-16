@@ -87,9 +87,12 @@ export async function readPublic(
 ): Promise<DocumentBody> {
   const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
   let url = publicUrl(raw);
+  const visited = new Set<string>();
   for (let hop = 0; hop <= 5; hop++) {
     signal.throwIfAborted();
     if (allowed && !allowed(url)) throw new Error('URL outside the requested source scope');
+    if (visited.has(url.href)) throw new Error('Redirect loop detected');
+    visited.add(url.href);
     // Resolve inside the connector. The socket receives only checked IPs, while
     // fetch retains the URL hostname for the Host header and TLS verification.
     const dispatcher = new Agent({

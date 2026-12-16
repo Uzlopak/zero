@@ -113,10 +113,30 @@ test('redirects must also obey the per-call search policy', async (t) => {
   assert.equal(request.mock.callCount(), 1);
 });
 
-test('both the redirect chain and body reads are bounded', async (t) => {
-  const request = t.mock.method(globalThis, 'fetch', async () => Response.redirect('https://8.8.8.8/next'));
+test('five distinct redirects can reach the document but a sixth is rejected', async (t) => {
+  let redirects = 5;
+  const request = t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    const hop = Number(url.searchParams.get('hop'));
+    if (hop === redirects) return new Response('Arrived');
+    return Response.redirect('https://8.8.8.8/?hop=' + (hop + 1));
+  });
+  assert.equal((await readPublic('https://8.8.8.8/', t.signal)).body, 'Arrived');
+  assert.equal(request.mock.callCount(), 6);
+  request.mock.resetCalls();
+  redirects++;
   await assert.rejects(readPublic('https://8.8.8.8/', t.signal), /Redirect limit/);
   assert.equal(request.mock.callCount(), 6);
+});
+
+test('stop a redirect loop before repeating a request, even with a new fragment', async (t) => {
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    seen.push(url.href);
+    const location = url.pathname === '/start' ? '/next' : '/path/../start#again';
+    return new Response(null, { status: 302, headers: { location } });
+  });
+  await assert.rejects(readPublic('https://docs.test/start#top', t.signal), /Redirect loop/);
+  assert.deepEqual(seen, ['https://docs.test/start', 'https://docs.test/next']);
 });
 
 test('HTTP error responses never become article text', async (t) => {
