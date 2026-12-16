@@ -1,4 +1,4 @@
-import { passages, ranked } from './highlights.ts';
+import { evidencePassages, passages, ranked } from './highlights.ts';
 import { reason } from './network.ts';
 import { shareReads, type Page, type Reader } from './pages.ts';
 import { publicationDate, type Options } from './search-options.ts';
@@ -74,8 +74,12 @@ export async function pageContent(
   const parts: string[] = [];
   if (o.enableHighlights) parts.push(passages(page.text, o));
   if (o.enableSummary && summarize) {
-    const summary = await summarize(page, o.summaryQuery?.trim() || o.query, signal);
-    parts.push(truncateMarkdown(summary, 2000, o.showText || !!subpageLimit));
+    const focus = o.summaryQuery?.trim() || o.query;
+    const text = evidencePassages(page.text, [focus], 12000);
+    if (text && text !== '…') {
+      const summary = await summarize({ ...page, text }, focus, signal);
+      parts.push(truncateMarkdown(summary, 2000, o.showText || !!subpageLimit));
+    }
   }
   if (o.showText) parts.push(truncateMarkdown(page.text, o.textMaxCharacters, !!subpageLimit));
   if (subpageLimit) {

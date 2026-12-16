@@ -86,8 +86,7 @@ function* candidates(text: string, terms: string[], limit: number) {
 
 // Share the term budget across planned searches and the local objective.
 // A lengthy first query should not displace all the later ones.
-function evidenceTerms(o: Options) {
-  const queries = [o.query, ...(o.additionalQueries ?? []), o.highlightsQuery ?? ''];
+function evidenceTerms(queries: string[]) {
   const groups = queries.map((query) => query.toLowerCase().split(/\s+/, 20));
   const terms = new Set<string>();
   for (let i = 0; i < 20; i++) {
@@ -99,15 +98,30 @@ function evidenceTerms(o: Options) {
   return [...terms];
 }
 
+export function evidencePassages(text: string, queries: string[], limit: number, count = 30) {
+  if (!exceedsCharacters(text, limit)) return text;
+  // A word in the path of a clipped link is not evidence for a claim.
+  if (/^\s*<?(?:https?:\/\/|www\.)\S+\s*$/i.test(text)) return '';
+  const terms = evidenceTerms(queries);
+  const selected = ranked(candidates(text, terms, limit), terms, count);
+  // With no matching passage, preserve the original context and formatting.
+  const best = selected[0]?.toLowerCase();
+  if (!best || !terms.some((term) => best.includes(term))) return truncateMarkdown(text, limit, true);
+  return joinPassages(selected, terms, limit);
+}
+
 export function passages(text: string, o: Options) {
   const limit = o.highlightsMaxCharacters;
+  const count = o.highlightsNumSentences ?? 5;
   if (o.research) {
-    if (!exceedsCharacters(text, limit)) return text;
-    // A word in the path of a clipped link is not evidence for a claim.
-    if (/^\s*<?(?:https?:\/\/|www\.)\S+\s*$/i.test(text)) return '';
+    const queries = [o.query, ...(o.additionalQueries ?? []), o.highlightsQuery ?? ''];
+    return evidencePassages(text, queries, limit, count);
   }
-  const terms = o.research ? evidenceTerms(o) : (o.highlightsQuery?.trim() || o.query).split(/\s+/, 20);
-  const selected = ranked(candidates(text, terms, limit), terms, o.highlightsNumSentences ?? 5);
+  const terms = (o.highlightsQuery?.trim() || o.query).split(/\s+/, 20);
+  return joinPassages(ranked(candidates(text, terms, limit), terms, count), terms, limit);
+}
+
+function joinPassages(selected: string[], terms: string[], limit: number) {
   let joined = '';
   let previousCode = false;
   for (const passage of selected) {

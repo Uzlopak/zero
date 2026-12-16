@@ -54,6 +54,7 @@ for (const mode of ['http', 'stdio'])
     let searchClosed = false;
     let modelCalls = 0;
     let modelFailure = 0;
+    let summaryInput: { focus: string; text: string } | undefined;
     let planningGate: Promise<void> | undefined;
     let answer = 'A fact [1]';
     const backend = createServer(async (req, res) => {
@@ -68,6 +69,10 @@ for (const mode of ['http', 'stdio'])
       if (url.pathname === '/search') {
         queries.push(url);
         const query = url.searchParams.get('q');
+        if (query === 'long guide') {
+          res.end(JSON.stringify({ results: [{ url: 'https://docs.test/long' }] }));
+          return;
+        }
         if (query === 'limited') {
           res.writeHead(429, { 'retry-after': '5' }).end('private response body');
           return;
@@ -110,6 +115,8 @@ for (const mode of ['http', 'stdio'])
           return;
         }
         const request = JSON.parse(body);
+        if (request.messages[0].content.includes('Summarize the page'))
+          summaryInput = JSON.parse(request.messages[1].content);
         if (planningGate) await planningGate;
         const content = request.messages[0].content.includes('queries')
           ? { queries: ['further reading'] }
@@ -271,6 +278,14 @@ for (const mode of ['http', 'stdio'])
       await call('web_search_advanced', { query: 'Node', enableSummary: true, numResults: 1 }),
       /A fact/
     );
+    await call('web_search_advanced', {
+      query: 'long guide',
+      enableSummary: true,
+      summaryQuery: 'orbital period'
+    });
+    assert.equal(summaryInput?.focus, 'orbital period');
+    assert(summaryInput.text.includes('42 days'), 'model missed late summary evidence');
+    assert([...summaryInput.text].length <= 12000);
     assert.match(await call('linkedin_search', { query: 'Name' }), /linkedin.com/);
     assert.match(await call('company_research', { companyName: 'Acme' }), /Reference/);
     assert.match(await call('people_search', { query: 'Name' }), /Profile/);

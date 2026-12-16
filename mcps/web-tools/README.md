@@ -156,7 +156,10 @@ five additional queries and 30 total page reads including same-origin subpages.
   query succeeds with matches.
 - Highlights rank sentences across the page. A fenced code example counts as one
   passage. If the example exceeds the highlight budget, the reader selects its
-  best matching line and keeps the code fence. Summaries require the model. Page reads
+  best matching line and keeps the code fence. Summaries require the model.
+  Pages up to 12,000 characters are summarized intact. On longer pages the
+  server selects passages matching `summaryQuery` or the original query
+  within the same character limit. Page reads
   are always fresh. Crawl-date filters and `highlightsPerUrl` return errors.
   Use `highlightsMaxCharacters` for the passage budget.
 

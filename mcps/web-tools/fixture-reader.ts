@@ -12,7 +12,10 @@ export function fixtureReader(base: string): Reader {
     return {
       url,
       title: 'Page',
-      text: 'Material about the runtime. Useful evidence.',
+      text:
+        url === 'https://docs.test/long'
+          ? 'Contents. '.repeat(1300) + 'The orbital period is 42 days.'
+          : 'Material about the runtime. Useful evidence.',
       links: ['https://docs.test/other', 'https://docs.test/target']
     };
   };
