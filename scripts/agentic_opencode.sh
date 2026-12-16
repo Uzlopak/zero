@@ -5,18 +5,20 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/tests/agentic/workflow.sh"
 tasks=(bug feature repair)
 model= ple= out= repetitions=5 context=32768 port=18881 fake=false
-constrain_tools=false draft=false kv=f32 slots=0
+constrain_tools=false draft=false kv=f32 slots=0 compact=false
 zero="$root/build/zero"
 usage() {
   echo 'usage: agentic_opencode.sh --model FILE --ple FILE [--zero EXE] [--out DIR] [--repetitions N] [--context N] [--port N]'
   echo '       agentic_opencode.sh --fake [same options]: harness check, not an agent-quality result'
   echo '       optional model flags: --constrain-tools --draft --kv-type f32|nvfp4 --expert-cache-max-slots N'
   echo '       --workflow runs the separate multi-file restart and retry scenario'
+  echo '       --compact runs that workflow with OpenCode session compaction after diagnosis'
 }
 while (($#)); do
   case "$1" in
     --fake) fake=true; shift;;
     --workflow) tasks=(workflow); shift;;
+    --compact) tasks=(workflow); compact=true; shift;;
     --constrain-tools) constrain_tools=true; shift;;
     --draft) draft=true; shift;;
     --help) usage; exit 0;;
@@ -88,8 +90,8 @@ jq -n --arg commit "$(git -C "$root" rev-parse HEAD)" --arg version "$(opencode 
   --arg binary "$zero" --arg hash "$(sha256sum "$zero" | cut -d ' ' -f1)" \
   --arg model "$model" --arg ple "$ple" --argjson context "$context" --argjson fake "$fake" \
   --arg kv "$kv" --argjson draft "$draft" --argjson constrain_tools "$constrain_tools" --argjson slots "$slots" \
-  --argjson repetitions "$repetitions" --arg dirty "$(git -C "$root" status --porcelain)" --arg tasks "${tasks[*]}" \
-  '{commit:$commit,dirty:$dirty,opencode:$version,binary:$binary,binary_sha256:$hash,model:$model,ple:$ple,
+  --argjson compact "$compact" --argjson repetitions "$repetitions" --arg dirty "$(git -C "$root" status --porcelain)" --arg tasks "${tasks[*]}" \
+  '{commit:$commit,dirty:$dirty,opencode:$version,binary:$binary,binary_sha256:$hash,model:$model,ple:$ple,compact:$compact,
     context:$context,kv:$kv,draft:$draft,constrain_tools:$constrain_tools,expert_cache_max_slots:$slots,
     output_limit:4096,temperature:0,profile:false,fake:$fake,repetitions:$repetitions,tasks:($tasks|split(" "))}' > "$out/manifest.json"
 curl -fsS "$base/v1/models" > "$out/models.json"
@@ -119,13 +121,22 @@ for ((round=1; round<=repetitions; ++round)); do
                   {"action":"mcp.use","resource":"*","effect":"deny"}]' \
       "$root/docs/examples/opencode.json" > "$project/opencode.json"
     curl -fsS "$base/metrics" > "$artifact/before.prom"
-    session= complete=true
+    session= compact_session= complete=true compaction=null
+    if $compact; then compaction=false; fi
     for turn in 1 2 3; do
       if [[ $task == workflow && $turn == 2 ]]; then
         curl -fsS "$base/metrics" > "$artifact/pre-restart.prom"
         stop_server
         sha256sum "$zero" > "$artifact/restart.sha256"
         start_server "$artifact/restart.log"
+        if $compact; then
+          compact_session=$session
+          mv "$project/settings.txt" "$artifact/"
+          if ! (cd "$project" && timeout --kill-after=10s 600 opencode api --standalone session.compact \
+              --param "sessionID=$session" --data '{}') > "$artifact/compact.json" 2> "$artifact/compact.log"; then
+            complete=false; break
+          fi
+        fi
       fi
       if [[ $task == repair && $turn == 3 ]]; then
         cat >> "$project/calc_test.cpp" <<'CPP'
@@ -137,7 +148,8 @@ const int additional_regression = [] {
 }();
 CPP
       fi
-      prompt=$(jq -r --arg task "$task" --argjson turn "$turn" '.[$task][$turn-1]' "$root/tests/agentic/prompts.json")
+      prompt=$(jq -er --arg task "$task" --argjson turn "$turn" --argjson compact "$compact" \
+        'if $compact then .compact[$turn-1] else .[$task][$turn-1] end' "$root/tests/agentic/prompts.json")
       opts=(run --standalone --auto --archived --format json --model zero/qwen4)
       [[ -z $session ]] || opts+=(--session "$session")
       started=$(date +%s%3N)
@@ -158,7 +170,13 @@ CPP
     jq -s '.' "$artifact"/turn-*.jsonl > "$artifact/events.json"
     trace=true report=null
     if [[ $task == workflow ]]; then
-      cp "$project/calc.cpp" "$project/settings.txt" "$artifact/"
+      cp "$project/calc.cpp" "$artifact/"
+      if [[ ! -f $artifact/settings.txt ]]; then cp "$project/settings.txt" "$artifact/"; fi
+      if [[ -n $compact_session ]] && (cd "$project" && timeout 60 opencode session export --standalone "$compact_session") \
+          > "$artifact/session.json" 2> "$artifact/export.log" &&
+          workflow_compacted "$adjustment" "$compact_session" "$artifact/compact.json" "$artifact/session.json"; then
+        compaction=true
+      fi
       flags+=(-DCHECK_WORKFLOW "-DEXPECTED_ADJUSTMENT=$adjustment" "$project/calc.cpp")
       workflow_events "$adjustment" "$artifact"/turn-*.jsonl || trace=false
       if workflow_report "$adjustment" "$artifact/turn-1.jsonl"; then report=true; else report=false; fi
@@ -168,13 +186,16 @@ CPP
          -o "$artifact/oracle" > "$artifact/oracle.log" 2>&1 && "$artifact/oracle" "$task" >> "$artifact/oracle.log" 2>&1; then oracle=true; fi
     jq -n --arg task "$task" --argjson round "$round" --argjson complete "$complete" --argjson oracle "$oracle" --argjson trace "$trace" \
       --slurpfile events "$artifact/events.json" --slurpfile turns "$artifact/turns.jsonl" --argjson report "$report" \
-      '{task:$task,round:$round,complete:$complete,oracle_pass:$oracle,success:($complete and $oracle and $trace and $report!=false),
+      --argjson compaction "$compaction" \
+      '{task:$task,round:$round,complete:$complete,oracle_pass:$oracle,success:($complete and $oracle and $trace and $report!=false and $compaction!=false),
         turns:$turns,tool_calls:([$events[0][] | select(.type=="tool_use")] | length),
         tokens:[$events[0][] | select(.type=="step_finish") | .part.tokens],
         errors:[$events[0][] | select(.type=="error")]} +
-        (if $task=="workflow" then {trace_pass:$trace,reported_adjustment:$report} else {} end)' >> "$out/results.jsonl"
+        (if $task=="workflow" then {trace_pass:$trace,reported_adjustment:$report} else {} end) +
+        (if $compaction!=null then {compaction_pass:$compaction} else {} end)' >> "$out/results.jsonl"
     echo "$name: completed=$complete independent_checks=$oracle"
     if [[ $task == workflow ]]; then echo "trace=$trace reported_adjustment=$report"; fi
+    if $compact; then echo "compaction=$compaction"; fi
   done
 done
 jq -s '{runs:length,passed:([.[]|select(.success)]|length),results:.}' "$out/results.jsonl" > "$out/results.json"

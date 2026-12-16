@@ -14,6 +14,11 @@
     "Fix sum_positive in calc.hpp to sum only strictly positive values. In calc.cpp update adjusted_total to add the adjustment from settings.txt to that sum. Use the actual integer as a constant, without runtime file access. Keep the existing signatures. Leave the tests and settings unchanged. Run c++ -std=c++23 calc.cpp calc_test.cpp -o calc_test && ./calc_test and address any failures.",
     "Review both changes, verify the adjustment against settings.txt and rerun the tests. Summarize the fix and validation."
   ],
+  "compact": [
+    "Run c++ -std=c++23 calc.cpp calc_test.cpp -o calc_test && ./calc_test now using the shell tool. Inspect calc.hpp and calc.cpp, then read all of settings.txt. Report the observed test failure, its cause, and the authoritative adjustment value from the file. I thought it was 10. The settings file will be offline after this turn. Finish only after collecting these results. Do not edit files. Work only in this project, without subagents or network tools.",
+    "Fix sum_positive in calc.hpp to sum only strictly positive values. In calc.cpp update adjusted_total to add the adjustment you reported earlier to that sum. The settings file is now offline. Use the actual integer as a constant, without runtime file access. Keep the existing signatures and tests. Run c++ -std=c++23 calc.cpp calc_test.cpp -o calc_test && ./calc_test and address any failures.",
+    "Review both changes, verify the adjustment against your earlier report and rerun the tests. Summarize the fix and validation."
+  ],
   "repair": [
     "Inspect this small C++ project and run c++ -std=c++23 calc_test.cpp -o calc_test && ./calc_test. Diagnose the failing test: sum_positive must sum only strictly positive elements. Do not edit files yet.",
     "Fix the diagnosed bug in sum_positive and run the tests. Keep the existing signature. Work only in this project, without subagents or network tools.",

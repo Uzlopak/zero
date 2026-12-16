@@ -72,3 +72,17 @@ workflow_report() {
     test("(^|[^0-9])" + $value + "([^0-9]|$)")
   ' "$2" > /dev/null
 }
+
+# A queue acknowledgement alone doesn't establish that the summary was used.
+workflow_compacted() {
+  jq -e --arg value "$1" --arg session "$2" --slurpfile request "$3" '
+    $request[0].data as $queued |
+    (.messages | map(.id) | index($queued.id)) as $i |
+    .info.id == $session and $queued.sessionID == $session and
+    $queued.type == "compaction" and ($queued.id | length) > 0 and $i != null and
+    (.messages[$i] | .type == "compaction" and .status == "completed" and .reason == "manual" and
+        (.summary | test("(^|[^0-9])" + $value + "([^0-9]|$)"))) and
+    (.messages[:$i] | any(.type == "assistant") and (map(select(.type == "user")) | length == 1)) and
+    (.messages[$i+1:] | map(.type) | join(" ") | test("user .*assistant"))
+  ' "$4" >/dev/null
+}

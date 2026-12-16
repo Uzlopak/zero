@@ -72,9 +72,26 @@ for text in ':' 'The default is 10.' 'The adjustment is 370.'; do
 done
 workflow_finished "$work/retry.jsonl"
 for filter in '.[0].part.state.output="sum_positive failed\nexit code: 1"' '.[0].part.state.output="exit: 1"' \
-              '.[0:2]' '.[-1].part.reason="length"' '.[-2].part.text=":"' '.[-2].part.text=""' \
+              '.[0:2]' '.[-2:]' '.[-1].part.reason="length"' '.[-2].part.text=":"' '.[-2].part.text=""' \
               '.[0].part.state.metadata.metadata.exit=1' '.[0].part.state.input.command="ls"'; do
   jq -sc "$filter | .[]" "$work/retry.jsonl" > "$work/unfinished.jsonl"
   if workflow_finished "$work/unfinished.jsonl"; then echo "accepted an incomplete turn: $filter" >&2; exit 1; fi
 done
 echo 'workflow fixture checks passed'
+
+echo '{"data":{"sessionID":"s","id":"c","type":"compaction"}}' > "$work/queued.json"
+cat > "$work/export.json" <<'JSON'
+{"info":{"id":"s"},"messages":[{"type":"user"},{"type":"assistant"},
+ {"type":"compaction","id":"c","status":"completed","reason":"manual","summary":"Use adjustment=37."},
+ {"type":"user"},{"type":"assistant"}]}
+JSON
+workflow_compacted 37 s "$work/queued.json" "$work/export.json"
+for filter in '.info.id="other"' '.messages[2].id="other"' '.messages[2].status="failed"' \
+              '.messages[2].summary="adjustment=370"' '.messages[2].reason="auto"' '.messages |= reverse' \
+              '.messages |= .[:3]' '.messages |= . + [.[2]] | .messages[2].id="other"'; do
+  jq "$filter" "$work/export.json" > "$work/bad.json"
+  if workflow_compacted 37 s "$work/queued.json" "$work/bad.json"; then
+    echo "accepted invalid compaction: $filter" >&2; exit 1
+  fi
+done
+echo 'compaction fixture checks passed'

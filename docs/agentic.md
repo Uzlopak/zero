@@ -117,6 +117,34 @@ The example uses [disk-backed experts](expert-streaming.md). Omit
 `--expert-cache-max-slots 80` to keep all experts resident. Add
 `--constrain-tools` to test the single-call JSON protocol separately.
 
+### Resume after context compaction
+
+Replace `--workflow` with `--compact` and choose a fresh output directory to
+exercise OpenCode's manual compaction. After diagnosis the harness restarts
+Zero, moves the settings file out of the project and queues `session.compact`.
+The next two prompts ask for the repair and review without repeating the
+adjustment. The same test and code checks apply.
+
+`compaction_pass` requires a completed manual summary containing the adjustment
+between diagnosis and repair. The check matches the queued request in
+`compact.json` against the session ID and message ID in `session.json`. The
+export includes the conversation and tool output. This scenario deliberately
+triggers compaction independently of OpenCode's automatic threshold.
+The device-free server tests separately fill the context, check that overflow
+fails before streaming, then retry with a summary and a retained call/result pair.
+
+On 2026-12-16, one native Qwen4 run with the 32768-token configuration above
+passed all three turns and independent checks with 14 distinct tool-call IDs.
+OpenCode summarized 14316 input tokens in 486 output tokens. In a separate
+run with `--constrain-tools`, the summary retained the correct adjustment
+but the model claimed a repair and passing tests without issuing any tool
+calls after compaction. Both the trace and code checks rejected that run.
+Local results are in `build/agentic/compact-native/` and
+`build/agentic/compact-verified/` respectively. These individual runs do
+not establish a success rate.
+
+### Restart and retry results without explicit compaction
+
 On 2026-12-16, one native run with Qwen4-35B-A3B UD-IQ4_XS, Q8_0 engram and
 OpenCode 2.4.3 passed all three turns with 12 distinct call IDs. The model
 reported the correct adjustment, edited both files and reran the tests. In a
