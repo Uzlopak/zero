@@ -5,12 +5,16 @@ import type { Source, Summarize } from './search.ts';
 import { truncate } from './text.ts';
 
 function passages(text: string, o: Options) {
-  const terms = (o.highlightsQuery || o.query).toLowerCase().split(/\s+/).slice(0, 20);
-  const score = (s: string) => terms.reduce((n, t) => n + Number(s.toLowerCase().includes(t)), 0);
+  const terms = new Set((o.highlightsQuery?.trim() || o.query).toLowerCase().split(/\s+/, 20));
   const selected = text
-    .split(/(?<=[.!?])\s+|\n+/)
-    .slice(0, 1500)
-    .map((s) => ({ s, rank: score(s) }))
+    .split(/(?<=[.!?])\s+|\n+/, 1500)
+    .filter((s) => s.trim())
+    .map((s) => {
+      const lower = s.toLowerCase();
+      let rank = 0;
+      for (const term of terms) if (lower.includes(term)) rank++;
+      return { s, rank };
+    })
     .sort((a, b) => b.rank - a.rank)
     .slice(0, o.highlightsNumSentences ?? 5)
     .map((x) => x.s)
@@ -73,7 +77,8 @@ export async function pageContent(
 ) {
   const parts: string[] = [];
   if (o.enableHighlights) parts.push(passages(page.text, o));
-  if (o.enableSummary && summarize) parts.push(await summarize(page, o.summaryQuery || o.query, signal));
+  if (o.enableSummary && summarize)
+    parts.push(await summarize(page, o.summaryQuery?.trim() || o.query, signal));
   if (o.showText) parts.push(truncate(page.text, o.textMaxCharacters));
   if (subpageLimit) {
     const score = (s: string) =>

@@ -181,3 +181,56 @@ test('context limits never create a truncated search result URL', async (t) => {
     /contextMaxCharacters/
   );
 });
+
+test('blank focus strings use the search query for highlights and summaries', async (t) => {
+  provider(t);
+  const search = new Search(
+    'https://search.test',
+    async (url) => ({ url, title: 'Guide', text: 'Intro. Node releases.', links: [] }),
+    async (_, focus) => 'Summary for ' + focus
+  );
+  const [source] = await search.find(
+    tool,
+    {
+      query: 'Node',
+      enableHighlights: true,
+      highlightsQuery: '  ',
+      highlightsNumSentences: 1,
+      enableSummary: true,
+      summaryQuery: '\n '
+    },
+    t.signal
+  );
+  assert.equal(source.text, 'Node releases.\nSummary for Node');
+});
+
+test('passage ranking skips blank lines and counts each focus term once', async (t) => {
+  provider(t);
+  const search = new Search('https://search.test', async (url) => ({
+    url,
+    title: 'Guide',
+    text: '\nAlpha. Beta Gamma.',
+    links: []
+  }));
+  const [source] = await search.find(
+    tool,
+    {
+      query: 'Guide',
+      enableHighlights: true,
+      highlightsQuery: 'alpha ALPHA Alpha beta gamma',
+      highlightsNumSentences: 1
+    },
+    t.signal
+  );
+  assert.equal(source.text, 'Beta Gamma.');
+  const [fallback] = await search.find(
+    tool,
+    {
+      query: 'Guide',
+      enableHighlights: true,
+      highlightsNumSentences: 1
+    },
+    t.signal
+  );
+  assert.equal(fallback.text, 'Alpha.');
+});
