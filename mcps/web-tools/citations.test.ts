@@ -138,3 +138,20 @@ test('visible citation digits cannot be joined across separate blocks or ignored
     assert.throws(() => grounding(text, [1], sources), /Missing citation/, text);
   }
 });
+
+test('the first line of an indented code example stays code during report validation', async (t) => {
+  let text = '';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      choices: [{ message: { content: JSON.stringify({ text, sourceIds: [1] }) } }]
+    })
+  );
+  const report = () => synthesize(model, sources, {}, undefined, t.signal);
+  for (const indent of ['    ', '\t', '\r\n    ']) {
+    text = indent + 'data[1]';
+    await assert.rejects(report(), /Missing citation/);
+    text = indent + 'data[99]\n\nActual claim [1].';
+    assert.equal((await report()).text, text);
+  }
+  for (text of ['   ', 'x'.repeat(50000) + '[1]']) await assert.rejects(report(), /report must/);
+});

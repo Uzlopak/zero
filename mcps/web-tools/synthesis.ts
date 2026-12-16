@@ -3,7 +3,6 @@ import { Ajv } from '@modelcontextprotocol/server/validators/ajv';
 import { parseModelOutput } from './model-output.ts';
 import { exceedsCharacters } from './text.ts';
 import { backend } from './backend.ts';
-import { phrase } from './search-options.ts';
 import type { Source } from './search.ts';
 import type { Report } from './jobs.ts';
 
@@ -139,7 +138,10 @@ export async function synthesize(
     { ...request, evidence },
     signal
   );
-  const text = phrase(typeof result.text === 'string' ? result.text : '', 'report', 50000);
+  // Leading indentation can make the first line a Markdown code example.
+  const text = result.text;
+  if (typeof text !== 'string' || !text.trim() || exceedsCharacters(text, 50000))
+    throw new Error('report must contain 1 to 50000 characters');
   const references = grounding(text, result.sourceIds, sources);
   if (validate) {
     if (result.structured === undefined || !validate(result.structured))
