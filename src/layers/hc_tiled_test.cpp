@@ -4,6 +4,7 @@
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
 
+#include <array>
 #include <bit>
 
 using namespace zero;
@@ -18,6 +19,8 @@ int main(int argc,char** argv) {
   };
   const auto norm=load("hc_norm_f16"),tiled_norm=load("hc_norm_f16_tile32");
   const auto dense=load("dense_q8_f16"),tiled_dense=load("dense_q8_f16_tile32");
+  test_require(tiled_dense.kernel.info().subgroup_size==8 && tiled_dense.kernel.info().registers==256 &&
+      tiled_dense.kernel.info().local_bytes==24576,"HC down needs SIMD8, 256 GRFs and 24 KiB for the partial sums");
   const auto combine=load("hc_combine_norm"),tiled_combine=load("hc_combine_norm_tile32");
   constexpr uint32_t capacity=136,width=2048,streams=4,wide=width*streams,n=260,rank=256;
   constexpr uint32_t sentinel=0x7fc0cd00u;
@@ -44,7 +47,7 @@ int main(int argc,char** argv) {
   const auto weights=upload(packed.payload),scales=upload(packed.scales);
   const auto u=[](uint32_t value){ return ZeArg::u32(value); };
   const auto f=[](float value){ return ZeArg::f32(value); };
-  for (const uint32_t m:{1u,8u,13u,16u,24u,128u}) {
+  for (const uint32_t m:{1u,7u,8u,9u,13u,15u,16u,17u,23u,24u,25u,31u,32u,33u,127u,128u,129u}) {
     auto old_residual=upload(residual_values),new_residual=upload(residual_values);
     auto old_words=filled(size_t(capacity)*wide/2),new_words=filled(size_t(capacity)*wide/2);
     auto old_errors=filled(size_t(capacity)*wide/2),new_errors=filled(size_t(capacity)*wide/2);
@@ -69,7 +72,8 @@ int main(int argc,char** argv) {
       test_ok(first.add("norm",tiled?tiled_norm.kernel:norm.kernel,{m*streams,1,1},{128,1,1},
           {tiled?new_residual:old_residual,weight,tiled?new_words:old_words,tiled?new_errors:old_errors,
            tiled?new_norms:old_norms,u(width),f(1e-6f),u(streams),u(2)}));
-      test_ok(first.add("down",tiled?tiled_dense.kernel:dense.kernel,{(n+15)/16,(m+7)/8,1},{64,1,1},
+      const auto grid=tiled ? std::array{(n+23)/24,(m+31)/32,1u} : std::array{(n+15)/16,(m+7)/8,1u};
+      test_ok(first.add("down",tiled?tiled_dense.kernel:dense.kernel,grid,{64,1,1},
           {tiled?new_words:old_words,tiled?new_errors:old_errors,weights,scales,tiled?new_low:old_low,
            u(m),u(wide),u(n),u(rank),f(1.f/streams)}));
     }

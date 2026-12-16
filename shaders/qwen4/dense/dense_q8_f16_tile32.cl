@@ -1,4 +1,6 @@
 // ze-options:
+// The native SIMD8 version uses a 32-token by 24-row grid. This OpenCL
+// baseline keeps the original eight-token by 16-row grid and arithmetic.
 // Stateful addressing: words, low, q8, scales and y are each under 4 GB (prefill.cpp checks the activations).
 // A batch's Q8_0 projection on the matrix engine, each activation split into an FP16 value (words) and
 // its FP16 rounding error (low), both multiplied by the same weights: close to FP32, and the int8

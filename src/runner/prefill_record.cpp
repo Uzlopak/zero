@@ -86,7 +86,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
       ZERO_CHECK(add("hc_norm_f16_tile32",{streams*m,1,1},128,{buffer("residual"),*norm,buffer("wide16"),buffer("wide16lo"),
           buffer("norms"),u(hidden),f(c_.epsilon),u(streams),u(2)}));
     // Its store scales by 1/streams and puts the first `rank` rows through SiLU, as hc_down_q8 does for one token.
-    ZERO_CHECK(add("dense_q8_f16_tile32",{(lows+15)/16,(m+7)/8,1},64,
+    ZERO_CHECK(add("dense_q8_f16_tile32",{(lows+23)/24,(m+31)/32,1},64,
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
          f(1.f/float(streams))}));
     // The register mixer owns all four streams per lane. The eight-token SLM
