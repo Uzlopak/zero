@@ -28,6 +28,18 @@ using namespace zero;
       ZERO_ASSIGN(draft,gpu->draft_logits()); keep(draft);
       ZERO_CHECK(gpu->forward(uint32_t(next)));
     }
+    // Exercise cache maintenance without a draft head, then verify the next draft after
+    // speculative acceptance has replaced any chained rows with trunk-derived keys.
+    if(count==33) {
+      ZERO_ASSIGN(pending,gpu->selected());
+      ZERO_CHECK(gpu->forward(uint32_t(pending)));
+      ZERO_ASSIGN(first,gpu->selected());
+      ZERO_ASSIGN(known,gpu->speculate(uint32_t(first)));
+      bits.insert(bits.end(),known.begin(),known.end());
+      ZERO_CHECK(gpu->draft(known.back()));
+      ZERO_ASSIGN(after,gpu->draft_logits()); keep(after);
+      ZERO_CHECK(gpu->forward(known.back()));
+    }
     // A follow-up prompt after generated tokens exercises the boundary with an already advanced draft.
     ZERO_CHECK(gpu->prefill(tokens.subspan(count,16)));
     ZERO_ASSIGN(next,gpu->selected());

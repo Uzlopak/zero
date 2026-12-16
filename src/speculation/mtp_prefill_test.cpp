@@ -33,13 +33,14 @@ int main(int argc, char** argv) {
   for(uint32_t tile:{8u,16u}) {
   ids.clear();steps.clear();counts.clear();
   auto graph=test_value(Qwen4ZeMtpPrefill::create(*context,source,width,row,capacity,record,0,0,tile));
-  test_require(counts==(tile==8?std::vector<uint32_t>{8,8,8,6}:std::vector<uint32_t>{16,14}),
-      "full and partial tiles");
+  test_require(counts==(tile==8?std::vector<uint32_t>{8,8,8,7}:std::vector<uint32_t>{16,15}),
+      "every pair through the final ID belongs to the cache submission");
   std::vector<uint32_t> tokens(width);
   for(uint32_t t=0;t<width;++t) tokens[t]=t+100;
   test_require(!graph->run(std::span(tokens).first(width-1),0),"fixed chunk width");
   test_require(!graph->run(tokens,capacity-width+1),"position bounds");
   for(const uint32_t start:{0u,3u,capacity-width}) {
+    std::memset(output.mapped(),0,output.size());
     test_ok(graph->run(tokens,start));
     for(size_t group=0;group<ids.size();++group)
       for(uint32_t t=0;t<counts[group];++t) {
@@ -49,6 +50,8 @@ int main(int argc, char** argv) {
         test_require(std::memcmp(output.data<float>()+size_t(start+at)*row,values.data()+at*row,row*4)==0,
             "residual copied to the wrong MTP position");
       }
+    test_require(output.data<float>()[size_t(start+width-1)*row]==0,
+        "the final trunk residual waits for the next input");
   }
   }
   std::cout << "MTP prefill recording tests passed\n";

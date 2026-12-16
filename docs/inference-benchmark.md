@@ -137,13 +137,19 @@ predictions to choose its next input. With `--draft`, MTP caches follow those sa
 inputs. Its prediction head and speculative verifier are not used; the option
 measures prompt preparation and cache maintenance separately from speculation.
 
-MTP prompt preparation records the interior cache updates of each trunk chunk
-into one submission. It reads the chunk's residuals directly, reuses Q5_K weights
-across up to eight tokens, and only computes the keys, values and pooled indexer
-keys that later drafts consume. Every prompt row starts from its own trunk
-residual, so the discarded attention/FFN outputs do not feed a later row. The
-boundary and final full MTP block preserve the scalar end state and checkpoint
-contract. FP32 and NVFP4 use the same path; dot products retain the scalar order.
+MTP cache updates compute keys, values and raw and pooled indexer keys. Each
+update pairs a token with the previous trunk residual. A chunk of N prompt
+tokens supplies N−1 such pairs in one submission, reusing Q5_K weights across
+up to eight tokens. The final trunk residual stays available for checkpoints
+and for the first token of the next chunk.
+
+Single-token forwards, chunk boundaries and accepted speculative drafts use
+the same cache path with one pair. This skips query projections, attention
+and the feed-forward network during cache maintenance. Actual draft predictions
+still run the full block. Only chained predictions reuse its output residual.
+FP32 and NVFP4 retain the scalar dot-product order. Set
+`Qwen4ZeOptions::draft_prefill=false` to run the full block for each update
+as a correctness check.
 
 `Qwen4ZeOptions::draft_prefill_tile=16` selects an experimental exact variant.
 It batches the join and permutes its FP32 operands losslessly for native EH
@@ -153,7 +159,7 @@ about 0.1% higher throughput, close to the observed variation.
 
 Eight-token tiles use a batched join by default, retaining their row-major
 inputs and original Q5_K GEMM.
-It reduces the interior cache dispatches per 1024-token chunk from 2941 to 2047
+It reduces the cache dispatches per 1024-token chunk from 2943 to 2048
 without another activation buffer. Six unprofiled pp8192 samples per variant
 measured only +0.22%, close to the variation. Set
 `Qwen4ZeOptions::draft_prefill_join=false` to select the previous per-token join
@@ -161,7 +167,7 @@ for comparisons.
 
 The opt-in model check compares every trunk and draft logit bit for both
 eight-token joins and sixteen-token tiles against scalar MTP preparation, across chunk boundaries,
-sparse attention and follow-up prompts, with both FP32 and NVFP4 KV:
+sparse attention, speculative decoding and follow-up prompts, with both FP32 and NVFP4 KV.
 
 ```sh
 ./build/qwen4_ze_mtp_prefill_check MODEL.gguf ENGRAM build/ze
