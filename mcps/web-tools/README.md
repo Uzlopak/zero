@@ -97,6 +97,7 @@ output schemas. Older builds that reject the Draft 7 declaration need an update.
 
 `web_fetch` and `crawling` accept 1–10 URLs in order. The default is 3,000
 characters per page, with a maximum of 50,000 per page and 100,000 per batch.
+Text limits count Unicode code points, so an emoji such as 😀 counts as one.
 Each read has a 15-second deadline, five redirects and a 2 MiB limit after
 decompression. Up to three reads run concurrently per batch. Only public HTTP
 and HTTPS destinations on standard ports are allowed. Each new destination
@@ -114,8 +115,12 @@ a result or error per URL. Treat retrieved content as untrusted.
 `instant` modes use snippets only. Each search can request up to 100 matches,
 five additional queries and 30 total page reads including same-origin subpages.
 
-- Domain exclusions win over inclusions. Phrase filters run against extracted
-  text. Publication filters require a valid provider date.
+- Domain exclusions win over inclusions. Phrase filters apply to each page and
+  subpage before truncation. Search tries later results in provider order to
+  replace filtered pages. Failed reads and subpages count toward the same
+  30-read limit. Publication filters require a valid provider date.
+- If a page read fails and a search excerpt is available, the excerpt respects
+  the requested text or highlight limit. A separate notice identifies the fallback.
 - News uses the news category. GitHub, PDF and LinkedIn searches restrict result
   URLs. Company, publication, financial report, personal site and people searches
   add query terms. Only publicly indexed profiles are available.

@@ -11,6 +11,7 @@ import { Jobs } from './jobs.ts';
 import { research } from './research.ts';
 import { complete, type Model, type Json } from './synthesis.ts';
 import { reason } from './network.ts';
+import { truncate } from './text.ts';
 
 const description = {
   web_search: 'Search the public web for up to 10 sources by default. Returns links and excerpts.',
@@ -84,11 +85,11 @@ export function registry(
           const answer = await complete(
             model,
             'Summarize the page in JSON as {"text":"summary"}.',
-            { focus, text: page.text.slice(0, 12000) },
+            { focus, text: truncate(page.text, 12000) },
             signal
           );
           if (typeof answer.text !== 'string' || !answer.text.trim()) throw new Error('Invalid summary');
-          return answer.text.slice(0, 2000);
+          return truncate(answer.text, 2000);
         }
       : undefined
   );

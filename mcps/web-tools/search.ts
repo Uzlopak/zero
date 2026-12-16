@@ -1,8 +1,16 @@
 import { backend, mapLimit, publicUrl, reason } from './network.ts';
 import { singleLine, type Page, type Reader } from './pages.ts';
-import { parseOptions, validDate, type SearchOptions, type Options } from './search-options.ts';
+import { maxPageReads, parseOptions, validDate, type SearchOptions, type Options } from './search-options.ts';
+import { truncate } from './text.ts';
 
-export type Source = { url: string; title: string; published?: string; author?: string; text: string };
+export type Source = {
+  url: string;
+  title: string;
+  published?: string;
+  author?: string;
+  text: string;
+  notice?: string;
+};
 export type Summarize = (page: Page, focus: string, signal: AbortSignal) => Promise<string>;
 const string = (v: unknown) => (typeof v === 'string' ? v : '');
 const categories: Record<string, string> = {
@@ -17,6 +25,7 @@ const categories: Record<string, string> = {
 
 function candidates(results: unknown[], o: Options) {
   const sources = new Map<string, Source>();
+  const limit = o.fetchPages ? maxPageReads : o.numResults;
   for (const entry of results) {
     if (!entry || typeof entry !== 'object') continue;
     const r = entry as Record<string, unknown>;
@@ -29,7 +38,7 @@ function candidates(results: unknown[], o: Options) {
     const host = url.hostname.replace(/\.$/, '');
     if (!o.allowed(host) || sources.has(url.href)) continue;
     if (o.category === 'pdf' && !/\.pdf$/i.test(url.pathname)) continue;
-    const published = string(r.publishedDate || r.published_date).slice(0, 10);
+    const published = truncate(string(r.publishedDate || r.published_date), 10);
     if (
       (o.startPublishedDate || o.endPublishedDate) &&
       (!validDate(published) ||
@@ -44,25 +53,42 @@ function candidates(results: unknown[], o: Options) {
       published: singleLine(published),
       author: singleLine(string(r.author))
     });
+    if (sources.size === limit) break;
   }
-  return [...sources.values()].slice(0, o.numResults);
+  return [...sources.values()];
 }
 
 function passages(text: string, o: Options) {
   const terms = (o.highlightsQuery || o.query).toLowerCase().split(/\s+/).slice(0, 20);
   const score = (s: string) => terms.reduce((n, t) => n + Number(s.toLowerCase().includes(t)), 0);
-  return text
+  const selected = text
     .split(/(?<=[.!?])\s+|\n+/)
     .slice(0, 1500)
     .map((s) => ({ s, rank: score(s) }))
     .sort((a, b) => b.rank - a.rank)
     .slice(0, o.highlightsNumSentences ?? 5)
     .map((x) => x.s)
-    .join(' ')
-    .slice(0, o.highlightsMaxCharacters);
+    .join(' ');
+  return truncate(selected, o.highlightsMaxCharacters);
 }
 
-async function enrich(src: Source, o: Options, read: Reader, signal: AbortSignal, summarize?: Summarize) {
+function matchesText(text: string, o: Options) {
+  if (!o.includeText?.length && !o.excludeText?.length) return true;
+  const lower = text.toLowerCase();
+  return (
+    !o.includeText?.some((s) => !lower.includes(s.toLowerCase())) &&
+    !o.excludeText?.some((s) => lower.includes(s.toLowerCase()))
+  );
+}
+
+async function enrich(
+  src: Source,
+  o: Options,
+  read: Reader,
+  signal: AbortSignal,
+  subpageLimit: number,
+  summarize?: Summarize
+): Promise<Source | undefined> {
   let page: Page;
   try {
     page = await read(src.url, signal, o.livecrawlTimeout, (url) =>
@@ -79,23 +105,19 @@ async function enrich(src: Source, o: Options, read: Reader, signal: AbortSignal
       o.subpages
     )
       return;
-    return { ...src, text: src.text + '\n[Search excerpt only. Page read failed: ' + reason(error) + ']' };
+    const limit = o.showText ? o.textMaxCharacters : o.highlightsMaxCharacters;
+    const notice = '[Search excerpt only. Page read failed: ' + reason(error) + ']';
+    return { ...src, text: truncate(src.text, limit), notice };
   }
-  if (!o.allowed(new URL(page.url).hostname)) return;
-  const lower = page.text.toLowerCase();
-  if (
-    o.includeText?.some((s) => !lower.includes(s.toLowerCase())) ||
-    o.excludeText?.some((s) => lower.includes(s.toLowerCase()))
-  )
-    return;
+  if (!o.allowed(new URL(page.url).hostname) || !matchesText(page.text, o)) return;
   const parts: string[] = [];
   if (o.enableHighlights) parts.push(passages(page.text, o));
   if (o.enableSummary && summarize) parts.push(await summarize(page, o.summaryQuery || o.query, signal));
-  if (o.showText) parts.push(page.text.slice(0, o.textMaxCharacters));
-  if (o.subpages) {
+  if (o.showText) parts.push(truncate(page.text, o.textMaxCharacters));
+  if (subpageLimit) {
     const score = (s: string) =>
       o.subpageTarget?.filter((t) => s.toLowerCase().includes(t.toLowerCase())).length ?? 0;
-    const links = page.links.toSorted((a, b) => score(b) - score(a)).slice(0, o.subpages);
+    const links = page.links.toSorted((a, b) => score(b) - score(a)).slice(0, subpageLimit);
     for (const link of links) {
       try {
         const child = await read(
@@ -104,8 +126,8 @@ async function enrich(src: Source, o: Options, read: Reader, signal: AbortSignal
           o.livecrawlTimeout,
           (url) => url.origin === new URL(page.url).origin
         );
-        if (new URL(child.url).origin === new URL(page.url).origin)
-          parts.push('Subpage: ' + child.url + '\n' + child.text.slice(0, o.textMaxCharacters));
+        if (new URL(child.url).origin === new URL(page.url).origin && matchesText(child.text, o))
+          parts.push('Subpage: ' + child.url + '\n' + truncate(child.text, o.textMaxCharacters));
       } catch (error) {
         signal.throwIfAborted();
         parts.push('Subpage unavailable: ' + reason(error));
@@ -116,7 +138,7 @@ async function enrich(src: Source, o: Options, read: Reader, signal: AbortSignal
     ...src,
     url: page.url,
     author: src.author || page.author,
-    published: src.published || page.published?.slice(0, 10),
+    published: src.published || (page.published && truncate(page.published, 10)),
     text: parts.join('\n')
   };
 }
@@ -159,25 +181,41 @@ export class Search {
       for (const batch of batches) if (i < batch.length) combined.push(batch[i]);
     const results = candidates(combined, o);
     if (!o.fetchPages) return results;
-    const enriched = await mapLimit(results, (s) => enrich(s, o, this.read, signal, this.summarize));
-    return enriched.filter((s): s is Source => !!s);
+    const matches: Source[] = [];
+    let remaining = maxPageReads;
+    const read: Reader = (...args) => {
+      remaining--;
+      return this.read(...args);
+    };
+    // Reserve room for each batch's subpages. Only attempted reads consume
+    // the budget, so a rejected page leaves room for lower-ranked candidates.
+    let next = 0;
+    while (next < results.length && matches.length < o.numResults && remaining > 0) {
+      signal.throwIfAborted();
+      const subpages = Math.min(o.subpages ?? 0, remaining - 1);
+      const size = Math.min(o.numResults - matches.length, Math.floor(remaining / (1 + subpages)));
+      const batch = results.slice(next, next + size);
+      next += batch.length;
+      const enriched = await mapLimit(batch, (s) => enrich(s, o, read, signal, subpages, this.summarize));
+      for (const source of enriched) if (source) matches.push(source);
+    }
+    return matches;
   }
   async cards(tool: string, args: SearchOptions, signal: AbortSignal) {
     const sources = await this.find(tool, args, signal);
-    return (
-      sources
-        .map((s) =>
-          [
-            'Title: ' + s.title,
-            'URL: ' + s.url,
-            'Published: ' + (s.published || 'N/A'),
-            'Author: ' + (s.author || 'N/A'),
-            'Highlights:',
-            s.text.replace(/^\s*---\s*$/gm, '—')
-          ].join('\n')
-        )
-        .join('\n\n---\n\n')
-        .slice(0, args.contextMaxCharacters ?? 100000) || 'No search results found.'
-    );
+    const cards = sources
+      .map((s) =>
+        [
+          'Title: ' + s.title,
+          'URL: ' + s.url,
+          'Published: ' + (s.published || 'N/A'),
+          'Author: ' + (s.author || 'N/A'),
+          'Highlights:',
+          s.text.replace(/^\s*---\s*$/gm, '—'),
+          ...(s.notice ? [s.notice] : [])
+        ].join('\n')
+      )
+      .join('\n\n---\n\n');
+    return truncate(cards, args.contextMaxCharacters ?? 100000) || 'No search results found.';
   }
 }

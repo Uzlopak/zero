@@ -3,6 +3,7 @@ import { Readability } from '@mozilla/readability';
 import TurndownService from 'turndown';
 import { gfm } from 'turndown-plugin-gfm';
 import { count, mapLimit, publicUrl, readPublic, reason, type DocumentBody } from './network.ts';
+import { truncate } from './text.ts';
 
 export type Page = {
   url: string;
@@ -20,7 +21,7 @@ export type Reader = (
 ) => Promise<Page>;
 export const readPage: Reader = async (url, signal, timeout, allowed) =>
   extract(await readPublic(url, signal, timeout, allowed));
-export const singleLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 512);
+export const singleLine = (text: string) => truncate(text.replace(/\s+/g, ' ').trim(), 512);
 
 export function extract({ url, body, type }: DocumentBody): Page {
   if (!['text/plain', 'text/markdown', 'text/html', 'application/xhtml+xml'].includes(type))
@@ -109,7 +110,7 @@ export async function fetchPages(
       const lines = ['# ' + page.title, 'URL: ' + page.url];
       if (page.published) lines.push('Published: ' + page.published);
       if (page.author) lines.push('Author: ' + page.author);
-      return { ok: true, text: [...lines, '', page.text.slice(0, limit)].join('\n') };
+      return { ok: true, text: [...lines, '', truncate(page.text, limit)].join('\n') };
     } catch (error) {
       signal.throwIfAborted();
       return { ok: false, text: 'Error fetching URL ' + (index + 1) + ': ' + reason(error) };

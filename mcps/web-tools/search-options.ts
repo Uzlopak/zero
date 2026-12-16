@@ -1,4 +1,7 @@
 import { count } from './network.ts';
+import { truncate } from './text.ts';
+
+export const maxPageReads = 30;
 
 export interface SearchOptions {
   query: string;
@@ -40,7 +43,7 @@ export function phrase(value: string, name = 'query', limit = 2000) {
 function domain(value: string) {
   const host = value.toLowerCase().trim().replace(/\.$/, '');
   if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host))
-    throw new Error('Invalid domain filter: ' + value.slice(0, 100));
+    throw new Error('Invalid domain filter: ' + truncate(value, 100));
   return host;
 }
 
@@ -138,8 +141,8 @@ export function parseOptions(tool: string, args: SearchOptions) {
   );
   if (short && needText) throw new Error('Use type auto for page retrieval');
   const fetchPages = needText || tool === 'get_code_context' || (tool === 'web_search_advanced' && !short);
-  if (fetchPages && numResults * (1 + (args.subpages ?? 0)) > 30)
-    throw new Error('At most 30 page reads per call');
+  if (fetchPages && numResults * (1 + (args.subpages ?? 0)) > maxPageReads)
+    throw new Error('At most ' + maxPageReads + ' page reads per call');
   const textMaxCharacters = count(args.textMaxCharacters, 3000, 50000, 'textMaxCharacters');
   return {
     ...options,

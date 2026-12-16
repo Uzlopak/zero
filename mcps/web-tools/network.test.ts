@@ -91,6 +91,16 @@ test('mixed batches preserve order and cap each page', async () => {
   );
 });
 
+test('page limits count Unicode code points and keep the result valid for Zero', async (t) => {
+  const result = await fetchPages(
+    { urls: ['https://one.org'], maxCharacters: 2 },
+    async (url) => ({ url, title: 'Page', text: 'a😀b', links: [] }),
+    t.signal
+  );
+  assert.equal(result.text.isWellFormed(), true);
+  assert.match(result.text, /a😀$/);
+});
+
 test('redirects must also obey the per-call search policy', async (t) => {
   const request = t.mock.method(globalThis, 'fetch', async () =>
     Response.redirect('https://different.test/')

@@ -1,0 +1,120 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { Search } from './search.ts';
+import { singleLine } from './pages.ts';
+
+const tool = 'web_search_advanced';
+const url = (i: number) => 'https://docs.test/' + i;
+function provider(t: TestContext, count = 1) {
+  const results = Array.from({ length: count }, (_, i) => ({
+    url: url(i),
+    title: 'Guide',
+    content: 'abc😀def'
+  }));
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results }));
+}
+
+test('metadata, text, highlights and combined search context preserve Unicode boundaries', async (t) => {
+  provider(t);
+  const search = new Search('https://search.test', async (url) => ({
+    url,
+    title: 'Guide',
+    text: 'a😀b',
+    links: []
+  }));
+  const prefix = 'x'.repeat(511);
+  assert.equal(singleLine(prefix + '😀y'), prefix + '😀');
+  const [source] = await search.find(
+    tool,
+    {
+      query: 'x',
+      enableHighlights: true,
+      highlightsMaxCharacters: 2,
+      textMaxCharacters: 2
+    },
+    t.signal
+  );
+  assert.equal(source.text, 'a😀\na😀');
+  const full = await search.cards(tool, { query: 'x' }, t.signal);
+  const contextMaxCharacters = full.indexOf('😀') + 1;
+  assert.match(await search.cards(tool, { query: 'x', contextMaxCharacters }, t.signal), /a😀$/);
+});
+
+test('each subpage must independently pass both phrase filters before truncation', async (t) => {
+  provider(t);
+  const pages = ['primary MATCH', 'excluded match BLOCK', 'missing', '😀 child Match'];
+  const search = new Search('https://search.test', async (address) => ({
+    url: address,
+    title: 'Guide',
+    text: pages[Number(new URL(address).pathname.slice(1))],
+    links: [url(1), url(2), url(3)]
+  }));
+  const [source] = await search.find(
+    tool,
+    {
+      query: 'x',
+      numResults: 1,
+      subpages: 3,
+      includeText: ['match'],
+      excludeText: ['block'],
+      textMaxCharacters: 1
+    },
+    t.signal
+  );
+  assert.equal(source.text, 'p\nSubpage: ' + url(3) + '\n😀');
+});
+
+test('filtered results are replaced in provider order without reading past the requested count', async (t) => {
+  provider(t, 6);
+  const reads: string[] = [];
+  const search = new Search('https://search.test', async (address) => {
+    reads.push(address);
+    if (address === url(2)) throw new Error('unavailable');
+    return { url: address, title: 'Guide', text: address === url(0) ? 'skip' : 'match', links: [] };
+  });
+  const found = await search.find(tool, { query: 'x', numResults: 2, includeText: ['match'] }, t.signal);
+  assert.deepEqual(
+    found.map((s) => s.url),
+    [url(1), url(3)]
+  );
+  assert.deepEqual(reads, [url(0), url(1), url(2), url(3)]);
+});
+
+test('replacement reads share the 30-page budget with subpages', async (t) => {
+  provider(t, 40);
+  let reads = 0;
+  const search = new Search('https://search.test', async (address) => {
+    reads++;
+    return {
+      url: address,
+      title: 'Guide',
+      text: address === url(0) ? 'match' : 'skip',
+      links: [url(100), url(101)]
+    };
+  });
+  const results = await search.find(
+    tool,
+    {
+      query: 'x',
+      numResults: 2,
+      subpages: 2,
+      includeText: ['match']
+    },
+    t.signal
+  );
+  assert.equal(results.length, 1);
+  assert.equal(reads, 30);
+});
+
+test('failed reads respect excerpt limits and still identify the fallback', async (t) => {
+  provider(t);
+  const search = new Search('https://search.test', async () => {
+    throw new Error('offline');
+  });
+  for (const options of [{ textMaxCharacters: 4 }, { enableHighlights: true, highlightsMaxCharacters: 4 }]) {
+    const [source] = await search.find(tool, { query: 'x', ...options }, t.signal);
+    assert.equal(source.text, 'abc😀');
+    const cards = await search.cards(tool, { query: 'x', ...options }, t.signal);
+    assert.match(cards, /abc😀\n\[Search excerpt only/);
+  }
+});

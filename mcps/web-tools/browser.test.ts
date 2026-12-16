@@ -59,7 +59,8 @@ test(
       }),
       async (url) => {
         reads++;
-        return { url, title: 'Guide', text: 'Reference version 42', links: [] };
+        const text = 'Reference version 42'.padEnd(2999, '.') + '😀truncated';
+        return { url, title: 'Guide', text, links: [] };
       }
     );
     t.after(() => {
@@ -128,7 +129,9 @@ test(
       const next = page.waitForRequest('**/v1/chat/completions');
       await page.getByRole('button', { name, exact: true }).click();
       const req = await next;
-      await (await req.response()).finished();
+      const response = await req.response();
+      assert.equal(response.status(), 200);
+      await response.finished();
       const rows = req.postDataJSON().messages;
       if (blocked) assert.match(rows.at(-1).content, /Repeated tool call blocked/);
       const last = rows.at(blocked ? -2 : -1);
@@ -148,7 +151,9 @@ test(
     assert.equal(reads, 0);
     await page.reload();
     await page.getByRole('button', { name: 'Resume agent' }).click();
-    assert.match(await decide('Allow once'), /Reference version 42/);
+    const fetched = await decide('Allow once');
+    assert.match(fetched, /Reference version 42/);
+    assert.match(fetched, /😀$/);
     assert.equal(reads, 1);
     assert.equal(searches, 1);
     await page.close();
