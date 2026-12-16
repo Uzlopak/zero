@@ -42,7 +42,7 @@ export async function research(
   search: Search,
   model: Model | undefined,
   signal: AbortSignal,
-  onRunStarted?: (id: string) => void
+  onRunStarted?: (id: string) => void | Promise<void>
 ) {
   signal.throwIfAborted();
   if (name === 'deep_researcher_check') {
@@ -150,6 +150,8 @@ export async function research(
   if (name === 'deep_search') return work(signal);
   const id = jobs.start(owner, ms, work);
   if (name === 'deep_researcher_start') return { researchId: id, status: 'running' };
-  onRunStarted?.(id);
+  // The job already exists. A closed or stalled progress channel must
+  // never turn that success into an error that invites a duplicate run.
+  if (onRunStarted) void Promise.try(onRunStarted, id).catch(() => {});
   return jobs.wait(owner, id, signal);
 }
