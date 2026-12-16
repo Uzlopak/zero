@@ -50,7 +50,9 @@ Run the upstream npm build and the CMake frontend build one at a time.
 - The TypeScript configuration preserves the demo package link so that its
   Playwright imports resolve against the app's locked dependencies.
 - The Zero request unit tests, Playwright configuration and `tests/zero` exercise
-  the integration. No upstream tests were removed or disabled.
+  the integration. The loopback MCP fixture checks cancellation, late replies
+  and separately approved retries after failures. No upstream tests were
+  removed or disabled.
 
 ## Verification
 
