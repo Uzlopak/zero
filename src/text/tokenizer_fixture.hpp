@@ -24,6 +24,19 @@ void append_string(Bytes& bytes, std::string_view text) {
   bytes.insert(bytes.end(), text.begin(), text.end());
 }
 
+inline std::vector<std::string> byte_vocabulary() {
+  std::vector<std::string> vocab;
+  uint32_t remapped = 256;
+  for (uint32_t byte = 0; byte < 256; ++byte) {
+    // GPT-2's byte alphabet keeps visible bytes and remaps the others in byte order.
+    const bool visible = (byte >= 33 && byte <= 126) || (byte >= 161 && byte <= 172) || byte >= 174;
+    const uint32_t codepoint = visible ? byte : remapped++;
+    if (codepoint < 128) vocab.emplace_back(1, char(codepoint));
+    else vocab.push_back({char(0xc0 | (codepoint >> 6)), char(0x80 | (codepoint & 63))});
+  }
+  return vocab;
+}
+
 struct Fixture {
   Bytes metadata;
   uint64_t count = 0;
@@ -80,4 +93,20 @@ struct Fixture {
     return GgufFile::open(file.path);
   }
 };
+
+inline Fixture qwen4_chat() {
+  Fixture f;
+  f.text("model", "gpt2");
+  f.text("pre", "qwen4");
+  auto vocab = byte_vocabulary();
+  vocab.insert(vocab.end(), {"<|endoftext|>", "<|im_start|>", "<|im_end|>", "<think>", "</think>"});
+  f.strings("tokens", vocab);
+  std::vector<int32_t> types(256, 1);
+  types.resize(vocab.size(), 3);
+  f.numbers("token_type", kInt32, types);
+  f.id("padding_token_id", 256);
+  f.id("eos_token_id", 258);
+  f.strings("merges", {});
+  return f;
+}
 }

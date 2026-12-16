@@ -51,7 +51,7 @@ bool check_metadata(const GgufFile& file) {
     test_require(found != metadata.end(), "missing GGUF fixture metadata: " + key);
     return found->second;
   };
-  if (at("test.u8").integer != 241 || at("test.u16").integer != 50000 ||
+  if (at("test.string").text != "3" || at("test.u8").integer != 241 || at("test.u16").integer != 50000 ||
       at("test.i8").signed_integer != -7 || at("test.i16").signed_integer != -1234 ||
       at("test.i32").signed_integer != -123456 ||
       at("test.i64").signed_integer != -1099511627777LL || !at("test.bool").boolean) {
@@ -195,7 +195,7 @@ void check_quantized_rows() {
 bool run_gguf_tests(){
   std::vector<uint8_t> b;u32(b,0x46554747u);u32(b,3);u64(b,2);u64(b,13);
   str(b,"general.alignment");u32(b,4);u32(b,64);
-  str(b,"inkling2_loop.layers");u32(b,8);str(b,"3");
+  str(b,"test.string");u32(b,8);str(b,"3");
   append_metadata(b);
   str(b,"blk.0.ffn_gate");u32(b,2);u64(b,256);u64(b,768);u32(b,12);u64(b,0);
   str(b,"blk.6.ffn_down");u32(b,2);u64(b,768);u64(b,2048);u32(b,12);u64(b,144);

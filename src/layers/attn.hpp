@@ -1,7 +1,7 @@
 #pragma once
 // Qwen4 attention layer on Level Zero for one token with an FP32 or NVFP4 KV cache.
-// Head width 256 and 8 query heads per KV head; norm, rotary and merge are the
-// Qwen3.5 kernels. Sparse attention (QSA, qsa.hpp) chooses the positions.
+// Heads are 256 wide, with 8 query heads per KV head.
+// Sparse attention (QSA, qsa.hpp) chooses the positions.
 #include "runner/kernel.hpp"
 #include "ze/batch.hpp"
 

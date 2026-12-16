@@ -1,5 +1,5 @@
 // swiglu: y = SiLU(gate) * up for the live step.tokens * n values, four per work-item (n a multiple of 4), SIMD8, a
-// grid-stride loop over float4 indices (port of shaders/qwen35_swiglu.comp). Per value the same expression as the
+// grid-stride loop over float4 indices. Per value the same expression as the
 // scalar version, so results are bit-identical to Vulkan. Grid (tokens * n / 4 + 127) / 128 groups of 128.
 // Baseline from `ocloc compile -device arl-h -cl-intel-greater-than-4GB-buffer-required` (shaders/common/swiglu.cl).
 // Tokens: {$n} send scoreboard (dst/src waits), {I@n}/{F@n}/{A@n} distance to the producing integer/float/any pipe.

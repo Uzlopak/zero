@@ -1,6 +1,6 @@
 // Applies the first step.tokens updates of a deferred gdn run (flags 2) with gdn's own expressions and lane
-// layout, so the state is bit-identical to running gdn on the accepted tokens without deferring (Qwen3.5's
-// gdn_commit contracts the update differently). State [value head][value row][key column]: one subgroup of 8
+// layout, so the state is bit-identical to running gdn on the accepted tokens without deferring.
+// State [value head][value row][key column]: one subgroup of 8
 // owns a row, lane L the float4 words L, L+8, L+16, L+24 of its 128 columns; 16 rows per group of 128, grid
 // (128 / 16, value heads). x: the conv output gdn read ([token][channels], keys after the key_heads queries);
 // deltas: [token][head][row] as gdn recorded them. step = {position, tokens, epsilon, rope_base}.

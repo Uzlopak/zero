@@ -1,7 +1,7 @@
 // Gated delta rule. State [value head][value row][key column]; rows are independent, so
 // one subgroup of 8 owns a row for all tokens: lane L holds the float4 words L, L+8, L+16, L+24 of the row's 128 columns.
 // 128 work-items per group = 16 subgroups = 16 rows; grid (128 / 16, value heads). flags bit 1 defers the state write and
-// records the deltas (gdn_commit applies the accepted tokens). Lowered as: exp(x) = exp2(x * log2 e),
+// records the deltas (gdn_accept applies the accepted tokens). Lowered as: exp(x) = exp2(x * log2 e),
 // log(x) = log2(x) * ln 2, sigmoid(r) = rcp(1 + exp2(-r * log2 e)). step = {position, tokens, epsilon, rope_base}.
 // Sum over the 8 lanes of a subgroup: ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)).
 float sum8(float v) {

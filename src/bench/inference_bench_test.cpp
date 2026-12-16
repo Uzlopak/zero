@@ -155,7 +155,7 @@ void depth_and_combined() {
   // consumes 4+7+3. Each phase has its own first synthetic input.
   for (const size_t index:{0u,4u,11u,12u,16u,23u,26u,30u,37u})
     test_require(bos.tokens[index]==5,"BOS missing at the start of a synthetic phase");
-  InferenceBenchMetadata meta{"quoted\"model","inkling2_loop","NVFP4/Q8_0","gpu","build",14,1,0};
+  InferenceBenchMetadata meta{"quoted\"model","qwen4exp","NVFP4/Q8_0","gpu","build",14,1,0};
   std::ostringstream json; auto output=o; output.json=true; output.max_expert_cache=64;
   output.eviction_idle_seconds=15;
   output.expert_cache_memory_reserve_mib=4096;

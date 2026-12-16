@@ -1,6 +1,6 @@
 // ze-options:
 // Stateful addressing: the partials, qg and y buffers are under 4 GB, so the 32 segment loads take 32-bit offsets.
-// Joins qwen35_attn's key segments for one (query head, token) and applies the per-channel output gate
+// Joins the attention key segments for one (query head, token) and applies the per-channel output gate
 // Grid (heads, tokens), 128 work-items per group, logical subgroup 16.
 // A segment holds `width` values, then its peak and its sum; an empty segment has a -inf peak and zero sums.
 // qg holds, per query, 2 * width floats (query then gate). Arithmetic (fixed, so results stay bit-identical): exp(x) = exp2(x * log2 e),

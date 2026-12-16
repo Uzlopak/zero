@@ -104,24 +104,6 @@ void referenced_parameters() {
       "referenced and nullable parameter types preserve argument types");
 }
 
-void channel_calls() {
-  auto engine = fake_engine();
-  engine.parser = [](const ChatRequest&, const ApiRequest&) {
-    return channel_parser({1, 2, 3, 4, 5, [](int32_t id) { return id < 6; }}, {});
-  };
-  ServeApi api(std::move(engine), {});
-  const auto reply = [](std::string_view arguments) {
-    return std::string("\1run\4{\"name\":\"run\",\"args\":") + std::string(arguments) + "}\5";
-  };
-  const auto valid = complete(api, reply(R"({"count":1,"mode":"read"})"), tools, false);
-  test_require(valid.status == 200, "a channel call uses the same validation");
-  const auto invalid = complete(api, reply(R"({"count":0,"mode":"read"})"), tools, true);
-  test_require(text(invalid).find("\"error\"") != std::string::npos &&
-      text(invalid).find("\"tool_calls\"") == std::string::npos, "channel arguments are checked before streaming");
-  const auto incomplete = complete(api, "\1run\4{", tools, false);
-  test_require(incomplete.status == 500, "an incomplete channel call at EOF is an error");
-}
-
 void rejected_definitions() {
   for (const auto* strict : {"false", "null"}) {
     ServeApi api(fake_engine(), {});
@@ -150,7 +132,6 @@ void rejected_definitions() {
 int main() {
   checked_calls();
   referenced_parameters();
-  channel_calls();
   rejected_definitions();
   std::cout << "tool validation tests passed\n";
 }

@@ -2,7 +2,7 @@
 
 Status: Steps 1 (CPU reference) and 2 (tap capture on Level Zero) done and validated; steps 3-5 open
 Date: 2026-12-11
-Scope: Qwen4 decode on Arc 140T (Level Zero). Qwen3.5 and Vulkan are out of scope.
+Scope: Qwen4 decode on Arc 140T (Level Zero).
 
 ## Summary
 
@@ -29,7 +29,7 @@ the work must answer.
 - No draft-vocabulary trimming. It was rejected for MTP and stays rejected.
 - No CPU shortcut for per-token work. Drafting, selection, sampling and acceptance run
   on the GPU. The CPU reference exists only for tests.
-- No Vulkan or Qwen3.5 port.
+- No ports to other backends or model families.
 
 ## Checkpoint
 
@@ -192,8 +192,6 @@ Checked 2026-12-11 against granit's source, llama.cpp's graph, our trunk and the
 - granit: `include/basalt/models/qwen4exp/decode/dflash2*.hpp` (Qwen4, GPU)
 - llama.cpp: `src/models/dflash2.cpp` (convolution and selector graph)
 - vllm: `vllm/models/beam/amd/dflash2.py`
-- Earlier notes: [basalt-inkling-strategy.md](basalt-inkling-strategy.md) (step 3),
-  [mtp-adaptive.md](mtp-adaptive.md)
 
 ## Status, 2026-12-11
 

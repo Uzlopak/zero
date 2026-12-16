@@ -6,14 +6,10 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
-#include <cstdlib>
-#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <limits>
 #include <string_view>
-#include <unistd.h>
 
 namespace zero {
 namespace {
@@ -38,15 +34,7 @@ Fixture gpt2(std::string_view model = "gpt2", std::string_view pre = {}) {
   Fixture fixture;
   fixture.text("model", model);
   if (!pre.empty()) fixture.text("pre", pre);
-  std::vector<std::string> vocab;
-  uint32_t remapped = 256;
-  for (uint32_t byte = 0; byte < 256; ++byte) {
-    // GPT-2's byte alphabet keeps visible bytes and remaps the others in byte order.
-    const bool visible = (byte >= 33 && byte <= 126) || (byte >= 161 && byte <= 172) || byte >= 174;
-    const uint32_t codepoint = visible ? byte : remapped++;
-    if (codepoint < 128) vocab.emplace_back(1, char(codepoint));
-    else vocab.push_back({char(0xc0 | (codepoint >> 6)), char(0x80 | (codepoint & 63))});
-  }
+  auto vocab = byte_vocabulary();
   vocab.insert(vocab.end(), {"ab", "bc", "bcd", "Ġa", "aĠ", "a!", "a1", "<ctrl>", "<bos>"});
   fixture.strings("tokens", vocab);
   Ids types(vocab.size(), 1);
@@ -92,17 +80,9 @@ void test_qwen4_lookup() {
   fixture.strings("merges", {});
   const auto file = test_value(fixture.open());
   const auto tokenizer = test_value(Tokenizer::create(file));
-  check(encode(tokenizer, "bcd") == Ids{kBcd}, "qwen4 ignores missing merges for whole tokens");
-}
-
-void test_inkling_lookup() {
-  auto fixture = gpt2("gpt2", "inkling2");
-  fixture.strings("merges", {});
-  const auto file = test_value(fixture.open());
-  const auto tokenizer = test_value(Tokenizer::create(file));
   check(encode(tokenizer, "ab\nabcd\nab") == Ids{kAb, '\n', 'a', 'b', 'c', 'd', '\n', kAb},
-        "Inkling whole-piece lookup and byte fallback keep piece boundaries");
-  check(encode(tokenizer, "bcd") == Ids{kBcd}, "Inkling ignores missing merges for whole tokens");
+        "Qwen4 whole-piece lookup and byte fallback keep piece boundaries");
+  check(encode(tokenizer, "bcd") == Ids{kBcd}, "Qwen4 ignores missing merges for whole tokens");
   fixture.id("padding_token_id", kBcd);
   const auto special_file = test_value(fixture.open());
   const auto special = test_value(Tokenizer::create(special_file));
@@ -110,7 +90,7 @@ void test_inkling_lookup() {
         "a metadata control ID is excluded even when its vocabulary type is normal");
   std::string bytes;
   for (int i = 0; i < 256; ++i) bytes += char(i);
-  check(decode(tokenizer, encode(tokenizer, bytes)) == bytes, "Inkling preserves all byte values");
+  check(decode(tokenizer, encode(tokenizer, bytes)) == bytes, "Qwen4 preserves all byte values");
 }
 
 enum LlamaId : int32_t { kUnknown, kSpace, kA, kB, kC, kLlamaAb, kLlamaBc, kPrefixA, kByteC3, kByteBC, kUser };
@@ -198,7 +178,6 @@ void test_invalid_metadata() {
 
 bool run_tokenizer_tests() {
   test_gpt2();
-  test_inkling_lookup();
   test_qwen4_lookup();
   test_llama();
   test_invalid_metadata();
@@ -209,22 +188,21 @@ bool run_tokenizer_model_test(const std::string& path) {
   const auto file = test_value(GgufFile::open(path));
   const auto tokenizer = test_value(Tokenizer::create(file));
   constexpr std::string_view input = "Grüße aus Köln! Zwölf große Füchse springen über den weißen Zaun.";
-  // Thinking Machines Lab's Inkling-2-Mini tokenizer.json, revision ed40e7d,
-  // encoded with Hugging Face tokenizers 0.22.2 and add_special_tokens=False.
-  constexpr std::array<int32_t, 19> reference{99116, 70752, 150168, 185172, 0, 187823, 93929,
-      161455, 161170, 289, 270, 192941, 150275, 149969, 172620, 69946, 157060, 311, 13};
+  // llama-tokenize --ids --no-bos on Qwen4-35B-A3B-UD-IQ4_XS.
+  constexpr std::array<int32_t, 20> reference{6262, 2314, 22723, 9142, 182150, 0, 61032, 168363, 54487,
+      209082, 329, 323, 10151, 268, 13389, 3262, 241629, 62520, 354, 13};
   const auto ids = encode(tokenizer, input);
   const auto decoded = decode(tokenizer, ids);
   std::cout << "tokenizer input: " << input << "\ntokenizer IDs:";
   for (int32_t id : ids) std::cout << ' ' << id;
   std::cout << "\ntokenizer decoded: " << decoded << '\n';
 
-  check(tokenizer.size() == 200058, "Inkling-2-Mini vocabulary count");
-  check(!tokenizer.bos_id() && encode(tokenizer, input, true) == ids, "Inkling-2-Mini has no BOS");
-  check(tokenizer.eos_id() == 200006 && tokenizer.eot_id() == 200006, "Inkling-2-Mini EOS and EOT IDs");
-  check(tokenizer.special_id("<|content_model_end_sampling|>") == 200006, "Inkling-2-Mini control lookup");
-  check(std::ranges::equal(ids, reference), "Inkling-2-Mini IDs differ from the Hugging Face reference");
-  check(decoded == input, "Inkling-2-Mini German round trip");
+  check(tokenizer.size() == 248320, "Qwen4 vocabulary count");
+  check(!tokenizer.bos_id() && encode(tokenizer, input, true) == ids, "Qwen4 has no BOS");
+  check(tokenizer.eos_id() == 248046 && tokenizer.pad_id() == 248044, "Qwen4 EOS and padding IDs");
+  check(tokenizer.special_id("<|im_end|>") == tokenizer.eos_id(), "Qwen4 control lookup");
+  check(std::ranges::equal(ids, reference), "Qwen4 IDs differ from llama-tokenize");
+  check(decoded == input, "Qwen4 German round trip");
   return true;
 }
 } // namespace zero

@@ -1,6 +1,6 @@
 // Depthwise causal conv + SiLU: one 128-work-item group per head of 128
 // channels; tokens run in order and update the history [channel][3]. The first `extra` heads (GDN Q and K) are
-// also L2 normalized. flags bit 1 defers the history write (qwen35_conv_commit publishes it).
+// also L2 normalized. flags bit 1 defers the history write (conv_commit publishes it).
 // SiLU is lowered as: x * rcp(1 + exp2(-x * log2 e)). step = {position, tokens, epsilon, rope_base}.
 // Sum of a value over the 16 lanes in the fixed sum16 order (an inclusive scan,
 // read at lane 15): ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7)), plus ((a8+a9)+(a10+a11)) + ((a12+a13)+(a14+a15)).

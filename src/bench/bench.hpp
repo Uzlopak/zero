@@ -71,12 +71,9 @@ struct InferenceBenchMetadata {
   std::string model_type{};
   std::string expert_cache_file{};
   bool profiling=false;
-  // How the measured runner works, as printed in the report; defaults describe Inkling.
+  // The runner supplies its state, token selection and synchronization details.
   std::string backend="Level Zero";
-  std::string state="FP32 KV and ShortConv";
-  std::string logits="last prompt token and every generation step; full padded FP32 LM head and softcap; "
-      "host-visible coherent mapped output, host barrier and fence, no staging copy or CPU logit scan; depth has no logits";
-  std::string synchronization="fence per physical submission; queue idle before timing, after every generation step and at end";
+  std::string state{}, logits{}, synchronization{};
 };
 struct InferenceBenchModelInfo {
   uint64_t size_bytes=0, n_params=0;

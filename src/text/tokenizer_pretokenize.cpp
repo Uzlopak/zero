@@ -55,16 +55,11 @@ Rune read(std::string_view text, size_t pos) {
 bool letter(Category c) {
   return c == Category::upper || c == Category::lower || c == Category::uncased;
 }
-bool symbol(Category c) {
-  return c == Category::other || c == Category::mark;
-}
 bool newline(char32_t cp) { return cp == U'\r' || cp == U'\n'; }
 
 size_t contraction_end(std::string_view text, size_t pos, bool ignore_case) {
   if (pos == text.size() || text[pos] != '\'') return pos;
   const auto tail = text.substr(pos + 1);
-  // Unicode case folding adds long s to the ASCII contraction letters.
-  if (ignore_case && tail.starts_with("\xc5\xbf")) return pos + 3;
   constexpr std::string_view suffixes[] = {"s", "t", "re", "ve", "m", "ll", "d"};
   for (auto suffix : suffixes) {
     if (tail.size() < suffix.size()) continue;
@@ -79,12 +74,12 @@ size_t contraction_end(std::string_view text, size_t pos, bool ignore_case) {
   return pos;
 }
 
-size_t whitespace_end(std::string_view text, size_t pos, Rune r, bool inkling) {
+size_t whitespace_end(std::string_view text, size_t pos, Rune r, bool split_at_newline) {
   size_t previous = pos;
   size_t newline_end = pos;
   const size_t start = pos;
   while (r.category == Category::space) {
-    if (inkling && newline(r.cp)) newline_end = r.end;
+    if (split_at_newline && newline(r.cp)) newline_end = r.end;
     previous = pos;
     pos = r.end;
     r = read(text, pos);
@@ -113,66 +108,10 @@ size_t gpt2_end(std::string_view text, size_t pos, Rune first) {
   return pos;
 }
 
-size_t inkling_word_end(std::string_view text, size_t pos, Rune first) {
-  const bool prefix = !letter(first.category) && first.category != Category::number &&
-                      !newline(first.cp);
-  Rune r = prefix ? read(text, first.end) : first;
-  const size_t start = prefix ? first.end : pos;
-  size_t upper_end = start;
-  size_t overlap_end = start;
-  while (r.category == Category::upper || r.category == Category::uncased ||
-         r.category == Category::mark) {
-    if (r.category != Category::upper) overlap_end = r.end;
-    upper_end = r.end;
-    r = read(text, upper_end);
-  }
-  size_t lower_end = upper_end;
-  while (r.category == Category::lower || r.category == Category::uncased ||
-         r.category == Category::mark) {
-    lower_end = r.end;
-    r = read(text, lower_end);
-  }
-  if (lower_end != upper_end) return lower_end;
-  // The first regex alternative requires a lower-class rune. Backtrack
-  // into the greedy upper run, or give back a combining-mark prefix.
-  if (overlap_end != start) return overlap_end;
-  if (prefix && first.category == Category::mark) return first.end;
-  // The second alternative permits zero lower-class runes.
-  return upper_end != start ? upper_end : pos;
-}
-
-// thinkingmachines/Inkling-2-Mini tokenizer.json (c9d02830), isolated Split
-// before ByteLevel. Keep the regex alternatives in their original order.
-size_t inkling_end(std::string_view text, size_t pos, Rune first) {
-  if (const auto end = inkling_word_end(text, pos, first); end != pos)
-    return contraction_end(text, end, true);
-  if (first.category == Category::number) {
-    pos = first.end;
-    for (unsigned n = 1; n < 3; ++n) {
-      const Rune r = read(text, pos);
-      if (r.category != Category::number) break;
-      pos = r.end;
-    }
-    return pos;
-  }
-  Rune r = first.cp == U' ' ? read(text, first.end) : first;
-  if (!symbol(r.category)) return whitespace_end(text, pos, first, true);
-  do {
-    pos = r.end;
-    r = read(text, pos);
-  } while (symbol(r.category));
-  while (newline(r.cp) || r.cp == U'/') {
-    pos = r.end;
-    r = read(text, pos);
-  }
-  return pos;
-}
-
 // Qwen4: ASCII case-insensitive contractions; one optional non-letter,
 // non-number, non-newline prefix before a letter/mark run; single digits.
 size_t qwen4_end(std::string_view text, size_t pos, Rune first) {
-  if (!text.substr(pos).starts_with("'\xc5\xbf"))
-    if (const auto end = contraction_end(text, pos, true); end != pos) return end;
+  if (const auto end = contraction_end(text, pos, true); end != pos) return end;
   const auto word = [](Category c) { return letter(c) || c == Category::mark; };
   const bool prefix = !letter(first.category) && first.category != Category::number && !newline(first.cp);
   Rune r = prefix ? read(text, first.end) : first;
@@ -201,15 +140,13 @@ size_t qwen4_end(std::string_view text, size_t pos, Rune first) {
 }  // namespace
 
 Result<std::vector<std::string_view>> tokenizer_pretokenize(std::string_view text, std::string_view pre) {
-  const bool inkling = pre == "inkling2";
   const bool qwen4 = pre == "qwen4";
-  if (!inkling && !qwen4 && !pre.empty() && pre != "gpt2" && pre != "gpt-2" && pre != "default")
+  if (!qwen4 && !pre.empty() && pre != "gpt2" && pre != "gpt-2" && pre != "default")
     return failure("unsupported BPE pre-tokenizer: " + std::string(pre),ErrorCode::unsupported);
   std::vector<std::string_view> pieces;
   for (size_t pos = 0; pos < text.size();) {
     const Rune first = read(text, pos);
-    const auto end = inkling ? inkling_end(text, pos, first)
-        : qwen4 ? qwen4_end(text, pos, first) : gpt2_end(text, pos, first);
+    const auto end = qwen4 ? qwen4_end(text, pos, first) : gpt2_end(text, pos, first);
     pieces.push_back(text.substr(pos, end - pos));
     pos = end;
   }

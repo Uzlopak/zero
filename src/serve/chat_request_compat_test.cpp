@@ -2,7 +2,7 @@
 #include "serve/fake.hpp"
 #include "serve/json.hpp"
 #include "serve/response_test_fixture.hpp"
-#include "text/inkling_chat_test_fixture.hpp"
+#include "text/tokenizer_fixture.hpp"
 #include "text/tokenizer.hpp"
 #include "core/test_support.hpp"
 #include <array>
@@ -57,7 +57,7 @@ void invalid_shapes() {
   }
 }
 void rendered_history() {
-  auto file=inkling_chat_test::fixture(false,text_template);const auto tokenizer=test_value(Tokenizer::create(file));
+  auto file=test_value(fixture::qwen4_chat().open());const auto tokenizer=test_value(Tokenizer::create(file));
   const auto format=test_value(JinjaTemplate::compile(text_template,{},tokenizer.named_special_tokens()));
   struct Case {std::string_view messages,expected,reply;uint32_t limit=1;};
   constexpr std::array cases{
@@ -95,7 +95,7 @@ void rendered_history() {
 void renderer_rejections() {
   // Alternation belongs to this template, not the universal request parser.
   constexpr auto strict=R"jinja({% for m in messages %}{% if (m.role == 'user') != (loop.index0 % 2 == 0) %}{{ raise_exception('roles must alternate') }}{% endif %}{{ m.content }}{% endfor %})jinja";
-  auto file=inkling_chat_test::fixture(false,strict);const auto tokenizer=test_value(Tokenizer::create(file));
+  auto file=test_value(fixture::qwen4_chat().open());const auto tokenizer=test_value(Tokenizer::create(file));
   const auto format=test_value(JinjaTemplate::compile(strict,{},tokenizer.named_special_tokens()));
   for(bool stream:{false,true}) {
     auto engine=fake_engine();auto echo=engine.encode_chat;

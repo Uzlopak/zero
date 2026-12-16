@@ -1,4 +1,3 @@
-// The Qwen4 split regex; llama.cpp's llama-vocab.cpp lists it as qwen35.
 #include "text/tokenizer_pretokenize.hpp"
 #include "core/test_support.hpp"
 #include <vector>
@@ -15,7 +14,9 @@ int main() {
   split("a!!\n b",{"a","!!\n"," b"});
   split("it'S (foo\tdef \n",{"it","'S"," (","foo","\tdef"," \n"});
   split("x = -1",{"x"," ="," -","1"});
-  zero::test_require(!zero::tokenizer_pretokenize("a 12","qwen35"),"accepted the removed qwen35 pre-tokenizer");
+  split("we'ſtart",{"we","'ſtart"});
+  for (const auto retired : {"inkling2", "qwen35"})
+    zero::test_require(!zero::tokenizer_pretokenize("a 12",retired),"accepted a retired pre-tokenizer");
   split("caf\xc3\xa9 \xd9\xa3",{"caf\xc3\xa9"," ","\xd9\xa3"});
   return 0;
 }

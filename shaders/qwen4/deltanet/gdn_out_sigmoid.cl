@@ -1,6 +1,6 @@
 // ze-options:
 // Qwen4's delta-net output: y = RMSNorm(o) * w * sigmoid(z) per head of 128 channels.
-// gdn_out with a sigmoid gate in place of SiLU; grid ((heads + 15) / 16, tokens), 128 work-items per group.
+// Grid ((heads + 15) / 16, tokens), 128 work-items per group.
 // Native SIMD8: subgroup s owns head 16 * group + s whole, so the sum of squares needs no SLM or barrier.
 // Block reads give lane l the channels l + 8p (p = 0..15): register p holds channels 8p..8p+7, one per lane.
 // The sum of squares keeps the order of the SIMD16 version (a sum over 16 lanes per group of 16

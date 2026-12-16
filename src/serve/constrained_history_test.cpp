@@ -4,7 +4,7 @@
 #include "serve/constrained_history.hpp"
 #include "text/jinja.hpp"
 #include "text/tokenizer.hpp"
-#include "text/inkling_chat_test_fixture.hpp"
+#include "text/tokenizer_fixture.hpp"
 #include "core/test_support.hpp"
 #include <iostream>
 
@@ -24,7 +24,7 @@ std::string member(const ApiRequest& request,std::string_view pointer){
 }
 }
 int main(){
-  auto file=inkling_chat_test::fixture(false,source);const auto tokenizer=test_value(Tokenizer::create(file));
+  auto file=test_value(fixture::qwen4_chat().open());const auto tokenizer=test_value(Tokenizer::create(file));
   const auto format=test_value(JinjaTemplate::compile(source,{},tokenizer.named_special_tokens()));
   RequestDefaults policy;policy.constrain_tools=true;
   const auto request=test_value(parse_chat_request(body,policy));

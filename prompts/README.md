@@ -1,8 +1,7 @@
 # Benchmark prompts
 
-These UTF-8 files preserve the existing benchmark inputs byte for byte,
-including their lack of a trailing newline. The exporter applies the model's
-Inkling chat template; the files contain only the user message.
+Each UTF-8 file contains a single user message with no trailing newline.
+The CLI wraps it in Qwen4 ChatML with thinking turned off.
 
 | File | Workload |
 | --- | --- |
@@ -10,23 +9,16 @@ Inkling chat template; the files contain only the user message.
 | `prefill570.txt` | Longer prefill stress workload, also called stress570 in benchmark reports. |
 | `german97.txt` | Short German explanation prompt for quick captures. |
 
-The numeric names come from the historical Inkling-2 Mini chat-formatted
-workloads. Token counts depend on the tokenizer and chat template; use the
-capture node's `prompt_tokens` field for the actual count.
+The numbers in the filenames are historical workload labels. Actual token
+counts depend on the tokenizer and chat template.
 
-From the repository root, run one capture at a time:
-
-```bash
-./scripts/export_mermaid_decode.sh --prompt-file prompts/qa200.txt
-./scripts/export_mermaid_prefill.sh --prompt-file prompts/qa200.txt
-./scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/qa200.txt
-```
-
-For the longer workload:
+For a trace, set `MODEL` to the first Qwen4 GGUF shard and `TABLE` to its
+engram table. Run one capture at a time from the repository root.
 
 ```bash
-./scripts/export_mermaid_expert_prefill.sh --prompt-file prompts/prefill570.txt --output build/mermaid_expert_prefill_570.mmd
+./scripts/trace_graph_decode.sh -m "$MODEL" --ple "$TABLE" -p "$(cat prompts/qa200.txt)" -n 32
+./scripts/trace_graph_prefill.sh -m "$MODEL" --ple "$TABLE" -p "$(cat prompts/prefill570.txt)" -n 1
 ```
 
-All three profiling scripts default to five retained samples and one excluded
-warmup. Keep prompt contents and sample settings fixed across comparisons.
+The graphs are written to `build/trace/`. Use [zero bench](../docs/inference-benchmark.md)
+for throughput comparisons.

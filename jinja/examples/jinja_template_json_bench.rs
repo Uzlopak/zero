@@ -1,4 +1,4 @@
-// Both arms take the same MiniJinja Value and filter arguments used by Inkling.
+// Both arms take the same MiniJinja Value and filter arguments.
 #[path = "../src/tojson.rs"]
 mod production;
 
@@ -12,7 +12,7 @@ fn serde_filter(value: Value, args: Kwargs) -> Result<String, Error> {
     let sort = args.get::<Option<bool>>("sort_keys")?.unwrap_or(false);
     let separators = args.get::<Option<Vec<String>>>("separators")?;
     args.assert_all_used()?;
-    // Inkling uses default separators only for scalar strings, and compact
+    // The benchmark uses default separators only for scalar strings, and compact
     // separators for containers. Both cases can use serde_json's compact writer.
     if !matches!(separators.as_deref(), Some([a, b]) if a == "," && b == ":")
         && !(separators.is_none() && value.as_str().is_some())

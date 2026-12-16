@@ -31,7 +31,7 @@ GgufFile fixture(std::optional<bool> required,std::optional<int32_t> bos,bool ba
 }
 void policy() {
   const auto absent=fixture({},{}), optional=fixture(false,3), required=fixture(true,3);
-  test_require(!test_value(inference_bench_tokens(absent,8)).bos,"absent BOS policy changed Inkling prompt behavior");
+  test_require(!test_value(inference_bench_tokens(absent,8)).bos,"missing BOS policy must leave the prompt unchanged");
   test_require(!test_value(inference_bench_tokens(optional,8)).bos,"optional BOS incorrectly inserted");
   test_require(test_value(inference_bench_tokens(required,8)).bos==3,"required BOS ignored");
   test_require(!inference_bench_tokens(required,0),"empty vocabulary accepted");
@@ -43,7 +43,7 @@ void policy() {
 }
 void json() {
   InferenceBenchOptions o; o.model="path\\model\n\".gguf"; o.json=true; o.seed=UINT64_MAX;
-  InferenceBenchMetadata meta{"name\t\"", "inkling2_loop", "Q8_0", "gpu", "build",640,32,{}};
+  InferenceBenchMetadata meta{"name\t\"", "qwen4exp", "Q8_0", "gpu", "build",640,32,{}};
   meta.size_bytes=2684354560ull; meta.n_params=4000000000ull; meta.model_type="Q8_0";
   const InferenceBenchResult result{{512,128},{{2.,320.},{4.,160.}},240.,113.1370849898476};
   std::ostringstream stream;

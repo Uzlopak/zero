@@ -1,5 +1,5 @@
-// conv: depthwise causal conv + SiLU, one 128-work-item group per head of 128 channels (port of shaders/qwen35_conv.comp;
-// source shaders/qwen4/deltanet/conv.cl). Baseline from `ocloc compile -device arl-h -cl-intel-greater-than-4GB-buffer-required`; hand-kept from here on.
+// conv: depthwise causal conv + SiLU, one 128-work-item group per head of 128 channels.
+// Source in shaders/qwen4/deltanet/conv.cl. Baseline from `ocloc compile -device arl-h -cl-intel-greater-than-4GB-buffer-required`; hand-kept from here on.
 // Runs at logical SIMD16 ((16|M0) = two 8-wide halves). Tokens: {$n} send scoreboard waits, {I@n}/{F@n}/{A@n} distance to the producing instruction.
 // 
 // Arguments (inline payload r4/r5, inferred from use): x*, w*, y*, history*, step*, heads (N), extra (EXTRA), flags.
@@ -7,7 +7,7 @@
 // r58/r60/r62/r64, past.x/y/z = r70/r66/r36, value = r76, mixed = r78; x and y addresses r46..r49 and r50..r53.
 // Per token t < step.tokens: value = x[t*heads*128 + c]; mixed = SiLU(dot(past ++ value, taps)); past shifts by one;
 // heads < extra are L2 normalized with the lane sum in Vulkan's order (see sum16 in conv.cl); then y[t*heads*128 + c] = mixed.
-// flags bit 1 defers the history write (qwen35_conv_commit publishes it).
+// flags bit 1 defers the history write (conv_commit publishes it).
 // Prologue (compiler boilerplate): read the per-thread and cross-thread payload with block reads.
 L0:
 (W)     mov (8|M0)               r127.0<1>:ud  0x0:ud                             

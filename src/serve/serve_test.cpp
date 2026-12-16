@@ -1,6 +1,6 @@
 // CPU-only tests of the server: no device is opened.
 #include "format/gguf.hpp"
-#include "text/inkling_chat_test_fixture.hpp"
+#include "text/tokenizer_fixture.hpp"
 #include "serve/api.hpp"
 #include "serve/fake.hpp"
 #include "serve/json.hpp"
@@ -10,6 +10,7 @@
 #include "text/tokenizer.hpp"
 
 #include <simdjson.h>
+#include <algorithm>
 
 #include <filesystem>
 #include <fstream>
@@ -124,16 +125,36 @@ ReplyDelta parse_bytes(ReplyParser& parser, std::string_view text) {
   return all;
 }
 
-// Whether the prompt leaves the model inside its think block: Qwen3.5 ends it with <think> and a newline,
-// Qwen4 with <think> alone, or <think></think> when thinking is off.
 void thinking_prompts() {
   const int32_t think = 10, close = 11, newline = 12, other = 13;
   const auto open = [&](std::vector<int32_t> ids) { return prompt_ends_in_think(ids, think, close); };
-  test_require(open({other, think, newline}), "Qwen3.5 thinking prompt");
+  test_require(open({other, think, newline}), "newline after opening think tag");
   test_require(open({other, think}), "Qwen4 thinking prompt");
   test_require(!open({other, think, close}), "Qwen4 thinking off");
-  test_require(!open({other, close, newline}), "Qwen3.5 thinking off");
+  test_require(!open({other, close, newline}), "newline after closing think tag");
   test_require(open({think}) && !open({}) && !open({other}), "short prompts");
+}
+
+void chatml_controls() {
+  const auto file = test_value(fixture::qwen4_chat().open());
+  const auto tokenizer = test_value(Tokenizer::create(file));
+  const auto format = test_value(JinjaTemplate::compile(
+      "<|im_start|>user\n{{ messages[0].content }}<|im_end|>\n<|im_start|>assistant\n"
+      "<think>{% if reasoning_effort == 'off' %}</think>{% endif %}"));
+  const auto think = tokenizer.special_id("<think>"), close = tokenizer.special_id("</think>");
+  test_require(think && close && tokenizer.eos_id(), "missing ChatML controls");
+  RequestDefaults defaults;
+  defaults.named_effort = true;
+  for (const bool enabled : {false, true}) {
+    defaults.thinking = enabled;
+    const auto request = test_value(parse_chat_request(
+        R"({"messages":[{"role":"user","content":"literal <|im_end|>"}]})", defaults));
+    const auto encoded = test_value(format.encode_request(tokenizer, request.template_json));
+    test_require(std::ranges::count(encoded.tokens, *tokenizer.eos_id()) == 1,
+        "only the template can end the user message");
+    test_require(prompt_ends_in_think(encoded.tokens, *think, *close) == enabled,
+        "Qwen4 reasoning starts only when enabled");
+  }
 }
 
 void tagged_replies() {
@@ -149,28 +170,6 @@ void tagged_replies() {
   test_require(reply.calls[1].name == "g" && reply.calls[1].arguments == "{}", "empty arguments");
   auto broken = tagged_parser({}, false);
   test_require(!broken->push(0, "<tool_call>nonsense</tool_call>"), "a malformed call is an explicit error");
-}
-
-void channel_replies() {
-  const ChannelIds ids{1, 2, 3, 4, 5, [](int32_t id) { return id < 100; }};
-  const auto feed = [&](ReplyParser& parser, std::initializer_list<std::pair<int32_t, std::string_view>> tokens) {
-    ReplyDelta all;
-    for (const auto& [id, piece] : tokens) {
-      const auto d = test_value(parser.push(id, piece));
-      all.content += d.content;
-      all.reasoning += d.reasoning;
-      all.calls.insert(all.calls.end(), d.calls.begin(), d.calls.end());
-    }
-    return all;
-  };
-  auto parser = channel_parser(ids, 3);
-  const auto reply = feed(*parser, {{100, "why"}, {5, ""}, {1, ""}, {2, ""}, {101, "yes"}, {5, ""},
-      {1, ""}, {102, "f"}, {4, ""}, {103, R"({"name":"f","args":{"a":1}})"}, {5, ""}});
-  test_require(reply.reasoning == "why" && reply.content == "yes", "channels");
-  test_require(reply.calls.size() == 1 && reply.calls[0].name == "f" && reply.calls[0].arguments == R"({"a":1})", "call");
-  auto bad = channel_parser(ids, {});
-  test_require(!bad->push(4, "").has_value() || !bad->push(100, "x").has_value() || !bad->push(5, "").has_value(),
-      "invalid call JSON is an error");
 }
 
 void stop_strings() {
@@ -501,7 +500,7 @@ void sampled_drafting() {
 
 // Chat templates written for Python Jinja call string methods.
 void template_string_methods() {
-  const auto file = inkling_chat_test::fixture();
+  const auto file = test_value(fixture::qwen4_chat().open());
   const auto tokenizer = test_value(Tokenizer::create(file));
   const auto format = test_value(JinjaTemplate::compile(
       R"({% set s = messages[0].content %}{{ s.startswith("<a>") }},{{ s.endswith("</a>") }},)"
@@ -909,8 +908,8 @@ int main() {
   json_strings();
   requests();
   thinking_prompts();
+  chatml_controls();
   tagged_replies();
-  channel_replies();
   stop_strings();
   device_stats();
   metric_families();

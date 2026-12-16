@@ -44,9 +44,9 @@ Real speed will be lower.
 
 | Part | Source | Work |
 | --- | --- | --- |
-| Q8_0 projections, norm, conv, GDN, embedding, sampler | Qwen3.5 kernels | adapt shapes; GDN gate is sigmoid, not SiLU |
-| Attention | Qwen3.5 `attn*` | 256-wide heads, 2 KV heads, sigmoid gate on the output |
-| RoPE | Qwen3.5 | base 1e7, 64 dims; text positions are equal in all M-RoPE sections |
+| Q8_0 projections, norm, conv, GDN, embedding, sampler | `shaders/common` and `shaders/qwen4` | adapt shapes and use a sigmoid GDN gate |
+| Attention | `shaders/qwen4/attn` | 256-wide heads, 2 KV heads, sigmoid gate on the output |
+| RoPE | `attn_prep` | base 1e7, 64 dims; text positions are equal in all M-RoPE sections |
 | MoE routing | no earlier MoE design remains in the tree | new for Level Zero and for IQ4_XS / Q4_K |
 | Hyper-connection mix and combine | none | new |
 | PLE gate and dilated conv | none | new |
@@ -98,10 +98,10 @@ Each step ends with a check against llama.cpp tensor dumps
    62–64 GB/s on the 140T. Warm the GPU up before timing; cold runs read half.
    **Hyper-connections done** (`src/qwen4_ze_hc.*`: norm, Q8_0 down, SiLU, Q6_K up,
    mix, combine), checked against the CPU operations. Not yet profiled.
-   **GDN layer done** (`src/qwen4_ze_gdn.*`): Qwen3.5 `conv` and `gdn` kernels, a
+   **GDN layer done** (`src/layers/gdn.cpp`): `conv`, `gdn` and a
    sigmoid output kernel, checked against the CPU operations over five tokens.
-   **Attention layer done** (`src/qwen4_ze_attn.*`): FP32 KV, new `attn_g8` (8 query
-   heads per KV head), Qwen3.5 prep and merge; checked up to position 2046.
+   **Attention layer done** (`src/layers/attn.cpp`): FP32 KV, new `attn_g8` (8 query
+   heads per KV head), `attn_prep` and `attn_merge`; checked up to position 2046.
    **Mixture of experts done** (`src/qwen4_ze_moe.*`): routing on the GPU, expert
    decoders that take the expert from the route buffer. Not yet profiled.
    **Engram input, embedding and head done** (`src/qwen4_ze_ple.*`,
