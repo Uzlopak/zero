@@ -194,3 +194,42 @@ test('a later duplicate can fill an empty snippet at the result limit without re
     { url: page, title: 'First', text: 'Useful', author: 'Ada', published: '2025-03-01' }
   ]);
 });
+
+test('a successful redirect to an earlier failed result replaces its excerpt without changing rank', async (t) => {
+  const page = 'https://docs.test/page';
+  const other = 'https://docs.test/other';
+  const alias = 'https://docs.test/alias';
+  const later = 'https://docs.test/later';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      results: [
+        { url: page, title: 'First', content: 'Stale excerpt' },
+        { url: other, title: 'Other' },
+        { url: alias, title: 'Alias' },
+        { url: later, title: 'Later' }
+      ]
+    })
+  );
+  const reads: string[] = [];
+  const search = new Search(endpoint, async (url) => {
+    reads.push(url);
+    if (url === page) throw new Error('offline');
+    return {
+      url: url === alias ? page : url,
+      title: 'Guide',
+      text: 'Current page',
+      links: [],
+      author: 'Ada'
+    };
+  });
+  const results = await search.find(tool, { query: 'paper', numResults: 3 }, t.signal);
+  assert.deepEqual(reads, [page, other, alias, later]);
+  assert.deepEqual(
+    results.map((r) => r.url),
+    [page, other, later]
+  );
+  assert.equal(results[0].text, 'Current page');
+  assert.equal(results[0].title, 'First');
+  assert.equal(results[0].author, 'Ada');
+  assert.equal(results[0].notice, undefined);
+});

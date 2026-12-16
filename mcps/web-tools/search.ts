@@ -101,7 +101,19 @@ export class Search {
       };
       const enriched = await mapLimit(batch, (s) => enrich(s, o, read, signal, content));
       for (const source of enriched) {
-        if (source && !matches.has(source.url)) matches.set(source.url, source);
+        if (!source) continue;
+        const prior = matches.get(source.url);
+        if (!prior) matches.set(source.url, source);
+        else if (prior.notice && !source.notice) {
+          // A redirect recovered the full page. Keep the original result's
+          // position and label, but replace the fallback and its warning.
+          matches.set(source.url, {
+            ...source,
+            title: prior.title || source.title,
+            author: source.author || prior.author,
+            published: source.published || prior.published
+          });
+        }
       }
     }
     return [...matches.values()];
