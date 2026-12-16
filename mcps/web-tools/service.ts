@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { errorMonitor } from 'node:events';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
@@ -86,10 +87,14 @@ export function listen(config: Config, read: Reader = readPage) {
       res.end();
     });
   });
-  server.once('close', () => {
+  const release = () => {
     jobs.close();
     void handler.close();
-  });
+  };
+  // A bind failure emits error without close. Keep the error visible to the caller.
+  server.once(errorMonitor, release);
+  server.once('listening', () => server.off(errorMonitor, release));
+  server.once('close', release);
   return server.listen(config.port, '127.0.0.1');
 }
 

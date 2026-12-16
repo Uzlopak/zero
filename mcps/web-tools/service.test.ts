@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Jobs } from './jobs.ts';
+import { mkdtempDisposableSync, readFileSync } from 'node:fs';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { listen, settings } from './service.ts';
@@ -129,4 +132,19 @@ test('the HTTP adapter enforces the selection and validates legacy discovery', a
     ['web_fetch']
   );
   await assert.rejects(c.callTool({ name: 'web_search', arguments: { query: 'denied' } }), /not found/i);
+});
+
+test('a failed HTTP bind releases the research database for a retry', async (t) => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
+  const config = settings({});
+  const server = listen({ ...config, port: 0 });
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const db = join(dir.path, 'jobs.sqlite');
+  const second = listen({ ...config, port: address.port, db });
+  const [error] = await once(second, 'error');
+  assert.equal(error.code, 'EADDRINUSE');
+  new Jobs(db).close();
 });

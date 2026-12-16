@@ -166,8 +166,9 @@ be enforced and return an error.
 
 Up to four background jobs run concurrently for 120 seconds by default, with
 a maximum of 600 seconds. The store keeps fewer than 100 jobs and expires
-entries after 24 hours. Use one process per database and restrict file access
-to its operator. HTTP clients sharing an origin and token share a job scope.
+entries after 24 hours. The server holds an exclusive SQLite lock while running.
+Give each process its own database and restrict file access to its operator.
+HTTP clients sharing an origin and token share a job scope.
 Stdio has a separate scope. In-memory jobs disappear on exit. With a file,
 finished results survive restarts and interrupted jobs are marked cancelled.
 

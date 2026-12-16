@@ -89,11 +89,12 @@ test(
   async (t) => {
     using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
     const path = join(dir.path, 'jobs.sqlite');
+    new Jobs(path).close();
+    const db = new DatabaseSync(path);
+    db.exec("CREATE TRIGGER fail_save BEFORE UPDATE ON jobs BEGIN SELECT RAISE(FAIL, 'write failed'); END");
+    db.close();
     const jobs = new Jobs(path);
     try {
-      const db = new DatabaseSync(path);
-      db.exec("CREATE TRIGGER fail_save BEFORE UPDATE ON jobs BEGIN SELECT RAISE(FAIL, 'write failed'); END");
-      db.close();
       const id = jobs.start('owner', 10000, async () => ({ text: 'ready' }));
       const result = await jobs.wait('owner', id, t.signal);
       assert.equal(result.status, 'failed');
@@ -105,3 +106,48 @@ test(
     }
   }
 );
+
+test('a second job store cannot cancel live work as if the server had restarted', async (t) => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
+  const path = join(dir.path, 'jobs.sqlite');
+  const first = new Jobs(path);
+  const done = Promise.withResolvers<{ text: string }>();
+  const id = first.start('owner', 10000, () => done.promise);
+  try {
+    assert.throws(() => new Jobs(path).close(), /locked|in use/i);
+    assert.equal(first.get('owner', id).status, 'running');
+    done.resolve({ text: 'saved' });
+    assert.equal((await first.wait('owner', id, t.signal)).status, 'completed');
+  } finally {
+    first.close();
+  }
+  const next = new Jobs(path);
+  try {
+    assert.equal(next.get('owner', id).output?.text, 'saved');
+  } finally {
+    next.close();
+  }
+});
+
+test('startup cancels an orphaned running row once the database is free', () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), 'web-tools-'));
+  const path = join(dir.path, 'jobs.sqlite');
+  new Jobs(path).close();
+  const db = new DatabaseSync(path);
+  const state = { id: 'interrupted', status: 'running', success: true, outputReady: false };
+  db.prepare('INSERT INTO jobs VALUES (?,?,?,?)').run(
+    state.id,
+    'user',
+    Date.now() + 60000,
+    JSON.stringify(state)
+  );
+  db.close();
+  const next = new Jobs(path);
+  try {
+    const result = next.get('user', state.id);
+    assert.equal(result.status, 'cancelled');
+    assert.match(result.error?.message ?? '', /restarted/);
+  } finally {
+    next.close();
+  }
+});

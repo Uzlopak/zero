@@ -34,15 +34,22 @@ export class Jobs {
   private closed = false;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
-    this.db.exec(
-      'CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, owner TEXT, expires INTEGER, state TEXT)'
-    );
-    // A restart never replays requests that may already have reached a backend.
-    const orphaned = this.db
-      .prepare("SELECT id FROM jobs WHERE json_extract(state,'$.status')='running'")
-      .all();
-    for (const row of orphaned) this.stop(String(row.id), 'Server restarted');
-    this.expire();
+    try {
+      // Only a sole owner can distinguish interrupted jobs from live workers.
+      // SQLite keeps the lock across commits and releases it on process exit.
+      this.db.exec(`PRAGMA locking_mode=EXCLUSIVE;
+        BEGIN EXCLUSIVE;
+        CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, owner TEXT, expires INTEGER, state TEXT)`);
+      this.expire();
+      const orphaned = this.db
+        .prepare("SELECT id FROM jobs WHERE json_extract(state,'$.status')='running'")
+        .all();
+      for (const row of orphaned) this.stop(String(row.id), 'Server restarted');
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
   private expire() {
     this.db.prepare('DELETE FROM jobs WHERE expires <= ?').run(Date.now());
@@ -65,10 +72,12 @@ export class Jobs {
     this.expire();
     if (this.active.size >= 4) throw new Error('At most four concurrent runs');
     this.db
-      .prepare(`DELETE FROM jobs WHERE id IN (
+      .prepare(
+        `DELETE FROM jobs WHERE id IN (
         SELECT id FROM jobs WHERE id NOT IN (SELECT value FROM json_each(?))
         ORDER BY expires DESC, rowid DESC LIMIT -1 OFFSET 95
-      )`)
+      )`
+      )
       .run(JSON.stringify([...this.active.keys()]));
     const id = 'agent_run_' + randomUUID();
     const state: State = {
