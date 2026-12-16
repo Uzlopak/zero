@@ -19,7 +19,8 @@ const description = {
   web_fetch: 'Read public URLs as Markdown. Default 3000 characters per page. No browser scripts or login.',
   web_search_advanced:
     'Search with filters, page reads, passages, optional summaries and same-site subpages. One approval can read multiple URLs.',
-  crawling: 'Read a batch of public URLs as Markdown using web_fetch.',
+  crawling:
+    'Read a batch of public URLs as Markdown. Default 3000 characters per page. No browser scripts or login.',
   get_code_context: 'Find public technical documentation and code with source links. May read several pages.',
   company_research: 'Find public company sources and reports.',
   people_search: 'Search publicly indexed professional profiles.',

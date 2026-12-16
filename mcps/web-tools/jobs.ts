@@ -100,7 +100,7 @@ export class Jobs {
       success: true,
       status: 'running',
       outputReady: false,
-      message: 'Wait with agent_run and this runId.'
+      message: 'Research is running. Use the returned id as runId to check again later.'
     };
     this.insert(owner, state);
     const controller = new AbortController();

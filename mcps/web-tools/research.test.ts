@@ -108,3 +108,13 @@ test('repeated planned queries do not consume the research effort allowance', as
   assert('status' in result && result.status === 'completed');
   assert.deepEqual(queries, ['terms', 'license']);
 });
+
+test('status-only sessions can follow the running job guidance without agent_run', async (t) => {
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const runId = jobs.start('owner', 10000, async () => new Promise(() => {}));
+  const state = await research('agent_run_status', { runId }, 'owner', jobs, search, model, t.signal);
+  assert('id' in state && state.id === runId && state.status === 'running');
+  assert.match(state.message ?? '', /runId/);
+  assert.doesNotMatch(state.message ?? '', /\bagent_run\b/);
+});

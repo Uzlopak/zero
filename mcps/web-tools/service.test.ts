@@ -165,3 +165,22 @@ test('reject a non-finite value in a free-form input row before it can become JS
   assert.match(result, /finite/);
   assert.doesNotMatch(result, /MODEL_URL/);
 });
+
+test('standalone crawling discovery does not direct the agent to a disabled web_fetch tool', async (t) => {
+  const server = listen({ ...settings({ WEB_TOOLS_ENABLED: 'crawling' }), port: 0 });
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const client = new Client({ name: 'fixture', version: '1' });
+  t.after(() => client.close());
+  const url = new URL('http://127.0.0.1:' + address.port + '/mcp?tools=crawling');
+  await client.connect(new StreamableHTTPClientTransport(url));
+  const { tools } = await client.listTools();
+  assert.deepEqual(
+    tools.map((tool) => tool.name),
+    ['crawling']
+  );
+  assert.doesNotMatch(tools[0].description ?? '', /web_fetch/);
+  assert.match(tools[0].description ?? '', /Markdown/);
+});
