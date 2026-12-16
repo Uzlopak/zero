@@ -143,10 +143,16 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     };
     ZERO_CHECK(q5k(*qkv,buffer("qkv"),channels,false));
     ZERO_CHECK(q5k(ZeArg(*qkv,gate_rows),buffer("z"),inner));
-    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),buffer("x8"),chunk,m,hidden,5));
-    ZERO_CHECK(xmx(buffer("x8"),*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
-    ZERO_CHECK(xmx(buffer("x8"),ZeArg(*rates.words,size_t(vh)*hidden),ZeArg(*rates.scales,size_t(vh)*hidden/16),
-        buffer("alpha"),hidden,vh));
+    if (kernels_.contains("gdn_rates")) {
+      // Reuse the Q5_K input and its FP16 rounding error for both recurrent gates.
+      ZERO_CHECK(add("gdn_rates",{4,m/8,1},64,
+          {buffer("x16"),buffer("x16lo"),*rates.words,*rates.scales,buffer("beta"),buffer("alpha")}));
+    } else {
+      ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),buffer("x8"),chunk,m,hidden,5));
+      ZERO_CHECK(xmx(buffer("x8"),*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
+      ZERO_CHECK(xmx(buffer("x8"),ZeArg(*rates.words,size_t(vh)*hidden),ZeArg(*rates.scales,size_t(vh)*hidden/16),
+          buffer("alpha"),hidden,vh));
+    }
     ZERO_CHECK(add("conv",{heads,1,1},128,{buffer("qkv"),*conv,buffer("conv"),*history,chunk,u(heads),
         u(2*c_.key_heads),u(0)}));
     ZERO_CHECK(add("gdn",{state/16,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,buffer("alpha"),
