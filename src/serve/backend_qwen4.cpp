@@ -38,6 +38,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   Qwen4ZeOptions gpu;
   gpu.positions = engine.context;
   gpu.draft = parsed.draft;
+  gpu.precise_prefill = parsed.precise_prefill;
   gpu.expert_activity = options.expert_activity;
   gpu.dflash2 = parsed.drafter;
   gpu.drafts = parsed.drafts;

@@ -105,7 +105,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     if (plan.combined) {
       auto graph=combined_.get(plan.combined,[&] {
         return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
-            plan.combined,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair);
+            plan.combined,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair,options_.precise_prefill);
       });
       if (!graph) return failed(std::unexpected(graph.error()));
       last=*graph;

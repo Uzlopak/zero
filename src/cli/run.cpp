@@ -71,6 +71,7 @@ Status generate(const CliOptions& o) {
   gpu.dflash2=o.drafter;
   gpu.drafts=o.drafts;
   gpu.ngram=o.ngram;
+  gpu.precise_prefill=o.precise_prefill;
   gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
   gpu.max_expert_cache=o.max_expert_cache;
   gpu.model_path=o.gguf;

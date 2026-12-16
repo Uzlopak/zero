@@ -1,7 +1,8 @@
 #pragma once
-// A chunk of prompt tokens through the whole trunk at once. Most Q8_0 projections use int8
-// activations. The 35B DeltaNet alpha and beta projections share the Q5_K projection's FP16
-// activations and rounding errors. Experts use FP16 and are grouped over the chunk.
+// A chunk of prompt tokens through the whole trunk at once. Most Q8_0 projections use INT8
+// activations by default or INT16 with --precise-prefill. The 35B DeltaNet alpha and beta
+// projections share the Q5_K projection's FP16 activations and rounding errors.
+// Experts use FP16 and are grouped over the chunk.
 // Results differ slightly from the one-token path. No head: Qwen4Ze runs its own on the residual
 // of the chunk's last token (residual()).
 #include "model/config.hpp"
@@ -26,6 +27,11 @@ class Qwen4ZePrefill {
  public:
   // Widest first so narrower graphs can borrow the first graph's scratch buffers.
   static constexpr std::array<uint32_t,8> widths{1024,512,256,128,64,32,16,8};
+  // Up to 32 runs, attn_g8 assigns one 64-key chunk to each nonempty
+  // run. Omitting trailing empties preserves that partition at every row.
+  [[nodiscard]] static constexpr uint32_t dense_segments(uint32_t position,uint32_t width) {
+    return std::min(qwen4_attn_segments,(position+width-1)/64+1);
+  }
   [[nodiscard]] static constexpr std::span<const uint32_t> widths_for(uint32_t positions) {
     std::span<const uint32_t> fits=widths;
     // The head reads the last residual directly, so it needs no spare KV position.
@@ -54,7 +60,7 @@ class Qwen4ZePrefill {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,
-      bool qsa_pair=true);  // wider: lends its activation buffers; nvfp4: the
+      bool qsa_pair=true, bool precise_prefill=false);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
   // What create() refuses before loading anything.
   [[nodiscard]] static Status check(const Qwen4Config&, uint32_t layers, uint32_t positions, uint32_t width,
@@ -84,6 +90,7 @@ class Qwen4ZePrefill {
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   uint32_t capacity_=0;
+  bool precise_prefill_=false;
   bool qsa_pair_=false;                           // two exact E4M3 queries per score subgroup
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
   // (the last entry is unused).

@@ -22,6 +22,15 @@ kernels from `ze` next to the executable (or `$ZERO_KERNELS`).
   -p 0 -n 128 -d 256 --seed 42 -o json > build/tg128-depth256.json
 ```
 
+Qwen4 also accepts `--precise-prefill` for generation and `zero serve`. It uses
+two integer DPAS passes for the attention, DeltaNet output and shared expert
+projections during prefill. This can reduce numerical error. The precise path
+packs activations as it computes attention and DeltaNet outputs. It also skips
+empty 64-key segments in dense attention. The throughput impact depends on the
+prompt length and existing context, so benchmark both at representative depths.
+Weights, KV format and single-token decoding are unchanged. Saved
+prompt states are specific to the chosen precision.
+
 With only `-m FILE`, defaults are **independent pp512 and tg128** tests,
 logical batch 2048, physical graph capacity 512, five measured repetitions,
 depth zero and seed zero. Generation starts with fresh state. `-p 0` or `-n 0`
@@ -45,6 +54,7 @@ independent tests too. Both values in `-pg` must be positive.
 | `--expert-cache-idle-timeout SEC` | Idle timeout for disk-backed experts in whole seconds. Set to 0 to disable only idle eviction. | 300 |
 | `--expert-cache-memory-reserve-mib N` | Target available system memory in MiB. Set to 0 to disable pressure eviction. | 2048 |
 | `--expert-cache-read-threads N` | Number of workers for expert reads and packing, from 1 to 768. | 16 |
+| `--precise-prefill` | use INT16 activations for batched Qwen4 Q8_0 projections | off |
 | `--draft` | maintain MTP caches during prefill and fixed-input decode; no speculative generation | off |
 | `--expert-activity` | include the server's target-model routing collection in both timed phases | off |
 | `--temp` | GPU sampling temperature; zero selects greedy | 0 |

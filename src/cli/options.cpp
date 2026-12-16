@@ -106,6 +106,11 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
     }
     if (flag=="--prompt-cache-ro") { o.prompt_cache_ro=true; continue; }
     if (flag=="--prompt-cache-all") { o.prompt_cache_all=true; continue; }
+    if (flag=="--precise-prefill") {
+      if (o.precise_prefill) return failure("duplicate --precise-prefill");
+      o.precise_prefill=true;
+      continue;
+    }
     if (flag=="--draft") { o.draft=true; continue; }
     if (flag=="--model-draft") {
       if (i+1==argc) return failure("--model-draft needs a DFlash 2 checkpoint directory");
