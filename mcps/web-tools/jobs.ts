@@ -18,14 +18,25 @@ type State = {
   message?: string;
 };
 
-function saveFailure(id: string): State {
+function storageFailure(id: string, operation: 'save' | 'read'): State {
   return {
     id,
     status: 'failed',
     success: false,
     outputReady: false,
-    error: { message: 'Could not save research result' }
+    error: { message: 'Could not ' + operation + ' research result' }
   };
+}
+
+function storedState(id: string, raw: unknown): State {
+  try {
+    const state = JSON.parse(String(raw));
+    if (state?.id === id && ['running', 'completed', 'failed', 'cancelled'].includes(state.status))
+      return state;
+  } catch {
+    // Keep an unreadable row intact and its contents out of diagnostics.
+  }
+  return storageFailure(id, 'read');
 }
 
 export class Jobs {
@@ -41,10 +52,14 @@ export class Jobs {
         BEGIN EXCLUSIVE;
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, owner TEXT, expires INTEGER, state TEXT)`);
       this.expire();
-      const orphaned = this.db
-        .prepare("SELECT id FROM jobs WHERE json_extract(state,'$.status')='running'")
-        .all();
-      for (const row of orphaned) this.stop(String(row.id), 'Server restarted');
+      // SQLite's JSON depth limit is lower than the model parser's. Decode
+      // one row at a time with the same reader used for status lookups.
+      const orphaned: string[] = [];
+      for (const row of this.db.prepare('SELECT id, state FROM jobs').iterate()) {
+        const id = String(row.id);
+        if (storedState(id, row.state).status === 'running') orphaned.push(id);
+      }
+      for (const id of orphaned) this.stop(id, 'Server restarted');
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.close();
@@ -65,9 +80,9 @@ export class Jobs {
     this.expire();
     const row = this.db.prepare('SELECT state FROM jobs WHERE id=? AND owner=?').get(id, owner);
     if (!row) throw new Error('Unknown or expired run');
-    const state: State = JSON.parse(String(row.state));
+    const state = storedState(id, row.state);
     // A failed terminal write can leave a running row without a worker.
-    return state.status === 'running' && !this.active.has(id) ? saveFailure(id) : state;
+    return state.status === 'running' && !this.active.has(id) ? storageFailure(id, 'save') : state;
   }
   private insert(owner: string, state: State) {
     // Evict old reports only if their replacement is stored successfully.
@@ -113,7 +128,7 @@ export class Jobs {
       try {
         this.save(result);
       } catch {
-        resolve(saveFailure(id));
+        resolve(storageFailure(id, 'save'));
         return;
       }
       resolve(result);
