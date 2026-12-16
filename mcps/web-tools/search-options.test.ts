@@ -154,3 +154,26 @@ test('PDF results retain their URL restriction after a redirect', async (t) => {
     [links[1]]
   );
 });
+
+test('basic search consumes standalone category hints without changing literal URLs', async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    requests.push(url.searchParams.get('q')!);
+    return Response.json({ results: [] });
+  });
+  const search = snippets();
+  for (const query of [
+    'Ada CATEGORY:personal   site Lovelace',
+    'category:personalsite Ada Lovelace',
+    'Ada category:company Lovelace',
+    'https://docs.test/category:news'
+  ]) {
+    await search.find('web_search', { query }, t.signal);
+  }
+  assert.deepEqual(requests, [
+    'Ada Lovelace personal homepage',
+    'Ada Lovelace personal homepage',
+    'Ada Lovelace company official',
+    'https://docs.test/category:news'
+  ]);
+});

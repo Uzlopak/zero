@@ -80,6 +80,15 @@ for (const mode of ['http', 'stdio'])
         readFileSync(new URL('./schemas/' + tool.name + '.schema.json', import.meta.url), 'utf8')
       );
       assert.deepEqual(tool.inputSchema, expected);
+      // Check what an agent can discover even if a checked-in schema changes.
+      const fields = Object.entries(tool.inputSchema.properties ?? {});
+      assert(fields.length > 0, tool.name);
+      for (const [name, field] of fields) {
+        assert(
+          field && typeof field === 'object' && 'type' in field && typeof field.type === 'string',
+          tool.name + '.' + name
+        );
+      }
       if (tool.name === 'agent_run' || tool.name === 'agent_run_status') {
         const output = new URL('./schemas/agent_run.output.schema.json', import.meta.url);
         assert.deepEqual(tool.outputSchema, JSON.parse(readFileSync(output, 'utf8')));

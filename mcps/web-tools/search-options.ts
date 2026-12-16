@@ -67,10 +67,12 @@ export function publicationDate(value: string) {
 export function parseOptions(tool: string, args: SearchOptions) {
   const options = { ...args };
   let query = phrase(args.query);
-  const inline = /\bcategory:(company|publication|news|personal site|people)\b/i.exec(query);
+  const inline = /(?<!\S)category:(company|publication|news|personal\s*site|people)(?!\S)/i.exec(query);
   if (inline && tool === 'web_search') {
-    options.category = inline[1].toLowerCase();
-    query = phrase(query.replace(inline[0], ''));
+    options.category = inline[1].toLowerCase().replace(/^personal\s*site$/, 'personal site');
+    const before = query.slice(0, inline.index).trimEnd();
+    const after = query.slice(inline.index + inline[0].length).trimStart();
+    query = phrase(before + ' ' + after);
   }
   let defaultCount = 10;
   if (tool === 'linkedin_search') {
