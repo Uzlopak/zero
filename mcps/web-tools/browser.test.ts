@@ -23,6 +23,8 @@ test(
     let searches = 0,
       reads = 0;
     const finish = Promise.withResolvers<void>();
+    const releaseSearch = Promise.withResolvers<void>();
+    t.after(() => releaseSearch.resolve());
     t.after(() => finish.resolve());
     let modelCalls = 0;
     const engine = createServer(async (req, res) => {
@@ -36,6 +38,7 @@ test(
         return;
       }
       searches++;
+      await releaseSearch.promise;
       res.setHeader('content-type', 'application/json');
       res.end(
         JSON.stringify({
@@ -142,7 +145,15 @@ test(
     assert.match(await decide('Deny'), /denied/);
     assert.equal(searches, 0);
     await send('web_search', 'query', 'Node');
-    assert.match(await decide('Allow once'), /Title: Node guide/);
+    const [results] = await Promise.all([
+      decide('Allow once'),
+      page
+        .getByText('Searching web for "Node"', { exact: true })
+        .first()
+        .waitFor()
+        .finally(() => releaseSearch.resolve())
+    ]);
+    assert.match(results, /Title: Node guide/);
     assert.equal(searches, 1);
     await page.getByText('Searched web for "Node"', { exact: true }).first().click();
     await page.locator('a[href="https://guide.test/page"]').first().waitFor();
