@@ -1,4 +1,5 @@
 import { Ajv } from '@modelcontextprotocol/server/validators/ajv';
+import { exceedsCharacters } from './text.ts';
 import { backend } from './network.ts';
 import { phrase } from './search-options.ts';
 import type { Source } from './search.ts';
@@ -19,7 +20,7 @@ export function outputValidator(schema?: Json): CheckOutput | undefined {
       throw new Error('outputSchema numbers must be finite');
     return value;
   });
-  if (key.length > 8192) throw new Error('outputSchema exceeds 8192 characters');
+  if (exceedsCharacters(key, 8192)) throw new Error('outputSchema exceeds 8192 characters');
   if (lastSchema?.key === key) return lastSchema.check;
   function visit(o: unknown, level: number) {
     if (level > 8 || !o || typeof o !== 'object' || Array.isArray(o))
@@ -100,7 +101,7 @@ export async function complete(
   if (first?.message?.refusal) throw new Error('Model refused the request');
   if (
     typeof content !== 'string' ||
-    content.length > 100000 ||
+    exceedsCharacters(content, 100000) ||
     (first.finish_reason !== undefined && first.finish_reason !== 'stop') ||
     first.message.tool_calls?.length ||
     first.message.function_call

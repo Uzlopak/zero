@@ -1,5 +1,5 @@
 import { count } from './network.ts';
-import { truncate } from './text.ts';
+import { exceedsCharacters, truncate } from './text.ts';
 
 export const maxPageReads = 30;
 
@@ -35,7 +35,7 @@ export interface SearchOptions {
 }
 
 export function phrase(value: string, name = 'query', limit = 2000) {
-  if (!value?.trim() || value.length > limit)
+  if (!value?.trim() || exceedsCharacters(value, limit))
     throw new Error(name + ' must contain 1 to ' + limit + ' characters');
   return value.trim();
 }

@@ -192,6 +192,8 @@ for (const mode of ['http', 'stdio'])
     assert.match(await call('get_code_context', { query: 'API' }), /github.com/);
     const outputSchema = { type: 'object', properties: { value: { type: 'integer' } }, required: ['value'] };
     assert.match(await call('deep_search', { objective: 'research', outputSchema }), /"value":42/);
+    const multilingual = { objective: '𐐀'.repeat(1000), systemPrompt: '😀'.repeat(32000), outputSchema };
+    assert.match(await call('deep_search', multilingual), /"value":42/);
     const run = JSON.parse(await call('agent_run', { query: 'research', outputSchema }));
     const id = run.id;
     const final = JSON.parse(await call('agent_run', { runId: id }));

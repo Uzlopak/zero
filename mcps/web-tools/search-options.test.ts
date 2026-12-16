@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { phrase } from './search-options.ts';
 import { Search } from './search.ts';
 
 const tool = 'web_search_advanced';
@@ -104,4 +105,10 @@ test('only usable metadata reaches source cards and publication filters', async 
     cards,
     /^Title: docs.test\nURL: https:\/\/docs.test\/\nPublished: 2025-02-03\nAuthor: N\/A\nHighlights:\nvisible$/
   );
+});
+
+test('query limits count Unicode code points', () => {
+  const full = '𐐀'.repeat(2000);
+  assert.equal(phrase(full), full);
+  assert.throws(() => phrase(full + 'a'), /2000 characters/);
 });

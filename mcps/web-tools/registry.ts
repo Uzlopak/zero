@@ -11,7 +11,7 @@ import { Jobs } from './jobs.ts';
 import { research } from './research.ts';
 import { complete, type Model, type Json } from './synthesis.ts';
 import { reason } from './network.ts';
-import { truncate } from './text.ts';
+import { exceedsCharacters, truncate } from './text.ts';
 
 const description = {
   web_search: 'Search the public web for up to 10 sources by default. Returns links and excerpts.',
@@ -101,7 +101,8 @@ export function registry(
       const signal = AbortSignal.any(signals);
       try {
         signal.throwIfAborted();
-        if (JSON.stringify(args).length > 65536) throw new Error('Tool arguments exceed 65536 characters');
+        if (exceedsCharacters(JSON.stringify(args), 65536))
+          throw new Error('Tool arguments exceed 65536 characters');
         if (name === 'web_fetch' || name === 'crawling') {
           const result = await fetchPages(args as { urls: string[]; maxCharacters?: number }, read, signal);
           return text(result.text, result.isError);

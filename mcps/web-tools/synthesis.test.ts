@@ -71,3 +71,23 @@ test('out-of-range schema numbers cannot alias a cached JSON null', () => {
   assert.throws(() => outputValidator(JSON.parse('{"const":1e400}')), /finite/);
   assert.equal(outputValidator({ const: null }), check);
 });
+
+test('output schema character limit counts Unicode code points', () => {
+  const schema = { type: 'string', description: '' };
+  schema.description = '😀'.repeat(8192 - JSON.stringify(schema).length);
+  assert(outputValidator(schema)?.('ok'));
+  schema.description += 'a';
+  assert.throws(() => outputValidator(schema), /8192 characters/);
+});
+
+test('model answer limit counts Unicode code points before parsing JSON', async (t) => {
+  const model = { name: 'fixture', url: 'https://model.test' };
+  const answer = { text: '' };
+  answer.text = '😀'.repeat(100000 - JSON.stringify(answer).length);
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] })
+  );
+  assert.equal((await complete(model, 'summary', {}, t.signal)).text, answer.text);
+  answer.text += 'a';
+  await assert.rejects(complete(model, 'summary', {}, t.signal), /oversized/);
+});
