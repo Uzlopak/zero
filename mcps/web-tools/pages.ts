@@ -47,6 +47,15 @@ function cleanDocument(doc: Document) {
       node.remove();
   }
   if (!doc.body) throw new Error(noContent);
+  // Readability drops input controls. Keep only the visible task state, with
+  // a text marker so that an otherwise empty status cell survives extraction.
+  for (const box of doc.querySelectorAll<HTMLInputElement>('input[type="checkbox" i]')) {
+    if (!box.closest('li,td,th')) continue;
+    const marker = doc.createElement('span');
+    marker.dataset.zeroTask = '';
+    marker.textContent = box.checked ? '☑' : '☐';
+    box.replaceWith(marker, ' ');
+  }
 }
 
 export function extract({ url, body, type }: DocumentBody): Page {

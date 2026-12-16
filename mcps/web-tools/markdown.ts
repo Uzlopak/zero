@@ -57,6 +57,13 @@ export function markdown(main: HTMLElement) {
   for (const table of main.querySelectorAll('table')) prepareTable(table);
   return new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
     .use(gfm)
+    .addRule('taskState', {
+      filter: (node) =>
+        node.nodeName === 'SPAN' &&
+        node.hasAttribute('data-zero-task') &&
+        (node.textContent === '☑' || node.textContent === '☐'),
+      replacement: (_, node) => (node.textContent === '☑' ? '[x]' : '[ ]')
+    })
     .addRule('subOrSuperscript', { filter: ['sup', 'sub'], replacement: subOrSuperscript })
     .addRule('preformatted', {
       filter: 'pre',

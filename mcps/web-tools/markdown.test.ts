@@ -21,3 +21,33 @@ test('superscript reference links stay attached to their destinations', () => {
   });
   assert.match(page.text, /\[1\]\(https:\/\/docs.test\/guide#note\)/);
 });
+
+test('HTML task lists retain checked and unchecked states without exposing form values', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<article><ul>' +
+      '<li><input type="checkbox" checked disabled value="private"> Built</li>' +
+      '<li><label><input type="checkbox" disabled>Review</label></li>' +
+      '<li><input type="checkbox" hidden checked>Ordinary item</li>' +
+      '</ul><form><input type="checkbox" checked>Do not include</form></article>'
+  });
+  assert.match(page.text, /\* +\[x\] Built/);
+  assert.match(page.text, /\* +\[ \] Review/);
+  assert.match(page.text, /\* +Ordinary item/);
+  assert.doesNotMatch(page.text, /private|Do not include/);
+});
+
+test('checkbox-only table cells keep their status', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<table><tr><th>Version</th><th>Supported</th></tr>' +
+      '<tr><td>1.0</td><td><input type="checkbox" disabled></td></tr>' +
+      '<tr><td>2.0</td><td><input type="checkbox" checked disabled></td></tr></table>'
+  });
+  assert.match(page.text, /\| 1\.0 \| \[ \] \|/);
+  assert.match(page.text, /\| 2\.0 \| \[x\] \|/);
+});
