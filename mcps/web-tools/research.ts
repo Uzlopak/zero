@@ -82,10 +82,10 @@ export async function research(
   if (prior && !prior.outputReady) throw new Error('previousRunId must be complete');
   if (!model || !search.endpoint) throw new Error('Research requires MODEL_URL and SEARXNG_URL');
   if ((args.search_queries?.length ?? 0) > 5) throw new Error('At most five search_queries');
-  args.search_queries?.forEach((q) => phrase(q, 'search_queries', 200));
+  const supplied = args.search_queries?.map((q) => phrase(q, 'search_queries', 200));
   const work = async (abort: AbortSignal) => {
-    let queries = args.search_queries;
-    if (!queries?.length) {
+    const queries = new Set(supplied);
+    if (!queries.size) {
       // Only public source hints belong in the plan that produces outbound
       // searches. Keep report text, URL parameters and input rows for synthesis.
       const previousSources = prior?.output?.grounding?.map(({ title, url }) => ({
@@ -109,9 +109,12 @@ export async function research(
         plan.queries.some((q) => typeof q !== 'string')
       )
         throw new Error('Invalid research plan');
-      queries = plan.queries.slice(0, breadth).map((q) => phrase(q, 'planned query', 500));
+      for (const candidate of plan.queries) {
+        queries.add(phrase(candidate, 'planned query', 500));
+        if (queries.size === breadth) break;
+      }
     }
-    const [primary, ...additionalQueries] = new Set(queries);
+    const [primary, ...additionalQueries] = queries;
     const sources = await search.find(
       'web_search_advanced',
       { query: primary, additionalQueries, numResults: n, textMaxCharacters: limit },

@@ -63,3 +63,31 @@ test('a cancelled create starts no job and discloses no run ID', async (t) => {
   assert.equal(start.mock.callCount(), 0);
   assert.equal(notify.mock.callCount(), 0);
 });
+
+test('repeated planned queries do not consume the research effort allowance', async (t) => {
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const queries: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.hostname === 'search.test') {
+      queries.push(url.searchParams.get('q')!);
+      return Response.json({ results: [{ url: 'https://docs.test/guide' }] });
+    }
+    const input = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
+    const reply = input.evidence
+      ? { text: 'Result [1]', sourceIds: [1] }
+      : { queries: ['terms', ' terms ', 'license', 'terms', 'outside budget'] };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
+  });
+  const result = await research(
+    'agent_run',
+    { query: 'usage rights', effort: 'low' },
+    'owner',
+    jobs,
+    search,
+    model,
+    t.signal
+  );
+  assert('status' in result && result.status === 'completed');
+  assert.deepEqual(queries, ['terms', 'license']);
+});
