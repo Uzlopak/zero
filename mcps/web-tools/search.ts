@@ -38,6 +38,7 @@ export class Search {
     try {
       const results = await this.collect(tool, args, AbortSignal.any([parent, controller.signal]));
       parent.throwIfAborted();
+      for (const source of results) source.title ||= new URL(source.url).hostname.replace(/\.$/, '');
       return results;
     } catch (error) {
       controller.abort(error);

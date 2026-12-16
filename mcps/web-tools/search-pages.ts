@@ -66,6 +66,7 @@ export async function enrich(
   return {
     ...src,
     url: page.url,
+    title: src.title || page.title,
     author: src.author || page.author,
     published: src.published || (page.published && publicationDate(page.published)),
     text: await content(page)

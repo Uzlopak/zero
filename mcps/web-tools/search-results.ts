@@ -6,6 +6,23 @@ import type { Source } from './search.ts';
 type Batch = { results: unknown[]; incomplete: boolean };
 const string = (v: unknown) => (typeof v === 'string' ? v : '');
 
+function label(value: unknown) {
+  const text = singleLine(string(value));
+  return text === 'N/A' ? '' : text;
+}
+
+function byline(row: Record<string, unknown>) {
+  let names = label(row.author);
+  if (names || !Array.isArray(row.authors)) return names;
+  for (const author of row.authors) {
+    const name = label(author);
+    if (!name) continue;
+    names += (names ? ', ' : '') + name;
+    if (names.length >= 1024) break; // At least 512 Unicode code points.
+  }
+  return singleLine(names);
+}
+
 export function resultBatch(data: Record<string, unknown>): Batch {
   if (!Array.isArray(data.results)) throw new Error('Expected SearXNG JSON results');
   return {
@@ -36,9 +53,11 @@ export function candidates(batches: Batch[], o: Options) {
     } catch {
       continue;
     }
-    const host = url.hostname.replace(/\.$/, '');
     if (!o.allowedResult(url) || sources.has(url.href)) continue;
-    const published = publicationDate(string(r.publishedDate || r.published_date).trim());
+    const published =
+      publicationDate(string(r.publishedDate).trim()) ||
+      publicationDate(string(r.published_date).trim()) ||
+      publicationDate(string(r.pubdate).trim());
     if (
       (o.startPublishedDate || o.endPublishedDate) &&
       (!published ||
@@ -46,13 +65,12 @@ export function candidates(batches: Batch[], o: Options) {
         (o.endPublishedDate && published > o.endPublishedDate))
     )
       continue;
-    const title = singleLine(string(r.title));
     sources.set(url.href, {
       url: url.href,
-      title: title && title !== 'N/A' ? title : host,
+      title: label(r.title),
       text: singleLine(string(r.content)),
-      published: singleLine(published),
-      author: singleLine(string(r.author))
+      published,
+      author: byline(r)
     });
     if (sources.size === limit) break;
   }
