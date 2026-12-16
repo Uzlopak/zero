@@ -18,9 +18,19 @@ type State = {
   message?: string;
 };
 
+function saveFailure(id: string): State {
+  return {
+    id,
+    status: 'failed',
+    success: false,
+    outputReady: false,
+    error: { message: 'Could not save research result' }
+  };
+}
+
 export class Jobs {
   private db: DatabaseSync;
-  private active = new Map<string, { controller: AbortController; pending: Promise<void> }>();
+  private active = new Map<string, { controller: AbortController; pending: Promise<State> }>();
   private closed = false;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -47,14 +57,19 @@ export class Jobs {
     this.expire();
     const row = this.db.prepare('SELECT state FROM jobs WHERE id=? AND owner=?').get(id, owner);
     if (!row) throw new Error('Unknown or expired run');
-    return JSON.parse(String(row.state));
+    const state: State = JSON.parse(String(row.state));
+    // A failed terminal write can leave a running row without a worker.
+    return state.status === 'running' && !this.active.has(id) ? saveFailure(id) : state;
   }
   start(owner: string, ms: number, work: (signal: AbortSignal) => Promise<Report>) {
     this.expire();
     if (this.active.size >= 4) throw new Error('At most four concurrent runs');
-    this.db.exec(
-      "DELETE FROM jobs WHERE id IN (SELECT id FROM jobs WHERE json_extract(state,'$.status') != 'running' ORDER BY expires DESC LIMIT -1 OFFSET 95)"
-    );
+    this.db
+      .prepare(`DELETE FROM jobs WHERE id IN (
+        SELECT id FROM jobs WHERE id NOT IN (SELECT value FROM json_each(?))
+        ORDER BY expires DESC, rowid DESC LIMIT -1 OFFSET 95
+      )`)
+      .run(JSON.stringify([...this.active.keys()]));
     const id = 'agent_run_' + randomUUID();
     const state: State = {
       id,
@@ -68,24 +83,36 @@ export class Jobs {
       .run(id, owner, Date.now() + 86400000, JSON.stringify(state));
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]);
-    const pending = Promise.resolve()
-      .then(() => work(signal))
-      .then((output) => {
-        signal.throwIfAborted();
-        this.save({ id, success: true, status: 'completed', outputReady: true, output });
-      })
-      .catch((error) => {
-        if (!this.closed)
-          this.save({
-            id,
-            success: false,
-            status: 'failed',
-            outputReady: false,
-            error: { message: reason(error) }
-          });
-      })
-      .finally(() => this.active.delete(id));
+    const { promise: pending, resolve } = Promise.withResolvers<State>();
+    // Settle exactly once, even if a provider returns after timeout or shutdown.
+    const finish = (result: State) => {
+      if (!this.active.delete(id)) return;
+      signal.removeEventListener('abort', abort);
+      try {
+        this.save(result);
+      } catch {
+        resolve(saveFailure(id));
+        return;
+      }
+      resolve(result);
+    };
+    const fail = (error: unknown) =>
+      finish({
+        id,
+        success: false,
+        status: controller.signal.aborted ? 'cancelled' : 'failed',
+        outputReady: false,
+        error: { message: reason(error) }
+      });
+    const abort = () => fail(signal.reason);
     this.active.set(id, { controller, pending });
+    signal.addEventListener('abort', abort, { once: true });
+    void Promise.resolve()
+      .then(() => {
+        signal.throwIfAborted();
+        return work(signal);
+      })
+      .then((output) => finish({ id, success: true, status: 'completed', outputReady: true, output }), fail);
     return id;
   }
   async wait(owner: string, id: string, signal: AbortSignal) {
@@ -94,12 +121,12 @@ export class Jobs {
     if (!task) return state;
     const complete = new AbortController();
     try {
-      await Promise.race([
+      const result = await Promise.race([
         task.pending,
-        delay(8000, undefined, { signal: AbortSignal.any([signal, complete.signal]) })
+        delay(8000, state, { signal: AbortSignal.any([signal, complete.signal]) })
       ]);
       signal.throwIfAborted();
-      return this.get(owner, id);
+      return result;
     } finally {
       complete.abort();
     }
@@ -107,10 +134,7 @@ export class Jobs {
   close() {
     if (this.closed) return;
     this.closed = true;
-    for (const [id, task] of this.active) {
-      task.controller.abort();
-      this.stop(id, 'Service closed');
-    }
+    for (const task of this.active.values()) task.controller.abort(new Error('Service closed'));
     this.db.close();
   }
 }
