@@ -212,6 +212,16 @@ test('subpage discovery skips inline code examples and deleted Markdown links', 
   assert.deepEqual(extract({ url, type: 'text/markdown', body }).links, ['https://docs.test/live']);
 });
 
+test('HTML examples and deleted links do not consume the subpage discovery budget', () => {
+  const examples = ['pre', 'code', 'kbd', 'samp', 'del', 's', 'strike']
+    .map((tag) => '<' + tag + '><em><a href="/' + tag + '">Old</a></em></' + tag + '>')
+    .join(' ');
+  const body = '<main><p>Guide</p>' + examples + '<p>Visit <a href="/live">current docs</a>.</p></main>';
+  const page = extract({ url, type: 'text/html', body });
+  assert.deepEqual(page.links, ['https://docs.test/live']);
+  assert.match(page.text, /current docs/);
+});
+
 test('Markdown links resolve character references before URL and origin checks', () => {
   const body = [
     '[First](/details?edition=2&amp;lang=en)',

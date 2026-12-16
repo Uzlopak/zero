@@ -89,7 +89,8 @@ export function extract({ url, body, type }: DocumentBody): Page {
     const { links, resolve } = pageLinks(url);
     for (const el of doc.querySelectorAll<HTMLAnchorElement | HTMLImageElement>('a[href],img[src]')) {
       const attr = el.tagName === 'A' ? 'href' : 'src';
-      const target = resolve(el.getAttribute(attr)!, base, attr === 'href');
+      const follow = attr === 'href' && !el.closest('pre,code,kbd,samp,del,s,strike');
+      const target = resolve(el.getAttribute(attr)!, base, follow);
       if (target) el.setAttribute(attr, target);
       else el.removeAttribute(attr);
     }

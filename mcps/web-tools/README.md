@@ -194,7 +194,8 @@ Zero blocks duplicate status calls in one turn. Ask again in a later message.
 The server checks citation IDs, including groups and ranges such as `[1, 3]`
 and `[1–3]`, against collected sources and validates requested
 structured results. Code samples, deleted text and image labels do not count
-as citations or supply subpage links in Markdown.
+as citations. Links inside examples and deleted passages in HTML and Markdown
+are excluded from subpage discovery.
 Numbered Markdown links must point to the matching source. The grounding list
 contains the cited sources in order of first use. These checks cannot verify
 the truth of each claim. With `structuredOutput: true`, `deep_search` requests
