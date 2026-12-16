@@ -20,9 +20,9 @@ int main(int argc, char** argv) {
       !down.kernel.info().spill_bytes && !down.kernel.info().private_bytes,
       "down kernel must retain SIMD8 and 128 GRFs without scratch");
   test_require(joint.kernel.info().subgroup_size==8,"joint kernel retains native SIMD8");
-  test_require(joint.kernel.info().registers==128 && !joint.kernel.info().spill_bytes &&
+  test_require(joint.kernel.info().registers==256 && !joint.kernel.info().spill_bytes &&
       !joint.kernel.info().private_bytes && joint.kernel.info().local_bytes==1024,
-      "joint kernel needs small GRF mode, the 1 KiB pair table and no scratch");
+      "joint kernel needs 256 GRFs, the 1 KiB pair table and no scratch");
   constexpr uint32_t experts=16, used=4, capacity=1032, hidden=2048, width=512, slots=capacity*used;
   const auto u=[](uint32_t value) { return ZeArg::u32(value); };
   const auto device=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device)); };
@@ -85,8 +85,9 @@ int main(int argc, char** argv) {
     }
   };
   // Expert zero gets every token. Exercise both sides of each eight-entry
-  // store tile, including the last tile of a 24-entry down projection.
-  for (const uint32_t tokens:{0u,1u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,65u,129u,517u,1025u,0u}) {
+  // store tile, including the 64-entry group boundary and the 24-entry down projection.
+  for (const uint32_t tokens:{0u,1u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,
+      39u,40u,41u,47u,48u,49u,55u,56u,57u,63u,64u,65u,127u,128u,129u,517u,1025u,0u}) {
     for (const auto* out:{&expected,&got,&expected_down,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
     auto batch=test_value(ZeBatch::create(*context,8));
     test_ok(batch.add("group",group.kernel,{1,1,1},{experts,1,1},
@@ -101,7 +102,7 @@ int main(int argc, char** argv) {
     test_ok(batch.add("SiLU pack",pack.kernel,packing,{64,1,1},
         {gate,up,counts,order,starts,expected,u(width),u(capacity),u(1),u(1)}));
     // ABI: input, gate weights, counts, up weights, starts8, FP16 tiles, K, N, capacity.
-    test_ok(batch.add("joint",joint.kernel,{(capacity+31)/32,width/64,experts},{64,1,1},
+    test_ok(batch.add("joint",joint.kernel,{(capacity+63)/64,width/64,experts},{64,1,1},
         {input,gate_weights,counts,up_weights,starts,got,u(hidden),u(width),u(capacity)}));
     const std::array<uint32_t,3> grid{(capacity+23)/24,hidden/128,experts};
     test_ok(batch.add("reference down",baseline.kernel,grid,{64,1,1},

@@ -8,7 +8,7 @@ kernels:
       reqd_work_group_size: [ 64, 1, 1 ]
     execution_env:
       barrier_count:   1
-      grf_count:       128
+      grf_count:       256
       has_dpas:        true
       has_no_stateless_write: true
       require_disable_eufusion: true
@@ -19,7 +19,7 @@ kernels:
       slm_size:        1024
       spill_size:      0
       subgroup_independent_forward_progress: true
-      eu_thread_count: 8
+      eu_thread_count: 4
     payload_arguments:
       - arg_type:        arg_bypointer
         offset:          0

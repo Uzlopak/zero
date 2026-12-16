@@ -8,12 +8,14 @@
 // group and 256-value block, 1088 bytes of d[8] (f16), the 6-bit scales' high bits[8] (u16) and low bits
 // [8] (u32), then nibble word w of row l at 64 + 32w + 4l. Sub-block j (32 values) is words 4j..4j+3,
 // low nibbles first, then high nibbles; every field is one block read of the eight rows.
-// One subgroup owns eight output channels and up to four tiles of eight tokens.
+// The OpenCL reference covers four eight-token tiles per subgroup. The native
+// SIMD8 assembly shares both weight panels across up to eight tiles (64 entries)
+// and uses ceil(capacity / 64) along x. The other grid dimensions are unchanged.
 // It decodes gate and up B operands once per 32 K values and shares each A operand
 // between them, retaining both FP32 sums until the original SiLU and rounding.
 // CT indexes gate and up of the same eight output rows. The two projections retain
 // their original accumulation order; their 64 FP32 accumulator values per lane
-// replace the original two row tiles. Grid: (ceil(capacity / 32), n / 64, experts).
+// replace the original two row tiles. Reference grid: (ceil(capacity / 32), n / 64, experts).
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
