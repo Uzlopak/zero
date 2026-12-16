@@ -41,7 +41,11 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
        <<",\n  \"synchronization\": "<<quote(m.synchronization)
        <<",\n  \"runtime\": {\"speculation\": false, \"sampling\": "<<(o.temperature>0?"true":"false")
        <<", \"profiling\": "<<(m.profiling?"true":"false")<<", \"mtp_cache\": "<<(o.draft?"true":"false")
-       <<", \"packed_prefill\": true";
+       <<", \"max_expert_cache_slots_per_layer\": "<<o.max_expert_cache
+       <<", \"expert_cache_file\": "<<(m.expert_cache_file.empty()?"null":quote(m.expert_cache_file))
+       <<", \"eviction_idle_seconds\": "<<o.eviction_idle_seconds
+       <<", \"expert_cache_memory_reserve_mib\": "<<o.expert_cache_memory_reserve_mib
+       <<", \"expert_cache_read_threads\": "<<o.expert_cache_read_threads<<", \"packed_prefill\": true";
     for (const auto& [key,value]:m.settings) out<<", "<<quote(key)<<": "<<quote(value);
     out<<"},\n  \"results\": [";
     for (size_t i=0;i<results.size();++i) {
@@ -49,9 +53,13 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
       out<<(i?",":"")<<"\n    {\"test\": "<<quote(r.test.name())<<", \"n_prompt\": "<<r.test.prompt
          <<", \"n_gen\": "<<r.test.generation<<", \"measured_tokens\": "<<r.test.tokens()
          <<", \"mean_tokens_per_second\": "<<r.mean<<", \"stddev\": "<<r.stddev<<", \"samples\": [";
-      for (size_t j=0;j<r.samples.size();++j)
+      for (size_t j=0;j<r.samples.size();++j) {
         out<<(j?", ":"")<<"{\"seconds\": "<<r.samples[j].seconds
-           <<", \"tokens_per_second\": "<<r.samples[j].tokens_per_second<<"}";
+           <<", \"tokens_per_second\": "<<r.samples[j].tokens_per_second;
+        if (o.max_expert_cache) out<<", \"expert_requests\": "<<r.samples[j].reads.requests
+                               <<", \"experts_read\": "<<r.samples[j].reads.experts;
+        out<<"}";
+      }
       out<<"]}";
     }
     out<<"\n  ]\n}\n";
@@ -84,6 +92,13 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
      <<"; profiling "<<(m.profiling?"on":"off")
      <<".\n"
      <<"\nDevice: "<<markdown(m.device)<<"\n\nBuild: "<<markdown(m.build)<<"\n";
+  if (o.max_expert_cache) {
+    out<<"\nExperts loaded from disk with up to "<<o.max_expert_cache<<" slots per layer. "
+       <<"Reader threads "<<o.expert_cache_read_threads<<". Memory reserve "<<o.expert_cache_memory_reserve_mib<<" MiB. ";
+    if (o.eviction_idle_seconds) out<<"Idle eviction after "<<o.eviction_idle_seconds<<" s.\n";
+    else out<<"Idle eviction disabled.\n";
+  }
+  else out<<"\nAll experts resident.\n";
   if(o.temperature>0)out<<"\nTemperature: "<<o.temperature<<"; top-p: "<<o.top_p<<"\n";
   for (const auto& [key,value]:m.settings)
     if (value!="<unset>") out<<"\n"<<markdown(key)<<": "<<markdown(value)<<"\n";

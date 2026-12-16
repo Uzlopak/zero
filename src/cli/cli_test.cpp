@@ -21,11 +21,19 @@ int main() {
   maps({"zero","-ctk","nvfp4","-ctv","nvfp4","-n","1"},
        {"zero","--cache-type-k","nvfp4","--cache-type-v","nvfp4","--predict","1"});
   maps({"zero","--trace","-n","-n","2"},{"zero","--trace","-n","--predict","2"});
+  maps({"zero","--expert-cache-max-slots","-n","-n","2"},{"zero","--expert-cache-max-slots","-n","--predict","2"});
+  maps({"zero","--expert-cache-idle-timeout","-n","-n","2"},{"zero","--expert-cache-idle-timeout","-n","--predict","2"});
+  zero::test_require(zero::cli_help().contains("--expert-cache-idle-timeout"),"idle timeout missing from help");
+  zero::test_require(zero::cli_help().contains("split-experts"),"missing expert splitter");
+  for (const char* flag:{"--expert-cache-memory-reserve-mib","--expert-cache-read-threads","--expert-cache-unpacked-path"}) {
+    maps({"zero",flag,"-n","-n","2"},{"zero",flag,"-n","--predict","2"});
+    zero::test_require(zero::cli_help().contains(flag),"missing expert tuning flag");
+  }
   maps({"zero","-m"},{"zero","--model"});
   maps({},{});
   maps({"zero","serve","-np","2","--parallel","-n","-n","3"},
        {"zero","serve","--parallel","2","--parallel","-n","--predict","3"});
   // The help names every option a model run needs, Qwen4's engram table included.
-  for (const char* option:{"-m,","-p,","-cnv,","-n,","-c,","--ple","--temp","--top-p","--trace","--trace-graph","-ctk,","-ctv,","-s,","serve","bench"})
+  for (const char* option:{"-m,","-p,","-cnv,","-n,","-c,","--ple","--expert-cache-max-slots","--temp","--top-p","--trace","--trace-graph","-ctk,","-ctv,","-s,","serve","bench"})
     zero::test_require(zero::cli_help().find(option)!=std::string_view::npos,option);
 }

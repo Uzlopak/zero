@@ -1,5 +1,6 @@
 // OpenAI-compatible server over one loaded model.
 #include "cli/cli.hpp"
+#include "cli/expert_options.hpp"
 #include "core/kv_cache_type.hpp"
 #include "core/loading_progress.hpp"
 #include "core/dispatch_trace.hpp"
@@ -29,12 +30,23 @@ void request_stop(int) { stop_requested = 1; }
 
 constexpr std::string_view usage =
     "usage: zero serve (-m FILE | --fake) [--host ADDRESS] [--port N] [-c N] [--parallel N] [--draft-budget N] [--expert-activity] [--alias NAME]\n"
-    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n       --ple FILE [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n       [--prompt-cache FILE [--prompt-cache-all]]\n       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]";
+    "       [--api-key KEY] [--temp T] [--top-p P] [-n N] [--think] [--ignore-unsupported] [--constrain-tools] [--draft [--spec-draft-n-max N]]\n"
+    "       --ple FILE [--expert-cache-max-slots N] [--expert-cache-idle-timeout SEC]\n"
+    "       [--expert-cache-memory-reserve-mib N] [--expert-cache-read-threads N]\n"
+    "       [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n"
+    "       [--prompt-cache FILE [--prompt-cache-all]]\n"
+    "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
+    "  --expert-cache-max-slots N       cache up to N experts per layer with --parallel 1 (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
+    "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
+    "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
+    "  --expert-cache-memory-reserve-mib N  target available memory in MiB (default 2048, 0 disables pressure eviction)\n"
+    "  --expert-cache-read-threads N  disk reader threads (1 to 768, default 16)";
 
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
 bool qwen4_flag(std::string_view flag) {
   return flag == "--ple" || flag == "--model-draft" || flag == "--spec-type" || flag == "--spec-ngram-size-n" ||
-         flag == "--cache-ram" || flag == "--ctx-checkpoints" || is_kv_cache_type_flag(flag);
+         is_expert_cache_flag(flag) || flag == "--cache-ram" ||
+         flag == "--ctx-checkpoints" || is_kv_cache_type_flag(flag);
 }
 
 struct Options {

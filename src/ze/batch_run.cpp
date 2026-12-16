@@ -18,10 +18,11 @@ Status ZeBatch::run_all(std::span<ZeBatch> batches) {
   // list orders the next list's accesses to the same device scratch buffers.
   for (auto& batch:batches) {
     ZERO_CHECK(batch.usable());
+    if (batch.state_->conditional) return failure("grouped batches cannot issue host requests");
     if (!batch.prepared_ || batch.started_ || batch.state_->hold || !batch.waits_.back())
       return failure("grouped batches must be prepared, idle, unheld and end in a barrier");
     if (batch.state_->ctx!=batches.front().state_->ctx) return failure("grouped batches must share a context");
-    lists.push_back(batch.state_->list);
+    lists.push_back(batch.state_->plain.front());
   }
   const auto queue=batches.front().state_->queue;
   ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(queue->handle,uint32_t(lists.size()),lists.data(),nullptr),
@@ -48,8 +49,14 @@ Status ZeBatch::start(bool profile) {
     for (auto event : state.events) ZERO_CHECK(ze_check(zeEventHostReset(event),"zeEventHostReset"));
   if (profile) ZERO_CHECK(state.queries.reset());
   if (state.hold) ZERO_CHECK(ze_check(zeEventHostReset(state.hold),"zeEventHostReset"));
-  ze_command_list_handle_t list=profile?state.timed:state.list;
-  ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(state.queue->handle,1,&list,nullptr),
+  if (state.conditional) ZERO_CHECK(state.conditional->reset());
+  State::ReleaseIfIdle guard{state};
+  if (state.resource) {
+    ZERO_CHECK(state.resource->acquire());
+    state.acquired=true;
+  }
+  auto& lists=profile?state.timed:state.plain;
+  ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(state.queue->handle,uint32_t(lists.size()),lists.data(),nullptr),
                       "zeCommandQueueExecuteCommandLists"));
   started_=true;
   state.pending=true;
@@ -67,12 +74,28 @@ Status ZeBatch::release() {
 Status ZeBatch::finish() {
   ZERO_CHECK(usable());
   if (!started_) return failure("batch is not running");
-  const Status done=ze_check(zeCommandQueueSynchronize(state_->execution_queue(),std::numeric_limits<uint64_t>::max()),
-                             "zeCommandQueueSynchronize");
-  ZERO_CHECK(done);
-  state_->pending=false;
-  state_->group_queue.reset();
-  started_=false;
+  State::ReleaseIfIdle guard{*state_};
+  for (;;) {
+    auto* conditional=state_->conditional.get();
+    if (conditional) ZERO_CHECK(conditional->serve());
+    ZERO_CHECK(ze_check(zeCommandQueueSynchronize(state_->execution_queue(),std::numeric_limits<uint64_t>::max()),
+                        "zeCommandQueueSynchronize"));
+    state_->pending=false;
+    state_->group_queue.reset();
+    started_=false;
+    if (!conditional) break;
+    ZERO_ASSIGN(next,conditional->resume());
+    if (!next) break;
+    // The branch skipped this suffix. Keep the timestamps of earlier launches
+    // and the host's hold release, then replay only unexecuted commands.
+    auto& lists=profiling_?state_->timed:state_->plain;
+    if (next>=lists.size()) return failure("invalid batch continuation",ErrorCode::internal);
+    ZERO_CHECK(conditional->reset());
+    ZERO_CHECK(ze_check(zeCommandQueueExecuteCommandLists(state_->queue->handle,uint32_t(lists.size()-next),
+                                                          lists.data()+next,nullptr),"zeCommandQueueExecuteCommandLists"));
+    state_->pending=true;
+    started_=true;
+  }
   profiled_=profiling_;
   if (DispatchTrace* trace=DispatchTrace::current(); trace && profiled_) {
     const auto measured=timings();

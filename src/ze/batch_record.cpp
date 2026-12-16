@@ -44,6 +44,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   }
   // Recording failures can leave command lists and events out of step; commit the external gate only on success.
   broken_=true;
+  ZERO_CHECK(state.next_step());
   const uint32_t made=uint32_t(state.events.size());
   if (made==state.pools.size()*State::kBlock) {
     ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
@@ -61,23 +62,7 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   ZERO_CHECK(ze_check(zeEventCreate(state.pools.back(),&description,&event),"zeEventCreate"));
   state.events.push_back(event);
   if (gate_ && flush_gate_) {
-    // A barrier that signals at host scope writes the GPU's caches back, so the command streamer reads the
-    // arguments a kernel wrote (a plain barrier or a ranges barrier did not); the reset leaves the event
-    // ready for the next run.
-    if (!state.flush) {
-      ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
-      pool.flags=ZE_EVENT_POOL_FLAG_HOST_VISIBLE;
-      pool.count=1;
-      ze_device_handle_t device=state.ctx->device();
-      ZERO_CHECK(ze_check(zeEventPoolCreate(state.ctx->context(),&pool,1,&device,&state.flush_pool),"zeEventPoolCreate"));
-      ze_event_desc_t host_scope{ZE_STRUCTURE_TYPE_EVENT_DESC};
-      host_scope.signal=ZE_EVENT_SCOPE_FLAG_HOST;
-      ZERO_CHECK(ze_check(zeEventCreate(state.flush_pool,&host_scope,&state.flush),"zeEventCreate"));
-    }
-    for (const auto list:{state.list,state.timed}) {
-      ZERO_CHECK(ze_check(zeCommandListAppendBarrier(list,state.flush,0,nullptr),"zeCommandListAppendBarrier"));
-      ZERO_CHECK(ze_check(zeCommandListAppendEventReset(list,state.flush),"zeCommandListAppendEventReset"));
-    }
+    ZERO_CHECK(state.flush_device());
     flush_gate_=false;
   }
   // A counter query counts the whole GPU, so only a dispatch that already runs alone gets one; nothing is
@@ -88,24 +73,24 @@ Status ZeBatch::add(std::string name, const ZeKernel& kernel, std::array<uint32_
   if (metrics && alone)
     if (auto made_query=state.queries.make(*metrics)) query=*made_query;
   if (query)
-    ZERO_CHECK(ze_check(zetCommandListAppendMetricQueryBegin(state.timed,query),"zetCommandListAppendMetricQueryBegin"));
+    ZERO_CHECK(ze_check(zetCommandListAppendMetricQueryBegin(state.timed.back(),query),"zetCommandListAppendMetricQueryBegin"));
   if (gate_) {
     const size_t offset=size_t(gate_->used)*ZeGate::kStrideBytes;
     const auto* count=reinterpret_cast<const ze_group_count_t*>(static_cast<const char*>(gate_->args.mapped())+offset);
-    for (const auto& [list,signal]:{std::pair{state.list,ze_event_handle_t{}},{state.timed,event}})
+    for (const auto& [list,signal]:{std::pair{state.plain.back(),ze_event_handle_t{}},{state.timed.back(),event}})
       ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernelIndirect(list,kernel.handle(),count,signal,0,nullptr),
                           "zeCommandListAppendLaunchKernelIndirect"));
   } else {
     const ze_group_count_t count{grid[0],grid[1],grid[2]};
-    for (const auto& [list,signal]:{std::pair{state.list,ze_event_handle_t{}},{state.timed,event}})
+    for (const auto& [list,signal]:{std::pair{state.plain.back(),ze_event_handle_t{}},{state.timed.back(),event}})
       ZERO_CHECK(ze_check(zeCommandListAppendLaunchKernel(list,kernel.handle(),&count,signal,0,nullptr),
                           "zeCommandListAppendLaunchKernel"));
   }
   if (wait)
-    for (const auto list:{state.list,state.timed})
+    for (const auto list:{state.plain.back(),state.timed.back()})
       ZERO_CHECK(ze_check(zeCommandListAppendBarrier(list,nullptr,0,nullptr),"zeCommandListAppendBarrier"));
   if (query)
-    ZERO_CHECK(ze_check(zetCommandListAppendMetricQueryEnd(state.timed,query,nullptr,0,nullptr),
+    ZERO_CHECK(ze_check(zetCommandListAppendMetricQueryEnd(state.timed.back(),query,nullptr,0,nullptr),
                         "zetCommandListAppendMetricQueryEnd"));
   state.counted.push_back(query);
   if (gate_) {

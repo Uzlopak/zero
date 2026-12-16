@@ -169,14 +169,12 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
   const auto experts=[&]()->Status {
     const auto& routes=w_.expert_buffer(i,buffer("routes"));
     const uint32_t n=c_.experts, used=c_.experts_used, width_=c_.expert_width, shared=c_.shared_width;
-    const size_t rows=size_t(n)*width_;
     ZERO_ASSIGN(router,w_.router(p+"ffn_gate_inp.weight",n,hidden));
     ZERO_ASSIGN(shared_row,w_.router(p+"ffn_gate_inp_shexp.weight",1,hidden));
     ZERO_ASSIGN(router_rows,qwen4_router_rows(*router,n,hidden));
     ZERO_ASSIGN(shared_rows,qwen4_router_rows(*shared_row,1,hidden));
-    ZERO_ASSIGN(gate,w_.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,hidden));
-    ZERO_ASSIGN(up,w_.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,hidden));
-    ZERO_ASSIGN(down,w_.grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(n)*hidden,width_));
+    ZERO_ASSIGN(planes,w_.expert_planes(c_,i,false));
+    const auto [gate,up,down]=planes;
     ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
     ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
@@ -195,6 +193,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     // swiglu takes four values per work-item.
     if (shared%4) return failure("Qwen4: the shared expert width must be a multiple of 4");
     ZERO_CHECK(add("swiglu",{(m*shared/4+127)/128,1,1},{buffer("s_gate"),buffer("s_up"),buffer("s_act"),run,u(shared)}));
+    if (auto* cache=w_.experts()) ZERO_CHECK(cache->record(batch,i,routes,m));
     // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), then the down projections
     // (moe_q4k_m); in both an expert several tokens route to is read once for all of them (consecutive tokens
     // share about 3.5 of 8). Each token's results equal one-token decoding's.

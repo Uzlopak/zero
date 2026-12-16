@@ -20,7 +20,7 @@ Status Qwen4ZeWeights::commit_state(size_t positions) {
   return {};
 }
 size_t Qwen4ZeWeights::device_bytes() const noexcept {
-  size_t bytes=total_;
+  size_t bytes=total_+(experts_?experts_->device_bytes():0);
   for (const auto& item:paged_) bytes+=item.memory->committed();
   return bytes;
 }

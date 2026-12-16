@@ -1,4 +1,5 @@
 #include "bench/bench.hpp"
+#include "cli/expert_options.hpp"
 #include <algorithm>
 #include <set>
 #include <cmath>
@@ -60,6 +61,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (flag=="-ub" || flag=="--ubatch-size") key="ubatch";
     else if (flag=="-r" || flag=="--repetitions") key="repetitions";
     else if (flag=="--ple") key="ple";
+    else if (is_expert_cache_flag(flag)) key=expert_cache_flag(flag);
     else if (is_kv_cache_type_flag(flag)) key=flag.ends_with('k')?"ctk":"ctv";
     else if (flag=="--seed") key="seed";
     else if (flag=="--temp") key="temperature";
@@ -71,6 +73,7 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     const auto value=args[i];
     if (key=="model") { o.model=value; continue; }
     if (key=="ple") { o.engram=value; continue; }
+    if (is_expert_cache_flag(flag)) { ZERO_CHECK(set_expert_cache_option(o,flag,value)); continue; }
     if (key=="ctk" || key=="ctv") { ZERO_CHECK(kv.set(flag,value)); continue; }
     if (key=="output") {
       if (value!="markdown" && value!="json") return failure("--output must be markdown or json");
@@ -98,6 +101,8 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
     else if (key=="repetitions") o.repetitions=n;
   }
   if (o.help) return o;
+  if (!o.expert_cache_unpacked_path.empty() && !o.max_expert_cache)
+    return failure("--expert-cache-unpacked-path requires a positive --expert-cache-max-slots");
   ZERO_ASSIGN(type,kv.both());
   o.kv=type;
   if (o.model.empty()) return failure("zero bench requires -m FILE (or --model FILE)");

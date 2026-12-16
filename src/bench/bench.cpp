@@ -69,6 +69,7 @@ Result<std::vector<InferenceBenchResult>> run_inference_bench(const InferenceBen
     for (uint32_t repetition=0;repetition<o.repetitions;++repetition) {
       ZERO_CHECK(prepare(backend,depth,o.batch));
       if(observer)ZERO_CHECK(observer->begin(test,repetition));
+      const auto before=backend.expert_reads();
       const double start=now();
       ZERO_CHECK(prompt(backend,prefill,o.batch,true));
       ZERO_CHECK(generate(backend,generation));
@@ -79,7 +80,8 @@ Result<std::vector<InferenceBenchResult>> run_inference_bench(const InferenceBen
       if (backend.position()!=uint64_t(o.depth)+test.tokens())
         return failure("benchmark processed-token count mismatch",ErrorCode::validation);
       const double rate=double(test.tokens())/seconds;
-      result.samples.push_back({seconds,rate});
+      const auto after=backend.expert_reads();
+      result.samples.push_back({seconds,rate,{after.requests-before.requests,after.experts-before.experts}});
       // Welford's arithmetic mean and sample variance of per-repetition rates.
       const double delta=rate-result.mean;
       result.mean+=delta/double(result.samples.size());

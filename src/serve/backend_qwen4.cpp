@@ -28,6 +28,8 @@ Result<CliOptions> qwen4_options(const std::vector<std::string>& given) {
 
 Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Files> files) {
   ZERO_ASSIGN(parsed, qwen4_options(options.qwen4));
+  if (parsed.max_expert_cache && options.parallel > 1)
+    return failure("--expert-cache-max-slots requires --parallel 1", ErrorCode::unsupported);
   ZERO_ASSIGN(config, Qwen4Config::create(files->file));
   ZERO_ASSIGN(engram, Qwen4Engram::open(parsed.engram, config));
   auto keep = std::make_shared<Qwen4Files>(Qwen4Files{files, std::move(engram)});
@@ -42,6 +44,12 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.drafts = parsed.drafts;
   gpu.ngram = parsed.ngram;
   gpu.nvfp4_kv = parsed.kv == KvCacheType::nvfp4;
+  gpu.max_expert_cache = parsed.max_expert_cache;
+  gpu.model_path=options.gguf;
+  gpu.expert_cache_unpacked_path=parsed.expert_cache_unpacked_path;
+  gpu.eviction_idle_seconds = parsed.eviction_idle_seconds;
+  gpu.expert_cache_memory_reserve_mib = parsed.expert_cache_memory_reserve_mib;
+  gpu.expert_cache_read_threads = parsed.expert_cache_read_threads;
   if (!options.parallel||options.parallel>8) return failure("--parallel must be from 1 to 8");
   gpu.paged_state=options.parallel>1;
   gpu.checkpoints = {parsed.checkpoints, (size_t(parsed.cache_ram_mib) << 20)/options.parallel};
@@ -58,6 +66,10 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
     engine.sequences.push_back(std::make_unique<RunnerModel<Qwen4Ze>>(keep,std::move(sequence),speculating?parsed.drafts:0u,&*files->tokenizer));
   }
   engine.info["sequences"]=std::to_string(options.parallel);
+  engine.info["max_expert_cache_slots_per_layer"]=std::to_string(parsed.max_expert_cache);
+  engine.info["eviction_idle_seconds"]=std::to_string(parsed.eviction_idle_seconds);
+  engine.info["expert_cache_memory_reserve_mib"]=std::to_string(parsed.expert_cache_memory_reserve_mib);
+  engine.info["expert_cache_read_threads"]=std::to_string(parsed.expert_cache_read_threads);
   engine.model = std::make_unique<RunnerModel<Qwen4Ze>>(keep, std::move(runner), speculating ? parsed.drafts : 0u, &*files->tokenizer);
   ZERO_CHECK(configure_chatml(engine, files));
   return engine;

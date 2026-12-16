@@ -4,7 +4,7 @@
 #include <limits>
 
 namespace zero {
-Result<ZeBatch> ZeBatch::create(ZeContext& ctx, uint32_t capacity) {
+Result<ZeBatch> ZeBatch::create(ZeContext& ctx, uint32_t capacity, bool conditional) {
   if (!capacity) return failure("batch capacity is zero");
   ZeBatch batch;
   batch.state_=std::make_unique<State>();
@@ -12,10 +12,11 @@ Result<ZeBatch> ZeBatch::create(ZeContext& ctx, uint32_t capacity) {
   state.ctx=&ctx;
   state.capacity=capacity;
   ze_device_handle_t device=ctx.device();
-  ze_command_list_desc_t list{ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC};
-  list.commandQueueGroupOrdinal=ctx.compute_ordinal();
-  ZERO_CHECK(ze_check(zeCommandListCreate(ctx.context(),device,&list,&state.list),"zeCommandListCreate"));
-  ZERO_CHECK(ze_check(zeCommandListCreate(ctx.context(),device,&list,&state.timed),"zeCommandListCreate"));
+  if (conditional) {
+    ZERO_ASSIGN(service,ZeConditional::create(ctx));
+    state.conditional=std::move(service);
+  }
+  ZERO_CHECK(state.open_lists());
   ze_command_queue_desc_t queue{ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC};
   queue.ordinal=ctx.compute_ordinal();
   queue.mode=ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS;
@@ -30,7 +31,7 @@ ZeBatch& ZeBatch::operator=(ZeBatch&&) noexcept = default;
 
 Status ZeBatch::usable() const {
   if (!state_) return failure("batch was moved from");
-  if (broken_) return failure("batch is unusable: an earlier add() failed while recording");
+  if (broken_) return failure("batch is unusable: an earlier operation failed while recording");
   return {};
 }
 
@@ -38,8 +39,9 @@ Status ZeBatch::prepare() {
   ZERO_CHECK(usable());
   if (prepared_) return failure("batch is already prepared");
   if (names_.empty()) return failure("batch has no dispatches");
-  ZERO_CHECK(ze_check(zeCommandListClose(state_->list),"zeCommandListClose"));
-  ZERO_CHECK(ze_check(zeCommandListClose(state_->timed),"zeCommandListClose"));
+  broken_=true;
+  ZERO_CHECK(state_->close_lists(true));
+  broken_=false;
   prepared_=true;
   return {};
 }
@@ -60,8 +62,91 @@ Status ZeBatch::hold() {
   description.signal=ZE_EVENT_SCOPE_FLAG_HOST;
   description.wait=ZE_EVENT_SCOPE_FLAG_HOST;
   ZERO_CHECK(ze_check(zeEventCreate(state.hold_pool,&description,&state.hold),"zeEventCreate"));
-  for (const auto list:{state.list,state.timed})
+  for (const auto list:{state.plain.back(),state.timed.back()})
     ZERO_CHECK(ze_check(zeCommandListAppendWaitOnEvents(list,1,&state.hold),"zeCommandListAppendWaitOnEvents"));
+  return {};
+}
+
+Status ZeBatch::use(ZeBatchResource& resource) {
+  ZERO_CHECK(usable());
+  if (prepared_ || !state_->conditional || (state_->resource && state_->resource!=&resource))
+    return failure("expected one resource per conditional batch while recording");
+  state_->resource=&resource;
+  return {};
+}
+
+Status ZeBatch::on_miss(const ZeBuffer& hit,std::function<Status()> service,std::function<bool()> needs_idle) {
+  ZERO_CHECK(usable());
+  if (prepared_) return failure("batch is already prepared");
+  if (!state_->conditional) return failure("on_miss requires a conditional batch");
+  if (!service || !hit.mapped() || hit.size()<4 || reinterpret_cast<uintptr_t>(hit.mapped())%4)
+    return failure("on_miss requires a service and an aligned predicate word");
+  broken_=true;
+  ZERO_CHECK(state_->next_step());
+  ZERO_CHECK(state_->flush_device());
+  const bool split=bool(needs_idle);
+  ZERO_CHECK(state_->conditional->append(state_->plain.back(),state_->timed.back(),hit,
+                                         std::move(service),std::move(needs_idle),state_->plain.size()));
+  if (split) {
+    ZERO_CHECK(state_->close_lists(false));
+    ZERO_CHECK(state_->open_lists());
+    state_->segment_size=0;
+  }
+  broken_=false;
+  return {};
+}
+
+Status ZeBatch::State::flush_device() {
+  // A barrier that signals at host scope writes the GPU's caches back, so the command streamer reads the
+  // arguments a kernel wrote (a plain barrier or a ranges barrier did not); the reset leaves the event
+  // ready for the next run.
+  if (!flush) {
+    ze_event_pool_desc_t pool{ZE_STRUCTURE_TYPE_EVENT_POOL_DESC};
+    pool.flags=ZE_EVENT_POOL_FLAG_HOST_VISIBLE;
+    pool.count=1;
+    ze_device_handle_t device=ctx->device();
+    ZERO_CHECK(ze_check(zeEventPoolCreate(ctx->context(),&pool,1,&device,&flush_pool),"zeEventPoolCreate"));
+    ze_event_desc_t host_scope{ZE_STRUCTURE_TYPE_EVENT_DESC};
+    host_scope.signal=ZE_EVENT_SCOPE_FLAG_HOST;
+    ZERO_CHECK(ze_check(zeEventCreate(flush_pool,&host_scope,&flush),"zeEventCreate"));
+  }
+  for (const auto target:{plain.back(),timed.back()}) {
+    ZERO_CHECK(ze_check(zeCommandListAppendBarrier(target,flush,0,nullptr),"zeCommandListAppendBarrier"));
+    ZERO_CHECK(ze_check(zeCommandListAppendEventReset(target,flush),"zeCommandListAppendEventReset"));
+  }
+  return {};
+}
+
+Status ZeBatch::State::open_lists() {
+  ze_command_list_desc_t desc{ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC};
+  desc.commandQueueGroupOrdinal=ctx->compute_ordinal();
+  ze_mutable_command_list_exp_desc_t mutable_list{ZE_STRUCTURE_TYPE_MUTABLE_COMMAND_LIST_EXP_DESC};
+  if (conditional) desc.pNext=&mutable_list;
+  for (auto lists:{&plain,&timed}) {
+    ze_command_list_handle_t list{};
+    ZERO_CHECK(ze_check(zeCommandListCreate(ctx->context(),ctx->device(),&desc,&list),"zeCommandListCreate"));
+    lists->push_back(list);
+    if (conditional && lists->size()>1) ZERO_CHECK(conditional->guard(list));
+  }
+  return {};
+}
+
+Status ZeBatch::State::close_lists(bool last) {
+  for (auto list:{plain.back(),timed.back()}) {
+    if (conditional) ZERO_CHECK(conditional->close(list,last));
+    ZERO_CHECK(ze_check(zeCommandListClose(list),"zeCommandListClose"));
+  }
+  return {};
+}
+
+Status ZeBatch::State::next_step() {
+  // Intel's experimental labels patch offsets within a single native command buffer. Leave
+  // ample room for timed dispatches and branches in its 1 MiB default. Submit all lists together.
+  if (conditional && ++segment_size>128) {
+    ZERO_CHECK(close_lists(false));
+    ZERO_CHECK(open_lists());
+    segment_size=1;
+  }
   return {};
 }
 }

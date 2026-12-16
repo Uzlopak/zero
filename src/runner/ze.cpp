@@ -1,5 +1,6 @@
 // Creation, the memory check and per-token execution of the Level Zero Qwen4.
 #include "runner/ze.hpp"
+#include "runner/expert_file.hpp"
 #include "model/ple_hash.hpp"
 #include "core/memory.hpp"
 #include "model/tensors.hpp"
@@ -13,6 +14,7 @@
 #include <charconv>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 
 namespace zero {
 namespace {
@@ -20,13 +22,14 @@ namespace {
 // pins device memory and there may be no swap, so running out kills processes.
 // Returns the bytes of weights that will be read. With `draft`, the MTP block after the layers too; `extra`:
 // device memory made at load besides the weights (the draft screen, the caches).
-[[nodiscard]] Result<uint64_t> fits(const GgufFile& file, uint32_t layers, bool head, bool draft, uint64_t extra) {
+[[nodiscard]] Result<uint64_t> fits(const GgufFile& file, uint32_t layers, bool head, bool draft, uint64_t extra, bool stream) {
   constexpr uint64_t headroom=uint64_t(3)<<29;  // state, activations and slack
   uint64_t need=headroom+extra;
   for (const auto& t:file.tensors()) {
     if (t.name.starts_with("blk.")) {
       uint32_t layer=0;
       std::from_chars(t.name.data()+4,t.name.data()+t.name.size(),layer);
+      if (stream && layer<layers && t.name.ends_with("_exps.weight")) continue;
       // The MTP block follows the trunk's layers.
       if (layer>layers || (layer==layers && !draft)) continue;
     } else if (!head && t.name!="token_embd.weight") continue;
@@ -79,7 +82,25 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   const uint64_t cache=attention*model->positions_*
       (2*uint64_t(model->c_.kv_heads)*qwen4_kv_row_bytes(options.nvfp4_kv)+qwen4_qsa_width*4+
        qwen4_qsa_width*qwen4_qsa_pooled_bytes(options.nvfp4_kv)/qwen4_qsa_block);
-  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen+(options.paged_state?0:cache)));
+  uint64_t streaming=0;
+  if (options.max_expert_cache) {
+    ZERO_CHECK(check_expert_read_threads(options.expert_cache_read_threads));
+    ZERO_CHECK(ExpertCache::startup_bytes(model->c_,model->layers_,options.max_expert_cache));
+    if (!options.expert_cache_unpacked_path.empty()) {
+      ZERO_ASSIGN(packed,open_expert_directory(file,model->c_,options.model_path,
+          options.expert_cache_unpacked_path,options.expert_cache_read_threads,std::cerr));
+      model->expert_file_=std::move(packed);
+    } else {
+      model->expert_file_=discover_experts(file,model->c_,options.model_path,options.max_expert_cache,std::cerr);
+    }
+    ZERO_ASSIGN(memory,ExpertCache::startup_bytes(model->c_,model->layers_,options.max_expert_cache,bool(model->expert_file_)));
+    // Packed direct I/O shares a single aligned record across the pool.
+    const uint64_t reader=model->expert_file_?model->expert_file_->scratch_bytes():
+                          (uint64_t(options.expert_cache_read_threads)<<21);
+    streaming=memory+reader;
+  }
+  ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,
+                         screen+(options.paged_state?0:cache)+streaming,options.max_expert_cache!=0));
   LoadingProgress::begin(bytes);
   if (options.expert_activity) {
     ZERO_ASSIGN(activity,ExpertActivity::create(model->layers_,model->c_.experts,model->c_.experts_used));
@@ -92,8 +113,12 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   return model;
 }
 
+std::string Qwen4Ze::expert_cache_file() const {
+  return expert_file_?expert_file_->path():std::string{};
+}
+
 Result<ZeBatch*> Qwen4Ze::batch(uint32_t capacity) {
-  ZERO_ASSIGN(made,ZeBatch::create(*context_,capacity));
+  ZERO_ASSIGN(made,ZeBatch::create(*context_,capacity,options_.max_expert_cache!=0));
   trunk_.push_back(std::move(made));
   return &trunk_.back();
 }

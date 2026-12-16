@@ -90,7 +90,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
 
   // A layer records at most 48 + 6 * width dispatches; embeddings, head and sampler together under 80.
   // The commit records two per delta-net layer and one more.
-  ZERO_ASSIGN(trunk,ZeBatch::create(context,(48+6*width)*config.layers+80));
+  ZERO_ASSIGN(trunk,ZeBatch::create(context,(50+6*width)*config.layers+80,weights.experts()!=nullptr));
   v->trunk_.emplace(std::move(trunk));
   ZERO_ASSIGN(commit,ZeBatch::create(context,(2*config.layers+8)*uint32_t(std::max<size_t>(1,segments.size()))));
   v->commit_.emplace(std::move(commit));

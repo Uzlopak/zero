@@ -28,6 +28,7 @@ struct Fake final : InferenceBenchBackend {
     events.push_back("sync"); time+=pending; pending=0; return {};
   }
   uint32_t position() const override { return pos; }
+  ExpertReads expert_reads() const override { return {tokens.size(),tokens.size()*2}; }
   double now() { test_require(pending==0,"timer sampled before asynchronous work completed");
     events.push_back("clock"); return time; }
 };
@@ -60,7 +61,7 @@ void options() {
        {"-m","m","-pg","2,3,4"},{"-m","m","--seed","bad"},{"-m","m","-o","csv"},
        {"-m","m","-p"},{"-m","m","--bogus"},{"-m","m","-p","1","--n-prompt","2"}})
     test_require(!parse_inference_bench(args),"invalid options accepted");
-  for(const auto args:{std::vector<std::string_view>{"-m","m","--temp","nan"},
+  for (const auto& args:{std::vector<std::string_view>{"-m","m","--temp","nan"},
        {"-m","m","--temp","-1"},{"-m","m","--top-p","0"},{"-m","m","--top-p","1.1"}})
     test_require(!parse_inference_bench(args),"invalid sampling options accepted");
   auto depth=parse({"-m","m","-p","7","-n","3","-d","4","-b","3","-ub","64"});
@@ -106,6 +107,29 @@ void qwen_options() {
   const auto o=parse({"-m","m","-ub","16"});
   test_require(o.ubatch==16 && o.ubatch_set,"Qwen ubatch lost");
   test_require(parse({"-m","m","--ple","e"}).engram=="e" && defaults.engram.empty(),"--ple lost");
+  test_require(defaults.max_expert_cache==0 && parse({"-m","m","--expert-cache-max-slots","0"}).max_expert_cache==0,
+      "resident loading should be the default");
+  test_require(parse({"-m","m","--expert-cache-max-slots","256"}).max_expert_cache==256,"expert cache size lost");
+  test_require(parse({"-m","m","--experts-cache-max-slots","64"}).max_expert_cache==64,"plural cache spelling");
+  test_require(parse({"-m","m","--expert-cache-unpacked-path","dir","--expert-cache-max-slots","64"})
+               .expert_cache_unpacked_path=="dir","expert directory lost");
+  const auto tuned=parse({"-m","m","--expert-cache-memory-reserve-mib","0","--expert-cache-read-threads","3"});
+  test_require(defaults.expert_cache_memory_reserve_mib==2048 && defaults.expert_cache_read_threads==16 &&
+               tuned.expert_cache_memory_reserve_mib==0 && tuned.expert_cache_read_threads==3,"expert settings");
+  test_require(defaults.eviction_idle_seconds==300 &&
+               parse({"-m","m","--expert-cache-idle-timeout","0"}).eviction_idle_seconds==0 &&
+               parse({"-m","m","--expert-cache-idle-timeout","15"}).eviction_idle_seconds==15,"idle timeout lost");
+  for (const auto& args:{std::vector<std::string_view>{"-m","m","--expert-cache-max-slots"},
+       {"-m","m","--experts-cache-max-slots","3","--expert-cache-max-slots","64"},
+       {"-m","m","--expert-cache-unpacked-path","dir"},{"-m","m","--expert-cache-max-slots","8","--expert-cache-unpacked-path",""},
+       {"-m","m","--expert-cache-read-threads","0"},{"-m","m","--expert-cache-read-threads","769"},
+       {"-m","m","--expert-cache-memory-reserve-mib","-1"},{"-m","m","--expert-cache-read-threads"},
+       {"-m","m","--expert-cache-memory-reserve-mib","1","--expert-cache-memory-reserve-mib","2"},
+       {"-m","m","--expert-cache-idle-timeout"},{"-m","m","--expert-cache-idle-timeout","-1"},
+       {"-m","m","--expert-cache-idle-timeout","10","--expert-cache-idle-timeout","60"},
+       {"-m","m","--expert-cache-max-slots","-1"},{"-m","m","--expert-cache-max-slots","257"},
+       {"-m","m","--expert-cache-max-slots","64","--expert-cache-max-slots","32"}})
+    test_require(!parse_inference_bench(args),"invalid expert cache option accepted");
   test_require(defaults.kv==KvCacheType::f32,"the KV cache defaults to FP32");
   test_require(parse({"-m","m","-ctk","nvfp4","--cache-type-v","nvfp4"}).kv==KvCacheType::nvfp4,"-ctk/-ctv nvfp4 lost");
   test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","-ctk","nvfp4"}),"accepted NVFP4 keys alone");
@@ -132,8 +156,22 @@ void depth_and_combined() {
   for (const size_t index:{0u,4u,11u,12u,16u,23u,26u,30u,37u})
     test_require(bos.tokens[index]==5,"BOS missing at the start of a synthetic phase");
   InferenceBenchMetadata meta{"quoted\"model","inkling2_loop","NVFP4/Q8_0","gpu","build",14,1,0};
-  std::ostringstream json; auto output=o; output.json=true;
+  std::ostringstream json; auto output=o; output.json=true; output.max_expert_cache=64;
+  output.eviction_idle_seconds=15;
+  output.expert_cache_memory_reserve_mib=4096;
+  output.expert_cache_read_threads=3;
+  meta.expert_cache_file="model.experts";
   write_inference_bench(json,output,meta,results);
+  test_require(json.str().contains("\"expert_requests\": 10, \"experts_read\": 20"),
+               "expert reads must exclude depth, warmup and previous repetitions");
+  test_require(json.str().contains("\"max_expert_cache_slots_per_layer\": 64"),"missing expert cache metadata");
+  test_require(json.str().contains("\"eviction_idle_seconds\": 15"),"missing idle timeout metadata");
+  test_require(json.str().contains("\"expert_cache_file\": \"model.experts\""),"missing packed file in report");
+  test_require(json.str().contains("\"expert_cache_memory_reserve_mib\": 4096") &&
+               json.str().contains("\"expert_cache_read_threads\": 3"),"missing expert tuning metadata");
+  std::ostringstream markdown; output.json=false;
+  write_inference_bench(markdown,output,meta,results);
+  test_require(markdown.str().contains("64 slots per layer"),"missing expert cache size");
   for (auto key : {"\"seconds\"","\"tokens_per_second\"","\"seed\"","\"stddev\"","quoted\\\"model"})
     test_require(json.str().find(key)!=std::string::npos,"JSON omitted raw data or escaping");
 }

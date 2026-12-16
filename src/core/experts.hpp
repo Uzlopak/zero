@@ -1,0 +1,20 @@
+#pragma once
+#include "core/status.hpp"
+#include <cstdint>
+
+namespace zero {
+inline constexpr uint32_t default_eviction_idle_seconds=300;
+inline constexpr uint32_t default_expert_cache_memory_reserve_mib=2048;
+inline constexpr uint32_t default_expert_cache_read_threads=16;
+
+[[nodiscard]] inline Status check_expert_read_threads(uint32_t count) {
+  // One job per projection for at most 256 experts in a layer.
+  if (!count || count>3*256) return failure("--expert-cache-read-threads must be from 1 to 768");
+  return {};
+}
+
+// Accumulated on the host from miss callbacks, with no extra GPU readback.
+struct ExpertReads {
+  uint64_t requests=0,experts=0;
+};
+}

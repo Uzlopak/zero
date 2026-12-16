@@ -3,6 +3,7 @@
 
 namespace zero {
 Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::new_sequence() const {
+  if (options_.max_expert_cache) return failure("Qwen4: disk-backed experts require a single sequence",ErrorCode::unsupported);
   // State and prompt scratch still cost memory; weight sharing never justifies unchecked allocation.
   ZERO_ASSIGN(free,available_memory());
   const uint64_t screen=options_.draft&&options_.screen?Qwen4ZeScreen::device_bytes(c_.vocab,c_.hidden):0;

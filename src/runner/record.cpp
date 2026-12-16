@@ -1,9 +1,11 @@
 // The Qwen4 graph: buffers, weights and dispatch order.
 #include "core/startup_trace.hpp"
 #include "runner/ze.hpp"
+#include "runner/expert_reader.hpp"
 #include "runner/shared.hpp"
 #include "cli/model_sampler.hpp"
 #include "runner/sampling.hpp"
+#include <iostream>
 
 namespace zero {
 
@@ -74,18 +76,20 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
         {*keys,*values},{*s.qg,*s.k,*s.v,*s.q,*s.partials,*s.attended},qsa,step_);
   };
   const auto experts=[&]()->Status {
-    const size_t rows=size_t(c_.experts)*c_.expert_width;
     ZERO_ASSIGN(router,w.router(p+"ffn_gate_inp.weight",c_.experts,c_.hidden));
     ZERO_ASSIGN(shared_row,w.router(p+"ffn_gate_inp_shexp.weight",1,c_.hidden));
-    ZERO_ASSIGN(gate,w.grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,c_.hidden));
-    ZERO_ASSIGN(up,w.grouped(p+"ffn_up_exps.weight",GgufType::IQ4_XS,rows,c_.hidden));
-    ZERO_ASSIGN(down,w.grouped(p+"ffn_down_exps.weight",GgufType::Q4_K,size_t(c_.experts)*c_.hidden,c_.expert_width));
+    ZERO_ASSIGN(planes,w.expert_planes(c_,i,true));
+    auto* cache=w.experts();
+    const auto& routes=w.expert_buffer(i,*s.routes);
     ZERO_ASSIGN(sg,w.q8(p+"ffn_gate_shexp.weight",c_.shared_width,c_.hidden));
     ZERO_ASSIGN(su,w.q8(p+"ffn_up_shexp.weight",c_.shared_width,c_.hidden));
     ZERO_ASSIGN(sd,w.q8(p+"ffn_down_shexp.weight",c_.hidden,c_.shared_width));
     return moe_->record(batch,{c_.hidden,c_.experts,c_.experts_used,c_.expert_width,c_.shared_width},*s.mixed,*s.block,
-        {*router,*shared_row,*gate,*up,*down,{*sg.words,*sg.scales},{*su.words,*su.scales},{*sd.words,*sd.scales}},
-        {*s.logits,w.expert_buffer(i,*s.routes),*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
+        {*router,*shared_row,*planes.gate,*planes.up,*planes.down,
+         {*sg.words,*sg.scales},{*su.words,*su.scales},{*sd.words,*sd.scales},false,
+         cache?&cache->slots():nullptr,cache?cache->capacity():0,
+         [&]{return cache->record(batch,i,routes,1);}},
+        {*s.logits,routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
         step_);
   };
   ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
@@ -129,6 +133,22 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   if (!context_) { ZERO_ASSIGN(context,ZeContext::create());context_=std::move(context); }
   if (!weights_) { ZERO_ASSIGN(weights,Qwen4ZeWeights::create(*context_,file_));weights_=std::move(weights); }
   if (activity_) ZERO_CHECK(prepare_experts());
+  if (options_.max_expert_cache) {
+    ZERO_ASSIGN(reader,ExpertReader::create(file_,c_,layers_,options_.expert_cache_read_threads,expert_file_));
+    auto source=std::shared_ptr<ExpertReader>(std::move(reader));
+    ExpertCache::Fill fill=[source](auto layer,auto ids,auto out) { return source->read(layer,ids,out); };
+    ExpertCache::Place place;
+    if (expert_file_) place=[source](auto layer,auto ids,auto out) { return source->place(layer,ids,out); };
+    const ExpertCachePolicy policy{.eviction_idle_seconds=options_.eviction_idle_seconds,
+                                   .memory_reserve_mib=options_.expert_cache_memory_reserve_mib};
+    auto cache=ExpertCache::create(*context_,directory,c_,layers_,options_.max_expert_cache,fill,policy,place);
+    if (!cache && place && cache.error().code==ErrorCode::unsupported) {
+      std::cerr<<"Direct expert placement unavailable ("<<cache.error().message<<"). Using host staging.\n";
+      cache=ExpertCache::create(*context_,directory,c_,layers_,options_.max_expert_cache,fill,policy);
+    }
+    if (!cache) return std::unexpected(cache.error());
+    weights_->experts_=std::move(*cache);
+  }
   if (options_.paged_state) weights_->page_state(positions_,qsa_stride(),c_.pool);
   initialize_group();
   auto& ze=*context_;
@@ -196,13 +216,13 @@ Status Qwen4Ze::initialize(const std::string& directory) {
     s.output=output;
   }
   ZERO_ASSIGN(table,weights_->packed("token_embd.weight",GgufType::Q5_K,c_.vocab,c_.hidden));
-  // A layer records at most 48 dispatches.
-  ZERO_ASSIGN(first,batch(options_.trace?1:1+48*layers_));
+  // A layer records at most 50 dispatches, including optional expert streaming.
+  ZERO_ASSIGN(first,batch(options_.trace?1:1+50*layers_));
   first->set_section("embed");
   ZERO_CHECK(head_->embed(*first,ids_,*table,*s.residual,c_.hidden,c_.hc_count,c_.vocab));
   ZeBatch* current=first;
   for (uint32_t i=0;i<layers_;++i) {
-    if (options_.trace) { ZERO_ASSIGN(next,batch(48)); current=next; }
+    if (options_.trace) { ZERO_ASSIGN(next,batch(50)); current=next; }
     // Decode reads the engram rows on the CPU while the GPU runs the layers before the PLE (see step()).
     if (!options_.trace && i==c_.ple.layer) ZERO_CHECK(current->hold());
     if (i+1<layers_) ZERO_CHECK(weights_->read_ahead("blk."+std::to_string(i+1)+"."));

@@ -10,8 +10,7 @@ struct BackendOptions {
   std::string gguf;
   uint32_t context = 0;  // 0: the architecture's default
   uint32_t parallel = 1; // independent sequences; full context capacity per sequence
-  // Qwen4: --ple, --model-draft, --spec-type, --spec-ngram-size-n, -ctk, -ctv, --draft and --spec-draft-n-max as the
-  // Qwen4 command line takes them (cli/options.hpp), kept as typed.
+  // Model flags such as --ple and --expert-cache-max-slots, kept as typed for the Qwen4 parser (cli/options.hpp).
   std::vector<std::string> qwen4;
   std::string prompt_cache;  // --prompt-cache FILE: Qwen4 restores and saves its sequence state there
   bool prompt_cache_all = false;  // --prompt-cache-all: save after every reply, not only at shutdown

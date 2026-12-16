@@ -21,11 +21,18 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
   Qwen4ZeOptions gpu;
   gpu.positions=capacity;
   gpu.nvfp4_kv=o.kv==KvCacheType::nvfp4;
+  gpu.max_expert_cache=o.max_expert_cache;
+  gpu.model_path=o.model;
+  gpu.expert_cache_unpacked_path=o.expert_cache_unpacked_path;
+  gpu.eviction_idle_seconds=o.eviction_idle_seconds;
+  gpu.expert_cache_memory_reserve_mib=o.expert_cache_memory_reserve_mib;
+  gpu.expert_cache_read_threads=o.expert_cache_read_threads;
   gpu.draft=o.draft;
   gpu.expert_activity=o.expert_activity;
   if (o.expert_activity) m.settings.emplace_back("expert_activity","on");
   ZERO_ASSIGN(capture,inference_bench_metric_stream(m));
   ZERO_ASSIGN(model,Qwen4Ze::create(file,engram,ze_kernel_directory(),gpu));
+  m.expert_cache_file=model->expert_cache_file();
   m.context_capacity=capacity; m.vocab=policy.vocab; m.bos=policy.bos;
   m.backend="Level Zero";
   m.device=model->device_description();
@@ -36,6 +43,7 @@ Result<std::vector<InferenceBenchResult>> run_qwen4_inference_bench(
       "every generation step; synthetic inputs remain fixed; no CPU logit scan";
   m.synchronization="the host waits for every submission; prompts run in chunks of 1024 to 8 tokens, approximate, the "
       "last chunk ending at the batch's last token; the first (length mod 8) tokens use exact decode arithmetic";
+  if (o.max_expert_cache) m.synchronization+=". During decode, only expert cache misses require additional host waits";
   InferenceBenchRunnerBackend backend(*model,o);
   return run_inference_bench(o,policy,backend,{},capture.get());
 }
