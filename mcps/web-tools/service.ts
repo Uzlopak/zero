@@ -9,31 +9,44 @@ import { HttpCalls, withSessionIds } from './http-calls.ts';
 import { registry, selected } from './registry.ts';
 import { readPage, type Reader } from './pages.ts';
 
-function endpoint(value?: string) {
+function endpoint(name: string, value?: string) {
   if (!value) return;
-  const url = new URL(value);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash)
-    throw new Error('Use an HTTP(S) backend URL without credentials or fragments');
+  const url = URL.parse(value);
+  if (
+    !url ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.href.includes('#')
+  )
+    throw new Error(name + ' requires an HTTP(S) URL without credentials or fragments');
   return url.href;
+}
+
+function bearer(name: string, value?: string) {
+  // Header construction errors can include the entire rejected value.
+  if (value && !/^[!-~]+$/.test(value))
+    throw new Error('Invalid ' + name + '. Use a printable ASCII token without whitespace.');
+  return value;
 }
 
 export function settings(env: NodeJS.ProcessEnv) {
   const port = Number(env.WEB_TOOLS_PORT ?? 3100);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid WEB_TOOLS_PORT');
   const origin = env.WEB_TOOLS_ORIGIN ?? 'http://127.0.0.1:8080';
-  if (new URL(origin).origin !== origin || !/^https?:/.test(origin))
+  if (URL.parse(origin)?.origin !== origin || !/^https?:/.test(origin))
     throw new Error('Invalid WEB_TOOLS_ORIGIN');
   const enabled = env.WEB_TOOLS_ENABLED ?? 'all';
   selected('all', enabled);
-  const url = endpoint(env.MODEL_URL);
+  const url = endpoint('MODEL_URL', env.MODEL_URL);
   return {
     port,
     origin,
     enabled,
-    token: env.WEB_TOOLS_TOKEN ?? '',
+    token: bearer('WEB_TOOLS_TOKEN', env.WEB_TOOLS_TOKEN) ?? '',
     db: env.WEB_TOOLS_DB ?? ':memory:',
-    endpoint: endpoint(env.SEARXNG_URL),
-    model: url ? { url, name: env.MODEL_NAME || 'qwen4', key: env.MODEL_KEY } : undefined
+    endpoint: endpoint('SEARXNG_URL', env.SEARXNG_URL),
+    model: url ? { url, name: env.MODEL_NAME || 'qwen4', key: bearer('MODEL_KEY', env.MODEL_KEY) } : undefined
   };
 }
 type Config = ReturnType<typeof settings>;

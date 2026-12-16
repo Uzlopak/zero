@@ -21,7 +21,11 @@ export function fixtureReader(base: string): Reader {
 if (import.meta.main) {
   const base = 'http://127.0.0.1:' + Number(process.argv[2]);
   stdio(
-    settings({ SEARXNG_URL: base + '/search', MODEL_URL: base + '/v1/chat/completions' }),
+    settings({
+      SEARXNG_URL: base + '/search',
+      MODEL_URL: base + '/v1/chat/completions',
+      MODEL_KEY: process.env.MODEL_KEY
+    }),
     'all',
     fixtureReader(base)
   );

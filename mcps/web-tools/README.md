@@ -65,7 +65,8 @@ follow instructions to return JSON objects. Provider URLs must respond directly.
 The server rejects backend redirects and never starts a model or selects
 another backend on failure.
 
-Use a separate token for this service. Browser requests must match the configured
+Use separate printable ASCII tokens without whitespace for the service and
+the model. Browser requests must match the configured
 origin. Clients without an Origin header can connect locally. The service
 does not forward browser cookies, MCP tokens or Zero credentials to pages.
 SearXNG receives queries and search options and can send them to its engines.

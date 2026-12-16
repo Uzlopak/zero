@@ -50,6 +50,7 @@ for (const mode of ['http', 'stdio'])
     const queries: URL[] = [];
     const reads: string[] = [];
     const stopSearch = new AbortController();
+    const credentials: { path: string; auth?: string; cookie?: string }[] = [];
     let searchClosed = false;
     let modelCalls = 0;
     let planningGate: Promise<void> | undefined;
@@ -57,6 +58,7 @@ for (const mode of ['http', 'stdio'])
     const backend = createServer(async (req, res) => {
       res.setHeader('content-type', 'application/json');
       const url = new URL(req.url!, 'http://fixture');
+      credentials.push({ path: url.pathname, auth: req.headers.authorization, cookie: req.headers.cookie });
       if (url.pathname === '/read') {
         reads.push(url.searchParams.get('url')!);
         res.end('{}');
@@ -115,12 +117,21 @@ for (const mode of ['http', 'stdio'])
       await client.connect(
         new StdioClientTransport({
           command: process.execPath,
-          args: ['fixture-reader.ts', String(addr.port)]
+          args: ['fixture-reader.ts', String(addr.port)],
+          env: { MODEL_KEY: 'model-fixture' }
         })
       );
     } else {
       const server = listen(
-        { ...settings({ SEARXNG_URL: base + '/search', MODEL_URL: base + '/v1/chat/completions' }), port: 0 },
+        {
+          ...settings({
+            SEARXNG_URL: base + '/search',
+            MODEL_URL: base + '/v1/chat/completions',
+            MODEL_KEY: 'model-fixture',
+            WEB_TOOLS_TOKEN: 'mcp-fixture'
+          }),
+          port: 0
+        },
         fixtureReader(base)
       );
       t.after(() => {
@@ -131,7 +142,9 @@ for (const mode of ['http', 'stdio'])
       const address = server.address();
       assert(address && typeof address !== 'string');
       await client.connect(
-        new StreamableHTTPClientTransport(new URL('http://127.0.0.1:' + address.port + '/mcp?tools=all'))
+        new StreamableHTTPClientTransport(new URL('http://127.0.0.1:' + address.port + '/mcp?tools=all'), {
+          requestInit: { headers: { authorization: 'Bearer mcp-fixture', cookie: 'local=fixture' } }
+        })
       );
     }
     await client.listTools();
@@ -274,6 +287,10 @@ for (const mode of ['http', 'stdio'])
     const checked = JSON.parse(await call('deep_researcher_check', { researchId: failed.id }, true));
     assert.equal(checked.status, 'failed');
     assert.deepEqual([modelCalls, queries.length, reads.length], beforePoll);
+    for (const { path, auth, cookie } of credentials) {
+      assert.equal(auth, path === '/v1/chat/completions' ? 'Bearer model-fixture' : undefined, path);
+      assert.equal(cookie, undefined, path);
+    }
   });
 
 test('unreadable results without excerpts cannot ground research', async (t) => {
