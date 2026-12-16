@@ -25,19 +25,19 @@ The default endpoint advertises only `web_search` and `web_fetch`. A comma-separ
 
 | Tool and input schema | Behavior |
 | --- | --- |
-| [`web_search`](./web_search.schema.json) | Return ranked source cards. Use ten results by default. |
-| [`web_fetch`](./web_fetch.schema.json) | Read URLs in input order. Return up to 3,000 characters per page by default. |
-| [`web_search_advanced`](./web_search_advanced.schema.json) | Apply filters, expand queries and retrieve selected passages or subpages. |
-| [`crawling`](./crawling.schema.json) | Share the complete `web_fetch` handler and limits. |
-| [`get_code_context`](./get_code_context.schema.json) | Prioritize public repositories and technical documentation. Preserve fenced code and source links. |
-| [`company_research`](./company_research.schema.json) | Return public company pages, filings and news with sources. |
-| [`people_search`](./people_search.schema.json) | Find publicly indexed professional profiles and published work. |
-| [`linkedin_search`](./linkedin_search.schema.json) | Restrict profile results to public LinkedIn URLs. |
-| [`deep_search`](./deep_search.schema.json) | Combine multiple searches into a cited answer or structured response in one call. |
-| [`agent_run`](./agent_run.schema.json) | Start research or continue waiting for an existing run. |
-| [`agent_run_status`](./agent_run_status.schema.json) | Read a saved run without scheduling work. |
-| [`deep_researcher_start`](./deep_researcher_start.schema.json) | Create a job in the shared store and return `researchId`. |
-| [`deep_researcher_check`](./deep_researcher_check.schema.json) | Return the job state and completed report using `researchId`. |
+| [`web_search`](./schemas/web_search.schema.json) | Return ranked source cards. Use ten results by default. |
+| [`web_fetch`](./schemas/web_fetch.schema.json) | Read URLs in input order. Return up to 3,000 characters per page by default. |
+| [`web_search_advanced`](./schemas/web_search_advanced.schema.json) | Apply filters, expand queries and retrieve selected passages or subpages. |
+| [`crawling`](./schemas/crawling.schema.json) | Share the complete `web_fetch` handler and limits. |
+| [`get_code_context`](./schemas/get_code_context.schema.json) | Prioritize public repositories and technical documentation. Preserve fenced code and source links. |
+| [`company_research`](./schemas/company_research.schema.json) | Return public company pages, filings and news with sources. |
+| [`people_search`](./schemas/people_search.schema.json) | Find publicly indexed professional profiles and published work. |
+| [`linkedin_search`](./schemas/linkedin_search.schema.json) | Restrict profile results to public LinkedIn URLs. |
+| [`deep_search`](./schemas/deep_search.schema.json) | Combine multiple searches into a cited answer or structured response in one call. |
+| [`agent_run`](./schemas/agent_run.schema.json) | Start research or continue waiting for an existing run. |
+| [`agent_run_status`](./schemas/agent_run_status.schema.json) | Read a saved run without scheduling work. |
+| [`deep_researcher_start`](./schemas/deep_researcher_start.schema.json) | Create a job in the shared store and return `researchId`. |
+| [`deep_researcher_check`](./schemas/deep_researcher_check.schema.json) | Return the job state and completed report using `researchId`. |
 
 ## Runtime and project layout
 
@@ -58,7 +58,7 @@ Keep `main.ts` responsible for startup. Share one tool registry and one set of h
 
 ## Contract rules
 
-The linked JSON files are the authoritative Draft 7 schemas. Load each tool's file as its MCP `inputSchema` and validate incoming arguments against that same object. Publish the [agent result schema](./agent_run.output.schema.json) as `outputSchema` for both agent tools. Return the same result in `structuredContent` and as serialized JSON in a text block for clients that read only text.
+The JSON files in `schemas/` are the authoritative Draft 7 schemas. Load each tool's file as its MCP `inputSchema` and validate incoming arguments against that same object. Publish the [agent result schema](./schemas/agent_run.output.schema.json) as `outputSchema` for both agent tools. Return the same result in `structuredContent` and as serialized JSON in a text block for clients that read only text.
 
 - Twelve input shapes and the agent result shape come from the version 3.5.2 discovery response. Tool names, descriptions and three research model labels are provider-neutral. The separate `agent_run_status` input is derived from the documented `runId` lookup. It is the only input defined outside that discovery response.
 - Preserve the spelling of `search_queries`, `highlightMaxCharacters` in deep search and `highlightsMaxCharacters` in advanced search. Keep the published numeric types. Check that counts are whole and within operational limits before dispatch.
@@ -109,6 +109,6 @@ Configure an optional OpenAI-compatible chat completions endpoint for planning a
 ### 5. CPU-only acceptance and delivery
 
 1. Run schema and handler tests offline under Node.js 26. Include malformed requests, conflicting options, unavailable providers, address checks, redirect chains, oversized responses and cancellation.
-2. Run an MCP client against HTTP and stdio. Compare every advertised schema with its adjacent file. Cover all 13 names, selection rules, shared handler behavior and result validation.
+2. Run an MCP client against HTTP and stdio. Compare every advertised schema with its file in `schemas/`. Cover all 13 names, selection rules, shared handler behavior and result validation.
 3. Exercise Zero's fake server with browser GPU acceleration disabled. Use deterministic search, page and model fixtures for approvals, denial, source cards, follow-up reads and interrupted research. Keep routine checks independent of a GPU, live inference and public network access.
 4. Verify a fresh production install launches both transports directly from `.ts` files and leaves no generated JavaScript in the project. Document startup, backend configuration, data flow, limits and troubleshooting in the package README.
