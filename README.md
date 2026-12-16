@@ -1,0 +1,145 @@
+# Zero
+
+Zero runs **Qwen4-35B-A3B** locally on Linux using Intel Level Zero and
+hand-written Xe GPU kernels. Use the same executable for terminal chat, an
+OpenAI-compatible HTTP server, and inference benchmarks. The tested GPU is
+the Intel Arc 140T.
+
+The main memory trade-off is how to load the model's 10,240 routed experts.
+Keep them all resident for maximum throughput, or load them from an SSD on
+demand to leave more memory for context and other applications.
+
+## Build
+
+From the repository root, use a C++23 toolchain, CMake 3.20 or newer, Rust
+with Cargo, and Intel's Level Zero headers, loader, GPU driver, and `ocloc`.
+The first build downloads pinned dependencies. The default kernel target is
+`arl-h` (Arc 140T).
+
+```sh
+CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh
+./build/zero --help
+```
+
+The Release build produces `build/zero` and assembles the kernels into
+`build/ze/`. If you move the executable, keep `ze/` beside it or set
+`ZERO_KERNELS` to the kernel directory.
+
+## Run Qwen4
+
+Zero supports the `qwen4exp` architecture and expects a specific tensor
+layout. The tested `UD-IQ4_XS` release uses two files. Set these paths to
+match your local copy.
+
+```sh
+MODEL_DIR="$HOME/models/Qwen4-35B-A3B-GGUF"
+MODEL="$MODEL_DIR/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+PLE="$MODEL_DIR/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
+```
+
+Pass the first GGUF shard to `-m`. The separate Q8_0 engram table supplies
+the per-layer embeddings that Zero reads on demand. It is required by
+`--ple` even with fully resident experts. This layout does not use shard 2.
+
+```sh
+./build/zero -m "$MODEL" --ple "$PLE" -p "Why is the sky blue?" -n 128
+```
+
+Omit `-p` for interactive chat. Use `/reset` to clear the conversation and
+`/exit` to quit. If the full model does not fit, add
+`--expert-cache-max-slots 64` to either command.
+
+## Choose how experts load
+
+Qwen4 routes each token to 8 of 256 experts in each of 40 layers. A cache
+slot holds one expert in one layer. The same flags work with `zero`,
+`zero serve`, and `zero bench`.
+
+| Mode | How it works | Server sequences |
+| --- | --- | --- |
+| Resident (default) | Load all routed weights at startup with up to two readers per batch. | 1–8 |
+| Disk-backed | Set `--expert-cache-max-slots` to 8–256 per layer. The cache grows on demand. | 1 |
+
+With 64 slots per layer the cache can hold 2,560 experts, about 4.06 GiB of
+expert weights when full. Other weights, GPU workspaces, and context state
+use additional memory. Disk-backed loading requires the driver's experimental
+Level Zero command-list jumps. On a cache hit the GPU skips the host request.
+
+```sh
+./build/zero -m "$MODEL" --ple "$PLE" --expert-cache-max-slots 64
+```
+
+Zero can read experts directly from the GGUF. To reduce work on each miss,
+pack the weights once into GPU-ready records. This optional step uses another
+16.25 GiB of disk space and leaves the GGUF intact.
+
+```sh
+./build/zero split-experts -m "$MODEL"
+./build/zero split-experts -m "$MODEL" --verify
+```
+
+Disk-backed runs automatically detect `MODEL.experts/experts.bin` beside
+`MODEL.gguf`. The defaults are 16 disk readers, a 300-second idle timeout,
+and a 2,048 MiB available-memory target. See the [expert loading guide](docs/expert-streaming.md)
+for custom paths, eviction controls, and measurements.
+
+## Serve a model
+
+```sh
+./build/zero serve -m "$MODEL" --ple "$PLE" --alias qwen4 --port 8080
+```
+
+In another terminal, send a chat request to the loopback server.
+
+```sh
+curl -sS http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen4","messages":[{"role":"user","content":"Say hello in Italian."}],"max_tokens":32}'
+```
+
+Use `./build/zero serve --fake` to test a client without loading weights or
+using the GPU. For remote access, configure `--api-key` and put the HTTP
+listener behind a TLS reverse proxy.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Check server readiness |
+| `GET /v1/models` | Discover the served model ID |
+| `POST /v1/chat/completions` | Send messages, stream replies, or request tool calls |
+| `POST /v1/completions` | Complete a text prompt |
+| `GET /metrics` | Scrape Prometheus metrics, including `zero_experts_loaded` and `zero_expert_cache_loads_total` |
+| `GET /experts` | Inspect per-layer routing counts when started with `--expert-activity` |
+
+### Optional browser UI
+
+The default build serves the API only. With Node.js 22.18 or newer, npm,
+gzip, and the zlib development files installed, rebuild and restart the server.
+
+```sh
+CMAKE_BUILD_PARALLEL_LEVEL=4 ./scripts/build.sh -DZERO_BUILD_WEB_UI=ON
+```
+
+Open [Chat](http://127.0.0.1:8080/) or the [Statistics console](http://127.0.0.1:8080/console).
+The [server guide](docs/server.md) covers authentication, parallel requests,
+prompt caching, speculative decoding, and structured output.
+
+## Benchmark and test
+
+```sh
+./build/zero bench -m "$MODEL" --ple "$PLE" -p 128 -n 64 -r 3 --seed 42 -o json
+```
+
+This runs independent tests for prompt processing (PP128) and token
+generation (TG64), with three measured repetitions each. To compare loading
+modes, repeat with `--expert-cache-max-slots 64`. Throughput excludes model
+startup. Use `--trace startup` on a separate chat or server run to time loading.
+
+Build the test targets and run the suite on a machine with a supported GPU.
+
+```sh
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+```
+
+See the [benchmark guide](docs/inference-benchmark.md), [OpenCode setup](docs/agentic.md),
+[tool calling guide](docs/tool-calls.md), and [documentation index](docs/README.md).
