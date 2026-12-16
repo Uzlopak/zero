@@ -7,6 +7,26 @@ const url = 'https://provider.test/api?key=private';
 const model = { name: 'fixture', url, key: 'private' };
 const search = new Search(url, async () => assert.fail('unexpected read'));
 
+test('a provider error in a successful HTTP response cannot masquerade as an empty or usable search', async (t) => {
+  let response: unknown;
+  const provider = t.mock.method(globalThis, 'fetch', async () => Response.json(response));
+  const reads = t.mock.fn(async (url: string) => ({ url, text: 'Article', title: 'Guide', links: [] }));
+  const reader = new Search(url, reads);
+  const find = () => reader.cards('web_search_advanced', { query: 'guide' }, t.signal);
+  for (const results of [[], [{ url: 'https://docs.test/' }]]) {
+    response = { error: 'private configuration details', results };
+    await assert.rejects(find(), (error: Error) => {
+      assert.match(error.message, /SearXNG.*error/i);
+      assert.doesNotMatch(error.message, /private|configuration details/);
+      return true;
+    });
+  }
+  assert.equal(reads.mock.callCount(), 0);
+  assert.equal(provider.mock.callCount(), 2);
+  response = { error: null, results: [] };
+  assert.equal(await find(), 'No search results found.');
+});
+
 test('conflicting completion fields cannot hide truncation, refusal or another answer', async (t) => {
   const content = JSON.stringify('{"text":"usable-looking answer"}');
   const message = '{"role":"assistant","content":' + content + '}';

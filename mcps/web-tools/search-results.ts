@@ -37,6 +37,7 @@ function resultUrl(row: Record<string, unknown>, o: Options) {
 }
 
 export function resultBatch(data: Record<string, unknown>): Batch {
+  if (data.error) throw new Error('SearXNG returned an error');
   if (!Array.isArray(data.results)) throw new Error('Expected SearXNG JSON results');
   return {
     results: data.results,
