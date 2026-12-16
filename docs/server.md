@@ -148,6 +148,20 @@ until the page closes or reloads.
   A reply with N output tokens contributes N − 1 gaps when N is positive.
   Tokens accepted together during speculation can arrive in a burst.
   Hover over a bar for its range and exact count.
+- Decode stalls count gaps strictly longer than the selected limit (80, 160,
+  320 or 1,000 ms, default 160). The panel shows how many successful replies
+  in the selected range were affected, the last measured gap and the longest
+  gap. Scheduling, sampling and stream delivery can all affect these intervals.
+- Speculation reports tokens per verification pass as one target token plus the
+  mean number of accepted drafts. Each sequence verifying at least one draft
+  counts once, even in a joint pass. These are verification results, so a stop
+  or output limit can shorten the reply. The histogram counts passes accepting
+  exactly zero, one or more drafts. Both summaries cover the server's lifetime.
+- Draft acceptance history follows the throughput request range. Hover or use
+  the arrow keys to inspect a reply's acceptance, tokens per pass and final
+  adaptive MTP threshold. Dashes mark replies without verified drafts. The
+  threshold governs how far MTP extends a draft chain and is absent for other
+  drafters. The overview shows the value at the last non-error completion.
 - Hardware history covers the last 1, 5 or 15 minutes sampled by this tab,
   up to 1,000 observations. Reloading clears it. Hover or use the arrow keys
   on a graph to compare all measurements at the same time. Orange marks show
@@ -188,7 +202,11 @@ until the page closes or reloads.
   only time in the slot queue. `ttft_ms` runs from request acceptance through
   the first generated token, including queue time, and is null without a token.
   `itl_ms` maps inclusive upper bounds in milliseconds to disjoint interval
-  counts. `+Inf` counts gaps over one second. Rates use the same definitions as
+  counts. `+Inf` counts gaps over one second. `last_gap_ms` and `max_gap_ms` are null
+  when the server recorded no consecutive tokens. `draft_tokens`,
+  `draft_accepted` and `draft_rounds` count verified drafts, accepted drafts
+  and verification passes with drafts for that sequence. `mtp_threshold`
+  records the final adaptive MTP threshold or null. Rates use the same definitions as
   `/metrics`. History stays in memory, contains no prompt or response text and
   resets on restart. The server applies the same authentication as for `/metrics`.
 - `GET /queue` returns waiting requests in admission order with `request_id`, `phase`,
@@ -204,6 +222,8 @@ until the page closes or reloads.
   `zero_queue_wait_seconds` records one observation per non-error request and
   `zero_inter_token_latency_seconds` records each gap between successive tokens
   in those requests. These Prometheus histograms use cumulative buckets.
+  The optional `zero_mtp_threshold` gauge reports the last non-error request's
+  adaptive MTP threshold as a fraction.
   Also `zero_draft_tokens_total` and `zero_draft_tokens_accepted_total` (speculation), `zero_draft_position_offered_total` and
   `zero_draft_position_accepted_total{position}` (1 is the first draft: where acceptance falls off along a draft), `zero_gpu_clock_mhz` and
   `zero_gpu_max_clock_mhz` (the xe driver's `act_freq` and `max_freq`), `zero_build_info{commit, tree, model, kv, draft,

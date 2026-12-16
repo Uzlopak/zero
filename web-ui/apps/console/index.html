@@ -69,8 +69,37 @@
           </div>
           <div>
             <div class="row"><h2>Inter-token latency</h2><small id="interval-count"></small></div>
-            <div id="distribution" role="list" aria-label="Share of token intervals by duration"></div>
+            <div id="distribution" class="histogram" role="list" aria-label="Share of token intervals by duration"></div>
             <small>Time between server tokens in ms · Upper bound per bar</small>
+          </div>
+        </section>
+        <section class="panel speculation">
+          <div class="row"><h2>Speculation</h2><small id="draft"></small></div>
+          <div id="spec-details">
+            <div class="spec-columns">
+              <div>
+                <h3>Tokens per verification pass</h3>
+                <strong id="tokens-per-pass">—</strong>
+                <small id="rounds"></small>
+                <div id="acceptance"></div>
+                <small id="mtp-threshold"></small>
+              </div>
+              <div>
+                <h3>Accepted drafts per pass</h3>
+                <div id="lengths" class="histogram" role="list" aria-label="Accepted draft length distribution"></div>
+              </div>
+              <div>
+                <h3>Acceptance by position</h3>
+                <div id="positions"></div>
+              </div>
+            </div>
+            <div class="row foot"><span>Tokens per pass include one target token plus accepted drafts for each sequence.</span><span>Since server start</span></div>
+            <div class="row trend-heading"><h3>Draft acceptance history</h3><small id="draft-range"></small></div>
+            <div class="trend-plot">
+              <div aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
+              <div id="draft-trend" role="slider" aria-label="Draft acceptance history" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" tabindex="0"></div>
+            </div>
+            <div class="row trend-caption"><small id="draft-time"></small><small id="draft-detail"></small></div>
           </div>
         </section>
         <section class="panel gpu">
@@ -88,8 +117,16 @@
           <div class="row"><h2>Live activity</h2><small id="active"></small></div>
           <div id="slots"></div><div id="queue"></div>
         </section>
-        <section class="panel speculation"><div class="row"><h2>Speculation</h2><small id="draft"></small></div>
-          <div id="acceptance"></div><div id="positions"></div>
+        <section class="panel stalls">
+          <div class="row"><h2>Decode stalls</h2>
+            <select id="stall-cutoff" aria-label="Stall threshold">
+              <option value="80">Over 80 ms</option><option value="160" selected>Over 160 ms</option>
+              <option value="320">Over 320 ms</option><option value="1000">Over 1 s</option>
+            </select>
+          </div>
+          <div class="stall-summary"><strong id="stall-count">—</strong><small id="stall-summary"></small></div>
+          <dl><dt>Latest gap</dt><dd id="stall-last">—</dd><dt>Longest gap</dt><dd id="stall-max">—</dd></dl>
+          <small id="stall-range"></small>
         </section>
       </div>
       <section class="panel recent">

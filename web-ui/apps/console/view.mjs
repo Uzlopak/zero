@@ -1,6 +1,7 @@
 import { updateGpu } from './gpu.mjs';
 import { summary, utilization, liveRate } from './metrics.mjs';
-import { plotHistory } from './chart.mjs';
+import { histogramBar, plotHistory } from './chart.mjs';
+import { verification } from './speculation.mjs';
 
 export const get = id => document.getElementById(id);
 const set = (id, value) => get(id).textContent = value;
@@ -108,7 +109,19 @@ export function render(m, before, slots, queue, history, sampleTime) {
   set('hit',pct(data.hitRate));
   set('cached',fmt(m.prefix_cache_hit_tokens_total)+' of '+fmt(m.prefix_cache_query_tokens_total)+' tokens');
   const draft = [m.build.draft !== 'none' && m.build.draft, Number(m.build.ngram) && 'n-gram'].filter(Boolean).join(' + ');
-  set('draft',draft.toUpperCase() || (m.draft_tokens_total ? 'Active' : 'Off'));
+  const passes = verification(m);
+  set('draft',draft.toUpperCase() || (m.draft_tokens_total || passes ? 'Active' : 'Off'));
+  get('spec-details').hidden = !draft && !m.draft_tokens_total && !passes;
+  set('tokens-per-pass',fmt(passes?.tokens));
+  set('rounds',passes ? fmt(passes.rounds)+(passes.rounds === 1 ? ' verification pass' : ' verification passes') : 'Waiting for verified drafts');
+  set('mtp-threshold',Number.isFinite(m.mtp_threshold) ? 'Last MTP threshold · '+pct(m.mtp_threshold*100) : '');
+  const lengths = get('lengths');
+  lengths.replaceChildren();
+  if (!passes) lengths.textContent='No verification passes yet';
+  passes?.lengths.forEach((count,i)=>{
+    lengths.append(histogramBar(i,count,passes.rounds,
+      i+(i === 1 ? ' draft' : ' drafts')+' accepted · '+fmt(count)+' of '+fmt(passes.rounds)+' passes'));
+  });
   get('acceptance').replaceChildren(node('strong',pct(data.acceptance)),node('small',
     fmt(m.draft_tokens_accepted_total)+' of '+fmt(m.draft_tokens_total)+' draft tokens accepted'));
   get('positions').replaceChildren(...data.positions.map(({position,rate})=>{

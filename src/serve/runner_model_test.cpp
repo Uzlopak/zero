@@ -61,6 +61,7 @@ struct StatefulRunner : StubRunner {
 
 // The runner's draft counters, by position too, reach the model as one Speculation.
 struct DraftingRunner : StubRunner {
+  std::optional<float> mtp_threshold() const { return 0.3125f; }
   uint32_t drafted() const { return 9; }
   uint32_t accepted() const { return 6; }
   std::array<uint32_t, 7> drafted_at() const { return {5, 3, 1, 0, 0, 0, 0}; }
@@ -102,9 +103,10 @@ void speculation_counts() {
   RunnerModel<DraftingRunner> model(nullptr, std::make_unique<DraftingRunner>(), 3);
   const auto counts = model.speculation();
   test_require(counts.proposed == 9 && counts.accepted == 6 && counts.proposed_at[1] == 3 && counts.accepted_at[0] == 4 &&
-      counts.proposed_at[3] == 0, "the runner's counters");
+      counts.proposed_at[3] == 0 && counts.mtp_threshold == 0.3125f, "the runner's counters and adaptive gate");
   RunnerModel<StubRunner> plain(nullptr, std::make_unique<StubRunner>(), 0);
-  test_require(plain.speculation().proposed == 0, "a runner that does not draft counts nothing");
+  test_require(plain.speculation().proposed == 0 && !plain.speculation().mtp_threshold,
+               "a runner without an MTP gate reports no threshold");
 }
 
 void prompt_cache_passes_through() {

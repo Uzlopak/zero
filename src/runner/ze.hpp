@@ -138,6 +138,10 @@ class Qwen4Ze {
   [[nodiscard]] Result<std::vector<uint32_t>> ngram_draft(uint32_t pending, uint32_t limit, uint32_t& matched);
   uint32_t drafted() const { return drafts_; }    // drafts verified since creation
   uint32_t accepted() const { return hits_; }     // of them, accepted
+  [[nodiscard]] std::optional<float> mtp_threshold() const {
+    if (draft_block_ && options_.adaptive) return threshold_.value();
+    return {};
+  }
   // The same by position in the draft (0 the first draft): how many verified, and how many of those accepted.
   const std::array<uint32_t,7>& drafted_at() const { return drafts_at_; }
   const std::array<uint32_t,7>& accepted_at() const { return hits_at_; }

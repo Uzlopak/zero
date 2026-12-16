@@ -29,7 +29,7 @@ add_custom_command(OUTPUT "${dist}/index.html"
 # Vite recreates dist. Stage the independent console after it, without rebuilding
 # the Svelte client for changes confined to the dashboard.
 set(console_assets "")
-foreach(file index.html style.css main.mjs metrics.mjs view.mjs chart.mjs gpu.mjs history.mjs)
+foreach(file index.html style.css main.mjs metrics.mjs view.mjs chart.mjs gpu.mjs history.mjs speculation.mjs)
   set(asset "${dist}/console/${file}")
   add_custom_command(OUTPUT "${asset}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${dist}/console"

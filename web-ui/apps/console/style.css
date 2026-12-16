@@ -103,8 +103,7 @@ footer {padding:20px 2px 34px;flex-wrap:wrap}
 #login button {background:var(--blue);color:var(--panel);width:100%}
 @media(max-width:950px){
   .grid {grid-template-columns:1fr 1fr}
-  .throughput,.activity {grid-column:span 2}
-  .activity {grid-row:2}
+  .throughput {grid-column:span 2}
   .summary>div {padding:0 14px}
   time {display:none}
 }
@@ -150,26 +149,64 @@ footer {padding:20px 2px 34px;flex-wrap:wrap}
 #latency {margin:14px 0 10px}
 #latency :is(th,td) {padding:8px 6px}
 #latency :first-child:is(th,td) {text-align:left}
-#distribution {height:140px;margin:14px 0 10px;display:flex;align-items:end;justify-content:center;gap:4px;color:var(--muted);font-size:12px}
-#distribution:not(:has(div)) {align-items:center;text-align:center;background:var(--subtle);border-radius:8px}
-#distribution div {flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;height:100%;gap:4px;color:var(--ink)}
-#distribution i {background:var(--blue);border-radius:4px 4px 0 0;width:74%;max-width:38px;flex-shrink:0;height:0;max-height:calc(100% - 44px)}
-#distribution div:hover i {background:var(--teal)}
-#distribution span {text-align:center;border-top:1px solid var(--line);padding-top:4px;width:100%;color:var(--muted)}
+.histogram {height:140px;margin:14px 0 10px;display:flex;align-items:end;justify-content:center;gap:4px;color:var(--muted);font-size:12px}
+.histogram:not(:has(div)) {align-items:center;text-align:center;background:var(--subtle);border-radius:8px}
+.histogram div {flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;height:100%;gap:4px;color:var(--ink)}
+.histogram i {background:var(--blue);border-radius:4px 4px 0 0;width:74%;max-width:38px;flex-shrink:0;height:0;max-height:calc(100% - 44px)}
+.histogram div:hover i {background:var(--teal)}
+.histogram span {text-align:center;border-top:1px solid var(--line);padding-top:4px;width:100%;color:var(--muted)}
 @media(max-width:950px){
   .timings {grid-template-columns:1fr;gap:24px}
   #gpu-plots {grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-  .activity {grid-row:auto}
 }
 @media(max-width:700px){
   #latency {font-size:12px;white-space:normal}
   #latency :is(th,td) {padding:8px 3px}
-  #distribution {font-size:clamp(9px,2.7vw,12px);gap:1px}
-  #distribution i {max-height:calc(100% - 40px)}
+  .histogram {font-size:clamp(9px,2.7vw,12px);gap:1px}
+  .histogram i {max-height:calc(100% - 40px)}
   #queue .row {overflow-wrap:anywhere;flex-wrap:wrap}
   .gpu .foot {flex-wrap:wrap}
   .legend {order:1;width:100%}
   #gpu-plots strong {font-size:18px}
   #gpu-plots small {font-size:11px}
   #gpu-plots h3 {font-size:12px}
+}
+.speculation {grid-column:1/-1}
+.spec-columns {display:grid;grid-template-columns:1fr 1.15fr 1fr;gap:40px;margin:18px 0}
+.spec-columns>div {min-width:0}
+.spec-columns small,#stall-range {display:block}
+#tokens-per-pass,#stall-count {display:block;font-size:28px;letter-spacing:-.7px;font-weight:600}
+#mtp-threshold {margin-top:8px;color:var(--ink)}
+#lengths {margin:8px 0 0}
+#lengths i {background:var(--teal)}
+.speculation .row,.stalls .row {flex-wrap:wrap}
+#positions .row {flex-wrap:nowrap}
+.trend-heading {margin:18px 0 10px}
+.trend-plot {display:flex;gap:8px}
+.trend-plot:has([hidden]) {display:none}
+.trend-plot>div:first-child {display:flex;flex-direction:column;justify-content:space-between;font-size:11px;text-align:right;color:var(--muted)}
+#draft-trend {position:relative;flex:1;display:flex;align-items:end;height:84px;cursor:crosshair;border-bottom:1px solid var(--line);border-top:1px dashed var(--line)}
+#draft-trend::before {content:'';position:absolute;top:50%;width:100%;border-top:1px dashed var(--line)}
+#draft-trend span {position:relative;display:flex;justify-content:center;align-items:end;flex:1;height:100%}
+#draft-trend i {display:block;width:75%;max-width:42px;min-height:2px;background:var(--blue);border-radius:3px 3px 0 0}
+#draft-trend span:empty::after {content:"";width:70%;max-width:24px;border-top:2px dashed var(--muted)}
+#draft-trend .selected {background:var(--subtle)}
+#draft-trend .selected i {background:var(--teal)}
+.trend-caption {margin-top:8px}
+.stall-summary {display:flex;align-items:baseline;gap:10px;margin-top:12px}
+#stall-range {margin-top:14px}
+@media(max-width:950px){
+  .spec-columns {grid-template-columns:1fr 1fr;gap:20px}
+  .spec-columns>div:last-child {grid-column:1/-1}
+  .hardware {grid-column:1/-1}
+}
+@media(max-width:700px){
+  .spec-columns {display:flex;flex-direction:column}
+  .spec-columns>div:first-child {display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+  #acceptance {display:contents}
+  #acceptance strong {grid-column:2;grid-row:2;font-size:28px}
+  #acceptance small {grid-column:2;grid-row:3;margin:0}
+  #acceptance::before {content:'Draft acceptance';grid-column:2;grid-row:1;color:var(--muted);font-size:13px;font-weight:500}
+  #mtp-threshold {grid-column:1/-1}
+  .trend-caption {align-items:start}
 }

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -19,6 +20,7 @@ struct Speculation {
   static constexpr size_t positions = 7;  // the most drafts one step verifies
   uint64_t proposed = 0, accepted = 0;
   std::array<uint64_t, positions> proposed_at{}, accepted_at{};  // by draft position, 0 the first draft
+  std::optional<float> mtp_threshold;  // state at the snapshot, never a counter delta
 };
 
 // Where each message of a prompt begins, ascending.

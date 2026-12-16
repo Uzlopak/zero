@@ -40,6 +40,41 @@ void interval_buckets() {
       metric(text,"zero_inter_token_latency_seconds_count")==4 &&
       metric(text,"zero_inter_token_latency_seconds_sum")==1.007, "inclusive, cumulative intervals with overflow");
 }
+void analytics() {
+  Metrics metrics;
+  Generation reply;
+  reply.completion_tokens = 4;
+  reply.drafts.proposed = 5;
+  reply.drafts.accepted = 3;
+  reply.drafts.proposed_at = {3,2};
+  reply.drafts.accepted_at = {2,1};
+  reply.drafts.mtp_threshold = 0.3125f;
+  ReplyContents measurements{0,0,"cmpl-timing"};
+  for (const double elapsed : {500.,500.,701.,725.}) measurements.timing.observe(elapsed);
+  metrics.finished("stop",reply,0,1,measurements);
+  const auto json = metrics.requests_json();
+  simdjson::dom::parser parser;
+  simdjson::dom::element row;
+  double last = 0, longest = 0, threshold = 0;
+  uint64_t drafts = 0, accepted = 0, rounds = 0;
+  test_require(!parser.parse(json).at(0).get(row) &&
+      !row["draft_tokens"].get(drafts) && drafts == 5 &&
+      !row["draft_accepted"].get(accepted) && accepted == 3 &&
+      !row["draft_rounds"].get(rounds) && rounds == 3 &&
+      !row["mtp_threshold"].get(threshold) && threshold == 0.3125 &&
+      !row["last_gap_ms"].get(last) && last == 24 &&
+      !row["max_gap_ms"].get(longest) && longest == 201, "per-reply counters and gaps exclude prefill");
+  test_require(metric(metrics.render("test",8,{}),"zero_mtp_threshold")==0.3125,"latest gate");
+  ReplyContents single{0,0,"cmpl-single"};
+  single.timing.observe(42);
+  Generation plain;
+  plain.completion_tokens = 1;
+  metrics.finished("stop",plain,0,0.042,single);
+  const auto next = metrics.requests_json();
+  test_require(!parser.parse(next).at(0).get(row) && row["mtp_threshold"].is_null() &&
+      row["last_gap_ms"].is_null() && row["max_gap_ms"].is_null() &&
+      !metrics.render("test",8,{}).contains("zero_mtp_threshold"),"no invented gap or stale threshold");
+}
 void fixed_rates() {
   Metrics metrics;Generation reply;reply.prompt_tokens=100;reply.cached_tokens=40;reply.prompt_ms=250;
   reply.completion_tokens=10;reply.predicted_ms=500;
@@ -144,4 +179,4 @@ void api_accounting() {
   }
 }
 }
-int main(){interval_buckets();fixed_rates();api_accounting();std::cout<<"Server timing and accounting cases passed\n";}
+int main(){analytics();interval_buckets();fixed_rates();api_accounting();std::cout<<"Server timing and accounting cases passed\n";}

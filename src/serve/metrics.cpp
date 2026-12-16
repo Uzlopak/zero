@@ -7,7 +7,10 @@
 namespace zero::serve {
 void TokenTiming::observe(double elapsed_ms) {
   if (first_ms) {
-    const auto bin = std::lower_bound(bounds_ms.begin(), bounds_ms.end(), elapsed_ms - last_ms);
+    const double gap = elapsed_ms - last_ms;
+    last_gap_ms = gap;
+    max_gap_ms = std::max(max_gap_ms.value_or(0), gap);
+    const auto bin = std::lower_bound(bounds_ms.begin(), bounds_ms.end(), gap);
     ++intervals[size_t(bin - bounds_ms.begin())];
   } else first_ms = elapsed_ms;
   last_ms = elapsed_ms;
@@ -71,10 +74,12 @@ void Metrics::finished(std::string_view reason, const Generation& g, double wait
     recent_.push_front({std::string(extras.request_id), std::string(reason),
         std::chrono::duration_cast<std::chrono::milliseconds>(now).count(),
         g.prompt_tokens, g.cached_tokens, g.completion_tokens, prefill_rate_, decode_rate_, wait * 1000, total * 1000,
-        extras.queue_ms, extras.timing});
+        extras.queue_ms, g.drafts.proposed, g.drafts.accepted, g.drafts.proposed_at[0],
+        g.drafts.mtp_threshold, extras.timing});
     if (recent_.size() > 100) recent_.pop_back();
   }
   if (reason == "error") return;
+  mtp_threshold_ = g.drafts.mtp_threshold;
   checkpoints_ = g.checkpoints;
   checkpoint_bytes_ = g.checkpoint_bytes;
   queue_wait_.add(extras.queue_ms / 1000);
@@ -142,6 +147,8 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
   counter("zero_generation_tokens_total", "Tokens generated.", generated_);
   counter("zero_draft_tokens_total", "Draft tokens verified.", drafted_);
   counter("zero_draft_tokens_accepted_total", "Draft tokens accepted.", accepted_);
+  if (mtp_threshold_)
+    gauge("zero_mtp_threshold", "Adaptive MTP threshold at the end of the last non-error request.", *mtp_threshold_);
   // By draft position (1 is the first draft), up to the last one used: where along a draft the acceptance falls off.
   size_t used = 0;
   for (size_t i = 0; i < Speculation::positions; ++i)

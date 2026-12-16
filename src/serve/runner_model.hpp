@@ -114,6 +114,7 @@ class RunnerModel : public ServeModel {
   }
   Speculation speculation() const override {
     Speculation counts;
+    if constexpr (requires { runner_->mtp_threshold(); }) counts.mtp_threshold = runner_->mtp_threshold();
     if constexpr (requires { runner_->drafted(); runner_->accepted(); }) {
       counts.proposed = runner_->drafted();
       counts.accepted = runner_->accepted();

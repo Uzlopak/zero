@@ -1,4 +1,5 @@
 import { latencyStats } from './history.mjs';
+import { renderDraftHistory, renderStalls } from './speculation.mjs';
 const plots = document.querySelector('#plots');
 const range = document.querySelector('#range');
 const point = document.querySelector('#point');
@@ -59,6 +60,21 @@ function plot(id, rows) {
   };
 }
 
+export function histogramBar(labelText, count, total, title) {
+  const share = count / total * 100;
+  const bin = document.createElement('div');
+  const bar = document.createElement('i');
+  const label = document.createElement('span');
+  bin.title = title;
+  bin.setAttribute('role','listitem');
+  bin.setAttribute('aria-label',title);
+  label.textContent = labelText;
+  bar.style.height = (share * 0.65)+'%';
+  if (count) bar.style.minHeight = '2px';
+  bin.append(share > 0 && share < 1 ? '<1%' : Math.round(share)+'%',bar,label);
+  return bin;
+}
+
 function drawLatency(rows) {
   const { requests, queue, first, total, bins, intervals } = latencyStats(rows);
   document.getElementById('request-count').textContent = requests+' successful · Last '+range.value;
@@ -80,20 +96,10 @@ function drawLatency(rows) {
     return;
   }
   for (const [index,[bound,count]] of bins.entries()) {
-    const share = count / intervals * 100;
-    const bin = document.createElement('div');
-    const bar = document.createElement('i');
-    const label = document.createElement('span');
     const previous = bins[index-1]?.[0];
     const interval = bound === '+Inf' ? 'Over '+previous : previous ? 'Over '+previous+' to '+bound : 'Up to '+bound;
-    bin.title = interval+' ms · '+format.format(count)+' of '+format.format(intervals)+' intervals';
-    bin.setAttribute('role','listitem');
-    bin.setAttribute('aria-label',bin.title);
-    label.textContent = bound === '+Inf' ? '>'+previous : bound;
-    bar.style.height = (share * 0.65)+'%';
-    if (count) bar.style.minHeight = '2px';
-    bin.append(share > 0 && share < 1 ? '<1%' : Math.round(share)+'%',bar,label);
-    graph.append(bin);
+    graph.append(histogramBar(bound === '+Inf' ? '>'+previous : bound,count,intervals,
+      interval+' ms · '+format.format(count)+' of '+format.format(intervals)+' intervals'));
   }
 }
 
@@ -102,6 +108,8 @@ let selected;
 function draw() {
   const rows = history.slice(0, Number(range.value)).reverse();
   drawLatency(rows);
+  renderStalls(rows,range.value);
+  renderDraftHistory(rows,range.value);
   const views = ['prefill','decode'].map(id => plot(id,rows));
   const select = index => {
     const row = rows[index];

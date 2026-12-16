@@ -20,6 +20,7 @@ struct TokenTiming {
   using Bins = std::array<uint32_t, bounds_ms.size() + 1>;
   Bins intervals{};
   std::optional<double> first_ms;
+  std::optional<double> last_gap_ms, max_gap_ms;
   double last_ms = 0;
   void observe(double elapsed_ms);
 };
@@ -59,12 +60,15 @@ class Metrics {
     int64_t finished_ms;
     uint32_t prompt, cached, generated;
     double prefill, decode, wait_ms, duration_ms, queue_ms;
+    uint64_t drafts, accepted, rounds;
+    std::optional<float> mtp_threshold;
     TokenTiming timing;
   };
   std::deque<Recent> recent_;
   mutable std::mutex mutex_;
   uint64_t running_ = 0, waiting_ = 0, prompt_tokens_ = 0, cached_tokens_ = 0, query_tokens_ = 0, generated_ = 0;
   uint64_t drafted_ = 0, accepted_ = 0;
+  std::optional<float> mtp_threshold_;
   uint64_t checkpoints_ = 0, checkpoint_bytes_ = 0;  // as the last request left them
   uint64_t starts_[5]{}, snapshots_taken_ = 0, tool_calls_ = 0, reasoning_tokens_ = 0;
   std::map<std::string, std::string> info_;

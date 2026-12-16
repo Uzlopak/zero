@@ -99,7 +99,9 @@ test('GPU history records real clock samples and separates measured power and te
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-test('latency follows the request range and shows actual queue waits and token gaps', async ({ page }) => {
+test('latency follows the request range and shows actual queue waits and token gaps', async ({
+	page
+}) => {
 	const rows = Array.from({ length: 21 }, (_, i) => ({
 		request_id: 'cmpl-' + i,
 		finish_reason: 'length',
@@ -124,6 +126,61 @@ test('latency follows the request range and shows actual queue waits and token g
 	await expect(page.locator('#latency')).toContainText('300 ms');
 	await expect(page.locator('#interval-count')).toContainText('42 intervals');
 	await expect(page.locator('#distribution')).toContainText('50%');
+	await page.setViewportSize({ width: 360, height: 800 });
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test('speculation shows verified prefixes, request history, adaptive thresholds and selectable stalls', async ({
+	page
+}) => {
+	await page.route('**/metrics', async (route) => {
+		const response = await route.fetch();
+		const data = (await response.text()).split('\n').filter((s) => !s.startsWith('zero_draft_'));
+		data.push(
+			'zero_draft_tokens_total 21',
+			'zero_draft_tokens_accepted_total 15',
+			'zero_mtp_threshold 0.3125',
+			...[10, 7, 4].map((n, i) => `zero_draft_position_offered_total{position="${i + 1}"} ${n}`),
+			...[8, 5, 2].map((n, i) => `zero_draft_position_accepted_total{position="${i + 1}"} ${n}`)
+		);
+		await route.fulfill({ response, body: data.join('\n') });
+	});
+	const rows = Array.from({ length: 21 }, (_, i) => ({
+		request_id: 'cmpl-' + i,
+		finished_ms: Date.now() - i * 1000,
+		finish_reason: 'stop',
+		duration_ms: 750,
+		completion_tokens: 4,
+		draft_tokens: 4,
+		draft_accepted: i === 0 ? 0 : 3,
+		draft_rounds: 2,
+		mtp_threshold: i === 0 ? 0.3125 : 0.28,
+		itl_ms: { 80: 1, 160: 1, 320: 1, 1000: 0, '+Inf': 0 },
+		last_gap_ms: 12,
+		max_gap_ms: 215
+	}));
+	await page.route('**/requests', (route) => route.fulfill({ json: rows }));
+	await page.goto('/console');
+	await expect(page.locator('#tokens-per-pass')).toHaveText('2.5');
+	await expect(page.locator('#mtp-threshold')).toContainText('31.25%');
+	await expect(page.locator('#lengths [role=listitem]')).toHaveCount(4);
+	await expect(page.locator('#lengths [role=listitem]').first()).toHaveAttribute(
+		'aria-label',
+		/0 drafts.*2 of 10/
+	);
+	await expect(page.locator('#stall-count')).toHaveText('20');
+	await expect(page.locator('#stall-max')).toHaveText('215 ms');
+	await page.getByLabel('Stall threshold').selectOption('320');
+	await expect(page.locator('#stall-count')).toHaveText('0');
+	await page.getByLabel('Stall threshold').selectOption('80');
+	await expect(page.locator('#stall-count')).toHaveText('40');
+	await page.getByLabel('Request range').selectOption('50');
+	await expect(page.locator('#stall-count')).toHaveText('42');
+	const plot = page.getByRole('slider', { name: 'Draft acceptance history' });
+	await expect(plot).toHaveAttribute('aria-valuetext', /0% accepted/);
+	await plot.focus();
+	await page.keyboard.press('ArrowLeft');
+	await expect(plot).toHaveAttribute('aria-valuetext', /75% accepted.*28%/);
 	await page.setViewportSize({ width: 360, height: 800 });
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
