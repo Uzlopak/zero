@@ -33,6 +33,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->taps_=taps;
   p->ple_decoder_=qwen4_ple_decoder(engram.type());
   p->qsa_pair_=qsa_pair && nvfp4 && width>=128;
+  if (config.hidden==2048 && config.value_heads==32) {
+    ZERO_ASSIGN(rates,Qwen4ZeKernel::load(context,directory,"gdn_rates"));
+    p->kernels_.emplace("gdn_rates",std::move(rates));
+  }
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16_tile32","dense_q8_f16_tile32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","hc_combine_norm_tile32","dense_q5k_f16_tiled",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge_live","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_q4k_f16","f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",

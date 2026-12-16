@@ -1,7 +1,7 @@
 #pragma once
-// A chunk of prompt tokens through the whole trunk at once. Following Strata, the Q8_0
-// projections run on the matrix engine with int8 activations and the experts with FP16, the experts
-// grouped over the chunk; the Q5_K projection multiplies FP16 values and their rounding errors.
+// A chunk of prompt tokens through the whole trunk at once. Most Q8_0 projections use int8
+// activations. The 35B DeltaNet alpha and beta projections share the Q5_K projection's FP16
+// activations and rounding errors. Experts use FP16 and are grouped over the chunk.
 // Results differ slightly from the one-token path. No head: Qwen4Ze runs its own on the residual
 // of the chunk's last token (residual()).
 #include "model/config.hpp"
