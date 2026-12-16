@@ -42,13 +42,18 @@ function fieldCount(content: string) {
   return fields;
 }
 
-export function parseModelOutput(content: string): Record<string, unknown> {
+export function parseModelOutput(
+  content: string,
+  kind: 'answer' | 'envelope' = 'answer'
+): Record<string, unknown> {
   let parsed: unknown;
   let fields = 0;
   try {
     parsed = JSON.parse(content, (key, value, context?: { source?: string }) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) fields += Object.keys(value).length;
-      return checkValue(key, value, context);
+      // Only answer values are stored and returned. Provider accounting and
+      // timing fields can have more precision than JavaScript numbers.
+      return kind === 'answer' ? checkValue(key, value, context) : value;
     });
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof RangeError)

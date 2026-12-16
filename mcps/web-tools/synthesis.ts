@@ -97,15 +97,18 @@ export async function complete(
       messages
     })
   });
+  if (result.error != null) throw new Error('Model returned an error');
   const first = Array.isArray(result.choices) ? result.choices[0] : undefined;
-  const content = first?.message?.content;
-  if (first?.message?.refusal) throw new Error('Model refused the request');
+  const message = first?.message;
+  const content = message?.content;
+  if (message?.refusal) throw new Error('Model refused the request');
   if (
     typeof content !== 'string' ||
     exceedsCharacters(content, 100000) ||
     (first.finish_reason !== undefined && first.finish_reason !== 'stop') ||
-    first.message.tool_calls?.length ||
-    first.message.function_call
+    (message.role !== undefined && message.role !== 'assistant') ||
+    (message.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length)) ||
+    message.function_call
   )
     throw new Error('Model returned an incomplete or oversized answer');
   return parseModelOutput(content);

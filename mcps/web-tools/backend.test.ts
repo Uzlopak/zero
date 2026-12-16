@@ -7,6 +7,51 @@ const url = 'https://provider.test/api?key=private';
 const model = { name: 'fixture', url, key: 'private' };
 const search = new Search(url, async () => assert.fail('unexpected read'));
 
+test('conflicting completion fields cannot hide truncation, refusal or another answer', async (t) => {
+  const content = JSON.stringify('{"text":"usable-looking answer"}');
+  const message = '{"role":"assistant","content":' + content + '}';
+  let body = '';
+  t.mock.method(globalThis, 'fetch', async () => new Response(body));
+  for (const choice of [
+    '{"finish_reason":"length","finish_reason":"stop","message":' + message + '}',
+    '{"message":{"refusal":"private","refus\\u0061l":null,"content":' + content + '}}',
+    '{"message":{"content":"private","content":' + content + '}}'
+  ]) {
+    body = '{"choices":[' + choice + ']}';
+    await assert.rejects(complete(model, 'report', {}, t.signal), (error: Error) => {
+      assert.match(error.message, /duplicate|invalid JSON/i);
+      assert.doesNotMatch(error.message, /private|usable-looking/);
+      return true;
+    });
+  }
+  // Provider accounting is not part of the model's structured answer.
+  body = '{"usage":{"cost":0.100000000000000001},"choices":[{"message":' + message + '}]}';
+  assert.deepEqual(await complete(model, 'report', {}, t.signal), { text: 'usable-looking answer' });
+});
+
+test('model replies must be assistant answers without provider errors or pending tools', async (t) => {
+  const content = '{"text":"usable-looking answer"}';
+  let response: unknown;
+  t.mock.method(globalThis, 'fetch', async () => Response.json(response));
+  for (const message of [
+    { role: 'user', content },
+    { role: 'tool', content },
+    { role: 'assistant', content, tool_calls: { name: 'private' } }
+  ]) {
+    response = { choices: [{ message }] };
+    await assert.rejects(complete(model, 'report', {}, t.signal), /incomplete/);
+  }
+  const choices = [{ message: { role: 'assistant', content, tool_calls: [] } }];
+  response = { error: { message: 'private billing details' }, choices };
+  await assert.rejects(complete(model, 'report', {}, t.signal), (error: Error) => {
+    assert.match(error.message, /Model.*error/);
+    assert.doesNotMatch(error.message, /private/);
+    return true;
+  });
+  response = { error: null, choices };
+  assert.deepEqual(await complete(model, 'report', {}, t.signal), { text: 'usable-looking answer' });
+});
+
 test('provider failures identify the backend and report safe retry hints without replaying calls', async (t) => {
   let retry = '30';
   let status = 429;

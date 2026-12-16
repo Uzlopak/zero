@@ -1,4 +1,5 @@
 import { boundedText, discardBody, fetchResponse, ResponseError } from './network.ts';
+import { parseModelOutput } from './model-output.ts';
 
 function retryHint(response: Response) {
   if (response.status !== 429 && response.status !== 503) return '';
@@ -42,6 +43,7 @@ export async function backend(
     throw new Error(provider + ': ' + message);
   }
   signal.throwIfAborted();
+  if (provider === 'Model') return parseModelOutput(body, 'envelope');
   try {
     const data = JSON.parse(body);
     if (data && typeof data === 'object' && !Array.isArray(data)) return data as Record<string, unknown>;
