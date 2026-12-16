@@ -7,7 +7,10 @@ import { localhostHostValidation, toNodeHandler } from '@modelcontextprotocol/no
 import { Jobs } from './jobs.ts';
 import { HttpCalls, withSessionIds } from './http-calls.ts';
 import { registry, selected } from './registry.ts';
-import { readPage, type Reader } from './pages.ts';
+import { pageReader, type Reader } from './pages.ts';
+
+const userAgentHeader = 'x-zero-user-agent';
+const validUserAgent = /^[\x20-\x7e]{0,1024}$/;
 
 function endpoint(name: string, value?: string) {
   if (!value) return;
@@ -33,9 +36,12 @@ function bearer(name: string, value?: string) {
 export function toolSettings(env: NodeJS.ProcessEnv) {
   const enabled = env.WEB_TOOLS_ENABLED ?? 'all';
   selected('all', enabled);
+  const userAgent = env.WEB_TOOLS_USER_AGENT ?? '';
+  if (!validUserAgent.test(userAgent)) throw new Error('Invalid WEB_TOOLS_USER_AGENT');
   const url = endpoint('MODEL_URL', env.MODEL_URL);
   return {
     enabled,
+    userAgent: userAgent.trim() || undefined,
     db: env.WEB_TOOLS_DB ?? ':memory:',
     endpoint: endpoint('SEARXNG_URL', env.SEARXNG_URL),
     model: url ? { url, name: env.MODEL_NAME || 'qwen4', key: bearer('MODEL_KEY', env.MODEL_KEY) } : undefined
@@ -59,7 +65,7 @@ export function settings(env: NodeJS.ProcessEnv) {
 type Config = ReturnType<typeof settings>;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
-export function listen(config: Config, read: Reader = readPage) {
+export function listen(config: Config, read?: Reader) {
   const jobs = new Jobs(config.db);
   const hostOK = localhostHostValidation();
   const maxRequestBodySize = 256 * 1024;
@@ -72,7 +78,8 @@ export function listen(config: Config, read: Reader = readPage) {
         'http:' + config.token + ':' + (requestInfo!.headers.get('origin') ?? '')
       ).toString('hex');
       const scope = era === 'legacy' ? calls.scope(requestInfo!, owner) : undefined;
-      return registry(tools, owner, jobs, read, config.endpoint, config.model, requestInfo!.signal, scope);
+      const reader = read ?? pageReader(requestInfo!.headers.get(userAgentHeader) || config.userAgent);
+      return registry(tools, owner, jobs, reader, config.endpoint, config.model, requestInfo!.signal, scope);
     },
     { maxRequestBodySize }
   );
@@ -98,6 +105,9 @@ export function listen(config: Config, read: Reader = readPage) {
       !timingSafeEqual(digest(req.headers.authorization ?? ''), digest('Bearer ' + config.token))
     )
       return res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }).end();
+    const agent = req.headers[userAgentHeader] ?? '';
+    if (typeof agent !== 'string' || !validUserAgent.test(agent))
+      return res.writeHead(400).end('Invalid X-Zero-User-Agent');
     try {
       const params = new URL(req.url, 'http://localhost').searchParams;
       if (params.getAll('tools').length > 1) throw new Error('Duplicate selection');
@@ -121,7 +131,11 @@ export function listen(config: Config, read: Reader = readPage) {
   return server.listen(config.port, '127.0.0.1');
 }
 
-export function stdio(config: ReturnType<typeof toolSettings>, selection?: string, read: Reader = readPage) {
+export function stdio(
+  config: ReturnType<typeof toolSettings>,
+  selection?: string,
+  read: Reader = pageReader(config.userAgent)
+) {
   const tools = selected(selection, config.enabled);
   const jobs = new Jobs(config.db);
   const transport = new StdioServerTransport();

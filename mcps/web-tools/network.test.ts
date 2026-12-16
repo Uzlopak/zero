@@ -32,6 +32,7 @@ test('each redirect is checked before requesting the next hop', async (t) => {
   await assert.rejects(readPublic('https://8.8.8.8', AbortSignal.timeout(1000)), /public/);
   assert.equal(fake.mock.callCount(), 1);
   assert.equal(fake.mock.calls[0].arguments[1]?.redirect, 'manual');
+  assert.equal(new Headers(fake.mock.calls[0].arguments[1]?.headers).has('user-agent'), false);
 });
 
 test('native fetch limits decoded bytes and handles a cancelled body', async (t) => {

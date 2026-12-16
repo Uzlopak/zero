@@ -21,8 +21,11 @@ export type Reader = (
   allowed?: (url: URL) => boolean,
   collectLabels?: boolean
 ) => Promise<Page>;
-export const readPage: Reader = async (url, signal, timeout, allowed, collectLabels) =>
-  extract(await readPublic(url, signal, timeout, allowed), collectLabels);
+export function pageReader(userAgent?: string): Reader {
+  return async (url, signal, timeout, allowed, collectLabels) =>
+    extract(await readPublic(url, signal, timeout, allowed, userAgent), collectLabels);
+}
+export const readPage = pageReader();
 export const singleLine = (text: string) => truncateProse(text.replace(/\s+/g, ' ').trim(), 512);
 export function metadataLabel(value: unknown) {
   const text = typeof value === 'string' ? singleLine(value) : '';

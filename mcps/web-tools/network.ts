@@ -98,7 +98,8 @@ export async function readPublic(
   raw: string,
   parent: AbortSignal,
   timeout = 15000,
-  allowed?: (url: URL) => boolean
+  allowed?: (url: URL) => boolean,
+  userAgent?: string
 ): Promise<DocumentBody> {
   const signal = AbortSignal.any([parent, AbortSignal.timeout(timeout)]);
   let url = publicUrl(raw);
@@ -130,7 +131,7 @@ export async function readPublic(
         signal,
         redirect: 'manual' as const,
         headers: {
-          'user-agent': 'Zero-Web-Tools/0.1',
+          ...(userAgent && { 'user-agent': userAgent }),
           accept: 'text/html, text/markdown, text/plain, application/xhtml+xml'
         }
       };
