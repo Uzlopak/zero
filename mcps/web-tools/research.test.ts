@@ -12,12 +12,15 @@ const search = new Search('https://search.test/', async (url) => ({
   links: []
 }));
 
-test('a follow-up can plan from earlier sources without copying private report data into search terms', async (t) => {
+test('a follow-up resolves sparse citation IDs without copying private report data into searches', async (t) => {
   const jobs = new Jobs(':memory:');
   t.after(() => jobs.close());
   const previous = {
-    text: 'Private client note about Bluebird [1]',
-    grounding: [{ id: 1, title: 'Bluebird documentation', url: 'https://docs.test/guide?tracking=private' }]
+    text: 'Private client note about Bluebird [4] and Finch [1]',
+    grounding: [
+      { id: 4, title: 'Bluebird documentation', url: 'https://docs.test/guide?tracking=private' },
+      { id: 1, title: 'Finch documentation', url: 'https://docs.test/finch' }
+    ]
   };
   const previousRunId = jobs.start('owner', 10000, async () => previous);
   await jobs.wait('owner', previousRunId, t.signal);
@@ -34,20 +37,34 @@ test('a follow-up can plan from earlier sources without copying private report d
       ? { text: 'License found [1]', sourceIds: [1] }
       : {
           queries: [
-            input.previousSources?.[0]?.title.includes('Bluebird') ? 'Bluebird license' : 'its license'
+            input.previousSources
+              ?.find((source: { id: number }) => source.id === 4)
+              ?.title.includes('Bluebird')
+              ? 'Bluebird license'
+              : 'its license'
           ]
         };
     return Response.json({ choices: [{ message: { content: JSON.stringify(response) } }] });
   });
-  const args = { query: 'What is its license?', previousRunId, input: { data: [{ note: 'private row' }] } };
+  const args = {
+    query: 'What license does [4] mention?',
+    previousRunId,
+    input: { data: [{ note: 'private row' }] }
+  };
   await assert.rejects(research('agent_run', args, 'other', jobs, search, model, t.signal), /Unknown/);
   assert.equal(prompts.length, 0);
   const result = await research('agent_run', args, 'owner', jobs, search, model, t.signal);
   assert.deepEqual(queries, ['Bluebird license']);
   assert.doesNotMatch(JSON.stringify(prompts[0]), /private/i);
+  assert.deepEqual(prompts[0].previousSources, [
+    { id: 4, title: 'Bluebird documentation', host: 'docs.test' },
+    { id: 1, title: 'Finch documentation', host: 'docs.test' }
+  ]);
+  assert.deepEqual(prompts[1].previousSources, prompts[0].previousSources);
   assert.equal(prompts[1].previousReport, previous.text);
   assert.deepEqual(prompts[1].input, args.input);
   assert('output' in result);
+  assert.equal(result.output?.grounding?.[0].id, 1);
   assert.equal(result.output?.grounding?.[0].url, 'https://docs.test/license');
 });
 

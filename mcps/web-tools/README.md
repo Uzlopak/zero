@@ -164,7 +164,8 @@ bylines and publication dates alongside each source's text. `agent_run` starts w
 `query` and waits up to eight seconds. If still running, use the returned `id`
 as `runId` with `agent_run_status` for immediate status or `agent_run` to wait
 again. A new query can use a completed `previousRunId`. The search planner
-receives the prior source titles and hostnames to interpret follow-up questions.
+receives the prior citation IDs, source titles and hostnames to interpret follow-up
+questions. Each new report cites its own set of retrieved sources.
 The model sees the previous report and input rows during synthesis only.
 For a background job,
 call `deep_researcher_start` with `instructions` and pass its `researchId` to

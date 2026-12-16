@@ -85,20 +85,21 @@ export async function research(
   const supplied = args.search_queries?.map((q) => phrase(q, 'search_queries', 200));
   const work = async (abort: AbortSignal) => {
     const queries = new Set(supplied);
+    // Earlier citations are stored in first-use order and can skip IDs.
+    // Only public hints go to planning. Keep report text and rows for synthesis.
+    const previousSources = prior?.output?.grounding?.map(({ id, title, url }) => ({
+      id,
+      title,
+      host: new URL(url).hostname
+    }));
     if (!queries.size) {
-      // Only public source hints belong in the plan that produces outbound
-      // searches. Keep report text, URL parameters and input rows for synthesis.
-      const previousSources = prior?.output?.grounding?.map(({ title, url }) => ({
-        title,
-        host: new URL(url).hostname
-      }));
       const plan = await complete(
         model,
         'Plan web research. Return {"queries":["short query"]} with up to ' +
           breadth +
           ' distinct public search terms.' +
           (previousSources?.length
-            ? ' Use earlier source titles and hosts only to resolve references in the question.'
+            ? ' Use previousSources to resolve earlier citations by ID, title or host.'
             : ''),
         { query, previousSources },
         abort
@@ -128,6 +129,7 @@ export async function research(
         effort,
         input: args.input,
         previousReport: prior?.output?.text,
+        previousSources,
         instructions: args.systemPrompt,
         outputSchema: args.outputSchema,
         structuredOutput: args.structuredOutput
