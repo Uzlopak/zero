@@ -33,6 +33,8 @@ export function extract({ url, body, type }: DocumentBody): Page {
   try {
     const doc = dom.window.document;
     if (doc.getElementsByTagName('*').length > 30000) throw new Error('HTML element limit exceeded');
+    const base = doc.baseURI;
+    const origin = new URL(url).origin;
     const published = doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content');
     const byline = doc.querySelector('meta[name=author]')?.getAttribute('content');
     doc
@@ -47,14 +49,11 @@ export function extract({ url, body, type }: DocumentBody): Page {
     for (const el of doc.querySelectorAll<HTMLAnchorElement | HTMLImageElement>('a[href],img[src]')) {
       const attr = el.tagName === 'A' ? 'href' : 'src';
       try {
-        const target = publicUrl(new URL(el.getAttribute(attr)!, url).href);
-        el.setAttribute(attr, target.href);
-        if (
-          attr === 'href' &&
-          target.origin === new URL(url).origin &&
-          target.href !== url &&
-          links.size < 200
-        )
+        const resolved = new URL(el.getAttribute(attr)!, base);
+        const target = publicUrl(resolved.href);
+        // Section anchors matter to readers but do not identify separate pages.
+        el.setAttribute(attr, resolved.href);
+        if (attr === 'href' && target.origin === origin && target.href !== url && links.size < 200)
           links.add(target.href);
       } catch {
         el.removeAttribute(attr);
@@ -79,6 +78,13 @@ export function extract({ url, body, type }: DocumentBody): Page {
     }
     const text = new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
       .use(gfm)
+      .addRule('tableCell', {
+        filter: ['td', 'th'],
+        replacement(content, node) {
+          const value = content.trim().replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|');
+          return (node.previousElementSibling ? ' ' : '| ') + value + ' |';
+        }
+      })
       .turndown(main)
       .trim();
     if (!text) throw new Error('No readable content. This page may require JavaScript.');

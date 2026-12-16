@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { extract, readPage } from './pages.ts';
+
+const url = 'https://docs.test/guide';
+
+test('decode document bytes using BOM, response charset, HTML declarations and UTF-8 fallback', async (t) => {
+  const cases: [string, Buffer][] = [
+    ['text/plain; charset="ISO-8859-1"', Buffer.from('Café München', 'latin1')],
+    ['text/markdown; charset=UTF-16LE', Buffer.from('Café München', 'utf16le')],
+    ['text/html', Buffer.from('<meta charset=windows-1252><p>Café München</p>', 'latin1')],
+    ['text/html;charset=windows-1252', Buffer.from('<meta charset=utf-8><p>Café München</p>', 'latin1')],
+    ['text/html;charset=windows-1252', Buffer.from('\uFEFF<p>Café München</p>')],
+    ['text/html', Buffer.from('<p>Café München</p>')]
+  ];
+  let response: Response;
+  t.mock.method(globalThis, 'fetch', async () => response);
+  for (const [type, bytes] of cases) {
+    response = new Response(new Uint8Array(bytes), { headers: { 'content-type': type } });
+    assert.equal((await readPage(url, t.signal)).text, 'Café München', type);
+  }
+});
+
+test('preserve section anchors in Markdown while fetching each subpage once', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body: '<p><a href="#start">Start</a> <a href="/api#a">A</a> <a href="/api#b">B</a></p>'
+  });
+  assert.match(page.text, /guide#start/);
+  assert.match(page.text, /api#a/);
+  assert.match(page.text, /api#b/);
+  assert.deepEqual(page.links, ['https://docs.test/api']);
+});
+
+test('resolve relative links against the document base and retain same-origin read limits', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body: '<base href="https://other.test/docs/"><p><a href="api">API</a> <a href="https://docs.test/a">A</a></p>'
+  });
+  assert.match(page.text, /https:\/\/other.test\/docs\/api/);
+  assert.deepEqual(page.links, ['https://docs.test/a']);
+  const blocked = extract({
+    url,
+    type: 'text/html',
+    body: '<base href="http://localhost/"><p><a href="api">API</a></p>'
+  });
+  assert.doesNotMatch(blocked.text, /localhost|https?:/);
+  assert.deepEqual(blocked.links, []);
+});
+
+test('literal pipes and line breaks stay inside their Markdown table cells', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body: '<table><tr><th>A</th><th>B</th></tr><tr><td>red | green<br>blue</td><td>ok</td></tr></table>'
+  });
+  assert.equal(page.text, '| A | B |\n| --- | --- |\n| red \\| green blue | ok |');
+});

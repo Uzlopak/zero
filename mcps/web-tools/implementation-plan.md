@@ -68,7 +68,8 @@ Keep `main.ts` responsible for startup. Share one tool registry and one set of h
 | --- | --- |
 | `@modelcontextprotocol/server` | Use SDK v2 for the tool registry, stdio transport and `fromJsonSchema` validation of the checked-in contracts. |
 | `@modelcontextprotocol/node` | Connect Streamable HTTP to a native `node:http` server. |
-| `jsdom` | Parse downloaded HTML with the final URL as the document base. Keep scripts and external resource loading disabled. |
+| `html-encoding-sniffer` | Identify the encoding from the byte order mark, HTTP charset or document declaration before decoding with Node's `TextDecoder`. |
+| `jsdom` | Parse downloaded HTML using the final URL and any document base for relative links. Keep scripts and external resource loading disabled. |
 | `@mozilla/readability` | Extract the main article, title and byline from the DOM. |
 | `turndown` | Convert the extracted DOM to Markdown with fenced code blocks. |
 | `turndown-plugin-gfm` | Preserve tables, task lists and strikethrough in GitHub Flavored Markdown. |

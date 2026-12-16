@@ -1,5 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { MIMEType } from 'node:util';
+import sniffEncoding from 'html-encoding-sniffer';
 import { Agent } from 'undici';
 import ipaddr from 'ipaddr.js';
 
@@ -32,7 +34,7 @@ export function publicUrl(raw: string): URL {
   return url;
 }
 
-export async function boundedText(response: Response, limit: number): Promise<string> {
+async function boundedBytes(response: Response, limit: number) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
     throw new Error('HTTP ' + response.status);
@@ -43,7 +45,7 @@ export async function boundedText(response: Response, limit: number): Promise<st
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) return Buffer.concat(chunks).toString('utf8');
+      if (done) return Buffer.concat(chunks, length);
       length += value.length;
       if (length > limit) throw new Error('Response exceeds byte limit of ' + limit);
       chunks.push(value);
@@ -51,6 +53,10 @@ export async function boundedText(response: Response, limit: number): Promise<st
   } finally {
     await reader.cancel().catch(() => {});
   }
+}
+
+export async function boundedText(response: Response, limit: number): Promise<string> {
+  return (await boundedBytes(response, limit)).toString('utf8');
 }
 
 export type DocumentBody = { url: string; type: string; body: string };
@@ -99,7 +105,8 @@ export async function readPublic(
         url = publicUrl(new URL(location, url).href);
         continue;
       }
-      const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
+      const contentType = response.headers.get('content-type') ?? '';
+      const type = contentType.split(';')[0].trim().toLowerCase();
       if (
         response.ok &&
         !['text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown'].includes(type)
@@ -107,7 +114,15 @@ export async function readPublic(
         await response.body?.cancel();
         throw new Error('Unsupported content type: ' + (type || 'missing'));
       }
-      return { url: url.href, type, body: await boundedText(response, 2 * 1024 * 1024) };
+      const bytes = await boundedBytes(response, 2 * 1024 * 1024);
+      const charset = new MIMEType(contentType).params.get('charset') ?? undefined;
+      const encoding = sniffEncoding(bytes, {
+        transportLayerEncodingLabel: charset,
+        defaultEncoding: 'UTF-8',
+        xml: type === 'application/xhtml+xml',
+        maxPrescanBytes: type === 'text/plain' || type === 'text/markdown' ? 0 : undefined
+      });
+      return { url: url.href, type, body: new TextDecoder(encoding).decode(bytes) };
     } finally {
       await dispatcher.destroy();
     }
