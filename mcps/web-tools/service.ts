@@ -30,23 +30,30 @@ function bearer(name: string, value?: string) {
   return value;
 }
 
-export function settings(env: NodeJS.ProcessEnv) {
-  const port = Number(env.WEB_TOOLS_PORT ?? 3100);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid WEB_TOOLS_PORT');
-  const origin = env.WEB_TOOLS_ORIGIN ?? 'http://127.0.0.1:8080';
-  if (URL.parse(origin)?.origin !== origin || !/^https?:/.test(origin))
-    throw new Error('Invalid WEB_TOOLS_ORIGIN');
+export function toolSettings(env: NodeJS.ProcessEnv) {
   const enabled = env.WEB_TOOLS_ENABLED ?? 'all';
   selected('all', enabled);
   const url = endpoint('MODEL_URL', env.MODEL_URL);
   return {
-    port,
-    origin,
     enabled,
-    token: bearer('WEB_TOOLS_TOKEN', env.WEB_TOOLS_TOKEN) ?? '',
     db: env.WEB_TOOLS_DB ?? ':memory:',
     endpoint: endpoint('SEARXNG_URL', env.SEARXNG_URL),
     model: url ? { url, name: env.MODEL_NAME || 'qwen4', key: bearer('MODEL_KEY', env.MODEL_KEY) } : undefined
+  };
+}
+
+export function settings(env: NodeJS.ProcessEnv) {
+  const rawPort = env.WEB_TOOLS_PORT?.trim() ?? '3100';
+  const port = Number(rawPort);
+  if (!/^\d+$/.test(rawPort) || port < 1 || port > 65535) throw new Error('Invalid WEB_TOOLS_PORT');
+  const origin = env.WEB_TOOLS_ORIGIN ?? 'http://127.0.0.1:8080';
+  if (URL.parse(origin)?.origin !== origin || !/^https?:/.test(origin))
+    throw new Error('Invalid WEB_TOOLS_ORIGIN');
+  return {
+    ...toolSettings(env),
+    port,
+    origin,
+    token: bearer('WEB_TOOLS_TOKEN', env.WEB_TOOLS_TOKEN) ?? ''
   };
 }
 type Config = ReturnType<typeof settings>;
@@ -114,7 +121,7 @@ export function listen(config: Config, read: Reader = readPage) {
   return server.listen(config.port, '127.0.0.1');
 }
 
-export function stdio(config: Config, selection?: string, read: Reader = readPage) {
+export function stdio(config: ReturnType<typeof toolSettings>, selection?: string, read: Reader = readPage) {
   const tools = selected(selection, config.enabled);
   const jobs = new Jobs(config.db);
   const transport = new StdioServerTransport();

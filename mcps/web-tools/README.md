@@ -33,7 +33,8 @@ Use a compatible secure transport if serving chat over TLS. See
 
 For a client that starts a subprocess, set its working directory to this
 package and use `node main.ts --stdio` or `node main.ts --stdio --tools=all`.
-Only MCP messages go to stdout.
+Only MCP messages go to stdout. This mode ignores the HTTP listener settings
+`WEB_TOOLS_PORT`, `WEB_TOOLS_ORIGIN` and `WEB_TOOLS_TOKEN`.
 
 ## Configure providers and access
 
@@ -49,7 +50,7 @@ WEB_TOOLS_DB=./research.sqlite
 
 | Variable | Default and purpose |
 | --- | --- |
-| `WEB_TOOLS_PORT` | HTTP port `3100`, bound to IPv4 loopback |
+| `WEB_TOOLS_PORT` | Decimal HTTP port from 1 to 65535, default `3100`, bound to IPv4 loopback |
 | `WEB_TOOLS_ORIGIN` | One exact allowed browser origin, default `http://127.0.0.1:8080` |
 | `WEB_TOOLS_TOKEN` | Optional bearer token for HTTP clients. Set one to restrict access from other local processes. |
 | `WEB_TOOLS_ENABLED` | Operator allowlist, default `all`. Accepts comma-separated names and `agent_tools`. |

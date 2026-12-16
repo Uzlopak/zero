@@ -20,8 +20,32 @@ test('selection is deterministic, closed and bounded by the operator', () => {
   ]);
   assert.throws(() => selected('agent_tools', 'agent_run'), /Disabled/);
   assert.deepEqual(selected('all', 'web_fetch'), ['web_fetch']);
+  assert.deepEqual(selected(' all , all, web_fetch ', 'web_fetch'), ['web_fetch']);
+  assert.throws(() => selected('all,web_search', 'web_fetch'), /Disabled/);
+  assert.throws(() => selected('all,agent_tools', 'agent_run'), /Disabled/);
   assert.throws(() => selected('web_search', 'web_fetch'));
   assert.throws(() => selected('__proto__', 'all'));
+});
+
+test('stdio uses the operator allowlist independently of HTTP listener settings', async (t) => {
+  const client = new Client({ name: 'stdio-config', version: '1' });
+  t.after(() => client.close());
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ['main.ts', '--stdio', '--tools=all'],
+      env: {
+        WEB_TOOLS_ENABLED: ' web_fetch, agent_tools, web_fetch ',
+        WEB_TOOLS_PORT: 'disabled',
+        WEB_TOOLS_ORIGIN: 'invalid',
+        WEB_TOOLS_TOKEN: 'invalid token'
+      }
+    })
+  );
+  assert.deepEqual(
+    (await client.listTools()).tools.map((tool) => tool.name),
+    ['web_fetch', 'agent_run', 'agent_run_status']
+  );
 });
 
 for (const mode of ['http', 'stdio'])

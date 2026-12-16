@@ -36,11 +36,12 @@ const description = {
 };
 type Name = keyof typeof description;
 const names = Object.keys(description) as Name[];
-function expand(value: string) {
+function expand(value: string, all: Iterable<Name> = names) {
   const wanted = new Set<Name>();
   for (const name of value.split(',').map((s) => s.trim())) {
-    if (name === 'all') names.forEach((n) => wanted.add(n));
-    else if (name === 'agent_tools') {
+    if (name === 'all') {
+      for (const n of all) wanted.add(n);
+    } else if (name === 'agent_tools') {
       wanted.add('agent_run');
       wanted.add('agent_run_status');
     } else if (Object.hasOwn(description, name)) wanted.add(name as Name);
@@ -50,9 +51,8 @@ function expand(value: string) {
 }
 export function selected(value: string | undefined, enabled: string): Name[] {
   const allowed = expand(enabled);
-  const wanted = expand(value ?? 'web_search,web_fetch');
-  if (value !== undefined && value !== 'all' && [...wanted].some((n) => !allowed.has(n)))
-    throw new Error('Disabled tool');
+  const wanted = expand(value ?? 'web_search,web_fetch', allowed);
+  if (value !== undefined && [...wanted].some((n) => !allowed.has(n))) throw new Error('Disabled tool');
   return names.filter((n) => wanted.has(n) && allowed.has(n));
 }
 

@@ -1,7 +1,7 @@
 // Test-only page reader. The callback records reads in the parent test process
 // even when MCP itself runs in the stdio child.
 import { backend } from './backend.ts';
-import { settings, stdio } from './service.ts';
+import { stdio, toolSettings } from './service.ts';
 import type { Reader } from './pages.ts';
 
 export function fixtureReader(base: string): Reader {
@@ -21,7 +21,7 @@ export function fixtureReader(base: string): Reader {
 if (import.meta.main) {
   const base = 'http://127.0.0.1:' + Number(process.argv[2]);
   stdio(
-    settings({
+    toolSettings({
       SEARXNG_URL: base + '/search',
       MODEL_URL: base + '/v1/chat/completions',
       MODEL_KEY: process.env.MODEL_KEY
