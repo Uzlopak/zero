@@ -53,6 +53,7 @@ for (const mode of ['http', 'stdio'])
     const credentials: { path: string; auth?: string; cookie?: string }[] = [];
     let searchClosed = false;
     let modelCalls = 0;
+    let modelFailure = 0;
     let planningGate: Promise<void> | undefined;
     let answer = 'A fact [1]';
     const backend = createServer(async (req, res) => {
@@ -104,6 +105,10 @@ for (const mode of ['http', 'stdio'])
         modelCalls++;
         let body = '';
         for await (const chunk of req) body += chunk;
+        if (modelFailure) {
+          res.writeHead(modelFailure).end('private account details');
+          return;
+        }
         const request = JSON.parse(body);
         if (planningGate) await planningGate;
         const content = request.messages[0].content.includes('queries')
@@ -289,6 +294,7 @@ for (const mode of ['http', 'stdio'])
     const startCalls = modelCalls;
     const controller = new AbortController();
     let runId: string | undefined;
+    let started: { progress: number; total?: number; message?: string } | undefined;
     try {
       await assert.rejects(
         client.callTool(
@@ -297,6 +303,7 @@ for (const mode of ['http', 'stdio'])
             signal: controller.signal,
             timeout: 2000,
             onprogress(event) {
+              started = event;
               runId = event.message?.match(/agent_run_[\da-f-]+/)?.[0];
               controller.abort();
             }
@@ -304,6 +311,10 @@ for (const mode of ['http', 'stdio'])
         )
       );
       assert(runId, 'missing ID before the initial wait');
+      assert.equal(started?.progress, 0);
+      assert.equal(started.total, undefined);
+      assert.match(started.message ?? '', /started.*runId/);
+      assert((started.message ?? '').length <= 200);
       const state = JSON.parse(await call('agent_run_status', { runId }));
       assert.equal(state.status, 'running');
       assert.equal(state.id, runId);
@@ -334,6 +345,17 @@ for (const mode of ['http', 'stdio'])
     const checked = JSON.parse(await call('deep_researcher_check', { researchId: failed.id }, true));
     assert.equal(checked.status, 'failed');
     assert.deepEqual([modelCalls, queries.length, reads.length], beforePoll);
+    for (modelFailure of [402, 503]) {
+      const before: number = modelCalls;
+      const args = { query: 'private objective' };
+      const error = JSON.parse(await call('agent_run', args, true));
+      assert.equal(error.status, 'failed');
+      assert.match(error.id, /^agent_run_/);
+      assert.match(error.error.message, new RegExp('Model.*HTTP ' + modelFailure));
+      assert.doesNotMatch(JSON.stringify(error), /private|model-fixture|mcp-fixture/);
+      assert.deepEqual(JSON.parse(await call('agent_run', { runId: error.id }, true)), error);
+      assert.equal(modelCalls, before + 1);
+    }
     for (const { path, auth, cookie } of credentials) {
       assert.equal(auth, path === '/v1/chat/completions' ? 'Bearer model-fixture' : undefined, path);
       assert.equal(cookie, undefined, path);
