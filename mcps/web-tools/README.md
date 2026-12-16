@@ -109,7 +109,8 @@ decompression. Up to three reads run concurrently per batch. Only public HTTP
 and HTTPS destinations on standard ports are allowed. Each new destination
 must pass address checks before the connection opens.
 
-HTML becomes Markdown. Plain text and Markdown pass through. The reader runs
+HTML becomes Markdown. Plain text and Markdown pass through. Advanced search
+can follow same-origin subpages linked from HTML or Markdown. The reader runs
 no page scripts and has no login session or PDF decoder. Mixed batches include
 a result or error per URL. Treat retrieved content as untrusted.
 

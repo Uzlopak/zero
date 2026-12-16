@@ -163,3 +163,20 @@ test('a clipped code block does not absorb the next fetched page', async (t) => 
   assert([...clipped].length <= 24);
   assert.match(page.text, /\n```\n\n# Next/);
 });
+
+test('Markdown exposes same-origin page links while preserving the original body', () => {
+  const body = [
+    '[Section](#section) [Read](api#first) [Again](/api#second) [Docs][ref]',
+    '![Image](/image.png) [Other](https://other.test/guide) [Bad](https://user@docs.test/auth)',
+    '`[Example](/not-a-link)`',
+    '~~~md',
+    '[Code](/also-not-a-link)',
+    '~~~',
+    '',
+    '[ref]: ./details?q=1'
+  ].join('\n');
+  const page = extract({ url, type: 'text/markdown', body });
+  assert.equal(page.text, body);
+  assert.deepEqual(page.links, ['https://docs.test/api', 'https://docs.test/details?q=1']);
+  assert.deepEqual(extract({ url, type: 'text/plain', body }).links, []);
+});

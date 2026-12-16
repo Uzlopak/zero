@@ -1,6 +1,7 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import { markdown } from './markdown.ts';
+import { markdownLinks, pageLinks } from './page-links.ts';
 import { count, mapLimit, publicUrl, readPublic, reason, type DocumentBody } from './network.ts';
 import { truncate, truncateMarkdown } from './text.ts';
 
@@ -52,30 +53,32 @@ export function extract({ url, body, type }: DocumentBody): Page {
   if (!['text/plain', 'text/markdown', 'text/html', 'application/xhtml+xml'].includes(type))
     throw new Error('Unsupported content type: ' + type);
   if (!body.trim()) throw new Error('Page has no readable text');
-  if (['text/markdown', 'text/plain'].includes(type))
-    return { url, title: new URL(url).hostname, text: body, links: [] };
+  if (type === 'text/markdown' || type === 'text/plain') {
+    let links: string[] | undefined;
+    return {
+      url,
+      title: new URL(url).hostname,
+      text: body,
+      // Only a search requesting subpages needs to parse Markdown links.
+      get links() {
+        return (links ??= type === 'text/markdown' ? markdownLinks(url, body) : []);
+      }
+    };
+  }
   const dom = new JSDOM(body, { url, virtualConsole: new VirtualConsole() });
   try {
     const doc = dom.window.document;
     if (doc.getElementsByTagName('*').length > 30000) throw new Error('HTML element limit exceeded');
     const base = doc.baseURI;
-    const origin = new URL(url).origin;
     const published = doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content');
     const byline = doc.querySelector('meta[name=author]')?.getAttribute('content');
     cleanDocument(doc);
-    const links = new Set<string>();
+    const { links, resolve } = pageLinks(url);
     for (const el of doc.querySelectorAll<HTMLAnchorElement | HTMLImageElement>('a[href],img[src]')) {
       const attr = el.tagName === 'A' ? 'href' : 'src';
-      try {
-        const resolved = new URL(el.getAttribute(attr)!, base);
-        const target = publicUrl(resolved.href);
-        // Section anchors matter to readers but do not identify separate pages.
-        el.setAttribute(attr, resolved.href);
-        if (attr === 'href' && target.origin === origin && target.href !== url && links.size < 200)
-          links.add(target.href);
-      } catch {
-        el.removeAttribute(attr);
-      }
+      const target = resolve(el.getAttribute(attr)!, base, attr === 'href');
+      if (target) el.setAttribute(attr, target);
+      else el.removeAttribute(attr);
     }
     // Readability strips syntax classes. Preserve only the language hint and
     // explicit line breaks needed for Markdown examples.

@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { Search } from './search.ts';
-import { singleLine } from './pages.ts';
+import { readPage, singleLine } from './pages.ts';
 
 const tool = 'web_search_advanced';
 const url = (i: number) => 'https://docs.test/' + i;
@@ -269,4 +269,22 @@ test('equivalent subpage target hints do not outweigh two distinct matches', asy
     t.signal
   );
   assert.match(source.text, /beta\/gamma/);
+});
+
+test('advanced search follows a targeted Markdown subpage within the requested budget', async (t) => {
+  const reads: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (address: URL) => {
+    if (address.hostname === 'search.test') return Response.json({ results: [{ url: url(0) }] });
+    reads.push(address.href);
+    const body = address.href === url(0) ? '[Other](/other) [API](/api#docs)' : 'API details';
+    return new Response(body, { headers: { 'content-type': 'text/markdown' } });
+  });
+  const search = new Search('https://search.test', readPage);
+  const [found] = await search.find(
+    tool,
+    { query: 'docs', numResults: 1, subpages: 1, subpageTarget: ['api'] },
+    t.signal
+  );
+  assert.deepEqual(reads, [url(0), 'https://docs.test/api']);
+  assert.match(found.text, /Subpage: https:\/\/docs.test\/api\nAPI details/);
 });
