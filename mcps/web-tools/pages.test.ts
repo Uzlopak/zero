@@ -81,3 +81,37 @@ test('Markdown examples cannot close their surrounding fence', () => {
   });
   assert.equal(page.text, '````markdown\ntext\n  ```\n  code\n  ```\nend\n````');
 });
+
+test('captions and column groups cannot turn a Markdown table back into raw HTML', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<table><caption><a href="/legend">Status codes</a></caption><colgroup><col><col></colgroup>' +
+      '<tr><th>Code</th><th>Meaning</th></tr><tr><td>200</td><td>OK</td></tr></table>'
+  });
+  assert.equal(
+    page.text,
+    '[Status codes](https://docs.test/legend)\n\n| Code | Meaning |\n| --- | --- |\n| 200 | OK |'
+  );
+});
+
+test('empty and multi-row table headers produce exactly one Markdown divider', () => {
+  for (const header of [
+    '<thead></thead>',
+    '<thead><tr><th>Code</th><th>Meaning</th></tr><tr><th>Number</th><th>Name</th></tr></thead>'
+  ]) {
+    const page = extract({
+      url,
+      type: 'text/html',
+      body:
+        '<table>' +
+        header +
+        '<tbody><tr><td>200</td><td>OK</td></tr><tr><td>404</td><td>Missing</td></tr></tbody></table>'
+    });
+    assert.doesNotMatch(page.text, /<table/);
+    assert.equal(page.text.match(/\| --- \| --- \|/g)?.length, 1);
+    assert.match(page.text, /\| 200 \| OK \|\n\| 404 \| Missing \|/);
+    if (header.includes('Number')) assert.match(page.text, /\| Number \| Name \|/);
+  }
+});

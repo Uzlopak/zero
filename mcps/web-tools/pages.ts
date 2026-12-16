@@ -35,6 +35,35 @@ function fencedExample(node: HTMLElement) {
   return '\n\n' + fence + language + '\n' + code + '\n' + fence + '\n\n';
 }
 
+// GFM needs one heading row. An implicit header following a caption or
+// colgroup is otherwise missed, causing the plugin to emit raw HTML.
+function prepareTable(table: HTMLTableElement) {
+  const doc = table.ownerDocument;
+  if (table.caption) {
+    const caption = doc.createElement('p');
+    caption.append(...table.caption.childNodes);
+    table.before(caption);
+    table.deleteCaption();
+  }
+  const row = table.rows[0];
+  if (!row) {
+    table.remove();
+    return;
+  }
+  const head = table.createTHead();
+  if (!head.rows.length) {
+    if ([...row.cells].every((cell) => cell.tagName === 'TH')) head.append(row);
+    else {
+      const header = head.insertRow();
+      for (const _ of row.cells) header.append(doc.createElement('th'));
+    }
+  } else if (head.rows.length > 1) {
+    const extra = doc.createElement('tbody');
+    extra.append(...[...head.rows].slice(1));
+    head.after(extra);
+  }
+}
+
 export function extract({ url, body, type }: DocumentBody): Page {
   if (!['text/plain', 'text/markdown', 'text/html', 'application/xhtml+xml'].includes(type))
     throw new Error('Unsupported content type: ' + type);
@@ -83,19 +112,7 @@ export function extract({ url, body, type }: DocumentBody): Page {
       serializer: (node) => node as HTMLElement
     }).parse();
     const main = parsed?.content ?? doc.querySelector('main,article') ?? doc.body;
-    // GFM keeps tables without headers as raw HTML. Give them an empty
-    // header so they follow the same Markdown conversion as other tables.
-    for (const table of main.querySelectorAll('table')) {
-      const row = table.rows[0];
-      if (!row) {
-        table.remove();
-        continue;
-      }
-      if (!table.tHead && [...row.cells].some((cell) => cell.tagName !== 'TH')) {
-        const header = table.createTHead().insertRow();
-        for (const _ of row.cells) header.append(doc.createElement('th'));
-      }
-    }
+    for (const table of main.querySelectorAll('table')) prepareTable(table);
     const text = new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
       .use(gfm)
       .addRule('preformatted', {
