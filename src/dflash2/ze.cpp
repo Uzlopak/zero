@@ -54,7 +54,7 @@ Result<Dflash2Ze> Dflash2Ze::create(ZeContext& context, const std::string& direc
   if (!fits(w)) return failure("DFlash2 GPU: the weights do not have their config's sizes",ErrorCode::validation);
   Dflash2Ze z(context,c);
   z.ring_rows_=ring_rows;
-  for (const char* name:{"ple_bf16_batch","hc_norm","dflash2_conv_ze","dflash2_heads_ze","dflash2_attn_ze","add","swiglu","tap_copy"}) {
+  for (const char* name:{"dflash2_bf16","hc_norm","dflash2_conv_ze","dflash2_heads_ze","dflash2_attn_ze","add","swiglu","tap_copy"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     z.kernels_.emplace(name,std::move(kernel));
   }
