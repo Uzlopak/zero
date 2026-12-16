@@ -4,11 +4,10 @@ import { publicationDate, type Options } from './search-options.ts';
 import type { Source, Summarize } from './search.ts';
 import { truncate } from './text.ts';
 
-function passages(text: string, o: Options) {
-  const terms = new Set((o.highlightsQuery?.trim() || o.query).toLowerCase().split(/\s+/, 20));
-  const selected = text
-    .split(/(?<=[.!?])\s+|\n+/, 1500)
-    .filter((s) => s.trim())
+function ranked(items: string[], hints?: string[]) {
+  if (!hints?.length) return items;
+  const terms = new Set(hints.map((hint) => hint.toLowerCase()));
+  return items
     .map((s) => {
       const lower = s.toLowerCase();
       let rank = 0;
@@ -16,8 +15,14 @@ function passages(text: string, o: Options) {
       return { s, rank };
     })
     .sort((a, b) => b.rank - a.rank)
+    .map((x) => x.s);
+}
+
+function passages(text: string, o: Options) {
+  const terms = (o.highlightsQuery?.trim() || o.query).split(/\s+/, 20);
+  const sentences = text.split(/(?<=[.!?])\s+|\n+/, 1500).filter((s) => s.trim());
+  const selected = ranked(sentences, terms)
     .slice(0, o.highlightsNumSentences ?? 5)
-    .map((x) => x.s)
     .join(' ');
   return truncate(selected, o.highlightsMaxCharacters);
 }
@@ -81,19 +86,18 @@ export async function pageContent(
     parts.push(await summarize(page, o.summaryQuery?.trim() || o.query, signal));
   if (o.showText) parts.push(truncate(page.text, o.textMaxCharacters));
   if (subpageLimit) {
-    const score = (s: string) =>
-      o.subpageTarget?.filter((t) => s.toLowerCase().includes(t.toLowerCase())).length ?? 0;
-    const links = page.links.toSorted((a, b) => score(b) - score(a)).slice(0, subpageLimit);
-    for (const link of links) {
+    const origin = new URL(page.url).origin;
+    const seen = new Set([page.url]);
+    for (const link of ranked(page.links, o.subpageTarget)) {
+      if (!subpageLimit) break;
+      if (seen.has(link)) continue;
       signal.throwIfAborted();
+      subpageLimit--;
       try {
-        const child = await read(
-          link,
-          signal,
-          o.livecrawlTimeout,
-          (url) => url.origin === new URL(page.url).origin
-        );
-        if (new URL(child.url).origin === new URL(page.url).origin && matchesText(child.text, o))
+        const child = await read(link, signal, o.livecrawlTimeout, (url) => url.origin === origin);
+        if (seen.has(child.url) || new URL(child.url).origin !== origin) continue;
+        seen.add(child.url);
+        if (matchesText(child.text, o))
           parts.push('Subpage: ' + child.url + '\n' + truncate(child.text, o.textMaxCharacters));
       } catch (error) {
         signal.throwIfAborted();

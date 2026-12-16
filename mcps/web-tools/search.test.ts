@@ -234,3 +234,39 @@ test('passage ranking skips blank lines and counts each focus term once', async 
   );
   assert.equal(fallback.text, 'Alpha.');
 });
+
+test('subpage redirects cannot repeat the parent or an earlier child', async (t) => {
+  provider(t);
+  const links = [url(1), url(2), url(3), url(4), url(5), url(6)];
+  const reads: string[] = [];
+  const search = new Search('https://search.test', async (address) => {
+    reads.push(address);
+    const final = address === url(1) ? url(0) : address === url(2) || address === url(3) ? url(4) : address;
+    return { url: final, title: 'Guide', text: 'page ' + final.at(-1), links };
+  });
+  const [source] = await search.find(tool, { query: 'x', numResults: 1, subpages: 4 }, t.signal);
+  assert.deepEqual(reads, [url(0), url(1), url(2), url(3), url(5)]);
+  assert.equal(source.text, 'page 0\nSubpage: ' + url(4) + '\npage 4\nSubpage: ' + url(5) + '\npage 5');
+});
+
+test('equivalent subpage target hints do not outweigh two distinct matches', async (t) => {
+  provider(t);
+  const links = ['https://docs.test/alpha', 'https://docs.test/beta/gamma'];
+  const search = new Search('https://search.test', async (url) => ({
+    url,
+    title: 'Guide',
+    text: 'page',
+    links
+  }));
+  const [source] = await search.find(
+    tool,
+    {
+      query: 'x',
+      numResults: 1,
+      subpages: 1,
+      subpageTarget: ['alpha', 'ALPHA', 'Alpha', 'beta', 'gamma']
+    },
+    t.signal
+  );
+  assert.match(source.text, /beta\/gamma/);
+});
