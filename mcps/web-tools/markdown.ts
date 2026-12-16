@@ -2,6 +2,19 @@ import TurndownService from 'turndown';
 import { prepareTables } from './markdown-tables.ts';
 import { gfm } from 'turndown-plugin-gfm';
 
+// The DOM has decoded HTML once. A Markdown reader must not decode a
+// literal entity a second time, particularly in a URL query parameter.
+function escapeEntities(value: string) {
+  return value.replace(/&(?=(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+);)/gi, '&amp;');
+}
+
+class PageMarkdown extends TurndownService {
+  override escape(value: string) {
+    // Turndown bypasses this hook for inline and fenced code.
+    return escapeEntities(super.escape(value)).replaceAll('<', '&lt;');
+  }
+}
+
 function fencedExample(node: HTMLElement) {
   const code = (node.textContent ?? '').replace(/\n$/, '');
   const hint = node.dataset.language ?? '';
@@ -59,7 +72,13 @@ function prepareOrderedList(list: HTMLOListElement) {
 export function markdown(main: HTMLElement) {
   for (const list of main.querySelectorAll('ol')) prepareOrderedList(list);
   prepareTables(main);
-  return new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
+  for (const element of main.querySelectorAll('a[href], img[src]')) {
+    for (const name of ['href', 'src', 'alt', 'title']) {
+      const value = element.getAttribute(name);
+      if (value?.includes('&')) element.setAttribute(name, escapeEntities(value));
+    }
+  }
+  return new PageMarkdown({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
     .use(gfm)
     .addRule('taskState', {
       filter: (node) =>

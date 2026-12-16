@@ -108,3 +108,37 @@ test('list normalization keeps neighboring explanatory text', () => {
   });
   assert.match(page.text, /In descending order/);
 });
+
+test('literal HTML examples and entity names stay visible outside code blocks', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<p>Type &lt;Enter&gt; and &lt;button&gt;Save&lt;/button&gt;. Write &amp;copy; or &amp;#65;.</p>' +
+      '<p><code>&lt;Enter&gt; &amp;copy;</code></p><pre>&lt;button&gt; &amp;#65;</pre>'
+  });
+  const html = marked.parse(page.text, { async: false });
+  assert.doesNotMatch(html, /<Enter>|<button>/);
+  assert.match(html, /&lt;Enter(?:>|&gt;)/);
+  assert.match(html, /&amp;copy; or &amp;#65;/);
+  assert.match(page.text, /`<Enter> &copy;`/);
+  assert.match(page.text, /\n<button> &#65;\n/);
+});
+
+test('literal entities in link and image destinations survive conversion and reparsing', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<p>Open <a href="/guide?x=3&amp;copy;=0&amp;y=1" title="Use &amp;copy;">&lt;Guide&gt;</a>.' +
+      ' <img src="/image?key=&amp;#65;" alt="&amp;copy;"></p>'
+  });
+  const reloaded = extract({ url, type: 'text/markdown', body: page.text });
+  assert.deepEqual(reloaded.links, page.links);
+  assert.deepEqual(page.links, ['https://docs.test/guide?x=3&copy;=0&y=1']);
+  const html = marked.parse(page.text, { async: false });
+  assert.match(html, /title="Use &amp;copy;"/);
+  assert.match(html, /image\?key=&amp;#65;/);
+  assert.match(html, /alt="&amp;copy;"/);
+  assert.doesNotMatch(html, /<Guide>/);
+});
