@@ -109,7 +109,7 @@ export function registry(
         if (structured || name.startsWith('deep_')) {
           const result = await research(name, args, owner, jobs, search, model, signal);
           return {
-            ...text(JSON.stringify(result)),
+            ...text(JSON.stringify(result), 'status' in result && result.status === 'failed'),
             ...(structured ? { structuredContent: { ...result } } : {})
           };
         }

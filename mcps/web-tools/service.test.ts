@@ -11,6 +11,11 @@ test('selection is deterministic, closed and bounded by the operator', () => {
   assert.deepEqual(selected(undefined, 'all'), ['web_search', 'web_fetch']);
   assert.deepEqual(selected('web_fetch,web_search,web_fetch', 'all'), ['web_search', 'web_fetch']);
   assert.deepEqual(selected('agent_tools', 'all'), ['agent_run', 'agent_run_status']);
+  assert.deepEqual(selected('agent_run,agent_tools,agent_run_status', 'agent_tools'), [
+    'agent_run',
+    'agent_run_status'
+  ]);
+  assert.throws(() => selected('agent_tools', 'agent_run'), /Disabled/);
   assert.deepEqual(selected('all', 'web_fetch'), ['web_fetch']);
   assert.throws(() => selected('web_search', 'web_fetch'));
   assert.throws(() => selected('__proto__', 'all'));
@@ -38,7 +43,23 @@ for (const mode of ['http', 'stdio'])
       const address = server.address();
       assert(address && typeof address !== 'string');
       const url = new URL('http://127.0.0.1:' + address.port + '/mcp?tools=all');
-      assert.equal((await fetch(url, { method: 'POST' })).status, 401);
+      const origin = 'http://localhost:8080';
+      const challenge = await fetch(url, { method: 'POST', headers: { origin } });
+      assert.equal(challenge.status, 401);
+      assert.equal(challenge.headers.get('www-authenticate'), 'Bearer');
+      assert.equal(challenge.headers.get('access-control-allow-origin'), origin);
+      const malformed = await fetch(url, {
+        method: 'POST',
+        headers: {
+          origin,
+          authorization: 'Bearer secret',
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream'
+        },
+        body: '{'
+      });
+      assert.equal(malformed.status, 400);
+      assert.equal(malformed.headers.get('access-control-allow-origin'), origin);
       assert.equal(
         (await fetch(url, { method: 'OPTIONS', headers: { origin: 'https://other.org' } })).status,
         403

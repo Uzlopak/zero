@@ -145,6 +145,8 @@ call `deep_researcher_start` with `instructions` and pass its `researchId` to
 effort on the same configured model.
 
 Stopping a wait leaves the job running. Checking an ID never repeats work.
+Failed jobs set the MCP error flag and retain their ID, status and error
+details. The agent tools return the same JSON in text and structured content.
 Zero blocks duplicate status calls in one turn. Ask again in a later message.
 The server checks citation IDs, including groups and ranges such as `[1, 3]`
 and `[1–3]`, against collected sources and validates requested

@@ -49,6 +49,7 @@ for (const mode of ['http', 'stdio'])
   test(mode + ' all tools with local search and model fixtures', async (t) => {
     const queries: URL[] = [];
     const reads: string[] = [];
+    let modelCalls = 0;
     let answer = 'A fact [1]';
     const backend = createServer(async (req, res) => {
       res.setHeader('content-type', 'application/json');
@@ -77,6 +78,7 @@ for (const mode of ['http', 'stdio'])
           })
         );
       } else {
+        modelCalls++;
         let body = '';
         for await (const chunk of req) body += chunk;
         const request = JSON.parse(body);
@@ -126,14 +128,31 @@ for (const mode of ['http', 'stdio'])
       const item = r.content[0];
       assert(item.type === 'text');
       assert.equal(!!r.isError, fail, item.text);
-      if (r.structuredContent) assert.deepEqual(JSON.parse(item.text), r.structuredContent);
+      if (r.structuredContent) assert.equal(item.text, JSON.stringify(r.structuredContent));
+      if (name.startsWith('agent_run') && item.text.startsWith('{')) assert(r.structuredContent);
       return item.text;
     }
     await call('agent_run', { query: 'x', budget: { maxCostDollars: 1 } }, true);
     await call('agent_run', { query: 'x', dataSources: [{ provider: 'private' }] }, true);
     await call('deep_search', { objective: 'x', outputSchema: { $ref: 'https://untrusted.test' } }, true);
     await call('web_search_advanced', { query: 'x', numResults: 2.5 }, true);
+    for (const type of ['', 'FAST', 'deep', 'keyword']) {
+      await call('web_search_advanced', { query: 'x', type }, true);
+    }
+    await call('web_search', { query: 'x', type: 'lite' }, true);
+    for (const extra of [{ query: 'new' }, { effort: 'low' }, { budget: { maxDurationSeconds: 30 } }]) {
+      assert.match(await call('agent_run', { runId: 'agent_run_test', ...extra }, true), /only runId/);
+    }
+    assert.equal(modelCalls, 0);
     assert.equal(queries.length, 0);
+    await call('web_search', { query: 'category:news Node releases' });
+    assert.equal(queries.at(-1)?.searchParams.get('categories'), 'news');
+    assert.equal(queries.at(-1)?.searchParams.get('q'), 'Node releases');
+    for (const type of ['fast', 'instant', 'lite']) {
+      const card = await call('web_search_advanced', { query: 'Node', type, numResults: 1 });
+      assert.match(card, /Reference excerpt/);
+      assert.doesNotMatch(card, /Code excerpt/);
+    }
     const basic = await call('web_search', { query: 'Node' });
     assert.match(
       basic,
@@ -185,6 +204,18 @@ for (const mode of ['http', 'stdio'])
     await call('deep_search', { objective: 'research', outputSchema: { type: 'string' } }, true);
     answer = 'Made up [999]';
     await call('deep_search', { objective: 'research' }, true);
+    const failed = JSON.parse(await call('agent_run', { query: 'research' }, true));
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.success, false);
+    assert.equal(failed.outputReady, false);
+    assert.match(failed.error.message, /citation/);
+    const beforePoll = [modelCalls, queries.length, reads.length];
+    for (const name of ['agent_run', 'agent_run_status']) {
+      assert.deepEqual(JSON.parse(await call(name, { runId: failed.id }, true)), failed);
+    }
+    const checked = JSON.parse(await call('deep_researcher_check', { researchId: failed.id }, true));
+    assert.equal(checked.status, 'failed');
+    assert.deepEqual([modelCalls, queries.length, reads.length], beforePoll);
   });
 
 test('unreadable results without excerpts cannot ground research', async (t) => {
