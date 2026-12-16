@@ -159,7 +159,9 @@ and `[1–3]`, against collected sources and validates requested
 structured results. This does not verify the truth of each claim. Output schemas
 support simple typed objects, arrays, bounds, enums and required fields within
 8,192 characters and eight nested levels. References, patterns and combinators
-are rejected. Only the `searxng` provider is implemented. Dollar budgets cannot
+are rejected. The process caches the last successfully compiled output schema
+for identical requests. The cache keeps no research rows or model answers.
+Only the `searxng` provider is implemented. Dollar budgets cannot
 be enforced and return an error.
 
 Up to four background jobs run concurrently for 120 seconds by default, with

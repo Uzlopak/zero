@@ -7,11 +7,20 @@ import type { Report } from './jobs.ts';
 export type Json = Record<string, unknown>;
 export type Model = { url: string; name: string; key?: string };
 
+type CheckOutput = (value: unknown) => boolean;
+let lastSchema: { key: string; check: CheckOutput } | undefined;
+
 // Keep untrusted schemas finite. References, regexes and combinators are
 // excluded to bound validation cost and prevent external schema resolution.
-export function outputValidator(schema?: Json) {
+export function outputValidator(schema?: Json): CheckOutput | undefined {
   if (!schema) return;
-  if (JSON.stringify(schema).length > 8192) throw new Error('outputSchema exceeds 8192 characters');
+  const key = JSON.stringify(schema, (_, value) => {
+    if (typeof value === 'number' && !Number.isFinite(value))
+      throw new Error('outputSchema numbers must be finite');
+    return value;
+  });
+  if (key.length > 8192) throw new Error('outputSchema exceeds 8192 characters');
+  if (lastSchema?.key === key) return lastSchema.check;
   function visit(o: unknown, level: number) {
     if (level > 8 || !o || typeof o !== 'object' || Array.isArray(o))
       throw new Error('Invalid or deeply nested outputSchema');
@@ -45,8 +54,18 @@ export function outputValidator(schema?: Json) {
         throw new Error('Unsupported outputSchema keyword ' + key);
     }
   }
-  visit(schema, 0);
-  return new Ajv({ strict: false, ownProperties: true }).compile(schema);
+  // Ajv can retain references to const and enum values. Compile a private
+  // snapshot and keep only one successful entry, including its Ajv instance.
+  const snapshot = JSON.parse(key);
+  visit(snapshot, 0);
+  const validate = new Ajv({ strict: false, strictNumbers: true, ownProperties: true }).compile(snapshot);
+  const check: CheckOutput = (value) => {
+    const valid = validate(value);
+    validate.errors = null;
+    return valid;
+  };
+  lastSchema = { key, check };
+  return check;
 }
 
 export async function complete(

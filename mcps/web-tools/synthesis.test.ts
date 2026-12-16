@@ -45,3 +45,29 @@ test('overflow in structured output must not turn a validated number into null o
   content = content.replace('1e400', '1e10');
   assert.deepEqual((await synthesize(model, sources, {}, validate, t.signal)).structured, [1e10]);
 });
+
+test('repeat requests share only an exact, independent snapshot of the last output schema', () => {
+  const schema = { type: 'object', const: { label: 'first' } };
+  const same = structuredClone(schema);
+  const check = outputValidator(schema);
+  assert(check);
+  schema.const.label = 'second';
+  assert(check({ label: 'first' }));
+  assert(!check({ label: 'second' }));
+  assert.throws(() => outputValidator({ ...same, pattern: 'unsupported' }), /Unsupported/);
+  assert.equal(outputValidator(same), check);
+  assert(check({ label: 'first' }));
+  const changed = outputValidator(schema);
+  assert(changed);
+  assert.notEqual(changed, check);
+  assert(changed({ label: 'second' }));
+  assert(!changed({ label: 'first' }));
+  assert.notEqual(outputValidator(same), check);
+  assert.equal(outputValidator(undefined), undefined);
+});
+
+test('out-of-range schema numbers cannot alias a cached JSON null', () => {
+  const check = outputValidator({ const: null });
+  assert.throws(() => outputValidator(JSON.parse('{"const":1e400}')), /finite/);
+  assert.equal(outputValidator({ const: null }), check);
+});
