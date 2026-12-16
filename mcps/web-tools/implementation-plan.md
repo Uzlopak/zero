@@ -1,86 +1,114 @@
-# Implementation plan for Zero Web Tools
+# Zero Web Tools implementation plan
 
-## Goal
+## Scope
 
-Build a standalone Node.js MCP server that lets Zero chat search the web, read public URLs and conduct multi-step research using Exa-compatible tool names and arguments. Keep fetching, extraction and orchestration local. No Exa account, key or API calls are required.
+Build a standalone MCP service in TypeScript for Node.js 26 in `mcps/web-tools/`. A user can paste a public URL into Zero chat, approve a read and ask questions about the page. Search and multi-step research are optional capabilities.
 
-The compatibility target is the [Exa MCP 3.5.2 tool registry](https://github.com/exa-labs/exa-mcp-server/blob/main/src/toolRegistry.ts) plus [the documented hosted tools](https://exa.ai/docs/get-started/exa-mcp). Pin the upstream revision used for contract tests before implementation. Match the observable interface while documenting differences in ranking, coverage, research quality and access to proprietary data.
+| Capability | Required components | Data leaving the service |
+| --- | --- | --- |
+| Read a URL | Node.js | A request to the destination and any approved redirect destinations |
+| Search the web | A configured [SearXNG instance](https://docs.searxng.org/dev/search_api.html) | The query and selected filters go to SearXNG, which contacts its configured engines |
+| Synthesize research | Search and an operator-configured chat completions endpoint | The objective, selected evidence and approved input rows go to the configured model |
 
-## User experience
+No hosted account or commercial API key is required. Keep URL reading usable when search or synthesis is offline. Never start a model automatically or switch to an unconfigured provider. Interactive browsing, signed-in sessions and JavaScript rendering are outside this release.
 
-1. Start the Node service on `127.0.0.1:3100`. Set the allowed browser origin to the exact origin serving Zero chat.
+## Connecting Zero chat
+
+1. Start the service on `127.0.0.1:3100`. Set the allowed browser origin to the scheme, host and port serving Zero chat.
 2. Add `--mcp-origin http://127.0.0.1:3100` to the existing `zero serve` command.
-3. Enable MCP in chat and add `http://127.0.0.1:3100/mcp` as **Zero Web Tools**.
-4. Ask the model to summarize a URL or search for a topic. Review the arguments and approve each MCP call in the existing dialog. Search results should render as source cards.
-5. Use `/mcp?tools=all` for the full catalog or a comma-separated `tools` selection for a smaller set. Expose search and fetch by default. Keep local research opt-in.
+3. Enable MCP in chat and add `http://127.0.0.1:3100/mcp` as **Zero Web Tools**. Loopback refers to the browser's computer.
+4. Select the tools for the conversation and approve each call through the [existing permission dialog](../../docs/server.md#browser-tools-and-mcp).
 
-Use the existing [Zero MCP integration](../../docs/server.md#browser-tools-and-mcp). The first release requires no changes to the inference engine, bundled UI, or GPU kernels. Avoid enabling the hosted Exa provider alongside this service in the same chat because identical tool names resolve to the first enabled provider.
+The default endpoint advertises only `web_search` and `web_fetch`. A comma-separated `?tools=` list replaces those defaults. Support `?tools=agent_tools` for the two agent tools and `?tools=all` for the full catalog. Reject unknown names, remove duplicates and keep discovery order stable. Enforce the selected set on both `tools/list` and `tools/call`. Selection narrows discovery within the operator's enabled set and cannot grant additional access.
 
-## Tool coverage
+## Tool catalog
 
-| Tool | Planned behavior |
+| Tool and input schema | Behavior |
 | --- | --- |
-| `web_search_exa` | Accept `query` and `numResults`. Search a configured SearXNG instance, deduplicate results and return ranked excerpts. Support inline category hints. |
-| `web_fetch_exa` | Accept `urls` and optional `maxCharacters`. Fetch public pages, extract readable Markdown and return metadata in input order. Default to 3,000 characters per page. |
-| `web_search_advanced_exa` | Support domain, date, category and text filters, query variants, localization, moderation, freshness, highlights, summaries, context limits and bounded subpage discovery. |
-| `agent_run` | Start research with `query` or resume with `runId`. Support effort, instructions, prior results, input rows, exclusions, output schema and a bounded runtime. |
-| `agent_run_status` | Return the current state and available output for a run ID without starting additional work. |
-| `crawling_exa` | Route the legacy name to the same fetch implementation. |
-| `get_code_context_exa` | Search public documentation, repositories and examples. Preserve relevant code blocks and source URLs. |
-| `company_research_exa` | Use `companyName` to find public company pages and supporting sources. |
-| `people_search_exa` | Search publicly indexed professional profiles and published work. |
-| `linkedin_search_exa` | Restrict profile searches to publicly indexed LinkedIn pages. |
-| `deep_search_exa` | Accept `objective` and optional `search_queries`. Combine evidence from multiple searches into a cited answer or validated structured result. |
-| `deep_researcher_start` | Translate legacy `instructions`, `model` and `outputSchema` into a research job and return `researchId`. |
-| `deep_researcher_check` | Look up the same job by `researchId` and translate its state and report to the legacy response shape. |
+| [`web_search`](./web_search.schema.json) | Return ranked source cards. Use ten results by default. |
+| [`web_fetch`](./web_fetch.schema.json) | Read URLs in input order. Return up to 3,000 characters per page by default. |
+| [`web_search_advanced`](./web_search_advanced.schema.json) | Apply filters, expand queries and retrieve selected passages or subpages. |
+| [`crawling`](./crawling.schema.json) | Share the complete `web_fetch` handler and limits. |
+| [`get_code_context`](./get_code_context.schema.json) | Prioritize public repositories and technical documentation. Preserve fenced code and source links. |
+| [`company_research`](./company_research.schema.json) | Return public company pages, filings and news with sources. |
+| [`people_search`](./people_search.schema.json) | Find publicly indexed professional profiles and published work. |
+| [`linkedin_search`](./linkedin_search.schema.json) | Restrict profile results to public LinkedIn URLs. |
+| [`deep_search`](./deep_search.schema.json) | Combine multiple searches into a cited answer or structured response in one call. |
+| [`agent_run`](./agent_run.schema.json) | Start research or continue waiting for an existing run. |
+| [`agent_run_status`](./agent_run_status.schema.json) | Read a saved run without scheduling work. |
+| [`deep_researcher_start`](./deep_researcher_start.schema.json) | Create a job in the shared store and return `researchId`. |
+| [`deep_researcher_check`](./deep_researcher_check.schema.json) | Return the job state and completed report using `researchId`. |
 
-Keep a compatibility table for each tool's arguments, defaults, limits and result shape. Distinguish exact support, local approximations and unsupported options. Reject requests for unconfigured proprietary Connect providers, unsupported billing controls or unavailable metadata explicitly. Never silently drop a filter or fabricate a date, cost, citation or successful run.
+## Runtime and project layout
+
+Use **Node.js 26.x and native TypeScript** for the service, adapters, tests and maintenance scripts. Set `"type": "module"` and `"engines": { "node": "26.x" }` in the package manifest. Commit a lockfile. Start directly from the checked-in TypeScript sources after `npm ci`. No JavaScript generation, bundling, runtime loader or build directory is needed.
+
+Follow [Node's native TypeScript rules](https://nodejs.org/api/typescript.html). Use explicit `.ts` extensions for local modules and `import type` for types. Use erasable syntax, avoiding enums, parameter properties, runtime namespaces, decorators and compiler-only aliases. Load the JSON files with `with { type: 'json' }` or read them relative to `import.meta.url`.
+
+| Planned command from `mcps/web-tools/` | Purpose |
+| --- | --- |
+| `node main.ts` | Serve Streamable HTTP at `/mcp` |
+| `node main.ts --stdio` | Use stdio with protocol messages on stdout and diagnostics on stderr |
+| `node --test` | Run colocated `*.test.ts` files through Node's test runner |
+| `npm run check` | Run `tsc --noEmit` for static checks only |
+
+Node removes types at runtime and does not check them. Configure the separate development check with `strict`, `noEmit`, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions` and `resolveJsonModule`. Use `module: "NodeNext"` and `target: "ESNext"`. Verify that a production install without development dependencies starts directly.
+
+Keep `main.ts` responsible for startup. Share one tool registry and one set of handlers between HTTP and stdio. Separate public network access, document extraction, search, research jobs and model calls so tests can substitute local fixtures for each dependency.
+
+## Contract rules
+
+The linked JSON files are the authoritative Draft 7 schemas. Load each tool's file as its MCP `inputSchema` and validate incoming arguments against that same object. Publish the [agent result schema](./agent_run.output.schema.json) as `outputSchema` for both agent tools. Return the same result in `structuredContent` and as serialized JSON in a text block for clients that read only text.
+
+- Twelve input shapes and the agent result shape come from the version 3.5.2 discovery response. Tool names, descriptions and three research model labels are provider-neutral. The separate `agent_run_status` input is derived from the documented `runId` lookup. It is the only input defined outside that discovery response.
+- Preserve the spelling of `search_queries`, `highlightMaxCharacters` in deep search and `highlightsMaxCharacters` in advanced search. Keep the published numeric types. Check that counts are whole and within operational limits before dispatch.
+- Keep defaults in handlers and descriptions. Reject empty queries, empty URL lists, incompatible arguments and unavailable capabilities before making any request. Include the field, reason and accepted limit in the error. Never quietly discard a filter or substitute a provider.
+- The [Zero constrained generation profile](../../docs/tool-calls.md#gpu-generation-profile) limits open-ended maps and long string bounds. Check the two default tools first. Test optional schemas separately, especially `outputSchema`, arbitrary input rows and the long `systemPrompt` bound. Document which tool selections need ordinary tool calling. Preserve the full published schemas.
+- All 13 tools can be implemented with local orchestration. Search coverage, ranking, freshness and available metadata depend on the configured sources. Public profile lookup only sees public pages. Unsupported data providers and unenforceable cost limits must produce explicit errors.
 
 ## Implementation sequence
 
-### 1. Protocol and contracts
+### 1. Protocol and permissions
 
-- Create an independent package under `mcps/web-tools/` with a lockfile, a supported Node LTS version, the official MCP TypeScript SDK and schema validation. Use Node's built-in test runner.
-- Write failing contract tests first. Cover initialization, discovery, tool selection, validation, cancellation, errors and result parsing. Record the expected names and public input shapes in local fixtures.
-- Implement Streamable HTTP at `/mcp` and a stdio entry point sharing one registry. Support the `agent_tools` selection alias. Keep stdio logs on stderr.
-- Restrict HTTP to loopback by default. Validate Host and Origin before dispatch, handle CORS preflight for approved origins and support an independent bearer token. Never forward a Zero API key to websites or search providers.
+Start with failing discovery and validation tests. Use the official MCP TypeScript SDK for both transports. Bind HTTP to loopback by default. Check the Host header and accept only configured browser origins. Handle preflight for those origins. Support a separate service token and never forward browser credentials or Zero's API key to outside destinations.
 
-### 2. Public URL fetching
+**Exit check** — Both transports list the same tools for the same selection. An unknown, disabled, malformed or denied call causes no outbound request.
 
-- Implement one network layer shared by direct fetches, search enrichment and research. Accept HTTP and HTTPS only. Reject embedded credentials, non-public addresses and unsupported ports. Resolve addresses, validate them and bind each connection to an approved address while retaining TLS hostname verification. Repeat the checks on every redirect.
-- Limit redirects, elapsed time, concurrent requests, batch size, decompressed bytes and total output. Propagate cancellation to active requests. Send no browser cookies or caller authorization headers.
-- Parse HTML without executing scripts. Remove navigation, forms, scripts and hidden content. Preserve headings, lists, tables, code and resolved links. Support plain text and Markdown. Report unsupported formats and pages requiring JavaScript clearly.
-- Return a heading, URL, available publication metadata and readable text per page. Preserve successful results in mixed batches, report individual failures and set `isError` when the entire batch fails.
+### 2. Public page reading
 
-**Exit check** — Reading a public URL works with the Node service alone. It requires neither a search service nor a model endpoint.
+Use a single HTTP client policy for direct reads, search enrichment and research. Accept public HTTP and HTTPS destinations. Reject embedded credentials, non-public addresses and disallowed ports. Resolve and check the destination, connect to a validated address and retain TLS hostname verification. Repeat the checks at every redirect. Keep operator-configured backend endpoints separate from user-supplied URLs.
 
-### 3. Search and advanced retrieval
+Bound batch size, parallelism, redirects, elapsed time, decompressed bytes and total response size. Cancel pending reads when the caller stops. Parse HTML without executing scripts. Remove navigation, forms and hidden content. Preserve headings, lists, tables, code and resolved links. Support plain text and Markdown. Explain unsupported formats and pages requiring JavaScript.
 
-- Use the [SearXNG JSON search API](https://docs.searxng.org/dev/search_api.html) through a fixed operator-configured endpoint. Document a local setup with JSON enabled. Keep the endpoint separate from user-supplied URLs. Explain that SearXNG sends queries to its configured upstream engines.
-- Normalize result URLs, remove duplicates and preserve provider order. Match Zero's [search result parser](../../web-ui/apps/chat/src/lib/utils/search-results.ts) with `Title:`, `URL:`, `Published:`, `Author:` and `Highlights:` fields separated by `---` lines. Use `N/A` for missing metadata.
-- Apply exact domain and text filters locally. Handle missing publication or crawl dates explicitly. Bound query expansion, page downloads and same-site subpages. Use extractive highlights and label any locally approximated search modes.
-- Implement legacy search tools as small adapters over the shared search and fetch pipeline. Keep public search separate from authenticated browsing.
+Return a heading, final URL, available metadata and Markdown per page in input order. Apply `maxCharacters` after extraction. Keep successful pages in mixed batches and attach individual errors. Set `isError` when every page fails.
 
-**Exit check** — Zero renders clickable source cards. A missing or misconfigured search backend returns an actionable error while URL fetching still works.
+**Exit check** — Both fetch names work without search or model configuration, including mixed success, redirects, timeouts and cancellation.
 
-### 4. Research and structured output
+### 3. Search and specialist tools
 
-- Add an optional operator-configured OpenAI-compatible chat completions endpoint for synthesis. Keep it disabled until configured. Never start a model automatically. Use a CPU-only fixture for development and acceptance.
-- Run a bounded sequence of query planning, retrieval, evidence selection, synthesis and citation checks. Treat retrieved content as untrusted data. Give the synthesis model no direct tools, secrets or authority to change service configuration.
-- Show in tool descriptions that one research approval can trigger multiple searches and reads. Bound work by source count, query count, duration and concurrency. Respect cancellation and protect against duplicate job creation during polling.
-- Use unpredictable run IDs and bounded storage with expiration. Scope results to the authenticated caller when authentication is enabled. Return `running`, `completed`, `failed` or `cancelled` with `outputReady`, citations and structured output where available. Validate requested output schemas before reporting success.
-- Share the job store across current and legacy research tools. Document retention and restart behavior. Reject unsupported provider requests before starting work.
+Use the operator's SearXNG JSON endpoint. Normalize URLs, deduplicate results and preserve provider order. Match Zero's [search result parser](../../web-ui/apps/chat/src/lib/utils/search-results.ts). Emit one block per source with `Title:`, `URL:`, `Published:`, `Author:` and `Highlights:` on separate lines. Separate blocks with a line containing `---`. Use `N/A` for missing author or date. Check completed source cards independently of the UI's name-based label during streaming.
 
-**Exit check** — A caller can start, poll and resume a job, obtain a source-backed answer and verify that polling never repeats completed searches.
+Apply domain and phrase filters locally, including subdomain boundaries and exclusion precedence. Distinguish publication dates from crawl dates. Exclude unverifiable matches when a date filter requires evidence. Bound query expansion and same-site subpage reads. Support extractive highlights locally and require the configured model for generated summaries. Document local search mode mappings and any unsupported filters.
 
-### 5. CPU-only verification and delivery
+Share this pipeline across code, company and profile searches. Keep citations tied to the returned URLs. A missing search backend must leave direct fetching available.
 
-- Run offline unit and integration tests with deterministic fixtures for DNS, redirects, HTML extraction, malformed content, timeouts, cancellation, partial failures, search filters, result ordering and research lifecycle.
-- Exercise all 13 tool names through a real MCP client over HTTP and stdio. Check default discovery, explicit selection, malformed arguments, unknown tools and readiness errors.
-- Use the existing Zero fake server and a browser with GPU acceleration disabled to verify discovery, approvals, denial, source cards, follow-up fetches, interrupted runs and recovery. Confirm that denied calls generate no outbound requests.
-- Keep optional public-network smoke tests separate from routine tests. Use only public sample data. Do not run GPU tests, inference benchmarks or a live model during this work.
-- Deliver a README with startup commands, a local SearXNG example, Zero configuration, example prompts, a privacy and data-flow summary, limitations and troubleshooting. Document which tests ran against fixtures and which used real services.
+**Exit check** — A search followed by a separately approved fetch opens the selected source. Verify deduplication, filtering, missing metadata and result rendering in Zero chat.
 
-## Completion criteria
+### 4. Research and job lifecycle
 
-The package runs independently of the Zero build. Search and fetch interoperate with the existing chat UI. Every listed tool has a tested execution path and clear backend requirements. No tool depends on Exa, silently substitutes a paid service or claims access to an unavailable source. Browser automation for JavaScript-heavy sites remains a separate future feature.
+Configure an optional OpenAI-compatible chat completions endpoint for planning and synthesis. Use bounded search, retrieval and evidence selection. Treat retrieved content as untrusted data. Give the model no direct tools, secrets or control over backend configuration. Explain in each research tool's description that a single approval can trigger multiple reads.
+
+- Require one of `query` or `runId` for `agent_run`. A new query can reference a completed `previousRunId`. A continuation accepts only `runId`. It waits for the existing job within the call deadline. A status lookup returns immediately.
+- Map `research-fast`, `research` and `research-pro` to low, medium and high local effort. Share the job store with `deep_researcher_start` and `deep_researcher_check`. Return `researchId`, status and, on completion, the report and any validated `parsedOutput`.
+- Generate unpredictable IDs. Bound job count, runtime, source count and stored data. Scope reads to the caller, expire retained jobs and document restart behavior. Distinguish cancelling a wait from cancelling work. Polling must never start another search.
+- Set `success` for running and completed jobs. Set `outputReady` only for completed jobs. Keep failed and cancelled outcomes distinct. Report usage and cost only when measured.
+- Validate caller-supplied schemas with size and depth limits and remote references disabled. Verify structured results and cited source IDs before marking a run complete. Return a clear failure if evidence or schema validation fails.
+
+**Exit check** — A caller can start, wait for and retrieve a cited report without duplicated work. Check expired IDs, access isolation, bad structured responses and Zero chat's repeated-call guard when polling.
+
+### 5. CPU-only acceptance and delivery
+
+1. Run schema and handler tests offline under Node.js 26. Include malformed requests, conflicting options, unavailable providers, address checks, redirect chains, oversized responses and cancellation.
+2. Run an MCP client against HTTP and stdio. Compare every advertised schema with its adjacent file. Cover all 13 names, selection rules, shared handler behavior and result validation.
+3. Exercise Zero's fake server with browser GPU acceleration disabled. Use deterministic search, page and model fixtures for approvals, denial, source cards, follow-up reads and interrupted research. Keep routine checks independent of a GPU, live inference and public network access.
+4. Verify a fresh production install launches both transports directly from `.ts` files and leaves no generated JavaScript in the project. Document startup, backend configuration, data flow, limits and troubleshooting in the package README.

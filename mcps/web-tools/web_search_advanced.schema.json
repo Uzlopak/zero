@@ -1,0 +1,159 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Search question or keywords."
+    },
+    "numResults": {
+      "type": "number",
+      "description": "Requested number of matches from 1 to 100. Defaults to 10."
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "lite",
+        "fast",
+        "instant"
+      ],
+      "description": "Search mode. Defaults to auto."
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "company",
+        "publication",
+        "news",
+        "pdf",
+        "github",
+        "personal site",
+        "people",
+        "financial report"
+      ],
+      "description": "Restrict results to this source category."
+    },
+    "includeDomains": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Allow these hosts and their subdomains."
+    },
+    "excludeDomains": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Remove these hosts and their subdomains."
+    },
+    "startPublishedDate": {
+      "type": "string",
+      "description": "Lower publication date bound in YYYY-MM-DD form."
+    },
+    "endPublishedDate": {
+      "type": "string",
+      "description": "Upper publication date bound in YYYY-MM-DD form."
+    },
+    "startCrawlDate": {
+      "type": "string",
+      "description": "Lower crawl date bound in YYYY-MM-DD form."
+    },
+    "endCrawlDate": {
+      "type": "string",
+      "description": "Upper crawl date bound in YYYY-MM-DD form."
+    },
+    "includeText": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Require every listed phrase."
+    },
+    "excludeText": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Reject pages containing any listed phrase."
+    },
+    "userLocation": {
+      "type": "string",
+      "description": "Two-letter country code to localize search."
+    },
+    "moderation": {
+      "type": "boolean",
+      "description": "Request content filtering from the search backend."
+    },
+    "additionalQueries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Related queries to merge with the primary search."
+    },
+    "textMaxCharacters": {
+      "type": "number",
+      "minimum": 1,
+      "description": "Limit page text per result. Set this to include text alongside summaries or highlights."
+    },
+    "contextMaxCharacters": {
+      "type": "number",
+      "minimum": 1,
+      "description": "Limit the combined context string in characters."
+    },
+    "enableSummary": {
+      "type": "boolean",
+      "description": "Request a summary for each result."
+    },
+    "summaryQuery": {
+      "type": "string",
+      "description": "Focus the summaries on this question."
+    },
+    "enableHighlights": {
+      "type": "boolean",
+      "description": "Include relevant passages from each result."
+    },
+    "highlightsMaxCharacters": {
+      "type": "number",
+      "description": "Total character budget for passages from one URL."
+    },
+    "highlightsNumSentences": {
+      "type": "number",
+      "description": "Legacy sentence limit. Prefer highlightsMaxCharacters."
+    },
+    "highlightsPerUrl": {
+      "type": "number",
+      "description": "Legacy passage count. Prefer highlightsMaxCharacters."
+    },
+    "highlightsQuery": {
+      "type": "string",
+      "description": "Use this query to rank passages."
+    },
+    "maxAgeHours": {
+      "type": "number",
+      "description": "Maximum age of cached page content in hours. Zero requests a fresh read."
+    },
+    "livecrawlTimeout": {
+      "type": "number",
+      "description": "Time limit in milliseconds for a fresh read."
+    },
+    "subpages": {
+      "type": "number",
+      "description": "Number of linked pages to read per result, from 1 to 10."
+    },
+    "subpageTarget": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Prefer links relevant to these keywords."
+    }
+  },
+  "required": [
+    "query"
+  ],
+  "additionalProperties": false
+}

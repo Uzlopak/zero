@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "companyName": {
+      "type": "string",
+      "description": "Company to look up in public sources."
+    },
+    "numResults": {
+      "type": "number",
+      "description": "Requested number of company sources. Defaults to 3."
+    }
+  },
+  "required": [
+    "companyName"
+  ],
+  "additionalProperties": false
+}

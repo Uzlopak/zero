@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "success": {
+      "type": "boolean",
+      "description": "True for a running or completed job."
+    },
+    "id": {
+      "type": "string",
+      "description": "Run identifier for polling and continuation."
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "running",
+        "failed",
+        "cancelled"
+      ],
+      "description": "Current job state."
+    },
+    "outputReady": {
+      "type": "boolean",
+      "description": "True only when the job has completed."
+    },
+    "output": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Human-readable report."
+            },
+            "structured": {
+              "description": "Value validated against the requested output schema."
+            },
+            "grounding": {
+              "description": "Evidence and citations supporting the result."
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": {}
+              },
+              "description": "File metadata for any generated artifacts."
+            }
+          },
+          "additionalProperties": true
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Research result, when available."
+    },
+    "stopReason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 0
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Reason the run ended."
+    },
+    "usage": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Resource counts reported by the backend."
+    },
+    "costDollars": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Reported costs in US dollars, when measured."
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Failure details, when available."
+    },
+    "message": {
+      "type": "string",
+      "description": "Guidance on continuing a pending job."
+    }
+  },
+  "required": [
+    "success",
+    "id",
+    "status",
+    "outputReady"
+  ],
+  "additionalProperties": false
+}

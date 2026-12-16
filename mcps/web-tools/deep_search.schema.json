@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "objective": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Question to investigate across multiple sources."
+    },
+    "search_queries": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Up to five short queries related to the objective."
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "deep",
+        "deep-reasoning"
+      ],
+      "description": "Research mode. Defaults to deep."
+    },
+    "numResults": {
+      "type": "number",
+      "description": "Requested number of sources. Defaults to 8."
+    },
+    "highlightMaxCharacters": {
+      "type": "number",
+      "minimum": 1,
+      "description": "Character limit for passages per result. Defaults to 4000."
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "JSON Schema for the requested structured result."
+    },
+    "systemPrompt": {
+      "type": "string",
+      "maxLength": 32000,
+      "description": "Instructions for synthesizing the retrieved evidence."
+    },
+    "structuredOutput": {
+      "type": "boolean",
+      "description": "Return structured JSON. Supplying outputSchema also enables this mode."
+    }
+  },
+  "required": [
+    "objective"
+  ],
+  "additionalProperties": false
+}

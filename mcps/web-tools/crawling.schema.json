@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "urls": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Public HTTP or HTTPS URLs in the desired result order."
+    },
+    "maxCharacters": {
+      "type": "number",
+      "minimum": 1,
+      "description": "Character limit per page after Markdown conversion. Defaults to 3000."
+    }
+  },
+  "required": [
+    "urls"
+  ],
+  "additionalProperties": false
+}

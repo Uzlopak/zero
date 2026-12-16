@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "researchId": {
+      "type": "string",
+      "description": "Identifier returned by deep_researcher_start."
+    }
+  },
+  "required": [
+    "researchId"
+  ],
+  "additionalProperties": false
+}

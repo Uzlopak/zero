@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Objective for a new run. Omit when resuming by runId."
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^agent_run_",
+      "description": "Continue waiting for the same run. Omit when starting a new query."
+    },
+    "systemPrompt": {
+      "type": "string",
+      "description": "Instructions for synthesizing the retrieved evidence."
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "JSON Schema for the requested structured result."
+    },
+    "input": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "description": "Rows to enrich during the run."
+        },
+        "exclusion": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "description": "Records to exclude from results."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Rows to process and records to omit."
+    },
+    "dataSources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Operator-configured source identifier."
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 5,
+      "description": "Select up to five configured sources for this run."
+    },
+    "previousRunId": {
+      "type": "string",
+      "pattern": "^agent_run_",
+      "description": "Completed run to use as context for a new query."
+    },
+    "effort": {
+      "type": "string",
+      "enum": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "ultra",
+        "auto"
+      ],
+      "description": "Research effort preset. Defaults to low."
+    },
+    "budget": {
+      "type": "object",
+      "properties": {
+        "maxCostDollars": {
+          "type": "number",
+          "description": "Spending limit in US dollars. Requires a backend that can enforce it."
+        },
+        "maxDurationSeconds": {
+          "type": "integer",
+          "description": "Time budget in seconds."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Per-run resource limits."
+    }
+  },
+  "additionalProperties": false
+}

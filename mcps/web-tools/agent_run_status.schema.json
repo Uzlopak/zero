@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "runId": {
+      "type": "string",
+      "pattern": "^agent_run_",
+      "description": "Identifier returned by agent_run."
+    }
+  },
+  "required": [
+    "runId"
+  ],
+  "additionalProperties": false
+}
