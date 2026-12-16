@@ -20,8 +20,9 @@ int main(int argc, char** argv) {
       !down.kernel.info().spill_bytes && !down.kernel.info().private_bytes,
       "down kernel must retain SIMD8 and 128 GRFs without scratch");
   test_require(joint.kernel.info().subgroup_size==8,"joint kernel retains native SIMD8");
-  test_require(joint.kernel.info().registers==128 && joint.kernel.info().spill_bytes==0,
-      "joint kernel must retain 128 GRFs without spills");
+  test_require(joint.kernel.info().registers==128 && !joint.kernel.info().spill_bytes &&
+      !joint.kernel.info().private_bytes && joint.kernel.info().local_bytes==1024,
+      "joint kernel needs small GRF mode, the 1 KiB pair table and no scratch");
   constexpr uint32_t experts=16, used=4, capacity=1032, hidden=2048, width=512, slots=capacity*used;
   const auto u=[](uint32_t value) { return ZeArg::u32(value); };
   const auto device=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device)); };
@@ -40,8 +41,17 @@ int main(int argc, char** argv) {
   const auto rb=upload(routes), xb=upload(qwen4_test_noise(rng,size_t(capacity)*hidden,1.f));
   const auto weights=[&](GgufType type, uint32_t rows, uint32_t columns, uint32_t offset) {
     const bool iq=type==GgufType::IQ4_XS;
-    const auto raw=iq?qwen4_test_blocks(rng,size_t(experts)*rows*(columns/256),136,{0},0.0002f):
+    auto raw=iq?qwen4_test_blocks(rng,size_t(experts)*rows*(columns/256),136,{0},0.0002f):
         qwen4_test_blocks(rng,size_t(experts)*rows*(columns/256),144,{0,2},0.0002f);
+    // Cover all 256 codebook pairs in both nibble planes of expert zero.
+    // The high plane runs backwards so swapping planes or byte order is visible.
+    if (iq) for (size_t pair=0;pair<256;++pair) {
+      const size_t block=pair*(columns/256)*136;
+      raw[block+2]|=3;  // Keep the first 32-value scale nonzero.
+      const size_t high=255-pair;
+      raw[block+8]=uint8_t((pair&15) | ((high&15)<<4));
+      raw[block+9]=uint8_t((pair>>4) | (high&0xf0));
+    }
     // Unequal offsets expose accidental reuse of the gate view for the up weights.
     std::vector<uint8_t> interleaved(raw.size()+offset);
     const auto body=std::span(interleaved).subspan(offset);
