@@ -198,10 +198,24 @@ for (const mode of ['http', 'stdio'])
     }
     await call('deep_search', { objective: 'x', outputSchema: { $ref: 'https://untrusted.test' } }, true);
     await call('web_search_advanced', { query: 'x', numResults: 2.5 }, true);
-    for (const type of ['', 'FAST', 'deep', 'keyword']) {
+    for (const type of [null, '', 'FAST', ' lite', 'neural', 'keyword', 'deep', 'deep-lite']) {
       await call('web_search_advanced', { query: 'x', type }, true);
     }
     await call('web_search', { query: 'x', type: 'lite' }, true);
+    const url = 'https://docs.test/page';
+    for (const name of ['web_fetch', 'crawling']) {
+      for (const urls of [url, JSON.stringify([url]), { url }, JSON.stringify({ url })])
+        assert.match(await call(name, { urls }, true), /invalid|validation/i);
+    }
+    for (const [name, args] of [
+      ['web_search', { query: 42 }],
+      ['web_search', { query: true }],
+      ['web_search', { query: 'x', numResults: '2' }],
+      ['web_search_advanced', { query: 'x', enableSummary: 'true' }],
+      ['web_fetch', { urls: [url], maxCharacters: '3000' }]
+    ] as const) {
+      assert.match(await call(name, args, true), /invalid|validation/i);
+    }
     for (const [name, args] of [
       ['web_search', { query: 'term\ud800' }],
       ['web_fetch', { urls: ['https://docs.test/\udc00'] }],
@@ -217,6 +231,7 @@ for (const mode of ['http', 'stdio'])
     }
     assert.equal(modelCalls, 0);
     assert.equal(queries.length, 0);
+    assert.equal(reads.length, 0);
     await assert.rejects(
       client.callTool(
         { name: 'web_search', arguments: { query: 'cancel this search' } },
@@ -267,6 +282,13 @@ for (const mode of ['http', 'stdio'])
       assert.deepEqual(reads.slice(before), [page]);
       assert.match(await call(name, { urls: ['invalid', 'invalid'] }, true), /Error fetching URL 2/);
     }
+    const beforeAuto = reads.length;
+    const options = { query: 'Node', numResults: 1 };
+    const implicit = await call('web_search_advanced', options);
+    const explicit = await call('web_search_advanced', { ...options, type: 'auto' });
+    assert.equal(explicit, implicit);
+    assert.match(explicit, /Useful evidence/);
+    assert.deepEqual(reads.slice(beforeAuto), [url, url]);
     const advanced = await call('web_search_advanced', {
       query: 'Node',
       includeDomains: ['docs.test'],

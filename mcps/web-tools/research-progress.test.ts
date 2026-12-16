@@ -12,6 +12,45 @@ const search = new Search('https://search.test/', async (url) => ({
   links: []
 }));
 
+test('repeated agent handoffs and cancelled resumes keep one running job', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const ready = Promise.withResolvers<{ text: string }>();
+  const work = t.mock.fn(() => ready.promise);
+  const id = jobs.start('owner', 60000, work);
+  const notify = t.mock.fn();
+  const resume = (signal = t.signal) =>
+    research('agent_run', { runId: id }, 'owner', jobs, search, model, signal, notify);
+  for (let i = 0; i < 2; i++) {
+    const pending = resume();
+    t.mock.timers.tick(8000);
+    assert.partialDeepStrictEqual(await pending, {
+      id,
+      status: 'running',
+      success: true,
+      outputReady: false
+    });
+  }
+  const controller = new AbortController();
+  const interrupted = resume(controller.signal);
+  controller.abort();
+  await assert.rejects(interrupted, /abort/i);
+  await assert.rejects(resume(controller.signal), /abort/i);
+  assert.equal(jobs.get('owner', id).status, 'running');
+  const next = resume();
+  ready.resolve({ text: 'Finished' });
+  assert.partialDeepStrictEqual(await next, {
+    id,
+    status: 'completed',
+    success: true,
+    outputReady: true,
+    output: { text: 'Finished' }
+  });
+  assert.equal(notify.mock.callCount(), 0);
+  assert.equal(work.mock.callCount(), 1);
+});
+
 for (const failure of ['throws', 'rejects', 'stalls']) {
   test(
     'a progress listener that ' + failure + ' cannot lose the job ID or block completion',

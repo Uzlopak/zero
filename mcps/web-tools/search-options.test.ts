@@ -32,6 +32,73 @@ test('snippet modes identify incompatible arguments before any provider call', a
   assert.equal(request.mock.callCount(), 0);
 });
 
+test('lite rejects each page retrieval option independently', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [] }));
+  for (const option of [
+    { includeText: ['birds'] },
+    { excludeText: ['fish'] },
+    { subpages: 1 },
+    { enableSummary: true },
+    { textMaxCharacters: 100 },
+    { maxAgeHours: 0 },
+    { livecrawlTimeout: 500 },
+    { enableHighlights: true }
+  ]) {
+    await assert.rejects(
+      snippets().find(tool, { query: 'birds', type: 'lite', ...option }, t.signal),
+      new RegExp('lite.*' + Object.keys(option)[0] + '.*auto')
+    );
+  }
+  assert.equal(request.mock.callCount(), 0);
+});
+
+test('lite combines provider options and local filters without reading pages', async (t) => {
+  const queries: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    const params = url.searchParams;
+    queries.push(params.get('q')!);
+    assert.equal(params.get('categories'), 'news');
+    assert.equal(params.get('language'), 'de-DE');
+    assert.equal(params.get('safesearch'), '2');
+    assert.equal(params.get('format'), 'json');
+    return Response.json({
+      results: [
+        { url: 'https://other.test/', publishedDate: '2025-03-01', content: 'Other site' },
+        { url: 'https://ads.docs.test/', publishedDate: '2025-03-01', content: 'Advertisement' },
+        { url: 'https://docs.test/old', publishedDate: '2025-02-28', content: 'Old story' },
+        { url: 'https://docs.test/new', publishedDate: '2025-03-02', content: 'New story' },
+        { url: 'https://docs.test/guide', publishedDate: '2025-03-01', content: 'Birds fly' },
+        { url: 'https://docs.test/extra', publishedDate: '2025-03-01', content: 'Extra story' }
+      ]
+    });
+  });
+  const search = snippets();
+  const read = t.mock.method(search, 'read');
+  const results = await search.find(
+    tool,
+    {
+      query: 'birds',
+      type: 'lite',
+      additionalQueries: ['flight'],
+      category: 'news',
+      moderation: true,
+      userLocation: 'DE',
+      numResults: 1,
+      includeDomains: ['docs.test'],
+      excludeDomains: ['ads.docs.test'],
+      startPublishedDate: '2025-03-01',
+      endPublishedDate: '2025-03-01'
+    },
+    t.signal
+  );
+  assert.deepEqual(queries.sort(), ['birds', 'flight']);
+  assert.equal(read.mock.callCount(), 0);
+  assert.deepEqual(
+    results.map((row) => row.url),
+    ['https://docs.test/guide']
+  );
+});
+
 test('empty filter lists in snippet searches are equivalent to omitted filters', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [] }));
   const result = await snippets().cards(
