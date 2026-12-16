@@ -8,7 +8,7 @@
  * provider by name. Consumed by the agentic loop and the chat flows.
  */
 
-import { AGENT_ENABLED } from '#lib/constants/app.constants.ts';
+import { AGENT_ENABLED, ZERO_UI } from '#lib/constants/app.constants.ts';
 import {
 	DISABLED_TOOL_CATEGORIES_LOCALSTORAGE_KEY,
 	DISABLED_TOOL_KEYS_LOCALSTORAGE_KEY,
@@ -177,6 +177,11 @@ class ToolsStore {
 	}
 
 	async fetchServerTools(): Promise<void> {
+		// Zero executes no host tools and always advertises an empty /tools list.
+		if (ZERO_UI) {
+			agentMode.serverToolsKnown = true;
+			return;
+		}
 		if (!AGENT_ENABLED || this._loading) return;
 
 		this._loading = true;

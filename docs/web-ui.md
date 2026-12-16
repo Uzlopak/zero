@@ -47,8 +47,8 @@ The optional chat UI uses the MIT-licensed llama.cpp source at `d3178706c` in
 local changes, refresh steps and browser test commands. The source build keeps
 the npm lockfile and excludes generated dependencies and assets from Git.
 
-The Zero variant disables agent tools, model management, voice and Hugging Face
-sharing. It supports text attachments and PDF text extraction. Sampling controls
+The Zero variant offers browser tools and MCP as separate opt-ins. It disables
+model management, voice and Hugging Face sharing. It supports text attachments and PDF text extraction. Sampling controls
 match Zero's API. Conversations stay in IndexedDB.
 
 **Statistics** — The chat setting controls per-reply measurements. The sidebar's
@@ -89,7 +89,7 @@ Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where t
 | C7 | Per-reply stats line: prompt tok/s, decode tok/s, cached prefix, draft accepted/total | P1 | S | llama.cpp, granit | needs S4; distinguishes zero from generic UIs |
 | C8 | Prefill progress bar during long prompts (N/M, ETA) | P1 | S | inferzero, llama.cpp | needs S4; pp is ~300-400 tok/s so a 8k prompt takes 20+ s and a silent UI looks hung |
 | C9 | Branching by edit/regenerate (tree of replies) | P1 | in A / L in B | llama.cpp | cheap only through option A |
-| C10 | Tool calls: show calls and results, browser-side tools with a permission prompt, MCP servers | P1 | in A / L in B | llama.cpp, inferzero | server already parses `<tool_call>` into OpenAI `tool_calls`; the loop runs in the browser, so zero needs nothing |
+| C10 | [Browser tools and MCP](server.md#browser-tools-and-mcp) | Implemented | M | llama.cpp, inferzero | Each execution needs approval. The browser connects to permitted MCP origins and returns tool results to the model. |
 | C11 | Image / PDF / text attachments | P2 | in A | llama.cpp, inferzero | Qwen4 vision is not in zero; text and PDF-as-text only, images disabled via `/props` modalities |
 | C12 | KaTeX math, Mermaid diagrams | P2 | in A / M in B | llama.cpp, Strata | |
 | C13 | Queue-and-steer (type while it answers) | P2 | M | inferzero | needs S8 and cancel-and-continue; a single GPU stream makes steering a restart of the reply |

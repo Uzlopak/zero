@@ -30,6 +30,7 @@ test('embedded client streams Markdown, regenerates and persists the conversatio
 }) => {
 	await expect(page).toHaveTitle('Zero');
 	const result = await send(page, 'Hello **world**');
+	expect(result.request().postDataJSON()).not.toHaveProperty('tools');
 	expect(result.request().postDataJSON()).toMatchObject({
 		stream: true,
 		stream_options: { include_usage: true },

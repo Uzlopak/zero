@@ -135,8 +135,39 @@ Apple splash images, serves gzip or identity with separate ETags and marks
 Only include files intended for public download in that directory. The page and
 its assets must be readable before login. API routes other than health still
 require a bearer key when configured. The server rejects foreign browser origins
-and disallows framing. Preserve the external Host when using a TLS reverse proxy.
+and disallows framing of chat and Statistics. Preserve the external Host when using a TLS reverse proxy.
 Use TLS for remote access because the built-in HTTP listener is unencrypted.
+
+## Browser tools and MCP
+
+Open Settings with Ctrl+, and turn on **Enable browser tools**, **Enable MCP**,
+or both. Both switches default to off. With no tools enabled, chat omits the
+tool definitions. Use **+ → Tools** in the composer to choose tools for a chat.
+
+- Browser tools provide local date and time, browser information, chat history
+  search and JavaScript calculations. JavaScript runs in a disposable worker
+  in an isolated frame without network access or access to the page's storage.
+- To use an external MCP server, add its origin to the existing `zero serve`
+  command. For example, an endpoint at `http://127.0.0.1:3100/mcp` needs
+  `--mcp-origin http://127.0.0.1:3100`. Repeat the flag for additional
+  trusted origins. Use a scheme, hostname or IPv4 address and optional port,
+  without a path, wildcard or credentials. Chat otherwise permits only
+  same-origin connections. Statistics always stays same-origin.
+- After enabling MCP, open **MCP** in the sidebar and choose **Add New Server**.
+  Enter the full endpoint URL including the path. Set a separate bearer token
+  or custom headers if required. The browser stores these settings locally.
+  Zero's API key is separate. The browser connects directly, so loopback
+  refers to the browser's computer. For HTTP, the MCP service must allow
+  the chat origin, methods and headers through CORS. Use HTTPS or WSS when
+  serving chat over TLS. Zero provides no proxy or stdio process launcher.
+
+Connecting to an MCP server discovers its tools. For each proposed call,
+review the tool, source and arguments and choose **Allow once** or **Deny**.
+Approval sends those arguments to the tool. Its result becomes part of the
+conversation and is sent to Zero for the next answer. This can include
+content from earlier chats if you approve a search. Denial returns a refusal
+to the model. Zero validates model calls against the supplied schemas and
+executes no tools on the inference host.
 
 ## Statistics overview
 

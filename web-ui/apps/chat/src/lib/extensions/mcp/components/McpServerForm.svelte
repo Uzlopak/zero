@@ -2,7 +2,7 @@
 	import { Input } from '@ggml-org/llama-ui/ui/input';
 	import { Switch } from '@ggml-org/llama-ui/ui/switch';
 	import { KeyValuePairs } from '#lib/components/app/index.ts';
-	import { CLI_FLAGS, HEADERS } from '#lib/constants/index.ts';
+	import { CLI_FLAGS, HEADERS, ZERO_UI } from '#lib/constants/index.ts';
 	import { UrlProtocol } from '#lib/enums/index.ts';
 	import { REDACTED_HEADERS } from '#lib/extensions/mcp/client.ts';
 	import { MCP_SERVER_URL_PLACEHOLDER } from '#lib/extensions/mcp/constants/index.ts';
@@ -226,7 +226,12 @@
 		valuePlaceholder="Value"
 	/>
 
-	{#if !isWebSocket && onUseProxyChange}
+	{#if ZERO_UI}
+		<p class="text-caption text-muted-foreground mt-3">
+			Connect directly from this browser. Allow the server origin with
+			<code>zero serve --mcp-origin https://tools.example</code>. HTTP servers must allow this page through CORS.
+		</p>
+	{:else if !isWebSocket && onUseProxyChange}
 		<label
 			class={[
 				'mt-3 flex items-start gap-2',

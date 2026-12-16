@@ -5,7 +5,8 @@
 		DISMISSED_MCP_STDIO_HOW_TO_LOCALSTORAGE_KEY,
 		DISMISSED_RECOMMENDED_MCP_SERVERS_LOCALSTORAGE_KEY,
 		HEADERS,
-		MCP_SERVER_ID_PREFIX
+		MCP_SERVER_ID_PREFIX,
+		ZERO_UI
 	} from '#lib/constants/index.ts';
 	import { BooleanString } from '#lib/enums/index.ts';
 	import { REDACTED_HEADERS } from '#lib/extensions/mcp/client.ts';
@@ -133,7 +134,7 @@
 		browser &&
 			localStorage.getItem(DISMISSED_MCP_STDIO_HOW_TO_LOCALSTORAGE_KEY) === BooleanString.TRUE
 	);
-	let showStdioHowTo = $derived(!stdioHowToDismissed && llamaServerMcpServers().length === 0);
+	let showStdioHowTo = $derived(!ZERO_UI && !stdioHowToDismissed && llamaServerMcpServers().length === 0);
 
 	function dismissStdioHowTo() {
 		stdioHowToDismissed = true;

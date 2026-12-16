@@ -5,6 +5,7 @@
  */
 
 import {
+	ZERO_UI,
 	buildBrowserInfoToolDefinition,
 	buildGetDatetimeToolDefinition,
 	buildReadMediaToolDefinition,
@@ -64,6 +65,7 @@ function definitions(): OpenAIToolDefinition[] {
 }
 
 export const browserToolProvider: ToolProvider = {
+	enabled: () => !ZERO_UI || settingsStore.config.enableBrowserTools === true,
 	entries: () => definitions().map((definition) => ({ definition })),
 
 	async execute(call, { conversationId, model, signal }) {

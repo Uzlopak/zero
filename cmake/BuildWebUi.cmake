@@ -16,12 +16,12 @@ file(GLOB_RECURSE ui_sources CONFIGURE_DEPENDS LIST_DIRECTORIES false
   "${ui_root}/lib/*/src/*" "${ui_root}/lib/*/static/*")
 file(GLOB ui_config CONFIGURE_DEPENDS
   "${app}/vite.config.ts" "${app}/pwa-assets*.config.ts" "${app}/tsconfig.json"
-  "${app}/static/*.json" "${app}/static/sw.js" "${ui_root}/lib/*/package.json")
+  "${app}/static/*.json" "${app}/static/zero-sandbox.html" "${app}/static/sw.js" "${ui_root}/lib/*/package.json")
 set(manifest "${CMAKE_CURRENT_BINARY_DIR}/web-ui.inputs")
 file(GENERATE OUTPUT "${manifest}" CONTENT "${ui_sources};${ui_config}")
 add_custom_command(OUTPUT "${dist}/index.html"
   COMMAND "${CMAKE_COMMAND}" -E env "LLAMA_UI_OUT_DIR=${dist}" VITE_PUBLIC_APP_NAME=Zero
-    VITE_PUBLIC_ZERO=true VITE_PUBLIC_AGENTIC=false VITE_PUBLIC_HUGGING_FACE=false "${ZERO_NPM}" run build
+    VITE_PUBLIC_ZERO=true VITE_PUBLIC_AGENTIC=true VITE_PUBLIC_HUGGING_FACE=false "${ZERO_NPM}" run build
   WORKING_DIRECTORY "${app}"
   DEPENDS "${installed}" "${manifest}" ${ui_sources} ${ui_config} "${CMAKE_CURRENT_LIST_FILE}"
   VERBATIM)

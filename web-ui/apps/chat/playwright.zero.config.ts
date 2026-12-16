@@ -13,7 +13,7 @@ export default defineConfig({
 	webServer: [port, port + 1].map((serverPort) => ({
 		command:
 			`"${process.env.ZERO_BINARY ?? '../../../build/zero'}" serve --fake -c 16384 --port ${serverPort} --temp 0.65 --top-p 0.83` +
-			(serverPort === port ? '' : ' --api-key zero-test'),
+			(serverPort === port ? '' : ' --api-key zero-test --mcp-origin http://127.0.0.1:18549'),
 		url: `http://127.0.0.1:${serverPort}/health`,
 		timeout: 10000
 	}))

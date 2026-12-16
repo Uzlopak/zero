@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'">
+<title>Zero tool sandbox</title>
+<script>
+	// Only the embedding chat can supply the worker. The frame has an opaque
+	// origin and disappears with its worker on completion, cancellation or timeout.
+	if (parent !== window) addEventListener('message', function start(event) {
+		if (event.source !== parent || event.origin !== location.origin) return;
+		removeEventListener('message', start);
+		const respond = (payload) => parent.postMessage(payload, event.origin);
+		const url = URL.createObjectURL(new Blob([event.data.worker], { type: 'text/javascript' }));
+		try {
+			const worker = new Worker(url);
+			worker.onmessage = (reply) => respond(reply.data);
+			worker.onerror = (error) => respond({ error: error.message || 'Worker failed' });
+			worker.postMessage({ code: event.data.code });
+		} catch (error) {
+			respond({ error: String(error) });
+		} finally {
+			URL.revokeObjectURL(url);
+		}
+	});
+</script>

@@ -15,12 +15,17 @@ Follow the [server instructions](../docs/server.md#optional-embedded-browser-ass
 CMake runs the locked install on the first build and when its inputs change.
 It sets `LLAMA_UI_OUT_DIR` under the build tree and enables the Zero variant
 with `VITE_PUBLIC_ZERO=true`, `VITE_PUBLIC_APP_NAME=Zero`,
-`VITE_PUBLIC_AGENTIC=false` and `VITE_PUBLIC_HUGGING_FACE=false`.
+`VITE_PUBLIC_AGENTIC=true` and `VITE_PUBLIC_HUGGING_FACE=false`.
 The chat project also writes ignored build intermediates in its source directory.
 Run the upstream npm build and the CMake frontend build one at a time.
 
 ## Adaptations
 
+- [Browser tools and MCP](../docs/server.md#browser-tools-and-mcp) use the
+  upstream harness with independent opt-ins and per-call approval. Zero
+  forwards enabled function definitions, preserves tool history and queue
+  events, and offers no host tools or proxy. Keep `static/zero-sandbox.html`
+  paired with the dedicated frame policy in `src/serve/assets.cpp`.
 - Zero owns the standalone `apps/console` directory. CMake copies it into the
   chat build after Vite finishes. Preserve this directory when updating upstream.
   The Zero sidebar links to `/console` in a new tab.

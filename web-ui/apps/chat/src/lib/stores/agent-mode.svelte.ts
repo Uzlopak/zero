@@ -13,7 +13,8 @@
  * and `/tools` lists the built-in tools, which the tools store reports here.
  */
 
-import { AGENT_ENABLED } from '#lib/constants/app.constants.ts';
+import { AGENT_ENABLED, ZERO_UI } from '#lib/constants/app.constants.ts';
+import { settingsStore } from '#lib/stores/settings/index.svelte.ts';
 import { serverStore } from '#lib/stores/llama-server.svelte.ts';
 
 class AgentMode {
@@ -23,8 +24,10 @@ class AgentMode {
 	/** Set by the tools store once the server has answered about its tools, either way. */
 	serverToolsKnown = $state(false);
 
-	/** The loop runs and the model gets tools, the browser's own at least. */
+	/** Preserve plain Zero requests until the user opts into a tool source. */
 	get enabled(): boolean {
+		if (ZERO_UI && !settingsStore.config.enableBrowserTools && !settingsStore.config.enableMcp)
+			return false;
 		return AGENT_ENABLED;
 	}
 

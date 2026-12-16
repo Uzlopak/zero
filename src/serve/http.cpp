@@ -10,10 +10,10 @@ constexpr size_t max_body = size_t(8) << 20;
 
 class Connection : public Responder {
  public:
-  Connection(mg_connection* connection, AssetHandler assets) : connection_(connection), assets_(assets) {}
+  Connection(mg_connection* connection, const AssetHandler& assets) : connection_(connection), assets_(assets) {}
   bool asset(std::string_view path) override {
-    if (!assets_) return false;
-    status_ = assets_(connection_, path);
+    if (!assets_.render) return false;
+    status_ = assets_.render(connection_, path, assets_.origins);
     return status_ != 0;
   }
   bool send(int status, std::string_view type, std::string_view body) override {
@@ -41,11 +41,11 @@ class Connection : public Responder {
     return data.empty() || mg_write(connection_, data.data(), data.size()) == int(data.size());
   }
   mg_connection* connection_;
-  AssetHandler assets_;
+  const AssetHandler& assets_;
   int status_ = 500;
 };
 
-int handle(mg_connection* connection, ServeApi& api, AssetHandler assets) {
+int handle(mg_connection* connection, ServeApi& api, const AssetHandler& assets) {
   const mg_request_info* info = mg_get_request_info(connection);
   const auto header = [&](const char* name) {
     const char* value = mg_get_header(connection, name);
@@ -99,7 +99,7 @@ Result<std::unique_ptr<HttpServer>> HttpServer::start(ServeApi& api, const std::
   error.text_buffer_size = sizeof text;
   server->context_ = mg_start2(&init, &error);
   if (!server->context_) return failure("cannot listen on " + address + ": " + text, ErrorCode::io);
-  server->assets_ = assets;
+  server->assets_ = std::move(assets);
   mg_set_request_handler(server->context_, "/", [](mg_connection* connection, void* data) {
     auto& owner = *static_cast<HttpServer*>(data);
     return handle(connection, owner.api_, owner.assets_);

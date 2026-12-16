@@ -8,6 +8,10 @@
 import WORKER_SHIM from './sandbox-worker.js?raw';
 import { NEWLINE } from '#lib/constants/index.ts';
 
+export function sandboxWorkerSource(preludeJs: string): string {
+	return preludeJs + NEWLINE + WORKER_SHIM;
+}
+
 /**
  * CSP for the harness document, inherited by the blob worker. connect-src
  * falls back to default-src, removing network egress for model and vendored
@@ -26,7 +30,7 @@ const HARNESS_CSP = `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval
  */
 export function buildSandboxHarness(preludeJs: string): string {
 	return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${HARNESS_CSP}"><script>
-const SHIM = ${JSON.stringify(preludeJs + NEWLINE + WORKER_SHIM)};
+const SHIM = ${JSON.stringify(sandboxWorkerSource(preludeJs))};
 addEventListener('message', (event) => {
 	const respond = (payload) => parent.postMessage(payload, '*');
 	let worker;

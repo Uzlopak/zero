@@ -536,7 +536,7 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 		settings: [
 			{
 				defaultValue: false,
-				help: 'Use your MCP servers in chats.',
+				help: ZERO_UI ? 'Open MCP in the sidebar to add servers. Each tool call asks for permission.' : 'Use your MCP servers in chats.',
 				isEssential: true,
 				key: SETTINGS_KEYS.ENABLE_MCP,
 				label: 'Enable MCP',
@@ -897,6 +897,15 @@ function zeroField(section: SettingsSectionEntry, key: string): boolean {
 }
 
 if (ZERO_UI) {
+	const tools = SETTINGS_REGISTRY.find((s) => s.slug === SETTINGS_SECTION_SLUGS.TOOLS);
+	tools?.settings.push({
+		defaultValue: false,
+		help: 'Let the model request local time, browser information, chat search and sandboxed JavaScript. You can review each call before it runs.',
+		isEssential: true,
+		key: SETTINGS_KEYS.ENABLE_BROWSER_TOOLS,
+		label: 'Enable browser tools',
+		type: SettingsFieldType.CHECKBOX
+	});
 	const sampling = SETTINGS_REGISTRY.find(
 		(s) => s.slug === SETTINGS_SECTION_SLUGS.SAMPLING_PENALTIES
 	);
@@ -983,7 +992,7 @@ const ESSENTIAL_TYPE_ORDER: readonly SettingsFieldType[] = [
 	SettingsFieldType.TEXTAREA
 ];
 /** The switches that turn a whole feature of the app on, kept within easy reach. */
-const FEATURE_KEYS: readonly string[] = [SETTINGS_KEYS.ENABLE_MCP];
+const FEATURE_KEYS: readonly string[] = [SETTINGS_KEYS.ENABLE_BROWSER_TOOLS, SETTINGS_KEYS.ENABLE_MCP];
 const FIRST_LEVEL_FIELDS: SettingsFieldConfig[] = SETTINGS_CHAT_SECTIONS.flatMap(
 	(section) => section.fields ?? []
 ).filter((field) => field.isEssential);

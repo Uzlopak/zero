@@ -1318,6 +1318,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 				messages: allMessages,
 				options: {
 					...this.getApiOptions(),
+					onQueued: (id: string, position: number) => this.processing.queued(convId, id, position),
 					...(effectiveModel ? { model: effectiveModel } : {})
 				},
 				signal: abortController.signal,

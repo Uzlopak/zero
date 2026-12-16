@@ -38,7 +38,7 @@ int main() {
   ServeApi api(fake_engine(), options);
   auto plain = test_value(HttpServer::start(api, "127.0.0.1", 0));
   test_require(get(plain->port(), "/").status == 404, "default API-only build");
-  auto server = test_value(HttpServer::start(api, "127.0.0.1", 0, serve_asset));
+  auto server = test_value(HttpServer::start(api, "127.0.0.1", 0, {serve_asset,{}}));
   const auto port = server->port();
   const auto page = get(port, "/");
   const auto overview = get(port, "/console");
@@ -50,6 +50,23 @@ int main() {
       "public index before authentication");
   test_require(page.frame == "DENY" && page.policy.contains("script-src 'self'") && page.policy.contains("frame-ancestors 'none'"),
       "restricted script sources and embedding");
+  test_require(page.policy.contains("connect-src 'self';") && !page.policy.contains("unsafe-eval"), "private by default");
+  McpOrigins origins;
+  for (const auto* invalid : {"*", "https://*.example", "http://host:0", "http://x:65536", "file:///tmp/x",
+       "https://", "https://a@b", "https://a/mcp", "http://x?y", "wss://x#y", "http://x;script-src *",
+       "http://x https://b", "http://x\r\nX: y", "https://a..b", "http://[::1]:bad"})
+    test_require(!origins.add(invalid), "reject malformed or overly broad MCP sources");
+  for (const auto* value : {"http://127.0.0.1:3100", "https://tools.example", "wss://example.test:9443"})
+    test_require(bool(origins.add(value)), "valid MCP origin");
+  auto configured = test_value(HttpServer::start(api, "127.0.0.1", 0, {serve_asset,origins}));
+  const auto chat = get(configured->port(), "/");
+  test_require(chat.policy.contains("connect-src 'self' http://127.0.0.1:3100 https://tools.example wss://example.test:9443;") &&
+      !chat.policy.contains("unsafe-eval"), "only explicit destinations on chat");
+  test_require(get(configured->port(), "/console").policy == overview.policy, "console stays same origin");
+  const auto sandbox = get(configured->port(), "/zero-sandbox.html");
+  test_require(sandbox.status==200 && sandbox.policy.contains("sandbox allow-scripts;") &&
+      sandbox.policy.contains("default-src 'none';") && sandbox.policy.contains("connect-src 'none'") &&
+      !sandbox.policy.contains("tools.example") && sandbox.frame=="SAMEORIGIN", "opaque local sandbox only");
   test_require(get(port, "/zero-bootstrap.js").body.contains("document.title"), "external bootstrap");
   const std::string path = "/_app/immutable/test.Ab123456.js";
   const auto js = get(port, path, "Accept-Encoding: br, gzip\r\n");

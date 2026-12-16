@@ -7,7 +7,7 @@
  * ParameterSyncService.
  */
 
-import { SETTING_CONFIG_DEFAULT, SETTINGS_KEYS } from '#lib/constants/index.ts';
+import { SETTING_CONFIG_DEFAULT, SETTINGS_KEYS, ZERO_UI } from '#lib/constants/index.ts';
 import { ColorMode } from '#lib/enums/index.ts';
 import { ParameterSyncService } from '#lib/services/parameter-sync.service.ts';
 import { SettingsService } from '#lib/services/settings.service.ts';
@@ -460,6 +460,7 @@ class SettingsStore {
 		// MCP is on by default for someone who already added a server, from before it had
 		// its setting, so their servers keep working
 		if (
+			!ZERO_UI &&
 			!(SETTINGS_KEYS.ENABLE_MCP in savedVal) &&
 			parseMcpServerSettings(savedVal[SETTINGS_KEYS.MCP_SERVERS]).length > 0
 		) {

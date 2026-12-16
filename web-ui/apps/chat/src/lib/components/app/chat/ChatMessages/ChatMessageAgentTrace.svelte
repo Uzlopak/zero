@@ -12,7 +12,7 @@
 		ChatMessageStatistics,
 		MarkdownContent
 	} from '#lib/components/app/index.ts';
-	import { REPLY_STATUS_FALLBACK, TOOL_CALL_GROUP_MIN_CALLS } from '#lib/constants/index.ts';
+	import { REPLY_STATUS_FALLBACK, TOOL_CALL_GROUP_MIN_CALLS, ZERO_UI } from '#lib/constants/index.ts';
 	import {
 		AgenticSectionType,
 		ChatMessageStatsView,
@@ -119,6 +119,7 @@
 
 		const pending = sections.find((section) => section.toolCallId === visiblePermission.toolCallId);
 
+		if (ZERO_UI) return pending?.toolArgs === '{}' ? undefined : pending?.toolArgs;
 		return pending ? parseExecShellCommandMeta(pending)?.command : undefined;
 	});
 

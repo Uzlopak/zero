@@ -11,7 +11,7 @@
  * rows these options persist onto.
  */
 
-import { REASONING_EFFORT_DEFAULT_LOCALSTORAGE_KEY } from '#lib/constants/index.ts';
+import { REASONING_EFFORT_DEFAULT_LOCALSTORAGE_KEY, ZERO_UI } from '#lib/constants/index.ts';
 import { MessageRole, ReasoningEffort, ToolPermissionMode, ToolSource } from '#lib/enums/index.ts';
 import { DatabaseService } from '#lib/services/database.service.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
@@ -233,6 +233,7 @@ export class ConversationPreferences {
 	 * before.
 	 */
 	permissionMode(conversation = this.host.activeConversation): ToolPermissionMode {
+		if (ZERO_UI) return ToolPermissionMode.ASK;
 		return this.areServerToolsOn(conversation) ? permissionsStore.mode : ToolPermissionMode.AUTO;
 	}
 

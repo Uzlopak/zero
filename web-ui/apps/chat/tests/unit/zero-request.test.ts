@@ -39,3 +39,45 @@ test('default requests inherit the server settings and explicit off survives', (
 		zeroRequest({ messages: [], chat_template_kwargs: { enable_thinking: false } }).enable_thinking
 	).toBe(false);
 });
+
+test('Zero sends only enabled function definitions and preserves the tool result chain', () => {
+	const tools = [
+		{
+			type: 'function' as const,
+			function: {
+				name: 'lookup',
+				description: 'Lookup',
+				parameters: { type: 'object', properties: { key: { type: 'string' } } }
+			}
+		}
+	];
+	const messages = [
+		{ role: 'user' as const, content: 'lookup' },
+		{
+			role: 'assistant' as const,
+			content: '',
+			tool_calls: [
+				{ id: 'call_0', type: 'function' as const, function: { name: 'lookup', arguments: '{}' } }
+			]
+		},
+		{ role: 'tool' as const, content: 'ok', tool_call_id: 'call_0' }
+	];
+	expect(JSON.parse(JSON.stringify(zeroRequest({ messages, tools })))).toEqual({ messages, tools });
+	expect(JSON.stringify(zeroRequest({ messages: [], tools: [] }))).toBe('{"messages":[]}');
+});
+
+test('no-argument tool schemas are closed for GPU constraints without changing open maps', () => {
+	const parameters = { type: 'object', properties: {}, required: [] };
+	const map = { ...parameters, additionalProperties: { type: 'string' } };
+	const tools = [parameters, map].map((schema, index) => ({
+		type: 'function' as const,
+		function: { name: 'tool' + index, parameters: schema }
+	}));
+	const result = zeroRequest({ messages: [], tools });
+	expect(result.tools?.[0].function.parameters).toEqual({
+		...parameters,
+		additionalProperties: false
+	});
+	expect(result.tools?.[1].function.parameters).toEqual(map);
+	expect(parameters).not.toHaveProperty('additionalProperties');
+});

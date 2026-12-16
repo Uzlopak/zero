@@ -1,4 +1,5 @@
 #include "serve/assets.hpp"
+#include "serve/http.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -63,7 +64,7 @@ bool unpack(const Asset& asset, std::string& output) {
 }
 }
 
-int serve_asset(mg_connection* connection, std::string_view path) {
+int serve_asset(mg_connection* connection, std::string_view path, const McpOrigins& origins) {
   if (path == "/") path = "/index.html";
   if (path == "/console") path = "/console/index.html";
   const auto assets = embedded_assets();
@@ -85,10 +86,19 @@ int serve_asset(mg_connection* connection, std::string_view path) {
   std::string headers = cached ? "HTTP/1.1 304 Not Modified\r\n" : "HTTP/1.1 200 OK\r\n";
   headers += "Content-Type: " + std::string(mime(path)) + "\r\nETag: " + tag +
       "\r\nVary: Accept-Encoding\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
-      "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
+      "Cross-Origin-Resource-Policy: same-origin\r\n";
+  if (path == "/zero-sandbox.html") {
+    // Opaque origin even on direct navigation. Only its disposable worker evaluates code.
+    headers += "X-Frame-Options: SAMEORIGIN\r\n"
+      "Content-Security-Policy: sandbox allow-scripts; default-src 'none'; connect-src 'none'; "
+      "script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'\r\n";
+  } else {
+    headers += "X-Frame-Options: DENY\r\n"
       "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-      "img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; "
-      "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'\r\n";
+      "img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'";
+    if (path == "/index.html") headers += origins.sources();
+    headers += "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'\r\n";
+  }
   headers += path.starts_with("/_app/immutable/") ? "Cache-Control: public, max-age=31536000, immutable\r\n"
                                                  : "Cache-Control: no-cache\r\n";
   if (compressed) headers += "Content-Encoding: gzip\r\n";

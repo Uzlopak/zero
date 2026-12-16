@@ -35,6 +35,7 @@ constexpr std::string_view usage =
     "       [--expert-cache-memory-reserve-mib N] [--expert-cache-read-threads N]\n"
     "       [--model-draft DIR] [--spec-type LIST] [--spec-ngram-size-n N] [-ctk TYPE] [-ctv TYPE]\n"
     "       [--prompt-cache FILE [--prompt-cache-all]]\n"
+    "       [--mcp-origin ORIGIN]  allow a browser MCP destination such as https://tools.example (repeatable)\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
     "  --expert-cache-max-slots N       cache up to N experts per layer with --parallel 1 (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
     "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
@@ -52,6 +53,7 @@ bool qwen4_flag(std::string_view flag) {
 struct Options {
   BackendOptions backend;
   ApiOptions api;
+  McpOrigins mcp_origins;
   std::string host = "127.0.0.1", alias;
   uint16_t port = 8080;
   bool fake = false;
@@ -93,6 +95,13 @@ Result<Options> parse(int argc, char** argv) {
     else if (flag == "--host") options.host = value;
     else if (flag == "--alias") options.alias = value;
     else if (flag == "--api-key") options.api.api_key = value;
+    else if (flag == "--mcp-origin") {
+#ifdef ZERO_WEB_UI
+      ZERO_CHECK(options.mcp_origins.add(value));
+#else
+      return failure("--mcp-origin requires an embedded web UI");
+#endif
+    }
     else if (flag == "--spec-draft-n-max") {
       options.backend.qwen4.insert(options.backend.qwen4.end(), {std::string(flag), std::string(value)});
     }
@@ -161,9 +170,9 @@ Status run(const Options& options) {
   const auto context = engine.context;
   ServeApi api(std::move(engine), options.api);
 #ifdef ZERO_WEB_UI
-  constexpr AssetHandler assets = serve_asset;
+  const AssetHandler assets{serve_asset,options.mcp_origins};
 #else
-  constexpr AssetHandler assets = nullptr;
+  const AssetHandler assets{};
 #endif
   ZERO_ASSIGN(server, HttpServer::start(api, options.host, options.port, assets));
   std::signal(SIGINT, request_stop);

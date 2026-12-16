@@ -6,7 +6,9 @@
  * by toolsStore for code-execution tools.
  */
 
-import { buildSandboxHarness } from './sandbox-harness';
+import { buildSandboxHarness, sandboxWorkerSource } from './sandbox-harness';
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
+import { withBase } from '#lib/utils/base-path.ts';
 import {
 	NEWLINE,
 	SANDBOX_EMPTY_OUTPUT,
@@ -32,12 +34,13 @@ async function getHarness(): Promise<string> {
 	const key = enabled ? 'nerdamer' : 'plain';
 
 	if (!harnessCache[key]) {
+		const build = ZERO_UI ? sandboxWorkerSource : buildSandboxHarness;
 		if (enabled) {
 			const { default: loadNerdamer } = await import('virtual:nerdamer');
 
-			harnessCache[key] = buildSandboxHarness(await loadNerdamer());
+			harnessCache[key] = build(await loadNerdamer());
 		} else {
-			harnessCache[key] = buildSandboxHarness('');
+			harnessCache[key] = build('');
 		}
 	}
 
@@ -108,7 +111,10 @@ export class SandboxService {
 
 			iframe.setAttribute('sandbox', 'allow-scripts');
 			iframe.style.display = 'none';
-			iframe.srcdoc = harness;
+			// A srcdoc frame inherits Zero's strict script policy. The sandbox
+			// document has its own network-denying policy and opaque origin.
+			if (ZERO_UI) iframe.src = withBase('/zero-sandbox.html');
+			else iframe.srcdoc = harness;
 
 			let settled = false;
 
@@ -143,7 +149,7 @@ export class SandboxService {
 
 			window.addEventListener('message', onMessage);
 			signal?.addEventListener('abort', onAbort);
-			iframe.onload = () => iframe.contentWindow?.postMessage({ code }, '*');
+			iframe.onload = () => iframe.contentWindow?.postMessage(ZERO_UI ? { code, worker: harness } : { code }, '*');
 			document.body.appendChild(iframe);
 		});
 	}
