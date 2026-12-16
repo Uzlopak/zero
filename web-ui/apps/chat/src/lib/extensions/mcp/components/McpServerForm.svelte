@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import { Input } from '@ggml-org/llama-ui/ui/input';
 	import { Switch } from '@ggml-org/llama-ui/ui/switch';
 	import { KeyValuePairs } from '#lib/components/app/index.ts';
@@ -63,6 +64,14 @@
 	);
 
 	let headerPairs = $derived<KeyValuePair[]>(parseHeadersToArray(headers));
+	const userAgentHeader = 'X-Zero-User-Agent';
+	let hasUserAgent = $derived(
+		headerPairs.some((p) => p.key.trim().toLowerCase() === userAgentHeader.toLowerCase())
+	);
+
+	function useBrowserUserAgent() {
+		updateHeaderPairs([...headerPairs, { key: userAgentHeader, value: navigator.userAgent }]);
+	}
 
 	// Heuristic: this dedicated UI only owns Authorization headers that already
 	// carry a Bearer scheme. Anything else (e.g. Basic, raw tokens) stays in the
@@ -227,9 +236,26 @@
 	/>
 
 	{#if ZERO_UI}
+		{#if !isWebSocket}
+			{#if hasUserAgent}
+				<p class="text-caption text-muted-foreground">
+					Zero Web Tools sends the <code>{userAgentHeader}</code> value to each site it reads.
+				</p>
+			{:else}
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="text-caption text-muted-foreground">Zero Web Tools</span>
+
+					<Button onclick={useBrowserUserAgent} size="xs" variant="outline">
+						Use browser user agent
+					</Button>
+				</div>
+			{/if}
+		{/if}
+
 		<p class="text-caption text-muted-foreground mt-3">
 			Connect directly from this browser. Allow the server origin with
-			<code>zero serve --mcp-origin https://tools.example</code>. HTTP servers must allow this page through CORS.
+			<code>zero serve --mcp-origin https://tools.example</code>. HTTP servers must allow this page
+			through CORS.
 		</p>
 	{:else if !isWebSocket && onUseProxyChange}
 		<label

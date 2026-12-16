@@ -106,6 +106,17 @@ test('MCP discovery and permission-gated execution over an allowed origin keep t
 		await page.getByLabel('Server URL').fill(fixture.url);
 		await page.getByRole('switch', { name: 'Authorization' }).click();
 		await page.getByPlaceholder('Paste token here').fill('fixture');
+		const useBrowser = page.getByRole('button', { name: 'Use browser user agent' });
+
+		await useBrowser.click();
+		await expect(page.getByPlaceholder('Header name')).toHaveValue('X-Zero-User-Agent');
+		const value = page.getByPlaceholder('Value', { exact: true });
+
+		await expect(value).toHaveValue(await page.evaluate(() => navigator.userAgent));
+		await expect(useBrowser).toBeHidden();
+		await page.getByRole('button', { name: 'Remove item' }).click();
+		await useBrowser.click();
+		await value.fill('Reader/2');
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(page.getByRole('dialog', { name: 'Add New MCP Server' })).toBeHidden();
 		await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -115,7 +126,15 @@ test('MCP discovery and permission-gated execution over an allowed origin keep t
 		]);
 		await expect(page.getByRole('button', { name: 'Deny', exact: true })).toBeVisible();
 		expect(calls).toEqual([]);
+		const toolCall = page.waitForRequest(
+			(req) =>
+				req.url() === fixture.url &&
+				req.method() === 'POST' &&
+				req.postDataJSON().method === 'tools/call'
+		);
+
 		expect(await respond(page)).toContain('Sample ready');
+		expect((await toolCall).headers()['x-zero-user-agent']).toBe('Reader/2');
 		expect(calls).toEqual([{ name: 'sample_lookup', arguments: {} }]);
 		expect(auth.length).toBeGreaterThan(1);
 		expect(auth.every((v) => v === 'Bearer fixture')).toBe(true);

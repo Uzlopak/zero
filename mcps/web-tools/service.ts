@@ -5,7 +5,10 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { localhostHostValidation, toNodeHandler } from '@modelcontextprotocol/node';
 import { Jobs } from './jobs.ts';
 import { registry, selected } from './registry.ts';
-import { readPage, type Reader } from './pages.ts';
+import { pageReader, type Reader } from './pages.ts';
+
+const userAgentHeader = 'x-zero-user-agent';
+const validUserAgent = /^[\x20-\x7e]{0,1024}$/;
 
 function endpoint(value?: string) {
   if (!value) return;
@@ -23,11 +26,14 @@ export function settings(env: NodeJS.ProcessEnv) {
     throw new Error('Invalid WEB_TOOLS_ORIGIN');
   const enabled = env.WEB_TOOLS_ENABLED ?? 'all';
   selected('all', enabled);
+  const userAgent = env.WEB_TOOLS_USER_AGENT ?? '';
+  if (!validUserAgent.test(userAgent)) throw new Error('Invalid WEB_TOOLS_USER_AGENT');
   const url = endpoint(env.MODEL_URL);
   return {
     port,
     origin,
     enabled,
+    userAgent: userAgent.trim() || undefined,
     token: env.WEB_TOOLS_TOKEN ?? '',
     db: env.WEB_TOOLS_DB ?? ':memory:',
     endpoint: endpoint(env.SEARXNG_URL),
@@ -37,7 +43,7 @@ export function settings(env: NodeJS.ProcessEnv) {
 type Config = ReturnType<typeof settings>;
 const digest = (s: string) => createHash('sha256').update(s).digest();
 
-export function listen(config: Config, read: Reader = readPage) {
+export function listen(config: Config, read?: Reader) {
   const jobs = new Jobs(config.db);
   const hostOK = localhostHostValidation();
   const maxRequestBodySize = 256 * 1024;
@@ -48,7 +54,8 @@ export function listen(config: Config, read: Reader = readPage) {
       const owner = digest(
         'http:' + config.token + ':' + (requestInfo!.headers.get('origin') ?? '')
       ).toString('hex');
-      return registry(tools, owner, jobs, read, config.endpoint, config.model, requestInfo!.signal);
+      const reader = read ?? pageReader(requestInfo!.headers.get(userAgentHeader) || config.userAgent);
+      return registry(tools, owner, jobs, reader, config.endpoint, config.model, requestInfo!.signal);
     },
     { maxRequestBodySize }
   );
@@ -74,6 +81,9 @@ export function listen(config: Config, read: Reader = readPage) {
       !timingSafeEqual(digest(req.headers.authorization ?? ''), digest('Bearer ' + config.token))
     )
       return res.writeHead(401, { 'WWW-Authenticate': 'Bearer' }).end();
+    const agent = req.headers[userAgentHeader] ?? '';
+    if (typeof agent !== 'string' || !validUserAgent.test(agent))
+      return res.writeHead(400).end('Invalid X-Zero-User-Agent');
     try {
       const params = new URL(req.url, 'http://localhost').searchParams;
       if (params.getAll('tools').length > 1) throw new Error('Duplicate selection');
@@ -93,7 +103,7 @@ export function listen(config: Config, read: Reader = readPage) {
   return server.listen(config.port, '127.0.0.1');
 }
 
-export function stdio(config: Config, selection?: string, read: Reader = readPage) {
+export function stdio(config: Config, selection?: string, read: Reader = pageReader(config.userAgent)) {
   const tools = selected(selection, config.enabled);
   const jobs = new Jobs(config.db);
   const handle = serveStdio(() => registry(tools, 'stdio', jobs, read, config.endpoint, config.model));

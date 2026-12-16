@@ -18,8 +18,10 @@ export type Reader = (
   timeout?: number,
   allowed?: (url: URL) => boolean
 ) => Promise<Page>;
-export const readPage: Reader = async (url, signal, timeout, allowed) =>
-  extract(await readPublic(url, signal, timeout, allowed));
+export function pageReader(userAgent?: string): Reader {
+  return async (url, signal, timeout, allowed) =>
+    extract(await readPublic(url, signal, timeout, allowed, userAgent));
+}
 export const singleLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 512);
 
 export function extract({ url, body, type }: DocumentBody): Page {

@@ -53,6 +53,7 @@ WEB_TOOLS_DB=./research.sqlite
 | `WEB_TOOLS_ORIGIN` | One exact allowed browser origin, default `http://127.0.0.1:8080` |
 | `WEB_TOOLS_TOKEN` | Optional bearer token for HTTP clients. Set one to restrict access from other local processes. |
 | `WEB_TOOLS_ENABLED` | Operator allowlist, default `all`. Accepts comma-separated names and `agent_tools`. |
+| `WEB_TOOLS_USER_AGENT` | Default `User-Agent` for public page reads over HTTP or stdio. If unset or blank, Node's fetch supplies its default. |
 | `SEARXNG_URL` | Search endpoint, disabled until set |
 | `MODEL_URL` | OpenAI-compatible chat completions endpoint, disabled until set |
 | `MODEL_NAME` | Model ID sent to that endpoint, default `qwen4` |
@@ -94,6 +95,17 @@ Use ordinary automatic tool calling for more deeply nested input rows or
 output schemas. Older builds that reject the Draft 7 declaration need an update.
 
 ### Reading pages
+
+To set the user agent for one connection, open **MCP** in Zero chat and add or
+edit the Web Tools server. Choose **Use browser user agent** under **Custom
+Headers**. This copies the current browser value into an editable
+`X-Zero-User-Agent` header. Save it as is or enter a custom value. Remove the
+row to restore the server default. Other HTTP clients can set the same header.
+
+The override takes precedence over `WEB_TOOLS_USER_AGENT`. Use up to 1,024
+printable ASCII characters. Every page and redirect receives this value,
+including pages read during search or research. Keep secrets out of it.
+Requests to SearXNG and the model are unaffected.
 
 `web_fetch` and `crawling` accept 1–10 URLs in order. The default is 3,000
 characters per page, with a maximum of 50,000 per page and 100,000 per batch.
