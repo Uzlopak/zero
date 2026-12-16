@@ -19,10 +19,10 @@ import type { SearchResult } from '#lib/types/search.js';
  */
 
 const SEPARATOR_LINE_RE = /^\s*---\s*$/;
+const FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)/;
 const URL_SCHEME_RE = /^https?:\/\//i;
-// Match either Unix or Windows line endings so chunking/parsing handles
-// payloads written by either scheme without off-by-one mismatches.
-const LINE_BREAK_RE = /\r?\n/;
+// Treat CRLF as a single break, including in excerpts with mixed line endings.
+const LINE_BREAK_RE = /\r\n?|\n/;
 // Sentinel the search-result wire format uses when a field is absent
 // (e.g. `Author: N/A`). Treated identically to a missing field so the
 // rendered card hides the row either way.
@@ -70,22 +70,43 @@ const FIELD_PREFIXES: ReadonlyArray<{ key: FieldKey; prefix: string }> = [
  */
 function splitChunks(text: string): string[] {
 	const lines = text.split(LINE_BREAK_RE);
-	const chunks: string[] = [];
+	const separators: number[] = [];
+	let inHighlights = false;
+	let fence: { marker: string; before: number } | undefined;
 
-	let buffer: string[] = [];
-
-	for (const line of lines) {
+	for (const [index, line] of lines.entries()) {
 		if (SEPARATOR_LINE_RE.test(line)) {
-			if (buffer.length > 0) {
-				chunks.push(buffer.join('\n'));
-				buffer = [];
+			separators.push(index);
+			if (!fence) inHighlights = false;
+			continue;
+		}
+		if (!inHighlights) {
+			inHighlights = line.trim() === HIGHLIGHTS_SECTION_HEADER;
+			continue;
+		}
+		const match = FENCE_LINE_RE.exec(line);
+		if (!match) continue;
+
+		const [, marker, info] = match;
+		if (!fence) {
+			if (marker[0] !== '`' || !info.includes('`')) {
+				fence = { marker, before: separators.length };
 			}
-		} else {
-			buffer.push(line);
+		} else if (marker.startsWith(fence.marker) && !info.trim()) {
+			// Only discard YAML separators once a matching fence closes.
+			// A provider may cut off a snippet before the next source.
+			separators.length = fence.before;
+			fence = undefined;
 		}
 	}
 
-	if (buffer.length > 0) chunks.push(buffer.join('\n'));
+	const chunks: string[] = [];
+	let start = 0;
+	separators.push(lines.length);
+	for (const end of separators) {
+		if (end > start) chunks.push(lines.slice(start, end).join('\n'));
+		start = end + 1;
+	}
 
 	return chunks;
 }

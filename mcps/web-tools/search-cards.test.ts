@@ -22,6 +22,16 @@ test('escaping a card separator preserves surrounding blank lines and indentatio
   assert.equal(searchCards([{ ...source, text }], 1000), header + text.replace('---', '—'));
 });
 
+test('card separators are escaped only outside fenced examples', () => {
+  const yaml = '~~~yaml\n---\nkey: value\n---\n~~~';
+  const example = '````md\n```\n---\n```\n````';
+  const text = [yaml, '---', example, '---', 'End'].join('\n');
+  const expected = [yaml, '—', example, '—', 'End'].join('\n');
+  assert.equal(searchCards([{ ...source, text }], 1000), header + expected);
+  const unfinished = '~~~yaml\n---\nTitle: Example\nURL: https://sample.test/';
+  assert.equal(searchCards([{ ...source, text: unfinished }], 1000), header + unfinished + '\n~~~');
+});
+
 test('a context limit closes a Markdown fence without cutting through its delimiters', () => {
   const text = 'Intro\n~~~~js\nfirst\n~~~\nlast line\n~~~~';
   const cards = (budget: number) =>

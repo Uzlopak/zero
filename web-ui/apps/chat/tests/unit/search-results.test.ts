@@ -9,6 +9,49 @@ import {
 import { describe, expect, it } from 'vitest';
 
 describe('extractSearchResults', () => {
+	it('recovers later sources when a provider cuts off an example before its closing fence', () => {
+		const text = [
+			'Title: Guide',
+			'URL: https://docs.test/',
+			'Highlights:',
+			'~~~yaml',
+			'key: value',
+			'---',
+			'Title: Next',
+			'URL: https://next.test/'
+		].join('\n');
+		expect(extractSearchResults(text).map((card) => card.title)).toEqual(['Guide', 'Next']);
+	});
+
+	it.each([
+		['~~~', '\n'],
+		['````', '\r\n'],
+		['```', '\r']
+	])('keeps YAML separators inside %s highlights', (marker, newline) => {
+		const example = [
+			marker + 'yaml',
+			'---',
+			'Title: Sample',
+			'URL: https://sample.test/',
+			marker === '```' ? '~~~' : '```',
+			'---',
+			marker
+		].join('\n');
+		const text = [
+			'Title: Guide',
+			'URL: https://docs.test/',
+			'Highlights:',
+			example,
+			'---',
+			'Title: Next',
+			'URL: https://next.test/'
+		].join('\n');
+		expect(extractSearchResults(text.replaceAll('\n', newline))).toEqual([
+			{ title: 'Guide', url: 'https://docs.test/', highlights: example },
+			{ title: 'Next', url: 'https://next.test/' }
+		]);
+	});
+
 	it('keeps the first result for each URL used as a card key', () => {
 		const cards = extractSearchResults(
 			'Title: First\nURL: https://docs.test/\n---\nTitle: Second\nURL: https://docs.test/'

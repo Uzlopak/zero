@@ -1,10 +1,23 @@
 import type { Source } from './search.ts';
-import { truncate, truncateMarkdown } from './text.ts';
+import { fencedBlocks, truncate, truncateMarkdown } from './text.ts';
+
+function escapeSeparators(text: string) {
+  if (!text.includes('---')) return text;
+  const prose = (part: string) => part.replace(/^[^\S\r\n]*---[^\S\r\n]*$/gm, '—');
+  let result = '';
+  let start = 0;
+  for (const { open, close } of fencedBlocks(text)) {
+    result += prose(text.slice(start, open.index));
+    start = close ? close.index + close[0].length : text.length;
+    result += text.slice(open.index, start);
+  }
+  return result + prose(text.slice(start));
+}
 
 export function searchCards(sources: Source[], limit: number) {
   if (!sources.length) return truncate('No search results found.', limit);
   let result = '';
-  for (const [index, source] of sources.entries()) {
+  for (const source of sources) {
     // Zero turns even a partial URL into a clickable link. Keep each header
     // intact and spend any remaining space on the last card's highlights.
     const header =
@@ -36,8 +49,9 @@ export function searchCards(sources: Source[], limit: number) {
       if (reserved >= limit) break;
       limit -= reserved;
     }
-    const body = source.text.replace(/^[^\S\r\n]*---[^\S\r\n]*$/gm, '—');
-    const excerpt = truncateMarkdown(body, limit, !!notice || index + 1 < sources.length);
+    const body = escapeSeparators(source.text);
+    // Close even the last example so a client can identify literal separators.
+    const excerpt = truncateMarkdown(body, limit, true);
     result += excerpt + notice;
     if (excerpt.length < body.length) break;
     limit -= [...excerpt].length;
