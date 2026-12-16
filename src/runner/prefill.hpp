@@ -27,6 +27,11 @@ class Qwen4ZePrefill {
  public:
   // Widest first so narrower graphs can borrow the first graph's scratch buffers.
   static constexpr std::array<uint32_t,8> widths{1024,512,256,128,64,32,16,8};
+  // Up to 32 runs, attn_g8 assigns one 64-key chunk to each nonempty
+  // run. Omitting trailing empties preserves that partition at every row.
+  [[nodiscard]] static constexpr uint32_t dense_segments(uint32_t position,uint32_t width) {
+    return std::min(qwen4_attn_segments,(position+width-1)/64+1);
+  }
   [[nodiscard]] static constexpr std::span<const uint32_t> widths_for(uint32_t positions) {
     std::span<const uint32_t> fits=widths;
     // The head reads the last residual directly, so it needs no spare KV position.

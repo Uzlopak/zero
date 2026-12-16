@@ -161,8 +161,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
         u(2*c_.key_heads),u(0)}));
     ZERO_CHECK(add("gdn",{state/16,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,buffer("alpha"),
         buffer("beta"),buffer("qkv") /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
-    ZERO_CHECK(add("gdn_out_sigmoid",{(vh+15)/16,m,1},128,{buffer("delta"),*norm,buffer("z"),buffer("gated"),chunk,u(vh)}));
-    ZERO_CHECK(pack(buffer("gated"),buffer("gated"),projected,chunk,m,inner,5));
+    const auto& gated=precise_prefill_?projected:buffer("gated");
+    ZERO_CHECK(add(precise_prefill_?"gdn_out_q16":"gdn_out_sigmoid",{(vh+15)/16,m,1},128,
+        {buffer("delta"),*norm,buffer("z"),gated,chunk,u(vh)}));
+    if (!precise_prefill_) ZERO_CHECK(pack(gated,gated,projected,chunk,m,inner,5));
     return xmx(projected,*out.words,*out.scales,buffer("block"),inner,hidden);
   };
 
@@ -221,10 +223,18 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
       ZERO_CHECK(add("attn_g8",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
           ZeArg(step_,16+size_t(at)*16),u(kv)}));
       batch.set_gate(nullptr);
-      ZERO_CHECK(add("attn_merge_live",{heads,slice,1},128,{buffer("partials"),ZeArg(buffer("qg"),size_t(at)*heads*2*d*4),
-          ZeArg(buffer("attended"),size_t(at)*heads*d*4),chunk,u(heads),u(d),u(segments)}));
+      const ZeArg gates(buffer("qg"),size_t(at)*heads*2*d*4);
+      if (precise_prefill_) {
+        // Partials are local to this slice. Store scales and DPAS tiles at their chunk offsets.
+        // Every dense slot has the same Z count. When closed, Z is zero and QSA has the full stride.
+        ZERO_CHECK(add("attn_merge_q16_compact",{heads,slice,1},64,
+            {buffer("partials"),gates,projected,u(m),u(heads),u(at),dense_gate_->args}));
+      } else {
+        ZERO_CHECK(add("attn_merge_live",{heads,slice,1},128,{buffer("partials"),gates,
+            ZeArg(buffer("attended"),size_t(at)*heads*d*4),chunk,u(heads),u(d),u(segments)}));
+      }
     }
-    ZERO_CHECK(pack(buffer("attended"),buffer("attended"),projected,chunk,m,d*heads,5));
+    if (!precise_prefill_) ZERO_CHECK(pack(buffer("attended"),buffer("attended"),projected,chunk,m,d*heads,5));
     return xmx(projected,*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
   };
 

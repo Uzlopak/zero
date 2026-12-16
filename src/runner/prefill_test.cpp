@@ -22,6 +22,10 @@ int main() {
     test_require(std::ranges::equal(exact,Qwen4ZePrefill::widths_for(width+1)),"spare position changed chunk widths");
   }
   test_require(Qwen4ZePrefill::widths_for(7).empty(),"a short context cannot fit any chunk");
+  const auto runs=Qwen4ZePrefill::dense_segments;
+  test_require(runs(0,8)==1 && runs(0,64)==1 && runs(1,64)==2,"dense 64-key boundary");
+  test_require(runs(0,512)==8 && runs(512,512)==16,"dense segments include previous chunks");
+  test_require(runs(1024,1024)==32 && runs(2048,8)==32,"dense attention segment cap");
   const auto plan=Qwen4ZePrefill::plan;
   const auto split=plan(523,0,512,520);
   test_require(split.prefix==3 && split.combined==520,"merge only the rows that already used batched arithmetic");

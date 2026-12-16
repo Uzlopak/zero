@@ -4,7 +4,8 @@
 // Each pair of 256-byte reads supplies two 8x32 activation planes in DPAS
 // order. The shift covers two GRFs, so it must run unmasked on native SIMD8.
 // Each SIMD8 thread owns two 8-column tiles and two 8-token tiles.
-// The scale for row zero uses a separate register from the half scratch.
+// Alternate tile banks so the next block loads while the current high-byte DPAS runs.
+// Unmasked 16-wide conversions and FMAs process two native SIMD8 rows per instruction.
 // Grid (ceil(m/16), ceil(n/128)), 64 work-items, k divisible by 256.
 // Register map
 //   r0   thread header (copied to r1 for the end of thread)      r1   header copy
@@ -16,8 +17,9 @@
 //   r68..r83  activation tiles t0, t1 (8 registers each)    r84..r99 weight tiles c0, c1
 //   r100..r103 token scales of the current and the next block (r100 + 2 parity + t)   r104..r107 raw weight scale pairs c0, c1 (2 registers each)
 //   r108,r109 activation addresses t0,t1   r110,r111 weight addresses c0,c1   r112,r113 scale addresses c0,c1   r114,r115 token scale addresses t0,t1
-//   r116,r117 weight scales of the block as floats c0,c1   r118 half scratch   r200,r120..r126 per-row products scale * weight   r255 end-of-thread payload
+//   r116,r117 weight scales of the block as floats c0,c1   r118 half scratch   r200..r231 per-row products scale * weight   r255 end-of-thread payload
 //   r128..r143 unsigned low bytes of t0 and t1, r144,r145 their addresses
+//   r148..r163 high bytes, r164..r179 weights and r180..r195 low bytes for odd blocks
 // a0.0 words surface, a0.1 weights surface, a0.2 scales surface, a0.3 y surface.
 // Scoreboard tokens: $0..$3 activation and weight tile loads, $4..$7 token scales (parity 0: $4 $5, parity 1: $6 $7),
 // $8,$9 weight scale loads, $10..$13 dpas of tile j, $14,$15 low planes, then $14 result store.
@@ -142,54 +144,32 @@ Lloop:
         sync.nop                             null                             {Compacted,$1.dst}
         sync.nop                             null                             {Compacted,$2.dst}
         sync.nop                             null                             {Compacted,$3.dst}
+        sync.nop null {$14.dst}
+        sync.nop null {$15.dst}
 // Four 8x8x32 int8 products, C[token][column] = sum over 32 bytes, exact in integers.
         sync.nop                             null                             {Compacted,F@1}
         dpas.8x8 (8|M0)          r4:d         null:d            r84:b             r68.0:b          {$10}
         dpas.8x8 (8|M0)          r12:d         null:d            r84:b             r76.0:b          {$11}
         dpas.8x8 (8|M0)          r20:d         null:d            r92:b             r68.0:b          {$12}
         dpas.8x8 (8|M0)          r28:d         null:d            r92:b             r76.0:b          {$13}
-        sync.nop null {$14.dst}
-        sync.nop null {$15.dst}
-        sync.nop null {I@1}
-(W)     shl (16|M0) r4.0<1>:d r4.0<1;1,0>:d 8:w {$10.dst}
-(W)     shl (16|M0) r6.0<1>:d r6.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r8.0<1>:d r8.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r10.0<1>:d r10.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r12.0<1>:d r12.0<1;1,0>:d 8:w {$11.dst}
-(W)     shl (16|M0) r14.0<1>:d r14.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r16.0<1>:d r16.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r18.0<1>:d r18.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r20.0<1>:d r20.0<1;1,0>:d 8:w {$12.dst}
-(W)     shl (16|M0) r22.0<1>:d r22.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r24.0<1>:d r24.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r26.0<1>:d r26.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r28.0<1>:d r28.0<1;1,0>:d 8:w {$13.dst}
-(W)     shl (16|M0) r30.0<1>:d r30.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r32.0<1>:d r32.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r34.0<1>:d r34.0<1;1,0>:d 8:w
-        sync.nop null {I@1}
-        dpas.8x8 (8|M0) r4:d r4:d r84:b r128.0:ub {$10}
-        dpas.8x8 (8|M0) r12:d r12:d r84:b r136.0:ub {$11}
-        dpas.8x8 (8|M0) r20:d r20:d r92:b r128.0:ub {$12}
-        dpas.8x8 (8|M0) r28:d r28:d r92:b r136.0:ub {$13}
-// Prefetch the next block (the first block of the next trip after block 3) into the tile registers the dpas have just read.
-        sync.allrd                           ($10,$11,$12,$13)
+// Load the next block into the other bank. On the last trip reuse valid addresses.
 (W) add (1|M0) r108.0<1>:d r108.0<0;1,0>:d 512:w {$0.src}
 (W) add (1|M0) r144.0<1>:d r144.0<0;1,0>:d 512:w {$14.src}
-(W) send.ugm (1|M0) r68 r108 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
-(W) send.ugm (1|M0) r128 r144 null:0 a0.0 0x2280F500 {ExBSO,A@1,$14}
+(W) send.ugm (1|M0) r148 r108 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
+(W) send.ugm (1|M0) r180 r144 null:0 a0.0 0x2280F500 {ExBSO,A@1,$14}
 (W) add (1|M0) r109.0<1>:d r109.0<0;1,0>:d 512:w {$1.src}
 (W) add (1|M0) r145.0<1>:d r145.0<0;1,0>:d 512:w {$15.src}
-(W) send.ugm (1|M0) r76 r109 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
-(W) send.ugm (1|M0) r136 r145 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W) send.ugm (1|M0) r156 r109 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
+(W) send.ugm (1|M0) r188 r145 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
             add (8|M0)               r110.0<1>:d   r110.0<1;1,0>:d   32:w                {$2.src}
-        send.ugm (8|M0)          r84      r110    null:0  a0.1        0x22804500           {ExBSO,A@1,$2}
+        send.ugm (8|M0)          r164      r110    null:0  a0.1        0x22804500           {ExBSO,A@1,$2}
             add (8|M0)               r111.0<1>:d   r111.0<1;1,0>:d   32:w                {$3.src}
-        send.ugm (8|M0)          r92      r111    null:0  a0.1        0x22804500           {ExBSO,A@1,$3}
+        send.ugm (8|M0)          r172      r111    null:0  a0.1        0x22804500           {ExBSO,A@1,$3}
 (W)         add (1|M0)               r114.0<1>:d   r114.0<0;1,0>:d   r2.0<0;1,0>:d       {$4.src}
 (W)     send.ugm (1|M0)          r102     r114    null:0  a0.0        0x2210C500           {ExBSO,A@1,$6}
 (W)         add (1|M0)               r115.0<1>:d   r115.0<0;1,0>:d   r2.0<0;1,0>:d       {$5.src}
 (W)     send.ugm (1|M0)          r103     r115    null:0  a0.0        0x2210C500           {ExBSO,A@1,$7}
+        sync.nop null {I@1}
 // Weight scales of this block: half (block & 1) of dword (block >> 1) of each lane's pair row, widened to float.
         sync.nop                             null                             {Compacted,$8.dst}
         sync.nop                             null                             {Compacted,$9.dst}
@@ -197,123 +177,9 @@ Lloop:
         mov (8|M0)               r116.0<1>:f   r118.0<1;1,0>:hf                  {I@1}
         mov (8|M0)               r118.0<1>:uw  r106.0<2;1,0>:uw  {F@1}
         mov (8|M0)               r117.0<1>:f   r118.0<1;1,0>:hf                  {I@1}
-// Epilogue: sum[row i] = fma(float(dot[i]), token scale[i] * weight scale, sum[row i]) for each tile.
+// Wait for token scales, then finish the integer dot with the unsigned low bytes.
         sync.nop                             null                             {Compacted,$4.dst}
         sync.nop                             null                             {Compacted,$5.dst}
-// tile 0 (token tile 0, column tile 0): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r100.0<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r100.1<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r100.2<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r100.3<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r100.4<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r100.5<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r100.6<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r100.7<0;1,0>:f   r116.0<1;1,0>:f
-        mov (8|M0)               r4.0<1>:f    r4.0<1;1,0>:d                   {Compacted,$10.dst}
-        mov (8|M0)               r5.0<1>:f    r5.0<1;1,0>:d
-        mov (8|M0)               r6.0<1>:f    r6.0<1;1,0>:d
-        mov (8|M0)               r7.0<1>:f    r7.0<1;1,0>:d
-        mov (8|M0)               r8.0<1>:f    r8.0<1;1,0>:d
-        mov (8|M0)               r9.0<1>:f    r9.0<1;1,0>:d
-        mov (8|M0)               r10.0<1>:f    r10.0<1;1,0>:d
-        mov (8|M0)               r11.0<1>:f    r11.0<1;1,0>:d
-        mad (8|M0)               r36.0<1>:f    r36.0<1;0>:f    r200.0<1;0>:f    r4.0<1>:f
-        mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f    r120.0<1;0>:f    r5.0<1>:f
-        mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f    r121.0<1;0>:f    r6.0<1>:f
-        mad (8|M0)               r39.0<1>:f    r39.0<1;0>:f    r122.0<1;0>:f    r7.0<1>:f
-        mad (8|M0)               r40.0<1>:f    r40.0<1;0>:f    r123.0<1;0>:f    r8.0<1>:f
-        mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f    r124.0<1;0>:f    r9.0<1>:f
-        mad (8|M0)               r42.0<1>:f    r42.0<1;0>:f    r125.0<1;0>:f    r10.0<1>:f
-        mad (8|M0)               r43.0<1>:f    r43.0<1;0>:f    r126.0<1;0>:f    r11.0<1>:f
-// tile 1 (token tile 1, column tile 0): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r101.0<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r101.1<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r101.2<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r101.3<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r101.4<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r101.5<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r101.6<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r101.7<0;1,0>:f   r116.0<1;1,0>:f
-        mov (8|M0)               r12.0<1>:f    r12.0<1;1,0>:d                   {Compacted,$11.dst}
-        mov (8|M0)               r13.0<1>:f    r13.0<1;1,0>:d
-        mov (8|M0)               r14.0<1>:f    r14.0<1;1,0>:d
-        mov (8|M0)               r15.0<1>:f    r15.0<1;1,0>:d
-        mov (8|M0)               r16.0<1>:f    r16.0<1;1,0>:d
-        mov (8|M0)               r17.0<1>:f    r17.0<1;1,0>:d
-        mov (8|M0)               r18.0<1>:f    r18.0<1;1,0>:d
-        mov (8|M0)               r19.0<1>:f    r19.0<1;1,0>:d
-        mad (8|M0)               r44.0<1>:f    r44.0<1;0>:f    r200.0<1;0>:f    r12.0<1>:f
-        mad (8|M0)               r45.0<1>:f    r45.0<1;0>:f    r120.0<1;0>:f    r13.0<1>:f
-        mad (8|M0)               r46.0<1>:f    r46.0<1;0>:f    r121.0<1;0>:f    r14.0<1>:f
-        mad (8|M0)               r47.0<1>:f    r47.0<1;0>:f    r122.0<1;0>:f    r15.0<1>:f
-        mad (8|M0)               r48.0<1>:f    r48.0<1;0>:f    r123.0<1;0>:f    r16.0<1>:f
-        mad (8|M0)               r49.0<1>:f    r49.0<1;0>:f    r124.0<1;0>:f    r17.0<1>:f
-        mad (8|M0)               r50.0<1>:f    r50.0<1;0>:f    r125.0<1;0>:f    r18.0<1>:f
-        mad (8|M0)               r51.0<1>:f    r51.0<1;0>:f    r126.0<1;0>:f    r19.0<1>:f
-// tile 2 (token tile 0, column tile 1): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r100.0<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r100.1<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r100.2<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r100.3<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r100.4<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r100.5<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r100.6<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r100.7<0;1,0>:f   r117.0<1;1,0>:f
-        mov (8|M0)               r20.0<1>:f    r20.0<1;1,0>:d                   {Compacted,$12.dst}
-        mov (8|M0)               r21.0<1>:f    r21.0<1;1,0>:d
-        mov (8|M0)               r22.0<1>:f    r22.0<1;1,0>:d
-        mov (8|M0)               r23.0<1>:f    r23.0<1;1,0>:d
-        mov (8|M0)               r24.0<1>:f    r24.0<1;1,0>:d
-        mov (8|M0)               r25.0<1>:f    r25.0<1;1,0>:d
-        mov (8|M0)               r26.0<1>:f    r26.0<1;1,0>:d
-        mov (8|M0)               r27.0<1>:f    r27.0<1;1,0>:d
-        mad (8|M0)               r52.0<1>:f    r52.0<1;0>:f    r200.0<1;0>:f    r20.0<1>:f
-        mad (8|M0)               r53.0<1>:f    r53.0<1;0>:f    r120.0<1;0>:f    r21.0<1>:f
-        mad (8|M0)               r54.0<1>:f    r54.0<1;0>:f    r121.0<1;0>:f    r22.0<1>:f
-        mad (8|M0)               r55.0<1>:f    r55.0<1;0>:f    r122.0<1;0>:f    r23.0<1>:f
-        mad (8|M0)               r56.0<1>:f    r56.0<1;0>:f    r123.0<1;0>:f    r24.0<1>:f
-        mad (8|M0)               r57.0<1>:f    r57.0<1;0>:f    r124.0<1;0>:f    r25.0<1>:f
-        mad (8|M0)               r58.0<1>:f    r58.0<1;0>:f    r125.0<1;0>:f    r26.0<1>:f
-        mad (8|M0)               r59.0<1>:f    r59.0<1;0>:f    r126.0<1;0>:f    r27.0<1>:f
-// tile 3 (token tile 1, column tile 1): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r101.0<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r101.1<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r101.2<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r101.3<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r101.4<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r101.5<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r101.6<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r101.7<0;1,0>:f   r117.0<1;1,0>:f
-        mov (8|M0)               r28.0<1>:f    r28.0<1;1,0>:d                   {Compacted,$13.dst}
-        mov (8|M0)               r29.0<1>:f    r29.0<1;1,0>:d
-        mov (8|M0)               r30.0<1>:f    r30.0<1;1,0>:d
-        mov (8|M0)               r31.0<1>:f    r31.0<1;1,0>:d
-        mov (8|M0)               r32.0<1>:f    r32.0<1;1,0>:d
-        mov (8|M0)               r33.0<1>:f    r33.0<1;1,0>:d
-        mov (8|M0)               r34.0<1>:f    r34.0<1;1,0>:d
-        mov (8|M0)               r35.0<1>:f    r35.0<1;1,0>:d
-        mad (8|M0)               r60.0<1>:f    r60.0<1;0>:f    r200.0<1;0>:f    r28.0<1>:f
-        mad (8|M0)               r61.0<1>:f    r61.0<1;0>:f    r120.0<1;0>:f    r29.0<1>:f
-        mad (8|M0)               r62.0<1>:f    r62.0<1;0>:f    r121.0<1;0>:f    r30.0<1>:f
-        mad (8|M0)               r63.0<1>:f    r63.0<1;0>:f    r122.0<1;0>:f    r31.0<1>:f
-        mad (8|M0)               r64.0<1>:f    r64.0<1;0>:f    r123.0<1;0>:f    r32.0<1>:f
-        mad (8|M0)               r65.0<1>:f    r65.0<1;0>:f    r124.0<1;0>:f    r33.0<1>:f
-        mad (8|M0)               r66.0<1>:f    r66.0<1;0>:f    r125.0<1;0>:f    r34.0<1>:f
-        mad (8|M0)               r67.0<1>:f    r67.0<1;0>:f    r126.0<1;0>:f    r35.0<1>:f
-// ---- block 1 of the trip ----
-        sync.nop                             null                             {Compacted,$0.dst}
-        sync.nop                             null                             {Compacted,$1.dst}
-        sync.nop                             null                             {Compacted,$2.dst}
-        sync.nop                             null                             {Compacted,$3.dst}
-// Four 8x8x32 int8 products, C[token][column] = sum over 32 bytes, exact in integers.
-        sync.nop                             null                             {Compacted,F@1}
-        dpas.8x8 (8|M0)          r4:d         null:d            r84:b             r68.0:b          {$10}
-        dpas.8x8 (8|M0)          r12:d         null:d            r84:b             r76.0:b          {$11}
-        dpas.8x8 (8|M0)          r20:d         null:d            r92:b             r68.0:b          {$12}
-        dpas.8x8 (8|M0)          r28:d         null:d            r92:b             r76.0:b          {$13}
-        sync.nop null {$14.dst}
-        sync.nop null {$15.dst}
-        sync.nop null {I@1}
 (W)     shl (16|M0) r4.0<1>:d r4.0<1;1,0>:d 8:w {$10.dst}
 (W)     shl (16|M0) r6.0<1>:d r6.0<1;1,0>:d 8:w
 (W)     shl (16|M0) r8.0<1>:d r8.0<1;1,0>:d 8:w
@@ -335,8 +201,88 @@ Lloop:
         dpas.8x8 (8|M0) r12:d r12:d r84:b r136.0:ub {$11}
         dpas.8x8 (8|M0) r20:d r20:d r92:b r128.0:ub {$12}
         dpas.8x8 (8|M0) r28:d r28:d r92:b r136.0:ub {$13}
-// Prefetch the next block (the first block of the next trip after block 3) into the tile registers the dpas have just read.
-        sync.allrd                           ($10,$11,$12,$13)
+// tile 0 (token tile 0, column tile 0): integer dot to float in place, products scale * weight, fused add
+        mul (8|M0)               r200.0<1>:f   r100.0<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r201.0<1>:f   r100.1<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r202.0<1>:f   r100.2<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r203.0<1>:f   r100.3<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r204.0<1>:f   r100.4<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r205.0<1>:f   r100.5<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r206.0<1>:f   r100.6<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r207.0<1>:f   r100.7<0;1,0>:f   r116.0<1;1,0>:f
+(W)     mov (16|M0) r4.0<1>:f r4.0<1;1,0>:d {$10.dst}
+(W)     mov (16|M0) r6.0<1>:f r6.0<1;1,0>:d
+(W)     mov (16|M0) r8.0<1>:f r8.0<1;1,0>:d
+(W)     mov (16|M0) r10.0<1>:f r10.0<1;1,0>:d
+(W)     mad (16|M0) r36.0<1>:f r36.0<1;0>:f r200.0<1;0>:f r4.0<1>:f
+(W)     mad (16|M0) r38.0<1>:f r38.0<1;0>:f r202.0<1;0>:f r6.0<1>:f
+(W)     mad (16|M0) r40.0<1>:f r40.0<1;0>:f r204.0<1;0>:f r8.0<1>:f
+(W)     mad (16|M0) r42.0<1>:f r42.0<1;0>:f r206.0<1;0>:f r10.0<1>:f
+// tile 1 (token tile 1, column tile 0): integer dot to float in place, products scale * weight, fused add
+        mul (8|M0)               r208.0<1>:f   r101.0<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r209.0<1>:f   r101.1<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r210.0<1>:f   r101.2<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r211.0<1>:f   r101.3<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r212.0<1>:f   r101.4<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r213.0<1>:f   r101.5<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r214.0<1>:f   r101.6<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r215.0<1>:f   r101.7<0;1,0>:f   r116.0<1;1,0>:f
+(W)     mov (16|M0) r12.0<1>:f r12.0<1;1,0>:d {$11.dst}
+(W)     mov (16|M0) r14.0<1>:f r14.0<1;1,0>:d
+(W)     mov (16|M0) r16.0<1>:f r16.0<1;1,0>:d
+(W)     mov (16|M0) r18.0<1>:f r18.0<1;1,0>:d
+(W)     mad (16|M0) r44.0<1>:f r44.0<1;0>:f r208.0<1;0>:f r12.0<1>:f
+(W)     mad (16|M0) r46.0<1>:f r46.0<1;0>:f r210.0<1;0>:f r14.0<1>:f
+(W)     mad (16|M0) r48.0<1>:f r48.0<1;0>:f r212.0<1;0>:f r16.0<1>:f
+(W)     mad (16|M0) r50.0<1>:f r50.0<1;0>:f r214.0<1;0>:f r18.0<1>:f
+// tile 2 (token tile 0, column tile 1): integer dot to float in place, products scale * weight, fused add
+        mul (8|M0)               r216.0<1>:f   r100.0<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r217.0<1>:f   r100.1<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r218.0<1>:f   r100.2<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r219.0<1>:f   r100.3<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r220.0<1>:f   r100.4<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r221.0<1>:f   r100.5<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r222.0<1>:f   r100.6<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r223.0<1>:f   r100.7<0;1,0>:f   r117.0<1;1,0>:f
+(W)     mov (16|M0) r20.0<1>:f r20.0<1;1,0>:d {$12.dst}
+(W)     mov (16|M0) r22.0<1>:f r22.0<1;1,0>:d
+(W)     mov (16|M0) r24.0<1>:f r24.0<1;1,0>:d
+(W)     mov (16|M0) r26.0<1>:f r26.0<1;1,0>:d
+(W)     mad (16|M0) r52.0<1>:f r52.0<1;0>:f r216.0<1;0>:f r20.0<1>:f
+(W)     mad (16|M0) r54.0<1>:f r54.0<1;0>:f r218.0<1;0>:f r22.0<1>:f
+(W)     mad (16|M0) r56.0<1>:f r56.0<1;0>:f r220.0<1;0>:f r24.0<1>:f
+(W)     mad (16|M0) r58.0<1>:f r58.0<1;0>:f r222.0<1;0>:f r26.0<1>:f
+// tile 3 (token tile 1, column tile 1): integer dot to float in place, products scale * weight, fused add
+        mul (8|M0)               r224.0<1>:f   r101.0<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r225.0<1>:f   r101.1<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r226.0<1>:f   r101.2<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r227.0<1>:f   r101.3<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r228.0<1>:f   r101.4<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r229.0<1>:f   r101.5<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r230.0<1>:f   r101.6<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r231.0<1>:f   r101.7<0;1,0>:f   r117.0<1;1,0>:f
+(W)     mov (16|M0) r28.0<1>:f r28.0<1;1,0>:d {$13.dst}
+(W)     mov (16|M0) r30.0<1>:f r30.0<1;1,0>:d
+(W)     mov (16|M0) r32.0<1>:f r32.0<1;1,0>:d
+(W)     mov (16|M0) r34.0<1>:f r34.0<1;1,0>:d
+(W)     mad (16|M0) r60.0<1>:f r60.0<1;0>:f r224.0<1;0>:f r28.0<1>:f
+(W)     mad (16|M0) r62.0<1>:f r62.0<1;0>:f r226.0<1;0>:f r30.0<1>:f
+(W)     mad (16|M0) r64.0<1>:f r64.0<1;0>:f r228.0<1;0>:f r32.0<1>:f
+(W)     mad (16|M0) r66.0<1>:f r66.0<1;0>:f r230.0<1;0>:f r34.0<1>:f
+// ---- block 1 of the trip ----
+        sync.nop                             null                             {Compacted,$0.dst}
+        sync.nop                             null                             {Compacted,$1.dst}
+        sync.nop                             null                             {Compacted,$2.dst}
+        sync.nop                             null                             {Compacted,$3.dst}
+        sync.nop null {$14.dst}
+        sync.nop null {$15.dst}
+// Four 8x8x32 int8 products, C[token][column] = sum over 32 bytes, exact in integers.
+        sync.nop                             null                             {Compacted,F@1}
+        dpas.8x8 (8|M0)          r4:d         null:d            r164:b             r148.0:b          {$10}
+        dpas.8x8 (8|M0)          r12:d         null:d            r164:b             r156.0:b          {$11}
+        dpas.8x8 (8|M0)          r20:d         null:d            r172:b             r148.0:b          {$12}
+        dpas.8x8 (8|M0)          r28:d         null:d            r172:b             r156.0:b          {$13}
+// Load the next block into the other bank. On the last trip reuse valid addresses.
 (W) add (1|M0) r108.0<1>:d r108.0<0;1,0>:d 512:w {$0.src}
 (W) add (1|M0) r144.0<1>:d r144.0<0;1,0>:d 512:w {$14.src}
 (W) send.ugm (1|M0) r68 r108 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
@@ -353,289 +299,143 @@ Lloop:
 (W)     send.ugm (1|M0)          r100     r114    null:0  a0.0        0x2210C500           {ExBSO,A@1,$4}
 (W)         add (1|M0)               r115.0<1>:d   r115.0<0;1,0>:d   r2.0<0;1,0>:d       {$7.src}
 (W)     send.ugm (1|M0)          r101     r115    null:0  a0.0        0x2210C500           {ExBSO,A@1,$5}
+        sync.nop null {I@1}
 // Weight scales of this block: half (block & 1) of dword (block >> 1) of each lane's pair row, widened to float.
         mov (8|M0)               r118.0<1>:uw  r104.1<2;1,0>:uw
         mov (8|M0)               r116.0<1>:f   r118.0<1;1,0>:hf                  {I@1}
         mov (8|M0)               r118.0<1>:uw  r106.1<2;1,0>:uw  {F@1}
         mov (8|M0)               r117.0<1>:f   r118.0<1;1,0>:hf                  {I@1}
-// Epilogue: sum[row i] = fma(float(dot[i]), token scale[i] * weight scale, sum[row i]) for each tile.
+// Wait for token scales, then finish the integer dot with the unsigned low bytes.
         sync.nop                             null                             {Compacted,$6.dst}
         sync.nop                             null                             {Compacted,$7.dst}
+(W)     shl (16|M0) r4.0<1>:d r4.0<1;1,0>:d 8:w {$10.dst}
+(W)     shl (16|M0) r6.0<1>:d r6.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r8.0<1>:d r8.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r10.0<1>:d r10.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r12.0<1>:d r12.0<1;1,0>:d 8:w {$11.dst}
+(W)     shl (16|M0) r14.0<1>:d r14.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r16.0<1>:d r16.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r18.0<1>:d r18.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r20.0<1>:d r20.0<1;1,0>:d 8:w {$12.dst}
+(W)     shl (16|M0) r22.0<1>:d r22.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r24.0<1>:d r24.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r26.0<1>:d r26.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r28.0<1>:d r28.0<1;1,0>:d 8:w {$13.dst}
+(W)     shl (16|M0) r30.0<1>:d r30.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r32.0<1>:d r32.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r34.0<1>:d r34.0<1;1,0>:d 8:w
+        sync.nop null {I@1}
+        dpas.8x8 (8|M0) r4:d r4:d r164:b r180.0:ub {$10}
+        dpas.8x8 (8|M0) r12:d r12:d r164:b r188.0:ub {$11}
+        dpas.8x8 (8|M0) r20:d r20:d r172:b r180.0:ub {$12}
+        dpas.8x8 (8|M0) r28:d r28:d r172:b r188.0:ub {$13}
 // tile 0 (token tile 0, column tile 0): integer dot to float in place, products scale * weight, fused add
         mul (8|M0)               r200.0<1>:f   r102.0<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r102.1<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r102.2<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r102.3<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r102.4<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r102.5<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r102.6<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r102.7<0;1,0>:f   r116.0<1;1,0>:f
-        mov (8|M0)               r4.0<1>:f    r4.0<1;1,0>:d                   {Compacted,$10.dst}
-        mov (8|M0)               r5.0<1>:f    r5.0<1;1,0>:d
-        mov (8|M0)               r6.0<1>:f    r6.0<1;1,0>:d
-        mov (8|M0)               r7.0<1>:f    r7.0<1;1,0>:d
-        mov (8|M0)               r8.0<1>:f    r8.0<1;1,0>:d
-        mov (8|M0)               r9.0<1>:f    r9.0<1;1,0>:d
-        mov (8|M0)               r10.0<1>:f    r10.0<1;1,0>:d
-        mov (8|M0)               r11.0<1>:f    r11.0<1;1,0>:d
-        mad (8|M0)               r36.0<1>:f    r36.0<1;0>:f    r200.0<1;0>:f    r4.0<1>:f
-        mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f    r120.0<1;0>:f    r5.0<1>:f
-        mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f    r121.0<1;0>:f    r6.0<1>:f
-        mad (8|M0)               r39.0<1>:f    r39.0<1;0>:f    r122.0<1;0>:f    r7.0<1>:f
-        mad (8|M0)               r40.0<1>:f    r40.0<1;0>:f    r123.0<1;0>:f    r8.0<1>:f
-        mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f    r124.0<1;0>:f    r9.0<1>:f
-        mad (8|M0)               r42.0<1>:f    r42.0<1;0>:f    r125.0<1;0>:f    r10.0<1>:f
-        mad (8|M0)               r43.0<1>:f    r43.0<1;0>:f    r126.0<1;0>:f    r11.0<1>:f
+        mul (8|M0)               r201.0<1>:f   r102.1<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r202.0<1>:f   r102.2<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r203.0<1>:f   r102.3<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r204.0<1>:f   r102.4<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r205.0<1>:f   r102.5<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r206.0<1>:f   r102.6<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r207.0<1>:f   r102.7<0;1,0>:f   r116.0<1;1,0>:f
+(W)     mov (16|M0) r4.0<1>:f r4.0<1;1,0>:d {$10.dst}
+(W)     mov (16|M0) r6.0<1>:f r6.0<1;1,0>:d
+(W)     mov (16|M0) r8.0<1>:f r8.0<1;1,0>:d
+(W)     mov (16|M0) r10.0<1>:f r10.0<1;1,0>:d
+(W)     mad (16|M0) r36.0<1>:f r36.0<1;0>:f r200.0<1;0>:f r4.0<1>:f
+(W)     mad (16|M0) r38.0<1>:f r38.0<1;0>:f r202.0<1;0>:f r6.0<1>:f
+(W)     mad (16|M0) r40.0<1>:f r40.0<1;0>:f r204.0<1;0>:f r8.0<1>:f
+(W)     mad (16|M0) r42.0<1>:f r42.0<1;0>:f r206.0<1;0>:f r10.0<1>:f
 // tile 1 (token tile 1, column tile 0): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r103.0<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r103.1<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r103.2<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r103.3<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r103.4<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r103.5<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r103.6<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r103.7<0;1,0>:f   r116.0<1;1,0>:f
-        mov (8|M0)               r12.0<1>:f    r12.0<1;1,0>:d                   {Compacted,$11.dst}
-        mov (8|M0)               r13.0<1>:f    r13.0<1;1,0>:d
-        mov (8|M0)               r14.0<1>:f    r14.0<1;1,0>:d
-        mov (8|M0)               r15.0<1>:f    r15.0<1;1,0>:d
-        mov (8|M0)               r16.0<1>:f    r16.0<1;1,0>:d
-        mov (8|M0)               r17.0<1>:f    r17.0<1;1,0>:d
-        mov (8|M0)               r18.0<1>:f    r18.0<1;1,0>:d
-        mov (8|M0)               r19.0<1>:f    r19.0<1;1,0>:d
-        mad (8|M0)               r44.0<1>:f    r44.0<1;0>:f    r200.0<1;0>:f    r12.0<1>:f
-        mad (8|M0)               r45.0<1>:f    r45.0<1;0>:f    r120.0<1;0>:f    r13.0<1>:f
-        mad (8|M0)               r46.0<1>:f    r46.0<1;0>:f    r121.0<1;0>:f    r14.0<1>:f
-        mad (8|M0)               r47.0<1>:f    r47.0<1;0>:f    r122.0<1;0>:f    r15.0<1>:f
-        mad (8|M0)               r48.0<1>:f    r48.0<1;0>:f    r123.0<1;0>:f    r16.0<1>:f
-        mad (8|M0)               r49.0<1>:f    r49.0<1;0>:f    r124.0<1;0>:f    r17.0<1>:f
-        mad (8|M0)               r50.0<1>:f    r50.0<1;0>:f    r125.0<1;0>:f    r18.0<1>:f
-        mad (8|M0)               r51.0<1>:f    r51.0<1;0>:f    r126.0<1;0>:f    r19.0<1>:f
+        mul (8|M0)               r208.0<1>:f   r103.0<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r209.0<1>:f   r103.1<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r210.0<1>:f   r103.2<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r211.0<1>:f   r103.3<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r212.0<1>:f   r103.4<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r213.0<1>:f   r103.5<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r214.0<1>:f   r103.6<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r215.0<1>:f   r103.7<0;1,0>:f   r116.0<1;1,0>:f
+(W)     mov (16|M0) r12.0<1>:f r12.0<1;1,0>:d {$11.dst}
+(W)     mov (16|M0) r14.0<1>:f r14.0<1;1,0>:d
+(W)     mov (16|M0) r16.0<1>:f r16.0<1;1,0>:d
+(W)     mov (16|M0) r18.0<1>:f r18.0<1;1,0>:d
+(W)     mad (16|M0) r44.0<1>:f r44.0<1;0>:f r208.0<1;0>:f r12.0<1>:f
+(W)     mad (16|M0) r46.0<1>:f r46.0<1;0>:f r210.0<1;0>:f r14.0<1>:f
+(W)     mad (16|M0) r48.0<1>:f r48.0<1;0>:f r212.0<1;0>:f r16.0<1>:f
+(W)     mad (16|M0) r50.0<1>:f r50.0<1;0>:f r214.0<1;0>:f r18.0<1>:f
 // tile 2 (token tile 0, column tile 1): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r102.0<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r102.1<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r102.2<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r102.3<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r102.4<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r102.5<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r102.6<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r102.7<0;1,0>:f   r117.0<1;1,0>:f
-        mov (8|M0)               r20.0<1>:f    r20.0<1;1,0>:d                   {Compacted,$12.dst}
-        mov (8|M0)               r21.0<1>:f    r21.0<1;1,0>:d
-        mov (8|M0)               r22.0<1>:f    r22.0<1;1,0>:d
-        mov (8|M0)               r23.0<1>:f    r23.0<1;1,0>:d
-        mov (8|M0)               r24.0<1>:f    r24.0<1;1,0>:d
-        mov (8|M0)               r25.0<1>:f    r25.0<1;1,0>:d
-        mov (8|M0)               r26.0<1>:f    r26.0<1;1,0>:d
-        mov (8|M0)               r27.0<1>:f    r27.0<1;1,0>:d
-        mad (8|M0)               r52.0<1>:f    r52.0<1;0>:f    r200.0<1;0>:f    r20.0<1>:f
-        mad (8|M0)               r53.0<1>:f    r53.0<1;0>:f    r120.0<1;0>:f    r21.0<1>:f
-        mad (8|M0)               r54.0<1>:f    r54.0<1;0>:f    r121.0<1;0>:f    r22.0<1>:f
-        mad (8|M0)               r55.0<1>:f    r55.0<1;0>:f    r122.0<1;0>:f    r23.0<1>:f
-        mad (8|M0)               r56.0<1>:f    r56.0<1;0>:f    r123.0<1;0>:f    r24.0<1>:f
-        mad (8|M0)               r57.0<1>:f    r57.0<1;0>:f    r124.0<1;0>:f    r25.0<1>:f
-        mad (8|M0)               r58.0<1>:f    r58.0<1;0>:f    r125.0<1;0>:f    r26.0<1>:f
-        mad (8|M0)               r59.0<1>:f    r59.0<1;0>:f    r126.0<1;0>:f    r27.0<1>:f
+        mul (8|M0)               r216.0<1>:f   r102.0<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r217.0<1>:f   r102.1<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r218.0<1>:f   r102.2<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r219.0<1>:f   r102.3<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r220.0<1>:f   r102.4<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r221.0<1>:f   r102.5<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r222.0<1>:f   r102.6<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r223.0<1>:f   r102.7<0;1,0>:f   r117.0<1;1,0>:f
+(W)     mov (16|M0) r20.0<1>:f r20.0<1;1,0>:d {$12.dst}
+(W)     mov (16|M0) r22.0<1>:f r22.0<1;1,0>:d
+(W)     mov (16|M0) r24.0<1>:f r24.0<1;1,0>:d
+(W)     mov (16|M0) r26.0<1>:f r26.0<1;1,0>:d
+(W)     mad (16|M0) r52.0<1>:f r52.0<1;0>:f r216.0<1;0>:f r20.0<1>:f
+(W)     mad (16|M0) r54.0<1>:f r54.0<1;0>:f r218.0<1;0>:f r22.0<1>:f
+(W)     mad (16|M0) r56.0<1>:f r56.0<1;0>:f r220.0<1;0>:f r24.0<1>:f
+(W)     mad (16|M0) r58.0<1>:f r58.0<1;0>:f r222.0<1;0>:f r26.0<1>:f
 // tile 3 (token tile 1, column tile 1): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r103.0<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r103.1<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r103.2<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r103.3<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r103.4<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r103.5<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r103.6<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r103.7<0;1,0>:f   r117.0<1;1,0>:f
-        mov (8|M0)               r28.0<1>:f    r28.0<1;1,0>:d                   {Compacted,$13.dst}
-        mov (8|M0)               r29.0<1>:f    r29.0<1;1,0>:d
-        mov (8|M0)               r30.0<1>:f    r30.0<1;1,0>:d
-        mov (8|M0)               r31.0<1>:f    r31.0<1;1,0>:d
-        mov (8|M0)               r32.0<1>:f    r32.0<1;1,0>:d
-        mov (8|M0)               r33.0<1>:f    r33.0<1;1,0>:d
-        mov (8|M0)               r34.0<1>:f    r34.0<1;1,0>:d
-        mov (8|M0)               r35.0<1>:f    r35.0<1;1,0>:d
-        mad (8|M0)               r60.0<1>:f    r60.0<1;0>:f    r200.0<1;0>:f    r28.0<1>:f
-        mad (8|M0)               r61.0<1>:f    r61.0<1;0>:f    r120.0<1;0>:f    r29.0<1>:f
-        mad (8|M0)               r62.0<1>:f    r62.0<1;0>:f    r121.0<1;0>:f    r30.0<1>:f
-        mad (8|M0)               r63.0<1>:f    r63.0<1;0>:f    r122.0<1;0>:f    r31.0<1>:f
-        mad (8|M0)               r64.0<1>:f    r64.0<1;0>:f    r123.0<1;0>:f    r32.0<1>:f
-        mad (8|M0)               r65.0<1>:f    r65.0<1;0>:f    r124.0<1;0>:f    r33.0<1>:f
-        mad (8|M0)               r66.0<1>:f    r66.0<1;0>:f    r125.0<1;0>:f    r34.0<1>:f
-        mad (8|M0)               r67.0<1>:f    r67.0<1;0>:f    r126.0<1;0>:f    r35.0<1>:f
+        mul (8|M0)               r224.0<1>:f   r103.0<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r225.0<1>:f   r103.1<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r226.0<1>:f   r103.2<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r227.0<1>:f   r103.3<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r228.0<1>:f   r103.4<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r229.0<1>:f   r103.5<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r230.0<1>:f   r103.6<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r231.0<1>:f   r103.7<0;1,0>:f   r117.0<1;1,0>:f
+(W)     mov (16|M0) r28.0<1>:f r28.0<1;1,0>:d {$13.dst}
+(W)     mov (16|M0) r30.0<1>:f r30.0<1;1,0>:d
+(W)     mov (16|M0) r32.0<1>:f r32.0<1;1,0>:d
+(W)     mov (16|M0) r34.0<1>:f r34.0<1;1,0>:d
+(W)     mad (16|M0) r60.0<1>:f r60.0<1;0>:f r224.0<1;0>:f r28.0<1>:f
+(W)     mad (16|M0) r62.0<1>:f r62.0<1;0>:f r226.0<1;0>:f r30.0<1>:f
+(W)     mad (16|M0) r64.0<1>:f r64.0<1;0>:f r228.0<1;0>:f r32.0<1>:f
+(W)     mad (16|M0) r66.0<1>:f r66.0<1;0>:f r230.0<1;0>:f r34.0<1>:f
 // ---- block 2 of the trip ----
         sync.nop                             null                             {Compacted,$0.dst}
         sync.nop                             null                             {Compacted,$1.dst}
         sync.nop                             null                             {Compacted,$2.dst}
         sync.nop                             null                             {Compacted,$3.dst}
+        sync.nop null {$14.dst}
+        sync.nop null {$15.dst}
 // Four 8x8x32 int8 products, C[token][column] = sum over 32 bytes, exact in integers.
         sync.nop                             null                             {Compacted,F@1}
         dpas.8x8 (8|M0)          r4:d         null:d            r84:b             r68.0:b          {$10}
         dpas.8x8 (8|M0)          r12:d         null:d            r84:b             r76.0:b          {$11}
         dpas.8x8 (8|M0)          r20:d         null:d            r92:b             r68.0:b          {$12}
         dpas.8x8 (8|M0)          r28:d         null:d            r92:b             r76.0:b          {$13}
-        sync.nop null {$14.dst}
-        sync.nop null {$15.dst}
-        sync.nop null {I@1}
-(W)     shl (16|M0) r4.0<1>:d r4.0<1;1,0>:d 8:w {$10.dst}
-(W)     shl (16|M0) r6.0<1>:d r6.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r8.0<1>:d r8.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r10.0<1>:d r10.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r12.0<1>:d r12.0<1;1,0>:d 8:w {$11.dst}
-(W)     shl (16|M0) r14.0<1>:d r14.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r16.0<1>:d r16.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r18.0<1>:d r18.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r20.0<1>:d r20.0<1;1,0>:d 8:w {$12.dst}
-(W)     shl (16|M0) r22.0<1>:d r22.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r24.0<1>:d r24.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r26.0<1>:d r26.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r28.0<1>:d r28.0<1;1,0>:d 8:w {$13.dst}
-(W)     shl (16|M0) r30.0<1>:d r30.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r32.0<1>:d r32.0<1;1,0>:d 8:w
-(W)     shl (16|M0) r34.0<1>:d r34.0<1;1,0>:d 8:w
-        sync.nop null {I@1}
-        dpas.8x8 (8|M0) r4:d r4:d r84:b r128.0:ub {$10}
-        dpas.8x8 (8|M0) r12:d r12:d r84:b r136.0:ub {$11}
-        dpas.8x8 (8|M0) r20:d r20:d r92:b r128.0:ub {$12}
-        dpas.8x8 (8|M0) r28:d r28:d r92:b r136.0:ub {$13}
-// Prefetch the next block (the first block of the next trip after block 3) into the tile registers the dpas have just read.
-        sync.allrd                           ($10,$11,$12,$13)
+// Load the next block into the other bank. On the last trip reuse valid addresses.
 (W) add (1|M0) r108.0<1>:d r108.0<0;1,0>:d 512:w {$0.src}
 (W) add (1|M0) r144.0<1>:d r144.0<0;1,0>:d 512:w {$14.src}
-(W) send.ugm (1|M0) r68 r108 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
-(W) send.ugm (1|M0) r128 r144 null:0 a0.0 0x2280F500 {ExBSO,A@1,$14}
+(W) send.ugm (1|M0) r148 r108 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
+(W) send.ugm (1|M0) r180 r144 null:0 a0.0 0x2280F500 {ExBSO,A@1,$14}
 (W) add (1|M0) r109.0<1>:d r109.0<0;1,0>:d 512:w {$1.src}
 (W) add (1|M0) r145.0<1>:d r145.0<0;1,0>:d 512:w {$15.src}
-(W) send.ugm (1|M0) r76 r109 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
-(W) send.ugm (1|M0) r136 r145 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
+(W) send.ugm (1|M0) r156 r109 null:0 a0.0 0x2280F500 {ExBSO,A@1,$1}
+(W) send.ugm (1|M0) r188 r145 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
             add (8|M0)               r110.0<1>:d   r110.0<1;1,0>:d   32:w                {$2.src}
-        send.ugm (8|M0)          r84      r110    null:0  a0.1        0x22804500           {ExBSO,A@1,$2}
+        send.ugm (8|M0)          r164      r110    null:0  a0.1        0x22804500           {ExBSO,A@1,$2}
             add (8|M0)               r111.0<1>:d   r111.0<1;1,0>:d   32:w                {$3.src}
-        send.ugm (8|M0)          r92      r111    null:0  a0.1        0x22804500           {ExBSO,A@1,$3}
+        send.ugm (8|M0)          r172      r111    null:0  a0.1        0x22804500           {ExBSO,A@1,$3}
 (W)         add (1|M0)               r114.0<1>:d   r114.0<0;1,0>:d   r2.0<0;1,0>:d       {$4.src}
 (W)     send.ugm (1|M0)          r102     r114    null:0  a0.0        0x2210C500           {ExBSO,A@1,$6}
 (W)         add (1|M0)               r115.0<1>:d   r115.0<0;1,0>:d   r2.0<0;1,0>:d       {$5.src}
 (W)     send.ugm (1|M0)          r103     r115    null:0  a0.0        0x2210C500           {ExBSO,A@1,$7}
+        sync.nop null {I@1}
 // Weight scales of this block: half (block & 1) of dword (block >> 1) of each lane's pair row, widened to float.
         mov (8|M0)               r118.0<1>:uw  r105.0<2;1,0>:uw
         mov (8|M0)               r116.0<1>:f   r118.0<1;1,0>:hf                  {I@1}
         mov (8|M0)               r118.0<1>:uw  r107.0<2;1,0>:uw  {F@1}
         mov (8|M0)               r117.0<1>:f   r118.0<1;1,0>:hf                  {I@1}
-// Epilogue: sum[row i] = fma(float(dot[i]), token scale[i] * weight scale, sum[row i]) for each tile.
+// Wait for token scales, then finish the integer dot with the unsigned low bytes.
         sync.nop                             null                             {Compacted,$4.dst}
         sync.nop                             null                             {Compacted,$5.dst}
-// tile 0 (token tile 0, column tile 0): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r100.0<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r100.1<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r100.2<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r100.3<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r100.4<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r100.5<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r100.6<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r100.7<0;1,0>:f   r116.0<1;1,0>:f
-        mov (8|M0)               r4.0<1>:f    r4.0<1;1,0>:d                   {Compacted,$10.dst}
-        mov (8|M0)               r5.0<1>:f    r5.0<1;1,0>:d
-        mov (8|M0)               r6.0<1>:f    r6.0<1;1,0>:d
-        mov (8|M0)               r7.0<1>:f    r7.0<1;1,0>:d
-        mov (8|M0)               r8.0<1>:f    r8.0<1;1,0>:d
-        mov (8|M0)               r9.0<1>:f    r9.0<1;1,0>:d
-        mov (8|M0)               r10.0<1>:f    r10.0<1;1,0>:d
-        mov (8|M0)               r11.0<1>:f    r11.0<1;1,0>:d
-        mad (8|M0)               r36.0<1>:f    r36.0<1;0>:f    r200.0<1;0>:f    r4.0<1>:f
-        mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f    r120.0<1;0>:f    r5.0<1>:f
-        mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f    r121.0<1;0>:f    r6.0<1>:f
-        mad (8|M0)               r39.0<1>:f    r39.0<1;0>:f    r122.0<1;0>:f    r7.0<1>:f
-        mad (8|M0)               r40.0<1>:f    r40.0<1;0>:f    r123.0<1;0>:f    r8.0<1>:f
-        mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f    r124.0<1;0>:f    r9.0<1>:f
-        mad (8|M0)               r42.0<1>:f    r42.0<1;0>:f    r125.0<1;0>:f    r10.0<1>:f
-        mad (8|M0)               r43.0<1>:f    r43.0<1;0>:f    r126.0<1;0>:f    r11.0<1>:f
-// tile 1 (token tile 1, column tile 0): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r101.0<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r101.1<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r101.2<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r101.3<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r101.4<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r101.5<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r101.6<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r101.7<0;1,0>:f   r116.0<1;1,0>:f
-        mov (8|M0)               r12.0<1>:f    r12.0<1;1,0>:d                   {Compacted,$11.dst}
-        mov (8|M0)               r13.0<1>:f    r13.0<1;1,0>:d
-        mov (8|M0)               r14.0<1>:f    r14.0<1;1,0>:d
-        mov (8|M0)               r15.0<1>:f    r15.0<1;1,0>:d
-        mov (8|M0)               r16.0<1>:f    r16.0<1;1,0>:d
-        mov (8|M0)               r17.0<1>:f    r17.0<1;1,0>:d
-        mov (8|M0)               r18.0<1>:f    r18.0<1;1,0>:d
-        mov (8|M0)               r19.0<1>:f    r19.0<1;1,0>:d
-        mad (8|M0)               r44.0<1>:f    r44.0<1;0>:f    r200.0<1;0>:f    r12.0<1>:f
-        mad (8|M0)               r45.0<1>:f    r45.0<1;0>:f    r120.0<1;0>:f    r13.0<1>:f
-        mad (8|M0)               r46.0<1>:f    r46.0<1;0>:f    r121.0<1;0>:f    r14.0<1>:f
-        mad (8|M0)               r47.0<1>:f    r47.0<1;0>:f    r122.0<1;0>:f    r15.0<1>:f
-        mad (8|M0)               r48.0<1>:f    r48.0<1;0>:f    r123.0<1;0>:f    r16.0<1>:f
-        mad (8|M0)               r49.0<1>:f    r49.0<1;0>:f    r124.0<1;0>:f    r17.0<1>:f
-        mad (8|M0)               r50.0<1>:f    r50.0<1;0>:f    r125.0<1;0>:f    r18.0<1>:f
-        mad (8|M0)               r51.0<1>:f    r51.0<1;0>:f    r126.0<1;0>:f    r19.0<1>:f
-// tile 2 (token tile 0, column tile 1): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r100.0<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r100.1<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r100.2<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r100.3<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r100.4<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r100.5<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r100.6<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r100.7<0;1,0>:f   r117.0<1;1,0>:f
-        mov (8|M0)               r20.0<1>:f    r20.0<1;1,0>:d                   {Compacted,$12.dst}
-        mov (8|M0)               r21.0<1>:f    r21.0<1;1,0>:d
-        mov (8|M0)               r22.0<1>:f    r22.0<1;1,0>:d
-        mov (8|M0)               r23.0<1>:f    r23.0<1;1,0>:d
-        mov (8|M0)               r24.0<1>:f    r24.0<1;1,0>:d
-        mov (8|M0)               r25.0<1>:f    r25.0<1;1,0>:d
-        mov (8|M0)               r26.0<1>:f    r26.0<1;1,0>:d
-        mov (8|M0)               r27.0<1>:f    r27.0<1;1,0>:d
-        mad (8|M0)               r52.0<1>:f    r52.0<1;0>:f    r200.0<1;0>:f    r20.0<1>:f
-        mad (8|M0)               r53.0<1>:f    r53.0<1;0>:f    r120.0<1;0>:f    r21.0<1>:f
-        mad (8|M0)               r54.0<1>:f    r54.0<1;0>:f    r121.0<1;0>:f    r22.0<1>:f
-        mad (8|M0)               r55.0<1>:f    r55.0<1;0>:f    r122.0<1;0>:f    r23.0<1>:f
-        mad (8|M0)               r56.0<1>:f    r56.0<1;0>:f    r123.0<1;0>:f    r24.0<1>:f
-        mad (8|M0)               r57.0<1>:f    r57.0<1;0>:f    r124.0<1;0>:f    r25.0<1>:f
-        mad (8|M0)               r58.0<1>:f    r58.0<1;0>:f    r125.0<1;0>:f    r26.0<1>:f
-        mad (8|M0)               r59.0<1>:f    r59.0<1;0>:f    r126.0<1;0>:f    r27.0<1>:f
-// tile 3 (token tile 1, column tile 1): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r101.0<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r101.1<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r101.2<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r101.3<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r101.4<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r101.5<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r101.6<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r101.7<0;1,0>:f   r117.0<1;1,0>:f
-        mov (8|M0)               r28.0<1>:f    r28.0<1;1,0>:d                   {Compacted,$13.dst}
-        mov (8|M0)               r29.0<1>:f    r29.0<1;1,0>:d
-        mov (8|M0)               r30.0<1>:f    r30.0<1;1,0>:d
-        mov (8|M0)               r31.0<1>:f    r31.0<1;1,0>:d
-        mov (8|M0)               r32.0<1>:f    r32.0<1;1,0>:d
-        mov (8|M0)               r33.0<1>:f    r33.0<1;1,0>:d
-        mov (8|M0)               r34.0<1>:f    r34.0<1;1,0>:d
-        mov (8|M0)               r35.0<1>:f    r35.0<1;1,0>:d
-        mad (8|M0)               r60.0<1>:f    r60.0<1;0>:f    r200.0<1;0>:f    r28.0<1>:f
-        mad (8|M0)               r61.0<1>:f    r61.0<1;0>:f    r120.0<1;0>:f    r29.0<1>:f
-        mad (8|M0)               r62.0<1>:f    r62.0<1;0>:f    r121.0<1;0>:f    r30.0<1>:f
-        mad (8|M0)               r63.0<1>:f    r63.0<1;0>:f    r122.0<1;0>:f    r31.0<1>:f
-        mad (8|M0)               r64.0<1>:f    r64.0<1;0>:f    r123.0<1;0>:f    r32.0<1>:f
-        mad (8|M0)               r65.0<1>:f    r65.0<1;0>:f    r124.0<1;0>:f    r33.0<1>:f
-        mad (8|M0)               r66.0<1>:f    r66.0<1;0>:f    r125.0<1;0>:f    r34.0<1>:f
-        mad (8|M0)               r67.0<1>:f    r67.0<1;0>:f    r126.0<1;0>:f    r35.0<1>:f
-// ---- block 3 of the trip ----
-        sync.nop                             null                             {Compacted,$0.dst}
-        sync.nop                             null                             {Compacted,$1.dst}
-        sync.nop                             null                             {Compacted,$2.dst}
-        sync.nop                             null                             {Compacted,$3.dst}
-// Four 8x8x32 int8 products, C[token][column] = sum over 32 bytes, exact in integers.
-        sync.nop                             null                             {Compacted,F@1}
-        dpas.8x8 (8|M0)          r4:d         null:d            r84:b             r68.0:b          {$10}
-        dpas.8x8 (8|M0)          r12:d         null:d            r84:b             r76.0:b          {$11}
-        dpas.8x8 (8|M0)          r20:d         null:d            r92:b             r68.0:b          {$12}
-        dpas.8x8 (8|M0)          r28:d         null:d            r92:b             r76.0:b          {$13}
-        sync.nop null {$14.dst}
-        sync.nop null {$15.dst}
-        sync.nop null {I@1}
 (W)     shl (16|M0) r4.0<1>:d r4.0<1;1,0>:d 8:w {$10.dst}
 (W)     shl (16|M0) r6.0<1>:d r6.0<1;1,0>:d 8:w
 (W)     shl (16|M0) r8.0<1>:d r8.0<1;1,0>:d 8:w
@@ -657,8 +457,88 @@ Lloop:
         dpas.8x8 (8|M0) r12:d r12:d r84:b r136.0:ub {$11}
         dpas.8x8 (8|M0) r20:d r20:d r92:b r128.0:ub {$12}
         dpas.8x8 (8|M0) r28:d r28:d r92:b r136.0:ub {$13}
-// Prefetch the next block (the first block of the next trip after block 3) into the tile registers the dpas have just read.
-        sync.allrd                           ($10,$11,$12,$13)
+// tile 0 (token tile 0, column tile 0): integer dot to float in place, products scale * weight, fused add
+        mul (8|M0)               r200.0<1>:f   r100.0<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r201.0<1>:f   r100.1<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r202.0<1>:f   r100.2<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r203.0<1>:f   r100.3<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r204.0<1>:f   r100.4<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r205.0<1>:f   r100.5<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r206.0<1>:f   r100.6<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r207.0<1>:f   r100.7<0;1,0>:f   r116.0<1;1,0>:f
+(W)     mov (16|M0) r4.0<1>:f r4.0<1;1,0>:d {$10.dst}
+(W)     mov (16|M0) r6.0<1>:f r6.0<1;1,0>:d
+(W)     mov (16|M0) r8.0<1>:f r8.0<1;1,0>:d
+(W)     mov (16|M0) r10.0<1>:f r10.0<1;1,0>:d
+(W)     mad (16|M0) r36.0<1>:f r36.0<1;0>:f r200.0<1;0>:f r4.0<1>:f
+(W)     mad (16|M0) r38.0<1>:f r38.0<1;0>:f r202.0<1;0>:f r6.0<1>:f
+(W)     mad (16|M0) r40.0<1>:f r40.0<1;0>:f r204.0<1;0>:f r8.0<1>:f
+(W)     mad (16|M0) r42.0<1>:f r42.0<1;0>:f r206.0<1;0>:f r10.0<1>:f
+// tile 1 (token tile 1, column tile 0): integer dot to float in place, products scale * weight, fused add
+        mul (8|M0)               r208.0<1>:f   r101.0<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r209.0<1>:f   r101.1<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r210.0<1>:f   r101.2<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r211.0<1>:f   r101.3<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r212.0<1>:f   r101.4<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r213.0<1>:f   r101.5<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r214.0<1>:f   r101.6<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r215.0<1>:f   r101.7<0;1,0>:f   r116.0<1;1,0>:f
+(W)     mov (16|M0) r12.0<1>:f r12.0<1;1,0>:d {$11.dst}
+(W)     mov (16|M0) r14.0<1>:f r14.0<1;1,0>:d
+(W)     mov (16|M0) r16.0<1>:f r16.0<1;1,0>:d
+(W)     mov (16|M0) r18.0<1>:f r18.0<1;1,0>:d
+(W)     mad (16|M0) r44.0<1>:f r44.0<1;0>:f r208.0<1;0>:f r12.0<1>:f
+(W)     mad (16|M0) r46.0<1>:f r46.0<1;0>:f r210.0<1;0>:f r14.0<1>:f
+(W)     mad (16|M0) r48.0<1>:f r48.0<1;0>:f r212.0<1;0>:f r16.0<1>:f
+(W)     mad (16|M0) r50.0<1>:f r50.0<1;0>:f r214.0<1;0>:f r18.0<1>:f
+// tile 2 (token tile 0, column tile 1): integer dot to float in place, products scale * weight, fused add
+        mul (8|M0)               r216.0<1>:f   r100.0<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r217.0<1>:f   r100.1<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r218.0<1>:f   r100.2<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r219.0<1>:f   r100.3<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r220.0<1>:f   r100.4<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r221.0<1>:f   r100.5<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r222.0<1>:f   r100.6<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r223.0<1>:f   r100.7<0;1,0>:f   r117.0<1;1,0>:f
+(W)     mov (16|M0) r20.0<1>:f r20.0<1;1,0>:d {$12.dst}
+(W)     mov (16|M0) r22.0<1>:f r22.0<1;1,0>:d
+(W)     mov (16|M0) r24.0<1>:f r24.0<1;1,0>:d
+(W)     mov (16|M0) r26.0<1>:f r26.0<1;1,0>:d
+(W)     mad (16|M0) r52.0<1>:f r52.0<1;0>:f r216.0<1;0>:f r20.0<1>:f
+(W)     mad (16|M0) r54.0<1>:f r54.0<1;0>:f r218.0<1;0>:f r22.0<1>:f
+(W)     mad (16|M0) r56.0<1>:f r56.0<1;0>:f r220.0<1;0>:f r24.0<1>:f
+(W)     mad (16|M0) r58.0<1>:f r58.0<1;0>:f r222.0<1;0>:f r26.0<1>:f
+// tile 3 (token tile 1, column tile 1): integer dot to float in place, products scale * weight, fused add
+        mul (8|M0)               r224.0<1>:f   r101.0<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r225.0<1>:f   r101.1<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r226.0<1>:f   r101.2<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r227.0<1>:f   r101.3<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r228.0<1>:f   r101.4<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r229.0<1>:f   r101.5<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r230.0<1>:f   r101.6<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r231.0<1>:f   r101.7<0;1,0>:f   r117.0<1;1,0>:f
+(W)     mov (16|M0) r28.0<1>:f r28.0<1;1,0>:d {$13.dst}
+(W)     mov (16|M0) r30.0<1>:f r30.0<1;1,0>:d
+(W)     mov (16|M0) r32.0<1>:f r32.0<1;1,0>:d
+(W)     mov (16|M0) r34.0<1>:f r34.0<1;1,0>:d
+(W)     mad (16|M0) r60.0<1>:f r60.0<1;0>:f r224.0<1;0>:f r28.0<1>:f
+(W)     mad (16|M0) r62.0<1>:f r62.0<1;0>:f r226.0<1;0>:f r30.0<1>:f
+(W)     mad (16|M0) r64.0<1>:f r64.0<1;0>:f r228.0<1;0>:f r32.0<1>:f
+(W)     mad (16|M0) r66.0<1>:f r66.0<1;0>:f r230.0<1;0>:f r34.0<1>:f
+// ---- block 3 of the trip ----
+        sync.nop                             null                             {Compacted,$0.dst}
+        sync.nop                             null                             {Compacted,$1.dst}
+        sync.nop                             null                             {Compacted,$2.dst}
+        sync.nop                             null                             {Compacted,$3.dst}
+        sync.nop null {$14.dst}
+        sync.nop null {$15.dst}
+// Four 8x8x32 int8 products, C[token][column] = sum over 32 bytes, exact in integers.
+        sync.nop                             null                             {Compacted,F@1}
+        dpas.8x8 (8|M0)          r4:d         null:d            r164:b             r148.0:b          {$10}
+        dpas.8x8 (8|M0)          r12:d         null:d            r164:b             r156.0:b          {$11}
+        dpas.8x8 (8|M0)          r20:d         null:d            r172:b             r148.0:b          {$12}
+        dpas.8x8 (8|M0)          r28:d         null:d            r172:b             r156.0:b          {$13}
+// Load the next block into the other bank. On the last trip reuse valid addresses.
 (W&f0.1) add (1|M0) r108.0<1>:d r108.0<0;1,0>:d 512:w {$0.src}
 (W&f0.1) add (1|M0) r144.0<1>:d r144.0<0;1,0>:d 512:w {$14.src}
 (W) send.ugm (1|M0) r68 r108 null:0 a0.0 0x2280F500 {ExBSO,A@1,$0}
@@ -675,6 +555,7 @@ Lloop:
 (W)     send.ugm (1|M0)          r100     r114    null:0  a0.0        0x2210C500           {ExBSO,A@1,$4}
 (W&f0.1)    add (1|M0)               r115.0<1>:d   r115.0<0;1,0>:d   r2.0<0;1,0>:d       {$7.src}
 (W)     send.ugm (1|M0)          r101     r115    null:0  a0.0        0x2210C500           {ExBSO,A@1,$5}
+        sync.nop null {I@1}
 // Weight scales of this block: half (block & 1) of dword (block >> 1) of each lane's pair row, widened to float.
         mov (8|M0)               r118.0<1>:uw  r105.1<2;1,0>:uw
         mov (8|M0)               r116.0<1>:f   r118.0<1;1,0>:hf                  {I@1}
@@ -685,109 +566,98 @@ Lloop:
         send.ugm (8|M0)          r104     r112    null:0  a0.2        0x22201500           {ExBSO,A@1,$8}
 (f0.1)  add (8|M0)               r113.0<1>:d   r113.0<1;1,0>:d   8:w                 {$9.src}
         send.ugm (8|M0)          r106     r113    null:0  a0.2        0x22201500           {ExBSO,A@1,$9}
-// Epilogue: sum[row i] = fma(float(dot[i]), token scale[i] * weight scale, sum[row i]) for each tile.
+// Wait for token scales, then finish the integer dot with the unsigned low bytes.
         sync.nop                             null                             {Compacted,$6.dst}
         sync.nop                             null                             {Compacted,$7.dst}
+(W)     shl (16|M0) r4.0<1>:d r4.0<1;1,0>:d 8:w {$10.dst}
+(W)     shl (16|M0) r6.0<1>:d r6.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r8.0<1>:d r8.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r10.0<1>:d r10.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r12.0<1>:d r12.0<1;1,0>:d 8:w {$11.dst}
+(W)     shl (16|M0) r14.0<1>:d r14.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r16.0<1>:d r16.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r18.0<1>:d r18.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r20.0<1>:d r20.0<1;1,0>:d 8:w {$12.dst}
+(W)     shl (16|M0) r22.0<1>:d r22.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r24.0<1>:d r24.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r26.0<1>:d r26.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r28.0<1>:d r28.0<1;1,0>:d 8:w {$13.dst}
+(W)     shl (16|M0) r30.0<1>:d r30.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r32.0<1>:d r32.0<1;1,0>:d 8:w
+(W)     shl (16|M0) r34.0<1>:d r34.0<1;1,0>:d 8:w
+        sync.nop null {I@1}
+        dpas.8x8 (8|M0) r4:d r4:d r164:b r180.0:ub {$10}
+        dpas.8x8 (8|M0) r12:d r12:d r164:b r188.0:ub {$11}
+        dpas.8x8 (8|M0) r20:d r20:d r172:b r180.0:ub {$12}
+        dpas.8x8 (8|M0) r28:d r28:d r172:b r188.0:ub {$13}
 // tile 0 (token tile 0, column tile 0): integer dot to float in place, products scale * weight, fused add
         mul (8|M0)               r200.0<1>:f   r102.0<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r102.1<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r102.2<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r102.3<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r102.4<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r102.5<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r102.6<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r102.7<0;1,0>:f   r116.0<1;1,0>:f
-        mov (8|M0)               r4.0<1>:f    r4.0<1;1,0>:d                   {Compacted,$10.dst}
-        mov (8|M0)               r5.0<1>:f    r5.0<1;1,0>:d
-        mov (8|M0)               r6.0<1>:f    r6.0<1;1,0>:d
-        mov (8|M0)               r7.0<1>:f    r7.0<1;1,0>:d
-        mov (8|M0)               r8.0<1>:f    r8.0<1;1,0>:d
-        mov (8|M0)               r9.0<1>:f    r9.0<1;1,0>:d
-        mov (8|M0)               r10.0<1>:f    r10.0<1;1,0>:d
-        mov (8|M0)               r11.0<1>:f    r11.0<1;1,0>:d
-        mad (8|M0)               r36.0<1>:f    r36.0<1;0>:f    r200.0<1;0>:f    r4.0<1>:f
-        mad (8|M0)               r37.0<1>:f    r37.0<1;0>:f    r120.0<1;0>:f    r5.0<1>:f
-        mad (8|M0)               r38.0<1>:f    r38.0<1;0>:f    r121.0<1;0>:f    r6.0<1>:f
-        mad (8|M0)               r39.0<1>:f    r39.0<1;0>:f    r122.0<1;0>:f    r7.0<1>:f
-        mad (8|M0)               r40.0<1>:f    r40.0<1;0>:f    r123.0<1;0>:f    r8.0<1>:f
-        mad (8|M0)               r41.0<1>:f    r41.0<1;0>:f    r124.0<1;0>:f    r9.0<1>:f
-        mad (8|M0)               r42.0<1>:f    r42.0<1;0>:f    r125.0<1;0>:f    r10.0<1>:f
-        mad (8|M0)               r43.0<1>:f    r43.0<1;0>:f    r126.0<1;0>:f    r11.0<1>:f
+        mul (8|M0)               r201.0<1>:f   r102.1<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r202.0<1>:f   r102.2<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r203.0<1>:f   r102.3<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r204.0<1>:f   r102.4<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r205.0<1>:f   r102.5<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r206.0<1>:f   r102.6<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r207.0<1>:f   r102.7<0;1,0>:f   r116.0<1;1,0>:f
+(W)     mov (16|M0) r4.0<1>:f r4.0<1;1,0>:d {$10.dst}
+(W)     mov (16|M0) r6.0<1>:f r6.0<1;1,0>:d
+(W)     mov (16|M0) r8.0<1>:f r8.0<1;1,0>:d
+(W)     mov (16|M0) r10.0<1>:f r10.0<1;1,0>:d
+(W)     mad (16|M0) r36.0<1>:f r36.0<1;0>:f r200.0<1;0>:f r4.0<1>:f
+(W)     mad (16|M0) r38.0<1>:f r38.0<1;0>:f r202.0<1;0>:f r6.0<1>:f
+(W)     mad (16|M0) r40.0<1>:f r40.0<1;0>:f r204.0<1;0>:f r8.0<1>:f
+(W)     mad (16|M0) r42.0<1>:f r42.0<1;0>:f r206.0<1;0>:f r10.0<1>:f
 // tile 1 (token tile 1, column tile 0): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r103.0<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r103.1<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r103.2<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r103.3<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r103.4<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r103.5<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r103.6<0;1,0>:f   r116.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r103.7<0;1,0>:f   r116.0<1;1,0>:f
-        mov (8|M0)               r12.0<1>:f    r12.0<1;1,0>:d                   {Compacted,$11.dst}
-        mov (8|M0)               r13.0<1>:f    r13.0<1;1,0>:d
-        mov (8|M0)               r14.0<1>:f    r14.0<1;1,0>:d
-        mov (8|M0)               r15.0<1>:f    r15.0<1;1,0>:d
-        mov (8|M0)               r16.0<1>:f    r16.0<1;1,0>:d
-        mov (8|M0)               r17.0<1>:f    r17.0<1;1,0>:d
-        mov (8|M0)               r18.0<1>:f    r18.0<1;1,0>:d
-        mov (8|M0)               r19.0<1>:f    r19.0<1;1,0>:d
-        mad (8|M0)               r44.0<1>:f    r44.0<1;0>:f    r200.0<1;0>:f    r12.0<1>:f
-        mad (8|M0)               r45.0<1>:f    r45.0<1;0>:f    r120.0<1;0>:f    r13.0<1>:f
-        mad (8|M0)               r46.0<1>:f    r46.0<1;0>:f    r121.0<1;0>:f    r14.0<1>:f
-        mad (8|M0)               r47.0<1>:f    r47.0<1;0>:f    r122.0<1;0>:f    r15.0<1>:f
-        mad (8|M0)               r48.0<1>:f    r48.0<1;0>:f    r123.0<1;0>:f    r16.0<1>:f
-        mad (8|M0)               r49.0<1>:f    r49.0<1;0>:f    r124.0<1;0>:f    r17.0<1>:f
-        mad (8|M0)               r50.0<1>:f    r50.0<1;0>:f    r125.0<1;0>:f    r18.0<1>:f
-        mad (8|M0)               r51.0<1>:f    r51.0<1;0>:f    r126.0<1;0>:f    r19.0<1>:f
+        mul (8|M0)               r208.0<1>:f   r103.0<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r209.0<1>:f   r103.1<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r210.0<1>:f   r103.2<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r211.0<1>:f   r103.3<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r212.0<1>:f   r103.4<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r213.0<1>:f   r103.5<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r214.0<1>:f   r103.6<0;1,0>:f   r116.0<1;1,0>:f
+        mul (8|M0)               r215.0<1>:f   r103.7<0;1,0>:f   r116.0<1;1,0>:f
+(W)     mov (16|M0) r12.0<1>:f r12.0<1;1,0>:d {$11.dst}
+(W)     mov (16|M0) r14.0<1>:f r14.0<1;1,0>:d
+(W)     mov (16|M0) r16.0<1>:f r16.0<1;1,0>:d
+(W)     mov (16|M0) r18.0<1>:f r18.0<1;1,0>:d
+(W)     mad (16|M0) r44.0<1>:f r44.0<1;0>:f r208.0<1;0>:f r12.0<1>:f
+(W)     mad (16|M0) r46.0<1>:f r46.0<1;0>:f r210.0<1;0>:f r14.0<1>:f
+(W)     mad (16|M0) r48.0<1>:f r48.0<1;0>:f r212.0<1;0>:f r16.0<1>:f
+(W)     mad (16|M0) r50.0<1>:f r50.0<1;0>:f r214.0<1;0>:f r18.0<1>:f
 // tile 2 (token tile 0, column tile 1): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r102.0<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r102.1<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r102.2<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r102.3<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r102.4<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r102.5<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r102.6<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r102.7<0;1,0>:f   r117.0<1;1,0>:f
-        mov (8|M0)               r20.0<1>:f    r20.0<1;1,0>:d                   {Compacted,$12.dst}
-        mov (8|M0)               r21.0<1>:f    r21.0<1;1,0>:d
-        mov (8|M0)               r22.0<1>:f    r22.0<1;1,0>:d
-        mov (8|M0)               r23.0<1>:f    r23.0<1;1,0>:d
-        mov (8|M0)               r24.0<1>:f    r24.0<1;1,0>:d
-        mov (8|M0)               r25.0<1>:f    r25.0<1;1,0>:d
-        mov (8|M0)               r26.0<1>:f    r26.0<1;1,0>:d
-        mov (8|M0)               r27.0<1>:f    r27.0<1;1,0>:d
-        mad (8|M0)               r52.0<1>:f    r52.0<1;0>:f    r200.0<1;0>:f    r20.0<1>:f
-        mad (8|M0)               r53.0<1>:f    r53.0<1;0>:f    r120.0<1;0>:f    r21.0<1>:f
-        mad (8|M0)               r54.0<1>:f    r54.0<1;0>:f    r121.0<1;0>:f    r22.0<1>:f
-        mad (8|M0)               r55.0<1>:f    r55.0<1;0>:f    r122.0<1;0>:f    r23.0<1>:f
-        mad (8|M0)               r56.0<1>:f    r56.0<1;0>:f    r123.0<1;0>:f    r24.0<1>:f
-        mad (8|M0)               r57.0<1>:f    r57.0<1;0>:f    r124.0<1;0>:f    r25.0<1>:f
-        mad (8|M0)               r58.0<1>:f    r58.0<1;0>:f    r125.0<1;0>:f    r26.0<1>:f
-        mad (8|M0)               r59.0<1>:f    r59.0<1;0>:f    r126.0<1;0>:f    r27.0<1>:f
+        mul (8|M0)               r216.0<1>:f   r102.0<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r217.0<1>:f   r102.1<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r218.0<1>:f   r102.2<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r219.0<1>:f   r102.3<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r220.0<1>:f   r102.4<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r221.0<1>:f   r102.5<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r222.0<1>:f   r102.6<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r223.0<1>:f   r102.7<0;1,0>:f   r117.0<1;1,0>:f
+(W)     mov (16|M0) r20.0<1>:f r20.0<1;1,0>:d {$12.dst}
+(W)     mov (16|M0) r22.0<1>:f r22.0<1;1,0>:d
+(W)     mov (16|M0) r24.0<1>:f r24.0<1;1,0>:d
+(W)     mov (16|M0) r26.0<1>:f r26.0<1;1,0>:d
+(W)     mad (16|M0) r52.0<1>:f r52.0<1;0>:f r216.0<1;0>:f r20.0<1>:f
+(W)     mad (16|M0) r54.0<1>:f r54.0<1;0>:f r218.0<1;0>:f r22.0<1>:f
+(W)     mad (16|M0) r56.0<1>:f r56.0<1;0>:f r220.0<1;0>:f r24.0<1>:f
+(W)     mad (16|M0) r58.0<1>:f r58.0<1;0>:f r222.0<1;0>:f r26.0<1>:f
 // tile 3 (token tile 1, column tile 1): integer dot to float in place, products scale * weight, fused add
-        mul (8|M0)               r200.0<1>:f   r103.0<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r120.0<1>:f   r103.1<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r121.0<1>:f   r103.2<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r122.0<1>:f   r103.3<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r123.0<1>:f   r103.4<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r124.0<1>:f   r103.5<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r125.0<1>:f   r103.6<0;1,0>:f   r117.0<1;1,0>:f
-        mul (8|M0)               r126.0<1>:f   r103.7<0;1,0>:f   r117.0<1;1,0>:f
-        mov (8|M0)               r28.0<1>:f    r28.0<1;1,0>:d                   {Compacted,$13.dst}
-        mov (8|M0)               r29.0<1>:f    r29.0<1;1,0>:d
-        mov (8|M0)               r30.0<1>:f    r30.0<1;1,0>:d
-        mov (8|M0)               r31.0<1>:f    r31.0<1;1,0>:d
-        mov (8|M0)               r32.0<1>:f    r32.0<1;1,0>:d
-        mov (8|M0)               r33.0<1>:f    r33.0<1;1,0>:d
-        mov (8|M0)               r34.0<1>:f    r34.0<1;1,0>:d
-        mov (8|M0)               r35.0<1>:f    r35.0<1;1,0>:d
-        mad (8|M0)               r60.0<1>:f    r60.0<1;0>:f    r200.0<1;0>:f    r28.0<1>:f
-        mad (8|M0)               r61.0<1>:f    r61.0<1;0>:f    r120.0<1;0>:f    r29.0<1>:f
-        mad (8|M0)               r62.0<1>:f    r62.0<1;0>:f    r121.0<1;0>:f    r30.0<1>:f
-        mad (8|M0)               r63.0<1>:f    r63.0<1;0>:f    r122.0<1;0>:f    r31.0<1>:f
-        mad (8|M0)               r64.0<1>:f    r64.0<1;0>:f    r123.0<1;0>:f    r32.0<1>:f
-        mad (8|M0)               r65.0<1>:f    r65.0<1;0>:f    r124.0<1;0>:f    r33.0<1>:f
-        mad (8|M0)               r66.0<1>:f    r66.0<1;0>:f    r125.0<1;0>:f    r34.0<1>:f
-        mad (8|M0)               r67.0<1>:f    r67.0<1;0>:f    r126.0<1;0>:f    r35.0<1>:f
+        mul (8|M0)               r224.0<1>:f   r103.0<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r225.0<1>:f   r103.1<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r226.0<1>:f   r103.2<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r227.0<1>:f   r103.3<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r228.0<1>:f   r103.4<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r229.0<1>:f   r103.5<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r230.0<1>:f   r103.6<0;1,0>:f   r117.0<1;1,0>:f
+        mul (8|M0)               r231.0<1>:f   r103.7<0;1,0>:f   r117.0<1;1,0>:f
+(W)     mov (16|M0) r28.0<1>:f r28.0<1;1,0>:d {$13.dst}
+(W)     mov (16|M0) r30.0<1>:f r30.0<1;1,0>:d
+(W)     mov (16|M0) r32.0<1>:f r32.0<1;1,0>:d
+(W)     mov (16|M0) r34.0<1>:f r34.0<1;1,0>:d
+(W)     mad (16|M0) r60.0<1>:f r60.0<1;0>:f r224.0<1;0>:f r28.0<1>:f
+(W)     mad (16|M0) r62.0<1>:f r62.0<1;0>:f r226.0<1;0>:f r30.0<1>:f
+(W)     mad (16|M0) r64.0<1>:f r64.0<1;0>:f r228.0<1;0>:f r32.0<1>:f
+(W)     mad (16|M0) r66.0<1>:f r66.0<1;0>:f r230.0<1;0>:f r34.0<1>:f
 // Next trip while blocks remain.
 (W)     add (1|M0)               r2.1<1>:d     r2.1<0;1,0>:d     4:w
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r2.1<0;1,0>:ud    r3.5<0;1,0>:ud      {I@1}

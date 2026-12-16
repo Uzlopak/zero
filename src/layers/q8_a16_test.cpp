@@ -22,8 +22,9 @@ int main(int argc,char** argv) {
   const auto pack=load("q16_pack",128),proj=load("q8_xmx_a16",256);
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
   std::mt19937 rng(1803);
-  for (auto [m,k,n,flags]:std::array<std::array<uint32_t,4>,5>{{
-      {8,256,8,5},{24,512,136,7},{480,2048,512,5},{512,4096,128,5},{1024,512,128,7}}}) {
+  for (auto [m,k,n,flags]:std::array<std::array<uint32_t,4>,6>{{
+      {8,256,8,5},{24,512,136,7},{480,2048,512,5},{512,4096,128,5},{1024,512,128,7},
+      {1024,4096,128,5}}}) {
     auto raw=qwen4_test_blocks(rng,n*k/32,34,{0},0.001f);
     // Repeat a tile so we can check every output of a full prompt against the reference.
     const uint32_t distinct=m==480?16:n;

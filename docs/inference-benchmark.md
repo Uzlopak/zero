@@ -24,8 +24,11 @@ kernels from `ze` next to the executable (or `$ZERO_KERNELS`).
 
 Qwen4 also accepts `--precise-prefill` for generation and `zero serve`. It uses
 two integer DPAS passes for the attention, DeltaNet output and shared expert
-projections during prefill. This can reduce numerical error at a cost in prompt
-throughput. Weights, KV format and single-token decoding are unchanged. Saved
+projections during prefill. This can reduce numerical error. The precise path
+packs activations as it computes attention and DeltaNet outputs. It also skips
+empty 64-key segments in dense attention. The throughput impact depends on the
+prompt length and existing context, so benchmark both at representative depths.
+Weights, KV format and single-token decoding are unchanged. Saved
 prompt states are specific to the chosen precision.
 
 With only `-m FILE`, defaults are **independent pp512 and tg128** tests,
