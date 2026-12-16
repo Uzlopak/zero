@@ -73,6 +73,7 @@ Keep `main.ts` responsible for startup. Share one tool registry and one set of h
 | `@mozilla/readability` | Extract the main article, title and byline from the DOM. |
 | `turndown` | Convert the extracted DOM to Markdown with fenced code blocks. |
 | `turndown-plugin-gfm` | Preserve tables, task lists and strikethrough in GitHub Flavored Markdown. |
+| `marked` | Read Markdown tokens to check report citations and their destinations without rendering the report. |
 | `ipaddr.js` | Classify IPv4, IPv6 and IPv4-mapped IPv6 addresses before connecting. |
 | `undici` | Supply an `Agent` that connects native `fetch` to an address validated by the public URL policy. |
 

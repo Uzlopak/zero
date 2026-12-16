@@ -1,3 +1,4 @@
+import { grounding } from './citations.ts';
 import { Ajv } from '@modelcontextprotocol/server/validators/ajv';
 import { parseModelOutput } from './model-output.ts';
 import { exceedsCharacters } from './text.ts';
@@ -111,23 +112,6 @@ export async function complete(
   return parseModelOutput(content);
 }
 
-function validCitations(text: string, declared: Set<number>) {
-  let found = false;
-  for (const [, group] of text.matchAll(/\[([\d\s,;–—-]+)\]/g)) {
-    if (!/\d/.test(group)) continue;
-    for (const part of group.split(/[,;]/)) {
-      const range = /^\s*(\d+)(?:\s*[-–—]\s*(\d+))?\s*$/.exec(part);
-      if (!range) return false;
-      const first = Number(range[1]);
-      const last = Number(range[2] ?? range[1]);
-      if (!declared.has(first) || !declared.has(last) || last < first) return false;
-      for (let id = first + 1; id < last; id++) if (!declared.has(id)) return false;
-      found = true;
-    }
-  }
-  return found;
-}
-
 export async function synthesize(
   model: Model,
   sources: Source[],
@@ -145,28 +129,15 @@ export async function synthesize(
     signal
   );
   const text = phrase(typeof result.text === 'string' ? result.text : '', 'report', 50000);
-  const ids = result.sourceIds;
-  if (
-    !Array.isArray(ids) ||
-    !ids.length ||
-    ids.some((i) => !Number.isInteger(i) || i < 1 || i > sources.length)
-  )
-    throw new Error('Missing or invalid source IDs');
-  const declared = new Set<number>(ids);
-  if (!validCitations(text, declared)) throw new Error('Missing or unknown citation in report');
+  const references = grounding(text, result.sourceIds, sources);
   if (validate) {
     if (result.structured === undefined || !validate(result.structured))
       throw new Error('Report does not match outputSchema');
   } else if (request.structuredOutput && result.structured === undefined)
     throw new Error('Missing structured result');
-  const grounding = [...declared].map((id) => ({
-    id,
-    url: sources[id - 1].url,
-    title: sources[id - 1].title
-  }));
   return {
     text,
-    grounding,
+    grounding: references,
     structured: validate || request.structuredOutput ? result.structured : undefined
   };
 }
