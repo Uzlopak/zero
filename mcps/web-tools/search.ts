@@ -1,12 +1,7 @@
-import { backend, mapLimit, publicUrl } from './network.ts';
-import { singleLine, type Page, type Reader } from './pages.ts';
-import {
-  maxPageReads,
-  parseOptions,
-  publicationDate,
-  type SearchOptions,
-  type Options
-} from './search-options.ts';
+import { backend, mapLimit } from './network.ts';
+import type { Page, Reader } from './pages.ts';
+import { maxPageReads, parseOptions, type SearchOptions } from './search-options.ts';
+import { candidates, resultBatch } from './search-results.ts';
 import { enrich, pageContent, subpageReader } from './search-pages.ts';
 import { searchCards } from './search-cards.ts';
 
@@ -19,7 +14,6 @@ export type Source = {
   notice?: string;
 };
 export type Summarize = (page: Page, focus: string, signal: AbortSignal) => Promise<string>;
-const string = (v: unknown) => (typeof v === 'string' ? v : '');
 const categories: Record<string, string> = {
   company: 'company official',
   publication: 'research paper',
@@ -29,41 +23,6 @@ const categories: Record<string, string> = {
   pdf: 'filetype:pdf',
   github: 'site:github.com'
 };
-
-function candidates(results: unknown[], o: Options) {
-  const sources = new Map<string, Source>();
-  const limit = o.fetchPages ? maxPageReads : o.numResults;
-  for (const entry of results) {
-    if (!entry || typeof entry !== 'object') continue;
-    const r = entry as Record<string, unknown>;
-    let url: URL;
-    try {
-      url = publicUrl(string(r.url));
-    } catch {
-      continue;
-    }
-    const host = url.hostname.replace(/\.$/, '');
-    if (!o.allowedResult(url) || sources.has(url.href)) continue;
-    const published = publicationDate(string(r.publishedDate || r.published_date).trim());
-    if (
-      (o.startPublishedDate || o.endPublishedDate) &&
-      (!published ||
-        (o.startPublishedDate && published < o.startPublishedDate) ||
-        (o.endPublishedDate && published > o.endPublishedDate))
-    )
-      continue;
-    const title = singleLine(string(r.title));
-    sources.set(url.href, {
-      url: url.href,
-      title: title && title !== 'N/A' ? title : host,
-      text: singleLine(string(r.content)),
-      published: singleLine(published),
-      author: singleLine(string(r.author))
-    });
-    if (sources.size === limit) break;
-  }
-  return [...sources.values()];
-}
 
 export class Search {
   endpoint?: string;
@@ -107,14 +66,9 @@ export class Search {
             .join('-')
         );
       if (o.moderation !== undefined) params.set('safesearch', o.moderation ? '2' : '0');
-      const data = await backend(url, signal);
-      if (!Array.isArray(data.results)) throw new Error('Expected SearXNG JSON results');
-      return data.results;
+      return resultBatch(await backend(url, signal));
     });
-    const combined: unknown[] = [];
-    for (let i = 0; i < Math.max(...batches.map((b) => b.length)); i++)
-      for (const batch of batches) if (i < batch.length) combined.push(batch[i]);
-    const results = candidates(combined, o);
+    const results = candidates(batches, o);
     if (!o.fetchPages) return results;
     const matches = new Map<string, Source>();
     const rendered = new Map<string, Promise<string>>();

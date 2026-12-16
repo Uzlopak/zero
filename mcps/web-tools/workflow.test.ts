@@ -66,6 +66,12 @@ for (const mode of ['http', 'stdio'])
       }
       if (url.pathname === '/search') {
         queries.push(url);
+        const query = url.searchParams.get('q');
+        if (query === 'empty' || query === 'unavailable') {
+          const failures = query === 'empty' ? [] : [['private engine name', 'timeout']];
+          res.end(JSON.stringify({ results: [], unresponsive_engines: failures }));
+          return;
+        }
         if (url.searchParams.get('q') === 'cancel this search') {
           res.once('close', () => {
             searchClosed = true;
@@ -180,6 +186,10 @@ for (const mode of ['http', 'stdio'])
     await t.waitFor(() => assert(searchClosed, 'cancelled provider connection is still open'), {
       timeout: 2000
     });
+    assert.equal(await call('web_search', { query: 'empty' }), 'No search results found.');
+    const incomplete = await call('web_search', { query: 'unavailable' }, true);
+    assert.match(incomplete, /engines were unavailable/);
+    assert.doesNotMatch(incomplete, /private engine name/);
     await call('web_search', { query: 'category:news Node releases' });
     assert.equal(queries.at(-1)?.searchParams.get('categories'), 'news');
     assert.equal(queries.at(-1)?.searchParams.get('q'), 'Node releases');
