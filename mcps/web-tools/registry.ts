@@ -108,7 +108,7 @@ export function registry(
             signal
           );
           if (typeof answer.text !== 'string' || !answer.text.trim()) throw new Error('Invalid summary');
-          return truncate(answer.text, 2000);
+          return answer.text;
         }
       : undefined
   );

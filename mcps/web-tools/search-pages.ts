@@ -81,7 +81,7 @@ export function subpageReader(o: Options, read: Reader, signal: AbortSignal) {
     const child = await read(link, signal, o.livecrawlTimeout, (url) => url.origin === origin);
     signal.throwIfAborted();
     if (new URL(child.url).origin !== origin || !matchesText(child.text, o)) return;
-    return { url: child.url, text: truncateMarkdown(child.text, o.textMaxCharacters) };
+    return { url: child.url, text: truncateMarkdown(child.text, o.textMaxCharacters, true) };
   });
 }
 
@@ -95,9 +95,11 @@ export async function pageContent(
 ) {
   const parts: string[] = [];
   if (o.enableHighlights) parts.push(passages(page.text, o));
-  if (o.enableSummary && summarize)
-    parts.push(await summarize(page, o.summaryQuery?.trim() || o.query, signal));
-  if (o.showText) parts.push(truncateMarkdown(page.text, o.textMaxCharacters));
+  if (o.enableSummary && summarize) {
+    const summary = await summarize(page, o.summaryQuery?.trim() || o.query, signal);
+    parts.push(truncateMarkdown(summary, 2000, o.showText || !!subpageLimit));
+  }
+  if (o.showText) parts.push(truncateMarkdown(page.text, o.textMaxCharacters, !!subpageLimit));
   if (subpageLimit) {
     const origin = new URL(page.url).origin;
     const seen = new Set([page.url]);

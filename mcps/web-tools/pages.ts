@@ -147,7 +147,7 @@ export async function fetchPages(
     const lines = ['# ' + page.title, 'URL: ' + page.url];
     if (page.published) lines.push('Published: ' + page.published);
     if (page.author) lines.push('Author: ' + page.author);
-    return [...lines, '', truncateMarkdown(page.text, limit)].join('\n');
+    return [...lines, '', truncateMarkdown(page.text, limit, args.urls.length > 1)].join('\n');
   });
   const pages = await mapLimit(args.urls, async (raw, index) => {
     signal.throwIfAborted();

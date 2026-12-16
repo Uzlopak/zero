@@ -20,11 +20,12 @@ export function truncate(text: string, limit: number) {
   return text.slice(0, prefixEnd(text, limit)).toWellFormed();
 }
 
-// A cut inside a fenced example would turn the next page or source header
-// into code. Reserve the closing line inside the original character budget.
-export function truncateMarkdown(text: string, limit: number) {
+// A fence can end implicitly at EOF. When joining documents, reserve an
+// explicit closing line so the next page or notice doesn't become code.
+export function truncateMarkdown(text: string, limit: number, followed = false) {
   const excerpt = truncate(text, limit);
-  if (excerpt.length === text.length) return excerpt;
+  if (!followed && excerpt.length === text.length) return excerpt;
+  if (!excerpt.includes('```') && !excerpt.includes('~~~')) return excerpt;
   let open: RegExpExecArray | undefined;
   for (const line of excerpt.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm)) {
     const [, marker, info] = line;

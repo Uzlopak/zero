@@ -4,7 +4,7 @@ import { truncate, truncateMarkdown } from './text.ts';
 export function searchCards(sources: Source[], limit: number) {
   if (!sources.length) return truncate('No search results found.', limit);
   let result = '';
-  for (const source of sources) {
+  for (const [index, source] of sources.entries()) {
     // Zero turns even a partial URL into a clickable link. Keep each header
     // intact and spend any remaining space on the last card's highlights.
     const header =
@@ -37,7 +37,7 @@ export function searchCards(sources: Source[], limit: number) {
       limit -= reserved;
     }
     const body = source.text.replace(/^[^\S\r\n]*---[^\S\r\n]*$/gm, '—');
-    const excerpt = truncateMarkdown(body, limit);
+    const excerpt = truncateMarkdown(body, limit, !!notice || index + 1 < sources.length);
     result += excerpt + notice;
     if (excerpt.length < body.length) break;
     limit -= [...excerpt].length;
