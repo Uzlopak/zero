@@ -43,6 +43,12 @@ export function discardBody(response: Response) {
 }
 
 async function boundedBytes(response: Response, limit: number) {
+  // No caller requests byte ranges. Even a fragment that parses as JSON
+  // cannot establish that the provider sent a complete answer.
+  if (response.status === 206) {
+    discardBody(response);
+    throw new ResponseError('HTTP 206 Partial Content');
+  }
   if (!response.ok || !response.body) {
     discardBody(response);
     throw new Error('HTTP ' + response.status);

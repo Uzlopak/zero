@@ -67,3 +67,21 @@ test('a byte limit releases the reader even if the source cannot finish cancelli
     await result;
   }
 });
+
+test('a partial response is never presented as a complete page or provider result', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => {
+    const body = '{"results":[]}';
+    return new Response(body, {
+      status: 206,
+      headers: { 'content-type': 'text/plain', 'content-range': 'bytes 10-23/40' }
+    });
+  });
+  await assert.rejects(readPublic(url, t.signal), /HTTP 206.*partial/i);
+  for (const provider of ['SearXNG', 'Model'] as const) {
+    await assert.rejects(
+      backend(new URL(url), t.signal, provider),
+      new RegExp(provider + '.*HTTP 206.*partial', 'i')
+    );
+  }
+  assert.equal(request.mock.callCount(), 3);
+});
