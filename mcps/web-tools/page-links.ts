@@ -23,7 +23,7 @@ export function pageLinks(url: string) {
 export function markdownLinks(url: string, body: string) {
   const { links, resolve } = pageLinks(url);
   walkProse(body, (token) => {
-    if (token.type === 'link' && links.size < maxLinks) resolve(token.href, url, true);
+    if (links.size < maxLinks) resolve(token.href, url, true);
   });
   return [...links];
 }

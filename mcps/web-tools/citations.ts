@@ -26,12 +26,9 @@ export function grounding(text: string, ids: unknown, sources: Source[]) {
   const cited = new Set<number>();
   // Inspect Markdown without rendering it. Only prose and numbered source
   // links can establish evidence, never array indexes in code or image labels.
-  walkProse(text, (token) => {
-    if (token.type === 'text') {
-      for (const [, group] of token.raw.matchAll(/\[([\d\s,;–—-]+)\]/g)) {
-        if (/\d/.test(group)) citationGroup(group, declared, cited);
-      }
-    } else if (token.type === 'link') {
+  walkProse(
+    text,
+    (token) => {
       const label = proseLabel(token.tokens);
       if (!label || !/^[\d\s,;–—-]+$/.test(label) || !/\d/.test(label)) return;
       if (!/^\s*\d+\s*$/.test(label)) throw new Error('A citation link must identify one source');
@@ -41,8 +38,13 @@ export function grounding(text: string, ids: unknown, sources: Source[]) {
       if (!declared.has(id) || link?.href !== sources[id - 1].url)
         throw new Error('Numbered citation link does not match the source URL');
       cited.add(id);
+    },
+    (prose) => {
+      for (const [, group] of prose.matchAll(/\[([\d\s,;–—-]+)\]/g)) {
+        if (/\d/.test(group)) citationGroup(group, declared, cited);
+      }
     }
-  });
+  );
   if (!cited.size) throw new Error('Missing citation in report');
   return [...cited].map((id) => ({
     id,

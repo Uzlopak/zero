@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { synthesize } from './synthesis.ts';
+import { grounding } from './citations.ts';
 
 const model = { name: 'fixture', url: 'https://model.test' };
 const sources = ['A', 'B', 'C'].map((title) => ({ title, url: 'https://docs.test/' + title, text: title }));
@@ -103,4 +104,37 @@ test('numbered links use the visible label and decoded Markdown destination', as
   }
   text = 'Code [`1`](https://docs.test/page?edition=2&lang=en).';
   await assert.rejects(report(), /Missing citation/);
+});
+
+test('plain citations follow the visible numbers across emphasis and character references', () => {
+  for (const text of [
+    'Facts [**2**, *1*].',
+    'Facts [&#50;, 1].',
+    'Quote [***2***].\n\n- Footnote [**1**]',
+    '| Topic | Fact |\n|---|---|\n| [**2**] | [*1*] |'
+  ]) {
+    assert.deepEqual(
+      grounding(text, [1, 2], sources).map((ref) => ref.id),
+      [2, 1],
+      text
+    );
+  }
+  for (const ref of ['[**2**]', '[&#50;]', '[1, *2*]', '[1&ndash;**2**]']) {
+    assert.throws(() => grounding('First [1]. Also ' + ref, [1], sources), /citation/, ref);
+  }
+});
+
+test('visible citation digits cannot be joined across separate blocks or ignored examples', () => {
+  for (const text of [
+    'First [\n\n1]',
+    '| Row | Row |\n|---|---|\n| [ | 1] |',
+    'Example [~~omitted~~1]',
+    'Example [`code`1]',
+    'Example [![alt](/image)1]',
+    'Example [<code>example</code>1]',
+    'Example <kbd>[**1**]</kbd>',
+    'Example \\[**1**]'
+  ]) {
+    assert.throws(() => grounding(text, [1], sources), /Missing citation/, text);
+  }
 });
