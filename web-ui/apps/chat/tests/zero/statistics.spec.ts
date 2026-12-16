@@ -98,3 +98,32 @@ test('GPU history records real clock samples and separates measured power and te
 	await page.setViewportSize({ width: 390, height: 844 });
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test('latency follows the request range and shows actual queue waits and token gaps', async ({ page }) => {
+	const rows = Array.from({ length: 21 }, (_, i) => ({
+		request_id: 'cmpl-' + i,
+		finish_reason: 'length',
+		finished_ms: Date.now() - i * 1000,
+		duration_ms: i === 20 ? 2000 : 25,
+		completion_tokens: 3,
+		ttft_ms: i === 20 ? 400 : 12,
+		queue_ms: i === 20 ? 300 : 0,
+		itl_ms: { '1': 1, '5': 1, '+Inf': 0 }
+	}));
+	await page.route('**/requests', (route) => route.fulfill({ json: rows }));
+	await page.route('**/queue', (route) =>
+		route.fulfill({ json: [{ request_id: 'cmpl-waiting', position: 1, queue_ms: 1250 }] })
+	);
+	await page.goto('/console');
+	await expect(page.locator('#queue')).toContainText('1.25 s');
+	await expect(page.locator('#latency')).toContainText('12 ms');
+	await expect(page.locator('#latency')).not.toContainText('400 ms');
+	await expect(page.locator('#interval-count')).toContainText('40 intervals');
+	await page.getByLabel('Request range').selectOption('50');
+	await expect(page.locator('#latency')).toContainText('400 ms');
+	await expect(page.locator('#latency')).toContainText('300 ms');
+	await expect(page.locator('#interval-count')).toContainText('42 intervals');
+	await expect(page.locator('#distribution')).toContainText('50%');
+	await page.setViewportSize({ width: 360, height: 800 });
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});

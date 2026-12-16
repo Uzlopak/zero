@@ -1,4 +1,4 @@
-import { percentiles } from './history.mjs';
+import { latencyStats } from './history.mjs';
 const plots = document.querySelector('#plots');
 const range = document.querySelector('#range');
 const point = document.querySelector('#point');
@@ -59,21 +59,49 @@ function plot(id, rows) {
   };
 }
 
+function drawLatency(rows) {
+  const { requests, queue, first, total, bins, intervals } = latencyStats(rows);
+  document.getElementById('request-count').textContent = requests+' successful · Last '+range.value;
+  document.getElementById('interval-count').textContent = format.format(intervals)+(intervals === 1 ? ' interval' : ' intervals');
+  const table = document.querySelector('#latency tbody');
+  table.replaceChildren();
+  for (const [label,values] of [['Queue wait',queue],['First token',first],['End to end',total]]) {
+    const row = table.insertRow();
+    row.insertCell().textContent = label;
+    for (const ms of values) {
+      row.insertCell().textContent = ms == null ? '—' :
+        ms >= 1000 ? format.format(ms/1000)+' s' : format.format(ms)+' ms';
+    }
+  }
+  const graph = document.getElementById('distribution');
+  graph.replaceChildren();
+  if (!intervals) {
+    graph.textContent = 'Waiting for a reply with at least two tokens';
+    return;
+  }
+  for (const [index,[bound,count]] of bins.entries()) {
+    const share = count / intervals * 100;
+    const bin = document.createElement('div');
+    const bar = document.createElement('i');
+    const label = document.createElement('span');
+    const previous = bins[index-1]?.[0];
+    const interval = bound === '+Inf' ? 'Over '+previous : previous ? 'Over '+previous+' to '+bound : 'Up to '+bound;
+    bin.title = interval+' ms · '+format.format(count)+' of '+format.format(intervals)+' intervals';
+    bin.setAttribute('role','listitem');
+    bin.setAttribute('aria-label',bin.title);
+    label.textContent = bound === '+Inf' ? '>'+previous : bound;
+    bar.style.height = (share * 0.65)+'%';
+    if (count) bar.style.minHeight = '2px';
+    bin.append(share > 0 && share < 1 ? '<1%' : Math.round(share)+'%',bar,label);
+    graph.append(bin);
+  }
+}
+
 let history = [];
 let selected;
 function draw() {
   const rows = history.slice(0, Number(range.value)).reverse();
-  const durations = rows.filter(r => r.finish_reason === "stop" || r.finish_reason === "length").map(r=>r.duration_ms);
-  const latency = document.getElementById("latency");
-  latency.replaceChildren();
-  if (durations.length) {
-    latency.append("Latency");
-    percentiles(durations).forEach((value,i)=>{
-      const span=document.createElement("span");
-      span.textContent=["P50","P90","P99"][i]+"  "+format.format(value/1000)+" s";
-      latency.append(span);
-    });
-  }
+  drawLatency(rows);
   const views = ['prefill','decode'].map(id => plot(id,rows));
   const select = index => {
     const row = rows[index];

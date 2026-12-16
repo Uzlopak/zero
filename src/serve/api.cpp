@@ -182,7 +182,9 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     return alive;
   };
   uint32_t decoded = 0;
+  ReplyContents measurements{0, 0, id, lease.queue_ms};
   auto generation = lease.session().run(prompt, request->sampling, [&](int32_t token) -> Result<bool> {
+    measurements.timing.observe(since(arrived) * 1000);
     ZERO_ASSIGN(piece, engine_.piece(token));
     ZERO_ASSIGN(delta, parser->push(token, piece));
     if (!delta.reasoning.empty()) ++reasoning_tokens;
@@ -206,7 +208,9 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     Generation none;
     const bool ok = bool(generation);
     const char* reason = !ok ? "error" : generation->interrupted ? "abort" : !status ? "error" : generation->finish == Finish::length ? "length" : "stop";
-    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), {uint32_t(whole.calls.size() + waiting.size()), reasoning_tokens, id});
+    measurements.tool_calls = uint32_t(whole.calls.size() + waiting.size());
+    measurements.reasoning_tokens = reasoning_tokens;
+    metrics_.finished(reason, ok ? *generation : none, waited, since(arrived), measurements);
     turn.counted = true;
   }
   if (gone) return;

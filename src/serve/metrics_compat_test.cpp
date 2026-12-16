@@ -25,6 +25,21 @@ double metric(std::string_view text,std::string_view name) {
   }
   test_require(false,"missing metric: "+std::string(name));return 0;
 }
+void interval_buckets() {
+  ReplyContents reply;
+  for (const double elapsed_ms : {120.,121.,122.,126.,1127.}) reply.timing.observe(elapsed_ms);
+  Metrics metrics;
+  Generation generation;
+  generation.completion_tokens = 5;
+  metrics.finished("stop",generation,0,2,reply);
+  const auto text=metrics.render("fixture",4096,{});
+  test_require(metric(text,"zero_time_to_first_token_seconds_sum")==0.12 &&
+      metric(text,R"(zero_inter_token_latency_seconds_bucket{le="0.001"})")==2 &&
+      metric(text,R"(zero_inter_token_latency_seconds_bucket{le="0.005"})")==3 &&
+      metric(text,R"(zero_inter_token_latency_seconds_bucket{le="1"})")==3 &&
+      metric(text,"zero_inter_token_latency_seconds_count")==4 &&
+      metric(text,"zero_inter_token_latency_seconds_sum")==1.007, "inclusive, cumulative intervals with overflow");
+}
 void fixed_rates() {
   Metrics metrics;Generation reply;reply.prompt_tokens=100;reply.cached_tokens=40;reply.prompt_ms=250;
   reply.completion_tokens=10;reply.predicted_ms=500;
@@ -88,6 +103,9 @@ void api_accounting() {
       if(limit==1)test_require(metric(text,"zero_decode_tokens_per_second")==0,"latest one-token gauge must be zero");
     }
     const auto text=metrics(api);
+    test_require(metric(text,"zero_inter_token_latency_seconds_count")==18 &&
+                 metric(text,"zero_queue_wait_seconds_count")==4 &&
+                 metric(text,"zero_queue_wait_seconds_sum")==0, "one interval per subsequent token and no contention");
     test_require(metric(text,"zero_prompt_tokens_total")==20&&metric(text,"zero_prefix_cache_hit_tokens_total")==48&&
         metric(text,"zero_prefix_cache_query_tokens_total")==68,"four identical 17-token prompts: read 17+1+1+1, cached 0+16+16+16");
     const auto rejected=post(api,chat,stream,"bad",0);
@@ -116,9 +134,14 @@ void api_accounting() {
     }
     test_require(found==1,"one timing result for zero-output reply");
     const auto text=metrics(api);
+    test_require(metric(text,"zero_time_to_first_token_seconds_count")==0 &&
+                 metric(text,"zero_inter_token_latency_seconds_count")==0,"no sample before the first output");
+    ApiTestResponse history;
+    api.handle({"GET","/requests","","","localhost",""},history);
+    test_require(history.body.contains(R"("ttft_ms":null)"), "missing first token is not zero latency");
     test_require(metric(text,"zero_generation_tokens_total")==0&&metric(text,"zero_decode_tokens_per_second")==0&&
         metric(text,"zero_requests_running")==0&&metric(text,"zero_requests_waiting")==0,"zero-output metrics and idle state");
   }
 }
 }
-int main(){fixed_rates();api_accounting();std::cout<<"4 fixed-duration metric cases and 26 API completion/error/recovery cases passed\n";}
+int main(){interval_buckets();fixed_rates();api_accounting();std::cout<<"Server timing and accounting cases passed\n";}

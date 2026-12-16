@@ -126,9 +126,17 @@ until the page closes or reloads.
   hit rate counts tokens. The charts run from oldest to newest over the last
   20, 50 or 100 requests. Hover over either plot to inspect both rates for
   the same request. A one-token reply has no measured decode step.
-- The throughput panel shows P50, P90 and P99 end-to-end latency over the
-  selected requests that ended in `stop` or `length`. These are nearest-rank
-  percentiles. With fewer than 100 observations, P99 is the slowest reply.
+- Request latency shows P50, P90 and P99 for queue wait, time to first token
+  and end-to-end duration. The throughput range selects the last 20, 50 or
+  100 requests. Both latency panels use the subset ending in `stop` or `length`.
+  Percentiles use the nearest rank, so P99 is the maximum below 100 samples.
+  Immediate admission counts as zero wait. A reply with no output has no
+  first-token sample.
+- Inter-token latency measures the gap between consecutive tokens as the
+  server receives them from generation, before text parsing or network delivery.
+  A reply with N output tokens contributes N − 1 gaps when N is positive.
+  Tokens accepted together during speculation can arrive in a burst.
+  Hover over a bar for its range and exact count.
 - Hardware history covers the last 1, 5 or 15 minutes sampled by this tab,
   up to 1,000 observations. Reloading clears it. Hover or use the arrow keys
   on a graph to compare all measurements at the same time. Orange marks show
@@ -137,7 +145,7 @@ until the page closes or reloads.
   by elapsed time. The latter needs two samples. Package power can include the
   integrated GPU, so do not add the two. A CPU package temperature remains
   labeled separately even when GPU temperature is unavailable.
-- Live activity shows slot phases, context use and waiting requests. Rates
+- Live activity shows slot phases, context use and elapsed queue waits. Rates
   appear after two samples of the same request and phase. A request can finish
   between samples and still appear in the searchable history.
 - Hardware readings depend on the driver. Available memory includes reclaimable
@@ -164,11 +172,16 @@ until the page closes or reloads.
   including aborted and failed generations. Each entry has `request_id`,
   `finish_reason`, `finished_ms` (Unix milliseconds), `prompt_tokens` (including
   `cached_tokens`), `cached_tokens`, `completion_tokens`, `prefill_tps`,
-  `decode_tps`, `wait_ms` and `duration_ms`. Rates use the same definitions as
+  `decode_tps`, `wait_ms`, `queue_ms`, `ttft_ms`, `itl_ms` and `duration_ms`.
+  `wait_ms` includes preparation before slot acquisition. `queue_ms` measures
+  only time in the slot queue. `ttft_ms` runs from request acceptance through
+  the first generated token, including queue time, and is null without a token.
+  `itl_ms` maps inclusive upper bounds in milliseconds to disjoint interval
+  counts. `+Inf` counts gaps over one second. Rates use the same definitions as
   `/metrics`. History stays in memory, contains no prompt or response text and
   resets on restart. The server applies the same authentication as for `/metrics`.
-- `GET /queue` returns waiting requests in admission order with `request_id`, `phase` and
-  one-based `position`. The queue omits prompts, replies, cache filenames or keys.
+- `GET /queue` returns waiting requests in admission order with `request_id`, `phase`,
+  one-based `position` and elapsed `queue_ms`. The queue omits prompts, replies, cache filenames or keys.
 - `GET /props`: llama.cpp's start-up object (`model_alias`, `default_generation_settings.n_ctx` and `params`,
   `total_slots` equal to `--parallel`, `modalities`, `role`, `chat_template` and
   `chat_template_caps.reasoning_effort_levels` for Qwen4), for web interfaces.
@@ -177,6 +190,9 @@ until the page closes or reloads.
   `zero_prefix_cache_query_tokens_total`), `zero_requests_finished_total{finish_reason}` (stop, length, abort,
   error), histograms of the time to the first token (queue included), the request and the time per output token,
   the last request's prompt and decode tokens per second, and `zero_max_context_tokens`.
+  `zero_queue_wait_seconds` records one observation per non-error request and
+  `zero_inter_token_latency_seconds` records each gap between successive tokens
+  in those requests. These Prometheus histograms use cumulative buckets.
   Also `zero_draft_tokens_total` and `zero_draft_tokens_accepted_total` (speculation), `zero_draft_position_offered_total` and
   `zero_draft_position_accepted_total{position}` (1 is the first draft: where acceptance falls off along a draft), `zero_gpu_clock_mhz` and
   `zero_gpu_max_clock_mhz` (the xe driver's `act_freq` and `max_freq`), `zero_build_info{commit, tree, model, kv, draft,

@@ -5,6 +5,14 @@
 #include <format>
 
 namespace zero::serve {
+void TokenTiming::observe(double elapsed_ms) {
+  if (first_ms) {
+    const auto bin = std::lower_bound(bounds_ms.begin(), bounds_ms.end(), elapsed_ms - last_ms);
+    ++intervals[size_t(bin - bounds_ms.begin())];
+  } else first_ms = elapsed_ms;
+  last_ms = elapsed_ms;
+}
+
 void Metrics::Histogram::add(double value) {
   for (size_t i = 0; i < bounds.size(); ++i)
     if (value <= bounds[i]) ++below[i];
@@ -33,7 +41,7 @@ void Metrics::set_info(std::map<std::string, std::string> labels) {
   info_ = std::move(labels);
 }
 
-void Metrics::finished(std::string_view reason, const Generation& g, double wait, double total, ReplyContents extras) {
+void Metrics::finished(std::string_view reason, const Generation& g, double wait, double total, const ReplyContents& extras) {
   const std::lock_guard lock(mutex_);
   ++starts_[size_t(g.start)];
   snapshots_taken_ += g.snapshot_taken;
@@ -62,13 +70,25 @@ void Metrics::finished(std::string_view reason, const Generation& g, double wait
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     recent_.push_front({std::string(extras.request_id), std::string(reason),
         std::chrono::duration_cast<std::chrono::milliseconds>(now).count(),
-        g.prompt_tokens, g.cached_tokens, g.completion_tokens, prefill_rate_, decode_rate_, wait * 1000, total * 1000});
+        g.prompt_tokens, g.cached_tokens, g.completion_tokens, prefill_rate_, decode_rate_, wait * 1000, total * 1000,
+        extras.queue_ms, extras.timing});
     if (recent_.size() > 100) recent_.pop_back();
   }
   if (reason == "error") return;
   checkpoints_ = g.checkpoints;
   checkpoint_bytes_ = g.checkpoint_bytes;
-  first_token_.add(wait + g.prompt_ms / 1000);
+  queue_wait_.add(extras.queue_ms / 1000);
+  const auto& timing = extras.timing;
+  if (timing.first_ms) {
+    first_token_.add(*timing.first_ms / 1000);
+    intervals_seconds_ += (timing.last_ms - *timing.first_ms) / 1000;
+    uint64_t cumulative = 0;
+    for (size_t i = 0; i < intervals_below_.size(); ++i) {
+      cumulative += timing.intervals[i];
+      intervals_below_[i] += cumulative;
+    }
+    intervals_count_ += cumulative + timing.intervals.back();
+  } else if (g.completion_tokens) first_token_.add(wait + g.prompt_ms / 1000);
   duration_.add(total);
   // Time per output token over the whole reply, queue and prompt excluded.
   if (g.completion_tokens) per_token_.add(g.predicted_ms / 1000 / g.completion_tokens);
@@ -149,6 +169,15 @@ std::string Metrics::render(std::string_view model, uint32_t context, const Devi
     out += std::format("zero_requests_finished_total{{finish_reason=\"{}\"}} {}\n", reason, count);
   histogram(out, "zero_time_to_first_token_seconds", "Time from arrival to the first token.", Histogram::bounds,
             first_token_.below, first_token_.count, first_token_.sum);
+  histogram(out, "zero_queue_wait_seconds", "Time queued for a free sequence slot.", Histogram::bounds,
+            queue_wait_.below, queue_wait_.count, queue_wait_.sum);
+  static constexpr auto seconds = [] {
+    std::array<double, TokenTiming::bounds_ms.size()> values{};
+    for (size_t i = 0; i < values.size(); ++i) values[i] = TokenTiming::bounds_ms[i] / 1000.0;
+    return values;
+  }();
+  histogram(out, "zero_inter_token_latency_seconds", "Intervals between server token emissions.", seconds,
+            intervals_below_, intervals_count_, intervals_seconds_);
   histogram(out, "zero_request_duration_seconds", "Time from arrival to the end of the reply.", Histogram::bounds,
             duration_.below, duration_.count, duration_.sum);
   histogram(out, "zero_time_per_output_token_seconds", "Time per generated token.", Histogram::bounds,

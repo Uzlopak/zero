@@ -8,14 +8,28 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace zero::serve {
+// One request's server-side token emissions. Disjoint buckets keep storage
+// bounded even for long responses, with no shared lock in the token callback.
+struct TokenTiming {
+  static constexpr std::array<int, 9> bounds_ms{1, 5, 10, 20, 40, 80, 160, 320, 1000};
+  using Bins = std::array<uint32_t, bounds_ms.size() + 1>;
+  Bins intervals{};
+  std::optional<double> first_ms;
+  double last_ms = 0;
+  void observe(double elapsed_ms);
+};
+
 // What a reply held, beside its Generation.
 struct ReplyContents {
   uint32_t tool_calls = 0, reasoning_tokens = 0;
   std::string_view request_id{};
+  double queue_ms = 0;
+  TokenTiming timing{};
 };
 
 class Metrics {
@@ -23,9 +37,9 @@ class Metrics {
   void queued();   // a request waits for the model
   void started();  // it holds the model
   void left();     // it ended without a reply to count (rejected, or the server is stopping)
-  // A request ends and leaves the running count. `reason` is stop, length, abort or error; `wait` is the time it
-  // queued and `total` the time since it arrived; the Generation's timings give the rest.
-  void finished(std::string_view reason, const Generation&, double wait_seconds, double total_seconds, ReplyContents = {});
+  // Finish a running request with stop, length, abort or error. The wait includes all time
+  // before slot acquisition, including preparation. ReplyContents records the FIFO wait separately.
+  void finished(std::string_view reason, const Generation&, double wait_seconds, double total_seconds, const ReplyContents& = {});
   // Constant labels of zero_build_info (commit, kv, speculation, ...), set once.
   void set_info(std::map<std::string, std::string> labels);
   [[nodiscard]] std::string requests_json() const;
@@ -44,7 +58,8 @@ class Metrics {
     std::string id, reason;
     int64_t finished_ms;
     uint32_t prompt, cached, generated;
-    double prefill, decode, wait_ms, duration_ms;
+    double prefill, decode, wait_ms, duration_ms, queue_ms;
+    TokenTiming timing;
   };
   std::deque<Recent> recent_;
   mutable std::mutex mutex_;
@@ -56,6 +71,9 @@ class Metrics {
   std::array<uint64_t, Speculation::positions> offered_at_{}, accepted_at_{};
   uint64_t stopped_ = 0, length_ = 0, aborted_ = 0, failed_ = 0;
   double prompt_seconds_ = 0, decode_seconds_ = 0, prefill_rate_ = 0, decode_rate_ = 0;
-  Histogram first_token_, duration_, per_token_;
+  Histogram first_token_, duration_, per_token_, queue_wait_;
+  std::array<uint64_t, TokenTiming::bounds_ms.size()> intervals_below_{};
+  uint64_t intervals_count_ = 0;
+  double intervals_seconds_ = 0;
 };
 }

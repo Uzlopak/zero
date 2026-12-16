@@ -33,3 +33,22 @@ export function percentiles(values) {
   const sorted = values.filter(Number.isFinite).sort((a,b) => a-b);
   return [50,90,99].map(p => sorted[Math.ceil(sorted.length * p / 100) - 1] ?? null);
 }
+
+export function latencyStats(rows) {
+  const completed = rows.filter(r => r.finish_reason === 'stop' || r.finish_reason === 'length');
+  const counts = Object.create(null);
+  let intervals = 0;
+  for (const row of completed) {
+    for (const [bound,count] of Object.entries(row.itl_ms ?? {})) {
+      counts[bound] = (counts[bound] ?? 0) + count;
+      intervals += count;
+    }
+  }
+  return {
+    requests: completed.length,
+    queue: percentiles(completed.map(r => r.queue_ms)),
+    first: percentiles(completed.map(r => r.ttft_ms)),
+    total: percentiles(completed.map(r => r.duration_ms)),
+    bins: Object.entries(counts), intervals
+  };
+}

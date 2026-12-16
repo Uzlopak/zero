@@ -63,7 +63,7 @@ function activity(slots, queue, before) {
     slot.append(node('small',details.join(' · ')));
     return slot;
   }));
-  get('queue').replaceChildren(...queue.map(q=>pair('Queue #'+q.position,q.request_id)));
+  get('queue').replaceChildren(...queue.map(q=>pair('Queue #'+q.position+' · '+q.request_id,ms(q.queue_ms))));
 }
 
 let rows = [];
@@ -82,7 +82,8 @@ function table() {
     const time = node('td',date.toLocaleTimeString());
     time.title = date.toLocaleString();
     tr.append(time,node('td',r.request_id),tag,...[fmt(r.prompt_tokens),fmt(r.cached_tokens),
-      fmt(r.completion_tokens),fmt(r.prefill_tps || null),fmt(r.decode_tps || null),ms(r.wait_ms),ms(r.duration_ms)].map(v=>node('td',v)));
+      fmt(r.completion_tokens),fmt(r.prefill_tps || null),fmt(r.decode_tps || null),
+      ms(r.queue_ms),ms(r.ttft_ms),ms(r.duration_ms)].map(v=>node('td',v)));
     return tr;
   }));
   get('prev').disabled = page === 0;

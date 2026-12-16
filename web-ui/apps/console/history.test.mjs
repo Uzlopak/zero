@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { power, capture, recent, percentiles } from './history.mjs';
+import { power, capture, recent, percentiles, latencyStats } from './history.mjs';
 
 test('power uses measured watts or energy deltas over actual elapsed time', () => {
   assert.equal(power(0, 100, 50, 5), 0);
@@ -34,4 +34,20 @@ test('recorded history is bounded, preserves gaps and keeps package and GPU powe
 test('nearest-rank latency percentiles exclude missing observations', () => {
   assert.deepEqual(percentiles([100,30,10,20,null,50]), [30,100,100]);
   assert.deepEqual(percentiles([]), [null,null,null]);
+});
+
+test('latency percentiles use successful requests and histogram counts weight individual intervals', () => {
+  const data = latencyStats([
+    {finish_reason:'stop', queue_ms:0, ttft_ms:12, duration_ms:32, itl_ms:{1:2,20:1,'+Inf':0}},
+    {finish_reason:'length', queue_ms:5, ttft_ms:20, duration_ms:2000, itl_ms:{1:0,20:2,'+Inf':1}},
+    {finish_reason:'stop', queue_ms:10, ttft_ms:null, duration_ms:15, itl_ms:{}},
+    {finish_reason:'error', queue_ms:44, ttft_ms:99, duration_ms:9000, itl_ms:{1:20}},
+    {finish_reason:'abort', queue_ms:55, ttft_ms:100, duration_ms:8000, itl_ms:{1:10}}
+  ]);
+  assert.deepEqual(data.queue,[5,10,10]);
+  assert.deepEqual(data.first,[12,20,20]);
+  assert.deepEqual(data.total,[32,2000,2000]);
+  assert.deepEqual(data.bins,[['1',2],['20',3],['+Inf',1]]);
+  assert.equal(data.intervals,6);
+  assert.equal(latencyStats([]).intervals,0);
 });

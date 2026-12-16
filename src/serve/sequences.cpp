@@ -18,15 +18,17 @@ SequenceSlots::SequenceSlots(ServeModel& first,std::span<const std::unique_ptr<S
 SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, const std::string& id,
                                             const std::function<void(size_t)>& queued) {
   std::unique_lock lock(mutex_);
+  double queue_ms = 0;
   const auto available = [&] { return std::ranges::any_of(slots_, [](const auto& slot){return !slot->busy;}); };
   if (!waiting_.empty() || !available()) {
-    waiting_.push_back(id);
+    waiting_.push_back({id, std::chrono::steady_clock::now()});
     const auto position = waiting_.size();
     // Never hold admission or GPU locks across a network write.
     lock.unlock();
     queued(position);
     lock.lock();
-    ready_.wait(lock,[&]{return waiting_.front() == id && available();});
+    ready_.wait(lock,[&]{return waiting_.front().id == id && available();});
+    queue_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waiting_.front().since).count();
     waiting_.pop_front();
   }
   size_t best=slots_.size(),score=0;
@@ -42,7 +44,7 @@ SequenceSlots::Lease SequenceSlots::acquire(std::span<const uint32_t> prompt, co
   slot.start.reset();
   slot.decode.store({}, std::memory_order_relaxed);
   ready_.notify_all();
-  return Lease(*this,best);
+  return Lease(*this,best,queue_ms);
 }
 SequenceSlots::Lease::~Lease() {
   if (!owner_)return;
@@ -62,9 +64,11 @@ std::string SequenceSlots::queue_json() {
   const std::lock_guard lock(mutex_);
   std::string out = "[";
   size_t position = 0;
-  for (const auto& id : waiting_) {
+  const auto now = std::chrono::steady_clock::now();
+  for (const auto& [id, since] : waiting_) {
     if (position) out += ',';
-    out += std::format(R"({{"request_id":{},"phase":"queued","position":{}}})", json_quote(id), ++position);
+    out += std::format(R"({{"request_id":{},"phase":"queued","position":{},"queue_ms":{:.3f}}})",
+                       json_quote(id), ++position, std::chrono::duration<double, std::milli>(now - since).count());
   }
   return out + "]";
 }

@@ -36,6 +36,18 @@ void history() {
                  !row["finish_reason"].get(reason) && reason == "length" &&
                  !row["completion_tokens"].get(tokens) && tokens == 3 &&
                  !row["duration_ms"].get(elapsed) && elapsed >= 0, "newest request first with timing and outcome");
+    double first = 0, queued = 0;
+    simdjson::dom::object bins;
+    test_require(!row["ttft_ms"].get(first) && first >= 0 && first <= elapsed &&
+                 !row["queue_ms"].get(queued) && queued == 0 && !row["itl_ms"].get(bins),
+                 "immediate admission has no queue wait and records first token");
+    uint64_t intervals = 0;
+    for (const auto bin : bins) {
+      uint64_t count = 0;
+      test_require(!bin.value.get(count), "interval bucket is a count");
+      intervals += count;
+    }
+    test_require(intervals == tokens - 1, "each token after the first contributes one interval");
   }
 }
 void metadata() {

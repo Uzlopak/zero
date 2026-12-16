@@ -91,11 +91,11 @@ table {width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px}
 td,th {padding:13px 10px;text-align:right}
 td:first-child,th:first-child {padding-left:23px}
 td:last-child,th:last-child {padding-right:23px}
-:is(td,th):nth-child(-n+3) {text-align:left}
+.recent :is(td,th):nth-child(-n+3) {text-align:left}
 th {background:var(--subtle);font-size:12px;color:var(--muted);font-weight:550}
 td {border-top:1px solid var(--line)}
 tbody tr:hover {background:var(--subtle)}
-td:nth-child(2) {font:12px ui-monospace,monospace}
+.recent td:nth-child(2) {font:12px ui-monospace,monospace}
 #search {width:170px;min-width:0}
 footer {padding:20px 2px 34px;flex-wrap:wrap}
 #login {max-width:435px;margin:48px auto}
@@ -145,13 +145,28 @@ footer {padding:20px 2px 34px;flex-wrap:wrap}
 .trace span {position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:12px}
 .trace .throttle {stroke:#e99138;stroke-width:3}
 .legend::before {content:'';display:inline-block;width:7px;height:7px;background:#e99138;border-radius:50%;margin-right:6px}
-#latency {font-size:12px;flex-wrap:wrap;color:var(--muted);margin-top:12px}
-#latency span {color:var(--ink)}
+.timings {grid-column:1/-1;display:grid;grid-template-columns:1fr 1.15fr;gap:40px}
+.timings .row {flex-wrap:wrap}
+#latency {margin:14px 0 10px}
+#latency :is(th,td) {padding:8px 6px}
+#latency :first-child:is(th,td) {text-align:left}
+#distribution {height:140px;margin:14px 0 10px;display:flex;align-items:end;justify-content:center;gap:4px;color:var(--muted);font-size:12px}
+#distribution:not(:has(div)) {align-items:center;text-align:center;background:var(--subtle);border-radius:8px}
+#distribution div {flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;height:100%;gap:4px;color:var(--ink)}
+#distribution i {background:var(--blue);border-radius:4px 4px 0 0;width:74%;max-width:38px;flex-shrink:0;height:0;max-height:calc(100% - 44px)}
+#distribution div:hover i {background:var(--teal)}
+#distribution span {text-align:center;border-top:1px solid var(--line);padding-top:4px;width:100%;color:var(--muted)}
 @media(max-width:950px){
+  .timings {grid-template-columns:1fr;gap:24px}
   #gpu-plots {grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
   .activity {grid-row:auto}
 }
 @media(max-width:700px){
+  #latency {font-size:12px;white-space:normal}
+  #latency :is(th,td) {padding:8px 3px}
+  #distribution {font-size:clamp(9px,2.7vw,12px);gap:1px}
+  #distribution i {max-height:calc(100% - 40px)}
+  #queue .row {overflow-wrap:anywhere;flex-wrap:wrap}
   .gpu .foot {flex-wrap:wrap}
   .legend {order:1;width:100%}
   #gpu-plots strong {font-size:18px}

@@ -56,9 +56,23 @@
             <div class="plot" id="decode"><h3>Decode</h3><strong>—</strong> <small>tok/s</small><div class="chart"></div></div>
           </div>
           <div class="row foot"><span id="point">No completed requests</span><span id="duration"></span></div>
-          <div id="latency" class="row" title="End-to-end duration of successful requests in the selected range"></div>
         </section>
         <section class="panel hardware"><h2>Hardware</h2><dl id="hardware"></dl></section>
+        <section class="panel timings" aria-label="Latency statistics">
+          <div>
+            <div class="row"><h2>Request latency</h2><small id="request-count"></small></div>
+            <table id="latency" aria-label="Latency percentiles">
+              <thead><tr><th>Stage</th><th>P50</th><th>P90</th><th>P99</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <small>Time to first token includes the queue wait.</small>
+          </div>
+          <div>
+            <div class="row"><h2>Inter-token latency</h2><small id="interval-count"></small></div>
+            <div id="distribution" role="list" aria-label="Share of token intervals by duration"></div>
+            <small>Time between server tokens in ms · Upper bound per bar</small>
+          </div>
+        </section>
         <section class="panel gpu">
           <div class="row"><h2>Hardware history</h2>
             <select id="gpu-range" aria-label="Hardware time range">
@@ -88,7 +102,7 @@
           </div>
         </div>
         <div class="scroll"><table>
-          <thead><tr><th>Finished</th><th>Request ID</th><th>Outcome</th><th>Prompt</th><th>Cached</th><th>Output</th><th>Prefill t/s</th><th>Decode t/s</th><th>Wait</th><th>Duration</th></tr></thead>
+          <thead><tr><th>Finished</th><th>Request ID</th><th>Outcome</th><th>Prompt</th><th>Cached</th><th>Output</th><th>Prefill t/s</th><th>Decode t/s</th><th>Queue</th><th>First token</th><th>Duration</th></tr></thead>
           <tbody id="history"></tbody>
         </table></div>
         <div class="row foot"><span id="matches"></span><div class="controls"><button id="prev">Previous</button><button id="next">Next</button></div></div>

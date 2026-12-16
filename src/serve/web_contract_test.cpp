@@ -116,6 +116,13 @@ void queue() {
   std::string_view id;
   test_require(!second.events.empty() && !parser.parse(second.events.front())["id"].get(id) && state.contains(id),
                "visible request identity");
+  double live = 0, queued = 0, first_ms = 0, immediate = 0;
+  const auto history = get(api,"/requests");
+  simdjson::dom::element rows;
+  test_require(!parser.parse(state).at(0)["queue_ms"].get(live) && live >= 0 &&
+               !parser.parse(history).get(rows) && !rows.at(0)["queue_ms"].get(queued) && queued >= live &&
+               !rows.at(0)["ttft_ms"].get(first_ms) && first_ms >= queued &&
+               !rows.at(1)["queue_ms"].get(immediate) && immediate == 0, "queue time runs only while waiting for a slot");
 }
 }
 int main() { metadata(); progress(); interrupted_prefill(); queue(); }

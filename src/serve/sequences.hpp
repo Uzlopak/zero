@@ -1,6 +1,7 @@
 #pragma once
 #include "serve/scheduler.hpp"
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -14,11 +15,12 @@ class SequenceSlots {
       std::function<bool(int32_t)>,PromptCache,MessageStarts,uint32_t draft_rows=0);
   class Lease {
    public:
-    Lease(SequenceSlots& owner,size_t i):owner_(&owner),index_(i) {}
-    Lease(Lease&& other) noexcept:owner_(std::exchange(other.owner_,nullptr)),index_(other.index_) {}
+    Lease(SequenceSlots& owner,size_t i,double wait):queue_ms(wait),owner_(&owner),index_(i) {}
+    Lease(Lease&& other) noexcept:queue_ms(other.queue_ms),owner_(std::exchange(other.owner_,nullptr)),index_(other.index_) {}
     Lease(const Lease&)=delete;
     Lease& operator=(const Lease&)=delete;
     ~Lease();
+    const double queue_ms;
     void progress(const Generation&, uint32_t processed);
     void decoded(uint32_t count, bool thinking) {
       auto& slot = *owner_->slots_[index_];
@@ -57,6 +59,7 @@ class SequenceSlots {
   std::mutex mutex_;
   std::condition_variable ready_;
   uint64_t uses_=0;
-  std::deque<std::string> waiting_;
+  struct Waiting { std::string id; std::chrono::steady_clock::time_point since; };
+  std::deque<Waiting> waiting_;
 };
 }
