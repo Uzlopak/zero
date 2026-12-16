@@ -1,14 +1,14 @@
 :root {
   color-scheme: light;
   --bg:#f6f7fa; --panel:#fff; --ink:#191e2a; --muted:#636c7c; --line:#e1e5eb;
-  --subtle:#f7f8fb; --blue:#455ce4; --teal:#008975; --green:#087952;
+  --subtle:#f7f8fb; --blue:#455ce4; --blue-strong:#2136a5; --teal:#008975; --green:#087952;
   --good:#e7f7ef; --warn:#b45320; --bad:#bc383f; --shadow:0 2px 3px #202d4610;
   font:14px/1.45 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-variant-numeric:tabular-nums; background:var(--bg); color:var(--ink)
 }
 :root.dark {
   color-scheme:dark; --bg:#101217; --panel:#191c23; --ink:#f2f4fa; --muted:#a1abbd;
-  --line:#303640; --subtle:#212631; --blue:#90a2ff; --teal:#4bd0b5; --green:#6fe1b2;
+  --line:#303640; --subtle:#212631; --blue:#90a2ff; --blue-strong:#536ff0; --teal:#4bd0b5; --green:#6fe1b2;
   --good:#173b32; --warn:#f0b066; --bad:#ff9292
 }
 * {box-sizing:border-box}
@@ -178,7 +178,6 @@ footer {padding:20px 2px 34px;flex-wrap:wrap}
 #tokens-per-pass,#stall-count {display:block;font-size:28px;letter-spacing:-.7px;font-weight:600}
 #mtp-threshold {margin-top:8px;color:var(--ink)}
 #lengths {margin:8px 0 0}
-#lengths i {background:var(--teal)}
 .speculation .row,.stalls .row {flex-wrap:wrap}
 #positions .row {flex-wrap:nowrap}
 .trend-heading {margin:18px 0 10px}
@@ -191,7 +190,7 @@ footer {padding:20px 2px 34px;flex-wrap:wrap}
 #draft-trend i {display:block;width:75%;max-width:42px;min-height:2px;background:var(--blue);border-radius:3px 3px 0 0}
 #draft-trend span:empty::after {content:"";width:70%;max-width:24px;border-top:2px dashed var(--muted)}
 #draft-trend .selected {background:var(--subtle)}
-#draft-trend .selected i {background:var(--teal)}
+#lengths div:hover i,#draft-trend .selected i {background:var(--blue-strong)}
 .trend-caption {margin-top:8px}
 .stall-summary {display:flex;align-items:baseline;gap:10px;margin-top:12px}
 #stall-range {margin-top:14px}
