@@ -7,6 +7,45 @@ const tool = 'web_search_advanced';
 const endpoint = 'https://search.test/';
 const snippets = () => new Search(endpoint, async () => assert.fail('unexpected page read'));
 
+test('malformed provider URLs cannot turn into different destinations or consume a result slot', async (t) => {
+  const valid = 'https://docs.test/%EF%BF%BD%09guide';
+  const results = [
+    { url: 'https://docs.test/\ud800guide', content: 'Invalid Unicode' },
+    { url: 'https://docs.\ntest/guide', content: 'Split host' },
+    { url: 'https://docs.test/part\tial', content: 'Split path' },
+    { url: valid, title: 'Guide', content: 'Encoded characters' }
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results }));
+  const options = { query: 'guide', numResults: 1 };
+  const cards = await snippets().cards('web_search', options, t.signal);
+  assert(cards.includes('URL: ' + valid + '\n'));
+  const reads: string[] = [];
+  const reader = new Search(endpoint, async (url) => {
+    reads.push(url);
+    return { url, title: 'Guide', text: 'Article', links: [] };
+  });
+  await reader.find(tool, options, t.signal);
+  assert.deepEqual(reads, [valid]);
+});
+
+test('a full set of excerpts still accepts missing metadata from later eligible duplicates', async (t) => {
+  const url = 'https://docs.test/article';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      results: [
+        { url, content: 'Original excerpt' },
+        { url: 'https://other.test/', title: 'Outside the result limit' },
+        { url: url + '#author', author: 'Ada', content: 'Later excerpt' },
+        { url, title: 'Guide', author: 'Other', publishedDate: '2025-03-01' }
+      ]
+    })
+  );
+  const hits = await snippets().find('web_search', { query: 'guide', numResults: 1 }, t.signal);
+  assert.deepEqual(hits, [
+    { url, title: 'Guide', author: 'Ada', published: '2025-03-01', text: 'Original excerpt' }
+  ]);
+});
+
 test('additional queries can recover from an empty degraded search without losing rank order', async (t) => {
   const batches: Record<string, number[]> = { empty: [], failed: [], first: [1, 2, 3, 4], second: [2, 5] };
   t.mock.method(globalThis, 'fetch', async (request: URL) => {

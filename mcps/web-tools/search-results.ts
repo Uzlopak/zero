@@ -54,17 +54,21 @@ function* interleave(batches: Batch[]) {
   }
 }
 
+function complete(source: Source) {
+  return source.text && source.title && source.author && source.published;
+}
+
 export function candidates(batches: Batch[], o: Options) {
   const sources = new Map<string, Source>();
   const limit = o.fetchPages ? maxPageReads : o.numResults;
-  let excerpts = 0;
+  let filled = 0;
   for (const entry of interleave(batches)) {
     if (!entry || typeof entry !== 'object') continue;
     const r = entry as Record<string, unknown>;
     const url = resultUrl(r, o);
     if (!url) continue;
     const prior = sources.get(url.href);
-    if (!prior && sources.size === limit) continue;
+    if (prior ? complete(prior) : sources.size === limit) continue;
     const published =
       publicationDate(string(r.publishedDate).trim()) ||
       publicationDate(string(r.published_date).trim()) ||
@@ -82,12 +86,10 @@ export function candidates(batches: Batch[], o: Options) {
     source.title ||= metadataLabel(r.title);
     source.published ||= published;
     source.author ||= byline(r);
-    if (!source.text) {
-      source.text = metadataLabel(r.content);
-      if (source.text) excerpts++;
-    }
+    source.text ||= metadataLabel(r.content);
     if (!prior) sources.set(url.href, source);
-    if (excerpts === limit) break;
+    if (complete(source)) filled++;
+    if (filled === limit) break;
   }
   return [...sources.values()];
 }

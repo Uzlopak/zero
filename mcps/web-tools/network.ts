@@ -18,6 +18,8 @@ export function checkedAddresses(addresses: string[]) {
 }
 
 export function publicUrl(raw: string): URL {
+  // URL would silently join split hosts and paths, or replace a lone surrogate.
+  if (!raw.isWellFormed() || /[\r\n\t]/.test(raw.trim())) throw new Error('Malformed URL');
   const url = new URL(raw);
   const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (
