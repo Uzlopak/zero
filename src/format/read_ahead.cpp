@@ -65,6 +65,7 @@ struct Set {
 
 struct ReadAhead::State {
   int fd=-1;
+  size_t max_workers=0;
   uint64_t length=0;
   std::array<Set,2> sets;
   size_t next=0;
@@ -88,12 +89,13 @@ ReadAhead::~ReadAhead() = default;
 ReadAhead::ReadAhead(ReadAhead&&) noexcept = default;
 ReadAhead& ReadAhead::operator=(ReadAhead&&) noexcept = default;
 
-Result<ReadAhead> ReadAhead::create(int fd) {
+Result<ReadAhead> ReadAhead::create(int fd, size_t max_workers) {
   struct stat status{};
   if (fstat(fd,&status)!=0 || status.st_size<=0) return failure("cannot stat the model file",ErrorCode::io);
   const std::string self="/proc/self/fd/"+std::to_string(fd);
   ReadAhead reader;
   reader.state_=std::make_unique<State>();
+  reader.state_->max_workers=max_workers;
   reader.state_->length=uint64_t(status.st_size);
   reader.state_->fd=::open(self.c_str(),O_RDONLY|O_CLOEXEC|O_DIRECT);
   if (reader.state_->fd<0) reader.state_->fd=::open(self.c_str(),O_RDONLY|O_CLOEXEC);
@@ -125,7 +127,7 @@ Status ReadAhead::ahead(const std::vector<FileRange>& ranges) {
   }
   ZERO_CHECK(set.block.hold(bytes));
   state_->next=(state_->next+1)%state_->sets.size();
-  set.reader=std::jthread([fd=state_->fd,data=set.block.data,pieces=std::move(pieces)] {
+  set.reader=std::jthread([fd=state_->fd,limit=state_->max_workers,data=set.block.data,pieces=std::move(pieces)] {
     const Status read=parallel_ranges(pieces.size(),1,[&](size_t first,size_t last)->Status {
       for (size_t i=first;i<last;++i) {
         const Piece& piece=pieces[i];
@@ -133,7 +135,7 @@ Status ReadAhead::ahead(const std::vector<FileRange>& ranges) {
         if (piece.item->left.fetch_sub(1)==1) piece.item->left.notify_all();
       }
       return {};
-    });
+    },limit);
     (void)read;  // the failures are on the items
   });
   return {};
@@ -155,7 +157,7 @@ Result<std::span<const uint8_t>> ReadAhead::get(FileRange range) {
   ZERO_CHECK(parallel_ranges(count,1,[&](size_t from,size_t to)->Status {
     const uint64_t at=first+from*kPiece;
     return read_range(state_->fd,{at,std::min(end,first+to*kPiece)-at},state_->on_demand.data+from*kPiece);
-  }));
+  },state_->max_workers));
   return std::span<const uint8_t>(state_->on_demand.data+(range.offset-first),range.bytes);
 }
 }

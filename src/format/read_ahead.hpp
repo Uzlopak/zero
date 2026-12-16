@@ -20,7 +20,8 @@ struct FileRange {
 class ReadAhead {
  public:
   // Reads the open file `fd`, through a descriptor of its own; buffered where the file system has no O_DIRECT.
-  [[nodiscard]] static Result<ReadAhead> create(int fd);
+  // max_workers limits each batch of reads. Zero uses the available CPU threads.
+  [[nodiscard]] static Result<ReadAhead> create(int fd, size_t max_workers=0);
   ~ReadAhead();
   ReadAhead(ReadAhead&&) noexcept;
   ReadAhead& operator=(ReadAhead&&) noexcept;

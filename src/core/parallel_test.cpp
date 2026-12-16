@@ -2,6 +2,7 @@
 #include "core/parallel.hpp"
 #include "core/test_support.hpp"
 #include <atomic>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -18,6 +19,23 @@ int main() {
       for (const auto& n:seen) test_require(n==1,"an index was not visited exactly once");
     }
   const auto caller=std::this_thread::get_id();
+  // Limiting I/O concurrency must preserve the partitioning of the work.
+  std::vector<size_t> ends(256);
+  test_ok(parallel_ranges(ends.size(),1,[&](size_t first,size_t last)->Status {
+    ends[first]=last;
+    return {};
+  }));
+  for (size_t limit:{1u,2u}) {
+    std::vector<std::thread::id> owners(ends.size());
+    test_ok(parallel_ranges(ends.size(),1,[&](size_t first,size_t last)->Status {
+      if (first>=ends.size() || last!=ends[first]) return failure("worker limit changed the ranges");
+      for (size_t i=first;i<last;++i) owners[i]=std::this_thread::get_id();
+      return {};
+    },limit));
+    const std::set<std::thread::id> workers(owners.begin(),owners.end());
+    test_require(!workers.contains(std::thread::id{}) && workers.size()<=limit,"worker limit or coverage");
+    if (limit==1) test_require(workers.contains(caller),"a single worker left the caller");
+  }
   test_ok(parallel_ranges(9,10,[&](size_t,size_t)->Status {
     return std::this_thread::get_id()==caller?Status{}:failure("a short range left the caller");
   }));

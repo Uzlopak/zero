@@ -16,7 +16,7 @@ int main() {
   const auto path=(std::filesystem::temp_directory_path()/"zero_read_ahead_test.bin").string();
   std::ofstream(path,std::ios::binary).write(reinterpret_cast<const char*>(content.data()),std::streamsize(content.size()));
   const int fd=test_value(open_read_only(path));
-  auto reader=test_value(ReadAhead::create(fd));
+  auto reader=test_value(ReadAhead::create(fd,2));
   std::filesystem::remove(path);
   const auto holds=[&](FileRange range) {
     const auto got=reader.get(range);
@@ -25,6 +25,10 @@ int main() {
   };
   // Not asked for ahead: read on demand, at any offset, also up to the end of the file.
   test_require(holds({1,7}) && holds({4095,3u<<20}) && holds({content.size()-5,5}),"an on-demand read differs");
+  const FileRange large{17,content.size()-17};
+  test_require(holds(large),"a multi-piece on-demand read differs");
+  test_ok(reader.ahead({large}));
+  test_require(holds(large),"a multi-piece background read differs");
   test_require(!reader.get({content.size()-5,6}),"read past the end");
   test_require(!reader.get({content.size()+4096,1}),"read beyond the end");
   // Two sets ahead: both stay readable until a third replaces the older one.

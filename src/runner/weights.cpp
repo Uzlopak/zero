@@ -35,7 +35,8 @@ Result<std::span<const uint8_t>> Qwen4ZeWeights::source(const std::string& name,
 
 Status Qwen4ZeWeights::open_reader() {
   if (reader_) return {};
-  ZERO_ASSIGN(reader,ReadAhead::create(file_.descriptor()));
+  // Large resident tensors already queue many SSD requests per 4 MiB read.
+  ZERO_ASSIGN(reader,ReadAhead::create(file_.descriptor(),experts_?0:2));
   reader_.emplace(std::move(reader));
   return {};
 }
