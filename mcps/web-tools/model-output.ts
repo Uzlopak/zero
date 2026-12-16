@@ -28,16 +28,35 @@ function checkValue(key: string, value: unknown, context?: { source?: string }) 
   return value === 0 ? 0 : value;
 }
 
+// JSON.parse keeps only the last value of a repeated key. In valid JSON each
+// colon outside a string denotes one field, even when its key uses escapes.
+function fieldCount(content: string) {
+  let fields = 0;
+  let quoted = false;
+  for (let i = 0; i < content.length; i++) {
+    const c = content[i];
+    if (quoted && c === '\\') i++;
+    else if (c === '"') quoted = !quoted;
+    else if (!quoted && c === ':') fields++;
+  }
+  return fields;
+}
+
 export function parseModelOutput(content: string): Record<string, unknown> {
   let parsed: unknown;
+  let fields = 0;
   try {
-    parsed = JSON.parse(content, checkValue);
+    parsed = JSON.parse(content, (key, value, context?: { source?: string }) => {
+      if (value && typeof value === 'object' && !Array.isArray(value)) fields += Object.keys(value).length;
+      return checkValue(key, value, context);
+    });
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof RangeError)
       throw new Error('Expected valid JSON from the model');
     throw error;
   }
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-    return parsed as Record<string, unknown>;
-  throw new Error('Expected a JSON object from the model');
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error('Expected a JSON object from the model');
+  if (fields !== fieldCount(content)) throw new Error('Model returned duplicate JSON fields');
+  return parsed as Record<string, unknown>;
 }
