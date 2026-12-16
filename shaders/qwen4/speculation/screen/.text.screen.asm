@@ -110,21 +110,17 @@ Lsingle:
 Ldot:
 // DPAS.8x1 scores eight rows against one activation. r40:r41 hold the two
 // halves of each row in separate GRFs. Within each 16-element half the
-// pack puts code 4*a+i in byte i, bits 2*a. Transpose the activation's
-// 4x4 bytes to match that order for the mixed U2 x S8 dot.
+// pack puts code 4*a+i in byte i, bits 2*a. screen_pack has already
+// arranged r33:r34 in the matching byte order for the mixed U2 x S8 dot.
 // A two-bit complement is 3-q, so dot(q,x)-dot(~q,x) is dot(2*q-3,x).
 // Scale while XMX runs, then keep the original ordered FP32 FMAs.
 (W)     mov (8|M0) r40.0<1>:ud r31.0<2;1,0>:ud {$3.dst}
-(W)     mov (8|M0) r41.0<1>:ud r31.1<2;1,0>:ud
+(W)     mov (8|M0) r41.0<1>:ud r31.1<2;1,0>:ud {$4.dst}
 (W)     not (8|M0) r42.0<1>:ud r40.0<1;1,0>:ud {I@2}
 (W)     not (8|M0) r43.0<1>:ud r41.0<1;1,0>:ud {I@2}
-(W)     mov (8|M0) r60.0<4>:ub r33.0<16;4,1>:ub {$4.dst}
-(W)     mov (8|M0) r60.1<4>:ub r33.4<16;4,1>:ub
-(W)     mov (8|M0) r60.2<4>:ub r33.8<16;4,1>:ub
-(W)     mov (8|M0) r60.3<4>:ub r33.12<16;4,1>:ub
         sync.nop null {A@1}
-(W)     dpas.8x1 (8|M0) r62:d null:d r40:u2 r60.0:b {$11}
-(W)     dpas.8x1 (8|M0) r63:d null:d r42:u2 r60.0:b {$12}
+(W)     dpas.8x1 (8|M0) r62:d null:d r40:u2 r33.0:b {$11}
+(W)     dpas.8x1 (8|M0) r63:d null:d r42:u2 r33.0:b {$12}
         mov (8|M0) acc2.0<1>:f r29.0<1;1,0>:hf {$5.dst}
         mul (8|M0) acc2.0<1>:f acc2.0<1;1,0>:f 0.5:f {Compacted,F@1}
         sync.nop null {$6.dst}
@@ -138,13 +134,9 @@ Ldot:
 (W)     mov (8|M0) r41.0<1>:ud r35.1<2;1,0>:ud
 (W)     not (8|M0) r42.0<1>:ud r40.0<1;1,0>:ud {I@2}
 (W)     not (8|M0) r43.0<1>:ud r41.0<1;1,0>:ud {I@2}
-(W)     mov (8|M0) r60.0<4>:ub r34.0<16;4,1>:ub
-(W)     mov (8|M0) r60.1<4>:ub r34.4<16;4,1>:ub
-(W)     mov (8|M0) r60.2<4>:ub r34.8<16;4,1>:ub
-(W)     mov (8|M0) r60.3<4>:ub r34.12<16;4,1>:ub
         sync.nop null {A@1}
-(W)     dpas.8x1 (8|M0) r62:d null:d r40:u2 r60.0:b {$11}
-(W)     dpas.8x1 (8|M0) r63:d null:d r42:u2 r60.0:b {$12}
+(W)     dpas.8x1 (8|M0) r62:d null:d r40:u2 r34.0:b {$11}
+(W)     dpas.8x1 (8|M0) r63:d null:d r42:u2 r34.0:b {$12}
         mov (8|M0) acc2.0<1>:f r38.0<1;1,0>:hf {$9.dst}
         mul (8|M0) acc2.0<1>:f acc2.0<1;1,0>:f 0.5:f {Compacted,F@1}
         mul (8|M0) acc0.0<1>:f acc2.0<1;1,0>:f r67.1<0;1,0>:f {Compacted,F@1}

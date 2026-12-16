@@ -373,7 +373,7 @@ target_link_libraries(ze_proj_bench PRIVATE zero_core zero_ze)
 add_dependencies(ze_proj_bench ze_kernel_dense_proj_q8)
 add_executable(ze_screen_bench src/ze/screen_bench.cpp)
 target_link_libraries(ze_screen_bench PRIVATE zero_core zero_ze)
-add_dependencies(ze_screen_bench ze_kernel_screen)
+add_dependencies(ze_screen_bench ze_kernel_screen ze_kernel_screen_pack)
 # The probe and the screen bench refuse arguments they cannot work with.
 function(zero_refuses test message)
   add_test(NAME ${test} COMMAND ${ARGN})

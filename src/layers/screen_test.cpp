@@ -13,7 +13,10 @@
 
 namespace {
 using namespace zero;
-// One scale per block, followed by linear signed bytes for a single draft vector.
+// DPAS consumes four successive 2-bit codes per byte of each weight word.
+// The corresponding activation byte for channel 4*r+c is byte r of word c.
+constexpr uint32_t packed_byte(uint32_t i) { return (i/16)*16+(i%4)*4+(i%16)/4; }
+
 void pack_activation(ZeContext& context, const char* directory) {
   const auto pack=test_value(Qwen4ZeKernel::load(context,directory,"screen_pack"));
   const auto& info=pack.kernel.info();
@@ -29,7 +32,7 @@ void pack_activation(ZeContext& context, const char* directory) {
     for (uint32_t i=0;i<32;++i) {
       const int v=i==0?-127:i==1?127:int((i*37+b)%255)-127;
       x[b*32+i]=float(v)*peak/127.f;
-      expected[blocks+b*8+i/4]|=uint32_t(uint8_t(v))<<(8*(i%4));
+      expected[blocks+b*8+packed_byte(i)/4]|=uint32_t(uint8_t(v))<<(8*(packed_byte(i)%4));
     }
   }
   const auto input=qwen4_test_upload(context,x);
@@ -52,7 +55,7 @@ void single_block(ZeContext& context, const char* directory) {
   int sum=0;
   for (uint32_t i=0;i<32;++i) {
     const int value=int(i)*8-128;
-    x[1+i/4]|=uint32_t(uint8_t(value))<<(8*(i%4));
+    x[1+packed_byte(i)/4]|=uint32_t(uint8_t(value))<<(8*(packed_byte(i)%4));
     sum+=value;
     codes[2*i+i/16]=3u<<((i%4)*8+(i%16/4)*2);
   }
@@ -89,7 +92,7 @@ void unpack_codes(ZeContext& context, const char* directory) {
   x[blocks+16]=5;
   for (uint32_t i=0;i<32;++i) {
     const int value=(i<16?1:-1)*(1<<(2*((i/4+i%4)%4)));
-    x[blocks+i/4]|=uint32_t(uint8_t(value))<<(8*(i%4));
+    x[blocks+packed_byte(i)/4]|=uint32_t(uint8_t(value))<<(8*(packed_byte(i)%4));
   }
   std::vector<float> expected(rows);
   for (uint32_t row=0;row<rows;++row) {
@@ -105,7 +108,7 @@ void unpack_codes(ZeContext& context, const char* directory) {
       steps[at+16*b]=block.step;
       int dot=0;
       for (uint32_t i=0;i<32;++i) {
-        const auto a=std::bit_cast<int8_t>(uint8_t(x[blocks+8*b+i/4]>>(8*(i%4))));
+        const auto a=std::bit_cast<int8_t>(uint8_t(x[blocks+8*b+packed_byte(i)/4]>>(8*(packed_byte(i)%4))));
         dot+=screen_level(block,i)*a;
       }
       expected[row]+=float(dot)*0.5f*screen_step(block)*std::bit_cast<float>(x[b]);

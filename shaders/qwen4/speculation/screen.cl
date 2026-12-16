@@ -1,6 +1,6 @@
 // ze-options: -cl-std=CL3.0 -cl-intel-greater-than-4GB-buffer-required
 // 2-bit draft screen: approximate logits of every output row from its 2-bit codes and the int8
-// activation of screen_pack. x: K/32 block scales (float bits) then K int8 values, four per word. codes/steps: the 16-row tile layout of
+// activation of screen_pack. x: K/32 block scales (float bits) then K int8 values in transposed 4x4 tiles. codes/steps: the 16-row tile layout of
 // the screen pack, group (tile, block, lane) at ((tile*blocks + block)*16 + lane), 8 code bytes and an FP16 step each.
 // Two SIMD8 subgroups per tile of 16 rows (lane = row), eight tiles per workgroup of 128. Integer dots are exact, so only the float
 // accumulation order (one fma per block, in block order) must not change.
@@ -31,7 +31,9 @@ kernel void screen(global const uint* x, global const uint2* codes, global const
       // 125 + 2*code fits in one byte. Flipping its sign bit yields -3, -1, 1 or 3.
       const uint levels = (((v << 1) & 0x06060606u) + 0x7d7d7d7du) ^ 0x80808080u;
       // Four signed byte products, exact in int.
-      dots += dot(as_char4(levels), as_char4(((const uint*)&word)[i]));
+      // The four columns occupy separate words. DPAS reads this layout directly.
+      const char* tile = (const char*)&word + (i / 4) * 16 + i % 4;
+      dots += dot(as_char4(levels), (char4)(tile[0], tile[4], tile[8], tile[12]));
     }
     sum = fma((float)dots, 0.5f * size * as_float(*scale_at), sum);
   }

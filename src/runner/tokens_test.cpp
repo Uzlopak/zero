@@ -452,7 +452,8 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
   const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_iq4xs_m").c_str()));
   const uint32_t iq_rows=wide?32:128;
   test_require(iq4_m.kernel.info().spill_bytes==0,"moe_iq4xs_m spills");
-  if (wide) test_require(iq4_m.kernel.info().subgroup_size==8 && iq4_m.kernel.info().registers==128,
+  if (wide) test_require(iq4_m.kernel.info().subgroup_size==8 && iq4_m.kernel.info().registers==128 &&
+                         !iq4_m.kernel.info().private_bytes,
                          "moe_iq4xs_m8 requires SIMD8 and the 128-GRF layout");
   // Interleaved in groups of eight rows, as the loader stores them.
   const auto interleaved=[&] {
@@ -492,7 +493,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       std::vector<uint32_t> routes(m*2*used);
       for (uint32_t t=0;t<m;++t) for (uint32_t s=0;s<used;++s) {
         auto& id=routes[t*2*used+s];
-        if (edges) id=s;
+        if (edges) id=count-used+s;
         else if (partial) id=(s+t)%used+(t+2>=m?used/2:0);
         else if constexpr (used==8) {
           id=(s+t)%used;
@@ -502,7 +503,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       }
       const auto routes_b=qwen4_test_upload(context,routes);
       // Isolate each 32-value scale group in a separate token. Check both ends of
-      // each half of a paired load, including the last pair of the final block.
+      // each half of the load, including the final panel of the last expert.
       auto input=edges?std::vector<float>(size_t(m)*hidden):qwen4_test_noise(rng,size_t(m)*hidden,1.f);
       if (edges) {
         for (uint32_t t=0;t<m;++t) {
