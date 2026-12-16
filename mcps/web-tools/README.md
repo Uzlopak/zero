@@ -189,7 +189,9 @@ structured results. Code samples, deleted text and image labels do not count
 as citations or supply subpage links in Markdown.
 Numbered Markdown links must point to the matching source. The grounding list
 contains the cited sources in order of first use. These checks cannot verify
-the truth of each claim. Output schemas
+the truth of each claim. With `structuredOutput: true`, `deep_search` requests
+and validates a JSON object by default. Supplying `outputSchema` enables
+structured output and takes precedence over that default. Output schemas
 support simple typed objects, arrays, bounds, enums and required fields within
 8,192 characters and eight nested levels. References, patterns and combinators
 are rejected. The process caches the last successfully compiled output schema

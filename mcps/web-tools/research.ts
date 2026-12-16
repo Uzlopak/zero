@@ -77,7 +77,8 @@ export async function research(
   const breadth = levels[effort];
   const n = count(args.numResults, name === 'deep_search' ? 8 : breadth * 2, 20, 'numResults');
   const limit = count(args.highlightMaxCharacters, 4000, 10000, 'highlightMaxCharacters');
-  const validate = outputValidator(args.outputSchema);
+  const outputSchema = args.outputSchema ?? (args.structuredOutput ? { type: 'object' } : undefined);
+  const validate = outputValidator(outputSchema);
   const prior = args.previousRunId ? jobs.get(owner, args.previousRunId) : undefined;
   if (prior && !prior.outputReady) throw new Error('previousRunId must be complete');
   if (!model || !search.endpoint) throw new Error('Research requires MODEL_URL and SEARXNG_URL');
@@ -139,8 +140,8 @@ export async function research(
         previousReport: prior?.output?.text,
         previousSources,
         instructions: args.systemPrompt,
-        outputSchema: args.outputSchema,
-        structuredOutput: args.structuredOutput
+        outputSchema,
+        structuredOutput: !!outputSchema
       },
       validate,
       abort

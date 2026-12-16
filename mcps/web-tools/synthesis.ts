@@ -143,14 +143,11 @@ export async function synthesize(
   if (typeof text !== 'string' || !text.trim() || exceedsCharacters(text, 50000))
     throw new Error('report must contain 1 to 50000 characters');
   const references = grounding(text, result.sourceIds, sources);
-  if (validate) {
-    if (result.structured === undefined || !validate(result.structured))
-      throw new Error('Report does not match outputSchema');
-  } else if (request.structuredOutput && result.structured === undefined)
-    throw new Error('Missing structured result');
+  if (validate && (result.structured === undefined || !validate(result.structured)))
+    throw new Error('Structured result does not match outputSchema');
   return {
     text,
     grounding: references,
-    structured: validate || request.structuredOutput ? result.structured : undefined
+    structured: validate ? result.structured : undefined
   };
 }
