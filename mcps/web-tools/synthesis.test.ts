@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { synthesize } from './synthesis.ts';
+import { complete, outputValidator, synthesize } from './synthesis.ts';
 
 test('validate every citation in numeric groups and ranges against declared sources', async (t) => {
   const sources = ['A', 'B', 'C'].map((title) => ({ title, url: 'https://docs.test/' + title, text: title }));
@@ -18,4 +18,30 @@ test('validate every citation in numeric groups and ranges against declared sour
     const result = await report('Sources ' + ref, [1, 2, 3]);
     assert.equal(result.grounding?.length, 3);
   }
+});
+
+test('incomplete or refused model responses cannot pass as successful JSON', async (t) => {
+  const model = { name: 'fixture', url: 'https://model.test' };
+  const message = { content: '{"text":"usable-looking answer"}' };
+  let choice: unknown;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [choice] }));
+  for (const reason of ['length', 'content_filter', 'tool_calls', 'function_call']) {
+    choice = { finish_reason: reason, message };
+    await assert.rejects(complete(model, 'summary', {}, t.signal), /incomplete/);
+  }
+  choice = { finish_reason: 'stop', message: { ...message, refusal: 'unavailable' } };
+  await assert.rejects(complete(model, 'summary', {}, t.signal), /refused/);
+  choice = { finish_reason: 'stop', message };
+  assert.deepEqual(await complete(model, 'summary', {}, t.signal), { text: 'usable-looking answer' });
+});
+
+test('overflow in structured output must not turn a validated number into null on the wire', async (t) => {
+  const model = { name: 'fixture', url: 'https://model.test' };
+  const sources = [{ title: 'Guide', url: 'https://docs.test/', text: 'evidence' }];
+  const validate = outputValidator({ type: 'array', items: { type: 'number' } });
+  let content = '{"text":"Result [1]","sourceIds":[1],"structured":[1e400]}';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ choices: [{ message: { content } }] }));
+  await assert.rejects(synthesize(model, sources, {}, validate, t.signal), /number/);
+  content = content.replace('1e400', '1e10');
+  assert.deepEqual((await synthesize(model, sources, {}, validate, t.signal)).structured, [1e10]);
 });

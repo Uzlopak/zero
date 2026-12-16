@@ -78,12 +78,26 @@ export async function complete(
   });
   const first = Array.isArray(result.choices) ? result.choices[0] : undefined;
   const content = first?.message?.content;
-  if (typeof content !== 'string' || content.length > 100000 || first.finish_reason === 'length')
+  if (first?.message?.refusal) throw new Error('Model refused the request');
+  if (
+    typeof content !== 'string' ||
+    content.length > 100000 ||
+    (first.finish_reason !== undefined && first.finish_reason !== 'stop') ||
+    first.message.tool_calls?.length ||
+    first.message.function_call
+  )
     throw new Error('Model returned an incomplete or oversized answer');
   try {
-    const parsed = JSON.parse(content);
+    // JSON.stringify would silently replace an overflowing number with null
+    // after schema validation and before storing the report.
+    const parsed = JSON.parse(content, (_, value) => {
+      if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('Numeric overflow');
+      return value;
+    });
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-  } catch {}
+  } catch {
+    throw new Error('Expected valid JSON with finite numbers from the model');
+  }
   throw new Error('Expected a JSON object from the model');
 }
 
