@@ -5,6 +5,9 @@ import sniffEncoding from 'html-encoding-sniffer';
 import { Agent } from 'undici';
 import ipaddr from 'ipaddr.js';
 
+// A rejected destination must also be excluded from search excerpt fallback.
+export class DestinationError extends Error {}
+
 export function checkedAddresses(addresses: string[]) {
   if (
     !addresses.length ||
@@ -13,14 +16,15 @@ export function checkedAddresses(addresses: string[]) {
       return ip.range() !== 'unicast' || (ip.kind() === 'ipv6' && !ip.match(ipaddr.parse('2000::'), 3));
     })
   )
-    throw new Error('Only public network addresses are allowed');
+    throw new DestinationError('Only public network addresses are allowed');
   return addresses;
 }
 
-export function publicUrl(raw: string): URL {
+export function publicUrl(raw: string, base?: URL): URL {
   // URL would silently join split hosts and paths, or replace a lone surrogate.
-  if (!raw.isWellFormed() || /[\r\n\t]/.test(raw.trim())) throw new Error('Malformed URL');
-  const url = new URL(raw);
+  if (!raw.isWellFormed() || /[\r\n\t]/.test(raw.trim())) throw new DestinationError('Malformed URL');
+  const url = URL.parse(raw, base);
+  if (!url) throw new DestinationError('Invalid URL');
   const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (
     !['http:', 'https:'].includes(url.protocol) ||
@@ -29,12 +33,13 @@ export function publicUrl(raw: string): URL {
     url.port ||
     /(^|\.)(localhost|local|internal|onion)$/.test(host)
   )
-    throw new Error('Use a public HTTP(S) URL without credentials or a custom port');
+    throw new DestinationError('Use a public HTTP(S) URL without credentials or a custom port');
   if (isIP(host)) checkedAddresses([host]);
   url.hash = '';
   // Search hands the serialized URL to the next fetch. Apply the limit
   // to that exact address, after percent encoding and fragment removal.
-  if (url.href.length > 4096) throw new Error('Request URL exceeds 4096 characters after encoding');
+  if (url.href.length > 4096)
+    throw new DestinationError('Request URL exceeds 4096 characters after encoding');
   return url;
 }
 
@@ -109,7 +114,7 @@ export async function readPublic(
   const visited = new Set<string>();
   for (let hop = 0; hop <= 5; hop++) {
     signal.throwIfAborted();
-    if (allowed && !allowed(url)) throw new Error('URL outside the requested source scope');
+    if (allowed && !allowed(url)) throw new DestinationError('URL outside the requested source scope');
     if (visited.has(url.href)) throw new Error('Redirect loop detected');
     visited.add(url.href);
     // Resolve inside the connector. The socket receives only checked IPs, while
@@ -142,7 +147,7 @@ export async function readPublic(
       const location = response.headers.get('location');
       if ([301, 302, 303, 307, 308].includes(response.status) && location) {
         discardBody(response);
-        url = publicUrl(new URL(location, url).href);
+        url = publicUrl(location, url);
         continue;
       }
       const contentType = response.headers.get('content-type') ?? '';
@@ -166,6 +171,10 @@ export async function readPublic(
         xml: type === 'application/xhtml+xml'
       });
       return { url: url.href, type, body: new TextDecoder(encoding).decode(bytes) };
+    } catch (error) {
+      // Native fetch wraps the connector's DNS refusal in a TypeError.
+      if (error instanceof Error && error.cause instanceof DestinationError) throw error.cause;
+      throw error;
     } finally {
       await dispatcher.destroy();
     }

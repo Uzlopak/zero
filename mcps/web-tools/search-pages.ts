@@ -1,5 +1,5 @@
 import { evidencePassages, passages, ranked } from './highlights.ts';
-import { reason } from './network.ts';
+import { DestinationError, reason } from './network.ts';
 import { shareReads, type Page, type Reader } from './pages.ts';
 import { publicationDate, type Options } from './search-options.ts';
 import type { Source, Summarize } from './search.ts';
@@ -27,6 +27,7 @@ export async function enrich(
   } catch (error) {
     signal.throwIfAborted();
     if (
+      error instanceof DestinationError ||
       !src.text ||
       o.includeText ||
       o.excludeText ||

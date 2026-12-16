@@ -138,8 +138,10 @@ five additional queries and 30 total page reads including same-origin subpages.
   read per search. Publication filters require a valid provider date.
 - Search treats a page containing only `N/A` as unavailable. Direct fetches
   still return the page text. Missing titles fall back to the source hostname.
-- If a page read fails and a search excerpt is available, the excerpt respects
-  the requested text or highlight limit. A separate notice identifies the fallback.
+- Search skips blocked destinations, including redirects outside the requested
+  domains, even if the provider supplied a snippet. For ordinary read failures,
+  an available search excerpt respects the requested text or highlight limit.
+  A separate notice identifies the fallback.
   If the context cannot fit even a short notice, only the source header is shown.
 - Redirects to the same final URL share one result and summary. The context
   limit can shorten highlights or omit later results. If the first card's
