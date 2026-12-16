@@ -107,7 +107,17 @@ export function registry(
           return text(result.text, result.isError);
         }
         if (structured || name.startsWith('deep_')) {
-          const result = await research(name, args, owner, jobs, search, model, signal);
+          const result = await research(name, args, owner, jobs, search, model, signal, (id) => {
+            const progressToken = ctx.mcpReq._meta?.progressToken;
+            if (progressToken === undefined) return;
+            // A disconnected progress listener must never cancel retained work.
+            void ctx.mcpReq
+              .notify({
+                method: 'notifications/progress',
+                params: { progressToken, progress: 0, message: 'Research started. Resume with runId ' + id }
+              })
+              .catch(() => {});
+          });
           return {
             ...text(JSON.stringify(result), 'status' in result && result.status === 'failed'),
             ...(structured ? { structuredContent: { ...result } } : {})

@@ -144,7 +144,10 @@ call `deep_researcher_start` with `instructions` and pass its `researchId` to
 `deep_researcher_check`. The three research presets select low, medium and high
 effort on the same configured model.
 
-Stopping a wait leaves the job running. Checking an ID never repeats work.
+Stopping a wait leaves the job running. Clients requesting MCP progress
+notifications receive the new run ID before the first wait finishes. Save
+that ID to resume after a disconnect. If your client does not support progress,
+use `deep_researcher_start` for an immediate ID. Checking an ID never repeats work.
 Failed jobs set the MCP error flag and retain their ID, status and error
 details. The agent tools return the same JSON in text and structured content.
 Zero blocks duplicate status calls in one turn. Ask again in a later message.

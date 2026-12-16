@@ -41,8 +41,10 @@ export async function research(
   jobs: Jobs,
   search: Search,
   model: Model | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onRunStarted?: (id: string) => void
 ) {
+  signal.throwIfAborted();
   if (name === 'deep_researcher_check') {
     const state = jobs.get(owner, args.researchId!);
     return {
@@ -125,5 +127,6 @@ export async function research(
   if (name === 'deep_search') return work(signal);
   const id = jobs.start(owner, ms, work);
   if (name === 'deep_researcher_start') return { researchId: id, status: 'running' };
+  onRunStarted?.(id);
   return jobs.wait(owner, id, signal);
 }

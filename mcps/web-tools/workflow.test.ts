@@ -50,6 +50,7 @@ for (const mode of ['http', 'stdio'])
     const queries: URL[] = [];
     const reads: string[] = [];
     let modelCalls = 0;
+    let planningGate: Promise<void> | undefined;
     let answer = 'A fact [1]';
     const backend = createServer(async (req, res) => {
       res.setHeader('content-type', 'application/json');
@@ -82,6 +83,7 @@ for (const mode of ['http', 'stdio'])
         let body = '';
         for await (const chunk of req) body += chunk;
         const request = JSON.parse(body);
+        if (planningGate) await planningGate;
         const content = request.messages[0].content.includes('queries')
           ? { queries: ['further reading'] }
           : { text: answer, sourceIds: [1], structured: { value: 42 } };
@@ -198,6 +200,40 @@ for (const mode of ['http', 'stdio'])
     const n = queries.length;
     assert.equal(JSON.parse(await call('agent_run_status', { runId: id })).id, id);
     assert.equal(queries.length, n);
+    // Until the first response arrives, progress is the client's only way
+    // to recover an interrupted create without starting a second job.
+    const gate = Promise.withResolvers<void>();
+    planningGate = gate.promise;
+    const startCalls = modelCalls;
+    const controller = new AbortController();
+    let runId: string | undefined;
+    try {
+      await assert.rejects(
+        client.callTool(
+          { name: 'agent_run', arguments: { query: 'interrupt me' } },
+          {
+            signal: controller.signal,
+            timeout: 2000,
+            onprogress(event) {
+              runId = event.message?.match(/agent_run_[\da-f-]+/)?.[0];
+              controller.abort();
+            }
+          }
+        )
+      );
+      assert(runId, 'missing ID before the initial wait');
+      const state = JSON.parse(await call('agent_run_status', { runId }));
+      assert.equal(state.status, 'running');
+      assert.equal(state.id, runId);
+    } finally {
+      planningGate = undefined;
+      gate.resolve();
+    }
+    const resumed = JSON.parse(await call('agent_run', { runId }));
+    assert.equal(resumed.id, runId);
+    assert.equal(resumed.status, 'completed');
+    assert.equal(modelCalls, startCalls + 2);
+    assert.equal(queries.length, n + 1);
     const job = JSON.parse(await call('deep_researcher_start', { instructions: 'another' }));
     await call('agent_run', { runId: job.researchId });
     assert.match(await call('deep_researcher_check', { researchId: job.researchId }), /A fact/);
