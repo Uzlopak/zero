@@ -1,9 +1,14 @@
 import { backend, mapLimit, publicUrl } from './network.ts';
 import { singleLine, type Page, type Reader } from './pages.ts';
-import { maxPageReads, parseOptions, validDate, type SearchOptions, type Options } from './search-options.ts';
+import {
+  maxPageReads,
+  parseOptions,
+  publicationDate,
+  type SearchOptions,
+  type Options
+} from './search-options.ts';
 import { enrich, pageContent } from './search-pages.ts';
 import { searchCards } from './search-cards.ts';
-import { truncate } from './text.ts';
 
 export type Source = {
   url: string;
@@ -40,17 +45,18 @@ function candidates(results: unknown[], o: Options) {
     const host = url.hostname.replace(/\.$/, '');
     if (!o.allowed(host) || sources.has(url.href)) continue;
     if (o.category === 'pdf' && !/\.pdf$/i.test(url.pathname)) continue;
-    const published = truncate(string(r.publishedDate || r.published_date), 10);
+    const published = publicationDate(string(r.publishedDate || r.published_date).trim());
     if (
       (o.startPublishedDate || o.endPublishedDate) &&
-      (!validDate(published) ||
+      (!published ||
         (o.startPublishedDate && published < o.startPublishedDate) ||
         (o.endPublishedDate && published > o.endPublishedDate))
     )
       continue;
+    const title = singleLine(string(r.title));
     sources.set(url.href, {
       url: url.href,
-      title: singleLine(string(r.title)) || host,
+      title: title && title !== 'N/A' ? title : host,
       text: singleLine(string(r.content)),
       published: singleLine(published),
       author: singleLine(string(r.author))
@@ -83,7 +89,8 @@ export class Search {
     const o = parseOptions(tool, args);
     if (!this.endpoint) throw new Error('Set SEARXNG_URL to the JSON search endpoint');
     if (o.enableSummary && !this.summarize) throw new Error('Set MODEL_URL for generated summaries');
-    const batches = await mapLimit([o.query, ...(o.additionalQueries ?? [])], async (query) => {
+    const queries = new Set([o.query, ...(o.additionalQueries ?? [])]);
+    const batches = await mapLimit([...queries], async (query) => {
       const url = new URL(this.endpoint!);
       const params = url.searchParams;
       params.set('q', [query, categories[o.category ?? '']].filter(Boolean).join(' '));

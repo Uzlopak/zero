@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Search } from './search.ts';
+
+const tool = 'web_search_advanced';
+const endpoint = 'https://search.test/';
+const snippets = () => new Search(endpoint, async () => assert.fail('unexpected page read'));
+
+test('snippet modes identify incompatible arguments before any provider call', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [] }));
+  for (const type of ['fast', 'lite', 'instant']) {
+    await assert.rejects(
+      snippets().find(
+        tool,
+        {
+          query: 'birds',
+          type,
+          includeText: ['feathers'],
+          enableSummary: true,
+          maxAgeHours: 0
+        },
+        t.signal
+      ),
+      (error: Error) => {
+        for (const name of [type, 'includeText', 'enableSummary', 'maxAgeHours', 'auto'])
+          assert(error.message.includes(name), error.message);
+        return true;
+      }
+    );
+  }
+  assert.equal(request.mock.callCount(), 0);
+});
+
+test('empty filter lists in snippet searches are equivalent to omitted filters', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [] }));
+  const result = await snippets().cards(
+    tool,
+    {
+      query: 'birds',
+      type: 'lite',
+      includeText: [],
+      excludeText: [],
+      subpageTarget: []
+    },
+    t.signal
+  );
+  assert.equal(result, 'No search results found.');
+});
+
+test('normalized extra queries run once and phrase filters match trimmed input', async (t) => {
+  const queries: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    queries.push(url.searchParams.get('q')!);
+    return Response.json({ results: [{ url: 'https://docs.test/guide' }] });
+  });
+  const search = new Search(endpoint, async (url) => ({ url, text: 'Birds fly', title: 'Guide', links: [] }));
+  const sources = await search.find(
+    tool,
+    {
+      query: ' birds ',
+      additionalQueries: ['birds', ' flight ', 'flight'],
+      includeText: [' birds '],
+      excludeText: [' swim ']
+    },
+    t.signal
+  );
+  assert.deepEqual(queries, ['birds', 'flight']);
+  assert.equal(sources.length, 1);
+});
+
+test('only usable metadata reaches source cards and publication filters', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      privateTrace: 'hidden',
+      results: [
+        null,
+        'invalid',
+        { url: false },
+        { url: 'https://early.test', publishedDate: '2025-02-01invalid' },
+        { url: 'https://late.test', publishedDate: '2025-02-02T30:05:00Z' },
+        {
+          url: 'https://docs.test/',
+          publishedDate: '2025-02-03T10:00:00+01:00',
+          title: 'N/A',
+          author: { name: 'hidden' },
+          content: 'visible',
+          privateTrace: 'hidden'
+        }
+      ]
+    })
+  );
+  const cards = await snippets().cards(
+    tool,
+    {
+      query: 'birds',
+      type: 'lite',
+      startPublishedDate: '2025-02-01',
+      endPublishedDate: '2025-02-03'
+    },
+    t.signal
+  );
+  assert.doesNotMatch(cards, /early|late|hidden/);
+  assert.match(
+    cards,
+    /^Title: docs.test\nURL: https:\/\/docs.test\/\nPublished: 2025-02-03\nAuthor: N\/A\nHighlights:\nvisible$/
+  );
+});

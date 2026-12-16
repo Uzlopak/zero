@@ -55,6 +55,15 @@ export function validDate(date: string) {
   );
 }
 
+export function publicationDate(value: string) {
+  const date = value.slice(0, 10);
+  if (!validDate(date)) return '';
+  if (value === date) return date;
+  const time = value.slice(10);
+  if (!/^[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?$/i.test(time)) return '';
+  return Number.isFinite(Date.parse(value)) ? date : '';
+}
+
 export function parseOptions(tool: string, args: SearchOptions) {
   const options = { ...args };
   let query = phrase(args.query);
@@ -101,15 +110,21 @@ export function parseOptions(tool: string, args: SearchOptions) {
     throw new Error('Publication date bounds are reversed');
   if (args.userLocation !== undefined && !/^[a-z]{2}$/i.test(args.userLocation))
     throw new Error('userLocation needs a two-letter country code');
-  for (const [key, values] of Object.entries(options)) {
-    if (Array.isArray(values)) {
-      if (values.length > (key === 'additionalQueries' ? 5 : 20))
-        throw new Error('Too many entries in ' + key);
-      values.forEach((v) => phrase(v, key, 500));
-    }
+  for (const key of [
+    'includeDomains',
+    'excludeDomains',
+    'includeText',
+    'excludeText',
+    'additionalQueries',
+    'subpageTarget'
+  ] as const) {
+    const values = options[key];
+    if (!values) continue;
+    if (values.length > (key === 'additionalQueries' ? 5 : 20)) throw new Error('Too many entries in ' + key);
+    options[key] = values.length ? values.map((v) => phrase(v, key, 500)) : undefined;
   }
   if (args.subpages !== undefined) count(args.subpages, 1, 10, 'subpages');
-  if (args.subpageTarget && !args.subpages) throw new Error('subpageTarget requires subpages');
+  if (options.subpageTarget && !args.subpages) throw new Error('subpageTarget requires subpages');
   if (args.summaryQuery !== undefined && !args.enableSummary)
     throw new Error('summaryQuery requires enableSummary');
   if (args.highlightsPerUrl !== undefined)
@@ -129,18 +144,22 @@ export function parseOptions(tool: string, args: SearchOptions) {
   const contextMaxCharacters = count(args.contextMaxCharacters, 100000, 100000, 'contextMaxCharacters');
   const highlightsMaxCharacters = count(args.highlightsMaxCharacters, 1200, 10000, 'highlightsMaxCharacters');
   const short = args.type !== undefined && args.type !== 'auto';
-  const needText = !!(
-    args.includeText ||
-    args.excludeText ||
-    args.subpages ||
-    args.enableSummary ||
-    args.textMaxCharacters ||
-    args.maxAgeHours !== undefined ||
-    args.livecrawlTimeout ||
-    args.enableHighlights
-  );
-  if (short && needText) throw new Error('Use type auto for page retrieval');
-  const fetchPages = needText || tool === 'get_code_context' || (tool === 'web_search_advanced' && !short);
+  const retrieval = (
+    [
+      'includeText',
+      'excludeText',
+      'subpages',
+      'enableSummary',
+      'textMaxCharacters',
+      'maxAgeHours',
+      'livecrawlTimeout',
+      'enableHighlights'
+    ] as const
+  ).filter((key) => options[key] !== undefined && options[key] !== false);
+  if (short && retrieval.length)
+    throw new Error('Search type ' + args.type + ' cannot use ' + retrieval.join(', ') + '. Use type auto.');
+  const fetchPages =
+    retrieval.length > 0 || tool === 'get_code_context' || (tool === 'web_search_advanced' && !short);
   if (fetchPages && numResults * (1 + (args.subpages ?? 0)) > maxPageReads)
     throw new Error('At most ' + maxPageReads + ' page reads per call');
   const textMaxCharacters = count(args.textMaxCharacters, 3000, 50000, 'textMaxCharacters');

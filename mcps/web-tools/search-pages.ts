@@ -1,6 +1,6 @@
 import { reason } from './network.ts';
 import type { Page, Reader } from './pages.ts';
-import type { Options } from './search-options.ts';
+import { publicationDate, type Options } from './search-options.ts';
 import type { Source, Summarize } from './search.ts';
 import { truncate } from './text.ts';
 
@@ -60,7 +60,7 @@ export async function enrich(
     ...src,
     url: page.url,
     author: src.author || page.author,
-    published: src.published || (page.published && truncate(page.published, 10)),
+    published: src.published || (page.published && publicationDate(page.published)),
     text: await content(page)
   };
 }
