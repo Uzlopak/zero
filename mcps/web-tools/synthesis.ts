@@ -120,7 +120,15 @@ export async function synthesize(
   signal: AbortSignal
 ): Promise<Report> {
   if (!sources.length) throw new Error('No sources available to ground the report');
-  const evidence = sources.map(({ url, title, text, notice }, i) => ({ id: i + 1, url, title, text, notice }));
+  const evidence = sources.map(({ url, title, author, published, text, notice }, i) => ({
+    id: i + 1,
+    url,
+    title,
+    author: author || undefined,
+    published: published || undefined,
+    text,
+    notice
+  }));
   const result = await complete(
     model,
     'Write a report based only on the supplied evidence. Return {"text":"Report with [1] citations","sourceIds":[1],"structured":{}}. ' +

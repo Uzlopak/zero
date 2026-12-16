@@ -152,7 +152,8 @@ five additional queries and 30 total page reads including same-origin subpages.
 ### Research and recovery
 
 One research approval can issue multiple searches, page reads and model calls.
-`deep_search` returns a cited report in one call. `agent_run` starts with
+`deep_search` returns a cited report in one call. The model receives available
+bylines and publication dates alongside each source's text. `agent_run` starts with
 `query` and waits up to eight seconds. If still running, use the returned `id`
 as `runId` with `agent_run_status` for immediate status or `agent_run` to wait
 again. A new query can use a completed `previousRunId`. The search planner
