@@ -156,8 +156,14 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     }
     ZERO_CHECK(add("conv",{heads,1,1},128,{buffer("qkv"),*conv,buffer("conv"),*history,chunk,u(heads),
         u(2*c_.key_heads),u(0)}));
-    ZERO_CHECK(add("gdn",{state/16,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,buffer("alpha"),
-        buffer("beta"),buffer("qkv") /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
+    if (kernels_.contains("gdn_prefill")) {
+      // Each of the 16 SIMD8 subgroups shares Q, K and the gates across two value rows.
+      ZERO_CHECK(add("gdn_prefill",{state/32,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,
+          buffer("alpha"),buffer("beta"),chunk}));
+    } else {
+      ZERO_CHECK(add("gdn",{state/16,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,buffer("alpha"),
+          buffer("beta"),buffer("qkv") /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
+    }
     ZERO_CHECK(add("gdn_out_q16",{(vh+15)/16,m,1},128,
         {buffer("delta"),*norm,buffer("z"),tiles,chunk,u(vh)}));
     return xmx(*out.words,*out.scales,buffer("block"),inner,hidden);

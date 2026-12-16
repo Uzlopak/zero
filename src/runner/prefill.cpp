@@ -41,6 +41,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     ZERO_ASSIGN(rates,Qwen4ZeKernel::load(context,directory,"gdn_rates"));
     p->kernels_.emplace("gdn_rates",std::move(rates));
   }
+  if (config.key_heads==16 && config.value_heads==32) {
+    ZERO_ASSIGN(paired,Qwen4ZeKernel::load(context,directory,"gdn_prefill"));
+    p->kernels_.emplace("gdn_prefill",std::move(paired));
+  }
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16_tile32","dense_q8_f16_tile32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","hc_combine_norm_tile32","dense_q5k_f16_tiled",
        "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
