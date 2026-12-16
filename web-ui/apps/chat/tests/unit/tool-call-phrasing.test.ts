@@ -94,6 +94,8 @@ describe('describeToolCall', () => {
 	});
 
 	it('phrases web search tools', () => {
+		expect(line('web_search', { query: 'docs' }, true)).toBe("Searching the web for 'docs'");
+		expect(line('web_search_advanced', { query: 'news' })).toBe("Searched the web for 'news'");
 		expect(line('web_search_exa', { query: 'llama.cpp' })).toBe("Searched the web for 'llama.cpp'");
 	});
 

@@ -328,6 +328,7 @@ export {
 	extractSearchQuery,
 	faviconForUrl,
 	isWebSearchToolName,
+	showSearchResults,
 	looksLikeSearchResult
 } from './search-results';
 

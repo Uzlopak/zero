@@ -189,11 +189,15 @@ export function extractSearchResults(text: string | undefined | null): SearchRes
 	if (cached) return cached;
 
 	const results: SearchResult[] = [];
+	const seen = new Set<string>();
 
 	for (const chunk of splitChunks(text)) {
 		const parsed = parseChunk(chunk);
 
-		if (parsed) results.push(parsed);
+		if (!parsed || seen.has(parsed.url)) continue;
+
+		seen.add(parsed.url);
+		results.push(parsed);
 	}
 
 	if (searchResultsCache.size >= SEARCH_RESULTS_CACHE_MAX_SIZE) {
@@ -271,7 +275,11 @@ export function faviconForUrl(url: string): string | null {
 // is a deliberate signal that the renderer is known to handle its output.
 // Continued maintenance note: when broadening this list, verify both the
 // tool schema and the response format against the supported spec above.
-export const SUPPORTED_WEB_SEARCH_TOOL_NAMES: readonly string[] = ['web_search_exa'];
+export const SUPPORTED_WEB_SEARCH_TOOL_NAMES: readonly string[] = [
+	'web_search',
+	'web_search_advanced',
+	'web_search_exa'
+];
 
 /**
  * True when the tool's name is in the explicit allow-list of web-search
@@ -283,4 +291,15 @@ export function isWebSearchToolName(toolName: string | undefined | null): boolea
 	if (!toolName) return false;
 
 	return SUPPORTED_WEB_SEARCH_TOOL_NAMES.includes(toolName);
+}
+
+export function showSearchResults(
+	toolName: string | undefined,
+	toolArgs: string | undefined,
+	toolResult: string | undefined
+): boolean {
+	// Once a result arrives, keep errors and denials in the normal tool block.
+	if (toolResult) return extractSearchResults(toolResult).length > 0;
+
+	return isWebSearchToolName(toolName) && extractSearchQuery(toolArgs).length > 0;
 }

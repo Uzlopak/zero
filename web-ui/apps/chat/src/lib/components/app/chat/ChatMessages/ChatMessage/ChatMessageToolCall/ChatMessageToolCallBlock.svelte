@@ -13,12 +13,7 @@
 	import ChatMessageToolCallBlockWriteFile from './ChatMessageToolCallBlockWriteFile.svelte';
 	import { BuiltInTool } from '#lib/enums/index.ts';
 	import type { AgenticSection, DatabaseMessageExtra } from '#lib/types/index.ts';
-	import {
-		extractSearchQuery,
-		extractSearchResults,
-		isWebSearchToolName,
-		looksLikeSearchResult
-	} from '#lib/utils/index.ts';
+	import { showSearchResults } from '#lib/utils/index.ts';
 
 	interface Props {
 		section: AgenticSection;
@@ -33,16 +28,9 @@
 	let { attachments, conversationCwd, isExecuting, isStreaming, onToggle, open, section }: Props =
 		$props();
 
-	// Runs for every tool block on mount, before the body renders: the cheap
-	// content prefilter and the tool-name allow-list come first so blobs from
-	// exec/file tools are never line-split or JSON-parsed here
-	const isSearchCall = $derived.by(() => {
-		if (looksLikeSearchResult(section.toolResult)) {
-			return extractSearchResults(section.toolResult).length > 0;
-		}
-
-		return isWebSearchToolName(section.toolName) && extractSearchQuery(section.toolArgs).length > 0;
-	});
+	const isSearchCall = $derived(
+		showSearchResults(section.toolName, section.toolArgs, section.toolResult)
+	);
 </script>
 
 {#if isSearchCall}

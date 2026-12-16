@@ -3,11 +3,19 @@ import {
 	extractSearchResults,
 	faviconForUrl,
 	isWebSearchToolName,
-	looksLikeSearchResult
+	looksLikeSearchResult,
+	showSearchResults
 } from '#lib/utils/search-results.ts';
 import { describe, expect, it } from 'vitest';
 
 describe('extractSearchResults', () => {
+	it('keeps the first result for each URL used as a card key', () => {
+		const cards = extractSearchResults(
+			'Title: First\nURL: https://docs.test/\n---\nTitle: Second\nURL: https://docs.test/'
+		);
+		expect(cards).toEqual([{ title: 'First', url: 'https://docs.test/' }]);
+	});
+
 	it('parses the Exa fixture with multiple results', () => {
 		const fixture = `Title: World Cup 2026 | Match schedule, fixtures
 URL: https://www.fifa.com/articles/match-schedule
@@ -101,6 +109,18 @@ a highlight`;
 });
 
 describe('isWebSearchToolName', () => {
+	it.each(['web_search', 'web_search_advanced'])(
+		'recognizes %s while preserving errors',
+		(name) => {
+			const args = '{"query":"weather"}';
+			expect(isWebSearchToolName(name)).toBe(true);
+			expect(showSearchResults(name, args, undefined)).toBe(true);
+			expect(showSearchResults(name, args, 'HTTP 503')).toBe(false);
+			expect(showSearchResults(name, args, '{"error":"permission denied"}')).toBe(false);
+			expect(showSearchResults(name, args, 'Title: Guide\nURL: https://docs.test/')).toBe(true);
+		}
+	);
+
 	it('excludes tools that take the same query argument but are not web searches', () => {
 		expect(isWebSearchToolName('search_pull_requests')).toBe(false);
 		expect(isWebSearchToolName('search_code')).toBe(false);
