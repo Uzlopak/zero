@@ -49,7 +49,7 @@ export function resultBatch(data: Record<string, unknown>): Batch {
   };
 }
 
-// Interleave by rank only until the caller has enough distinct matches.
+// Interleave by rank without materializing a second array of provider rows.
 function* interleave(batches: Batch[]) {
   const size = Math.max(...batches.map((batch) => batch.results.length));
   if (!size && batches.some((batch) => batch.incomplete))
@@ -62,11 +62,14 @@ function* interleave(batches: Batch[]) {
 export function candidates(batches: Batch[], o: Options) {
   const sources = new Map<string, Source>();
   const limit = o.fetchPages ? maxPageReads : o.numResults;
+  let excerpts = 0;
   for (const entry of interleave(batches)) {
     if (!entry || typeof entry !== 'object') continue;
     const r = entry as Record<string, unknown>;
     const url = resultUrl(r, o);
-    if (!url || sources.has(url.href)) continue;
+    if (!url) continue;
+    const prior = sources.get(url.href);
+    if (!prior && sources.size === limit) continue;
     const published =
       publicationDate(string(r.publishedDate).trim()) ||
       publicationDate(string(r.published_date).trim()) ||
@@ -78,14 +81,18 @@ export function candidates(batches: Batch[], o: Options) {
         (o.endPublishedDate && published > o.endPublishedDate))
     )
       continue;
-    sources.set(url.href, {
-      url: url.href,
-      title: label(r.title),
-      text: singleLine(string(r.content)),
-      published,
-      author: byline(r)
-    });
-    if (sources.size === limit) break;
+    // Overlapping queries may return only the title in the first occurrence.
+    // Fill gaps from eligible duplicates without changing rank or source IDs.
+    const source: Source = prior ?? { url: url.href, title: '', text: '' };
+    source.title ||= label(r.title);
+    source.published ||= published;
+    source.author ||= byline(r);
+    if (!source.text) {
+      source.text = label(r.content);
+      if (source.text) excerpts++;
+    }
+    if (!prior) sources.set(url.href, source);
+    if (excerpts === limit) break;
   }
   return [...sources.values()];
 }

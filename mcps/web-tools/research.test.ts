@@ -91,3 +91,74 @@ test('repeated planned queries do not consume the research effort allowance', as
   assert('status' in result && result.status === 'completed');
   assert.deepEqual(queries, ['terms', 'license']);
 });
+
+test('overlapping queries can recover excerpt evidence from a later result for the same article', async (t) => {
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const article = 'https://docs.test/paper';
+  const reads: string[] = [];
+  const offline = new Search('https://search.test/', async (url) => {
+    reads.push(url);
+    throw new Error('offline');
+  });
+  const evidence: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.hostname === 'search.test') {
+      const first = url.searchParams.get('q') === 'primary';
+      const row = first
+        ? { url: article, title: 'Paper', content: 'N/A' }
+        : { url: article + '#intro', title: 'Alternate', content: 'Abstract' };
+      return Response.json({ results: [row] });
+    }
+    const input = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
+    evidence.push(...input.evidence);
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify({ text: 'Abstract [1]', sourceIds: [1] }) } }]
+    });
+  });
+  const result = await research(
+    'deep_search',
+    { objective: 'Paper', search_queries: ['primary', 'backup'], numResults: 1 },
+    'owner',
+    jobs,
+    offline,
+    model,
+    t.signal
+  );
+  assert.deepEqual(reads, [article]);
+  assert.deepEqual(evidence, [
+    {
+      id: 1,
+      url: article,
+      title: 'Paper',
+      text: 'Abstract',
+      notice: '[Search excerpt only. Page read failed: offline]'
+    }
+  ]);
+  assert('grounding' in result);
+  assert.deepEqual(result.grounding, [{ id: 1, url: article, title: 'Paper' }]);
+});
+
+test('a provider placeholder cannot ground a report when the article is unreadable', async (t) => {
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const offline = new Search('https://search.test/', async () => {
+    throw new Error('offline');
+  });
+  const provider = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ results: [{ url: 'https://docs.test/paper', content: ' N/A ' }] })
+  );
+  await assert.rejects(
+    research(
+      'deep_search',
+      { objective: 'Paper', search_queries: ['paper'] },
+      'owner',
+      jobs,
+      offline,
+      model,
+      t.signal
+    ),
+    /No sources/
+  );
+  assert.equal(provider.mock.callCount(), 1);
+});

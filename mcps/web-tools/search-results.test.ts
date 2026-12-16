@@ -165,3 +165,32 @@ test('actual PDF bytes yield a clearly marked provider excerpt', async (t) => {
   assert.equal(paper.text, 'Abstract text');
   assert.match(paper.notice ?? '', /Search excerpt only.*application\/pdf/);
 });
+
+test('a later duplicate can fill an empty snippet at the result limit without relaxing filters', async (t) => {
+  const page = 'https://docs.test/article';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      results: [
+        { url: page, title: 'First', publishedDate: '2025-03-01' },
+        { url: 'https://docs.test/b', content: 'Outside the result limit' },
+        { url: page, content: 'Too old', publishedDate: '2021-01-01' },
+        {
+          url: page + '#first',
+          content: 'Useful',
+          author: 'Ada',
+          title: 'Second',
+          publishedDate: '2025-03-02'
+        },
+        { url: page, content: 'Other', publishedDate: '2025-03-03' }
+      ]
+    })
+  );
+  const hits = await snippets().find(
+    tool,
+    { query: 'paper', type: 'lite', numResults: 1, startPublishedDate: '2025-01-01' },
+    t.signal
+  );
+  assert.deepEqual(hits, [
+    { url: page, title: 'First', text: 'Useful', author: 'Ada', published: '2025-03-01' }
+  ]);
+});
