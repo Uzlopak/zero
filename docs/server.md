@@ -167,7 +167,8 @@ tool definitions. Use **+ → Tools** in the composer to choose tools for a chat
   the chat origin, methods and headers through CORS. Use HTTPS or WSS when
   serving chat over TLS. Zero provides no proxy or stdio process launcher.
 
-For exact arithmetic in chat, follow the [calculator MCP setup](../mcps/calculator/README.md).
+For local tools, see the [calculator MCP](../mcps/calculator/README.md) for exact arithmetic
+and the [logic MCP](../mcps/logic/README.md) for proofs, schedules and SMT constraints.
 
 Connecting to an MCP server discovers its tools. For each proposed call,
 review the tool, source and arguments and choose **Allow once** or **Deny**.

@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "smtlib": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32768,
+      "description": "One SMT-LIB 2 problem with declarations followed by assertions. Optional check-sat and get-model or get-unsat-core at the end. Use (! condition :named label) inside assert for conflict labels. No file or session commands."
+    },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30000,
+      "description": "Solver budget in milliseconds. Defaults to 5000."
+    }
+  },
+  "required": ["smtlib"],
+  "additionalProperties": false
+}
