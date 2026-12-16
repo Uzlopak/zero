@@ -263,6 +263,12 @@ HTTP clients sharing an origin and token share a job scope.
 Stdio has a separate scope. In-memory jobs disappear on exit. With a file,
 finished results survive restarts and interrupted jobs are marked cancelled.
 
+## Evaluate search and agent reliability
+
+Run `npm run eval -- list` to see the 36 research tasks or `npm run eval -- smoke`
+to check the harness locally without a model. The [evaluation guide](eval/README.md)
+explains live search, agent runs, evidence review and baseline comparisons.
+
 ## Verify
 
 ```sh
