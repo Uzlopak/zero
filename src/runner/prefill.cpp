@@ -147,11 +147,13 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     ZERO_ASSIGN(counts,ZeBuffer::create(context_,size_t(c_.experts)*4));
     counts_=std::move(counts);
   }
-  for (auto& batch:batches_) {
+  for (size_t layer=0;layer<batches_.size();++layer) {
+    auto& batch=batches_[layer];
     ZERO_CHECK(batch.run(true));
     ZERO_ASSIGN(times,batch.timings());
     // The expert kernels read the experts with a non-empty list; moe_group left this layer's lists.
-    ZERO_CHECK(context_.copy(counts_.mapped(),buffers_.at("counts")->mapped(),counts_.size()));
+    const auto& source=w_.expert_buffer(layer,*buffers_.at("counts"));
+    ZERO_CHECK(context_.copy(counts_.mapped(),source.mapped(),counts_.size()));
     const uint32_t* counts=counts_.data<uint32_t>();
     const uint64_t listed=uint64_t(c_.experts-std::count(counts,counts+c_.experts,0u));
     for (size_t i=0;i<times.dispatch_ms.size();++i) {

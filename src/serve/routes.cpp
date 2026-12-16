@@ -36,9 +36,9 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   const bool chat = call.path == "/v1/chat/completions", text = call.path == "/v1/completions";
   const bool health = call.path == "/health", models = call.path == "/v1/models", props = call.path == "/props", metrics = call.path == "/metrics";
   const bool tokens = call.path == "/tokenize", slots = call.path == "/slots", queue = call.path == "/queue";
-  const bool requests = call.path == "/requests";
+  const bool requests = call.path == "/requests", activity = call.path == "/experts";
   const bool tools = call.path == "/tools", lookup = call.path == "/v1/streams/lookup";
-  if (!chat && !text && !health && !models && !props && !metrics && !tokens && !requests && !slots && !queue && !tools && !lookup) {
+  if (!chat && !text && !health && !models && !props && !metrics && !tokens && !activity && !requests && !slots && !queue && !tools && !lookup) {
     if (call.method == "GET" && out.asset(call.path)) return;
     return reject(out, 404, "unknown route");
   }
@@ -49,6 +49,7 @@ void ServeApi::handle(const HttpCall& call, Responder& out) {
   }
   if (!options_.api_key.empty() && !same_secret(call.authorization, "Bearer " + options_.api_key))
     return reject(out, 401, "missing or wrong API key", "invalid_api_key");
+  if (activity) return experts(out);
   if (requests) {
     out.send(200, "application/json", metrics_.requests_json());
     return;

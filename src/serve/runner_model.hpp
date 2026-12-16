@@ -34,8 +34,17 @@ class RunnerModel : public ServeModel {
     return {};
   }
   Result<int32_t> select(std::span<const uint32_t> tokens) override {
+    // The first selection still evaluates a prompt row, even for a one-token tail.
+    const bool decode=!pending_sampling_;
     Selection scope(*runner_);
     ZERO_CHECK(begin_selection());
+    if constexpr (requires { runner_->forward(uint32_t{}); }) {
+      if (decode && tokens.size()==1) {
+        ZERO_CHECK(runner_->forward(tokens.front()));
+        ++position_;
+        return runner_->selected();
+      }
+    }
     ZERO_CHECK(feed(tokens, 0));
     return runner_->selected();
   }
@@ -70,10 +79,11 @@ class RunnerModel : public ServeModel {
       for(const auto& step:steps) {
         auto* peer=dynamic_cast<RunnerModel*>(step.model);
         if(!peer||peer->batch_group()!=batch_group())return failure("incompatible joint model");
+        const bool prompt=peer->pending_sampling_.has_value() && !step.drafts;
         ZERO_CHECK(peer->begin_selection());
         if constexpr(requires {peer->runner_->constraint_selection(true);})peer->runner_->constraint_selection(true);
         peers.push_back(peer);
-        inputs.push_back({peer->runner_.get(),step.token,step.drafts?std::min(step.maximum,peer->draft_):0u});
+        inputs.push_back({peer->runner_.get(),step.token,step.drafts?std::min(step.maximum,peer->draft_):0u,prompt});
       }
       ZERO_ASSIGN(known,Runner::speculate_batch(inputs));
       if(known.size()!=peers.size())return failure("invalid joint result count",ErrorCode::internal);

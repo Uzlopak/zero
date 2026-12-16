@@ -6,6 +6,7 @@
   <title>Statistics · Zero</title>
   <link rel="icon" href="./favicon.svg">
   <link rel="stylesheet" href="./console/style.css">
+  <link rel="stylesheet" href="./console/experts.css">
   <script type="module" src="./console/main.mjs"></script>
 </head>
 <body>
@@ -38,6 +39,63 @@
       <button>Connect</button>
     </form>
     <div id="dashboard" hidden>
+      <nav class="views" aria-label="Statistics views">
+        <a href="#overview" id="overview-link">Overview</a>
+        <a href="#experts" id="experts-link">Expert activity</a>
+      </nav>
+      <div id="expert-view" hidden>
+        <section class="panel">
+          <div class="row expert-heading">
+            <div><h2>Expert activity</h2><small id="expert-shape"></small></div>
+            <div class="controls" id="expert-controls" hidden>
+              <select id="expert-phase" aria-label="Routing phase">
+                <option value="decode">Decode</option><option value="prefill">Prefill</option>
+              </select>
+              <select id="expert-window" aria-label="Routing window">
+                <option value="total">Since server start</option><option value="latest">Last pass</option>
+              </select>
+              <select id="expert-zoom" aria-label="Map zoom">
+                <option value="1">1×</option><option value="2">2×</option><option value="3">3×</option>
+              </select>
+            </div>
+          </div>
+          <p id="expert-message">Loading expert activity…</p>
+          <div id="expert-content" hidden>
+            <div class="row expert-caption">
+              <span id="expert-rows"></span>
+              <span class="expert-key">0% <i></i> <span id="expert-peak"></span></span>
+            </div>
+            <div class="expert-scroll">
+              <div class="expert-chart">
+                <div id="expert-axis"></div>
+                <div id="layer-axis"></div>
+                <div class="matrix">
+                  <canvas id="expert-map" tabindex="0" role="slider" aria-label="Expert selection by layer"
+                    aria-valuemin="0" aria-valuenow="0" aria-describedby="expert-help"></canvas>
+                  <i id="expert-cursor"></i>
+                </div>
+              </div>
+            </div>
+            <div class="row expert-caption">
+              <strong id="expert-reading"></strong>
+              <small id="expert-help">Hover, tap or use arrow keys to inspect a cell.</small>
+            </div>
+            <div class="expert-details">
+              <div>
+                <h2 id="expert-layer"></h2>
+                <dl>
+                  <div class="row"><dt>Active experts</dt><dd id="expert-active"></dd></div>
+                  <div class="row"><dt>Peak / mean load</dt><dd id="expert-skew"></dd></div>
+                </dl>
+                <small>A ratio of 1× means every expert was selected equally often.</small>
+              </div>
+              <div><h2>Most selected experts</h2><div id="expert-top"></div></div>
+            </div>
+          </div>
+        </section>
+        <p class="foot" id="expert-note"></p>
+      </div>
+      <div id="overview-view">
       <section class="summary panel" aria-label="Since server start">
         <div><h3><svg viewBox="0 0 24 24"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>Requests</h3><strong id="finished"></strong><small id="running"></small></div>
         <div><h3><svg viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>Generated tokens</h3><strong id="tokens"></strong><small id="prompt"></small></div>
@@ -144,6 +202,7 @@
         </table></div>
         <div class="row foot"><span id="matches"></span><div class="controls"><button id="prev">Previous</button><button id="next">Next</button></div></div>
       </section>
+      </div>
       <footer class="row"><span>Totals since server start · History limited to 100 requests</span><span id="build"></span></footer>
     </div>
   </main>

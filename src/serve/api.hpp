@@ -15,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+namespace zero { class ExpertActivity; }
 namespace zero::serve {
 // Everything the API needs from a loaded model.
 struct ServeEngine {
@@ -33,6 +34,7 @@ struct ServeEngine {
   std::function<std::unique_ptr<ReplyParser>(const ChatRequest&, const ApiRequest&)> parser;
   std::function<bool(int32_t)> is_stop;
   MessageStarts message_starts;  // where a chat prompt's messages begin, see generate.hpp
+  std::shared_ptr<const ExpertActivity> experts;
 };
 struct HttpCall {
   std::string method, path, authorization, content_type, host, body;
@@ -71,6 +73,7 @@ class ServeApi {
   static void reject(Responder&, int status, std::string_view message, std::string_view code = {});
   void tokenize(const HttpCall&, Responder&);
   void metadata(bool props, Responder&) const;
+  void experts(Responder&) const;
   void complete(const HttpCall&, Responder&, bool chat);
   ServeEngine engine_;
   ApiOptions options_;

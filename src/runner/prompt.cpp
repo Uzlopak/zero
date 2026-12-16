@@ -16,6 +16,7 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
     ZERO_CHECK(engram_.read(rows,graph.rows(t)));
   }
   ZERO_CHECK(graph.run(tokens,start,profiling_?&profile_:nullptr));
+  if (activity_) ZERO_CHECK(collect_experts(uint32_t(tokens.size()),0,true));
   if (!draft_block_) return {};
   // The block follows the chunk: token t + 1 with the residual after token t, then the last residual stays
   // for the next token's turn.
@@ -57,6 +58,7 @@ Status Qwen4Ze::exact_prefix(std::span<const uint32_t> tokens) {
   };
   auto* profile=profiling_?&profile_:nullptr;
   ZERO_CHECK(prefix->run(tokens,start,read_rows,{},profile));
+  if (activity_) ZERO_CHECK(collect_experts(width,(1u<<width)-1));
   return prefix->commit(width,profile);
 }
 
@@ -68,7 +70,7 @@ Status Qwen4Ze::prefill_only(std::span<const uint32_t> tokens, size_t following)
   return prefill_impl(tokens,following,false);
 }
 
-Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following, bool select_last) {
+Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following, bool select_last, bool decode) {
   if (failed_) return failure("Qwen4: an earlier step failed; recreate the model");
   // Validate the whole request first so a rejected call leaves the sequence intact.
   if (tokens.empty() || tokens.size()>positions_-tokens_.size() ||
@@ -84,7 +86,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     if (head) ZERO_CHECK(prefill_impl(tokens.first(head),following+exact,select_last));
     selected_=false;
     for (size_t j=head;j<tokens.size();++j)
-      if (const Status status=step(tokens[j],select_last && j+1==tokens.size());!status) return failed(status);
+      if (const Status status=step(tokens[j],select_last && j+1==tokens.size(),decode);!status) return failed(status);
     return {};
   }
   selected_=false;
@@ -121,7 +123,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     return failed(select());
   }
   for (;i<tokens.size();++i)
-    if (const Status status=step(tokens[i],select_last && i+1==tokens.size());!status) return failed(status);
+    if (const Status status=step(tokens[i],select_last && i+1==tokens.size(),decode);!status) return failed(status);
   return {};
 }
 }

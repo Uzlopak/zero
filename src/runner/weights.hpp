@@ -55,6 +55,9 @@ class Qwen4ZeWeights {
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
   size_t device_bytes() const noexcept;
+  const ZeBuffer& expert_buffer(size_t layer,const ZeBuffer& scratch) const {
+    return layer<expert_layers_.size()?expert_layers_[layer]:scratch;
+  }
   // The tensor's bytes in the GGUF, for packers that read it on the CPU. They stay until the next call here or
   // the second read_ahead() after this one.
   [[nodiscard]] Result<std::span<const uint8_t>> source(const std::string& name, GgufType, size_t rows,
@@ -72,6 +75,8 @@ class Qwen4ZeWeights {
   [[nodiscard]] Result<const ZeBuffer*> upload(size_t bytes, size_t unit, const Fill&);
   [[nodiscard]] Result<const ZeBuffer*> copied(std::span<const uint8_t>);  // upload, as stored
   ZeContext& context_;
+  ZeBuffer expert_device_;
+  std::vector<ZeBuffer> expert_layers_;
   ZeArena arena_;    // zero-filled: state and activations
   ZeArena weights_;  // not filled: every weight buffer is written whole
   const GgufFile& file_;

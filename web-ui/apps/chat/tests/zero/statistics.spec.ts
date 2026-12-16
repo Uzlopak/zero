@@ -184,3 +184,62 @@ test('speculation shows verified prefixes, request history, adaptive thresholds 
 	await page.setViewportSize({ width: 360, height: 800 });
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
+
+test('expert activity is opt-in and fetched only on its tab', async ({ page }) => {
+	let requests = 0;
+	page.on('request', (request) => {
+		if (request.url().endsWith('/experts')) requests++;
+	});
+	await page.goto('/console');
+	await expect(page.getByRole('status')).toHaveText('Live');
+	expect(requests).toBe(0);
+	await page.getByRole('link', { name: 'Expert activity' }).click();
+	await expect(page.locator('#expert-message')).toContainText('--expert-activity');
+	await expect(page.locator('#expert-map')).toBeHidden();
+	await page.getByRole('link', { name: 'Overview' }).click();
+	await expect(page.getByText('Recent requests', { exact: true })).toBeVisible();
+});
+
+test('expert map inspects phases, latest pass and selected layer without losing focus', async ({
+	page
+}) => {
+	const phase = {
+		rows: 4,
+		counts: [4, 2, 2, 0, 2, 2, 2, 2],
+		latest_rows: 1,
+		latest: [1, 0, 1, 0, 0, 1, 0, 1]
+	};
+	const blank = Array(8).fill(0);
+	await page.route('**/experts', (route) =>
+		route.fulfill({
+			json: {
+				enabled: true,
+				layers: 2,
+				experts: 4,
+				used: 2,
+				prefill: phase,
+				decode: { rows: 0, counts: blank, latest_rows: 0, latest: blank }
+			}
+		})
+	);
+	await page.goto('/console#experts');
+	await page.getByLabel('Routing phase').selectOption('prefill');
+	const map = page.locator('#expert-map');
+	await expect(map).toBeVisible();
+	await map.focus();
+	await page.keyboard.press('Home');
+	await page.keyboard.press('ArrowRight');
+	await expect(page.locator('#expert-reading')).toContainText('2 of 4 rows');
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('#expert-layer')).toHaveText('Layer 1');
+	await page.getByLabel('Map zoom').selectOption('3');
+	await expect(page.locator('#expert-reading')).toContainText('Layer 1 · Expert 1');
+	await page.getByLabel('Routing window').selectOption('latest');
+	await expect(page.locator('#expert-reading')).toContainText('1 of 1 row');
+	await page.getByLabel('Routing phase').selectOption('decode');
+	await expect(page.locator('#expert-message')).toContainText('Waiting for decode');
+	await page.getByLabel('Routing phase').selectOption('prefill');
+	await page.setViewportSize({ width: 360, height: 800 });
+	await expect(map).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});

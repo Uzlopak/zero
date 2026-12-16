@@ -118,7 +118,7 @@ Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where t
 | M16 | Decode-gap counters (gaps over a bar, last and max gap in ms), engine decode-busy seconds and tokens | P2 | S | granit | exposes idle gaps between decode steps, the same question as others.md I1 |
 | M17 | Benchmark with four fixed fixtures in a **fixed order** (conversation, structured output, prose, 16.7k-token prefill), because drafter state carries across requests; seeded filler text, same on every machine | P1 | M | granit `bench.js` | folds into M5; the order and the filler rule are what make runs comparable |
 | M9 | Prometheus dashboard JSON (Grafana/Perses) | P3 | S | vllm | only if someone scrapes |
-| M10 | Expert hit-rate / heat map | P3 | M | Strata `experts.js` | all experts are resident in zero |
+| M10 | Expert selection heatmap | Implemented | M | Strata `experts.js` | [Expert activity](server.md#expert-activity) shows routing frequency, per-layer load and top experts for prefill and decode. Enable with `--expert-activity`. |
 | M11 | Remote access (tunnel, password, install as phone app) | P3 | L | inferzero | `--api-key` plus the user's own reverse proxy covers it |
 
 ## Implementation phases

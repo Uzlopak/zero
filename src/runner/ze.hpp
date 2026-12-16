@@ -4,6 +4,7 @@
 #include "model/config.hpp"
 #include <array>
 #include "runner/checkpoints.hpp"
+#include "runner/expert_activity.hpp"
 #include "runner/state_rows.hpp"
 #include "model/engram.hpp"
 #include "layers/attn.hpp"
@@ -39,6 +40,7 @@ struct Qwen4ZeOptions {
                           // model's indexer top-k (2048)
   uint32_t layers=0;      // load only the first layers, for checking; no head then
   bool trace=false;       // one submission per layer, so residuals can be read
+  bool expert_activity=false;  // collect per-layer counts for completed target passes
   bool batched=true;      // prompts in chunks (approximate, see prefill.hpp)
   bool draft_prefill=true; // record MTP cache preparation per prompt chunk; false: scalar oracle
   uint32_t draft_prefill_tile=8; // 16 selects the exact experimental cache projections
@@ -69,7 +71,7 @@ class Qwen4Ze {
   ~Qwen4Ze();
   // Sibling sequences, one pending token plus capped drafts each, at most eight
   // rows together. Results keep input order and each sequence's scalar RNG path.
-  struct BatchStep { Qwen4Ze* sequence;uint32_t pending,maximum; };
+  struct BatchStep { Qwen4Ze* sequence;uint32_t pending,maximum;bool prompt=false; };
   [[nodiscard]] static Result<std::vector<std::vector<uint32_t>>> speculate_batch(std::span<const BatchStep>);
   const void* sequence_group() const { return options_.trace||layers_!=c_.layers?nullptr:group_.get(); }
   static constexpr uint32_t default_positions=8192;
@@ -77,8 +79,9 @@ class Qwen4Ze {
   // before loading if the weights would not fit in available memory.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4Ze>> create(const GgufFile&, const Qwen4Engram&,
       const std::string& kernel_directory, const Qwen4ZeOptions& = {});
-  // Shares only context and immutable weights. Calls of sibling sequences must be serialized.
+  // Siblings share the context, immutable weights and optional activity totals. Serialize their calls.
   [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence() const;
+  std::shared_ptr<const ExpertActivity> expert_activity() const { return activity_; }
   uint32_t positions() const { return positions_; }
   std::string device_description() const { return context_->name()+" deviceID="+std::to_string(context_->device_id()); }
   size_t position() const { return tokens_.size(); }
@@ -88,7 +91,7 @@ class Qwen4Ze {
   // Advance prompt state without selecting a token or consuming a sampling draw.
   [[nodiscard]] Status prefill_only(std::span<const uint32_t> tokens, size_t following);
   static constexpr size_t prefill_piece=Qwen4ZePrefill::widths.front();  // tokens a call best brings
-  [[nodiscard]] Status forward(uint32_t token) { return prefill({&token,1}); }
+  [[nodiscard]] Status forward(uint32_t token) { return prefill_impl({&token,1},0,true,true); }
   [[nodiscard]] Result<int32_t> selected() const;
   [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
   [[nodiscard]] Status set_grammar(const ByteGrammar*, const Tokenizer*);
@@ -212,9 +215,9 @@ class Qwen4Ze {
   // position the block has seen (draft() ran there).
   [[nodiscard]] Status follow(uint32_t token, size_t position);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
-  [[nodiscard]] Status prefill_impl(std::span<const uint32_t>, size_t following, bool select_last);
+  [[nodiscard]] Status prefill_impl(std::span<const uint32_t>, size_t following, bool select_last, bool decode=false);
   [[nodiscard]] Status exact_prefix(std::span<const uint32_t>);
-  [[nodiscard]] Status step(uint32_t token, bool last);
+  [[nodiscard]] Status step(uint32_t token, bool last, bool decode=false);
   [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
   // Copies a chunk's last residual into the one-token path's, for the head.
   [[nodiscard]] Status adopt(const Qwen4ZePrefill&);
@@ -235,6 +238,11 @@ class Qwen4Ze {
   uint32_t positions_=0, layers_=0;
   std::shared_ptr<ZeContext> context_;
   std::shared_ptr<Qwen4ZeWeights> weights_;
+  static constexpr size_t expert_stride=256;  // max(256 experts, 8 rows * 16 choices * 2 words)
+  std::shared_ptr<ExpertActivity> activity_;
+  ZeBuffer expert_host_;
+  [[nodiscard]] Status prepare_experts();
+  [[nodiscard]] Status collect_experts(uint32_t rows,uint32_t prompt_mask,bool grouped=false);
   std::optional<Qwen4ZeHc> hc_;
   std::optional<Qwen4ZeGdn> gdn_;
   std::optional<Qwen4ZeAttn> attn_;

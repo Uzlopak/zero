@@ -96,11 +96,14 @@ get('search').oninput = get('outcome').onchange = () => { page = 0; table(); };
 get('prev').onclick = () => { page--; table(); };
 get('next').onclick = () => { page++; table(); };
 
-export function render(m, before, slots, queue, history, sampleTime) {
-  const data = summary(m);
+export function renderIdentity(m) {
   set('model',m.build.model);
   set('context',fmt(m.max_context_tokens)+' context'+(m.build.kv ? ' · '+m.build.kv.toUpperCase()+' KV' : ''));
   set('build',m.build.commit ? 'Build '+m.build.commit.slice(0,8) : '');
+}
+
+export function render(m, before, slots, queue, history, sampleTime) {
+  const data = summary(m);
   set('finished',fmt(data.finished));
   set('running',fmt(m.requests_running)+' running · '+fmt(m.requests_waiting)+' queued');
   set('tokens',fmt(m.generation_tokens_total));

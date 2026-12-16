@@ -32,6 +32,10 @@ struct Fake final : InferenceBenchBackend {
     events.push_back("clock"); return time; }
 };
 void options() {
+  test_require(!parse({"-m","m"}).expert_activity && parse({"-m","m","--expert-activity"}).expert_activity,
+      "expert collection is opt-in");
+  test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--expert-activity","--expert-activity"}),
+      "duplicate expert activity flag");
   test_require(parse({"-m","m","--draft"}).draft,"MTP cache maintenance option lost");
   test_require(!parse_inference_bench(std::vector<std::string_view>{"-m","m","--draft","--draft"}),
       "duplicate MTP option accepted");

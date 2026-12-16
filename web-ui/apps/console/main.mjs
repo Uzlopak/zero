@@ -1,5 +1,6 @@
 import { parseMetrics } from './metrics.mjs';
-import { get, render } from './view.mjs';
+import { get, render, renderIdentity } from './view.mjs';
+import { paintExperts, renderExperts } from './experts.mjs';
 
 let token = '';
 let dark = matchMedia('(prefers-color-scheme: dark)').matches;
@@ -12,6 +13,7 @@ try {
 document.documentElement.classList.toggle('dark',dark);
 get('theme').onclick = () => {
   const enabled = document.documentElement.classList.toggle('dark');
+  paintExperts();
   try { localStorage.setItem('zero.console.theme', enabled ? 'dark' : 'light'); } catch {}
 };
 
@@ -28,6 +30,7 @@ async function read(endpoint, signal) {
   if (response.status === 401) throw unauthorized;
   if (!response.ok) throw new Error('Server unavailable');
   if (endpoint === 'metrics') return parseMetrics(await response.text());
+  if (endpoint === 'experts') return response.json();
   const rows = await response.json();
   if (!Array.isArray(rows)) throw new Error('Invalid response');
   return rows;
@@ -45,6 +48,7 @@ function schedule() {
 
 async function refresh() {
   if (loading) return;
+  const experts = location.hash === '#experts';
   loading = true;
   clearTimeout(timer);
   get('refresh').disabled = true;
@@ -53,11 +57,18 @@ async function refresh() {
   try {
     const metrics = await read('metrics',controller.signal);
     const sampleTime = performance.now();
-    const [slots,queue,requests] = await Promise.all(['slots','queue','requests'].map(name=>read(name,controller.signal)));
+    const snapshot = experts ? await read('experts',controller.signal) :
+      await Promise.all(['slots','queue','requests'].map(name=>read(name,controller.signal)));
     get('login').hidden = get('error').hidden = true;
     get('dashboard').hidden = false;
-    render(metrics,before,slots,queue,requests,sampleTime);
-    before = { metrics, slots, sampleTime };
+    renderIdentity(metrics);
+    if (experts) {
+      renderExperts(snapshot);
+      before = undefined;
+    } else {
+      render(metrics,before,...snapshot,sampleTime);
+      before = { metrics, slots:snapshot[0], sampleTime };
+    }
     get('updated').textContent = new Date().toLocaleTimeString();
     status(paused ? 'Paused' : 'Live',paused ? '' : 'live');
   } catch (error) {
@@ -79,7 +90,8 @@ async function refresh() {
   } finally {
     clearTimeout(timeout);
     get('refresh').disabled = loading = false;
-    schedule();
+    if (experts !== (location.hash === '#experts') && get('login').hidden) refresh();
+    else schedule();
   }
 }
 
@@ -108,4 +120,13 @@ document.addEventListener('visibilitychange',()=>{
   clearTimeout(timer);
   if (!document.hidden && !paused && get('login').hidden) refresh();
 });
-refresh();
+function showView() {
+  const experts = location.hash === '#experts';
+  get('expert-view').hidden = !experts;
+  get('overview-view').hidden = experts;
+  for (const id of ['overview-link','experts-link']) get(id).removeAttribute('aria-current');
+  get(experts?'experts-link':'overview-link').setAttribute('aria-current','page');
+  if (get('login').hidden) refresh();
+}
+window.addEventListener('hashchange',showView);
+showView();

@@ -37,6 +37,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   Qwen4ZeOptions gpu;
   gpu.positions = engine.context;
   gpu.draft = parsed.draft;
+  gpu.expert_activity = options.expert_activity;
   gpu.dflash2 = parsed.drafter;
   gpu.drafts = parsed.drafts;
   gpu.ngram = parsed.ngram;
@@ -45,6 +46,7 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.paged_state=options.parallel>1;
   gpu.checkpoints = {parsed.checkpoints, (size_t(parsed.cache_ram_mib) << 20)/options.parallel};
   ZERO_ASSIGN(runner, Qwen4Ze::create(files->file, keep->engram, ze_kernel_directory(), gpu));
+  engine.experts = runner->expert_activity();
   const bool speculating = parsed.draft || !parsed.drafter.empty() || parsed.ngram;
   engine.cache = {options.prompt_cache, options.prompt_cache_all};
   engine.info = {{"architecture", "qwen4"}, {"kv", parsed.kv == KvCacheType::nvfp4 ? "nvfp4" : "f32"}, {"context", std::to_string(engine.context)},

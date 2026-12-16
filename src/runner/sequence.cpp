@@ -11,6 +11,7 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::new_sequence() const {
   auto child=std::unique_ptr<Qwen4Ze>(new Qwen4Ze(file_,engram_,c_,options));
   child->positions_=positions_;child->layers_=layers_;child->context_=context_;
   child->group_=group_;
+  child->activity_=activity_;
   ZERO_ASSIGN(weights,Qwen4ZeWeights::sequence(weights_));child->weights_=std::move(weights);
   if(options.trace)child->residuals_.resize(layers_);
   ZERO_CHECK(child->initialize(kernel_directory_));

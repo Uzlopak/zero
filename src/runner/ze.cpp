@@ -81,6 +81,10 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
        qwen4_qsa_width*qwen4_qsa_pooled_bytes(options.nvfp4_kv)/qwen4_qsa_block);
   ZERO_ASSIGN(bytes,fits(file,model->layers_,model->layers_==model->c_.layers,options.draft,screen+(options.paged_state?0:cache)));
   LoadingProgress::begin(bytes);
+  if (options.expert_activity) {
+    ZERO_ASSIGN(activity,ExpertActivity::create(model->layers_,model->c_.experts,model->c_.experts_used));
+    model->activity_=std::move(activity);
+  }
   if (options.trace) model->residuals_.resize(model->layers_);
   ZERO_CHECK(model->initialize(directory));
   model->keep_checkpoints_in_host_memory();
@@ -155,7 +159,7 @@ Status Qwen4Ze::collect(const ZeBatch& batch, const std::string& prefix) {
   return {};
 }
 
-Status Qwen4Ze::step(uint32_t token, bool last) {
+Status Qwen4Ze::step(uint32_t token, bool last, bool decode) {
   // The trunk's embedding replaces the residual the block reads.
   ZERO_CHECK(follow(token,tokens_.size()));
   tokens_.push_back(token);
@@ -188,6 +192,7 @@ Status Qwen4Ze::step(uint32_t token, bool last) {
     ZERO_CHECK(read);
     ZERO_CHECK(collect(trunk));
   }
+  if (activity_) ZERO_CHECK(collect_experts(1,decode?0u:1u));
   if(!last)return {};
   return decode_head_gate_?select_logits():select();
 }

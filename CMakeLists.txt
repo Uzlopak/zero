@@ -64,7 +64,7 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wall>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:${zero_duplicated_branches}>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fstack-usage>
                     $<$<COMPILE_LANG_AND_ID:CXX,GNU>:-Wstack-usage=32768>)
-add_library(zero_core src/core/yaml.cpp src/format/gguf.cpp
+add_library(zero_core src/runner/expert_activity.cpp src/core/yaml.cpp src/format/gguf.cpp
   src/format/qwen4_decode.cpp src/format/screen_codec.cpp)
 add_dependencies(zero_core no_exceptions_policy)
 add_custom_target(source_identity
@@ -107,7 +107,7 @@ add_test(NAME tokenizer_pretokenize COMMAND tokenizer_pretokenize_test)
 include(cmake/Civetweb.cmake)
 add_library(zero_serve STATIC src/serve/json.cpp src/serve/json_schema.cpp src/serve/json_document.cpp src/serve/grammar.cpp src/serve/constraints.cpp
   src/serve/tool_schema.cpp src/serve/request.cpp src/serve/constrained_history.cpp src/serve/reply.cpp src/serve/reply_call.cpp
-  src/serve/reply_channels.cpp src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/request_history.cpp src/serve/device.cpp src/serve/gpu_sensors.cpp src/serve/api.cpp src/serve/routes.cpp src/serve/fake.cpp src/serve/http.cpp)
+  src/serve/reply_channels.cpp src/serve/constrained_reply.cpp src/serve/generate.cpp src/serve/sequences.cpp src/serve/scheduler.cpp src/serve/joint_schedule.cpp src/serve/model_trace.cpp src/serve/draft_budget.cpp src/serve/metrics.cpp src/serve/experts.cpp src/serve/request_history.cpp src/serve/device.cpp src/serve/gpu_sensors.cpp src/serve/api.cpp src/serve/routes.cpp src/serve/fake.cpp src/serve/http.cpp)
 target_link_libraries(zero_serve PUBLIC zero_core civetweb PRIVATE simdjson zero_schema)
 add_executable(serve_test src/serve/serve_test.cpp src/text/inkling_chat_test_fixture.cpp)
 target_link_libraries(serve_test PRIVATE zero_serve simdjson)
@@ -136,6 +136,9 @@ add_executable(serve_web_contract_test src/serve/web_contract_test.cpp)
 target_link_libraries(serve_web_contract_test PRIVATE structured_test_fixtures simdjson)
 add_test(NAME serve_web_contract COMMAND serve_web_contract_test)
 set_tests_properties(serve_web_contract PROPERTIES TIMEOUT 20)
+add_executable(expert_activity_test src/runner/expert_activity_test.cpp)
+target_link_libraries(expert_activity_test PRIVATE zero_core)
+add_test(NAME expert_activity COMMAND expert_activity_test)
 add_executable(serve_metadata_contract_test src/serve/metadata_contract_test.cpp)
 target_link_libraries(serve_metadata_contract_test PRIVATE structured_test_fixtures simdjson)
 add_test(NAME serve_metadata_contract COMMAND serve_metadata_contract_test)
@@ -794,7 +797,7 @@ foreach(name ple head screen)
 endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
-add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
+add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
   src/runner/grammar.cpp src/runner/grammar_runtime.cpp
     src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
   src/layers/hc.cpp src/layers/gdn.cpp src/layers/attn.cpp src/layers/moe.cpp src/layers/ple.cpp
@@ -803,6 +806,8 @@ add_library(qwen4_ze STATIC src/runner/ze.cpp src/runner/prompt.cpp src/runner/s
   src/speculation/taps.cpp src/speculation/propose.cpp src/speculation/verify.cpp src/speculation/verify_record.cpp src/speculation/verify_joint.cpp src/speculation/verify_joint_states.cpp src/speculation/verify_joint_attn.cpp src/speculation/speculate.cpp src/layers/screen.cpp
   src/speculation/draft_rule.cpp src/speculation/draft_gate.cpp src/dflash2/ze_draft.cpp src/speculation/dflash.cpp src/speculation/ngram.cpp)
 target_link_libraries(qwen4_ze PUBLIC zero_core zero_ze dflash2_ze)
+add_executable(qwen4_expert_activity_check src/runner/expert_activity_check.cpp)
+target_link_libraries(qwen4_expert_activity_check PRIVATE qwen4_ze)
 add_executable(qwen4_sequences_check src/runner/sequences_check.cpp)
 target_link_libraries(qwen4_sequences_check PRIVATE qwen4_ze)
 add_executable(qwen4_joint_check src/runner/joint_check.cpp)

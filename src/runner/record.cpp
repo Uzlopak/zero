@@ -85,7 +85,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(sd,w.q8(p+"ffn_down_shexp.weight",c_.hidden,c_.shared_width));
     return moe_->record(batch,{c_.hidden,c_.experts,c_.experts_used,c_.expert_width,c_.shared_width},*s.mixed,*s.block,
         {*router,*shared_row,*gate,*up,*down,{*sg.words,*sg.scales},{*su.words,*su.scales},{*sd.words,*sd.scales}},
-        {*s.logits,*s.routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
+        {*s.logits,w.expert_buffer(i,*s.routes),*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
         step_);
   };
   ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
@@ -128,6 +128,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   phase.emplace("Create Level Zero context");
   if (!context_) { ZERO_ASSIGN(context,ZeContext::create());context_=std::move(context); }
   if (!weights_) { ZERO_ASSIGN(weights,Qwen4ZeWeights::create(*context_,file_));weights_=std::move(weights); }
+  if (activity_) ZERO_CHECK(prepare_experts());
   if (options_.paged_state) weights_->page_state(positions_,qsa_stride(),c_.pool);
   initialize_group();
   auto& ze=*context_;

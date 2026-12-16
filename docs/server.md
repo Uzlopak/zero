@@ -179,12 +179,43 @@ until the page closes or reloads.
 - The page polls every two seconds by default. Change the interval, pause or
   refresh manually with the controls at the top. Hidden tabs stop polling.
 
+### Expert activity
+
+Start a Qwen4 server with `--expert-activity` and open **Statistics → Expert
+activity** or `/console#experts`. Collection is off by default. When enabled it
+runs even when the page is closed. Only the expert tab polls the routing data.
+
+Each hexagon represents one layer and expert. Use 1×, 2× or 3× zoom and scroll horizontally to inspect nearby experts.
+
+The blue heatmap shows the fraction of evaluated rows that selected each
+expert. Rows of the grid are target layers, columns are expert IDs. Both
+start at zero. The color scale uses the square root of the rate relative
+to the displayed peak so that rare selections remain visible. Hover, tap or
+use the arrow keys to inspect exact values. The selected layer shows its
+eight most frequently selected experts, the number used and the ratio of
+the busiest expert's count to the mean across all experts, including zeros.
+
+Choose **Prefill** for newly evaluated prompt rows, including the final prompt
+token, or **Decode** for generated inputs and all draft rows evaluated by
+the verifier, including rejections. Reused prompt tokens, the drafter itself
+and shared experts are excluded. **Last pass** shows the last completed
+target pass containing the selected phase. One pass may combine slots.
+**Since server start** accumulates across requests, slots and cache resets.
+Neither view measures expert weight residency or execution time.
+
 ## Routes
 
 - `POST /v1/chat/completions`: streaming and not, tools, `reasoning_content`, `stop`, `usage`.
 - `POST /v1/completions`: a raw string prompt.
 - `GET /v1/models` lists one text model and its context limit. `GET /health` is public.
 - `GET /tools` returns an empty list. The server does not execute tools.
+- `GET /experts` uses the same authentication as `/metrics`. It returns
+  `{"enabled":false}` when disabled. An enabled snapshot contains `layers`,
+  `experts`, `used` (choices per row), `prefill` and `decode`. Each phase has
+  `rows` and `counts` for the process lifetime, plus `latest_rows` and
+  `latest` for the last pass. Both arrays use index `layer * experts + expert`.
+  Each layer's counts sum to `rows * used`. The server retains only aggregate
+  counts in memory and exposes no token IDs, routing weights or text.
 - `POST /v1/streams/lookup` accepts a `conversation_ids` array of strings and returns
   an empty list. Disconnecting cancels generation. There is no replay buffer.
 - `POST /tokenize` with `{"content":"text"}` returns `{"tokens":[...]}` without chat formatting.

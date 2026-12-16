@@ -82,6 +82,23 @@ struct WideRunner : StubRunner {
   Status prefill(std::span<const uint32_t> tokens, size_t after) { following = after; return prefill(tokens); }
 };
 
+struct PhaseRunner : StubRunner {
+  size_t decoded=0;
+  Status forward(uint32_t) { ++fed; ++decoded; return {}; }
+};
+void prompt_tail() {
+  auto stub=std::make_unique<PhaseRunner>();
+  auto* runner=stub.get();
+  RunnerModel<PhaseRunner> model(nullptr,std::move(stub),0);
+  const uint32_t token=123;
+  for (int i=0;i<2;++i) {
+    test_ok(model.configure({}));
+    test_value(model.select({&token,1}));
+    test_value(model.select({&token,1}));
+  }
+  test_require(runner->decoded==2 && runner->fed==4,"one prompt tail and one decode per request");
+}
+
 void prompt_pieces() {
   auto stub = std::make_unique<WideRunner>();
   auto* runner = stub.get();
@@ -266,11 +283,12 @@ struct LimitedRunner:StubRunner {
   }
 };
 struct JointRunner:ConstraintRunner {
-  struct BatchStep {JointRunner* sequence;uint32_t pending,maximum;};
+  struct BatchStep {JointRunner* sequence;uint32_t pending,maximum;bool prompt=false;};
   const void* sequence_group() const {static const int group=0;return &group;}
   static Result<std::vector<std::vector<uint32_t>>> speculate_batch(std::span<const BatchStep> steps) {
     std::vector<std::vector<uint32_t>> out;
     for(const auto& step:steps) {
+      test_require(step.prompt==(step.pending==1),"joint prompt tails are attributed separately");
       test_require(step.sequence->active,"every batched peer must enable output constraints");
       if(step.sequence->fail)return failure("joint runner failed",ErrorCode::validation);
       step.sequence->fed+=step.maximum+1;out.emplace_back(step.maximum+1,step.pending+100);
@@ -314,6 +332,7 @@ int main() {
   sampling_and_feeding();
   rewind_keeps_everything_or_nothing();
   prompt_pieces();
+  prompt_tail();
   speculation_counts();
   prompt_cache_passes_through();
   drafting_counts_the_consumed_tokens();

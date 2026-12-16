@@ -41,9 +41,26 @@ independent tests too. Both values in `-pg` must be positive.
 | `-r`, `--repetitions` | positive measured repetition count | 5 |
 | `--seed` | unsigned 64-bit synthetic input seed | 0 |
 | `--draft` | maintain MTP caches during prefill and fixed-input decode; no speculative generation | off |
+| `--expert-activity` | include the server's target-model routing collection in both timed phases | off |
 | `--temp` | GPU sampling temperature; zero selects greedy | 0 |
 | `--top-p` | nucleus cutoff; one samples without truncation | 0.9 |
 | `-o`, `--output` | `markdown` or `json`, written to stdout | markdown |
+
+## Expert activity overhead
+
+Use the same model, seed, prompt and generation lengths and repetition count
+with and without `--expert-activity`. Alternate the run order. The enabled run
+includes a single bulk readback per target pass and the aggregation of the
+per-layer counts. It excludes HTTP polling. JSON records the enabled setting
+in `runtime.expert_activity`. The optional model check below compares the
+logits and selected tokens bit for bit with collection off and on, including
+prompt remainders, MTP verification and a mixed two-slot pass.
+
+```sh
+build/qwen4_expert_activity_check MODEL.gguf ENGRAM build/ze
+build/zero bench -m MODEL.gguf --ple ENGRAM -p 512 -n 64 -r 3 --seed 42 -o json
+build/zero bench -m MODEL.gguf --ple ENGRAM -p 512 -n 64 -r 3 --seed 42 -o json --expert-activity
+```
 
 ## Default output
 

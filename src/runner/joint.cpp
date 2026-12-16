@@ -22,6 +22,7 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
   uint32_t bound=0;
   for(size_t i=0;i<steps.size();++i) {
     const auto& input=steps[i];auto* s=input.sequence;
+    if (input.prompt && input.maximum) return failure("a prompt row cannot propose drafts");
     if(!s||s->group_!=first->group_||s->failed_||s->profiling_!=first->profiling_||s->options_.trace||s->layers_!=s->c_.layers||input.pending>=s->c_.vocab||s->tokens_.size()>=s->positions_)
       return failure("incompatible or invalid decode sequence");
     for(size_t j=0;j<i;++j)if(steps[j].sequence==s)return failure("duplicate decode sequence");
@@ -30,6 +31,11 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
     if(bound>Qwen4ZeVerify::max_width)return failure("decode batch exceeds eight rows");
   }
   if(steps.size()==1) {
+    if (steps[0].prompt) {
+      ZERO_CHECK(first->prefill({&steps[0].pending,1}));
+      ZERO_ASSIGN(token,first->selected());
+      return std::vector<std::vector<uint32_t>>{{uint32_t(token)}};
+    }
     auto& s=*first;
     if(steps[0].maximum&&!s.verify_.empty()) {
       ZERO_ASSIGN(known,s.speculate(steps[0].pending,steps[0].maximum));return std::vector<std::vector<uint32_t>>{std::move(known)};
@@ -90,6 +96,11 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
       if(auto* trace=profile?DispatchTrace::current():nullptr)
         stage.emplace(*trace,std::string(trace->context())+" | shared target");
       ZERO_CHECK(verify.run_joint(runs,read,profile));
+      if (first->activity_) {
+        uint32_t mask=0;
+        for (size_t i=0;i<plans.size();++i) if (steps[i].prompt) mask|=1u<<plans[i].first;
+        ZERO_CHECK(first->collect_experts(width,mask));
+      }
     }
     std::vector<uint32_t> accepted;
     for(size_t i=0;i<plans.size();++i) {

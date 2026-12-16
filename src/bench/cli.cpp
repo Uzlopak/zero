@@ -24,6 +24,7 @@ std::string text(const GgufFile& file,const char* key) {
         "  -b, --batch-size N     logical prompt batch (default 2048)\n"
         "  -ub, --ubatch-size N   physical graph capacity\n"
         "  --ple FILE            Qwen4 engram table (1024-token physical chunks)\n"
+        "  --expert-activity     collect per-layer expert routing statistics\n"
         "  --draft               maintain MTP caches, without speculative generation\n"
         "  -ctk, --cache-type-k T Qwen4: KV cache type, f32 (default) or nvfp4\n"
         "  -ctv, --cache-type-v T the same type as -ctk: one cache holds keys and values\n"

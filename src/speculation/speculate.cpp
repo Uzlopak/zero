@@ -105,6 +105,7 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
     tokens_.resize(position);
     ZERO_CHECK(failed(ran));
   }
+  if (activity_) ZERO_CHECK(failed(collect_experts(width,0)));
   // Row t's choice is the token after row t's token: draft t + 1 stands while every row before agrees.
   std::vector<uint32_t> picks;
   uint32_t accepted=0;

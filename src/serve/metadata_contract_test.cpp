@@ -1,5 +1,6 @@
 // Normal and rejected server operations adapted from llama.cpp basic/security tests.
 #include "serve/fake.hpp"
+#include "runner/expert_activity.hpp"
 #include "serve/response_test_fixture.hpp"
 #include "core/test_support.hpp"
 #include <array>
@@ -12,6 +13,21 @@ namespace {
 ApiTestResponse call(ServeApi& api,std::string path,std::string method="GET",std::string key={},std::string host="localhost",
     std::string type="application/json",std::string body=R"({"messages":[{"role":"user","content":"Hi"}]})") {
   ApiTestResponse response;api.handle({std::move(method),std::move(path),std::move(key),std::move(type),std::move(host),std::move(body)},response);return response;
+}
+void experts() {
+  ServeApi disabled(fake_engine(), {});
+  test_require(call(disabled,"/experts").body==R"({"enabled":false})" && call(disabled,"/experts","POST").status==405,
+      "expert collection is opt-in and read-only");
+  auto engine=fake_engine();
+  auto activity=test_value(ExpertActivity::create(1,3,2));
+  engine.experts=activity;
+  ServeApi api(std::move(engine),{});
+  const uint32_t ids[]{2,0,9,9};
+  test_ok(activity->routes(ids,4,1,0));
+  const auto reply=call(api,"/experts");
+  test_require(reply.status==200 && reply.body.contains(R"("enabled":true)") &&
+      reply.body.contains(R"("counts":[1,0,1])") && reply.body.contains(R"("latest":[1,0,1])"),
+      "live layer-major counts and latest pass");
 }
 void history() {
   ServeApi api(fake_engine(), {});
@@ -74,7 +90,7 @@ void authentication() {
   test_require(call(api,"/v1/streams/lookup","POST").status==401,"stream discovery requires the key");
   test_require(call(api,"/tokenize","POST").status==401,"tokenizer requires the key");
   test_require(call(api,"/health").status==200,"health is public");
-  for(const auto path:{"/v1/models","/props","/metrics","/requests","/tools","/slots","/queue","/v1/chat/completions","/v1/completions"}) {
+  for(const auto path:{"/v1/models","/props","/metrics","/requests","/experts","/tools","/slots","/queue","/v1/chat/completions","/v1/completions"}) {
     const bool completion=std::string_view(path).ends_with("completions");
     const auto body=std::string_view(path)=="/v1/completions"?R"({"prompt":"Hi"})":R"({"messages":[{"role":"user","content":"Hi"}]})";
     for(const std::string_view key:{"","Bearer wrong","fixture-secret","Bearer fixture-secret-extra","Bearer fixture-secre"}) {
@@ -109,4 +125,4 @@ void routing() {
   test_require(call(remote,"/health","GET",{},"model.internal:8080").status==200,"configured network mode accepts its Host");
 }
 }
-int main(){metadata();history();authentication();routing();std::cout<<"metadata, authenticated operations, routing and security contracts passed\n";}
+int main(){metadata();experts();history();authentication();routing();std::cout<<"metadata, authenticated operations, routing and security contracts passed\n";}
