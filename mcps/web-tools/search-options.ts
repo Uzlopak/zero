@@ -1,3 +1,4 @@
+import { domainToASCII } from 'node:url';
 import { count } from './network.ts';
 import { exceedsCharacters, truncate } from './text.ts';
 
@@ -41,8 +42,14 @@ export function phrase(value: string, name = 'query', limit = 2000) {
 }
 
 function domain(value: string) {
-  const host = value.toLowerCase().trim().replace(/\.$/, '');
-  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host))
+  // Match URL.hostname's IDN encoding. Reject URL syntax before conversion
+  // because domainToASCII can silently discard a path or query.
+  const name = value.replace(/[。．｡]/g, '.').replace(/\.$/, '');
+  const host = /[\s%/\\?#@:]/.test(name) || !name.includes('.') ? '' : domainToASCII(name);
+  if (
+    host.length > 253 ||
+    host.split('.').some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+  )
     throw new Error('Invalid domain filter: ' + truncate(value, 100));
   return host;
 }
@@ -93,6 +100,19 @@ export function parseOptions(tool: string, args: SearchOptions) {
     defaultCount = 8;
   }
   const numResults = count(args.numResults, defaultCount, 100, 'numResults');
+  for (const key of [
+    'includeDomains',
+    'excludeDomains',
+    'includeText',
+    'excludeText',
+    'additionalQueries',
+    'subpageTarget'
+  ] as const) {
+    const values = options[key];
+    if (!values) continue;
+    if (values.length > (key === 'additionalQueries' ? 5 : 20)) throw new Error('Too many entries in ' + key);
+    options[key] = values.length ? values.map((v) => phrase(v, key, 500)) : undefined;
+  }
   const includes = options.includeDomains?.map(domain) ?? [];
   const excludes = options.excludeDomains?.map(domain) ?? [];
   const allowedHost = (url: URL) => {
@@ -123,19 +143,6 @@ export function parseOptions(tool: string, args: SearchOptions) {
     throw new Error('Publication date bounds are reversed');
   if (args.userLocation !== undefined && !/^[a-z]{2}$/i.test(args.userLocation))
     throw new Error('userLocation needs a two-letter country code');
-  for (const key of [
-    'includeDomains',
-    'excludeDomains',
-    'includeText',
-    'excludeText',
-    'additionalQueries',
-    'subpageTarget'
-  ] as const) {
-    const values = options[key];
-    if (!values) continue;
-    if (values.length > (key === 'additionalQueries' ? 5 : 20)) throw new Error('Too many entries in ' + key);
-    options[key] = values.length ? values.map((v) => phrase(v, key, 500)) : undefined;
-  }
   if (args.subpages !== undefined) count(args.subpages, 1, 10, 'subpages');
   if (options.subpageTarget && !args.subpages) throw new Error('subpageTarget requires subpages');
   if (args.summaryQuery !== undefined && !args.enableSummary)

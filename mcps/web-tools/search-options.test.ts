@@ -177,3 +177,46 @@ test('basic search consumes standalone category hints without changing literal U
     'https://docs.test/category:news'
   ]);
 });
+
+test('international domain filters match their ASCII hostnames and respect exclusions', async (t) => {
+  const links = [
+    'https://notbücher.example/',
+    'https://secret.xn--bcher-kva.example/',
+    'https://deep.secret.bücher.example/',
+    'https://news.bücher.example./article',
+    'https://xn--bcher-kva.example/'
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: links.map((url) => ({ url })) }));
+  const options = {
+    query: 'book',
+    type: 'lite',
+    includeDomains: [' BÜCHER.example. '],
+    excludeDomains: ['secret.bücher.example']
+  };
+  const found = await snippets().find(tool, options, t.signal);
+  assert.deepEqual(
+    found.map((source) => source.url),
+    links.slice(-2).map((url) => new URL(url).href)
+  );
+});
+
+test('reject malformed host labels and URL parts in domain filters before search', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [] }));
+  for (const host of [
+    '-bad.example',
+    'host-.example',
+    'x'.repeat(64) + '.example',
+    'docs.example/path',
+    'docs.example?flag',
+    'docs.example#part',
+    'docs.example:443',
+    'docs.exa\tmple'
+  ]) {
+    await assert.rejects(
+      snippets().find(tool, { query: 'book', type: 'lite', excludeDomains: [host] }, t.signal),
+      /Invalid domain filter/,
+      host
+    );
+  }
+  assert.equal(request.mock.callCount(), 0);
+});
