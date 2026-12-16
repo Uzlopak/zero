@@ -169,6 +169,13 @@ content from earlier chats if you approve a search. Denial returns a refusal
 to the model. Zero validates model calls against the supplied schemas and
 executes no tools on the inference host.
 
+An agent can use a result to request another tool. Each call needs its own
+approval, including calls proposed together. Use **Stop** to end a run
+while approval is pending. When multiple MCP servers offer the same tool
+name, the first enabled match in Settings supplies the definition and runs
+the call. To select a different server, disable the first match in **+ → Tools**
+before sending your message.
+
 ## Statistics overview
 
 With the bundled UI enabled, open **Statistics** in the chat sidebar or visit

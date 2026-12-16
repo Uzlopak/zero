@@ -78,10 +78,13 @@ function mockTurns(...turns: Turn[]): ApiChatMessageData[][] {
 }
 
 function mockTools(source: ToolSource, ...names: string[]) {
-	vi.spyOn(toolsStore, 'getEnabledToolsForLLM').mockReturnValue(
-		names.map((name) => ({ function: { name, parameters: {} }, type: 'function' }))
+	vi.spyOn(toolsStore, 'getEnabledToolEntries').mockReturnValue(
+		names.map((name) => ({
+			definition: { function: { name, parameters: {} }, type: 'function' },
+			key: toolsStore.getToolKey(source, name),
+			source
+		}))
 	);
-	vi.spyOn(toolsStore, 'getToolSource').mockReturnValue(source);
 }
 
 // callbacks that log their calls in order
@@ -172,8 +175,6 @@ beforeEach(async () => {
 		async (messages) => messages as ApiChatMessageData[]
 	);
 	vi.spyOn(toolsStore, 'fetchServerTools').mockResolvedValue();
-	vi.spyOn(toolsStore, 'getToolServerLabel').mockReturnValue('Browser');
-	vi.spyOn(toolsStore, 'getPermissionKey').mockReturnValue('tool-key');
 	vi.spyOn(permissionsStore, 'hasTool').mockReturnValue(true);
 });
 
@@ -209,7 +210,7 @@ describe('agentic flow', () => {
 	});
 
 	it('is not handled when no tool is enabled', async () => {
-		vi.spyOn(toolsStore, 'getEnabledToolsForLLM').mockReturnValue([]);
+		vi.spyOn(toolsStore, 'getEnabledToolEntries').mockReturnValue([]);
 
 		const send = vi.spyOn(ChatService, 'sendMessage');
 
@@ -299,7 +300,7 @@ describe('agentic flow', () => {
 
 		await vi.waitFor(() =>
 			expect(agenticStore.getPendingPermissionRequest(CONV_ID)).toEqual({
-				serverLabel: 'Browser',
+				serverLabel: 'Browser Tools',
 				toolCallId: 'call_0',
 				toolName: BuiltInTool.BROWSER_GET_DATETIME
 			})
@@ -609,10 +610,17 @@ describe('agentic flow with extensions', () => {
 				)
 		});
 		mockTools(ToolSource.MCP, 'search');
-		vi.mocked(toolsStore.getEnabledToolsForLLM).mockImplementation(() => {
+		vi.mocked(toolsStore.getEnabledToolEntries).mockImplementation(() => {
 			order.push('list');
 
-			return [{ function: { name: 'search', parameters: {} }, type: 'function' }];
+			return [
+				{
+					definition: { function: { name: 'search', parameters: {} }, type: 'function' },
+					source: ToolSource.MCP,
+					key: 'mcp-docs:search',
+					serverId: 'docs'
+				}
+			];
 		});
 
 		const controller = new AbortController();
@@ -625,7 +633,7 @@ describe('agentic flow with extensions', () => {
 		expect(await runFlow(callbacks, controller.signal)).toEqual({ handled: true });
 		expect(order).toEqual(['prepare', 'list', 'execute']);
 		expect(execute.mock.calls[0][0]).toEqual({ arguments: '{}', id: 'call_0', name: 'search' });
-		expect(execute.mock.calls[0][1]).toMatchObject({ conversationId: CONV_ID });
+		expect(execute.mock.calls[0][1]).toMatchObject({ conversationId: CONV_ID, groupId: 'docs' });
 		expect(execute.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
 		expect(requests[1][2]).toMatchObject({ content: 'found it', role: 'tool' });
 		expect(named('onFlowComplete')[0][1]).toMatchObject({
@@ -748,7 +756,7 @@ describe('agentic flow with extensions', () => {
 		const hook = vi.fn();
 
 		await activateExtension({ activate: (ctx) => ctx.contribute('flow', hook) });
-		vi.spyOn(toolsStore, 'getEnabledToolsForLLM').mockReturnValue([]);
+		vi.spyOn(toolsStore, 'getEnabledToolEntries').mockReturnValue([]);
 
 		expect(await runFlow(recorder().callbacks)).toEqual({ handled: false });
 		expect(hook).not.toHaveBeenCalled();

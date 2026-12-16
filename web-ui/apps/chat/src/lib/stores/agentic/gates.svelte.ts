@@ -134,9 +134,9 @@ export class AgenticGates {
 		toolName: string,
 		serverLabel: string,
 		toolCallId: string,
+		permissionKey: string,
 		signal?: AbortSignal
 	): Promise<ToolPermissionDecision> {
-		const permissionKey = toolsStore.getPermissionKey(toolName);
 		// the run's own conversation decides, not the one on screen: a run goes on in the background
 		const conversation =
 			conversationsStore.conversations.find((c) => c.id === conversationId) ?? null;
@@ -172,8 +172,7 @@ export class AgenticGates {
 								? t.serverName === serverLabel
 								: toolsStore.getToolServerLabel(t.definition.function.name) === serverLabel
 						)
-						.map((t) => toolsStore.getPermissionKey(t.definition.function.name)!)
-						.filter((k): k is string => k !== null);
+						.map((t) => t.key);
 
 					permissionsStore.allowTools(serverToolKeys);
 				}

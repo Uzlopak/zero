@@ -224,30 +224,27 @@ class ToolsStore {
 		disabledTools: ReadonlySet<string> = this._disabledTools,
 		disabledCategories: ReadonlySet<ToolSource> = this._disabledToolCategories
 	): OpenAIToolDefinition[] {
-		const enabledNames = new SvelteSet<string>();
+		return this.getEnabledToolEntries(disabledTools, disabledCategories).map(
+			(entry) => entry.definition
+		);
+	}
 
-		for (const entry of this.allTools) {
-			if (this.isEntryEnabled(entry, disabledTools, disabledCategories)) {
-				enabledNames.add(entry.definition.function.name);
-			}
-		}
+	/** Bind the first enabled entry for each name to the run, including its permission key and owner. */
+	getEnabledToolEntries(
+		disabledTools: ReadonlySet<string>,
+		disabledCategories: ReadonlySet<ToolSource>
+	): ToolEntry[] {
+		const seen = new Set<string>();
 
-		const result: OpenAIToolDefinition[] = [];
-		const seen = new SvelteSet<string>();
-		const take = (def: OpenAIToolDefinition) => {
-			const name = def.function.name;
+		return this.allTools.filter((entry) => {
+			const name = entry.definition.function.name;
 
-			if (!enabledNames.has(name) || seen.has(name)) return;
+			if (seen.has(name) || !this.isEntryEnabled(entry, disabledTools, disabledCategories))
+				return false;
 
 			seen.add(name);
-			result.push(def);
-		};
-
-		for (const provider of this.enabledProviders) {
-			for (const entry of provider.entries()) take(entry.definition);
-		}
-
-		return result;
+			return true;
+		});
 	}
 
 	/** Icon URL of a tool group, when its provider has one */

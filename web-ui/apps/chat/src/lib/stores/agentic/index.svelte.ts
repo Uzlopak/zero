@@ -71,6 +71,7 @@ import type {
 	AgenticSession,
 	OpenAIToolDefinition,
 	SettingsConfigType,
+	ToolEntry,
 	ToolExecutionResult
 } from '#lib/types/index.ts';
 import { createAsyncQueue } from '#lib/utils/async-queue.ts';
@@ -303,7 +304,7 @@ class AgenticStore {
 		messages: ApiChatMessageData[],
 		toolPolicy?: AgenticToolPolicy
 	): Promise<{ messages: ApiChatMessageData[]; tools: OpenAIToolDefinition[] }> {
-		const tools = await this.toolsFor(toolPolicy);
+		const tools = (await this.toolsFor(toolPolicy)).map((entry) => entry.definition);
 
 		return {
 			messages: tools.length > 0 ? (toAgenticMessages(messages) as ApiChatMessageData[]) : messages,
@@ -415,14 +416,14 @@ class AgenticStore {
 		context: ToolContext;
 		conversationId: string;
 		effectiveModel: string;
+		entry: ToolEntry;
 		toolCall: ToolCall;
 	}): Promise<ToolExecutionResult> {
-		const { callbacks, context, conversationId, effectiveModel, toolCall } = params;
+		const { callbacks, context, conversationId, effectiveModel, entry, toolCall } = params;
 		const toolName = toolCall.function.name;
-		const source = toolsStore.getToolSource(toolName);
-		const provider = source ? toolsStore.providerFor(source) : undefined;
+		const provider = toolsStore.providerFor(entry.source);
 
-		if (!provider) throw new Error(`Unknown tool: ${toolName}`);
+		if (!provider || provider.enabled?.() === false) throw new Error(`Unknown tool: ${toolName}`);
 
 		// live output needs a result message that can change while the tool runs
 		const showsLiveOutput = !!(
@@ -433,6 +434,7 @@ class AgenticStore {
 			{ arguments: toolCall.function.arguments, id: toolCall.id, name: toolName },
 			{
 				conversationId,
+				groupId: entry.serverId,
 				model: effectiveModel,
 				signal: context.signal,
 				update: showsLiveOutput ? (content) => context.update(content) : undefined
@@ -448,7 +450,7 @@ class AgenticStore {
 		conversationId: string;
 		messages: ApiChatMessageData[];
 		options: AgenticFlowOptions;
-		tools: ReturnType<typeof toolsStore.getEnabledToolsForLLM>;
+		tools: ToolEntry[];
 		agenticConfig: AgenticConfig;
 		callbacks: AgenticFlowCallbacks;
 		signal?: AbortSignal;
@@ -473,10 +475,10 @@ class AgenticStore {
 		const startedAt = this.sessions.get(conversationId)?.startedAt ?? Date.now();
 		const effectiveModel = options.model || modelsStore.models[0]?.model || '';
 		const harness = createHarness(this.inferenceClient(options, conversationId));
-		const harnessTools: Tool[] = tools.map((definition) => ({
-			definition,
+		const harnessTools: Tool[] = tools.map((entry) => ({
+			definition: entry.definition,
 			execute: (toolCall, context) =>
-				this.executeTool({ callbacks, context, conversationId, effectiveModel, toolCall })
+				this.executeTool({ callbacks, context, conversationId, effectiveModel, entry, toolCall })
 		}));
 		// result messages of streaming tools, created while the tool runs, by tool call id
 		const streamedResults = new SvelteMap<string, { content: string; messageId: string }>();
@@ -676,17 +678,19 @@ class AgenticStore {
 		context: ToolContext;
 		conversationId: string;
 		effectiveModel: string;
+		entry: ToolEntry;
 		toolCall: ToolCall;
 	}): Promise<ToolResult> {
-		const { callbacks, context, conversationId, effectiveModel, toolCall } = params;
+		const { callbacks, context, conversationId, effectiveModel, entry, toolCall } = params;
 		const toolName = toolCall.function.name;
-		const serverLabel = toolsStore.getToolServerLabel(toolName);
+		const serverLabel = entry.serverName || toolsStore.providerFor(entry.source)?.label || '';
 		// Ask for permission before executing the tool
 		const permission = await this.gates.requestPermission(
 			conversationId,
 			toolName,
 			serverLabel,
 			toolCall.id,
+			entry.key,
 			context.signal
 		);
 
@@ -713,6 +717,7 @@ class AgenticStore {
 							context,
 							conversationId,
 							effectiveModel,
+							entry,
 							toolCall
 						});
 		} catch (error) {
@@ -898,7 +903,7 @@ class AgenticStore {
 	 * makes a provider start over; a caller without a policy falls back to
 	 * the global defaults.
 	 */
-	private async toolsFor(toolPolicy?: AgenticToolPolicy): Promise<OpenAIToolDefinition[]> {
+	private async toolsFor(toolPolicy?: AgenticToolPolicy): Promise<ToolEntry[]> {
 		// a message sent right after the app opened still gets the extensions' tools and flow hooks
 		await extensions.settled;
 
@@ -919,7 +924,7 @@ class AgenticStore {
 
 		for (const provider of toolsStore.providers) await provider.prepare?.();
 
-		return toolsStore.getEnabledToolsForLLM(disabledTools, disabledToolCategories);
+		return toolsStore.getEnabledToolEntries(disabledTools, disabledToolCategories);
 	}
 
 	private updateSession(conversationId: string, update: Partial<AgenticSession>): void {

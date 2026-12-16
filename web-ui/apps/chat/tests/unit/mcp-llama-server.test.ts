@@ -182,6 +182,19 @@ describe('llama-server MCP tools with the MCP extension', () => {
 
 		expect(provider().isConfigured()).toBe(false);
 	});
+
+	it('keeps the selected browser server and reports tool failures back to the agent', async () => {
+		const failure = { content: 'Item not found', isError: true };
+		const execute = vi.spyOn(mcpStore, 'executeTool').mockResolvedValue(failure);
+		const call = { arguments: '{}', id: 'call-1', name: 'my_fs_read' };
+		const result = await provider().execute(call, { ...CONTEXT, groupId: 'docs' });
+		expect(result).toEqual(failure);
+		expect(execute).toHaveBeenCalledWith(
+			{ id: call.id, function: { name: call.name, arguments: call.arguments } },
+			undefined,
+			'docs'
+		);
+	});
 });
 
 describe('the servers llama-server runs', () => {

@@ -35,6 +35,8 @@ export interface ToolProviderCall {
 
 /** What a provider's `execute` gets besides the call. */
 export interface ToolProviderContext {
+	/** The group selected when the run offered this tool to the model. */
+	groupId?: string;
 	conversationId: string;
 	/** The model the flow runs with. */
 	model: string;

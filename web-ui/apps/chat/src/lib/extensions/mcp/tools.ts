@@ -9,6 +9,7 @@ import { JsonSchemaType, ServerToolType, ToolCallType, ToolSource } from '#lib/e
 import McpToolGroupIdentity from '#lib/extensions/mcp/components/contributions/McpToolGroupIdentity.svelte';
 import { HealthCheckStatus } from '#lib/extensions/mcp/enums.ts';
 import {
+	LLAMA_SERVER_MCP_GROUP_PREFIX,
 	executeLlamaServerMcpTool,
 	isLlamaServerMcpTool,
 	llamaServerMcpServers
@@ -115,17 +116,10 @@ function listTools(): ToolProviderEntry[] {
 
 	const out: ToolProviderEntry[] = [];
 	const connections = mcpStore.getConnections();
-	// a connection can outlive its MCP server for a moment (removed or switched off, closing):
-	// only the saved MCP servers that are on list tools, so every view follows at once
-	const enabledIds = new Set(
-		mcpStore
-			.getServers()
-			.filter((server) => server.enabled)
-			.map((server) => server.id)
-	);
-
-	for (const [serverId, connection] of connections) {
-		if (!enabledIds.has(serverId)) continue;
+	// Use enabled servers in settings order. A closing connection can outlive its settings.
+	for (const { id: serverId, enabled } of mcpStore.getServers()) {
+		const connection = connections.get(serverId);
+		if (!enabled || !connection) continue;
 
 		const groupLabel = mcpStore.getServerDisplayName(serverId);
 
@@ -238,24 +232,19 @@ const toolProvider: ToolProvider = {
 		enableAllToolsForServer(serverId);
 	},
 	entries: listTools,
-	async execute(call, { signal }) {
-		// a name both offer is the browser server's, its tool is the one listed first, unless
-		// that server is switched off: then the tool the model was given is llama-server's
-		const browserServerId = mcpStore.getToolServer(call.name);
-		const runsInBrowser =
-			browserServerId !== undefined && policyEnabledServerIds().includes(browserServerId);
-
-		if (!runsInBrowser && isLlamaServerMcpTool(call.name)) {
+	async execute(call, { groupId, signal }) {
+		if (
+			groupId?.startsWith(LLAMA_SERVER_MCP_GROUP_PREFIX) ||
+			(!groupId && !mcpStore.getToolServer(call.name) && isLlamaServerMcpTool(call.name))
+		) {
 			return executeLlamaServerMcpTool(call.name, call.arguments, signal);
 		}
 
-		const result = await mcpStore.executeTool(
+		return mcpStore.executeTool(
 			{ function: { arguments: call.arguments, name: call.name }, id: call.id },
-			signal
+			signal,
+			groupId
 		);
-
-		// a result the server marks as an error still goes to the model as a normal result
-		return { content: result.content, isError: false };
 	},
 	groupIcon: (serverId) => mcpStore.getServerFavicon(serverId),
 	groupIdentity: McpToolGroupIdentity,

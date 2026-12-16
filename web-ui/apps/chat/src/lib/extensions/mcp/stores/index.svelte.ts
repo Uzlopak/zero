@@ -401,20 +401,34 @@ class MCPStore implements McpHealthHost {
 		return this.initialize(signature, mcpConfig!);
 	}
 
-	async executeTool(toolCall: MCPToolCall, signal?: AbortSignal): Promise<ToolExecutionResult> {
+	async executeTool(
+		toolCall: MCPToolCall,
+		signal?: AbortSignal,
+		serverId?: string
+	): Promise<ToolExecutionResult> {
 		return this.executeToolByName(
 			toolCall.function.name,
 			this.parseToolArguments(toolCall.function.arguments),
-			signal
+			signal,
+			serverId
 		);
 	}
 
 	async executeToolByName(
 		toolName: string,
 		args: Record<string, unknown>,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		serverId?: string
 	): Promise<ToolExecutionResult> {
-		const serverName = this.toolsIndex.get(toolName);
+		const serverName = serverId ?? this.toolsIndex.get(toolName);
+		if (
+			serverId &&
+			(!this.isFeatureEnabled ||
+				!this.getServerById(serverId)?.enabled ||
+				!this.connections.get(serverId)?.tools.some((tool) => tool.name === toolName))
+		) {
+			throw new Error(`Tool ${toolName} is no longer available on ${serverId}`);
+		}
 
 		if (!serverName) throw new Error(`Unknown tool: ${toolName}`);
 
