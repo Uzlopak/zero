@@ -153,3 +153,49 @@ test('malformed provider responses do not leak body fragments', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('sensitive backend response'));
   await assert.rejects(backend(new URL('http://provider.test'), t.signal), /Invalid JSON response$/);
 });
+
+test('a late successful page read cannot turn a cancelled fetch into a result', async () => {
+  const stop = new AbortController();
+  const result = fetchPages(
+    { urls: ['https://docs.test/'] },
+    async (url) => {
+      stop.abort();
+      return { title: 'Late', url, text: 'not requested anymore', links: [] };
+    },
+    stop.signal
+  );
+  await assert.rejects(result, /abort/i);
+});
+
+test('backend dispatch and body decoding honor cancellation even with a late response', async (t) => {
+  const url = new URL('https://search.test/');
+  const stop = new AbortController();
+  const request = t.mock.method(globalThis, 'fetch', async () => {
+    stop.abort();
+    return Response.json({ results: [] });
+  });
+  await assert.rejects(backend(url, AbortSignal.abort()), /abort/i);
+  assert.equal(request.mock.callCount(), 0);
+  await assert.rejects(backend(url, stop.signal), /abort/i);
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test('a page that arrives after cancellation is discarded before reading its body', async (t) => {
+  const stop = new AbortController();
+  const cancel = t.mock.fn();
+  t.mock.method(globalThis, 'fetch', async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('page'));
+      },
+      pull(controller) {
+        controller.close();
+      },
+      cancel
+    });
+    stop.abort();
+    return new Response(body, { headers: { 'content-type': 'text/plain' } });
+  });
+  await assert.rejects(readPublic('https://docs.test/', stop.signal), /abort/i);
+  assert.equal(cancel.mock.callCount(), 1);
+});

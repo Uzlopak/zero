@@ -119,6 +119,7 @@ export async function fetchPages(
     signal.throwIfAborted();
     try {
       const page = await read(publicUrl(raw).href, signal);
+      signal.throwIfAborted();
       const lines = ['# ' + page.title, 'URL: ' + page.url];
       if (page.published) lines.push('Published: ' + page.published);
       if (page.author) lines.push('Author: ' + page.author);

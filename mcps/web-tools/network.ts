@@ -61,6 +61,16 @@ export async function boundedText(response: Response, limit: number): Promise<st
 
 export type DocumentBody = { url: string; type: string; body: string };
 
+async function fetchResponse(url: URL, init: RequestInit & { signal: AbortSignal }) {
+  init.signal.throwIfAborted();
+  const response = await globalThis.fetch(url, init);
+  if (init.signal.aborted) {
+    void response.body?.cancel().catch(() => {});
+    init.signal.throwIfAborted();
+  }
+  return response;
+}
+
 export async function readPublic(
   raw: string,
   parent: AbortSignal,
@@ -98,7 +108,7 @@ export async function readPublic(
           accept: 'text/html, text/markdown, text/plain, application/xhtml+xml'
         }
       };
-      const response = await globalThis.fetch(url, init);
+      const response = await fetchResponse(url, init);
       const location = response.headers.get('location');
       if ([301, 302, 303, 307, 308].includes(response.status) && location) {
         await response.body?.cancel();
@@ -115,6 +125,7 @@ export async function readPublic(
         throw new Error('Unsupported content type: ' + (type || 'missing'));
       }
       const bytes = await boundedBytes(response, 2 * 1024 * 1024);
+      signal.throwIfAborted();
       const charset = new MIMEType(contentType).params.get('charset') ?? undefined;
       const encoding = sniffEncoding(bytes, {
         transportLayerEncodingLabel: charset,
@@ -131,8 +142,9 @@ export async function readPublic(
 }
 
 export async function backend(url: URL, signal: AbortSignal, init: RequestInit = {}) {
-  const response = await globalThis.fetch(url, { ...init, signal, redirect: 'error' });
+  const response = await fetchResponse(url, { ...init, signal, redirect: 'error' });
   const body = await boundedText(response, 2 * 1024 * 1024);
+  signal.throwIfAborted();
   try {
     const data = JSON.parse(body);
     if (data && typeof data === 'object' && !Array.isArray(data)) return data as Record<string, unknown>;

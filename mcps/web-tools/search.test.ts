@@ -288,3 +288,25 @@ test('advanced search follows a targeted Markdown subpage within the requested b
   assert.deepEqual(reads, [url(0), 'https://docs.test/api']);
   assert.match(found.text, /Subpage: https:\/\/docs.test\/api\nAPI details/);
 });
+
+test('cancellation during the final summary prevents a late result and further page reads', async (t) => {
+  provider(t, 4);
+  const stop = new AbortController();
+  const reads: string[] = [];
+  const search = new Search(
+    'https://search.test',
+    async (url) => {
+      reads.push(url);
+      return { url, title: 'Guide', text: 'Full page', links: [] };
+    },
+    async () => {
+      stop.abort();
+      return 'Late summary';
+    }
+  );
+  await assert.rejects(
+    search.find(tool, { query: 'x', numResults: 1, enableSummary: true }, stop.signal),
+    /abort/i
+  );
+  assert.deepEqual(reads, [url(0)]);
+});

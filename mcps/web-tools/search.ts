@@ -77,7 +77,9 @@ export class Search {
   async find(tool: string, args: SearchOptions, parent: AbortSignal) {
     const controller = new AbortController();
     try {
-      return await this.collect(tool, args, AbortSignal.any([parent, controller.signal]));
+      const results = await this.collect(tool, args, AbortSignal.any([parent, controller.signal]));
+      parent.throwIfAborted();
+      return results;
     } catch (error) {
       controller.abort(error);
       throw error;
@@ -118,6 +120,7 @@ export class Search {
     const rendered = new Map<string, Promise<string>>();
     let remaining = maxPageReads;
     const read: Reader = (...args) => {
+      signal.throwIfAborted();
       remaining--;
       return this.read(...args);
     };
