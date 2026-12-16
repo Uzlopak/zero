@@ -127,7 +127,8 @@ impl Dfa {
         out.start = ids[self.start as usize]; out
     }
     pub fn words(&self) -> Vec<u32> {
-        let mut words = vec![self.next.len() as u32, self.start, 0, 0];
+        let counted = self.next.iter().flatten().any(|&edge| edge >= 0x4000);
+        let mut words = vec![self.next.len() as u32, self.start, u32::from(counted), 0];
         words.extend(self.accept.iter().map(|&yes| yes as u32));
         for row in &self.next { words.extend(row); }
         words

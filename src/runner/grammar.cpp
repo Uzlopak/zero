@@ -9,6 +9,7 @@ Result<std::unique_ptr<Qwen4ZeGrammar>> Qwen4ZeGrammar::create(ZeContext& contex
     std::span<const GrammarToken> vocabulary) {
   if (vocabulary.empty() || vocabulary.size() > size_t(INT32_MAX)) return failure("invalid grammar vocabulary size");
   auto out = std::unique_ptr<Qwen4ZeGrammar>(new Qwen4ZeGrammar(context));
+  out->directory_ = directory;
   out->vocab_ = uint32_t(vocabulary.size());
   for (const char* name : {"grammar_prefix","grammar_mask","grammar_commit","greedy","sample"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
@@ -43,10 +44,26 @@ Status Qwen4ZeGrammar::configure(const ByteGrammar* program) {
   enabled_ = false;
   if (!program) return {};
   const auto& words = program->words;
-  if (words.size() < 4 || !words[0] || words[0] > 8193 || !words[1] || words[1] >= words[0] ||
-      words.size() != 4 + size_t(words[0])*257) return failure("invalid GPU grammar program");
-  for (size_t i=4;i<4+words[0];++i) if (words[i]>1 || (i==4 && words[i])) return failure("invalid GPU grammar acceptance flags");
-  for (size_t i=4+words[0];i<words.size();++i) if (words[i]>=words[0]) return failure("invalid GPU grammar transition");
+  // A server shares an immutable program across turns. A live owner prevents
+  // an allocator reusing a freed address from matching an older upload.
+  if (const auto prior=uploaded_.lock(); prior && prior.get()==program) {
+    ZERO_CHECK(context_.copy(state_.mapped(),&words[1],4));
+    enabled_ = true;
+    return {};
+  }
+  uploaded_.reset();
+  if (!program->valid()) return failure("invalid GPU grammar program");
+  counted_ = words[2]!=0;
+  if (counted_) {
+    for (const char* name : {"grammar_counted_prefix","grammar_counted_mask","grammar_counted_commit"}) {
+      if (kernels_.contains(name)) continue;
+      ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context_,directory_,name));
+      const auto& info=kernel.kernel.info();
+      if (info.subgroup_size!=8 || info.registers!=128 || info.spill_bytes || info.private_bytes)
+        return failure("counted grammar kernel exceeds its SIMD8/128-register/no-spill contract",ErrorCode::validation);
+      kernels_.emplace(name,std::move(kernel));
+    }
+  }
   ZERO_ASSIGN(device,ZeBuffer::create(context_,words.size()*4,ZeMemory::device));
   ZERO_CHECK(context_.copy(device.mapped(),words.data(),device.size()));
   const std::array<uint64_t,4> control{uint64_t(reinterpret_cast<uintptr_t>(device.mapped())),
@@ -54,7 +71,9 @@ Status Qwen4ZeGrammar::configure(const ByteGrammar* program) {
       uint64_t(reinterpret_cast<uintptr_t>(state_.mapped()))};
   ZERO_CHECK(context_.copy(control_.mapped(),control.data(),sizeof(control)));
   ZERO_CHECK(context_.copy(state_.mapped(),&words[1],4));
-  program_ = std::move(device); enabled_ = true;
+  program_ = std::move(device);
+  uploaded_ = program->weak_from_this();
+  enabled_ = true;
   return {};
 }
 Status Qwen4ZeGrammar::record(ZeBatch& batch,const Buffers& b,uint32_t rows,ZeGate& sampling) {
@@ -65,9 +84,9 @@ Status Qwen4ZeGrammar::record(ZeBatch& batch,const Buffers& b,uint32_t rows,ZeGa
       b.sampled.size()<(rows==1?4:size_t(rows)*16) || b.sample_partials.size()<size_t(rows)*chunks*kSampleBins*4 ||
       b.ids.size()<size_t(rows)*4) return failure("incomplete GPU grammar selection buffers");
   const auto u=[](uint32_t value){return ZeArg::u32(value);};
-  ZERO_CHECK(batch.add("grammar_prefix",kernels_.at("grammar_prefix").kernel,{1,1,1},{8,1,1},
+  ZERO_CHECK(batch.add("grammar_prefix",kernels_.at(counted_?"grammar_counted_prefix":"grammar_prefix").kernel,{1,1,1},{8,1,1},
       {control_,b.ids,row_states_,u(vocab_),u(rows)}));
-  ZERO_CHECK(batch.add("grammar_mask",kernels_.at("grammar_mask").kernel,{(vocab_+127)/128,rows,1},{128,1,1},
+  ZERO_CHECK(batch.add("grammar_mask",kernels_.at(counted_?"grammar_counted_mask":"grammar_mask").kernel,{(vocab_+127)/128,rows,1},{128,1,1},
       {control_,row_states_,b.logits,u(vocab_),u(rows)}));
   for(uint32_t pass=0;pass<2;++pass)
     ZERO_CHECK(batch.add("greedy",kernels_.at("greedy").kernel,{pass?1:tiles,rows,1},{128,1,1},
@@ -81,7 +100,7 @@ Status Qwen4ZeGrammar::record(ZeBatch& batch,const Buffers& b,uint32_t rows,ZeGa
   for(uint32_t round=0;round<6;++round){ZERO_CHECK(pass(1,chunks));ZERO_CHECK(pass(2,1));}
   ZERO_CHECK(pass(3,chunks));ZERO_CHECK(pass(4,1));ZERO_CHECK(pass(5,1));
   batch.set_gate(nullptr);
-  return batch.add("grammar_commit",kernels_.at("grammar_commit").kernel,{1,1,1},{8,1,1},
+  return batch.add("grammar_commit",kernels_.at(counted_?"grammar_counted_commit":"grammar_commit").kernel,{1,1,1},{8,1,1},
       {control_,row_states_,b.picks,b.sampled,sampling.args,b.ids,u(vocab_),u(rows)});
 }
 }

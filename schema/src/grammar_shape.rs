@@ -146,5 +146,7 @@ pub fn expand(schema: &Value) -> Result<Value, String> {
         }
         Ok(Value::Object(result))
     }
-    visit(schema, schema, &mut BTreeSet::new(), 0)
+    let mut root = schema.clone();
+    crate::dialect::normalize(&mut root)?;
+    visit(&root, &root, &mut BTreeSet::new(), 0)
 }

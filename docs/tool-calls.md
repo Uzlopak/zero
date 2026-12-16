@@ -89,41 +89,63 @@ a call stays separate from a finished answer. Clients continue to receive the
 usual `message.content` or streamed `delta.content` fields. Schema-formatted
 answers retain their existing structured envelope.
 
-The supported Draft 2020-12 profile includes:
+Zero defaults to Draft 2020-12. For an explicit Draft 7 schema it applies
+Draft 7 reference rules before composing the tool envelope. Draft 7 tuple
+items and dependencies are available only for completed-call validation.
+
+The generation profile supports these features.
 
 - Typed scalar values and nullable type unions, finite `enum` and `const`.
 - Declared object properties, required/additional-property rules, property
   counts, `propertyNames`, `patternProperties` over declared names, and
   `dependentRequired`/`dependentSchemas`.
 - Typed arrays, `prefixItems`, item counts, and `contains` with match counts.
-- Exact decimal numeric bounds; Unicode string lengths and regular patterns
+- Exact decimal numeric bounds, Unicode string lengths and regular patterns
   using explicit literals/classes, grouping, alternation and repetition.
 - Local JSON Pointer references, `allOf`/`anyOf`/`oneOf`, `not`, and
   `if`/`then`/`else`.
 
-Generation uses canonical JSON: declared object keys are sorted, numbers use
-decimal notation without redundant zeros, and strings use a canonical escape
-spelling. It generates declared property names only. This is a valid subset of
-the schema's possible JSON encodings, rather than every permitted spelling.
-Arbitrary property maps, recursive/anchor references, untyped generators,
-`format`, `multipleOf`, `uniqueItems: true` outside finite enum/const values, and regex dot/shorthand,
-lookarounds or flags are outside the GPU profile. A finite enum/const may still
-be compiled when all its values can be checked directly against those rules.
+Generation sorts declared object keys, emits decimals without redundant
+zeros and uses canonical string escapes. Objects with declared properties
+generate only those names. A free-form object with no declared fields and
+`additionalProperties` omitted, true or an empty schema can generate arbitrary
+keys. Its values can be scalars, arrays or objects, up to four container
+levels including the map itself. The final JSON parser rejects duplicate
+keys before a tool call is delivered.
+
+Simple string fields with a maximum length from 512 to 65,535 use a device
+counter for Unicode scalars. A split UTF-8 character or escape consumes one
+unit across token boundaries. The counter travels with each speculative
+row and only the accepted prefix commits. Other requests use the original
+DFA kernels. This counter and the free-form map generator apply to direct
+fields and array items, including in separate named tool branches. They
+cannot be combined with overlapping predicates on the same value.
+
+Typed dynamic property maps, recursive or anchor references, untyped generators,
+`format`, `multipleOf`, general `uniqueItems: true`, regex dot or shorthand,
+lookarounds and flags remain outside the generation profile. A finite enum
+or const can still compile when its values can be checked directly.
 
 Resource limits include 8192 live DFA states, 16 nested value levels, 32 declared
-properties per object, 32 union branches, explicit string length bounds up to
-4096 characters and bounded compiler work. Array count tracking is limited to
-256 positions and 32 contains matches. Large schema literals also have a digit
+properties per object, 32 union branches and bounded compiler work. String bounds
+without a counter are limited to 4096 characters and the DFA state budget.
+Array count tracking is limited to 256 positions and 32 contains matches. Large schema literals also have a digit
 budget. A valid schema exceeding a compiler budget receives an explicit error.
 
 ## Completed-result validation
 
-Each function's parameters and the generated response schema are compiled once
-per request with pinned
+For automatic tool calls, Zero retains one compiled catalog per server. It
+requires the same tool definitions, thinking mode and constraint policy.
+Named or required choices, custom stops, response schemas and catalogs larger
+than 256 KiB bypass reuse. The cache holds no messages or model state. Each
+sequence can reuse the immutable grammar on the device and resets its position
+and string counter before starting a new reply.
+
+Zero validates function parameters and the generated response schema with pinned
 [`jsonschema` 0.58.6](https://docs.rs/jsonschema/0.58.6/jsonschema/) through Rust
-FFI. C++ retains checked `Result`/`Status` errors. This validator supports a
-broader Draft 2020-12 profile than GPU generation, including known format
-assertions and offline embedded/local resources. Unknown formats and unresolved
+FFI. C++ retains checked `Result`/`Status` errors. The validator supports
+Draft 7 and Draft 2020-12, including known format assertions and offline
+embedded or local resources. Unknown formats and unresolved
 references are rejected; network URLs and files are never fetched. Regex
 backtracking is limited to 10000 steps. JSON nesting is limited to 128; decimal
 values retain arbitrary precision. Duplicate JSON members, duplicate tool names
@@ -149,7 +171,7 @@ reply conversion, greedy/sampling masks and MTP accepted-state commits. Native
 kernels use SIMD8 and 128 registers without spills/private scratch.
 
 The [adapted llama.cpp corpus](../tests/structured/README.md) adds 128 schema
-fixtures and 4823 output expectations, including explicit unsupported/invalid
+fixtures and 4833 output expectations, including explicit unsupported/invalid
 cases. Native masks use the same fixtures, all byte tokens and composite values,
 with accepted/rejected speculative prefixes, UTF-8 fragments and EOS. A scripted
 48-request matrix checks API continuation, streaming, sampling, failure recovery
@@ -177,10 +199,12 @@ needed. The full model/OpenCode regression is separate from this focused result.
 
 The opt-in native benchmark uses the actual vocabulary, shared production
 selection recording and an independent byte-transition oracle. It alternates
-unprofiled selection batches and records profiling samples separately:
+unprofiled selection batches and records profiling samples separately. Add
+`--counted` to exercise the 32,000-character limit used by deep search.
 
 ```sh
 build/ze_grammar_bench MODEL.gguf BASE_KERNEL_DIR CANDIDATE_KERNEL_DIR > samples.csv
+build/ze_grammar_bench MODEL.gguf BASE_KERNEL_DIR CANDIDATE_KERNEL_DIR --counted > counted.csv
 ```
 
 A native result alone does not establish model throughput. Three manual mask

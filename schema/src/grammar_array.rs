@@ -1,7 +1,7 @@
 use crate::dfa::{Dfa, Op};
 use crate::grammar::Compiler;
 use crate::grammar_shape::Shape;
-use crate::nfa::{concat, Nfa};
+use crate::nfa::Nfa;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -39,6 +39,7 @@ pub fn language(compiler: &mut Compiler, shape: &Shape, schema: &Value) -> Resul
     nfa.embed(start, first, &Dfa::literal(b"["))?;
     let mut work = vec![((0usize, 0usize), first)];
     let mut ids = HashMap::from([((0usize, 0usize), first)]);
+    let mut entries = HashMap::new();
     let mut i = 0;
     while i < work.len() {
         let ((position, found), state) = work[i];
@@ -56,8 +57,15 @@ pub fn language(compiler: &mut Compiler, shape: &Shape, schema: &Value) -> Resul
                 if work.len() >= 2048 { return Err("GPU array counting exceeds its state budget".into()); }
                 let next = nfa.state()?; ids.insert(key, next); work.push((key, next)); next
             };
-            let value = if position == 0 { value.clone() } else { concat(&[Dfa::literal(b","), value.clone()])? };
-            nfa.embed(state, next, &value)?;
+            let slot = (position.min(prefix.len()),matches,next);
+            let entry = if let Some(&id) = entries.get(&slot) { id } else {
+                let id = nfa.state()?;
+                nfa.embed(id,next,value)?;
+                entries.insert(slot,id);
+                id
+            };
+            if position == 0 { nfa.epsilon(state,entry); }
+            else { nfa.embed(state,entry,&Dfa::literal(b","))?; }
         }
         i += 1;
     }

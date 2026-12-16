@@ -1,4 +1,7 @@
 mod value;
+mod dialect;
+mod grammar_leaves;
+mod grammar_map;
 mod dfa;
 mod nfa;
 mod grammar;
@@ -9,7 +12,7 @@ mod grammar_number;
 mod grammar_string;
 mod json_document;
 
-use jsonschema::{Draft, PatternOptions, Validator};
+use jsonschema::{PatternOptions, Validator};
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::{ptr, slice};
@@ -57,13 +60,8 @@ pub unsafe extern "C" fn zero_grammar_expand(source: Bytes, sink: Sink, output: 
 
 fn compile(bytes: &[u8]) -> Result<Validator, String> {
     let schema = value::parse(bytes)?;
-    if let Some(dialect) = schema.get("$schema") {
-        if dialect.as_str() != Some("https://json-schema.org/draft/2020-12/schema") {
-            return Err("only the JSON Schema Draft 2020-12 dialect is supported".into());
-        }
-    }
     jsonschema::options()
-        .with_draft(Draft::Draft202012)
+        .with_draft(dialect::draft(&schema)?)
         .offline()
         .should_validate_formats(true)
         .should_ignore_unknown_formats(false)

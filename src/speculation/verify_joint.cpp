@@ -57,13 +57,15 @@ Status Qwen4ZeVerify::run_joint(std::span<const SegmentRun> runs,const std::func
     auto& s=segments_[i];const auto& r=runs[i];
     if(r.tokens.size()!=s.count||(!r.draws.empty()&&r.draws.size()!=s.count))return failure("invalid segment rows/draws");
     s.sampled=!r.draws.empty();s.constrained=r.grammar&&r.grammar->enabled();
-    if(s.constrained&&!s.grammar) {
-      ZERO_ASSIGN(batch,ZeBatch::create(context_,24));s.grammar.emplace(std::move(batch));
-      ZERO_CHECK(r.grammar->record(*s.grammar,{*s.selection[0],*s.selection[1],*s.selection[2],*s.selection[3],
+    s.counted=s.constrained&&r.grammar->counted();
+    auto& selection=s.grammar[s.counted];
+    if(s.constrained&&s.grammar_owner&&s.grammar_owner!=r.grammar)return failure("joint grammar owner changed");
+    if(s.constrained&&!selection) {
+      ZERO_ASSIGN(batch,ZeBatch::create(context_,24));
+      ZERO_CHECK(r.grammar->record(batch,{*s.selection[0],*s.selection[1],*s.selection[2],*s.selection[3],
         *s.selection[4],*s.selection[5],*s.selection[6]},s.count,s.sample));
-      ZERO_CHECK(s.grammar->prepare());s.grammar_owner=r.grammar;
+      ZERO_CHECK(batch.prepare());selection.emplace(std::move(batch));s.grammar_owner=r.grammar;
     }
-    if(s.constrained&&s.grammar_owner!=r.grammar)return failure("joint grammar owner changed");
     // Recording a new grammar populates its gate slots. Apply the runtime choice afterwards,
     // including the first greedy run, so grammar_commit uses the same selector as pick().
     if(s.sampled) {
@@ -81,7 +83,7 @@ Status Qwen4ZeVerify::run_joint(std::span<const SegmentRun> runs,const std::func
   ZERO_CHECK(trunk_->release());ZERO_CHECK(trunk_->finish());ZERO_CHECK(read);
   ZERO_CHECK(collect_joint(*trunk_,profile));
   for(auto& s:segments_) {
-    ZeBatch* selection=s.constrained?&*s.grammar:s.sampled?&*s.sampling:nullptr;
+    ZeBatch* selection=s.constrained?&*s.grammar[s.counted]:s.sampled?&*s.sampling:nullptr;
     if(selection) {
       std::optional<DispatchTrace::Scope> stage;
       if(auto* trace=profile?DispatchTrace::current():nullptr)

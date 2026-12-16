@@ -64,7 +64,7 @@ Status ServeApi::save_cache() {
 
 void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   const RequestDefaults defaults{options_.sampling, options_.thinking, engine_.fill_empty_assistant, engine_.named_effort,
-      options_.ignore_unsupported, options_.constrain_tools};
+      options_.ignore_unsupported, options_.constrain_tools, &tool_cache_};
   auto request = chat ? parse_chat_request(call.body, defaults) : parse_completion_request(call.body, defaults);
   if (!request) return reject(out, 400, request.error().message);
 
@@ -138,7 +138,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
   } turn{metrics_};
   if (!present()) return;
   if (cancelled_) return fail(503,"the server is shutting down");
-  if (const auto configured=lease.model().constrain(request->grammar?&*request->grammar:nullptr);!configured)
+  if (const auto configured=lease.model().constrain(request->grammar.get());!configured)
     return fail(configured.error().code==ErrorCode::unsupported?400:500,configured.error().message);
 
   bool alive = true;

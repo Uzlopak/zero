@@ -47,12 +47,20 @@ pub fn language(compiler: &mut Compiler, shape: &Shape, schema: &Value) -> Resul
     }
     nfa.embed(start, stages[0][0], &Dfa::literal(b"{"))?;
     for (i, (required, field)) in fields.iter().enumerate() {
+        let mut entries = vec![None; cap+1];
         for used in 0..=cap {
             if !required { nfa.epsilon(stages[i][used], stages[i + 1][used]); }
             if used >= max { continue; }
             let next = (used + 1).min(cap);
-            let language = if used == 0 { field.clone() } else { concat(&[Dfa::literal(b","), field.clone()])? };
-            nfa.embed(stages[i][used], stages[i + 1][next], &language)?;
+            // Once the count saturates, both comma paths enter the same value.
+            let entry = if let Some(id) = entries[next] { id } else {
+                let id = nfa.state()?;
+                nfa.embed(id, stages[i + 1][next], field)?;
+                entries[next] = Some(id);
+                id
+            };
+            if used == 0 { nfa.epsilon(stages[i][used], entry); }
+            else { nfa.embed(stages[i][used], entry, &Dfa::literal(b","))?; }
         }
     }
     for used in min..=cap { if used <= max { nfa.embed(stages[count][used], end, &Dfa::literal(b"}"))?; } }

@@ -25,11 +25,12 @@ impl Compiler {
                 if branches.len() > 32 { return Err("GPU union exceeds 32 schema branches".into()); }
                 let mut base = schema.clone(); base.as_object_mut().unwrap().remove(key);
                 let mut out = Dfa::none();
+                let subtract = key == "oneOf" && !crate::grammar_leaves::disjoint(branches);
                 for (i, branch) in branches.iter().enumerate() {
                     let combined = json!({"allOf":[base,branch]});
                     let shape = Shape::infer(&[&combined], 0)?;
                     let mut language = self.value(&combined, &shape)?;
-                    if key == "oneOf" { for (j, other) in branches.iter().enumerate() { if i != j {
+                    if subtract { for (j, other) in branches.iter().enumerate() { if i != j {
                         language = language.product(&self.value(other, &shape)?, Op::Minus)?;
                     } } }
                     out = out.product(&language, Op::Or)?;
@@ -43,6 +44,10 @@ impl Compiler {
     pub fn kind(&mut self, shape: &Shape, kind: &str) -> Result<Dfa, String> {
         let present = shape.types.contains(kind);
         let mut out = match kind {
+            slot if present && slot.starts_with('@') => {
+                let index = slot[1..].parse::<u8>().map_err(|_| "invalid internal grammar value")?;
+                Dfa::literal(&[255, index])
+            }
             "null" if present => Dfa::literal(b"null"),
             "boolean" if present => Dfa::literal(b"false").product(&Dfa::literal(b"true"), Op::Or)?,
             "string" if present => crate::grammar_string::language(&Value::Bool(true))?,
@@ -161,7 +166,9 @@ impl Compiler {
 }
 pub fn compile(source: &[u8], thinking: bool) -> Result<Dfa, String> {
     crate::compile(source)?;
-    let schema = expand(&crate::value::parse(source)?)?;
+    let mut schema = expand(&crate::value::parse(source)?)?;
+    let mut slots = Vec::new();
+    crate::grammar_leaves::lower(&mut schema, &mut slots)?;
     let mut grammar = Compiler::new().entry(&schema)?;
     if grammar.start == 0 { return Err("schema has no representable value in the GPU generation profile".into()); }
     if thinking {
@@ -169,5 +176,6 @@ pub fn compile(source: &[u8], thinking: bool) -> Result<Dfa, String> {
         let marker=Dfa::regex("(?s:.*)</think>(?s:.*)")?;
         grammar=crate::nfa::concat(&[text.product(&marker,Op::Minus)?,Dfa::literal(b"</think>"),Dfa::regex("[ \\t\\r\\n]*")?,grammar])?;
     }
+    crate::grammar_leaves::install(&mut grammar, &slots)?;
     Ok(grammar)
 }

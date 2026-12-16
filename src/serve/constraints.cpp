@@ -8,6 +8,28 @@
 #include <simdjson.h>
 
 namespace zero::serve {
+bool ToolConstraintCache::restore(ApiRequest& request,bool force) const {
+  std::shared_ptr<const Entry> entry;
+  { const std::lock_guard lock(mutex_); entry=entry_; }
+  if (!entry || entry->force!=force || entry->thinking!=request.thinking || entry->tools!=request.tools_json) return false;
+  request.schemas=entry->schemas;
+  request.validators=entry->validators;
+  request.grammar=entry->grammar;
+  request.response_schema=entry->response;
+  if (entry->grammar) request.constraint_reply=ApiRequest::ConstraintReply::tool;
+  request.format_instruction=entry->format;
+  request.followup_instruction=entry->followup;
+  return true;
+}
+
+void ToolConstraintCache::remember(const ApiRequest& request,bool force) {
+  auto entry=std::make_shared<const Entry>(request.tools_json,request.format_instruction,
+      request.followup_instruction,request.thinking,force,request.schemas,request.validators,request.grammar,
+      request.response_schema);
+  const std::lock_guard lock(mutex_);
+  entry_.swap(entry);
+}
+
 Status prepare_constraints(std::string_view body,ApiRequest& request,const RequestDefaults& defaults) {
   simdjson::dom::parser parser;
   simdjson::dom::element root,value;
@@ -36,13 +58,21 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
   const bool has_tools=!root["tools"].get(value) && !value.is_null();
   if (has_tools && value.get(tools)) return failure("tools must be an array");
   std::optional<JsonDocument> document;
-  if (formatted || has_tools && tools.size() && choice!="none") {
+  if (formatted || (has_tools && tools.size() && choice!="none")) {
     ZERO_ASSIGN(parsed,JsonDocument::parse(body)); document.emplace(std::move(parsed));
   }
+  ToolConstraintCache* cache=nullptr;
   if (has_tools && tools.size() && choice!="none") {
     ZERO_ASSIGN(source,document->member("/tools"));
     if (!source) return failure("missing tool definitions");
     request.tools_json=std::move(*source);
+    // Forced choices, formatted answers and custom stops have different
+    // envelope or rejection rules. They always take the full validation path.
+    if (choice=="auto" && !formatted &&
+        request.stop.empty() && request.tools_json.size()<=256*1024) {
+      cache=defaults.tool_cache;
+      if (cache && cache->restore(request,defaults.constrain_tools)) return {};
+    }
     ZERO_CHECK(collect_tool_schemas(request.tools_json,request.schemas,request.validators));
   }
   if (!named.empty() && !request.validators.contains(named)) return failure("named tool_choice must name an offered function");
@@ -64,8 +94,11 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
     if (choice=="required") return failure("JSON response formatting cannot be combined with forced tool selection");
   }
   const bool tool_constraint=choice=="required" || strict ||
-      (defaults.constrain_tools || formatted) && !request.validators.empty();
-  if (!tool_constraint && !formatted) return {};
+      ((defaults.constrain_tools || formatted) && !request.validators.empty());
+  if (!tool_constraint && !formatted) {
+    if (cache) cache->remember(request,defaults.constrain_tools);
+    return {};
+  }
   if (!request.stop.empty()) return failure("custom stop strings are not supported with constrained generation");
   if (tool_constraint) {
     const std::string answer_key=formatted ? "content" : "final_answer";
@@ -115,7 +148,8 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
     request.format_instruction="Return one JSON value matching this schema: "+schema;
   }
   ZERO_ASSIGN(validator,JsonSchema::compile(schema)); request.response_schema.emplace(std::move(validator));
-  ZERO_ASSIGN(grammar,compile_grammar(schema,request.thinking)); request.grammar.emplace(std::move(grammar));
+  ZERO_ASSIGN(grammar,compile_grammar(schema,request.thinking)); request.grammar=std::make_shared<const ByteGrammar>(std::move(grammar));
+  if (cache) cache->remember(request,defaults.constrain_tools);
   return {};
 }
 }

@@ -151,13 +151,14 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   if (!draws.empty() && draws.size()!=width) return failure("Qwen4: a verify run takes one draw per row");
   ran_=false;
   constrained_=grammar && grammar->enabled();
-  if (constrained_ && !grammar_batch_) {
-    ZERO_ASSIGN(batch,ZeBatch::create(context_,24)); grammar_batch_.emplace(std::move(batch));
-    ZERO_CHECK(grammar->record(*grammar_batch_,{*buffers_.at("vocab_logits"),*buffers_.at("vocab_partials"),picks_,
+  auto& selection_batch=grammar_batches_[constrained_ && grammar->counted()];
+  if (constrained_ && grammar_owner_ && grammar_owner_!=grammar) return failure("verifier grammar owner changed");
+  if (constrained_ && !selection_batch) {
+    ZERO_ASSIGN(batch,ZeBatch::create(context_,24));
+    ZERO_CHECK(grammar->record(batch,{*buffers_.at("vocab_logits"),*buffers_.at("vocab_partials"),picks_,
         *buffers_.at("sample_partials"),params_,sampled_,ids_},width,*sample_gate_));
-    ZERO_CHECK(grammar_batch_->prepare()); grammar_owner_=grammar;
+    ZERO_CHECK(batch.prepare()); selection_batch.emplace(std::move(batch)); grammar_owner_=grammar;
   }
-  if (constrained_ && grammar_owner_!=grammar) return failure("a verifier's grammar owner must remain alive and stable");
   sampling_=!draws.empty();
   if (sampling_) {
     for (uint32_t t=0;t<width;++t) std::memcpy(params_.data<uint8_t>()+t*16,&draws[t],sizeof(SampleParams));
@@ -176,7 +177,7 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   ZERO_CHECK(trunk_->release());
   ZERO_CHECK(trunk_->finish());
   ZERO_CHECK(read);
-  if (constrained_) ZERO_CHECK(grammar_batch_->run(profile!=nullptr));
+  if (constrained_) ZERO_CHECK(selection_batch->run(profile!=nullptr));
   ran_=true;
   if (!profile) return {};
   ZERO_ASSIGN(times,trunk_->timings());
@@ -189,10 +190,10 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   }
   (*profile)["verify (between dispatches)"].ms+=times.total_ms-busy;
   if (constrained_) {
-    ZERO_ASSIGN(selection,grammar_batch_->timings());
+    ZERO_ASSIGN(selection,selection_batch->timings());
     double selection_busy=0;
     for(size_t i=0;i<selection.dispatch_ms.size();++i) {
-      (*profile)["verify constrained "+grammar_batch_->name(i)].ms+=selection.dispatch_ms[i];
+      (*profile)["verify constrained "+selection_batch->name(i)].ms+=selection.dispatch_ms[i];
       selection_busy+=selection.dispatch_ms[i];
     }
     (*profile)["verify constrained (between dispatches)"].ms+=selection.total_ms-selection_busy;

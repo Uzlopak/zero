@@ -23,19 +23,22 @@ Status Qwen4Ze::set_grammar(const ByteGrammar* program,const Tokenizer* tokenize
   return grammar_->configure(program);
 }
 Status Qwen4Ze::select_constrained() {
-  if (!grammar_batch_) {
+  auto& slot=grammar_batches_[grammar_->counted()];
+  if (!grammar_sample_gate_) {
     ZERO_ASSIGN(gate,ZeGate::create(*context_)); grammar_sample_gate_.emplace(std::move(gate));
-    ZERO_ASSIGN(batch,ZeBatch::create(*context_,24)); grammar_batch_.emplace(std::move(batch));
-    ZERO_CHECK(grammar_->record(*grammar_batch_,{*s_->vocab_logits,*s_->vocab_partials,state_,*s_->sample_partials,params_,token_,ids_},
+  }
+  if (!slot) {
+    ZERO_ASSIGN(batch,ZeBatch::create(*context_,24));
+    ZERO_CHECK(grammar_->record(batch,{*s_->vocab_logits,*s_->vocab_partials,state_,*s_->sample_partials,params_,token_,ids_},
         1,*grammar_sample_gate_));
-    ZERO_CHECK(grammar_batch_->prepare());
+    ZERO_CHECK(batch.prepare()); slot.emplace(std::move(batch));
   }
   speculated_=false; sampled_=temperature_>0;
   if (sampled_) {
     ZERO_ASSIGN(params,sample_params(temperature_,top_p_,draw())); *params_.data<SampleParams>()=params;
     ZERO_CHECK(grammar_sample_gate_->open());
   } else ZERO_CHECK(grammar_sample_gate_->close());
-  ZERO_CHECK(submit(*grammar_batch_)); selected_=true;
+  ZERO_CHECK(submit(*slot)); selected_=true;
   return {};
 }
 }

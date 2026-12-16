@@ -1,6 +1,7 @@
 // Native grammar-selection comparison; timings are deliberately outside ctest.
 #include "runner/grammar.hpp"
 #include "serve/grammar.hpp"
+#include "reference/base/grammar.hpp"
 #include "text/tokenizer.hpp"
 #include "format/gguf.hpp"
 #include "cli/model_sampler.hpp"
@@ -20,13 +21,10 @@ struct Arm {
   ZeGate gate;
   ZeBatch batch;
 };
-uint32_t advance(const ByteGrammar& p,uint32_t state,std::string_view bytes) {
-  for(const unsigned char byte:bytes) state=p.words[4+p.words[0]+size_t(state)*256+byte];
-  return state;
-}
 }
 int main(int argc,char** argv) {
-  if(argc!=4) {std::cerr<<"usage: ze_grammar_bench MODEL BASE_DIR CANDIDATE_DIR\n";return 2;}
+  const bool counted=argc==5 && std::string_view(argv[4])=="--counted";
+  if(argc!=4 && !counted) {std::cerr<<"usage: ze_grammar_bench MODEL BASE_DIR CANDIDATE_DIR [--counted]\n";return 2;}
   const auto file=test_value(GgufFile::open(argv[1]));
   const auto tokenizer=test_value(Tokenizer::create(file));
   test_require(tokenizer.byte_bpe(),"grammar runtime requires a byte-BPE vocabulary");
@@ -39,7 +37,7 @@ int main(int argc,char** argv) {
   }
   const uint32_t vocab=uint32_t(vocabulary.size()), proposal=uint32_t(test_value(tokenizer.encode("a"))[0]);
   auto context=test_value(ZeContext::create());
-  const auto program=test_value(serve::compile_grammar(R"({"type":"object","properties":{"answer":{"type":"string","maxLength":256},"ok":{"type":"boolean"}},"required":["answer","ok"],"additionalProperties":false})",true));
+  const auto program=test_value(serve::compile_grammar(R"({"type":"object","properties":{"answer":{"type":"string","maxLength":)"+std::string(counted?"32000":"256")+R"(},"ok":{"type":"boolean"}},"required":["answer","ok"],"additionalProperties":false})",true));
   const auto allocate=[&](size_t bytes){return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device));};
   const auto read=[&](const ZeBuffer& buffer){
     std::vector<uint32_t> out(buffer.size()/4);test_ok(context->copy(out.data(),buffer.mapped(),buffer.size()));return out;
@@ -66,7 +64,7 @@ int main(int argc,char** argv) {
     }
     const std::array<std::string_view,3> prefixes{"","</think>\n","</think>\n{\"answer\":\""};
     for(size_t scenario=0;scenario<prefixes.size();++scenario) {
-      const uint32_t start=advance(program,program.words[1],prefixes[scenario]);
+      const uint32_t start=grammar_advance(program,program.words[1],prefixes[scenario]);
       test_require(start!=0,"benchmark prefix must be reachable");
       const auto reset=[&](Arm& a){
         test_ok(context->copy(a.grammar->state_buffer().mapped(),&start,4));
@@ -75,11 +73,11 @@ int main(int argc,char** argv) {
       uint32_t row_state=start;
       std::vector<uint32_t> expected(logits.size());
       for(uint32_t row=0;row<rows;++row) {
-        if(row)row_state=advance(program,row_state,vocabulary[proposal].bytes);
+        if(row)row_state=grammar_advance(program,row_state,vocabulary[proposal].bytes);
         for(uint32_t id=0;id<vocab;++id) {
           const auto& token=vocabulary[id];
-          const bool valid=token.kind==1?program.words[4+row_state]!=0:
-              token.kind==0 && !token.bytes.empty() && advance(program,row_state,token.bytes)!=0;
+          const bool valid=token.kind==1?program.words[4+(row_state&0x3fff)]!=0:
+              token.kind==0 && !token.bytes.empty() && grammar_advance(program,row_state,token.bytes)!=0;
           expected[size_t(row)*vocab+id]=valid?std::bit_cast<uint32_t>(1.f):0xff800000u;
         }
       }

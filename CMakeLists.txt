@@ -118,6 +118,9 @@ add_test(NAME serve_json_schema COMMAND serve_json_schema_test)
 add_executable(serve_grammar_test src/serve/grammar_test.cpp)
 target_link_libraries(serve_grammar_test PRIVATE zero_serve reference_ops)
 add_test(NAME serve_grammar COMMAND serve_grammar_test)
+add_executable(serve_mcp_schema_test src/serve/mcp_schema_test.cpp)
+target_link_libraries(serve_mcp_schema_test PRIVATE zero_serve reference_ops)
+add_test(NAME serve_mcp_schema COMMAND serve_mcp_schema_test ${CMAKE_SOURCE_DIR}/mcps/web-tools/schemas)
 add_library(structured_test_fixtures STATIC src/serve/schema_test_fixture.cpp src/serve/response_test_fixture.cpp)
 target_link_libraries(structured_test_fixtures PUBLIC zero_serve PRIVATE simdjson)
 add_executable(serve_schema_corpus_test src/serve/schema_corpus_test.cpp)
@@ -229,7 +232,7 @@ target_link_libraries(qwen4_grammar_corpus_test PRIVATE zero_ze structured_test_
 add_test(NAME qwen4_grammar_corpus COMMAND qwen4_grammar_corpus_test ${CMAKE_BINARY_DIR}/ze ${CMAKE_SOURCE_DIR}/tests/structured/schema-cases.json)
 set_tests_properties(qwen4_grammar_corpus PROPERTIES RUN_SERIAL TRUE)
 add_executable(ze_grammar_bench src/bench/grammar.cpp src/runner/grammar.cpp)
-target_link_libraries(ze_grammar_bench PRIVATE zero_ze zero_serve)
+target_link_libraries(ze_grammar_bench PRIVATE zero_ze zero_serve reference_ops)
 function(zero_ze_kernel name)
   # The kernel's directory is shaders/<group>/<name> or shaders/qwen4/<family>/<name>; names are unique.
   file(GLOB source LIST_DIRECTORIES true ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*/${name} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/*/*/${name})
@@ -255,6 +258,15 @@ zero_ze_kernel(add)
 zero_ze_kernel(grammar_prefix)
 zero_ze_kernel(grammar_mask)
 zero_ze_kernel(grammar_commit)
+zero_ze_kernel(grammar_counted_prefix)
+zero_ze_kernel(grammar_counted_mask)
+zero_ze_kernel(grammar_counted_commit)
+set(zero_counted_kernels ze_kernel_grammar_counted_prefix ze_kernel_grammar_counted_mask ze_kernel_grammar_counted_commit)
+add_executable(qwen4_grammar_counted_test src/runner/grammar_counted_test.cpp src/runner/grammar.cpp)
+target_link_libraries(qwen4_grammar_counted_test PRIVATE zero_ze zero_serve)
+add_test(NAME qwen4_grammar_counted COMMAND qwen4_grammar_counted_test ${CMAKE_BINARY_DIR}/ze)
+add_dependencies(qwen4_grammar_counted_test ${zero_counted_kernels} ze_kernel_grammar_prefix
+  ze_kernel_grammar_mask ze_kernel_grammar_commit ze_kernel_greedy ze_kernel_sample)
 add_dependencies(qwen4_grammar_test ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit
   ze_kernel_greedy ze_kernel_sample)
 add_dependencies(qwen4_grammar_corpus_test ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit
@@ -823,7 +835,7 @@ add_executable(qwen4_joint_check src/runner/joint_check.cpp)
 target_link_libraries(qwen4_joint_check PRIVATE qwen4_ze zero_serve)
 add_executable(qwen4_parallel_trace src/runner/parallel_trace.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp)
 target_link_libraries(qwen4_parallel_trace PRIVATE qwen4_ze structured_test_fixtures)
-add_dependencies(qwen4_ze ze_kernel_expert_plan ze_kernel_expert_fill ze_kernel_expert_lists ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
+add_dependencies(qwen4_ze ${zero_counted_kernels} ze_kernel_expert_plan ze_kernel_expert_fill ze_kernel_expert_lists ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
 add_dependencies(qwen4_ze ze_kernel_dflash2_bf16 ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_attn_merge_live ze_kernel_dense_proj_q8 ze_kernel_q8_pack ze_kernel_q8_xmx

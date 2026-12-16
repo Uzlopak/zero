@@ -1,6 +1,7 @@
 #pragma once
 #include "text/jinja.hpp"
 #include "serve/generate.hpp"
+#include "serve/constraints.hpp"
 #include "serve/metrics.hpp"
 #include "serve/reply.hpp"
 #include "serve/sequences.hpp"
@@ -80,6 +81,7 @@ class ServeApi {
   ApiOptions options_;
   SequenceSlots slots_;
   Metrics metrics_;
+  ToolConstraintCache tool_cache_;
   std::mutex generating_;
   std::atomic<bool> cancelled_{false};
   std::atomic<uint64_t> requests_{0};

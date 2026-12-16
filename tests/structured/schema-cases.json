@@ -3843,18 +3843,28 @@
       "source": "tests/test-json-schema-to-grammar.cpp",
       "name": "conversion-55: additional props (true)",
       "schema": {"type":"object","additionalProperties":true},
-      "compile": "unsupported",
-      "note": "dynamic property names",
+      "compile": "supported",
+      "note": "Free-form objects allow four nested containers including the root.",
       "tests": [
+        {"json":"{}","valid":true,"generated":true},
+        {"json":"{\"é\":-0.25,\"key\":[null,true,{\"x\":3}]}","valid":true,"generated":true},
+        {"json":"{\"a\":1,}","valid":false,"generated":false},
+        {"json":"{\"a\":[[[[]]]]}","valid":true,"generated":false},
+        {"json":"[]","valid":false,"generated":false}
       ]
     },
     {
       "source": "tests/test-json-schema-to-grammar.cpp",
       "name": "conversion-56: additional props (implicit)",
       "schema": {"type":"object"},
-      "compile": "unsupported",
-      "note": "untyped object properties",
+      "compile": "supported",
+      "note": "Free-form objects allow four nested containers including the root.",
       "tests": [
+        {"json":"{}","valid":true,"generated":true},
+        {"json":"{\"é\":-0.25,\"key\":[null,true,{\"x\":3}]}","valid":true,"generated":true},
+        {"json":"{\"a\":1,}","valid":false,"generated":false},
+        {"json":"{\"a\":[[[[]]]]}","valid":true,"generated":false},
+        {"json":"[]","valid":false,"generated":false}
       ]
     },
     {

@@ -1,3 +1,4 @@
+#include "serve/constraints.hpp"
 #include "serve/request.hpp"
 #include "reference/base/grammar.hpp"
 #include "core/test_support.hpp"
@@ -39,6 +40,33 @@ void formats() {
   test_require(strict.grammar && grammar_accepts(*strict.grammar, R"({"name":"ping","parameters":{}})") &&
       grammar_accepts(*strict.grammar, R"({"final_answer":"finished"})"), "strict auto permits a checked call or a normal answer");
 }
+void cache_isolation() {
+  ToolConstraintCache cache;
+  RequestDefaults policy; policy.constrain_tools=true; policy.tool_cache=&cache;
+  const auto parse=[&](std::string text,std::string fields) {
+    return parse_chat_request(R"({"messages":[{"role":"user","content":")"+text+R"("}],)"+fields+"}",policy);
+  };
+  const auto first=test_value(parse("unique-first-message",tools));
+  const auto next=test_value(parse("next",tools));
+  test_require(&*first.grammar==&*next.grammar && next.validators.size()==2 &&
+      next.template_json.contains("next") && !next.template_json.contains("unique-first-message"),
+      "only compiled tool constraints are shared across messages");
+  test_require(!parse("invalid",tools+R"(,"stop":"END")"),"cache cannot bypass stop checks");
+  const auto required=test_value(parse("forced",tools+R"(,"tool_choice":"required")"));
+  test_require(!grammar_accepts(*required.grammar,R"({"final_answer":"done"})"),"required calls bypass automatic cache");
+  const auto thinking=test_value(parse("think",tools+R"(,"enable_thinking":true)"));
+  test_require(grammar_accepts(*thinking.grammar,R"(reason</think>{"final_answer":"done"})"),"thinking mode changes cache key");
+  const auto changed=test_value(parse("new",R"("tools":[{"function":{"name":"ping"}}])"));
+  test_require(changed.validators.size()==1 && changed.validators.contains("ping"),"updated catalog replaces cache");
+  test_require(grammar_accepts(*first.grammar,R"({"name":"read","parameters":{"path":"x"}})"),"eviction preserves live requests");
+  test_require(bool(test_value(parse("again",tools)).grammar),"restore constrained policy");
+  policy.constrain_tools=false;
+  const auto ordinary=test_value(parse("ordinary",tools));
+  test_require(!ordinary.grammar,"ordinary requests cannot inherit constraints");
+  ApiRequest hit; hit.tools_json=ordinary.tools_json;
+  test_require(cache.restore(hit,false) && !hit.grammar && hit.validators.size()==2 &&
+      hit.constraint_reply==ApiRequest::ConstraintReply::native,"ordinary validated schemas can be reused");
+}
 void invalid_requests() {
   for (const auto& fields : {std::string(R"("tool_choice":"required")"),
        tools + R"(,"tool_choice":{"type":"function","function":{"name":"unknown"}})",
@@ -52,13 +80,13 @@ void invalid_requests() {
   RequestDefaults policy; policy.constrain_tools=true;
   const auto forced=test_value(parse_chat_request(R"({"messages":[{"role":"user","content":"act"}],
     "tools":[{"function":{"name":"ping","strict":false}}]})",policy));
-  test_require(forced.grammar.has_value(),"server policy can constrain ordinary OpenCode tool requests");
+  test_require(bool(forced.grammar),"server policy can constrain ordinary OpenCode tool requests");
   test_require(grammar_accepts(*forced.grammar,R"({"final_answer":"Done."})") &&
       !grammar_accepts(*forced.grammar,R"({"content":"I will do that."})") &&
       forced.format_instruction.contains("final_answer"),"distinguish final answers from running commentary");
 }
 }
 int main() {
-  formats(); invalid_requests();
+  formats(); invalid_requests(); cache_isolation();
   std::cout << "request constraint tests passed\n";
 }

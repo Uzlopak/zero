@@ -20,7 +20,7 @@ including unsupported features and cases still requiring real-model checks.
 JSON Schema does not make object order significant or impose llama.cpp's former
 integer digit limit. The adapted instances use Zero's canonical key order,
 whitespace and escape spelling. A semantically valid instance can still be
-outside the documented generation subset: undeclared property names, alternative
+outside the documented generation subset: undeclared names on fixed-field objects, deeply nested free-form maps, alternative
 string encodings, or combinations of keys from separate top-level union branches.
 Such examples retain `valid: true` and explicitly expect `generated: false`.
 The separate CPU validator checks the semantic expectations; GPU masks are checked

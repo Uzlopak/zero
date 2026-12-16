@@ -58,8 +58,11 @@ for (const mode of ['http', 'stdio'])
       const expected = JSON.parse(
         readFileSync(new URL('./schemas/' + tool.name + '.schema.json', import.meta.url), 'utf8')
       );
-      delete expected.$schema;
       assert.deepEqual(tool.inputSchema, expected);
+      if (tool.name === 'agent_run' || tool.name === 'agent_run_status') {
+        const output = new URL('./schemas/agent_run.output.schema.json', import.meta.url);
+        assert.deepEqual(tool.outputSchema, JSON.parse(readFileSync(output, 'utf8')));
+      }
       const result = await client.callTool({ name: tool.name, arguments: {} });
       assert.equal(result.isError, true, tool.name);
     }

@@ -57,9 +57,6 @@ function schema(name: string) {
   const contract = JSON.parse(
     readFileSync(new URL('./schemas/' + name + '.schema.json', import.meta.url), 'utf8')
   );
-  // The tool inputs use keywords common to both dialects. Zero rejects the
-  // Draft 7 declaration, so let the receiver apply its default dialect.
-  if (!name.endsWith('.output')) delete contract.$schema;
   return fromJsonSchema<Json>(contract);
 }
 const inputs = new Map(names.map((name) => [name, schema(name)]));

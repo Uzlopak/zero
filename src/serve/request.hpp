@@ -22,6 +22,7 @@ struct SamplingParams {
 using ToolSchemas = std::map<std::string, std::map<std::string, std::string>, std::less<>>;
 struct ToolDefinition { JsonSchema validator; std::string source; bool strict = false; };
 using ToolValidators = std::map<std::string, ToolDefinition, std::less<>>;
+class ToolConstraintCache;
 struct RequestDefaults {
   SamplingParams sampling;
   bool thinking = false;
@@ -29,6 +30,7 @@ struct RequestDefaults {
   bool named_effort = false;         // the template wants reasoning_effort as xhigh, high, low or off
   bool ignore_unsupported = false;  // options the server cannot honour (not n above 1) are dropped, not rejected
   bool constrain_tools = false;  // opt in when a client sends only ordinary automatic tool calls
+  ToolConstraintCache* tool_cache = nullptr;
 };
 struct ApiRequest {
   enum class ConstraintReply { native, json, tool };
@@ -39,7 +41,7 @@ struct ApiRequest {
   std::vector<std::string> stop;
   ToolSchemas schemas;
   ToolValidators validators;
-  std::optional<ByteGrammar> grammar;
+  std::shared_ptr<const ByteGrammar> grammar;
   std::optional<JsonSchema> response_schema;
   ConstraintReply constraint_reply = ConstraintReply::native;
   std::string format_instruction;

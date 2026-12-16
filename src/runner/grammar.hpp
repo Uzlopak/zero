@@ -13,6 +13,7 @@ class Qwen4ZeGrammar {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeGrammar>> create(ZeContext&, const std::string& directory,
       std::span<const GrammarToken> vocabulary);
   [[nodiscard]] Status configure(const ByteGrammar*);
+  bool counted() const { return counted_; }
   bool enabled() const { return enabled_; }
   struct Buffers {
     const ZeBuffer &logits, &partials, &picks, &sample_partials, &params, &sampled, &ids;
@@ -26,6 +27,8 @@ class Qwen4ZeGrammar {
   std::map<std::string, Qwen4ZeKernel> kernels_;
   ZeBuffer control_, state_, row_states_, metadata_, bytes_, program_;
   uint32_t vocab_ = 0;
-  bool enabled_ = false;
+  std::weak_ptr<const ByteGrammar> uploaded_;
+  std::string directory_;
+  bool enabled_ = false, counted_ = false;
 };
 }

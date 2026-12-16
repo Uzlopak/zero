@@ -12,7 +12,8 @@ add_custom_command(OUTPUT "${schema_archive}"
     "${schema_crate}/src/grammar.rs" "${schema_crate}/src/grammar_shape.rs"
     "${schema_crate}/src/grammar_string.rs" "${schema_crate}/src/grammar_number.rs"
     "${schema_crate}/src/grammar_object.rs" "${schema_crate}/src/grammar_array.rs"
-    "${schema_crate}/src/json_document.rs"
+    "${schema_crate}/src/json_document.rs" "${schema_crate}/src/dialect.rs"
+    "${schema_crate}/src/grammar_leaves.rs" "${schema_crate}/src/grammar_map.rs"
   COMMENT "Building the static JSON Schema validator" VERBATIM)
 add_custom_target(json_schema_archive DEPENDS "${schema_archive}")
 add_library(zero_schema STATIC IMPORTED)

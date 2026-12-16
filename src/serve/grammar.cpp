@@ -19,13 +19,7 @@ Result<ByteGrammar> compile_grammar(std::string_view schema, bool thinking) {
   std::string error;
   if (!zero_grammar_compile({schema.data(), schema.size()}, thinking, receive_words, &program, receive_error, &error))
     return failure("GPU schema: " + error, ErrorCode::unsupported);
-  const auto& w = program.words;
-  if (w.size() < 4 || !w[0] || w[0] > 8193 || !w[1] || w[1] >= w[0] || w.size() != 4 + size_t(w[0]) * 257)
-    return failure("GPU schema compiler returned an invalid program", ErrorCode::internal);
-  for (size_t i = 4; i < 4 + w[0]; ++i)
-    if (w[i] > 1 || (i == 4 && w[i])) return failure("GPU schema compiler returned invalid acceptance flags", ErrorCode::internal);
-  for (size_t i = 4 + w[0]; i < w.size(); ++i)
-    if (w[i] >= w[0]) return failure("GPU schema compiler returned an invalid transition", ErrorCode::internal);
+  if (!program.valid()) return failure("GPU schema compiler returned an invalid program",ErrorCode::internal);
   return program;
 }
 Result<std::string> expand_grammar_schema(std::string_view schema) {

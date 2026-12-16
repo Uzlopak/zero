@@ -86,13 +86,12 @@ Use the same names with `--tools=` for stdio. The [tool catalog](implementation-
 links to every input contract. A tool with a missing backend returns a configuration
 error. Other tools continue to work.
 
-**Zero compatibility.** Use ordinary automatic tool calling for `agent_run`,
-`deep_search` and `deep_researcher_start`. Their caller-defined objects cannot
-be represented by [Zero's constrained generation profile](../../docs/tool-calls.md#gpu-generation-profile).
-The 32,000-character `deep_search.systemPrompt` bound also exceeds its limit.
-If you use `--constrain-tools`, omit these three tools. The MCP adapter omits
-only the Draft 7 dialect declaration from input schemas because Zero uses
-Draft 2020-12. The validation rules and the checked-in contracts are unchanged.
+**Zero compatibility.** The server advertises the complete Draft 7 schemas.
+The current Zero compiler accepts the full catalog together under
+`--constrain-tools`. The [generation profile](../../docs/tool-calls.md#gpu-generation-profile)
+allows four container levels in a free-form object, including its root.
+Use ordinary automatic tool calling for more deeply nested input rows or
+output schemas. Older builds that reject the Draft 7 declaration need an update.
 
 ### Reading pages
 

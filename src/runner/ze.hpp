@@ -299,7 +299,7 @@ class Qwen4Ze {
   // Verify trunks by width - 2: the selected token and 1 .. options.drafts drafts.
   std::unique_ptr<Qwen4ZeGrammar> grammar_;
   std::optional<ZeGate> grammar_sample_gate_;
-  std::optional<ZeBatch> grammar_batch_;
+  std::array<std::optional<ZeBatch>,2> grammar_batches_;
   std::string kernel_directory_;
   bool grammar_select_ = false;
   std::vector<std::unique_ptr<Qwen4ZeVerify>> verify_;
