@@ -45,16 +45,41 @@ Use **Node.js 26.x and native TypeScript** for the service, adapters, tests and 
 
 Follow [Node's native TypeScript rules](https://nodejs.org/api/typescript.html). Use explicit `.ts` extensions for local modules and `import type` for types. Use erasable syntax, avoiding enums, parameter properties, runtime namespaces, decorators and compiler-only aliases. Load the JSON files with `with { type: 'json' }` or read them relative to `import.meta.url`.
 
+Use [Node's built-in `globalThis.fetch`](https://nodejs.org/api/globals.html#fetch) for all outbound HTTP requests, including page reads, SearXNG queries and model calls. Use `undici` only to configure the per-request connection dispatcher. Never import a replacement `fetch` or change the global dispatcher.
+
+Use the [native Node.js test runner](https://nodejs.org/api/test.html) for every test in this package. Import `test`, hooks and mocks from `node:test` and assertions from `node:assert/strict`. Keep tests beside the modules they cover as `*.test.ts`. Set the package's `test` script to `node --test` so local runs and CI use the same command without a transpiler or runner dependency.
+
 | Planned command from `mcps/web-tools/` | Purpose |
 | --- | --- |
 | `node main.ts` | Serve Streamable HTTP at `/mcp` |
 | `node main.ts --stdio` | Use stdio with protocol messages on stdout and diagnostics on stderr |
-| `node --test` | Run colocated `*.test.ts` files through Node's test runner |
+| `npm test` | Run all package tests with `node --test` |
 | `npm run check` | Run `tsc --noEmit` for static checks only |
 
 Node removes types at runtime and does not check them. Configure the separate development check with `strict`, `noEmit`, `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions` and `resolveJsonModule`. Use `module: "NodeNext"` and `target: "ESNext"`. Verify that a production install without development dependencies starts directly.
 
 Keep `main.ts` responsible for startup. Share one tool registry and one set of handlers between HTTP and stdio. Separate public network access, document extraction, search, research jobs and model calls so tests can substitute local fixtures for each dependency.
+
+## Dependencies
+
+### Runtime packages
+
+| Package | Responsibility |
+| --- | --- |
+| `@modelcontextprotocol/server` | Use SDK v2 for the tool registry, stdio transport and `fromJsonSchema` validation of the checked-in contracts. |
+| `@modelcontextprotocol/node` | Connect Streamable HTTP to a native `node:http` server. |
+| `jsdom` | Parse downloaded HTML with the final URL as the document base. Keep scripts and external resource loading disabled. |
+| `@mozilla/readability` | Extract the main article, title and byline from the DOM. |
+| `turndown` | Convert the extracted DOM to Markdown with fenced code blocks. |
+| `turndown-plugin-gfm` | Preserve tables, task lists and strikethrough in GitHub Flavored Markdown. |
+| `ipaddr.js` | Classify IPv4, IPv6 and IPv4-mapped IPv6 addresses before connecting. |
+| `undici` | Supply an `Agent` that connects native `fetch` to an address validated by the public URL policy. |
+
+Use `node:dns/promises` for name resolution, `node:sqlite` for retained research jobs and Node's optional `--env-file` for local configuration. Keep secrets and the job database outside version control.
+
+### Development packages
+
+Use `typescript` for `tsc --noEmit`, with `@types/node` matching Node 26, `@types/jsdom` and `@types/turndown`. Add a small local `.d.ts` declaration for the GFM plugin. Use `@modelcontextprotocol/client` v2 to exercise both transports from `node:test`.
 
 ## Contract rules
 
@@ -76,9 +101,11 @@ Start with failing discovery and validation tests. Use the official MCP TypeScri
 
 ### 2. Public page reading
 
-Use a single HTTP client policy for direct reads, search enrichment and research. Accept public HTTP and HTTPS destinations. Reject embedded credentials, non-public addresses and disallowed ports. Resolve and check the destination, connect to a validated address and retain TLS hostname verification. Repeat the checks at every redirect. Keep operator-configured backend endpoints separate from user-supplied URLs.
+Route direct reads, search enrichment and research through one TypeScript helper around native `fetch`. Accept public HTTP and HTTPS destinations. Reject embedded credentials, non-public addresses and disallowed ports. Use `redirect: "manual"` and validate each redirect target before following it. Use Node's per-request `dispatcher` option to bind connections to validated addresses while preserving the original hostname for TLS. Keep operator-configured backend endpoints separate from user-supplied URLs and reject redirects on backend requests.
 
-Bound batch size, parallelism, redirects, elapsed time, decompressed bytes and total response size. Cancel pending reads when the caller stops. Parse HTML without executing scripts. Remove navigation, forms and hidden content. Preserve headings, lists, tables, code and resolved links. Support plain text and Markdown. Explain unsupported formats and pages requiring JavaScript.
+Combine the caller's signal and a single end-to-end deadline with `AbortSignal.any()` and `AbortSignal.timeout()`. Reuse that signal across redirects and body reads. Check `Response.ok` after redirect handling. Stream `Response.body` to enforce the decompressed byte limit before buffering the document. Cancel unread bodies on redirects, errors and early exits.
+
+Bound batch size, parallelism, redirects and total output. For HTML, parse the bounded response with `jsdom`, run Readability on a cloned document and pass its extracted DOM directly to Turndown with the GFM plugin. If Readability finds no article, use the cleaned main content or body from the original document. Remove navigation, scripts, forms and hidden content. Preserve headings, lists, tables, code and resolved links. Pass plain text and Markdown through without HTML conversion. Explain unsupported formats and pages requiring JavaScript.
 
 Return a heading, final URL, available metadata and Markdown per page in input order. Apply `maxCharacters` after extraction. Keep successful pages in mixed batches and attach individual errors. Set `isError` when every page fails.
 
@@ -108,7 +135,7 @@ Configure an optional OpenAI-compatible chat completions endpoint for planning a
 
 ### 5. CPU-only acceptance and delivery
 
-1. Run schema and handler tests offline under Node.js 26. Include malformed requests, conflicting options, unavailable providers, address checks, redirect chains, oversized responses and cancellation.
+1. Run `node --test` offline under Node.js 26. Use test-scoped mocks for handler tests and local `node:http` fixtures to exercise native fetch. Cover malformed requests, conflicting options, unavailable providers, address checks, redirect chains, HTTP errors, oversized streamed responses and cancellation. Close each fixture with the test context's teardown hook.
 2. Run an MCP client against HTTP and stdio. Compare every advertised schema with its file in `schemas/`. Cover all 13 names, selection rules, shared handler behavior and result validation.
 3. Exercise Zero's fake server with browser GPU acceleration disabled. Use deterministic search, page and model fixtures for approvals, denial, source cards, follow-up reads and interrupted research. Keep routine checks independent of a GPU, live inference and public network access.
 4. Verify a fresh production install launches both transports directly from `.ts` files and leaves no generated JavaScript in the project. Document startup, backend configuration, data flow, limits and troubleshooting in the package README.
