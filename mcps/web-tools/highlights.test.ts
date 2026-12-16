@@ -106,3 +106,44 @@ test('a highlight from an EOF-terminated example cannot hide a generated summary
   );
   assert.equal(hit.text, '~~~ts\nexample()\n~~~\nExplanation');
 });
+
+test('tight highlights keep a late focus term on a long Unicode line', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [{ url }] }));
+  const line = 'İ'.repeat(80) + '😀'.repeat(20) + ' Gravity 🌕';
+  for (const [text, limit] of [
+    [line, 20],
+    ['~~~txt\n' + line + '\n~~~', 31]
+  ] as const) {
+    const search = new Search('https://search.test/', async (url) => ({
+      url,
+      text,
+      title: 'Guide',
+      links: []
+    }));
+    const [hit] = await search.find(
+      'web_search_advanced',
+      { query: 'gravity', enableHighlights: true, highlightsMaxCharacters: limit },
+      t.signal
+    );
+    assert.match(hit.text, /Gravity 🌕/);
+    assert(!hit.text.includes('�'));
+    assert([...hit.text].length <= limit);
+    if (text !== line) assert.match(hit.text, /^~~~txt\n.+\n~~~$/);
+  }
+});
+
+test('a late match can use the entire character allowance when no context fits', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [{ url }] }));
+  const search = new Search('https://search.test/', async (url) => ({
+    url,
+    text: 'Some lengthy text about C++ pointers',
+    title: 'Guide',
+    links: []
+  }));
+  const [hit] = await search.find(
+    'web_search_advanced',
+    { query: 'c++', enableHighlights: true, highlightsMaxCharacters: 3 },
+    t.signal
+  );
+  assert.equal(hit.text, 'C++');
+});

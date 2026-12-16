@@ -1,5 +1,5 @@
 import type { Options } from './search-options.ts';
-import { exceedsCharacters, fencedBlocks, truncateMarkdown } from './text.ts';
+import { exceedsCharacters, fencedBlocks, truncate, truncateMarkdown } from './text.ts';
 
 // Each distinct term adds one point. Keep the first few entries at each
 // score so a late match can win without storing and sorting the whole page.
@@ -27,6 +27,26 @@ function* sentences(text: string, separator = /(?<=[.!?])\s+|[\r\n]+/g) {
   if (last.trim()) yield last;
 }
 
+function focusedLine(line: string, terms: string[], limit: number) {
+  const prefix = truncate(line, limit);
+  if (prefix.length === line.length || limit <= 0) return prefix;
+  // Match against the original string. Lowercasing can change its length
+  // and shift offsets, for example when the line contains a capital İ.
+  for (const term of terms) {
+    if (exceedsCharacters(term, limit)) continue;
+    const match = new RegExp(RegExp.escape(term), 'iu').exec(line);
+    if (!match) continue;
+    if (match.index + match[0].length <= prefix.length) return prefix;
+    const spare = limit - [...match[0]].length;
+    if (spare <= 0) return match[0];
+    const left = Math.floor((spare - 1) / 2);
+    const before = line.slice(Math.max(0, match.index - left * 2), match.index);
+    const context = [...before].slice(-left);
+    return '…' + context.join('') + truncate(line.slice(match.index), limit - 1 - context.length);
+  }
+  return prefix;
+}
+
 function* candidates(text: string, terms: string[], limit: number) {
   let start = 0;
   for (const { open, close } of fencedBlocks(text)) {
@@ -40,7 +60,10 @@ function* candidates(text: string, terms: string[], limit: number) {
     } else {
       const code = text.slice(open.index + open[0].length, close?.index);
       const [best] = ranked(sentences(code, /[\r\n]+/g), terms, 1);
-      if (best) yield open[0] + '\n' + best + '\n' + open[1];
+      if (!best) continue;
+      const available = limit - open[1].length - 2;
+      if (exceedsCharacters(open[0], available - 1)) yield '…';
+      else yield open[0] + '\n' + focusedLine(best, terms, available - [...open[0]].length) + '\n' + open[1];
     }
   }
   yield* sentences(text.slice(start));
@@ -55,7 +78,7 @@ export function passages(text: string, o: Options) {
   for (const passage of selected) {
     const code = /[\r\n]/.test(passage);
     if (joined) joined += previousCode || code ? '\n' : ' ';
-    joined += passage;
+    joined += code ? passage : focusedLine(passage, terms, limit);
     previousCode = code;
   }
   return truncateMarkdown(joined, limit, true);
