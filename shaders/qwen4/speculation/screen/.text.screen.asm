@@ -57,36 +57,62 @@ L688:
 L704:
 (W)     mov (1|M0)               r3.5<1>:d     0:w                              
         mov (8|M0)               r24.0<1>:f    0.0:f                               {Compacted}
-(W)     mov (1|M0)               r3.6<1>:d     r22.0<0;1,0>:d                  
+        sync.nop null {A@1}
+// SIMD8 processes half of a 16-row tile. The host pads both tables to whole tiles,
+// so the last active subgroup can read its full half even with a masked output.
+// r50:r51 hold the low and high halves of the A64 addresses for codes, packed
+// activations, steps and activation scales. Lanes 4 and 6 start one block ahead.
+// The SIMD8 addc handles a low-word wrap for each cursor independently.
+(W)     mov (1|M0) r50.0<1>:ud r16.0<0;1,0>:ud
+(W)     mov (1|M0) r51.0<1>:ud r17.0<0;1,0>:ud
+(W)     mov (1|M0) r52.0<1>:ud 128:uw
+(W)     mov (1|M0) r50.1<1>:ud r22.0<0;1,0>:ud
+(W)     mov (1|M0) r51.1<1>:ud r3.3<0;1,0>:ud
+(W)     mov (1|M0) r52.1<1>:ud 32:uw
+(W)     mov (1|M0) r50.2<1>:ud r20.0<0;1,0>:ud
+(W)     mov (1|M0) r51.2<1>:ud r21.0<0;1,0>:ud
+(W)     mov (1|M0) r52.2<1>:ud 32:uw
+(W)     mov (1|M0) r50.3<1>:ud r4.0<0;1,0>:ud
+(W)     mov (1|M0) r51.3<1>:ud r4.1<0;1,0>:ud
+(W)     mov (1|M0) r52.3<1>:ud 4:uw
+        sync.nop null {I@1}
+(W)     addc (4|M0) r50.4<1>:ud r50.0<1;1,0>:ud r52.0<1;1,0>:ud {AccWrEn}
+(W)     add (4|M0) r51.4<1>:ud acc0.0<1;1,0>:ud r51.0<1;1,0>:ud
+(W)     shl (4|M0) r52.0<1>:ud r52.0<1;1,0>:ud 1:w
+(W)     mov (4|M0) r52.4<1>:ud r52.0<1;1,0>:ud {I@1}
+        sync.nop null {I@1}
+// Consume two 32-element blocks per iteration. A standalone benchmark can pass an odd block count.
 L760:
-        mov (8|M0)               r25.0<2>:d    r16.0<1;1,0>:d                  
-        mov (8|M0)               r25.1<2>:d    r17.0<1;1,0>:d                  
-(W)     mov (1|M0)               r30.0<2>:d    r3.6<0;1,0>:d                    {I@3}
-        send.ugm (8|M0)          r31      r25     null:0  0x0            0x04201580           {A@2,$3} // wr:2+0, rd:2; load.ugm.d32x2.a64
-(W)     mov (1|M0)               r30.1<2>:d    r3.3<0;1,0>:d                   
-        mov (8|M0)               r27.0<2>:d    r20.0<1;1,0>:d                  
-(W)     send.ugm (1|M0)          r33      r30     null:0  0x0            0x0210C580           {A@2,$4} // wr:1+0, rd:1; load.ugm.d32x8t.a64
-        mov (8|M0)               r27.1<2>:d    r21.0<1;1,0>:d                  
-(W)     mov (2|M0)               r68.0<1>:f    r4.0<1;1,0>:f                    {Compacted}
-        send.ugm (8|M0)          r29      r27     null:0  0x0            0x04100B80           {A@1,$5} // wr:2+0, rd:1; load.ugm.d16u32.a64
-(W)     send.ugm (1|M0)          r67      r68     null:0  0x0            0x02108580           {A@1,$6} // wr:1+0, rd:1; load.ugm.d32x1t.a64
-        addc (8|M0)              r69.0<1>:ud   r16.0<1;1,0>:ud   0x80:ud              {AccWrEn,Compacted}
-(W)     add (1|M0)               r3.5<1>:d     r3.5<0;1,0>:d     1:w              
-        add (8|M0)               r17.0<1>:ud   acc0.0<1;1,0>:ud  r17.0<1;1,0>:ud 
-        addc (8|M0)              r75.0<1>:ud   r20.0<1;1,0>:ud   0x20:ud              {AccWrEn,Compacted}
-(W)     cmp (8|M0)    (lt)f1.0   null<1>:ud    r3.5<0;1,0>:ud    r3.1<0;1,0>:ud   {I@3}
-        add (8|M0)               r21.0<1>:ud   acc0.0<1;1,0>:ud  r21.0<1;1,0>:ud 
-(W)     addc (1|M0)              r78.0<1>:ud   r4.0<0;1,0>:ud    0x4:ud              {AccWrEn}
-(W)     mov (1|M0)               r79.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
-(W)     addc (1|M0)              r80.0<1>:ud   r3.6<0;1,0>:ud    0x20:ud              {AccWrEn}
-(W)     add (1|M0)               r3.7<1>:ud    r79.0<0;1,0>:ud   r4.1<0;1,0>:ud   {I@2}
-(W)     mov (1|M0)               r81.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
-(W)     add (1|M0)               r3.3<1>:ud    r81.0<0;1,0>:ud   r3.3<0;1,0>:ud   {I@1}
+(W)     add (1|M0) r3.5<1>:ud r3.5<0;1,0>:ud 2:uw
+(W)     cmp (8|M0) (gt)f0.0 null<1>:ud r3.5<0;1,0>:ud r3.1<0;1,0>:ud {I@1}
+(W)     mov (8|M0) r25.0<2>:ud r50.0<1;1,0>:ud
+(W)     mov (8|M0) r25.1<2>:ud r51.0<1;1,0>:ud
+(W)     mov (2|M0) r27.0<1>:ud r25.2<1;1,0>:ud {I@1}
+(W)     mov (2|M0) r28.0<1>:ud r25.4<1;1,0>:ud {I@2}
+(W)     mov (2|M0) r30.0<1>:ud r25.6<1;1,0>:ud {I@3}
+(W)     mov (2|M0) r56.0<1>:ud r26.4<1;1,0>:ud {I@4}
+// Each code load returns interleaved pairs. Stride two selects the first or second
+// dword for each lane. r33:r34 and r67 each cover both consecutive blocks.
+(W)     send.ugm (1|M0) r31 r25 null:0 0x0 0x0220D580 {A@1,$3} // load.ugm.d32x16t.a64
+(W)     send.ugm (1|M0) r29 r28 null:0 0x0 0x0210B580 {$5} // load.ugm.d32x4t.a64
+(W&f0.0) jmpi Lsingle
+(W)     send.ugm (1|M0) r35 r26 null:0 0x0 0x0220D580 {$7} // load.ugm.d32x16t.a64
+(W)     send.ugm (1|M0) r38 r56 null:0 0x0 0x0210B580 {$9} // load.ugm.d32x4t.a64
+(W)     send.ugm (1|M0) r33 r27 null:0 0x0 0x0220D580 {$4} // load.ugm.d32x16t.a64
+(W)     send.ugm (1|M0) r67 r30 null:0 0x0 0x02109580 {$6} // load.ugm.d32x2t.a64
+(W)     addc (8|M0) r50.0<1>:ud r50.0<1;1,0>:ud r52.0<1;1,0>:ud {AccWrEn}
+(W)     add (8|M0) r51.0<1>:ud acc0.0<1;1,0>:ud r51.0<1;1,0>:ud
+(W)     cmp (8|M0) (lt)f1.0 null<1>:ud r3.5<0;1,0>:ud r3.1<0;1,0>:ud
+(W)     jmpi Ldot
+Lsingle:
+(W)     send.ugm (1|M0) r33 r27 null:0 0x0 0x0210C580 {$4} // load.ugm.d32x8t.a64
+(W)     send.ugm (1|M0) r67 r30 null:0 0x0 0x02108580 {$6} // load.ugm.d32x1t.a64
+Ldot:
         // Extract 2*q in each byte. Bias into 125..131 without carry, then flip the sign bit.
-        shl (8|M0) r40.0<1>:ud r31.0<1;1,0>:ud 1:w {$3.dst}
-        shr (8|M0) r41.0<1>:ud r31.0<1;1,0>:ud 1:w
-        shr (8|M0) r42.0<1>:ud r31.0<1;1,0>:ud 3:w
-        shr (8|M0) r43.0<1>:ud r31.0<1;1,0>:ud 5:w
+        shl (8|M0) r40.0<1>:ud r31.0<2;1,0>:ud 1:w {$3.dst}
+        shr (8|M0) r41.0<1>:ud r31.0<2;1,0>:ud 1:w
+        shr (8|M0) r42.0<1>:ud r31.0<2;1,0>:ud 3:w
+        shr (8|M0) r43.0<1>:ud r31.0<2;1,0>:ud 5:w
         and (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x06060606:ud {I@4}
         and (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x06060606:ud {I@4}
         and (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x06060606:ud {I@4}
@@ -104,10 +130,10 @@ L760:
         dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r41.0<1;0>:d r33.1<0>:d {I@4}
         dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r42.0<1;0>:d r33.2<0>:d {I@4}
         dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r43.0<1;0>:d r33.3<0>:d {I@4}
-        shl (8|M0) r44.0<1>:ud r32.0<1;1,0>:ud 1:w
-        shr (8|M0) r45.0<1>:ud r32.0<1;1,0>:ud 1:w
-        shr (8|M0) r46.0<1>:ud r32.0<1;1,0>:ud 3:w
-        shr (8|M0) r47.0<1>:ud r32.0<1;1,0>:ud 5:w
+        shl (8|M0) r44.0<1>:ud r31.1<2;1,0>:ud 1:w
+        shr (8|M0) r45.0<1>:ud r31.1<2;1,0>:ud 1:w
+        shr (8|M0) r46.0<1>:ud r31.1<2;1,0>:ud 3:w
+        shr (8|M0) r47.0<1>:ud r31.1<2;1,0>:ud 5:w
         and (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x06060606:ud {I@4}
         and (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x06060606:ud {I@4}
         and (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x06060606:ud {I@4}
@@ -124,21 +150,61 @@ L760:
         dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r45.0<1;0>:d r33.5<0>:d {I@4}
         dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r46.0<1;0>:d r33.6<0>:d {I@4}
         dp4a (8|M0) r64.0<1>:d acc0.0<1;0>:d r47.0<1;0>:d r33.7<0>:d {I@4}
-        mov (8|M0) r87.0<1>:uw r29.0<2;1,0>:uw {$5.dst}
-        mov (8|M0) acc2.0<1>:f r87.0<1;1,0>:hf {I@1}
+        mov (8|M0) acc2.0<1>:f r29.0<1;1,0>:hf {$5.dst}
         mul (8|M0) acc2.0<1>:f acc2.0<1;1,0>:f 0.5:f {Compacted,F@1}
         sync.nop                             null                             {Compacted,$6.dst}
         mul (8|M0)               acc0.0<1>:f   acc2.0<1;1,0>:f   r67.0<0;1,0>:f   {Compacted,A@1}
         mov (8|M0)               r65.0<1>:f    r64.0<1;1,0>:d                   {Compacted}
         mad (8|M0)               r24.0<1>:f    r24.0<1;0>:f      acc0.0<1;0>:f     r65.0<1>:f       {Compacted,F@1}
-(~f1.0) goto (8|M0)                          L2048                  L2048                
-L1968:
-(W)     mov (1|M0)               r4.0<2>:f     r78.0<0;1,0>:f                   {Compacted}
-(W)     mov (1|M0)               r4.1<2>:d     r3.7<0;1,0>:d                   
-(W)     mov (1|M0)               r3.6<1>:d     r80.0<0;1,0>:d                  
-        mov (8|M0)               r20.0<1>:f    r75.0<1;1,0>:f                   {Compacted}
-        mov (8|M0)               r16.0<1>:d    r69.0<1;1,0>:d                  
-(W)     jmpi                                 L760                                
+(W&f0.0) jmpi L2048
+        // Consume the second block with the same integer dot and ordered FP32 accumulation.
+        shl (8|M0) r40.0<1>:ud r35.0<2;1,0>:ud 1:w {$7.dst}
+        shr (8|M0) r41.0<1>:ud r35.0<2;1,0>:ud 1:w
+        shr (8|M0) r42.0<1>:ud r35.0<2;1,0>:ud 3:w
+        shr (8|M0) r43.0<1>:ud r35.0<2;1,0>:ud 5:w
+        and (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x06060606:ud {I@4}
+        and (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x06060606:ud {I@4}
+        and (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x06060606:ud {I@4}
+        and (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x06060606:ud {I@4}
+        add (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
+        add (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
+        add (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
+        add (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
+        xor (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x80808080:ud {I@4}
+        xor (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x80808080:ud {I@4}
+        xor (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x80808080:ud {I@4}
+        xor (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x80808080:ud {I@4}
+        dp4a (8|M0) acc0.0<1>:d 0:w r40.0<1;0>:d r34.0<0>:d {I@4}
+        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r41.0<1;0>:d r34.1<0>:d {I@4}
+        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r42.0<1;0>:d r34.2<0>:d {I@4}
+        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r43.0<1;0>:d r34.3<0>:d {I@4}
+        shl (8|M0) r44.0<1>:ud r35.1<2;1,0>:ud 1:w
+        shr (8|M0) r45.0<1>:ud r35.1<2;1,0>:ud 1:w
+        shr (8|M0) r46.0<1>:ud r35.1<2;1,0>:ud 3:w
+        shr (8|M0) r47.0<1>:ud r35.1<2;1,0>:ud 5:w
+        and (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x06060606:ud {I@4}
+        and (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x06060606:ud {I@4}
+        and (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x06060606:ud {I@4}
+        and (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x06060606:ud {I@4}
+        add (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
+        add (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
+        add (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
+        add (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
+        xor (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x80808080:ud {I@4}
+        xor (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x80808080:ud {I@4}
+        xor (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x80808080:ud {I@4}
+        xor (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x80808080:ud {I@4}
+        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r44.0<1;0>:d r34.4<0>:d {I@4}
+        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r45.0<1;0>:d r34.5<0>:d {I@4}
+        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r46.0<1;0>:d r34.6<0>:d {I@4}
+        dp4a (8|M0) r64.0<1>:d acc0.0<1;0>:d r47.0<1;0>:d r34.7<0>:d {I@4}
+        mov (8|M0) acc2.0<1>:f r38.0<1;1,0>:hf {$9.dst}
+        mul (8|M0) acc2.0<1>:f acc2.0<1;1,0>:f 0.5:f {Compacted,F@1}
+        mul (8|M0)               acc0.0<1>:f   acc2.0<1;1,0>:f   r67.1<0;1,0>:f   {Compacted,A@1}
+        mov (8|M0)               r65.0<1>:f    r64.0<1;1,0>:d                   {Compacted}
+        mad (8|M0)               r24.0<1>:f    r24.0<1;0>:f      acc0.0<1;0>:f     r65.0<1>:f       {Compacted,F@1}
+(~f1.0) goto (8|M0) L2048 L2048
+(W)     jmpi L760
 L2048:
         join (8|M0)                          L2152                                
 L2064:
@@ -169,4 +235,4 @@ L2192:
         illegal                
         illegal                
         illegal                
-        illegal                
+        illegal

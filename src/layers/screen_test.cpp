@@ -14,12 +14,19 @@
 namespace {
 using namespace zero;
 // Exercise all 256 packed bytes in each of the eight byte positions. Powers of four
-// distinguish the four codes within a byte. Unit scales make every score an exact integer.
+// distinguish the four codes within a byte and keep the scores exactly representable.
 void unpack_codes(ZeContext& context, const char* directory) {
-  constexpr uint32_t rows=8*256, width=256, blocks=width/32;
+  // The standalone screen benchmark permits a final unpaired block.
+  constexpr uint32_t rows=8*256, blocks=3, width=blocks*32;
   std::vector<uint32_t> x(blocks+width/4), codes(rows*blocks*2);
   std::vector<uint16_t> steps(rows*blocks,std::bit_cast<uint16_t>(std::float16_t(2.f)));
   x[0]=std::bit_cast<uint32_t>(1.f);
+  // The second half of a paired load has its own words, weight step and activation scale.
+  x[1]=std::bit_cast<uint32_t>(4.f);
+  x[blocks+8]=7;
+  x[blocks+15]=0xfd000000u;
+  x[2]=std::bit_cast<uint32_t>(2.f);
+  x[blocks+16]=5;
   for (uint32_t i=0;i<32;++i) {
     const int value=(i<16?1:-1)*(1<<(2*((i/4+i%4)%4)));
     x[blocks+i/4]|=uint32_t(uint8_t(value))<<(8*(i%4));
@@ -27,15 +34,22 @@ void unpack_codes(ZeContext& context, const char* directory) {
   std::vector<float> expected(rows);
   for (uint32_t row=0;row<rows;++row) {
     const uint32_t byte=row/256, at=(row/16)*blocks*16+row%16;
-    ScreenBlock block{{0xffffffffu,0xffffffffu},steps[at]};
-    block.codes[byte/4]^=(row%256)<<(8*(byte%4));
-    std::copy_n(block.codes.begin(),2,&codes[2*at]);
-    int dot=0;
-    for (uint32_t i=0;i<32;++i) {
-      const auto a=std::bit_cast<int8_t>(uint8_t(x[blocks+i/4]>>(8*(i%4))));
-      dot+=screen_level(block,i)*a;
+    ScreenBlock weights[blocks]{
+        {{0xffffffffu,0xffffffffu},steps[at]},
+        {{row&3u,(row&0xcu)<<28},std::bit_cast<uint16_t>(std::float16_t(1.f))},
+        {{0,0},steps[at]}};
+    weights[0].codes[byte/4]^=(row%256)<<(8*(byte%4));
+    for (uint32_t b=0;b<blocks;++b) {
+      const auto& block=weights[b];
+      std::copy_n(block.codes.begin(),2,&codes[2*(at+16*b)]);
+      steps[at+16*b]=block.step;
+      int dot=0;
+      for (uint32_t i=0;i<32;++i) {
+        const auto a=std::bit_cast<int8_t>(uint8_t(x[blocks+8*b+i/4]>>(8*(i%4))));
+        dot+=screen_level(block,i)*a;
+      }
+      expected[row]+=float(dot)*0.5f*screen_step(block)*std::bit_cast<float>(x[b]);
     }
-    expected[row]=float(dot);
   }
   const auto screen=test_value(Qwen4ZeKernel::load(context,directory,"screen"));
   const auto input=qwen4_test_upload(context,x), packed=qwen4_test_upload(context,codes),
@@ -78,8 +92,8 @@ int main(int argc, char** argv) {
   auto context=test_value(ZeContext::create());
   unpack_codes(*context,argv[1]);
   std::mt19937 rng(31);
-  // A tail tile of 8 rows; logits spread over a few units so the margin keeps only some rows.
-  const uint32_t width=2048, rows=3000;
+  // The last SIMD8 subgroup has three live rows in a padded 16-row tile.
+  const uint32_t width=2048, rows=3003;
   const auto raw=qwen4_test_blocks(rng,size_t(rows)*(width/256),210,{208},2e-5f);
   auto x=qwen4_test_noise(rng,width,1.f);
   {
