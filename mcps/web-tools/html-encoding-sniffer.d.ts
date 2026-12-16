@@ -5,7 +5,6 @@ declare module 'html-encoding-sniffer' {
       xml?: boolean;
       transportLayerEncodingLabel?: string;
       defaultEncoding?: string;
-      maxPrescanBytes?: number;
     }
   ): string;
 }

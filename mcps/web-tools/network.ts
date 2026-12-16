@@ -133,11 +133,13 @@ export async function readPublic(
       const bytes = await boundedBytes(response, 2 * 1024 * 1024);
       signal.throwIfAborted();
       const charset = new MIMEType(contentType).params.get('charset') ?? undefined;
-      const encoding = sniffEncoding(bytes, {
+      // Plain text may begin with an XML example. Only a byte-order mark
+      // can override its transport charset, never a declaration in the text.
+      const sample = type === 'text/plain' || type === 'text/markdown' ? bytes.subarray(0, 3) : bytes;
+      const encoding = sniffEncoding(sample, {
         transportLayerEncodingLabel: charset,
         defaultEncoding: 'UTF-8',
-        xml: type === 'application/xhtml+xml',
-        maxPrescanBytes: type === 'text/plain' || type === 'text/markdown' ? 0 : undefined
+        xml: type === 'application/xhtml+xml'
       });
       return { url: url.href, type, body: new TextDecoder(encoding).decode(bytes) };
     } finally {

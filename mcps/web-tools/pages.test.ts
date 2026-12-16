@@ -226,3 +226,22 @@ test('Markdown links resolve character references before URL and origin checks',
     'https://docs.test/next?x=1&y=2'
   ]);
 });
+
+test('XML examples in plain text and Markdown cannot switch the document encoding', async (t) => {
+  const example = '<?xml version="1.0" encoding="windows-1252"?>\nCafé — 東京';
+  let response: Response;
+  t.mock.method(globalThis, 'fetch', async () => response);
+  for (const type of ['text/plain', 'text/markdown']) {
+    response = new Response(example, { headers: { 'content-type': type } });
+    assert.equal((await readPage(url, t.signal)).text, example, type);
+    response = new Response(new Uint8Array(Buffer.from('\uFEFF' + example, 'utf16le')), {
+      headers: { 'content-type': type + '; charset=windows-1252' }
+    });
+    assert.equal((await readPage(url, t.signal)).text, example, type);
+  }
+  const xml = '<?xml version="1.0" encoding="windows-1252"?><html><body><p>Café</p></body></html>';
+  response = new Response(new Uint8Array(Buffer.from(xml, 'latin1')), {
+    headers: { 'content-type': 'application/xhtml+xml' }
+  });
+  assert.equal((await readPage(url, t.signal)).text, 'Café');
+});
