@@ -36,7 +36,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(nq,w_.plain(p+"ple_norm_query.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
-    ZERO_CHECK(add("ple_decode",{hidden/128,m,1},{rows_,buffer("embedding"),u(hidden)}));
+    ZERO_CHECK(add(ple_decoder_,{hidden/128,m,1},{rows_,buffer("embedding"),u(hidden)}));
     // The engram projections of every row at once: each weight row is read once, each token's sum as ple_bf16 takes it.
     ZERO_CHECK(add("ple_bf16_m",{(wide+31)/32,1,1},{buffer("embedding"),*key,buffer("key"),u(hidden),u(wide),u(m)},false));
     ZERO_CHECK(add("ple_bf16_m",{(hidden+31)/32,1,1},{buffer("embedding"),*value,buffer("value"),u(hidden),u(hidden),u(m)}));

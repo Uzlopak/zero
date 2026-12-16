@@ -34,7 +34,7 @@ std::string_view cli_help() {
          "\n"
          "options of zero -m FILE (Qwen4):\n"
          "  -m,   --model FILE      the GGUF model; for a split model, its first file\n"
-         "        --ple FILE        required: the engram table (*-engram-Q8_0.gguf_file)\n"
+         "        --ple FILE        required: Q8_0 or BF16 engram table\n"
          "        --expert-cache-max-slots N       cache up to N experts per layer (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
          "        --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
          "        --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"

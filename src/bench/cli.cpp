@@ -23,7 +23,7 @@ std::string text(const GgufFile& file,const char* key) {
         "  -d, --n-depth N        untimed context preparation (default 0)\n"
         "  -b, --batch-size N     logical prompt batch (default 2048)\n"
         "  -ub, --ubatch-size N   physical graph capacity\n"
-        "  --ple FILE            Qwen4 engram table (1024-token physical chunks)\n"
+        "  --ple FILE            Qwen4 Q8_0 or BF16 engram table (1024-token physical chunks)\n"
         "  --expert-activity     collect per-layer expert routing statistics\n"
         "  --expert-cache-max-slots N       cache up to N experts per layer (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
         "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"

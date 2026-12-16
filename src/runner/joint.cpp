@@ -78,7 +78,7 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
     if(found==group.entries.end()) {
       if(group.entries.size()>=16)group.entries.erase(std::ranges::min_element(group.entries,{},&Group::Entry::used));
       ZERO_ASSIGN(verify,Qwen4ZeVerify::create(*first->context_,first->kernel_directory_,*first->weights_,first->c_,
-        first->engram_.row_bytes(),first->positions_,width,first->options_.nvfp4_kv,nullptr,specs));
+        first->engram_,first->positions_,width,first->options_.nvfp4_kv,nullptr,specs));
       group.entries.push_back({std::move(key),std::move(verify),0});found=group.entries.end()-1;
     }
     found->used=++group.clock;auto& verify=*found->verify;

@@ -5,6 +5,7 @@
 // Results differ slightly from the one-token path. No head: Qwen4Ze runs its own on the residual
 // of the chunk's last token (residual()).
 #include "model/config.hpp"
+#include "model/engram.hpp"
 #include "layers/attn.hpp"
 #include "runner/kernel.hpp"
 #include "speculation/taps.hpp"
@@ -51,7 +52,7 @@ class Qwen4ZePrefill {
     return following<tail?std::min(tail-following,count):0;
   }
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZePrefill>> create(ZeContext&, const std::string& directory,
-      Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, size_t row_bytes, uint32_t positions, uint32_t width,
+      Qwen4ZeWeights&, const Qwen4Config&, uint32_t layers, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       const Qwen4ZePrefill* wider=nullptr, bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,
       bool qsa_pair=true);  // wider: lends its activation buffers; nvfp4: the
       // KV cache's format (qwen4_kv_row_bytes)
@@ -88,5 +89,6 @@ class Qwen4ZePrefill {
   // (the last entry is unused).
   ZeBuffer ids_, step_, rows_, counts_;  // counts_: the expert list lengths, read back when profiling
   size_t row_bytes_=0;
+  const char* ple_decoder_=nullptr;
 };
 }

@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <type_traits>
@@ -72,6 +73,9 @@ void validation() {
   rejected(serialized({1920}),false);
   rejected(serialized({32,60,1}),false);
   rejected(serialized({32,60},0,60*32*4),false);
+  rejected(serialized({32,60},30,60*64-1),true);
+  rejected(serialized({32,59},30,59*64),false);
+  rejected(serialized({64,60},30,60*128),false);
   rejected(serialized({64,60},8,60*68),false);
   rejected(serialized({32,59},8,59*34),false);
   rejected(serialized({32,60},8,60*34,false,"other.weight"),false);
@@ -83,9 +87,18 @@ void validation() {
   config.ple.width=31;
   rejected(serialized({32,60}),false);
   config.ple.width=32;
+  const auto bf16=serialized({32,64},30,64*64,true);
+  Fixture wide_rows(bf16);
+  auto btable=test_value(Qwen4Engram::open(wide_rows.path,config));
+  test_require(btable.type()==GgufType::BF16 && btable.row_bytes()==64 && btable.rows()==64,"wrong BF16 geometry");
+  std::array<uint8_t,128> pair{};
+  test_ok(btable.read(std::array<uint32_t,2>{63,0},pair));
+  test_require(!std::memcmp(pair.data(),bf16.data()+bf16.size()-64,64) &&
+               !std::memcmp(pair.data()+64,bf16.data()+btable.byte_offset(),64),"wrong BF16 row stride");
+  test_require(!btable.read(std::array<uint32_t,2>{1,2},std::span(pair).first(127)),"short BF16 destination");
   Fixture padded(serialized({32,64},8,64*34+32,true));
   auto table=test_value(Qwen4Engram::open(padded.path,config));
-  test_require(table.rows()==64 && table.row_bytes()==34,"lost padded table dimensions");
+  test_require(table.type()==GgufType::Q8_0 && table.rows()==64 && table.row_bytes()==34,"lost padded table dimensions");
   test_require(table.byte_offset()==table.file().data_offset()+64,"ignored tensor offset");
   std::array<uint8_t,68> out{};
   test_ok(table.read(std::array<uint32_t,2>{0,63},out));

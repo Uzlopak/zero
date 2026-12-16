@@ -170,7 +170,7 @@ Result<std::span<const float>> Qwen4Reference::forward(uint32_t token, bool logi
   ZERO_CHECK(engram_->read(rows,raw));
   ple_embedding_.assign(size_t(c_.ple.width)*rows.size(),0.f);
   for (size_t r=0;r<rows.size();++r)
-    ZERO_CHECK(qwen4_decode_row(GgufType::Q8_0,std::span(raw).subspan(r*engram_->row_bytes(),engram_->row_bytes()),
+    ZERO_CHECK(qwen4_decode_row(engram_->type(),std::span(raw).subspan(r*engram_->row_bytes(),engram_->row_bytes()),
         std::span(ple_embedding_).subspan(r*c_.ple.width,c_.ple.width)));
   ZERO_ASSIGN(h,embedding(token));
   Vector residual;

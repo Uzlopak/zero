@@ -157,7 +157,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   ZERO_ASSIGN(gdn,Qwen4ZeGdn::create(ze,directory)); gdn_.emplace(std::move(gdn));
   ZERO_ASSIGN(attn,Qwen4ZeAttn::create(ze,directory,options_.nvfp4_kv)); attn_.emplace(std::move(attn));
   ZERO_ASSIGN(moe,Qwen4ZeMoe::create(ze,directory)); moe_.emplace(std::move(moe));
-  ZERO_ASSIGN(ple,Qwen4ZePle::create(ze,directory)); ple_.emplace(std::move(ple));
+  ZERO_ASSIGN(ple,Qwen4ZePle::create(ze,directory,engram_.type())); ple_.emplace(std::move(ple));
   ZERO_ASSIGN(head,Qwen4ZeHead::create(ze,directory)); head_.emplace(std::move(head));
   ZERO_ASSIGN(sample,Qwen4ZeKernel::load(ze,directory,"sample")); sample_.emplace(std::move(sample));
   ZERO_ASSIGN(mass,Qwen4ZeKernel::load(ze,directory,"sample_mass"));sample_mass_.emplace(std::move(mass));
@@ -236,7 +236,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   }
   for (auto& b:trunk_) ZERO_CHECK(b.prepare());
   if (!options_.trace) for (const uint32_t width:Qwen4ZePrefill::widths_for(positions_)) {
-    ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_.row_bytes(),positions_,width,
+    ZERO_ASSIGN(chunks,Qwen4ZePrefill::create(ze,directory,*weights_,c_,layers_,engram_,positions_,width,
         chunks_.empty()?nullptr:chunks_.front().get(),options_.nvfp4_kv,taps_?&*taps_:nullptr,options_.qsa_pair));
     chunks_.push_back(std::move(chunks));
   }

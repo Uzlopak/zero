@@ -51,8 +51,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
     ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
-    // The packed Q8_0 rows are contiguous across tokens, matching the token grid.
-    ZERO_CHECK(add("ple_decode",{hidden/128,m,1},128,{rows_,buffer("embedding"),u(hidden)}));
+    // The selected engram rows are contiguous across tokens, matching the token grid.
+    ZERO_CHECK(add(ple_decoder_,{hidden/128,m,1},128,{rows_,buffer("embedding"),u(hidden)}));
     ZERO_CHECK(project(buffer("embedding"),*key,buffer("key"),wide,false));
     ZERO_CHECK(project(buffer("embedding"),*value,buffer("value"),hidden));
     const auto normed=[&](const ZeBuffer& in, const ZeBuffer& weight, const ZeBuffer& out, bool wait=true) {

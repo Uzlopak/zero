@@ -40,7 +40,7 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
 Status Qwen4Ze::exact_prefix(std::span<const uint32_t> tokens) {
   const uint32_t start=uint32_t(tokens_.size()),width=uint32_t(tokens.size());
   ZERO_ASSIGN(prefix,prefixes_.get(width,[&] {
-    return Qwen4ZeVerify::create(*context_,kernel_directory_,*weights_,c_,engram_.row_bytes(),positions_,
+    return Qwen4ZeVerify::create(*context_,kernel_directory_,*weights_,c_,engram_,positions_,
         width,options_.nvfp4_kv,nullptr,{},Qwen4ZeVerify::Mode::prefix);
   }));
   tokens_.insert(tokens_.end(),tokens.begin(),tokens.end());
@@ -104,7 +104,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     const Qwen4ZePrefill* last=nullptr;
     if (plan.combined) {
       auto graph=combined_.get(plan.combined,[&] {
-        return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_.row_bytes(),positions_,
+        return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
             plan.combined,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair);
       });
       if (!graph) return failed(std::unexpected(graph.error()));

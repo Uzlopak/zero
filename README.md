@@ -37,9 +37,19 @@ MODEL="$MODEL_DIR/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 PLE="$MODEL_DIR/engram/Qwen4-35B-A3B-engram-Q8_0.gguf_file"
 ```
 
-Pass the first GGUF shard to `-m`. The separate Q8_0 engram table supplies
-the per-layer embeddings that Zero reads on demand. It is required by
-`--ple` even with fully resident experts. This layout does not use shard 2.
+Pass the first GGUF shard to `-m` and a matching [engram table](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main/engram)
+to `--ple`. Zero reads the selected embedding rows on demand, even with fully
+resident experts. This layout does not use shard 2.
+
+Zero detects **Q8_0** (20.27 GiB) or **BF16** (38.15 GiB) from the table's
+GGUF tensor type. To use BF16, change just the table path before running any
+of the commands below.
+
+```sh
+PLE="$MODEL_DIR/engram/Qwen4-35B-A3B-engram-BF16.gguf_file"
+```
+
+Run a single prompt with your chosen table.
 
 ```sh
 ./build/zero -m "$MODEL" --ple "$PLE" -p "Why is the sky blue?" -n 128

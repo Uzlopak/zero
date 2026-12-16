@@ -9,7 +9,8 @@ int main(int argc, char** argv) {
   auto context=test_value(ZeContext::create());
   auto embed=test_value(Qwen4ZeKernel::load(*context,argv[1],"embed_q5k"));
   auto decode=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_decode"));
-  for (const auto* kernel:{&embed,&decode})
+  auto bf16=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_decode_bf16"));
+  for (const auto* kernel:{&embed,&decode,&bf16})
     test_require(kernel->kernel.info().subgroup_size==8 && kernel->kernel.info().registers==128 &&
         kernel->kernel.info().spill_bytes==0,"an input kernel changed its register or subgroup contract");
   std::mt19937 rng(37);
@@ -21,6 +22,22 @@ int main(int argc, char** argv) {
   test_ok(qwen4_ze_pack(GgufType::Q5_K,raw,packed));
   auto table=qwen4_test_upload(*context,packed);
   const auto u=[](uint32_t value) { return ZeArg::u32(value); };
+  // Every BF16 bit pattern, including signed zeros and NaN payloads, must widen exactly.
+  for (uint32_t tokens:{1u,8u,512u}) {
+    std::vector<uint16_t> bits(size_t(tokens)*ple_hidden);
+    for (size_t i=0;i<bits.size();++i) bits[i]=uint16_t(i);
+    auto input=qwen4_test_upload(*context,bits);
+    auto output=qwen4_test_upload(*context,std::vector<uint32_t>(bits.size()+guard,0xdeadbeefu));
+    auto batch=test_value(ZeBatch::create(*context,1));
+    test_ok(batch.add("ple_decode_bf16",bf16.kernel,{(ple_hidden+127)/128,tokens,1},{128,1,1},
+        {input,output,u(ple_hidden)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    const auto* got=output.data<uint32_t>();
+    for (size_t i=0;i<bits.size();++i)
+      test_require(got[i]==(uint32_t(bits[i])<<16),"BF16 widening changed bits");
+    for (size_t i=0;i<guard;++i) test_require(got[bits.size()+i]==0xdeadbeefu,"BF16 guard overwritten");
+  }
   const std::array cases{std::pair{1u,1u},std::pair{1u,9u},std::pair{4u,1u},std::pair{4u,9u},
                          std::pair{4u,512u},std::pair{4u,1024u}};
   for (const auto [streams,tokens]:cases) {

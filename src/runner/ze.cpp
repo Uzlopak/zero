@@ -57,6 +57,9 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::create(const GgufFile& file, const Qwe
   }
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_CHECK(qwen4_check_tensors(file,config));
+  ZERO_ASSIGN(ple_bytes,qwen4_row_bytes(engram.type(),config.hidden));
+  if (size_t(config.ple.heads())*engram.row_bytes()!=ple_bytes || engram.rows()<config.ple.rows())
+    return failure("Qwen4: engram rows do not match the model");
   // The kernels' lane mappings assume these shapes.
   if (config.state_size!=128 || config.head_dim!=256 || config.conv_taps!=4 || config.hidden%256 ||
       config.heads!=8*config.kv_heads || config.expert_width%256 || config.hc_rank%256)

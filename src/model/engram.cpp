@@ -1,4 +1,5 @@
 #include "model/engram.hpp"
+#include "format/qwen4_decode.hpp"
 
 #include <utility>
 
@@ -7,14 +8,15 @@ Result<Qwen4Engram> Qwen4Engram::open(const std::string& path, const Qwen4Config
   ZERO_ASSIGN(file,GgufFile::open(path));
   for (const auto& tensor:file.tensors()) {
     if (tensor.name!="per_layer_token_embd.weight") continue;
-    if (tensor.type!=GgufType::Q8_0)
-      return failure("--ple: the engram table must be Q8_0",ErrorCode::unsupported);
+    if (tensor.type!=GgufType::Q8_0 && tensor.type!=GgufType::BF16)
+      return failure("--ple: the engram table must be Q8_0 or BF16",ErrorCode::unsupported);
     if (!c.ple.width || c.ple.width%32 || tensor.shape.size()!=2 || tensor.shape[0]!=c.ple.width || tensor.shape[1]<c.ple.rows())
       return failure("--ple: the engram table does not match the model",ErrorCode::validation);
-    const uint64_t row_bytes=uint64_t(c.ple.width)/32*34;
+    ZERO_ASSIGN(row_bytes,qwen4_row_bytes(tensor.type,c.ple.width));
     if (row_bytes>UINT32_MAX)
       return failure("--ple: the engram row byte size exceeds 32 bits",ErrorCode::unsupported);
     Qwen4Engram engram;
+    engram.type_=tensor.type;
     engram.rows_=tensor.shape[1];
     engram.byte_offset_=tensor.byte_offset;
     engram.row_bytes_=uint32_t(row_bytes);

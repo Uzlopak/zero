@@ -9,6 +9,7 @@
 // comes again.
 #include "cli/model_sampler.hpp"
 #include "model/config.hpp"
+#include "model/engram.hpp"
 #include "runner/kernel.hpp"
 #include "speculation/taps.hpp"
 #include "runner/weights.hpp"
@@ -34,7 +35,7 @@ class Qwen4ZeVerify {
   enum class Mode { verify, prefix };
   const uint32_t width;
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
-      Qwen4ZeWeights&, const Qwen4Config&, size_t row_bytes, uint32_t positions, uint32_t width,
+      Qwen4ZeWeights&, const Qwen4Config&, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,std::span<const SegmentSpec> segments={},
       Mode mode=Mode::verify);
   [[nodiscard]] Status run_joint(std::span<const SegmentRun>,const std::function<Status()>& read_rows,ZeProfile* profile=nullptr);
@@ -108,6 +109,7 @@ class Qwen4ZeVerify {
   // (sample.cl); params_ and sampled_: 16 bytes per row, its draw (SampleParams) and its sampled token.
   ZeBuffer ids_, step_, commit_step_, rows_, picks_, params_, sampled_;
   size_t row_bytes_=0;
+  const char* ple_decoder_=nullptr;
   bool ran_=false, sampling_=false, constrained_=false;
 };
 }

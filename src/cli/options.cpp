@@ -167,7 +167,7 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
   if (!o.expert_cache_unpacked_path.empty() && !o.max_expert_cache)
     return failure("--expert-cache-unpacked-path requires a positive --expert-cache-max-slots");
   ZERO_CHECK(parse_chat(o,rest));
-  if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (*-engram-Q8_0.gguf_file)");
+  if (o.engram.empty()) return failure("Qwen4 needs its engram table: --ple FILE (Q8_0 or BF16)");
   return o;
 }
 }

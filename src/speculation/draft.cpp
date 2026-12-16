@@ -96,7 +96,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   }
   // A verify trunk per width: the selected token and its drafts, fewer near the end of the context.
   for (uint32_t width=2;width<=options_.drafts+1;++width) {
-    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_.row_bytes(),positions_,width,
+    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(ze,directory,*weights_,c_,engram_,positions_,width,
         options_.nvfp4_kv,taps_?&*taps_:nullptr));
     verify_.push_back(std::move(verify));
   }

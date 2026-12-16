@@ -1,5 +1,6 @@
 // Creation and execution of the batched prompt graph.
 #include "runner/prefill.hpp"
+#include "layers/ple.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -25,28 +26,27 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
 }
 
 Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& context, const std::string& directory,
-    Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, size_t row_bytes, uint32_t positions,
+    Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t layers, const Qwen4Engram& engram, uint32_t positions,
     uint32_t width, const Qwen4ZePrefill* wider, bool nvfp4, const Qwen4ZeTaps* taps, bool qsa_pair) {
   ZERO_CHECK(check(config,layers,positions,width,wider));
   auto p=std::unique_ptr<Qwen4ZePrefill>(new Qwen4ZePrefill(context,weights,config,width));
   p->taps_=taps;
+  p->ple_decoder_=qwen4_ple_decoder(engram.type());
   p->qsa_pair_=qsa_pair && nvfp4 && width>=128;
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16_tile32","dense_q8_f16_tile32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","hc_combine_norm_tile32","dense_q5k_f16_tiled",
        "q8_pack","q8_xmx","conv","gdn","gdn_out_sigmoid","attn_prep","attn_g8","attn_merge_live","moe_router_batch",
-       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_q4k_f16","f16_pack_tiled","moe_sum","ple_decode","ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
+       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_q4k_f16","f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const auto binary=p->qsa_pair_ && std::string_view(name)=="qsa_score" ? "qsa_score_nvfp4_pair"
         : qwen4_kv_kernel(name,nvfp4);
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,binary.c_str()));
     p->kernels_.emplace(name,std::move(kernel));
   }
-  p->row_bytes_=size_t(config.ple.heads())*row_bytes;
+  p->row_bytes_=size_t(config.ple.heads())*engram.row_bytes();
   if (weights.experts() && weights.captures_experts()) {
     ZERO_ASSIGN(log,Qwen4ZeKernel::load(context,directory,"route_log"));
     p->kernels_.emplace("route_log",std::move(log));
   }
-  if (p->row_bytes_!=size_t(config.hidden/32)*34)
-    return failure("Qwen4: batched engram rows must contain exactly hidden Q8_0 values");
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
     ZERO_ASSIGN(made,ZeBuffer::create(context,bytes));
     buffer=std::move(made);

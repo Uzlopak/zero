@@ -26,6 +26,12 @@ build/zero serve -m Qwen4-...-00001-of-00002.gguf \
   -c 262144 -ctk nvfp4 -ctv nvfp4 --draft --constrain-tools
 ```
 
+`--ple` accepts a Q8_0 or BF16 engram table for the model. To switch
+formats, restart the server with the other file, for example
+`--ple Qwen4-35B-A3B-engram-BF16.gguf_file`. Zero reads the selected rows
+from disk and decodes them on the GPU. Use a separate prompt cache file for
+each format.
+
 Recommended for Qwen4/OpenCode: 262144 tokens of context, NVFP4 attention KV
 (both keys and values) and MTP. Match the client's context limit to the server;
 the [OpenCode example](examples/opencode.json) uses 262144. These explicit flags

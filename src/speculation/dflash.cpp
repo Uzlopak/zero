@@ -14,7 +14,7 @@ Status Qwen4Ze::initialize_dflash2(const std::string& directory) {
   ZERO_ASSIGN(drafter,Dflash2ZeDraft::create(*context_,directory,options_.dflash2,*weights_,c_,*taps_));
   dflash_.emplace(std::move(drafter));
   for (uint32_t width=2;width<=options_.drafts+1;++width) {
-    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(*context_,directory,*weights_,c_,engram_.row_bytes(),positions_,width,
+    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(*context_,directory,*weights_,c_,engram_,positions_,width,
         options_.nvfp4_kv,&*taps_));
     verify_.push_back(std::move(verify));
   }

@@ -222,7 +222,7 @@ int main() {
   test_require(engram(c,{"per_layer_token_embd.weight",{32,64},8}),"rejected a padded table");
   test_require(!engram(c,{"per_layer_token_embd.weight",{32,59},8}),"accepted a short table");
   test_require(!engram(c,{"per_layer_token_embd.weight",{64,60},8}),"accepted a wrong row width");
-  test_require(!engram(c,{"per_layer_token_embd.weight",{32,60},0}),"accepted a table that is not Q8_0");
+  test_require(!engram(c,{"per_layer_token_embd.weight",{32,60},0}),"accepted an F32 engram table");
   test_require(!engram(c,{"token_embd.weight",{32,60},8}),"accepted another tensor");
   std::cout<<checks<<" metadata checks, "<<failures<<" failures\n";
   return failures?1:0;

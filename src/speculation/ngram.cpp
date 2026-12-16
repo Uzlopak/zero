@@ -9,7 +9,7 @@ namespace zero {
 Status Qwen4Ze::initialize_ngram(const std::string& directory) {
   // A repeat can continue for more tokens than the model drafter proposes: verify trunks up to the widest.
   for (uint32_t width=uint32_t(verify_.size())+2;width<=Qwen4ZeVerify::max_width;++width) {
-    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(*context_,directory,*weights_,c_,engram_.row_bytes(),positions_,width,
+    ZERO_ASSIGN(verify,Qwen4ZeVerify::create(*context_,directory,*weights_,c_,engram_,positions_,width,
         options_.nvfp4_kv,taps_?&*taps_:nullptr));
     verify_.push_back(std::move(verify));
   }

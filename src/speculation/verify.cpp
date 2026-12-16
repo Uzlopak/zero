@@ -1,5 +1,6 @@
 // Creation and execution of the verify trunk and its commit.
 #include "speculation/verify.hpp"
+#include "layers/ple.hpp"
 #include "layers/attn.hpp"
 #include "cli/model_sampler.hpp"
 #include "runner/grammar.hpp"
@@ -11,7 +12,7 @@
 
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context, const std::string& directory,
-    Qwen4ZeWeights& weights, const Qwen4Config& config, size_t row_bytes, uint32_t positions, uint32_t width,
+    Qwen4ZeWeights& weights, const Qwen4Config& config, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
     bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode) {
   const bool prefix_only=mode==Mode::prefix;
   if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
@@ -23,12 +24,13 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     if(!segments.empty()) ZERO_CHECK(v->initialize_segments(segments));
   }
   v->taps_=taps;
+  v->ple_decoder_=qwen4_ple_decoder(engram.type());
   // Keep the expert pair on the same route layout and use the matching IQ4_XS group size in record_layer.
   constexpr std::string_view widened[]{"hc_down_q8_m","hc_up_q6k_m","dense_q5k_m","dense_proj_q8_m","dense_q6k_m",
                                        "moe_router_m"};
   for (const char* name:{"embed_q5k","hc_norm","hc_down_q8_m","hc_up_q6k_m","hc_mix","hc_combine","dense_q5k_m",
        "dense_proj_q8_m","dense_q6k_m","conv","gdn","gdn_out_sigmoid","conv_commit","gdn_accept","attn_prep","attn_g8",
-       "attn_merge","ple_bf16_m","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum","ple_decode",
+       "attn_merge","ple_bf16_m","moe_router_m","moe_top","moe_iq4xs_m","moe_q4k_m","swiglu","moe_sum",v->ple_decoder_,
        "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const std::string_view key(name);
     if (prefix_only && (key=="sample" || key=="greedy")) continue;
@@ -37,7 +39,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(fork?"8":"")).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }
-  v->row_bytes_=size_t(config.ple.heads())*row_bytes;
+  v->row_bytes_=size_t(config.ple.heads())*engram.row_bytes();
   const auto host=[&](ZeBuffer& buffer, size_t bytes)->Status {
     ZERO_ASSIGN(made,ZeBuffer::create(context,bytes));
     buffer=std::move(made);
