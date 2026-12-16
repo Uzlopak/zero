@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ZeroReplyStats from './ZeroReplyStats.svelte';
+	import { ZERO_UI } from '#lib/constants/app.constants.ts';
 	import { ChatMessageStatistics } from '#lib/components/app/index.ts';
 	import { ChatMessageStatisticsMode } from '#lib/enums/index.ts';
 	import type { UseProcessingStateReturn } from '#lib/hooks/use-processing-state.svelte.ts';
@@ -41,6 +43,8 @@
 		promptMs={summary.prompt_ms}
 		promptTokens={summary.prompt_n}
 	/>
+{:else if ZERO_UI && showMessageStats && message.timings}
+	<ZeroReplyStats timings={message.timings} />
 {:else if showMessageStats && message.timings && message.timings.predicted_n && message.timings.predicted_ms}
 	{@const agentic = message.timings.agentic}
 	<ChatMessageStatistics
@@ -51,7 +55,7 @@
 		promptMs={agentic ? agentic.llm.prompt_ms : message.timings.prompt_ms}
 		promptTokens={agentic ? agentic.llm.prompt_n : message.timings.prompt_n}
 	/>
-{:else if isLoading && showMessageStats}
+{:else if !ZERO_UI && isLoading && showMessageStats}
 	{@const liveStats = processingState.getLiveProcessingStats()}
 	{@const genStats = processingState.getLiveGenerationStats()}
 

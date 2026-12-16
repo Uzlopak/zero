@@ -11,6 +11,7 @@
 		ChatMessageEditForm
 	} from '#lib/components/app/index.ts';
 	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
+	import { ZERO_UI } from '#lib/constants/app.constants.ts';
 	import { getChatMessageEditContext } from '#lib/contexts/index.ts';
 	import { MessageRole } from '#lib/enums/index.ts';
 	import { useProcessingState } from '#lib/hooks/use-processing-state.svelte.ts';
@@ -82,7 +83,9 @@
 			isActivelyProcessing &&
 			!isCompacting &&
 			isLastAssistantMessage
-			? modelLoadingText ||
+			? ZERO_UI && (message.content || message.reasoningContent)
+				? ''
+				: modelLoadingText ||
 					processingState.getPromptProgressText() ||
 					processingState.getProcessingMessage()
 			: null

@@ -1422,6 +1422,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 				},
 				onError: streamCallbacks.onError,
 				onModel: streamCallbacks.onModel,
+				onQueued: (id: string, position: number) => this.processing.queued(convId, id, position),
 				onReasoningChunk: streamCallbacks.onReasoningChunk,
 				onTimings: streamCallbacks.onTimings,
 				stream: true

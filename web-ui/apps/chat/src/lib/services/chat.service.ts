@@ -489,7 +489,8 @@ export class ChatService {
 		conversationId?: string,
 		abortSignal?: AbortSignal,
 		onConnectionState?: (state: StreamConnectionState) => void,
-		streamModel?: string | null
+		streamModel?: string | null,
+		onQueued?: SettingsChatServiceOptions['onQueued']
 	): Promise<void> {
 		let reader = response.body?.getReader();
 
@@ -693,6 +694,10 @@ export class ChatService {
 								if (parsed.id && !idEmitted) {
 									idEmitted = true;
 									onCompletionId?.(parsed.id);
+								}
+
+								if (ZERO_UI && parsed.id && parsed.queue_position) {
+									onQueued?.(parsed.id, parsed.queue_position);
 								}
 
 								if (promptProgress) {
@@ -1400,7 +1405,8 @@ export class ChatService {
 					ZERO_UI ? undefined : conversationId,
 					signal,
 					onConnectionState,
-					options.model
+					options.model,
+					options.onQueued
 				);
 
 				return;

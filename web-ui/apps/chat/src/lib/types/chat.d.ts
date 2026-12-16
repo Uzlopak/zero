@@ -93,6 +93,10 @@ export interface ChatMessagePromptProgress {
 
 export interface ChatMessageTimings {
 	cache_n?: number;
+	draft_n?: number;
+	draft_n_accepted?: number;
+	predicted_per_second?: number;
+	prompt_per_second?: number;
 	predicted_ms?: number;
 	predicted_n?: number;
 	prompt_ms?: number;

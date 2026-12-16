@@ -99,6 +99,17 @@ Open `http://127.0.0.1:8080/` and enter the key when the client prompts.
 Use Settings → Show advanced settings → Generation to override server defaults.
 Chat history stays in the browser. Escape stops a reply.
 
+When a request has to wait, chat shows its queue position and elapsed wait.
+The first position comes from the stream. While the queue indicator is visible,
+the browser checks `/queue` once a second for that request ID. During prefill
+the bar counts only new prompt tokens. It shows cached tokens separately and
+estimates the remaining time from measured progress after at least half a second.
+
+**Show statistics** adds the output token count, prefill and decode speeds,
+cached prefix and, when available, accepted drafts below each reply. A single
+output token comes from prefill and has no decode speed. Hover over the speed
+badges for durations. These measurements stay with the conversation in the browser.
+
 To build the frontend alone, use the `web-ui` target with the option enabled.
 Its output lands in `build/web-ui/dist`. A trusted prebuilt directory can also
 be embedded with `-DZERO_BUILD_WEB_UI=OFF -DZERO_WEB_UI_DIR=/path/to/dist`.

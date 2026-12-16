@@ -54,7 +54,14 @@ test('a follow-up reuses the 4k prefix', async ({ page }) => {
 		.split('\n')
 		.filter((line) => line.startsWith('data: {'))
 		.map((line) => JSON.parse(line.slice(6)));
-	expect(events.find((e) => e.timings)?.timings.cache_n).toBeGreaterThanOrEqual(4096);
+	const timings = events.find((e) => e.timings)?.timings;
+	expect(timings.cache_n).toBeGreaterThanOrEqual(4096);
+	const fmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format;
+	const stats = replies(page).last().getByLabel('Reply statistics');
+	await expect(stats).toContainText(
+		`${fmt(timings.cache_n)} of ${fmt(timings.cache_n + timings.prompt_n)} cached`
+	);
+	await expect(stats).toContainText(`Decode ${fmt(timings.predicted_per_second)} tok/s`);
 	await expect(replies(page).last()).toContainText('follow up');
 });
 

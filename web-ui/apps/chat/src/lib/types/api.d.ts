@@ -1,4 +1,4 @@
-import type { ChatMessagePromptProgress, ChatRole } from './chat';
+import type { ChatMessagePromptProgress, ChatMessageTimings, ChatRole } from './chat';
 import type { ModelSidecar } from '#lib/constants/index.ts';
 import type {
 	ContentPartType,
@@ -389,13 +389,8 @@ export interface ApiChatCompletionStreamChunk {
 		};
 		finish_reason?: string | null;
 	}>;
-	timings?: {
-		prompt_n?: number;
-		prompt_ms?: number;
-		predicted_n?: number;
-		predicted_ms?: number;
-		cache_n?: number;
-	};
+	timings?: ChatMessageTimings;
+	queue_position?: number;
 	prompt_progress?: ChatMessagePromptProgress;
 }
 
@@ -415,6 +410,7 @@ export interface ApiChatCompletionResponse {
 }
 
 export interface ApiProcessingState {
+	queue?: { id: string; position: number };
 	status: 'initializing' | 'generating' | 'preparing' | 'idle';
 	tokensDecoded: number;
 	tokensRemaining: number;

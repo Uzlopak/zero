@@ -36,6 +36,12 @@ Run the upstream npm build and the CMake frontend build one at a time.
   payload to supported parameters and request stream usage and prompt progress.
 - The chat service skips pre-encoding, detached streams and resume probes. Stop
   aborts the HTTP request. The skip-reasoning endpoint is unavailable.
+- The Zero chat stream passes queue announcements to the conversation's processing
+  state. `ZeroQueue.svelte` refreshes the position while it is displayed. The
+  chat screen follows the reply on first send so progress stays in view.
+  `zero-timing.ts` supplies the uncached prefill estimate and the fallback
+  rates for older messages. `ZeroReplyStats.svelte` groups measurements under
+  the reply and preserves the server's first-token accounting.
 - The TypeScript configuration preserves the demo package link so that its
   Playwright imports resolve against the app's locked dependencies.
 - The Zero request unit tests, Playwright configuration and `tests/zero` exercise

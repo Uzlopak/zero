@@ -9,6 +9,8 @@
  */
 
 import { MS_PER_SECOND } from '#lib/constants/index.ts';
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
+import { replyStats } from '#lib/services/zero-timing.ts';
 // direct imports between stores, not via the barrel, to avoid circular deps
 import { serverStore } from '#lib/stores/llama-server.svelte.ts';
 import { modelsStore } from '#lib/stores/models/index.svelte.ts';
@@ -23,6 +25,7 @@ import { lastContextBearingMessage } from '#lib/utils/compaction.ts';
 import { SvelteMap } from 'svelte/reactivity';
 
 interface ProcessingTimingData {
+	queue?: ApiProcessingState['queue'];
 	cache_n: number;
 	predicted_n: number;
 	predicted_per_second: number;
@@ -54,9 +57,11 @@ export class ChatProcessingStore {
 		conversationId?: string
 	): void {
 		const tokensPerSecond =
-			timings?.predicted_ms && timings?.predicted_n
-				? (timings.predicted_n / timings.predicted_ms) * MS_PER_SECOND
-				: 0;
+			ZERO_UI && timings
+				? (replyStats(timings).decode ?? 0)
+				: timings?.predicted_ms && timings?.predicted_n
+					? (timings.predicted_n / timings.predicted_ms) * MS_PER_SECOND
+					: 0;
 
 		this.updateFromTimings(
 			{
@@ -66,6 +71,19 @@ export class ChatProcessingStore {
 				prompt_ms: timings?.prompt_ms,
 				prompt_n: timings?.prompt_n || 0,
 				prompt_progress: promptProgress
+			},
+			conversationId
+		);
+	}
+
+	queued(conversationId: string, id: string, position: number): void {
+		this.updateFromTimings(
+			{
+				cache_n: 0,
+				predicted_n: 0,
+				predicted_per_second: 0,
+				prompt_n: 0,
+				queue: { id, position }
 			},
 			conversationId
 		);
@@ -88,19 +106,7 @@ export class ChatProcessingStore {
 
 		if (!message?.timings) return;
 
-		this.setState(
-			conversationId,
-			this.parseTimingData({
-				cache_n: message.timings.cache_n || 0,
-				predicted_n: message.timings.predicted_n || 0,
-				predicted_per_second:
-					message.timings.predicted_n && message.timings.predicted_ms
-						? (message.timings.predicted_n / message.timings.predicted_ms) * MS_PER_SECOND
-						: 0,
-				prompt_ms: message.timings.prompt_ms,
-				prompt_n: message.timings.prompt_n || 0
-			})
-		);
+		this.applyStreamTimings(message.timings, undefined, conversationId);
 	}
 
 	setActiveConversation(conversationId: string | null): void {
@@ -160,9 +166,10 @@ export class ChatProcessingStore {
 		const progressCache = promptProgress?.cache || 0,
 			progressActualDone = (promptProgress?.processed ?? 0) - progressCache,
 			progressActualTotal = (promptProgress?.total ?? 0) - progressCache;
-		const progressPercent = promptProgress
-			? Math.round((progressActualDone / progressActualTotal) * 100)
-			: undefined;
+		const progressPercent =
+			promptProgress && progressActualTotal > 0
+				? Math.round((progressActualDone / progressActualTotal) * 100)
+				: undefined;
 
 		return {
 			cacheTokens,
@@ -172,6 +179,7 @@ export class ChatProcessingStore {
 			outputTokensMax,
 			outputTokensUsed,
 			progressPercent,
+			queue: timingData.queue,
 			promptMs,
 			promptProgress,
 			promptTokens,

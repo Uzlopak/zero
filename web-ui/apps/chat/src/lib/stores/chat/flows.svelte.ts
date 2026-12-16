@@ -141,6 +141,7 @@ export class ChatMessageFlows {
 				{
 					...this.host.getApiOptions(),
 					continueFinalMessage: true,
+					onQueued: (id: string, position: number) => this.host.processing.queued(msg.convId, id, position),
 					onChunk: (chunk: string) => {
 						appendedContent += chunk;
 						hasReceivedContent = true;

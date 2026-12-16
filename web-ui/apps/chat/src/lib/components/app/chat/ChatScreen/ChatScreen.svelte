@@ -27,6 +27,7 @@
 		ROUTES
 	} from '#lib/constants/index.ts';
 	import { MessageRole } from '#lib/enums/index.ts';
+	import { ZERO_UI } from '#lib/constants/app.constants.ts';
 	import { useChatScreenActiveModel } from '#lib/hooks/use-chat-screen-active-model.svelte.ts';
 	import { useChatScreenDragAndDrop } from '#lib/hooks/use-chat-screen-drag-and-drop.svelte.ts';
 	import { useChatScreenFileUpload } from '#lib/hooks/use-chat-screen-file-upload.svelte.ts';
@@ -149,8 +150,9 @@
 			return false;
 		}
 
-		// Sending glides to the bottom; a new conversation's first message lands at the top instead
-		const sendLanding = conversationsStore.activeConversation ? null : { id: null };
+		// Zero follows the reply on first send too, so a tall pasted prompt
+		// doesn't leave the queue and prefill indicators below the viewport.
+		const sendLanding = ZERO_UI || conversationsStore.activeConversation ? null : { id: null };
 
 		if (sendLanding) {
 			landing = sendLanding;
