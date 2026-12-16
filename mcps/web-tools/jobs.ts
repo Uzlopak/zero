@@ -1,6 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { reason } from './network.ts';
 
 export type Report = {
@@ -41,7 +40,7 @@ function storedState(id: string, raw: unknown): State {
 
 export class Jobs {
   private db: DatabaseSync;
-  private active = new Map<string, { controller: AbortController; pending: Promise<State> }>();
+  private active = new Map<string, { controller: AbortController; waiters: Set<(state: State) => void> }>();
   private closed = false;
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -120,7 +119,7 @@ export class Jobs {
     this.insert(owner, state);
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(ms)]);
-    const { promise: pending, resolve } = Promise.withResolvers<State>();
+    const waiters = new Set<(state: State) => void>();
     // Settle exactly once, even if a provider returns after timeout or shutdown.
     const finish = (result: State) => {
       if (!this.active.delete(id)) return;
@@ -128,10 +127,9 @@ export class Jobs {
       try {
         this.save(result);
       } catch {
-        resolve(storageFailure(id, 'save'));
-        return;
+        result = storageFailure(id, 'save');
       }
-      resolve(result);
+      for (const resolve of waiters) resolve(result);
     };
     const fail = (error: unknown) =>
       finish({
@@ -142,7 +140,7 @@ export class Jobs {
         error: { message: reason(error) }
       });
     const abort = () => fail(signal.reason);
-    this.active.set(id, { controller, pending });
+    this.active.set(id, { controller, waiters });
     signal.addEventListener('abort', abort, { once: true });
     void Promise.resolve()
       .then(() => {
@@ -153,19 +151,25 @@ export class Jobs {
     return id;
   }
   async wait(owner: string, id: string, signal: AbortSignal) {
+    signal.throwIfAborted();
     const state = this.get(owner, id);
     const task = this.active.get(id);
     if (!task) return state;
-    const complete = new AbortController();
+    // A race on one shared promise would retain every timed-out or
+    // disconnected caller until the research job finishes.
+    const { promise, resolve } = Promise.withResolvers<State>();
+    const release = () => resolve(state);
+    task.waiters.add(resolve);
+    const timer = setTimeout(release, 8000);
+    signal.addEventListener('abort', release, { once: true });
     try {
-      const result = await Promise.race([
-        task.pending,
-        delay(8000, state, { signal: AbortSignal.any([signal, complete.signal]) })
-      ]);
+      const result = await promise;
       signal.throwIfAborted();
       return result;
     } finally {
-      complete.abort();
+      clearTimeout(timer);
+      signal.removeEventListener('abort', release);
+      task.waiters.delete(resolve);
     }
   }
   close() {
