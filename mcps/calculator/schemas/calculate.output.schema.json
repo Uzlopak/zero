@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "result": {
+      "type": "string",
+      "description": "Exact value, symbolic expression, conversion or explicitly marked approximation."
+    },
+    "fraction": { "type": "string", "description": "Reduced fraction or integer for exact arithmetic." },
+    "exact": { "type": "boolean", "description": "False for approximations and inexact unit conversions." },
+    "precision": { "type": "integer", "description": "Requested significant digits for approximate." },
+    "base": { "type": "integer", "description": "Output radix for base." },
+    "solutions": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["result"],
+  "additionalProperties": false
+}

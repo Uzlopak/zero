@@ -1,0 +1,70 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "expression": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "description": "Use explicit multiplication, + - * / // ^ **, postfix %, scientific notation, sqrt, root(x,n), abs, floor, ceil, round(x,places), mod, gcd, lcm, factorial, choose, min, max, sum, avg, median, variance, stdev, sampleVariance, sampleStdev, idiv, bitAnd, bitOr, bitXor, bitNot, shl, shr. Advanced operations also accept pi, e, sin, cos, tan, asin, acos, atan, ln, log10, log2, log(x,base), exp. Use single lowercase variables for algebra. Only solve accepts =."
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "evaluate",
+        "approximate",
+        "convert",
+        "base",
+        "simplify",
+        "expand",
+        "factor",
+        "solve",
+        "differentiate",
+        "integrate"
+      ],
+      "description": "Default evaluate gives exact rational arithmetic. Use approximate for decimal estimates, simplify for symbolic forms, convert for units or base for integer digits."
+    },
+    "precision": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "description": "Approximate only. Significant digits, default 30."
+    },
+    "angleUnit": {
+      "type": "string",
+      "enum": ["radians", "degrees"],
+      "description": "Approximate only. Defaults to radians."
+    },
+    "variable": {
+      "type": "string",
+      "pattern": "^[a-df-z]$",
+      "description": "Variable for solve, differentiate or integrate, default x. The constant e is reserved."
+    },
+    "fromUnit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "Source unit for convert, e.g. km/h, degF or m^2. Put only the value in expression."
+    },
+    "toUnit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "Target unit for convert, e.g. m/s, degC or cm^2."
+    },
+    "fromBase": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 36,
+      "description": "For base, parse signed digits in this radix. Omit for a decimal arithmetic expression."
+    },
+    "toBase": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 36,
+      "description": "Required output radix for base."
+    }
+  },
+  "required": ["expression"],
+  "additionalProperties": false
+}
