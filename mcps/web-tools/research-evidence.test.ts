@@ -170,3 +170,66 @@ test('a placeholder page uses a marked excerpt or yields to the next usable resu
   assert.match(hits[0].notice ?? '', /Search excerpt only/);
   assert.equal(hits[1].notice, undefined);
 });
+
+test('a clipped URL or code fence alone cannot ground a report', async (t) => {
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const search = new Search('https://search.test/', async (url) => {
+    if (url.endsWith('excerpt')) throw new Error('offline');
+    return { url, title: 'Snippet', text: '~~~typescript\nconst a = 1;\n~~~', links: [] };
+  });
+  const provider = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      results: [
+        { url: 'https://docs.test/excerpt', content: 'https://docs.test/articles/paper' },
+        { url: 'https://docs.test/code' }
+      ]
+    })
+  );
+  await assert.rejects(
+    research(
+      'deep_search',
+      { objective: 'Paper', search_queries: ['paper'], highlightMaxCharacters: 12 },
+      'owner',
+      jobs,
+      search,
+      model,
+      t.signal
+    ),
+    /No sources/
+  );
+  assert.equal(provider.mock.callCount(), 1);
+});
+
+test('a clipped page yields its spot to usable evidence before source IDs are assigned', async (t) => {
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const usable = 'https://docs.test/summary';
+  const search = new Search('https://search.test/', async (url) => ({
+    url,
+    title: 'Article',
+    text: url === usable ? 'First fact' : 'https://docs.test/articles/paper',
+    links: []
+  }));
+  let evidence: unknown;
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.hostname === 'search.test')
+      return Response.json({ results: [{ url: 'https://docs.test/link' }, { url: usable }] });
+    evidence = JSON.parse(JSON.parse(String(init.body)).messages[1].content).evidence;
+    return Response.json({
+      choices: [{ message: { content: JSON.stringify({ text: 'First fact [1]', sourceIds: [1] }) } }]
+    });
+  });
+  const result = await research(
+    'deep_search',
+    { objective: 'Paper', search_queries: ['paper'], numResults: 1, highlightMaxCharacters: 12 },
+    'owner',
+    jobs,
+    search,
+    model,
+    t.signal
+  );
+  assert.deepEqual(evidence, [{ id: 1, url: usable, title: 'Article', text: 'First fact' }]);
+  assert('grounding' in result);
+  assert.deepEqual(result.grounding, [{ id: 1, url: usable, title: 'Article' }]);
+});

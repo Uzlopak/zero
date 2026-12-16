@@ -15,6 +15,12 @@ export type Source = {
   notice?: string;
 };
 export type Summarize = (page: Page, focus: string, signal: AbortSignal) => Promise<string>;
+
+function usable(text: string) {
+  const content = text.trim();
+  return content !== '' && content !== 'N/A' && content !== '…';
+}
+
 const categories: Record<string, string> = {
   company: 'company official',
   publication: 'research paper',
@@ -80,8 +86,7 @@ export class Search {
       remaining--;
       const page = await this.read(...args);
       signal.throwIfAborted();
-      const content = page.text.trim();
-      if (!content || content === 'N/A') throw new Error('Page has no usable text');
+      if (!usable(page.text)) throw new Error('Page has no usable text');
       return page;
     };
     const readChild = subpageReader(o, read, signal);
@@ -106,7 +111,9 @@ export class Search {
       };
       const enriched = await mapLimit(batch, (s) => enrich(s, o, read, signal, content));
       for (const source of enriched) {
-        if (!source) continue;
+        // A clipped URL or code example can leave only an ellipsis. Keep
+        // looking before this result takes a place in the citation list.
+        if (!source || !usable(source.text)) continue;
         const prior = matches.get(source.url);
         if (!prior) matches.set(source.url, source);
         else if (prior.notice && !source.notice) {
