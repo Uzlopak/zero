@@ -13,6 +13,37 @@
 
 namespace {
 using namespace zero;
+// Move a single nonzero code through all 32 positions. Distinct signed bytes
+// expose a transposed dot operand, and the nonzero sum tests the -3 bias.
+void single_block(ZeContext& context, const char* directory) {
+  constexpr uint32_t rows=35, padded=48;
+  std::vector<uint32_t> x(9), codes(2*padded);
+  std::vector<uint16_t> steps(padded,std::bit_cast<uint16_t>(std::float16_t(2.f)));
+  x[0]=std::bit_cast<uint32_t>(1.f);
+  int sum=0;
+  for (uint32_t i=0;i<32;++i) {
+    const int value=int(i)*8-128;
+    x[1+i/4]|=uint32_t(uint8_t(value))<<(8*(i%4));
+    sum+=value;
+    codes[2*i+i/16]=3u<<((i%4)*8+(i%16/4)*2);
+  }
+  const auto screen=test_value(Qwen4ZeKernel::load(context,directory,"screen"));
+  const auto& info=screen.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes && !info.private_bytes,
+      "screen must use native SIMD8 without scratch");
+  const auto input=qwen4_test_upload(context,x), packed=qwen4_test_upload(context,codes),
+      scales=qwen4_test_upload(context,steps), scores=qwen4_test_upload(context,std::vector<float>(padded,-10000.f));
+  auto batch=test_value(ZeBatch::create(context,1));
+  test_ok(batch.add("screen",screen.kernel,{1,1,1},{128,1,1},
+      {input,packed,scales,scores,ZeArg::u32(32),ZeArg::u32(rows)}));
+  test_ok(batch.prepare());
+  test_ok(batch.run());
+  for (uint32_t i=0;i<padded;++i) {
+    const int dot=(i<32?6*(int(i)*8-128):0)-3*sum;
+    test_require(scores.data<float>()[i]==(i<rows?float(dot):-10000.f),"single screen block row "+std::to_string(i));
+  }
+}
+
 // Exercise all 256 packed bytes in each of the eight byte positions. Powers of four
 // distinguish the four codes within a byte and keep the scores exactly representable.
 void unpack_codes(ZeContext& context, const char* directory) {
@@ -90,6 +121,7 @@ int main(int argc, char** argv) {
     test_require(!qwen4_screen_pack(bad,1,256),"packed a non-finite row");
   }
   auto context=test_value(ZeContext::create());
+  single_block(*context,argv[1]);
   unpack_codes(*context,argv[1]);
   std::mt19937 rng(31);
   // The last SIMD8 subgroup has three live rows in a padded 16-row tile.

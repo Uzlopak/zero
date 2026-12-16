@@ -108,103 +108,51 @@ Lsingle:
 (W)     send.ugm (1|M0) r33 r27 null:0 0x0 0x0210C580 {$4} // load.ugm.d32x8t.a64
 (W)     send.ugm (1|M0) r67 r30 null:0 0x0 0x02108580 {$6} // load.ugm.d32x1t.a64
 Ldot:
-        // Extract 2*q in each byte. Bias into 125..131 without carry, then flip the sign bit.
-        shl (8|M0) r40.0<1>:ud r31.0<2;1,0>:ud 1:w {$3.dst}
-        shr (8|M0) r41.0<1>:ud r31.0<2;1,0>:ud 1:w
-        shr (8|M0) r42.0<1>:ud r31.0<2;1,0>:ud 3:w
-        shr (8|M0) r43.0<1>:ud r31.0<2;1,0>:ud 5:w
-        and (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x06060606:ud {I@4}
-        add (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        xor (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x80808080:ud {I@4}
-        sync.nop null {$4.dst}
-        dp4a (8|M0) acc0.0<1>:d 0:w r40.0<1;0>:d r33.0<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r41.0<1;0>:d r33.1<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r42.0<1;0>:d r33.2<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r43.0<1;0>:d r33.3<0>:d {I@4}
-        shl (8|M0) r44.0<1>:ud r31.1<2;1,0>:ud 1:w
-        shr (8|M0) r45.0<1>:ud r31.1<2;1,0>:ud 1:w
-        shr (8|M0) r46.0<1>:ud r31.1<2;1,0>:ud 3:w
-        shr (8|M0) r47.0<1>:ud r31.1<2;1,0>:ud 5:w
-        and (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x06060606:ud {I@4}
-        add (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        xor (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x80808080:ud {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r44.0<1;0>:d r33.4<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r45.0<1;0>:d r33.5<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r46.0<1;0>:d r33.6<0>:d {I@4}
-        dp4a (8|M0) r64.0<1>:d acc0.0<1;0>:d r47.0<1;0>:d r33.7<0>:d {I@4}
+// DPAS.8x1 scores eight rows against one activation. r40:r41 hold the two
+// halves of each row in separate GRFs. Within each 16-element half the
+// pack puts code 4*a+i in byte i, bits 2*a. Transpose the activation's
+// 4x4 bytes to match that order for the mixed U2 x S8 dot.
+// A two-bit complement is 3-q, so dot(q,x)-dot(~q,x) is dot(2*q-3,x).
+// Scale while XMX runs, then keep the original ordered FP32 FMAs.
+(W)     mov (8|M0) r40.0<1>:ud r31.0<2;1,0>:ud {$3.dst}
+(W)     mov (8|M0) r41.0<1>:ud r31.1<2;1,0>:ud
+(W)     not (8|M0) r42.0<1>:ud r40.0<1;1,0>:ud {I@2}
+(W)     not (8|M0) r43.0<1>:ud r41.0<1;1,0>:ud {I@2}
+(W)     mov (8|M0) r60.0<4>:ub r33.0<16;4,1>:ub {$4.dst}
+(W)     mov (8|M0) r60.1<4>:ub r33.4<16;4,1>:ub
+(W)     mov (8|M0) r60.2<4>:ub r33.8<16;4,1>:ub
+(W)     mov (8|M0) r60.3<4>:ub r33.12<16;4,1>:ub
+        sync.nop null {A@1}
+(W)     dpas.8x1 (8|M0) r62:d null:d r40:u2 r60.0:b {$11}
+(W)     dpas.8x1 (8|M0) r63:d null:d r42:u2 r60.0:b {$12}
         mov (8|M0) acc2.0<1>:f r29.0<1;1,0>:hf {$5.dst}
         mul (8|M0) acc2.0<1>:f acc2.0<1;1,0>:f 0.5:f {Compacted,F@1}
-        sync.nop                             null                             {Compacted,$6.dst}
-        mul (8|M0)               acc0.0<1>:f   acc2.0<1;1,0>:f   r67.0<0;1,0>:f   {Compacted,A@1}
-        mov (8|M0)               r65.0<1>:f    r64.0<1;1,0>:d                   {Compacted}
-        mad (8|M0)               r24.0<1>:f    r24.0<1;0>:f      acc0.0<1;0>:f     r65.0<1>:f       {Compacted,F@1}
+        sync.nop null {$6.dst}
+        mul (8|M0) acc0.0<1>:f acc2.0<1;1,0>:f r67.0<0;1,0>:f {Compacted,F@1}
+        sync.nop null {$11.dst}
+        add (8|M0) r64.0<1>:d r62.0<1;1,0>:d -r63.0<1;1,0>:d {$12.dst}
+        mov (8|M0) r65.0<1>:f r64.0<1;1,0>:d {Compacted,I@1}
+        mad (8|M0) r24.0<1>:f r24.0<1;0>:f acc0.0<1;0>:f r65.0<1>:f {Compacted,F@1}
 (W&f0.0) jmpi L2048
-        // Consume the second block with the same integer dot and ordered FP32 accumulation.
-        shl (8|M0) r40.0<1>:ud r35.0<2;1,0>:ud 1:w {$7.dst}
-        shr (8|M0) r41.0<1>:ud r35.0<2;1,0>:ud 1:w
-        shr (8|M0) r42.0<1>:ud r35.0<2;1,0>:ud 3:w
-        shr (8|M0) r43.0<1>:ud r35.0<2;1,0>:ud 5:w
-        and (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x06060606:ud {I@4}
-        add (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        xor (8|M0) r40.0<1>:ud r40.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r41.0<1>:ud r41.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r42.0<1>:ud r42.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r43.0<1>:ud r43.0<1;1,0>:ud 0x80808080:ud {I@4}
-        dp4a (8|M0) acc0.0<1>:d 0:w r40.0<1;0>:d r34.0<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r41.0<1;0>:d r34.1<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r42.0<1;0>:d r34.2<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r43.0<1;0>:d r34.3<0>:d {I@4}
-        shl (8|M0) r44.0<1>:ud r35.1<2;1,0>:ud 1:w
-        shr (8|M0) r45.0<1>:ud r35.1<2;1,0>:ud 1:w
-        shr (8|M0) r46.0<1>:ud r35.1<2;1,0>:ud 3:w
-        shr (8|M0) r47.0<1>:ud r35.1<2;1,0>:ud 5:w
-        and (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x06060606:ud {I@4}
-        and (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x06060606:ud {I@4}
-        add (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        add (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x7d7d7d7d:ud {I@4}
-        xor (8|M0) r44.0<1>:ud r44.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r45.0<1>:ud r45.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r46.0<1>:ud r46.0<1;1,0>:ud 0x80808080:ud {I@4}
-        xor (8|M0) r47.0<1>:ud r47.0<1;1,0>:ud 0x80808080:ud {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r44.0<1;0>:d r34.4<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r45.0<1;0>:d r34.5<0>:d {I@4}
-        dp4a (8|M0) acc0.0<1>:d acc0.0<1;0>:d r46.0<1;0>:d r34.6<0>:d {I@4}
-        dp4a (8|M0) r64.0<1>:d acc0.0<1;0>:d r47.0<1;0>:d r34.7<0>:d {I@4}
+(W)     mov (8|M0) r40.0<1>:ud r35.0<2;1,0>:ud {$7.dst}
+(W)     mov (8|M0) r41.0<1>:ud r35.1<2;1,0>:ud
+(W)     not (8|M0) r42.0<1>:ud r40.0<1;1,0>:ud {I@2}
+(W)     not (8|M0) r43.0<1>:ud r41.0<1;1,0>:ud {I@2}
+(W)     mov (8|M0) r60.0<4>:ub r34.0<16;4,1>:ub
+(W)     mov (8|M0) r60.1<4>:ub r34.4<16;4,1>:ub
+(W)     mov (8|M0) r60.2<4>:ub r34.8<16;4,1>:ub
+(W)     mov (8|M0) r60.3<4>:ub r34.12<16;4,1>:ub
+        sync.nop null {A@1}
+(W)     dpas.8x1 (8|M0) r62:d null:d r40:u2 r60.0:b {$11}
+(W)     dpas.8x1 (8|M0) r63:d null:d r42:u2 r60.0:b {$12}
         mov (8|M0) acc2.0<1>:f r38.0<1;1,0>:hf {$9.dst}
         mul (8|M0) acc2.0<1>:f acc2.0<1;1,0>:f 0.5:f {Compacted,F@1}
-        mul (8|M0)               acc0.0<1>:f   acc2.0<1;1,0>:f   r67.1<0;1,0>:f   {Compacted,A@1}
-        mov (8|M0)               r65.0<1>:f    r64.0<1;1,0>:d                   {Compacted}
-        mad (8|M0)               r24.0<1>:f    r24.0<1;0>:f      acc0.0<1;0>:f     r65.0<1>:f       {Compacted,F@1}
-(~f1.0) goto (8|M0) L2048 L2048
-(W)     jmpi L760
+        mul (8|M0) acc0.0<1>:f acc2.0<1;1,0>:f r67.1<0;1,0>:f {Compacted,F@1}
+        sync.nop null {$11.dst}
+        add (8|M0) r64.0<1>:d r62.0<1;1,0>:d -r63.0<1;1,0>:d {$12.dst}
+        mov (8|M0) r65.0<1>:f r64.0<1;1,0>:d {Compacted,I@1}
+        mad (8|M0) r24.0<1>:f r24.0<1;0>:f acc0.0<1;0>:f r65.0<1>:f {Compacted,F@1}
+(W&f1.0) jmpi L760
 L2048:
         join (8|M0)                          L2152                                
 L2064:
