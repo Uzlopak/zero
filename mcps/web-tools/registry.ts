@@ -28,7 +28,7 @@ const description = {
   deep_search:
     'Research an objective and return a cited report. Runs multiple searches and reads and calls the configured model.',
   agent_run:
-    'Start research with query or wait with runId. One approval can trigger multiple searches, reads and model calls.',
+    'Start research with query. Resume with runId alone. If the wait is interrupted, research continues. Repeating a query creates a new job. One approval can trigger multiple searches, reads and model calls.',
   agent_run_status: 'Get the current state and available output of a research run.',
   deep_researcher_start:
     'Start a retained job with multiple searches, page reads and model calls. Returns a researchId.',
@@ -115,6 +115,7 @@ export function registry(
   );
   for (const name of tools) {
     const structured = name === 'agent_run' || name === 'agent_run_status';
+    const createsJob = name === 'agent_run' || name === 'deep_researcher_start';
     const invoke = async (args: Json, ctx: ServerContext): Promise<CallToolResult> => {
       const signals = [ctx.mcpReq.signal, AbortSignal.timeout(name === 'deep_search' ? 120000 : 45000)];
       if (disconnect) signals.push(disconnect);
@@ -158,6 +159,12 @@ export function registry(
       name,
       {
         description: description[name],
+        annotations: {
+          readOnlyHint: !createsJob,
+          destructiveHint: false,
+          idempotentHint: !createsJob && name !== 'deep_search',
+          openWorldHint: name !== 'agent_run_status' && name !== 'deep_researcher_check'
+        },
         inputSchema: inputs.get(name)!,
         outputSchema: structured ? output : undefined
       },

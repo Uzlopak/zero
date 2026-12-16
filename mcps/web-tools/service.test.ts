@@ -83,6 +83,22 @@ for (const mode of ['http', 'stdio'])
         readFileSync(new URL('./schemas/' + tool.name + '.schema.json', import.meta.url), 'utf8')
       );
       assert.deepEqual(tool.inputSchema, expected);
+      const createsJob = ['agent_run', 'deep_researcher_start'].includes(tool.name);
+      const localLookup = ['agent_run_status', 'deep_researcher_check'].includes(tool.name);
+      assert.deepEqual(
+        tool.annotations,
+        {
+          readOnlyHint: !createsJob,
+          destructiveHint: false,
+          idempotentHint: !createsJob && tool.name !== 'deep_search',
+          openWorldHint: !localLookup
+        },
+        tool.name
+      );
+      if (tool.name === 'agent_run') {
+        assert.match(tool.description ?? '', /resume.*runId/i);
+        assert.match(tool.description ?? '', /interrupt.*continues/i);
+      }
       // Check what an agent can discover even if a checked-in schema changes.
       const fields = Object.entries(tool.inputSchema.properties ?? {});
       assert(fields.length > 0, tool.name);
