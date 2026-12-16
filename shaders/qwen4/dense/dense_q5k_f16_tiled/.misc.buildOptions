@@ -1,1 +1,1 @@
--cl-intel-greater-than-4GB-buffer-required -cl-intel-256-GRF-per-thread
+-cl-intel-greater-than-4GB-buffer-required

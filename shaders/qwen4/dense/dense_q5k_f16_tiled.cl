@@ -1,6 +1,6 @@
 // ze-options: -cl-intel-greater-than-4GB-buffer-required -cl-intel-256-GRF-per-thread
-// Numerical baseline: the hand-kept native assembly also caches packed headers
-// across sub-blocks and uses contiguous block reads for the scalar SLM fields.
+// Numerical baseline for the 64-token OpenCL tile. The handwritten SIMD8
+// kernel uses a 48-token tile, private weights and two activation buffers.
 // A batch's Q5_K projection on the matrix engine with tiled FP16 activations (f16_pack_tiled)
 // and their FP16 rounding errors (low), multiplied by the same weights in the same
 // pass. y[token * n + row]; n a multiple of 128, k of 256. The 5-bit q is exact in FP16; a value is
