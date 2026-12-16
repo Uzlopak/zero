@@ -67,8 +67,10 @@ export function publicationDate(value: string) {
   if (!validDate(date)) return '';
   if (value === date) return date;
   const time = value.slice(10);
-  if (!/^[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?$/i.test(time)) return '';
-  return Number.isFinite(Date.parse(value)) ? date : '';
+  // Date.parse accepts out-of-range offsets in space-separated timestamps.
+  const clock =
+    /^[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/i;
+  return clock.test(time) ? date : '';
 }
 
 export function parseOptions(tool: string, args: SearchOptions) {

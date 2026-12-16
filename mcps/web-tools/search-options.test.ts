@@ -220,3 +220,28 @@ test('reject malformed host labels and URL parts in domain filters before search
   }
   assert.equal(request.mock.callCount(), 0);
 });
+
+test('publication filters reject impossible time zone offsets even for legacy provider dates', async (t) => {
+  const values = [
+    ' 10:00:00+9999',
+    ' 10:00:00-2400',
+    ' 10:00:00+25:59',
+    ' 10:00:00+0060',
+    'T10:00:00-04:00',
+    ' 10:00:00+0530'
+  ];
+  const results = values.map((suffix, index) => ({
+    url: 'https://docs.test/' + index,
+    pubdate: '2025-03-01' + suffix
+  }));
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results }));
+  const hits = await snippets().find(
+    tool,
+    { query: 'guide', type: 'lite', startPublishedDate: '2025-03-01', endPublishedDate: '2025-03-01' },
+    t.signal
+  );
+  assert.deepEqual(
+    hits.map((hit) => hit.url),
+    results.slice(-2).map((row) => row.url)
+  );
+});
