@@ -43,8 +43,7 @@ function candidates(results: unknown[], o: Options) {
       continue;
     }
     const host = url.hostname.replace(/\.$/, '');
-    if (!o.allowed(host) || sources.has(url.href)) continue;
-    if (o.category === 'pdf' && !/\.pdf$/i.test(url.pathname)) continue;
+    if (!o.allowedResult(url) || sources.has(url.href)) continue;
     const published = publicationDate(string(r.publishedDate || r.published_date).trim());
     if (
       (o.startPublishedDate || o.endPublishedDate) &&

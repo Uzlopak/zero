@@ -112,3 +112,45 @@ test('query limits count Unicode code points', () => {
   assert.equal(phrase(full), full);
   assert.throws(() => phrase(full + 'a'), /2000 characters/);
 });
+
+test('LinkedIn profile search filters non-profile pages before counting results', async (t) => {
+  const links = [
+    'https://www.linkedin.com/company/example',
+    'https://www.linkedin.com/feed/',
+    'https://www.linkedin.com/in/',
+    'https://www.linkedin.com/in/name/recent-activity/all/',
+    'https://other.test/in/other',
+    'https://www.linkedin.com/pub/dir/a/b/c',
+    'https://www.linkedin.com/pub/name/a/b/c',
+    'https://www.linkedin.com/in/person/de/',
+    'https://de.linkedin.com/in/first/',
+    'https://www.linkedin.com/in/second?lang=en'
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: links.map((url) => ({ url })) }));
+  const profiles = await snippets().find('linkedin_search', { query: 'example', numResults: 4 }, t.signal);
+  assert.deepEqual(
+    profiles.map((s) => s.url),
+    links.slice(-4)
+  );
+  const all = await snippets().find('web_search', { query: 'example', numResults: links.length }, t.signal);
+  assert.deepEqual(
+    all.map((s) => s.url),
+    links
+  );
+});
+
+test('PDF results retain their URL restriction after a redirect', async (t) => {
+  const links = ['https://docs.test/old.pdf', 'https://docs.test/new.PDF?version=1'];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: links.map((url) => ({ url })) }));
+  const search = new Search(endpoint, async (url) => ({
+    url: url === links[0] ? 'https://docs.test/login' : url,
+    title: 'Guide',
+    text: 'page',
+    links: []
+  }));
+  const found = await search.find(tool, { query: 'example', category: 'pdf', numResults: 1 }, t.signal);
+  assert.deepEqual(
+    found.map((s) => s.url),
+    [links[1]]
+  );
+});

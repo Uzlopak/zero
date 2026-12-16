@@ -93,13 +93,24 @@ export function parseOptions(tool: string, args: SearchOptions) {
   const numResults = count(args.numResults, defaultCount, 100, 'numResults');
   const includes = options.includeDomains?.map(domain) ?? [];
   const excludes = options.excludeDomains?.map(domain) ?? [];
-  const allowed = (host: string) => {
+  const allowedHost = (url: URL) => {
+    const host = url.hostname.replace(/\.$/, '');
     const matches = (d: string) => host === d || host.endsWith('.' + d);
     return (
       (options.category !== 'github' || matches('github.com')) &&
       (!includes.length || includes.some(matches)) &&
       !excludes.some(matches)
     );
+  };
+  const allowedResult = (url: URL) => {
+    if (!allowedHost(url)) return false;
+    if (options.category === 'pdf') return /\.pdf$/i.test(url.pathname);
+    if (tool === 'linkedin_search')
+      return (
+        /^\/in\/[^/]+(?:\/[a-z]{2})?\/?$/i.test(url.pathname) ||
+        /^\/pub\/(?!dir\/)[^/]+(?:\/[a-f0-9]+){3}\/?$/i.test(url.pathname)
+      );
+    return true;
   };
   if (args.startCrawlDate !== undefined || args.endCrawlDate !== undefined)
     throw new Error('SearXNG does not expose a reliable crawl date');
@@ -166,7 +177,8 @@ export function parseOptions(tool: string, args: SearchOptions) {
   return {
     ...options,
     query,
-    allowed,
+    allowedHost,
+    allowedResult,
     numResults,
     fetchPages,
     livecrawlTimeout,

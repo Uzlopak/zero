@@ -36,9 +36,7 @@ export async function enrich(
 ): Promise<Source | undefined> {
   let page: Page;
   try {
-    page = await read(src.url, signal, o.livecrawlTimeout, (url) =>
-      o.allowed(url.hostname.replace(/\.$/, ''))
-    );
+    page = await read(src.url, signal, o.livecrawlTimeout, o.allowedHost);
   } catch (error) {
     signal.throwIfAborted();
     if (
@@ -54,7 +52,7 @@ export async function enrich(
     const notice = '[Search excerpt only. Page read failed: ' + reason(error) + ']';
     return { ...src, text: truncate(src.text, limit), notice };
   }
-  if (!o.allowed(new URL(page.url).hostname) || !matchesText(page.text, o)) return;
+  if (!o.allowedResult(new URL(page.url)) || !matchesText(page.text, o)) return;
   signal.throwIfAborted();
   return {
     ...src,
