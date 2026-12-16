@@ -1,7 +1,6 @@
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { Readability } from '@mozilla/readability';
-import TurndownService from 'turndown';
-import { gfm } from 'turndown-plugin-gfm';
+import { markdown } from './markdown.ts';
 import { count, mapLimit, publicUrl, readPublic, reason, type DocumentBody } from './network.ts';
 import { truncate } from './text.ts';
 
@@ -49,47 +48,6 @@ function cleanDocument(doc: Document) {
   if (!doc.body) throw new Error(noContent);
 }
 
-function fencedExample(node: HTMLElement) {
-  const code = (node.textContent ?? '').replace(/\n$/, '');
-  const hint = node.dataset.language ?? '';
-  const language = /^[\w+#.-]+$/.test(hint) ? hint : '';
-  let width = 3;
-  for (const match of code.matchAll(/^ {0,3}(`{3,})/gm)) {
-    width = Math.max(width, match[1].length + 1);
-  }
-  const fence = '`'.repeat(width);
-  return '\n\n' + fence + language + '\n' + code + '\n' + fence + '\n\n';
-}
-
-// GFM needs one heading row. An implicit header following a caption or
-// colgroup is otherwise missed, causing the plugin to emit raw HTML.
-function prepareTable(table: HTMLTableElement) {
-  const doc = table.ownerDocument;
-  if (table.caption) {
-    const caption = doc.createElement('p');
-    caption.append(...table.caption.childNodes);
-    table.before(caption);
-    table.deleteCaption();
-  }
-  const row = table.rows[0];
-  if (!row) {
-    table.remove();
-    return;
-  }
-  const head = table.createTHead();
-  if (!head.rows.length) {
-    if ([...row.cells].every((cell) => cell.tagName === 'TH')) head.append(row);
-    else {
-      const header = head.insertRow();
-      for (const _ of row.cells) header.append(doc.createElement('th'));
-    }
-  } else if (head.rows.length > 1) {
-    const extra = doc.createElement('tbody');
-    extra.append(...[...head.rows].slice(1));
-    head.after(extra);
-  }
-}
-
 export function extract({ url, body, type }: DocumentBody): Page {
   if (!['text/plain', 'text/markdown', 'text/html', 'application/xhtml+xml'].includes(type))
     throw new Error('Unsupported content type: ' + type);
@@ -131,25 +89,7 @@ export function extract({ url, body, type }: DocumentBody): Page {
       serializer: (node) => node as HTMLElement
     }).parse();
     const main = parsed?.content ?? doc.querySelector('main,article') ?? doc.body;
-    for (const table of main.querySelectorAll('table')) prepareTable(table);
-    const text = new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
-      .use(gfm)
-      .addRule('preformatted', {
-        filter: 'pre',
-        replacement: (_, node) => fencedExample(node)
-      })
-      .addRule('tableCell', {
-        filter: ['td', 'th'],
-        replacement(content, node) {
-          const value = content
-            .trim()
-            .replace(/\s*\n\s*/g, ' ')
-            .replace(/\|/g, '\\|');
-          return (node.previousElementSibling ? ' ' : '| ') + value + ' |';
-        }
-      })
-      .turndown(main)
-      .trim();
+    const text = markdown(main);
     if (!text) throw new Error(noContent);
     return {
       url,
