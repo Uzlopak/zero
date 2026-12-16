@@ -85,20 +85,28 @@ test('repeated planned queries do not consume the research effort allowance', as
   const jobs = new Jobs(':memory:');
   t.after(() => jobs.close());
   const queries: string[] = [];
+  const start = t.mock.method(jobs, 'start');
+  let effort: string | undefined;
   t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
     if (url.hostname === 'search.test') {
       queries.push(url.searchParams.get('q')!);
       return Response.json({ results: [{ url: 'https://docs.test/guide' }] });
     }
     const input = JSON.parse(JSON.parse(String(init.body)).messages[1].content);
+    if (input.evidence) effort = input.effort;
     const reply = input.evidence
       ? { text: 'Result [1]', sourceIds: [1] }
-      : { queries: ['terms', ' terms ', 'license', 'terms', 'outside budget'] };
+      : { queries: ['terms', ' terms ', 'license', 'terms', 'patents', 'outside budget'] };
     return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
   });
   const result = await research(
     'agent_run',
-    { query: 'usage rights', effort: 'low' },
+    {
+      query: 'usage rights',
+      effort: 'medium',
+      dataSources: [{ provider: 'searxng' }],
+      budget: { maxDurationSeconds: 30 }
+    },
     'owner',
     jobs,
     search,
@@ -106,7 +114,9 @@ test('repeated planned queries do not consume the research effort allowance', as
     t.signal
   );
   assert('status' in result && result.status === 'completed');
-  assert.deepEqual(queries, ['terms', 'license']);
+  assert.deepEqual(queries, ['terms', 'license', 'patents']);
+  assert.equal(effort, 'medium');
+  assert.equal(start.mock.calls[0].arguments[1], 30000);
 });
 
 test('status-only sessions can follow the running job guidance without agent_run', async (t) => {

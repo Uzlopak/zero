@@ -169,6 +169,20 @@ for (const mode of ['http', 'stdio'])
     }
     await call('agent_run', { query: 'x', budget: { maxCostDollars: 1 } }, true);
     await call('agent_run', { query: 'x', dataSources: [{ provider: 'private' }] }, true);
+    for (const args of [
+      { runId: 'wrong' },
+      { query: 'x', previousRunId: 'wrong' },
+      { query: 'x', dataSources: [{}] },
+      { query: 'x', dataSources: [{ provider: '' }] },
+      { query: 'x', effort: 'turbo' },
+      { query: 'x', budget: { maxDurationSeconds: 600.5 } },
+      { query: 'x', budget: { maxCostDollars: '5' } }
+    ]) {
+      const result = await client.callTool({ name: 'agent_run', arguments: args });
+      assert.equal(result.isError, true);
+      assert.equal(result.structuredContent, undefined);
+      assert.match(JSON.stringify(result.content), /invalid|validation/i);
+    }
     await call('deep_search', { objective: 'x', outputSchema: { $ref: 'https://untrusted.test' } }, true);
     await call('web_search_advanced', { query: 'x', numResults: 2.5 }, true);
     for (const type of ['', 'FAST', 'deep', 'keyword']) {

@@ -69,6 +69,26 @@ for (const mode of ['http', 'stdio'])
       );
       const preflight = await fetch(url, { method: 'OPTIONS', headers: { origin: 'http://localhost:8080' } });
       assert.equal(preflight.status, 204);
+      assert.match(preflight.headers.get('access-control-expose-headers') ?? '', /mcp-session-id/i);
+      for (const [selection, expected] of [
+        ['agent_tools', 200],
+        ['invalid', 400]
+      ] as const) {
+        const response = await fetch(new URL('?tools=' + selection, url), {
+          method: 'POST',
+          headers: {
+            origin,
+            authorization: 'Bearer secret',
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream'
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+        });
+        assert.equal(response.status, expected);
+        assert.equal(response.headers.get('access-control-allow-origin'), origin);
+        assert.equal(response.headers.get('mcp-session-id'), null);
+        await response.body?.cancel();
+      }
       assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:8080');
       await client.connect(
         new StreamableHTTPClientTransport(url, {
