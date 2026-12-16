@@ -118,3 +118,66 @@ test('failed reads respect excerpt limits and still identify the fallback', asyn
     assert.match(cards, /abc😀\n\[Search excerpt only/);
   }
 });
+
+test('a failed summary cancels other reads before they can request another summary', async (t) => {
+  provider(t, 3);
+  const release = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  const calls: string[] = [];
+  const search = new Search(
+    'https://search.test',
+    async (address, signal) => {
+      signals.push(signal);
+      if (address !== url(0)) await release.promise;
+      return { url: address, title: 'Guide', text: 'page', links: [] };
+    },
+    async (page) => {
+      calls.push(page.url);
+      throw new Error('model offline');
+    }
+  );
+  await assert.rejects(search.find(tool, { query: 'x', enableSummary: true }, t.signal), /model offline/);
+  release.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [url(0)]);
+  assert.equal(signals.length, 3);
+  assert(signals.every((s) => s.aborted));
+  assert(!t.signal.aborted);
+});
+
+test('redirect aliases share a summary and leave room for the next distinct page', async (t) => {
+  provider(t, 4);
+  const calls: string[] = [];
+  const search = new Search(
+    'https://search.test',
+    async (address) => {
+      if (address === url(0)) await new Promise((resolve) => setImmediate(resolve));
+      const final = address === url(0) || address === url(1) ? url(99) : address;
+      return { url: final, title: 'Guide', text: 'page', links: [] };
+    },
+    async (page) => {
+      calls.push(page.url);
+      return 'summary';
+    }
+  );
+  const found = await search.find(tool, { query: 'x', enableSummary: true, numResults: 2 }, t.signal);
+  assert.deepEqual(
+    found.map((s) => s.url),
+    [url(99), url(2)]
+  );
+  assert.deepEqual(calls, [url(99), url(2)]);
+});
+
+test('context limits never create a truncated search result URL', async (t) => {
+  provider(t, 2);
+  const search = new Search('https://search.test', async () => assert.fail('unexpected read'));
+  const opts = { query: 'x', type: 'lite' };
+  const full = await search.cards(tool, opts, t.signal);
+  const first = full.split('\n\n---\n\n')[0];
+  const cut = (i: number) => [...full.slice(0, full.indexOf(url(i)) + url(i).length - 1)].length;
+  assert.equal(await search.cards(tool, { ...opts, contextMaxCharacters: cut(1) }, t.signal), first);
+  await assert.rejects(
+    search.cards(tool, { ...opts, contextMaxCharacters: cut(0) }, t.signal),
+    /contextMaxCharacters/
+  );
+});

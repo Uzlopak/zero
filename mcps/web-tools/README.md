@@ -121,6 +121,9 @@ five additional queries and 30 total page reads including same-origin subpages.
   30-read limit. Publication filters require a valid provider date.
 - If a page read fails and a search excerpt is available, the excerpt respects
   the requested text or highlight limit. A separate notice identifies the fallback.
+- Redirects to the same final URL share one result and summary. The context
+  limit can shorten highlights or omit later results. If the first card's
+  header cannot fit, the tool reports the minimum required character count.
 - News uses the news category. GitHub, PDF and LinkedIn searches restrict result
   URLs. Company, publication, financial report, personal site and people searches
   add query terms. Only publicly indexed profiles are available.
@@ -143,7 +146,8 @@ effort on the same configured model.
 
 Stopping a wait leaves the job running. Checking an ID never repeats work.
 Zero blocks duplicate status calls in one turn. Ask again in a later message.
-The server checks citation IDs against collected sources and validates requested
+The server checks citation IDs, including groups and ranges such as `[1, 3]`
+and `[1–3]`, against collected sources and validates requested
 structured results. This does not verify the truth of each claim. Output schemas
 support simple typed objects, arrays, bounds, enums and required fields within
 8,192 characters and eight nested levels. References, patterns and combinators
