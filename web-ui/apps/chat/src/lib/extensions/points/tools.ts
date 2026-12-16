@@ -40,6 +40,8 @@ export interface ToolProviderContext {
 	conversationId: string;
 	/** The model the flow runs with. */
 	model: string;
+	/** Temporary status for the current call. This never becomes tool output. */
+	progress?(message: string): void;
 	signal?: AbortSignal;
 	/**
 	 * Show the output so far of a tool that streams, each call replacing the last. Not given

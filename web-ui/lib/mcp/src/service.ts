@@ -122,14 +122,27 @@ export class MCPService {
 	static async callTool(
 		connection: MCPConnection,
 		params: ToolCallParams,
-		signal?: AbortSignal
+		signal?: AbortSignal,
+		progress?: (message: string) => void
 	): Promise<ToolExecutionResult> {
 		signal?.throwIfAborted();
+		let active = true;
 
 		try {
 			const result = await connection.client.callTool(
 				{ arguments: params.arguments, name: params.name },
-				{ signal, timeout: connection.requestTimeoutMs }
+				{
+					onprogress: progress
+						? (event) => {
+								if (!active || signal?.aborted) return;
+								const text = event.message?.slice(0, 400).trim();
+								if (text) progress(Array.from(text).slice(0, 200).join(''));
+								else if (event.total !== undefined) progress(`${event.progress} / ${event.total}`);
+							}
+						: undefined,
+					signal,
+					timeout: connection.requestTimeoutMs
+				}
 			);
 
 			return {
@@ -152,6 +165,8 @@ export class MCPService {
 				`Tool "${params.name}" execution failed on server "${connection.serverName}": ${message}`,
 				{ cause: error }
 			);
+		} finally {
+			active = false;
 		}
 	}
 

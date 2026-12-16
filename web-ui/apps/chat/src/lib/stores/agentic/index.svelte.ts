@@ -110,6 +110,7 @@ function createDefaultSession(): AgenticSession {
 		startedAt: null,
 		streamingToolCall: null,
 		toolCallStartedAt: {},
+		toolProgress: null,
 		totalToolCalls: 0
 	};
 }
@@ -219,6 +220,10 @@ class AgenticStore {
 
 	getExecutingToolCallId(conversationId: string): string | null {
 		return this.sessions.get(conversationId)?.executingToolCallId ?? null;
+	}
+
+	getToolProgress(conversationId: string): string | null {
+		return this.sessions.get(conversationId)?.toolProgress ?? null;
 	}
 
 	// read-only: safe to call from derivations, unlike getSession
@@ -438,6 +443,13 @@ class AgenticStore {
 				conversationId,
 				groupId: entry.serverId,
 				model: effectiveModel,
+				progress: (message) => {
+					if (
+						!context.signal?.aborted &&
+						this.getExecutingToolCallId(conversationId) === toolCall.id
+					)
+						this.updateSession(conversationId, { toolProgress: message });
+				},
 				signal: context.signal,
 				update: showsLiveOutput ? (content) => context.update(content) : undefined
 			}
@@ -729,7 +741,7 @@ class AgenticStore {
 
 		// Streaming tools (currently only exec_shell_command): mark
 		// the session so the matching renderer can switch to live mode.
-		this.updateSession(conversationId, { executingToolCallId: toolCall.id });
+		this.updateSession(conversationId, { executingToolCallId: toolCall.id, toolProgress: null });
 
 		try {
 			if (permission === ToolPermissionDecision.DENY) {
@@ -755,7 +767,7 @@ class AgenticStore {
 				isError: true
 			};
 		} finally {
-			this.updateSession(conversationId, { executingToolCallId: null });
+			this.updateSession(conversationId, { executingToolCallId: null, toolProgress: null });
 		}
 
 		const durationMs = performance.now() - toolStartTime;

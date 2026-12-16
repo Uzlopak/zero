@@ -58,6 +58,10 @@ export function fillLoadedPrompt(
 				return msg.content.text;
 			}
 
+			if (msg.content.type === 'resource' && 'text' in msg.content.resource) {
+				return msg.content.resource.text;
+			}
+
 			return '';
 		})
 		.filter(Boolean)

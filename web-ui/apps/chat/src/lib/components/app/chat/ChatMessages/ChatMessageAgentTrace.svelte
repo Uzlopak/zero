@@ -12,7 +12,11 @@
 		ChatMessageStatistics,
 		MarkdownContent
 	} from '#lib/components/app/index.ts';
-	import { REPLY_STATUS_FALLBACK, TOOL_CALL_GROUP_MIN_CALLS, ZERO_UI } from '#lib/constants/index.ts';
+	import {
+		REPLY_STATUS_FALLBACK,
+		TOOL_CALL_GROUP_MIN_CALLS,
+		ZERO_UI
+	} from '#lib/constants/index.ts';
 	import {
 		AgenticSectionType,
 		ChatMessageStatsView,
@@ -125,6 +129,11 @@
 
 	const currentlyExecutingToolCallId = $derived(
 		isStreaming ? agenticStore.getExecutingToolCallId(message.convId) : null
+	);
+	const toolProgress = $derived(
+		currentlyExecutingToolCallId && sections.some(isExecutingCall)
+			? agenticStore.getToolProgress(message.convId)
+			: null
 	);
 
 	// Cwd the agentic loop passes to tool calls in this conversation; the exec
@@ -383,6 +392,17 @@
 			{@render renderItems(items)}
 		{/if}
 	{/each}
+
+	{#if toolProgress}
+		<div
+			aria-atomic="true"
+			class="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]"
+			data-tool-progress
+			role="status"
+		>
+			<bdi>{toolProgress}</bdi>
+		</div>
+	{/if}
 
 	{#if visiblePermission}
 		<ChatMessageActionCardPermissionRequest

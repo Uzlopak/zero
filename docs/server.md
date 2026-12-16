@@ -182,6 +182,12 @@ name, the first enabled match in Settings supplies the definition and runs
 the call. To select a different server, disable the first match in **+ → Tools**
 before sending your message.
 
+During an MCP call, chat displays live progress below the running tool.
+These updates stay out of the model input and chat history. With the
+[web tools server](../mcps/web-tools/README.md), save the run ID from the
+first update if you might stop a research wait. You can resume that job
+with `agent_run` and the same `runId`.
+
 ### Recovering a browser agent run
 
 If a tab closes during a run, reopen the chat and choose **Resume agent**.
@@ -194,7 +200,9 @@ Before dispatch, chat saves a pending result in IndexedDB. If the browser
 loses the reply, it reports **Tool outcome unknown**. Check the external
 service before asking for a retry. A timeout or disconnect cannot prove
 whether an action took effect. An expired MCP session can be reconnected
-once if the same server and tool are still available.
+once if the same server and tool are still available. When the tool declares
+`idempotentHint: false`, chat restores the session for future requests and
+leaves the interrupted call for you to verify.
 
 Within one user request, chat blocks a repeated tool name and equivalent
 JSON arguments. The model gets a chance to use the previous result. A

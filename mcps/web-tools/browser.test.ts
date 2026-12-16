@@ -23,6 +23,8 @@ test(
     let searches = 0,
       reads = 0;
     const finish = Promise.withResolvers<void>();
+    const finishPlanning = Promise.withResolvers<void>();
+    t.after(() => finishPlanning.resolve());
     const releaseSearch = Promise.withResolvers<void>();
     let stopped = false;
     t.after(() => releaseSearch.resolve());
@@ -30,7 +32,8 @@ test(
     let modelCalls = 0;
     const engine = createServer(async (req, res) => {
       if (req.url === '/model') {
-        const planning = ++modelCalls === 1;
+        const planning = ++modelCalls % 2 === 1;
+        if (modelCalls === 3) await finishPlanning.promise;
         if (!planning) await finish.promise;
         const result = planning
           ? { queries: ['research'] }
@@ -196,5 +199,32 @@ test(
     assert.equal(modelCalls, 2);
     assert.equal(reads, 2);
     assert.equal(searches, 3);
+    await page.close();
+
+    expected = ['agent_run', 'agent_run_status'];
+    page = await chat(url + '?tools=agent_tools');
+    await send('agent_run', 'query', 'Research progress');
+    await page.getByRole('button', { name: 'Allow once', exact: true }).click();
+    const progress = page.locator('[data-tool-progress]');
+    await progress.filter({ hasText: /Research started/ }).waitFor();
+    const runId = (await progress.innerText()).match(/agent_run_[\da-f-]+/)?.[0];
+    assert(runId);
+    await progress.filter({ hasText: /Still working.*Planning/ }).waitFor();
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await progress.waitFor({ state: 'detached' });
+    await send('agent_run', 'runId', runId);
+    const [report] = await Promise.all([
+      decide('Allow once'),
+      progress
+        .filter({ hasText: /resumed.*Planning/ })
+        .waitFor()
+        .finally(() => finishPlanning.resolve())
+    ]);
+    assert.equal(JSON.parse(report).id, runId);
+    assert.equal(JSON.parse(report).status, 'completed');
+    assert.doesNotMatch(report, /Still working|Planning research/);
+    await progress.waitFor({ state: 'detached' });
+    assert.equal(modelCalls, 4);
+    assert.equal(searches, 4);
   }
 );

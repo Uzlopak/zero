@@ -187,15 +187,17 @@ describe('MCP tool provider', () => {
 			.spyOn(mcpStore, 'executeTool')
 			.mockResolvedValue({ content: 'found it', isError: false });
 		const { signal } = new AbortController();
+		const progress = vi.fn();
 		const result = await contributed().provider.execute(
 			{ arguments: '{"query":"llama"}', id: 'call_0', name: 'search' },
-			{ conversationId: 'conv-1', groupId: 'srv-1', model: 'model', signal }
+			{ conversationId: 'conv-1', groupId: 'srv-1', model: 'model', progress, signal }
 		);
 
 		expect(executeTool).toHaveBeenCalledWith(
 			{ function: { arguments: '{"query":"llama"}', name: 'search' }, id: 'call_0' },
 			signal,
-			'srv-1'
+			'srv-1',
+			progress
 		);
 		expect(result).toEqual({ content: 'found it', isError: false });
 	});

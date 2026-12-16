@@ -192,7 +192,8 @@ describe('llama-server MCP tools with the MCP extension', () => {
 		expect(execute).toHaveBeenCalledWith(
 			{ id: call.id, function: { name: call.name, arguments: call.arguments } },
 			undefined,
-			'docs'
+			'docs',
+			undefined
 		);
 	});
 });

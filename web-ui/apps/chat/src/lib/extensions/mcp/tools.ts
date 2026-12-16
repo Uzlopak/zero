@@ -232,7 +232,7 @@ const toolProvider: ToolProvider = {
 		enableAllToolsForServer(serverId);
 	},
 	entries: listTools,
-	async execute(call, { groupId, signal }) {
+	async execute(call, { groupId, progress, signal }) {
 		if (
 			groupId?.startsWith(LLAMA_SERVER_MCP_GROUP_PREFIX) ||
 			(!groupId && !mcpStore.getToolServer(call.name) && isLlamaServerMcpTool(call.name))
@@ -243,7 +243,8 @@ const toolProvider: ToolProvider = {
 		return mcpStore.executeTool(
 			{ function: { arguments: call.arguments, name: call.name }, id: call.id },
 			signal,
-			groupId
+			groupId,
+			progress
 		);
 	},
 	groupIcon: (serverId) => mcpStore.getServerFavicon(serverId),

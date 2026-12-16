@@ -404,13 +404,15 @@ class MCPStore implements McpHealthHost {
 	async executeTool(
 		toolCall: MCPToolCall,
 		signal?: AbortSignal,
-		serverId?: string
+		serverId?: string,
+		progress?: (message: string) => void
 	): Promise<ToolExecutionResult> {
 		return this.executeToolByName(
 			toolCall.function.name,
 			this.parseToolArguments(toolCall.function.arguments),
 			signal,
-			serverId
+			serverId,
+			progress
 		);
 	}
 
@@ -418,7 +420,8 @@ class MCPStore implements McpHealthHost {
 		toolName: string,
 		args: Record<string, unknown>,
 		signal?: AbortSignal,
-		serverId?: string
+		serverId?: string,
+		progress?: (message: string) => void
 	): Promise<ToolExecutionResult> {
 		const serverName = serverId ?? this.toolsIndex.get(toolName);
 		if (
@@ -439,7 +442,12 @@ class MCPStore implements McpHealthHost {
 		const config = this.serverConfigs.get(serverName);
 		const definition = connection.tools.find((tool) => tool.name === toolName);
 		try {
-			return await MCPService.callTool(connection, { arguments: args, name: toolName }, signal);
+			return await MCPService.callTool(
+				connection,
+				{ arguments: args, name: toolName },
+				signal,
+				progress
+			);
 		} catch (error) {
 			if (MCPService.isSessionExpiredError(error, connection)) {
 				signal?.throwIfAborted();
@@ -450,6 +458,8 @@ class MCPStore implements McpHealthHost {
 					throw error;
 				await this.reconnectServer(serverName);
 
+				// Restore the session for future requests without starting a second job.
+				if (definition?.annotations?.idempotentHint === false) throw error;
 				const newConnection = this.connections.get(serverName);
 
 				// A fresh session may have a different tool set, or the user may
@@ -469,7 +479,12 @@ class MCPStore implements McpHealthHost {
 				}
 
 				signal?.throwIfAborted();
-				return MCPService.callTool(newConnection, { arguments: args, name: toolName }, signal);
+				return MCPService.callTool(
+					newConnection,
+					{ arguments: args, name: toolName },
+					signal,
+					progress
+				);
 			}
 
 			throw error;

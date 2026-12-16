@@ -125,11 +125,30 @@ describe('session expiry during an approved call', () => {
 		vi.restoreAllMocks();
 	});
 	it('retries once on a fresh session with the same tool', async () => {
+		const progress = vi.fn();
+		expect(await mcpStore.executeToolByName('read', {}, undefined, 'docs', progress)).toMatchObject(
+			{
+				content: 'ok'
+			}
+		);
+		expect(connectMock).toHaveBeenCalledOnce();
+		expect(invoke).toHaveBeenCalledTimes(2);
+		expect(invoke.mock.calls.map((call) => call[3])).toEqual([progress, progress]);
+	});
+	it('does not replay an explicitly non-idempotent job after losing its session', async () => {
+		const jobConnection = {
+			...old,
+			tools: [{ ...old.tools[0], annotations: { idempotentHint: false, readOnlyHint: false } }]
+		};
+		mcpStore.getConnections().set('docs', jobConnection);
+		connectMock.mockResolvedValue({ ...jobConnection });
+		await expect(mcpStore.executeToolByName('read', {}, undefined, 'docs')).rejects.toThrow();
+		expect(invoke).toHaveBeenCalledOnce();
+		expect(connectMock).toHaveBeenCalledOnce();
+		expect(mcpStore.getConnections().get('docs')).not.toBe(jobConnection);
 		expect(await mcpStore.executeToolByName('read', {}, undefined, 'docs')).toMatchObject({
 			content: 'ok'
 		});
-		expect(connectMock).toHaveBeenCalledOnce();
-		expect(invoke).toHaveBeenCalledTimes(2);
 	});
 	it('never forwards an approved call after the tool disappears', async () => {
 		connectMock.mockResolvedValue(CONNECTION);

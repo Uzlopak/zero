@@ -70,6 +70,20 @@ describe('MCP prompt attachment', () => {
 		expect(file.mcpPrompt?.promptName).toBe('code_review');
 	});
 
+	it('keeps the embedded research guide with the task and skips binary resources', () => {
+		const { composer, files } = makeComposer();
+		addLoadingPrompt(composer, 'p1', { name: 'agent_research_help', serverName: 'web' });
+		const uri = 'zero://agent/skill';
+		fillLoadedPrompt(composer, 'p1', {
+			messages: [
+				{ role: 'user', content: { type: 'text', text: 'Compare languages.' } },
+				{ role: 'user', content: { type: 'resource', resource: { uri, text: '# Guide' } } },
+				{ role: 'user', content: { type: 'resource', resource: { uri, blob: 'YQ==' } } }
+			]
+		});
+		expect(files()[0].textContent).toBe('Compare languages.\n\n# Guide');
+	});
+
 	it('leaves the other files alone', () => {
 		const other: ChatUploadedFile = {
 			file: new File(['notes'], 'notes.txt'),
