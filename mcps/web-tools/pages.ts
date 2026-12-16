@@ -10,6 +10,7 @@ export type Page = {
   title: string;
   text: string;
   links: string[];
+  linkLabels?: ReadonlyMap<string, string>;
   author?: string;
   published?: string;
 };
@@ -17,10 +18,11 @@ export type Reader = (
   url: string,
   signal: AbortSignal,
   timeout?: number,
-  allowed?: (url: URL) => boolean
+  allowed?: (url: URL) => boolean,
+  collectLabels?: boolean
 ) => Promise<Page>;
-export const readPage: Reader = async (url, signal, timeout, allowed) =>
-  extract(await readPublic(url, signal, timeout, allowed));
+export const readPage: Reader = async (url, signal, timeout, allowed, collectLabels) =>
+  extract(await readPublic(url, signal, timeout, allowed), collectLabels);
 export const singleLine = (text: string) => truncateProse(text.replace(/\s+/g, ' ').trim(), 512);
 export function metadataLabel(value: unknown) {
   const text = typeof value === 'string' ? singleLine(value) : '';
@@ -62,19 +64,21 @@ function cleanDocument(doc: Document) {
   }
 }
 
-export function extract({ url, body, type }: DocumentBody): Page {
+export function extract({ url, body, type }: DocumentBody, collectLabels = false): Page {
   if (!['text/plain', 'text/markdown', 'text/html', 'application/xhtml+xml'].includes(type))
     throw new Error('Unsupported content type: ' + type);
   if (!body.trim()) throw new Error('Page has no readable text');
+  const linkLabels = collectLabels ? new Map<string, string>() : undefined;
   if (type === 'text/markdown' || type === 'text/plain') {
     let links: string[] | undefined;
     return {
       url,
       title: new URL(url).hostname,
       text: body,
+      linkLabels,
       // Only a search requesting subpages needs to parse Markdown links.
       get links() {
-        return (links ??= type === 'text/markdown' ? markdownLinks(url, body) : []);
+        return (links ??= type === 'text/markdown' ? markdownLinks(url, body, linkLabels) : []);
       }
     };
   }
@@ -86,11 +90,16 @@ export function extract({ url, body, type }: DocumentBody): Page {
     const published = doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content');
     const byline = doc.querySelector('meta[name=author]')?.getAttribute('content');
     cleanDocument(doc);
-    const { links, resolve } = pageLinks(url);
+    const { links, resolve } = pageLinks(url, linkLabels);
     for (const el of doc.querySelectorAll<HTMLAnchorElement | HTMLImageElement>('a[href],img[src]')) {
       const attr = el.tagName === 'A' ? 'href' : 'src';
       const follow = attr === 'href' && !el.closest('pre,code,kbd,samp,del,s,strike');
-      const target = resolve(el.getAttribute(attr)!, base, follow);
+      const target = resolve(
+        el.getAttribute(attr)!,
+        base,
+        follow,
+        collectLabels && follow ? el.textContent : undefined
+      );
       if (target) el.setAttribute(attr, target);
       else el.removeAttribute(attr);
     }
@@ -113,6 +122,7 @@ export function extract({ url, body, type }: DocumentBody): Page {
       title: metadataLabel(parsed?.title) || metadataLabel(doc.title) || new URL(url).hostname,
       text,
       links: [...links],
+      linkLabels,
       author: metadataLabel(parsed?.byline) || metadataLabel(byline) || undefined,
       published: metadataLabel(parsed?.publishedTime) || metadataLabel(published) || undefined
     };

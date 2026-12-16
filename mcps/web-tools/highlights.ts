@@ -3,11 +3,16 @@ import { exceedsCharacters, fencedBlocks, truncate, truncateMarkdown, truncatePr
 
 // Each distinct term adds one point. Keep the first few entries at each
 // score so a late match can win without storing and sorting the whole page.
-export function ranked(items: Iterable<string>, hints: string[], limit: number) {
+export function ranked(
+  items: Iterable<string>,
+  hints: string[],
+  limit: number,
+  describe?: (item: string) => string
+) {
   const terms = new Set(hints.map((hint) => hint.toLowerCase()));
   const scores = Array.from({ length: terms.size + 1 }, (): string[] => []);
   for (const item of items) {
-    const lower = item.toLowerCase();
+    const lower = (describe ? describe(item) : item).toLowerCase();
     let score = 0;
     for (const term of terms) if (lower.includes(term)) score++;
     if (scores[score].length < limit) scores[score].push(item);

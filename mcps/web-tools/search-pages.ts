@@ -23,7 +23,7 @@ export async function enrich(
 ): Promise<Source | undefined> {
   let page: Page;
   try {
-    page = await read(src.url, signal, o.livecrawlTimeout, o.allowedHost);
+    page = await read(src.url, signal, o.livecrawlTimeout, o.allowedHost, !!o.subpageTarget);
   } catch (error) {
     signal.throwIfAborted();
     if (
@@ -64,6 +64,19 @@ export function subpageReader(o: Options, read: Reader, signal: AbortSignal) {
   });
 }
 
+function linkDescription(page: Page, link: string) {
+  // Decode only for ranking. Keep the original URL for scope checks and reads.
+  let description = link + '\n' + (page.linkLabels?.get(link) ?? '');
+  if (link.includes('%')) {
+    try {
+      description += '\n' + decodeURIComponent(link);
+    } catch {
+      // Some valid URLs contain literal percent signs.
+    }
+  }
+  return description;
+}
+
 export async function pageContent(
   page: Page,
   o: Options,
@@ -86,7 +99,9 @@ export async function pageContent(
   if (subpageLimit) {
     const origin = new URL(page.url).origin;
     const seen = new Set([page.url]);
-    const links = o.subpageTarget ? ranked(page.links, o.subpageTarget, page.links.length) : page.links;
+    const links = o.subpageTarget
+      ? ranked(page.links, o.subpageTarget, page.links.length, (link) => linkDescription(page, link))
+      : page.links;
     for (const link of links) {
       if (!subpageLimit) break;
       if (seen.has(link) || new URL(link).origin !== origin) continue;

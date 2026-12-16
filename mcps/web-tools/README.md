@@ -135,7 +135,8 @@ five additional queries and 30 total page reads including same-origin subpages.
   subpage before truncation. Search tries later results in provider order to
   replace filtered pages. Failed reads and subpages count toward the same
   30-read limit. When several pages link to the same subpage, it uses one
-  read per search. Publication filters require a valid provider date.
+  read per search. `subpageTarget` ranks links by visible labels and URLs,
+  including percent-encoded words. Publication filters require a valid provider date.
 - Search treats a page containing only `N/A` as unavailable. Direct fetches
   still return the page text. Missing titles fall back to the source hostname.
 - Search skips blocked destinations, including redirects outside the requested
