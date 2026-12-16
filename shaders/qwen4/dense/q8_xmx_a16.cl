@@ -1,5 +1,6 @@
 // ze-options: -cl-intel-256-GRF-per-thread
-// Arithmetic baseline for q8_xmx_a16. Each native SIMD8 subgroup projects
+// Arithmetic baseline for q8_xmx_a16. The handwritten SIMD8 kernel projects
+// 16 tokens onto 32 rows per subgroup. The OpenCL baseline projects
 // 16 tokens onto 16 rows. The high byte is signed and the low byte unsigned.
 // Q8_0 scales are applied once per block after the exact integer dot.
 // q16_pack lays out scales [block][token] then 128 words per tile and block,

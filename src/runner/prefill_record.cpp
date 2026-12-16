@@ -26,7 +26,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
   const auto xmx=[&](const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
                      uint32_t n, bool wait=true)->Status {
     if (k%256 || n%8) return failure("Qwen4: unsupported Q8_0 projection shape");
-    return add("q8_xmx_a16",{(m+15)/16,(n+127)/128,1},64,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
+    return add("q8_xmx_a16",{(m+15)/16,(n+511)/512,1},128,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
   };
 
   // BF16 y = W x over the chunk; sixteen tokens per group where the chunk allows, with the same sums.

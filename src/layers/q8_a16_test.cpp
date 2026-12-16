@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 
 using namespace zero;
 int main(int argc,char** argv) {
@@ -22,8 +23,9 @@ int main(int argc,char** argv) {
   const auto pack=load("q16_pack",128),proj=load("q8_xmx_a16",256);
   const auto u=[](uint32_t x){return ZeArg::u32(x);};
   std::mt19937 rng(1803);
-  for (auto [m,k,n,flags]:std::array<std::array<uint32_t,4>,6>{{
-      {8,256,8,5},{24,512,136,7},{480,2048,512,5},{512,4096,128,5},{1024,512,128,7},
+  for (auto [m,k,n,flags]:std::array<std::array<uint32_t,4>,9>{{
+      {8,256,8,5},{24,512,136,7},{24,256,520,5},{24,256,528,7},{24,768,536,5},
+      {480,2048,512,5},{512,4096,128,5},{1024,512,128,7},
       {1024,4096,128,5}}}) {
     auto raw=qwen4_test_blocks(rng,n*k/32,34,{0},0.001f);
     // Repeat a tile so we can check every output of a full prompt against the reference.
@@ -43,7 +45,7 @@ int main(int argc,char** argv) {
     auto out=qwen4_test_upload(*context,std::vector<float>((m+1)*n,guard));
     auto batch=test_value(ZeBatch::create(*context,2));
     test_ok(batch.add("pack",pack.kernel,{m*k/512,1,1},{128,1,1},{xb,ub,packed,step,u(m),u(k),u(flags)}));
-    test_ok(batch.add("proj",proj.kernel,{(m+15)/16,(n+127)/128,1},{64,1,1},
+    test_ok(batch.add("proj",proj.kernel,{(m+15)/16,(n+511)/512,1},{128,1,1},
         {packed,words,scales,out,step,u(m),u(k),u(n)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
@@ -64,5 +66,38 @@ int main(int argc,char** argv) {
       }
     }
     test_require(norm>0 && std::sqrt(error/norm)<5e-5,"Q8/A16 projection relative RMS error");
+    if (m==24) {
+      // Check the exact dot against the original Q8_0 bytes and the packed
+      // activation bits, independently of the projection's register layout.
+      std::vector<uint32_t> a(packed.size()/4);
+      test_ok(context->copy(a.data(),packed.mapped(),packed.size()));
+      const uint32_t blocks=k/32;
+      for (uint32_t t=0;t<m;++t) for (uint32_t r=0;r<n;++r) {
+        float sum=0;
+        for (uint32_t b=0;b<blocks;++b) {
+          const auto* w=raw.data()+(r*blocks+b)*34;
+          _Float16 scale;
+          std::memcpy(&scale,w,2);
+          const auto at=m*blocks+((t/8)*blocks+b)*128+(t%8)*8;
+          int dot=0;
+          for (uint32_t i=0;i<32;++i) {
+            const auto shift=(i%4)*8;
+            const auto hi=int8_t(a[at+i/4]>>shift);
+            const auto lo=uint8_t(a[at+64+i/4]>>shift);
+            dot+=(256*hi+lo)*int8_t(w[2+i]);
+          }
+          sum=std::fma(float(dot),float(scale)*std::bit_cast<float>(a[b*m+t]),sum);
+        }
+        test_require(std::bit_cast<uint32_t>(sum)==std::bit_cast<uint32_t>(y[t*n+r]),"A16 block arithmetic changed");
+      }
+      const std::vector<float> full(y,y+m*n);
+      for (uint32_t live:{0u,1u,7u,8u,9u,15u,16u,17u,23u}) {
+        step.data<uint32_t>()[1]=live;
+        std::fill_n(out.data<float>(),(m+1)*n,guard);
+        test_ok(batch.run());
+        for (uint32_t j=0;j<(m+1)*n;++j)
+          test_require(y[j]==(j<live*n?full[j]:guard),"A16 live token mask");
+      }
+    }
   }
 }
