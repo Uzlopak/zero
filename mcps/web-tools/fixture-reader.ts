@@ -1,6 +1,6 @@
 // Test-only page reader. The callback records reads in the parent test process
 // even when MCP itself runs in the stdio child.
-import { backend } from './network.ts';
+import { backend } from './backend.ts';
 import { settings, stdio } from './service.ts';
 import type { Reader } from './pages.ts';
 

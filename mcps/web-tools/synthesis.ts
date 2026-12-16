@@ -2,7 +2,7 @@ import { grounding } from './citations.ts';
 import { Ajv } from '@modelcontextprotocol/server/validators/ajv';
 import { parseModelOutput } from './model-output.ts';
 import { exceedsCharacters } from './text.ts';
-import { backend } from './network.ts';
+import { backend } from './backend.ts';
 import { phrase } from './search-options.ts';
 import type { Source } from './search.ts';
 import type { Report } from './jobs.ts';
@@ -88,7 +88,7 @@ export async function complete(
     },
     { role: 'user', content: JSON.stringify(data) }
   ];
-  const result = await backend(new URL(model.url), signal, {
+  const result = await backend(new URL(model.url), signal, 'Model', {
     method: 'POST',
     headers,
     body: JSON.stringify({

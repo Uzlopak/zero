@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { gzipSync } from 'node:zlib';
-import { publicUrl, checkedAddresses, readPublic, mapLimit, backend, boundedText } from './network.ts';
+import { publicUrl, checkedAddresses, readPublic, mapLimit, boundedText } from './network.ts';
+import { backend } from './backend.ts';
 import { extract, fetchPages } from './pages.ts';
 
 test('reject private addresses, alternate notation, credentials and mixed DNS results', async () => {

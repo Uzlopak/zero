@@ -63,7 +63,9 @@ Allow `json` in the SearXNG instance's `search.formats` list alongside `html`.
 A search returning HTTP 403 can mean that JSON is disabled. The model must
 follow instructions to return JSON objects. Provider URLs must respond directly.
 The server rejects backend redirects and never starts a model or selects
-another backend on failure.
+another backend on failure. HTTP errors identify the provider. For HTTP 429
+and 503, a valid `Retry-After` delay or date is shown when available. The
+service does not automatically retry calls.
 
 Use separate printable ASCII tokens without whitespace for the service and
 the model. Browser requests must match the configured

@@ -34,6 +34,8 @@ export function publicUrl(raw: string): URL {
   return url;
 }
 
+export class ResponseError extends Error {}
+
 async function boundedBytes(response: Response, limit: number) {
   if (!response.ok || !response.body) {
     await response.body?.cancel();
@@ -47,7 +49,7 @@ async function boundedBytes(response: Response, limit: number) {
       const { done, value } = await reader.read();
       if (done) return Buffer.concat(chunks, length);
       length += value.length;
-      if (length > limit) throw new Error('Response exceeds byte limit of ' + limit);
+      if (length > limit) throw new ResponseError('Response exceeds byte limit of ' + limit);
       chunks.push(value);
     }
   } finally {
@@ -61,13 +63,13 @@ export async function boundedText(response: Response, limit: number): Promise<st
     // Replacement characters could silently change a source URL or model value.
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    throw new Error('Invalid UTF-8 response from backend');
+    throw new ResponseError('Invalid UTF-8 response');
   }
 }
 
 export type DocumentBody = { url: string; type: string; body: string };
 
-async function fetchResponse(url: URL, init: RequestInit & { signal: AbortSignal }) {
+export async function fetchResponse(url: URL, init: RequestInit & { signal: AbortSignal }) {
   init.signal.throwIfAborted();
   const response = await globalThis.fetch(url, init);
   if (init.signal.aborted) {
@@ -147,19 +149,6 @@ export async function readPublic(
     }
   }
   throw new Error('Redirect limit exceeded');
-}
-
-export async function backend(url: URL, signal: AbortSignal, init: RequestInit = {}) {
-  const response = await fetchResponse(url, { ...init, signal, redirect: 'error' });
-  const body = await boundedText(response, 2 * 1024 * 1024);
-  signal.throwIfAborted();
-  try {
-    const data = JSON.parse(body);
-    if (data && typeof data === 'object' && !Array.isArray(data)) return data as Record<string, unknown>;
-  } catch {
-    /* Keep the backend response out of public errors. */
-  }
-  throw new Error('Invalid JSON response');
 }
 
 export async function mapLimit<T, R>(items: T[], fn: (item: T, index: number) => Promise<R>): Promise<R[]> {

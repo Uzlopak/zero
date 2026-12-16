@@ -1,4 +1,5 @@
-import { backend, mapLimit } from './network.ts';
+import { backend } from './backend.ts';
+import { mapLimit } from './network.ts';
 import type { Page, Reader } from './pages.ts';
 import { maxPageReads, parseOptions, type SearchOptions } from './search-options.ts';
 import { candidates, resultBatch } from './search-results.ts';
@@ -67,7 +68,7 @@ export class Search {
             .join('-')
         );
       if (o.moderation !== undefined) params.set('safesearch', o.moderation ? '2' : '0');
-      return resultBatch(await backend(url, signal));
+      return resultBatch(await backend(url, signal, 'SearXNG'));
     });
     const results = candidates(batches, o);
     if (!o.fetchPages) return results;

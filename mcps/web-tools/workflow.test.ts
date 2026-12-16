@@ -67,6 +67,10 @@ for (const mode of ['http', 'stdio'])
       if (url.pathname === '/search') {
         queries.push(url);
         const query = url.searchParams.get('q');
+        if (query === 'limited') {
+          res.writeHead(429, { 'retry-after': '5' }).end('private response body');
+          return;
+        }
         if (query === 'empty' || query === 'unavailable') {
           const failures = query === 'empty' ? [] : [['private engine name', 'timeout']];
           res.end(JSON.stringify({ results: [], unresponsive_engines: failures }));
@@ -197,6 +201,9 @@ for (const mode of ['http', 'stdio'])
       timeout: 2000
     });
     assert.equal(await call('web_search', { query: 'empty' }), 'No search results found.');
+    const limited = await call('web_search', { query: 'limited' }, true);
+    assert.match(limited, /SearXNG.*HTTP 429.*5 seconds/);
+    assert.doesNotMatch(limited, /private/);
     const incomplete = await call('web_search', { query: 'unavailable' }, true);
     assert.match(incomplete, /engines were unavailable/);
     assert.doesNotMatch(incomplete, /private engine name/);
