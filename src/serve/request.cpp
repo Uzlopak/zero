@@ -232,6 +232,8 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
   ZERO_CHECK(parse_common(root, request, defaults));
   Array messages;
   if (root["messages"].get(messages) || !messages.size()) return failure("messages must be a nonempty array");
+  ZERO_ASSIGN(parallel, boolean(root, "parallel_tool_calls", true));
+  request.parallel_tool_calls = parallel;
   std::string effort;
   ZERO_ASSIGN(enabled, thinking(root, defaults.thinking, defaults.named_effort, effort));
   request.thinking = enabled;
@@ -259,7 +261,8 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
   json += enabled ? "true" : "false";
   request.template_json = json + ",\"reasoning_effort\":" + (defaults.named_effort ? json_quote(effort) : effort) + "}";
   if(request.constraint_reply==ApiRequest::ConstraintReply::tool) {
-    ZERO_ASSIGN(history,constrained_tool_history(request.template_json));request.template_json=std::move(history);
+    ZERO_ASSIGN(history,constrained_tool_history(request.template_json,!request.constraint_content_json));
+    request.template_json=std::move(history);
   }
   return request;
 }

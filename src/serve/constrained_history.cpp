@@ -20,7 +20,7 @@ std::string pointer_key(std::string_view key) {
   return out;
 }
 }
-Result<std::string> constrained_tool_history(std::string_view json) {
+Result<std::string> constrained_tool_history(std::string_view json, bool wrap_answers) {
   ZERO_ASSIGN(document,JsonDocument::parse(json));
   simdjson::dom::parser parser;Element root;simdjson::dom::array messages;
   if(parser.parse(json).get(root)||root["messages"].get(messages))return failure("invalid constrained tool history");
@@ -37,11 +37,16 @@ Result<std::string> constrained_tool_history(std::string_view json) {
     const std::string base="/messages/"+std::to_string(index);
     if(index++)out+=',';
     std::string_view role;simdjson::dom::array calls;
-    const bool convert=!message["role"].get(role)&&role=="assistant"&&!message["tool_calls"].get(calls)&&calls.size();
+    const bool assistant=!message["role"].get(role)&&role=="assistant";
+    const bool has_calls=assistant&&!message["tool_calls"].get(calls)&&calls.size();
     std::string history;
-    if(convert) {
+    if(has_calls || (assistant && wrap_answers)) {
       ZERO_ASSIGN(text,content(message));
-      if(!text.empty())history="{\"content\":"+json_quote(text)+"}\n";
+      // Text alongside a call is commentary. Only a standalone answer ends a turn.
+      if(!text.empty())history=has_calls ? "{\"content\":"+json_quote(text)+"}\n" :
+          "{\"final_answer\":"+json_quote(text)+"}";
+    }
+    if(has_calls) {
       size_t call_index=0;
       for(const auto call:calls) {
         std::string_view name;if(call["function"]["name"].get(name))return failure("historical tool call needs a function name");
@@ -55,10 +60,10 @@ Result<std::string> constrained_tool_history(std::string_view json) {
     for(auto [key,value]:fields) {
       (void)value;if(!first)out+=',';first=false;out+=json_quote(key)+":";
       has_content|=key=="content";
-      if(convert&&key=="content")out+=json_quote(history);
+      if(!history.empty()&&key=="content")out+=json_quote(history);
       else {ZERO_ASSIGN(text,raw(base+"/"+pointer_key(key)));out+=text;}
     }
-    if(convert&&!has_content){if(!first)out+=',';out+="\"content\":"+json_quote(history);}
+    if(!history.empty()&&!has_content){if(!first)out+=',';out+="\"content\":"+json_quote(history);}
     out+='}';
   }
   out+=']';simdjson::dom::object fields;if(root.get(fields))return failure("history request must be an object");

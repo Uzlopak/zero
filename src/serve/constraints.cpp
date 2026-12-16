@@ -68,6 +68,7 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
   if (!tool_constraint && !formatted) return {};
   if (!request.stop.empty()) return failure("custom stop strings are not supported with constrained generation");
   if (tool_constraint) {
+    const std::string answer_key=formatted ? "content" : "final_answer";
     std::vector<std::string> branches;
     for (const auto& [name,tool] : request.validators) {
       if (!named.empty() && name!=named) continue;
@@ -78,8 +79,8 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
     if (choice!="required") {
       std::string content=R"({"type":"string"})";
       if (formatted) { ZERO_ASSIGN(expanded,expand_grammar_schema(schema)); content=std::move(expanded); }
-      branches.push_back("{\"type\":\"object\",\"properties\":{\"content\":"+content+
-          "},\"required\":[\"content\"],\"additionalProperties\":false}");
+      branches.push_back("{\"type\":\"object\",\"properties\":{\"" + answer_key + "\":"+content+
+          "},\"required\":[\"" + answer_key + "\"],\"additionalProperties\":false}");
     }
     schema="{\"oneOf\":[";
     for (size_t i=0;i<branches.size();++i) { if(i)schema+=','; schema+=branches[i]; }
@@ -88,7 +89,7 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
     request.constraint_content_json=formatted;
     request.format_instruction="Return one JSON object for this turn. For a tool call use {\"name\":FUNCTION_NAME,\"parameters\":ARGUMENT_OBJECT}.";
     if (choice=="required") request.format_instruction+=" Call "+(named.empty()?std::string("one of the offered functions"):std::string(named))+".";
-    else request.format_instruction+=" For a final answer use {\"content\":ANSWER}. Use this only after completing the user's requested work. "
+    else request.format_instruction+=" For a final answer use {\"" + answer_key + "\":ANSWER}. Use this only after completing the user's requested work. "
         "Complete every requested lookup or action before answering. When a request covers multiple items, "
         "call the relevant function for each item whose required information is still missing. "
         "A result for one item does not supply details for another item. Missing information requires a lookup; "
@@ -96,6 +97,9 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
         "Use the returned results and do not invent facts for items you have not checked. "
         "When a lookup, file inspection, edit or command execution is pending, issue its function call now. "
         "A statement that you will perform an action must be a function call, not a final answer.";
+    if (!formatted && choice=="auto") request.format_instruction+=
+        " Call one function at a time, even for independent tasks. Once all requested actions have succeeded, "
+        "report the results immediately without repeating successful calls. Start pending work directly with a function call.";
     if (formatted) request.format_instruction+=" The answer must match this JSON response schema: "+answer_schema;
     request.format_instruction="Available functions: "+request.tools_json+"\n\n"+request.format_instruction;
   } else {

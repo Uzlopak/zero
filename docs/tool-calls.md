@@ -14,6 +14,13 @@ tool call or a final answer per turn. The server converts the internal JSON
 envelope into ordinary OpenAI-compatible `tool_calls`; clients do not parse it.
 `function.strict: true` enables constraints for the offered tool set.
 
+Native automatic tool selection allows multiple calls by default. Set
+`"parallel_tool_calls": false` to end generation at the first complete call.
+The same schema checks apply before delivery in streaming and ordinary replies.
+Constrained selection always emits at most one call. When resuming a session,
+send the original tool-call IDs with their results. Zero skips IDs already
+present in the supplied history, including after a server restart.
+
 For structured answers, chat requests accept:
 
 ```json
@@ -59,10 +66,15 @@ Reasoning may precede the JSON value when thinking is enabled; constraints
 require the closing `</think>` before the structured answer.
 
 Constrained tool requests present historical calls in that same JSON envelope.
-Their original call IDs and argument metadata are validated before the native
-template's XML tool rendering is suppressed. Ordinary tool requests retain their
-native template. This prevents a JSON output protocol from alternating with XML
-in the conversation history.
+Zero validates their original call IDs and argument metadata before suppressing
+the template's XML tool rendering. Ordinary tool requests retain their native
+template.
+
+For ordinary text replies the model uses `{"final_answer":"..."}`, and the
+server renders previous standalone answers in that form too. Text accompanying
+a call stays separate from a finished answer. Clients continue to receive the
+usual `message.content` or streamed `delta.content` fields. Schema-formatted
+answers retain their existing structured envelope.
 
 The supported Draft 2020-12 profile includes:
 

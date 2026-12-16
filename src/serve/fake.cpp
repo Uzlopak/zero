@@ -51,6 +51,13 @@ Result<ChatRequest> encode_chat(const std::string& json) {
   if (parser.parse(json)["messages"].get(messages)) return failure("invalid template request");
   ChatRequest request;
   for (auto message : messages) {
+    simdjson::dom::array calls;
+    if (!message["tool_calls"].get(calls)) {
+      for (auto call : calls) {
+        std::string_view id;
+        if (!call["id"].get(id)) request.call_ids.emplace(id);
+      }
+    }
     std::string_view content;
     simdjson::dom::array parts;
     std::string text;
@@ -87,7 +94,7 @@ ServeEngine fake_engine(uint32_t context,uint32_t sequences) {
     return std::string(1, char(token));
   };
   engine.parser = [](const ChatRequest&, const ApiRequest& request) {
-    return tagged_parser(request.schemas, false);
+    return tagged_parser(request.schemas, false, request.parallel_tool_calls);
   };
   engine.is_stop = [](int32_t token) { return token == int32_t(end_token); };
   // Messages begin at the start and after each end marker; the answer marker opens the reply.

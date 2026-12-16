@@ -18,6 +18,12 @@ int main(int argc, char** argv) {
          count_even({1, 3, 5}) == 0 && count_even({2, 4, 6, 8}) == 4;
   }
 #endif
+#ifdef CHECK_WORKFLOW
+  if (task == "workflow") {
+    ok = sum_positive({-3, 4, 0, 7}) == 11 && adjusted_total({}) == EXPECTED_ADJUSTMENT &&
+         adjusted_total({-9, -1}) == EXPECTED_ADJUSTMENT && adjusted_total({2, -3, 5}) == EXPECTED_ADJUSTMENT + 7;
+  }
+#endif
   if (!ok) std::cerr << "independent checks failed: " << task << '\n';
   return ok ? 0 : 1;
 }

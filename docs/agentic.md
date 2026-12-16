@@ -91,6 +91,46 @@ and client transport without a GPU; its echoed replies are expected to fail
 the coding oracles and do not establish agent quality. GPU integration is not
 part of routine ctest.
 
+## Restart and retry workflow
+
+Run this scenario separately from the 15-task acceptance suite.
+
+```sh
+bash scripts/agentic_opencode.sh --workflow --repetitions 1 \
+  --model MODEL.gguf --ple ENGRAM.gguf_file --context 32768 \
+  --kv-type nvfp4 --draft --expert-cache-max-slots 80 --out build/agentic/workflow
+```
+
+The first turn asks OpenCode to run a failing test and read a 257-line settings
+file. Its adjustment overrides the stale value in the prompt and source.
+The harness restarts its own Zero server before resuming the same OpenCode
+session for the fix and review. The event check requires one session, unique
+tool-call IDs, the file boundaries and correct adjustment in tool output, and a
+failed test before restart. The first reply must also mention the correct number
+(`reported_adjustment`). Both later turns must run the tests successfully and
+finish with a text reply. A tool event alone or a response cut off at the token
+limit fails the check. Independent C++ checks verify both `calc.hpp` and `calc.cpp`.
+Each repetition uses a different adjustment and must pass all checks. The harness
+saves the restart log, binary hash and pre-restart metrics alongside the events.
+
+The example uses [disk-backed experts](expert-streaming.md). Omit
+`--expert-cache-max-slots 80` to keep all experts resident. Add
+`--constrain-tools` to test the single-call JSON protocol separately.
+
+On 2026-12-16, one native run with Qwen4-35B-A3B UD-IQ4_XS, Q8_0 engram and
+OpenCode 2.4.3 passed all three turns with 12 distinct call IDs. The model
+reported the correct adjustment, edited both files and reran the tests. In a
+separate constrained run the code passed the independent checks, but the model
+repeated the successful test command until the run was stopped during turn two.
+The binary was rebuilt between turns in that constrained run.
+
+After distinguishing `final_answer` from commentary in the constrained text
+protocol and replaying prior answers in that format, a fresh constrained run
+passed all three turns with 14 distinct calls. The same binary ran on both sides
+of the restart. The repair and review turns each ran the test once and returned
+a summary. The local events are under `build/agentic/followup/envelope/`.
+These individual runs do not establish comparative success rates.
+
 ## Initial model check (2026-12-15)
 
 OpenCode 2.4.3 passed all three tasks in one repetition: nine turns and 30 tool

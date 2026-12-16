@@ -27,7 +27,7 @@ inline bool prompt_ends_in_think(std::span<const int32_t> ids, int32_t think, in
   return ids.size() >= 2 && ids[ids.size() - 2] == think && ids.back() != close;
 }
 // Qwen's text markers: <think> blocks and XML <tool_call> blocks.
-std::unique_ptr<ReplyParser> tagged_parser(ToolSchemas, bool starts_in_reasoning);
+std::unique_ptr<ReplyParser> tagged_parser(ToolSchemas, bool starts_in_reasoning, bool parallel_tool_calls = true);
 // Passes bytes through unchanged: raw completions.
 std::unique_ptr<ReplyParser> raw_parser();
 [[nodiscard]] Result<std::unique_ptr<ReplyParser>> constrained_parser(const ApiRequest&);

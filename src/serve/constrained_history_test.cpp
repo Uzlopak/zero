@@ -40,6 +40,19 @@ int main(){
   test_require(test_value(constrained_tool_history(request.template_json))==request.template_json,
       "normalizing history twice must not duplicate calls");
   const auto ordinary=test_value(parse_chat_request(body,{}));
+  const std::string continued=R"({"messages":[{"role":"user","content":"Check."},
+    {"role":"assistant","content":[{"type":"text","text":"Passed."}]},{"role":"user","content":"Next."}],
+    "tools":[{"function":{"name":"check"}}]})";
+  const auto next=test_value(parse_chat_request(continued,policy));
+  const std::string answer=R"({"final_answer":"Passed."})";
+  const auto replay=test_value(format.encode_request(tokenizer,next.template_json));
+  test_require(member(next,"/messages/2/content")==json_quote(answer) &&
+      test_value(tokenizer.decode(replay.tokens)).contains("assistant:"+answer+"user:Next."),
+      "replay completed answers in the same envelope as generation");
+  test_require(test_value(constrained_tool_history(next.template_json,true))==next.template_json,
+      "normalizing a completed answer twice must not add another envelope");
+  test_require(!test_value(parse_chat_request(continued,{})).template_json.contains("final_answer"),
+      "native history remains unwrapped");
   const auto native=test_value(format.encode_request(tokenizer,ordinary.template_json));
   test_require(test_value(tokenizer.decode(native.tokens)).contains("<native>"),"ordinary tools retain their native template");
   auto invalid=request.template_json;const auto at=invalid.find(R"("tool_call_id":"call-a")");

@@ -2,34 +2,39 @@
 # Unprofiled, opt-in integration benchmark; never part of ctest.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+source "$root/tests/agentic/workflow.sh"
+tasks=(bug feature repair)
 model= ple= out= repetitions=5 context=32768 port=18881 fake=false
-constrain_tools=false draft=false kv=f32
+constrain_tools=false draft=false kv=f32 slots=0
 zero="$root/build/zero"
 usage() {
   echo 'usage: agentic_opencode.sh --model FILE --ple FILE [--zero EXE] [--out DIR] [--repetitions N] [--context N] [--port N]'
   echo '       agentic_opencode.sh --fake [same options]: harness check, not an agent-quality result'
-  echo '       optional model flags: --constrain-tools --draft --kv-type f32|nvfp4'
+  echo '       optional model flags: --constrain-tools --draft --kv-type f32|nvfp4 --expert-cache-max-slots N'
+  echo '       --workflow runs the separate multi-file restart and retry scenario'
 }
 while (($#)); do
   case "$1" in
     --fake) fake=true; shift;;
+    --workflow) tasks=(workflow); shift;;
     --constrain-tools) constrain_tools=true; shift;;
     --draft) draft=true; shift;;
     --help) usage; exit 0;;
-    --model|--ple|--zero|--out|--repetitions|--context|--port|--kv-type)
+    --model|--ple|--zero|--out|--repetitions|--context|--port|--kv-type|--expert-cache-max-slots)
       (($# >= 2)) || { usage >&2; exit 2; }
       case "$1" in
         --model) model=$2;; --ple) ple=$2;; --zero) zero=$2;; --out) out=$2;;
         --repetitions) repetitions=$2;; --context) context=$2;; --port) port=$2;;
-        --kv-type) kv=$2;;
+        --kv-type) kv=$2;; --expert-cache-max-slots) slots=$2;;
       esac
       shift 2;;
     *) usage >&2; exit 2;;
   esac
 done
 [[ $kv == f32 || $kv == nvfp4 ]] || { usage >&2; exit 2; }
-if $fake && { $constrain_tools || $draft || [[ $kv != f32 ]]; }; then
-  echo 'GPU constraints, KV type and MTP need a real model' >&2; exit 2
+[[ $slots =~ ^(0|[1-9][0-9]{0,2})$ ]] && ((slots <= 256)) || { usage >&2; exit 2; }
+if $fake && { $constrain_tools || $draft || [[ $kv != f32 || $slots != 0 ]]; }; then
+  echo 'GPU constraints, KV type, expert caching and MTP need a real model' >&2; exit 2
 fi
 for value in "$repetitions" "$context" "$port"; do
   [[ $value =~ ^[0-9]+$ && ${#value} -lt 9 ]] && ((10#$value > 0)) || exit 2
@@ -52,8 +57,12 @@ if curl --max-time 1 -fsS "$base/health" >/dev/null 2>&1; then
 fi
 work=$(mktemp -d /tmp/zero-agentic.XXXXXX)
 server_pid=
-cleanup() {
+stop_server() {
   if [[ -n $server_pid ]]; then kill -INT "$server_pid" 2>/dev/null || true; wait "$server_pid" || true; fi
+  server_pid=
+}
+cleanup() {
+  stop_server
   rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -61,33 +70,42 @@ args=(serve --host 127.0.0.1 --port "$port" --alias zero-agent -c "$context" --t
 args+=(-ctk "$kv" -ctv "$kv")
 $constrain_tools && args+=(--constrain-tools)
 $draft && args+=(--draft)
+if ((slots)); then args+=(--expert-cache-max-slots "$slots"); fi
 if $fake; then args+=(--fake); else args+=(-m "$model" --ple "$ple"); fi
-"$zero" "${args[@]}" > "$out/server.log" 2>&1 &
-server_pid=$!
-ready=false
-for ((waited=0; waited<240; ++waited)); do
-  kill -0 "$server_pid" 2>/dev/null || { cat "$out/server.log" >&2; exit 1; }
-  if curl --max-time 1 -fsS "$base/health" >/dev/null 2>&1; then ready=true; break; fi
-  sleep 1
-done
-$ready || { echo 'server startup timed out' >&2; exit 1; }
+start_server() {
+  local waited
+  "$zero" "${args[@]}" > "$1" 2>&1 &
+  server_pid=$!
+  for ((waited=0; waited<240; ++waited)); do
+    kill -0 "$server_pid" 2>/dev/null || { cat "$1" >&2; exit 1; }
+    if curl --max-time 1 -fsS "$base/health" >/dev/null 2>&1; then return; fi
+    sleep 1
+  done
+  echo 'server startup timed out' >&2; exit 1
+}
+start_server "$out/server.log"
 jq -n --arg commit "$(git -C "$root" rev-parse HEAD)" --arg version "$(opencode --version)" \
   --arg binary "$zero" --arg hash "$(sha256sum "$zero" | cut -d ' ' -f1)" \
   --arg model "$model" --arg ple "$ple" --argjson context "$context" --argjson fake "$fake" \
-  --arg kv "$kv" --argjson draft "$draft" --argjson constrain_tools "$constrain_tools" \
-  --argjson repetitions "$repetitions" --arg dirty "$(git -C "$root" status --porcelain)" \
+  --arg kv "$kv" --argjson draft "$draft" --argjson constrain_tools "$constrain_tools" --argjson slots "$slots" \
+  --argjson repetitions "$repetitions" --arg dirty "$(git -C "$root" status --porcelain)" --arg tasks "${tasks[*]}" \
   '{commit:$commit,dirty:$dirty,opencode:$version,binary:$binary,binary_sha256:$hash,model:$model,ple:$ple,
-    context:$context,kv:$kv,draft:$draft,constrain_tools:$constrain_tools,
-    output_limit:4096,temperature:0,profile:false,fake:$fake,repetitions:$repetitions}' > "$out/manifest.json"
+    context:$context,kv:$kv,draft:$draft,constrain_tools:$constrain_tools,expert_cache_max_slots:$slots,
+    output_limit:4096,temperature:0,profile:false,fake:$fake,repetitions:$repetitions,tasks:($tasks|split(" "))}' > "$out/manifest.json"
 curl -fsS "$base/v1/models" > "$out/models.json"
 : > "$out/results.jsonl"
 for ((round=1; round<=repetitions; ++round)); do
-  for task in bug feature repair; do
+  for task in "${tasks[@]}"; do
     name="$task-$round"
     project="$work/$name"
     artifact="$out/$name"
     mkdir -p "$project" "$artifact"
-    cp "$root/tests/agentic/calc.hpp" "$root/tests/agentic/calc_test.cpp" "$project/"
+    if [[ $task == workflow ]]; then
+      adjustment=$((36 + round))
+      prepare_workflow "$project" "$adjustment"
+    else
+      cp "$root/tests/agentic/calc.hpp" "$root/tests/agentic/calc_test.cpp" "$project/"
+    fi
     if [[ $task == repair ]]; then
       sed -i 's/sum_positive({2, 3})/sum_positive({2, -3, 3})/' "$project/calc_test.cpp"
     fi
@@ -103,6 +121,12 @@ for ((round=1; round<=repetitions; ++round)); do
     curl -fsS "$base/metrics" > "$artifact/before.prom"
     session= complete=true
     for turn in 1 2 3; do
+      if [[ $task == workflow && $turn == 2 ]]; then
+        curl -fsS "$base/metrics" > "$artifact/pre-restart.prom"
+        stop_server
+        sha256sum "$zero" > "$artifact/restart.sha256"
+        start_server "$artifact/restart.log"
+      fi
       if [[ $task == repair && $turn == 3 ]]; then
         cat >> "$project/calc_test.cpp" <<'CPP'
 
@@ -131,19 +155,33 @@ CPP
     curl -fsS "$base/metrics" > "$artifact/after.prom"
     cp "$project/calc.hpp" "$project/calc_test.cpp" "$project/opencode.json" "$artifact/"
     flags=(); [[ $task != feature ]] || flags+=(-DCHECK_FEATURE)
+    jq -s '.' "$artifact"/turn-*.jsonl > "$artifact/events.json"
+    trace=true report=null
+    if [[ $task == workflow ]]; then
+      cp "$project/calc.cpp" "$project/settings.txt" "$artifact/"
+      flags+=(-DCHECK_WORKFLOW "-DEXPECTED_ADJUSTMENT=$adjustment" "$project/calc.cpp")
+      workflow_events "$adjustment" "$artifact"/turn-*.jsonl || trace=false
+      if workflow_report "$adjustment" "$artifact/turn-1.jsonl"; then report=true; else report=false; fi
+    fi
     oracle=false
     if c++ -std=c++23 -fno-exceptions "${flags[@]}" -I "$project" "$root/tests/agentic/oracle.cpp" \
          -o "$artifact/oracle" > "$artifact/oracle.log" 2>&1 && "$artifact/oracle" "$task" >> "$artifact/oracle.log" 2>&1; then oracle=true; fi
-    jq -s '.' "$artifact"/turn-*.jsonl > "$artifact/events.json"
-    jq -n --arg task "$task" --argjson round "$round" --argjson complete "$complete" --argjson oracle "$oracle" \
-      --slurpfile events "$artifact/events.json" --slurpfile turns "$artifact/turns.jsonl" \
-      '{task:$task,round:$round,complete:$complete,oracle_pass:$oracle,success:($complete and $oracle),
+    jq -n --arg task "$task" --argjson round "$round" --argjson complete "$complete" --argjson oracle "$oracle" --argjson trace "$trace" \
+      --slurpfile events "$artifact/events.json" --slurpfile turns "$artifact/turns.jsonl" --argjson report "$report" \
+      '{task:$task,round:$round,complete:$complete,oracle_pass:$oracle,success:($complete and $oracle and $trace and $report!=false),
         turns:$turns,tool_calls:([$events[0][] | select(.type=="tool_use")] | length),
         tokens:[$events[0][] | select(.type=="step_finish") | .part.tokens],
-        errors:[$events[0][] | select(.type=="error")]}' >> "$out/results.jsonl"
+        errors:[$events[0][] | select(.type=="error")]} +
+        (if $task=="workflow" then {trace_pass:$trace,reported_adjustment:$report} else {} end)' >> "$out/results.jsonl"
     echo "$name: completed=$complete independent_checks=$oracle"
+    if [[ $task == workflow ]]; then echo "trace=$trace reported_adjustment=$report"; fi
   done
 done
 jq -s '{runs:length,passed:([.[]|select(.success)]|length),results:.}' "$out/results.jsonl" > "$out/results.json"
 echo "results: $out/results.json"
-$fake || jq -e --argjson expected "$((3 * repetitions))" '.runs==$expected and .passed >= ($expected - 1)' "$out/results.json" >/dev/null
+if ! $fake; then
+  expected=$((${#tasks[@]} * repetitions))
+  allowed=1
+  [[ ${tasks[0]} != workflow ]] || allowed=0
+  jq -e --argjson n "$expected" --argjson allowed "$allowed" '.runs==$n and .passed >= ($n - $allowed)' "$out/results.json" >/dev/null
+fi

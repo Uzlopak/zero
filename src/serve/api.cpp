@@ -89,6 +89,15 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     return reject(out, 400, "the prompt has " + std::to_string(prompt.size()) + " tokens; the context holds " +
                   std::to_string(engine_.context), "context_length_exceeded");
   const auto number = ++requests_;
+  // A resumed transcript may already contain IDs from a previous server's request counter.
+  size_t next_call = 0;
+  const auto call_id = [&] {
+    std::string candidate;
+    do {
+      candidate = "call_" + std::to_string(number) + "_" + std::to_string(next_call++);
+    } while (encoded.call_ids.contains(candidate));
+    return candidate;
+  };
   const auto created = std::to_string(std::time(nullptr));
   const std::string id = std::string(chat ? "chatcmpl-" : "cmpl-") + created + "-" + std::to_string(number);
   request->sampling.seed = request->seed.value_or(uint64_t(std::time(nullptr)) * 0x9e3779b97f4a7c15ULL + number);
@@ -156,8 +165,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
         chunk(chat ? "\"content\":" + json_quote(delta.content) : json_quote(delta.content), {});
       for (size_t i = 0; i < delta.calls.size(); ++i) {
         const auto index = whole.calls.size() + i;
-        chunk("\"tool_calls\":[" + tool_call(delta.calls[i], "call_" + std::to_string(number) + "_" +
-              std::to_string(index), index) + "]", {});
+        chunk("\"tool_calls\":[" + tool_call(delta.calls[i], call_id(), index) + "]", {});
       }
     }
     whole.content += delta.content;
@@ -189,8 +197,9 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
     ZERO_ASSIGN(delta, parser->push(token, piece));
     if (!delta.reasoning.empty()) ++reasoning_tokens;
     lease.decoded(++decoded, !delta.reasoning.empty());
+    const bool single_call = !request->parallel_tool_calls && !delta.calls.empty();
     ZERO_CHECK(deliver(std::move(delta), false));
-    return alive && present() && !cancelled_ && !stops.stopped();
+    return alive && present() && !cancelled_ && !stops.stopped() && !single_call;
   }, [&] { return present() && !cancelled_; }, progress);
   Status status;
   if (generation) {
@@ -240,7 +249,7 @@ void ServeApi::complete(const HttpCall& call, Responder& out, bool chat) {
       choice += ",\"tool_calls\":[";
       for (size_t i = 0; i < whole.calls.size(); ++i) {
         if (i) choice += ',';
-        choice += tool_call(whole.calls[i], "call_" + std::to_string(number) + "_" + std::to_string(i), {});
+        choice += tool_call(whole.calls[i], call_id(), {});
       }
       choice += "]";
     }

@@ -30,13 +30,14 @@ void formats() {
       "required tools must constrain GPU token selection");
   test_require(grammar_accepts(*required.grammar, R"({"name":"run","parameters":{"command":"echo hello"}})"), "first offered tool");
   test_require(grammar_accepts(*required.grammar, R"({"name":"read","parameters":{"path":"a.cpp"}})"), "second offered tool");
-  test_require(!grammar_accepts(*required.grammar, R"({"content":"done"})"), "required selection excludes plain answers");
+  test_require(!grammar_accepts(*required.grammar, R"({"content":"done"})") &&
+      !grammar_accepts(*required.grammar, R"({"final_answer":"done"})"), "required selection excludes plain answers");
   const auto named = test_value(request(tools + R"(,"tool_choice":{"type":"function","function":{"name":"read"}})"));
   test_require(grammar_accepts(*named.grammar, R"({"name":"read","parameters":{"path":"a.cpp"}})") &&
       !grammar_accepts(*named.grammar, R"({"name":"run","parameters":{"command":"ls"}})"), "named selection excludes other tools");
   const auto strict = test_value(request(R"("tools":[{"function":{"name":"ping","strict":true}}])"));
   test_require(strict.grammar && grammar_accepts(*strict.grammar, R"({"name":"ping","parameters":{}})") &&
-      grammar_accepts(*strict.grammar, R"({"content":"finished"})"), "strict auto permits a checked call or a normal answer");
+      grammar_accepts(*strict.grammar, R"({"final_answer":"finished"})"), "strict auto permits a checked call or a normal answer");
 }
 void invalid_requests() {
   for (const auto& fields : {std::string(R"("tool_choice":"required")"),
@@ -52,6 +53,9 @@ void invalid_requests() {
   const auto forced=test_value(parse_chat_request(R"({"messages":[{"role":"user","content":"act"}],
     "tools":[{"function":{"name":"ping","strict":false}}]})",policy));
   test_require(forced.grammar.has_value(),"server policy can constrain ordinary OpenCode tool requests");
+  test_require(grammar_accepts(*forced.grammar,R"({"final_answer":"Done."})") &&
+      !grammar_accepts(*forced.grammar,R"({"content":"I will do that."})") &&
+      forced.format_instruction.contains("final_answer"),"distinguish final answers from running commentary");
 }
 }
 int main() {

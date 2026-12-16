@@ -29,7 +29,7 @@ Status configure_chatml(ServeEngine& engine, const std::shared_ptr<Files>& files
   };
   engine.parser = [think, close](const ChatRequest& request, const ApiRequest& api) {
     const bool open = think && close && prompt_ends_in_think(request.tokens, *think, *close);
-    return tagged_parser(api.schemas, open);
+    return tagged_parser(api.schemas, open, api.parallel_tool_calls);
   };
   return {};
 }

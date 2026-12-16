@@ -45,6 +45,7 @@ struct ApiRequest {
   std::string format_instruction;
   std::string tools_json;
   bool constraint_content_json = false;
+  bool parallel_tool_calls = true;
   std::optional<uint64_t> seed;
   bool stream = false, return_progress = false, include_usage = false, thinking = false;
 };

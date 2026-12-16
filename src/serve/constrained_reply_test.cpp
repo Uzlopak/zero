@@ -27,7 +27,7 @@ void tool_calls() {
   test_require(result.content.empty() && result.calls.size()==1 && result.calls[0].name=="run" &&
       result.calls[0].arguments==R"({"command":"echo é"})","structured tool envelope becomes a normal API call");
   auto answer=test_value(constrained_parser(request));
-  test_require(test_value(feed(*answer,R"({"content":"done"})")).content=="done","auto final answers are unwrapped");
+  test_require(test_value(feed(*answer,R"({"final_answer":"done"})")).content=="done","auto final answers are unwrapped");
   for(const auto* invalid:{R"({"name":"unknown","parameters":{}})",R"({"name":"run","parameters":{}})",R"({"name":"run","parameters":)"}) {
     auto broken=test_value(constrained_parser(request)); test_require(!feed(*broken,invalid),"invalid output must fail final validation");
   }

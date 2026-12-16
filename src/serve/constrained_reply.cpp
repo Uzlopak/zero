@@ -48,7 +48,7 @@ class ConstrainedParser final : public ReplyParser {
     simdjson::dom::object object;
     if (parser.parse(body_).get(object)) return failure("invalid constrained tool envelope",ErrorCode::validation);
     simdjson::dom::element content;
-    if (!object["content"].get(content)) {
+    if (!object[content_json_ ? "content" : "final_answer"].get(content)) {
       if (content_json_) {
         ZERO_ASSIGN(document,JsonDocument::parse(body_)); ZERO_ASSIGN(text,document.member("/content"));
         if (!text) return failure("missing structured answer",ErrorCode::validation);

@@ -66,6 +66,17 @@ checks the JSON history envelope and validated IDs for constrained calls;
 The live suite described in README verifies real function choice, canned result
 use and plain/MTP transcript comparisons for its documented scenarios.
 
+The additional `serve_agentic` fixture adapts the Qwen4 cases from
+[`tests/test-chat.cpp` at d6affb538](https://github.com/ggml-org/llama.cpp/blob/d6affb538d63b02a8d7166b8a0ff3a1add18d522/tests/test-chat.cpp#L2918-L3020).
+It checks empty edit replacements, exact whitespace and string arguments,
+compact reasoning and adjacent calls. Zero-specific extensions cover single-call
+generation, truncation, long results, retries and ID reuse after a restart.
+CTest uses a byte vocabulary and a small Jinja template. Run
+`build/serve_agentic_test MODEL.gguf` to use the model's actual tokenizer and
+template and check out-of-order tool results. Both modes script the output tokens.
+The [OpenCode workflow](../../docs/agentic.md#restart-and-retry-workflow)
+checks actual model decisions and code changes.
+
 Remaining real-model priorities:
 
 1. Extend the live same-seed/cache matrix to more prompts and model configurations.

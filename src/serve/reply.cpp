@@ -17,8 +17,8 @@ size_t partial(std::string_view text, std::string_view marker) {
 
 class TaggedParser : public ReplyParser {
  public:
-  TaggedParser(ToolSchemas schemas, bool reasoning)
-      : schemas_(std::move(schemas)), mode_(reasoning ? Mode::reasoning : Mode::content) {}
+  TaggedParser(ToolSchemas schemas, bool reasoning, bool parallel)
+      : schemas_(std::move(schemas)), mode_(reasoning ? Mode::reasoning : Mode::content), parallel_(parallel) {}
 
   Result<ReplyDelta> push(int32_t, std::string_view piece) override {
     held_ += piece;
@@ -60,6 +60,8 @@ class TaggedParser : public ReplyParser {
       ZERO_ASSIGN(parsed, parse_tagged_call(std::string_view(held_).substr(0, end), schemas_));
       delta.calls.push_back(std::move(parsed));
       held_.erase(0, end + called.size());
+      // Generation ends at this marker, even if the token extends past it.
+      if (!parallel_) held_.clear();
       mode_ = Mode::content;
       started_ = false;
       return true;
@@ -95,6 +97,7 @@ class TaggedParser : public ReplyParser {
 
   ToolSchemas schemas_;
   Mode mode_;
+  bool parallel_;
   std::string held_;
   bool started_ = false;  // the current segment has visible text
 };
@@ -114,8 +117,8 @@ class RawParser : public ReplyParser {
 };
 }
 
-std::unique_ptr<ReplyParser> tagged_parser(ToolSchemas schemas, bool starts_in_reasoning) {
-  return std::make_unique<TaggedParser>(std::move(schemas), starts_in_reasoning);
+std::unique_ptr<ReplyParser> tagged_parser(ToolSchemas schemas, bool starts_in_reasoning, bool parallel_tool_calls) {
+  return std::make_unique<TaggedParser>(std::move(schemas), starts_in_reasoning, parallel_tool_calls);
 }
 std::unique_ptr<ReplyParser> raw_parser() { return std::make_unique<RawParser>(); }
 
