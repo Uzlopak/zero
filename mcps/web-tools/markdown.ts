@@ -53,7 +53,39 @@ function subOrSuperscript(content: string, node: HTMLElement) {
   return (superscript ? '^(' : '_(') + content + ')';
 }
 
+function prepareOrderedList(list: HTMLOListElement) {
+  const items = [...list.children].filter((el): el is HTMLLIElement => el.tagName === 'LI');
+  const hasNumber = (value: string | null) => /^\s*[+-]?\d/.test(value ?? '');
+  const start = list.reversed && !hasNumber(list.getAttribute('start')) ? items.length : list.start;
+  // Markdown renderers increment from the first marker, ignoring later
+  // overrides and even merging adjacent lists. Spell out exceptional ordinals.
+  if (
+    !list.reversed &&
+    start >= 0 &&
+    start + items.length <= 1_000_000_000 &&
+    list.previousElementSibling?.tagName !== 'OL' &&
+    !items.some((item) => item.hasAttribute('value'))
+  ) {
+    if (list.hasAttribute('start')) list.start = start;
+    return;
+  }
+  const bullets = list.ownerDocument.createElement('ul');
+  let number = start;
+  for (const item of items) {
+    if (hasNumber(item.getAttribute('value'))) number = item.value;
+    const first = [...item.childNodes].find(
+      (node) => node.nodeType === 1 || (node.nodeType === 3 && node.textContent?.trim())
+    );
+    const target = first?.nodeName === 'P' ? (first as Element) : item;
+    target.prepend(number + '. ');
+    number += list.reversed ? -1 : 1;
+  }
+  while (list.firstChild) bullets.append(list.firstChild);
+  list.replaceWith(bullets);
+}
+
 export function markdown(main: HTMLElement) {
+  for (const list of main.querySelectorAll('ol')) prepareOrderedList(list);
   for (const table of main.querySelectorAll('table')) prepareTable(table);
   return new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
     .use(gfm)

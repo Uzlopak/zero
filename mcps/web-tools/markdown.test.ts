@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { marked } from 'marked';
 import { extract } from './pages.ts';
 
 const url = 'https://docs.test/guide';
@@ -50,4 +51,60 @@ test('checkbox-only table cells keep their status', () => {
   });
   assert.match(page.text, /\| 1\.0 \| \[ \] \|/);
   assert.match(page.text, /\| 2\.0 \| \[x\] \|/);
+});
+
+test('reversed and discontinuous HTML list numbers survive Markdown rendering', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<ol reversed><li>Third</li><li>Second</li><li>First</li></ol>' +
+      '<ol start="4"><li>Fourth</li><li value="8"><p>Eighth</p><ol><li>Nested</li></ol></li><li>Ninth</li></ol>' +
+      '<ol reversed start="7"><li>Seven</li><li value="3">Three</li><li>Two</li></ol>'
+  });
+  const html = marked.parse(page.text, { async: false });
+  for (const label of [
+    '3. Third',
+    '2. Second',
+    '1. First',
+    '4. Fourth',
+    '8. Eighth',
+    '9. Ninth',
+    '7. Seven',
+    '3. Three',
+    '2. Two'
+  ])
+    assert(html.includes(label), html);
+  assert.match(html, /<ol>\s*<li>Nested<\/li>/);
+});
+
+test('ordinary ordered lists retain valid starts and never emit NaN markers', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body:
+      '<ol start="invalid"><li>First</li><li>Second</li></ol><p>More</p>' +
+      '<ol start="4"><li>Fourth</li><li>Fifth</li></ol>'
+  });
+  assert.match(page.text, /^1\. +First\n2\. +Second/);
+  assert.match(page.text, /4\. +Fourth\n5\. +Fifth$/);
+});
+
+test('adjacent ordered lists do not renumber the second list as a continuation', () => {
+  const text = extract({
+    url,
+    type: 'text/html',
+    body: '<ol><li>A</li><li>B</li></ol><ol start="7"><li>Seven</li><li>Eight</li></ol>'
+  }).text;
+  const html = marked.parse(text, { async: false });
+  assert.match(html, /<ol start="7">|7\. Seven/);
+});
+
+test('list normalization keeps neighboring explanatory text', () => {
+  const page = extract({
+    url,
+    type: 'text/html',
+    body: '<ol reversed><p>In descending order</p><li>B</li><li>A</li></ol>'
+  });
+  assert.match(page.text, /In descending order/);
 });
