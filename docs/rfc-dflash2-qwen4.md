@@ -597,3 +597,36 @@ Output equals plain decoding at greedy (compared on a repeat prompt for all four
 Repeat-the-code prompt, 200 tokens, greedy: plain 23.5, `ngram-mod` alone 73.1, `draft-mtp` 48.2, `ngram-mod,draft-mtp` 68.6,
 `ngram-mod,draft-dflash2` 74.4. On ordinary prompts the stack is neutral (code 41.6 vs 41.4 MTP alone, chat 31.7 vs 31.5, JSON 48.6 vs 49.4);
 `ngram-mod` alone costs about 2-5 % there (22.0-22.7 against 23.2, its dispatch and token copy per step) and gains only on repeated text.
+
+## DFlash2 BF16 projection on Arc 140T, 2026-12-16
+
+The drafter uses `dflash2_bf16` for context ingest, the block and the selector gates. The released
+geometry has K divisible by 64 and N divisible by 16. Each logical subgroup of 16 projects eight
+tokens onto two output channels. The Xe loop loads 64 input floats per token in one message,
+advances byte addresses in registers and runs the two SIMD8 halves in the original FMA order.
+The reduction folds distances 8, 4, 2 and 1 before storing adjacent channels together.
+The kernel uses 128 GRFs with no scratch. The shared prompt projection and MTP are unchanged.
+
+On the prose prompt, a separate profile measured the block projections at 13.6 → 8.4 ms per
+round and ingest projections at 2.2 → 1.3 ms. Both runs accepted 49 of 79 drafts in 30 steps.
+The following rates come from unprofiled generation with Qwen4-35B-A3B UD-IQ4_XS, resident
+experts, FP32 KV, greedy selection and up to seven adaptive drafts. Each process warmed up on
+eight prose tokens and ran three rotations of the four raw prompts. Each sample covers 80
+generated tokens after prefill and initial selection. The order was new, original, original, new.
+
+| Prompt | Original tok/s | New tok/s | Gain |
+| --- | ---: | ---: | ---: |
+| Learning a programming language | 30.57 | 32.93 | 7.8% |
+| Python binary search | 63.32 | 66.63 | 5.2% |
+| CSV to JSON | 68.70 | 73.29 | 6.7% |
+| Counting | 76.63 | 81.92 | 6.9% |
+
+Across 1,920 timed tokens per build, throughput rose from 52.53 to 56.13 tok/s. Generated IDs,
+counts by draft position and verification width histograms matched across builds. These gains
+cover the entire projection change. The additional benefit of hand scheduling over the vectorized
+OpenCL baseline was measurable in projection tests and too small to isolate in full generation.
+The fixed input stream in `zero bench` bypasses speculative decoding.
+
+`dflash2_ze_projection` compares FP32 bits against `ple_bf16_batch` at all three K sizes,
+including incomplete tiles, the selector input offset and untouched tail rows.
+`qwen4_ze_dflash_check` compares draft paths with the independent CPU reference on actual taps.

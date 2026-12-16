@@ -10,7 +10,7 @@ struct Ops {
   static ZeArg u(uint32_t v) { return ZeArg::u32(v); }
   // y[t][n] = W[n][k] x[t][k] over `rows` rows, BF16 W.
   Status project(const ZeBuffer& x, const ZeBuffer& w, const ZeBuffer& y, uint32_t k, uint32_t n) {
-    return batch.add("ple_bf16_batch",kernels.at("ple_bf16_batch").kernel,{(n+15)/16,(rows+7)/8,1},{128,1,1},
+    return batch.add("dflash2_bf16",kernels.at("dflash2_bf16").kernel,{n/16,(rows+7)/8,1},{128,1,1},
         {x,w,y,u(rows),u(k),u(n)});
   }
   Status norm(const ZeBuffer& x, const ZeBuffer& w, const ZeBuffer& y, uint32_t width) {

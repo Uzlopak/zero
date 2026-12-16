@@ -69,7 +69,7 @@ Result<Dflash2ZeDraft> Dflash2ZeDraft::create(ZeContext& context, const std::str
       {*logits,*cand_ids,*cand_scores,u(vocab),u(groups)}));
   ZERO_CHECK(d.head_.add("merge",d.drafter_.kernel("dflash2_topk_merge_ze").kernel,{rows,1,1},{128,1,1},
       {*cand_ids,*cand_scores,*ids,*scores,u(groups)}));
-  ZERO_CHECK(d.head_.add("gates",d.drafter_.kernel("ple_bf16_batch").kernel,{(rank+15)/16,(rows+7)/8,1},{128,1,1},
+  ZERO_CHECK(d.head_.add("gates",d.drafter_.kernel("dflash2_bf16").kernel,{rank/16,(rows+7)/8,1},{128,1,1},
       {ZeArg(normed,size_t(hidden)*4),*gate_weights,*gates,u(rows),u(hidden),u(rank)}));
   ZERO_CHECK(d.head_.add("select",d.drafter_.kernel("dflash2_select_ze").kernel,{1,1,1},{128,1,1},
       {*ids,*scores,*gates,*predecessor,*successor,d.words_,d.picks_,d.confidence_,u(rows),d.draws_},true));
