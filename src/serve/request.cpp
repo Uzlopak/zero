@@ -148,10 +148,10 @@ std::optional<Element> field(Element object, std::string_view key) {
   return {};
 }
 
-[[nodiscard]] Result<std::string> message(Element value, const RequestDefaults& defaults, std::string_view suffix = {}) {
+[[nodiscard]] Result<std::string> message(Element value, std::string_view role, const RequestDefaults& defaults,
+                                          std::string_view suffix) {
   Object fields;
-  std::string_view role;
-  if (value.get(fields) || value["role"].get(role)) return failure("each message needs a role");
+  if (value.get(fields)) return failure("each message must be an object");
   ZERO_CHECK(message_content(value, role));
   std::string out = "{\"role\":" + json_quote(role == "developer" ? "system" : role);
   bool content=false;
@@ -239,15 +239,22 @@ Result<ApiRequest> parse_chat_request(std::string_view body, const RequestDefaul
   request.thinking = enabled;
   ZERO_CHECK(prepare_constraints(body,request,defaults));
   std::string json = "{\"messages\":[";
-  bool first = true;
+  bool first = true, seen_user = false;
   for (auto value : messages) {
-    std::string_view suffix;
+    std::string_view role, suffix;
+    if (value["role"].get(role)) return failure("each message needs a role");
     if (first && !request.format_instruction.empty()) {
-      std::string_view role;
-      if (!value["role"].get(role) && (role=="system" || role=="developer")) suffix=request.format_instruction;
+      if (role=="system" || role=="developer") suffix=request.format_instruction;
       else { json+="{\"role\":\"system\",\"content\":"+json_quote(request.format_instruction)+"}"; first=false; }
     }
-    ZERO_ASSIGN(rendered, message(value, defaults, suffix));
+    // OpenCode can send the checkpoint and the new task as consecutive user messages.
+    // Keep this boundary in the same place when the client appends calls and results.
+    if (role=="user") {
+      if (seen_user && !request.followup_instruction.empty())
+        json+=",{\"role\":\"system\",\"content\":"+json_quote(request.followup_instruction)+"}";
+      seen_user=true;
+    }
+    ZERO_ASSIGN(rendered, message(value, role, defaults, suffix));
     if (!first) json += ',';
     first = false;
     json += rendered;

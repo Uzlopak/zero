@@ -43,6 +43,7 @@ struct ApiRequest {
   std::optional<JsonSchema> response_schema;
   ConstraintReply constraint_reply = ConstraintReply::native;
   std::string format_instruction;
+  std::string followup_instruction;
   std::string tools_json;
   bool constraint_content_json = false;
   bool parallel_tool_calls = true;

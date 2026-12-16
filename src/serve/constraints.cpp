@@ -97,9 +97,17 @@ Status prepare_constraints(std::string_view body,ApiRequest& request,const Reque
         "Use the returned results and do not invent facts for items you have not checked. "
         "When a lookup, file inspection, edit or command execution is pending, issue its function call now. "
         "A statement that you will perform an action must be a function call, not a final answer.";
-    if (!formatted && choice=="auto") request.format_instruction+=
-        " Call one function at a time, even for independent tasks. Once all requested actions have succeeded, "
-        "report the results immediately without repeating successful calls. Start pending work directly with a function call.";
+    if (!formatted && choice=="auto") {
+      request.format_instruction+=
+          " Call one function at a time, even for independent tasks. Once all requested actions have succeeded, "
+          "report the results immediately without repeating successful calls. Start pending work directly with a function call.";
+      request.followup_instruction=
+          "The next user message starts a new request. No tools have run for it yet. "
+          "Earlier plans and summaries do not establish that work was performed. "
+          "If the user requests an action, call the first necessary function now. "
+          "Report edits, command results, or test outcomes only after receiving matching tool results. "
+          "If no action is needed, answer directly.";
+    }
     if (formatted) request.format_instruction+=" The answer must match this JSON response schema: "+answer_schema;
     request.format_instruction="Available functions: "+request.tools_json+"\n\n"+request.format_instruction;
   } else {

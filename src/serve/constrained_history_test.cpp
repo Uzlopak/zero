@@ -22,10 +22,48 @@ std::string member(const ApiRequest& request,std::string_view pointer){
   auto doc=test_value(JsonDocument::parse(request.template_json));auto value=test_value(doc.member(pointer));
   test_require(value.has_value(),"missing template field "+std::string(pointer));return *value;
 }
+void checkpoint(const JinjaTemplate& format,const Tokenizer& tokenizer) {
+  const std::string messages=R"({"messages":[{"role":"system","content":"Help with the project."},
+    {"role":"user","content":"Checkpoint: diagnosis complete. Next steps: edit the file and run tests."},
+    {"role":"user","content":[{"type":"text","text":"Apply the fix and run the tests."}]})";
+  const std::string tools=R"(],"tools":[{"function":{"name":"edit"}},{"function":{"name":"shell"}}])";
+  const auto history=messages+tools;
+  RequestDefaults policy;policy.constrain_tools=true;
+  const auto request=test_value(parse_chat_request(history+"}",policy));
+  const auto encoded=test_value(format.encode_request(tokenizer,request.template_json));
+  const auto prompt=test_value(tokenizer.decode(encoded.tokens));
+  const auto summary=prompt.find("Checkpoint: diagnosis complete");
+  const auto boundary=prompt.find("system:",summary);
+  const auto task=prompt.find("user:",boundary);
+  test_require(summary<boundary&&boundary<task&&task!=std::string::npos&&
+      prompt.find("tool results",boundary)<task&&
+      member(request,"/messages/3/content/0/text")==R"("Apply the fix and run the tests.")",
+      "distinguish planned actions in compacted history from observed results for the current request");
+  test_require(encoded.call_ids.empty(),"a checkpoint does not create tool results");
+  const auto result=test_value(parse_chat_request(messages+R"(,
+    {"role":"assistant","tool_calls":[{"id":"a","function":{"name":"edit","arguments":{}}}]},
+    {"role":"tool","tool_call_id":"a","content":"Edit failed"})"+tools+"}",policy));
+  const auto retry=test_value(format.encode_request(tokenizer,result.template_json));
+  const auto replay=test_value(tokenizer.decode(retry.tokens));
+  test_require(replay.starts_with(prompt)&&replay.ends_with("tool:Edit failed")&&
+      replay.find("system:",task)==std::string::npos&&retry.call_ids.contains("a"),
+      "preserve the prefix and actual results when continuing the same request");
+  const auto unchanged=[&](const ApiRequest& other) {
+    test_require(member(other,"/messages/2/role")==R"("user")"&&
+        member(other,"/messages/2/content/0/text")==R"("Apply the fix and run the tests.")",
+        "leave other output modes intact");
+  };
+  unchanged(test_value(parse_chat_request(history+"}",{})));
+  unchanged(test_value(parse_chat_request(history+R"(,"tool_choice":"required"})",policy)));
+  unchanged(test_value(parse_chat_request(history+R"(,"tool_choice":"none"})",policy)));
+  unchanged(test_value(parse_chat_request(history+R"(,"response_format":{"type":"json_schema",
+    "json_schema":{"name":"answer","schema":{"type":"boolean"}}}})",policy)));
+}
 }
 int main(){
   auto file=test_value(fixture::qwen4_chat().open());const auto tokenizer=test_value(Tokenizer::create(file));
   const auto format=test_value(JinjaTemplate::compile(source,{},tokenizer.named_special_tokens()));
+  checkpoint(format,tokenizer);
   RequestDefaults policy;policy.constrain_tools=true;
   const auto request=test_value(parse_chat_request(body,policy));
   test_require(member(request,"/__zero_constrained_tools")=="true","constrained history must select JSON rendering");
@@ -46,8 +84,9 @@ int main(){
   const auto next=test_value(parse_chat_request(continued,policy));
   const std::string answer=R"({"final_answer":"Passed."})";
   const auto replay=test_value(format.encode_request(tokenizer,next.template_json));
+  const auto transcript=test_value(tokenizer.decode(replay.tokens));
   test_require(member(next,"/messages/2/content")==json_quote(answer) &&
-      test_value(tokenizer.decode(replay.tokens)).contains("assistant:"+answer+"user:Next."),
+      transcript.contains("assistant:"+answer+"system:")&&transcript.ends_with("user:Next."),
       "replay completed answers in the same envelope as generation");
   test_require(test_value(constrained_tool_history(next.template_json,true))==next.template_json,
       "normalizing a completed answer twice must not add another envelope");

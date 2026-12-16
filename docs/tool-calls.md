@@ -26,6 +26,14 @@ contiguous group of text results in the original call order if every ID matches
 the preceding assistant turn. A name-only result keeps the group in arrival
 order. Unknown IDs still fail validation.
 
+For automatic constrained calls with a plain text answer, Zero inserts a short
+system reminder before each follow-up user message. This separates a summary
+or earlier answer from the new task. It asks the model to use current tool
+results as evidence for actions and permits direct answers to questions that
+need no tools. The reminder stays before the request as tool results arrive.
+The grammar validates the response shape. Clients should still verify claimed
+actions against the tool results.
+
 For structured answers, chat requests accept:
 
 ```json

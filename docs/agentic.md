@@ -143,6 +143,13 @@ Local results are in `build/agentic/compact-native/` and
 `build/agentic/compact-verified/` respectively. These individual runs do
 not establish a success rate.
 
+After adding a reminder before follow-up requests in constrained mode, a
+fresh run of the same scenario passed with 15 distinct tool-call IDs. The
+model recovered from a failed edit by reading the header, edited both files
+and ran the test successfully during repair and review. The independent code,
+trace and compaction checks all passed. Local results are in
+`build/agentic/compact-action/`.
+
 ### Restart and retry results without explicit compaction
 
 On 2026-12-16, one native run with Qwen4-35B-A3B UD-IQ4_XS, Q8_0 engram and
