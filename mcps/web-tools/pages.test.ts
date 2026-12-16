@@ -180,3 +180,25 @@ test('Markdown exposes same-origin page links while preserving the original body
   assert.deepEqual(page.links, ['https://docs.test/api', 'https://docs.test/details?q=1']);
   assert.deepEqual(extract({ url, type: 'text/plain', body }).links, []);
 });
+
+test('batch fetch shares reads by document and reports failures at each original position', async (t) => {
+  const calls: string[] = [];
+  const read = async (target: string) => {
+    calls.push(target);
+    if (target === url) throw new Error('not found');
+    return { url: target, title: 'Guide', text: 'Found', links: [] };
+  };
+  const duplicate = url + '#section';
+  const other = url + '?edition=2';
+  const batch = await fetchPages({ urls: [duplicate, other, url, other + '#end'] }, read, t.signal);
+  const card = '# Guide\nURL: ' + other + '\n\nFound';
+  assert.deepEqual(batch, {
+    isError: false,
+    text: ['Error fetching URL 1: not found', card, 'Error fetching URL 3: not found', card].join('\n\n')
+  });
+  assert.deepEqual(calls, [url, other]);
+  const failed = await fetchPages({ urls: [url, duplicate] }, read, t.signal);
+  assert(failed.isError);
+  assert.equal(failed.text, 'Error fetching URL 1: not found\n\nError fetching URL 2: not found');
+  assert.deepEqual(calls, [url, other, url]);
+});

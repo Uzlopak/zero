@@ -103,6 +103,8 @@ output schemas. Older builds that reject the Draft 7 declaration need an update.
 
 `web_fetch` and `crawling` accept 1–10 URLs in order. The default is 3,000
 characters per page, with a maximum of 50,000 per page and 100,000 per batch.
+Repeated URLs and links to different sections of one page share a read within
+the batch. Each input keeps its position in the response, even on failure.
 Text limits count Unicode code points, so an emoji such as 😀 counts as one.
 Each read has a 15-second deadline, five redirects and a 2 MiB limit after
 decompression. Up to three reads run concurrently per batch. Only public HTTP

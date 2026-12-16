@@ -107,6 +107,19 @@ export function extract({ url, body, type }: DocumentBody): Page {
   }
 }
 
+// Keep the formatted result, including failures, for just one tool call.
+export function shareReads<T>(load: (url: string) => Promise<T>) {
+  const reads = new Map<string, Promise<T>>();
+  return (url: string) => {
+    let pending = reads.get(url);
+    if (!pending) {
+      pending = load(url);
+      reads.set(url, pending);
+    }
+    return pending;
+  };
+}
+
 export async function fetchPages(
   args: { urls: string[]; maxCharacters?: number },
   read: Reader,
@@ -115,15 +128,20 @@ export async function fetchPages(
   count(args.urls.length, 1, 10, 'urls.length');
   const limit = count(args.maxCharacters, 3000, 50000, 'maxCharacters');
   if (limit * args.urls.length > 100000) throw new Error('Batch exceeds 100000 characters');
+  const render = shareReads(async (url) => {
+    const page = await read(url, signal);
+    signal.throwIfAborted();
+    const lines = ['# ' + page.title, 'URL: ' + page.url];
+    if (page.published) lines.push('Published: ' + page.published);
+    if (page.author) lines.push('Author: ' + page.author);
+    return [...lines, '', truncateMarkdown(page.text, limit)].join('\n');
+  });
   const pages = await mapLimit(args.urls, async (raw, index) => {
     signal.throwIfAborted();
     try {
-      const page = await read(publicUrl(raw).href, signal);
+      const text = await render(publicUrl(raw).href);
       signal.throwIfAborted();
-      const lines = ['# ' + page.title, 'URL: ' + page.url];
-      if (page.published) lines.push('Published: ' + page.published);
-      if (page.author) lines.push('Author: ' + page.author);
-      return { ok: true, text: [...lines, '', truncateMarkdown(page.text, limit)].join('\n') };
+      return { ok: true, text };
     } catch (error) {
       signal.throwIfAborted();
       return { ok: false, text: 'Error fetching URL ' + (index + 1) + ': ' + reason(error) };

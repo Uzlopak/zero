@@ -195,8 +195,14 @@ for (const mode of ['http', 'stdio'])
     );
     assert.doesNotMatch(basic, /Duplicate|127.0.0.1/);
     assert.equal(reads.length, 0);
-    for (const name of ['web_fetch', 'crawling'])
-      assert.match(await call(name, { urls: ['https://docs.test/page'] }), /Useful evidence/);
+    for (const name of ['web_fetch', 'crawling']) {
+      const page = 'https://docs.test/page';
+      const before = reads.length;
+      const mixed = await call(name, { urls: [page + '#intro', 'invalid', page + '#end'] });
+      assert.match(mixed, /Useful evidence[\s\S]*Error fetching URL 2[\s\S]*Useful evidence/);
+      assert.deepEqual(reads.slice(before), [page]);
+      assert.match(await call(name, { urls: ['invalid', 'invalid'] }, true), /Error fetching URL 2/);
+    }
     const advanced = await call('web_search_advanced', {
       query: 'Node',
       includeDomains: ['docs.test'],
