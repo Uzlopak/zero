@@ -5,6 +5,84 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { listen, settings } from './service.ts';
 import { HttpCalls } from './http-calls.ts';
 
+for (const batch of [false, true]) {
+  test(
+    (batch ? 'batched' : 'ordinary') + ' initialization enables cancellation on a separate HTTP request',
+    { timeout: 5000 },
+    async (t) => {
+      const started = Promise.withResolvers<AbortSignal>();
+      const release = Promise.withResolvers<void>();
+      const server = listen({ ...settings({}), port: 0 }, async (url, signal) => {
+        started.resolve(signal);
+        await release.promise;
+        return { url, title: 'Guide', text: 'Late result', links: [] };
+      });
+      t.after(() => {
+        release.resolve();
+        server.closeAllConnections();
+        server.close();
+      });
+      await once(server, 'listening');
+      const address = server.address();
+      assert(address && typeof address !== 'string');
+      const endpoint = 'http://127.0.0.1:' + address.port + '/mcp';
+      const post = (body: unknown, session?: string) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            ...(session && { 'mcp-session-id': session })
+          },
+          body: JSON.stringify(body)
+        });
+      const init = {
+        jsonrpc: '2.0',
+        method: 'initialize',
+        id: 1,
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'fixture', version: '1' }
+        }
+      };
+      const sent = (message: unknown) => post(batch ? [message] : message);
+      const notification = await sent({ ...init, id: undefined });
+      await notification.body?.cancel();
+      assert.equal(notification.headers.get('mcp-session-id'), null, 'session issued for a notification');
+      const response = await sent(init);
+      const body = await response.text();
+      assert.equal(response.status, 200, body);
+      assert.match(body, /"serverInfo"/);
+      const session = response.headers.get('mcp-session-id');
+      assert(session, 'accepted initialization without a session ID');
+      const pending = post(
+        {
+          jsonrpc: '2.0',
+          id: 0,
+          method: 'tools/call',
+          params: { name: 'web_fetch', arguments: { urls: ['https://docs.test/'] } }
+        },
+        session
+      ).then((r) => r.text());
+      const reading = await started.promise;
+      const cancel = (requestId: string | number) =>
+        post({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId } }, session);
+      try {
+        assert.equal((await cancel('0')).status, 202);
+        assert.equal(reading.aborted, false);
+        assert.equal((await cancel(0)).status, 202);
+        await t.waitFor(() => assert(reading.aborted), { timeout: 1000 });
+      } finally {
+        release.resolve();
+      }
+      const result = await pending;
+      assert.match(result, /"isError":true/);
+      assert.doesNotMatch(result, /Late result/);
+    }
+  );
+}
+
 test('two HTTP clients can cancel the same request ID independently', { timeout: 8000 }, async (t) => {
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -101,7 +179,10 @@ test('closing a sessionless HTTP call still aborts the page read', { timeout: 50
       params: { name: 'web_fetch', arguments: { urls: ['https://docs.test/'] } }
     })
   });
-  const result = assert.rejects(response.then((r) => r.text()), /abort/i);
+  const result = assert.rejects(
+    response.then((r) => r.text()),
+    /abort/i
+  );
   const reading = await started.promise;
   stop.abort();
   await result;

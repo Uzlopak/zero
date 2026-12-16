@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { isInitializeRequest, type McpHttpHandler, type RequestId } from '@modelcontextprotocol/server';
+import {
+  isInitializeRequest,
+  isJSONRPCRequest,
+  type McpHttpHandler,
+  type RequestId
+} from '@modelcontextprotocol/server';
 
 const sessionHeader = 'mcp-session-id';
 
@@ -23,7 +28,11 @@ export function withSessionIds(handler: McpHttpHandler): Pick<McpHttpHandler, 'f
           .json()
           .catch(() => undefined));
       const response = await handler.fetch(request, { ...options, parsedBody });
-      if (response.ok && isInitializeRequest(parsedBody)) response.headers.set(sessionHeader, randomUUID());
+      // The legacy adapter accepts a single request inside a batch. Its
+      // initialize schema alone also matches notifications, which lack an ID.
+      const message = Array.isArray(parsedBody) && parsedBody.length === 1 ? parsedBody[0] : parsedBody;
+      if (response.ok && isInitializeRequest(message) && isJSONRPCRequest(message))
+        response.headers.set(sessionHeader, randomUUID());
       return response;
     }
   };
