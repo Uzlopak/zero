@@ -37,12 +37,22 @@ function focusedLine(line: string, terms: string[], limit: number, clip = trunca
     const match = new RegExp(RegExp.escape(term), 'iu').exec(line);
     if (!match) continue;
     if (match.index + match[0].length <= prefix.length) return prefix;
-    const spare = limit - [...match[0]].length;
-    if (spare <= 0) return match[0];
+    const width = [...match[0]].length;
+    const spare = limit - width;
+    if (spare <= 0) return clip(line.slice(match.index), limit);
     const left = Math.floor((spare - 1) / 2);
     const before = line.slice(Math.max(0, match.index - left * 2), match.index);
-    const context = [...before].slice(-left);
-    return '…' + context.join('') + clip(line.slice(match.index), limit - 1 - context.length);
+    const context = [...before].slice(-left).join('');
+    // The address scheme may be in the leading context. Clip the complete
+    // window so a match in the hostname cannot leave a clickable prefix.
+    const excerpt = clip(line.slice(match.index - context.length), limit - 1);
+    if (excerpt.length >= context.length + match[0].length) return '…' + excerpt;
+    // If the whole tail fits, shift to it. Otherwise retain just the
+    // matched word, subject to the same URL clipping as any other text.
+    const suffix = line.slice(match.index);
+    if (exceedsCharacters(suffix, limit - 1)) return clip(suffix, width);
+    const tail = line.slice(-2 * (limit - 1));
+    return '…' + [...tail].slice(1 - limit).join('');
   }
   return prefix;
 }

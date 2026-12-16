@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Search } from './search.ts';
-import { ranked } from './highlights.ts';
+import { passages, ranked } from './highlights.ts';
+import { marked } from 'marked';
+import { parseOptions } from './search-options.ts';
 
 const url = 'https://docs.test/guide';
 
@@ -146,4 +148,30 @@ test('a late match can use the entire character allowance when no context fits',
     t.signal
   );
   assert.equal(hit.text, 'C++');
+});
+
+test('context before a late focus term cannot turn a partial URL into a different link', () => {
+  const address = 'https://docs.test/releases/next/2026/more/updates/details';
+  const text = 'Start with '.repeat(5) + address;
+  for (const [query, limit] of [
+    ['docs', 40],
+    ['https://docs.test', 17],
+    ['https://docs.test/releases', 26]
+  ] as const) {
+    const options = parseOptions('web_search_advanced', {
+      query,
+      enableHighlights: true,
+      highlightsMaxCharacters: limit
+    });
+    const highlight = passages(text, options);
+    assert.doesNotMatch(marked.parse(highlight, { async: false }), /href=/, highlight);
+    assert([...highlight].length <= limit);
+    if (query === 'docs') assert.match(highlight, /docs/);
+  }
+  const full = parseOptions('web_search_advanced', {
+    query: 'docs',
+    enableHighlights: true,
+    highlightsMaxCharacters: 100
+  });
+  assert.match(passages(text, full), /https:\/\/docs.test\/releases\/next\/2026\/more\/updates\/details/);
 });
