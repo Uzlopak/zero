@@ -171,6 +171,16 @@ for (const mode of ['http', 'stdio'])
       await call('web_search_advanced', { query: 'x', type }, true);
     }
     await call('web_search', { query: 'x', type: 'lite' }, true);
+    for (const [name, args] of [
+      ['web_search', { query: 'term\ud800' }],
+      ['web_fetch', { urls: ['https://docs.test/\udc00'] }],
+      ['agent_run', { query: 'x', input: { data: [{ ['\ud800']: 'private' }] } }],
+      ['deep_search', { objective: 'x', outputSchema: { const: ['\udc00'] } }]
+    ] as const) {
+      const message = await call(name, args, true);
+      assert.match(message, /Unicode/);
+      assert.doesNotMatch(message, /private/);
+    }
     for (const extra of [{ query: 'new' }, { effort: 'low' }, { budget: { maxDurationSeconds: 30 } }]) {
       assert.match(await call('agent_run', { runId: 'agent_run_test', ...extra }, true), /only runId/);
     }

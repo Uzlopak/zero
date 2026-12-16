@@ -68,6 +68,19 @@ const text = (value: string, isError = false): CallToolResult => ({
   isError
 });
 
+function validateArguments(args: Json) {
+  // URL and JSON serialization can silently replace lone surrogates and
+  // non-finite numbers, including values inside free-form research rows.
+  const serialized = JSON.stringify(args, (key, value) => {
+    if (!key.isWellFormed() || (typeof value === 'string' && !value.isWellFormed()))
+      throw new Error('Tool arguments must contain valid Unicode');
+    if (typeof value === 'number' && !Number.isFinite(value))
+      throw new Error('Tool argument numbers must be finite');
+    return value;
+  });
+  if (exceedsCharacters(serialized, 65536)) throw new Error('Tool arguments exceed 65536 characters');
+}
+
 export function registry(
   tools: Name[],
   owner: string,
@@ -109,8 +122,7 @@ export function registry(
         if (call) signals.push(call.signal);
         const signal = AbortSignal.any(signals);
         signal.throwIfAborted();
-        if (exceedsCharacters(JSON.stringify(args), 65536))
-          throw new Error('Tool arguments exceed 65536 characters');
+        validateArguments(args);
         if (name === 'web_fetch' || name === 'crawling') {
           const result = await fetchPages(args as { urls: string[]; maxCharacters?: number }, read, signal);
           return text(result.text, result.isError);

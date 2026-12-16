@@ -148,3 +148,20 @@ test('a failed HTTP bind releases the research database for a retry', async (t) 
   assert.equal(error.code, 'EADDRINUSE');
   new Jobs(db).close();
 });
+
+test('reject a non-finite value in a free-form input row before it can become JSON null', async (t) => {
+  const server = listen({ ...settings({}), port: 0 });
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const response = await fetch('http://127.0.0.1:' + address.port + '/mcp?tools=agent_tools', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"agent_run","arguments":{"query":"test","input":{"data":[{"score":1e400}]}}}}'
+  });
+  const result = await response.text();
+  assert.match(result, /"isError":true/);
+  assert.match(result, /finite/);
+  assert.doesNotMatch(result, /MODEL_URL/);
+});

@@ -87,6 +87,9 @@ Use the same names with `--tools=` for stdio. The [tool catalog](implementation-
 links to every input contract. A tool with a missing backend returns a configuration
 error. Other tools continue to work.
 
+Tool arguments must fit in 65,536 characters of compact JSON. Use valid
+Unicode and finite numbers, including in research input rows and schemas.
+
 Cancelling a foreground call stops its provider requests. For 2025-era HTTP
 clients, send the `Mcp-Session-Id` returned by `initialize` on both tool calls
 and cancellation notifications. Clients without that ID can close the HTTP
