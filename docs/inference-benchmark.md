@@ -23,7 +23,9 @@ kernels from `ze` next to the executable (or `$ZERO_KERNELS`).
 ```
 
 Qwen4 uses INT16 activations and two integer DPAS passes for batched Q8_0
-projections in attention, DeltaNet output and the shared expert. DeltaNet and
+projections in attention, DeltaNet output and the shared expert. In layer zero,
+the routed IQ4_XS gate and up projections reuse the shared expert’s INT16
+activations. Later routed layers keep their FP16 inputs. DeltaNet and
 attention pack their outputs directly. Dense attention skips empty 64-key
 segments. Rebuild saved prompt states after upgrading.
 Single-token decoding is unchanged.

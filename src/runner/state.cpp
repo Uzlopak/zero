@@ -7,7 +7,8 @@
 
 namespace zero {
 namespace {
-constexpr uint64_t layout_version=3;                // of the saved checkpoints
+// Layer-zero INT16 expert inputs change subsequent KV and recurrent state.
+constexpr uint64_t layout_version=4;
 
 // Host allocations, which the GPU copies to and from directly and far faster than the heap. Allocating one costs
 // more than copying it, so the last freed block of `reused` bytes (a checkpoint's recurrent state) waits for the next.

@@ -43,7 +43,8 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   }
   for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16_tile32","dense_q8_f16_tile32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","hc_combine_norm_tile32","dense_q5k_f16_tiled",
        "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
-       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_q4k_f16","f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
+       "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
+       "f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
        "qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const auto binary=p->qsa_pair_ && std::string_view(name)=="qsa_score" ? "qsa_score_nvfp4_pair"
         : qwen4_kv_kernel(name,nvfp4);
@@ -86,10 +87,10 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},
       {"shared",m*hidden},{"embedding",m*hidden},{"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},
       {"query",m*wide},{"ple_gated",m*wide},{"ple_normed",m*wide},
-      // FP16 activations: of the layer input with their rounding errors; and per expert list (moe_tile_f16),
-      // each list rounded up to tiles of 8 entries, of the layer input and of every routed slot.
+      // The first expert layer needs 16 dwords of INT16 values and one FP32 scale per 32
+      // channels. Later layers reuse this space for FP16. Each list pads to a multiple of eight entries.
       {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"starts",lists},
-      {"x16_tiles",(m*config.experts_used+8*config.experts)*hidden/2},
+      {"x16_tiles",(m*config.experts_used+8*config.experts)*hidden/32*17},
       {"slot_tiles",(m*config.experts_used+8*config.experts)*config.expert_width/2},
       // FP16 value and rounding error of the normed residual streams, for hc_down.
       {"wide16",m*wide/2},{"wide16lo",m*wide/2}};
@@ -187,13 +188,14 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     for (size_t i=0;i<times.dispatch_ms.size();++i) {
       const std::string& name=batch.name(i);
       uint64_t bytes=times.dispatch_weight_bytes[i];
-      if (name=="moe_iq4xs_joint") {
+      const bool joint=name=="moe_iq4xs_joint" || name=="moe_iq4xs_a16";
+      if (joint) {
         bound=cached?w_.experts()->capacity():c_.experts;
         if (w_.experts()) cached=!cached;
         listed=uint64_t(c_.experts-std::count(counts,counts+c_.experts,0u));
         counts+=c_.experts;
       }
-      if (name=="moe_iq4xs_joint" || name=="moe_q4k_f16") bytes=bytes*listed/bound;
+      if (joint || name=="moe_q4k_f16") bytes=bytes*listed/bound;
       ZeCost& cost=(*profile)[name];
       cost.ms+=times.dispatch_ms[i];
       cost.weight_bytes+=bytes;

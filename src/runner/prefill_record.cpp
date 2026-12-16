@@ -236,7 +236,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(shared_rows,qwen4_router_rows(*shared_row,1,hidden));
     ZERO_ASSIGN(planes,w_.expert_planes(c_,i,false));
     const auto [gate,up,down]=planes;
-    // moe_iq4xs_f16 and moe_q4k_f16 address each tensor with 32-bit offsets (stateful addressing).
+    // Both joint gate/up variants and the down kernel use 32-bit surface offsets.
     if (std::max({gate->size(),up->size(),down->size()})>UINT32_MAX)
       return failure("Qwen4: a layer's expert weights must stay under 4 GB for the stateful expert kernels");
     ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
@@ -258,15 +258,22 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     if (w_.experts() && w_.captures_experts())
       ZERO_CHECK(add("route_log",{(n+127)/128,1,1},128,{counts,logical,u(n),u(0)}));
     if (auto* cache=w_.experts()) ZERO_CHECK(cache->record(batch,i,counts,0));
-    // Each list's FP16 activations in tiles of 8 entries: its tokens' rows of the layer input.
+    // Reuse the shared expert pack for layer zero. Rounding this input to FP16 can
+    // change the top-eight cutoff in later layers. Both paths write the same down tiles.
+    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
     const std::array<uint32_t,3> lists{n,(m+7)/8,1};
-    ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),counts,buffer("order"),
-        buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)}));
+    if (i==0) {
+      ZERO_CHECK(add("moe_tile_a16",lists,64,{tiles,counts,buffer("order"),buffer("starts"),
+          buffer("x16_tiles"),u(hidden),u(m),u(used)}));
+    } else {
+      ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),counts,buffer("order"),
+          buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)}));
+    }
     // Each pass writes the token/slot pairs from its own lists, with unchanged
     // tile indices and arithmetic. Cached weights stay in their device slots.
     auto project_lists=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
       const ZeArg lengths(counts,offset),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
-      ZERO_CHECK(add("moe_iq4xs_joint",{(m+31)/32,w/64,bound},64,
+      ZERO_CHECK(add(i==0?"moe_iq4xs_a16":"moe_iq4xs_joint",{(m+31)/32,w/64,bound},64,
           {buffer("x16_tiles"),*weights.gate,lengths,*weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m)}));
       return add("moe_q4k_f16",{(m+23)/24,hidden/128,bound},64,
           {buffer("slot_tiles"),*weights.down,lengths,order,starts,buffer("outputs"),u(w),u(hidden),u(m)});
@@ -275,7 +282,6 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     if (cache) ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m));
     ZERO_CHECK(project_lists(planes,n,0));
     if (cache) ZERO_CHECK(project_lists(cache->planes(i,true),cache->capacity(),n*4));
-    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
     ZERO_CHECK(xmx(*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
     ZERO_CHECK(xmx(*su.words,*su.scales,buffer("s_up"),hidden,shared));
     ZERO_CHECK(pack(buffer("s_gate"),buffer("s_up"),shared,7));  // SiLU(gate) * up
