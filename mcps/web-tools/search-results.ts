@@ -1,21 +1,16 @@
 import { publicUrl } from './network.ts';
-import { singleLine } from './pages.ts';
+import { metadataLabel, singleLine } from './pages.ts';
 import { maxPageReads, publicationDate, type Options } from './search-options.ts';
 import type { Source } from './search.ts';
 
 type Batch = { results: unknown[]; incomplete: boolean };
 const string = (v: unknown) => (typeof v === 'string' ? v : '');
 
-function label(value: unknown) {
-  const text = singleLine(string(value));
-  return text === 'N/A' ? '' : text;
-}
-
 function byline(row: Record<string, unknown>) {
-  let names = label(row.author);
+  let names = metadataLabel(row.author);
   if (names || !Array.isArray(row.authors)) return names;
   for (const author of row.authors) {
-    const name = label(author);
+    const name = metadataLabel(author);
     if (!name) continue;
     names += (names ? ', ' : '') + name;
     if (names.length >= 1024) break; // At least 512 Unicode code points.
@@ -84,11 +79,11 @@ export function candidates(batches: Batch[], o: Options) {
     // Overlapping queries may return only the title in the first occurrence.
     // Fill gaps from eligible duplicates without changing rank or source IDs.
     const source: Source = prior ?? { url: url.href, title: '', text: '' };
-    source.title ||= label(r.title);
+    source.title ||= metadataLabel(r.title);
     source.published ||= published;
     source.author ||= byline(r);
     if (!source.text) {
-      source.text = label(r.content);
+      source.text = metadataLabel(r.content);
       if (source.text) excerpts++;
     }
     if (!prior) sources.set(url.href, source);

@@ -74,10 +74,14 @@ export class Search {
     const matches = new Map<string, Source>();
     const rendered = new Map<string, Promise<string>>();
     let remaining = maxPageReads;
-    const read: Reader = (...args) => {
+    const read: Reader = async (...args) => {
       signal.throwIfAborted();
       remaining--;
-      return this.read(...args);
+      const page = await this.read(...args);
+      signal.throwIfAborted();
+      const content = page.text.trim();
+      if (!content || content === 'N/A') throw new Error('Page has no usable text');
+      return page;
     };
     const readChild = subpageReader(o, read, signal);
     // Reserve room for each batch's subpages. Only attempted reads consume

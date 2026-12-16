@@ -145,3 +145,28 @@ test('research sends available bylines and publication dates with the correct so
     [review, article]
   );
 });
+
+test('a placeholder page uses a marked excerpt or yields to the next usable result', async (t) => {
+  const search = new Search('https://search.test', async (url) => ({
+    url,
+    title: 'Guide',
+    text: url.endsWith('/real') ? 'N/A is the code' : ' N/A ',
+    links: []
+  }));
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      results: [
+        { url: 'https://docs.test/empty' },
+        { url: 'https://docs.test/excerpt', content: 'Useful excerpt' },
+        { url: 'https://docs.test/real' }
+      ]
+    })
+  );
+  const hits = await search.find('web_search_advanced', { query: 'guide', numResults: 2 }, t.signal);
+  assert.deepEqual(
+    hits.map((hit) => hit.text),
+    ['Useful excerpt', 'N/A is the code']
+  );
+  assert.match(hits[0].notice ?? '', /Search excerpt only/);
+  assert.equal(hits[1].notice, undefined);
+});

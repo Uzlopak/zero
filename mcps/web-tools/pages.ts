@@ -22,6 +22,10 @@ export type Reader = (
 export const readPage: Reader = async (url, signal, timeout, allowed) =>
   extract(await readPublic(url, signal, timeout, allowed));
 export const singleLine = (text: string) => truncate(text.replace(/\s+/g, ' ').trim(), 512);
+export function metadataLabel(value: unknown) {
+  const text = typeof value === 'string' ? singleLine(value) : '';
+  return text === 'N/A' ? '' : text;
+}
 const noContent = 'No readable content. This page may require JavaScript.';
 
 function cleanDocument(doc: Document) {
@@ -105,11 +109,11 @@ export function extract({ url, body, type }: DocumentBody): Page {
     if (!text) throw new Error(noContent);
     return {
       url,
-      title: singleLine(parsed?.title || doc.title || new URL(url).hostname),
+      title: metadataLabel(parsed?.title) || metadataLabel(doc.title) || new URL(url).hostname,
       text,
       links: [...links],
-      author: singleLine(parsed?.byline || byline || '') || undefined,
-      published: singleLine(parsed?.publishedTime || published || '') || undefined
+      author: metadataLabel(parsed?.byline) || metadataLabel(byline) || undefined,
+      published: metadataLabel(parsed?.publishedTime) || metadataLabel(published) || undefined
     };
   } finally {
     dom.window.close();

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { searchCards } from './search-cards.ts';
+import { Search } from './search.ts';
+import { readPage } from './pages.ts';
 
 const source = { title: 'Guide', url: 'https://docs.test/', text: 'Example 😀' };
 const notice = '[Search excerpt only. Page read failed: HTTP 503]';
@@ -28,4 +30,17 @@ test('a context limit closes a Markdown fence without cutting through its delimi
   assert.equal(cards(15), 'Intro\n');
   assert.equal(cards(27), 'Intro\n~~~~js\nfirst\n~~~\n~~~~');
   assert.equal(cards(10), 'Intro\n');
+});
+
+test('a placeholder HTML title cannot hide an otherwise valid card in Zero', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (request: URL) => {
+    if (request.hostname === 'search.test') return Response.json({ results: [{ url: source.url }] });
+    return new Response('<title>N/A</title><meta name="author" content="N/A"><main>Article</main>', {
+      headers: { 'content-type': 'text/html' }
+    });
+  });
+  const search = new Search('https://search.test/', readPage);
+  const hits = await search.find('web_search_advanced', { query: 'x' }, t.signal);
+  assert.match(searchCards(hits, 1000), /^Title: docs\.test\nURL: https:\/\/docs\.test\//);
+  assert.equal(hits[0].author, undefined);
 });

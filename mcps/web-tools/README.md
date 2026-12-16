@@ -129,6 +129,8 @@ five additional queries and 30 total page reads including same-origin subpages.
   replace filtered pages. Failed reads and subpages count toward the same
   30-read limit. When several pages link to the same subpage, it uses one
   read per search. Publication filters require a valid provider date.
+- Search treats a page containing only `N/A` as unavailable. Direct fetches
+  still return the page text. Missing titles fall back to the source hostname.
 - If a page read fails and a search excerpt is available, the excerpt respects
   the requested text or highlight limit. A separate notice identifies the fallback.
   If the context cannot fit even a short notice, only the source header is shown.
