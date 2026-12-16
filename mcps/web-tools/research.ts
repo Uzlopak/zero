@@ -1,5 +1,6 @@
 import { Jobs } from './jobs.ts';
-import { count } from './network.ts';
+import { count, publicUrl } from './network.ts';
+import { metadataLabel } from './pages.ts';
 import { phrase } from './search-options.ts';
 import { Search } from './search.ts';
 import { complete, outputValidator, synthesize, type Json, type Model } from './synthesis.ts';
@@ -33,6 +34,27 @@ const levels: Record<string, number> = {
   ultra: 6,
   auto: 3
 };
+
+// Saved grounding is an open JSON field. Only local citation records can
+// supply public planning hints. Preserve sparse IDs and first-use order.
+function sourceHints(grounding: unknown) {
+  if (!Array.isArray(grounding)) return;
+  const seen = new Set<number>();
+  const hints: { id: number; title: string; host: string }[] = [];
+  for (const source of grounding) {
+    const id = source?.id;
+    if (!Number.isSafeInteger(id) || id < 1 || seen.has(id) || typeof source.url !== 'string') continue;
+    let host: string;
+    try {
+      host = publicUrl(source.url).hostname;
+    } catch {
+      continue;
+    }
+    seen.add(id);
+    hints.push({ id, title: metadataLabel(source.title) || host, host });
+  }
+  return hints.length ? hints : undefined;
+}
 
 export async function research(
   name: string,
@@ -81,18 +103,14 @@ export async function research(
   const validate = outputValidator(outputSchema);
   const prior = args.previousRunId ? jobs.get(owner, args.previousRunId) : undefined;
   if (prior && !prior.outputReady) throw new Error('previousRunId must be complete');
+  const previousSources = sourceHints(prior?.output?.grounding);
+  if (prior && !prior.output?.text?.trim() && prior.output?.structured == null && !previousSources)
+    throw new Error('previousRunId has no report or sources to continue');
   if (!model || !search.endpoint) throw new Error('Research requires MODEL_URL and SEARXNG_URL');
   if ((args.search_queries?.length ?? 0) > 5) throw new Error('At most five search_queries');
   const supplied = args.search_queries?.map((q) => phrase(q, 'search_queries', 200));
   const work = async (abort: AbortSignal) => {
     const queries = new Set(supplied);
-    // Earlier citations are stored in first-use order and can skip IDs.
-    // Only public hints go to planning. Keep report text and rows for synthesis.
-    const previousSources = prior?.output?.grounding?.map(({ id, title, url }) => ({
-      id,
-      title,
-      host: new URL(url).hostname
-    }));
     if (!queries.size) {
       const plan = await complete(
         model,
@@ -138,6 +156,7 @@ export async function research(
         effort,
         input: args.input,
         previousReport: prior?.output?.text,
+        previousStructured: prior?.output?.structured,
         previousSources,
         instructions: args.systemPrompt,
         outputSchema,

@@ -175,7 +175,10 @@ as `runId` with `agent_run_status` for immediate status or `agent_run` to wait
 again. A new query can use a completed `previousRunId`. The search planner
 receives the prior citation IDs, source titles and hostnames to interpret follow-up
 questions. Each new report cites its own set of retrieved sources.
-The model sees the previous report and input rows during synthesis only.
+Only the synthesis step receives the previous report, its structured data and
+the new input rows. Incomplete citation records are skipped when building
+search hints. A completed run with no report, structured data or usable sources
+cannot provide follow-up context.
 For a background job,
 call `deep_researcher_start` with `instructions` and pass its `researchId` to
 `deep_researcher_check`. The three research presets select low, medium and high

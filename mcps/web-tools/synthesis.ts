@@ -132,8 +132,8 @@ export async function synthesize(
     model,
     'Write a report based only on the supplied evidence. Return {"text":"Report with [1] citations","sourceIds":[1],"structured":{}}. ' +
       'Use only numeric IDs from evidence. Follow outputSchema for structured when supplied and omit it unless requested.' +
-      (request.previousReport
-        ? ' Use previousReport and previousSources only to interpret the question. Their IDs belong to the earlier report.'
+      (request.previousReport || request.previousStructured != null || request.previousSources
+        ? ' Use previousReport, previousStructured and previousSources only to interpret the question. Their IDs belong to the earlier report.'
         : ''),
     { ...request, evidence },
     signal
