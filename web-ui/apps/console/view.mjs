@@ -3,20 +3,10 @@ import { summary, utilization, liveRate } from './metrics.mjs';
 import { histogramBar, plotHistory } from './chart.mjs';
 import { verification } from './speculation.mjs';
 
-export const get = id => document.getElementById(id);
-const set = (id, value) => get(id).textContent = value;
-const decimal = new Intl.NumberFormat(undefined, {maximumFractionDigits:2});
-const fmt = value => Number.isFinite(value) ? decimal.format(value) : '—';
-const pct = value => value == null ? '—' : fmt(value)+'%';
+import { get, set, fmt, pct, ms, title, node } from './display.mjs';
+import { updateRequests } from './requests.mjs';
+
 const memory = bytes => bytes == null ? '—' : fmt(bytes / 2**30)+' GiB';
-const ms = duration => duration == null ? '—' : duration >= 1000 ? fmt(duration/1000)+' s' : fmt(duration)+' ms';
-const title = text => text[0].toUpperCase()+text.slice(1);
-function node(tag, text = '', className = '') {
-  const element = document.createElement(tag);
-  element.className = className;
-  element.textContent = text;
-  return element;
-}
 function bar(label, value, max = 100) {
   const gauge = node('progress');
   gauge.setAttribute('aria-label', label);
@@ -67,37 +57,11 @@ function activity(slots, queue, before) {
   get('queue').replaceChildren(...queue.map(q=>pair('Queue #'+q.position+' · '+q.request_id,ms(q.queue_ms))));
 }
 
-let rows = [];
-let page = 0;
-function table() {
-  const search = get('search').value.toLowerCase().trim();
-  const outcome = get('outcome').value;
-  const matches = rows.filter(r=>r.request_id.toLowerCase().includes(search) && (!outcome || outcome === r.finish_reason));
-  page = Math.max(0,Math.min(page,Math.ceil(matches.length/10)-1));
-  const start = page * 10;
-  get('history').replaceChildren(...matches.slice(start,start+10).map(r=>{
-    const tr = node('tr');
-    const tag = node('td');
-    tag.append(node('span',title(r.finish_reason),'tag '+r.finish_reason));
-    const date = new Date(r.finished_ms);
-    const time = node('td',date.toLocaleTimeString());
-    time.title = date.toLocaleString();
-    tr.append(time,node('td',r.request_id),tag,...[fmt(r.prompt_tokens),fmt(r.cached_tokens),
-      fmt(r.completion_tokens),fmt(r.prefill_tps || null),fmt(r.decode_tps || null),
-      ms(r.queue_ms),ms(r.ttft_ms),ms(r.duration_ms)].map(v=>node('td',v)));
-    return tr;
-  }));
-  get('prev').disabled = page === 0;
-  get('next').disabled = start + 10 >= matches.length;
-  set('matches', matches.length ? (start+1)+'–'+Math.min(start+10,matches.length)+' of '+matches.length :
-    rows.length ? 'No matching requests' : 'No completed requests');
-}
-get('search').oninput = get('outcome').onchange = () => { page = 0; table(); };
-get('prev').onclick = () => { page--; table(); };
-get('next').onclick = () => { page++; table(); };
-
 export function renderIdentity(m) {
   set('model',m.build.model);
+  get('expert-cache').hidden = m.experts_loaded == null && m.expert_cache_loads_total == null;
+  set('experts-loaded',fmt(m.experts_loaded));
+  set('cache-loads',fmt(m.expert_cache_loads_total));
   set('context',fmt(m.max_context_tokens)+' context'+(m.build.kv ? ' · '+m.build.kv.toUpperCase()+' KV' : ''));
   set('build',m.build.commit ? 'Build '+m.build.commit.slice(0,8) : '');
 }
@@ -135,12 +99,8 @@ export function render(m, before, slots, queue, history, sampleTime) {
   }));
   const loads = utilization(before?.metrics,m);
   hardware(m,loads);
-  updateGpu(m,before,loads,sampleTime);
+  updateGpu(m,before,loads,sampleTime,slots);
   activity(slots,queue,before);
   plotHistory(history);
-  if (rows[0]?.request_id !== history[0]?.request_id || rows.length !== history.length) {
-    rows=history;
-    table();
-  }
+  updateRequests(slots,queue,history);
 }
-table();

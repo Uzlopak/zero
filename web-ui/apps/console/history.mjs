@@ -6,12 +6,15 @@ export function power(watts, joules, previous, seconds) {
 
 // Keep time in the monotonic clock domain. Each tab owns its samples and
 // never interpolates over a hidden tab, a pause, or a failed scrape.
-export function capture(rows, metrics, before, loads, time) {
+export function capture(rows, metrics, before, loads, time, slots = []) {
   const prior = before?.metrics;
   const seconds = (time - before?.sampleTime) / 1000;
   const load = loads.find(item => item.engine === 'ccs') ?? loads.find(item => item.engine === 'compute');
   rows.push({
     time, gap: !before, clock: metrics.gpu_clock_mhz, load: load?.load,
+    active: slots.filter(s=>s.is_processing && s.request_id).map(s=>s.request_id),
+    resident: metrics.experts_loaded, cacheLoads: metrics.expert_cache_loads_total,
+    directPower: metrics.gpu_power_watts,
     memory: metrics.gpu_memory_resident_bytes / 2**30,
     available: metrics.memory_available_bytes / 2**30,
     gpuTemp: metrics.gpu_temperature_celsius,

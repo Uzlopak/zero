@@ -191,6 +191,35 @@ until the page closes or reloads.
   drafts overall and by position when the server has verified drafts.
 - The page polls every two seconds by default. Change the interval, pause or
   refresh manually with the controls at the top. Hidden tabs stop polling.
+- When Qwen4 reports expert cache metrics, both Statistics tabs show the
+  number of experts currently loaded across all layers and cumulative cache
+  loads since startup, including reloads. Eviction can reduce the first
+  number while the second stays unchanged. These work without `--expert-activity`.
+
+### Request inspector
+
+In **Statistics → Overview → Recent requests**, search by request ID or filter
+by state. Select a row or press Enter on its ID. Escape closes the inspector.
+Live rows appear above the last 100 measured completions. The inspector
+follows the same ID through queueing, loading, prefill, thinking and answering,
+even when it leaves the current filter. Short phases can fall between polls.
+Only metadata appears in the log. Prompt and reply text stay out of it.
+
+- The timeline separates preparation, FIFO queue time, time from slot
+  acquisition to the first token, and time after that token until completion.
+  Preparation is `wait_ms - queue_ms`. The first-token total includes all
+  three initial stages. Without a first token the last segment covers all
+  time after admission. The segments include server work such as cache setup
+  and response delivery, so their durations can differ from GPU timings.
+- The inspector shows cached and evaluated prompt counts, generation rates,
+  token gaps, stalls and speculative verification results when available.
+  The stall threshold starts at the overview setting and can be changed
+  independently. Failed and aborted requests retain any measured intervals.
+- Hardware ranges use the tab's recent samples from polls that saw this ID
+  in an active slot. Compute load, energy-derived power and cache load
+  increments require consecutive samples for that ID. Pauses and counter
+  resets do not contribute increments. These are server-wide observations.
+  Concurrent requests may contribute, and short requests can have no samples.
 
 ### Expert activity
 

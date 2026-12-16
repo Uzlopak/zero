@@ -1,4 +1,5 @@
 import { capture, recent } from './history.mjs';
+import { observations } from './request-data.mjs';
 
 const root = document.querySelector('#gpu-plots');
 const range = document.querySelector('#gpu-range');
@@ -112,7 +113,10 @@ function draw() {
 }
 
 range.onchange = draw;
-export function updateGpu(metrics, before, loads, time) {
-  capture(samples,metrics,before,loads,time);
+export function requestHardware(id) {
+  return observations(samples,id);
+}
+export function updateGpu(metrics, before, loads, time, slots) {
+  capture(samples,metrics,before,loads,time,slots);
   draw();
 }

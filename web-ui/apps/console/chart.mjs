@@ -89,10 +89,13 @@ function drawLatency(rows) {
         ms >= 1000 ? format.format(ms/1000)+' s' : format.format(ms)+' ms';
     }
   }
-  const graph = document.getElementById('distribution');
+  drawIntervals(document.getElementById('distribution'),bins,intervals,'Waiting for a reply with at least two tokens');
+}
+
+export function drawIntervals(graph,bins,intervals,empty) {
   graph.replaceChildren();
   if (!intervals) {
-    graph.textContent = 'Waiting for a reply with at least two tokens';
+    graph.textContent = empty;
     return;
   }
   for (const [index,[bound,count]] of bins.entries()) {

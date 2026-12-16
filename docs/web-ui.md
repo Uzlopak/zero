@@ -104,7 +104,7 @@ Effort: **S** < 1 day, **M** 1-3 days, **L** a week or more. "Src" names where t
 | # | Item | Pri | Effort | Src | Notes |
 | --- | --- | --- | --- | --- | --- |
 | M1 | Live speed hero: current decode tok/s, prefill tok/s, last-reply summary | P1 | S | granit | |
-| M2 | Request log with phases (queued, loading, prefill N/M, decode) and per-request read view, filter/search | P1 | M | granit, Strata | in-memory ring of the last N requests; no prompt text unless a flag allows it |
+| M2 | Searchable request log and [request inspector](server.md#request-inspector) | Implemented | M | granit, Strata | Follow queued and active requests through completion. Inspect timing, cache use, token gaps, speculation and sampled hardware for the last 100 completions. Metadata only. |
 | M3 | Speculation panel: drafts proposed/kept/accepted, kept-length histogram, acceptance per draft position, current draft-length threshold | P1 | S-M | zero-specific (granit `draft_cum`) | supports the MTP/DFlash2 work in `others.md` |
 | M4 | GPU panel: clock (the 770-2298 MHz swing explains benchmark noise), temperature/power from sysfs, memory used and `GPUReclaim` | P1 | M | Strata, granit | Linux `xe` sysfs/fdinfo; render `--` for missing sensors, never invented values (Strata's rule) |
 | M5 | **Benchmark button**: runs pp/tg with fixed prompt, shows a result card with build/commit, device, clock | P1 | M | granit `bench.js` | respects "no timing runs without a yes": the button is the yes; warm-up and clock readout included |

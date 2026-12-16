@@ -1,5 +1,6 @@
 import { parseMetrics } from './metrics.mjs';
-import { get, render, renderIdentity } from './view.mjs';
+import { get } from './display.mjs';
+import { render, renderIdentity } from './view.mjs';
 import { paintExperts, renderExperts } from './experts.mjs';
 
 let token = '';
@@ -39,6 +40,7 @@ async function read(endpoint, signal) {
 function status(label, style = '') {
   get('state').textContent = label;
   get('state').className = style;
+  get('live-status').textContent = label === 'Live' ? '' : label === 'Offline' ? 'Offline · Showing the last sample' : label;
 }
 function schedule() {
   clearTimeout(timer);
@@ -51,7 +53,7 @@ async function refresh() {
   const experts = location.hash === '#experts';
   loading = true;
   clearTimeout(timer);
-  get('refresh').disabled = true;
+  get('refresh-request').disabled = get('refresh').disabled = true;
   const controller = new AbortController();
   const timeout = setTimeout(()=>controller.abort(), 8000);
   try {
@@ -75,6 +77,7 @@ async function refresh() {
     controller.abort();
     before = undefined;
     if (error === unauthorized) {
+      get('inspector').close();
       get('dashboard').hidden = true;
       get('model').textContent = get('context').textContent = '';
       get('login').hidden = false;
@@ -89,7 +92,7 @@ async function refresh() {
     }
   } finally {
     clearTimeout(timeout);
-    get('refresh').disabled = loading = false;
+    get('refresh-request').disabled = get('refresh').disabled = loading = false;
     if (experts !== (location.hash === '#experts') && get('login').hidden) refresh();
     else schedule();
   }
@@ -113,7 +116,7 @@ get('pause').onclick = () => {
   clearTimeout(timer);
   if (get('error').hidden && get('login').hidden) status('Paused');
 };
-get('refresh').onclick = refresh;
+get('refresh-request').onclick = get('refresh').onclick = refresh;
 get('interval').onchange = schedule;
 document.addEventListener('visibilitychange',()=>{
   before = undefined;
@@ -121,6 +124,7 @@ document.addEventListener('visibilitychange',()=>{
   if (!document.hidden && !paused && get('login').hidden) refresh();
 });
 function showView() {
+  get('inspector').close();
   const experts = location.hash === '#experts';
   get('expert-view').hidden = !experts;
   get('overview-view').hidden = experts;

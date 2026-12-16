@@ -30,10 +30,10 @@ export function draftPoint(row) {
 
 // The selector uses actual server bucket edges. Counts are disjoint, and the
 // upper bound is inclusive, so only later buckets contribute to a stall.
-export function stallStats(rows, threshold) {
+export function stallStats(rows, threshold, successfulOnly = true) {
   let count = 0, affected = 0, intervals = 0, last = null, max = null;
   for (const row of rows) {
-    if (row.finish_reason !== 'stop' && row.finish_reason !== 'length') continue;
+    if (successfulOnly && row.finish_reason !== 'stop' && row.finish_reason !== 'length') continue;
     const before = count;
     for (const [bound,n] of Object.entries(row.itl_ms ?? {})) {
       intervals += n;

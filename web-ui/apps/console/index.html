@@ -7,6 +7,7 @@
   <link rel="icon" href="./favicon.svg">
   <link rel="stylesheet" href="./console/style.css">
   <link rel="stylesheet" href="./console/experts.css">
+  <link rel="stylesheet" href="./console/inspector.css">
   <script type="module" src="./console/main.mjs"></script>
 </head>
 <body>
@@ -43,6 +44,11 @@
         <a href="#overview" id="overview-link">Overview</a>
         <a href="#experts" id="experts-link">Expert activity</a>
       </nav>
+      <section id="expert-cache" class="panel" aria-label="Expert cache" hidden>
+        <h2>Expert cache</h2>
+        <div><span>Loaded experts</span> <strong id="experts-loaded"></strong> <small>Across all layers</small></div>
+        <div><span>Cache loads</span> <strong id="cache-loads"></strong> <small>Since start, including reloads</small></div>
+      </section>
       <div id="expert-view" hidden>
         <section class="panel">
           <div class="row expert-heading">
@@ -188,20 +194,67 @@
         </section>
       </div>
       <section class="panel recent">
-        <div class="row"><h2>Recent requests</h2>
+        <div class="row"><div><h2>Recent requests</h2><small>Choose a request to inspect its timing and activity.</small></div>
           <div class="controls">
             <input id="search" type="search" placeholder="Find request ID" aria-label="Find request ID">
-            <select id="outcome" aria-label="Filter by outcome"><option value="">All outcomes</option>
+            <select id="outcome" aria-label="Filter by outcome"><option value="">All states</option>
+              <option value="live">All live</option><option value="queued">Queued</option>
+              <option value="loading">Loading</option><option value="prompt">Prefill</option>
+              <option value="thinking">Thinking</option><option value="answering">Answering</option>
               <option value="stop">Stop</option><option value="length">Length</option><option value="abort">Abort</option><option value="error">Error</option>
             </select>
           </div>
         </div>
         <div class="scroll"><table>
-          <thead><tr><th>Finished</th><th>Request ID</th><th>Outcome</th><th>Prompt</th><th>Cached</th><th>Output</th><th>Prefill t/s</th><th>Decode t/s</th><th>Queue</th><th>First token</th><th>Duration</th></tr></thead>
+          <thead><tr><th>Finished</th><th>Request ID</th><th>Status</th><th>Prompt</th><th>Cached</th><th>Output</th><th>Prefill t/s</th><th>Decode t/s</th><th>Queue</th><th>First token</th><th>Duration</th></tr></thead>
           <tbody id="history"></tbody>
         </table></div>
         <div class="row foot"><span id="matches"></span><div class="controls"><button id="prev">Previous</button><button id="next">Next</button></div></div>
       </section>
+      <dialog id="inspector" aria-labelledby="inspector-title">
+        <div class="inspector-top row">
+          <div>
+            <div class="title"><h2 id="inspector-title">Request inspector</h2><span id="request-state"></span></div>
+            <div id="request-id"></div>
+          </div>
+          <button id="close-inspector" aria-label="Close" autofocus><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></svg></button>
+        </div>
+        <div class="inspector-body">
+          <div id="request-live" hidden>
+            <div class="row"><h3 id="live-phase"></h3><button id="refresh-request">Refresh request</button></div>
+            <progress id="live-progress" aria-label="Prompt processed"></progress>
+            <small id="live-detail"></small>
+            <small id="live-status" aria-live="polite"></small>
+          </div>
+          <section id="execution">
+            <div class="row"><h3>Execution timeline</h3><small id="request-end"></small></div>
+            <div id="request-bar" aria-hidden="true"></div>
+            <div id="request-phases"></div>
+            <div class="row" id="request-total"></div>
+          </section>
+          <div class="request-columns">
+            <section><h3>Prompt cache</h3><dl id="request-cache"></dl></section>
+            <section><h3>Generation</h3><dl id="request-generation"></dl></section>
+          </div>
+          <section id="request-gaps">
+            <div class="row"><h3>Inter-token latency</h3>
+              <select id="request-cutoff" aria-label="Count request stalls over"></select>
+            </div>
+            <div class="histogram" id="request-distribution" role="list" aria-label="Token gaps in milliseconds"></div>
+            <div id="gap-summary" class="row">
+              <small>Upper bounds in ms</small>
+              <span>Stalls <b id="request-stalls"></b></span>
+              <span>Latest <b id="request-last"></b></span>
+              <span>Longest <b id="request-max"></b></span>
+            </div>
+          </section>
+          <section id="request-spec"><h3>Speculation</h3><dl id="request-draft"></dl></section>
+          <section id="request-hardware">
+            <div class="row"><h3>Hardware &amp; expert cache</h3><small id="request-samples"></small></div>
+            <dl id="request-device"></dl><small id="request-source"></small>
+          </section>
+        </div>
+      </dialog>
       </div>
       <footer class="row"><span>Totals since server start · History limited to 100 requests</span><span id="build"></span></footer>
     </div>
