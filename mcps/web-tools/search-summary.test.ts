@@ -7,6 +7,27 @@ const endpoint = 'https://search.test/';
 const first = 'https://docs.test/first';
 const second = 'https://docs.test/second';
 
+test('summarizing Markdown without subpages leaves link discovery lazy', async (t) => {
+  let linkReads = 0;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [{ url: first }] }));
+  const search = new Search(
+    endpoint,
+    async (url) => ({
+      url,
+      title: 'Guide',
+      text: '[Documentation](/guide)',
+      get links() {
+        linkReads++;
+        return [];
+      }
+    }),
+    async (page) => page.text
+  );
+  const [hit] = await search.find(tool, { query: 'guide', enableSummary: true }, t.signal);
+  assert.equal(hit.text, '[Documentation](/guide)');
+  assert.equal(linkReads, 0);
+});
+
 test('focused summaries receive late passages independently of highlights and displayed text', async (t) => {
   const example = '~~~ts\nconst orbit = 42; // days 🌙\n~~~';
   const article = 'Preface. '.repeat(1600) + '\n' + example;

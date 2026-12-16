@@ -14,7 +14,11 @@ export type Source = {
   text: string;
   notice?: string;
 };
-export type Summarize = (page: Page, focus: string, signal: AbortSignal) => Promise<string>;
+export type Summarize = (
+  page: Pick<Page, 'url' | 'text'>,
+  focus: string,
+  signal: AbortSignal
+) => Promise<string>;
 
 function usable(text: string) {
   const content = text.trim();

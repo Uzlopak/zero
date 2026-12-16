@@ -77,7 +77,7 @@ export async function pageContent(
     const focus = o.summaryQuery?.trim() || o.query;
     const text = evidencePassages(page.text, [focus], 12000);
     if (text && text !== '…') {
-      const summary = await summarize({ ...page, text }, focus, signal);
+      const summary = await summarize({ url: page.url, text }, focus, signal);
       parts.push(truncateMarkdown(summary, 2000, o.showText || !!subpageLimit));
     }
   }
