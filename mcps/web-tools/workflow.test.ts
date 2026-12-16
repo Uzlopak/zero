@@ -1,0 +1,217 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { fixtureReader } from './fixture-reader.ts';
+import { listen, settings } from './service.ts';
+import { Jobs } from './jobs.ts';
+import { parseOptions } from './search-options.ts';
+import { Search } from './search.ts';
+
+test('limits and unavailable filters fail before dispatch', () => {
+  for (const params of [
+    { query: ' ' },
+    { query: 'x', numResults: 2.5 },
+    { query: 'x', startPublishedDate: '2025-02-29' },
+    { query: 'x', subpages: 11 },
+    { query: 'x', startCrawlDate: '2025-01-01' },
+    { query: 'x', includeDomains: ['org/../'] },
+    { query: 'x', type: 'lite', subpages: 1 },
+    { query: 'x', highlightsPerUrl: 1 },
+    { query: 'x', summaryQuery: 'no' }
+  ])
+    assert.throws(() => parseOptions('web_search_advanced', params));
+});
+
+test('one approved research job runs once, scoped by owner, with interruptible waiting', async (t) => {
+  const jobs = new Jobs(':memory:');
+  t.after(() => jobs.close());
+  const done = Promise.withResolvers<{ text: string }>();
+  let runs = 0;
+  const id = jobs.start('a', 10000, async () => {
+    runs++;
+    return done.promise;
+  });
+  assert.equal(jobs.get('a', id).status, 'running');
+  assert.throws(() => jobs.get('b', id), /Unknown/);
+  const c = new AbortController();
+  const waiting = jobs.wait('a', id, c.signal);
+  c.abort();
+  await assert.rejects(waiting, /abort/i);
+  done.resolve({ text: 'yes' });
+  assert.equal((await jobs.wait('a', id, new AbortController().signal)).output?.text, 'yes');
+  assert.equal(runs, 1);
+});
+
+for (const mode of ['http', 'stdio'])
+  test(mode + ' all tools with local search and model fixtures', async (t) => {
+    const queries: URL[] = [];
+    const reads: string[] = [];
+    let answer = 'A fact [1]';
+    const backend = createServer(async (req, res) => {
+      res.setHeader('content-type', 'application/json');
+      const url = new URL(req.url!, 'http://fixture');
+      if (url.pathname === '/read') {
+        reads.push(url.searchParams.get('url')!);
+        res.end('{}');
+        return;
+      }
+      if (url.pathname === '/search') {
+        queries.push(url);
+        res.end(
+          JSON.stringify({
+            results: [
+              {
+                url: 'https://docs.test/page#anchor',
+                title: 'Reference',
+                content: 'Reference excerpt',
+                publishedDate: '2025-10-10'
+              },
+              { url: 'https://docs.test/page', title: 'Duplicate', content: 'dup' },
+              { url: 'https://github.com/org/project', title: 'Code', content: 'Code excerpt' },
+              { url: 'https://www.linkedin.com/in/user', title: 'Profile', content: 'Person' },
+              { url: 'http://127.0.0.1', title: 'Local', content: 'unsafe' }
+            ]
+          })
+        );
+      } else {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const request = JSON.parse(body);
+        const content = request.messages[0].content.includes('queries')
+          ? { queries: ['further reading'] }
+          : { text: answer, sourceIds: [1], structured: { value: 42 } };
+        res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }));
+      }
+    });
+    backend.listen(0, '127.0.0.1');
+    t.after(() => {
+      backend.closeAllConnections();
+      backend.close();
+    });
+    await once(backend, 'listening');
+    const addr = backend.address();
+    assert(addr && typeof addr !== 'string');
+    const base = 'http://127.0.0.1:' + addr.port;
+    const client = new Client({ name: 'workflow', version: '1' });
+    t.after(() => client.close());
+    if (mode === 'stdio') {
+      await client.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: ['fixture-reader.ts', String(addr.port)]
+        })
+      );
+    } else {
+      const server = listen(
+        { ...settings({ SEARXNG_URL: base + '/search', MODEL_URL: base + '/v1/chat/completions' }), port: 0 },
+        fixtureReader(base)
+      );
+      t.after(() => {
+        server.closeAllConnections();
+        server.close();
+      });
+      await once(server, 'listening');
+      const address = server.address();
+      assert(address && typeof address !== 'string');
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL('http://127.0.0.1:' + address.port + '/mcp?tools=all'))
+      );
+    }
+    await client.listTools();
+    async function call(name: string, args: Record<string, unknown>, fail = false) {
+      const r = await client.callTool({ name, arguments: args });
+      const item = r.content[0];
+      assert(item.type === 'text');
+      assert.equal(!!r.isError, fail, item.text);
+      if (r.structuredContent) assert.deepEqual(JSON.parse(item.text), r.structuredContent);
+      return item.text;
+    }
+    await call('agent_run', { query: 'x', budget: { maxCostDollars: 1 } }, true);
+    await call('agent_run', { query: 'x', dataSources: [{ provider: 'private' }] }, true);
+    await call('deep_search', { objective: 'x', outputSchema: { $ref: 'https://untrusted.test' } }, true);
+    await call('web_search_advanced', { query: 'x', numResults: 2.5 }, true);
+    assert.equal(queries.length, 0);
+    const basic = await call('web_search', { query: 'Node' });
+    assert.match(
+      basic,
+      /Title: Reference\nURL: https:\/\/docs.test\/page\nPublished: 2025-10-10\nAuthor: N\/A\nHighlights:\nReference excerpt/
+    );
+    assert.doesNotMatch(basic, /Duplicate|127.0.0.1/);
+    assert.equal(reads.length, 0);
+    for (const name of ['web_fetch', 'crawling'])
+      assert.match(await call(name, { urls: ['https://docs.test/page'] }), /Useful evidence/);
+    const advanced = await call('web_search_advanced', {
+      query: 'Node',
+      includeDomains: ['docs.test'],
+      excludeDomains: ['unrelated.test'],
+      startPublishedDate: '2025-01-01',
+      includeText: ['runtime'],
+      additionalQueries: ['JS'],
+      subpages: 1,
+      subpageTarget: ['target'],
+      enableHighlights: true,
+      highlightsQuery: 'Useful',
+      moderation: true,
+      userLocation: 'DE'
+    });
+    assert.match(advanced, /Useful evidence/);
+    assert.doesNotMatch(advanced, /Code excerpt|Profile/);
+    assert(reads.includes('https://docs.test/target'));
+    assert.equal(queries.at(-1)?.searchParams.get('safesearch'), '2');
+    assert.match(
+      await call('web_search_advanced', { query: 'Node', enableSummary: true, numResults: 1 }),
+      /A fact/
+    );
+    assert.match(await call('linkedin_search', { query: 'Name' }), /linkedin.com/);
+    assert.match(await call('company_research', { companyName: 'Acme' }), /Reference/);
+    assert.match(await call('people_search', { query: 'Name' }), /Profile/);
+    assert.match(await call('get_code_context', { query: 'API' }), /github.com/);
+    const outputSchema = { type: 'object', properties: { value: { type: 'integer' } }, required: ['value'] };
+    assert.match(await call('deep_search', { objective: 'research', outputSchema }), /"value":42/);
+    const run = JSON.parse(await call('agent_run', { query: 'research', outputSchema }));
+    const id = run.id;
+    const final = JSON.parse(await call('agent_run', { runId: id }));
+    assert.equal(final.status, 'completed', JSON.stringify(final));
+    assert.equal(final.output.structured.value, 42);
+    const n = queries.length;
+    assert.equal(JSON.parse(await call('agent_run_status', { runId: id })).id, id);
+    assert.equal(queries.length, n);
+    const job = JSON.parse(await call('deep_researcher_start', { instructions: 'another' }));
+    await call('agent_run', { runId: job.researchId });
+    assert.match(await call('deep_researcher_check', { researchId: job.researchId }), /A fact/);
+    await call('deep_search', { objective: 'research', outputSchema: { type: 'string' } }, true);
+    answer = 'Made up [999]';
+    await call('deep_search', { objective: 'research' }, true);
+  });
+
+test('unreadable results without excerpts cannot ground research', async (t) => {
+  const search = new Search('https://search.test', async () => {
+    throw new Error('No content');
+  });
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ results: [{ url: 'https://empty.test/' }] })
+  );
+  assert.deepEqual(await search.find('web_search_advanced', { query: 'x' }, t.signal), []);
+});
+
+test('publication filters require a valid calendar date', async (t) => {
+  const search = new Search('https://search.test', async () => {
+    throw new Error('No content');
+  });
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      results: [{ url: 'https://empty.test/', publishedDate: '2025-02-29', content: 'invalid date' }]
+    })
+  );
+  assert.deepEqual(
+    await search.find(
+      'web_search_advanced',
+      { query: 'x', type: 'lite', startPublishedDate: '2025-01-01' },
+      t.signal
+    ),
+    []
+  );
+});

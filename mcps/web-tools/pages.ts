@@ -1,0 +1,119 @@
+import { JSDOM, VirtualConsole } from 'jsdom';
+import { Readability } from '@mozilla/readability';
+import TurndownService from 'turndown';
+import { gfm } from 'turndown-plugin-gfm';
+import { count, mapLimit, publicUrl, readPublic, reason, type DocumentBody } from './network.ts';
+
+export type Page = {
+  url: string;
+  title: string;
+  text: string;
+  links: string[];
+  author?: string;
+  published?: string;
+};
+export type Reader = (
+  url: string,
+  signal: AbortSignal,
+  timeout?: number,
+  allowed?: (url: URL) => boolean
+) => Promise<Page>;
+export const readPage: Reader = async (url, signal, timeout, allowed) =>
+  extract(await readPublic(url, signal, timeout, allowed));
+export const singleLine = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 512);
+
+export function extract({ url, body, type }: DocumentBody): Page {
+  if (!['text/plain', 'text/markdown', 'text/html', 'application/xhtml+xml'].includes(type))
+    throw new Error('Unsupported content type: ' + type);
+  if (!body.trim()) throw new Error('Page has no readable text');
+  if (['text/markdown', 'text/plain'].includes(type))
+    return { url, title: new URL(url).hostname, text: body, links: [] };
+  const dom = new JSDOM(body, { url, virtualConsole: new VirtualConsole() });
+  try {
+    const doc = dom.window.document;
+    if (doc.getElementsByTagName('*').length > 30000) throw new Error('HTML element limit exceeded');
+    const published = doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content');
+    const byline = doc.querySelector('meta[name=author]')?.getAttribute('content');
+    doc
+      .querySelectorAll(
+        'script,style,noscript,iframe,object,embed,canvas,svg,form,nav,footer,template,[hidden],[aria-hidden=true],base'
+      )
+      .forEach((n) => n.remove());
+    for (const node of doc.querySelectorAll<HTMLElement>('[style]')) {
+      if (node.style.display === 'none' || node.style.visibility === 'hidden') node.remove();
+    }
+    const links = new Set<string>();
+    for (const el of doc.querySelectorAll<HTMLAnchorElement | HTMLImageElement>('a[href],img[src]')) {
+      const attr = el.tagName === 'A' ? 'href' : 'src';
+      try {
+        const target = publicUrl(new URL(el.getAttribute(attr)!, url).href);
+        el.setAttribute(attr, target.href);
+        if (
+          attr === 'href' &&
+          target.origin === new URL(url).origin &&
+          target.href !== url &&
+          links.size < 200
+        )
+          links.add(target.href);
+      } catch {
+        el.removeAttribute(attr);
+      }
+    }
+    const parsed = new Readability(doc.cloneNode(true) as Document, {
+      serializer: (node) => node as HTMLElement
+    }).parse();
+    const main = parsed?.content ?? doc.querySelector('main,article') ?? doc.body;
+    // GFM keeps tables without headers as raw HTML. Give them an empty
+    // header so they follow the same Markdown conversion as other tables.
+    for (const table of main.querySelectorAll('table')) {
+      const row = table.rows[0];
+      if (!row) {
+        table.remove();
+        continue;
+      }
+      if (!table.tHead && [...row.cells].some((cell) => cell.tagName !== 'TH')) {
+        const header = table.createTHead().insertRow();
+        for (const _ of row.cells) header.append(doc.createElement('th'));
+      }
+    }
+    const text = new TurndownService({ codeBlockStyle: 'fenced', headingStyle: 'atx' })
+      .use(gfm)
+      .turndown(main)
+      .trim();
+    if (!text) throw new Error('No readable content. This page may require JavaScript.');
+    return {
+      url,
+      title: singleLine(parsed?.title || doc.title || new URL(url).hostname),
+      text,
+      links: [...links],
+      author: singleLine(parsed?.byline || byline || '') || undefined,
+      published: singleLine(parsed?.publishedTime || published || '') || undefined
+    };
+  } finally {
+    dom.window.close();
+  }
+}
+
+export async function fetchPages(
+  args: { urls: string[]; maxCharacters?: number },
+  read: Reader,
+  signal: AbortSignal
+) {
+  count(args.urls.length, 1, 10, 'urls.length');
+  const limit = count(args.maxCharacters, 3000, 50000, 'maxCharacters');
+  if (limit * args.urls.length > 100000) throw new Error('Batch exceeds 100000 characters');
+  const pages = await mapLimit(args.urls, async (raw, index) => {
+    signal.throwIfAborted();
+    try {
+      const page = await read(publicUrl(raw).href, signal);
+      const lines = ['# ' + page.title, 'URL: ' + page.url];
+      if (page.published) lines.push('Published: ' + page.published);
+      if (page.author) lines.push('Author: ' + page.author);
+      return { ok: true, text: [...lines, '', page.text.slice(0, limit)].join('\n') };
+    } catch (error) {
+      signal.throwIfAborted();
+      return { ok: false, text: 'Error fetching URL ' + (index + 1) + ': ' + reason(error) };
+    }
+  });
+  return { text: pages.map((p) => p.text).join('\n\n'), isError: pages.every((p) => !p.ok) };
+}

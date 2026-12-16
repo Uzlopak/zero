@@ -1,0 +1,145 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { gzipSync } from 'node:zlib';
+import { publicUrl, checkedAddresses, readPublic, mapLimit, backend, boundedText } from './network.ts';
+import { extract, fetchPages } from './pages.ts';
+
+test('reject private addresses, alternate notation, credentials and mixed DNS results', async () => {
+  for (const url of [
+    'http://127.1',
+    'https://0x7f000001',
+    'http://[::ffff:7f00:1]',
+    'http://[::1]',
+    'http://169.254.169.254',
+    'file:///etc/hosts',
+    'https://a:b@site.org',
+    'http://site.org:9090',
+    'http://localhost.'
+  ]) {
+    assert.throws(() => publicUrl(url), url);
+  }
+  assert.throws(() => checkedAddresses(['8.8.8.8', '192.168.0.1']));
+  assert.throws(() => checkedAddresses(['fc00::1']));
+  assert.deepEqual(checkedAddresses(['8.8.8.8']), ['8.8.8.8']);
+  await assert.rejects(readPublic('http://127.0.0.1', AbortSignal.timeout(100)), /public/);
+});
+
+test('each redirect is checked before requesting the next hop', async (t) => {
+  const fake = t.mock.method(globalThis, 'fetch', async () => Response.redirect('http://10.0.0.1'));
+  await assert.rejects(readPublic('https://8.8.8.8', AbortSignal.timeout(1000)), /public/);
+  assert.equal(fake.mock.callCount(), 1);
+  assert.equal(fake.mock.calls[0].arguments[1]?.redirect, 'manual');
+});
+
+test('native fetch limits decoded bytes and handles a cancelled body', async (t) => {
+  const server = createServer((req, res) => {
+    if (req.url === '/hang') {
+      res.write('abc');
+      return;
+    }
+    res.setHeader('content-encoding', 'gzip');
+    res.end(gzipSync('x'.repeat(10000)));
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await once(server, 'listening');
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const url = 'http://127.0.0.1:' + address.port;
+  await assert.rejects(boundedText(await fetch(url), 100), /limit/);
+  const controller = new AbortController();
+  const response = await fetch(url + '/hang', { signal: controller.signal });
+  const body = boundedText(response, 100);
+  controller.abort();
+  await assert.rejects(body, /abort/i);
+});
+
+test('HTML extraction preserves Markdown and safe links, without running scripts', () => {
+  const html =
+    '<title>Guide</title><nav>Skip this</nav><main><p hidden>hidden text</p><script>window.alert(1)</script><p>' +
+    'This document explains the lifecycle of the runtime. '.repeat(15) +
+    '</p><a href="/news">more</a><a href="javascript:alert(1)">bad</a>' +
+    '<table><tr><th>Title</th></tr><tr><td>Value</td></tr></table><pre><code>let a = 1;</code></pre></main>';
+  const page = extract({ url: 'https://public.org/doc', body: html, type: 'text/html' });
+  assert.equal(page.title, 'Guide');
+  assert.match(page.text, /\| Value/);
+  assert.match(page.text, /```/);
+  assert.match(page.text, /https:\/\/public.org\/news/);
+  assert.doesNotMatch(page.text, /hidden text|javascript:|alert|Skip this/);
+  assert.equal(extract({ url: page.url, body: '**OK**', type: 'text/markdown' }).text, '**OK**');
+  assert.throws(() => extract({ url: page.url, body: '', type: 'application/pdf' }), /Unsupported/);
+});
+
+test('mixed batches preserve order and cap each page', async () => {
+  const read = async (url: string) => ({ url, title: 'Page', text: 'ABCDEFG', links: [] });
+  const result = await fetchPages(
+    { urls: ['https://one.org', 'http://127.0.0.1', 'https://two.org'], maxCharacters: 3 },
+    read,
+    AbortSignal.timeout(1000)
+  );
+  assert.match(result.text, /one.org.*ABC.*Error.*two.org.*ABC/s);
+  assert.doesNotMatch(result.text, /ABCD/);
+  assert.equal(result.isError, false);
+  assert.equal(
+    (await fetchPages({ urls: ['file:///bad'] }, read, new AbortController().signal)).isError,
+    true
+  );
+});
+
+test('redirects must also obey the per-call search policy', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () =>
+    Response.redirect('https://different.test/')
+  );
+  await assert.rejects(
+    readPublic('https://8.8.8.8/', t.signal, 1000, (url) => url.hostname === '8.8.8.8'),
+    /outside/
+  );
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test('both the redirect chain and body reads are bounded', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.redirect('https://8.8.8.8/next'));
+  await assert.rejects(readPublic('https://8.8.8.8/', t.signal), /Redirect limit/);
+  assert.equal(request.mock.callCount(), 6);
+});
+
+test('HTTP error responses never become article text', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('private response body', { status: 401 }));
+  await assert.rejects(readPublic('https://8.8.8.8/', t.signal), /HTTP 401/);
+});
+
+test('a failed batch stops dispatching queued work', async () => {
+  const ready = Promise.withResolvers<void>();
+  const started: number[] = [];
+  await assert.rejects(
+    mapLimit([1, 2, 3, 4], async (item) => {
+      started.push(item);
+      if (item === 1) throw new Error('stop');
+      await ready.promise;
+    }),
+    /stop/
+  );
+  ready.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, [1, 2, 3]);
+});
+
+test('headerless tables keep content without passing raw HTML through', () => {
+  const page = extract({
+    url: 'https://public.org/',
+    type: 'text/html',
+    body: '<table><tr><td onclick="alert(1)">A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table>'
+  });
+  assert.match(page.text, /A.*B.*C.*D/s);
+  assert.doesNotMatch(page.text, /onclick|<table|<td/);
+});
+
+test('malformed provider responses do not leak body fragments', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('sensitive backend response'));
+  await assert.rejects(backend(new URL('http://provider.test'), t.signal), /Invalid JSON response$/);
+});
