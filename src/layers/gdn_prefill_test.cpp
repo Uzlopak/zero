@@ -35,7 +35,7 @@ int main(int argc,char** argv) {
   initial.resize(initial.size()+width,-777.f);
   const std::vector<float> filled((capacity+1)*rows,-778.f);
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  for (uint32_t m:{0u,1u,2u,7u,8u,9u,32u,65u,capacity}) {
+  for (uint32_t m:{0u,1u,2u,7u,8u,9u,16u,32u,65u,capacity}) {
     const auto step=upload(std::vector<uint32_t>{31,m,0,0});
     auto memory=upload(initial), state=upload(initial), expected=upload(filled), out=upload(filled);
     auto batch=test_value(ZeBatch::create(*context,2));

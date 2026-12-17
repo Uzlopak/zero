@@ -338,8 +338,12 @@ available scratch space. A final eight-row tile keeps its original kernels
 while full sixteen-row tiles use the wide kernels.
 
 DFlash 2 uses the verification trunk for the leading remainder and the
-exact tail (32 tokens by default). Each pass processes up to eight rows
-with decode arithmetic, records the drafter's taps and commits all rows.
+exact tail (32 tokens by default). A full pass processes 16 exact rows,
+records the drafter's taps and commits all rows. Shorter runs, route
+capture and streamed experts use passes of up to eight rows.
+The Q8 projection shares each weight panel across 16 tokens in 256 GRFs.
+The hyper-connections and routed experts process two eight-row panels.
+The drafter and speculative verifier still use at most eight rows.
 A pass stops before the attention path changes from dense to sparse.
 Single rows still use the decode path. When selection is needed, only
 the last residual goes through the output head.
@@ -348,7 +352,8 @@ Each sequence keeps the three most recently used exact prefix widths and
 the three most recently used combined batch widths in separate caches.
 A hit reuses the recorded commands with fresh token IDs, engram rows and
 positions. Combined graphs borrow the widest batch's activation buffers.
-Exact prefix graphs each own scratch for their deferred recurrent updates.
+Exact prefix graphs own their scratch. Since prompt rows are always accepted,
+the tiled GDN kernel advances state directly and reuses scratch across layers.
 Resetting the sequence retains the graphs. A new width still pays its
 recording cost, which a fixed-width benchmark can hide during warmup.
 

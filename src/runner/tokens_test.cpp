@@ -321,12 +321,27 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
       if (m<=8) identical("compact verify"+shape,expected,verify,expected.size()/4);
     }
   }
-  for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u},{320u,17u},{512u,32u}}) {
+  const auto tile=test_value(Qwen4ZeKernel::load(context,directory,"dense_proj_q8_m16"));
+  const auto info=tile.kernel.info();
+  test_require(info.registers==256 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
+               "unexpected exact Q8 tile resources");
+  for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u},{320u,17u},{512u,32u},{2048u,8192u},{4096u,2048u}}) {
+    if (n>=2048 && !wide) continue;
     std::vector<uint32_t> words(size_t(n)*k/4);
     for (auto& v:words) v=uint32_t(rng());
     std::vector<_Float16> scales(size_t(n)*k/32);
     for (auto& v:scales) v=_Float16(0.0005f*float(1+rng()%5));
     const auto q8=qwen4_test_upload(context,words), q8_scales=qwen4_test_upload(context,scales);
+    if (wide && n%16==0 && k%256==0) {
+      same(context,"dense_proj_q8_m16 k="+std::to_string(k),k,n,16,rng,
+          [&](ZeBatch& b,const ZeArg& x,const ZeArg& y) {
+            test_ok(b.add("dense_proj_q8",proj.kernel,{n/16,1,1},{128,1,1},{x,q8,q8_scales,y,u(k),u(n)}));
+          },
+          [&](ZeBatch& b,const ZeBuffer& x,const ZeBuffer& y) {
+            test_ok(b.add("dense_proj_q8_m16",tile.kernel,{n/16,1,1},{128,1,1},{x,q8,q8_scales,y,u(k),u(n)}));
+          });
+    }
+    if (n>=2048) continue;
     const auto fp32=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(n)*k,0.05f));
     for (const uint32_t m:widths()) {
       const std::string at=" k="+std::to_string(k)+" m="+std::to_string(m);

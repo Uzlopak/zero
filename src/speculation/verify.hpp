@@ -4,7 +4,8 @@
 // m-token kernels are bit-identical per token, see qwen4_ze_tokens_test), so row t's choice, greedy or sampled
 // with the row's draw, is the token plain decoding would pick after token t with that draw. The recurrent
 // states (the delta nets' conv history and memory, the engram history) are read but not written; commit()
-// applies the first `accepted` tokens.
+// applies the first `accepted` tokens. A prompt prefix always accepts every row, so its convolution
+// and delta-net states can advance in the trunk.
 // Attention writes every token's keys and values: a rejected token's are overwritten when its position
 // comes again.
 #include "cli/model_sampler.hpp"
@@ -30,6 +31,7 @@ class Qwen4ZeGrammar;
 class Qwen4ZeVerify {
  public:
   static constexpr uint32_t max_width=8;
+  static constexpr uint32_t prefix_width=16;
   struct SegmentSpec { Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t rows; };
   struct SegmentRun { std::span<const uint32_t> tokens;uint32_t position;std::span<const SampleParams> draws;Qwen4ZeGrammar* grammar;Qwen4Penalties* penalties=nullptr; };
   // Prefix mode commits every input row without projecting vocabulary logits.

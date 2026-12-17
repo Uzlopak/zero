@@ -1,5 +1,5 @@
 // One native SIMD8 subgroup per row of the 256 x 2048 high-word router.
-// Row 256 reads the separate shared gate and writes a single scalar.
+// Group Y is the token. Row 256 writes its shared gate at a stride of 16 floats.
 L0:
 (W)     mov (8|M0)               r31.0<1>:ud  0x0:ud
 (W)     and (1|M0)               r31.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud
@@ -20,8 +20,12 @@ L0:
 (W)     and (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 255:uw
 (W)     shl (1|M0) r11.0<1>:ud r10.0<0;1,0>:ud 2:w {I@1}
 (W)     shl (1|M0) r8.0<1>:ud r10.0<0;1,0>:ud 12:w {I@2}
-(W)     mov (1|M0) r4.0<1>:ud 0:ud
-(W)     mov (1|M0) r5.0<1>:ud 256:ud
+(W)     shl (1|M0) r4.0<1>:ud r0.6<0;1,0>:ud 13:w
+(W)     shl (1|M0) r9.0<1>:ud r0.6<0;1,0>:ud 10:w
+(W&f0.0) shl (1|M0) r9.0<1>:ud r0.6<0;1,0>:ud 6:w {I@1}
+(W)     add (1|M0) r11.0<1>:ud r11.0<0;1,0>:ud r9.0<0;1,0>:ud {I@1}
+(W)     add (1|M0) r5.0<1>:ud r4.0<0;1,0>:ud 256:uw
+(W)     add (1|M0) r6.0<1>:ud r4.0<0;1,0>:ud 8192:uw
 (W)     mov (8|M0) r96.0<1>:f 0.0:f
 (W)     mov (8|M0) r97.0<1>:f 0.0:f
 (W)     send.ugm (1|M0) r48 r8 null:0 a0.1 0x2280F500 {ExBSO,A@1,$4}
@@ -41,7 +45,7 @@ Ltile:
 (W)     add (1|M0) r4.0<1>:ud r4.0<0;1,0>:ud 512:uw {$2.src}
 (W)     add (1|M0) r5.0<1>:ud r5.0<0;1,0>:ud 512:uw {$3.src}
 (W)     add (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 256:uw {$5.src}
-(W)     cmp (1|M0) (lt)f0.0 null<1>:ud r4.0<0;1,0>:ud 8192:uw {I@2}
+(W)     cmp (1|M0) (lt)f0.0 null<1>:ud r4.0<0;1,0>:ud r6.0<0;1,0>:ud {I@2}
 (W)     shl (8|M0) r64.0<1>:ud r48.0<1;1,0>:uw 16:ud {$4.dst}
 (W)     shl (8|M0) r65.0<1>:ud r48.8<1;1,0>:uw 16:ud
 (W)     shl (8|M0) r66.0<1>:ud r49.0<1;1,0>:uw 16:ud

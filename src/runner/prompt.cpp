@@ -81,8 +81,10 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
   // DFlash 2 needs exact taps. Commit every row, but only select at the original call boundary.
   const auto exact_rows=[&](std::span<const uint32_t> rows,bool select_end)->Status {
     while (!rows.empty()) {
-      const uint32_t width=dflash_ && !options_.trace && options_.batched?
+      uint32_t width=dflash_ && !options_.trace && options_.batched?
           Qwen4ZePrefill::exact_width(uint32_t(tokens_.size()),uint32_t(rows.size()),qsa_blocks()):1;
+      // Route capture and on-demand expert staging have eight-row scratch.
+      if (activity_ || weights_->experts()) width=std::min(width,Qwen4ZeVerify::max_width);
       const bool last=select_end && width==rows.size();
       if (width==1) ZERO_CHECK(step(rows.front(),last,decode));
       else ZERO_CHECK(exact_prefix(rows.first(width),last));

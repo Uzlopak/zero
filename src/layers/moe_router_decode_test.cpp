@@ -23,29 +23,34 @@ int main(int argc,char** argv) {
     for (size_t i=0;i<values.size();++i) high[i]=uint16_t(std::bit_cast<uint32_t>(values[i])>>16);
     return upload(high);
   };
-  auto x=upload(qwen4_test_noise(rng,width,1.f));
   const auto w=weights(experts), gate=weights(1);
-  const std::vector<float> logits(experts+16,-774.f), scalar(16,-775.f);
-  auto ref=upload(logits), ref_gate=upload(scalar), result=upload(logits), result_gate=upload(scalar);
-  auto batch=test_value(ZeBatch::create(*context,3));
-  const auto u=ZeArg::u32;
-  test_ok(batch.add("moe_router_block",original.kernel,{16,1,1},{128,1,1},
-      {x,w,ref,u(width),u(experts|0x80000000u)}));
-  test_ok(batch.add("shared_gate",original.kernel,{1,1,1},{128,1,1},
-      {x,gate,ref_gate,u(width),u(0x80000001u)}));
-  test_ok(batch.add("moe_router_decode",fused.kernel,{17,1,1},{128,1,1},{x,w,gate,result,result_gate}));
-  test_ok(batch.prepare());
-  for (int pass=0;pass<6;++pass) {
-    auto input=qwen4_test_noise(rng,width,1.f);
-    if (pass<2) {
-      // Exercise both halves of a tile boundary and the pipeline drain.
-      input.assign(width,0.f);
-      input[pass?width-1:127]=1.f;
-      input[pass?width-128:128]=-0.5f;
+  for (const uint32_t m:{1u,16u}) {
+    auto x=upload(qwen4_test_noise(rng,width*m,1.f));
+    const std::vector<float> logits(m*experts+16,-774.f), scalar(m*16,-775.f);
+    auto ref=upload(logits), ref_gate=upload(scalar), result=upload(logits), result_gate=upload(scalar);
+    auto batch=test_value(ZeBatch::create(*context,2*m+1));
+    const auto u=ZeArg::u32;
+    for (uint32_t t=0;t<m;++t) {
+      const ZeArg input(x,t*width*4);
+      test_ok(batch.add("moe_router_block",original.kernel,{16,1,1},{128,1,1},
+          {input,w,ZeArg(ref,t*experts*4),u(width),u(experts|0x80000000u)}));
+      test_ok(batch.add("shared_gate",original.kernel,{1,1,1},{128,1,1},
+          {input,gate,ZeArg(ref_gate,t*16*4),u(width),u(0x80000001u)}));
     }
-    std::memcpy(x.mapped(),input.data(),x.size());
-    test_ok(batch.run());
-    test_require(!std::memcmp(ref.mapped(),result.mapped(),ref.size()),"router logits differ");
-    test_require(!std::memcmp(ref_gate.mapped(),result_gate.mapped(),ref_gate.size()),"shared gate differs");
+    test_ok(batch.add("moe_router_decode",fused.kernel,{17,m,1},{128,1,1},{x,w,gate,result,result_gate}));
+    test_ok(batch.prepare());
+    for (int pass=0;pass<6;++pass) {
+      auto input=qwen4_test_noise(rng,m*width,1.f);
+      if (pass<2) {
+        // Exercise both halves of a tile boundary and the pipeline drain.
+        input.assign(m*width,0.f);
+        input[pass?width-1:127]=1.f;
+        input[pass?width-128:128]=-0.5f;
+      }
+      std::memcpy(x.mapped(),input.data(),x.size());
+      test_ok(batch.run());
+      test_require(!std::memcmp(ref.mapped(),result.mapped(),ref.size()),"router logits differ");
+      test_require(!std::memcmp(ref_gate.mapped(),result_gate.mapped(),ref_gate.size()),"shared gate differs");
+    }
   }
 }

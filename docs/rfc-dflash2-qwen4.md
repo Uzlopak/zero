@@ -358,7 +358,7 @@ output tokens identical in every mode):
 The drafter's acceptance falls when the nearest context's taps are approximate, and the last 32 positions exact recover nearly all
 of it. `Qwen4ZeOptions::dflash2_exact_tail` (default 32 with the drafter) controls how many final prompt tokens use decode
 arithmetic. The measurements above used one-token steps. The [current prefill path](inference-benchmark.md) groups
-up to eight exact rows in each verification pass and captures their taps. The check tool accepts
+up to sixteen exact rows in each prompt pass and captures their taps. The check tool accepts
 `qwen4_ze_check --exact-tail N` and `--exact-prefill`. Wall times from the original runs are not a controlled benchmark.
 
 ## Measured: speed and where the draft step goes, 2026-12-11

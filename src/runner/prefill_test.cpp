@@ -54,7 +54,10 @@ int main() {
   }
   // Exact rows in one run must all use the same attention path.
   const auto width=Qwen4ZePrefill::exact_width;
-  test_require(width(519,32,512)==8 && width(0,7,512)==7,"DFlash2 tail and leading remainder");
+  test_require(width(519,32,512)==16 && width(0,7,512)==7,"DFlash2 tail and leading remainder");
+  test_require(width(0,16,512)==16 && width(0,15,512)==8,"only a complete tile uses sixteen rows");
+  test_require(width(2040,16,512)==8 && width(2051,16,512)==16,"wide tile respects sparse boundary");
+  test_require(Qwen4ZeVerify::max_width==8,"keep the speculative verifier limited to eight rows");
   test_require(width(550,1,512)==1 && width(123,0,512)==0,"short exact runs");
   test_require(width(2048,8,512)==3 && width(2050,8,512)==1,"stop before the first sparse row");
   test_require(width(2051,8,512)==8 && width(2059,5,512)==5,"exact sparse runs");

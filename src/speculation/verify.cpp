@@ -17,7 +17,8 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode) {
   const bool prefix_only=mode==Mode::prefix;
   if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
-  if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
+  const bool full_prefix=prefix_only && width==prefix_width;
+  if (width<2 || (width>max_width && !full_prefix)) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
   if(!segments.empty() || prefix_only) {
     ZERO_ASSIGN(arena,ZeArena::create(context,prefix_only?size_t(8)<<20:size_t(64)<<20));
@@ -26,6 +27,20 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   }
   v->taps_=taps;
   v->ple_decoder_=qwen4_ple_decoder(engram.type());
+  if (full_prefix) {
+    ZERO_ASSIGN(q8,Qwen4ZeKernel::load(context,directory,"dense_proj_q8_m16"));
+    v->kernels_.emplace("dense_proj_q8_m16",std::move(q8));
+  }
+  const bool exact=prefix_only && taps;
+  if (exact) {
+    ZERO_ASSIGN(router,Qwen4ZeKernel::load(context,directory,"moe_router_decode"));
+    v->kernels_.emplace("moe_router_decode",std::move(router));
+  }
+  const bool direct=exact && config.key_heads==16 && config.value_heads==32 && config.state_size==128;
+  if (direct) {
+    ZERO_ASSIGN(tiled,Qwen4ZeKernel::load(context,directory,"gdn_prefill"));
+    v->kernels_.emplace("gdn_prefill",std::move(tiled));
+  }
   // Keep the expert pair on the same route layout and use the matching IQ4_XS group size in record_layer.
   constexpr std::string_view widened[]{"hc_down_q8_m","hc_up_q6k_m","dense_q5k_m","dense_proj_q8_m","dense_q6k_m",
                                        "moe_router_m"};
@@ -35,9 +50,11 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
        "ple_gate","ple_conv_m","ple_accept","greedy","sample","qsa_keys","qsa_score","qsa_select","attn_qsa"}) {
     const std::string_view key(name);
     if (prefix_only && (key=="sample" || key=="greedy")) continue;
+    if (direct && (key=="gdn" || key=="conv_commit" || key=="gdn_accept")) continue;
     const bool fork=(key=="moe_iq4xs_m" || key=="moe_q4k_m") ? v->wide_experts() :
                     width>4 && std::ranges::contains(widened,key);
-    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(fork?"8":"")).c_str()));
+    const bool sixteen=full_prefix && (key=="dense_q5k_m" || key=="ple_bf16_m");
+    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(sixteen?"16":fork?"8":"")).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }
   v->row_bytes_=size_t(config.ple.heads())*engram.row_bytes();
@@ -85,6 +102,12 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},{"query",m*wide},{"ple_gated",m*wide},
       {"ple_normed",m*wide}};
   for (const auto& [name,count]:sizes) ZERO_CHECK(v->scratch(name,count));
+  if (direct) {
+    const size_t channels=(2*config.key_heads+config.value_heads)*config.state_size;
+    ZERO_CHECK(v->scratch("qkv",m*channels));
+    ZERO_CHECK(v->scratch("conv",m*channels));
+    ZERO_CHECK(v->scratch("alpha",m*config.value_heads));
+  }
   if (!prefix_only) {
     ZERO_CHECK(v->scratch("vocab_logits",m*config.vocab));
     ZERO_CHECK(v->scratch("vocab_partials",m*((config.vocab+1023)/1024*2)));
@@ -217,7 +240,8 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
 }
 
 Status Qwen4ZeVerify::commit(uint32_t accepted, ZeProfile* profile) {
-  if (!ran_ || !accepted || accepted>width) return failure("Qwen4: invalid verify commit");
+  if (!ran_ || !accepted || accepted>width || (!sample_gate_ && accepted!=width))
+    return failure("Qwen4: invalid verify commit");
   commit_step_.data<uint32_t>()[1]=accepted;
   ZERO_CHECK(commit_->run(profile!=nullptr));
   ran_=false;

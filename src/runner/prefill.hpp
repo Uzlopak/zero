@@ -55,6 +55,8 @@ class Qwen4ZePrefill {
   const uint32_t width;  // tokens per chunk, a multiple of 8
   // One verification graph opens the same attention gate for all its rows.
   static constexpr uint32_t exact_width(uint32_t start,uint32_t count,uint32_t blocks) {
+    constexpr uint32_t tile=Qwen4ZeVerify::prefix_width;
+    if (count>=tile && qwen4_qsa_selects_at(start,blocks)==qwen4_qsa_selects_at(start+tile-1,blocks)) return tile;
     uint32_t width=std::min(count,Qwen4ZeVerify::max_width);
     while (width>1 && qwen4_qsa_selects_at(start,blocks)!=qwen4_qsa_selects_at(start+width-1,blocks)) --width;
     return width;
