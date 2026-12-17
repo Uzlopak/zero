@@ -60,8 +60,9 @@ int main(int argc,char** argv) {
     };
     record(original.kernel,want,false);record(candidate.kernel,got,true);
     test_ok(batch.prepare());
-    for(int reuse=0;reuse<2;++reuse) {
-      if (reuse) {
+    const bool isolate_errors=m==65 && k==768 && n==384;
+    for(int reuse=0;reuse<(isolate_errors?3:2);++reuse) {
+      if (reuse==1) {
         // Force different low and high nibbles and alternate fifth bits across
         // adjacent K blocks so a stale panel changes the next projection.
         for (size_t block=0;block<raw.size()/176;++block) {
@@ -70,10 +71,16 @@ int main(int argc,char** argv) {
           for (size_t j=0;j<128;++j) p[48+j]=uint8_t(((j+j/32)%16)*17u ^ (block%2?0xf0u:0x0fu));
         }
         test_ok(context->copy(weights.mapped(),padded.data(),padded.size()));
+      } else if (reuse==2) {
+        // Only the rounding-error plane contributes, including the last token
+        // and the half-full row group. Leave the prior output in place.
+        test_ok(context->fill_zero(high.mapped(),high.size()));
+        test_ok(context->fill_zero(linear_high.mapped(),linear_high.size()));
       }
       test_ok(batch.run());
       const auto a=read(want),b=read(got);
-      test_require(a==b,"pipeline differs: m="+std::to_string(m)+" k="+std::to_string(k)+" n="+std::to_string(n));
+      test_require(a==b,"pipeline differs: m="+std::to_string(m)+" k="+std::to_string(k)+" n="+std::to_string(n)+
+                       " reuse="+std::to_string(reuse));
       for(size_t i=0;i<offset/4;++i)test_require(b[i]==guard,"output prefix overwritten");
       for(size_t i=offset/4+size_t(m)*n;i<b.size();++i)
         test_require(b[i]==guard,"inactive output overwritten");
