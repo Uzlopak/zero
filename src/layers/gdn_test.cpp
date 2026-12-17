@@ -46,11 +46,16 @@ int main(int argc, char** argv) {
   auto context=test_value(ZeContext::create());
   auto gdn=test_value(Qwen4ZeGdn::create(*context,argv[1]));
   auto generic=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q5k"));
-  auto rates_kernel=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_proj_q8"));
+  auto q8_kernel=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_proj_q8"));
   auto fused=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q5k_gdn"));
   const auto& info=fused.kernel.info();
   test_require(info.subgroup_size==8 && info.registers==256 && !info.spill_bytes && !info.private_bytes &&
                !info.local_bytes,"unexpected GDN input projection resources");
+  auto proj=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn_proj"));
+  auto combine=test_value(Qwen4ZeKernel::load(*context,argv[1],"hc_combine"));
+  const auto& output=proj.kernel.info();
+  test_require(output.subgroup_size==8 && output.registers==128 && !output.spill_bytes &&
+               !output.private_bytes && !output.local_bytes,"unexpected GDN output projection resources");
   std::mt19937 rng(13);
   const auto noise=[&](size_t n, float scale) {
     std::vector<float> v(n);
@@ -92,6 +97,10 @@ int main(int argc, char** argv) {
       gated=upload(*context,std::vector<float>(inner));
   const auto x_b=upload(*context,std::vector<float>(s.hidden)), y_b=upload(*context,std::vector<float>(s.hidden));
   const auto step=upload(*context,std::vector<uint32_t>{0,1,std::bit_cast<uint32_t>(epsilon),0});
+  const bool full=s.key_heads==16 && s.value_heads==32;
+  const auto residual=noise(4*s.hidden,1.f);
+  const auto expected=upload(*context,residual), combined=upload(*context,residual);
+  const auto low=upload(*context,std::vector<float>(260));
   {  // What record() refuses, before it records anything.
     auto refused=test_value(ZeBatch::create(*context,8));
     const auto recorded=[&](const Qwen4ZeGdnShape& shape, const Qwen4ZeGdn::Scratch& scratch) {
@@ -106,21 +115,29 @@ int main(int argc, char** argv) {
          {projected,one,mixed,attended,gated},{projected,small,one,attended,gated},
          {projected,small,mixed,one,gated},{projected,small,mixed,attended,one}})
       test_require(!recorded(s,short_one),"recorded into a scratch buffer too small for the shape");
+    test_require(!gdn.record(refused,s,x_b,combined,{qkv_b,ba_w,ba_s,out_w,out_s,conv_b,dt_b,a_b,norm_b},
+        {history,memory},whole,step,&one),"accepted a short injection buffer");
     test_require(refused.size()==0,"a refused call recorded dispatches");
   }
   auto batch=test_value(ZeBatch::create(*context,8));
-  test_ok(gdn.record(batch,s,x_b,y_b,{qkv_b,ba_w,ba_s,out_w,out_s,conv_b,dt_b,a_b,norm_b},{history,memory},
-      {projected,small,mixed,attended,gated},step));
-  const bool full=s.key_heads==16 && s.value_heads==32;
+  test_ok(gdn.record(batch,s,x_b,full?combined:y_b,{qkv_b,ba_w,ba_s,out_w,out_s,conv_b,dt_b,a_b,norm_b},{history,memory},
+      {projected,small,mixed,attended,gated},step,full?&low:nullptr));
   test_require(batch.size()>1 && batch.name(0)==(full?"dense_q5k_gdn":"gdn_beta_alpha") &&
                batch.name(1)==(full?"gdn_conv":"dense_q5k"),"unexpected GDN input projections");
   // The CPU reference tolerates rounding differences. Compare every bit before the convolution, too.
   const auto original=upload(*context,std::vector<float>(channels+inner));
   const auto original_rates=upload(*context,std::vector<float>(2*s.value_heads));
-  auto projection=test_value(ZeBatch::create(*context,2));
-  test_ok(projection.add("rates",rates_kernel.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
+  auto projection=test_value(ZeBatch::create(*context,4));
+  test_ok(projection.add("rates",q8_kernel.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
       {x_b,ba_w,ba_s,original_rates,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)}));
   test_ok(qwen4_ze_dense(projection,generic.kernel,x_b,qkv_b,original,s.hidden,channels+inner));
+  if (full) {
+    // Reconstruct the two original dispatches, including their intermediate FP32 rounding.
+    test_ok(projection.add("dense_proj_q8",q8_kernel.kernel,{128,1,1},{128,1,1},
+        {gated,out_w,out_s,y_b,ZeArg::u32(inner),ZeArg::u32(s.hidden)}));
+    test_ok(projection.add("hc_combine",combine.kernel,{16,4,1},{128,1,1},
+        {expected,y_b,ZeArg(low,256*sizeof(float)),ZeArg::u32(s.hidden),ZeArg::u32(4),ZeArg::u32(0)}));
+  }
   test_ok(projection.prepare());
   test_ok(batch.prepare());
 
@@ -129,8 +146,13 @@ int main(int argc, char** argv) {
     const auto x=noise(s.hidden,1.f);
     std::memcpy(x_b.mapped(),x.data(),x.size()*sizeof(float));
     *step.data<uint32_t>()=token;
+    const float gates[][4]={{0.f,1.f,-1.f,0.5f},{-120.f,120.f,-84.f,84.f},
+                            {-0.03f,-7.f,3.8f,1.9f},{0.7f,-2.f,8.f,-0.5f},{6.f,-4.f,0.2f,-1.3f}};
+    std::memcpy(low.data<float>()+256,gates[token],sizeof(gates[token]));
     test_ok(batch.run());
     test_ok(projection.run());
+    if (full)
+      test_require(std::memcmp(combined.mapped(),expected.mapped(),expected.size())==0,"GDN residual changed");
     test_require(std::memcmp(projected.mapped(),original.mapped(),original.size())==0,"Q5_K projection changed");
     test_require(std::memcmp(small.mapped(),original_rates.mapped(),original_rates.size())==0,"GDN rates changed");
 

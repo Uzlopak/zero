@@ -29,7 +29,9 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
         {*key,*value,*nk,*nq,*nc,*conv},*history,
         {*s.embedding,*s.key,*s.key_normed,*s.value,*s.query,*s.ple_gated,*s.ple_normed}));
   }
-  const auto connect=[&](const std::string& prefix, auto&& block)->Status {
+  const bool project_residual=c_.recurrent[i] && c_.hidden==2048 && c_.value_heads==32 &&
+                              c_.hc_count==4 && c_.hc_rank==256;
+  const auto connect=[&](const std::string& prefix, auto&& block, bool combined=false)->Status {
     ZERO_ASSIGN(norm,w.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,w.q8(prefix+"_down_inject.weight",c_.hc_rank+c_.hc_count,wide));
     ZERO_ASSIGN(up,w.packed(prefix+"_up.weight",GgufType::Q6_K,wide,c_.hc_rank));
@@ -37,6 +39,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
         {*s.normed,*s.low,*s.gate,*s.mixed,*s.norms},true));
     if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,*s.mixed,step_,1));
     ZERO_CHECK(block());
+    if (combined) return {};
     return hc_->combine(batch,shape,*s.residual,*s.block,*s.low);
   };
   const auto delta_net=[&]()->Status {
@@ -52,9 +55,9 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(memory,w.state(p+"memory",size_t(c_.value_heads)*c_.state_size*c_.state_size*4));
     recurrent_.push_back(history);
     recurrent_.push_back(memory);
-    return gdn_->record(batch,{c_.hidden,c_.key_heads,c_.value_heads},*s.mixed,*s.block,
+    return gdn_->record(batch,{c_.hidden,c_.key_heads,c_.value_heads},*s.mixed,project_residual?*s.residual:*s.block,
         {*qkv,*rates.words,*rates.scales,*out.words,*out.scales,*conv,*dt,*a,*norm},{*history,*memory},
-        {*s.projected,*s.rates,*s.conv,*s.delta,*s.gated},step_);
+        {*s.projected,*s.rates,*s.conv,*s.delta,*s.gated},step_,project_residual?s.low:nullptr);
   };
   const auto attention=[&]()->Status {
     const uint32_t d=c_.head_dim;
@@ -92,7 +95,7 @@ Status Qwen4Ze::record_layer(ZeBatch& batch, uint32_t i) {
         {*s.logits,routes,*s.gate_sum,*s.e_act,*s.outputs,*s.s_gate,*s.s_up,*s.s_act,*s.shared},
         step_);
   };
-  ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
+  ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); },project_residual));
   return connect(p+"hc_ffn",experts);
 }
 

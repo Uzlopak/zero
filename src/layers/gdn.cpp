@@ -10,12 +10,14 @@ Result<Qwen4ZeGdn> Qwen4ZeGdn::create(ZeContext& context, const std::string& dir
   ZERO_ASSIGN(gdn,Qwen4ZeKernel::load(context,directory,"gdn"));
   ZERO_ASSIGN(paired,Qwen4ZeKernel::load(context,directory,"gdn_decode"));
   ZERO_ASSIGN(out,Qwen4ZeKernel::load(context,directory,"gdn_out_sigmoid"));
+  ZERO_ASSIGN(proj,Qwen4ZeKernel::load(context,directory,"gdn_proj"));
   return Qwen4ZeGdn(std::move(q5),std::move(q8),std::move(inputs),std::move(conv),std::move(gdn),
-                    std::move(paired),std::move(out));
+                    std::move(paired),std::move(out),std::move(proj));
 }
 
 Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuffer& x, const ZeBuffer& y,
-                          const Weights& w, const State& state, const Scratch& t, const ZeBuffer& step) const {
+                          const Weights& w, const State& state, const Scratch& t, const ZeBuffer& step,
+                          const ZeBuffer* low) const {
   constexpr uint32_t width=128;
   // Everything is checked here, so a refused call leaves the batch as it was. A layer has at most
   // 4 * value_heads heads of 128.
@@ -27,6 +29,10 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
   if (!holds(t.projected,channels+inner) || !holds(t.beta_alpha,(2*s.value_heads+15)/16*16) ||
       !holds(t.mixed,channels) || !holds(t.out,inner) || !holds(t.gated,inner))
     return failure("Qwen4: a delta-net scratch buffer is too small");
+  if (low && (s.hidden!=2048 || inner!=4096 || !holds(y,4*s.hidden) || !holds(*low,260) ||
+              y.size()>UINT32_MAX || low->size()>UINT32_MAX || t.gated.size()>UINT32_MAX ||
+              w.out_words.size()>UINT32_MAX || w.out_scales.size()>UINT32_MAX))
+    return failure("Qwen4: invalid fused GDN residual projection");
   const bool paired_heads=s.key_heads==16 && s.value_heads==32;
   // Eight SIMD8 rows per group. The first 64 rows project Q8 rates, then 12288 Q5_K rows
   // project Q, K, V and gate. All six surfaces use 32-bit offsets.
@@ -54,6 +60,11 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
   }
   ZERO_CHECK(batch.add("gdn_out",out_.kernel,{(s.value_heads+15)/16,1,1},{128,1,1},
       {t.out,w.norm,ZeArg(t.projected,channels*sizeof(float)),t.gated,step,ZeArg::u32(s.value_heads)}));
+  if (low) {
+    // Sixteen SIMD8 subgroups each project two channels and update all four residual streams.
+    return batch.add("gdn_proj",proj_.kernel,{s.hidden/32,1,1},{128,1,1},
+        {t.gated,w.out_words,w.out_scales,y,ZeArg(*low,256*sizeof(float))});
+  }
   return batch.add("gdn_proj",q8_.kernel,{(s.hidden+15)/16,1,1},{128,1,1},
       {t.gated,w.out_words,w.out_scales,y,ZeArg::u32(inner),ZeArg::u32(s.hidden)});
 }
