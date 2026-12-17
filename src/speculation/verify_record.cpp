@@ -79,7 +79,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
-    // The full tile shares each residual across four Q8 rows and each Q6_K gate pair across all tokens.
+    // The full tile shares each residual across eight Q8 rows and each Q6_K gate pair across all tokens.
     const uint32_t tokens=exact_hc()?m:panel;
     if (exact_hc()) ZERO_CHECK(hc.down(*norm,down,prepared));
     else for (uint32_t t=0;t<m;t+=tokens)

@@ -1,7 +1,7 @@
 // ze-options:
-// Up to 32 tokens, in panels of eight. Reuse Q8 weights across the token tile.
+// Up to 32 tokens, in panels of four. Reuse Q8 weights across the token tile.
 // Apply the stream RMS only after summing all 16 parts in decode order.
-#define R 4
+#define R 8
 #define PARTS 16
 #define STREAMS 4
 #define TOKENS 32
@@ -9,13 +9,13 @@ __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
 kernel void hc_down_q8_m32(global const float* restrict packed, global const float* restrict norms,
                            global const uint* restrict words, global const half* restrict scales,
                            global float* restrict y, uint m) {
-  // In assembly, SIMD8 lane l stores token l of a panel. A four-word stride
-  // places adjacent parts in consecutive banks for the d32x4 reads below.
+  // In assembly, native SIMD8 lane l stores token l%4 of row l/4 in a row pair.
+  // Four words per token put adjacent parts in consecutive banks for d32x4.
   local float partial[2][PARTS / 4][R][TOKENS][4];
   const uint lane = get_sub_group_local_id(), part = get_sub_group_id(), first = get_group_id(0) * R;
-  const uint token = get_local_id(0) / R, row = get_local_id(0) % R;
+  const uint row = lane;
   const uint start = get_group_id(1) * TOKENS, live = min(m - start, (uint)TOKENS);
-  float total = 0.0f;
+  float total[2] = {0.0f, 0.0f};
   for (uint base = 0; base < STREAMS; base += 2) {
     if (base) barrier(CLK_LOCAL_MEM_FENCE);
     for (uint s = 0; s < 2; ++s) {
@@ -23,7 +23,8 @@ kernel void hc_down_q8_m32(global const float* restrict packed, global const flo
       uint4 q[R];
       float d[R];
       for (uint r = 0; r < R; ++r) {
-        const uint col = (first + r) * 8192 + at + lane * 16;
+        // The last group has four gate rows. Duplicate their reads for the unused lanes.
+        const uint col = (first + (first == 256 ? r % 4 : r)) * 8192 + at + lane * 16;
         q[r] = vload4(0, words + col / 4);
         d[r] = vload_half(col / 32, scales);
       }
@@ -41,13 +42,21 @@ kernel void hc_down_q8_m32(global const float* restrict packed, global const flo
       }
     }
     barrier(CLK_LOCAL_MEM_FENCE);
-    if (token < live) for (uint s = 0; s < 2; ++s) {
-      float sum = 0.0f;
-      for (uint p = 0; p < PARTS; ++p) sum += partial[s][p / 4][row][token][p % 4];
-      total = fma(sum, norms[(start + token) * STREAMS + base + s], total);
+    for (uint i = 0; i < 2; ++i) {
+      const uint token = part + i * PARTS;
+      if (token >= live) continue;
+      for (uint s = 0; s < 2; ++s) {
+        float sum = 0.0f;
+        for (uint p = 0; p < PARTS; ++p) sum += partial[s][p / 4][row][token][p % 4];
+        total[i] = fma(sum, norms[(start + token) * STREAMS + base + s], total[i]);
+      }
     }
   }
-  if (token >= live) return;
-  const float v = total * 0.25f;
-  y[(start + token) * 260 + first + row] = first + row < 256 ? v / (1.0f + exp(-v)) : v;
+  if (first + row >= 260) return;
+  for (uint i = 0; i < 2; ++i) {
+    const uint token = part + i * PARTS;
+    if (token >= live) break;
+    const float v = total[i] * 0.25f;
+    y[(start + token) * 260 + first + row] = first + row < 256 ? v / (1.0f + exp(-v)) : v;
+  }
 }

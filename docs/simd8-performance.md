@@ -204,12 +204,13 @@ both the busy experts and the many short tails.
 ## Reuse work outside matrix multiplication
 
 * **[HC down](../shaders/qwen4/hc/hc_down_q8_m32/.text.hc_down_q8_m32.asm)**
-  uses 256 GRFs for up to 32 tokens × 4 rows. Start the Q8 and scale
-  loads on scoreboard IDs 8–15 and the first four inputs on IDs 0–7.
-  Each input feeds four independent dots. Even accumulators hold the
-  running sums while odd accumulators form the next four-channel dots.
-  Each subgroup finishes two adjacent tokens, one per four SIMD8 lanes.
-  This halves the SLM reads and evaluates both tokens' SiLU together.
+  uses 256 GRFs for up to 32 tokens × 8 rows. Each input feeds two
+  sets of four independent dots. Keep four inputs in flight by reusing
+  the address and unpack registers once the weights are ready. Refill
+  the first two buffers during the dots. Use the last two as reduction
+  scratch before refilling them. This cuts the number of workgroups per
+  token tile from 65 to 33. The last group repeats the four gate reads
+  in its upper lanes and writes only the four valid outputs.
 * **[HC up and mix](../shaders/qwen4/hc/hc_up_mix_batch16/.text.hc_up_mix_batch16.asm)**
   changes the group from 16 tokens × 128 channels to 32 × 64. Each lane owns
   one channel. Gather across tokens, transpose once, then broadcast each
@@ -389,10 +390,11 @@ preserve the stored numbers exactly.
   of gates. Subgroup `g` mixes tokens `g` and `g+16`.
 * **Reuse SLM across stream pairs.** The first 32-token HC down trial
   doubled the partial sums to 40 KiB and slowed the kernel. Moving the
-  sum of squares into the packer and processing streams in pairs brings
-  this to 16 KiB. Subgroup `g` folds the first pair for tokens `2g` and
-  `2g+1` into two registers. After a barrier, the last two streams reuse
-  that SLM. The final weighted sum visits streams in decode order.
+  sum of squares into the packer and processing streams in pairs cut
+  this to 16 KiB for four rows. Eight rows use 32 KiB. Subgroup `g`
+  folds the first stream pair for tokens `g` and `g+16` into four
+  registers. After a barrier, the last two streams reuse that SLM.
+  The final weighted sum visits streams in decode order.
 * **Check the rounding inside the dot product.** On the Arc 140T,
   splitting each FP32 input losslessly into three BF16 components still
   changed results with floating-point DPAS. Even one DPAS per multiply-add
@@ -423,14 +425,101 @@ preserve the stored numbers exactly.
   averaged 641.4 tokens/s for the former XMX path, 609.2 for fused FP32
   and 612.4 after interleaving four rows and pairing tokens in the
   reduction. TG128 averaged 23.68, 23.64 and 23.58 tokens/s respectively
-  over eight samples per variant. Smaller dispatches of 32–256 tokens cost more than they
-  saved in cache traffic. The isolated projection improved by about 5%,
-  but the PP512 difference between FP32 schedules was within run-to-run
-  variation. Both produced the same logits on all eight prefixes.
+  over eight samples per variant. Smaller dispatches of 32–256 tokens
+  cost more than they saved in cache traffic. The isolated projection
+  improved by about 5%, but the PP512 difference between FP32 schedules
+  was within run-to-run variation. Both produced the same logits on all
+  eight prefixes.
   With the 552-token DFlash2 prompt, seed 42, seven draft tokens and
   a 1.1 repeat penalty over 64 tokens, the FP32 schedules accepted
   94 of 163 drafts. The previous XMX run accepted 98 of 143 and generated
   different text. That makes TG128 sensitive to the changed draft workload.
+* **Time both sides of a layout change.** Assigning one token to each
+  SIMD8 lane lets HC down broadcast Q8 weights and replace horizontal
+  shuffles with vector additions. A transposed layout sped up the
+  projection, but the packer had to scatter the products. Packing
+  eight tokens together reduced that cost. On 512 captured tokens, the
+  three-buffer token mapping saved 31 µs in the projection and added
+  70 µs in the packer compared with the first eight-row channel mapping.
+  The fastest schedule kept the original 128-GRF packer and used four
+  input buffers in the projection.
+* **Reuse each input across eight rows.** On the Arc 140T with Qwen4
+  35B IQ4_XS, eight unprofiled samples per variant in both run orders
+  averaged 604.6 PP512 for four-row FP32 (`b2aad40`), 642.2 for eight-row
+  FP32 and 652.6 for the former XMX path (`e6e6a00`). TG128 averaged
+  23.68, 23.66 and 23.67 tokens/s respectively. These runs used seed 42
+  and a 1.1 repeat penalty over 64 tokens. Both FP32 schedules produced
+  bit-identical logits on all eight prefixes, with mean KL against
+  single-token decode unchanged at 4.00e-7 nats.
+* **Check the cost of expanding weights again.** Sixteen rows of 128
+  FP32 weights fill all 256 GRFs. To leave space for inputs and sums,
+  the 16-row trial held the Q8 bytes in 64 GRFs and expanded four rows
+  at a time for each four-token panel. With 32 tokens, reusing SLM after
+  each stream cut storage from 64 to 32 KiB and projection time from
+  1.66 to 1.14 ms on 512 captured tokens. Eight rows took 0.88 ms.
+  After fixing the gate address predicate to cover all eight lanes,
+  8 rows × 32 tokens averaged 632.2 PP512 and 23.67 TG128 versus
+  617.7 and 23.70 for 16 rows × 16 tokens.
+* **Hold the token count fixed when testing more rows.** With 32 tokens
+  per tile, doubling the rows from 8 to 16 cut the workgroups from 33
+  to 17. PP512 fell from 621.7 to 606.5 in the first pair and from
+  638.5 to 632.4 in the reverse order. Across eight unprofiled samples
+  per variant, 8 × 32 averaged 630.1 PP512 and 16 × 32 averaged 619.4.
+  Both averaged 23.71 TG128. All three tile shapes matched the eight
+  saved FP32 logit vectors byte for byte.
+* **Widen the signed Q8 integers once per stream.** Every integer from
+  −128 through 127 has an exact BF16 representation. Convert the codes
+  to FP32 and pack their upper words in registers. The discarded lower
+  words are all zero. Apply each block scale in FP32 after the same
+  four-channel dots as decode. This fits 16 rows × 128 codes in 128
+  GRFs, leaving room for four FP32 inputs. As the last four rows finish
+  using an input, refill its buffer for the next panel. On 512 captured
+  tokens the projection fell from 1.14 to 0.88 ms in one comparison.
+  Eight unprofiled samples per variant averaged 617.2 PP512 for the
+  previous 16 × 32 schedule, 636.6 for this one and 632.0 for 8 × 32.
+  The two run orders disagreed on which of the latter two was faster.
+* **Split a 32 × 32 tile across two sets of subgroups.** With 256
+  work-items, each set of 16 SIMD8 subgroups handles 16 output rows
+  in its own 32 KiB of SLM. Both sets load the same inputs. The last
+  workgroup computes only the four gate rows and the first set writes
+  them. A second design used 128 work-items and reused 32 KiB in two
+  sequential phases. It was slower on a single 32-token tile.
+  In a fresh comparison with eight unprofiled samples per variant,
+  8 × 32, 16 × 32 and parallel 32 × 32 averaged 635.3, 625.1 and
+  634.6 PP512 respectively. TG128 averaged 23.66, 23.65 and 23.68.
+  All three matched the saved FP32 logits. The 8- and 32-row schedules
+  traded places when the run order reversed, so the extra shared memory
+  and larger workgroup had no clear throughput benefit.
+  On the 552-token DFlash2 prompt, all three generated identical text
+  and accepted 94 of 163 drafts. The first two 16-row runs reached
+  413 and 410 tokens/s, then 381 and 337 on the repeat. This variation
+  makes the apparent DFlash2 speedup inconclusive.
+* **Check the stride before replacing gathers with block reads.** In
+  the 32 × 32 HC down trial, each SIMD8 subgroup reads 128 Q8 bytes per
+  row. The next row starts 8,192 bytes later. A scalar load per row
+  needed extra moves to recover the four-byte dot order, taking 1.012 ms
+  versus 0.936 ms with gathers on 512 captured tokens. Four adjacent
+  FP16 scales fit in one eight-byte read per row. Broadcasting each
+  scale to two lanes, fetching norms during the final part reduction
+  and interleaving four independent stream sums reduced kernel time
+  from 0.942 to 0.917 ms in one run. The gain disappeared in the model.
+  Eight unprofiled samples per variant averaged 630.8 PP512 for 8 × 32,
+  628.7 for the previous 32 × 32 and 626.0 for the revised 32 × 32.
+  TG128 averaged 23.67, 23.67 and 23.68 respectively. Five-token
+  verification dispatches `hc_down_q8_m` separately.
+* **Separate the short-tile gain from the model result.** The 8 × 32
+  port loaded four scales at a time, converted the aligned low byte
+  of each Q8 word directly to FP32, and fetched the third stream while
+  reducing the first two. It prefetched norms during the last reduction
+  and interleaved two weighted sums. The last group has only four gate
+  rows. Skipping the unused dots and lane reductions cut a single
+  32-token projection from 99–103 to 88–90 microseconds in three paired
+  trials. In the model, PP32 averaged 214.4 tokens/s before and 212.4
+  after across 64 samples per version. A separate 24-sample PP512 check
+  averaged 635.5 and 634.3, with medians of 636.2 and 636.3. Without
+  the gate shortcut, the port averaged 633.7 against a fresh 637.6
+  baseline. The shortcut version matched all eight logit snapshots
+  and the dense and sparse DFlash2 states. Keep the original 8 × 32.
 * **DeltaNet** (`5084b37`, `afccca9`). One SIMD8 subgroup owned a complete
   output head, reducing in registers and avoiding an SLM barrier. That
   helped decode (5.1 to 4.4 microseconds per call) and was flat at 1,024

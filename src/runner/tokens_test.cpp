@@ -201,7 +201,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
                  "unexpected SIMD8 HC kernel resources");
   }
   constexpr uint32_t columns=8;
-  if (exact) test_require(down_m.kernel.info().local_bytes==2*16*32*4*sizeof(float),
+  if (exact) test_require(down_m.kernel.info().local_bytes==2*16*32*8*sizeof(float),
                           "unexpected HC down partial sum storage");
   test_require(up_m.kernel.info().local_bytes==(exact?tile:wide?8u:4u)*streams*columns*sizeof(float),
                "HC up SLM must hold one eight-column gate tile per stream and token");
@@ -234,7 +234,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
     if (pack) {
       test_ok(batch.add("hc_pack_f32",pack->kernel,{m*streams,1,1},{128,1,1},
           {residual,norm,packed,norms_m,mixed,low_m,ZeArg::f32(1e-6f),u(0)}));
-      test_ok(batch.add("hc_down_q8_m32",down_m.kernel,{n/4,1,1},{128,1,1},
+      test_ok(batch.add("hc_down_q8_m32",down_m.kernel,{(n+7)/8,1,1},{128,1,1},
           {packed,norms_m,q8,q8_scales,low_m,u(m)}));
     } else test_ok(batch.add("hc_down_q8_m",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
         {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));

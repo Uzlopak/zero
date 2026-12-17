@@ -45,7 +45,7 @@ int main(int argc,char** argv) {
   const auto u=[](uint32_t value){ return ZeArg::u32(value); };
   const auto f=[](float value){ return ZeArg::f32(value); };
   auto inject=upload(qwen4_test_noise(rng,size_t(capacity)*n,1.f));
-  for (uint32_t m:{8u,16u,24u,32u,40u,48u,56u,64u,128u}) {
+  for (uint32_t m:{8u,16u,24u,32u,40u,48u,56u,64u,72u,128u}) {
     auto x=upload(residual_values),ref=upload(residual_values);
     auto norms=filled(capacity*streams),want_norms=filled(capacity*streams);
     auto low=filled(capacity*n),want_low=filled(capacity*n);
@@ -61,7 +61,7 @@ int main(int argc,char** argv) {
            u(width),u(n),u(rank),f(0.25f),f(1e-6f)}));
     test_ok(batch.add("combine_pack",pack.kernel,{m*streams,1,1},{128,1,1},
         {x,weight,products,norms,block,inject,f(1e-6f),u(1)}));
-    test_ok(batch.add("down",down.kernel,{n/4,(m+31)/32,1},{128,1,1},
+    test_ok(batch.add("down",down.kernel,{(n+7)/8,(m+31)/32,1},{128,1,1},
         {products,norms,weights,scales,low,u(m)}));
     test_ok(batch.prepare());
     test_ok(batch.run());
@@ -69,6 +69,10 @@ int main(int argc,char** argv) {
     test_require(read(x)==read(ref),"combined residual changed"+at);
     test_require(read(products)==read(want_products),"packed products changed"+at);
     test_require(read(norms)==read(want_norms),"norms changed"+at);
-    test_require(read(low)==read(want_low),"down projection or guard changed"+at);
+    const auto got=read(low),expected=read(want_low);
+    for (uint32_t t=0;t<m;++t)
+      for (uint32_t r=rank;r<n;++r)
+        test_require(got[t*n+r]==expected[t*n+r],"partial gate tile changed"+at);
+    test_require(got==expected,"down projection or guard changed"+at);
   }
 }
