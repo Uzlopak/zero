@@ -1,4 +1,4 @@
-// The eight-row prefill path must match the original SIMD8 recurrence bit for bit.
+// Both fixed-shape paths must match the original SIMD8 recurrence bit for bit.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -12,6 +12,10 @@ int main(int argc,char** argv) {
   auto context=test_value(ZeContext::create());
   const auto original=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn"));
   const auto tiled=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn_prefill"));
+  const auto paired=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn_decode"));
+  const auto decode=paired.kernel.info();
+  test_require(decode.subgroup_size==8 && decode.registers==128 && !decode.spill_bytes &&
+               !decode.private_bytes && !decode.local_bytes,"unexpected GDN decode resources");
   const auto info=tiled.kernel.info();
   test_require(info.subgroup_size==8 && info.registers==256 && !info.spill_bytes &&
                !info.private_bytes && !info.local_bytes,"unexpected GDN prefill resources");
@@ -51,5 +55,19 @@ int main(int argc,char** argv) {
     };
     same("output",expected,out);
     same("state",memory,state);
+    if (m>1) continue;
+    // Replay the same recorded step against changing recurrent state. Include the
+    // zero-token case and the guard after the last row in both comparisons.
+    auto pair_state=upload(initial), pair_out=upload(filled);
+    auto single=test_value(ZeBatch::create(*context,1));
+    test_ok(single.add("gdn_decode",paired.kernel,{4,heads,1},{128,1,1},
+        {x,bias,a,pair_out,pair_state,alpha,beta,step}));
+    test_ok(single.prepare());
+    for (unsigned pass=0;pass<3;++pass) {
+      if (pass) test_ok(batch.run());
+      test_ok(single.run());
+      same("decode output",expected,pair_out);
+      same("decode state",memory,pair_state);
+    }
   }
 }

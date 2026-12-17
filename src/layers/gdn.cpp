@@ -7,8 +7,9 @@ Result<Qwen4ZeGdn> Qwen4ZeGdn::create(ZeContext& context, const std::string& dir
   ZERO_ASSIGN(q8,Qwen4ZeKernel::load(context,directory,"dense_proj_q8"));
   ZERO_ASSIGN(conv,Qwen4ZeKernel::load(context,directory,"conv"));
   ZERO_ASSIGN(gdn,Qwen4ZeKernel::load(context,directory,"gdn"));
+  ZERO_ASSIGN(paired,Qwen4ZeKernel::load(context,directory,"gdn_decode"));
   ZERO_ASSIGN(out,Qwen4ZeKernel::load(context,directory,"gdn_out_sigmoid"));
-  return Qwen4ZeGdn(std::move(q5),std::move(q8),std::move(conv),std::move(gdn),std::move(out));
+  return Qwen4ZeGdn(std::move(q5),std::move(q8),std::move(conv),std::move(gdn),std::move(paired),std::move(out));
 }
 
 Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuffer& x, const ZeBuffer& y,
@@ -30,10 +31,16 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
   ZERO_CHECK(qwen4_ze_dense(batch,q5_.kernel,x,w.qkv_gate,t.projected,s.hidden,channels+inner));
   ZERO_CHECK(batch.add("gdn_conv",conv_.kernel,{heads,1,1},{128,1,1},
       {t.projected,w.conv,t.mixed,state.history,step,ZeArg::u32(heads),ZeArg::u32(2*s.key_heads),ZeArg::u32(0)}));
-  // The last two rows of beta_alpha are alpha; the state is written in place.
-  ZERO_CHECK(batch.add("gdn",gdn_.kernel,{width/16,s.value_heads,1},{128,1,1},
-      {t.mixed,w.dt,w.a,t.out,state.memory,ZeArg(t.beta_alpha,s.value_heads*sizeof(float)),t.beta_alpha,
-       t.projected /* deltas: unused */,step,ZeArg::u32(s.value_heads),ZeArg::u32(s.key_heads),ZeArg::u32(0)}));
+  const ZeArg alpha(t.beta_alpha,s.value_heads*sizeof(float));
+  if (s.key_heads==16 && s.value_heads==32) {
+    // Sixteen SIMD8 subgroups advance two adjacent state rows each.
+    ZERO_CHECK(batch.add("gdn_decode",paired_.kernel,{width/32,s.value_heads,1},{128,1,1},
+        {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,step}));
+  } else {
+    ZERO_CHECK(batch.add("gdn",gdn_.kernel,{width/16,s.value_heads,1},{128,1,1},
+        {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,t.projected /* deltas: unused */,
+         step,ZeArg::u32(s.value_heads),ZeArg::u32(s.key_heads),ZeArg::u32(0)}));
+  }
   ZERO_CHECK(batch.add("gdn_out",out_.kernel,{(s.value_heads+15)/16,1,1},{128,1,1},
       {t.out,w.norm,ZeArg(t.projected,channels*sizeof(float)),t.gated,step,ZeArg::u32(s.value_heads)}));
   return batch.add("gdn_proj",q8_.kernel,{(s.hidden+15)/16,1,1},{128,1,1},
