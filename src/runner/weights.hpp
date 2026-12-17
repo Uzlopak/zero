@@ -40,8 +40,7 @@ class Qwen4ZeWeights {
   [[nodiscard]] Result<const ZeBuffer*> plain(const std::string& name, GgufType, size_t rows, size_t width);
   // One immutable layout for all router kernels. Omit only a completely zero low word plane.
   [[nodiscard]] Result<const ZeBuffer*> router(const std::string& name, size_t rows, size_t width);
-  // Expert rows interleaved in groups of eight for the expert kernels: Q4_K (qwen4_ze_interleave_q4k,
-  // down) or IQ4_XS (qwen4_ze_interleave_iq4xs, gate and up).
+  // Expert down uses groups of eight Q4_K rows. Gate and up share the 32-row IQ4_XS layout.
   [[nodiscard]] Result<const ZeBuffer*> grouped(const std::string& name, GgufType, size_t rows, size_t width);
   // Q4_K, Q5_K, Q6_K or IQ4_XS blocks as qwen4_ze_pack gives them.
   [[nodiscard]] Result<const ZeBuffer*> packed(const std::string& name, GgufType, size_t rows, size_t width);

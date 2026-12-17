@@ -53,13 +53,13 @@ struct ExpertReader::State {
     const uint64_t base=offsets[layer][part]+ids[index]*bytes;
     auto target=out.subspan(index*record+part*gate_bytes,bytes);
     // Keep requests within one ReadAhead piece even for large projections.
-    // The interleavers never mix bytes across groups of eight rows.
-    const size_t group=bytes/rows*8;
+    // IQ4_XS interleaves four SIMD8 groups across each K block.
+    const size_t strip=down?8:32, group=bytes/rows*strip;
     const size_t chunk=std::max(size_t(1),(size_t(2)<<20)/group)*group;
     for (size_t at=0;at<bytes;at+=chunk) {
       auto dst=target.subspan(at,std::min(chunk,bytes-at));
       ZERO_ASSIGN(raw,worker.source->get({base+at,dst.size()}));
-      const size_t count=dst.size()/group*8;
+      const size_t count=dst.size()/group*strip;
       ZERO_CHECK(down?qwen4_ze_interleave_q4k(raw,count,cols,dst):qwen4_ze_interleave_iq4xs(raw,count,cols,dst));
     }
     return {};

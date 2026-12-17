@@ -482,11 +482,10 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
                "moe_iq4xs requires SIMD8 with 128 GRFs and no spills or scratch");
   const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_iq4xs_m").c_str()));
   const uint32_t iq_rows=wide?32:128;
-  test_require(iq4_m.kernel.info().spill_bytes==0,"moe_iq4xs_m spills");
-  if (wide) test_require(iq4_m.kernel.info().subgroup_size==8 && iq4_m.kernel.info().registers==128 &&
-                         !iq4_m.kernel.info().private_bytes,
-                         "moe_iq4xs_m8 requires SIMD8 and the 128-GRF layout");
-  // Interleaved in groups of eight rows, as the loader stores them.
+  const auto& batch_info=iq4_m.kernel.info();
+  test_require(batch_info.subgroup_size==8 && batch_info.registers==128 &&
+               !batch_info.spill_bytes && !batch_info.private_bytes,
+               "batched IQ4_XS requires SIMD8 and 128 GRFs without spills or scratch");
   const auto interleaved=[&] {
     const auto raw=qwen4_test_blocks(rng,size_t(count)*width*(hidden/256),136,{0},0.002f);
     std::vector<uint8_t> mixed(raw.size());

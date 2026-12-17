@@ -281,8 +281,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     // tile indices and arithmetic. Cached weights stay in their device slots.
     auto project_lists=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
       const ZeArg lengths(counts,offset),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
-      const uint32_t entries=i==0?32:64;
-      ZERO_CHECK(add(i==0?"moe_iq4xs_a16":"moe_iq4xs_joint",{(m+entries-1)/entries,w/64,bound},64,
+      const uint32_t entries=i==0?32:64, rows=i==0?64:32;
+      ZERO_CHECK(add(i==0?"moe_iq4xs_a16":"moe_iq4xs_joint",{(m+entries-1)/entries,w/rows,bound},rows,
           {buffer("x16_tiles"),*weights.gate,lengths,*weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m)}));
       // Two groups alternate 24-entry chunks of each list, each covering 256 output rows.
       return add("moe_q4k_f16",{2,hidden/256,bound},64,

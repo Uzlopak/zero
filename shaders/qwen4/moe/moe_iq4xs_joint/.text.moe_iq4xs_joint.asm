@@ -1,124 +1,68 @@
 // Joint ABI: argument 3 is up weights. Its arena view offset occupies r5.6;
 // the gate offset stays in r5.7. Unused capacity is carried at payload offset 88.
 // r5.0 keeps the padded entry origin for the packed output after starts is read.
-// Scalar bookkeeping stays in r6.6 (expert) and, after local IDs die, r1.0..7:
-// count-base+7, K/32, tile start, weight row offset, empty-tile flag,
+// Scalar bookkeeping stays in r6.6 (expert) and r1.0..7:
+// count-base+7, K/32, tile start, header offset, subgroup panel adjustment,
 // second, third and fourth tile offsets. Each subgroup covers up to 64 entries.
 // Setup copies need explicit fixed-pipe waits: removing the spill sends changes
 // instruction distances, including the predicates that guard partial tiles.
-L0:
+LLean:
 (W)     mov (8|M0)               r96.0<1>:ud  0x0:ud
-(W)     and (1|M0)               r96.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud
-(W)     and (1|M0)               r96.0<1>:uw  r0.4<0;1,0>:uw    0xFF:uw
-(W)     add (1|M0)               r96.2<1>:ud  r96.2<0;1,0>:ud  0x40:ud              {I@2}
-(W)     add (1|M0)               r96.2<1>:ud  r96.2<0;1,0>:ud  0x0:ud              {I@1}
-(W)     mad (1|M0)               r96.2<1>:ud  r96.2<0;0>:ud    r96.0<0;0>:uw    0x60:uw              {I@1}
-(W)     mov (8|M0)               r4.0<1>:ud    r1.0<1;1,0>:ud
-(W)     send.dc0 (8|M0)          r1       r96    null:0  0x0            0x022843FD           {A@1,$0} // wr:1h+0, rd:2; oword aligned block read x4
-(W)     add (1|M0)               r96.2<1>:ud  r96.2<0;1,0>:ud  0x40:uw              {$0.src}
-(W)     send.dc0 (8|M0)          r3       r96    null:0  0x0            0x021842FD           {A@1,$1} // wr:1h+0, rd:1; oword aligned block read x2
-        nop
-        nop
-(W)     mov (8|M0)               r96.0<1>:ud  0x0:ud                              {$1.src}
 (W)     and (1|M0)               r96.2<1>:ud  r0.0<0;1,0>:ud    0xFFFFFFC0:ud
 (W)     add (1|M0)               r96.2<1>:ud  r96.2<0;1,0>:ud  0x0:ud              {I@1}
 (W)     send.dc0 (8|M0)          r5       r96    null:0  0x0            0x022843FD           {A@1,$2} // wr:1h+0, rd:2; oword aligned block read x4
-(W)     mov (8|M0)               r2.0<1>:ud    r0.0<1;1,0>:ud                   {$0.dst}
+(W)     mov (8|M0)               r2.0<1>:ud    r0.0<1;1,0>:ud
         sync.nop                             null                             {Compacted,$2.dst}
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
 (W)     mov (1|M0)               r4.0<1>:d     r2.7<0;1,0>:d                    {A@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.2<0;1,0>:d                    {A@1}
-        sync.nop                             null                             {Compacted,$1.dst}
-(W)     mov (8|M0)               r3.0<1>:f     r4.0<1;1,0>:f                    {Compacted,I@2}
 (W)     shl (1|M0)               r96.2<1>:d   r2.1<0;1,0>:d     6:w
-(W)     shl (1|M0)               r6.7<1>:d     r3.0<0;1,0>:d     2:w               {Compacted,F@1}
 (W)     mov (1|M0)               r6.6<1>:ud    r4.0<0;1,0>:ud
+(W)     shl (1|M0)               r6.7<1>:d     r4.0<0;1,0>:d     2:w               {Compacted,I@1}
 (W)     mov (1|M0)               r7.0<1>:ud    r6.7<0;1,0>:d                    {I@1}
 (W)     send.ugm (1|M0)          r96     r7      null:0  a0.0        0x22108500           {ExBSO,A@1,$4} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
 (W)     mov (1|M0)               r96.4<1>:d   r96.0<0;1,0>:d                  {$4.dst}
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r96.2<0;1,0>:ud  r96.4<0;1,0>:ud {I@1}
 (~f0.0) goto (8|M0)                          L17032                  L17032
-L480:
-        cmp (8|M0)    (lt)f1.1   null<1>:uw    r1.0<1;1,0>:uw    0x100:uw
-(~f1.1) goto (8|M0)                          L1528                  L1528
-L512:
-        and (8|M0)               r97.0<1>:w    r1.0<1;1,0>:w     15:w
-(W)     mov (1|M0)               r97.4<1>:f    5.310016e-16:f
-        cmp (8|M0)    (lt)f0.0   null<1>:uw    r97.0<1;1,0>:uw   0xC:uw              {I@1}
-        cmp (8|M0)    (lt)f1.0   null<1>:uw    r97.0<1;1,0>:uw   0x8:uw
-        cmp (8|M0)    (lt)f0.1   null<1>:uw    r97.0<1;1,0>:uw   0x4:uw
-(W)     mov (1|M0)               r3.8<1>:hf    0x18:hf
-        cmp (8|M0)    (lt)f1.1   null<1>:uw    r1.0<1;1,0>:uw    0xC0:uw
-        shr (8|M0)               r3.0<1>:uw    r1.0<1;1,0>:uw    1:w
-(f0.0)  sel (8|M0)               r95.0<1>:d   r97.4<0;1,0>:d    1901675829:d               {F@2}
-(f1.0)  mov (8|M0)               r95.0<1>:f   0xF6EADDCF:f                               {I@1}
-(f0.1)  mov (8|M0)               r95.0<1>:f   0xBFAD9881:f
-        cmp (8|M0)    (lt)f1.0   null<1>:uw    r1.0<1;1,0>:uw    0x80:uw              {F@2}
-        cmp (8|M0)    (lt)f0.1   null<1>:uw    r1.0<1;1,0>:uw    0x40:uw              {F@1}
-        shl (8|M0)               r86.0<1>:w    r1.0<1;1,0>:w     3:w
-        bfn.0x78 (8|M0)          r12.0<1>:uw   r3.0<1;0>:uw      r3.8<0;0>:w       24:w               // (~s0|~s1)^~s2
-(f1.1)  sel (8|M0)               r94.0<1>:d   r97.4<0;1,0>:d    1901675829:d
-        bfn.0x78 (8|M0)          r14.0<1>:uw   r86.0<1;0>:uw     r3.8<0;0>:w       24:w               {I@3} // (~s0|~s1)^~s2
-(f1.0)  mov (8|M0)               r94.0<1>:f   0xF6EADDCF:f                               {I@2}
-        mov (8|M0)               r83.0<1>:d    r12.0<1;1,0>:uw
-(f0.1)  mov (8|M0)               r94.0<1>:f   0xBFAD9881:f
-        shl (8|M0)               r95.0<1>:d   r95.0<1;1,0>:d   r14.0<1;1,0>:uw  {I@2}
-        shl (8|M0)               r94.0<1>:d   r94.0<1;1,0>:d   r83.0<1;1,0>:d   {Compacted,A@1}
-        asr (8|M0)               r95.0<1>:d   r95.0<1;1,0>:d   24:w               {Compacted,I@2}
-        asr (8|M0)               r94.0<1>:d   r94.0<1;1,0>:d   24:w               {Compacted,I@2}
-        mov (8|M0)               r13.0<1>:f    r95.0<1;1,0>:d                  {Compacted,I@2}
-        mov (8|M0)               r11.0<1>:f    r94.0<1;1,0>:d                  {Compacted,I@1}
-        shl (8|M0)               r87.0<1>:w    r1.0<1;1,0>:w     2:w
-        mov (8|M0)               r82.0<1>:hf   r13.0<1;1,0>:f                   {F@2}
-        mov (8|M0)               r7.0<2>:hf    r11.0<1;1,0>:f                   {F@2}
-        mov (8|M0)               r10.0<1>:ud   r87.0<1;1,0>:uw                  {I@1}
-        mov (8|M0)               r93.1<2>:uw   r7.0<2;1,0>:uw                   {F@1}
-        mov (8|M0)               r93.0<2>:uw   r82.0<1;1,0>:uw
-        mov (8|M0)               r91.8<1>:hf   r82.8<1;1,0>:hf
-        send.slm (8|M0)          null     r10     r93:1   0x0            0x02000504           {A@1,$5} // wr:1+1, rd:0; store.slm.d32.a32
-(~f1.1) goto (8|M0)                          L1528                  L1528
-L1032:
-(W)     mov (1|M0)               r6.2<1>:f     5.310016e-16:f
-        mov (8|M0)               r85.0<1>:d    r87.0<1;1,0>:uw
-(f1.0)  sel (8|M0)               r3.0<1>:d     r6.2<0;1,0>:d     1901675829:d               {F@1}
-(f0.1)  mov (8|M0)               r3.0<1>:f     0xF6EADDCF:f                               {I@1}
-        add (8|M0)               r8.0<1>:d     r85.0<1;1,0>:d    256:w               {Compacted}
-        shl (8|M0)               r3.0<1>:d     r3.0<1;1,0>:d     r83.0<1;1,0>:d   {Compacted,F@1}
-        mov (8|M0)               r90.8<1>:hf   r82.8<1;1,0>:hf
-        asr (8|M0)               r3.0<1>:d     r3.0<1;1,0>:d     24:w               {Compacted,I@1}
-        mov (8|M0)               r9.0<1>:f     r3.0<1;1,0>:d                    {Compacted,I@1}
-        mov (8|M0)               r3.0<2>:hf    r9.0<1;1,0>:f                    {F@1}
-        mov (8|M0)               r92.1<2>:uw   r3.0<2;1,0>:uw                   {F@1}
-        mov (8|M0)               r92.0<2>:uw   r82.0<1;1,0>:uw
-        send.slm (8|M0)          null     r8      r92:1   0x0            0x02000504           {A@1,$6} // wr:1+1, rd:0; store.slm.d32.a32
-(~f1.0) goto (8|M0)                          L1528                  L1528
-L1224:
-(W)     mov (1|M0)               r96.0<1>:f   5.310016e-16:f
-        mov (8|M0)               r89.8<1>:hf   r82.8<1;1,0>:hf
-(f0.1)  sel (8|M0)               acc0.0<1>:d   r96.0<0;1,0>:d   1901675829:d               {F@2}
-        shl (8|M0)               r94.0<1>:d   acc0.0<1;1,0>:d   r83.0<1;1,0>:d
-        shr (8|M0)               r94.0<1>:ud  r94.0<1;1,0>:ud  24:w               {I@1}
-        mov (8|M0)               r7.0<2>:hf    r94.0<1;1,0>:ud                 {I@1}
-        mov (8|M0)               r91.1<2>:uw   r7.0<2;1,0>:uw                   {F@1}
-        mov (8|M0)               r91.0<2>:uw   r82.0<1;1,0>:uw
-        or (8|M0)                r7.0<1>:d     r85.0<1;1,0>:d    512:w               {Compacted}
-        send.slm (8|M0)          null     r7      r91:1   0x0            0x02000504           {A@1,$7} // wr:1+1, rd:0; store.slm.d32.a32
-(~f0.1) goto (8|M0)                          L1528                  L1528
-L1392:
-(W)     mov (1|M0)               r6.2<1>:f     0x71594535:f
-        or (8|M0)                r102.0<1>:d   r85.0<1;1,0>:d    768:w               {Compacted}
-        shl (8|M0)               r84.0<1>:d    r6.2<0;1,0>:d     r83.0<1;1,0>:d   {Compacted,F@1}
-        mov (8|M0)               r88.0<2>:uw   r82.0<1;1,0>:uw
-        shr (8|M0)               r84.0<1>:ud   r84.0<1;1,0>:ud   24:w               {I@2}
-        sync.nop                             null                             {Compacted,$3.src}
-        mov (8|M0)               r4.0<2>:hf    r84.0<1;1,0>:ud                  {I@1}
-        mov (8|M0)               r82.8<1>:uw   r4.0<2;1,0>:uw                   {F@1}
-        mov (8|M0)               r88.1<2>:uw   r82.8<1;1,0>:uw                  {I@1}
-        send.slm (8|M0)          null     r102    r88:1   0x0            0x02000504           {A@1,$8} // wr:1+1, rd:0; store.slm.d32.a32
-L1528:
-        join (8|M0)                          L17032
-L1544:
-        sync.nop                             null                             {Compacted,$8.src}
+// r8 holds the exact FP16 IQ4_XS codebook in nibble order. Each SIMD8 subgroup
+// fills four consecutive 16-word rows. The high nibble selects the row, and
+// lanes 0..7 supply low nibbles 0..7 and 8..15 in two consecutive registers.
+(W)     mov (1|M0) r8.0<1>:ud 0xd680d7f0:ud
+(W)     mov (1|M0) r8.1<1>:ud 0xd410d530:ud
+(W)     mov (1|M0) r8.2<1>:ud 0xd060d220:ud
+(W)     mov (1|M0) r8.3<1>:ud 0xc900cd80:ud
+(W)     mov (1|M0) r8.4<1>:ud 0x4a803c00:ud
+(W)     mov (1|M0) r8.5<1>:ud 0x50c04e40:ud
+(W)     mov (1|M0) r8.6<1>:ud 0x545052a0:ud
+(W)     mov (1|M0) r8.7<1>:ud 0x57105590:ud
+(W)     shl (1|M0) r9.0<1>:ud r2.8<0;1,0>:ub 3:w
+(W)     shl (1|M0) r10.0<1>:ud r2.8<0;1,0>:ub 8:w
+(W)     add (1|M0) a0.0<1>:uw r9.0<0;1,0>:uw 256:uw {I@2}
+        sync.nop null {A@1}
+(W)     mov (4|M0) r11.0<1>:uw r[a0.0]<1;1,0>:uw {A@1}
+        mov (8|M0) r12.0<1>:ud r8.0<1;1,0>:uw
+        mov (8|M0) r13.0<1>:ud r8.8<1;1,0>:uw
+(W)     shl (1|M0) r14.0<1>:ud r11.0<0;1,0>:uw 16:w {I@3}
+(W)     add (1|M0) r48.0<1>:ud r10.0<0;1,0>:ud 0:w
+        or (8|M0) r16.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
+        or (8|M0) r17.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@3}
+(W)     send.slm (1|M0) null r48 r16:2 0x0 0x0200D504 {A@1,$0}
+(W)     shl (1|M0) r14.0<1>:ud r11.1<0;1,0>:uw 16:w
+(W)     add (1|M0) r49.0<1>:ud r10.0<0;1,0>:ud 64:w
+        or (8|M0) r18.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
+        or (8|M0) r19.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@3}
+(W)     send.slm (1|M0) null r49 r18:2 0x0 0x0200D504 {A@1,$1}
+(W)     shl (1|M0) r14.0<1>:ud r11.2<0;1,0>:uw 16:w
+(W)     add (1|M0) r50.0<1>:ud r10.0<0;1,0>:ud 128:w
+        or (8|M0) r20.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
+        or (8|M0) r21.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@3}
+(W)     send.slm (1|M0) null r50 r20:2 0x0 0x0200D504 {A@1,$2}
+(W)     shl (1|M0) r14.0<1>:ud r11.3<0;1,0>:uw 16:w
+(W)     add (1|M0) r51.0<1>:ud r10.0<0;1,0>:ud 192:w
+        or (8|M0) r22.0<1>:ud r12.0<1;1,0>:ud r14.0<0;1,0>:ud {I@2}
+        or (8|M0) r23.0<1>:ud r13.0<1;1,0>:ud r14.0<0;1,0>:ud {I@3}
+(W)     send.slm (1|M0) null r51 r22:2 0x0 0x0200D504 {A@1,$3}
+        sync.allrd ($0,$1,$2,$3)
 (W)     send.slm (1|M0)          r88      r2      null:0  0x0            0x0210001F           {$9} // wr:1+0, rd:1; fence.slm.none.group
 (W)     mov (1|M0)               r87.2<1>:f    0.0:f                               {Compacted}
 (W)     mov (2|M0)               r87.10<1>:ub  r2.11<0;1,0>:ub                  {F@1}
@@ -126,9 +70,9 @@ L1544:
 (W)     send.gtwy (1|M0)         null     r87     null:0  0x0            0x02000004           {A@2,$10} // wr:1+0, rd:0; signal barrier
 (W)     sync.bar                             null
 (W)     shr (1|M0)               r9.0<1>:ud    r5.4<0;1,0>:ud    5:w
-(W)     add3 (1|M0)              r8.0<1>:d     r96.4<0;0>:d     -r96.2<0;0>:d    7:w               {$6.src}
+(W)     add3 (1|M0)              r8.0<1>:d     r96.4<0;0>:d     -r96.2<0;0>:d    7:w
 (W)     mov (8|M0)               r93.0<1>:f   r9.0<1;1,0>:f                    {Compacted,I@2}
-(W)     shl (1|M0)               r96.0<1>:d   r2.6<0;1,0>:d     6:w               {Compacted}
+(W)     shl (1|M0)               r96.0<1>:d   r2.6<0;1,0>:d     5:w               {Compacted}
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r93.0<0;1,0>:d   0:w               {F@1}
 (W)     shl (1|M0)               r6.2<1>:d     r2.8<0;1,0>:ub    3:w
 (W)     mov (1|M0)               r1.0<1>:ud    r8.0<0;1,0>:ud                   {A@4}
@@ -269,7 +213,6 @@ L1784:
 L2824:
         join (8|M0)                          L8600
 L2840:
-        sync.nop                             null                             {Compacted,$3.src}
         sync.nop                             null                             {A@1}
 (W)     mov (1|M0)               r3.0<1>:ud    r6.6<0;1,0>:ud
 (W)     mov (1|M0)               r4.0<1>:ud    r1.0<0;1,0>:ud
@@ -279,139 +222,154 @@ L2840:
 (W)     shl (1|M0)               r74.0<1>:d    r5.4<0;1,0>:d     4:w               {Compacted}
 (W)     mov (1|M0)               r6.2<1>:d     252645135:d
 (W)     mov (1|M0)               r96.7<1>:d   15:w
-// Additional gate/up sums for entries 32 through 63.
-        mov (8|M0) r128.0<1>:ud 0:ud
-        mov (8|M0) r129.0<1>:ud 0:ud
-        mov (8|M0) r130.0<1>:ud 0:ud
-        mov (8|M0) r131.0<1>:ud 0:ud
-        mov (8|M0) r132.0<1>:ud 0:ud
-        mov (8|M0) r133.0<1>:ud 0:ud
-        mov (8|M0) r134.0<1>:ud 0:ud
-        mov (8|M0) r135.0<1>:ud 0:ud
-        mov (8|M0) r136.0<1>:ud 0:ud
-        mov (8|M0) r137.0<1>:ud 0:ud
-        mov (8|M0) r138.0<1>:ud 0:ud
-        mov (8|M0) r139.0<1>:ud 0:ud
-        mov (8|M0) r140.0<1>:ud 0:ud
-        mov (8|M0) r141.0<1>:ud 0:ud
-        mov (8|M0) r142.0<1>:ud 0:ud
-        mov (8|M0) r143.0<1>:ud 0:ud
-        mov (8|M0) r144.0<1>:ud 0:ud
-        mov (8|M0) r145.0<1>:ud 0:ud
-        mov (8|M0) r146.0<1>:ud 0:ud
-        mov (8|M0) r147.0<1>:ud 0:ud
-        mov (8|M0) r148.0<1>:ud 0:ud
-        mov (8|M0) r149.0<1>:ud 0:ud
-        mov (8|M0) r150.0<1>:ud 0:ud
-        mov (8|M0) r151.0<1>:ud 0:ud
-        mov (8|M0) r152.0<1>:ud 0:ud
-        mov (8|M0) r153.0<1>:ud 0:ud
-        mov (8|M0) r154.0<1>:ud 0:ud
-        mov (8|M0) r155.0<1>:ud 0:ud
-        mov (8|M0) r156.0<1>:ud 0:ud
-        mov (8|M0) r157.0<1>:ud 0:ud
-        mov (8|M0) r158.0<1>:ud 0:ud
-        mov (8|M0) r159.0<1>:ud 0:ud
-        mov (8|M0) r160.0<1>:ud 0:ud
-        mov (8|M0) r161.0<1>:ud 0:ud
-        mov (8|M0) r162.0<1>:ud 0:ud
-        mov (8|M0) r163.0<1>:ud 0:ud
-        mov (8|M0) r164.0<1>:ud 0:ud
-        mov (8|M0) r165.0<1>:ud 0:ud
-        mov (8|M0) r166.0<1>:ud 0:ud
-        mov (8|M0) r167.0<1>:ud 0:ud
-        mov (8|M0) r168.0<1>:ud 0:ud
-        mov (8|M0) r169.0<1>:ud 0:ud
-        mov (8|M0) r170.0<1>:ud 0:ud
-        mov (8|M0) r171.0<1>:ud 0:ud
-        mov (8|M0) r172.0<1>:ud 0:ud
-        mov (8|M0) r173.0<1>:ud 0:ud
-        mov (8|M0) r174.0<1>:ud 0:ud
-        mov (8|M0) r175.0<1>:ud 0:ud
-        mov (8|M0) r176.0<1>:ud 0:ud
-        mov (8|M0) r177.0<1>:ud 0:ud
-        mov (8|M0) r178.0<1>:ud 0:ud
-        mov (8|M0) r179.0<1>:ud 0:ud
-        mov (8|M0) r180.0<1>:ud 0:ud
-        mov (8|M0) r181.0<1>:ud 0:ud
-        mov (8|M0) r182.0<1>:ud 0:ud
-        mov (8|M0) r183.0<1>:ud 0:ud
-        mov (8|M0) r184.0<1>:ud 0:ud
-        mov (8|M0) r185.0<1>:ud 0:ud
-        mov (8|M0) r186.0<1>:ud 0:ud
-        mov (8|M0) r187.0<1>:ud 0:ud
-        mov (8|M0) r188.0<1>:ud 0:ud
-        mov (8|M0) r189.0<1>:ud 0:ud
-        mov (8|M0) r190.0<1>:ud 0:ud
-        mov (8|M0) r191.0<1>:ud 0:ud
-        mov (8|M0)               r63.0<1>:ud   0x0:ud
-        mov (8|M0)               r64.0<1>:ud   0x0:ud
-        mov (8|M0)               r65.0<1>:ud   0x0:ud
-        mov (8|M0)               r66.0<1>:ud   0x0:ud
-        mov (8|M0)               r67.0<1>:ud   0x0:ud
-        mov (8|M0)               r68.0<1>:ud   0x0:ud
-        mov (8|M0)               r69.0<1>:ud   0x0:ud
-        mov (8|M0)               r70.0<1>:ud   0x0:ud
-        mov (8|M0)               r55.0<1>:ud   0x0:ud
-        mov (8|M0)               r56.0<1>:ud   0x0:ud
-        mov (8|M0)               r57.0<1>:ud   0x0:ud
-        mov (8|M0)               r58.0<1>:ud   0x0:ud
-        mov (8|M0)               r59.0<1>:ud   0x0:ud
-        mov (8|M0)               r60.0<1>:ud   0x0:ud
-        mov (8|M0)               r61.0<1>:ud   0x0:ud
-        mov (8|M0)               r62.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r47.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r48.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r49.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r50.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r51.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r52.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r53.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r54.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r39.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r40.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r41.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r42.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r43.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r44.0<1>:f    0.0:f                               {Compacted}
-(W)     shl (1|M0)               r96.0<1>:d   r3.0<0;1,0>:d     2:w               {Compacted,$12.dst}
-        mov (8|M0)               r45.0<1>:f    0.0:f                               {Compacted}
+(W)     shl (1|M0)               r96.0<1>:d   r3.0<0;1,0>:d     2:w               {Compacted}
 (W)     mov (1|M0)               r71.0<1>:ud   r96.0<0;1,0>:d                  {I@1}
-        mov (8|M0)               r46.0<1>:f    0.0:f                               {Compacted}
         sync.nop                             null                             {Compacted,I@1}
 (W)     send.ugm (1|M0)          r96     r71     null:0  a0.0        0x22108500           {ExBSO,$13} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
-        mov (8|M0)               r7.0<1>:f     0.0:f                               {Compacted,$7.src}
-        mov (8|M0)               r8.0<1>:f     0.0:f                               {Compacted,$11.src}
-        mov (8|M0)               r9.0<1>:f     0.0:f                               {Compacted}
-        mov (8|M0)               r10.0<1>:f    0.0:f                               {Compacted,$5.src}
-        mov (8|M0)               r11.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r12.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r13.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r14.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r15.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r16.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r17.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r18.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r19.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r20.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r21.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r22.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r31.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r32.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r33.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r34.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r35.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r36.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r37.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r38.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r23.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r24.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r25.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r26.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r27.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r28.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r29.0<1>:f    0.0:f                               {Compacted}
-        mov (8|M0)               r30.0<1>:f    0.0:f                               {Compacted}
+// Clear only live gate/up tiles. r1.0 is the remaining entry count plus seven.
+        mov (8|M0) r23.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r24.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r25.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r26.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r27.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r28.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r29.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r30.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r31.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r32.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r33.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r34.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r35.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r36.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r37.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r38.0<1>:f 0.0:f {Compacted}
+(W)     cmp (1|M0) (le)f1.0 null<1>:ud r1.0<0;1,0>:ud 15:ud
+(W&f1.0) jmpi LSumsReady
+        mov (8|M0) r7.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r8.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r9.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r10.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r11.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r12.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r13.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r14.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r15.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r16.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r17.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r18.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r19.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r20.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r21.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r22.0<1>:f 0.0:f {Compacted}
+(W)     cmp (1|M0) (le)f1.0 null<1>:ud r1.0<0;1,0>:ud 23:ud
+(W&f1.0) jmpi LSumsReady
+        mov (8|M0) r39.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r40.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r41.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r42.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r43.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r44.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r45.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r46.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r47.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r48.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r49.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r50.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r51.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r52.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r53.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r54.0<1>:f 0.0:f {Compacted}
+(W)     cmp (1|M0) (le)f1.0 null<1>:ud r1.0<0;1,0>:ud 31:ud
+(W&f1.0) jmpi LSumsReady
+        mov (8|M0) r55.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r56.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r57.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r58.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r59.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r60.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r61.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r62.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r63.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r64.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r65.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r66.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r67.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r68.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r69.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r70.0<1>:f 0.0:f {Compacted}
+(W)     cmp (1|M0) (le)f1.0 null<1>:ud r1.0<0;1,0>:ud 39:ud
+(W&f1.0) jmpi LSumsReady
+        mov (8|M0) r128.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r129.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r130.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r131.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r132.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r133.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r134.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r135.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r136.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r137.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r138.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r139.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r140.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r141.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r142.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r143.0<1>:f 0.0:f {Compacted}
+(W)     cmp (1|M0) (le)f1.0 null<1>:ud r1.0<0;1,0>:ud 47:ud
+(W&f1.0) jmpi LSumsReady
+        mov (8|M0) r144.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r145.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r146.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r147.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r148.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r149.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r150.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r151.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r152.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r153.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r154.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r155.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r156.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r157.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r158.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r159.0<1>:f 0.0:f {Compacted}
+(W)     cmp (1|M0) (le)f1.0 null<1>:ud r1.0<0;1,0>:ud 55:ud
+(W&f1.0) jmpi LSumsReady
+        mov (8|M0) r160.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r161.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r162.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r163.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r164.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r165.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r166.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r167.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r168.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r169.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r170.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r171.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r172.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r173.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r174.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r175.0<1>:f 0.0:f {Compacted}
+(W)     cmp (1|M0) (le)f1.0 null<1>:ud r1.0<0;1,0>:ud 63:ud
+(W&f1.0) jmpi LSumsReady
+        mov (8|M0) r176.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r177.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r178.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r179.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r180.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r181.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r182.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r183.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r184.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r185.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r186.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r187.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r188.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r189.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r190.0<1>:f 0.0:f {Compacted}
+        mov (8|M0) r191.0<1>:f 0.0:f {Compacted}
+LSumsReady:
 (W)     add (1|M0)               r96.1<1>:d   r96.0<0;1,0>:d   r96.2<0;1,0>:d  {$13.dst}
 // Keep the padded entry origin after the input address replaces the starts binding.
 (W)     mov (1|M0)               r5.0<1>:ud    r96.1<0;1,0>:ud                 {I@1}
@@ -426,8 +384,13 @@ L2840:
 (W)     shl (1|M0)               r3.0<1>:d     r5.4<0;1,0>:d     5:w               {Compacted}
 (W)     add (1|M0)               r96.0<1>:d   r96.0<0;1,0>:d   r6.7<0;1,0>:d    {Compacted,I@2}
 (W)     shr (1|M0)               r96.0<1>:ud  r96.0<0;1,0>:ud  3:w               {I@1}
+(W)     and (1|M0) r73.0<1>:ud r96.0<0;1,0>:ud 3:ud {I@1}
+(W)     and (1|M0) r96.0<1>:ud r96.0<0;1,0>:ud 0xfffffffc:ud
 (W)     mul (1|M0)               acc0.0<1>:d   r96.0<0;1,0>:d   r96.2<0;1,0>:uw {Compacted,I@1}
 (W)     mach (1|M0)              r72.0<1>:d    r96.0<0;1,0>:d   r96.1<0;1,0>:d  {Compacted}
+(W)     mul (1|M0) r75.0<1>:ud r73.0<0;1,0>:ud 64:uw
+(W)     mul (1|M0) r76.0<1>:ud r73.0<0;1,0>:ud 192:uw
+(W)     add (1|M0) r72.0<1>:ud r72.0<0;1,0>:ud r75.0<0;1,0>:ud {I@2}
 (W)     shr (1|M0)               r96.0<1>:ud  r4.0<0;1,0>:ud    3:w
 (W)     mul (1|M0)               r4.0<1>:d     r5.4<0;1,0>:d     48:w               {Compacted}
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r96.0<0;1,0>:d   0:w               {I@2}
@@ -441,7 +404,7 @@ L2840:
         sync.nop                             null                             {A@1}
 (W)     mov (1|M0)               r1.2<1>:ud    r71.0<0;1,0>:ud                  {A@2}
 (W)     mov (1|M0)               r1.3<1>:ud    r72.0<0;1,0>:ud
-(W)     mov (1|M0)               r1.4<1>:ud    r73.0<0;1,0>:ud
+(W)     mov (1|M0) r1.4<1>:ud r76.0<0;1,0>:ud
 (W)     mov (1|M0)               r1.5<1>:ud    r74.0<0;1,0>:ud
         sync.nop                             null                             {A@1}
 (W)     cmp (8|M0)    (gt)f0.1   null<1>:ud    r96.0<0;1,0>:ud  0x17:uw
@@ -463,21 +426,23 @@ L2840:
 (W)     mul (1|M0) r192.1<1>:ud r5.4<0;1,0>:ud 80:uw
 (W)     mul (1|M0) r192.2<1>:ud r5.4<0;1,0>:ud 96:uw
 (W)     mul (1|M0) r192.3<1>:ud r5.4<0;1,0>:ud 112:uw
-// K is a multiple of 256. Read two 32-channel panels per projection into
+// Each 4352-byte K block starts with four 64-byte headers. Group h reads
+// its panel at header + 256 + 192*h + 1024*pair. Read 64 channels into
 // r224..239. Each pair uses the same header in r193..196 for four iterations.
 // r192 holds byte offsets for routed token tiles 4..7.
 (W)     shr (1|M0) r240.0<1>:ud r0.0<0;1,0>:ud 3:w {A@1}
 (W)     and (1|M0) r241.0<1>:ud r0.0<0;1,0>:ud 7:w
-(W)     mul (1|M0) r240.0<1>:ud r240.0<0;1,0>:ud 1088:w {I@2}
-(W)     shl (1|M0) r242.0<1>:ud r241.0<0;1,0>:ud 7:w {I@2}
+(W)     mul (1|M0) r240.0<1>:ud r240.0<0;1,0>:ud 4352:w {I@2}
+(W)     shl (1|M0) r242.0<1>:ud r241.0<0;1,0>:ud 9:w {I@2}
 (W)     add3 (1|M0) r243.0<1>:d r5.7<0;0>:d r1.3<0;0>:d r240.0<0>:d {I@2}
 (W)     add3 (1|M0) r244.0<1>:d r5.6<0;0>:d r1.3<0;0>:d r240.0<0>:d
 (W)     send.ugm (1|M0) r193 r243 null:0 a0.1 0x2220D500 {ExBSO,A@2,$8}
 (W)     send.ugm (1|M0) r195 r244 null:0 a0.2 0x2220D500 {ExBSO,A@1,$9}
-(W)     add3 (1|M0) r245.0<1>:d r243.0<0;0>:d r242.0<0;0>:d 64:w
-(W)     add3 (1|M0) r246.0<1>:d r244.0<0;0>:d r242.0<0;0>:d 64:w
-(W)     send.ugm (1|M0) r224 r245 null:0 a0.1 0x2280F500 {ExBSO,A@2,$10}
-(W)     send.ugm (1|M0) r232 r246 null:0 a0.2 0x2280F500 {ExBSO,A@1,$11}
+(W)     add (1|M0) r242.0<1>:ud r242.0<0;1,0>:ud r1.4<0;1,0>:ud {I@3}
+(W)     add3 (1|M0) r245.0<1>:d r243.0<0;0>:d r242.0<0;0>:d 256:w {I@1}
+(W)     add3 (1|M0) r246.0<1>:d r244.0<0;0>:d r242.0<0;0>:d 256:w {I@2}
+(W)     send.ugm (1|M0) r224 r245 null:0 a0.1 0x2284F500 {ExBSO,A@2,$10}
+(W)     send.ugm (1|M0) r232 r246 null:0 a0.2 0x2284F500 {ExBSO,A@1,$11}
 L3912:
 // Alternate activation buffers r111..126 and r208..223 across the live
 // eight-token tiles. SBIDs 12..15 track those loads, 8..11 track weights.
@@ -501,27 +466,17 @@ LReady0_1:
 (W)     shl (1|M0) r0.6<1>:ud r84.0<0;1,0>:ud 1:w
         sync.nop null {A@1}
         sync.allwr ($8,$9,$10,$11)
-        mov (8|M0) r71.0<1>:ud r224.0<1;1,0>:ud
-        mov (8|M0) r72.0<1>:ud r225.0<1;1,0>:ud
-        mov (8|M0) r73.0<1>:ud r226.0<1;1,0>:ud
-        mov (8|M0) r74.0<1>:ud r227.0<1;1,0>:ud
-        mov (8|M0) r75.0<1>:ud r232.0<1;1,0>:ud
-        mov (8|M0) r76.0<1>:ud r233.0<1;1,0>:ud
-        mov (8|M0) r77.0<1>:ud r234.0<1;1,0>:ud
-        mov (8|M0) r78.0<1>:ud r235.0<1;1,0>:ud
-        mov (8|M0) r79.0<1>:ud r193.0<1;1,0>:ud
-        mov (8|M0) r80.0<1>:ud r194.0<1;1,0>:ud
-        mov (8|M0) r81.0<1>:ud r195.0<1;1,0>:ud
-        mov (8|M0) r82.0<1>:ud r196.0<1;1,0>:ud
+// The first panel reads indices and scales in place. Copy the second panel
+// before issuing the next pair of weight loads into these same registers.
         sync.nop null {A@1}
-        mov (8|M0) r83.0<1>:ud r79.8<1;1,0>:uw
-        mov (8|M0) r84.0<1>:ud r81.8<1;1,0>:uw
-        shr (8|M0) r85.0<1>:ud r80.0<1;1,0>:ud r0.5<0;1,0>:ud
-        shr (8|M0) r86.0<1>:ud r82.0<1;1,0>:ud r0.5<0;1,0>:ud
+        mov (8|M0) r83.0<1>:ud r193.8<1;1,0>:uw
+        mov (8|M0) r84.0<1>:ud r195.8<1;1,0>:uw
+        shr (8|M0) r85.0<1>:ud r194.0<1;1,0>:ud r0.5<0;1,0>:ud
+        shr (8|M0) r86.0<1>:ud r196.0<1;1,0>:ud r0.5<0;1,0>:ud
         shr (8|M0) r83.0<1>:ud r83.0<1;1,0>:ud r0.6<0;1,0>:ud {I@4}
         shr (8|M0) r84.0<1>:ud r84.0<1;1,0>:ud r0.6<0;1,0>:ud {I@4}
-        mov (8|M0) r87.0<1>:f r79.0<1;1,0>:hf
-        mov (8|M0) r88.0<1>:f r81.0<1;1,0>:hf
+        mov (8|M0) r87.0<1>:f r193.0<1;1,0>:hf
+        mov (8|M0) r88.0<1>:f r195.0<1;1,0>:hf
         shl (8|M0) r83.0<1>:ud r83.0<1;1,0>:ud 4:w {I@2}
         shl (8|M0) r84.0<1>:ud r84.0<1;1,0>:ud 4:w {I@2}
         and (8|M0) r83.0<1>:ud r83.0<1;1,0>:ud 48:w {I@2}
@@ -537,55 +492,20 @@ LReady0_1:
         mul (8|M0) r4.0<1>:f r87.0<1;1,0>:f r4.0<1;1,0>:f {F@2}
         mul (8|M0) r3.0<1>:f r88.0<1;1,0>:f r3.0<1;1,0>:f {F@2}
         sync.nop null {A@1}
-// Swap the middle nibbles in each 16-bit word. From least significant
-// to most significant, [a,b,c,d] becomes [a,c,b,d]. The two selects
-// replace bits 8..11 and 4..7, leaving the other nibbles untouched.
-        shl (8|M0) r79.0<1>:ud r71.0<1;1,0>:ud 4:w
-        shl (8|M0) r80.0<1>:ud r72.0<1;1,0>:ud 4:w
-        shl (8|M0) r81.0<1>:ud r73.0<1;1,0>:ud 4:w
-        shl (8|M0) r82.0<1>:ud r74.0<1;1,0>:ud 4:w
-        shl (8|M0) r83.0<1>:ud r75.0<1;1,0>:ud 4:w
-        shl (8|M0) r84.0<1>:ud r76.0<1;1,0>:ud 4:w
-        shl (8|M0) r85.0<1>:ud r77.0<1;1,0>:ud 4:w
-        shl (8|M0) r86.0<1>:ud r78.0<1;1,0>:ud 4:w
-        shr (8|M0) r87.0<1>:ud r71.0<1;1,0>:ud 4:w
-        shr (8|M0) r88.0<1>:ud r72.0<1;1,0>:ud 4:w
-        shr (8|M0) r89.0<1>:ud r73.0<1;1,0>:ud 4:w
-        shr (8|M0) r90.0<1>:ud r74.0<1;1,0>:ud 4:w
-        shr (8|M0) r91.0<1>:ud r75.0<1;1,0>:ud 4:w
-        shr (8|M0) r92.0<1>:ud r76.0<1;1,0>:ud 4:w
-        shr (8|M0) r93.0<1>:ud r77.0<1;1,0>:ud 4:w
-        shr (8|M0) r94.0<1>:ud r78.0<1;1,0>:ud 4:w
-        bfn.0xCA (8|M0) r71.0<1>:ud r71.0<1;0>:ud r79.0<1;0>:ud r0.1<0>:ud {I@7}
-        bfn.0xCA (8|M0) r72.0<1>:ud r72.0<1;0>:ud r80.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r73.0<1>:ud r73.0<1;0>:ud r81.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r74.0<1>:ud r74.0<1;0>:ud r82.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r75.0<1>:ud r75.0<1;0>:ud r83.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r76.0<1>:ud r76.0<1;0>:ud r84.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r77.0<1>:ud r77.0<1;0>:ud r85.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r78.0<1>:ud r78.0<1;0>:ud r86.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r71.0<1>:ud r71.0<1;0>:ud r87.0<1;0>:ud r0.3<0>:ud {I@7}
-        bfn.0xCA (8|M0) r72.0<1>:ud r72.0<1;0>:ud r88.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r73.0<1>:ud r73.0<1;0>:ud r89.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r74.0<1>:ud r74.0<1;0>:ud r90.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r75.0<1>:ud r75.0<1;0>:ud r91.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r76.0<1>:ud r76.0<1;0>:ud r92.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r77.0<1>:ud r77.0<1;0>:ud r93.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r78.0<1>:ud r78.0<1;0>:ud r94.0<1;0>:ud r0.3<0>:ud
 // Native SIMD8 lane l owns row first+l. A four-byte source stride picks
 // the same byte of each lane's dword. Bytes 0 and 2 give low-plane pairs,
 // 1 and 3 high-plane pairs. Each index selects one four-byte SLM word.
 // Adjacent table indices occupy consecutive banks. The lookup is a gather.
 // Alternate address vectors in r79..86 and r200..207 so each SLM read
 // waits only for the previous read using the same scoreboard ID.
-        shl (8|M0) r79.0<1>:d r71.0<4;1,0>:ub 2:w {I@7}
-        shl (8|M0) r80.0<1>:d r71.2<4;1,0>:ub 2:w
-        shl (8|M0) r81.0<1>:d r72.0<4;1,0>:ub 2:w
-        shl (8|M0) r82.0<1>:d r72.2<4;1,0>:ub 2:w
-        shl (8|M0) r83.0<1>:d r73.0<4;1,0>:ub 2:w
-        shl (8|M0) r84.0<1>:d r73.2<4;1,0>:ub 2:w
-        shl (8|M0) r85.0<1>:d r74.0<4;1,0>:ub 2:w
-        shl (8|M0) r86.0<1>:d r74.2<4;1,0>:ub 2:w
+        shl (8|M0) r79.0<1>:d r224.0<4;1,0>:ub 2:w {I@7}
+        shl (8|M0) r80.0<1>:d r224.2<4;1,0>:ub 2:w
+        shl (8|M0) r81.0<1>:d r225.0<4;1,0>:ub 2:w
+        shl (8|M0) r82.0<1>:d r225.2<4;1,0>:ub 2:w
+        shl (8|M0) r83.0<1>:d r226.0<4;1,0>:ub 2:w
+        shl (8|M0) r84.0<1>:d r226.2<4;1,0>:ub 2:w
+        shl (8|M0) r85.0<1>:d r227.0<4;1,0>:ub 2:w
+        shl (8|M0) r86.0<1>:d r227.2<4;1,0>:ub 2:w
         send.slm (8|M0) r103 r79 null:0 0x0 0x02100500 {A@1,$0}
         send.slm (8|M0) r104 r80 null:0 0x0 0x02100500 {$1}
         send.slm (8|M0) r105 r81 null:0 0x0 0x02100500 {$2}
@@ -594,14 +514,14 @@ LReady0_1:
         send.slm (8|M0) r108 r84 null:0 0x0 0x02100500 {$5}
         send.slm (8|M0) r109 r85 null:0 0x0 0x02100500 {$6}
         send.slm (8|M0) r110 r86 null:0 0x0 0x02100500 {$7}
-        shl (8|M0) r200.0<1>:d r71.1<4;1,0>:ub 2:w {I@7}
-        shl (8|M0) r201.0<1>:d r71.3<4;1,0>:ub 2:w
-        shl (8|M0) r202.0<1>:d r72.1<4;1,0>:ub 2:w
-        shl (8|M0) r203.0<1>:d r72.3<4;1,0>:ub 2:w
-        shl (8|M0) r204.0<1>:d r73.1<4;1,0>:ub 2:w
-        shl (8|M0) r205.0<1>:d r73.3<4;1,0>:ub 2:w
-        shl (8|M0) r206.0<1>:d r74.1<4;1,0>:ub 2:w
-        shl (8|M0) r207.0<1>:d r74.3<4;1,0>:ub 2:w
+        shl (8|M0) r200.0<1>:d r224.1<4;1,0>:ub 2:w {I@7}
+        shl (8|M0) r201.0<1>:d r224.3<4;1,0>:ub 2:w
+        shl (8|M0) r202.0<1>:d r225.1<4;1,0>:ub 2:w
+        shl (8|M0) r203.0<1>:d r225.3<4;1,0>:ub 2:w
+        shl (8|M0) r204.0<1>:d r226.1<4;1,0>:ub 2:w
+        shl (8|M0) r205.0<1>:d r226.3<4;1,0>:ub 2:w
+        shl (8|M0) r206.0<1>:d r227.1<4;1,0>:ub 2:w
+        shl (8|M0) r207.0<1>:d r227.3<4;1,0>:ub 2:w
         sync.nop null {$0.dst}
         send.slm (8|M0) r95 r200 null:0 0x0 0x02100500 {A@1,$0}
         sync.nop null {$1.dst}
@@ -618,14 +538,14 @@ LReady0_1:
         send.slm (8|M0) r101 r206 null:0 0x0 0x02100500 {$6}
         sync.nop null {$7.dst}
         send.slm (8|M0) r102 r207 null:0 0x0 0x02100500 {$7}
-        shl (8|M0) r79.0<1>:d r75.0<4;1,0>:ub 2:w {I@7}
-        shl (8|M0) r80.0<1>:d r75.2<4;1,0>:ub 2:w
-        shl (8|M0) r81.0<1>:d r76.0<4;1,0>:ub 2:w
-        shl (8|M0) r82.0<1>:d r76.2<4;1,0>:ub 2:w
-        shl (8|M0) r83.0<1>:d r77.0<4;1,0>:ub 2:w
-        shl (8|M0) r84.0<1>:d r77.2<4;1,0>:ub 2:w
-        shl (8|M0) r85.0<1>:d r78.0<4;1,0>:ub 2:w
-        shl (8|M0) r86.0<1>:d r78.2<4;1,0>:ub 2:w
+        shl (8|M0) r79.0<1>:d r232.0<4;1,0>:ub 2:w {I@7}
+        shl (8|M0) r80.0<1>:d r232.2<4;1,0>:ub 2:w
+        shl (8|M0) r81.0<1>:d r233.0<4;1,0>:ub 2:w
+        shl (8|M0) r82.0<1>:d r233.2<4;1,0>:ub 2:w
+        shl (8|M0) r83.0<1>:d r234.0<4;1,0>:ub 2:w
+        shl (8|M0) r84.0<1>:d r234.2<4;1,0>:ub 2:w
+        shl (8|M0) r85.0<1>:d r235.0<4;1,0>:ub 2:w
+        shl (8|M0) r86.0<1>:d r235.2<4;1,0>:ub 2:w
         sync.nop null {$0.dst}
         send.slm (8|M0) r87 r79 null:0 0x0 0x02100500 {A@1,$0}
         sync.nop null {$1.dst}
@@ -642,14 +562,14 @@ LReady0_1:
         send.slm (8|M0) r93 r85 null:0 0x0 0x02100500 {$6}
         sync.nop null {$7.dst}
         send.slm (8|M0) r94 r86 null:0 0x0 0x02100500 {$7}
-        shl (8|M0) r200.0<1>:d r75.1<4;1,0>:ub 2:w {I@7}
-        shl (8|M0) r201.0<1>:d r75.3<4;1,0>:ub 2:w
-        shl (8|M0) r202.0<1>:d r76.1<4;1,0>:ub 2:w
-        shl (8|M0) r203.0<1>:d r76.3<4;1,0>:ub 2:w
-        shl (8|M0) r204.0<1>:d r77.1<4;1,0>:ub 2:w
-        shl (8|M0) r205.0<1>:d r77.3<4;1,0>:ub 2:w
-        shl (8|M0) r206.0<1>:d r78.1<4;1,0>:ub 2:w
-        shl (8|M0) r207.0<1>:d r78.3<4;1,0>:ub 2:w
+        shl (8|M0) r200.0<1>:d r232.1<4;1,0>:ub 2:w {I@7}
+        shl (8|M0) r201.0<1>:d r232.3<4;1,0>:ub 2:w
+        shl (8|M0) r202.0<1>:d r233.1<4;1,0>:ub 2:w
+        shl (8|M0) r203.0<1>:d r233.3<4;1,0>:ub 2:w
+        shl (8|M0) r204.0<1>:d r234.1<4;1,0>:ub 2:w
+        shl (8|M0) r205.0<1>:d r234.3<4;1,0>:ub 2:w
+        shl (8|M0) r206.0<1>:d r235.1<4;1,0>:ub 2:w
+        shl (8|M0) r207.0<1>:d r235.3<4;1,0>:ub 2:w
         sync.nop null {$0.dst}
         send.slm (8|M0) r79 r200 null:0 0x0 0x02100500 {A@1,$0}
         sync.nop null {$1.dst}
@@ -929,7 +849,7 @@ LDone0:
 (W)     send.ugm (1|M0) r208 r251 null:0 a0.0 0x2280F500 {ExBSO,A@1,$15}
 LReady1_1:
 // Consume the second panel before fetching the next pair. Skip the
-// final prefetch and refresh scales only at the next 1088-byte block.
+// final prefetch and refresh scales only at the next 4352-byte block.
 (W)     and (1|M0) r84.0<1>:ud r0.0<0;1,0>:ud 7:w
         sync.nop null {I@1}
 // The first header GRF holds d[8] and scales_h[8], the second scales_l[8].
@@ -954,8 +874,8 @@ LReady1_1:
 (W&~f1.1) jmpi LNoNext
 (W)     shr (1|M0) r240.0<1>:ud r252.0<0;1,0>:ud 3:w {A@1}
 (W)     and (1|M0) r241.0<1>:ud r252.0<0;1,0>:ud 7:w
-(W)     mul (1|M0) r240.0<1>:ud r240.0<0;1,0>:ud 1088:w {I@2}
-(W)     shl (1|M0) r242.0<1>:ud r241.0<0;1,0>:ud 7:w {I@2}
+(W)     mul (1|M0) r240.0<1>:ud r240.0<0;1,0>:ud 4352:w {I@2}
+(W)     shl (1|M0) r242.0<1>:ud r241.0<0;1,0>:ud 9:w {I@2}
 (W)     add3 (1|M0) r243.0<1>:d r5.7<0;0>:d r1.3<0;0>:d r240.0<0>:d {I@2}
 (W)     add3 (1|M0) r244.0<1>:d r5.6<0;0>:d r1.3<0;0>:d r240.0<0>:d
 (W)     cmp (1|M0) (eq)f1.1 null<1>:ud r241.0<0;1,0>:ud 0:ud
@@ -963,10 +883,11 @@ LReady1_1:
 (W)     send.ugm (1|M0) r193 r243 null:0 a0.1 0x2220D500 {ExBSO,A@2,$8}
 (W)     send.ugm (1|M0) r195 r244 null:0 a0.2 0x2220D500 {ExBSO,A@1,$9}
 LHeaderReady:
-(W)     add3 (1|M0) r245.0<1>:d r243.0<0;0>:d r242.0<0;0>:d 64:w
-(W)     add3 (1|M0) r246.0<1>:d r244.0<0;0>:d r242.0<0;0>:d 64:w
-(W)     send.ugm (1|M0) r224 r245 null:0 a0.1 0x2280F500 {ExBSO,A@2,$10}
-(W)     send.ugm (1|M0) r232 r246 null:0 a0.2 0x2280F500 {ExBSO,A@1,$11}
+(W)     add (1|M0) r242.0<1>:ud r242.0<0;1,0>:ud r1.4<0;1,0>:ud {I@3}
+(W)     add3 (1|M0) r245.0<1>:d r243.0<0;0>:d r242.0<0;0>:d 256:w {I@1}
+(W)     add3 (1|M0) r246.0<1>:d r244.0<0;0>:d r242.0<0;0>:d 256:w {I@2}
+(W)     send.ugm (1|M0) r224 r245 null:0 a0.1 0x2284F500 {ExBSO,A@2,$10}
+(W)     send.ugm (1|M0) r232 r246 null:0 a0.2 0x2284F500 {ExBSO,A@1,$11}
 LNoNext:
         sync.nop null {A@1}
         mov (8|M0) r83.0<1>:ud r79.8<1;1,0>:uw
@@ -992,41 +913,6 @@ LNoNext:
         mul (8|M0) r4.0<1>:f r87.0<1;1,0>:f r4.0<1;1,0>:f {F@2}
         mul (8|M0) r3.0<1>:f r88.0<1;1,0>:f r3.0<1;1,0>:f {F@2}
         sync.nop null {A@1}
-// Swap the middle nibbles in each 16-bit word. From least significant
-// to most significant, [a,b,c,d] becomes [a,c,b,d]. The two selects
-// replace bits 8..11 and 4..7, leaving the other nibbles untouched.
-        shl (8|M0) r79.0<1>:ud r71.0<1;1,0>:ud 4:w
-        shl (8|M0) r80.0<1>:ud r72.0<1;1,0>:ud 4:w
-        shl (8|M0) r81.0<1>:ud r73.0<1;1,0>:ud 4:w
-        shl (8|M0) r82.0<1>:ud r74.0<1;1,0>:ud 4:w
-        shl (8|M0) r83.0<1>:ud r75.0<1;1,0>:ud 4:w
-        shl (8|M0) r84.0<1>:ud r76.0<1;1,0>:ud 4:w
-        shl (8|M0) r85.0<1>:ud r77.0<1;1,0>:ud 4:w
-        shl (8|M0) r86.0<1>:ud r78.0<1;1,0>:ud 4:w
-        shr (8|M0) r87.0<1>:ud r71.0<1;1,0>:ud 4:w
-        shr (8|M0) r88.0<1>:ud r72.0<1;1,0>:ud 4:w
-        shr (8|M0) r89.0<1>:ud r73.0<1;1,0>:ud 4:w
-        shr (8|M0) r90.0<1>:ud r74.0<1;1,0>:ud 4:w
-        shr (8|M0) r91.0<1>:ud r75.0<1;1,0>:ud 4:w
-        shr (8|M0) r92.0<1>:ud r76.0<1;1,0>:ud 4:w
-        shr (8|M0) r93.0<1>:ud r77.0<1;1,0>:ud 4:w
-        shr (8|M0) r94.0<1>:ud r78.0<1;1,0>:ud 4:w
-        bfn.0xCA (8|M0) r71.0<1>:ud r71.0<1;0>:ud r79.0<1;0>:ud r0.1<0>:ud {I@7}
-        bfn.0xCA (8|M0) r72.0<1>:ud r72.0<1;0>:ud r80.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r73.0<1>:ud r73.0<1;0>:ud r81.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r74.0<1>:ud r74.0<1;0>:ud r82.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r75.0<1>:ud r75.0<1;0>:ud r83.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r76.0<1>:ud r76.0<1;0>:ud r84.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r77.0<1>:ud r77.0<1;0>:ud r85.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r78.0<1>:ud r78.0<1;0>:ud r86.0<1;0>:ud r0.1<0>:ud
-        bfn.0xCA (8|M0) r71.0<1>:ud r71.0<1;0>:ud r87.0<1;0>:ud r0.3<0>:ud {I@7}
-        bfn.0xCA (8|M0) r72.0<1>:ud r72.0<1;0>:ud r88.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r73.0<1>:ud r73.0<1;0>:ud r89.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r74.0<1>:ud r74.0<1;0>:ud r90.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r75.0<1>:ud r75.0<1;0>:ud r91.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r76.0<1>:ud r76.0<1;0>:ud r92.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r77.0<1>:ud r77.0<1;0>:ud r93.0<1;0>:ud r0.3<0>:ud
-        bfn.0xCA (8|M0) r78.0<1>:ud r78.0<1;0>:ud r94.0<1;0>:ud r0.3<0>:ud
 // Native SIMD8 lane l owns row first+l. A four-byte source stride picks
 // the same byte of each lane's dword. Bytes 0 and 2 give low-plane pairs,
 // 1 and 3 high-plane pairs. Each index selects one four-byte SLM word.

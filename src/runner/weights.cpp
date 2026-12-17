@@ -105,14 +105,13 @@ Result<const ZeBuffer*> Qwen4ZeWeights::grouped(const std::string& name, GgufTyp
   if (const auto it=named_.find(name);it!=named_.end()) return it->second;
   if (type!=GgufType::Q4_K && type!=GgufType::IQ4_XS) return failure("Qwen4: no grouped layout for "+name);
   ZERO_ASSIGN(raw,source(name,type,rows,width));
-  // A chunk holds whole groups of eight rows, which the layouts never cross.
   ZERO_ASSIGN(block,qwen4_row_bytes(type,256));
   const size_t row_bytes=width/256*block;
   if (!row_bytes || width%256 || rows%8) return failure("Qwen4: unsupported interleave shape of "+name);
-  ZERO_ASSIGN(buffer,upload(raw.size(),row_bytes*8,[&](size_t at,std::span<uint8_t> out) {
-    const auto from=raw.subspan(at,out.size());
-    return type==GgufType::Q4_K?qwen4_ze_interleave_q4k(from,out.size()/row_bytes,width,out)
-                               :qwen4_ze_interleave_iq4xs(from,out.size()/row_bytes,width,out);
+  const size_t unit=type==GgufType::IQ4_XS?1088:row_bytes*8;
+  ZERO_ASSIGN(buffer,upload(raw.size(),unit,[&](size_t at,std::span<uint8_t> out) {
+    if (type==GgufType::IQ4_XS) return qwen4_ze_iq4xs_slice(raw,rows,width,at,out);
+    return qwen4_ze_interleave_q4k(raw.subspan(at,out.size()),out.size()/row_bytes,width,out);
   }));
   LoadingProgress::advance(raw.size());
   named_[name]=buffer;

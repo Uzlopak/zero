@@ -42,6 +42,11 @@ is missing, startup suggests the split command on stderr and continues with
 GGUF reads. An invalid default file triggers a warning and the same fallback.
 Resident loading skips discovery.
 
+Packed expert format version 2 groups IQ4_XS weights in 32-row strips.
+Version 1 files cannot be reused. To rebuild from the same GGUF, point
+`--expert-cache-unpacked-path` at a new or empty directory. Zero leaves
+the old file untouched.
+
 Pass `--expert-cache-unpacked-path DIR` with a positive slot limit to pack
 experts automatically on the first run. This works with `zero`, `zero serve`
 and `zero bench`. For a sharded model, use the same first shard passed to

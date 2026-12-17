@@ -14,7 +14,7 @@ struct Qwen4Config;
 // A page of metadata followed by page-aligned [layer][expert][gate,up,down] records.
 // Bump the version if either the interleaving or projection formats change.
 struct ExpertHeader {
-  uint64_t magic=0x54525058454f525a, version=1;
+  uint64_t magic=0x54525058454f525a, version=2;
   uint64_t layers{},experts{},hidden{},width{},record{};
   uint64_t device{},inode{},size{},seconds{},nanos{};
   std::array<uint64_t,500> reserved{};

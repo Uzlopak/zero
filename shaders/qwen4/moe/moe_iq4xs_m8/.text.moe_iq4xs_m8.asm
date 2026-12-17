@@ -435,15 +435,22 @@ L4144:
 (W)     shl (1|M0)               r6.1<1>:d     r5.6<0;1,0>:d     29:w               {I@1}
 (W)     shr (1|M0)               r5.7<1>:ud    r5.6<0;1,0>:ud    3:w              
 (W)     or (1|M0)                r9.0<1>:d     r8.0<0;1,0>:d     r6.1<0;1,0>:d    {Compacted,I@2}
+// Strip base in groups of eight. The low two bits select a group inside each K block.
+(W)     and (1|M0) r8.0<1>:ud r9.0<0;1,0>:ud 3:uw {I@1}
+(W)     and (1|M0) r9.0<1>:ud r9.0<0;1,0>:ud 0xfffffffc:ud
 (W)     mul (1|M0)               acc0.0<1>:ud  r9.0<0;1,0>:ud    r123.12<0;1,0>:uw {I@1}
 (W)     mach (1|M0)              r11.0<1>:ud   r9.0<0;1,0>:ud    r123.6<0;1,0>:ud {AccWrEn}
 (W)     mov (1|M0)               r10.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
+(W)     shl (1|M0) r1.7<1>:ud r8.0<0;1,0>:ud 6:w
+(W)     mul (1|M0) r1.6<1>:ud r8.0<0;1,0>:ud 192:uw
+(W)     add (1|M0) r1.6<1>:ud r1.6<0;1,0>:ud 256:uw {I@1}
 (W)     mul (1|M0)               acc0.0<1>:d   r123.6<0;1,0>:ud  r5.14<0;1,0>:uw 
 (W)     mach (1|M0)              r12.0<1>:d    r123.6<0;1,0>:ud  r5.7<0;1,0>:d   
 (W)     mul (1|M0)               acc0.0<1>:ud  r10.0<0;1,0>:ud   0x440:uw              {I@3}
 (W)     mach (1|M0)              r3.0<1>:ud    r10.0<0;1,0>:ud   0x440:ud              {AccWrEn}
 (W)     add (1|M0)               r13.0<1>:d    r11.0<0;1,0>:d    r12.0<0;1,0>:d   {Compacted,I@3}
 (W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
+(W)     or (1|M0) r2.0<1>:ud r2.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
 (W)     mul (1|M0)               r7.0<1>:d     r13.0<0;1,0>:d    0x440:uw              {I@2}
 (W)     addc (1|M0)              r6.0<1>:ud    r2.0<0;1,0>:ud    r4.2<0;1,0>:ud   {AccWrEn,I@2}
 (W)     add (1|M0)               r14.0<1>:d    r3.0<0;1,0>:d     r7.0<0;1,0>:d    {Compacted,I@2}
@@ -547,10 +554,10 @@ L5376:
 (W)     mov (8|M0)               a0.0<1>:uw    0x0:uw                              {A@1}
         add (8|M0)               a0.0<1>:uw    r3.0<1;1,0>:uw    0xB60:uw              {A@1}
         shl (8|M0)               r9.0<1>:uw    r118.0<2;1,0>:uw  0x2:uw              {Compacted,$10.src}
-(W)     addc (1|M0)              r123.0<1>:ud  r4.1<0;1,0>:ud    0x40:ud              {AccWrEn}
+(W)     addc (1|M0)              r123.0<1>:ud  r4.1<0;1,0>:ud    r1.6<0;1,0>:ud              {AccWrEn}
 (W)     shl (1|M0)               r4.5<1>:d     r95.7<0;1,0>:d    8:w              
 (W)     mov (1|M0)               r6.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted,$12.src}
-(W)     addc (1|M0)              r122.0<1>:ud  r4.0<0;1,0>:ud    0x40:ud              {AccWrEn}
+(W)     addc (1|M0)              r122.0<1>:ud  r4.0<0;1,0>:ud    r1.6<0;1,0>:ud              {AccWrEn}
 (W)     mov (1|M0)               r4.4<1>:f     0.0:f                               {Compacted}
 (W)     mov (1|M0)               r13.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
 (W)     mov (1|M0)               r4.3<1>:d     15:w                              
@@ -696,8 +703,12 @@ L6288:
 // during the ordered FMAs. Reserve $10 and $11 until the next decode.
 // Suppress the final prefetch so neither matrix is read past its end.
 (W) cmp (8|M0) (lt)f1.1 null<1>:ud r4.2<0;1,0>:ud 7:uw {F@1}
-(W) shl (1|M0) r10.0<1>:ud r4.2<0;1,0>:ud 7:w
-(W) add (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 128:uw {I@1}
+(W)     add (1|M0) r10.0<1>:ud r4.2<0;1,0>:ud 1:uw
+(W)     and (1|M0) r1.5<1>:ud r10.0<0;1,0>:ud 1:uw {I@1}
+(W)     and (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 6:uw
+(W)     shl (1|M0) r1.5<1>:ud r1.5<0;1,0>:ud 7:w {I@2}
+(W)     shl (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud 9:w {I@2}
+(W)     or (1|M0) r10.0<1>:ud r10.0<0;1,0>:ud r1.5<0;1,0>:ud {I@1}
 (W) addc (1|M0) r2.0<1>:ud r123.0<0;1,0>:ud r10.0<0;1,0>:ud {AccWrEn,I@1}
 (W) mov (1|M0) r6.0<1>:ud acc0.0<0;1,0>:ud
 (W) add (1|M0) r2.1<1>:ud r6.0<0;1,0>:ud r95.6<0;1,0>:ud {I@1}
@@ -713,70 +724,72 @@ L6288:
 (W)     mov (1|M0) r16.0<1>:ud acc0.0<0;1,0>:ud
 (W)     add3 (1|M0) r15.1<1>:ud r16.0<0;0>:ud r126.1<0;0>:ud r122.6<0>:ud {I@1}
 (W&f1.1) send.ugm (1|M0) r6 r15 null:0 0x0 0x0240E580 {A@1,$14} // load.ugm.d32x32t.a64
+// Paired bytes return (x0,x1) then (x16,x17). Read the middle registers in reverse
+// order to preserve the original x0,x16,x1,x17 FMA sequence.
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r87.0<1;0>:f      r11.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r13.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r11.1<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r13.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r11.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r13.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r11.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r13.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r11.3<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r13.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r11.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r13.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r41.0<1;0>:f      r11.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r13.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r11.5<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r13.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r11.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r40.0<1;0>:f      r13.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r37.0<1;0>:f      r11.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r13.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r11.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r13.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r11.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r36.0<1;0>:f      r13.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r33.0<1;0>:f      r12.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r14.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r12.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r14.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r12.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r32.0<1;0>:f      r14.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r29.0<1;0>:f      r12.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r14.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r14.2<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   r4.4<0;0>:f       r71.0<1;0>:f      r11.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r12.3<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r13.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r12.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r13.0<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r28.0<1;0>:f      r14.3<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r11.1<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r11.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r25.0<1;0>:f      r12.4<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r70.0<1;0>:f      r13.1<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r14.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r14.4<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r67.0<1;0>:f      r11.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r12.5<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r13.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r12.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r13.2<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r24.0<1;0>:f      r14.5<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r11.3<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r11.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r21.0<1;0>:f      r12.6<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r13.3<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r14.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r14.6<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r11.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r12.7<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r13.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r12.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r13.4<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r14.7<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r11.5<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r11.5<0>:f        {Compacted}
         mad (8|M0)               r101.0<1>:f   r101.0<1;0>:f     acc0.0<1;0>:f     r120.0<1>:f      {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc1.0<1;0>:f     r62.0<1;0>:f      r13.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r11.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r13.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r11.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r13.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r11.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r58.0<1;0>:f      r13.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r55.0<1;0>:f      r12.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r14.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r12.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r14.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r12.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r54.0<1;0>:f      r14.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r51.0<1;0>:f      r12.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r14.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r12.3<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r14.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r12.3<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r14.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r47.0<1;0>:f      r12.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r14.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r12.5<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r14.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r12.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r14.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r12.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r14.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r12.7<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r14.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r12.7<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r14.7<0>:f        {Compacted}
         mad (8|M0)               r109.0<1>:f   r109.0<1;0>:f     acc0.0<1;0>:f     r119.0<1>:f      {Compacted}
 (~f1.1) goto (8|M0) L14712 L14712
@@ -787,69 +800,69 @@ L8672:
 (W)     add3 (1|M0) r127.1<1>:ud r16.0<0;0>:ud r126.1<0;0>:ud r122.4<0>:ud {I@1}
 (W&f1.1) send.ugm (1|M0) r11 r127 null:0 0x0 0x0240E580 {A@1,$15} // load.ugm.d32x32t.a64
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r87.0<1;0>:f      r6.0<0>:f        {Compacted,$14.dst}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r8.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r6.1<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r8.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r6.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r8.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r6.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r8.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r6.3<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r8.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r6.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r8.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r41.0<1;0>:f      r6.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r8.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r6.5<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r8.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r6.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r40.0<1;0>:f      r8.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r37.0<1;0>:f      r6.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r8.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r6.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r8.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r6.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r36.0<1;0>:f      r8.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r33.0<1;0>:f      r7.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r9.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r7.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r9.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r7.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r32.0<1;0>:f      r9.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r29.0<1;0>:f      r7.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r9.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r9.2<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   r4.4<0;0>:f       r71.0<1;0>:f      r6.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r7.3<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r8.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r7.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r8.0<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r28.0<1;0>:f      r9.3<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r6.1<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r6.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r25.0<1;0>:f      r7.4<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r70.0<1;0>:f      r8.1<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r9.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r9.4<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r67.0<1;0>:f      r6.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r7.5<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r8.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r7.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r8.2<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r24.0<1;0>:f      r9.5<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r6.3<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r6.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r21.0<1;0>:f      r7.6<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r8.3<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r9.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r9.6<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r6.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r7.7<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r8.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r7.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r8.4<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r9.7<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r6.5<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r6.5<0>:f        {Compacted}
         mad (8|M0)               r102.0<1>:f   r102.0<1;0>:f     acc0.0<1;0>:f     r120.0<1>:f      {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc1.0<1;0>:f     r62.0<1;0>:f      r8.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r6.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r8.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r6.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r8.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r6.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r58.0<1;0>:f      r8.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r55.0<1;0>:f      r7.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r9.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r7.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r9.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r7.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r54.0<1;0>:f      r9.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r51.0<1;0>:f      r7.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r9.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r7.3<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r9.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r7.3<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r9.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r47.0<1;0>:f      r7.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r9.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r7.5<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r9.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r7.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r9.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r7.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r9.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r7.7<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r9.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r7.7<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r9.7<0>:f        {Compacted}
         mad (8|M0)               r110.0<1>:f   r110.0<1;0>:f     acc0.0<1;0>:f     r119.0<1>:f      {Compacted}
 (~f1.1) goto (8|M0) L14712 L14712
@@ -860,69 +873,69 @@ L9608:
 (W)     add3 (1|M0) r15.1<1>:ud r16.0<0;0>:ud r126.1<0;0>:ud r122.2<0>:ud {I@1}
 (W&f1.1) send.ugm (1|M0) r6 r15 null:0 0x0 0x0240E580 {A@1,$14} // load.ugm.d32x32t.a64
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r87.0<1;0>:f      r11.0<0>:f        {Compacted,$15.dst}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r13.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r11.1<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r13.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r11.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r13.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r11.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r13.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r11.3<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r13.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r11.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r13.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r41.0<1;0>:f      r11.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r13.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r11.5<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r13.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r11.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r40.0<1;0>:f      r13.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r37.0<1;0>:f      r11.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r13.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r11.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r13.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r11.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r36.0<1;0>:f      r13.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r33.0<1;0>:f      r12.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r14.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r12.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r14.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r12.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r32.0<1;0>:f      r14.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r29.0<1;0>:f      r12.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r14.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r14.2<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   r4.4<0;0>:f       r71.0<1;0>:f      r11.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r12.3<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r13.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r12.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r13.0<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r28.0<1;0>:f      r14.3<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r11.1<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r11.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r25.0<1;0>:f      r12.4<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r70.0<1;0>:f      r13.1<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r14.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r14.4<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r67.0<1;0>:f      r11.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r12.5<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r13.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r12.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r13.2<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r24.0<1;0>:f      r14.5<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r11.3<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r11.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r21.0<1;0>:f      r12.6<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r13.3<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r14.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r14.6<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r11.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r12.7<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r13.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r12.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r13.4<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r14.7<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r11.5<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r11.5<0>:f        {Compacted}
         mad (8|M0)               r103.0<1>:f   r103.0<1;0>:f     acc0.0<1;0>:f     r120.0<1>:f      {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc1.0<1;0>:f     r62.0<1;0>:f      r13.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r11.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r13.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r11.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r13.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r11.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r58.0<1;0>:f      r13.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r55.0<1;0>:f      r12.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r14.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r12.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r14.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r12.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r54.0<1;0>:f      r14.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r51.0<1;0>:f      r12.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r14.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r12.3<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r14.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r12.3<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r14.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r47.0<1;0>:f      r12.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r14.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r12.5<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r14.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r12.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r14.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r12.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r14.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r12.7<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r14.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r12.7<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r14.7<0>:f        {Compacted}
         mad (8|M0)               r111.0<1>:f   r111.0<1;0>:f     acc0.0<1;0>:f     r119.0<1>:f      {Compacted}
 (~f1.1) goto (8|M0) L14712 L14712
@@ -933,69 +946,69 @@ L10472:
 (W)     add3 (1|M0) r127.1<1>:ud r16.0<0;0>:ud r126.1<0;0>:ud r121.7<0>:ud {I@1}
 (W&f1.1) send.ugm (1|M0) r11 r127 null:0 0x0 0x0240E580 {A@1,$15} // load.ugm.d32x32t.a64
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r87.0<1;0>:f      r6.0<0>:f        {Compacted,$14.dst}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r8.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r6.1<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r8.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r6.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r8.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r6.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r8.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r6.3<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r8.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r6.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r8.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r41.0<1;0>:f      r6.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r8.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r6.5<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r8.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r6.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r40.0<1;0>:f      r8.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r37.0<1;0>:f      r6.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r8.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r6.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r8.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r6.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r36.0<1;0>:f      r8.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r33.0<1;0>:f      r7.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r9.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r7.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r9.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r7.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r32.0<1;0>:f      r9.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r29.0<1;0>:f      r7.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r9.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r9.2<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   r4.4<0;0>:f       r71.0<1;0>:f      r6.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r7.3<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r8.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r7.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r8.0<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r28.0<1;0>:f      r9.3<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r6.1<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r6.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r25.0<1;0>:f      r7.4<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r70.0<1;0>:f      r8.1<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r9.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r9.4<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r67.0<1;0>:f      r6.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r7.5<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r8.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r7.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r8.2<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r24.0<1;0>:f      r9.5<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r6.3<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r6.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r21.0<1;0>:f      r7.6<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r8.3<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r9.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r9.6<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r6.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r7.7<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r8.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r7.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r8.4<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r9.7<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r6.5<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r6.5<0>:f        {Compacted}
         mad (8|M0)               r104.0<1>:f   r104.0<1;0>:f     acc0.0<1;0>:f     r120.0<1>:f      {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc1.0<1;0>:f     r62.0<1;0>:f      r8.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r6.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r8.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r6.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r8.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r6.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r58.0<1;0>:f      r8.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r55.0<1;0>:f      r7.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r9.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r7.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r9.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r7.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r54.0<1;0>:f      r9.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r51.0<1;0>:f      r7.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r9.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r7.3<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r9.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r7.3<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r9.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r47.0<1;0>:f      r7.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r9.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r7.5<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r9.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r7.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r9.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r7.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r9.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r7.7<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r9.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r7.7<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r9.7<0>:f        {Compacted}
         mad (8|M0)               r112.0<1>:f   r112.0<1;0>:f     acc0.0<1;0>:f     r119.0<1>:f      {Compacted}
 (~f1.1) goto (8|M0) L14712 L14712
@@ -1005,69 +1018,69 @@ L11336:
 (W)     add3 (1|M0) r15.1<1>:ud r16.0<0;0>:ud r126.1<0;0>:ud r121.5<0>:ud {I@1}
 (W&f1.0) send.ugm (1|M0) r6 r15 null:0 0x0 0x0240E580 {A@1,$14} // load.ugm.d32x32t.a64
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r87.0<1;0>:f      r11.0<0>:f        {Compacted,$15.dst}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r13.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r11.1<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r13.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r11.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r13.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r11.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r13.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r11.3<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r13.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r11.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r13.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r41.0<1;0>:f      r11.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r13.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r11.5<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r13.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r11.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r40.0<1;0>:f      r13.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r37.0<1;0>:f      r11.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r13.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r11.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r13.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r11.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r36.0<1;0>:f      r13.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r33.0<1;0>:f      r12.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r14.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r12.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r14.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r12.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r32.0<1;0>:f      r14.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r29.0<1;0>:f      r12.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r14.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r14.2<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   r4.4<0;0>:f       r71.0<1;0>:f      r11.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r12.3<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r13.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r12.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r13.0<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r28.0<1;0>:f      r14.3<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r11.1<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r11.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r25.0<1;0>:f      r12.4<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r70.0<1;0>:f      r13.1<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r14.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r14.4<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r67.0<1;0>:f      r11.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r12.5<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r13.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r12.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r13.2<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r24.0<1;0>:f      r14.5<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r11.3<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r11.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r21.0<1;0>:f      r12.6<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r13.3<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r14.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r14.6<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r11.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r12.7<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r13.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r12.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r13.4<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r14.7<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r11.5<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r11.5<0>:f        {Compacted}
         mad (8|M0)               r105.0<1>:f   r105.0<1;0>:f     acc0.0<1;0>:f     r120.0<1>:f      {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc1.0<1;0>:f     r62.0<1;0>:f      r13.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r11.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r13.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r11.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r13.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r11.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r58.0<1;0>:f      r13.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r55.0<1;0>:f      r12.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r14.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r12.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r14.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r12.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r54.0<1;0>:f      r14.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r51.0<1;0>:f      r12.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r14.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r12.3<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r14.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r12.3<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r14.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r47.0<1;0>:f      r12.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r14.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r12.5<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r14.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r12.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r14.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r12.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r14.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r12.7<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r14.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r12.7<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r14.7<0>:f        {Compacted}
         mad (8|M0)               r113.0<1>:f   r113.0<1;0>:f     acc0.0<1;0>:f     r119.0<1>:f      {Compacted}
 (~f1.0) goto (8|M0) L14712 L14712
@@ -1077,69 +1090,69 @@ L12184:
 (W)     add3 (1|M0) r127.1<1>:ud r16.0<0;0>:ud r126.1<0;0>:ud r121.3<0>:ud {I@1}
 (W&f0.1) send.ugm (1|M0) r11 r127 null:0 0x0 0x0240E580 {A@1,$15} // load.ugm.d32x32t.a64
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r87.0<1;0>:f      r6.0<0>:f        {Compacted,$14.dst}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r8.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r6.1<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r8.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r6.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r8.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r6.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r8.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r6.3<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r8.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r6.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r8.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r41.0<1;0>:f      r6.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r8.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r6.5<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r8.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r6.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r40.0<1;0>:f      r8.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r37.0<1;0>:f      r6.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r8.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r6.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r8.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r6.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r36.0<1;0>:f      r8.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r33.0<1;0>:f      r7.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r9.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r7.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r9.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r7.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r32.0<1;0>:f      r9.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r29.0<1;0>:f      r7.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r9.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r9.2<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   r4.4<0;0>:f       r71.0<1;0>:f      r6.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r7.3<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r8.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r7.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r8.0<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r28.0<1;0>:f      r9.3<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r6.1<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r6.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r25.0<1;0>:f      r7.4<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r70.0<1;0>:f      r8.1<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r9.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r9.4<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r67.0<1;0>:f      r6.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r7.5<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r8.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r7.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r8.2<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r24.0<1;0>:f      r9.5<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r6.3<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r6.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r21.0<1;0>:f      r7.6<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r8.3<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r9.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r9.6<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r6.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r7.7<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r8.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r7.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r8.4<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r9.7<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r6.5<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r6.5<0>:f        {Compacted}
         mad (8|M0)               r106.0<1>:f   r106.0<1;0>:f     acc0.0<1;0>:f     r120.0<1>:f      {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc1.0<1;0>:f     r62.0<1;0>:f      r8.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r6.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r8.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r6.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r8.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r6.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r58.0<1;0>:f      r8.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r55.0<1;0>:f      r7.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r9.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r7.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r9.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r7.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r54.0<1;0>:f      r9.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r51.0<1;0>:f      r7.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r9.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r7.3<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r9.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r7.3<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r9.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r47.0<1;0>:f      r7.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r9.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r7.5<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r9.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r7.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r9.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r7.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r9.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r7.7<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r9.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r7.7<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r9.7<0>:f        {Compacted}
         mad (8|M0)               r114.0<1>:f   r114.0<1;0>:f     acc0.0<1;0>:f     r119.0<1>:f      {Compacted}
 (~f0.1) goto (8|M0) L14712 L14712
@@ -1149,137 +1162,137 @@ L13032:
 (W)     add3 (1|M0) r15.1<1>:ud r16.0<0;0>:ud r126.1<0;0>:ud r121.1<0>:ud {I@1}
 (W&f0.0) send.ugm (1|M0) r6 r15 null:0 0x0 0x0240E580 {A@1,$14} // load.ugm.d32x32t.a64
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r87.0<1;0>:f      r11.0<0>:f        {Compacted,$15.dst}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r13.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r11.1<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r13.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r11.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r13.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r11.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r13.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r11.3<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r13.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r11.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r13.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r41.0<1;0>:f      r11.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r13.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r11.5<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r13.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r11.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r40.0<1;0>:f      r13.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r37.0<1;0>:f      r11.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r13.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r11.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r13.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r11.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r36.0<1;0>:f      r13.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r33.0<1;0>:f      r12.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r14.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r12.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r14.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r12.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r32.0<1;0>:f      r14.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r29.0<1;0>:f      r12.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r14.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r14.2<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   r4.4<0;0>:f       r71.0<1;0>:f      r11.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r12.3<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r13.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r12.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r13.0<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r28.0<1;0>:f      r14.3<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r11.1<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r11.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r25.0<1;0>:f      r12.4<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r70.0<1;0>:f      r13.1<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r14.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r14.4<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r67.0<1;0>:f      r11.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r12.5<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r13.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r12.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r13.2<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r24.0<1;0>:f      r14.5<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r11.3<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r11.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r21.0<1;0>:f      r12.6<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r13.3<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r14.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r14.6<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r11.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r12.7<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r13.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r12.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r13.4<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r14.7<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r11.5<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r11.5<0>:f        {Compacted}
         mad (8|M0)               r107.0<1>:f   r107.0<1;0>:f     acc0.0<1;0>:f     r120.0<1>:f      {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc1.0<1;0>:f     r62.0<1;0>:f      r13.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r11.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r13.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r11.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r13.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r11.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r58.0<1;0>:f      r13.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r55.0<1;0>:f      r12.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r14.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r12.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r14.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r12.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r54.0<1;0>:f      r14.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r51.0<1;0>:f      r12.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r14.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r12.3<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r14.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r12.3<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r14.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r47.0<1;0>:f      r12.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r14.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r12.5<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r14.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r12.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r14.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r12.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r14.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r12.7<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r14.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r12.7<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r14.7<0>:f        {Compacted}
         mad (8|M0)               r115.0<1>:f   r115.0<1;0>:f     acc0.0<1;0>:f     r119.0<1>:f      {Compacted}
 (~f0.0) goto (8|M0) L14712 L14712
 L13880:
         mad (8|M0)               acc0.0<1>:f   r4.4<0;0>:f       r87.0<1;0>:f      r6.0<0>:f        {Compacted,$14.dst}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r8.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r6.1<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r85.0<1;0>:f      r8.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r88.0<1;0>:f      r6.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r86.0<1;0>:f      r8.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r83.0<1;0>:f      r6.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r8.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r6.3<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r79.0<1;0>:f      r8.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r84.0<1;0>:f      r6.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r80.0<1;0>:f      r8.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r41.0<1;0>:f      r6.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r8.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r6.5<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r8.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r42.0<1;0>:f      r6.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r40.0<1;0>:f      r8.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r37.0<1;0>:f      r6.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r8.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r6.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r35.0<1;0>:f      r8.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r38.0<1;0>:f      r6.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r36.0<1;0>:f      r8.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r33.0<1;0>:f      r7.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r9.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r7.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r9.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r34.0<1;0>:f      r7.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r32.0<1;0>:f      r9.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r29.0<1;0>:f      r7.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r9.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r9.2<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   r4.4<0;0>:f       r71.0<1;0>:f      r6.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r27.0<1;0>:f      r7.3<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r8.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r30.0<1;0>:f      r7.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r8.0<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r28.0<1;0>:f      r9.3<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r69.0<1;0>:f      r6.1<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r72.0<1;0>:f      r6.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r25.0<1;0>:f      r7.4<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r70.0<1;0>:f      r8.1<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r9.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r9.4<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r67.0<1;0>:f      r6.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r23.0<1;0>:f      r7.5<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r8.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r26.0<1;0>:f      r7.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r8.2<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r24.0<1;0>:f      r9.5<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r65.0<1;0>:f      r6.3<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r68.0<1;0>:f      r6.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r21.0<1;0>:f      r7.6<0>:f       {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r8.3<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r9.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r9.6<0>:f        {Compacted}
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r6.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r73.0<1;0>:f      r7.7<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r8.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r22.0<1;0>:f      r7.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r8.4<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r74.0<1;0>:f      r9.7<0>:f        {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r61.0<1;0>:f      r6.5<0>:f        {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r64.0<1;0>:f      r6.5<0>:f        {Compacted}
         mad (8|M0)               r108.0<1>:f   r108.0<1;0>:f     acc0.0<1;0>:f     r120.0<1>:f      {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc1.0<1;0>:f     r62.0<1;0>:f      r8.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r6.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r8.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r6.7<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r57.0<1;0>:f      r8.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r60.0<1;0>:f      r6.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r58.0<1;0>:f      r8.7<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r55.0<1;0>:f      r7.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r9.0<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r7.1<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r53.0<1;0>:f      r9.0<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r56.0<1;0>:f      r7.1<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r54.0<1;0>:f      r9.1<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r51.0<1;0>:f      r7.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r9.2<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r7.3<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r49.0<1;0>:f      r9.2<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r52.0<1;0>:f      r7.3<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r9.3<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r47.0<1;0>:f      r7.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r9.4<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r7.5<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r45.0<1;0>:f      r9.4<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r48.0<1;0>:f      r7.5<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r9.5<0>:f        {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r7.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r9.6<0>:f        {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r7.7<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r81.0<1;0>:f      r9.6<0>:f        {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r44.0<1;0>:f      r7.7<0>:f       {Compacted}
         mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r9.7<0>:f        {Compacted}
         mad (8|M0)               r116.0<1>:f   r116.0<1;0>:f     acc0.0<1;0>:f     r119.0<1>:f      {Compacted}
 L14712:
@@ -1293,12 +1306,12 @@ L14760:
 L14792:
         join (8|M0)                          L14976                                
 L14808:
-(W)     addc (1|M0)              r6.0<1>:ud    r4.1<0;1,0>:ud    0x440:ud              {AccWrEn,A@1}
+(W)     addc (1|M0)              r6.0<1>:ud    r4.1<0;1,0>:ud    0x1100:ud              {AccWrEn,A@1}
 (W)     add (1|M0)               r95.7<1>:d    r95.7<0;1,0>:d    1:w              
 (W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     cmp (8|M0)    (lt)f1.1   null<1>:ud    r95.7<0;1,0>:ud   r123.6<0;1,0>:ud {I@2}
 (W)     add (1|M0)               r123.2<1>:ud  r2.0<0;1,0>:ud    r123.2<0;1,0>:ud {I@2}
-(W)     addc (1|M0)              r2.0<1>:ud    r4.0<0;1,0>:ud    0x440:ud              {AccWrEn}
+(W)     addc (1|M0)              r2.0<1>:ud    r4.0<0;1,0>:ud    0x1100:ud              {AccWrEn}
 (W)     mov (1|M0)               r3.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     add (1|M0)               r123.1<1>:ud  r3.0<0;1,0>:ud    r123.1<0;1,0>:ud {I@1}
 (~f1.1) goto (8|M0)                          L14976                  L14976                

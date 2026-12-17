@@ -38,7 +38,8 @@ int main(int argc, char** argv) {
   const auto tile=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_tile_f16"));
   const auto group=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_group"));
   const auto product=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_iq4xs_f16"));
-  test_require(product.kernel.info().spill_bytes==0,"grouped IQ4_XS must not spill registers");
+  test_require(!product.kernel.info().spill_bytes && !product.kernel.info().private_bytes,
+               "grouped IQ4_XS must not spill or use scratch");
   test_require(product.kernel.info().registers==128 && product.kernel.info().subgroup_size==8,
       "grouped IQ4_XS retains its 128-GRF SIMD8 occupancy");
   const auto down=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_q4k_f16"));
@@ -55,7 +56,6 @@ int main(int argc, char** argv) {
   const auto weights=qwen4_test_blocks(rng,size_t(experts)*n*(k/256),136,{0},0.002f);
   const auto x=qwen4_test_noise(rng,size_t(capacity)*k,1.f);
   const auto xb=qwen4_test_upload(*context,x);
-  // Interleaved in groups of eight rows, as the loader stores them.
   std::vector<uint8_t> interleaved(weights.size());
   test_ok(qwen4_ze_interleave_iq4xs(weights,size_t(experts)*n,k,interleaved));
   const auto wb=qwen4_test_upload(*context,interleaved);

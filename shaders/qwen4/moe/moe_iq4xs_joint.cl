@@ -4,10 +4,9 @@
 // and write SiLU(gate)*up directly into the down projection's tiled FP16 operands.
 // The weights stay exact: the engine multiplies the int8 codebook entries, which FP16 holds exactly,
 // and the scale per 32 is applied in FP32 before the original SiLU and FP16 RTE.
-// Both weight tensors have n rows per expert interleaved in groups of eight: per
-// group and 256-value block, 1088 bytes of d[8] (f16), the 6-bit scales' high bits[8] (u16) and low bits
-// [8] (u32), then nibble word w of row l at 64 + 32w + 4l. Sub-block j (32 values) is words 4j..4j+3,
-// low nibbles first, then high nibbles; every field is one block read of the eight rows.
+// Each 32-row strip has four SIMD8 headers per K block, then four sets of
+// 64-channel panels, one 256-byte panel per subgroup in each set.
+// Bytes 0,2 pair adjacent low-plane indices, bytes 1,3 the corresponding high-plane indices.
 // The OpenCL reference covers four eight-token tiles per subgroup. The native
 // SIMD8 assembly shares both weight panels across up to eight tiles (64 entries)
 // and uses ceil(capacity / 64) along x. The other grid dimensions are unchanged.
@@ -15,7 +14,7 @@
 // between them, retaining both FP32 sums until the original SiLU and rounding.
 // CT indexes gate and up of the same eight output rows. The two projections retain
 // their original accumulation order; their 64 FP32 accumulator values per lane
-// replace the original two row tiles. Reference grid: (ceil(capacity / 32), n / 64, experts).
+// replace the original two row tiles. Reference grid: (ceil(capacity / 32), n / 32, experts).
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
@@ -27,7 +26,7 @@ float codebook(uint i) {
   const uint word = i < 4 ? 0xBFAD9881u : i < 8 ? 0xF6EADDCFu : i < 12 ? 0x26190D01u : 0x71594535u;
   return (float)(as_int(word << (24u - 8u * (i & 3u))) >> 24);
 }
-__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(64, 1, 1)))
+__attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(32, 1, 1)))
 kernel void moe_iq4xs_joint(global const uint* restrict words, global const uchar* restrict gate_weights, global const uint* restrict counts,
                           global const uchar* restrict up_weights, global const uint* restrict starts, global uint* restrict tiles_out, uint k, uint n,
                           uint capacity) {
@@ -36,10 +35,10 @@ kernel void moe_iq4xs_joint(global const uint* restrict words, global const ucha
   local uint pairs[256];
   // Uniform across the work-group: a group past its expert's list leaves before the table and its barrier.
   if ((uint)get_group_id(0) * 8 * TT >= counts[get_group_id(2)]) return;
-  for (uint e = get_local_id(0); e < 256; e += 64) pairs[e] = as_uint((half2)(convert_half(codebook(e & 15u)), convert_half(codebook(e >> 4))));
+  for (uint e = get_local_id(0); e < 256; e += 32) pairs[e] = as_uint((half2)(convert_half(codebook(e & 15u)), convert_half(codebook(e >> 4))));
   barrier(CLK_LOCAL_MEM_FENCE);
   const uint expert = get_group_id(2), base = get_group_id(0) * 8 * TT, lane = get_sub_group_local_id();
-  const uint first = get_group_id(1) * 64 + get_sub_group_id() * 8;
+  const uint first = get_group_id(1) * 32 + get_sub_group_id() * 8;
   const uint count = counts[expert];
   // Token tiles holding a token of the list; uniform across the subgroup.
   const uint tiles = min((count - base + 7) / 8, (uint)TT);
@@ -52,8 +51,8 @@ kernel void moe_iq4xs_joint(global const uint* restrict words, global const ucha
     #pragma unroll
     for (uint c = 0; c < CT; ++c) sums[t][c] = (float8)(0.0f);
   // Both projections use the same eight-row panel in their original weight tensors.
-  const uint group_bytes = (k / 256) * 1088;
-  const uint rows = (expert * n + first) / 8 * group_bytes;
+  const uint group = (expert * n + first) / 8;
+  const uint rows = (group / 4) * (k / 256) * 4352 + (group % 4) * 64;
   #pragma nounroll
   for (uint g = 0; g < k / 32; ++g) {
     const uint j = g % 8;
@@ -61,24 +60,23 @@ kernel void moe_iq4xs_joint(global const uint* restrict words, global const ucha
     float weight[CT];
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
-      global const uchar* block = (c ? up_weights : gate_weights) + rows + (g / 8) * 1088;
+      global const uchar* block = (c ? up_weights : gate_weights) + rows + (g / 8) * 4352;
       const float d = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)block)));
       const uint high = intel_sub_group_block_read_us((global const ushort*)(block + 16));
       const uint low = intel_sub_group_block_read((global const uint*)(block + 32));
       const uint bits = ((low >> (4 * j)) & 15u) | (((high >> (2 * j)) & 3u) << 4);
       weight[c] = d * (float)((int)bits - 32);
       // Lane l: words 4j..4j+3 of its row.
-      const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 64 + j * 128));
+      const uint h = (group % 4);
+      const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 256 + h * 192 + (j / 2) * 1024 + (j % 2) * 128));
       uint b_lo[8], b_hi[8];
       #pragma unroll
       for (uint w = 0; w < 4; ++w) {
-        // Bytes 4w..4w+3: their low nibbles are values 8w..8w+3 of b_lo, their high nibbles of b_hi.
-        // l | l >> 4 puts the nibbles of bytes 0 and 1 in byte 0, those of bytes 2 and 3 in byte 2.
-        const uint l = raw[w] & 0x0F0F0F0Fu, h = (raw[w] >> 4) & 0x0F0F0F0Fu, lp = l | (l >> 4), hp = h | (h >> 4);
-        b_lo[2 * w] = pairs[lp & 255u];
-        b_lo[2 * w + 1] = pairs[(lp >> 16) & 255u];
-        b_hi[2 * w] = pairs[hp & 255u];
-        b_hi[2 * w + 1] = pairs[(hp >> 16) & 255u];
+        const uchar4 idx = as_uchar4(raw[w]);
+        b_lo[2 * w] = pairs[idx.x];
+        b_lo[2 * w + 1] = pairs[idx.z];
+        b_hi[2 * w] = pairs[idx.y];
+        b_hi[2 * w + 1] = pairs[idx.w];
       }
       right_lo[c] = as_int8(vload8(0, b_lo));
       right_hi[c] = as_int8(vload8(0, b_hi));

@@ -4,6 +4,7 @@
 #include "core/test_support.hpp"
 #include "ze/module.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -25,12 +26,15 @@ void refuses_bad_buffers() {
   }
   test_require(!qwen4_ze_pack(GgufType::Q6_K,c.first(210),c.first(212)),"packed in place");
   test_require(!qwen4_ze_pack(GgufType::Q6_K,{},{}),"packed an empty tensor");
+  test_require(!qwen4_ze_iq4xs_slice(b.first(1088),8,256,1,a.first(1088)),"misaligned IQ4_XS slice");
+  test_require(!qwen4_ze_iq4xs_slice(b.first(1088),8,256,1088,a.first(1088)),"IQ4_XS slice past end");
+  test_require(!qwen4_ze_iq4xs_slice(b.first(1088),8,256,0,a.first(1087)),"short IQ4_XS slice");
 }
 
 // The layouts written out from their description in dense.hpp, independently of the packers.
 void interleaves() {
   std::mt19937 rng(11);
-  constexpr size_t rows=24, blocks=3;
+  constexpr size_t rows=88, blocks=3;  // Two full IQ4_XS strips and a partial strip.
   for (const bool q4:{true,false}) {
     const size_t in=q4?144:136, group=q4?1152:1088;
     std::vector<uint8_t> raw(rows*blocks*in), want(raw.size()), got(raw.size());
@@ -40,7 +44,11 @@ void interleaves() {
     };
     for (size_t row=0;row<rows;++row)
       for (size_t b=0;b<blocks;++b) {
-        const size_t lane=row%8, at=(row/8*blocks+b)*group, from=(row*blocks+b)*in;
+        const size_t lane=row%8, from=(row*blocks+b)*in;
+        const size_t first=q4?row/8*8:row/32*32;
+        const size_t groups=q4?1:std::min(size_t(32),rows-first)/8;
+        const size_t base=(first/8*blocks+b*groups)*group, subgroup=(row-first)/8;
+        const size_t at=base+subgroup*64;
         move(at+2*lane,from,2);
         move(at+16+2*lane,from+2,2);
         if (q4) {
@@ -48,11 +56,23 @@ void interleaves() {
           for (size_t w=0;w<32;++w) move(at+128+32*w+4*lane,from+16+4*w,4);
         } else {
           move(at+32+4*lane,from+4,4);
-          for (size_t w=0;w<32;++w) move(at+64+32*w+4*lane,from+8+4*w,4);
+          for (size_t pair=0;pair<64;++pair) {
+            const size_t panel=(pair/16)*groups+subgroup;
+            const size_t dst=base+64*groups+256*panel+32*(pair%16/2)+4*lane+2*(pair%2);
+            const auto a=raw[from+8+2*pair], z=raw[from+9+2*pair];
+            want[dst]=(a&15)|(z<<4);
+            want[dst+1]=(a>>4)|(z&240);
+          }
         }
       }
     test_ok(q4?qwen4_ze_interleave_q4k(raw,rows,blocks*256,got):qwen4_ze_interleave_iq4xs(raw,rows,blocks*256,got));
     test_require(got==want,q4?"Q4_K interleave layout":"IQ4_XS interleave layout");
+    if (!q4) {
+      std::fill(got.begin(),got.end(),0);
+      for (size_t i=0;i<got.size();i+=1088)
+        test_ok(qwen4_ze_iq4xs_slice(raw,rows,blocks*256,i,std::span(got).subspan(i,1088)));
+      test_require(got==want,"IQ4_XS staging slices differ from the whole tensor");
+    }
   }
 }
 }

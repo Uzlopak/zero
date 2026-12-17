@@ -1,17 +1,28 @@
 #include "layers/dense.hpp"
 #include "format/qwen4_decode.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <immintrin.h>
 
 namespace zero {
 namespace {
-// The 32 words of each of 8 rows, `stride` bytes apart, as word w of row l at to+32w+4l: four 8x8 transposes.
-__attribute__((target("avx2"))) void interleave_words(const uint8_t* rows, size_t stride, uint8_t* to) {
+// Four 8x8 transposes. Each panel contains eight words per row, stored at
+// panel + 32*word + 4*lane so a SIMD8 block read gets one word from each row.
+template<bool pair_indices=false>
+__attribute__((target("avx2"))) void interleave_words(const uint8_t* rows, size_t stride, uint8_t* to,
+                                                      size_t panel_stride=256) {
   for (size_t k=0;k<4;++k) {
     __m256i r[8], p[8], q[8];
-    for (size_t lane=0;lane<8;++lane)
+    for (size_t lane=0;lane<8;++lane) {
       r[lane]=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(rows+lane*stride+32*k));
+      if constexpr (pair_indices) {
+        // Swap the middle nibbles of each u16. Each byte now indexes two adjacent channels.
+        const auto v=r[lane];
+        const auto swap=_mm256_and_si256(_mm256_xor_si256(v,_mm256_srli_epi16(v,4)),_mm256_set1_epi16(0xf0));
+        r[lane]=_mm256_xor_si256(v,_mm256_or_si256(swap,_mm256_slli_epi16(swap,4)));
+      }
+    }
     for (size_t i=0;i<8;i+=2) {
       p[i]=_mm256_unpacklo_epi32(r[i],r[i+1]);
       p[i+1]=_mm256_unpackhi_epi32(r[i],r[i+1]);
@@ -22,7 +33,7 @@ __attribute__((target("avx2"))) void interleave_words(const uint8_t* rows, size_
         q[i+2*j+1]=_mm256_unpackhi_epi64(p[i+j],p[i+j+2]);
       }
     for (size_t w=0;w<4;++w) {
-      auto* out=reinterpret_cast<__m256i*>(to+32*(8*k+w));
+      auto* out=reinterpret_cast<__m256i*>(to+panel_stride*k+32*w);
       _mm256_storeu_si256(out,_mm256_permute2x128_si256(q[w],q[w+4],0x20));
       _mm256_storeu_si256(out+4,_mm256_permute2x128_si256(q[w],q[w+4],0x31));
     }
@@ -78,19 +89,39 @@ Status qwen4_ze_interleave_q4k(std::span<const uint8_t> raw, size_t rows, size_t
 }
 
 Status qwen4_ze_interleave_iq4xs(std::span<const uint8_t> raw, size_t rows, size_t width, std::span<uint8_t> out) {
+  if (out.size()!=raw.size()) return failure("Qwen4: IQ4_XS size mismatch");
+  return qwen4_ze_iq4xs_slice(raw,rows,width,0,out);
+}
+
+Status qwen4_ze_iq4xs_slice(std::span<const uint8_t> raw, size_t rows, size_t width,
+                           size_t offset, std::span<uint8_t> out) {
   const size_t blocks=width/256;
-  if (!interleave_shape(raw,rows,width,136,out)) return failure("Qwen4: unsupported IQ4_XS interleave shape");
-  for (size_t group=0;group<rows/8;++group)
-    for (size_t b=0;b<blocks;++b) {
-      uint8_t* to=out.data()+(group*blocks+b)*1088;
+  if (!rows || rows%8 || !blocks || width%256 || raw.size()%rows || raw.size()/rows!=blocks*136 ||
+      offset%1088 || out.empty() || out.size()%1088 || offset>raw.size() || out.size()>raw.size()-offset ||
+      overlaps(raw,out)) return failure("Qwen4: unsupported IQ4_XS interleave slice");
+  while (!out.empty()) {
+    const size_t index=offset/1088, strip=index/(4*blocks)*4;
+    const size_t groups=std::min(size_t(4),rows/8-strip), local=index-strip*blocks;
+    const size_t b=local/groups, skip=local%groups*1088;
+    const size_t count=std::min(out.size(),groups*1088-skip);
+    // A small staging slot can cut through a block. Only its boundary needs a temporary.
+    uint8_t partial[4352];
+    auto* dst=count==groups*1088?out.data():partial;
+    for (size_t h=0;h<groups;++h) {
+      const size_t group=strip+h;
+      uint8_t* to=dst+64*h;
       for (size_t lane=0;lane<8;++lane) {
         const uint8_t* from=raw.data()+((group*8+lane)*blocks+b)*136;
         std::memcpy(to+2*lane,from,2);        // d
         std::memcpy(to+16+2*lane,from+2,2);   // high scale bits
         std::memcpy(to+32+4*lane,from+4,4);   // low scale nibbles
       }
-      interleave_words(raw.data()+(group*8*blocks+b)*136+8,blocks*136,to+64);
+      interleave_words<true>(raw.data()+(group*8*blocks+b)*136+8,blocks*136,dst+64*groups+256*h,256*groups);
     }
+    if (dst==partial) std::memcpy(out.data(),partial+skip,count);
+    offset+=count;
+    out=out.subspan(count);
+  }
   return {};
 }
 

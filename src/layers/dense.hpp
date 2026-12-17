@@ -20,12 +20,16 @@ inline constexpr uint32_t qwen4_shared_embedding=1u<<31;
 // The size is unchanged; rows is a multiple of 8.
 [[nodiscard]] Status qwen4_ze_interleave_q4k(std::span<const uint8_t> raw, size_t rows, size_t width,
                                              std::span<uint8_t> out);
-// IQ4_XS rows for the expert gate and up kernels (moe_iq4xs, moe_iq4xs_m, moe_iq4xs_f16), grouped the
-// same way. Per group and block, 1088 bytes: u16 d[8], u16 high scale bits[8], u32 low scale nibbles[8],
-// u32 nibble words [32][8] (word w of row l at 64 + 32w + 4l, so one block read gives each lane its row's
-// word). The size is unchanged; rows is a multiple of 8.
+// Expert IQ4_XS uses 32-row strips. Each 256-channel block stores four SIMD8 headers
+// (u16 d[8], u16 high scales[8], u32 low scales[8] each), then [4 panels][4 groups]
+// [8 words][8 lanes]. Each GGUF byte pair becomes a byte of adjacent low nibbles and
+// a byte of adjacent high nibbles, earlier channel in the low bits. No padding is added
+// to a short final strip of whole groups. Expert kernels consume full strips.
 [[nodiscard]] Status qwen4_ze_interleave_iq4xs(std::span<const uint8_t> raw, size_t rows, size_t width,
                                                std::span<uint8_t> out);
+// A staging slot may split a strip at any multiple of 1088 bytes.
+[[nodiscard]] Status qwen4_ze_iq4xs_slice(std::span<const uint8_t> raw, size_t rows, size_t width,
+                                          size_t offset, std::span<uint8_t> out);
 // The kernel name of the format.
 [[nodiscard]] Result<const char*> qwen4_ze_kernel(GgufType);
 // Records y[n] = W x[k]; `weights` starts at the first of the n rows.

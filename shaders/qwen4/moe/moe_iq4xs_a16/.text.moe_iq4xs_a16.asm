@@ -211,8 +211,13 @@ L2840:
 (W)     shl (1|M0)               r3.0<1>:d     r5.4<0;1,0>:d     5:w               {Compacted}
 (W)     add (1|M0)               r127.0<1>:d   r127.0<0;1,0>:d   r6.7<0;1,0>:d    {Compacted,I@2}
 (W)     shr (1|M0)               r127.0<1>:ud  r127.0<0;1,0>:ud  3:w               {I@1}
+// Four SIMD8 groups share a K block. r72 points at this group's first header.
+(W)     and (1|M0) r72.0<1>:ud r127.0<0;1,0>:ud 3:uw {I@1}
+(W)     and (1|M0) r127.0<1>:ud r127.0<0;1,0>:ud 0xfffffffc:ud
+(W)     mul (1|M0) r72.0<1>:ud r72.0<0;1,0>:ud 64:uw {I@2}
 (W)     mul (1|M0)               acc0.0<1>:d   r127.0<0;1,0>:d   r127.2<0;1,0>:uw {Compacted,I@1}
-(W)     mach (1|M0)              r72.0<1>:d    r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted}
+(W)     mach (1|M0)              r127.0<1>:d    r127.0<0;1,0>:d   r127.1<0;1,0>:d  {Compacted}
+(W)     add (1|M0) r72.0<1>:ud r127.0<0;1,0>:ud r72.0<0;1,0>:ud {I@1}
 (W)     shr (1|M0)               r127.0<1>:ud  r4.0<0;1,0>:ud    3:w
 (W)     mul (1|M0)               r4.0<1>:d     r5.4<0;1,0>:d     48:w               {Compacted}
 (W)     cmp (8|M0)    (eq)f0.0   null<1>:d     r127.0<0;1,0>:d   0:w               {I@2}
@@ -251,7 +256,8 @@ L2840:
 (W)     mov (8|M0) r84.0<1>:ud 0:ud
 (W)     mov (8|M0) r85.0<1>:ud 0:ud
 (W)     mov (8|M0) r86.0<1>:ud 0:ud
-// Byte i carries channel i and i+16. Each GRF holds sixteen pairs with a common high nibble.
+// After restoring alternating indices, byte i selects channels i and i+16.
+// Each GRF holds sixteen pairs with a common high nibble.
 (W)     mov (1|M0) r120.0<1>:ud 0xbfad9881:ud
 (W)     mov (1|M0) r120.1<1>:ud 0xf6eaddcf:ud
 (W)     mov (1|M0) r120.2<1>:ud 0x26190d01:ud
@@ -307,10 +313,16 @@ L3912:
 (W)     mov (1|M0) a0.0<1>:ud r6.1<0;1,0>:ud
 (W)     mov (1|M0) a0.1<1>:ud r6.3<0;1,0>:ud
 (W)     and (1|M0) r94.0<1>:ud r127.0<0;1,0>:ud 7:uw
-(W)     shl (1|M0) r95.0<1>:ud r94.0<0;1,0>:ud 7:uw {I@1}
+(W)     and (1|M0) r95.0<1>:ud r94.0<0;1,0>:ud 6:uw {I@1}
+(W)     and (1|M0) r95.1<1>:ud r94.0<0;1,0>:ud 1:uw
+(W)     and (1|M0) r95.2<1>:ud r1.3<0;1,0>:ud 192:uw
+(W)     shl (1|M0) r95.0<1>:ud r95.0<0;1,0>:ud 9:w {I@3}
+(W)     shl (1|M0) r95.1<1>:ud r95.1<0;1,0>:ud 7:w {I@3}
+(W)     mul (1|M0) r95.2<1>:ud r95.2<0;1,0>:ud 3:uw {I@3}
+(W)     add3 (1|M0) r95.0<1>:d r95.0<0;0>:d r95.1<0;0>:d r95.2<0>:d {I@1}
 (W)     shl (1|M0) r127.5<1>:ud r94.0<0;1,0>:ud 2:uw
 (W)     shl (1|M0) r127.6<1>:ud r94.0<0;1,0>:ud 1:uw
-(W)     add (1|M0) r95.0<1>:ud r95.0<0;1,0>:ud 64:uw {I@3}
+(W)     add (1|M0) r95.0<1>:ud r95.0<0;1,0>:ud 256:uw {I@3}
 (W)     add (1|M0) r99.0<1>:ud r1.6<0;1,0>:ud r95.0<0;1,0>:ud {I@1}
 (W)     add (1|M0) r100.0<1>:ud r1.7<0;1,0>:ud r95.0<0;1,0>:ud {I@2}
 (W)     mov (1|M0) r101.0<1>:ud r1.6<0;1,0>:ud
@@ -326,8 +338,8 @@ L3912:
 (W)     add (1|M0) r127.0<1>:ud r127.0<0;1,0>:ud 1:uw
 (W)     and (1|M0) r119.0<1>:ud r127.0<0;1,0>:ud 7:uw {I@1}
 (W)     cmp (1|M0) (eq)f1.1 null<1>:ud r119.0<0;1,0>:ud 0:uw {I@1}
-(f1.1) add (1|M0) r1.6<1>:ud r1.6<0;1,0>:ud 1088:uw {I@1}
-(f1.1) add (1|M0) r1.7<1>:ud r1.7<0;1,0>:ud 1088:uw
+(f1.1) add (1|M0) r1.6<1>:ud r1.6<0;1,0>:ud 4352:uw {I@1}
+(f1.1) add (1|M0) r1.7<1>:ud r1.7<0;1,0>:ud 4352:uw
         sync.nop null {$2.dst}
         sync.nop null {A@1}
         shr (8|M0) r119.0<1>:ud r96.0<1;1,0>:ud r127.5<0;1,0>:ud
@@ -357,6 +369,31 @@ L3912:
 (W)     sync.allrd null
         sync.nop null {A@1}
         sync.nop null {$0.dst}
+// INT8 DPAS uses the original alternating low/high order within each dword.
+        shr (8|M0) r119.0<1>:ud r87.0<1;1,0>:ud 4:w {A@1}
+        xor (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r87.0<1;1,0>:ud {I@1}
+        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 0x00f000f0:ud {I@1}
+        shl (8|M0) r120.0<1>:ud r119.0<1;1,0>:ud 4:w {I@1}
+        xor (8|M0) r87.0<1>:ud r87.0<1;1,0>:ud r119.0<1;1,0>:ud
+        xor (8|M0) r87.0<1>:ud r87.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
+        shr (8|M0) r119.0<1>:ud r88.0<1;1,0>:ud 4:w {A@1}
+        xor (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r88.0<1;1,0>:ud {I@1}
+        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 0x00f000f0:ud {I@1}
+        shl (8|M0) r120.0<1>:ud r119.0<1;1,0>:ud 4:w {I@1}
+        xor (8|M0) r88.0<1>:ud r88.0<1;1,0>:ud r119.0<1;1,0>:ud
+        xor (8|M0) r88.0<1>:ud r88.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
+        shr (8|M0) r119.0<1>:ud r89.0<1;1,0>:ud 4:w {A@1}
+        xor (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r89.0<1;1,0>:ud {I@1}
+        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 0x00f000f0:ud {I@1}
+        shl (8|M0) r120.0<1>:ud r119.0<1;1,0>:ud 4:w {I@1}
+        xor (8|M0) r89.0<1>:ud r89.0<1;1,0>:ud r119.0<1;1,0>:ud
+        xor (8|M0) r89.0<1>:ud r89.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
+        shr (8|M0) r119.0<1>:ud r90.0<1;1,0>:ud 4:w {A@1}
+        xor (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r90.0<1;1,0>:ud {I@1}
+        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 0x00f000f0:ud {I@1}
+        shl (8|M0) r120.0<1>:ud r119.0<1;1,0>:ud 4:w {I@1}
+        xor (8|M0) r90.0<1>:ud r90.0<1;1,0>:ud r119.0<1;1,0>:ud
+        xor (8|M0) r90.0<1>:ud r90.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
         shl (8|M0) a0.0<1>:uw r87.0<4;1,0>:ub 1:uw {A@1}
         mov (8|M0) r103.0<2>:uw r[a0.0,256]<1,0>:uw {A@1}
         shl (8|M0) a0.0<1>:uw r87.1<4;1,0>:ub 1:uw {A@1}
@@ -390,6 +427,31 @@ L3912:
         shl (8|M0) a0.0<1>:uw r90.3<4;1,0>:ub 1:uw {A@1}
         mov (8|M0) r110.1<2>:uw r[a0.0,256]<1,0>:uw {A@1}
         sync.nop null {$1.dst}
+// INT8 DPAS uses the original alternating low/high order within each dword.
+        shr (8|M0) r119.0<1>:ud r91.0<1;1,0>:ud 4:w {A@1}
+        xor (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r91.0<1;1,0>:ud {I@1}
+        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 0x00f000f0:ud {I@1}
+        shl (8|M0) r120.0<1>:ud r119.0<1;1,0>:ud 4:w {I@1}
+        xor (8|M0) r91.0<1>:ud r91.0<1;1,0>:ud r119.0<1;1,0>:ud
+        xor (8|M0) r91.0<1>:ud r91.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
+        shr (8|M0) r119.0<1>:ud r92.0<1;1,0>:ud 4:w {A@1}
+        xor (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r92.0<1;1,0>:ud {I@1}
+        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 0x00f000f0:ud {I@1}
+        shl (8|M0) r120.0<1>:ud r119.0<1;1,0>:ud 4:w {I@1}
+        xor (8|M0) r92.0<1>:ud r92.0<1;1,0>:ud r119.0<1;1,0>:ud
+        xor (8|M0) r92.0<1>:ud r92.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
+        shr (8|M0) r119.0<1>:ud r93.0<1;1,0>:ud 4:w {A@1}
+        xor (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r93.0<1;1,0>:ud {I@1}
+        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 0x00f000f0:ud {I@1}
+        shl (8|M0) r120.0<1>:ud r119.0<1;1,0>:ud 4:w {I@1}
+        xor (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r119.0<1;1,0>:ud
+        xor (8|M0) r93.0<1>:ud r93.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
+        shr (8|M0) r119.0<1>:ud r94.0<1;1,0>:ud 4:w {A@1}
+        xor (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud r94.0<1;1,0>:ud {I@1}
+        and (8|M0) r119.0<1>:ud r119.0<1;1,0>:ud 0x00f000f0:ud {I@1}
+        shl (8|M0) r120.0<1>:ud r119.0<1;1,0>:ud 4:w {I@1}
+        xor (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r119.0<1;1,0>:ud
+        xor (8|M0) r94.0<1>:ud r94.0<1;1,0>:ud r120.0<1;1,0>:ud {I@1}
         shl (8|M0) a0.0<1>:uw r91.0<4;1,0>:ub 1:uw {A@1}
         mov (8|M0) r111.0<2>:uw r[a0.0,256]<1,0>:uw {A@1}
         shl (8|M0) a0.0<1>:uw r91.1<4;1,0>:ub 1:uw {A@1}

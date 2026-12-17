@@ -79,15 +79,22 @@ L1104:
 (W)     shl (1|M0)               r16.0<1>:d    r14.0<0;1,0>:d    29:w               {Compacted,I@1}
 (W)     shr (1|M0)               r15.0<1>:ud   r14.0<0;1,0>:ud   3:w              
 (W)     or (1|M0)                r18.0<1>:d    r17.0<0;1,0>:d    r16.0<0;1,0>:d   {Compacted,I@2}
+// Strip base in groups of eight. The low two bits select a group inside each K block.
+(W)     and (1|M0) r17.0<1>:ud r18.0<0;1,0>:ud 3:uw {I@1}
+(W)     and (1|M0) r18.0<1>:ud r18.0<0;1,0>:ud 0xfffffffc:ud
 (W)     mul (1|M0)               acc0.0<1>:ud  r18.0<0;1,0>:ud   r90.6<0;1,0>:uw  {I@1}
 (W)     mach (1|M0)              r20.0<1>:ud   r18.0<0;1,0>:ud   r90.3<0;1,0>:ud  {AccWrEn}
 (W)     mov (1|M0)               r19.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
+(W)     shl (1|M0) r1.7<1>:ud r17.0<0;1,0>:ud 6:w
+(W)     mul (1|M0) r1.6<1>:ud r17.0<0;1,0>:ud 192:uw
+(W)     add (1|M0) r1.6<1>:ud r1.6<0;1,0>:ud 256:uw {I@1}
 (W)     mul (1|M0)               acc0.0<1>:d   r90.3<0;1,0>:ud   r15.0<0;1,0>:uw 
 (W)     mach (1|M0)              r21.0<1>:d    r90.3<0;1,0>:ud   r15.0<0;1,0>:d  
 (W)     mul (1|M0)               acc0.0<1>:ud  r19.0<0;1,0>:ud   0x440:uw              {I@3}
 (W)     mach (1|M0)              r24.0<1>:ud   r19.0<0;1,0>:ud   0x440:ud              {AccWrEn}
 (W)     add (1|M0)               r22.0<1>:d    r20.0<0;1,0>:d    r21.0<0;1,0>:d   {Compacted,I@3}
 (W)     mov (1|M0)               r23.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
+(W)     or (1|M0) r23.0<1>:ud r23.0<0;1,0>:ud r1.7<0;1,0>:ud {I@1}
 (W)     mul (1|M0)               r25.0<1>:d    r22.0<0;1,0>:d    0x440:uw              {I@2}
 (W)     addc (1|M0)              r27.0<1>:ud   r23.0<0;1,0>:ud   r4.2<0;1,0>:ud   {AccWrEn,I@2}
 (W)     add (1|M0)               r26.0<1>:d    r24.0<0;1,0>:d    r25.0<0;1,0>:d   {Compacted,I@2}
@@ -128,10 +135,10 @@ L1792:
 (W)     mov (8|M0)               a0.0<1>:uw    0x0:uw                              {A@1}
         add (8|M0)               a0.0<1>:uw    r6.0<1;1,0>:uw    0xCA0:uw              {A@1}
         shl (8|M0)               r10.0<1>:uw   r99.0<2;1,0>:uw   0x2:uw              {Compacted}
-(W)     addc (1|M0)              r109.0<1>:ud  r95.5<0;1,0>:ud   0x40:ud              {AccWrEn}
+(W)     addc (1|M0)              r109.0<1>:ud  r95.5<0;1,0>:ud   r1.6<0;1,0>:ud              {AccWrEn}
 (W)     mov (1|M0)               r91.5<1>:d    15:w                              
 (W)     mov (1|M0)               r16.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
-(W)     addc (1|M0)              r110.0<1>:ud  r95.4<0;1,0>:ud   0x40:ud              {AccWrEn}
+(W)     addc (1|M0)              r110.0<1>:ud  r95.4<0;1,0>:ud   r1.6<0;1,0>:ud              {AccWrEn}
 (W)     mov (1|M0)               r91.6<1>:f    0.0:f                               {Compacted}
 (W)     mov (1|M0)               r21.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
 (W)     mov (1|M0)               r91.7<1>:d    0:w                              
@@ -162,7 +169,7 @@ L2408:
 // and up (r120..127) for j and j+1. Both halves finish before the next loads.
 // A packed byte selects two adjacent FP32 entries at byte offset 8*index.
 // Each native SIMD8 lane owns one row. The two scale groups accumulate in order.
-(W)     shl (1|M0)               r9.0<1>:d     r91.7<0;1,0>:d    7:w               {A@1}
+(W)     shl (1|M0)               r9.0<1>:d     r91.7<0;1,0>:d    9:w               {A@1}
 (W)     send.ugm (1|M0) r112 r4 null:0 0x0 0x0280F580 {A@1,$10}
 (W)     addc (1|M0)              r11.0<1>:ud   r109.0<0;1,0>:ud  r9.0<0;1,0>:ud   {AccWrEn,A@1}
 (W)     mov (1|M0)               r12.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
@@ -188,6 +195,8 @@ L2408:
         shl (8|M0) r56.0<1>:d r19.2<4;1,0>:ub 3:w
         shl (8|M0) r57.0<1>:d r120.2<4;1,0>:ub 3:w
         sync.nop                             null                             {Compacted,$0.dst}
+// Paired bytes return (x0,x1) then (x16,x17). Read the middle registers in reverse
+// order to preserve the original x0,x16,x1,x17 FMA sequence.
         mad (8|M0)               acc0.0<1>:f   r91.6<0;0>:f      r42.0<1;0>:f      r112.0<0>:f       {Compacted,$10.dst}
         mad (8|M0)               acc1.0<1>:f   r91.6<0;0>:f      r46.0<1;0>:f      r112.0<0>:f       {Compacted,$1.dst}
         sync.nop                             null                             {Compacted,I@2}
@@ -196,10 +205,10 @@ L2408:
         send.slm (8|M0)          r74      r57     null:0  0x0            0x02201500           {$5} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r76.0<1>:d r19.3<4;1,0>:ub 3:w
         shl (8|M0) r77.0<1>:d r120.3<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r114.0<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r47.0<1;0>:f      r114.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r112.1<0>:f       {Compacted,$2.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r54.0<1;0>:f      r112.1<0>:f       {Compacted,$3.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r114.0<0>:f       {Compacted,$2.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r54.0<1;0>:f      r114.0<0>:f       {Compacted,$3.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r112.1<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r47.0<1;0>:f      r112.1<0>:f       {Compacted}
         sync.nop                             null                             {Compacted,I@2}
         send.slm (8|M0)          r82      r76     null:0  0x0            0x02201500           {$6} // wr:1+0, rd:2; load.slm.d32x2.a32
         sync.nop                             null                             {Compacted,I@1}
@@ -216,10 +225,10 @@ L2408:
         send.slm (8|M0)          r42      r2      null:0  0x0            0x02201500           {A@1,$9} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r44.0<1>:d r20.1<4;1,0>:ub 3:w
         shl (8|M0) r45.0<1>:d r121.1<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r114.2<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r75.0<1;0>:f      r114.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r112.3<0>:f       {Compacted,$6.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r86.0<1;0>:f      r112.3<0>:f       {Compacted,$7.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r114.2<0>:f       {Compacted,$6.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r86.0<1;0>:f      r114.2<0>:f       {Compacted,$7.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r112.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r75.0<1;0>:f      r112.3<0>:f       {Compacted}
         send.slm (8|M0)          r50      r44     null:0  0x0            0x02201500           {A@1,$10} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r54      r45     null:0  0x0            0x02201500           {A@1,$11} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r56.0<1>:d r20.2<4;1,0>:ub 3:w
@@ -232,10 +241,10 @@ L2408:
         send.slm (8|M0)          r74      r57     null:0  0x0            0x02201500           {A@1,$13} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r76.0<1>:d r20.3<4;1,0>:ub 3:w
         shl (8|M0) r77.0<1>:d r121.3<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r114.4<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r43.0<1;0>:f      r114.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r112.5<0>:f       {Compacted,$10.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r54.0<1;0>:f      r112.5<0>:f       {Compacted,$11.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r114.4<0>:f       {Compacted,$10.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r54.0<1;0>:f      r114.4<0>:f       {Compacted,$11.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r112.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r43.0<1;0>:f      r112.5<0>:f       {Compacted}
         send.slm (8|M0)          r82      r76     null:0  0x0            0x02201500           {A@1,$0} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r86      r77     null:0  0x0            0x02201500           {A@1,$1} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r88.0<1>:d r21.0<4;1,0>:ub 3:w
@@ -251,10 +260,10 @@ L2408:
         send.slm (8|M0)          r34      r2      null:0  0x0            0x02201500           {$3} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r36.0<1>:d r21.1<4;1,0>:ub 3:w
         shl (8|M0) r38.0<1>:d r122.1<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r114.6<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r75.0<1;0>:f      r114.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r112.7<0>:f       {Compacted,$0.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r86.0<1;0>:f      r112.7<0>:f       {Compacted,$1.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r114.6<0>:f       {Compacted,$0.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r86.0<1;0>:f      r114.6<0>:f       {Compacted,$1.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r112.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r75.0<1;0>:f      r112.7<0>:f       {Compacted}
         sync.nop                             null                             {Compacted,I@2}
         send.slm (8|M0)          r46      r36     null:0  0x0            0x02201500           {$4} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r50      r38     null:0  0x0            0x02201500           {A@1,$5} // wr:1+0, rd:2; load.slm.d32x2.a32
@@ -271,10 +280,10 @@ L2408:
         send.slm (8|M0)          r62      r53     null:0  0x0            0x02201500           {$7} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r64.0<1>:d r21.3<4;1,0>:ub 3:w
         shl (8|M0) r65.0<1>:d r122.3<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r115.0<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r35.0<1;0>:f      r115.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r113.1<0>:f       {Compacted,$4.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r50.0<1;0>:f      r113.1<0>:f       {Compacted,$5.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r115.0<0>:f       {Compacted,$4.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r50.0<1;0>:f      r115.0<0>:f       {Compacted,$5.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r113.1<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r35.0<1;0>:f      r113.1<0>:f       {Compacted}
         sync.nop                             null                             {Compacted,I@2}
         send.slm (8|M0)          r78      r64     null:0  0x0            0x02201500           {$8} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r82      r65     null:0  0x0            0x02201500           {A@1,$9} // wr:1+0, rd:2; load.slm.d32x2.a32
@@ -289,10 +298,10 @@ L2408:
         send.slm (8|M0)          r30      r85     null:0  0x0            0x02201500           {A@1,$11} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r33.0<1>:d r123.1<4;1,0>:ub 3:w
         shl (8|M0) r32.0<1>:d r22.1<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r115.2<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r115.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r78.0<1;0>:f      r113.3<0>:f       {Compacted,$8.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r82.0<1;0>:f      r113.3<0>:f       {Compacted,$9.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r78.0<1;0>:f      r115.2<0>:f       {Compacted,$8.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r82.0<1;0>:f      r115.2<0>:f       {Compacted,$9.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r113.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r113.3<0>:f       {Compacted}
         send.slm (8|M0)          r50      r33     null:0  0x0            0x02201500           {A@1,$12} // wr:1+0, rd:2; load.slm.d32x2.a32
         sync.nop                             null                             {Compacted,I@1}
         send.slm (8|M0)          r46      r32     null:0  0x0            0x02201500           {$13} // wr:1+0, rd:2; load.slm.d32x2.a32
@@ -310,12 +319,12 @@ L2408:
         shl (8|M0) r69.0<1>:d r123.3<4;1,0>:ub 3:w
         shr (8|M0)               r60.0<1>:ud   r107.0<1;1,0>:ud  r56.0<0;1,0>:d   {A@1}
         shr (8|M0)               r61.0<1>:ud   r108.0<1;1,0>:ud  r56.0<0;1,0>:d
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r15.0<1;0>:f      r115.4<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r31.0<1;0>:f      r115.4<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r115.4<0>:f       {Compacted,$13.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r50.0<1;0>:f      r115.4<0>:f       {Compacted,$12.dst}
         shl (8|M0)               r60.0<1>:d    r60.0<1;1,0>:d    4:w               {Compacted,A@1}
         shl (8|M0)               r61.0<1>:d    r61.0<1;1,0>:d    4:w               {Compacted,A@1}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r113.5<0>:f       {Compacted,$13.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r50.0<1;0>:f      r113.5<0>:f       {Compacted,$12.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r15.0<1;0>:f      r113.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r31.0<1;0>:f      r113.5<0>:f       {Compacted}
         send.slm (8|M0)          r82      r68     null:0  0x0            0x02201500           {A@4,$0} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r86      r69     null:0  0x0            0x02201500           {A@3,$1} // wr:1+0, rd:2; load.slm.d32x2.a32
         shr (8|M0)               acc2.0<1>:ud  r102.0<1;1,0>:ud  r72.0<0;1,0>:d
@@ -330,13 +339,13 @@ L2408:
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r113.6<0>:f       {Compacted,$15.dst}
         add (8|M0)               r60.0<1>:d    r60.0<1;1,0>:d    -32:w               {Compacted,I@2}
         add (8|M0)               r61.0<1>:d    r61.0<1;1,0>:d    -32:w               {Compacted,I@2}
-        mad (8|M0)               r7.0<1>:f     acc0.0<1;0>:f     r63.0<1;0>:f      r115.6<0>:f       {Compacted}
-        mad (8|M0)               r8.0<1>:f     acc1.0<1;0>:f     r67.0<1;0>:f      r115.6<0>:f       {Compacted}
+        mad (8|M0)               r7.0<1>:f     acc0.0<1;0>:f     r82.0<1;0>:f      r115.6<0>:f       {Compacted,$0.dst}
+        mad (8|M0)               r8.0<1>:f     acc1.0<1;0>:f     r86.0<1;0>:f      r115.6<0>:f       {Compacted,$1.dst}
 (W)     addc (1|M0)              r15.0<1>:ud   r4.0<0;1,0>:ud    0x80:ud              {AccWrEn,A@1}
         mov (8|M0)               r11.0<1>:f    r60.0<1;1,0>:d                   {Compacted,I@3}
         mov (8|M0)               r14.0<1>:f    r61.0<1;1,0>:d                   {Compacted,I@2}
-        mad (8|M0)               acc2.0<1>:f   r7.0<1;0>:f       r82.0<1;0>:f      r113.7<0>:f       {Compacted,$0.dst}
-        mad (8|M0)               acc3.0<1>:f   r8.0<1;0>:f       r86.0<1;0>:f      r113.7<0>:f       {Compacted,$1.dst}
+        mad (8|M0)               acc2.0<1>:f   r7.0<1;0>:f       r63.0<1;0>:f      r113.7<0>:f       {Compacted}
+        mad (8|M0)               acc3.0<1>:f   r8.0<1;0>:f       r67.0<1;0>:f      r113.7<0>:f       {Compacted}
 (W)     mov (1|M0)               r18.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
         mul (8|M0)               r11.0<1>:f    r105.0<1;1,0>:f   r11.0<1;1,0>:f   {Compacted,F@4}
         mul (8|M0)               r14.0<1>:f    r106.0<1;1,0>:f   r14.0<1;1,0>:f   {Compacted,F@4}
@@ -369,10 +378,10 @@ L2408:
         send.slm (8|M0)          r74      r57     null:0  0x0            0x02201500           {$5} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r76.0<1>:d r23.3<4;1,0>:ub 3:w
         shl (8|M0) r77.0<1>:d r124.3<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r118.0<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r47.0<1;0>:f      r118.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r116.1<0>:f       {Compacted,$2.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r54.0<1;0>:f      r116.1<0>:f       {Compacted,$3.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r118.0<0>:f       {Compacted,$2.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r54.0<1;0>:f      r118.0<0>:f       {Compacted,$3.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r43.0<1;0>:f      r116.1<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r47.0<1;0>:f      r116.1<0>:f       {Compacted}
         sync.nop                             null                             {Compacted,I@2}
         send.slm (8|M0)          r82      r76     null:0  0x0            0x02201500           {$6} // wr:1+0, rd:2; load.slm.d32x2.a32
         sync.nop                             null                             {Compacted,I@1}
@@ -389,10 +398,10 @@ L2408:
         send.slm (8|M0)          r42      r2      null:0  0x0            0x02201500           {A@1,$9} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r44.0<1>:d r24.1<4;1,0>:ub 3:w
         shl (8|M0) r45.0<1>:d r125.1<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r118.2<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r75.0<1;0>:f      r118.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r116.3<0>:f       {Compacted,$6.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r86.0<1;0>:f      r116.3<0>:f       {Compacted,$7.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r118.2<0>:f       {Compacted,$6.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r86.0<1;0>:f      r118.2<0>:f       {Compacted,$7.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r116.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r75.0<1;0>:f      r116.3<0>:f       {Compacted}
         send.slm (8|M0)          r50      r44     null:0  0x0            0x02201500           {A@1,$10} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r54      r45     null:0  0x0            0x02201500           {A@1,$11} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r56.0<1>:d r24.2<4;1,0>:ub 3:w
@@ -405,10 +414,10 @@ L2408:
         send.slm (8|M0)          r74      r57     null:0  0x0            0x02201500           {A@1,$13} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r76.0<1>:d r24.3<4;1,0>:ub 3:w
         shl (8|M0) r77.0<1>:d r125.3<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r118.4<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r43.0<1;0>:f      r118.4<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r116.5<0>:f       {Compacted,$10.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r54.0<1;0>:f      r116.5<0>:f       {Compacted,$11.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r50.0<1;0>:f      r118.4<0>:f       {Compacted,$10.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r54.0<1;0>:f      r118.4<0>:f       {Compacted,$11.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r39.0<1;0>:f      r116.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r43.0<1;0>:f      r116.5<0>:f       {Compacted}
         send.slm (8|M0)          r82      r76     null:0  0x0            0x02201500           {A@1,$0} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r86      r77     null:0  0x0            0x02201500           {A@1,$1} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r88.0<1>:d r25.0<4;1,0>:ub 3:w
@@ -424,10 +433,10 @@ L2408:
         send.slm (8|M0)          r34      r2      null:0  0x0            0x02201500           {$3} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r36.0<1>:d r25.1<4;1,0>:ub 3:w
         shl (8|M0) r38.0<1>:d r126.1<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r118.6<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r75.0<1;0>:f      r118.6<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r116.7<0>:f       {Compacted,$0.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r86.0<1;0>:f      r116.7<0>:f       {Compacted,$1.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r82.0<1;0>:f      r118.6<0>:f       {Compacted,$0.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r86.0<1;0>:f      r118.6<0>:f       {Compacted,$1.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r71.0<1;0>:f      r116.7<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r75.0<1;0>:f      r116.7<0>:f       {Compacted}
         sync.nop                             null                             {Compacted,I@2}
         send.slm (8|M0)          r46      r36     null:0  0x0            0x02201500           {$4} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r50      r38     null:0  0x0            0x02201500           {A@1,$5} // wr:1+0, rd:2; load.slm.d32x2.a32
@@ -444,10 +453,10 @@ L2408:
         send.slm (8|M0)          r62      r53     null:0  0x0            0x02201500           {$7} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r64.0<1>:d r25.3<4;1,0>:ub 3:w
         shl (8|M0) r65.0<1>:d r126.3<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r119.0<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r35.0<1;0>:f      r119.0<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r117.1<0>:f       {Compacted,$4.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r50.0<1;0>:f      r117.1<0>:f       {Compacted,$5.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r119.0<0>:f       {Compacted,$4.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r50.0<1;0>:f      r119.0<0>:f       {Compacted,$5.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r31.0<1;0>:f      r117.1<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r35.0<1;0>:f      r117.1<0>:f       {Compacted}
         sync.nop                             null                             {Compacted,I@2}
         send.slm (8|M0)          r78      r64     null:0  0x0            0x02201500           {$8} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r82      r65     null:0  0x0            0x02201500           {A@1,$9} // wr:1+0, rd:2; load.slm.d32x2.a32
@@ -462,10 +471,10 @@ L2408:
         send.slm (8|M0)          r30      r85     null:0  0x0            0x02201500           {A@1,$11} // wr:1+0, rd:2; load.slm.d32x2.a32
         shl (8|M0) r33.0<1>:d r127.1<4;1,0>:ub 3:w
         shl (8|M0) r32.0<1>:d r26.1<4;1,0>:ub 3:w
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r119.2<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r119.2<0>:f       {Compacted}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r78.0<1;0>:f      r117.3<0>:f       {Compacted,$8.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r82.0<1;0>:f      r117.3<0>:f       {Compacted,$9.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r78.0<1;0>:f      r119.2<0>:f       {Compacted,$8.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r82.0<1;0>:f      r119.2<0>:f       {Compacted,$9.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r59.0<1;0>:f      r117.3<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r63.0<1;0>:f      r117.3<0>:f       {Compacted}
         send.slm (8|M0)          r50      r33     null:0  0x0            0x02201500           {A@1,$12} // wr:1+0, rd:2; load.slm.d32x2.a32
         sync.nop                             null                             {Compacted,I@1}
         send.slm (8|M0)          r46      r32     null:0  0x0            0x02201500           {$13} // wr:1+0, rd:2; load.slm.d32x2.a32
@@ -483,12 +492,12 @@ L2408:
         shl (8|M0) r69.0<1>:d r127.3<4;1,0>:ub 3:w
         shr (8|M0)               r60.0<1>:ud   r107.0<1;1,0>:ud  r56.0<0;1,0>:d   {A@1}
         shr (8|M0)               r61.0<1>:ud   r108.0<1;1,0>:ud  r56.0<0;1,0>:d
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r15.0<1;0>:f      r119.4<0>:f       {Compacted}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r31.0<1;0>:f      r119.4<0>:f       {Compacted}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r119.4<0>:f       {Compacted,$13.dst}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r50.0<1;0>:f      r119.4<0>:f       {Compacted,$12.dst}
         shl (8|M0)               r60.0<1>:d    r60.0<1;1,0>:d    4:w               {Compacted,A@1}
         shl (8|M0)               r61.0<1>:d    r61.0<1;1,0>:d    4:w               {Compacted,A@1}
-        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r46.0<1;0>:f      r117.5<0>:f       {Compacted,$13.dst}
-        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r50.0<1;0>:f      r117.5<0>:f       {Compacted,$12.dst}
+        mad (8|M0)               acc0.0<1>:f   acc0.0<1;0>:f     r15.0<1;0>:f      r117.5<0>:f       {Compacted}
+        mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r31.0<1;0>:f      r117.5<0>:f       {Compacted}
         send.slm (8|M0)          r82      r68     null:0  0x0            0x02201500           {A@4,$0} // wr:1+0, rd:2; load.slm.d32x2.a32
         send.slm (8|M0)          r86      r69     null:0  0x0            0x02201500           {A@3,$1} // wr:1+0, rd:2; load.slm.d32x2.a32
         shr (8|M0)               acc2.0<1>:ud  r102.0<1;1,0>:ud  r72.0<0;1,0>:d
@@ -503,13 +512,13 @@ L2408:
         mad (8|M0)               acc1.0<1>:f   acc1.0<1;0>:f     r66.0<1;0>:f      r117.6<0>:f       {Compacted,$15.dst}
         add (8|M0)               r60.0<1>:d    r60.0<1;1,0>:d    -32:w               {Compacted,I@2}
         add (8|M0)               r61.0<1>:d    r61.0<1;1,0>:d    -32:w               {Compacted,I@2}
-        mad (8|M0)               r7.0<1>:f     acc0.0<1;0>:f     r63.0<1;0>:f      r119.6<0>:f       {Compacted}
-        mad (8|M0)               r8.0<1>:f     acc1.0<1;0>:f     r67.0<1;0>:f      r119.6<0>:f       {Compacted}
+        mad (8|M0)               r7.0<1>:f     acc0.0<1;0>:f     r82.0<1;0>:f      r119.6<0>:f       {Compacted,$0.dst}
+        mad (8|M0)               r8.0<1>:f     acc1.0<1;0>:f     r86.0<1;0>:f      r119.6<0>:f       {Compacted,$1.dst}
 (W)     addc (1|M0)              r15.0<1>:ud   r4.0<0;1,0>:ud    0x80:ud              {AccWrEn,A@1}
         mov (8|M0)               r11.0<1>:f    r60.0<1;1,0>:d                   {Compacted,I@3}
         mov (8|M0)               r14.0<1>:f    r61.0<1;1,0>:d                   {Compacted,I@2}
-        mad (8|M0)               acc2.0<1>:f   r7.0<1;0>:f       r82.0<1;0>:f      r117.7<0>:f       {Compacted,$0.dst}
-        mad (8|M0)               acc3.0<1>:f   r8.0<1;0>:f       r86.0<1;0>:f      r117.7<0>:f       {Compacted,$1.dst}
+        mad (8|M0)               acc2.0<1>:f   r7.0<1;0>:f       r63.0<1;0>:f      r117.7<0>:f       {Compacted}
+        mad (8|M0)               acc3.0<1>:f   r8.0<1;0>:f       r67.0<1;0>:f      r117.7<0>:f       {Compacted}
 (W)     mov (1|M0)               r18.0<1>:ud   acc0.0<0;1,0>:ud                 {Compacted}
         mul (8|M0)               r11.0<1>:f    r105.0<1;1,0>:f   r11.0<1;1,0>:f   {Compacted,F@4}
         mul (8|M0)               r14.0<1>:f    r106.0<1;1,0>:f   r14.0<1;1,0>:f   {Compacted,F@4}
@@ -527,10 +536,10 @@ L4984:
         join (8|M0)                          L5176                                
 L5000:
 (W)     add (1|M0)               r90.6<1>:d    r90.6<0;1,0>:d    1:w              
-(W)     addc (1|M0)              r111.0<1>:ud  r95.5<0;1,0>:ud   0x440:ud              {AccWrEn,A@1}
+(W)     addc (1|M0)              r111.0<1>:ud  r95.5<0;1,0>:ud   0x1100:ud              {AccWrEn,A@1}
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r90.6<0;1,0>:ud   r90.3<0;1,0>:ud  {I@2}
 (W)     mov (1|M0)               r2.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
-(W)     addc (1|M0)              r112.0<1>:ud  r95.4<0;1,0>:ud   0x440:ud              {AccWrEn}
+(W)     addc (1|M0)              r112.0<1>:ud  r95.4<0;1,0>:ud   0x1100:ud              {AccWrEn}
 (W)     add (1|M0)               r90.4<1>:ud   r2.0<0;1,0>:ud    r90.4<0;1,0>:ud  {I@2}
 (W)     mov (1|M0)               r3.0<1>:ud    acc0.0<0;1,0>:ud                 {Compacted}
 (W)     add (1|M0)               r90.5<1>:ud   r3.0<0;1,0>:ud    r90.5<0;1,0>:ud  {I@1}
@@ -587,4 +596,4 @@ L5536:
         illegal                
         illegal                
         illegal                
-        illegal                
+        illegal

@@ -5,10 +5,9 @@
 // activations tiled per list (moe_tile_f16: list e from entry starts[e], one block read per A operand).
 // The weights stay exact: the engine multiplies the int8 codebook entries, which FP16 holds exactly,
 // and the scale per 32 is applied in FP32. y[id * n + row] for id = token * used + slot, the list entry.
-// weights: experts matrices of n rows interleaved in groups of eight (qwen4_ze_interleave_iq4xs): per
-// group and 256-value block, 1088 bytes of d[8] (f16), the 6-bit scales' high bits[8] (u16) and low bits
-// [8] (u32), then nibble word w of row l at 64 + 32w + 4l. Sub-block j (32 values) is words 4j..4j+3,
-// low nibbles first, then high nibbles; every field is one block read of the eight rows.
+// Each 32-row strip has four SIMD8 headers per K block, then four sets of
+// 64-channel panels, one 256-byte panel per subgroup in each set.
+// Bytes 0,2 pair adjacent low-plane indices, bytes 1,3 the corresponding high-plane indices.
 // One subgroup of 8 takes up to TT tiles of eight tokens of one expert's list and CT tiles of 8 rows
 // (lane = row), 32 values of k at a time: it decodes the CT tiles' B operands once and runs every token
 // tile against them, keeping one tile's A operands live, so each decoded weight feeds TT * 8 tokens.
@@ -49,8 +48,8 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
     #pragma unroll
     for (uint c = 0; c < CT; ++c) sums[t][c] = (float8)(0.0f);
   // Row tile c is group (expert * n + first) / 8 + c.
-  const uint group_bytes = (k / 256) * 1088;
-  const uint rows = (expert * n + first) / 8 * group_bytes;
+  const uint group = (expert * n + first) / 8;
+  const uint rows = (group / 4) * (k / 256) * 4352 + (group % 4) * 64;
   #pragma nounroll
   for (uint g = 0; g < k / 32; ++g) {
     const uint j = g % 8;
@@ -58,24 +57,23 @@ kernel void moe_iq4xs_f16(global const uint* restrict words, global const uchar*
     float weight[CT];
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
-      global const uchar* block = weights + rows + c * group_bytes + (g / 8) * 1088;
+      global const uchar* block = weights + rows + c * 64 + (g / 8) * 4352;
       const float d = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)block)));
       const uint high = intel_sub_group_block_read_us((global const ushort*)(block + 16));
       const uint low = intel_sub_group_block_read((global const uint*)(block + 32));
       const uint bits = ((low >> (4 * j)) & 15u) | (((high >> (2 * j)) & 3u) << 4);
       weight[c] = d * (float)((int)bits - 32);
       // Lane l: words 4j..4j+3 of its row.
-      const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 64 + j * 128));
+      const uint h = (group % 4) + c;
+      const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 256 + h * 192 + (j / 2) * 1024 + (j % 2) * 128));
       uint b_lo[8], b_hi[8];
       #pragma unroll
       for (uint w = 0; w < 4; ++w) {
-        // Bytes 4w..4w+3: their low nibbles are values 8w..8w+3 of b_lo, their high nibbles of b_hi.
-        // l | l >> 4 puts the nibbles of bytes 0 and 1 in byte 0, those of bytes 2 and 3 in byte 2.
-        const uint l = raw[w] & 0x0F0F0F0Fu, h = (raw[w] >> 4) & 0x0F0F0F0Fu, lp = l | (l >> 4), hp = h | (h >> 4);
-        b_lo[2 * w] = pairs[lp & 255u];
-        b_lo[2 * w + 1] = pairs[(lp >> 16) & 255u];
-        b_hi[2 * w] = pairs[hp & 255u];
-        b_hi[2 * w + 1] = pairs[(hp >> 16) & 255u];
+        const uchar4 idx = as_uchar4(raw[w]);
+        b_lo[2 * w] = pairs[idx.x];
+        b_lo[2 * w + 1] = pairs[idx.z];
+        b_hi[2 * w] = pairs[idx.y];
+        b_hi[2 * w + 1] = pairs[idx.w];
       }
       right_lo[c] = as_int8(vload8(0, b_lo));
       right_hi[c] = as_int8(vload8(0, b_hi));

@@ -1,6 +1,9 @@
 // ze-options:
 // First-layer IQ4_XS gate/up. The assembly keeps the pair table in GRFs.
 // The two DPAS products reconstruct the signed INT16 dot before FP32 scaling.
+// Each 32-row strip has four SIMD8 headers per K block, then four sets of
+// 64-channel panels, one 256-byte panel per subgroup in each set.
+// Bytes 0,2 pair adjacent low-plane indices, bytes 1,3 the corresponding high-plane indices.
 #pragma OPENCL EXTENSION cl_intel_subgroup_matrix_multiply_accumulate : enable
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
@@ -36,8 +39,8 @@ kernel void moe_iq4xs_a16(global const uint* restrict words, global const uchar*
     #pragma unroll
     for (uint c = 0; c < CT; ++c) sums[t][c] = (float8)(0.0f);
   // Both projections use the same eight-row panel in their original weight tensors.
-  const uint group_bytes = (k / 256) * 1088;
-  const uint rows = (expert * n + first) / 8 * group_bytes;
+  const uint group = (expert * n + first) / 8;
+  const uint rows = (group / 4) * (k / 256) * 4352 + (group % 4) * 64;
   #pragma nounroll
   for (uint g = 0; g < k / 32; ++g) {
     const uint j = g % 8;
@@ -45,18 +48,20 @@ kernel void moe_iq4xs_a16(global const uint* restrict words, global const uchar*
     float weight[CT];
     #pragma unroll
     for (uint c = 0; c < CT; ++c) {
-      global const uchar* block = (c ? up_weights : gate_weights) + rows + (g / 8) * 1088;
+      global const uchar* block = (c ? up_weights : gate_weights) + rows + (g / 8) * 4352;
       const float d = convert_float(as_half(intel_sub_group_block_read_us((global const ushort*)block)));
       const uint high = intel_sub_group_block_read_us((global const ushort*)(block + 16));
       const uint low = intel_sub_group_block_read((global const uint*)(block + 32));
       const uint bits = ((low >> (4 * j)) & 15u) | (((high >> (2 * j)) & 3u) << 4);
       weight[c] = d * (float)((int)bits - 32);
       // Lane l: words 4j..4j+3 of its row.
-      const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 64 + j * 128));
+      const uint h = (group % 4);
+      const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 256 + h * 192 + (j / 2) * 1024 + (j % 2) * 128));
       uint b[8];
       #pragma unroll
       for (uint w = 0; w < 4; ++w) {
-        const uchar4 idx=as_uchar4(raw[w]);
+        const uint delta = (raw[w] ^ (raw[w] >> 4)) & 0x00F000F0u;
+        const uchar4 idx=as_uchar4(raw[w] ^ delta ^ (delta << 4));
         b[2*w]=pairs[idx.x] | (pairs[idx.y]<<16);
         b[2*w+1]=pairs[idx.z] | (pairs[idx.w]<<16);
       }

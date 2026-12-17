@@ -1,11 +1,10 @@
 // The IQ4_XS gate and up projections of a Qwen4 mixture of experts for one token, joined by SiLU:
 // act[slot][r] = silu(gate_e[r] . x) * (up_e[r] . x) with e = routes[slot]. Grid (n / 128, used), 128
 // work-items. Native SIMD8: one subgroup computes eight rows, lane = row, so x is loaded once (uniform)
-// for its eight gate and eight up rows. n is a multiple of 8.
-// weights: experts matrices of n rows interleaved in groups of eight (qwen4_ze_interleave_iq4xs): per
-// group and 256-value block, 1088 bytes of d[8] (f16), the 6-bit scales' high bits[8] (u16) and low bits
-// [8] (u32), then nibble word w of row l at 64 + 32w + 4l, so every field is one block read. Sub-block j
-// (32 values) is words 4j..4j+3 of a row: byte t holds value t in its low nibble and t + 16 in its high.
+// for its eight gate and eight up rows. n is a multiple of 32.
+// Each 32-row strip has four SIMD8 headers per K block, then four sets of
+// 64-channel panels, one 256-byte panel per subgroup in each set.
+// Bytes 0,2 pair adjacent low-plane indices, bytes 1,3 the corresponding high-plane indices.
 // pairs[byte] holds the two codebook values of a byte as FP32 (2 KB of SLM; they are integers), so one
 // 8-byte SLM gather decodes two weights with no conversion.
 // SiLU as swiglu.cl lowers it: g * rcp(1 + exp2(-g * log2 e)).
@@ -20,14 +19,17 @@ float codebook(uint i) {
 }
 
 // Sub-block j of the lane's row in one group block, against its 32 values of x.
-float sub_block(global const uchar* block, local const float2* pairs, const float x[32], uint j) {
-  const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 64 + j * 128));
+float sub_block(global const uchar* block, local const float2* pairs, const float x[32], uint j, uint h) {
+  const uint4 raw = intel_sub_group_block_read4((global const uint*)(block + 256 + h * 192 + (j / 2) * 1024 + (j % 2) * 128));
+  // The assembly instead reads the decoded pairs in this order directly.
+  const uint4 delta = (raw ^ (raw >> 4)) & 0x00F000F0u;
+  const uint4 alternating = raw ^ delta ^ (delta << 4);
   float sum = 0.0f;
   #pragma unroll
   for (uint w = 0; w < 4; ++w) {
     #pragma unroll
     for (uint b = 0; b < 4; ++b) {
-      const float2 e = pairs[(raw[w] >> (8 * b)) & 255u];
+      const float2 e = pairs[(alternating[w] >> (8 * b)) & 255u];
       sum = fma(e.x, x[4 * w + b], sum);
       sum = fma(e.y, x[16 + 4 * w + b], sum);
     }
@@ -49,14 +51,15 @@ kernel void moe_iq4xs(global const float* x, global const uchar* gate, global co
   const uint first = get_group_id(0) * 128 + get_sub_group_id() * 8, lane = get_sub_group_local_id();
   if (first >= n) return;
   const uint blocks = k / 256, slot = get_group_id(1);
-  const size_t offset = ((size_t)routes[slot] * n + first) / 8 * blocks * 1088;
+  const size_t group = ((size_t)routes[slot] * n + first) / 8;
+  const size_t offset = (group / 4) * blocks * 4352 + (group % 4) * 64;
   global const uchar* g = gate + offset;
   global const uchar* u = up + offset;
   // x for sub-block j of block b: xj steps by 32 values per sub-block.
   global const float* xj = x;
   float gs = 0.0f, us = 0.0f;
   #pragma nounroll
-  for (uint b = 0; b < blocks; ++b, g += 1088, u += 1088) {
+  for (uint b = 0; b < blocks; ++b, g += 4352, u += 4352) {
     // One block read per matrix for d, h and l: lane i gets header dword i (d pairs for i < 4, h pairs above) and l[i].
     // Row lane takes d and h from dword lane / 2 and 4 + lane / 2, its half by lane parity.
     const uint2 gw = intel_sub_group_block_read2((global const uint*)g), uw = intel_sub_group_block_read2((global const uint*)u);
@@ -70,8 +73,8 @@ kernel void moe_iq4xs(global const float* x, global const uchar* gate, global co
       float xs[32];
       #pragma unroll
       for (uint i = 0; i < 8; ++i) vstore4(vload4(0, xj + 4 * i), i, xs);
-      gs = fma(sub_block(g, pairs, xs, j), gd * (float)scale_of(gh, gl, j), gs);
-      us = fma(sub_block(u, pairs, xs, j), ud * (float)scale_of(uh, ul, j), us);
+      gs = fma(sub_block(g, pairs, xs, j, group % 4), gd * (float)scale_of(gh, gl, j), gs);
+      us = fma(sub_block(u, pairs, xs, j, group % 4), ud * (float)scale_of(uh, ul, j), us);
     }
   }
   act[(size_t)slot * n + first + lane] = gs * native_recip(1.0f + native_exp2(-gs * 1.44269504f)) * us;

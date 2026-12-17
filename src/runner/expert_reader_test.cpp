@@ -80,6 +80,15 @@ int main() {
   test_require(test_value(open_expert_directory(file,c,path,default_dir,2,notice))->path()==packed,"default split");
   test_require(!split_experts(file,c,packed,2) && !split_experts(file,c,path,2),"overwrote a model");
   test_ok(verify_experts(file,c,packed,2));
+  {
+    auto old=test_value(ExpertHeader::create(file,c));
+    old.version=1;
+    std::fstream stream(packed,std::ios::in|std::ios::out|std::ios::binary);
+    stream.write(reinterpret_cast<const char*>(&old),sizeof(old)).flush();
+    test_require(stream.good() && !ExpertFile::open(file,c,packed),"accepted legacy IQ4_XS weights");
+    const auto current=test_value(ExpertHeader::create(file,c));
+    stream.seekp(0).write(reinterpret_cast<const char*>(&current),sizeof(current));
+  }
   test_require(!ExpertFile::open(file,c,path),"accepted GGUF as packed file");
   auto different=c;
   different.layers=1;

@@ -41,17 +41,17 @@ std::vector<float> mul(GgufType type, std::span<const uint8_t> w, std::span<cons
   }
   return y;
 }
-// The IQ4_XS interleave field by field: per group of eight rows and block, d at 2l, the high scale bits
-// at 16 + 2l, the low scale nibbles at 32 + 4l and nibble word w at 64 + 32w + 4l of the 1088 bytes.
+// Check every original codebook index independently of the SIMD packer.
 void iq4xs_layout() {
-  constexpr size_t rows=16, blocks=2;
+  constexpr size_t rows=64, blocks=2;
   std::vector<uint8_t> raw(rows*blocks*136), mixed(raw.size());
   for (size_t i=0;i<raw.size();++i) raw[i]=uint8_t(i*7+i/136);
   test_ok(qwen4_ze_interleave_iq4xs(raw,rows,blocks*256,mixed));
   for (size_t row=0;row<rows;++row)
     for (size_t b=0;b<blocks;++b) {
       const uint8_t* from=raw.data()+(row*blocks+b)*136;
-      const uint8_t* to=mixed.data()+((row/8)*blocks+b)*1088;
+      const uint8_t* strip=mixed.data()+(row/32*blocks+b)*4352;
+      const uint8_t* to=strip+(row/8%4)*64;
       const size_t l=row%8;
       const auto equal=[&](size_t at, size_t source, size_t bytes) {
         test_require(!std::memcmp(to+at,from+source,bytes),"IQ4_XS interleave: row "+std::to_string(row)+" block "+
@@ -60,7 +60,12 @@ void iq4xs_layout() {
       equal(2*l,0,2);
       equal(16+2*l,2,2);
       equal(32+4*l,4,4);
-      for (size_t w=0;w<32;++w) equal(64+32*w+4*l,8+4*w,4);
+      for (size_t i=0;i<256;++i) {
+        const size_t byte=i/32*16+i%16;
+        const auto* panel=strip+256+i/64*1024+(row/8%4)*256;
+        const auto packed=panel[32*(byte%32/4)+4*l+2*(byte/2%2)+i/16%2];
+        test_require(((packed>>(4*(i%2)))&15)==((from[8+byte]>>(4*(i/16%2)))&15),"IQ4_XS index");
+      }
     }
   test_require(!qwen4_ze_interleave_iq4xs(raw,rows-8,blocks*256,mixed),"IQ4_XS interleave took a wrong size");
   test_require(!qwen4_ze_interleave_iq4xs(std::span(raw).first(raw.size()/2),rows/2+4,blocks*256,

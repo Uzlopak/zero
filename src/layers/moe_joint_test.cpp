@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
   // Expert zero gets every token. Exercise both sides of each eight-entry
   // store tile, including alternating 24-entry down chunks and the 64-entry joint boundary.
   for (const uint32_t tokens:{0u,1u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,
-      39u,40u,41u,47u,48u,49u,55u,56u,57u,63u,64u,65u,95u,96u,97u,127u,128u,129u,517u,1025u,0u}) {
+      39u,40u,41u,47u,48u,49u,55u,56u,57u,63u,64u,65u,95u,96u,97u,127u,128u,129u,191u,192u,193u,255u,256u,257u,517u,1025u,0u}) {
     for (const auto* out:{&expected,&got,&expected_down,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
     auto batch=test_value(ZeBatch::create(*context,8));
     test_ok(batch.add("group",group.kernel,{1,1,1},{experts,1,1},
@@ -102,7 +102,7 @@ int main(int argc, char** argv) {
     test_ok(batch.add("SiLU pack",pack.kernel,packing,{64,1,1},
         {gate,up,counts,order,starts,expected,u(width),u(capacity),u(1),u(1)}));
     // ABI: input, gate weights, counts, up weights, starts8, FP16 tiles, K, N, capacity.
-    test_ok(batch.add("joint",joint.kernel,{(capacity+63)/64,width/64,experts},{64,1,1},
+    test_ok(batch.add("joint",joint.kernel,{(capacity+63)/64,width/32,experts},{32,1,1},
         {input,gate_weights,counts,up_weights,starts,got,u(hidden),u(width),u(capacity)}));
     const std::array<uint32_t,3> grid{2,hidden/256,experts};
     // An optional 128-GRF reference uses the original one-group-per-chunk grid.
