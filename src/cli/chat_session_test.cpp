@@ -43,6 +43,17 @@ struct PlainModel {
 void prompt_cache() {
   const Tokens input{1,2,3,4,5,6,7,8};
   std::ostringstream notes;
+  {
+    struct PenaltyModel : CachedModel {
+      Status prefill_only(std::span<const uint32_t> ids,size_t following) {
+        if (following!=1) return failure("wrong pending tail");
+        held+=ids.size();calls.emplace_back("prefix");return {};
+      }
+    } model;
+    test_ok(prefill_prompt(model,PromptCache{"c"},input,notes,false,true));
+    test_require(model.calls==std::vector<std::string>({"prefix","save c at 7","prefill 1"}),
+                 "saving a penalty prefix must not consume the first draw");
+  }
   {  // A hit: the restored tokens are held and only the rest is processed, with the last token alone.
     CachedModel model;
     model.restored=3;

@@ -1,5 +1,6 @@
 #pragma once
 #include "core/status.hpp"
+#include "core/penalties.hpp"
 #include "serve/json_schema.hpp"
 #include "core/grammar.hpp"
 
@@ -17,6 +18,7 @@ struct SamplingParams {
   double temperature = 0.7, top_p = 0.9;
   uint64_t seed = 0;
   uint32_t max_tokens = 0;  // 0: up to the context
+  PenaltyParams penalties{};
 };
 // XML argument encoding hints: "string" preserves text; other types permit JSON parsing.
 using ToolSchemas = std::map<std::string, std::map<std::string, std::string>, std::less<>>;

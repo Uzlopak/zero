@@ -6,6 +6,7 @@
 // -ctk/-ctv pick the KV cache type (kv_cache_type.hpp).
 #include "core/kv_cache_type.hpp"
 #include "core/experts.hpp"
+#include "core/penalties.hpp"
 #include "core/status.hpp"
 
 #include <string>
@@ -25,6 +26,7 @@ struct CliOptions {
   uint32_t context=8192;       // chat only
   double temperature=0, top_p=0.9;  // chat defaults to temperature 0.7
   uint64_t seed=0;
+  PenaltyParams penalties{};
   std::string engram;
   std::string expert_cache_unpacked_path;
   uint32_t max_expert_cache=0;    // maximum disk-backed expert slots per layer, 0 keeps all experts resident

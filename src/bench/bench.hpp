@@ -2,6 +2,7 @@
 #include "core/kv_cache_type.hpp"
 #include "core/status.hpp"
 #include "core/experts.hpp"
+#include "core/penalties.hpp"
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -23,6 +24,7 @@ struct InferenceBenchOptions {
   uint32_t prompt=512, generation=128, depth=0, batch=2048, ubatch=512, repetitions=5;
   uint64_t seed=0;
   double temperature=0,top_p=0.9;
+  PenaltyParams penalties{};
   std::optional<InferenceBenchCase> combined;
   bool json=false, help=false;
   bool ubatch_set=false;       // otherwise each architecture picks its own

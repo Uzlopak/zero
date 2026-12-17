@@ -96,7 +96,7 @@ void requests() {
        R"({"messages":[{"role":"user","content":"x"}],"tool_choice":"required"})",
        R"({"messages":[{"role":"user","content":"x"}],"response_format":{"type":"json_object"}})",
        R"({"messages":[{"role":"user","content":"x"}],"logprobs":true})",
-       R"({"messages":[{"role":"user","content":"x"}],"presence_penalty":1})"})
+       R"({"messages":[{"role":"user","content":"x"}],"presence_penalty":3})"})
     test_require(!parse_chat_request(bad, defaults), std::string("rejects ") + bad);
   test_require(test_value(parse_completion_request(R"({"prompt":"abc"})", defaults)).prompt == "abc", "completion prompt");
 
@@ -104,7 +104,7 @@ void requests() {
   RequestDefaults lenient;
   lenient.ignore_unsupported = true;
   for (const char* ignored : {R"(,"tool_choice":"unsupported")", R"(,"response_format":{"type":"json_object"})",
-       R"(,"logprobs":true)", R"(,"presence_penalty":1)",
+       R"(,"logprobs":true)",
        R"(,"logit_bias":{"5":10})"})
     test_value(parse_chat_request(std::string(R"({"messages":[{"role":"user","content":"x"}])") + ignored + "}", lenient));
   test_require(!parse_chat_request(R"({"messages":[{"role":"user","content":"x"}],"n":2})", lenient), "n above 1 stays rejected");

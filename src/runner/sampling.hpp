@@ -7,5 +7,6 @@ struct Qwen4SampleBuffers {
 };
 // Full top-p uses six radix rounds; unrestricted sampling needs only mass, choose and pick after init.
 [[nodiscard]] Status qwen4_record_sample(ZeBatch&,const ZeKernel&,const Qwen4SampleBuffers&,uint32_t vocab,
-                                         bool nucleus,const ZeKernel* mass=nullptr,const ZeKernel* pick=nullptr);
+                                         bool nucleus,const ZeKernel* mass=nullptr,const ZeKernel* pick=nullptr,
+                                         uint32_t rows=1);
 }

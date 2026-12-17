@@ -75,6 +75,14 @@ test('generation settings inherit server defaults and send explicit overrides', 
 	const field = (name: string) => page.getByRole('textbox', { name, exact: true });
 	await expect(field('Temperature')).toHaveAttribute('placeholder', 'Default: 0.65');
 	await expect(field('Top P')).toHaveAttribute('placeholder', 'Default: 0.83');
+	await expect(field('Repeat last N')).toHaveAttribute('placeholder', 'Default: 96');
+	await expect(field('Repeat penalty')).toHaveAttribute('placeholder', 'Default: 1.15');
+	await expect(field('Presence penalty')).toHaveAttribute('placeholder', 'Default: 0.1');
+	await expect(field('Frequency penalty')).toHaveAttribute('placeholder', 'Default: -0.5');
+	await field('Repeat last N').fill('0');
+	await field('Repeat penalty').fill('1.1');
+	await field('Presence penalty').fill('0.2');
+	await field('Frequency penalty').fill('-0.3');
 	await field('Temperature').fill('0');
 	await field('Top P').fill('0.9');
 	await field('Max tokens').fill('128');
@@ -86,6 +94,10 @@ test('generation settings inherit server defaults and send explicit overrides', 
 	expect(result.request().postDataJSON()).toMatchObject({
 		temperature: 0,
 		top_p: 0.9,
+		repeat_last_n: 0,
+		repeat_penalty: 1.1,
+		presence_penalty: 0.2,
+		frequency_penalty: -0.3,
 		max_tokens: 128,
 		seed: 42,
 		enable_thinking: false

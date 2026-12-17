@@ -94,7 +94,9 @@ Status generate(const CliOptions& o) {
     trace.reset();
   }
   const char* drafter=!o.drafter.empty()?(o.ngram?"ngram+dflash2":"dflash2"):o.draft?(o.ngram?"ngram+mtp":"mtp"):"ngram";
-  return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all},drafter,o.trace.prefill,o.trace.decode,o.trace.graph_dir},tokenizer,*model,prompt,
+  return converse({o.prompt,o.chat,o.draft||!o.drafter.empty()||o.ngram,o.max_tokens,o.temperature,o.top_p,o.seed,
+                   o.penalties,{o.prompt_cache,o.prompt_cache_ro,o.prompt_cache_all},drafter,
+                   o.trace.prefill,o.trace.decode,o.trace.graph_dir},tokenizer,*model,prompt,
                   context);
 }
 }

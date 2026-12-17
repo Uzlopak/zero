@@ -15,6 +15,26 @@ int main() {
     test_require(!parse({"--model","m","--ple","e","--prompt","hi",old,"1"}),"a former spelling was accepted");
   const auto plain=test_value(parse({"--model","m","--ple","e","--prompt","hi"}));
   test_require(!plain.chat && plain.prompt=="hi" && plain.temperature==0,"prompt defaults");
+  test_require(!plain.penalties.enabled() && plain.penalties.repeat_last_n==64,"neutral penalty defaults");
+  const auto penalized=test_value(parse({"--model","m","--ple","e","--prompt","hi","--repeat-penalty","1.125",
+      "--repeat-last-n","-1","--presence-penalty","-0.5","--frequency-penalty","2"}));
+  const auto& p=penalized.penalties;
+  test_require(p.enabled() && p.repeat_penalty==1.125f && p.repeat_last_n==-1 && p.presence_penalty==-0.5f &&
+               p.frequency_penalty==2.f && penalized.temperature==0,"greedy penalty options");
+  test_require(!test_value(parse({"--model","m","--ple","e","--repeat-last-n","0","--repeat-penalty","1.1"}))
+               .penalties.enabled(),"chat window zero disables penalties");
+  for (const char* flag:{"--repeat-penalty","--repeat-last-n","--presence-penalty","--frequency-penalty"}) {
+    test_require(!parse({"--model","m","--ple","e",flag}),"accepted missing penalty value");
+    test_require(!parse({"--model","m","--ple","e",flag,"--draft","1"}),"skipped a flag inside a penalty value");
+    test_require(!parse({"--model","m","--ple","e",flag,"1",flag,"1"}),"accepted duplicate penalty");
+  }
+  test_require(test_value(parse({"--model","m","--ple","e","--prompt","--repeat-penalty"})).prompt=="--repeat-penalty",
+               "prompt text parsed as penalty option");
+  for (const char* value:{"-2","1.5","2147483648",""})
+    test_require(!parse({"--model","m","--ple","e","--repeat-last-n",value}),"accepted bad window");
+  for (const char* value:{"-1","0","inf","nan","1e-80","1e80"})
+    test_require(!parse({"--model","m","--ple","e","--repeat-last-n","0","--repeat-penalty",value}),
+                 "accepted invalid disabled penalty");
   test_require(!parse({"--model","m","--ple","e","--precise-prefill"}),"obsolete prefill option accepted");
   test_require(plain.max_expert_cache==0,"experts should be resident by default");
   test_require(test_value(parse({"--model","m","--ple","e","--experts-cache-max-slots","32"})).max_expert_cache==32,

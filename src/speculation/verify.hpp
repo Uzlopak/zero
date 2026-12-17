@@ -11,6 +11,7 @@
 #include "model/config.hpp"
 #include "model/engram.hpp"
 #include "runner/kernel.hpp"
+#include "runner/penalties.hpp"
 #include "speculation/taps.hpp"
 #include "runner/weights.hpp"
 #include "ze/batch.hpp"
@@ -30,7 +31,7 @@ class Qwen4ZeVerify {
  public:
   static constexpr uint32_t max_width=8;
   struct SegmentSpec { Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t rows; };
-  struct SegmentRun { std::span<const uint32_t> tokens;uint32_t position;std::span<const SampleParams> draws;Qwen4ZeGrammar* grammar; };
+  struct SegmentRun { std::span<const uint32_t> tokens;uint32_t position;std::span<const SampleParams> draws;Qwen4ZeGrammar* grammar;Qwen4Penalties* penalties=nullptr; };
   // Prefix mode commits every input row without projecting vocabulary logits.
   enum class Mode { verify, prefix };
   const uint32_t width;
@@ -48,7 +49,8 @@ class Qwen4ZeVerify {
   // sampler does with that draw; without, each row is greedy. With `profile`, adds each dispatch's GPU time
   // under "verify <name>".
   [[nodiscard]] Status run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
-                           std::span<const SampleParams> draws={}, ZeProfile* profile=nullptr, Qwen4ZeGrammar* grammar=nullptr);
+                           std::span<const SampleParams> draws={}, ZeProfile* profile=nullptr, Qwen4ZeGrammar* grammar=nullptr,
+                           Qwen4Penalties* penalties=nullptr);
   [[nodiscard]] Result<uint32_t> constrained_acceptance(uint32_t segment=0) const;
   // After run(): row t's choice, -1 for unusable logits.
   int32_t pick(uint32_t t) const;
@@ -74,7 +76,7 @@ class Qwen4ZeVerify {
   [[nodiscard]] Status joint_taps(ZeBatch&,uint32_t layer);
   [[nodiscard]] Status initialize_segments(std::span<const SegmentSpec>);
   [[nodiscard]] Status record_segment_sample(uint32_t);
-  [[nodiscard]] Status collect_joint(const ZeBatch&,ZeProfile*);
+  [[nodiscard]] Status collect_batch(const ZeBatch&,ZeProfile*);
   [[nodiscard]] Result<const ZeBuffer*> view(const ZeBuffer&,size_t offset,size_t bytes);
   [[nodiscard]] Result<const ZeBuffer*> scratch(const std::string& name, size_t floats);
   ZeContext& context_;
@@ -87,7 +89,7 @@ class Qwen4ZeVerify {
     Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t first,count;
     ZeBuffer step,commit;
     ZeGate dense,sparse,sample;
-    std::optional<ZeBatch> sampling;
+    std::optional<ZeBatch> sampling,penalty_batch;
     std::array<std::optional<ZeBatch>,2> grammar;
     bool counted=false;
     Qwen4ZeGrammar* grammar_owner=nullptr;
@@ -101,7 +103,7 @@ class Qwen4ZeVerify {
   std::optional<ZeGate> sample_gate_;              // the sampler passes run only with draws
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
-  std::optional<ZeBatch> trunk_, commit_;
+  std::optional<ZeBatch> trunk_, commit_, penalty_batch_, penalty_sample_;
   std::array<std::optional<ZeBatch>,2> grammar_batches_;
   Qwen4ZeGrammar* grammar_owner_=nullptr;
   // step_: the run's {position, tokens, epsilon, rope_base}, then the same for each token alone; commit_step_:

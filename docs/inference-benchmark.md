@@ -20,6 +20,10 @@ kernels from `ze` next to the executable (or `$ZERO_KERNELS`).
 # Generation after 256 untimed context tokens, reproducible JSON output
 ./build/zero bench -m MODEL.gguf --ple ENGRAM \
   -p 0 -n 128 -d 256 --seed 42 -o json > build/tg128-depth256.json
+
+# Independent pp1024 and tg128 with GPU repetition penalties enabled
+./build/zero bench -m MODEL.gguf --ple ENGRAM \
+  -p 1024 -n 128 --repeat-penalty 1.1 --repeat-last-n 64
 ```
 
 Qwen4 uses INT16 activations and two integer DPAS passes for batched Q8_0
@@ -57,6 +61,10 @@ independent tests too. Both values in `-pg` must be positive.
 | `--expert-activity` | include the server's target-model routing collection in both timed phases | off |
 | `--temp` | GPU sampling temperature; zero selects greedy | 0 |
 | `--top-p` | nucleus cutoff; one samples without truncation | 0.9 |
+| `--repeat-penalty R` | positive factor applied once per seen token ID, above 1 discourages repeats | 1 |
+| `--repeat-last-n N` | input token window for all penalties, `-1` uses all retained context and `0` disables penalties | 64 |
+| `--presence-penalty P` | subtract P once per seen ID, range −2 to 2 | 0 |
+| `--frequency-penalty F` | subtract F per occurrence, range −2 to 2 | 0 |
 | `-o`, `--output` | `markdown` or `json`, written to stdout | markdown |
 
 ## Expert activity overhead
@@ -95,7 +103,9 @@ partial layer offload setting. Nondefault logical batch, physical microbatch
 and context depth settings add `b`, `ub` and `depth` columns respectively.
 Zero currently accepts one configuration per run rather than parameter sweeps.
 Seed, repetitions, batching, depth, state precision, device and build appear
-in a short footer. Only explicitly set environment overrides are listed there.
+in a short footer. The footer includes active penalties even for greedy runs.
+JSON includes all four penalty values, including defaults. Only explicitly set
+environment overrides are listed in the footer.
 JSON retains detailed runtime metadata and raw samples, with exact integer
 `model_size_bytes`, `model_params`, and `n_gpu_layers` fields.
 
@@ -111,6 +121,12 @@ each measured repetition, `reset()` clears the retained KV and recurrent state, 
 related cursors. Sampling is disabled by default; `--temp T --top-p P` enables the production GPU sampler.
 Its draw seed is reset outside timing before warmup and every repetition. Inputs still replay the same synthetic
 token IDs, rather than following sampled tokens. The benchmark uses neither speculative decoding nor a chat template.
+The GPU applies [repetition penalties](../README.md#control-repetition) before
+greedy selection or sampling. Each window counts the actual synthetic inputs,
+including any untimed depth prefix. Warmup and each repetition start with empty
+history. Compare matched runs with and without penalties to measure their cost.
+Use `zero -p` on a real prompt to check whether the generated text repeats less.
+
 With `--expert-cache-max-slots N`, weights and mapped cache pages survive resets across
 warmup and measured repetitions, subject to [idle and memory-pressure eviction](expert-streaming.md#when-memory-is-released).
 JSON reports the settings in `runtime` as `max_expert_cache_slots_per_layer`,

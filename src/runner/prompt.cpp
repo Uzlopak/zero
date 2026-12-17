@@ -80,7 +80,9 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
       Qwen4ZePrefill::exact_tokens(options_.dflash2_exact_tail,tokens.size(),following):0;
   if (exact) {
     const size_t head=tokens.size()-exact;
-    if (head) ZERO_CHECK(prefill_impl(tokens.first(head),following+exact,select_last));
+    // Only the exact tail produces an output. Preserve legacy draw consumption
+    // for neutral sampling while keeping penalty draws independent of this split.
+    if (head) ZERO_CHECK(prefill_impl(tokens.first(head),following+exact,select_last && !penalties_.enabled()));
     selected_=false;
     for (size_t j=head;j<tokens.size();++j)
       if (const Status status=step(tokens[j],select_last && j+1==tokens.size(),decode);!status) return failed(status);

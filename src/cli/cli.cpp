@@ -1,5 +1,7 @@
 #include "cli/cli.hpp"
 #include "cli/expert_options.hpp"
+#include "cli/penalty_help.hpp"
+#include "core/penalties.hpp"
 
 #include <algorithm>
 #include <string_view>
@@ -22,12 +24,13 @@ std::vector<std::string> cli_llama_aliases(std::span<const char* const> argument
   for (size_t i=1;i<out.size();++i) {
     const auto found=std::ranges::find(aliases,std::string_view(out[i]),&Alias::llama);
     if (found!=std::end(aliases)) out[i]=found->ours;
-    if (is_expert_cache_flag(out[i]) || std::ranges::contains(valued,std::string_view(out[i]))) ++i;
+    if (is_expert_cache_flag(out[i]) || is_penalty_flag(out[i]) || std::ranges::contains(valued,std::string_view(out[i]))) ++i;
   }
   return out;
 }
 std::string_view cli_help() {
-  return "usage: zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
+  static const std::string help=std::string(
+         "usage: zero -m FILE [-p TEXT | -cnv] [options]   answer one prompt, or chat (the default without -p)\n"
          "       zero serve -m FILE [options]              OpenAI-compatible server\n"
          "       zero bench -m FILE [options]              prompt and generation speed, as llama-bench\n"
          "       zero split-experts -m FILE [--verify]     pack or verify routed experts beside the GGUF\n"
@@ -45,7 +48,7 @@ std::string_view cli_help() {
          "  -n,   --predict N       at most N tokens per answer (default 256)\n"
          "  -c,   --ctx-size N      chat context in tokens (default 8192; every prompt)\n"
          "        --temp T          temperature (default 0 with -p, 0.7 in chat)\n"
-         "        --top-p P         nucleus sampling (default 0.9)\n"
+         "        --top-p P         nucleus sampling (default 0.9)\n")+penalty_help+
          "  -s,   --seed N          sampling seed (default 0)\n"
          "        --trace LIST      report on stderr: startup (loading phases), prefill and decode (GPU time per kernel);\n"
          "                          a comma-separated list. zero serve takes startup\n"
@@ -70,6 +73,7 @@ std::string_view cli_help() {
          "\n"
          "example:\n"
          "  zero -m Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --ple Qwen4-35B-A3B-engram-Q8_0.gguf_file\n";
+  return help;
 }
 CliArguments::CliArguments(int argc, const char* const* argv)
     : strings_(cli_llama_aliases(std::span<const char* const>(argv,size_t(argc)))) {

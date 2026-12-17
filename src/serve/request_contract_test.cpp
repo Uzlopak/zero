@@ -26,6 +26,27 @@ void sampling() {
       R"("max_tokens":2.5)",R"("max_completion_tokens":2.5)"})
     test_require(!request(field),"invalid sampling/token-budget setting accepted: "+std::string(field));
 }
+void penalties() {
+  const auto neutral=test_value(request(R"("temperature":0)")).sampling.penalties;
+  test_require(!neutral.enabled()&&neutral.repeat_last_n==64&&neutral.repeat_penalty==1&&
+      neutral.presence_penalty==0&&neutral.frequency_penalty==0,"neutral penalty defaults");
+  RequestDefaults defaults;
+  defaults.sampling.penalties={1.25f,16,0.5f,-0.25f};
+  for(bool ignore:{false,true}) {
+    defaults.ignore_unsupported=ignore;
+    const auto chat=test_value(parse_chat_request(R"({"messages":[{"role":"user","content":"x"}],
+      "repeat_penalty":1,"repeat_last_n":-1,"presence_penalty":null,"frequency_penalty":0})",defaults)).sampling.penalties;
+    test_require(chat.repeat_penalty==1&&chat.repeat_last_n==-1&&chat.presence_penalty==0.5f&&chat.frequency_penalty==0,
+        "chat overrides preserve null inheritance and explicit neutral values");
+    const auto raw=test_value(parse_completion_request(R"({"prompt":"x","presence_penalty":-2,"frequency_penalty":2})",defaults)).sampling.penalties;
+    test_require(raw.repeat_penalty==1.25f&&raw.repeat_last_n==16&&raw.presence_penalty==-2&&raw.frequency_penalty==2,
+        "completion inherits server defaults independently of prior request");
+    for(const std::string_view bad:{R"("repeat_penalty":0)",R"("repeat_penalty":-1)",R"("repeat_penalty":1e-60)",
+        R"("repeat_penalty":1e50)",R"("repeat_last_n":-2)",R"("repeat_last_n":0.5)",R"("repeat_last_n":2147483648)",
+        R"("presence_penalty":false)",R"("frequency_penalty":"1")",R"("presence_penalty":2.1)",R"("frequency_penalty":-2.1)"})
+      test_require(!parse_completion_request("{\"prompt\":\"x\","+std::string(bad)+"}",defaults),"invalid penalty accepted: "+std::string(bad));
+  }
+}
 void bodies() {
   for(const std::string_view invalid:{"", "[]", "{}",R"({"messages":[]})",R"({"messages":[null]})",
       R"({"messages":[{"role":1,"content":"x"}]})",R"({"messages":[{"role":"user","content":"x"}],"stream":"yes"})",
@@ -40,4 +61,4 @@ void bodies() {
   test_require(ordinary.stream&&ordinary.include_usage&&ordinary.template_json.contains("Be brief."),"normal multi-turn text-parts chat");
 }
 }
-int main(){sampling();bodies();std::cout<<"normal sampling, multi-turn requests and input rejection passed\n";}
+int main(){sampling();penalties();bodies();std::cout<<"normal sampling, multi-turn requests and input rejection passed\n";}

@@ -1,5 +1,6 @@
 #include "speculation/verify.hpp"
 #include "runner/grammar.hpp"
+#include "runner/sampling.hpp"
 #include "layers/attn.hpp"
 #include <algorithm>
 #include <bit>
@@ -41,13 +42,10 @@ Status Qwen4ZeVerify::record_segment_sample(uint32_t index) {
     ZERO_ASSIGN(v,view(*source[i].first,size_t(s.first)*source[i].second,size_t(s.count)*source[i].second));s.selection[i]=v;
   }
   ZERO_ASSIGN(batch,ZeBatch::create(context_,24));s.sampling.emplace(std::move(batch));
-  const auto pass=[&](uint32_t mode,uint32_t groups) {
-    return s.sampling->add("sample",kernels_.at("sample").kernel,{groups,s.count,1},{128,1,1},
-      {*s.selection[0],*s.selection[2],*s.selection[3],*s.selection[4],*s.selection[5],ZeArg::u32(c_.vocab),ZeArg::u32(mode)});
-  };
-  ZERO_CHECK(pass(0,1));
-  for(int n=0;n<6;++n){ZERO_CHECK(pass(1,chunks));ZERO_CHECK(pass(2,1));}
-  ZERO_CHECK(pass(3,chunks));ZERO_CHECK(pass(4,1));ZERO_CHECK(pass(5,1));return s.sampling->prepare();
+  ZERO_CHECK(qwen4_record_sample(*s.sampling,kernels_.at("sample").kernel,
+      {*s.selection[0],*s.selection[2],*s.selection[3],*s.selection[4],*s.selection[5]},
+      c_.vocab,true,nullptr,nullptr,s.count));
+  return s.sampling->prepare();
 }
 Status Qwen4ZeVerify::run_joint(std::span<const SegmentRun> runs,const std::function<Status()>& read_rows,ZeProfile* profile) {
   if(runs.size()!=segments_.size()||runs.empty())return failure("invalid joint verifier inputs");
@@ -81,14 +79,20 @@ Status Qwen4ZeVerify::run_joint(std::span<const SegmentRun> runs,const std::func
   ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,last,c_.indexer_top_k/c_.pool));
   ZERO_CHECK(trunk_->start(profile!=nullptr));const auto read=read_rows();
   ZERO_CHECK(trunk_->release());ZERO_CHECK(trunk_->finish());ZERO_CHECK(read);
-  ZERO_CHECK(collect_joint(*trunk_,profile));
-  for(auto& s:segments_) {
+  ZERO_CHECK(collect_batch(*trunk_,profile));
+  for(size_t i=0;i<segments_.size();++i) {
+    auto& s=segments_[i];
+    if (auto* p=runs[i].penalties) {
+      ZERO_CHECK(p->prepare(s.penalty_batch,*s.selection[0],*s.selection[1],*s.selection[2],s.count));
+      ZERO_CHECK(s.penalty_batch->run(profile!=nullptr));
+      ZERO_CHECK(collect_batch(*s.penalty_batch,profile));
+    }
     ZeBatch* selection=s.constrained?&*s.grammar[s.counted]:s.sampled?&*s.sampling:nullptr;
     if(selection) {
       std::optional<DispatchTrace::Scope> stage;
       if(auto* trace=profile?DispatchTrace::current():nullptr)
         stage.emplace(*trace,std::string(trace->context())+" | selector segment "+std::to_string(&s-segments_.data()));
-      ZERO_CHECK(selection->run(profile!=nullptr));ZERO_CHECK(collect_joint(*selection,profile));
+      ZERO_CHECK(selection->run(profile!=nullptr));ZERO_CHECK(collect_batch(*selection,profile));
     }
   }
   ran_=true;return {};
@@ -99,15 +103,16 @@ Status Qwen4ZeVerify::commit_joint(std::span<const uint32_t> accepted,ZeProfile*
     if(!accepted[i]||accepted[i]>segments_[i].count)return failure("invalid segment acceptance");
     segments_[i].commit.data<uint32_t>()[1]=accepted[i];
   }
-  ZERO_CHECK(commit_->run(profile!=nullptr));ran_=false;return collect_joint(*commit_,profile);
+  ZERO_CHECK(commit_->run(profile!=nullptr));ran_=false;return collect_batch(*commit_,profile);
 }
-Status Qwen4ZeVerify::collect_joint(const ZeBatch& batch,ZeProfile* profile) {
+Status Qwen4ZeVerify::collect_batch(const ZeBatch& batch,ZeProfile* profile) {
   if(!profile)return {};
+  const std::string prefix=segments_.empty()?"verify ":"joint ";
   ZERO_ASSIGN(times,batch.timings());double busy=0;
   for(size_t i=0;i<times.dispatch_ms.size();++i) {
-    auto& cost=(*profile)["joint "+batch.name(i)];cost.ms+=times.dispatch_ms[i];
+    auto& cost=(*profile)[prefix+batch.name(i)];cost.ms+=times.dispatch_ms[i];
     cost.weight_bytes+=times.dispatch_weight_bytes[i];busy+=times.dispatch_ms[i];
   }
-  (*profile)["joint (between dispatches)"].ms+=times.total_ms-busy;return {};
+  (*profile)[prefix+"(between dispatches)"].ms+=times.total_ms-busy;return {};
 }
 }

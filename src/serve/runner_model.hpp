@@ -19,7 +19,7 @@ class RunnerModel : public ServeModel {
   }
   Status configure(const SamplingParams& params) override {
     const bool greedy = params.temperature < greedy_temperature;
-    ZERO_CHECK(runner_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed));
+    ZERO_CHECK(runner_->set_sampling(greedy ? 0.0 : params.temperature, params.top_p, params.seed, params.penalties));
     pending_sampling_ = params;
     pending_sampling_->temperature = greedy ? 0.0 : params.temperature;
     return {};
@@ -165,7 +165,8 @@ class RunnerModel : public ServeModel {
   [[nodiscard]] Status begin_selection() {
     if (!pending_sampling_) return {};
     // Some runners sample during prompt-only prefill: restart once so cache reuse and chunking cannot shift output draws.
-    ZERO_CHECK(runner_->set_sampling(pending_sampling_->temperature, pending_sampling_->top_p, pending_sampling_->seed));
+    const auto& p = *pending_sampling_;
+    ZERO_CHECK(runner_->set_sampling(p.temperature, p.top_p, p.seed, p.penalties));
     pending_sampling_.reset();
     return {};
   }
