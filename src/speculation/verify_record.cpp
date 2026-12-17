@@ -19,17 +19,26 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     return batch.add(kernel,kernels_.at(kernel).kernel,grid,{128,1,1},args,wait);
   };
   const ZeArg run(step_,0);
-  // Eight-row kernels cover a full prefix in two independent panels. Strides count 32-bit words.
-  const uint32_t panel=std::min(m,max_width);
+  // Smaller kernels operate on disjoint panels within the same graph. Strides count 32-bit words.
+  const uint32_t panel=std::min(m,max_width), tile=std::min(m,prefix_panel);
   const auto row=[](const ZeBuffer& b,uint32_t first,size_t stride) { return ZeArg(b,first*stride*4); };
   const auto q8=[&](const char* name, const ZeBuffer& x, const ZeArg& words, const ZeArg& scales, const ZeBuffer& y,
                     uint32_t k, uint32_t n, bool wait=true)->Status {
-    if (m==prefix_width && n%16==0 && k%256==0 && n<65536 && k<65536)
-      return batch.add(name,kernels_.at("dense_proj_q8_m16").kernel,{n/16,1,1},{128,1,1},
-          {x,words,scales,y,u(k),u(n)},wait);
+    if (m>=prefix_panel && n%16==0 && k%256==0 && n<65536 && k<65536) {
+      for (uint32_t t=0;t<m;t+=tile)
+        ZERO_CHECK(batch.add(name,kernels_.at("dense_proj_q8_m16").kernel,{n/16,1,1},{128,1,1},
+            {row(x,t,k),words,scales,row(y,t,n),u(k),u(n)},wait && t+tile==m));
+      return {};
+    }
     for (uint32_t t=0;t<m;t+=panel)
       ZERO_CHECK(batch.add(name,kernels_.at("dense_proj_q8_m").kernel,{m>4?(n+7)/8:(n+15)/16,1,1},{128,1,1},
           {row(x,t,k),words,scales,row(y,t,n),u(k),u(n),u(panel)},wait && t+panel==m));
+    return {};
+  };
+  const auto bf16=[&](const ZeBuffer& x,const ZeBuffer& weights,const ZeBuffer& y,uint32_t n,bool wait=true)->Status {
+    for (uint32_t t=0;t<m;t+=tile)
+      ZERO_CHECK(add("ple_bf16_m",{(n+31)/32,1,1},
+          {row(x,t,hidden),weights,row(y,t,n),u(hidden),u(n),u(tile)},wait && t+tile==m));
     return {};
   };
   const auto normed=[&](const ZeArg& in, const ZeBuffer& weight, const ZeArg& out) {
@@ -44,9 +53,8 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(nc,w_.plain(p+"ple_norm_conv.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
     ZERO_CHECK(add(ple_decoder_,{hidden/128,m,1},{rows_,buffer("embedding"),u(hidden)}));
-    // The engram projections of every row at once: each weight row is read once, each token's sum as ple_bf16 takes it.
-    ZERO_CHECK(add("ple_bf16_m",{(wide+31)/32,1,1},{buffer("embedding"),*key,buffer("key"),u(hidden),u(wide),u(m)},false));
-    ZERO_CHECK(add("ple_bf16_m",{(hidden+31)/32,1,1},{buffer("embedding"),*value,buffer("value"),u(hidden),u(hidden),u(m)}));
+    ZERO_CHECK(bf16(buffer("embedding"),*key,buffer("key"),wide,false));
+    ZERO_CHECK(bf16(buffer("embedding"),*value,buffer("value"),hidden));
     ZERO_CHECK(normed(buffer("key"),*nk,buffer("key_normed")));
     ZERO_CHECK(normed(buffer("residual"),*nq,buffer("query")));
     ZERO_CHECK(add("ple_gate",{streams,m,1},
@@ -69,16 +77,17 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
-    // The full tile shares each residual across four Q8 rows and each Q6_K gate pair across 16 tokens.
-    const uint32_t tokens=exact_hc()?m:panel, down_groups=exact_hc()?lows/4:(lows+1)/2;
+    // The full tile shares each residual across four Q8 rows and each Q6_K gate pair across all tokens.
+    const uint32_t tokens=exact_hc()?tile:panel, down_groups=exact_hc()?lows/4:(lows+1)/2;
     for (uint32_t t=0;t<m;t+=tokens)
       ZERO_CHECK(add("hc_down_q8_m",{down_groups,1,1},{row(buffer("residual"),t,wide),*norm,*down.words,*down.scales,
           row(buffer("low"),t,lows),row(buffer("norms"),t,streams),u(hidden),u(lows),u(rank),f(1.f/float(streams)),
           f(c_.epsilon),u(tokens)},t+tokens==m));
     // Four SIMD8 subgroups per stream each project two columns of the same gate tile.
-    for (uint32_t t=0;t<m;t+=tokens)
+    const uint32_t up_tokens=exact_hc()?m:panel;
+    for (uint32_t t=0;t<m;t+=up_tokens)
       ZERO_CHECK(add("hc_up_q6k_m",{hidden/8,1,1},{row(buffer("low"),t,lows),*up,row(buffer("residual"),t,wide),
-          *norm,row(buffer("norms"),t,streams),row(buffer("mixed"),t,hidden),u(hidden),u(lows),u(tokens)},t+tokens==m));
+          *norm,row(buffer("norms"),t,streams),row(buffer("mixed"),t,hidden),u(hidden),u(lows),u(up_tokens)},t+up_tokens==m));
     if(prefix.ends_with("hc_attn")) {
       if(!segments_.empty())ZERO_CHECK(joint_taps(batch,i));
       else if(taps_)ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
@@ -112,8 +121,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(q8("gdn_beta",buffer("mixed"),*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
     ZERO_CHECK(q8("gdn_alpha",buffer("mixed"),ZeArg(*rates.words,size_t(vh)*hidden),
         ZeArg(*rates.scales,size_t(vh)*hidden/16),*alpha,hidden,vh,false));
-    ZERO_CHECK(add("dense_q5k_m",{(channels+inner+15)/16,1,1},{buffer("mixed"),*qkv,*input,buffer("z"),u(hidden),
-        u(channels+inner),u(channels),u(m)}));
+    for (uint32_t t=0;t<m;t+=tile)
+      ZERO_CHECK(add("dense_q5k_m",{(channels+inner+15)/16,1,1},{row(buffer("mixed"),t,hidden),*qkv,
+          row(*input,t,channels),row(buffer("z"),t,inner),u(hidden),u(channels+inner),u(channels),u(tile)},t+tile==m));
     if (!segments_.empty()) {
       ZERO_ASSIGN(deltas,scratch(p+"deltas",size_t(m)*vh*state));
       ZERO_CHECK(joint_gdn(batch,p,*input,*mixed,*alpha,*deltas,*conv,*dt,*a));
@@ -160,9 +170,9 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_CHECK(q8("attn_qg",buffer("mixed"),*wq.words,*wq.scales,buffer("qg"),hidden,2*d*heads,false));
     ZERO_CHECK(q8("attn_k",buffer("mixed"),*wk.words,*wk.scales,buffer("k"),hidden,d*kv,false));
     ZERO_CHECK(q8("attn_v",buffer("mixed"),*wv.words,*wv.scales,buffer("v"),hidden,d*kv,false));
-    ZERO_CHECK(add("ple_bf16_m",{iw/32,1,1},{buffer("mixed"),*index_k,buffer("index_k"),u(hidden),u(iw),u(m)},false));
+    ZERO_CHECK(bf16(buffer("mixed"),*index_k,buffer("index_k"),iw,false));
     batch.set_gate(&*sparse_gate_);
-    ZERO_CHECK(add("ple_bf16_m",{iq/32,1,1},{buffer("mixed"),*index_q,buffer("index_q"),u(hidden),u(iq),u(m)}));
+    ZERO_CHECK(bf16(buffer("mixed"),*index_q,buffer("index_q"),iq));
     batch.set_gate(nullptr);
     if(!segments_.empty())ZERO_CHECK(joint_attn(batch,p,*qn,*kn,*index_qn,*index_kn));
     else {
@@ -221,14 +231,11 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     if (shared%4) return failure("Qwen4: the shared expert width must be a multiple of 4");
     ZERO_CHECK(add("swiglu",{(m*shared/4+127)/128,1,1},{buffer("s_gate"),buffer("s_up"),buffer("s_act"),run,u(shared)}));
     if (auto* cache=w_.experts()) ZERO_CHECK(cache->record(batch,i,routes,m));
-    // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), then the down projections
-    // (moe_q4k_m); in both an expert several tokens route to is read once for all of them (consecutive tokens
-    // share about 3.5 of 8). Each token's results equal one-token decoding's.
-    // At 16 tokens, both projections use the same first matching slot across the entire route table.
-    // Their fixed 2048 x 512 top-eight layout needs only the buffer arguments.
+    // Both projections elect the first matching slot per expert. Above 16 matches in a
+    // 32-token tile they elect one per half, bounding the number of live FP32 sums.
     const uint32_t iq_rows=wide_experts()?32:128;
     if (exact_experts())
-      ZERO_CHECK(batch.add("moe_iq4xs_m16",kernels_.at("moe_iq4xs_m").kernel,{width_/iq_rows,m*used,1},{iq_rows,1,1},
+      ZERO_CHECK(batch.add(m==prefix_width?"moe_iq4xs_m32":"moe_iq4xs_m16",kernels_.at("moe_iq4xs_m").kernel,{width_/iq_rows,m*used,1},{iq_rows,1,1},
           {buffer("mixed"),*gate,*up,routes,buffer("e_act")},false));
     else for (uint32_t t=0;t<m;t+=panel)
       ZERO_CHECK(batch.add("moe_iq4xs_m",kernels_.at("moe_iq4xs_m").kernel,{width_/iq_rows,panel*used,1},{iq_rows,1,1},
@@ -236,7 +243,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
            u(hidden),u(width_),u(used),u(panel)},false));
     ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
     if (exact_experts())
-      ZERO_CHECK(batch.add("moe_q4k_m16",kernels_.at("moe_q4k_m").kernel,{hidden/128,m*used,1},{128,1,1},
+      ZERO_CHECK(batch.add(m==prefix_width?"moe_q4k_m32":"moe_q4k_m16",kernels_.at("moe_q4k_m").kernel,{hidden/128,m*used,1},{128,1,1},
           {buffer("e_act"),*down,routes,buffer("outputs")}));
     else for (uint32_t t=0;t<m;t+=panel)
       ZERO_CHECK(add("moe_q4k_m",{(hidden+127)/128,panel*used,1},{row(buffer("e_act"),t,used*width_),*down,

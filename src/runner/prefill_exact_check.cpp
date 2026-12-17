@@ -39,11 +39,15 @@ struct Snapshot {
     for (const uint32_t token:input.first(8)) ZERO_CHECK(gpu.forward(token));
   } else ZERO_CHECK(gpu.prefill(input.first(8)));
   input=input.subspan(8);
-  const bool select=input.size()==11 || input.size()==14 || input.size()==520 || input.size()==1023;
-  if (reference) ZERO_CHECK(original(gpu,input,tail,select?0:1));
+  const bool select=input.size()==11 || input.size()==14 || (tail && input.size()==40) ||
+                    input.size()==520 || input.size()==1023;
+  // Exercise a full exact tail without selection, both within dense attention and across the QSA switch.
+  const bool complete_tail=tail && (input.size()==72 || input.size()==264);
+  const size_t following=select || complete_tail?0:1;
+  if (reference) ZERO_CHECK(original(gpu,input,tail,following));
   else if (select) ZERO_CHECK(gpu.prefill(input));
   else {
-    ZERO_CHECK(gpu.prefill_only(input,1));
+    ZERO_CHECK(gpu.prefill_only(input,following));
     if (gpu.selected() || gpu.logits()) return failure("prefix exposed stale selection");
   }
   const int fd=mkstemp(state.path);
@@ -83,7 +87,7 @@ struct Snapshot {
     // Change the input when revisiting a cached width, including after eviction.
     size_t offset=0;
     constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530};
-    constexpr int draft[]{1,8,11,14,31,32,39,62,70,520};
+    constexpr int draft[]{1,8,11,14,31,32,39,40,62,70,72,264,520};
     for (int count:tail?std::span<const int>(draft):std::span<const int>(plain)) {
       const auto input=std::span(tokens).subspan(offset%8,size_t(count)+8);
       ++offset;

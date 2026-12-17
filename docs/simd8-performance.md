@@ -350,6 +350,18 @@ preserve the stored numbers exactly.
    codebook lookups. Q4_K loads 64 activations per match, uses the first
    32 for the low nibbles and keeps the other 32 for the high nibbles.
    The 256-GRF layout holds all 16 of those loads in `r112..239`.
+7. **Widen the search while bounding the live sums.** In
+   `moe_iq4xs_m32` and `moe_q4k_m32`, lane `l` also searches tokens
+   `l+16` and `l+24`. A 32-bit mask lets tokens in opposite halves
+   share one read of the expert weights. When more than 16 tokens
+   choose the same expert, each half elects its own first match.
+   This keeps the same 16 accumulator slots and FP32 operation order
+   even when all 32 tokens choose the same eight experts.
+   On the Arc 140T with Qwen4 35B IQ4_XS, the combined 32-row graph,
+   expert pair and HC up kernel cut a standalone 32-token prefill from
+   274.2 to 241.4 ms against `f36a3ab`. The full 552-token DFlash 2
+   prompt rose from 413.4 to 430.2 tokens/s over 20 warm pairs at a
+   1,024-token context. Both measurements exclude profiling runs.
 
 ### Fuse only where the data dependency allows it
 
@@ -372,6 +384,10 @@ preserve the stored numbers exactly.
   Q6_K rows and their scales in registers across the entire tile. Two
   activation buffers let it load one token while projecting the previous
   one. After the barrier, each SIMD8 subgroup mixes one token.
+  `hc_up_q6k_m32` reuses both rows across 16 pairs and stages 4 KiB
+  of gates. Subgroup `g` mixes tokens `g` and `g+16`. Doubling HC
+  down to 32 rows required 40 KiB of SLM and ran slower in the trial,
+  so the 32-row graph issues two independent 16-row HC down panels.
 * **DeltaNet** (`5084b37`, `afccca9`). One SIMD8 subgroup owned a complete
   output head, reducing in registers and avoiding an SLM barrier. That
   helped decode (5.1 to 4.4 microseconds per call) and was flat at 1,024

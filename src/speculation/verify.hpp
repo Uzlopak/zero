@@ -31,7 +31,7 @@ class Qwen4ZeGrammar;
 class Qwen4ZeVerify {
  public:
   static constexpr uint32_t max_width=8;
-  static constexpr uint32_t prefix_width=16;
+  static constexpr uint32_t prefix_panel=16, prefix_width=32;
   struct SegmentSpec { Qwen4ZeWeights* weights;const Qwen4ZeTaps* taps;uint32_t rows; };
   struct SegmentRun { std::span<const uint32_t> tokens;uint32_t position;std::span<const SampleParams> draws;Qwen4ZeGrammar* grammar;Qwen4Penalties* penalties=nullptr; };
   // Prefix mode commits every input row without projecting vocabulary logits.
@@ -67,10 +67,10 @@ class Qwen4ZeVerify {
   // The eight-row expert kernels gather one top-8 route per SIMD8 lane even for short batches.
   bool wide_experts() const { return width>4 || c_.experts_used==8; }
   bool exact_hc() const {
-    return width==prefix_width && c_.hidden==2048 && c_.hc_count==4 && c_.hc_rank==256;
+    return width>=prefix_panel && c_.hidden==2048 && c_.hc_count==4 && c_.hc_rank==256;
   }
   bool exact_experts() const {
-    return width==prefix_width && c_.hidden==2048 && c_.expert_width==512 && c_.experts_used==8 && !w_.experts();
+    return width>=prefix_panel && c_.hidden==2048 && c_.expert_width==512 && c_.experts_used==8 && !w_.experts();
   }
   Qwen4ZeVerify(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
       : width(tokens), context_(context), w_(weights), c_(config) {}

@@ -55,7 +55,7 @@ Status Qwen4Ze::exact_prefix(std::span<const uint32_t> tokens,bool select_last) 
   };
   auto* profile=profiling_?&profile_:nullptr;
   ZERO_CHECK(prefix->run(tokens,start,read_rows,{},profile));
-  if (activity_) ZERO_CHECK(collect_experts(width,(1u<<width)-1));
+  if (activity_) ZERO_CHECK(collect_experts(width,UINT32_MAX>>(32-width)));
   ZERO_CHECK(prefix->commit(width,profile));
   if (!select_last) return {};
   ZERO_CHECK(adopt(prefix->residual(width-1)));

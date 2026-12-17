@@ -17,7 +17,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode) {
   const bool prefix_only=mode==Mode::prefix;
   if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
-  const bool full_prefix=prefix_only && width==prefix_width;
+  const bool full_prefix=prefix_only && (width==prefix_panel || width==prefix_width);
   if (width<2 || (width>max_width && !full_prefix)) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
   if(!segments.empty() || prefix_only) {
@@ -53,10 +53,12 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     if (direct && (key=="gdn" || key=="conv_commit" || key=="gdn_accept")) continue;
     const bool expert=key=="moe_iq4xs_m" || key=="moe_q4k_m";
     const bool fork=expert?v->wide_experts():width>4 && std::ranges::contains(widened,key);
-    const bool hc=key=="hc_down_q8_m" || key=="hc_up_q6k_m";
-    const bool sixteen=full_prefix && (key=="dense_q5k_m" || key=="ple_bf16_m" ||
-                                      (expert && v->exact_experts()) || (hc && v->exact_hc()));
-    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(sixteen?"16":fork?"8":"")).c_str()));
+    const bool native=(expert && v->exact_experts()) || (key=="hc_up_q6k_m" && v->exact_hc());
+    const bool tiled=full_prefix && (key=="dense_q5k_m" || key=="ple_bf16_m" ||
+                                    (key=="hc_down_q8_m" && v->exact_hc()));
+    const auto suffix=native?std::to_string(width):tiled?"16":fork?"8":"";
+    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,
+        (qwen4_kv_kernel(name,nvfp4)+suffix).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }
   v->row_bytes_=size_t(config.ple.heads())*engram.row_bytes();
