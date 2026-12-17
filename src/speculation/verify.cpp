@@ -51,9 +51,9 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     const std::string_view key(name);
     if (prefix_only && (key=="sample" || key=="greedy")) continue;
     if (direct && (key=="gdn" || key=="conv_commit" || key=="gdn_accept")) continue;
-    const bool fork=(key=="moe_iq4xs_m" || key=="moe_q4k_m") ? v->wide_experts() :
-                    width>4 && std::ranges::contains(widened,key);
-    const bool sixteen=full_prefix && (key=="dense_q5k_m" || key=="ple_bf16_m");
+    const bool expert=key=="moe_iq4xs_m" || key=="moe_q4k_m";
+    const bool fork=expert?v->wide_experts():width>4 && std::ranges::contains(widened,key);
+    const bool sixteen=full_prefix && (key=="dense_q5k_m" || key=="ple_bf16_m" || (expert && v->exact_experts()));
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(sixteen?"16":fork?"8":"")).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }

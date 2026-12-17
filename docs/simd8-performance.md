@@ -341,6 +341,15 @@ preserve the stored numbers exactly.
    adjacent registers for one 64-byte store. Mean PP512 rose from 552.08
    to 557.83 tokens/s. The current kernel writes 32 columns of a live
    route with one 128-byte store.
+6. **Share an expert across the exact prompt tile.** In `moe_iq4xs_m16`
+   and `moe_q4k_m16`, SIMD8 lane `l` searches the eight route IDs for
+   tokens `l` and `l+8`. The first match owns all 16 bits of the token
+   mask. Duplicate groups exit before the IQ4_XS codebook barrier.
+   The owner keeps a separate FP32 sum per match and writes each result
+   to its original slot. IQ4_XS overlaps three activation reads with
+   codebook lookups. Q4_K loads 64 activations per match, uses the first
+   32 for the low nibbles and keeps the other 32 for the high nibbles.
+   The 256-GRF layout holds all 16 of those loads in `r112..239`.
 
 ### Fuse only where the data dependency allows it
 

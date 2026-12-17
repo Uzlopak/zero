@@ -222,14 +222,21 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     // Every token's experts: gate, up and SiLU in one dispatch (moe_iq4xs_m), then the down projections
     // (moe_q4k_m); in both an expert several tokens route to is read once for all of them (consecutive tokens
     // share about 3.5 of 8). Each token's results equal one-token decoding's.
-    // The eight-token fork assigns four SIMD8 subgroups to each row tile.
+    // At 16 tokens, both projections use the same first matching slot across the entire route table.
+    // Their fixed 2048 x 512 top-eight layout needs only the buffer arguments.
     const uint32_t iq_rows=wide_experts()?32:128;
-    for (uint32_t t=0;t<m;t+=panel)
+    if (exact_experts())
+      ZERO_CHECK(batch.add("moe_iq4xs_m16",kernels_.at("moe_iq4xs_m").kernel,{width_/iq_rows,m*used,1},{iq_rows,1,1},
+          {buffer("mixed"),*gate,*up,routes,buffer("e_act")},false));
+    else for (uint32_t t=0;t<m;t+=panel)
       ZERO_CHECK(batch.add("moe_iq4xs_m",kernels_.at("moe_iq4xs_m").kernel,{width_/iq_rows,panel*used,1},{iq_rows,1,1},
           {row(buffer("mixed"),t,hidden),*gate,*up,row(routes,t,2*used),row(buffer("e_act"),t,used*width_),
            u(hidden),u(width_),u(used),u(panel)},false));
     ZERO_CHECK(q8("shared_down",buffer("s_act"),*sd.words,*sd.scales,buffer("shared"),shared,hidden));
-    for (uint32_t t=0;t<m;t+=panel)
+    if (exact_experts())
+      ZERO_CHECK(batch.add("moe_q4k_m16",kernels_.at("moe_q4k_m").kernel,{hidden/128,m*used,1},{128,1,1},
+          {buffer("e_act"),*down,routes,buffer("outputs")}));
+    else for (uint32_t t=0;t<m;t+=panel)
       ZERO_CHECK(add("moe_q4k_m",{(hidden+127)/128,panel*used,1},{row(buffer("e_act"),t,used*width_),*down,
           row(routes,t,2*used),row(buffer("outputs"),t,used*hidden),u(width_),u(hidden),u(width_),u(used),u(panel)},t+panel==m));
     return add("moe_sum",{(hidden+127)/128,m,1},{buffer("shared"),buffer("gate_sum"),buffer("outputs"),routes,

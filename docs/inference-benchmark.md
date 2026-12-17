@@ -341,8 +341,9 @@ DFlash 2 uses the verification trunk for the leading remainder and the
 exact tail (32 tokens by default). A full pass processes 16 exact rows,
 records the drafter's taps and commits all rows. Shorter runs, route
 capture and streamed experts use passes of up to eight rows.
-The Q8 projection shares each weight panel across 16 tokens in 256 GRFs.
-The hyper-connections and routed experts process two eight-row panels.
+The Q8 projection and the Qwen4 top-eight routed experts share each weight
+panel across up to 16 tokens in 256 GRFs. The hyper-connections still
+process two eight-row panels.
 The drafter and speculative verifier still use at most eight rows.
 A pass stops before the attention path changes from dense to sparse.
 Single rows still use the decode path. When selection is needed, only
