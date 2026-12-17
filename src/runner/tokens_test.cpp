@@ -182,7 +182,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
   constexpr uint32_t streams=4, width=2048, total=streams*width, rank=256, n=rank+streams;
   const bool exact=tile!=0;
   const auto down=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_q8"));
-  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,exact?"hc_down_q8_m16":variant("hc_down_q8_m").c_str()));
+  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m",tile).c_str()));
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
   const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_up_q6k_m",tile).c_str()));
   if (!exact) down_edges(context,down,down_m);
@@ -194,7 +194,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
   }
   constexpr uint32_t columns=8;
   if (exact) test_require(down_m.kernel.info().local_bytes==streams*16*16*5*sizeof(float),
-                          "HC down needs four row sums and one square sum per stream, part and token");
+                          "HC down should fit the row and square sums in 20 KiB of SLM");
   test_require(up_m.kernel.info().local_bytes==(exact?tile:wide?8u:4u)*streams*columns*sizeof(float),
                "HC up SLM must hold one eight-column gate tile per stream and token");
   std::vector<uint32_t> words(size_t(n)*total/4);
@@ -216,17 +216,14 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
     };
     auto low=guarded(n), low_m=guarded(n), norms=guarded(streams), norms_m=guarded(streams);
     auto mixed=guarded(width), mixed_m=guarded(width);
-    auto batch=test_value(ZeBatch::create(context,2*m+3));
+    auto batch=test_value(ZeBatch::create(context,2*m+2));
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
       test_ok(batch.add("hc_down_q8",down.kernel,{(n+1)/2,1,1},{128,1,1},
           {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
            u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)}));
-    const uint32_t panel=exact?16:m;
-    for (uint32_t t=0;t<m;t+=panel)
-      test_ok(batch.add("hc_down_q8_m",down_m.kernel,{exact?n/4:(n+1)/2,1,1},{128,1,1},
-          {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low_m,size_t(t)*n*4),ZeArg(norms_m,size_t(t)*streams*4),
-           u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(panel)}));
+    test_ok(batch.add("hc_down_q8_m",down_m.kernel,{exact?n/4:(n+1)/2,1,1},{128,1,1},
+        {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));
     // Both up kernels read the same (per-token) low rows and norms.
     for (uint32_t t=0;t<m;++t)
       test_ok(batch.add("hc_up_q6k",up.kernel,{width/32,1,1},{128,1,1},

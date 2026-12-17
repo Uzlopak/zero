@@ -343,9 +343,9 @@ and commits all 32 rows together when they use the same attention path.
 Shorter runs use 16 rows or up to eight rows at a time. Route capture
 and streamed experts retain their eight-row scratch limit.
 
-On Qwen4 the top-eight routed experts and HC up projection use native
+On Qwen4 the top-eight routed experts and both HC projections use native
 32-token SIMD8 kernels with 256 GRFs. The HC kernels require four
-2048-channel streams and rank 256. HC down, dense Q8, Q5_K and BF16
+2048-channel streams and rank 256. Dense Q8, Q5_K and BF16
 projections run in two 16-row panels inside the same graph.
 The drafter and speculative verifier still use at most eight rows.
 A pass stops before the attention path changes from dense to sparse.

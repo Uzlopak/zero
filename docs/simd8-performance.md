@@ -385,9 +385,14 @@ preserve the stored numbers exactly.
   activation buffers let it load one token while projecting the previous
   one. After the barrier, each SIMD8 subgroup mixes one token.
   `hc_up_q6k_m32` reuses both rows across 16 pairs and stages 4 KiB
-  of gates. Subgroup `g` mixes tokens `g` and `g+16`. Doubling HC
-  down to 32 rows required 40 KiB of SLM and ran slower in the trial,
-  so the 32-row graph issues two independent 16-row HC down panels.
+  of gates. Subgroup `g` mixes tokens `g` and `g+16`.
+* **Reuse SLM across stream pairs.** The first 32-token HC down trial
+  doubled the partial sums to 40 KiB and slowed the kernel. In
+  `hc_down_q8_m32`, each subgroup folds the first two streams for
+  tokens `g` and `g+16` into four registers. A workgroup barrier
+  lets the remaining streams reuse the same 20 KiB of SLM. The final
+  weighted sum still visits streams in decode order. Each set of Q8
+  weights feeds all four eight-token batches.
 * **DeltaNet** (`5084b37`, `afccca9`). One SIMD8 subgroup owned a complete
   output head, reducing in registers and avoiding an SLM barrier. That
   helped decode (5.1 to 4.4 microseconds per call) and was flat at 1,024
