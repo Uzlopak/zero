@@ -51,13 +51,15 @@ void generation() {
   for(bool chat:{false,true})for(bool stream:{false,true}) {
     ServeApi api(fake_engine(256),{});
     for(const std::string prompt:{std::string("Hello world"),std::string("Bäume 妈 🤗\nnext"),std::string("a\0b",3)}) {
-      const auto response=complete(api,chat,prompt,R"("seed":42,"temperature":0.7,"top_p":0.8)",stream);
+      const auto response=complete(api,chat,prompt,R"("seed":42,"temperature":0.7,"top_p":0.8,"repeat_penalty":1.1,"repeat_last_n":-1,"presence_penalty":1,"frequency_penalty":0.5)",stream);
       test_require(response.status==200,"ordinary generation succeeds");
       const auto reply=test_value(response.reply());
       test_require(reply.content==prompt&&reply.finish=="stop"&&reply.calls.empty(),"chat/raw generation reaches EOS");
       test_require(!stream||(response.ended&&reply.done),"SSE completes");
       const auto counts=usage(response);test_require(counts[1]==prompt.size(),"byte fixture token count");
     }
+    const auto invalid=complete(api,chat,"hello",R"("repeat_last_n":0,"repeat_penalty":0)",stream);
+    test_require(invalid.status==400&&invalid.events.empty(),"invalid penalty rejected before streaming even with disabled window");
     for(const std::string_view limit:{R"("max_tokens":2)",R"("max_completion_tokens":2)"}) {
       const auto response=complete(api,chat,"abcdef",limit,stream);const auto reply=test_value(response.reply());
       test_require(reply.content=="ab"&&reply.finish=="length"&&usage(response)[1]==2,"both token-limit spellings");

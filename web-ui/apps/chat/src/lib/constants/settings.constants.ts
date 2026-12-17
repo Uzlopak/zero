@@ -725,7 +725,7 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 			},
 			{
 				defaultValue: undefined,
-				help: 'Last n tokens to consider for penalizing repetition',
+				help: 'Count recent tokens, including the prompt, for all three penalties. Use -1 for the full context or 0 to disable penalties.',
 				key: SETTINGS_KEYS.REPEAT_LAST_N,
 				label: 'Repeat last N',
 				sync: {
@@ -736,7 +736,7 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 			},
 			{
 				defaultValue: undefined,
-				help: 'Controls the repetition of token sequences in the generated text',
+				help: 'Values above 1 discourage tokens seen in the window. Values between 0 and 1 encourage them. Use 1 for no effect.',
 				key: SETTINGS_KEYS.REPEAT_PENALTY,
 				label: 'Repeat penalty',
 				sync: {
@@ -747,7 +747,7 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 			},
 			{
 				defaultValue: undefined,
-				help: 'Limits tokens based on whether they appear in the output or not.',
+				help: 'Subtract this value once for each token seen in the window. Use -2 to 2. Negative values encourage repetition.',
 				key: SETTINGS_KEYS.PRESENCE_PENALTY,
 				label: 'Presence penalty',
 				sync: {
@@ -758,7 +758,7 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 			},
 			{
 				defaultValue: undefined,
-				help: 'Limits tokens based on how often they appear in the output.',
+				help: 'Subtract this value for each occurrence in the window. Use -2 to 2. Negative values encourage repetition.',
 				key: SETTINGS_KEYS.FREQUENCY_PENALTY,
 				label: 'Frequency penalty',
 				sync: {
@@ -874,6 +874,10 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 const zeroSampling = new Set<string>([
 	SETTINGS_KEYS.TEMPERATURE,
 	SETTINGS_KEYS.TOP_P,
+	SETTINGS_KEYS.REPEAT_LAST_N,
+	SETTINGS_KEYS.REPEAT_PENALTY,
+	SETTINGS_KEYS.PRESENCE_PENALTY,
+	SETTINGS_KEYS.FREQUENCY_PENALTY,
 	SETTINGS_KEYS.MAX_TOKENS,
 	SETTINGS_KEYS.SEED
 ]);

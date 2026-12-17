@@ -137,6 +137,7 @@ void Qwen4Ze::clear_sequence() {
   for (const ZeBuffer* buffer:recurrent_)
     cleared=bool(context_->fill_zero(buffer->mapped(),buffer->size())) && cleared;
   tokens_.clear();
+  if (penalty_state_) penalty_state_->rewind(0);
   selected_=false;
   draft_position_=0;
   drafted_=false;
@@ -145,11 +146,18 @@ void Qwen4Ze::clear_sequence() {
   failed_=!cleared;
 }
 
-Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed) {
+Status Qwen4Ze::set_sampling(double temperature, double top_p, uint64_t seed, PenaltyParams p) {
+  ZERO_CHECK(PenaltyParams::create(p.repeat_penalty,p.repeat_last_n,p.presence_penalty,p.frequency_penalty));
   if (temperature!=0) {
     const auto checked=sample_params(temperature,top_p,0.0);
     if (!checked) return std::unexpected(checked.error());
   }
+  if (p.enabled() && !penalty_state_) {
+    const uint32_t rows=uint32_t(verify_.size())+1;
+    ZERO_ASSIGN(state,Qwen4Penalties::create(*context_,kernel_directory_,c_.vocab,positions_,rows));
+    penalty_state_=std::move(state);
+  }
+  penalties_=p;
   temperature_=temperature;
   top_p_=top_p;
   rng_.seed(seed);
@@ -231,8 +239,20 @@ Status Qwen4Ze::select() {
   return select_logits();
 }
 
+Result<Qwen4Penalties*> Qwen4Ze::penalty_history(uint32_t rows) {
+  if (!penalties_.enabled()) return nullptr;
+  ZERO_CHECK(penalty_state_->update(tokens_,rows,penalties_));
+  return penalty_state_.get();
+}
+
 Status Qwen4Ze::select_logits() {
   if(!tail_)return {};
+  ZERO_ASSIGN(penalty,penalty_history(1));
+  penalized_=penalty!=nullptr;
+  if (penalty) {
+    ZERO_CHECK(penalty->prepare(penalty_batch_,*s_->vocab_logits,*s_->vocab_partials,state_,1));
+    ZERO_CHECK(submit(*penalty_batch_));
+  }
   if(grammar_select_ && grammar_ && grammar_->enabled())return select_constrained();
   speculated_=false;
   sampled_=temperature_>0;

@@ -59,6 +59,28 @@ Omit `-p` for interactive chat. Use `/reset` to clear the conversation and
 `/exit` to quit. If the full model does not fit, add
 `--expert-cache-max-slots 64` to either command.
 
+### Control repetition
+
+To discourage reuse of tokens from the last 64 inputs, including the prompt, run
+
+```sh
+./build/zero -m "$MODEL" --ple "$PLE" --repeat-penalty 1.1 --repeat-last-n 64
+```
+
+The same options work with a single prompt, `zero serve` and `zero bench`.
+They affect greedy selection and sampling. All three penalties are neutral by default.
+
+| Option | Default | Effect |
+| --- | ---: | --- |
+| `--repeat-penalty R` | 1 | Apply a positive factor once per distinct ID. Values above 1 discourage reuse and values below 1 encourage it. |
+| `--repeat-last-n N` | 64 | Share a window of N input tokens across penalties. Use `-1` for all retained context or `0` to disable penalties. |
+| `--presence-penalty P` | 0 | Subtract P once per seen ID, from −2 to 2. |
+| `--frequency-penalty F` | 0 | Subtract F per occurrence, from −2 to 2. |
+
+For each seen ID the GPU divides a positive logit by R or multiplies a
+nonpositive logit by R, then subtracts the presence and frequency terms.
+The [server guide](docs/server.md) describes per-request overrides.
+
 ## Choose how experts load
 
 Qwen4 routes each token to 8 of 256 experts in each of 40 layers. A cache

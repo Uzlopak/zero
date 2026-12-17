@@ -45,6 +45,19 @@ void options() {
   const auto sampled=parse({"-m","m","--temp","0.7","--top-p","1","--seed","123"});
   test_require(sampled.temperature==0.7 && sampled.top_p==1 && sampled.seed==123,"sampling options lost");
   const auto defaults=parse({"--model","model"});
+  test_require(!defaults.penalties.enabled(),"unexpected default penalty");
+  auto invalid=defaults;
+  invalid.penalties.repeat_penalty=0;
+  test_require(!inference_bench_cases(invalid),"invalid programmatic penalty accepted");
+  const auto p=parse({"-m","m","--repeat-penalty","1.25","--repeat-last-n","-1",
+                      "--presence-penalty","-2","--frequency-penalty","0.125"}).penalties;
+  test_require(p.enabled() && p.repeat_penalty==1.25f && p.repeat_last_n==-1 &&
+               p.presence_penalty==-2.f && p.frequency_penalty==0.125f,"penalty options lost");
+  for (const auto& args:{std::vector<std::string_view>{"-m","m","--repeat-penalty","0"},
+       {"-m","m","--repeat-last-n","-2"},{"-m","m","--frequency-penalty","2.1"},
+       {"-m","m","--presence-penalty","-2.1"},{"-m","m","--repeat-last-n"},
+       {"-m","m","--presence-penalty","1","--presence-penalty","0"}})
+    test_require(!parse_inference_bench(args),"invalid penalty accepted");
   const auto tests=test_value(inference_bench_cases(defaults));
   test_require(tests.size()==2 && tests[0].name()=="pp512" && tests[1].name()=="tg128",
                "defaults must schedule independent pp and tg");
@@ -162,8 +175,13 @@ void depth_and_combined() {
   output.eviction_idle_seconds=15;
   output.expert_cache_memory_reserve_mib=4096;
   output.expert_cache_read_threads=3;
+  output.penalties=parse({"-m","m","--repeat-penalty","1.25","--repeat-last-n","-1",
+                          "--presence-penalty","-2","--frequency-penalty","0.125"}).penalties;
   meta.expert_cache_file="model.experts";
   write_inference_bench(json,output,meta,results);
+  for(auto field:{"\"repeat_penalty\": 1.25","\"repeat_last_n\": -1","\"presence_penalty\": -2",
+                  "\"frequency_penalty\": 0.125"})
+    test_require(json.str().contains(field),"JSON lost penalty setting");
   test_require(json.str().contains("\"expert_requests\": 10, \"experts_read\": 20"),
                "expert reads must exclude depth, warmup and previous repetitions");
   test_require(json.str().contains("\"max_expert_cache_slots_per_layer\": 64"),"missing expert cache metadata");
@@ -173,6 +191,8 @@ void depth_and_combined() {
                json.str().contains("\"expert_cache_read_threads\": 3"),"missing expert tuning metadata");
   std::ostringstream markdown; output.json=false;
   write_inference_bench(markdown,output,meta,results);
+  for(auto field:{"repeat-penalty 1.25","repeat-last-n -1","presence-penalty -2","frequency-penalty 0.125"})
+    test_require(markdown.str().contains(field),"greedy Markdown lost penalty setting");
   test_require(markdown.str().contains("64 slots per layer"),"missing expert cache size");
   for (auto key : {"\"seconds\"","\"tokens_per_second\"","\"seed\"","\"stddev\"","quoted\\\"model"})
     test_require(json.str().find(key)!=std::string::npos,"JSON omitted raw data or escaping");
@@ -219,8 +239,9 @@ void selected_token_validation() {
     double temperature=0,top_p=0;
     uint64_t seed=0;
     void reset() { pos=0; }
-    [[nodiscard]] Status set_sampling(double t,double p,uint64_t s) {
-      ++configured;temperature=t;top_p=p;seed=s;return {};
+    PenaltyParams penalties{};
+    [[nodiscard]] Status set_sampling(double t,double p,uint64_t s,PenaltyParams adjustments) {
+      ++configured;temperature=t;top_p=p;seed=s;penalties=adjustments;return {};
     }
     [[nodiscard]] Status prefill(std::span<const uint32_t> ids) { pos+=uint32_t(ids.size()); return {}; }
     [[nodiscard]] Status forward(uint32_t) { ++pos; return {}; }
@@ -232,8 +253,10 @@ void selected_token_validation() {
     uint32_t position() const { return pos; }
   } model;
   InferenceBenchOptions sampled;sampled.temperature=0.7;sampled.top_p=1;sampled.seed=123;
+  sampled.penalties.repeat_penalty=1.25f;
   InferenceBenchRunnerBackend sampled_backend(model,sampled);
-  test_ok(sampled_backend.reset());test_ok(sampled_backend.reset());
+  test_ok(sampled_backend.reset());model.penalties={};test_ok(sampled_backend.reset());
+  test_require(model.penalties.repeat_penalty==1.25f,"repetition lost penalty settings");
   test_require(model.configured==2 && model.temperature==0.7 && model.top_p==1 && model.seed==123,
       "warmup/repetition must reset sampler configuration and seed outside timing");
   InferenceBenchRunnerBackend backend(model);

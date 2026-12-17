@@ -1,4 +1,5 @@
 #include "bench/bench.hpp"
+#include <format>
 #include <iomanip>
 
 namespace zero {
@@ -26,6 +27,7 @@ std::string markdown(std::string_view value) {
 }
 void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
     const InferenceBenchMetadata& m,std::span<const InferenceBenchResult> results) {
+  const auto& p=o.penalties;
   if (o.json) {
     out<<std::setprecision(17)<<"{\n  \"schema_version\": 1,\n  \"model\": "<<quote(o.model)
        <<",\n  \"model_name\": "<<quote(m.model_name)<<",\n  \"architecture\": "<<quote(m.architecture)
@@ -36,6 +38,8 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
        <<",\n  \"context_depth\": "<<o.depth<<",\n  \"context_capacity\": "<<m.context_capacity
        <<",\n  \"repetitions\": "<<o.repetitions<<",\n  \"seed\": "<<o.seed<<",\n  \"vocab_size\": "<<m.vocab
        <<",\n  \"temperature\": "<<o.temperature<<",\n  \"top_p\": "<<o.top_p
+       <<",\n  \"repeat_penalty\": "<<p.repeat_penalty<<",\n  \"repeat_last_n\": "<<p.repeat_last_n
+       <<",\n  \"presence_penalty\": "<<p.presence_penalty<<",\n  \"frequency_penalty\": "<<p.frequency_penalty
        <<",\n  \"bos_token_id\": "<<(m.bos?std::to_string(*m.bos):"null")
        <<",\n  \"state_precision\": "<<quote(m.state)<<",\n  \"logits\": "<<quote(m.logits)
        <<",\n  \"synchronization\": "<<quote(m.synchronization)
@@ -100,6 +104,8 @@ void write_inference_bench(std::ostream& out,const InferenceBenchOptions& o,
   }
   else out<<"\nAll experts resident.\n";
   if(o.temperature>0)out<<"\nTemperature: "<<o.temperature<<"; top-p: "<<o.top_p<<"\n";
+  if(p.enabled())out<<std::format("\n`--repeat-penalty {} --repeat-last-n {} --presence-penalty {} --frequency-penalty {}`\n",
+      p.repeat_penalty,p.repeat_last_n,p.presence_penalty,p.frequency_penalty);
   for (const auto& [key,value]:m.settings)
     if (value!="<unset>") out<<"\n"<<markdown(key)<<": "<<markdown(value)<<"\n";
 }

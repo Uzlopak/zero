@@ -101,7 +101,12 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
     return {};
   };
   Qwen4ZeGrammar* grammar=grammar_select_ && grammar_ && grammar_->enabled()?grammar_.get():nullptr;
-  if (const Status ran=verify.run(row_tokens,uint32_t(position),read_rows,draws,profiling_?&profile_:nullptr,grammar);!ran) {
+  auto penalties=penalty_history(width);
+  if (!penalties) {
+    tokens_.resize(position);
+    ZERO_CHECK(failed(std::unexpected(penalties.error())));
+  }
+  if (const Status ran=verify.run(row_tokens,uint32_t(position),read_rows,draws,profiling_?&profile_:nullptr,grammar,*penalties);!ran) {
     tokens_.resize(position);
     ZERO_CHECK(failed(ran));
   }
@@ -128,6 +133,7 @@ Result<std::vector<uint32_t>> Qwen4Ze::verify_drafts(const std::vector<uint32_t>
   if (draft_block_) threshold_.observe(chances,accepted);
   // The rejected drafts leave the sequence; their rows' draws go to the next tokens, in order.
   tokens_.resize(position+1+accepted);
+  if (*penalties) (*penalties)->rewind(tokens_.size());
   // They go in front of any draws left over from a wider step: a narrower step may not have used them all.
   if (row_draw.size()>accepted+1) pending_draws_.insert(pending_draws_.begin(),row_draw.begin()+accepted+1,row_draw.end());
   ZERO_CHECK(failed(verify.commit(accepted+1,profiling_?&profile_:nullptr)));

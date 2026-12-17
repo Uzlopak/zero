@@ -6,8 +6,8 @@ build/zero serve --fake                       # no weights, no GPU: for client d
 build/zero serve -m MODEL.gguf                 # Qwen4 (needs --ple FILE), on http://127.0.0.1:8080/v1
 ```
 
-Options: `--host`, `--port`, `-c`, `--parallel` (`-np`), `--alias`, `--api-key`, `--temp`, `--top-p`,
-`-n`, `--think`, `--constrain-tools`, and the Qwen4 flags of `zero --help`.
+Options include `--host`, `--port`, `-c`, `--parallel` (`-np`), `--alias`, `--api-key`, `--temp`, `--top-p`,
+`-n`, `--think`, `--constrain-tools`, [repetition penalties](#repetition-penalties) and the Qwen4 flags of `zero --help`.
 
 For OpenCode, see [the project setup and coding-task checks](agentic.md).
 
@@ -415,10 +415,10 @@ Neither view measures expert weight residency or execution time.
 The Llama Chat sentinel `max_tokens: -1` allows generation up to the context limit.
 `max_completion_tokens` still requires a positive integer.
 
-Per request: `temperature`, `top_p`, `seed`, `max_tokens` / `max_completion_tokens`, `stop`,
+Each request can set `temperature`, `top_p`, `seed`, `max_tokens` / `max_completion_tokens`, `stop`,
 `tool_choice` (`auto`, `none`, `required`, named function), `response_format` (`text`,
-`json_schema`), `reasoning_effort`, `enable_thinking`. Options that would change
-the reply but are not implemented (`n` > 1, penalties, `logit_bias`, `logprobs`,
+`json_schema`), `reasoning_effort`, `enable_thinking` and [repetition penalties](#repetition-penalties).
+Options that would change the reply but are not implemented (`n` > 1, `logit_bias`, `logprobs`,
 unsupported response formats) are rejected with HTTP 400. `--ignore-unsupported` drops
 unimplemented optional fields; `n` > 1 is still rejected. Implemented JSON Schema and
 forced-tool requests remain checked and are never silently weakened.
@@ -429,6 +429,26 @@ See [tool validation, schema support and generation constraints](tool-calls.md).
 `function.strict: true`, required/named choices and JSON Schema responses use GPU
 constraints. `--constrain-tools` also enables these for automatic tools with
 `strict: false`, as sent by OpenCode. Unsupported schema features fail before streaming.
+
+## Repetition penalties
+
+Set defaults on `zero serve` or override individual fields in `/v1/chat/completions`
+and `/v1/completions`. Both streaming and ordinary requests use the same settings.
+The Web UI shows the defaults from `/props` in **Settings → Generation**. Blank
+controls and absent or null request fields inherit the corresponding server value.
+
+| Server option | Request field | Default | Effect |
+| --- | --- | ---: | --- |
+| `--repeat-penalty R` | `repeat_penalty` | 1 | Positive factor applied once per seen token ID. Values above 1 discourage repetition. |
+| `--repeat-last-n N` | `repeat_last_n` | 64 | Shared history window in tokens. Use `-1` for all retained context or `0` to disable all penalties. |
+| `--presence-penalty P` | `presence_penalty` | 0 | Subtract P once per seen token ID. Range −2 to 2. |
+| `--frequency-penalty F` | `frequency_penalty` | 0 | Subtract F per occurrence in the window. Range −2 to 2. |
+
+History includes the prompt, chat template and tokens already consumed in
+the current reply. Negative additive values encourage repetition. For example,
+when the server starts with `--repeat-penalty 1.1`, send `"repeat_penalty": 1`
+to turn off that factor for one request while retaining the other defaults.
+Invalid values return HTTP 400 even with `--ignore-unsupported`.
 
 ## The fake model
 
@@ -449,8 +469,8 @@ Oslo
 
 ## What runs where
 
-Model work runs on the GPU: the token embedding, every layer, and token selection (greedy, or
-temperature and top-p). The host handles HTTP, the chat template, text and token conversion,
+The GPU runs token embedding, every layer, repetition penalties and token selection
+(greedy or temperature and top-p). The host handles HTTP, the chat template, text and token conversion,
 reply parsing, stop strings and the random number behind each draw.
 Schema compilation happens once per request on the CPU. Vocabulary masks and
 grammar-state updates run on the GPU, including accepted MTP prefixes; completed

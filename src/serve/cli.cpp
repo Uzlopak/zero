@@ -1,6 +1,8 @@
 // OpenAI-compatible server over one loaded model.
 #include "cli/cli.hpp"
 #include "cli/expert_options.hpp"
+#include "cli/penalty_help.hpp"
+#include "core/penalties.hpp"
 #include "core/kv_cache_type.hpp"
 #include "core/loading_progress.hpp"
 #include "core/dispatch_trace.hpp"
@@ -42,7 +44,7 @@ constexpr std::string_view usage =
     "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
     "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
     "  --expert-cache-memory-reserve-mib N  target available memory in MiB (default 2048, 0 disables pressure eviction)\n"
-    "  --expert-cache-read-threads N  disk reader threads (1 to 768, default 16)";
+    "  --expert-cache-read-threads N  disk reader threads (1 to 768, default 16)\n";
 
 // The flags that only Qwen4 models take; the loader reads them with the Qwen4 command-line parser.
 bool qwen4_flag(std::string_view flag) {
@@ -64,6 +66,7 @@ struct Options {
 
 Result<Options> parse(int argc, char** argv) {
   Options options;
+  PenaltyFlags penalties;
   for (int i = 1; i < argc; ++i) {
     const std::string_view flag = argv[i];
     if (flag == "--fake") { options.fake = true; continue; }
@@ -73,9 +76,12 @@ Result<Options> parse(int argc, char** argv) {
     if (flag == "--think") { options.api.thinking = true; continue; }
     if (flag == "--prompt-cache-all") { options.backend.prompt_cache_all = true; continue; }
     if (flag == "--draft") { options.backend.qwen4.emplace_back(flag); continue; }
-    if (i + 1 == argc) return failure(std::string(usage));
+    if (i + 1 == argc) return failure(std::string(flag) + " needs a value\n" + std::string(usage) + penalty_help);
     const std::string_view value = argv[++i];
     if (flag == "--model") options.backend.gguf = value;
+    else if (is_penalty_flag(flag)) {
+      ZERO_CHECK(penalties.set(options.api.sampling.penalties, flag, value));
+    }
     else if (qwen4_flag(flag)) options.backend.qwen4.insert(options.backend.qwen4.end(), {std::string(flag), std::string(value)});
     else if (flag == "--prompt-cache") options.backend.prompt_cache = value;
     else if (flag == "--parallel") {
@@ -123,9 +129,9 @@ Result<Options> parse(int argc, char** argv) {
       ZERO_ASSIGN(top_p, parse_number<double>(value, "--top-p"));
       if (!(top_p > 0 && top_p <= 1)) return failure(std::format("--top-p must be in (0, 1]: {}", top_p));
       options.api.sampling.top_p = top_p;
-    } else return failure("unknown option " + std::string(flag) + "\n" + std::string(usage));
+    } else return failure("unknown option " + std::string(flag) + "\n" + std::string(usage) + penalty_help);
   }
-  if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage));
+  if (options.fake == !options.backend.gguf.empty()) return failure(std::string(usage) + penalty_help);
   if (options.fake && options.backend.expert_activity) return failure("--expert-activity requires a Qwen4 model");
   if (!options.trace_graph.empty() && !options.trace_startup) return failure("--trace-graph needs --trace startup");
   if (options.backend.prompt_cache_all && options.backend.prompt_cache.empty())
@@ -190,6 +196,10 @@ Status run(const Options& options) {
 }
 
 int zero::run_serve_cli(int argc, char** argv) {
+  if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
+    std::cout << usage << penalty_help;
+    return 0;
+  }
   zero::CliArguments arguments(argc, argv);
   const auto options = parse(argc, arguments.argv());
   if (!options) {

@@ -25,6 +25,10 @@ int main() {
   maps({"zero","--expert-cache-idle-timeout","-n","-n","2"},{"zero","--expert-cache-idle-timeout","-n","--predict","2"});
   zero::test_require(zero::cli_help().contains("--expert-cache-idle-timeout"),"idle timeout missing from help");
   zero::test_require(zero::cli_help().contains("split-experts"),"missing expert splitter");
+  for (const char* flag:{"--repeat-penalty","--repeat-last-n","--presence-penalty","--frequency-penalty"}) {
+    maps({"zero",flag,"-n","-n","2"},{"zero",flag,"-n","--predict","2"});
+    zero::test_require(zero::cli_help().contains(flag),"missing penalty flag");
+  }
   for (const char* flag:{"--expert-cache-memory-reserve-mib","--expert-cache-read-threads","--expert-cache-unpacked-path"}) {
     maps({"zero",flag,"-n","-n","2"},{"zero",flag,"-n","--predict","2"});
     zero::test_require(zero::cli_help().contains(flag),"missing expert tuning flag");

@@ -74,6 +74,7 @@ add_custom_target(source_identity
 add_dependencies(zero_core source_identity)
 target_include_directories(zero_core PRIVATE ${CMAKE_BINARY_DIR})
 target_sources(zero_core PRIVATE
+  src/core/penalties.cpp
   src/core/loading_progress.cpp src/core/terminal.cpp src/core/file_read.cpp src/core/memory.cpp src/format/gguf_read.cpp
   src/core/startup_trace.cpp src/core/dispatch_trace.cpp src/core/dispatch_label.cpp src/text/tokenizer.cpp src/text/tokenizer_pretokenize.cpp src/text/jinja.cpp src/text/jinja_time.cpp
   src/text/jinja_request.cpp src/text/jinja_tokens.cpp src/text/jinja_input.cpp
@@ -365,6 +366,15 @@ zero_ze_kernel(gdn_proj)
 zero_ze_kernel(gdn_prefill)
 zero_ze_kernel(dense_proj_q8)
 zero_ze_kernel(greedy)
+zero_ze_kernel(penalties)
+add_executable(penalties_test src/core/penalties_test.cpp)
+target_link_libraries(penalties_test PRIVATE zero_core)
+add_test(NAME penalties COMMAND penalties_test)
+add_executable(qwen4_penalties_test src/runner/penalties_test.cpp src/runner/penalties.cpp)
+target_link_libraries(qwen4_penalties_test PRIVATE zero_ze)
+add_dependencies(qwen4_penalties_test ze_kernel_penalties ze_kernel_greedy)
+add_test(NAME qwen4_penalties COMMAND qwen4_penalties_test ${CMAKE_CURRENT_BINARY_DIR}/ze)
+set_tests_properties(qwen4_penalties PROPERTIES RUN_SERIAL TRUE)
 add_executable(ze_qwen4_fit src/ze/qwen4_fit.cpp)
 target_link_libraries(ze_qwen4_fit PRIVATE zero_core zero_ze)
 zero_ze_kernel(read_bw)
@@ -867,6 +877,7 @@ endforeach()
 
 # The whole Qwen4 trunk on Level Zero.
 add_library(qwen4_ze STATIC src/runner/expert_capture.cpp src/runner/expert_file.cpp src/runner/expert_scatter.cpp src/runner/expert_split.cpp src/runner/expert_reclaim.cpp
+  src/runner/penalties.cpp
     src/runner/expert_cache.cpp src/runner/expert_place.cpp src/runner/expert_reader.cpp src/runner/ze.cpp src/runner/prompt.cpp src/runner/sequence.cpp src/runner/joint.cpp src/runner/state.cpp src/model/state_file.cpp src/runner/checkpoints.cpp
   src/runner/grammar.cpp src/runner/grammar_runtime.cpp
     src/runner/checkpoint_file.cpp src/runner/record.cpp src/runner/sampling.cpp src/runner/weights.cpp src/runner/sequence_weights.cpp src/runner/upload.cpp src/layers/dense.cpp
@@ -880,12 +891,14 @@ add_executable(qwen4_expert_activity_check src/runner/expert_activity_check.cpp)
 target_link_libraries(qwen4_expert_activity_check PRIVATE qwen4_ze)
 add_executable(qwen4_sequences_check src/runner/sequences_check.cpp)
 target_link_libraries(qwen4_sequences_check PRIVATE qwen4_ze)
+add_executable(qwen4_penalties_check src/runner/penalties_check.cpp)
+target_link_libraries(qwen4_penalties_check PRIVATE qwen4_ze)
 add_executable(qwen4_joint_check src/runner/joint_check.cpp)
 target_link_libraries(qwen4_joint_check PRIVATE qwen4_ze zero_serve)
 add_executable(qwen4_parallel_trace src/runner/parallel_trace.cpp src/serve/backend.cpp src/serve/backend_chatml.cpp src/serve/backend_qwen4.cpp)
 target_link_libraries(qwen4_parallel_trace PRIVATE qwen4_ze structured_test_fixtures)
 add_dependencies(qwen4_ze ${zero_counted_kernels} ze_kernel_expert_plan ze_kernel_expert_fill ze_kernel_expert_lists ze_kernel_grammar_prefix ze_kernel_grammar_mask ze_kernel_grammar_commit)
-add_dependencies(qwen4_ze ze_kernel_dflash2_bf16 ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
+add_dependencies(qwen4_ze ze_kernel_penalties ze_kernel_dflash2_bf16 ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_screen_pack ze_kernel_gdn_out_sigmoid
   ze_kernel_dense_q6k ze_kernel_dense_q6k_head ze_kernel_dense_q5k_gdn

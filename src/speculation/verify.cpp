@@ -3,6 +3,7 @@
 #include "layers/ple.hpp"
 #include "layers/attn.hpp"
 #include "cli/model_sampler.hpp"
+#include "runner/sampling.hpp"
 #include "runner/grammar.hpp"
 
 #include <algorithm>
@@ -147,9 +148,9 @@ int32_t Qwen4ZeVerify::pick(uint32_t t) const {
 }
 
 Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, const std::function<Status()>& read_rows,
-                          std::span<const SampleParams> draws, ZeProfile* profile, Qwen4ZeGrammar* grammar) {
+                          std::span<const SampleParams> draws, ZeProfile* profile, Qwen4ZeGrammar* grammar, Qwen4Penalties* penalties) {
   if (tokens.size()!=width) return failure("Qwen4: a verify run has a fixed width");
-  if (!sample_gate_ && (!draws.empty() || grammar)) return failure("Qwen4: a prompt prefix cannot sample");
+  if (!sample_gate_ && (!draws.empty() || grammar || penalties)) return failure("Qwen4: a prompt prefix cannot sample");
   if (!draws.empty() && draws.size()!=width) return failure("Qwen4: a verify run takes one draw per row");
   ran_=false;
   constrained_=grammar && grammar->enabled();
@@ -164,7 +165,9 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   sampling_=!draws.empty();
   if (sampling_) {
     for (uint32_t t=0;t<width;++t) std::memcpy(params_.data<uint8_t>()+t*16,&draws[t],sizeof(SampleParams));
-    ZERO_CHECK(sample_gate_->open());
+    // With penalties the sampler must wait for the adjusted row and its new maximum.
+    if (penalties) ZERO_CHECK(sample_gate_->close());
+    else ZERO_CHECK(sample_gate_->open());
   } else if (sample_gate_) {
     ZERO_CHECK(sample_gate_->close());
   }
@@ -179,18 +182,28 @@ Status Qwen4ZeVerify::run(std::span<const uint32_t> tokens, uint32_t position, c
   ZERO_CHECK(trunk_->release());
   ZERO_CHECK(trunk_->finish());
   ZERO_CHECK(read);
+  if (penalties) {
+    const auto& logits=*buffers_.at("vocab_logits");
+    ZERO_CHECK(penalties->prepare(penalty_batch_,logits,*buffers_.at("vocab_partials"),picks_,width));
+    ZERO_CHECK(penalty_batch_->run(profile!=nullptr));
+    ZERO_CHECK(collect_batch(*penalty_batch_,profile));
+    if (sampling_ && constrained_) ZERO_CHECK(sample_gate_->open());
+    if (sampling_ && !constrained_) {
+      if (!penalty_sample_) {
+        ZERO_ASSIGN(batch,ZeBatch::create(context_,16));
+        ZERO_CHECK(qwen4_record_sample(batch,kernels_.at("sample").kernel,
+            {logits,picks_,*buffers_.at("sample_partials"),params_,sampled_},c_.vocab,true,nullptr,nullptr,width));
+        ZERO_CHECK(batch.prepare());
+        penalty_sample_.emplace(std::move(batch));
+      }
+      ZERO_CHECK(penalty_sample_->run(profile!=nullptr));
+      ZERO_CHECK(collect_batch(*penalty_sample_,profile));
+    }
+  }
   if (constrained_) ZERO_CHECK(selection_batch->run(profile!=nullptr));
   ran_=true;
   if (!profile) return {};
-  ZERO_ASSIGN(times,trunk_->timings());
-  double busy=0;
-  for (size_t i=0;i<times.dispatch_ms.size();++i) {
-    ZeCost& cost=(*profile)["verify "+trunk_->name(i)];
-    cost.ms+=times.dispatch_ms[i];
-    cost.weight_bytes+=times.dispatch_weight_bytes[i];
-    busy+=times.dispatch_ms[i];
-  }
-  (*profile)["verify (between dispatches)"].ms+=times.total_ms-busy;
+  ZERO_CHECK(collect_batch(*trunk_,profile));
   if (constrained_) {
     ZERO_ASSIGN(selection,selection_batch->timings());
     double selection_busy=0;

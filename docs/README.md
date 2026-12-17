@@ -7,6 +7,7 @@
 | [tool-calls.md](tool-calls.md) | Tool argument validation, JSON Schema profile and pending GPU constraints |
 | [inference-benchmark.md](inference-benchmark.md) | `zero bench`: llama-bench-style throughput, its timing and logits contracts |
 | [simd8-performance.md](simd8-performance.md) | Arc 140T kernel tuning, register budgets, measured gains and failed experiments |
+| [repeat-penalty.md](repeat-penalty.md) | Repetition, presence and frequency penalties for generation, serving and benchmarks |
 | [qwen4-plan.md](qwen4-plan.md) | Qwen4-35B-A3B on Level Zero: plan and status |
 | [rfc-dflash2-qwen4.md](rfc-dflash2-qwen4.md) | DFlash 2 block drafter for Qwen4 |
 | [jinja.md](jinja.md) | Hugging Face chat templates and the Rust MiniJinja engine |

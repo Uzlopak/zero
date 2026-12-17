@@ -15,6 +15,7 @@ Status parse_chat(CliOptions& o, const std::vector<const char*>& rest) {
   bool prompt=false;
   std::optional<uint32_t> context;
   std::optional<double> temperature;
+  PenaltyFlags penalties;
   for (size_t i=1;i<rest.size();++i) {  // rest[0] is the program name
     const std::string_view flag=rest[i];
     if (flag=="--conversation") { o.chat=true; continue; }
@@ -27,6 +28,7 @@ Status parse_chat(CliOptions& o, const std::vector<const char*>& rest) {
     else if (flag=="--temp") { ZERO_ASSIGN(n,parse_number<double>(value,"--temp")); temperature=n; }
     else if (flag=="--top-p") { ZERO_ASSIGN(n,parse_number<double>(value,"--top-p")); o.top_p=n; }
     else if (flag=="--seed") { ZERO_ASSIGN(n,parse_number<uint64_t>(value,"--seed")); o.seed=n; }
+    else if (is_penalty_flag(flag)) { ZERO_CHECK(penalties.set(o.penalties,flag,value)); }
     else return failure("unknown option: "+std::string(flag));
   }
   if (!prompt) o.chat=true;  // as llama-cli: without a prompt, chat
@@ -136,6 +138,8 @@ Result<CliOptions> parse_cli(int argc, const char* const* argv) {
     if (flag=="--exact" || flag.starts_with("--spec-draft"))
       return failure(std::string(flag)+" does not apply to Qwen4: its drafts stop by their probability (granit's rule)");
     rest.push_back(argv[i]);
+    // Keep chat option values paired, even when they look like a model flag.
+    if (i && flag!="--conversation" && i+1<argc) rest.push_back(argv[++i]);
   }
   // llama.cpp's stacking: the draftless lookup goes first, one model drafter takes the steps it leaves.
   bool dflash2_type=false;

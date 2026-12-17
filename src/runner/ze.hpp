@@ -17,6 +17,7 @@
 #include "layers/ple.hpp"
 #include "model/engram_reader.hpp"
 #include "runner/prefill.hpp"
+#include "runner/penalties.hpp"
 #include "runner/prompt_graphs.hpp"
 #include "layers/screen.hpp"
 #include "speculation/taps.hpp"
@@ -110,7 +111,7 @@ class Qwen4Ze {
   static constexpr size_t prefill_piece=Qwen4ZePrefill::widths.front();  // tokens a call best brings
   [[nodiscard]] Status forward(uint32_t token) { return prefill_impl({&token,1},0,true,true); }
   [[nodiscard]] Result<int32_t> selected() const;
-  [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed);
+  [[nodiscard]] Status set_sampling(double temperature, double top_p, uint64_t seed, PenaltyParams penalties={});
   [[nodiscard]] Status set_grammar(const ByteGrammar*, const Tokenizer*);
   void constraint_selection(bool on) { grammar_select_ = on; }
   // Copies of device memory, for checking: the last logits, and with `trace` the
@@ -184,6 +185,7 @@ class Qwen4Ze {
   std::shared_ptr<Group> group_;
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_logits(ZeBatch&);
+  [[nodiscard]] Result<Qwen4Penalties*> penalty_history(uint32_t rows);
   [[nodiscard]] Status select_logits();
   [[nodiscard]] Status select_constrained();
   // Blocks sparse attention keeps, and the most the caches hold.
@@ -261,6 +263,10 @@ class Qwen4Ze {
   ZeBuffer expert_host_;
   [[nodiscard]] Status prepare_experts();
   [[nodiscard]] Status collect_experts(uint32_t rows,uint32_t prompt_mask,bool grouped=false);
+  PenaltyParams penalties_;
+  std::unique_ptr<Qwen4Penalties> penalty_state_;
+  std::optional<ZeBatch> penalty_batch_;
+  bool penalized_=false;
   std::optional<Qwen4ZeHc> hc_;
   std::optional<Qwen4ZeGdn> gdn_;
   std::optional<Qwen4ZeAttn> attn_;

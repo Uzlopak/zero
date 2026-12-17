@@ -14,6 +14,8 @@ Result<std::vector<InferenceBenchCase>> inference_bench_cases(const InferenceBen
   if (!o.batch || !o.repetitions) return failure("batch size and repetitions must be positive");
   if(!std::isfinite(o.temperature) || o.temperature<0 || !std::isfinite(o.top_p) || !(o.top_p>0 && o.top_p<=1))
     return failure("benchmark temperature must be finite and nonnegative; top-p must be in (0,1]");
+  const auto& p=o.penalties;
+  ZERO_CHECK(PenaltyParams::create(p.repeat_penalty,p.repeat_last_n,p.presence_penalty,p.frequency_penalty));
   // The union of what the architectures accept; each runner checks its own range.
   if (o.ubatch!=1 && (!o.ubatch || o.ubatch%16 || o.ubatch>1024))
     return failure("--ubatch-size must be 1 or a multiple of 16 up to 1024",ErrorCode::unsupported);
@@ -40,9 +42,15 @@ Result<InferenceBenchOptions> parse_inference_bench(std::span<const std::string_
   std::set<std::string> seen;
   bool explicit_prompt=false,explicit_gen=false;
   KvCacheTypes kv;
+  PenaltyFlags penalties;
   for (size_t i=0;i<args.size();++i) {
     const auto flag=args[i];
     if (flag=="--help" || flag=="-h") { o.help=true; continue; }
+    if (is_penalty_flag(flag)) {
+      if (++i==args.size()) return failure("missing value: "+std::string(flag));
+      ZERO_CHECK(penalties.set(o.penalties,flag,args[i]));
+      continue;
+    }
     if (flag=="--expert-activity") {
       if(!seen.insert("expert-activity").second) return failure("duplicate --expert-activity");
       o.expert_activity=true; continue;

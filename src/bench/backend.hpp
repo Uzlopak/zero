@@ -7,14 +7,14 @@ template <class Model>
 class InferenceBenchRunnerBackend final : public InferenceBenchBackend {
  public:
   explicit InferenceBenchRunnerBackend(Model& model,const InferenceBenchOptions& o={}):
-      model_(model),temperature_(o.temperature),top_p_(o.top_p),seed_(o.seed) {}
+      model_(model),temperature_(o.temperature),top_p_(o.top_p),seed_(o.seed),penalties_(o.penalties) {}
   // A failed Level Zero clear faults the runner, which the next step reports.
   [[nodiscard]] Status reset() override {
     model_.reset();
     // Reset draw state outside timing so warmup and every repetition replay the same sampler workload.
-    if constexpr(requires {model_.set_sampling(temperature_,top_p_,seed_);})
-      return model_.set_sampling(temperature_,top_p_,seed_);
-    if(temperature_>0)return failure("runner does not support sampling",ErrorCode::unsupported);
+    if constexpr(requires {model_.set_sampling(temperature_,top_p_,seed_,penalties_);})
+      return model_.set_sampling(temperature_,top_p_,seed_,penalties_);
+    if(temperature_>0 || penalties_.enabled())return failure("runner does not support sampling",ErrorCode::unsupported);
     return {};
   }
   [[nodiscard]] Status prefill(std::span<const uint32_t> ids,bool) override {
@@ -38,5 +38,6 @@ class InferenceBenchRunnerBackend final : public InferenceBenchBackend {
   Model& model_;
   double temperature_,top_p_;
   uint64_t seed_;
+  PenaltyParams penalties_;
 };
 }

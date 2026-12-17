@@ -12,7 +12,10 @@ struct StubRunner {
   size_t fed = 0, resets = 0;
   double temperature = -1, top_p = -1;
   uint64_t seed = 0;
-  Status set_sampling(double t, double p, uint64_t s) { temperature = t; top_p = p; seed = s; return {}; }
+  PenaltyParams penalties;
+  Status set_sampling(double t, double p, uint64_t s, PenaltyParams values) {
+    temperature = t; top_p = p; seed = s; penalties = values; return {};
+  }
   Status prefill(std::span<const uint32_t> tokens) { fed += tokens.size(); return {}; }
   Result<int32_t> selected() const { return int32_t(fed); }
   void reset() { fed = 0; ++resets; }
@@ -28,13 +31,19 @@ void sampling_and_feeding() {
   params.temperature = 0.5;
   params.top_p = 0.9;
   params.seed = 42;
+  params.penalties = {1.25f, -1, 0.75f, -0.5f};
   test_ok(model.configure(params));
+  test_require(runner->penalties.repeat_penalty == 1.25f, "sampling configuration includes penalties");
   test_require(runner->temperature == 0.5 && runner->top_p == 0.9 && runner->seed == 42, "runner->temperature == 0.5 && runner->top_p == 0.9 && runner->seed == 42");
   params.temperature = 0;
   test_ok(model.configure(params));
   test_require(runner->temperature == 0, "runner->temperature == 0");  // below greedy_temperature means greedy
   const uint32_t tokens[] = {1, 2, 3};
+  runner->penalties = {};
   const auto next = model.select(tokens);
+  test_require(runner->penalties.repeat_last_n == -1 && runner->penalties.repeat_penalty == 1.25f &&
+      runner->penalties.presence_penalty == 0.75f && runner->penalties.frequency_penalty == -0.5f,
+      "first greedy selection restores all penalties");
   test_require(next && *next == 3, "next && *next == 3");
   test_require(model.draft_width() == 3, "model.draft_width() == 3");
 }
@@ -191,10 +200,10 @@ struct SamplingRunner : ConstraintRunner {
   uint32_t draws = 0;
   int32_t last = -1;
   bool sampling_error = false, selection_error = false, draft_error = false;
-  Status set_sampling(double t, double p, uint64_t s) {
+  Status set_sampling(double t, double p, uint64_t s, PenaltyParams values) {
     ++configurations;
     if (sampling_error) return failure("sampling configuration failed", ErrorCode::validation, 71);
-    draws = 0; return StubRunner::set_sampling(t,p,s);
+    draws = 0; return StubRunner::set_sampling(t,p,s,values);
   }
   int32_t sample() { return temperature == 0 ? 7 : int32_t((seed % 1000) * 100 + draws++); }
   Status prefill(std::span<const uint32_t> tokens) {
@@ -301,7 +310,7 @@ void joint_selection_scope() {
   RunnerModel<JointRunner> left(nullptr,std::move(a),7),right(nullptr,std::move(b),3);
   for(bool failed:{false,true}) {
     SamplingParams params;params.temperature=.7;params.seed=42;test_ok(left.configure(params));
-    params.seed=43;test_ok(right.configure(params));rb->fail=failed;
+    params.seed=43;params.penalties.repeat_penalty=1.5f;test_ok(right.configure(params));rb->fail=failed;
     const ModelStep steps[]{{&left,1,6,false},{&right,2,6,true}};
     const auto known=left.batch(steps);
     if(failed)test_require(!known,"joint errors propagate");
@@ -311,6 +320,7 @@ void joint_selection_scope() {
     }
     test_require(!ra->active&&!rb->active,"joint success and failure clear every constraint scope");
     test_require(ra->seed==42&&rb->seed==43,"sampling configuration remains private to each peer");
+    test_require(!ra->penalties.enabled()&&rb->penalties.repeat_penalty==1.5f,"joint selection keeps penalties per peer");
   }
 }
 void limited_drafts() {

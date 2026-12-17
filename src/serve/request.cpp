@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <simdjson.h>
 
 namespace zero::serve {
@@ -21,7 +22,8 @@ std::optional<Element> field(Element object, std::string_view key) {
   return value;
 }
 
-[[nodiscard]] Result<std::optional<double>> number(Element root, std::string_view key, double low, double high) {
+[[nodiscard]] Result<std::optional<double>> number(Element root, std::string_view key,
+    double low = std::numeric_limits<double>::lowest(), double high = std::numeric_limits<double>::max()) {
   const auto value = field(root, key);
   if (!value) return std::optional<double>{};
   double parsed = 0;
@@ -45,6 +47,14 @@ std::optional<Element> field(Element object, std::string_view key) {
   ZERO_ASSIGN(top_p, number(root, "top_p", 0, 1));
   if (top_p && *top_p == 0) return failure("top_p must be positive");
   if (top_p) request.sampling.top_p = *top_p;
+  const auto& base = defaults.sampling.penalties;
+  ZERO_ASSIGN(repeat, number(root, "repeat_penalty"));
+  ZERO_ASSIGN(window, number(root, "repeat_last_n"));
+  ZERO_ASSIGN(presence, number(root, "presence_penalty"));
+  ZERO_ASSIGN(frequency, number(root, "frequency_penalty"));
+  ZERO_ASSIGN(penalties, PenaltyParams::create(repeat.value_or(base.repeat_penalty), window.value_or(base.repeat_last_n),
+      presence.value_or(base.presence_penalty), frequency.value_or(base.frequency_penalty)));
+  request.sampling.penalties = penalties;
   for (const std::string_view key : {"max_tokens", "max_completion_tokens"}) {
     ZERO_ASSIGN(limit, number(root, key, key == "max_tokens" ? -1 : 1, double(UINT32_MAX)));
     if (limit) {
@@ -62,9 +72,6 @@ std::optional<Element> field(Element object, std::string_view key) {
   // Options that would change the reply must not be ignored silently, unless the server was asked to.
   const bool ignore = defaults.ignore_unsupported;
   if (const auto n = number(root, "n", 1, 1); !n) return std::unexpected(n.error());
-  for (const std::string_view key : {"presence_penalty", "frequency_penalty"}) {
-    if (const auto penalty = number(root, key, ignore ? -2 : 0, ignore ? 2 : 0); !penalty) return std::unexpected(penalty.error());
-  }
   ZERO_ASSIGN(logprobs, boolean(root, "logprobs", false));
   if (logprobs && !ignore) return failure("logprobs is not supported");
   if (const auto bias = field(root, "logit_bias")) {

@@ -71,7 +71,9 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
       auto& s=*p.seq;const auto rows=uint32_t(p.proposal.tokens.size());
       key.emplace_back(reinterpret_cast<uintptr_t>(&s),rows);
       specs.push_back({s.weights_.get(),s.taps_?&*s.taps_:nullptr,rows});
-      runs.push_back({p.proposal.tokens,uint32_t(p.position),p.draws,s.grammar_select_&&s.grammar_&&s.grammar_->enabled()?s.grammar_.get():nullptr});
+      ZERO_ASSIGN(penalties,s.penalty_history(rows));
+      runs.push_back({p.proposal.tokens,uint32_t(p.position),p.draws,
+          s.grammar_select_&&s.grammar_&&s.grammar_->enabled()?s.grammar_.get():nullptr,penalties});
     }
     auto& group=*first->group_;
     auto found=std::ranges::find(group.entries,key,&Group::Entry::key);
@@ -127,6 +129,7 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
       if(p.proposal.dflash&&s.options_.adaptive)s.width_.observe(p.proposal.chances,kept,p.accepted);
       if(p.uniforms.size()>p.accepted+1)s.pending_draws_.insert(s.pending_draws_.begin(),p.uniforms.begin()+p.accepted+1,p.uniforms.end());
       s.tokens_.resize(p.position+1+p.accepted);
+      if (s.penalty_state_) s.penalty_state_->rewind(s.tokens_.size());
       if(s.draft_block_) {
         std::optional<DispatchTrace::Scope> stage;
         if(auto* trace=s.profiling_?DispatchTrace::current():nullptr)

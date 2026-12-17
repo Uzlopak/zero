@@ -5,6 +5,7 @@
 #include "cli/model_chat.hpp"
 #include "cli/trace_report.hpp"
 #include "core/dispatch_trace.hpp"
+#include "core/penalties.hpp"
 #include "core/terminal.hpp"
 #include "text/tokenizer.hpp"
 
@@ -32,6 +33,7 @@ struct ChatSessionOptions {
   uint32_t max_tokens=256;
   double temperature=0, top_p=0.9;
   uint64_t seed=0;
+  PenaltyParams penalties{};
   PromptCache prompt_cache;  // for a model that can save its sequence state
   const char* drafter="mtp";  // names the drafted tokens in the chat footer
   bool trace_prefill=false, trace_decode=false;  // --trace: GPU time per kernel for each turn
@@ -77,10 +79,18 @@ concept Checkpointed = requires(Model& model, std::span<const uint32_t> tokens) 
 // `keep`: a checkpoint before the prompt's last token, for a turn that may run past what the next one can use.
 template <class Model>
 [[nodiscard]] Status prefill_prompt(Model& model, const PromptCache& cache, std::span<const uint32_t> rest,
-                                    std::ostream& notes, bool keep=false) {
+                                    std::ostream& notes, bool keep=false, bool penalized=false) {
+  // A saved prefix has no output. In penalty mode suppress that selection so
+  // a cache hit and a cold run use the same draw. Keep legacy draws otherwise.
+  const auto prefix=[&]() -> Status {
+    const auto ids=rest.first(rest.size()-1);
+    if constexpr (requires { model.prefill_only(ids,1); })
+      if (penalized) return model.prefill_only(ids,1);
+    return model.prefill(ids);
+  };
   if constexpr (PromptCached<Model>) {
     if (!cache.file.empty() && !cache.read_only && rest.size()>=2) {
-      ZERO_CHECK(model.prefill(rest.first(rest.size()-1)));
+      ZERO_CHECK(prefix());
       if (const Status saved=model.save_state(std::string(cache.file));!saved)
         notes<<"prompt cache: not saved: "<<saved.error().message<<'\n';
       ZERO_CHECK(model.prefill(rest.last(1)));
@@ -89,7 +99,7 @@ template <class Model>
   }
   if constexpr (Checkpointed<Model>) {
     if (keep && rest.size()>=2) {
-      ZERO_CHECK(model.prefill(rest.first(rest.size()-1)));
+      ZERO_CHECK(prefix());
       ZERO_CHECK(model.checkpoint(true));
       ZERO_CHECK(model.prefill(rest.last(1)));
       return {};
@@ -195,7 +205,8 @@ struct ChatSession {
     if (options.trace_prefill && !options.graph_dir.empty()) graph.emplace();
     start_trace(model,options.trace_prefill);
     const auto started=clock::now();
-    ZERO_CHECK(prefill_prompt(model,options.prompt_cache,std::span<const uint32_t>(input).subspan(model.position()),std::cerr,options.draft));
+    ZERO_CHECK(prefill_prompt(model,options.prompt_cache,std::span<const uint32_t>(input).subspan(model.position()),std::cerr,
+                              options.draft,options.penalties.enabled()));
     const auto prompted=clock::now();
     finish_trace(model,options.trace_prefill,"prefill",stats.prefill_tokens,seconds(prompted-started),*trace_out,graph,options.graph_dir);
     if (options.trace_decode && !options.graph_dir.empty()) graph.emplace();
@@ -248,7 +259,7 @@ struct ChatSession {
 template <class Model>
 [[nodiscard]] Status converse(const ChatSessionOptions& options, const Tokenizer& tokenizer, Model& model,
                               ChatPrompt prompt, uint32_t context) {
-  ZERO_CHECK(model.set_sampling(options.temperature,options.top_p,options.seed));
+  ZERO_CHECK(model.set_sampling(options.temperature,options.top_p,options.seed,options.penalties));
   ChatSession<Model> session{tokenizer,model,options,prompt,context};
   if (!options.chat) {
     ZERO_ASSIGN(stats,session.turn(options.prompt,write_stdout));

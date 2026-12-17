@@ -1,4 +1,5 @@
 #include "bench/qwen4.hpp"
+#include "cli/penalty_help.hpp"
 #include "format/gguf.hpp"
 #include "core/loading_progress.hpp"
 #include "core/terminal.hpp"
@@ -37,6 +38,7 @@ std::string text(const GgufFile& file,const char* key) {
         "  --seed N              reproducible uint64 seed (default 0)\n"
         "  --temp T              GPU sampling temperature (default 0, greedy)\n"
         "  --top-p P             GPU nucleus cutoff (default 0.9; 1 unrestricted)\n"
+        <<penalty_help<<
         "  -o, --output FORMAT    markdown or json (default markdown)\n"
         "See docs/inference-benchmark.md for timing, logits and batching contracts.\n";
     return 0;

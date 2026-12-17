@@ -7,13 +7,13 @@
 using namespace zero;
 namespace {
 struct Answer { std::vector<uint32_t> tokens;std::vector<float> logits; };
-struct Constraint {const Tokenizer* tokenizer=nullptr;const ByteGrammar* program=nullptr;};
+struct Constraint {const Tokenizer* tokenizer=nullptr;const ByteGrammar* program=nullptr;PenaltyParams penalties{};};
 Status begin(Qwen4Ze& gpu,std::span<const uint32_t> prompt,double temp,uint64_t seed,Constraint constraint) {
   gpu.constraint_selection(false);
-  gpu.reset();ZERO_CHECK(gpu.set_sampling(temp,0.9,seed));
+  gpu.reset();ZERO_CHECK(gpu.set_sampling(temp,0.9,seed,constraint.penalties));
   ZERO_CHECK(gpu.prefill(prompt.first(prompt.size()-1),1));
   ZERO_CHECK(gpu.set_grammar(constraint.program,constraint.tokenizer));gpu.constraint_selection(true);
-  ZERO_CHECK(gpu.set_sampling(temp,0.9,seed));return gpu.forward(prompt.back());
+  ZERO_CHECK(gpu.set_sampling(temp,0.9,seed,constraint.penalties));return gpu.forward(prompt.back());
 }
 Result<Answer> scalar(Qwen4Ze& gpu,std::span<const uint32_t> prompt,double temp,uint64_t seed,Constraint constraint) {
   ZERO_CHECK(begin(gpu,prompt,temp,seed,constraint));ZERO_ASSIGN(first,gpu.selected());
@@ -22,11 +22,12 @@ Result<Answer> scalar(Qwen4Ze& gpu,std::span<const uint32_t> prompt,double temp,
   ZERO_CHECK(gpu.forward(out.tokens.back()));ZERO_ASSIGN(logits,gpu.logits());out.logits.assign(logits.begin(),logits.end());return out;
 }
 Status check(int argc,char** argv) {
-  if(argc<4)return failure("usage: qwen4_joint_check MODEL PLE KERNELS [--nvfp4] [--grammar] [--profile-joint] [--mtp|--dflash2 DIR]");
-  Qwen4ZeOptions options;options.positions=4096;bool constrained=false,profile_joint=false;
+  if(argc<4)return failure("usage: qwen4_joint_check MODEL PLE KERNELS [--nvfp4] [--grammar] [--penalties] [--profile-joint] [--mtp|--dflash2 DIR]");
+  Qwen4ZeOptions options;options.positions=4096;bool constrained=false,profile_joint=false,penalize=false;
   for(int i=4;i<argc;++i) {
     const std::string_view flag=argv[i];
     if(flag=="--nvfp4")options.nvfp4_kv=true;
+    else if(flag=="--penalties")penalize=true;
     else if(flag=="--grammar")constrained=true;
     else if(flag=="--profile-joint")profile_joint=true;
     else if(flag=="--mtp") {options.draft=true;options.drafts=3;}
@@ -40,7 +41,7 @@ Status check(int argc,char** argv) {
     ZERO_ASSIGN(g,serve::compile_grammar(R"({"type":"object","properties":{"reply":{"type":"string","maxLength":64}},"required":["reply"],"additionalProperties":false})"));grammar.emplace(std::move(g));
     ZERO_ASSIGN(p,serve::compile_grammar(R"({"type":"object","properties":{"answer":{"enum":["yes","no"]}},"required":["answer"],"additionalProperties":false})"));peer_grammar.emplace(std::move(p));
   }
-  const Constraint ca{tokenizer?&*tokenizer:nullptr,grammar?&*grammar:nullptr},cb{tokenizer?&*tokenizer:nullptr,peer_grammar?&*peer_grammar:nullptr};
+  Constraint ca{tokenizer?&*tokenizer:nullptr,grammar?&*grammar:nullptr},cb{tokenizer?&*tokenizer:nullptr,peer_grammar?&*peer_grammar:nullptr};
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));ZERO_ASSIGN(a,Qwen4Ze::create(file,engram,argv[3],options));
   ZERO_ASSIGN(b,a->new_sequence());
   const Qwen4Ze::BatchStep null[]{ {nullptr,0,0} },duplicate[]{ {a.get(),0,0},{a.get(),0,0} },invalid[]{ {a.get(),config.vocab,0} };
@@ -55,6 +56,11 @@ Status check(int argc,char** argv) {
   for(auto temperatures:{std::pair{0.0,0.0},std::pair{0.7,0.7},std::pair{0.0,0.7}}) {
     a->enable_profile(false);b->enable_profile(false);
     const auto [temp,peer_temp]=temperatures;
+    if (penalize) {
+      // Reuse cached joint graphs with a neutral peer and then two different windows.
+      ca.penalties={1.2f,temp==0?64:-1,0.2f,0.1f};
+      cb.penalties=peer_temp==0?PenaltyParams{}:PenaltyParams{0.95f,8,0.1f,-0.2f};
+    }
     ZERO_ASSIGN(want_a,scalar(*a,pa,temp,42,ca));ZERO_ASSIGN(want_b,scalar(*a,pb,peer_temp,43,cb));
     ZERO_CHECK(begin(*a,pa,temp,42,ca));ZERO_CHECK(begin(*b,pb,peer_temp,43,cb));
     a->enable_profile(profile_joint);b->enable_profile(profile_joint);

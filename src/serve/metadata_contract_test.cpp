@@ -67,7 +67,8 @@ void history() {
   }
 }
 void metadata() {
-  auto engine=fake_engine(262144);engine.model_id="zero/agent\"🦊";ServeApi api(std::move(engine),{});
+  auto engine=fake_engine(262144);engine.model_id="zero/agent\"🦊";
+  ApiOptions options;options.sampling.penalties={1.25f,-1,0.5f,-0.25f};ServeApi api(std::move(engine),options);
   for(const std::string_view host:{"localhost","localhost:8080","127.0.0.1","127.0.0.1:8080","[::1]","[::1]:8080"})
     test_require(call(api,"/health","GET",{},std::string(host)).status==200,"valid loopback Host");
   const auto models=call(api,"/v1/models");simdjson::dom::parser parser;simdjson::dom::element root;
@@ -79,6 +80,11 @@ void metadata() {
   const auto props=call(api,"/props");simdjson::dom::parser props_parser;
   test_require(props.status==200&&!props_parser.parse(props.body).get(root)&&!root["total_slots"].get(context)&&context==1,
       "single-sequence capabilities");
+  const auto params=root["default_generation_settings"]["params"];
+  double repeat=0,presence=0,frequency=0;int64_t window=0;
+  test_require(!params["repeat_penalty"].get(repeat)&&repeat==1.25&&!params["repeat_last_n"].get(window)&&window==-1&&
+      !params["presence_penalty"].get(presence)&&presence==0.5&&!params["frequency_penalty"].get(frequency)&&frequency==-0.25,
+      "server advertises configured penalty defaults");
   bool vision=true,audio=true;
   test_require(!root["modalities"]["vision"].get(vision)&&!vision&&!root["modalities"]["audio"].get(audio)&&!audio,
       "unsupported modalities are not advertised");

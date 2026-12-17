@@ -2,6 +2,7 @@
 #include "serve/json.hpp"
 
 #include <charconv>
+#include <format>
 #include <simdjson.h>
 
 namespace zero::serve {
@@ -116,12 +117,15 @@ void ServeApi::metadata(bool props, Responder& out) const {
     return;
   }
   const auto& s = options_.sampling;
+  const auto& p = s.penalties;
   const auto limit = std::to_string(s.max_tokens ? int64_t(s.max_tokens) : -1);
   const auto caps = engine_.named_effort ? R"({"reasoning_effort_levels":["low","high","xhigh"]})" : "{}";
   out.send(200, "application/json", "{\"role\":\"model\",\"model_alias\":" + id +
       ",\"total_slots\":" + std::to_string(slots_.size()) + ",\"chat_template\":" + json_quote(engine_.chat_template) +
       ",\"chat_template_caps\":" + caps + ",\"default_generation_settings\":{\"n_ctx\":" + context +
       ",\"params\":{\"temperature\":" + std::to_string(s.temperature) + ",\"top_p\":" + std::to_string(s.top_p) +
+      std::format(R"(,"repeat_penalty":{},"repeat_last_n":{},"presence_penalty":{},"frequency_penalty":{})",
+          p.repeat_penalty, p.repeat_last_n, p.presence_penalty, p.frequency_penalty) +
       ",\"n_predict\":" + limit + ",\"max_tokens\":" + limit + ",\"reasoning\":" + (options_.thinking ? "true" : "false") +
       "}},\"modalities\":{\"vision\":false,\"audio\":false,\"video\":false},\"build_info\":\"zero\"}");
 }
