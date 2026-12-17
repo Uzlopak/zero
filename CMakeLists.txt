@@ -586,6 +586,7 @@ set_tests_properties(qwen4_verify_selection PROPERTIES RUN_SERIAL TRUE)
 foreach(format iq4xs q4k q5k q6k)
   zero_ze_kernel(dense_${format})
 endforeach()
+zero_ze_kernel(dense_q6k_head)
 # The verify trunk's m-token kernels, bit-identical per token to the decode ones.
 foreach(name dense_q5k_m dense_q6k_m hc_down_q8_m hc_up_q6k_m dense_proj_q8_m gdn_accept ple_conv_m ple_accept
     moe_router_m moe_iq4xs_m moe_q4k_m)
@@ -851,7 +852,7 @@ add_dependencies(qwen4_ze_ple_test ze_kernel_ple_decode ze_kernel_ple_decode_bf1
 add_executable(qwen4_ze_head_test src/layers/head_test.cpp src/layers/head.cpp src/layers/hc.cpp
   src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_head_test PRIVATE qwen4_reference zero_ze)
-add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_kernel_greedy ze_kernel_hc_norm
+add_dependencies(qwen4_ze_head_test ze_kernel_embed_q5k ze_kernel_dense_q6k ze_kernel_dense_q6k_head ze_kernel_greedy ze_kernel_hc_norm
   ze_kernel_dense_proj_q8 ze_kernel_hc_down_q8 ze_kernel_hc_mix ze_kernel_hc_combine ze_kernel_hc_up_q6k)
 add_executable(qwen4_ze_screen_test src/layers/screen_test.cpp src/layers/screen.cpp src/layers/dense.cpp)
 target_link_libraries(qwen4_ze_screen_test PRIVATE qwen4_reference zero_ze)
@@ -885,6 +886,7 @@ add_dependencies(qwen4_ze ${zero_counted_kernels} ze_kernel_expert_plan ze_kerne
 add_dependencies(qwen4_ze ze_kernel_dflash2_bf16 ze_kernel_dense_q6k_m8 ze_kernel_dflash2_conv_ze ze_kernel_dflash2_heads_ze ze_kernel_dflash2_attn_ze ze_kernel_dflash2_select_ze
   ze_kernel_dflash2_topk_ze ze_kernel_dflash2_topk_merge_ze ze_kernel_sample ze_kernel_sample_mass ze_kernel_sample_pick_pairs ze_kernel_greedy ze_kernel_swiglu ze_kernel_conv ze_kernel_gdn
   ze_kernel_attn_prep ze_kernel_attn_merge ze_kernel_dense_proj_q8 ze_kernel_screen_pack ze_kernel_gdn_out_sigmoid
+  ze_kernel_dense_q6k ze_kernel_dense_q6k_head
   ze_kernel_moe_group ze_kernel_moe_tile_f16 ze_kernel_moe_iq4xs_f16 ze_kernel_moe_q4k_f16 ze_kernel_f16_pack ze_kernel_dense_q5k_f16 ze_kernel_dense_q8_f16 ze_kernel_moe_router_batch ze_kernel_moe_router_block ze_kernel_moe_router_decode ze_kernel_moe_top ze_kernel_hc_up_q6k ze_kernel_ple_bf16 ze_kernel_ple_bf16_batch ze_kernel_ple_bf16_wide
   ze_kernel_f16_pack_tiled ze_kernel_dense_q5k_f16_tiled ze_kernel_gdn_rates ze_kernel_gdn_decode ze_kernel_gdn_prefill ze_kernel_moe_iq4xs_joint ze_kernel_moe_tile_a16 ze_kernel_moe_iq4xs_a16
   ze_kernel_q16_pack ze_kernel_q8_xmx_a16 ze_kernel_attn_merge_q16_compact ze_kernel_gdn_out_q16

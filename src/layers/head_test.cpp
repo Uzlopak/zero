@@ -6,6 +6,7 @@
 #include "runner/test_support.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 int main(int argc, char** argv) {
   using namespace zero;
@@ -51,7 +52,22 @@ int main(int argc, char** argv) {
   auto tail=test_value(ZeBatch::create(*context,10));
   test_ok(head.record(tail,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed,norms},
       {out_b,logits,partials,token},vocab));
+  test_require(tail.size()>=3 && tail.name(tail.size()-3)=="dense_q6k_head","expected paired Q6_K blocks");
+  auto uneven=test_value(ZeBatch::create(*context,10));
+  test_ok(head.record(uneven,hc,s,residual,{norm_b,dw,ds,uw,&us},{normed,low,gate,mixed,norms},
+      {out_b,logits,partials,token},vocab-1));
+  test_require(uneven.size()>=3 && uneven.name(uneven.size()-3)=="dense_q6k","expected a masked last group");
+  auto paired=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q6k_head"));
+  const auto& info=paired.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==256 && !info.spill_bytes && !info.private_bytes &&
+               !info.local_bytes,"unexpected Q6_K head resources");
   test_ok(tail.prepare());
+  // Compare the same mixed input on both GPU paths. The CPU reference tolerates rounding differences.
+  auto generic=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q6k"));
+  const auto original=zeros(vocab);
+  auto projection=test_value(ZeBatch::create(*context,1));
+  test_ok(qwen4_ze_dense(projection,generic.kernel,mixed,out_b,original,s.width,vocab));
+  test_ok(projection.prepare());
 
   for (const uint32_t id:{0u,1234u,vocab-1}) {
     *ids.data<uint32_t>()=id;
@@ -61,6 +77,8 @@ int main(int argc, char** argv) {
     for (uint32_t i=0;i<s.streams;++i) streams.insert(streams.end(),row.begin(),row.end());
     qwen4_test_close("embedding",{residual.data<float>(),wide},streams);
     test_ok(tail.run());
+    test_ok(projection.run());
+    test_require(std::memcmp(logits.mapped(),original.mapped(),original.size())==0,"Q6_K head logits changed");
     auto n=streams;
     test_ok(qwen4_stream_norm(n,norm,s.streams,s.epsilon));
     auto l=qwen4_test_mul(GgufType::Q8_0,down,n,s.rank);

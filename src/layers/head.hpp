@@ -21,8 +21,8 @@ class Qwen4ZeHead {
   [[nodiscard]] Status record(ZeBatch&, const Qwen4ZeHc&, const Qwen4ZeHcShape&, const ZeBuffer& residual,
                               const Qwen4ZeHc::Weights&, const Qwen4ZeHc::State&, const Output&, uint32_t vocab) const;
  private:
-  Qwen4ZeHead(Qwen4ZeKernel e, Qwen4ZeKernel d, Qwen4ZeKernel g)
-      : embed_(std::move(e)), dense_(std::move(d)), greedy_(std::move(g)) {}
-  Qwen4ZeKernel embed_, dense_, greedy_;
+  Qwen4ZeHead(Qwen4ZeKernel e, Qwen4ZeKernel d, Qwen4ZeKernel paired, Qwen4ZeKernel g)
+      : embed_(std::move(e)), dense_(std::move(d)), paired_(std::move(paired)), greedy_(std::move(g)) {}
+  Qwen4ZeKernel embed_, dense_, paired_, greedy_;
 };
 }
