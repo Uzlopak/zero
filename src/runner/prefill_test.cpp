@@ -43,7 +43,7 @@ int main() {
   // Shapes the batched kernels cannot take are refused here, before a layer records anything.
   const Qwen4Config whole=config;
   const std::pair<uint32_t Qwen4Config::*,uint32_t> bad[]{{&Qwen4Config::hc_rank,128},{&Qwen4Config::hc_count,2},
-      {&Qwen4Config::hidden,2176},{&Qwen4Config::experts,1025},{&Qwen4Config::experts_used,17},
+      {&Qwen4Config::hidden,2304},{&Qwen4Config::hidden,2176},{&Qwen4Config::experts,1025},{&Qwen4Config::experts_used,17},
       {&Qwen4Config::expert_width,192},{&Qwen4Config::inner,4160},{&Qwen4Config::state_size,65},
       {&Qwen4Config::head_dim,128},{&Qwen4Config::state_size,256},{&Qwen4Config::inner,4224},
       {&Qwen4Config::shared_width,384},{&Qwen4Config::heads,32}};

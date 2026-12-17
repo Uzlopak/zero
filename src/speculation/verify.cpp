@@ -41,6 +41,12 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     ZERO_ASSIGN(tiled,Qwen4ZeKernel::load(context,directory,"gdn_prefill"));
     v->kernels_.emplace("gdn_prefill",std::move(tiled));
   }
+  if (v->exact_hc()) {
+    for (const char* name:{"hc_down_q8_m32","hc_pack_f32"}) {
+      ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
+      v->kernels_.emplace(name,std::move(kernel));
+    }
+  }
   // Keep the expert pair on the same route layout and use the matching IQ4_XS group size in record_layer.
   constexpr std::string_view widened[]{"hc_down_q8_m","hc_up_q6k_m","dense_q5k_m","dense_proj_q8_m","dense_q6k_m",
                                        "moe_router_m"};
@@ -53,8 +59,8 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     if (direct && (key=="gdn" || key=="conv_commit" || key=="gdn_accept")) continue;
     const bool expert=key=="moe_iq4xs_m" || key=="moe_q4k_m";
     const bool fork=expert?v->wide_experts():width>4 && std::ranges::contains(widened,key);
-    const bool hc=key=="hc_up_q6k_m" || key=="hc_down_q8_m";
-    const bool native=(expert && v->exact_experts()) || (hc && v->exact_hc());
+    if (key=="hc_down_q8_m" && v->exact_hc()) continue;
+    const bool native=(expert && v->exact_experts()) || (key=="hc_up_q6k_m" && v->exact_hc());
     const bool tiled=full_prefix && (key=="dense_q5k_m" || key=="ple_bf16_m");
     const auto suffix=native?std::to_string(width):tiled?"16":fork?"8":"";
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,

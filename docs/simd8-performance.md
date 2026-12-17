@@ -203,23 +203,25 @@ both the busy experts and the many short tails.
 
 ## Reuse work outside matrix multiplication
 
-* **[HC down](../shaders/qwen4/dense/dense_q8_f16_tile32/.text.dense_q8_f16_tile32.asm)**
-  uses 256 GRFs for 32 tokens × 24 rows. Three decoded Q8 tiles feed four
-  token tiles. Two activation buffers alternate while the packed-weight
-  registers become product registers. Each of the eight reduction partitions
-  visits the same blocks as before, preserving the FP32 addition order.
+* **[HC down](../shaders/qwen4/hc/hc_down_q8_m32/.text.hc_down_q8_m32.asm)**
+  uses 256 GRFs for up to 32 tokens × 4 rows. Start the Q8 and scale
+  loads on scoreboard IDs 8–15 and the first four inputs on IDs 0–7.
+  Each input feeds four independent dots. Even accumulators hold the
+  running sums while odd accumulators form the next four-channel dots.
+  Each subgroup finishes two adjacent tokens, one per four SIMD8 lanes.
+  This halves the SLM reads and evaluates both tokens' SiLU together.
 * **[HC up and mix](../shaders/qwen4/hc/hc_up_mix_batch16/.text.hc_up_mix_batch16.asm)**
   changes the group from 16 tokens × 128 channels to 32 × 64. Each lane owns
   one channel. Gather across tokens, transpose once, then broadcast each
   activation across eight channels and reuse it for two streams. Fetch the
   next weight octet as the second stream finishes. All four gate vectors
   stay in 256 GRFs through mixing. The historical `batch16` name remains.
-* **[HC combine and norm](../shaders/qwen4/hc/hc_combine_norm_tile32/.text.hc_combine_norm_tile32.asm)**
-  fits 16 channels per step in 128 GRFs. Two SIMD8 accumulators preserve the
-  logical 16-lane reduction. Load norm weights into the consumed block's
-  registers during the sum of squares. Eight subgroups publish one partial
-  each in SLM, then read the eight consecutive words after the barrier.
-  This helped PP128 (+1.68%) more than PP1024 (−0.17%).
+* **[HC combine and pack](../shaders/qwen4/hc/hc_pack_f32/.text.hc_pack_f32.asm)**
+  uses 128 GRFs. Combine the residual once, then use it for the sum of
+  squares and the FP32 product with the next norm weight. Store the
+  product as 16 vectors of eight lanes in the engram's key scratch.
+  Each projection reads a 128-channel part in two block loads. At the
+  model entrance and after the engram, pack the incoming residual directly.
 * **[Gated DeltaNet prefill](../shaders/qwen4/deltanet/gdn_prefill/.text.gdn_prefill.asm)**
   first paired two recurrent rows in 128 GRFs. The 256-GRF version keeps
   eight 128-float rows in `r32..159` and shares keys, queries, sigmoid and
@@ -288,7 +290,7 @@ subtract 1024 to recover the exact value. For example, 3 and 12 become
 word. The combined IQ4_XS and Q4_K load and unpack change in `9833950`
 raised mean PP512 by 1.57% and PP1024 by 1.51%.
 
-The HC down kernel (`9bbcd45`) uses a related identity for signed Q8.
+The former XMX HC down kernel (`9bbcd45`) used a related identity for signed Q8.
 Zero-extend each byte and XOR with `0x6480`. Flipping bit 7 maps
 `−128…127` to `0…255`. The resulting half represents `1152 + q`.
 Subtract 1152, including for the endpoint `q = −128`. These transformations
@@ -376,23 +378,59 @@ preserve the stored numbers exactly.
   activation segments contiguous and retain four streams' gates in registers.
   The 16-token step alone improved PP1024 by 1.17%. The later stream-pair
   schedule doubled the number of tokens again.
-* **Exact HC prefill**. For 16 exact rows, `hc_down_q8_m16` uses each
-  normalized residual for four output rows. It interleaves two independent
-  FP32 dot products and starts loading the next eight tokens during the
-  first reduction. The reductions preserve the decode lane order of 4, 2,
-  1 and sum the 16 parts in order. `hc_up_q6k_m16` keeps two expanded
+* **Exact HC prefill**. The first 16-token HC down kernel interleaved two
+  independent FP32 dots, reusing each input for four output rows. The
+  shared projection retains the decode reduction distances of 4, 2 and
+  1 and sums the 16 parts in order. `hc_up_q6k_m16` keeps two expanded
   Q6_K rows and their scales in registers across the entire tile. Two
   activation buffers let it load one token while projecting the previous
   one. After the barrier, each SIMD8 subgroup mixes one token.
   `hc_up_q6k_m32` reuses both rows across 16 pairs and stages 4 KiB
   of gates. Subgroup `g` mixes tokens `g` and `g+16`.
 * **Reuse SLM across stream pairs.** The first 32-token HC down trial
-  doubled the partial sums to 40 KiB and slowed the kernel. In
-  `hc_down_q8_m32`, each subgroup folds the first two streams for
-  tokens `g` and `g+16` into four registers. A workgroup barrier
-  lets the remaining streams reuse the same 20 KiB of SLM. The final
-  weighted sum still visits streams in decode order. Each set of Q8
-  weights feeds all four eight-token batches.
+  doubled the partial sums to 40 KiB and slowed the kernel. Moving the
+  sum of squares into the packer and processing streams in pairs brings
+  this to 16 KiB. Subgroup `g` folds the first pair for tokens `2g` and
+  `2g+1` into two registers. After a barrier, the last two streams reuse
+  that SLM. The final weighted sum visits streams in decode order.
+* **Check the rounding inside the dot product.** On the Arc 140T,
+  splitting each FP32 input losslessly into three BF16 components still
+  changed results with floating-point DPAS. Even one DPAS per multiply-add
+  differed from decode on 4,361,970 of 10,485,760 sampled 16-channel dots
+  across 80 HC connections. The SIMD8 FP32 control matched every dot.
+* **Measure the whole exact tail.** A trial packed the FP32 products
+  `x*w` once for all 65 workgroups, leaving reciprocal RMS scaling until
+  after the ordered dot products. Storing each 128-channel part as 16
+  vectors of eight lanes allowed two block reads. The packer and projection
+  matched decode and were faster in isolation. On the 32-token DFlash2
+  graph, the original averaged 223.2 ms, packed SIMD8 221.0 ms and packed
+  SIMD8 with integer DPAS for Q8 expansion 233.3 ms over 26 runs each.
+  The small SIMD8 gain did not hold across repeated 552-token prompt and
+  128-token generation runs. Those trials packed in a separate pass.
+* **Account for fusion when comparing plain HC down with exact HC down.**
+  On Qwen4 35B IQ4_XS, replacing plain XMX with the packed FP32 projection
+  for full 32-token tiles reduced PP512 from 634.7 to 546.9 tokens/s.
+  Fusing the preceding residual update into the packer narrowed the gap
+  in a second comparison, from 615.6 to 585.9 tokens/s. Each comparison
+  used four unprofiled samples per variant. TG128 changed by less than
+  0.5%. The FP32 variants produced identical logits to each other on eight
+  prefixes of `prompts/prefill570.txt`. Mean KL against decode fell from
+  8.47e-4 to 4.00e-7 on that fixture. This changes plain prefill numerics.
+* **Use one FP32 path for plain and exact prefill.** Both graphs now
+  [record the same pair of kernels](../src/runner/hc_prefill.hpp).
+  Full 32-token tiles and 8-, 16- and 24-token tails share the same
+  arithmetic. On the Arc 140T, 24 unprofiled PP512 samples per variant
+  averaged 641.4 tokens/s for the former XMX path, 609.2 for fused FP32
+  and 612.4 after interleaving four rows and pairing tokens in the
+  reduction. TG128 averaged 23.68, 23.64 and 23.58 tokens/s respectively
+  over eight samples per variant. Smaller dispatches of 32–256 tokens cost more than they
+  saved in cache traffic. The isolated projection improved by about 5%,
+  but the PP512 difference between FP32 schedules was within run-to-run
+  variation. Both produced the same logits on all eight prefixes.
+  With the 552-token DFlash2 prompt, seed 42, seven draft tokens and
+  a 1.1 repeat penalty over 64 tokens, the FP32 schedules accepted
+  94 of 163 drafts. The previous XMX run accepted 98 of 143 and generated
+  different text. That makes TG128 sensitive to the changed draft workload.
 * **DeltaNet** (`5084b37`, `afccca9`). One SIMD8 subgroup owned a complete
   output head, reducing in registers and avoiding an SLM barrier. That
   helped decode (5.1 to 4.4 microseconds per call) and was flat at 1,024

@@ -15,11 +15,10 @@ Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_
   if (!layers || layers>config.layers || !positions) return failure("Qwen4: a prompt graph needs layers and positions");
   // The batched kernels' fixed shapes: one Q6_K block of low rank, four streams, moe_group's one work-group of
   // experts and sixteen choices, and the tiles of the matrix products.
-  if (config.hc_rank!=256 || config.hc_count!=4 || config.hidden%256 || config.experts>1024 || config.experts_used>16 ||
+  if (config.hc_rank!=256 || config.hc_count!=4 || config.hidden!=2048 || config.experts>1024 || config.experts_used>16 ||
       config.expert_width%128 || config.head_dim!=256 || config.state_size!=128 || config.inner%256 || config.shared_width%256)
     return failure("Qwen4: unsupported batched layer shape");
-  // The HC down projection finishes before the Q8_0 projections. Reuse its high plane
-  // for 32 INT16 activations and one FP32 scale per block (17 dwords).
+  // Q8 projections pack 32 INT16 activations and one FP32 scale per block.
   const size_t widest=std::max<size_t>({config.hidden,config.inner,size_t(config.head_dim)*config.heads,config.shared_width});
   if (widest/32*17>size_t(config.hidden)*config.hc_count/2)
     return failure("Qwen4: packed prefill activations exceed scratch space",ErrorCode::unsupported);
@@ -45,7 +44,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
     ZERO_ASSIGN(tiled,Qwen4ZeKernel::load(context,directory,"gdn_prefill"));
     p->kernels_.emplace("gdn_prefill",std::move(tiled));
   }
-  for (const char* name:{"embed_q5k","hc_norm","hc_norm_f16_tile32","dense_q8_f16_tile32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","hc_combine_norm_tile32","dense_q5k_f16_tiled",
+  for (const char* name:{"embed_q5k","hc_norm","hc_pack_f32","hc_down_q8_m32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","dense_q5k_f16_tiled",
        "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
        "moe_top","moe_group","moe_tile_f16","moe_iq4xs_joint","moe_tile_a16","moe_iq4xs_a16","moe_q4k_f16",
        "f16_pack_tiled","moe_sum",p->ple_decoder_,"ple_bf16_batch","ple_bf16_wide","ple_gate","ple_conv_m","ple_accept",
@@ -96,16 +95,17 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"x16",m*hidden/2},{"x16lo",m*hidden/2},{"starts",lists},
       {"x16_tiles",(m*config.experts_used+8*config.experts)*hidden/32*17},
       {"slot_tiles",(m*config.experts_used+8*config.experts)*config.expert_width/2},
-      // FP16 value and rounding error of the normed residual streams, for hc_down.
-      {"wide16",m*wide/2},{"wide16lo",m*wide/2}};
+      // INT16 tiles used by attention and the dense projections.
+      {"wide16",m*wide/2}};
   // Kernels that address a buffer with 32-bit offsets (stateful addressing): the attention kernels, the batched
-  // expert kernels (tiles and outputs), dense_q8_f16_tile32 on the hyper-connection down projection, and f16_pack.
+  // expert kernels (tiles and outputs), hyper-connection buffers, and f16_pack.
   for (const auto& [name,count]:sizes) {
     const std::string_view buffer=name;
     const bool stateful=buffer=="q" || buffer=="partials" || buffer=="cells"
         || buffer=="x16_tiles" || buffer=="slot_tiles" || buffer=="outputs"
-        || buffer=="mixed" || buffer=="x16" || buffer=="x16lo";
-    if (count*4>UINT32_MAX && (stateful || buffer=="wide16" || buffer=="wide16lo" || buffer=="low"))
+        || buffer=="mixed" || buffer=="x16" || buffer=="x16lo" || buffer=="wide16"
+        || buffer=="key_normed" || buffer=="residual" || buffer=="norms" || buffer=="block" || buffer=="low";
+    if (stateful && count*4>UINT32_MAX)
       return failure("Qwen4: prefill buffer "+std::string(name)+" must stay under 4 GB for the stateful kernels");
   }
   // Activations are scratch within a chunk, and chunks run one at a time: all widths share them.

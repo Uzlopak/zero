@@ -1,6 +1,7 @@
 // One layer of the batched prompt graph. The engram computes its pointwise stages over the chunk,
 // then its causal convolution reads the prior history and the chunk's inputs before committing history.
 #include "runner/prefill.hpp"
+#include "runner/hc_prefill.hpp"
 #include "layers/moe.hpp"
 #include "layers/dense.hpp"
 
@@ -72,23 +73,12 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
   }
 
   const uint32_t lows=rank+streams;
-  // A connection's combine also norms the next connection's streams (hc_combine_norm_tile32) when that norm is the
-  // next to read the residual: within a layer, and into the next layer unless it is the last or the engram's,
-  // whose convolution adds into the residual first. That connection then skips its own norm.
-  const auto follows=[&](uint32_t layer) { return layer>0 && layer<layers && layer!=c_.ple.layer; };
-  const auto connect=[&](const std::string& prefix, bool normed, const std::string& next, auto&& block)->Status {
+  const HcPrefill hc{batch,kernels_,buffers_,m,c_.epsilon,layers,c_.ple.layer};
+  const auto connect=[&](const std::string& prefix, bool prepared, const std::string& next, auto&& block)->Status {
     ZERO_ASSIGN(norm,w_.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
-    // The norm writes the matrix engine's operands straight away: each normed value as FP16 value plus
-    // FP16 rounding error (close to FP32), and the per-stream norms for the mix.
-    if (!normed)
-      ZERO_CHECK(add("hc_norm_f16_tile32",{streams*m,1,1},128,{buffer("residual"),*norm,buffer("wide16"),buffer("wide16lo"),
-          buffer("norms"),u(hidden),f(c_.epsilon),u(streams),u(2)}));
-    // Its store scales by 1/streams and puts the first `rank` rows through SiLU, as hc_down_q8 does for one token.
-    ZERO_CHECK(add("dense_q8_f16_tile32",{(lows+23)/24,(m+31)/32,1},64,
-        {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
-         f(1.f/float(streams))}));
+    ZERO_CHECK(hc.down(*norm,down,prepared));
     // Each SIMD8 lane mixes one channel for up to 32 tokens, two streams at a time.
     // Keep an eight-token remainder on the SLM kernel. A partial tile already
     // covering 16 tokens can take another eight without an extra dispatch.
@@ -102,14 +92,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     }
     if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
     ZERO_CHECK(block());
-    const ZeArg inject(buffer("low"),size_t(rank)*4);
-    if (next.empty())
-      return add("hc_combine",{hidden/128,m*streams,1},128,{buffer("residual"),buffer("block"),inject,u(hidden),u(streams),u(lows)});
-    if (hidden!=2048) return failure("Qwen4: hc_combine_norm_tile32 takes 2048 values per stream");
-    ZERO_ASSIGN(following,w_.plain(next+"_norm.weight",GgufType::F32,1,wide));
-    // Eight SIMD8 subgroups each reduce two eight-channel vectors per step.
-    return add("hc_combine_norm_tile32",{streams*m,1,1},64,{buffer("residual"),buffer("block"),inject,*following,
-        buffer("wide16"),buffer("wide16lo"),buffer("norms"),u(hidden),u(streams),u(lows),f(c_.epsilon)});
+    return hc.combine(w_,next);
   };
 
   const auto delta_net=[&]()->Status {
@@ -300,8 +283,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
         buffer("routes"),buffer("block"),u(hidden),u(used)});
   };
 
-  ZERO_CHECK(connect(p+"hc_attn",follows(i),p+"hc_ffn",
+  ZERO_CHECK(connect(p+"hc_attn",hc.prepared(i),p+"hc_ffn",
       [&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
-  return connect(p+"hc_ffn",true,follows(i+1)?"blk."+std::to_string(i+1)+".hc_attn":"",experts);
+  return connect(p+"hc_ffn",true,hc.next_attention(i),experts);
 }
 }

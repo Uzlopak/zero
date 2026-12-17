@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bit>
 #include <functional>
+#include <optional>
 
 namespace {
 using namespace zero;
@@ -182,7 +183,14 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
   constexpr uint32_t streams=4, width=2048, total=streams*width, rank=256, n=rank+streams;
   const bool exact=tile!=0;
   const auto down=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_q8"));
-  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m",tile).c_str()));
+  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m",exact?32:0).c_str()));
+  std::optional<Qwen4ZeKernel> pack;
+  if (exact) {
+    pack.emplace(test_value(Qwen4ZeKernel::load(context,directory,"hc_pack_f32")));
+    const auto& info=pack->kernel.info();
+    test_require(info.registers==128 && info.subgroup_size==8 && info.local_bytes==64 &&
+                 !info.spill_bytes && !info.private_bytes,"unexpected HC pack resources");
+  }
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
   const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_up_q6k_m",tile).c_str()));
   if (!exact) down_edges(context,down,down_m);
@@ -193,8 +201,8 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
                  "unexpected SIMD8 HC kernel resources");
   }
   constexpr uint32_t columns=8;
-  if (exact) test_require(down_m.kernel.info().local_bytes==streams*16*16*5*sizeof(float),
-                          "HC down should fit the row and square sums in 20 KiB of SLM");
+  if (exact) test_require(down_m.kernel.info().local_bytes==2*16*32*4*sizeof(float),
+                          "unexpected HC down partial sum storage");
   test_require(up_m.kernel.info().local_bytes==(exact?tile:wide?8u:4u)*streams*columns*sizeof(float),
                "HC up SLM must hold one eight-column gate tile per stream and token");
   std::vector<uint32_t> words(size_t(n)*total/4);
@@ -216,13 +224,19 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
     };
     auto low=guarded(n), low_m=guarded(n), norms=guarded(streams), norms_m=guarded(streams);
     auto mixed=guarded(width), mixed_m=guarded(width);
-    auto batch=test_value(ZeBatch::create(context,2*m+2));
+    auto packed=pack?guarded(total):ZeBuffer{};
+    auto batch=test_value(ZeBatch::create(context,2*m+2+uint32_t(pack.has_value())));
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
       test_ok(batch.add("hc_down_q8",down.kernel,{(n+1)/2,1,1},{128,1,1},
           {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
            u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)}));
-    test_ok(batch.add("hc_down_q8_m",down_m.kernel,{exact?n/4:(n+1)/2,1,1},{128,1,1},
+    if (pack) {
+      test_ok(batch.add("hc_pack_f32",pack->kernel,{m*streams,1,1},{128,1,1},
+          {residual,norm,packed,norms_m,mixed,low_m,ZeArg::f32(1e-6f),u(0)}));
+      test_ok(batch.add("hc_down_q8_m32",down_m.kernel,{n/4,1,1},{128,1,1},
+          {packed,norms_m,q8,q8_scales,low_m,u(m)}));
+    } else test_ok(batch.add("hc_down_q8_m",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
         {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));
     // Both up kernels read the same (per-token) low rows and norms.
     for (uint32_t t=0;t<m;++t)
@@ -246,6 +260,15 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
     check_tail(norms,streams,"single HC norms");
     check_tail(mixed,width,"single HC up");
     check_tail(low_m,n,"HC down");
+    if (pack) {
+      check_tail(packed,total,"HC pack");
+      for (uint32_t i=0;i<m*total;++i) {
+        const uint32_t slot=(i/128)*128+(i%16)*8+(i/16)%8;
+        const float weighted=residual.data<float>()[i]*norm.data<float>()[i%total];
+        test_require(std::bit_cast<uint32_t>(packed.data<float>()[slot])==std::bit_cast<uint32_t>(weighted),
+                     "HC pack changed an FP32 product");
+      }
+    }
     check_tail(norms_m,streams,"HC norms");
     check_tail(mixed_m,width,"HC up");
   }
