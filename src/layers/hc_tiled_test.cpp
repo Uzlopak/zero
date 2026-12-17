@@ -22,6 +22,8 @@ int main(int argc,char** argv) {
   test_require(tiled_dense.kernel.info().subgroup_size==8 && tiled_dense.kernel.info().registers==256 &&
       tiled_dense.kernel.info().local_bytes==24576,"HC down needs SIMD8, 256 GRFs and 24 KiB for the partial sums");
   const auto combine=load("hc_combine_norm"),tiled_combine=load("hc_combine_norm_tile32");
+  test_require(tiled_combine.kernel.info().subgroup_size==8 && tiled_combine.kernel.info().registers==128 &&
+      tiled_combine.kernel.info().local_bytes==32,"HC combine needs SIMD8, 128 GRFs and eight FP32 partials");
   constexpr uint32_t capacity=136,width=2048,streams=4,wide=width*streams,n=260,rank=256;
   constexpr uint32_t sentinel=0x7fc0cd00u;
   std::mt19937 rng(193);
@@ -90,9 +92,15 @@ int main(int argc,char** argv) {
     test_ok(without_errors.prepare());test_ok(without_errors.run());
     layout("norm words without errors",old_words,new_words);
     for(const uint32_t value:read(untouched))test_require(value==sentinel,"errors written without flag 2");
+    if (m==13) {
+      // Exercise both saturation limits, a rescaled reciprocal and a unit gate.
+      constexpr std::array<float,streams> inject{-120.f,-60.f,0.f,120.f};
+      for (auto* values:{&old_low,&new_low})
+        test_ok(context->copy(static_cast<float*>(values->mapped())+rank,inject.data(),sizeof(inject)));
+    }
     auto second=test_value(ZeBatch::create(*context,2));
     for (const bool tiled:{false,true})
-      test_ok(second.add("combine",tiled?tiled_combine.kernel:combine.kernel,{m*streams,1,1},{128,1,1},
+      test_ok(second.add("combine",tiled?tiled_combine.kernel:combine.kernel,{m*streams,1,1},{tiled?64u:128u,1,1},
           {tiled?new_residual:old_residual,block,ZeArg(tiled?new_low:old_low,size_t(rank)*4),weight,
            tiled?new_words:old_words,tiled?new_errors:old_errors,tiled?new_norms:old_norms,
            u(width),u(streams),u(n),f(1e-6f)}));

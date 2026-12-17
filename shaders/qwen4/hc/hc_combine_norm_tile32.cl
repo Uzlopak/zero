@@ -1,3 +1,5 @@
+// The OpenCL baseline below uses 128 work-items. The handwritten SIMD8 kernel
+// uses 64, keeping both halves of each 16-channel reduction in one subgroup.
 // hc_combine with the next connection's hc_norm_f16 in the same pass: the residual row is updated, written,
 // and normed into the matrix engine's FP16 operands without being read back from memory.
 // residual[t][s][c] += block[t][c] * 2 * sigmoid(inject[t * stride + s]), as hc_combine computes it; then,

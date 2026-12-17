@@ -107,7 +107,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
       return add("hc_combine",{hidden/128,m*streams,1},128,{buffer("residual"),buffer("block"),inject,u(hidden),u(streams),u(lows)});
     if (hidden!=2048) return failure("Qwen4: hc_combine_norm_tile32 takes 2048 values per stream");
     ZERO_ASSIGN(following,w_.plain(next+"_norm.weight",GgufType::F32,1,wide));
-    return add("hc_combine_norm_tile32",{streams*m,1,1},128,{buffer("residual"),buffer("block"),inject,*following,
+    // Eight SIMD8 subgroups each reduce two eight-channel vectors per step.
+    return add("hc_combine_norm_tile32",{streams*m,1,1},64,{buffer("residual"),buffer("block"),inject,*following,
         buffer("wide16"),buffer("wide16lo"),buffer("norms"),u(hidden),u(streams),u(lows),f(c_.epsilon)});
   };
 
