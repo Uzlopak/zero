@@ -24,10 +24,11 @@ int main(int argc, char** argv) {
   test_require(candidate.kernel.info().private_bytes==0,"candidate uses private scratch");
   test_require(candidate.kernel.info().subgroup_size==8 || candidate.kernel.info().subgroup_size==16,
       "unexpected logical subgroup size");
-  const bool registers=channels==128;
+  const bool paired=tokens==32 && channels==64;
+  const bool registers=channels==128 || paired;
   if (registers)
-    test_require(candidate.kernel.info().local_bytes==0 && candidate.kernel.info().registers==128 &&
-                 candidate.kernel.info().subgroup_size==8,"register mix requires SIMD8, 128 GRFs and no SLM");
+    test_require(candidate.kernel.info().local_bytes==0 && candidate.kernel.info().registers==(paired?256u:128u) &&
+                 candidate.kernel.info().subgroup_size==8,"register mix requires SIMD8, the expected GRF count and no SLM");
   constexpr uint32_t capacity=1032,width=2048,streams=4,rank=256,wide=width*streams;
   std::mt19937 rng(83);
   const auto device=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device)); };
@@ -48,8 +49,17 @@ int main(int argc, char** argv) {
   auto observed=test_value(ZeBuffer::create(*context,want.size()));
   const auto u=[](uint32_t value) { return ZeArg::u32(value); };
   for(const uint32_t stride:{rank,rank+streams}) {
-    auto x=upload(qwen4_test_noise(rng,size_t(capacity)*stride,0.25f));
-    for(const uint32_t m:{1u,3u,4u,7u,8u,9u,15u,16u,17u,31u,33u,65u,129u,200u,512u,1024u,1u}) {
+    auto inputs=qwen4_test_noise(rng,size_t(capacity)*stride,0.25f);
+    // Exercise zero gates, large divisors and sigmoid saturation on both
+    // sides of the register tile boundary, alongside ordinary activations.
+    for (uint32_t j=0;j<rank;++j) {
+      inputs[15*stride+j]=0.f;
+      inputs[31*stride+j]*=20.f;
+      inputs[32*stride+j]*=1000.f;
+    }
+    auto x=upload(inputs);
+    for(const uint32_t m:{1u,3u,4u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,
+                          47u,48u,49u,63u,64u,65u,129u,200u,512u,1024u,1u}) {
       test_ok(context->copy(want.mapped(),sentinel.data(),want.size()));
       test_ok(context->copy(got.mapped(),sentinel.data(),got.size()));
       auto batch=test_value(ZeBatch::create(*context,2));

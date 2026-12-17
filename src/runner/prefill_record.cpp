@@ -89,10 +89,11 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_CHECK(add("dense_q8_f16_tile32",{(lows+23)/24,(m+31)/32,1},64,
         {buffer("wide16"),buffer("wide16lo"),*down.words,*down.scales,buffer("low"),u(m),u(wide),u(lows),u(rank),
          f(1.f/float(streams))}));
-    // The register mixer owns all four streams per lane. The eight-token SLM
-    // kernel splits the same 128 work-items across the four streams.
-    const uint32_t full=m/16*16;
-    if (full) ZERO_CHECK(add("hc_up_mix_batch16",{full/16,hidden/128,1},128,
+    // Each SIMD8 lane mixes one channel for up to 32 tokens, two streams at a time.
+    // Keep an eight-token remainder on the SLM kernel. A partial tile already
+    // covering 16 tokens can take another eight without an extra dispatch.
+    const uint32_t full=m%32==8?m-8:m;
+    if (full) ZERO_CHECK(add("hc_up_mix_batch16",{(full+31)/32,hidden/64,1},64,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(full),u(hidden),u(lows)},full==m));
     if (full<m) {
       const auto tail=[&](const char* name,uint32_t stride) { return ZeArg(buffer(name),size_t(full)*stride*4); };
