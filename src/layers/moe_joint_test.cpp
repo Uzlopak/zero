@@ -31,6 +31,41 @@ int main(int argc, char** argv) {
     test_ok(context->copy(buffer.mapped(),values.data(),buffer.size()));
     return buffer;
   };
+  {
+    // Alternate which 256-channel block contributes in each eight-route tile.
+    // The second block doubles d. Each eight-row group has its own high scale.
+    constexpr uint32_t rows=256, active=73, padded=80;
+    std::vector<uint8_t> raw(rows*2*144), packed(raw.size());
+    for (uint32_t row=0;row<rows;++row) for (uint32_t block=0;block<2;++block) {
+      auto* p=raw.data()+(row*2+block)*144;
+      p[1]=block?0x40:0x3c;
+      std::fill_n(p+4,4,1);
+      std::fill_n(p+12,4,2+row/8%4);
+      std::fill_n(p+16,128,0x31);
+    }
+    test_ok(qwen4_ze_interleave_q4k(raw,rows,width,packed));
+    std::vector<uint16_t> x(padded*width);
+    std::vector<uint32_t> order(padded);
+    for (uint32_t tile=0;tile<padded/8;++tile)
+      std::fill_n(x.data()+tile*8*width+tile%2*8*256,8*256,0x3c00);
+    for (uint32_t i=0;i<active;++i) order[i]=active-1-i;
+    const auto inputs=upload(x), weights=upload(packed), ids=upload(order);
+    const auto count=upload(std::vector{active}), start=upload(std::vector{0u});
+    std::vector<float> result(padded*rows,-1.f);
+    auto output=upload(result);
+    auto batch=test_value(ZeBatch::create(*context,1));
+    test_ok(batch.add("alternating blocks",down.kernel,{2,1,1},{64,1,1},
+        {inputs,weights,count,ids,start,output,u(width),u(rows),u(padded)}));
+    test_ok(batch.prepare());
+    test_ok(batch.run());
+    test_ok(context->copy(result.data(),output.mapped(),output.size()));
+    for (uint32_t i=0;i<padded;++i) for (uint32_t row=0;row<rows;++row) {
+      const auto slot=i<active?order[i]:i;
+      // Each scale covers two pairs of 32 ones and 32 threes.
+      const float want=i<active?float(256*(3+row/8%4)*(1+i/8%2)):-1.f;
+      test_require(result[slot*rows+row]==want,"Q4_K block or route tile mismatch");
+    }
+  }
   std::mt19937 rng(61);
   std::vector<uint32_t> routes(size_t(capacity)*2*used), ids(experts-1);
   for (uint32_t e=0;e<ids.size();++e) ids[e]=e+1;
@@ -85,7 +120,7 @@ int main(int argc, char** argv) {
     }
   };
   // Expert zero gets every token. Exercise both sides of each eight-entry
-  // store tile, including alternating 24-entry down chunks and the 64-entry joint boundary.
+  // store tile, including alternating 32-entry down chunks and the 64-entry joint boundary.
   for (const uint32_t tokens:{0u,1u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,
       39u,40u,41u,47u,48u,49u,55u,56u,57u,63u,64u,65u,95u,96u,97u,127u,128u,129u,191u,192u,193u,255u,256u,257u,517u,1025u,0u}) {
     for (const auto* out:{&expected,&got,&expected_down,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));

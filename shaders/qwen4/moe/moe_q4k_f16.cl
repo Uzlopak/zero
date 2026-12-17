@@ -1,6 +1,6 @@
 // ze-options:
 // The handwritten SIMD8 kernel covers four eight-row tiles. Its two X groups
-// alternate 24-entry chunks so the grid need not reserve a group per chunk.
+// alternate 32-entry chunks so the grid need not reserve a group per chunk.
 // Stateful addressing: words, weights, counts, order, starts and y are each under 4 GB (checked on the host), so
 // every offset below is 32-bit.
 // A batch's Q4_K expert down projections on the matrix engine, grouped by expert, as moe_iq4xs_f16:
