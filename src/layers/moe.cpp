@@ -4,9 +4,9 @@
 
 namespace zero {
 namespace {
-enum Kernel { router, route, iq4, q4, q8, swiglu, sum, q5, q5e, count };
+enum Kernel { router, route, iq4, q4, q8, swiglu, sum, q5, q5e, router_decode, count };
 constexpr std::array<const char*,count> names{"moe_router_block","moe_top","moe_iq4xs","moe_q4k","dense_proj_q8",
-    "swiglu","moe_sum","dense_q5k","moe_q5k"};
+    "swiglu","moe_sum","dense_q5k","moe_q5k","moe_router_decode"};
 }
 
 Result<uint32_t> qwen4_router_rows(const ZeBuffer& weights, uint32_t rows, uint32_t width) {
@@ -54,9 +54,15 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   const auto routed=[&](const ZeBuffer& experts) { return ZeArg(experts).reads(experts.size()/count*s.used); };
   // Dispatches between two barriers run side by side: each group below reads only what the groups
   // before it wrote. First everything that reads the layer input alone.
-  ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(router_rows)},false));
-  ZERO_CHECK(batch.add("shared_gate",kernels_[router].kernel,{1,1,1},{128,1,1},{x,w.shared_gate_row,t.gate_sum,
-      u(s.hidden),u(shared_rows)},false));
+  constexpr uint32_t high=0x80000000u;
+  if (s.hidden==2048 && router_rows==(high|256u) && shared_rows==(high|1u)) {
+    // The last group uses the separate high-word shared gate and its scalar destination.
+    ZERO_CHECK(add(router_decode,{17,1,1},128,{x,w.router,w.shared_gate_row,t.logits,t.gate_sum},false));
+  } else {
+    ZERO_CHECK(add(router,{(s.experts+15)/16,1,1},128,{x,w.router,t.logits,u(s.hidden),u(router_rows)},false));
+    ZERO_CHECK(batch.add("shared_gate",kernels_[router].kernel,{1,1,1},{128,1,1},{x,w.shared_gate_row,t.gate_sum,
+        u(s.hidden),u(shared_rows)},false));
+  }
   ZERO_CHECK(dense(x,w.shared_gate,t.shared_gate,s.hidden,s.shared_width,false));
   ZERO_CHECK(dense(x,w.shared_up,t.shared_up,s.hidden,s.shared_width,true));
   ZERO_CHECK(add(route,{1,1,1},16,{t.logits,t.routes,u(s.experts),u(s.used)},false));
