@@ -80,12 +80,12 @@ concept Checkpointed = requires(Model& model, std::span<const uint32_t> tokens) 
 template <class Model>
 [[nodiscard]] Status prefill_prompt(Model& model, const PromptCache& cache, std::span<const uint32_t> rest,
                                     std::ostream& notes, bool keep=false, bool penalized=false) {
-  // A saved prefix has no output. In penalty mode suppress that selection so
-  // a cache hit and a cold run use the same draw. Keep legacy draws otherwise.
+  // The saved prefix has its own DFlash2 exact tail, just as in prefill(ids).
+  // With penalties, skip its unused selection so cache hits and cold runs use the same draw.
   const auto prefix=[&]() -> Status {
     const auto ids=rest.first(rest.size()-1);
-    if constexpr (requires { model.prefill_only(ids,1); })
-      if (penalized) return model.prefill_only(ids,1);
+    if constexpr (requires { model.prefill_only(ids,0); })
+      if (penalized) return model.prefill_only(ids,0);
     return model.prefill(ids);
   };
   if constexpr (PromptCached<Model>) {

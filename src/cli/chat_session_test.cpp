@@ -46,13 +46,24 @@ void prompt_cache() {
   {
     struct PenaltyModel : CachedModel {
       Status prefill_only(std::span<const uint32_t> ids,size_t following) {
-        if (following!=1) return failure("wrong pending tail");
-        held+=ids.size();calls.emplace_back("prefix");return {};
+        if (following!=0) return failure("penalties shifted the saved prefix's DFlash2 exact tail");
+        held+=ids.size();calls.push_back("prefix "+std::to_string(ids.size()));return {};
       }
-    } model;
+      Status checkpoint(bool keep) {
+        if (!keep) return failure("expected a retained checkpoint");
+        calls.push_back("checkpoint at "+std::to_string(held));return {};
+      }
+      Result<size_t> restore_checkpoint(std::span<const uint32_t>,size_t) { return 0; }
+    } model, draft, neutral;
     test_ok(prefill_prompt(model,PromptCache{"c"},input,notes,false,true));
-    test_require(model.calls==std::vector<std::string>({"prefix","save c at 7","prefill 1"}),
+    test_require(model.calls==std::vector<std::string>({"prefix 7","save c at 7","prefill 1"}),
                  "saving a penalty prefix must not consume the first draw");
+    const Tokens prompt(552,1);
+    test_ok(prefill_prompt(draft,{},prompt,notes,true,true));
+    test_ok(prefill_prompt(neutral,{},prompt,notes,true,false));
+    test_require(draft.calls==std::vector<std::string>({"prefix 551","checkpoint at 551","prefill 1"}) &&
+                 neutral.calls==std::vector<std::string>({"prefill 551","checkpoint at 551","prefill 1"}),
+                 "draft checkpoint must preserve the neutral split and draw order");
   }
   {  // A hit: the restored tokens are held and only the rest is processed, with the last token alone.
     CachedModel model;
