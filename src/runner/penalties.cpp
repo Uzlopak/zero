@@ -1,4 +1,5 @@
 #include "runner/penalties.hpp"
+#include <cstring>
 
 namespace zero {
 Result<std::unique_ptr<Qwen4Penalties>> Qwen4Penalties::create(ZeContext& context,const std::string& directory,
@@ -8,7 +9,7 @@ Result<std::unique_ptr<Qwen4Penalties>> Qwen4Penalties::create(ZeContext& contex
   ZERO_ASSIGN(adjust,Qwen4ZeKernel::load(context,directory,"penalties"));
   ZERO_ASSIGN(greedy,Qwen4ZeKernel::load(context,directory,"greedy"));
   auto p=std::unique_ptr<Qwen4Penalties>(new Qwen4Penalties(context,vocab,std::move(adjust),std::move(greedy)));
-  ZERO_ASSIGN(history,ZeBuffer::create(context,size_t(positions)*4,ZeMemory::device));
+  ZERO_ASSIGN(history,ZeBuffer::create(context,size_t(positions)*4,ZeMemory::shared));
   ZERO_ASSIGN(params,ZeBuffer::create(context,5*4));
   const size_t bytes=size_t(max_rows)*vocab*4;
   ZERO_ASSIGN(counts,ZeBuffer::create(context,bytes,ZeMemory::device));
@@ -27,7 +28,9 @@ Status Qwen4Penalties::update(std::span<const uint32_t> tokens,uint32_t rows,Pen
   // All inputs were validated at admission. A verifier appends tentative IDs
   // and rewinds this cursor to the accepted prefix before the next upload.
   const auto added=tokens.subspan(mirrored_);
-  if (!added.empty()) ZERO_CHECK(context_.copy(history_.data<uint32_t>()+mirrored_,added.data(),added.size_bytes()));
+  // The host appends IDs before each synchronous selection. Write the shared suffix directly
+  // to avoid a separate blocking Level Zero copy for a handful of tokens.
+  if (!added.empty()) std::memcpy(history_.data<uint32_t>()+mirrored_,added.data(),added.size_bytes());
   mirrored_=tokens.size();
   auto* words=params_.data<uint32_t>();
   words[0]=uint32_t(mirrored_);

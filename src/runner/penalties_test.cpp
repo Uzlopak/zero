@@ -63,6 +63,11 @@ int main(int argc,char** argv) {
   test_require(got[0]==1.f,"count twice, scale once");
   history.resize(5200,0);history.back()=vocab-1;
   check({1.1f,-1,0.12f,0.07f});
+  // A rejected draft can be replaced at the same position in an already bound batch.
+  gpu->rewind(history.size()-1);
+  history.back()=3;
+  check({2,1,0,0});
+  test_require(got[2*vocab+3]==0.75f && got[2*vocab+vocab-1]==-10.f,"stale draft after suffix rewrite");
   gpu->rewind(2);
   history={0,1,1,1,0};
   check({0.7f,INT32_MAX,-1.2f,-0.1f});

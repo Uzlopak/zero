@@ -99,12 +99,13 @@ incorrect handling of negative logits and use of the original greedy winner.
 validation rules. [Qwen4Ze::set_sampling](../src/runner/ze.cpp) allocates
 [per-sequence buffers](../src/runner/penalties.cpp) on first use. Opening a
 new request changes coefficients and reseeds draws while keeping any matching
-prompt prefix. A neutral request skips history uploads and penalty dispatches.
+prompt prefix. A neutral request skips history updates and penalty dispatches.
 
-The device history mirrors the IDs in `tokens_`. Each selection copies only the
-new suffix. Reset and [checkpoint restore](../src/runner/state.cpp) invalidate
-the mirrored length, so the next selection uploads the restored history with
-the current request's settings. Prompt caches store no derived counts or
+The host writes only the new suffix of `tokens_` into shared memory before
+each selection. This avoids a blocking Level Zero copy for each token.
+Reset and [checkpoint restore](../src/runner/state.cpp) invalidate the mirrored
+length, so the next selection copies the restored history with the current
+request's settings. Prompt caches store no derived counts or
 penalty settings. A saved prefix consumes no draw when penalties are active.
 
 The [penalties kernel](../shaders/common/penalties.cl) runs three ordered passes
@@ -129,7 +130,7 @@ penalties are active.
 MTP, DFlash 2 and n-gram lookup continue to propose drafts independently.
 The [verifier](../src/speculation/verify.cpp) delays sampling until the
 target scores have been adjusted. [Commit](../src/speculation/speculate.cpp)
-trims the device history cursor to the accepted prefix and preserves unused
+trims the history cursor to the accepted prefix and preserves unused
 draws. [Joint batches](../src/speculation/verify_joint.cpp) apply each
 sequence's settings to its own rows, including when a peer has penalties off.
 
