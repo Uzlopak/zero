@@ -45,6 +45,12 @@ int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_gdn_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   auto gdn=test_value(Qwen4ZeGdn::create(*context,argv[1]));
+  auto generic=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q5k"));
+  auto rates_kernel=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_proj_q8"));
+  auto fused=test_value(Qwen4ZeKernel::load(*context,argv[1],"dense_q5k_gdn"));
+  const auto& info=fused.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==256 && !info.spill_bytes && !info.private_bytes &&
+               !info.local_bytes,"unexpected GDN input projection resources");
   std::mt19937 rng(13);
   const auto noise=[&](size_t n, float scale) {
     std::vector<float> v(n);
@@ -105,6 +111,17 @@ int main(int argc, char** argv) {
   auto batch=test_value(ZeBatch::create(*context,8));
   test_ok(gdn.record(batch,s,x_b,y_b,{qkv_b,ba_w,ba_s,out_w,out_s,conv_b,dt_b,a_b,norm_b},{history,memory},
       {projected,small,mixed,attended,gated},step));
+  const bool full=s.key_heads==16 && s.value_heads==32;
+  test_require(batch.size()>1 && batch.name(0)==(full?"dense_q5k_gdn":"gdn_beta_alpha") &&
+               batch.name(1)==(full?"gdn_conv":"dense_q5k"),"unexpected GDN input projections");
+  // The CPU reference tolerates rounding differences. Compare every bit before the convolution, too.
+  const auto original=upload(*context,std::vector<float>(channels+inner));
+  const auto original_rates=upload(*context,std::vector<float>(2*s.value_heads));
+  auto projection=test_value(ZeBatch::create(*context,2));
+  test_ok(projection.add("rates",rates_kernel.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
+      {x_b,ba_w,ba_s,original_rates,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)}));
+  test_ok(qwen4_ze_dense(projection,generic.kernel,x_b,qkv_b,original,s.hidden,channels+inner));
+  test_ok(projection.prepare());
   test_ok(batch.prepare());
 
   std::vector<float> past(size_t(channels)*3), state(size_t(s.value_heads)*width*width);
@@ -113,6 +130,9 @@ int main(int argc, char** argv) {
     std::memcpy(x_b.mapped(),x.data(),x.size()*sizeof(float));
     *step.data<uint32_t>()=token;
     test_ok(batch.run());
+    test_ok(projection.run());
+    test_require(std::memcmp(projected.mapped(),original.mapped(),original.size())==0,"Q5_K projection changed");
+    test_require(std::memcmp(small.mapped(),original_rates.mapped(),original_rates.size())==0,"GDN rates changed");
 
     const auto all=mul(GgufType::Q5_K,qkv,x,channels+inner);
     const auto rates=mul(GgufType::Q8_0,beta_alpha,x,2*s.value_heads);

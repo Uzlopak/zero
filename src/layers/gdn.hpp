@@ -26,10 +26,10 @@ class Qwen4ZeGdn {
   [[nodiscard]] Status record(ZeBatch&, const Qwen4ZeGdnShape&, const ZeBuffer& x, const ZeBuffer& y,
                               const Weights&, const State&, const Scratch&, const ZeBuffer& step) const;
  private:
-  Qwen4ZeGdn(Qwen4ZeKernel q5, Qwen4ZeKernel q8, Qwen4ZeKernel c, Qwen4ZeKernel g,
+  Qwen4ZeGdn(Qwen4ZeKernel q5, Qwen4ZeKernel q8, Qwen4ZeKernel inputs, Qwen4ZeKernel c, Qwen4ZeKernel g,
              Qwen4ZeKernel paired, Qwen4ZeKernel o)
-      : q5_(std::move(q5)), q8_(std::move(q8)), conv_(std::move(c)), gdn_(std::move(g)),
-        paired_(std::move(paired)), out_(std::move(o)) {}
-  Qwen4ZeKernel q5_, q8_, conv_, gdn_, paired_, out_;
+      : q5_(std::move(q5)), q8_(std::move(q8)), inputs_(std::move(inputs)), conv_(std::move(c)),
+        gdn_(std::move(g)), paired_(std::move(paired)), out_(std::move(o)) {}
+  Qwen4ZeKernel q5_, q8_, inputs_, conv_, gdn_, paired_, out_;
 };
 }

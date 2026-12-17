@@ -5,11 +5,13 @@ namespace zero {
 Result<Qwen4ZeGdn> Qwen4ZeGdn::create(ZeContext& context, const std::string& directory) {
   ZERO_ASSIGN(q5,Qwen4ZeKernel::load(context,directory,"dense_q5k"));
   ZERO_ASSIGN(q8,Qwen4ZeKernel::load(context,directory,"dense_proj_q8"));
+  ZERO_ASSIGN(inputs,Qwen4ZeKernel::load(context,directory,"dense_q5k_gdn"));
   ZERO_ASSIGN(conv,Qwen4ZeKernel::load(context,directory,"conv"));
   ZERO_ASSIGN(gdn,Qwen4ZeKernel::load(context,directory,"gdn"));
   ZERO_ASSIGN(paired,Qwen4ZeKernel::load(context,directory,"gdn_decode"));
   ZERO_ASSIGN(out,Qwen4ZeKernel::load(context,directory,"gdn_out_sigmoid"));
-  return Qwen4ZeGdn(std::move(q5),std::move(q8),std::move(conv),std::move(gdn),std::move(paired),std::move(out));
+  return Qwen4ZeGdn(std::move(q5),std::move(q8),std::move(inputs),std::move(conv),std::move(gdn),
+                    std::move(paired),std::move(out));
 }
 
 Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuffer& x, const ZeBuffer& y,
@@ -25,14 +27,23 @@ Status Qwen4ZeGdn::record(ZeBatch& batch, const Qwen4ZeGdnShape& s, const ZeBuff
   if (!holds(t.projected,channels+inner) || !holds(t.beta_alpha,(2*s.value_heads+15)/16*16) ||
       !holds(t.mixed,channels) || !holds(t.out,inner) || !holds(t.gated,inner))
     return failure("Qwen4: a delta-net scratch buffer is too small");
-  // Both projections of the layer input run side by side, one barrier after them.
-  ZERO_CHECK(batch.add("gdn_beta_alpha",q8_.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
-      {x,w.beta_alpha_words,w.beta_alpha_scales,t.beta_alpha,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)},false));
-  ZERO_CHECK(qwen4_ze_dense(batch,q5_.kernel,x,w.qkv_gate,t.projected,s.hidden,channels+inner));
+  const bool paired_heads=s.key_heads==16 && s.value_heads==32;
+  // Eight SIMD8 rows per group. The first 64 rows project Q8 rates, then 12288 Q5_K rows
+  // project Q, K, V and gate. All six surfaces use 32-bit offsets.
+  if (paired_heads && s.hidden==2048 && x.size()<=UINT32_MAX && w.qkv_gate.size()<=UINT32_MAX &&
+      t.projected.size()<=UINT32_MAX && w.beta_alpha_words.size()<=UINT32_MAX &&
+      w.beta_alpha_scales.size()<=UINT32_MAX && t.beta_alpha.size()<=UINT32_MAX) {
+    ZERO_CHECK(batch.add("dense_q5k_gdn",inputs_.kernel,{(channels+inner+2*s.value_heads)/8,1,1},{64,1,1},
+        {x,w.qkv_gate,t.projected,w.beta_alpha_words,w.beta_alpha_scales,t.beta_alpha}));
+  } else {
+    ZERO_CHECK(batch.add("gdn_beta_alpha",q8_.kernel,{(2*s.value_heads+15)/16,1,1},{128,1,1},
+        {x,w.beta_alpha_words,w.beta_alpha_scales,t.beta_alpha,ZeArg::u32(s.hidden),ZeArg::u32(2*s.value_heads)},false));
+    ZERO_CHECK(qwen4_ze_dense(batch,q5_.kernel,x,w.qkv_gate,t.projected,s.hidden,channels+inner));
+  }
   ZERO_CHECK(batch.add("gdn_conv",conv_.kernel,{heads,1,1},{128,1,1},
       {t.projected,w.conv,t.mixed,state.history,step,ZeArg::u32(heads),ZeArg::u32(2*s.key_heads),ZeArg::u32(0)}));
   const ZeArg alpha(t.beta_alpha,s.value_heads*sizeof(float));
-  if (s.key_heads==16 && s.value_heads==32) {
+  if (paired_heads) {
     // Sixteen SIMD8 subgroups advance two adjacent state rows each.
     ZERO_CHECK(batch.add("gdn_decode",paired_.kernel,{width/32,s.value_heads,1},{128,1,1},
         {t.mixed,w.dt,w.a,t.out,state.memory,alpha,t.beta_alpha,step}));
