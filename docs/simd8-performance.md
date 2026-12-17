@@ -364,6 +364,14 @@ preserve the stored numbers exactly.
   activation segments contiguous and retain four streams' gates in registers.
   The 16-token step alone improved PP1024 by 1.17%. The later stream-pair
   schedule doubled the number of tokens again.
+* **Exact HC prefill**. For 16 exact rows, `hc_down_q8_m16` uses each
+  normalized residual for four output rows. It interleaves two independent
+  FP32 dot products and starts loading the next eight tokens during the
+  first reduction. The reductions preserve the decode lane order of 4, 2,
+  1 and sum the 16 parts in order. `hc_up_q6k_m16` keeps two expanded
+  Q6_K rows and their scales in registers across the entire tile. Two
+  activation buffers let it load one token while projecting the previous
+  one. After the barrier, each SIMD8 subgroup mixes one token.
 * **DeltaNet** (`5084b37`, `afccca9`). One SIMD8 subgroup owned a complete
   output head, reducing in registers and avoiding an SLM barrier. That
   helped decode (5.1 to 4.4 microseconds per call) and was flat at 1,024

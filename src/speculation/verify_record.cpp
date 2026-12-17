@@ -69,14 +69,16 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
     if (rank!=256 || hidden%32) return failure("Qwen4: unsupported hyper-connection shape");
-    for (uint32_t t=0;t<m;t+=panel)
-      ZERO_CHECK(add("hc_down_q8_m",{(lows+1)/2,1,1},{row(buffer("residual"),t,wide),*norm,*down.words,*down.scales,
+    // The full tile shares each residual across four Q8 rows and each Q6_K gate pair across 16 tokens.
+    const uint32_t tokens=exact_hc()?m:panel, down_groups=exact_hc()?lows/4:(lows+1)/2;
+    for (uint32_t t=0;t<m;t+=tokens)
+      ZERO_CHECK(add("hc_down_q8_m",{down_groups,1,1},{row(buffer("residual"),t,wide),*norm,*down.words,*down.scales,
           row(buffer("low"),t,lows),row(buffer("norms"),t,streams),u(hidden),u(lows),u(rank),f(1.f/float(streams)),
-          f(c_.epsilon),u(panel)},t+panel==m));
+          f(c_.epsilon),u(tokens)},t+tokens==m));
     // Four SIMD8 subgroups per stream each project two columns of the same gate tile.
-    for (uint32_t t=0;t<m;t+=panel)
+    for (uint32_t t=0;t<m;t+=tokens)
       ZERO_CHECK(add("hc_up_q6k_m",{hidden/8,1,1},{row(buffer("low"),t,lows),*up,row(buffer("residual"),t,wide),
-          *norm,row(buffer("norms"),t,streams),row(buffer("mixed"),t,hidden),u(hidden),u(lows),u(panel)},t+panel==m));
+          *norm,row(buffer("norms"),t,streams),row(buffer("mixed"),t,hidden),u(hidden),u(lows),u(tokens)},t+tokens==m));
     if(prefix.ends_with("hc_attn")) {
       if(!segments_.empty())ZERO_CHECK(joint_taps(batch,i));
       else if(taps_)ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));

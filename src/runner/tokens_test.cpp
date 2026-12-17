@@ -178,20 +178,23 @@ void down_edges(ZeContext& context, const Qwen4ZeKernel& one, const Qwen4ZeKerne
 }
 
 // hc_down_q8 and hc_up_q6k per token against hc_down_q8_m and hc_up_q6k_m, at the model's shape.
-void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) {
+void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, bool exact=false) {
   constexpr uint32_t streams=4, width=2048, total=streams*width, rank=256, n=rank+streams;
   const auto down=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_q8"));
-  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m").c_str()));
+  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,exact?"hc_down_q8_m16":variant("hc_down_q8_m").c_str()));
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
-  const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_up_q6k_m").c_str()));
-  down_edges(context,down,down_m);
+  const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,exact?"hc_up_q6k_m16":variant("hc_up_q6k_m").c_str()));
+  if (!exact) down_edges(context,down,down_m);
   for (const auto* k:{&down,&up,&down_m,&up_m}) {
     const auto& info=k->kernel.info();
-    test_require(info.subgroup_size==8 && info.registers==128 && info.spill_bytes==0,
-                 "expected spill-free SIMD8 HC kernels with 128 GRFs");
+    const bool large=exact && (k==&down_m || k==&up_m);
+    test_require(info.subgroup_size==8 && info.registers==(large?256u:128u) && !info.spill_bytes && !info.private_bytes,
+                 "unexpected SIMD8 HC kernel resources");
   }
   constexpr uint32_t columns=8;
-  test_require(up_m.kernel.info().local_bytes==(wide?8u:4u)*streams*columns*sizeof(float),
+  if (exact) test_require(down_m.kernel.info().local_bytes==streams*16*16*5*sizeof(float),
+                          "HC down needs four row sums and one square sum per stream, part and token");
+  test_require(up_m.kernel.info().local_bytes==(exact?16u:wide?8u:4u)*streams*columns*sizeof(float),
                "HC up SLM must hold one eight-column gate tile per stream and token");
   std::vector<uint32_t> words(size_t(n)*total/4);
   for (auto& v:words) v=uint32_t(rng());
@@ -202,7 +205,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
   const auto raw=qwen4_test_blocks(rng,total,210,{208},0.002f);
   auto q6=test_value(ZeBuffer::create(context,size_t(total)*212));
   test_ok(qwen4_ze_pack(GgufType::Q6_K,raw,{q6.data<uint8_t>(),q6.size()}));
-  for (const uint32_t m:widths()) {
+  for (const uint32_t m:exact?std::vector<uint32_t>{16}:widths()) {
     const auto residual=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*total,2.f));
     const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
     const auto guarded=[&](size_t stride) {
@@ -218,7 +221,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) 
       test_ok(batch.add("hc_down_q8",down.kernel,{(n+1)/2,1,1},{128,1,1},
           {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
            u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)}));
-    test_ok(batch.add("hc_down_q8_m",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
+    test_ok(batch.add("hc_down_q8_m",down_m.kernel,{exact?n/4:(n+1)/2,1,1},{128,1,1},
         {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));
     // Both up kernels read the same (per-token) low rows and norms.
     for (uint32_t t=0;t<m;++t)
@@ -621,6 +624,7 @@ int main(int argc, char** argv) {
   for (const auto type:{GgufType::Q5_K,GgufType::Q6_K}) dense(*context,argv[1],type,rng);
   if (!wide) shared_embedding(*context,argv[1],rng);
   hyper(*context,argv[1],rng);
+  if (wide) hyper(*context,argv[1],rng,true);
   shared_router(*context,argv[1]);
   batched(*context,argv[1],rng);
   recurrent(*context,argv[1],rng,2,4,few());

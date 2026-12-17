@@ -66,6 +66,9 @@ class Qwen4ZeVerify {
  private:
   // The eight-row expert kernels gather one top-8 route per SIMD8 lane even for short batches.
   bool wide_experts() const { return width>4 || c_.experts_used==8; }
+  bool exact_hc() const {
+    return width==prefix_width && c_.hidden==2048 && c_.hc_count==4 && c_.hc_rank==256;
+  }
   bool exact_experts() const {
     return width==prefix_width && c_.hidden==2048 && c_.expert_width==512 && c_.experts_used==8 && !w_.experts();
   }
