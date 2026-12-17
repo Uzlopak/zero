@@ -567,9 +567,11 @@ Lother:
 (W)     send.slm (1|M0) r92 r124 null:0 0x0 0x0280F500 {A@1,$2}
 (W)     send.slm (1|M0) r100 r125 null:0 0x0 0x0280F500 {$3}
 (W)     send.slm (1|M0) r108 r126 null:0 0x0 0x0220D500 {$6}
-// After both value DPAS chains read r92..107, start the next tile there
-// while DPAS consumes the errors. Fetch its errors between the two row
-// tiles' FP32 updates. The last tile has no following SLM reads.
+// Once both value products have read r92..107, load the next tile there.
+// Wait for $8 and update rows 0..7, then wait for $9 before replacing
+// the shared error operands. Start the next value DPAS in r116..123
+// while rows 8..15 use r244..251. Reuse r244..251 after their scale FMAs,
+// keeping the current sum in r112 until the last minimum FMA.
 // Token tile 0
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 4096:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 4352:ud
@@ -593,7 +595,7 @@ Lother:
         dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
-        sync.allwr ($8,$9)
+        sync.allwr ($8)
         mad (8|M0) r8.0<1>:f r8.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
         mad (8|M0) r10.0<1>:f r10.0<1;0>:f r114.0<1;0>:f r117.0<1>:f
         mad (8|M0) r12.0<1>:f r12.0<1;0>:f r114.0<1;0>:f r118.0<1>:f
@@ -610,11 +612,14 @@ Lother:
         mad (8|M0) r18.0<1>:f r18.0<1;0>:f r115.0<1;0>:f r112.5<0>:f
         mad (8|M0) r20.0<1>:f r20.0<1;0>:f r115.0<1;0>:f r112.6<0>:f
         mad (8|M0) r22.0<1>:f r22.0<1;0>:f r115.0<1;0>:f r112.7<0>:f
+        sync.allwr ($9)
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 4608:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 4864:ud
 (W)     send.slm (1|M0) r68 r110 null:0 0x0 0x0280F500 {A@1,$4}
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
-        sync.nop null {A@1}
+        sync.allwr ($2,$3)
+        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r9.0<1>:f r9.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r11.0<1>:f r11.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r13.0<1>:f r13.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -623,6 +628,9 @@ Lother:
         mad (8|M0) r19.0<1>:f r19.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r21.0<1>:f r21.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r23.0<1>:f r23.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        sync.nop null {A@1}
+        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r9.0<1>:f r9.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r11.0<1>:f r11.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r13.0<1>:f r13.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -632,11 +640,6 @@ Lother:
         mad (8|M0) r21.0<1>:f r21.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r23.0<1>:f r23.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
 // Token tile 1
-        sync.allwr ($2,$3)
-        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
-        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
 (W)     add (1|M0) r124.0<1>:ud r3.5<0;1,0>:ud 1024:ud
@@ -650,7 +653,7 @@ Lother:
         dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
-        sync.allwr ($8,$9)
+        sync.allwr ($8)
         mad (8|M0) r24.0<1>:f r24.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
         mad (8|M0) r26.0<1>:f r26.0<1;0>:f r114.0<1;0>:f r117.0<1>:f
         mad (8|M0) r28.0<1>:f r28.0<1;0>:f r114.0<1;0>:f r118.0<1>:f
@@ -667,11 +670,14 @@ Lother:
         mad (8|M0) r34.0<1>:f r34.0<1;0>:f r115.0<1;0>:f r112.5<0>:f
         mad (8|M0) r36.0<1>:f r36.0<1;0>:f r115.0<1;0>:f r112.6<0>:f
         mad (8|M0) r38.0<1>:f r38.0<1;0>:f r115.0<1;0>:f r112.7<0>:f
+        sync.allwr ($9)
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 5120:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 5376:ud
 (W)     send.slm (1|M0) r68 r110 null:0 0x0 0x0280F500 {A@1,$4}
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
-        sync.nop null {A@1}
+        sync.allwr ($2,$3)
+        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r25.0<1>:f r25.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r27.0<1>:f r27.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r29.0<1>:f r29.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -680,6 +686,9 @@ Lother:
         mad (8|M0) r35.0<1>:f r35.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r37.0<1>:f r37.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r39.0<1>:f r39.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        sync.nop null {A@1}
+        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r25.0<1>:f r25.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r27.0<1>:f r27.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r29.0<1>:f r29.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -689,11 +698,6 @@ Lother:
         mad (8|M0) r37.0<1>:f r37.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r39.0<1>:f r39.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
 // Token tile 2
-        sync.allwr ($2,$3)
-        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
-        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
 (W)     add (1|M0) r124.0<1>:ud r3.5<0;1,0>:ud 1536:ud
@@ -707,7 +711,7 @@ Lother:
         dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
-        sync.allwr ($8,$9)
+        sync.allwr ($8)
         mad (8|M0) r40.0<1>:f r40.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
         mad (8|M0) r42.0<1>:f r42.0<1;0>:f r114.0<1;0>:f r117.0<1>:f
         mad (8|M0) r44.0<1>:f r44.0<1;0>:f r114.0<1;0>:f r118.0<1>:f
@@ -724,11 +728,14 @@ Lother:
         mad (8|M0) r50.0<1>:f r50.0<1;0>:f r115.0<1;0>:f r112.5<0>:f
         mad (8|M0) r52.0<1>:f r52.0<1;0>:f r115.0<1;0>:f r112.6<0>:f
         mad (8|M0) r54.0<1>:f r54.0<1;0>:f r115.0<1;0>:f r112.7<0>:f
+        sync.allwr ($9)
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 5632:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 5888:ud
 (W)     send.slm (1|M0) r68 r110 null:0 0x0 0x0280F500 {A@1,$4}
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
-        sync.nop null {A@1}
+        sync.allwr ($2,$3)
+        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r41.0<1>:f r41.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r43.0<1>:f r43.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r45.0<1>:f r45.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -737,6 +744,9 @@ Lother:
         mad (8|M0) r51.0<1>:f r51.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r53.0<1>:f r53.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r55.0<1>:f r55.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        sync.nop null {A@1}
+        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r41.0<1>:f r41.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r43.0<1>:f r43.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r45.0<1>:f r45.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -746,11 +756,6 @@ Lother:
         mad (8|M0) r53.0<1>:f r53.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r55.0<1>:f r55.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
 // Token tile 3
-        sync.allwr ($2,$3)
-        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
-        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
 (W)     add (1|M0) r124.0<1>:ud r3.5<0;1,0>:ud 2048:ud
@@ -764,7 +769,7 @@ Lother:
         dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
-        sync.allwr ($8,$9)
+        sync.allwr ($8)
         mad (8|M0) r128.0<1>:f r128.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
         mad (8|M0) r130.0<1>:f r130.0<1;0>:f r114.0<1;0>:f r117.0<1>:f
         mad (8|M0) r132.0<1>:f r132.0<1;0>:f r114.0<1;0>:f r118.0<1>:f
@@ -781,11 +786,14 @@ Lother:
         mad (8|M0) r138.0<1>:f r138.0<1;0>:f r115.0<1;0>:f r112.5<0>:f
         mad (8|M0) r140.0<1>:f r140.0<1;0>:f r115.0<1;0>:f r112.6<0>:f
         mad (8|M0) r142.0<1>:f r142.0<1;0>:f r115.0<1;0>:f r112.7<0>:f
+        sync.allwr ($9)
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 6144:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 6400:ud
 (W)     send.slm (1|M0) r68 r110 null:0 0x0 0x0280F500 {A@1,$4}
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
-        sync.nop null {A@1}
+        sync.allwr ($2,$3)
+        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r129.0<1>:f r129.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r131.0<1>:f r131.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r133.0<1>:f r133.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -794,6 +802,9 @@ Lother:
         mad (8|M0) r139.0<1>:f r139.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r141.0<1>:f r141.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r143.0<1>:f r143.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        sync.nop null {A@1}
+        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r129.0<1>:f r129.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r131.0<1>:f r131.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r133.0<1>:f r133.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -803,11 +814,6 @@ Lother:
         mad (8|M0) r141.0<1>:f r141.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r143.0<1>:f r143.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
 // Token tile 4
-        sync.allwr ($2,$3)
-        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
-        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
 (W)     add (1|M0) r124.0<1>:ud r3.5<0;1,0>:ud 2560:ud
@@ -821,7 +827,7 @@ Lother:
         dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
-        sync.allwr ($8,$9)
+        sync.allwr ($8)
         mad (8|M0) r144.0<1>:f r144.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
         mad (8|M0) r146.0<1>:f r146.0<1;0>:f r114.0<1;0>:f r117.0<1>:f
         mad (8|M0) r148.0<1>:f r148.0<1;0>:f r114.0<1;0>:f r118.0<1>:f
@@ -838,11 +844,14 @@ Lother:
         mad (8|M0) r154.0<1>:f r154.0<1;0>:f r115.0<1;0>:f r112.5<0>:f
         mad (8|M0) r156.0<1>:f r156.0<1;0>:f r115.0<1;0>:f r112.6<0>:f
         mad (8|M0) r158.0<1>:f r158.0<1;0>:f r115.0<1;0>:f r112.7<0>:f
+        sync.allwr ($9)
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 6656:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 6912:ud
 (W)     send.slm (1|M0) r68 r110 null:0 0x0 0x0280F500 {A@1,$4}
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
-        sync.nop null {A@1}
+        sync.allwr ($2,$3)
+        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r145.0<1>:f r145.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r147.0<1>:f r147.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r149.0<1>:f r149.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -851,6 +860,9 @@ Lother:
         mad (8|M0) r155.0<1>:f r155.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r157.0<1>:f r157.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r159.0<1>:f r159.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        sync.nop null {A@1}
+        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r145.0<1>:f r145.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r147.0<1>:f r147.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r149.0<1>:f r149.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -860,11 +872,6 @@ Lother:
         mad (8|M0) r157.0<1>:f r157.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r159.0<1>:f r159.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
 // Token tile 5
-        sync.allwr ($2,$3)
-        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
-        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
 (W)     add (1|M0) r124.0<1>:ud r3.5<0;1,0>:ud 3072:ud
@@ -878,7 +885,7 @@ Lother:
         dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
-        sync.allwr ($8,$9)
+        sync.allwr ($8)
         mad (8|M0) r160.0<1>:f r160.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
         mad (8|M0) r162.0<1>:f r162.0<1;0>:f r114.0<1;0>:f r117.0<1>:f
         mad (8|M0) r164.0<1>:f r164.0<1;0>:f r114.0<1;0>:f r118.0<1>:f
@@ -895,11 +902,14 @@ Lother:
         mad (8|M0) r170.0<1>:f r170.0<1;0>:f r115.0<1;0>:f r112.5<0>:f
         mad (8|M0) r172.0<1>:f r172.0<1;0>:f r115.0<1;0>:f r112.6<0>:f
         mad (8|M0) r174.0<1>:f r174.0<1;0>:f r115.0<1;0>:f r112.7<0>:f
+        sync.allwr ($9)
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 7168:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 7424:ud
 (W)     send.slm (1|M0) r68 r110 null:0 0x0 0x0280F500 {A@1,$4}
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
-        sync.nop null {A@1}
+        sync.allwr ($2,$3)
+        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r161.0<1>:f r161.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r163.0<1>:f r163.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r165.0<1>:f r165.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -908,6 +918,9 @@ Lother:
         mad (8|M0) r171.0<1>:f r171.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r173.0<1>:f r173.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r175.0<1>:f r175.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        sync.nop null {A@1}
+        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r161.0<1>:f r161.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r163.0<1>:f r163.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r165.0<1>:f r165.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -917,11 +930,6 @@ Lother:
         mad (8|M0) r173.0<1>:f r173.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r175.0<1>:f r175.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
 // Token tile 6
-        sync.allwr ($2,$3)
-        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
-        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
 (W)     add (1|M0) r124.0<1>:ud r3.5<0;1,0>:ud 3584:ud
@@ -935,7 +943,7 @@ Lother:
         dpas.8x8 (8|M0) r116:f r116:f r84:hf r220.0:hf {$8}
         dpas.8x8 (8|M0) r244:f r244:f r228:hf r68.0:hf {$9}
         dpas.8x8 (8|M0) r244:f r244:f r236:hf r220.0:hf {$9}
-        sync.allwr ($8,$9)
+        sync.allwr ($8)
         mad (8|M0) r176.0<1>:f r176.0<1;0>:f r114.0<1;0>:f r116.0<1>:f {A@1}
         mad (8|M0) r178.0<1>:f r178.0<1;0>:f r114.0<1;0>:f r117.0<1>:f
         mad (8|M0) r180.0<1>:f r180.0<1;0>:f r114.0<1;0>:f r118.0<1>:f
@@ -952,11 +960,14 @@ Lother:
         mad (8|M0) r186.0<1>:f r186.0<1;0>:f r115.0<1;0>:f r112.5<0>:f
         mad (8|M0) r188.0<1>:f r188.0<1;0>:f r115.0<1;0>:f r112.6<0>:f
         mad (8|M0) r190.0<1>:f r190.0<1;0>:f r115.0<1;0>:f r112.7<0>:f
+        sync.allwr ($9)
 (W)     add (1|M0) r110.0<1>:ud r3.5<0;1,0>:ud 7680:ud
 (W)     add (1|M0) r111.0<1>:ud r3.5<0;1,0>:ud 7936:ud
 (W)     send.slm (1|M0) r68 r110 null:0 0x0 0x0280F500 {A@1,$4}
 (W)     send.slm (1|M0) r220 r111 null:0 0x0 0x0280F500 {$5}
-        sync.nop null {A@1}
+        sync.allwr ($2,$3)
+        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
+        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
         mad (8|M0) r177.0<1>:f r177.0<1;0>:f r252.0<1;0>:f r244.0<1>:f {A@1}
         mad (8|M0) r179.0<1>:f r179.0<1;0>:f r252.0<1;0>:f r245.0<1>:f
         mad (8|M0) r181.0<1>:f r181.0<1;0>:f r252.0<1;0>:f r246.0<1>:f
@@ -965,6 +976,9 @@ Lother:
         mad (8|M0) r187.0<1>:f r187.0<1;0>:f r252.0<1;0>:f r249.0<1>:f
         mad (8|M0) r189.0<1>:f r189.0<1;0>:f r252.0<1;0>:f r250.0<1>:f
         mad (8|M0) r191.0<1>:f r191.0<1;0>:f r252.0<1;0>:f r251.0<1>:f
+        sync.nop null {A@1}
+        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
+        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         mad (8|M0) r177.0<1>:f r177.0<1;0>:f r253.0<1;0>:f r112.0<0>:f {A@1}
         mad (8|M0) r179.0<1>:f r179.0<1;0>:f r253.0<1;0>:f r112.1<0>:f
         mad (8|M0) r181.0<1>:f r181.0<1;0>:f r253.0<1;0>:f r112.2<0>:f
@@ -974,11 +988,6 @@ Lother:
         mad (8|M0) r189.0<1>:f r189.0<1;0>:f r253.0<1;0>:f r112.6<0>:f
         mad (8|M0) r191.0<1>:f r191.0<1;0>:f r253.0<1;0>:f r112.7<0>:f
 // Token tile 7
-        sync.allwr ($2,$3)
-        dpas.8x8 (8|M0) r116:f null:f r76:hf r92.0:hf {$8}
-        dpas.8x8 (8|M0) r116:f r116:f r84:hf r100.0:hf {$8}
-        dpas.8x8 (8|M0) r244:f null:f r228:hf r92.0:hf {$9}
-        dpas.8x8 (8|M0) r244:f r244:f r236:hf r100.0:hf {$9}
         sync.allwr ($4,$5,$6)
         add (8|M0) r112.0<1>:f r108.0<1;1,0>:f r109.0<1;1,0>:f
         sync.allrd ($8,$9)

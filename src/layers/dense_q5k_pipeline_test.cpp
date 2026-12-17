@@ -61,7 +61,9 @@ int main(int argc,char** argv) {
     record(original.kernel,want,false);record(candidate.kernel,got,true);
     test_ok(batch.prepare());
     const bool isolate_errors=m==65 && k==768 && n==384;
-    for(int reuse=0;reuse<(isolate_errors?3:2);++reuse) {
+    const bool alternate_tiles=m==127 && k==2048 && n==384;
+    const int runs=2+int(isolate_errors)+2*int(alternate_tiles);
+    for(int reuse=0;reuse<runs;++reuse) {
       if (reuse==1) {
         // Force different low and high nibbles and alternate fifth bits across
         // adjacent K blocks so a stale panel changes the next projection.
@@ -71,6 +73,14 @@ int main(int argc,char** argv) {
           for (size_t j=0;j<128;++j) p[48+j]=uint8_t(((j+j/32)%16)*17u ^ (block%2?0xf0u:0x0fu));
         }
         test_ok(context->copy(weights.mapped(),padded.data(),padded.size()));
+      } else if (reuse>=2 && alternate_tiles) {
+        // Swap active and zero eight-token tiles on replay. A product reused
+        // too soon can leak into either row group, including the short tail.
+        auto inputs=qwen4_test_noise(rng,size_t(capacity)*k,3.f);
+        for(size_t token=8*size_t(reuse-2);token<capacity;token+=16)
+          std::fill_n(inputs.data()+token*k,8*k,0.f);
+        test_ok(context->copy(x.mapped(),inputs.data(),x.size()));
+        test_ok(prepare.run());
       } else if (reuse==2) {
         // Only the rounding-error plane contributes, including the last token
         // and the half-full row group. Leave the prior output in place.
