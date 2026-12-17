@@ -82,8 +82,8 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   }
   if (w.slots) ZERO_CHECK(w.prepare());
   const auto& ids=w.slots?*w.slots:t.routes;
-  // moe_iq4xs: gate, up and SiLU, eight rows per subgroup of 8 (the rows are interleaved in eights), 128 per group.
-  ZERO_CHECK(add(iq4,{(s.width+127)/128,s.used,1},128,{x,routed(w.gate),routed(w.up),ids,t.act,u(s.hidden),u(s.width)},false));
+  // X walks routed slots. Y selects 128 rows, spread across four strips for 512-row experts.
+  ZERO_CHECK(add(iq4,{s.used,(s.width+127)/128,1},128,{x,routed(w.gate),routed(w.up),ids,t.act,u(s.hidden),u(s.width)},false));
   ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,true));
   // moe_q4k: eight rows per subgroup of 8.
   ZERO_CHECK(add(q4,{(s.hidden+127)/128,s.used,1},128,{t.act,routed(w.down),ids,t.outputs,u(s.width),u(s.hidden),u(s.width)}));

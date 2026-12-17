@@ -20,7 +20,7 @@ L0:
 (W)     or (1|M0)                cr0.0<1>:ud   cr0.0<0;1,0>:ud   0x4C0:uw              {A@1}
         sync.nop                             null                             {Compacted,A@1}
         sync.nop                             null                             {Compacted,$0.dst}
-(W)     mov (1|M0)               r90.0<1>:d    r89.1<0;1,0>:d                   {I@4}
+(W)     mov (1|M0)               r90.0<1>:d    r89.6<0;1,0>:d                   {I@4}
 // Each native SIMD8 subgroup expands the 16 signed IQ4_XS entries once.
 // Local ID i writes the pairs for i and i+128 to adjacent FP32 words
 // at 2*i and 2*i+256. Consecutive lanes cover consecutive pairs.
@@ -54,10 +54,19 @@ L0:
 (W)     shl (1|M0)               r5.4<1>:d     r90.0<0;1,0>:d    7:w               {Compacted,$2.dst}
 (W)     shl (1|M0)               r6.0<1>:d     r89.8<0;1,0>:ub   3:w              
 (W)     add (1|M0)               r90.1<1>:d    r5.4<0;1,0>:d     r6.0<0;1,0>:d    {I@1}
+// X selects the routed slot. Y and the SIMD8 subgroup select an eight-row vector.
+// For 512 rows rotate its six-bit index right by two. Mask 0x1f8 keeps the
+// row aligned to eight. Use this same row for the expert loads and the store.
+(W)     cmp (1|M0) (eq)f0.0 null<1>:ud r5.3<0;1,0>:ud 512:uw {A@1}
+(W)     shr (1|M0) r7.0<1>:ud r90.1<0;1,0>:ud 2:uw {A@1}
+(W)     shl (1|M0) r8.0<1>:ud r90.1<0;1,0>:ud 4:uw
+(W)     and (1|M0) r7.0<1>:ud r7.0<0;1,0>:ud 504:uw {A@1}
+(W)     and (1|M0) r8.0<1>:ud r8.0<0;1,0>:ud 504:uw {A@1}
+(W&f0.0) or (1|M0) r90.1<1>:ud r7.0<0;1,0>:ud r8.0<0;1,0>:ud {A@1}
 (W)     cmp (8|M0)    (lt)f1.0   null<1>:ud    r90.1<0;1,0>:ud   r5.3<0;1,0>:ud   {I@1}
 (~f1.0) goto (8|M0)                          L5496                  L5496                
 L1104:
-(W)     mov (1|M0)               r90.2<1>:d    r89.6<0;1,0>:d                  
+(W)     mov (1|M0)               r90.2<1>:d    r89.1<0;1,0>:d
 (W)     shr (1|M0)               r90.3<1>:ud   r5.2<0;1,0>:ud    8:w              
 (W)     shl (1|M0)               r2.0<1>:d     r90.2<0;1,0>:d    2:w               {Compacted,I@2}
 (W)     shr (1|M0)               r3.0<1>:ud    r90.2<0;1,0>:ud   30:w               {$6.src}

@@ -1,5 +1,5 @@
 // The IQ4_XS gate and up projections of a Qwen4 mixture of experts for one token, joined by SiLU:
-// act[slot][r] = silu(gate_e[r] . x) * (up_e[r] . x) with e = routes[slot]. Grid (n / 128, used), 128
+// act[slot][r] = silu(gate_e[r] . x) * (up_e[r] . x) with e = routes[slot]. Grid (used, ceil(n / 128)), 128
 // work-items. Native SIMD8: one subgroup computes eight rows, lane = row, so x is loaded once (uniform)
 // for its eight gate and eight up rows. n is a multiple of 32.
 // Each 32-row strip has four SIMD8 headers per K block, then four sets of
@@ -48,9 +48,13 @@ kernel void moe_iq4xs(global const float* x, global const uchar* gate, global co
   local float2 pairs[256];
   for (uint e = get_local_id(0); e < 256; e += 128) pairs[e] = (float2)(codebook(e & 15u), codebook(e >> 4));
   barrier(CLK_LOCAL_MEM_FENCE);
-  const uint first = get_group_id(0) * 128 + get_sub_group_id() * 8, lane = get_sub_group_local_id();
+  // Rotate the six bits of the SIMD8 row index right by two. Each group visits
+  // four 32-row strips spaced 128 rows apart. Smaller grids need consecutive rows.
+  const uint group_row = get_group_id(1) * 16 + get_sub_group_id();
+  const uint row = n == 512 ? (group_row >> 2) | ((group_row & 3) << 4) : group_row;
+  const uint first = row * 8, lane = get_sub_group_local_id();
   if (first >= n) return;
-  const uint blocks = k / 256, slot = get_group_id(1);
+  const uint blocks = k / 256, slot = get_group_id(0);
   const size_t group = ((size_t)routes[slot] * n + first) / 8;
   const size_t offset = (group / 4) * blocks * 4352 + (group % 4) * 64;
   global const uchar* g = gate + offset;

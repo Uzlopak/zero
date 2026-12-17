@@ -511,19 +511,22 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
     {{3,5,1,4},{5,0,4,2},{2,3,5,1},{0,1,2,3},{1,2,3,4},{4,3,2,5},{5,4,0,1}},
     {{4,5,2,0},{1,3,5,4},{0,1,2,3},{2,0,5,4},{3,2,1,0},{5,1,0,2},{4,0,3,1}}};
   constexpr uint32_t patterns=used==8?3:2;
-  for (uint32_t pattern=0;pattern<patterns+(wide?2u:0u);++pattern)
+  for (uint32_t pattern=0;pattern<patterns+(wide?3u:0u);++pattern)
     for (const uint32_t m:widths()) {
       const bool edges=pattern==patterns+1;
-      if (edges && m!=8) continue;
+      // Three decode groups, with three 32-row strips in the last one.
+      // Applying the 512-row permutation here would leave holes in the output.
+      const bool short_expert=pattern==patterns+2;
+      if ((edges || short_expert) && m!=8) continue;
       // Only one SIMD8 subgroup has rows in the last group. All four must
       // initialize the codebook when a new expert first appears late.
       const bool partial=pattern==patterns;
       if (partial && (m<2 || (m>5 && m!=8))) continue;
-      const uint32_t rows=partial?104:width;
+      const uint32_t rows=partial?104:short_expert?352:width;
       std::vector<uint32_t> routes(m*2*used);
       for (uint32_t t=0;t<m;++t) for (uint32_t s=0;s<used;++s) {
         auto& id=routes[t*2*used+s];
-        if (edges) id=count-used+s;
+        if (edges || short_expert) id=count-used+s;
         else if (partial) id=(s+t)%used+(t+2>=m?used/2:0);
         else if constexpr (used==8) {
           id=(s+t)%used;
@@ -548,12 +551,13 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       auto act=make(activations+width), act_m=make(activations+width);
       auto* single_tail=act.template data<float>()+activations;
       auto* act_tail=act_m.template data<float>()+activations;
+      std::fill_n(act.template data<float>(),activations,-779.f);
       std::fill_n(single_tail,width,-777.f);
       std::fill_n(act_m.template data<float>(),activations,-778.f);
       std::fill_n(act_tail,width,-777.f);
       auto batch=test_value(ZeBatch::create(context,m+1));
       for (uint32_t t=0;t<m;++t)
-        test_ok(batch.add("moe_iq4xs",iq4.kernel,{(rows+127)/128,used,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
+        test_ok(batch.add("moe_iq4xs",iq4.kernel,{used,(rows+127)/128,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
             ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(act,size_t(t)*used*rows*4),u(hidden),u(rows)}));
       test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{(rows+iq_rows-1)/iq_rows,m*used,1},{iq_rows,1,1},
           {x,gate,up,routes_b,act_m,u(hidden),u(rows),u(used),u(m)}));
@@ -565,7 +569,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
                    "moe_iq4xs wrote past the last expert"+at);
       test_require(std::all_of(act_tail,act_tail+width,[](float value){ return value==-777.f; }),
                    "moe_iq4xs_m wrote an inactive row"+at);
-      if (partial || edges) continue;
+      if (partial || edges || short_expert) continue;
       // The down projections of the same routes: moe_q4k_m against moe_q4k per token, each slot's input its own row.
       const auto e_act=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*used*width,1.f));
       const size_t values=size_t(m)*used*hidden;
