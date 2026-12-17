@@ -281,8 +281,7 @@ Status Qwen4Ze::read_taps(uint32_t position, std::vector<float>& out) const {
 
 Status Qwen4Ze::keep_residual(uint32_t layer) { return read(*s_->residual,residuals_[layer]); }
 
-Status Qwen4Ze::adopt(const Qwen4ZePrefill& graph) {
-  const void* last=graph.residual(graph.width-1);
+Status Qwen4Ze::adopt(const void* last) {
   if (!last) return failure("Qwen4: no chunk residual");
   return context_->copy(s_->residual->mapped(),last,size_t(c_.hidden)*c_.hc_count*4);
 }

@@ -10,6 +10,7 @@
 #include "layers/attn.hpp"
 #include "runner/kernel.hpp"
 #include "speculation/taps.hpp"
+#include "speculation/verify.hpp"
 #include "runner/weights.hpp"
 #include "ze/batch.hpp"
 
@@ -52,7 +53,13 @@ class Qwen4ZePrefill {
   }
   uint32_t capacity() const { return capacity_; }
   const uint32_t width;  // tokens per chunk, a multiple of 8
-  // With the DFlash 2 drafter the prompt's last `tail` tokens run one at a time, so their taps are exact: how many
+  // One verification graph opens the same attention gate for all its rows.
+  static constexpr uint32_t exact_width(uint32_t start,uint32_t count,uint32_t blocks) {
+    uint32_t width=std::min(count,Qwen4ZeVerify::max_width);
+    while (width>1 && qwen4_qsa_selects_at(start,blocks)!=qwen4_qsa_selects_at(start+width-1,blocks)) --width;
+    return width;
+  }
+  // With DFlash 2 the prompt's last `tail` tokens use decode arithmetic for exact taps. How many
   // of a call's `count` tokens those are, when `following` more of the prompt come after the call.
   static constexpr size_t exact_tokens(size_t tail, size_t count, size_t following) {
     return following<tail?std::min(tail-following,count):0;

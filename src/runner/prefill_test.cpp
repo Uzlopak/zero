@@ -52,7 +52,13 @@ int main() {
     config.*field=value;
     test_require(!accepted(40,4096,8),"an unsupported shape was accepted");
   }
-  // The tokens run one at a time are the whole prompt's last `tail`, however the prompt is split into calls.
+  // Exact rows in one run must all use the same attention path.
+  const auto width=Qwen4ZePrefill::exact_width;
+  test_require(width(519,32,512)==8 && width(0,7,512)==7,"DFlash2 tail and leading remainder");
+  test_require(width(550,1,512)==1 && width(123,0,512)==0,"short exact runs");
+  test_require(width(2048,8,512)==3 && width(2050,8,512)==1,"stop before the first sparse row");
+  test_require(width(2051,8,512)==8 && width(2059,5,512)==5,"exact sparse runs");
+  // The whole prompt's last `tail` tokens use decode arithmetic across calls.
   const auto exact=Qwen4ZePrefill::exact_tokens;
   test_require(exact(32,1024,0)==32,"the end of a prompt is exact");
   test_require(exact(32,1024,1)==31,"tokens that follow count toward the tail");

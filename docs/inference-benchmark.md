@@ -337,6 +337,13 @@ commit. The remaining rows can share a single graph when they fit the
 available scratch space. A final eight-row tile keeps its original kernels
 while full sixteen-row tiles use the wide kernels.
 
+DFlash 2 uses the verification trunk for the leading remainder and the
+exact tail (32 tokens by default). Each pass processes up to eight rows
+with decode arithmetic, records the drafter's taps and commits all rows.
+A pass stops before the attention path changes from dense to sparse.
+Single rows still use the decode path. When selection is needed, only
+the last residual goes through the output head.
+
 Each sequence keeps the three most recently used exact prefix widths and
 the three most recently used combined batch widths in separate caches.
 A hit reuses the recorded commands with fresh token IDs, engram rows and
@@ -362,3 +369,8 @@ chunks with both FP32 and NVFP4 KV.
 ```sh
 ./build/qwen4_ze_prefill_exact_check MODEL.gguf ENGRAM build/ze
 ```
+
+Append the DFlash 2 directory to check the exact tail, including saved
+taps and a forced dense-to-sparse transition. To measure this path, use
+the CLI prompt timing with `-md` and compare the same prompt and draft
+limit across builds. Plain `zero bench` runs without a drafter.

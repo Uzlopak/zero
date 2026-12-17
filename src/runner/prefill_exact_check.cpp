@@ -1,4 +1,4 @@
-// Opt-in real-model oracle. Reproduce the original scalar prefix and descending power-of-two chunks.
+// Opt-in real-model oracle. Reproduce the scalar prefix, power-of-two chunks and scalar DFlash 2 tail.
 #include "runner/ze.hpp"
 #include <algorithm>
 #include <bit>
@@ -10,15 +10,18 @@
 
 namespace {
 using namespace zero;
-[[nodiscard]] Status original(Qwen4Ze& gpu,std::span<const uint32_t> input) {
+[[nodiscard]] Status original(Qwen4Ze& gpu,std::span<const uint32_t> input,size_t tail,size_t following) {
+  const auto exact=input.last(std::min(input.size(),tail>following?tail-following:0));
+  input=input.first(input.size()-exact.size());
   while (input.size()%8) {
     ZERO_CHECK(gpu.forward(input.front()));
     input=input.subspan(1);
   }
   for (uint32_t width:Qwen4ZePrefill::widths) while (input.size()>=width) {
-    ZERO_CHECK(gpu.prefill(input.first(width)));
+    ZERO_CHECK(gpu.prefill(input.first(width),tail));
     input=input.subspan(width);
   }
+  for (const uint32_t token:exact) ZERO_CHECK(gpu.forward(token));
   return {};
 }
 struct Snapshot {
@@ -27,15 +30,17 @@ struct Snapshot {
   ~Snapshot() { if (created) std::remove(path); }
 };
 [[nodiscard]] Result<std::vector<uint32_t>> inspect(Qwen4Ze& gpu,std::span<const uint32_t> input,
-                                                   bool reference,Snapshot& state) {
+                                                   bool reference,Snapshot& state,size_t tail) {
   gpu.reset();
   ZERO_CHECK(gpu.set_sampling(0,1,42));
   // End on a complete QSA pool. The cache file also stores unused bytes of a partial pool.
   for (size_t i=0;i<(4-input.size()%4)%4;++i) ZERO_CHECK(gpu.forward(103));
-  ZERO_CHECK(gpu.prefill(input.first(8)));
+  if (reference && tail) {
+    for (const uint32_t token:input.first(8)) ZERO_CHECK(gpu.forward(token));
+  } else ZERO_CHECK(gpu.prefill(input.first(8)));
   input=input.subspan(8);
   const bool select=input.size()==11 || input.size()==14 || input.size()==520 || input.size()==1023;
-  if (reference) ZERO_CHECK(original(gpu,input));
+  if (reference) ZERO_CHECK(original(gpu,input,tail,select?0:1));
   else if (select) ZERO_CHECK(gpu.prefill(input));
   else {
     ZERO_CHECK(gpu.prefill_only(input,1));
@@ -60,7 +65,7 @@ struct Snapshot {
   return bits;
 }
 [[nodiscard]] Status run(int argc,char** argv) {
-  if (argc!=4) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR");
+  if (argc!=4 && argc!=5) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR [DFLASH2_DIR]");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
@@ -69,15 +74,22 @@ struct Snapshot {
   for (bool nvfp4:{false,true}) {
     Qwen4ZeOptions options;
     options.positions=1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
+    if (argc==5) {
+      options.dflash2=argv[4];
+      options.qsa=64;  // Exercise the attention switch inside short exact runs.
+    }
+    const size_t tail=options.dflash2.empty()?0:options.dflash2_exact_tail;
     ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
     // Change the input when revisiting a cached width, including after eviction.
     size_t offset=0;
-    for (int count:{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530}) {
+    constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530};
+    constexpr int draft[]{1,8,11,14,31,32,39,62,70,520};
+    for (int count:tail?std::span<const int>(draft):std::span<const int>(plain)) {
       const auto input=std::span(tokens).subspan(offset%8,size_t(count)+8);
       ++offset;
       Snapshot a,b;
-      ZERO_ASSIGN(before,inspect(*gpu,input,true,a));
-      ZERO_ASSIGN(after,inspect(*gpu,input,false,b));
+      ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail));
+      ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail));
       std::ifstream left(a.path,std::ios::binary),right(b.path,std::ios::binary);
       if (!left || !right) return failure("cannot open saved states");
       char x[8192],y[8192];

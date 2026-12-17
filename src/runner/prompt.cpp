@@ -37,11 +37,11 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
   return adopt(graph);
 }
 
-Status Qwen4Ze::exact_prefix(std::span<const uint32_t> tokens) {
+Status Qwen4Ze::exact_prefix(std::span<const uint32_t> tokens,bool select_last) {
   const uint32_t start=uint32_t(tokens_.size()),width=uint32_t(tokens.size());
   ZERO_ASSIGN(prefix,prefixes_.get(width,[&] {
     return Qwen4ZeVerify::create(*context_,kernel_directory_,*weights_,c_,engram_,positions_,
-        width,options_.nvfp4_kv,nullptr,{},Qwen4ZeVerify::Mode::prefix);
+        width,options_.nvfp4_kv,taps_?&*taps_:nullptr,{},Qwen4ZeVerify::Mode::prefix);
   }));
   tokens_.insert(tokens_.end(),tokens.begin(),tokens.end());
   const auto read_rows=[&]() -> Status {
@@ -56,7 +56,10 @@ Status Qwen4Ze::exact_prefix(std::span<const uint32_t> tokens) {
   auto* profile=profiling_?&profile_:nullptr;
   ZERO_CHECK(prefix->run(tokens,start,read_rows,{},profile));
   if (activity_) ZERO_CHECK(collect_experts(width,(1u<<width)-1));
-  return prefix->commit(width,profile);
+  ZERO_CHECK(prefix->commit(width,profile));
+  if (!select_last) return {};
+  ZERO_CHECK(adopt(prefix->residual(width-1)));
+  return select();
 }
 
 Status Qwen4Ze::prefill(std::span<const uint32_t> tokens, size_t following) {
@@ -75,7 +78,18 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     return failure("Qwen4: tokens or positions out of range");
   ZERO_CHECK(weights_->commit_state(tokens_.size()+tokens.size()));
   const auto failed=[&](Status status) { failed_=!status; return status; };
-  // DFlash 2 reads the taps of the positions before it: the prompt's last tokens run one at a time, the rest in chunks.
+  // DFlash 2 needs exact taps. Commit every row, but only select at the original call boundary.
+  const auto exact_rows=[&](std::span<const uint32_t> rows,bool select_end)->Status {
+    while (!rows.empty()) {
+      const uint32_t width=dflash_ && !options_.trace && options_.batched?
+          Qwen4ZePrefill::exact_width(uint32_t(tokens_.size()),uint32_t(rows.size()),qsa_blocks()):1;
+      const bool last=select_end && width==rows.size();
+      if (width==1) ZERO_CHECK(step(rows.front(),last,decode));
+      else ZERO_CHECK(exact_prefix(rows.first(width),last));
+      rows=rows.subspan(width);
+    }
+    return {};
+  };
   const size_t exact=dflash_ && options_.batched?
       Qwen4ZePrefill::exact_tokens(options_.dflash2_exact_tail,tokens.size(),following):0;
   if (exact) {
@@ -84,9 +98,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     // for neutral sampling while keeping penalty draws independent of this split.
     if (head) ZERO_CHECK(prefill_impl(tokens.first(head),following+exact,select_last && !penalties_.enabled()));
     selected_=false;
-    for (size_t j=head;j<tokens.size();++j)
-      if (const Status status=step(tokens[j],select_last && j+1==tokens.size(),decode);!status) return failed(status);
-    return {};
+    return failed(exact_rows(tokens.last(exact),select_last));
   }
   selected_=false;
   size_t i=0;
@@ -101,8 +113,8 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
       if (const Status status=exact_prefix(tokens.first(plan.prefix));!status) return failed(status);
       i=plan.prefix;
     }
-    for (;i<remainder;++i)
-      if (const Status status=step(tokens[i],false);!status) return failed(status);
+    ZERO_CHECK(failed(exact_rows(tokens.subspan(i,remainder-i),false)));
+    i=remainder;
     const Qwen4ZePrefill* last=nullptr;
     if (plan.combined) {
       auto graph=combined_.get(plan.combined,[&] {
@@ -121,8 +133,6 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     if (!draft_block_) ZERO_CHECK(failed(adopt(*last)));
     return failed(select());
   }
-  for (;i<tokens.size();++i)
-    if (const Status status=step(tokens[i],select_last && i+1==tokens.size(),decode);!status) return failed(status);
-  return {};
+  return failed(exact_rows(tokens,select_last));
 }
 }

@@ -54,8 +54,7 @@ struct Qwen4ZeOptions {
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
   uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on
                           // its own output streams (the MTP layer is trained for several steps)
-  uint32_t dflash2_exact_tail=32;  // with dflash2 and batched prefill: the last this many prompt tokens run one at a time, so their taps
-                                   // are exact (the batched path's are approximate and cost the drafter acceptance)
+  uint32_t dflash2_exact_tail=32;  // Keep decode arithmetic for the last prompt rows so DFlash 2 reads exact taps.
   bool dflash2_sampled=false;   // with dflash2 and sampling: the drafter samples its path (its own draws, apart from the sampling
                                 // sequence, so the output stays the same) instead of taking the best; never keeps more drafts
   bool adaptive=true;     // with dflash2: the verify width follows the confidences (dflash2_width.hpp).
@@ -235,11 +234,12 @@ class Qwen4Ze {
   [[nodiscard]] Status follow(uint32_t token, size_t position);
   [[nodiscard]] Result<ZeBatch*> batch(uint32_t capacity);
   [[nodiscard]] Status prefill_impl(std::span<const uint32_t>, size_t following, bool select_last, bool decode=false);
-  [[nodiscard]] Status exact_prefix(std::span<const uint32_t>);
+  [[nodiscard]] Status exact_prefix(std::span<const uint32_t>,bool select_last=false);
   [[nodiscard]] Status step(uint32_t token, bool last, bool decode=false);
   [[nodiscard]] Status chunk(Qwen4ZePrefill&, std::span<const uint32_t> tokens);
   // Copies a chunk's last residual into the one-token path's, for the head.
-  [[nodiscard]] Status adopt(const Qwen4ZePrefill&);
+  [[nodiscard]] Status adopt(const void* last);
+  [[nodiscard]] Status adopt(const Qwen4ZePrefill& graph) { return adopt(graph.residual(graph.width-1)); }
   // Runs the head on the residual: greedy or sampled token selection.
   [[nodiscard]] Status select();
   // The next uniform draw of the sampling sequence.
