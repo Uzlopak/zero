@@ -5,12 +5,18 @@
 #include "ze/batch.hpp"
 #include <algorithm>
 #include <array>
+#include <cstring>
 
 using namespace zero;
 int main(int argc,char** argv) {
   test_require(argc==2,"usage: qwen4_ze_moe_q4k_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   auto kernel=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_q4k"));
+  auto decode=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_q4k_decode"));
+  auto sum=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_sum"));
+  const auto& info=decode.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes && !info.private_bytes &&
+               info.local_bytes<=1024,"Q4_K decode resource regression");
   test_require(kernel.kernel.info().subgroup_size==8 && kernel.kernel.info().registers==128 &&
       !kernel.kernel.info().spill_bytes && !kernel.kernel.info().private_bytes,"Q4_K resource regression");
   const auto upload=[&](const auto& values) {
@@ -67,6 +73,29 @@ int main(int argc,char** argv) {
       auto host=test_value(ZeBuffer::create(*context,output.size()));
       test_ok(context->copy(host.mapped(),output.mapped(),output.size()));
       const auto* words=host.data<uint32_t>();
+      if (s.n==2048 && s.k==512 && s.used==8) {
+        // Cached experts can use different slot IDs from the original weighted routes.
+        auto mix=qwen4_test_noise(rng,16,1.f);
+        std::fill_n(mix.begin(),8,0.f);
+        const auto route_weights=upload(mix), shared=upload(qwen4_test_noise(rng,s.n,1.f));
+        const auto gate=upload(std::array<float,1>{replay?-1.75f:0.625f});
+        auto fused=upload(std::vector<uint32_t>(output.size()/4,guard));
+        auto want=upload(std::vector<uint32_t>(s.n+2*pad,guard));
+        auto got=upload(std::vector<uint32_t>(s.n+2*pad,guard));
+        auto check=test_value(ZeBatch::create(*context,2));
+        test_ok(check.add("moe_sum",sum.kernel,{s.n/128,1,1},{128,1,1},
+            {shared,gate,ZeArg(output,pad*4),route_weights,ZeArg(want,pad*4),u(s.n),u(s.used)}));
+        test_ok(check.add("moe_q4k_decode",decode.kernel,{s.n/32,1,1},{256,1,1},
+            {inputs,weights,routes,ZeArg(fused,pad*4),shared,gate,route_weights,ZeArg(got,pad*4)}));
+        test_ok(check.prepare());
+        test_ok(check.run());
+        std::vector<uint32_t> rows(fused.size()/4),expected(want.size()/4),actual(got.size()/4);
+        test_ok(context->copy(rows.data(),fused.mapped(),fused.size()));
+        test_ok(context->copy(expected.data(),want.mapped(),want.size()));
+        test_ok(context->copy(actual.data(),got.mapped(),got.size()));
+        test_require(std::memcmp(words,rows.data(),output.size())==0,"Q4_K decode changed routed rows");
+        test_require(expected==actual,"Q4_K decode changed the weighted sum or output guards");
+      }
       for(uint32_t g=0;g<pad;++g)
         test_require(words[g]==guard && words[output.size()/4-1-g]==guard,"Q4_K crossed output guard");
       const size_t row_bytes=size_t(s.k/256)*144;

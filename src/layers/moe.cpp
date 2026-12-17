@@ -4,9 +4,9 @@
 
 namespace zero {
 namespace {
-enum Kernel { router, route, iq4, q4, q8, swiglu, sum, q5, q5e, router_decode, count };
+enum Kernel { router, route, iq4, q4, q8, swiglu, sum, q5, q5e, router_decode, q4_decode, count };
 constexpr std::array<const char*,count> names{"moe_router_block","moe_top","moe_iq4xs","moe_q4k","dense_proj_q8",
-    "swiglu","moe_sum","dense_q5k","moe_q5k","moe_router_decode"};
+    "swiglu","moe_sum","dense_q5k","moe_q5k","moe_router_decode","moe_q4k_decode"};
 }
 
 Result<uint32_t> qwen4_router_rows(const ZeBuffer& weights, uint32_t rows, uint32_t width) {
@@ -85,6 +85,12 @@ Status Qwen4ZeMoe::record(ZeBatch& batch, const Qwen4ZeMoeShape& s, const ZeBuff
   // X walks routed slots. Y selects 128 rows, spread across four strips for 512-row experts.
   ZERO_CHECK(add(iq4,{s.used,(s.width+127)/128,1},128,{x,routed(w.gate),routed(w.up),ids,t.act,u(s.hidden),u(s.width)},false));
   ZERO_CHECK(dense(t.shared_act,w.shared_down,t.shared,s.shared_width,s.hidden,true));
+  // Four SIMD8 subgroups per slot project 32 rows. Slot zero folds all eight
+  // results in route order, using the original weights even when IDs are remapped.
+  if (s.hidden==2048 && s.width==512 && s.used==8 && t.act.size()<=UINT32_MAX && w.down.size()<=UINT32_MAX &&
+      ids.size()<=UINT32_MAX && t.outputs.size()<=UINT32_MAX && t.shared.size()<=UINT32_MAX &&
+      t.gate_sum.size()<=UINT32_MAX && t.routes.size()<=UINT32_MAX && y.size()<=UINT32_MAX)
+    return add(q4_decode,{s.hidden/32,1,1},256,{t.act,routed(w.down),ids,t.outputs,t.shared,t.gate_sum,t.routes,y});
   // moe_q4k: eight rows per subgroup of 8.
   ZERO_CHECK(add(q4,{(s.hidden+127)/128,s.used,1},128,{t.act,routed(w.down),ids,t.outputs,u(s.width),u(s.hidden),u(s.width)}));
   return add(sum,{(s.hidden+127)/128,1,1},128,{t.shared,t.gate_sum,t.outputs,t.routes,y,u(s.hidden),u(s.used)});
