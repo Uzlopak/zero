@@ -1,4 +1,4 @@
-// The paired-row prefill path must match the original SIMD8 recurrence bit for bit.
+// The eight-row prefill path must match the original SIMD8 recurrence bit for bit.
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
@@ -11,9 +11,9 @@ int main(int argc,char** argv) {
   test_require(argc==2,"usage: gdn_prefill_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
   const auto original=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn"));
-  const auto paired=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn_prefill"));
-  const auto info=paired.kernel.info();
-  test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes &&
+  const auto tiled=test_value(Qwen4ZeKernel::load(*context,argv[1],"gdn_prefill"));
+  const auto info=tiled.kernel.info();
+  test_require(info.subgroup_size==8 && info.registers==256 && !info.spill_bytes &&
                !info.private_bytes && !info.local_bytes,"unexpected GDN prefill resources");
   constexpr uint32_t heads=32, keys=16, width=128, rows=heads*width, capacity=513;
   std::mt19937 rng(1701);
@@ -31,13 +31,13 @@ int main(int argc,char** argv) {
   initial.resize(initial.size()+width,-777.f);
   const std::vector<float> filled((capacity+1)*rows,-778.f);
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  for (uint32_t m:{0u,1u,7u,8u,capacity}) {
+  for (uint32_t m:{0u,1u,2u,7u,8u,9u,32u,65u,capacity}) {
     const auto step=upload(std::vector<uint32_t>{31,m,0,0});
     auto memory=upload(initial), state=upload(initial), expected=upload(filled), out=upload(filled);
     auto batch=test_value(ZeBatch::create(*context,2));
     test_ok(batch.add("gdn",original.kernel,{8,heads,1},{128,1,1},
         {x,bias,a,expected,memory,alpha,beta,expected,step,u(heads),u(keys),u(0)}));
-    test_ok(batch.add("gdn_prefill",paired.kernel,{4,heads,1},{128,1,1},
+    test_ok(batch.add("gdn_prefill",tiled.kernel,{1,heads,1},{128,1,1},
         {x,bias,a,out,state,alpha,beta,step}));
     test_ok(batch.prepare());
     test_ok(batch.run());
