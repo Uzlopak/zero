@@ -200,11 +200,11 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
     test_require(info.subgroup_size==8 && info.registers==(large?256u:128u) && !info.spill_bytes && !info.private_bytes,
                  "unexpected SIMD8 HC kernel resources");
   }
-  constexpr uint32_t columns=8;
+  const uint32_t columns=tile==32?16u:8u;
   if (exact) test_require(down_m.kernel.info().local_bytes==2*16*32*8*sizeof(float),
                           "unexpected HC down partial sum storage");
   test_require(up_m.kernel.info().local_bytes==(exact?tile:wide?8u:4u)*streams*columns*sizeof(float),
-               "HC up SLM must hold one eight-column gate tile per stream and token");
+               "HC up SLM must hold one gate tile per stream and token");
   std::vector<uint32_t> words(size_t(n)*total/4);
   for (auto& v:words) v=uint32_t(rng());
   std::vector<_Float16> scales(size_t(n)*total/32);

@@ -86,9 +86,10 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
       ZERO_CHECK(add("hc_down_q8_m",{(lows+1)/2,1,1},{row(buffer("residual"),t,wide),*norm,*down.words,*down.scales,
           row(buffer("low"),t,lows),row(buffer("norms"),t,streams),u(hidden),u(lows),u(rank),f(1.f/float(streams)),
           f(c_.epsilon),u(tokens)},t+tokens==m));
-    // Four SIMD8 subgroups per stream each project two columns of the same gate tile.
+    // Each SIMD8 subgroup projects four columns in the 32-token kernel and two otherwise.
+    const uint32_t columns=tokens==prefix_width?16u:8u;
     for (uint32_t t=0;t<m;t+=tokens)
-      ZERO_CHECK(add("hc_up_q6k_m",{hidden/8,1,1},{row(buffer("low"),t,lows),*up,row(buffer("residual"),t,wide),
+      ZERO_CHECK(add("hc_up_q6k_m",{hidden/columns,1,1},{row(buffer("low"),t,lows),*up,row(buffer("residual"),t,wide),
           *norm,row(buffer("norms"),t,streams),row(buffer("mixed"),t,hidden),u(hidden),u(lows),u(tokens)},t+tokens==m));
     if(prefix.ends_with("hc_attn")) {
       if(!segments_.empty())ZERO_CHECK(joint_taps(batch,i));

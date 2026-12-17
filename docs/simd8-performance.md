@@ -386,8 +386,37 @@ preserve the stored numbers exactly.
   Q6_K rows and their scales in registers across the entire tile. Two
   activation buffers let it load one token while projecting the previous
   one. After the barrier, each SIMD8 subgroup mixes one token.
-  `hc_up_q6k_m32` reuses both rows across 16 pairs and stages 4 KiB
-  of gates. Subgroup `g` mixes tokens `g` and `g+16`.
+* **Use both dimensions of an HC up tile.** The original
+  `hc_up_q6k_m32` projected two rows for one token at a time. Four
+  FP32 rows reused the inputs more, but took longer in the first
+  comparison. To fit two tokens as well, keep only the high word of
+  each expanded Q6_K integer. The low word is zero for every code
+  from −32 to 31. Four rows now fit in 64 GRFs. Scales, activations
+  and accumulation stay FP32. Interleave eight independent dots
+  and load both tokens in part order 0, 2, 1, 3 for each half.
+  The workgroup covers 16 columns and stages 8 KiB of gates.
+  Subgroups `2g` and `2g+1` mix adjacent SIMD8 strips for tokens
+  `g`, `g+8`, `g+16` and `g+24`, reusing the four norm weight strips.
+  Across 80 captured projections the mean of five paired GPU timing
+  medians fell from 129.0 to 124.2 microseconds per projection. A
+  local build of the unprofiled benchmark with DFlash2 enabled averaged
+  153.94 and 154.45 PP32 over 48 samples per version. The default exact
+  tail is 32 tokens, so the kernel accounts for a smaller fraction of
+  longer prompts. Plain prefill uses `hc_up_mix_batch16` for full tiles.
+* **Check the reduction order before sharing HC up.** Plain prefill
+  accumulates groups of eight inputs per lane. The exact kernel forms
+  four-input dots and reduces across lanes in decode order. On 80 captured
+  projections the largest difference in mixed output was only 3.82e-6.
+  On the 129-token prefix of `prompts/prefill570.txt`, the first expert
+  change occurred in layer 2. Across the 128 batched tokens and 40 layers,
+  613 of 5,120 top-eight sets changed. Mean KL against decode on the eight
+  standard cuts rose from 4.00e-7 to 2.69e-3 nats. Launching all 32-token
+  tiles in one grid matched separate exact launches bit for bit. At 512
+  tokens the 80 HC up calls took 89.6 ms in that grid versus 68.3 ms with
+  the plain kernel, averaged over three profiled passes on the Arc 140T.
+  The first six PP512 samples per build gave mixed results. A longer
+  unprofiled PP512 comparison with 20 samples per build favored the
+  plain kernel in both run orders, averaging 637.1 versus 617.5 tokens/s.
 * **Reuse SLM across stream pairs.** The first 32-token HC down trial
   doubled the partial sums to 40 KiB and slowed the kernel. Moving the
   sum of squares into the packer and processing streams in pairs cut

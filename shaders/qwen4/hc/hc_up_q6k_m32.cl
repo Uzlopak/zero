@@ -11,10 +11,10 @@
 // bits 2p of byte l of the 32 at 128 + 32h; scale h * 8 + 2p + l / 16 covers 16 of them.
 // SIMD8: a group of 16 subgroups of 8 takes the 4R values c0 .. c0 + 4R - 1 of every stream; subgroup g takes
 // stream g / 4, rows c0 + (g % 4) R + r. Lane l block-reads nibble words l + 8i and high-bit words l, l + 8.
-// The reference visits a pair at a time. Assembly keeps both expanded rows across all sixteen pairs.
+// The reference visits a pair at a time. Assembly keeps all four expanded rows across all sixteen pairs.
 // The gates meet in SLM. Grid: width / (4R).
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
-#define R 2
+#define R 4
 #define STREAMS 4
 #define TOKENS 32
 __attribute__((intel_reqd_sub_group_size(8), reqd_work_group_size(128, 1, 1)))
@@ -85,9 +85,9 @@ kernel void hc_up_q6k_m32(global const float* restrict x, global const uchar* re
     }
   }
   barrier(CLK_LOCAL_MEM_FENCE);
-  // SIMD8 subgroup g mixes one eight-column strip for tokens g and g+16.
+  // Each pair of SIMD8 subgroups mixes two adjacent eight-column strips per token.
   const uint id = get_local_id(0), j = id % (4 * R);
-  for (uint t = group; t < m; t += 16) {
+  for (uint t = group / 2; t < m; t += 8) {
     const uint c = c0 + j;
     global const float* res = residual + t * STREAMS * width;
     float sum = 0.0f;
