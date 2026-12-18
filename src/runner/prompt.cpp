@@ -21,7 +21,7 @@ Status Qwen4Ze::chunk(Qwen4ZePrefill& graph, std::span<const uint32_t> tokens) {
   // The block follows the chunk: token t + 1 with the residual after token t, then the last residual stays
   // for the next token's turn.
   const size_t bytes=size_t(c_.hidden)*c_.hc_count*4;
-  if(!draft_prefill_.empty()) {
+  if(tokens.size()>1 && !draft_prefill_.empty()) {
     const auto index=std::ranges::find_if(chunks_,[&](const auto& candidate){return candidate.get()==&graph;});
     if(index==chunks_.end()) return failure("Qwen4: unknown MTP prefill chunk",ErrorCode::internal);
     const size_t at=size_t(index-chunks_.begin());
@@ -78,8 +78,18 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     return failure("Qwen4: tokens or positions out of range");
   ZERO_CHECK(weights_->commit_state(tokens_.size()+tokens.size()));
   const auto failed=[&](Status status) { failed_=!status; return status; };
+  const bool packed=packed_trunk()!=nullptr;
   // Leading remainders and optional exact tails commit every row and select only at the call boundary.
   const auto exact_rows=[&](std::span<const uint32_t> rows,bool select_end)->Status {
+    if (packed && !rows.empty()) {
+      ZERO_ASSIGN(graph,combined_.get(1,[&] {
+        return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
+            1,chunks_.front().get(),true,taps_?&*taps_:nullptr,options_.qsa_pair);
+      }));
+      for (const auto& id:rows) ZERO_CHECK(chunk(*graph,{&id,1}));
+      if (!draft_block_ && select_end) ZERO_CHECK(adopt(*graph));
+      return select_end?select():Status{};
+    }
     while (!rows.empty()) {
       const uint32_t width=dflash_ && !options_.trace && options_.batched?
           Qwen4ZePrefill::exact_width(uint32_t(tokens_.size()),uint32_t(rows.size()),qsa_blocks()):1;
@@ -109,7 +119,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     const bool can_combine=layers_==c_.layers && !draft_block_ && !options_.ngram;
     const auto plan=can_combine?Qwen4ZePrefill::plan(uint32_t(tokens.size()),uint32_t(tokens_.size()),qsa_blocks(),
         chunks_.front()->capacity()):Qwen4ZePrefill::Plan{};
-    if (plan.prefix) {
+    if (plan.prefix && !packed) {
       if (const Status status=exact_prefix(tokens.first(plan.prefix));!status) return failed(status);
       i=plan.prefix;
     }

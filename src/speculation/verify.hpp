@@ -29,6 +29,7 @@
 
 namespace zero {
 
+class Qwen4ZePrefill;
 class Qwen4ZeVerify {
  public:
   static constexpr uint32_t max_width=8;
@@ -40,7 +41,7 @@ class Qwen4ZeVerify {
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeVerify>> create(ZeContext&, const std::string& directory,
       Qwen4ZeWeights&, const Qwen4Config&, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
       bool nvfp4=false, const Qwen4ZeTaps* taps=nullptr,std::span<const SegmentSpec> segments={},
-      Mode mode=Mode::verify);
+      Mode mode=Mode::verify,Qwen4ZePrefill* packed=nullptr);
   [[nodiscard]] Status run_joint(std::span<const SegmentRun>,const std::function<Status()>& read_rows,ZeProfile* profile=nullptr);
   [[nodiscard]] Status commit_joint(std::span<const uint32_t> accepted,ZeProfile* profile=nullptr);
   // Engram rows of token t, filled by `read_rows` during run() while the GPU runs the layers before the engram.
@@ -64,11 +65,14 @@ class Qwen4ZeVerify {
   const ZeBuffer* logits() const { return sample_gate_?buffers_.at("vocab_logits"):nullptr; }
 
  private:
+  friend class Qwen4ZePrefill;
   Qwen4ZeVerify(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
       : width(tokens), context_(context), w_(weights), c_(config) {}
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);
   [[nodiscard]] Status record_head(ZeBatch&);
   [[nodiscard]] Status joint_ple(ZeBatch&,const std::string&,const ZeBuffer& conv);
+  [[nodiscard]] Status defer_gdn(ZeBatch&,const std::string&,const ZeBuffer& input,const ZeBuffer& mixed,
+      const ZeBuffer& alpha,const ZeBuffer& history,const ZeBuffer& memory,const ZeBuffer& dt,const ZeBuffer& a);
   [[nodiscard]] Status joint_gdn(ZeBatch&,const std::string&,const ZeBuffer& input,const ZeBuffer& mixed,
       const ZeBuffer& alpha,const ZeBuffer& deltas,const ZeBuffer& conv,const ZeBuffer& dt,const ZeBuffer& a);
   [[nodiscard]] Status joint_attn(ZeBatch&,const std::string&,const ZeBuffer& qn,const ZeBuffer& kn,

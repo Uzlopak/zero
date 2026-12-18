@@ -24,6 +24,11 @@ int main(int argc,char** argv) {
     std::fill_n(values.data(),k,0.f);
     const auto x=qwen4_test_upload(*context,values);
     const auto z=qwen4_test_upload(*context,qwen4_test_noise(rng,m*k,7.f));
+    // Packed decode appends the gate to QKV. Exercise the same byte offset
+    // with nonzero rows and compare against a standalone gate allocation.
+    const size_t offset=m==24?8192*4:0;
+    auto joined=dev(offset+z.size());
+    test_ok(context->copy(joined.data<uint8_t>()+offset,z.mapped(),z.size()));
     const auto w=qwen4_test_upload(*context,qwen4_test_noise(rng,128,2.f));
     const auto step=qwen4_test_upload(*context,std::vector<uint32_t>{87,m,std::bit_cast<uint32_t>(1e-6f),0});
     const auto y=dev(m*k*4);
@@ -32,7 +37,7 @@ int main(int argc,char** argv) {
     auto a=test_value(ZeBatch::create(*context,2)),b=test_value(ZeBatch::create(*context,1));
     test_ok(a.add("gdn_out_sigmoid",gate.kernel,{(heads+15)/16,m,1},{128,1,1},{x,w,z,y,step,u(heads)}));
     test_ok(a.add("q16_pack",pack.kernel,{m*k/512,1,1},{128,1,1},{y,y,want,step,u(m),u(k),u(5)}));
-    test_ok(b.add("gdn_out_q16",fused.kernel,{(heads+15)/16,m,1},{128,1,1},{x,w,z,got,step,u(heads)}));
+    test_ok(b.add("gdn_out_q16",fused.kernel,{(heads+15)/16,m,1},{128,1,1},{x,w,ZeArg(joined,offset),got,step,u(heads)}));
     test_ok(a.prepare());
     test_ok(b.prepare());
     test_ok(a.run());

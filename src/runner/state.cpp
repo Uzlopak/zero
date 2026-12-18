@@ -11,8 +11,9 @@
 
 namespace zero {
 namespace {
-// Version 5 binds checkpoints to the backing files and tap layout.
-constexpr uint64_t layout_version=5;
+// Version 5 is the original mixed path. Version 6 was used by the all-scalar
+// parity experiment. Packed NVFP4 has a different recurrent state from both.
+constexpr uint64_t layout_version=5, packed_layout_version=7;
 
 uint64_t cache_headroom(uint64_t reserve) {
   const auto free=available_memory();
@@ -60,7 +61,8 @@ Result<uint64_t> Qwen4Ze::state_identity() const {
     return failure("Qwen4: model, engram or drafter changed while loaded; reload before using the prompt cache",
                    ErrorCode::validation);
   uint64_t hash=1469598103934665603ull;
-  for (const uint64_t value:{layout_version,sources,uint64_t(file_.mapped_size()),file_.tensor_count(),uint64_t(layers_),
+  const auto version=packed_trunk()?packed_layout_version:layout_version;
+  for (const uint64_t value:{version,sources,uint64_t(file_.mapped_size()),file_.tensor_count(),uint64_t(layers_),
                              uint64_t(c_.kv_heads),uint64_t(c_.value_heads),uint64_t(c_.state_size),uint64_t(c_.pool),
                              uint64_t(positions_),uint64_t(options_.nvfp4_kv),uint64_t(options_.qsa),
                              uint64_t(options_.draft),uint64_t(weights_->states().size()),

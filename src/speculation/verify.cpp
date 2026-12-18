@@ -1,5 +1,6 @@
 // Creation and execution of the verify trunk and its commit.
 #include "speculation/verify.hpp"
+#include "runner/prefill.hpp"
 #include "layers/ple.hpp"
 #include "layers/attn.hpp"
 #include "cli/model_sampler.hpp"
@@ -14,8 +15,10 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context, const std::string& directory,
     Qwen4ZeWeights& weights, const Qwen4Config& config, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
-    bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode) {
+    bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode,Qwen4ZePrefill* packed) {
   const bool prefix_only=mode==Mode::prefix;
+  if (packed && (prefix_only || !segments.empty() || !nvfp4 || &packed->w_!=&weights || packed->width!=max_width))
+    return failure("Qwen4: incompatible packed verification graph");
   if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
@@ -53,7 +56,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     return {};
   };
   ZERO_CHECK(host(v->ids_,width*4));
-  ZERO_CHECK(host(v->step_,(width+1)*16));
+  ZERO_CHECK(host(v->step_,(width+2)*16));
   ZERO_CHECK(host(v->commit_step_,16));
   ZERO_CHECK(host(v->rows_,width*v->row_bytes_));
   if (!prefix_only) {
@@ -90,7 +93,10 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
       {"s_up",m*config.shared_width},{"s_act",m*config.shared_width},{"shared",m*hidden},{"embedding",m*hidden},
       {"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},{"query",m*wide},{"ple_gated",m*wide},
       {"ple_normed",m*wide}};
-  for (const auto& [name,count]:sizes) ZERO_CHECK(v->scratch(name,count));
+  for (const auto& [name,count]:sizes) {
+    if (packed && packed->buffers_.contains(name)) v->buffers_[name]=packed->buffers_.at(name);
+    else ZERO_CHECK(v->scratch(name,count));
+  }
   if (direct) {
     const size_t channels=(2*config.key_heads+config.value_heads)*config.state_size;
     ZERO_CHECK(v->scratch("qkv",m*channels));
@@ -116,15 +122,16 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   for (uint32_t i=0;i<config.layers;++i) {
     // The GPU runs the layers before the engram while the host reads its rows.
     if (i==config.ple.layer) ZERO_CHECK(v->trunk_->hold());
-    ZERO_CHECK(v->record_layer(*v->trunk_,i));
+    if (packed) ZERO_CHECK(packed->record_layer(*v->trunk_,i,config.layers,v.get()));
+    else ZERO_CHECK(v->record_layer(*v->trunk_,i));
   }
   if (!prefix_only) ZERO_CHECK(v->record_head(*v->trunk_));
   for(uint32_t s=0;s<v->segments_.size();++s)ZERO_CHECK(v->record_segment_sample(s));
   ZERO_CHECK(v->trunk_->prepare());
   ZERO_CHECK(v->commit_->prepare());
   const float epsilon=config.epsilon, base=config.rope_base;
-  for (uint32_t at=0;at<=width;++at) {
-    const uint32_t values[4]{0,at==0?width:1,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};
+  for (uint32_t at=0;at<=width+1;++at) {
+    const uint32_t values[4]{0,at==0?width:at<=width?1:max_width,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};
     std::memcpy(v->step_.data<uint8_t>()+at*16,values,sizeof values);
   }
   const uint32_t values[4]{0,1,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};

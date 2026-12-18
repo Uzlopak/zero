@@ -35,6 +35,15 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
     bound+=1+std::min<uint32_t>(cap,uint32_t(s->positions_-s->tokens_.size()-1));
     if(bound>Qwen4ZeVerify::max_width)return failure("decode batch exceeds eight rows");
   }
+  // The joint recorder uses scalar projections. Preserve the packed target for each sequence.
+  if(steps.size()>1 && std::ranges::any_of(steps,[](auto s){return s.sequence->packed_trunk()!=nullptr;})) {
+    std::vector<std::vector<uint32_t>> results;
+    for (const auto& step:steps) {
+      ZERO_ASSIGN(one,speculate_batch({&step,1}));
+      results.push_back(std::move(one.front()));
+    }
+    return results;
+  }
   if(steps.size()==1) {
     if (steps[0].prompt) {
       ZERO_CHECK(first->prefill({&steps[0].pending,1}));

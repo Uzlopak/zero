@@ -12,6 +12,9 @@ int main(int argc, char** argv) {
   auto context=test_value(ZeContext::create());
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
   const auto pack=load("hc_pack_f32"), up_mix=load("hc_up_mix_batch");
+  const auto single=load("hc_up_mix_row"), fast=load("hc_up_mix_batch16");
+  const auto& info=single.kernel.info();
+  test_require(info.registers==128 && info.subgroup_size==8 && info.local_bytes==256 && !info.spill_bytes && !info.private_bytes,"HC row resources");
   // Thirteen tokens: the up projection's last token tile is partly filled.
   constexpr uint32_t m=13, width=2048, streams=4, rank=256, lows=rank+streams, wide=width*streams;
   constexpr float epsilon=1e-6f;
@@ -32,13 +35,21 @@ int main(int argc, char** argv) {
   auto products=zeros(size_t(m)*wide*4), norms=zeros(size_t(m)*streams*4);
   auto mixed=zeros(size_t(m+1)*width*4);
   const auto u=ZeArg::u32;
-  auto batch=test_value(ZeBatch::create(*context,2));
+  auto one=zeros((width+8)*4), prefill=zeros(m*width*4);
+  auto batch=test_value(ZeBatch::create(*context,4));
   test_ok(batch.add("hc_pack_f32",pack.kernel,{streams*m,1,1},{128,1,1},
       {residual_b,weight_b,products,norms,mixed,low_b,ZeArg::f32(epsilon),u(0)}));
   test_ok(batch.add("hc_up_mix_batch",up_mix.kernel,{(m+7)/8,width/32,1},{128,1,1},
       {low_b,up_b,residual_b,weight_b,norms,mixed,u(m),u(width),u(lows)}));
+  test_ok(batch.add("hc_up_mix_batch16",fast.kernel,{1,width/64,1},{64,1,1},
+      {low_b,up_b,residual_b,weight_b,norms,prefill,u(m),u(width),u(lows)}));
+  test_ok(batch.add("hc_up_mix_row",single.kernel,{1,width/16,1},{64,1,1},
+      {low_b,up_b,residual_b,weight_b,norms,one,u(1),u(width),u(lows)}));
   test_ok(batch.prepare());
   test_ok(batch.run());
+  test_require(!std::memcmp(mixed.mapped(),prefill.mapped(),m*width*4),"HC prefill variants differ");
+  test_require(!std::memcmp(prefill.mapped(),one.mapped(),width*4),"HC row differs from prefill");
+  for (size_t j=width;j<width+8;++j) test_require(one.data<float>()[j]==0.f,"HC row overrun");
   // Every token's mix: its streams normed, the gates from its low-rank values, the mix.
   for (uint32_t t=0;t<m;++t) {
     std::vector<float> n(residual.begin()+size_t(t)*wide,residual.begin()+size_t(t+1)*wide), mix(width);

@@ -3,8 +3,8 @@
 // activations. The 35B DeltaNet alpha and beta
 // projections share the Q5_K projection's FP16 activations and rounding errors.
 // Experts use FP16 and are grouped over the chunk.
-// Results differ slightly from the one-token path. No head: Qwen4Ze runs its own on the residual
-// of the chunk's last token (residual()).
+// Resident NVFP4 decode and verification reuse this arithmetic. Qwen4Ze
+// runs the head on the last residual of a prompt chunk.
 #include "model/config.hpp"
 #include "model/engram.hpp"
 #include "layers/attn.hpp"
@@ -52,7 +52,16 @@ class Qwen4ZePrefill {
     return result;
   }
   uint32_t capacity() const { return capacity_; }
-  const uint32_t width;  // tokens per chunk, a multiple of 8
+  const uint32_t width;  // one live decode token or a multiple of eight
+  static constexpr bool single_batch(uint32_t tokens,bool streaming) {
+    return tokens==1 || streaming;
+  }
+  // The fixed 16-key/32-value-head kernels advance two or eight state
+  // rows per SIMD8 subgroup, with 16 subgroups in each workgroup.
+  struct GdnDispatch { const char* kernel; uint32_t groups_per_head; };
+  static constexpr GdnDispatch gdn_dispatch(uint32_t tokens) {
+    return tokens==1?GdnDispatch{"gdn_decode",4}:GdnDispatch{"gdn_prefill",1};
+  }
   // One verification graph opens the same attention gate for all its rows.
   static constexpr uint32_t exact_width(uint32_t start,uint32_t count,uint32_t blocks) {
     uint32_t width=std::min(count,Qwen4ZeVerify::max_width);
@@ -84,8 +93,9 @@ class Qwen4ZePrefill {
  private:
   Qwen4ZePrefill(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
       : width(tokens), context_(context), w_(weights), c_(config) {}
+  friend class Qwen4ZeVerify;
   // layers: how many the chunk runs (a layer's last combine norms the next one's streams when that is next).
-  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer, uint32_t layers);
+  [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer, uint32_t layers, Qwen4ZeVerify* pending=nullptr);
   ZeContext& context_;
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
@@ -99,7 +109,7 @@ class Qwen4ZePrefill {
   uint32_t capacity_=0;
   bool qsa_pair_=false;                           // two exact E4M3 queries per score subgroup
   // step_: the chunk's {position, tokens, epsilon, rope_base}, then the same for each token alone,
-  // (the last entry is unused).
+  // then the padded tile width for gdn_out_q16.
   ZeBuffer ids_, step_, rows_, counts_;  // counts_: the expert list lengths, read back when profiling
   size_t row_bytes_=0;
   const char* ple_decoder_=nullptr;

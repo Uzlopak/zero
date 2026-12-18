@@ -9,6 +9,11 @@ namespace zero {
 // dense_q5k_m8 only. Bit 31 of the row count shares the first k/2 inputs across
 // streams. Both halves must consist of whole 256-element blocks.
 inline constexpr uint32_t qwen4_shared_embedding=1u<<31;
+// Each q16_pack group covers 16 blocks of 32 channels. The tile stride
+// stays padded to eight rows even when only one row needs packing.
+constexpr uint32_t qwen4_q16_pack_groups(uint32_t rows,uint32_t k) {
+  return (rows*k+511)/512;
+}
 // Bytes of a 256-value block as the kernels read it: Q6_K is padded from 210 to
 // 212 so every block starts on a dword.
 [[nodiscard]] Result<size_t> qwen4_ze_block_bytes(GgufType);

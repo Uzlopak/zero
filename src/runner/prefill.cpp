@@ -10,7 +10,7 @@
 namespace zero {
 Status Qwen4ZePrefill::check(const Qwen4Config& config, uint32_t layers, uint32_t positions, uint32_t width,
                              const Qwen4ZePrefill* wider) {
-  if (!width || width%8 || width>widths.front() || (wider && wider->capacity()<width))
+  if (!width || (width>1 && width%8) || width>widths.front() || (wider && wider->capacity()<std::max(8u,width)))
     return failure("Qwen4: unsupported chunk width");
   if (!layers || layers>config.layers || !positions) return failure("Qwen4: a prompt graph needs layers and positions");
   // The batched kernels' fixed shapes: one Q6_K block of low rank, four streams, moe_group's one work-group of
@@ -36,13 +36,26 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->taps_=taps;
   p->ple_decoder_=qwen4_ple_decoder(engram.type());
   p->qsa_pair_=qsa_pair && nvfp4 && width>=128;
+  if (width==Qwen4ZeVerify::max_width) {
+    for (const char* name:{"q8_xmx_verify","dense_q5k_verify","moe_iq4xs_verify"}) {
+      ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
+      p->kernels_.emplace(name,std::move(kernel));
+    }
+  }
+  if (width==1) {
+    for (const char* name:{"hc_down_q8","hc_up_mix_row","q8_xmx_row","dense_q5k_row","moe_router_decode","moe_router_block","f16_pack","moe_iq4xs_row","moe_q4k_row"}) {
+      ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
+      p->kernels_.emplace(name,std::move(kernel));
+    }
+  }
   if (config.hidden==2048 && config.value_heads==32) {
     ZERO_ASSIGN(rates,Qwen4ZeKernel::load(context,directory,"gdn_rates"));
     p->kernels_.emplace("gdn_rates",std::move(rates));
   }
   if (config.key_heads==16 && config.value_heads==32) {
-    ZERO_ASSIGN(tiled,Qwen4ZeKernel::load(context,directory,"gdn_prefill"));
-    p->kernels_.emplace("gdn_prefill",std::move(tiled));
+    const auto name=gdn_dispatch(width).kernel;
+    ZERO_ASSIGN(recurrence,Qwen4ZeKernel::load(context,directory,name));
+    p->kernels_.emplace(name,std::move(recurrence));
   }
   for (const char* name:{"embed_q5k","hc_norm","hc_pack_f32","hc_down_q8_m32","hc_up_mix_batch","hc_up_mix_batch16","hc_combine","dense_q5k_f16_tiled",
        "q16_pack","q8_xmx_a16","conv","gdn","gdn_out_q16","attn_prep","attn_g8","attn_merge_q16_compact","moe_router_batch",
@@ -74,7 +87,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->stride_=std::max(1u,positions/config.pool);
 
   // Allow a short tail to share the largest graph even in a tight context.
-  p->capacity_=wider?wider->capacity():std::max(width,std::min({positions/8*8,width+64,widths.front()}));
+  p->capacity_=wider?wider->capacity():std::max(std::max(8u,width),std::min({positions/8*8,width+64,widths.front()}));
   const size_t m=p->capacity_, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
   const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner, vh=config.value_heads;
   const size_t lists=config.experts*(weights.experts()?2u:1u);
@@ -117,15 +130,18 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
 
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
   const bool stream=weights.experts()!=nullptr;
-  p->batches_.reserve(stream?1:layers);
+  // Decode can replay one list across all layers. Batched prefill still
+  // needs layer boundaries to read each layer's expert counts when profiling.
+  const bool together=single_batch(width,stream);
+  p->batches_.reserve(together?1:layers);
   for (uint32_t i=0;i<layers;++i) {
     if (stream) {
       const size_t bytes=lists*4;
       ZERO_ASSIGN(view,ZeBuffer::view(*p->buffers_.at("counts"),i*bytes,bytes));
       p->layer_counts_.push_back(std::move(view));
     }
-    if (!stream || !i) {
-      ZERO_ASSIGN(batch,ZeBatch::create(context,(40*width+64)*(stream?layers:1),stream));
+    if (!together || !i) {
+      ZERO_ASSIGN(batch,ZeBatch::create(context,(40*width+64)*(together?layers:1),stream));
       p->batches_.push_back(std::move(batch));
     }
     if (!i)
@@ -133,11 +149,11 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
           {128,1,1},{p->ids_,ZeArg(*table).reads(table->size()/config.vocab*width),*p->buffers_.at("residual"),
            ZeArg::u32(config.hidden),ZeArg::u32(config.hc_count),ZeArg::u32(config.vocab)}));
     ZERO_CHECK(p->record_layer(p->batches_.back(),i,layers));
-    if (!stream || i+1==layers) ZERO_CHECK(p->batches_.back().prepare());
+    if (!together || i+1==layers) ZERO_CHECK(p->batches_.back().prepare());
   }
   const float epsilon=config.epsilon, base=config.rope_base;
   for (uint32_t at=0;at<width+2;++at) {
-    const uint32_t tokens=at==0?width:at<=width?1:width*config.experts_used;
+    const uint32_t tokens=at==0?width:at<=width?1:std::max(8u,width);
     const uint32_t values[4]{0,tokens,std::bit_cast<uint32_t>(epsilon),std::bit_cast<uint32_t>(base)};
     std::memcpy(p->step_.data<uint8_t>()+at*16,values,sizeof values);
   }
@@ -171,8 +187,11 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
   ZERO_CHECK(qwen4_qsa_open(*dense_gate_,*sparse_gate_,position+width-1,c_.indexer_top_k/c_.pool));
   // A streaming graph shares a single request loop across layers, including
   // on all-hit runs where only completion wakes the host.
-  if (!profile) return w_.experts()?batches_.front().run():ZeBatch::run_all(batches_);
-  if (!counts_.size()) {
+  if (!profile) return batches_.size()==1?batches_.front().run():ZeBatch::run_all(batches_);
+  // A single resident token selects distinct experts. The direct path
+  // skips list construction, so counts would belong to a previous layer.
+  const bool single=width==1 && !w_.experts();
+  if (!single && !counts_.size()) {
     ZERO_ASSIGN(counts,ZeBuffer::create(context_,buffers_.at("counts")->size()));
     counts_=std::move(counts);
   }
@@ -182,24 +201,28 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     ZERO_ASSIGN(times,batch.timings());
     // Streaming profiles need both remapped lists for every layer in this
     // submission. The activity buffer only holds the original logical counts.
-    const auto& scratch=*buffers_.at("counts");
-    const auto& source=w_.experts()?scratch:w_.expert_buffer(layer,scratch);
-    ZERO_CHECK(context_.copy(counts_.mapped(),source.mapped(),counts_.size()));
-    const uint32_t* counts=counts_.data<uint32_t>();
-    uint64_t listed=0;
+    const uint32_t* counts=nullptr;
+    if (!single) {
+      const auto& scratch=*buffers_.at("counts");
+      const auto& source=w_.experts()?scratch:w_.expert_buffer(layer,scratch);
+      ZERO_CHECK(context_.copy(counts_.mapped(),source.mapped(),counts_.size()));
+      counts=counts_.data<uint32_t>();
+    }
+    uint64_t listed=c_.experts_used;
     uint32_t bound=c_.experts;
     bool cached=false;
     for (size_t i=0;i<times.dispatch_ms.size();++i) {
       const std::string& name=batch.name(i);
       uint64_t bytes=times.dispatch_weight_bytes[i];
-      const bool joint=name=="moe_iq4xs_joint" || name=="moe_iq4xs_a16";
-      if (joint) {
+      const bool joint=name=="moe_iq4xs_row" || name=="moe_iq4xs_joint" ||
+                       name=="moe_iq4xs_verify" || name=="moe_iq4xs_a16";
+      if (joint && counts) {
         bound=cached?w_.experts()->capacity():c_.experts;
         if (w_.experts()) cached=!cached;
         listed=uint64_t(c_.experts-std::count(counts,counts+c_.experts,0u));
         counts+=c_.experts;
       }
-      if (joint || name=="moe_q4k_f16") bytes=bytes*listed/bound;
+      if (joint || name=="moe_q4k_f16" || name=="moe_q4k_row") bytes=bytes*listed/bound;
       ZeCost& cost=(*profile)[name];
       cost.ms+=times.dispatch_ms[i];
       cost.weight_bytes+=bytes;

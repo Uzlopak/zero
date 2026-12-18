@@ -1,5 +1,5 @@
 // Joint ABI: argument 3 is up weights. Its arena view offset occupies r5.6;
-// the gate offset stays in r5.7. Unused capacity is carried at payload offset 88.
+// the gate offset stays in r5.7. List capacity is carried at payload offset 88.
 // r5.0 keeps the padded entry origin for the packed output after starts is read.
 // Scalar bookkeeping stays in r6.6 (expert) and r1.0..7:
 // count-base+7, K/32, tile start, header offset, subgroup panel adjustment,
@@ -17,11 +17,16 @@ LLean:
 (W)     mov (1|M0)               r4.0<1>:d     r2.7<0;1,0>:d                    {A@1}
 (W)     mov (1|M0)               a0.0<1>:ud    r6.2<0;1,0>:d                    {A@1}
 (W)     shl (1|M0)               r96.2<1>:d   r2.1<0;1,0>:d     6:w
+// A zero capacity selects one live token. Z indexes a route slot and
+// argument 2 supplies the selected expert ID instead of a list length.
+(W)     cmp (8|M0) (eq)f1.0 null<1>:ud r6.6<0;1,0>:ud 0:ud {A@1}
 (W)     mov (1|M0)               r6.6<1>:ud    r4.0<0;1,0>:ud
 (W)     shl (1|M0)               r6.7<1>:d     r4.0<0;1,0>:d     2:w               {Compacted,I@1}
 (W)     mov (1|M0)               r7.0<1>:ud    r6.7<0;1,0>:d                    {I@1}
 (W)     send.ugm (1|M0)          r96     r7      null:0  a0.0        0x22108500           {ExBSO,A@1,$4} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
 (W)     mov (1|M0)               r96.4<1>:d   r96.0<0;1,0>:d                  {$4.dst}
+(W&f1.0) or (1|M0) r6.6<1>:ud r96.4<0;1,0>:ud 0x80000000:ud {A@1}
+(W&f1.0) mov (1|M0) r96.4<1>:ud 1:ud {A@1}
 (W)     cmp (8|M0)    (lt)f0.0   null<1>:ud    r96.2<0;1,0>:ud  r96.4<0;1,0>:ud {I@1}
 (~f0.0) goto (8|M0)                          L17032                  L17032
 // r8 holds the exact FP16 IQ4_XS codebook in nibble order. Each SIMD8 subgroup
@@ -214,7 +219,7 @@ L2824:
         join (8|M0)                          L8600
 L2840:
         sync.nop                             null                             {A@1}
-(W)     mov (1|M0)               r3.0<1>:ud    r6.6<0;1,0>:ud
+(W)     and (1|M0) r3.0<1>:ud r6.6<0;1,0>:ud 0x7FFFFFFF:ud
 (W)     mov (1|M0)               r4.0<1>:ud    r1.0<0;1,0>:ud
         sync.nop                             null                             {A@1}
         sync.nop                             null                             {I@1}
@@ -225,7 +230,13 @@ L2840:
 (W)     shl (1|M0)               r96.0<1>:d   r3.0<0;1,0>:d     2:w               {Compacted}
 (W)     mov (1|M0)               r71.0<1>:ud   r96.0<0;1,0>:d                  {I@1}
         sync.nop                             null                             {Compacted,I@1}
+// A direct slot reads the shared activation tile at zero. Bit 31 of
+// the saved expert distinguishes this layout throughout the setup.
+(W)     cmp (8|M0) (lt)f1.0 null<1>:d r6.6<0;1,0>:d 0:w {A@1}
+(W&f1.0) mov (1|M0) r96.0<1>:ud 0:ud
+(W&f1.0) jmpi LinputReady
 (W)     send.ugm (1|M0)          r96     r71     null:0  a0.0        0x22108500           {ExBSO,$13} // wr:1+0, rd:1; load.ugm.d32x1t.a32.bss[a0.0]
+LinputReady:
 // Clear only live gate/up tiles. r1.0 is the remaining entry count plus seven.
         mov (8|M0) r23.0<1>:f 0.0:f {Compacted}
         mov (8|M0) r24.0<1>:f 0.0:f {Compacted}
@@ -373,6 +384,9 @@ LSumsReady:
 (W)     add (1|M0)               r96.1<1>:d   r96.0<0;1,0>:d   r96.2<0;1,0>:d  {$13.dst}
 // Keep the padded entry origin after the input address replaces the starts binding.
 (W)     mov (1|M0)               r5.0<1>:ud    r96.1<0;1,0>:ud                 {I@1}
+// The down projection indexes tiles by route slot, in selection order.
+(W)     cmp (8|M0) (lt)f1.0 null<1>:d r6.6<0;1,0>:d 0:w {A@1}
+(W&f1.0) shl (1|M0) r5.0<1>:ud r2.7<0;1,0>:ud 3:w {A@1}
 (W)     shr (1|M0)               r96.0<1>:ud  r5.4<0;1,0>:ud    1:w
 (W)     mul (1|M0)               acc0.0<1>:d   r96.1<0;1,0>:d   r96.0<0;1,0>:uw {Compacted,I@1}
 (W)     mach (1|M0)              r96.0<1>:d   r96.1<0;1,0>:d   r96.0<0;1,0>:d  {Compacted}

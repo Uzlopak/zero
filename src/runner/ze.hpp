@@ -181,6 +181,11 @@ class Qwen4Ze {
   [[nodiscard]] RouteLog route_log() const;
 
  private:
+  // The resident eight-row graph lends its kernels and scratch to verification.
+  Qwen4ZePrefill* packed_trunk() const {
+    return options_.nvfp4_kv && options_.batched && layers_==c_.layers && !chunks_.empty() &&
+        !options_.max_expert_cache && !options_.expert_activity ? chunks_.back().get() : nullptr;
+  }
   struct Layer;
   Qwen4Ze(const GgufFile&, const Qwen4Engram&, Qwen4Config, const Qwen4ZeOptions&);
   [[nodiscard]] Status initialize(const std::string& directory);

@@ -3,6 +3,7 @@
 #include "runner/ze.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
+#include <string_view>
 
 int main() {
   using namespace zero;
@@ -37,6 +38,15 @@ int main() {
   test_require(!plan(520,1532,512,1024).combined,"never move the sparse gate to an earlier chunk");
   test_require(!plan(7,0,512,1024).prefix,"short prompts retain their last-token selection");
   test_require(accepted(1,4096,8),"a one-layer graph was refused");
+  test_require(accepted(40,1,1),"packed decode needs a single live row");
+  test_require(Qwen4ZePrefill::single_batch(1,false) && Qwen4ZePrefill::single_batch(8,true) &&
+               !Qwen4ZePrefill::single_batch(8,false),"only decode and streaming record the whole trunk together");
+  const auto row=Qwen4ZePrefill::gdn_dispatch(1);
+  const auto tile=Qwen4ZePrefill::gdn_dispatch(8);
+  test_require(std::string_view(row.kernel)=="gdn_decode" && row.groups_per_head==4,
+               "one-token DeltaNet must cover all 128 rows in pairs");
+  test_require(std::string_view(tile.kernel)=="gdn_prefill" && tile.groups_per_head==1,
+               "batched DeltaNet must advance the full tile per head");
   for (const uint32_t width:{0u,4u,12u,1032u,0x80000000u}) test_require(!accepted(40,4096,width),"a bad chunk width");
   test_require(!accepted(0,4096,8),"a graph of no layers was accepted");
   test_require(!accepted(41,4096,8),"more layers than the model has were accepted");

@@ -15,6 +15,18 @@ int main(int argc, char** argv) {
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
   const auto group=load("moe_group"), pack=load("moe_tile_f16"), product=load("moe_iq4xs_f16");
   const auto joint=load("moe_iq4xs_joint"), down=load("moe_q4k_f16");
+  const auto verify=load("moe_iq4xs_verify");
+  const auto& vi=verify.kernel.info();
+  test_require(vi.subgroup_size==8 && vi.registers==128 && vi.local_bytes==1024 &&
+      !vi.spill_bytes && !vi.private_bytes,"IQ4_XS verify resources");
+  const auto row_pack=load("f16_pack");
+  const auto gate_row=load("moe_iq4xs_row");
+  const auto& row_info=gate_row.kernel.info();
+  test_require(row_info.registers==128 && row_info.subgroup_size==8 && row_info.local_bytes==1152 &&
+      !row_info.spill_bytes && !row_info.private_bytes,"IQ4_XS row resources");
+  const auto down_row=load("moe_q4k_row");
+  const auto& info=down_row.kernel.info();
+  test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,"Q4_K row resources");
   const auto baseline=test_value(Qwen4ZeKernel::load(*context,argc==3?argv[2]:argv[1],"moe_q4k_f16"));
   test_require(down.kernel.info().subgroup_size==8 && down.kernel.info().registers==256 &&
       !down.kernel.info().spill_bytes && !down.kernel.info().private_bytes && !down.kernel.info().local_bytes,
@@ -23,7 +35,7 @@ int main(int argc, char** argv) {
   test_require(joint.kernel.info().registers==256 && !joint.kernel.info().spill_bytes &&
       !joint.kernel.info().private_bytes && joint.kernel.info().local_bytes==1024,
       "joint kernel needs 256 GRFs, the 1 KiB pair table and no scratch");
-  constexpr uint32_t experts=16, used=4, capacity=1032, hidden=2048, width=512, slots=capacity*used;
+  constexpr uint32_t experts=16, used=8, capacity=1032, hidden=2048, width=512, slots=capacity*used;
   const auto u=[](uint32_t value) { return ZeArg::u32(value); };
   const auto device=[&](size_t bytes) { return test_value(ZeBuffer::create(*context,bytes,ZeMemory::device)); };
   const auto upload=[&]<class T>(const std::vector<T>& values) {
@@ -121,7 +133,7 @@ int main(int argc, char** argv) {
   };
   // Expert zero gets every token. Exercise both sides of each eight-entry
   // store tile, including alternating 32-entry down chunks and the 64-entry joint boundary.
-  for (const uint32_t tokens:{0u,1u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,
+  for (const uint32_t tokens:{0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,15u,16u,17u,23u,24u,25u,31u,32u,33u,
       39u,40u,41u,47u,48u,49u,55u,56u,57u,63u,64u,65u,95u,96u,97u,127u,128u,129u,191u,192u,193u,255u,256u,257u,517u,1025u,0u}) {
     for (const auto* out:{&expected,&got,&expected_down,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
     auto batch=test_value(ZeBatch::create(*context,8));
@@ -151,6 +163,53 @@ int main(int argc, char** argv) {
     const std::string label="joint FP16 tiles for "+std::to_string(tokens)+" tokens";
     same(label.c_str(),got,expected);
     same("joint down outputs",got_down,expected_down);
+    if (tokens>=2 && tokens<=8) {
+      // Rebuild the lists with the verifier's short stride. Expert zero is repeated
+      // on every row, while shuffled routes exercise different first owners.
+      constexpr uint32_t stride=8;
+      for (const auto* out:{&got,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
+      auto packed=test_value(ZeBatch::create(*context,3));
+      test_ok(packed.add("short lists",group.kernel,{1,1,1},{experts,1,1},
+          {rb,counts,order,starts,u(tokens),u(used),u(stride)}));
+      test_ok(packed.add("verify",verify.kernel,{1,width/32,tokens*used},{32,1,1},
+          {input,gate_weights,rb,up_weights,starts,got,u(hidden),u(width),u(stride),order}));
+      test_ok(packed.add("down",down.kernel,{1,hidden/256,experts},{64,1,1},
+          {got,down_weights,counts,order,starts,got_down,u(width),u(hidden),u(stride)}));
+      test_ok(packed.prepare());
+      test_ok(packed.run());
+      same("verifier FP16 tiles",got,expected);
+      same("verifier down outputs",got_down,expected_down);
+    }
+    if (tokens==1) {
+      // Route IDs are shuffled and include zero. Dispatch one group plane per selected slot.
+      for (const auto* out:{&got,&got_down}) test_ok(context->fill_zero(out->mapped(),out->size()));
+      auto single=test_value(ZeBatch::create(*context,3));
+      test_ok(context->fill_zero(input.mapped(),input.size()));
+      test_ok(single.add("pack row",row_pack.kernel,{hidden/256,1,1},{128,1,1},
+          {xb,xb,input,gate,u(0)}));
+      test_ok(single.add("joint row",gate_row.kernel,{1,width/32,used},{64,1,1},
+          {input,gate_weights,rb,up_weights,got}));
+      test_ok(single.add("down row",down_row.kernel,{hidden/32,1,used},{32,1,1},
+          {got,down_weights,rb,got_down}));
+      test_ok(single.prepare());
+      test_ok(single.run());
+      test_ok(context->copy(readback.mapped(),got.mapped(),got.size()));
+      test_ok(context->copy(reference.mapped(),expected.mapped(),expected.size()));
+      for (uint32_t slot=0;slot<used;++slot) {
+        const auto rank=std::count_if(routes.begin(),routes.begin()+used,
+            [&](uint32_t id){ return id<routes[slot]; });
+        constexpr size_t tile=8*width;
+        for (size_t c=0;c<width;c+=16) {
+          const auto* row=readback.data<uint16_t>()+slot*width+c;
+          const auto* want=reference.data<uint16_t>()+size_t(rank)*tile+c*8;
+          test_require(!std::memcmp(row,want,16*2),"direct joint tile differs from prefill");
+        }
+      }
+      const auto* end=readback.data<uint16_t>()+used*width;
+      test_require(std::all_of(end,end+width,[](uint16_t x){return x==0;}),
+          "direct gate/up wrote past the last route");
+      same("direct down outputs",got_down,expected_down);
+    }
     const size_t active=size_t(tokens)*used*hidden;
     for (size_t i=0;i<active;++i)
       test_require(std::isfinite(readback.data<float>()[i]),"non-finite joint down output");

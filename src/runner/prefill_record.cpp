@@ -6,10 +6,15 @@
 #include "layers/dense.hpp"
 
 namespace zero {
-Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers) {
+Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers, Qwen4ZeVerify* pending) {
+  const uint32_t live=pending?pending->width:width;
+  const auto& step=pending?pending->step_:step_;
+  const auto& engram_rows=pending?pending->rows_:rows_;
+  auto& dense=pending?pending->dense_gate_:dense_gate_;
+  auto& sparse=pending?pending->sparse_gate_:sparse_gate_;
   batch.set_section("layer "+std::to_string(i));
   const auto p="blk."+std::to_string(i)+".";
-  const uint32_t m=width, hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
+  const uint32_t m=std::max(8u,live), hidden=c_.hidden, streams=c_.hc_count, wide=hidden*streams, rank=c_.hc_rank;
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
   const auto f=[](float v) { return ZeArg::f32(v); };
   const auto buffer=[&](const char* name)->const ZeBuffer& { return *buffers_.at(name); };
@@ -17,22 +22,33 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
                      std::initializer_list<ZeArg> args, bool wait=true) {
     return batch.add(kernel,kernels_.at(kernel).kernel,grid,{group,1,1},args,wait);
   };
-  const ZeArg chunk(step_,0);
+  const ZeArg chunk(step,0);
+  // Only projection scratch is padded. State, taps and expert lists see live rows.
+  const ZeArg tile_step(step,live==m?0:(live+1)*16);
   // Pack once for projections that share an input. DeltaNet and attention
   // outputs write the same scratch tiles directly in their fused kernels.
   const auto& tiles=buffer("wide16");
-  const auto pack=[&](const ZeBuffer& in, const ZeBuffer& up, uint32_t k, uint32_t flags) {
-    return add("q16_pack",{m*k/512,1,1},128,{in,up,tiles,chunk,u(m),u(k),u(flags)});
+  const uint32_t pack_rows=live==1?1:m;
+  const auto pack=[&](const ZeBuffer& in, const ZeBuffer& up, uint32_t k, uint32_t flags, bool wait=true) {
+    return add("q16_pack",{qwen4_q16_pack_groups(pack_rows,k),1,1},128,{in,up,tiles,chunk,u(m),u(k),u(flags)},wait);
   };
   const auto xmx=[&](const ZeArg& words, const ZeArg& scales, const ZeArg& y, uint32_t k,
                      uint32_t n, bool wait=true)->Status {
     if (k%256 || n%8) return failure("Qwen4: unsupported Q8_0 projection shape");
+    if (live==1 && k<65536)
+      return add("q8_xmx_row",{(n+3)/4,1,1},32,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
+    if (pending && k<65536)
+      return add("q8_xmx_verify",{(n+31)/32,1,1},32,{tiles,words,scales,y,chunk,u(live),u(k),u(n)},wait);
     return add("q8_xmx_a16",{(m+15)/16,(n+511)/512,1},128,{tiles,words,scales,y,chunk,u(m),u(k),u(n)},wait);
   };
 
-  // BF16 y = W x over the chunk; sixteen tokens per group where the chunk allows, with the same sums.
+  constexpr uint32_t high_words=0x80000000u;
+  // BF16 y = W x over the chunk, sixteen tokens per group where the chunk allows.
   // Its slices stay in order, so each keeps its activations cached; `wait` is for the last.
   const auto project=[&](const ZeArg& x, const ZeBuffer& weight, const ZeBuffer& y, uint32_t n, bool wait=true)->Status {
+    // The compact router reads BF16 directly and matches the prompt kernel's SIMD16 reduction.
+    if (live==1 && hidden%128==0)
+      return add("moe_router_block",{(n+15)/16,1,1},128,{x,weight,y,u(hidden),u(n|high_words)},wait);
     const uint32_t full=m/16*16;
     // A slice's activations (FP32) and one row tile of the weights stay cached while the slice runs.
     for (uint32_t at=0;at<full;at+=512u) {
@@ -54,7 +70,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(conv,w_.widened(p+"ple_conv1d.weight",wide,c_.ple.conv_taps));
     ZERO_ASSIGN(history,w_.state(p+"ple_history",size_t(wide)*(c_.ple.conv_taps-1)*c_.ple.ngram*4));
     // The selected engram rows are contiguous across tokens, matching the token grid.
-    ZERO_CHECK(add(ple_decoder_,{hidden/128,m,1},128,{rows_,buffer("embedding"),u(hidden)}));
+    ZERO_CHECK(add(ple_decoder_,{hidden/128,live,1},128,{engram_rows,buffer("embedding"),u(hidden)}));
     ZERO_CHECK(project(buffer("embedding"),*key,buffer("key"),wide,false));
     ZERO_CHECK(project(buffer("embedding"),*value,buffer("value"),hidden));
     const auto normed=[&](const ZeBuffer& in, const ZeBuffer& weight, const ZeBuffer& out, bool wait=true) {
@@ -68,31 +84,40 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     // Both kernels keep the sequential convolution's operation order and history contents.
     ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},128,{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
         buffer("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(m)}));
-    ZERO_CHECK(add("ple_accept",{wide/128,1,1},128,
+    if (pending) {
+      ZERO_CHECK(pending->commit_->add("ple_accept",kernels_.at("ple_accept").kernel,{wide/128,1,1},{128,1,1},
+          {buffer("ple_normed"),*history,pending->commit_step_,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)},false));
+    } else ZERO_CHECK(add("ple_accept",{wide/128,1,1},128,
         {buffer("ple_normed"),*history,chunk,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)}));
   }
 
   const uint32_t lows=rank+streams;
-  const HcPrefill hc{batch,kernels_,buffers_,m,c_.epsilon,layers,c_.ple.layer};
+  const HcPrefill hc{batch,kernels_,buffers_,live==1?1u:m,c_.epsilon,layers,c_.ple.layer};
   const auto connect=[&](const std::string& prefix, bool prepared, const std::string& next, auto&& block)->Status {
     ZERO_ASSIGN(norm,w_.plain(prefix+"_norm.weight",GgufType::F32,1,wide));
     ZERO_ASSIGN(down,w_.q8(prefix+"_down_inject.weight",lows,wide));
     ZERO_ASSIGN(up,w_.packed(prefix+"_up.weight",GgufType::Q6_K,wide,rank));
-    ZERO_CHECK(hc.down(*norm,down,prepared));
+    // Both single-row kernels preserve the prefill reduction order going into the router.
+    if (live==1) {
+      ZERO_CHECK(add("hc_down_q8",{(lows+1)/2,1,1},128,{buffer("residual"),*norm,*down.words,*down.scales,
+          buffer("low"),buffer("norms"),u(hidden),u(lows),u(rank),f(1.f/float(streams)),f(c_.epsilon)}));
+      ZERO_CHECK(add("hc_up_mix_row",{1,hidden/16,1},64,
+          {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(live),u(hidden),u(lows)}));
+    } else ZERO_CHECK(hc.down(*norm,down,prepared));
     // Each SIMD8 lane mixes one channel for up to 32 tokens, two streams at a time.
     // Keep an eight-token remainder on the SLM kernel. A partial tile already
     // covering 16 tokens can take another eight without an extra dispatch.
     const uint32_t full=m%32==8?m-8:m;
     if (full) ZERO_CHECK(add("hc_up_mix_batch16",{(full+31)/32,hidden/64,1},64,
         {buffer("low"),*up,buffer("residual"),*norm,buffer("norms"),buffer("mixed"),u(full),u(hidden),u(lows)},full==m));
-    if (full<m) {
+    if (live>1 && full<m) {
       const auto tail=[&](const char* name,uint32_t stride) { return ZeArg(buffer(name),size_t(full)*stride*4); };
       ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,{tail("low",lows),*up,tail("residual",wide),
           *norm,tail("norms",streams),tail("mixed",hidden),u(8),u(hidden),u(lows)}));
     }
-    if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step_,m));
+    if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step,live));
     ZERO_CHECK(block());
-    return hc.combine(w_,next);
+    return hc.combine(w_,live==1?"":next);
   };
 
   const auto delta_net=[&]()->Status {
@@ -107,15 +132,30 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(norm,w_.plain(p+"ssm_norm.weight",GgufType::F32,1,state));
     ZERO_ASSIGN(history,w_.state(p+"history",size_t(channels)*(c_.conv_taps-1)*4));
     ZERO_ASSIGN(memory,w_.state(p+"memory",size_t(vh)*state*state*4));
-    // One matrix holds the projection and the gate; the kernels after it want them apart.
+    // Verification keeps these inputs until the accepted prefix is known.
+    const auto work=[&](const char* name,size_t count)->Result<const ZeBuffer*> {
+      if (pending) return pending->scratch(p+name,count);
+      return &buffer(name);
+    };
+    ZERO_ASSIGN(input,work("qkv",size_t(m)*channels));
+    ZERO_ASSIGN(mixed,work("conv",size_t(m)*channels));
+    ZERO_ASSIGN(alpha,work("alpha",size_t(m)*vh));
+    // For one token the gate follows QKV in both the weight matrix and
+    // the output row. Borrow the unused padded rows for its output.
+    const bool joined=width==1 && !pending && size_t(channels)+inner<=input->size()/sizeof(float);
+    const ZeArg z=joined?ZeArg(*input,size_t(channels)*sizeof(float)):ZeArg(buffer("z"));
     ZERO_ASSIGN(block_bytes,qwen4_ze_block_bytes(GgufType::Q5_K));
     const size_t gate_rows=size_t(channels)*(hidden/256)*block_bytes;
     // The recurrent state amplifies FP16 rounding of these activations, so each goes to the matrix
     // engine as FP16 value plus FP16 rounding error, both in one pass over the weights.
     // Eight-token tiles let each copy subgroup read both halves in two block reads.
-    ZERO_CHECK(add("f16_pack_tiled",{m*hidden/256,1,1},128,
+    ZERO_CHECK(add("f16_pack_tiled",{pack_rows*hidden/256,1,1},128,
         {buffer("mixed"),buffer("x16"),buffer("x16lo"),u(m),u(hidden)}));
     const auto q5k=[&](const ZeArg& matrix, const ZeBuffer& y, uint32_t n, bool wait=true)->Status {
+      if (live==1 && hidden==2048 && n%32==0)
+        return add("dense_q5k_row",{n/32,1,1},32,{buffer("x16"),buffer("x16lo"),matrix,y},wait);
+      if (pending && hidden==2048 && n%32==0)
+        return add("dense_q5k_verify",{n/32,1,1},32,{buffer("x16"),buffer("x16lo"),matrix,y,u(n),u(live)},wait);
       // Each work-group covers 64 tokens x 256 rows. Limit each dispatch to 512 tokens so its
       // FP16 values and errors (4 MB) stay cached across row groups.
       for (uint32_t at=0;at<m;at+=512) {
@@ -127,30 +167,36 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
       }
       return {};
     };
-    ZERO_CHECK(q5k(*qkv,buffer("qkv"),channels,false));
-    ZERO_CHECK(q5k(ZeArg(*qkv,gate_rows),buffer("z"),inner));
+    const bool wait=live!=1 || !kernels_.contains("gdn_rates");
+    if (joined) {
+      ZERO_CHECK(q5k(*qkv,*input,channels+inner,wait));
+    } else {
+      ZERO_CHECK(q5k(ZeArg(*qkv).reads(gate_rows),*input,channels,false));
+      ZERO_CHECK(q5k(ZeArg(*qkv,gate_rows),buffer("z"),inner,wait));
+    }
     if (kernels_.contains("gdn_rates")) {
       // Reuse the Q5_K input and its FP16 rounding error for both recurrent gates.
       ZERO_CHECK(add("gdn_rates",{4,m/8,1},64,
-          {buffer("x16"),buffer("x16lo"),*rates.words,*rates.scales,buffer("beta"),buffer("alpha")}));
+          {buffer("x16"),buffer("x16lo"),*rates.words,*rates.scales,buffer("beta"),*alpha}));
     } else {
       ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
       ZERO_CHECK(xmx(*rates.words,*rates.scales,buffer("beta"),hidden,vh,false));
       ZERO_CHECK(xmx(ZeArg(*rates.words,size_t(vh)*hidden),ZeArg(*rates.scales,size_t(vh)*hidden/16),
-          buffer("alpha"),hidden,vh));
+          *alpha,hidden,vh));
     }
-    ZERO_CHECK(add("conv",{heads,1,1},128,{buffer("qkv"),*conv,buffer("conv"),*history,chunk,u(heads),
-        u(2*c_.key_heads),u(0)}));
-    if (kernels_.contains("gdn_prefill")) {
-      // One group covers a head. Its 16 SIMD8 subgroups each advance eight value rows.
-      ZERO_CHECK(add("gdn_prefill",{state/128,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,
-          buffer("alpha"),buffer("beta"),chunk}));
+    ZERO_CHECK(add("conv",{heads,1,1},128,{*input,*conv,*mixed,*history,chunk,u(heads),
+        u(2*c_.key_heads),u(pending?2:0)}));
+    if (pending) {
+      ZERO_CHECK(pending->defer_gdn(batch,p,*input,*mixed,*alpha,*history,*memory,*dt,*a));
+    } else if (const auto gdn=gdn_dispatch(width); kernels_.contains(gdn.kernel)) {
+      ZERO_CHECK(add(gdn.kernel,{gdn.groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,
+          *alpha,buffer("beta"),chunk}));
     } else {
-      ZERO_CHECK(add("gdn",{state/16,vh,1},128,{buffer("conv"),*dt,*a,buffer("delta"),*memory,buffer("alpha"),
-          buffer("beta"),buffer("qkv") /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
+      ZERO_CHECK(add("gdn",{state/16,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,
+          buffer("beta"),*input /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
     }
-    ZERO_CHECK(add("gdn_out_q16",{(vh+15)/16,m,1},128,
-        {buffer("delta"),*norm,buffer("z"),tiles,chunk,u(vh)}));
+    ZERO_CHECK(add("gdn_out_q16",{(vh+15)/16,live,1},128,
+        {buffer("delta"),*norm,z,tiles,tile_step,u(vh)}));
     return xmx(*out.words,*out.scales,buffer("block"),inner,hidden);
   };
 
@@ -168,8 +214,8 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_CHECK(xmx(*wq.words,*wq.scales,buffer("qg"),hidden,2*d*heads,false));
     ZERO_CHECK(xmx(*wk.words,*wk.scales,buffer("k"),hidden,d*kv,false));
     ZERO_CHECK(xmx(*wv.words,*wv.scales,buffer("v"),hidden,d*kv,false));
-    // The indexer (Qwen4ZeAttn) with its projections over the chunk: the sparse path behind sparse_gate_, attn_g8
-    // behind dense_gate_.
+    // The indexer (Qwen4ZeAttn) with its projections over the chunk: the sparse path behind sparse, attn_g8
+    // behind dense.
     const uint32_t iw=qwen4_qsa_width, iq=qwen4_qsa_heads*iw, blocks=c_.indexer_top_k/c_.pool;
     ZERO_ASSIGN(index_q,w_.plain(p+"indexer.q_proj.weight",GgufType::BF16,iq,hidden));
     ZERO_ASSIGN(index_k,w_.plain(p+"indexer.k_proj.weight",GgufType::BF16,iw,hidden));
@@ -178,42 +224,42 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(raw,w_.cache(p+"index_keys"));
     ZERO_ASSIGN(pooled,w_.cache(p+"index_pooled"));
     ZERO_CHECK(project(buffer("mixed"),*index_k,buffer("index_k"),iw,false));
-    batch.set_gate(&*sparse_gate_);
+    batch.set_gate(&*sparse);
     ZERO_CHECK(project(buffer("mixed"),*index_q,buffer("index_q"),iq));
     batch.set_gate(nullptr);
-    ZERO_CHECK(add("attn_prep",{heads+kv,m,1},128,{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,
+    ZERO_CHECK(add("attn_prep",{heads+kv,live,1},128,{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,
         *values,chunk,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
-    ZERO_CHECK(add("qsa_keys",{m,1,1},128,{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,chunk,
+    ZERO_CHECK(add("qsa_keys",{live,1,1},128,{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,chunk,
         u(c_.rope_dims),u(blocks)}));
     // Every row uses its own visible prefix. Score tiles share keys across two E4M3 queries;
     // selection and attention still index each token's step entry following the chunk's.
     const uint32_t cells=qwen4_qsa_row(blocks);
-    batch.set_gate(&*sparse_gate_);
+    batch.set_gate(&*sparse);
     if(qsa_pair_)
       ZERO_CHECK(add("qsa_score",{8,1,(m+1)/2},128,{buffer("index_q"),*pooled,buffer("scores"),
-          ZeArg(step_,16),u(blocks),u(stride_),u(m)}));
+          ZeArg(step,16),u(blocks),u(stride_),u(m)}));
     else
-      ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,m},128,{buffer("index_q"),*pooled,buffer("scores"),
-          ZeArg(step_,16),u(blocks),u(stride_)}));
-    ZERO_CHECK(add("qsa_select",{m,1,1},128,{buffer("scores"),buffer("cells"),ZeArg(step_,16),u(blocks),u(stride_),
+      ZERO_CHECK(add("qsa_score",{qwen4_qsa_groups(stride_),1,live},128,{buffer("index_q"),*pooled,buffer("scores"),
+          ZeArg(step,16),u(blocks),u(stride_)}));
+    ZERO_CHECK(add("qsa_select",{live,1,1},128,{buffer("scores"),buffer("cells"),ZeArg(step,16),u(blocks),u(stride_),
         u(cells)}));
     // The segments' partial sums live only until attn_merge joins them: a slice of the chunk's tokens at a time,
     // so the buffer holds one slice.
-    for (uint32_t at=0;at<m;at+=qwen4_attn_slice) {
-      const uint32_t slice=std::min(m-at,qwen4_attn_slice);
+    for (uint32_t at=0;at<live;at+=qwen4_attn_slice) {
+      const uint32_t slice=std::min(live-at,qwen4_attn_slice);
       const ZeArg query(buffer("q"),size_t(at)*heads*d*4);
-      batch.set_gate(&*sparse_gate_);
+      batch.set_gate(&*sparse);
       ZERO_CHECK(add("attn_qsa",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
           ZeArg(buffer("cells"),size_t(at)*cells*4),u(cells),u(kv)}));
-      batch.set_gate(&*dense_gate_);
+      batch.set_gate(&*dense);
       ZERO_CHECK(add("attn_g8",{kv,slice,segments},128,{query,buffer("partials"),*keys,*values,
-          ZeArg(step_,16+size_t(at)*16),u(kv)}));
+          ZeArg(step,16+size_t(at)*16),u(kv)}));
       batch.set_gate(nullptr);
       const ZeArg gates(buffer("qg"),size_t(at)*heads*2*d*4);
       // Partials are local to this slice. Store scales and DPAS tiles at their chunk offsets.
       // Every dense slot has the same Z count. When closed, Z is zero and QSA has the full stride.
       ZERO_CHECK(add("attn_merge_q16_compact",{heads,slice,1},64,
-          {buffer("partials"),gates,tiles,u(m),u(heads),u(at),dense_gate_->args}));
+          {buffer("partials"),gates,tiles,u(m),u(heads),u(at),dense->args}));
     }
     return xmx(*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
   };
@@ -233,53 +279,84 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers)
     ZERO_ASSIGN(sg,w_.q8(p+"ffn_gate_shexp.weight",shared,hidden));
     ZERO_ASSIGN(su,w_.q8(p+"ffn_up_shexp.weight",shared,hidden));
     ZERO_ASSIGN(sd,w_.q8(p+"ffn_down_shexp.weight",hidden,shared));
-    ZERO_CHECK(add("moe_router_batch",{(n+15)/16,m/8,1},128,
-        {buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),u(n)},false));
-    // One row; each token's value 16 floats apart, as moe_sum reads it.
-    ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
-        {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(shared_rows),u(16)}));
-    ZERO_CHECK(add("moe_top",{m,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)}));
-    const auto& counts=w_.experts()?layer_counts_[i]:logical;
-    // One work-group, a work-item per expert: the lists and where each begins in the tiles; its SLM slot
-    // words hold choices 0..15.
-    ZERO_CHECK(add("moe_group",{1,1,1},n,{buffer("routes"),counts,buffer("order"),buffer("starts"),u(m),u(used),
-        u(m)}));
-    // Preserve logical IDs for activity reporting before expert_lists
-    // moves cached counts into physical slot order.
-    if (w_.experts() && w_.captures_experts())
-      ZERO_CHECK(add("route_log",{(n+127)/128,1,1},128,{counts,logical,u(n),u(0)}));
-    if (auto* cache=w_.experts()) ZERO_CHECK(cache->record(batch,i,counts,0));
-    // Reuse the shared expert pack for layer zero. Rounding this input to FP16 can
-    // change the top-eight cutoff in later layers. Both paths write the same down tiles.
-    ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
-    const std::array<uint32_t,3> lists{n,(m+7)/8,1};
-    if (i==0) {
-      ZERO_CHECK(add("moe_tile_a16",lists,64,{tiles,counts,buffer("order"),buffer("starts"),
-          buffer("x16_tiles"),u(hidden),u(m),u(used)}));
+    if (live==1 && hidden==2048 && router_rows==(high_words|256u) && shared_rows==(high_words|1u)) {
+      // The seventeenth group computes the shared gate with the same reduction as prefill.
+      ZERO_CHECK(add("moe_router_decode",{17,1,1},128,
+          {buffer("mixed"),*router,*shared_row,buffer("logits"),buffer("gate_sum")}));
     } else {
-      ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),counts,buffer("order"),
-          buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)}));
+      ZERO_CHECK(add("moe_router_batch",{(n+15)/16,m/8,1},128,
+          {buffer("mixed"),*router,buffer("logits"),u(m),u(hidden),u(router_rows),u(n)},false));
+      // One row per token with a stride of 16 floats, as moe_sum reads it.
+      ZERO_CHECK(add("moe_router_batch",{1,m/8,1},128,
+          {buffer("mixed"),*shared_row,buffer("gate_sum"),u(m),u(hidden),u(shared_rows),u(16)}));
     }
-    // Each pass writes the token/slot pairs from its own lists, with unchanged
-    // tile indices and arithmetic. Cached weights stay in their device slots.
-    auto project_lists=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
-      const ZeArg lengths(counts,offset),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
-      const uint32_t entries=i==0?32:64, rows=i==0?64:32;
-      ZERO_CHECK(add(i==0?"moe_iq4xs_a16":"moe_iq4xs_joint",{(m+entries-1)/entries,w/rows,bound},rows,
-          {buffer("x16_tiles"),*weights.gate,lengths,*weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m)}));
-      // Two groups alternate 32-entry chunks of each list, each covering 256 output rows.
-      return add("moe_q4k_f16",{2,hidden/256,bound},64,
-          {buffer("slot_tiles"),*weights.down,lengths,order,starts,buffer("outputs"),u(w),u(hidden),u(m)});
-    };
-    auto* cache=w_.experts();
-    if (cache) ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m));
-    ZERO_CHECK(project_lists(planes,n,0));
-    if (cache) ZERO_CHECK(project_lists(cache->planes(i,true),cache->capacity(),n*4));
+    const bool direct=live==1 && i!=0 && w==512 && !w_.experts() && !w_.captures_experts();
+    ZERO_CHECK(add("moe_top",{live,1,1},16,{buffer("logits"),buffer("routes"),u(n),u(used)},!direct));
+    if (pending && pending->route_log_)
+      ZERO_CHECK(batch.add("route_log",pending->kernels_.at("route_log").kernel,
+          {(live*2*used+127)/128,1,1},{128,1,1},{buffer("routes"),*pending->route_log_,u(live*2*used),u(i*live*2*used)},false));
+    if (direct) {
+      // Route selection and both input packs are independent. Wait for
+      // all three before the selected experts share a contiguous FP16 row.
+      ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5,false));
+      ZERO_CHECK(add("f16_pack",{hidden/256,1,1},128,
+          {buffer("mixed"),buffer("mixed"),buffer("x16_tiles"),buffer("x16lo"),u(0)}));
+      ZERO_CHECK(add("moe_iq4xs_row",{1,w/32,used},64,
+          {buffer("x16_tiles"),*gate,buffer("routes"),*up,buffer("slot_tiles")}));
+      // Group Z writes in route order, independently of the shared expert.
+      ZERO_CHECK(add("moe_q4k_row",{hidden/32,1,used},32,
+          {buffer("slot_tiles"),*down,buffer("routes"),buffer("outputs")},false));
+    } else {
+      const auto& counts=w_.experts()?layer_counts_[i]:logical;
+      // One work-group, a work-item per expert: the lists and where each begins in the tiles; its SLM slot
+      // words hold choices 0..15.
+      ZERO_CHECK(add("moe_group",{1,1,1},n,{buffer("routes"),counts,buffer("order"),buffer("starts"),u(live),u(used),
+          u(m)}));
+      // Preserve logical IDs for activity reporting before expert_lists
+      // moves cached counts into physical slot order.
+      if (w_.experts() && w_.captures_experts())
+        ZERO_CHECK(add("route_log",{(n+127)/128,1,1},128,{counts,logical,u(n),u(0)}));
+      if (auto* cache=w_.experts()) ZERO_CHECK(cache->record(batch,i,counts,0));
+      // Reuse the shared expert pack for layer zero. Rounding this input to FP16 can
+      // change the top-eight cutoff in later layers. Both paths write the same down tiles.
+      ZERO_CHECK(pack(buffer("mixed"),buffer("mixed"),hidden,5));
+      const std::array<uint32_t,3> lists{n,(m+7)/8,1};
+      if (i==0) {
+        ZERO_CHECK(add("moe_tile_a16",lists,64,{tiles,counts,buffer("order"),buffer("starts"),
+            buffer("x16_tiles"),u(hidden),u(m),u(used)}));
+      } else {
+        ZERO_CHECK(add("moe_tile_f16",lists,64,{buffer("mixed"),buffer("mixed"),counts,buffer("order"),
+            buffer("starts"),buffer("x16_tiles"),u(hidden),u(m),u(used),u(0)}));
+      }
+      // Each pass writes the token/slot pairs from its own lists, with unchanged
+      // tile indices and arithmetic. Cached weights stay in their device slots.
+      auto project_lists=[&](ExpertPlanes weights,uint32_t bound,size_t offset)->Status {
+        const ZeArg lengths(counts,offset),starts(buffer("starts"),offset),order(buffer("order"),offset*m);
+        const uint32_t entries=i==0?32:64, rows=i==0?64:32;
+        // For resident weights a route directly names the expert. Its first occurrence
+        // processes the entire eight-entry tile, including any repeated routes.
+        if (pending && i!=0 && used==8 && !w_.experts()) {
+          ZERO_CHECK(add("moe_iq4xs_verify",{1,w/32,live*used},32,
+              {buffer("x16_tiles"),*weights.gate,buffer("routes"),*weights.up,starts,buffer("slot_tiles"),
+               u(hidden),u(w),u(m),order}));
+        } else {
+          ZERO_CHECK(add(i==0?"moe_iq4xs_a16":"moe_iq4xs_joint",{(m+entries-1)/entries,w/rows,bound},rows,
+              {buffer("x16_tiles"),*weights.gate,lengths,*weights.up,starts,buffer("slot_tiles"),u(hidden),u(w),u(m)}));
+        }
+        // Only the first 32-entry chunk can contain routes in an eight-row verification pass.
+        return add("moe_q4k_f16",{pending?1u:2u,hidden/256,bound},64,
+            {buffer("slot_tiles"),*weights.down,lengths,order,starts,buffer("outputs"),u(w),u(hidden),u(m)});
+      };
+      auto* cache=w_.experts();
+      if (cache) ZERO_CHECK(cache->split(batch,counts,buffer("starts"),buffer("order"),m));
+      ZERO_CHECK(project_lists(planes,n,0));
+      if (cache) ZERO_CHECK(project_lists(cache->planes(i,true),cache->capacity(),n*4));
+    }
     ZERO_CHECK(xmx(*sg.words,*sg.scales,buffer("s_gate"),hidden,shared,false));
     ZERO_CHECK(xmx(*su.words,*su.scales,buffer("s_up"),hidden,shared));
     ZERO_CHECK(pack(buffer("s_gate"),buffer("s_up"),shared,7));  // SiLU(gate) * up
     ZERO_CHECK(xmx(*sd.words,*sd.scales,buffer("shared"),shared,hidden));
-    return add("moe_sum",{(hidden+127)/128,m,1},128,{buffer("shared"),buffer("gate_sum"),buffer("outputs"),
+    return add("moe_sum",{(hidden+127)/128,live,1},128,{buffer("shared"),buffer("gate_sum"),buffer("outputs"),
         buffer("routes"),buffer("block"),u(hidden),u(used)});
   };
 

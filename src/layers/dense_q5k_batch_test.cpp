@@ -13,6 +13,14 @@ int main(int argc, char** argv) {
   const auto load=[&](const char* name) { return test_value(Qwen4ZeKernel::load(*context,argv[1],name)); };
   const auto pack=load("f16_pack"), tiled_pack=load("f16_pack_tiled");
   const auto original=load("dense_q5k_f16"), candidate=load("dense_q5k_f16_tiled");
+  const auto single=load("dense_q5k_row");
+  const auto verify=load("dense_q5k_verify");
+  const auto& vi=verify.kernel.info();
+  test_require(vi.registers==256 && vi.subgroup_size==8 && !vi.spill_bytes && !vi.private_bytes,
+               "Q5_K verification needs SIMD8 and 256 GRFs without scratch");
+  const auto& info=single.kernel.info();
+  test_require(info.registers==128 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
+               "Q5_K row needs SIMD8 and 128 GRFs without scratch");
   test_require(candidate.kernel.info().spill_bytes==0,"tiled Q5_K must not spill registers");
   test_require(candidate.kernel.info().subgroup_size==8,"tiled Q5_K uses SIMD8");
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
@@ -46,6 +54,34 @@ int main(int argc, char** argv) {
     test_ok(batch.prepare());
     test_ok(batch.run());
     test_require(std::memcmp(got.mapped(),expected.mapped(),got.size())==0,"tiled Q5_K changed output bits");
+    if (k==2048) {
+      // Start at the last tile, including a nonzero offset and a partial tile for m=70.
+      const uint32_t t=padded_m-8;
+      auto one=buffer(n*4+32);
+      std::memcpy(one.mapped(),sentinel.data(),one.size());
+      auto decode=test_value(ZeBatch::create(*context,1));
+      test_ok(decode.add("row Q5_K",single.kernel,{n/32,1,1},{32,1,1},
+          {ZeArg(tiled_high,offset+t*k*2),ZeArg(tiled_low,offset+t*k*2),ZeArg(wb,offset),ZeArg(one,offset)}));
+      test_ok(decode.prepare());
+      test_ok(decode.run());
+      test_require(std::memcmp(one.data<float>()+offset/4,got.data<float>()+offset/4+t*n,n*4)==0 &&
+                   std::memcmp(one.mapped(),sentinel.data(),offset)==0,"row Q5_K differs from fast prefill");
+      test_require(std::memcmp(one.data<float>()+offset/4+n,sentinel.data(),32)==0,"row Q5_K overwrote guard");
+      auto partial=buffer(9*n*4);
+      for (uint32_t live=2;live<=std::min(8u,m-t);++live) {
+        std::fill_n(partial.data<float>(),partial.size()/4,99.f);
+        auto check=test_value(ZeBatch::create(*context,1));
+        test_ok(check.add("verify Q5_K",verify.kernel,{n/32,1,1},{32,1,1},
+            {ZeArg(tiled_high,offset+t*k*2),ZeArg(tiled_low,offset+t*k*2),ZeArg(wb,offset),
+             ZeArg(partial,offset),u(n),u(live)}));
+        test_ok(check.prepare());
+        test_ok(check.run());
+        test_require(!std::memcmp(partial.data<float>()+offset/4,got.data<float>()+offset/4+t*n,live*n*4),
+                     "verification Q5_K differs from fast prefill");
+        for (size_t j=0;j<partial.size()/4;++j)
+          if (j<offset/4 || j>=offset/4+live*n) test_require(partial.data<float>()[j]==99.f,"verification guard");
+      }
+    }
     for (uint32_t t=0;t<padded_m;++t) for (uint32_t p=0;p<k/2;++p) {
       const size_t from=offset/4+size_t(std::min(t,m-1))*(k/2)+p;
       const size_t to=offset/4+size_t(t/8)*(k*4)+(p/16)*128+(p%16/8)*64+(t%8)*8+p%8;

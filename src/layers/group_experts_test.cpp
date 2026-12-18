@@ -246,6 +246,7 @@ int main(int argc, char** argv) {
   // Thirteen tokens and 72 rows.
   const auto bf1=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16"));
   const auto bf8=test_value(Qwen4ZeKernel::load(*context,argv[1],"ple_bf16_batch"));
+  const auto bf_row=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_router_block"));
   constexpr uint32_t pn=72, pk=512;
   std::vector<uint16_t> bits(size_t(pn)*pk);
   for (auto& v:bits) v=uint16_t((rng()%2 ? 0x3d00u : 0xbd00u)+rng()%128);
@@ -254,14 +255,18 @@ int main(int argc, char** argv) {
   auto apart_bf=test_value(ZeBuffer::create(*context,size_t(m)*pn*4));
   auto all_bf=test_value(ZeBuffer::create(*context,size_t(m)*pn*4));
   std::memset(all_bf.mapped(),0,all_bf.size());
-  auto seventh=test_value(ZeBatch::create(*context,m+1));
+  auto row_bf=test_value(ZeBuffer::create(*context,size_t(pn)*4));
+  auto seventh=test_value(ZeBatch::create(*context,m+2));
   for (uint32_t t=0;t<m;++t)
     test_ok(seventh.add("ple_bf16",bf1.kernel,{(pn+31)/32,1,1},{128,1,1},
         {ZeArg(px,size_t(t)*pk*4),pw,ZeArg(apart_bf,size_t(t)*pn*4),ZeArg::u32(pk),ZeArg::u32(pn)}));
   test_ok(seventh.add("ple_bf16_batch",bf8.kernel,{(pn+15)/16,(m+7)/8,1},{128,1,1},
       {px,pw,all_bf,ZeArg::u32(m),ZeArg::u32(pk),ZeArg::u32(pn)}));
+  test_ok(seventh.add("single BF16",bf_row.kernel,{(pn+15)/16,1,1},{128,1,1},
+      {px,pw,row_bf,ZeArg::u32(pk),ZeArg::u32(pn|0x80000000u)}));
   test_ok(seventh.prepare());
   test_ok(seventh.run());
+  test_require(!std::memcmp(row_bf.mapped(),all_bf.mapped(),row_bf.size()),"single BF16 differs from prefill");
   float bf_largest=0,bf_magnitude=0;
   for (size_t i=0;i<size_t(m)*pn;++i) {
     bf_largest=std::max(bf_largest,std::abs(apart_bf.data<float>()[i]-all_bf.data<float>()[i]));

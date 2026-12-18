@@ -32,12 +32,12 @@ struct Snapshot {
   ~Snapshot() { if (created) std::remove(path); }
 };
 [[nodiscard]] Result<std::vector<uint32_t>> inspect(Qwen4Ze& gpu,std::span<const uint32_t> input,
-                                                   bool reference,Snapshot& state,size_t tail) {
+                                                   bool reference,Snapshot& state,size_t tail,bool nvfp4) {
   gpu.reset();
   ZERO_CHECK(gpu.set_sampling(0,1,42));
   // End on a complete QSA pool. The cache file also stores unused bytes of a partial pool.
   for (size_t i=0;i<(4-input.size()%4)%4;++i) ZERO_CHECK(gpu.forward(103));
-  if (reference && tail) {
+  if (reference && (tail || nvfp4)) {
     for (const uint32_t token:input.first(8)) ZERO_CHECK(gpu.forward(token));
   } else ZERO_CHECK(gpu.prefill(input.first(8)));
   input=input.subspan(8);
@@ -94,8 +94,8 @@ struct Snapshot {
     ++offset;
     Snapshot a,b;
     // Run the candidate first so a missing tap write cannot reuse the reference's rows.
-    ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail));
-    ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail));
+    ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail,nvfp4));
+    ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail,nvfp4));
     std::ifstream left(a.path,std::ios::binary),right(b.path,std::ios::binary);
     if (!left || !right) return failure("cannot open saved states");
     char x[8192],y[8192];

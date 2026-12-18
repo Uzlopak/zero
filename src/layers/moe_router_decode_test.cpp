@@ -11,6 +11,7 @@ int main(int argc,char** argv) {
   auto context=test_value(ZeContext::create());
   const auto original=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_router_block"));
   const auto fused=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_router_decode"));
+  const auto prefill=test_value(Qwen4ZeKernel::load(*context,argv[1],"moe_router_batch"));
   const auto info=fused.kernel.info();
   test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes &&
                !info.private_bytes && !info.local_bytes,"unexpected decode router resources");
@@ -28,7 +29,8 @@ int main(int argc,char** argv) {
     auto x=upload(qwen4_test_noise(rng,width*m,1.f));
     const std::vector<float> logits(m*experts+16,-774.f), scalar(m*16,-775.f);
     auto ref=upload(logits), ref_gate=upload(scalar), result=upload(logits), result_gate=upload(scalar);
-    auto batch=test_value(ZeBatch::create(*context,2*m+1));
+    auto packed=upload(logits), packed_gate=upload(scalar);
+    auto batch=test_value(ZeBatch::create(*context,2*m+3));
     const auto u=ZeArg::u32;
     for (uint32_t t=0;t<m;++t) {
       const ZeArg input(x,t*width*4);
@@ -38,6 +40,12 @@ int main(int argc,char** argv) {
           {input,gate,ZeArg(ref_gate,t*16*4),u(width),u(0x80000001u)}));
     }
     test_ok(batch.add("moe_router_decode",fused.kernel,{17,m,1},{128,1,1},{x,w,gate,result,result_gate}));
+    if (m==16) {
+      test_ok(batch.add("router prefill",prefill.kernel,{16,m/8,1},{128,1,1},
+          {x,w,packed,u(m),u(width),u(experts|0x80000000u),u(experts)}));
+      test_ok(batch.add("shared prefill",prefill.kernel,{1,m/8,1},{128,1,1},
+          {x,gate,packed_gate,u(m),u(width),u(0x80000001u),u(16)}));
+    }
     test_ok(batch.prepare());
     for (int pass=0;pass<6;++pass) {
       auto input=qwen4_test_noise(rng,m*width,1.f);
@@ -51,6 +59,10 @@ int main(int argc,char** argv) {
       test_ok(batch.run());
       test_require(!std::memcmp(ref.mapped(),result.mapped(),ref.size()),"router logits differ");
       test_require(!std::memcmp(ref_gate.mapped(),result_gate.mapped(),ref_gate.size()),"shared gate differs");
+      if (m==16) {
+        test_require(!std::memcmp(packed.mapped(),result.mapped(),packed.size()),"router differs from prefill");
+        test_require(!std::memcmp(packed_gate.mapped(),result_gate.mapped(),packed_gate.size()),"gate differs from prefill");
+      }
     }
   }
 }

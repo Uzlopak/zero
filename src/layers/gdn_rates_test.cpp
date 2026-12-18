@@ -3,6 +3,7 @@
 #include "runner/kernel.hpp"
 #include "runner/test_support.hpp"
 #include "ze/batch.hpp"
+#include <cstring>
 
 using namespace zero;
 int main(int argc,char** argv) {
@@ -45,6 +46,20 @@ int main(int argc,char** argv) {
     test_ok(batch.add("rates",rates.kernel,{4,m/8,1},{64,1,1},{high,low,weights,scales,beta,alpha}));
     test_ok(batch.prepare());
     test_ok(batch.run());
+    if (m==8) {
+      // Decode writes only the first row of each eight-row tile. Stale
+      // padding must not contribute to either recurrent gate.
+      auto b=qwen4_test_upload(*context,filled),a=qwen4_test_upload(*context,filled);
+      test_ok(context->fill_zero(high.mapped(),high.size()));
+      test_ok(context->fill_zero(low.mapped(),low.size()));
+      auto one=test_value(ZeBatch::create(*context,2));
+      test_ok(one.add("pack row",pack.kernel,{k/256,1,1},{128,1,1},{input,high,low,u(m),u(k)}));
+      test_ok(one.add("rates",rates.kernel,{4,1,1},{64,1,1},{high,low,weights,scales,b,a}));
+      test_ok(one.prepare());
+      test_ok(one.run());
+      test_require(!std::memcmp(b.mapped(),beta.mapped(),heads*4) && !std::memcmp(a.mapped(),alpha.mapped(),heads*4),
+          "single-row packing changed the recurrent gates");
+    }
     test_require(beta.data<float>()[0]==0x1p-12f && alpha.data<float>()[heads-1]==0x1p-12f,
         "lost the low activation plane");
     for (uint32_t t=0;t<m;++t) {

@@ -111,15 +111,7 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
       if (direct) {
         ZERO_CHECK(add("gdn_prefill",{state/128,vh,1},
             {*mixed,*dt,*a,buffer("delta"),*memory,*alpha,buffer("beta"),run}));
-      } else {
-        ZERO_ASSIGN(deltas,scratch(p+"deltas",size_t(m)*vh*state));
-        ZERO_CHECK(add("gdn",{state/16,vh,1},{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,buffer("beta"),*deltas,run,
-            u(vh),u(kh),u(2)}));
-        ZERO_CHECK(commit_->add("conv_commit",kernels_.at("conv_commit").kernel,{(channels+127)/128,1,1},{128,1,1},
-            {*input,*history,commit_step_,u(channels)},false));
-        ZERO_CHECK(commit_->add("gdn_accept",kernels_.at("gdn_accept").kernel,{state/16,vh,1},{128,1,1},
-            {*mixed,*dt,*a,*memory,*alpha,*deltas,commit_step_,u(vh),u(kh)},false));
-      }
+      } else ZERO_CHECK(defer_gdn(batch,p,*input,*mixed,*alpha,*history,*memory,*dt,*a));
     }
     ZERO_CHECK(add("gdn_out_sigmoid",{(vh+15)/16,m,1},{buffer("delta"),*norm,buffer("z"),buffer("gated"),run,u(vh)}));
     return q8("gdn_proj",buffer("gated"),*out.words,*out.scales,buffer("block"),inner,hidden);
@@ -222,6 +214,21 @@ Status Qwen4ZeVerify::record_layer(ZeBatch& batch, uint32_t i) {
 
   ZERO_CHECK(connect(p+"hc_attn",[&]()->Status { return c_.recurrent[i]?delta_net():attention(); }));
   return connect(p+"hc_ffn",experts);
+}
+
+// Both projection layouts defer the same recurrent updates. Only accepted
+// rows may change the history and memory shared with the next target pass.
+Status Qwen4ZeVerify::defer_gdn(ZeBatch& batch,const std::string& p,const ZeBuffer& input,const ZeBuffer& mixed,
+    const ZeBuffer& alpha,const ZeBuffer& history,const ZeBuffer& memory,const ZeBuffer& dt,const ZeBuffer& a) {
+  const uint32_t state=c_.state_size,vh=c_.value_heads,kh=c_.key_heads,channels=(2*kh+vh)*state;
+  const auto u=[](uint32_t x){return ZeArg::u32(x);};
+  ZERO_ASSIGN(deltas,scratch(p+"deltas",size_t(width)*vh*state));
+  ZERO_CHECK(batch.add("gdn",kernels_.at("gdn").kernel,{state/16,vh,1},{128,1,1},
+      {mixed,dt,a,*buffers_.at("delta"),memory,alpha,*buffers_.at("beta"),*deltas,step_,u(vh),u(kh),u(2)}));
+  ZERO_CHECK(commit_->add("conv_commit",kernels_.at("conv_commit").kernel,{(channels+127)/128,1,1},{128,1,1},
+      {input,history,commit_step_,u(channels)},false));
+  return commit_->add("gdn_accept",kernels_.at("gdn_accept").kernel,{state/16,vh,1},{128,1,1},
+      {mixed,dt,a,memory,alpha,*deltas,commit_step_,u(vh),u(kh)},false);
 }
 
 Status Qwen4ZeVerify::record_head(ZeBatch& batch) {
