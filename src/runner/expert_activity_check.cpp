@@ -63,7 +63,8 @@ Result<Bits> run(const GgufFile& file,const Qwen4Engram& engram,const std::strin
   ZERO_ASSIGN(peer,gpu->new_sequence());
   ZERO_CHECK(peer->prefill(std::span(input).first(16)));
   const Qwen4Ze::BatchStep steps[]{{gpu.get(),output.back(),0,false},{peer.get(),123,0,true}};
-  ZERO_ASSIGN(known,Qwen4Ze::speculate_batch(steps));
+  ZERO_ASSIGN(batch,Qwen4Ze::speculate_batch(steps));
+  const auto& known=batch.tokens;
   if (known.size()!=2 || known[0].size()!=1 || known[1].size()!=1) return failure("missing joint result");
   for (size_t i=0;i<known.size();++i) {
     auto& seq=i?*peer:*gpu;

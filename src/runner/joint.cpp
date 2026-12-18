@@ -20,7 +20,7 @@ Qwen4Ze::~Qwen4Ze() {
     return std::ranges::any_of(entry.key,[&](const auto& p){return p.first==reinterpret_cast<uintptr_t>(this);});
   });
 }
-Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
+Result<DecodeBatch> Qwen4Ze::speculate_batch(std::span<const BatchStep> steps) {
   if(steps.empty()||steps.size()>Qwen4ZeVerify::max_width)return failure("invalid decode batch size");
   auto* first=steps.front().sequence;
   if(!first)return failure("null decode sequence");
@@ -35,27 +35,29 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
     bound+=1+std::min<uint32_t>(cap,uint32_t(s->positions_-s->tokens_.size()-1));
     if(bound>Qwen4ZeVerify::max_width)return failure("decode batch exceeds eight rows");
   }
-  // The joint recorder uses scalar projections. Preserve the packed target for each sequence.
-  if(steps.size()>1 && std::ranges::any_of(steps,[](auto s){return s.sequence->packed_trunk()!=nullptr;})) {
+  // A diagnostic caller can disable batching on an individual sibling.
+  // Never mix projection arithmetic within one target pass.
+  auto* packed=first->packed_trunk();
+  if (std::ranges::any_of(steps,[&](auto s){return bool(s.sequence->packed_trunk())!=bool(packed);})) {
     std::vector<std::vector<uint32_t>> results;
     for (const auto& step:steps) {
       ZERO_ASSIGN(one,speculate_batch({&step,1}));
-      results.push_back(std::move(one.front()));
+      results.push_back(std::move(one.tokens.front()));
     }
-    return results;
+    return DecodeBatch{std::move(results)};
   }
   if(steps.size()==1) {
     if (steps[0].prompt) {
       ZERO_CHECK(first->prefill({&steps[0].pending,1}));
       ZERO_ASSIGN(token,first->selected());
-      return std::vector<std::vector<uint32_t>>{{uint32_t(token)}};
+      return DecodeBatch{{{uint32_t(token)}}};
     }
     auto& s=*first;
     if(steps[0].maximum&&!s.verify_.empty()) {
-      ZERO_ASSIGN(known,s.speculate(steps[0].pending,steps[0].maximum));return std::vector<std::vector<uint32_t>>{std::move(known)};
+      ZERO_ASSIGN(known,s.speculate(steps[0].pending,steps[0].maximum));return DecodeBatch{{std::move(known)}};
     }
     ZERO_CHECK(s.forward(steps[0].pending));ZERO_ASSIGN(token,s.selected());
-    return std::vector<std::vector<uint32_t>>{{uint32_t(token)}};
+    return DecodeBatch{{{uint32_t(token)}}};
   }
   struct Plan {
     Qwen4Ze* seq;Proposal proposal;size_t position;uint32_t first=0,accepted=0;
@@ -89,12 +91,14 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
       runs.push_back({p.proposal.tokens,uint32_t(p.position),p.draws,
           s.grammar_select_&&s.grammar_&&s.grammar_->enabled()?s.grammar_.get():nullptr,penalties});
     }
+    // set_batched() can change the projection layout between replays.
+    if (packed) key.emplace_back(reinterpret_cast<uintptr_t>(packed),0);
     auto& group=*first->group_;
     auto found=std::ranges::find(group.entries,key,&Group::Entry::key);
     if(found==group.entries.end()) {
       if(group.entries.size()>=16)group.entries.erase(std::ranges::min_element(group.entries,{},&Group::Entry::used));
       ZERO_ASSIGN(verify,Qwen4ZeVerify::create(*first->context_,first->kernel_directory_,*first->weights_,first->c_,
-        first->engram_,first->positions_,width,first->options_.nvfp4_kv,nullptr,specs));
+        first->engram_,first->positions_,width,first->options_.nvfp4_kv,nullptr,specs,Qwen4ZeVerify::Mode::verify,packed));
       group.entries.push_back({std::move(key),std::move(verify),0});found=group.entries.end()-1;
     }
     found->used=++group.clock;auto& verify=*found->verify;
@@ -163,6 +167,11 @@ Result<std::vector<std::vector<uint32_t>>> Qwen4Ze::speculate_batch(std::span<co
     }
     return result;
   };
-  auto result=work();if(!result)for(const auto& s:steps)s.sequence->failed_=true;return result;
+  auto result=work();
+  if (!result) {
+    for (const auto& s:steps) s.sequence->failed_=true;
+    return std::unexpected(result.error());
+  }
+  return DecodeBatch{std::move(*result),true};
 }
 }

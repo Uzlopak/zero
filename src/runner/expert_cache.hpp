@@ -22,7 +22,7 @@ struct ExpertCachePolicy {
   std::function<Result<uint64_t>()> available=available_memory;
 };
 
-// All graphs of one sequence reuse the mailbox, route remap and overflow
+// All serialized sibling graphs reuse the mailbox, route remap and overflow
 // scratch. Only the staged reader allocates a host copy of a full layer.
 class ExpertCache final : private ZeBatchResource {
  public:

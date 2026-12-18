@@ -56,7 +56,7 @@ int main() {
   test_require(!fit_memory(sizes,r),"explicit resident selection");
   r.slots.reset();
   r.parallel=2;
-  test_require(!fit_memory(sizes,r),"streaming cannot provide multiple sequences");
+  test_require(test_value(fit_memory(sizes,r)).slots==19,"two sequences share the same expert capacity");
   r.parallel=1;
   r.available=UINT64_MAX;
   r.slots=9;

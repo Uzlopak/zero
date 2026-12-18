@@ -136,7 +136,7 @@ Status Qwen4Ze::initialize(const std::string& directory) {
   if (!context_) { ZERO_ASSIGN(context,ZeContext::create());context_=std::move(context); }
   if (!weights_) { ZERO_ASSIGN(weights,Qwen4ZeWeights::create(*context_,file_));weights_=std::move(weights); }
   if (activity_) ZERO_CHECK(prepare_experts());
-  if (options_.max_expert_cache) {
+  if (options_.max_expert_cache && !weights_->experts()) {
     ZERO_ASSIGN(reader,ExpertReader::create(file_,c_,layers_,options_.expert_cache_read_threads,expert_file_));
     auto source=std::shared_ptr<ExpertReader>(std::move(reader));
     ExpertCache::Fill fill=[source](auto layer,auto ids,auto out) { return source->read(layer,ids,out); };

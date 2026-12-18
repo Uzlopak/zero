@@ -36,14 +36,14 @@ Result<std::span<const uint8_t>> Qwen4ZeWeights::source(const std::string& name,
 Status Qwen4ZeWeights::open_reader() {
   if (reader_) return {};
   // Large resident tensors already queue many SSD requests per 4 MiB read.
-  ZERO_ASSIGN(reader,ReadAhead::create(file_.descriptor(),experts_?0:2));
+  ZERO_ASSIGN(reader,ReadAhead::create(file_.descriptor(),experts()?0:2));
   reader_.emplace(std::move(reader));
   return {};
 }
 
 Result<ExpertPlanes> Qwen4ZeWeights::expert_planes(const Qwen4Config& c,uint32_t layer,bool scalar) {
   if (layer>=c.layers) return failure("Qwen4: expert layer out of range");
-  if (experts_) return experts_->planes(layer,scalar);
+  if (auto* cache=experts()) return cache->planes(layer,scalar);
   const auto p="blk."+std::to_string(layer)+".";
   const size_t rows=size_t(c.experts)*c.expert_width;
   ZERO_ASSIGN(gate,grouped(p+"ffn_gate_exps.weight",GgufType::IQ4_XS,rows,c.hidden));
@@ -56,7 +56,7 @@ Status Qwen4ZeWeights::read_ahead(const std::string& prefix) {
   std::vector<FileRange> ranges;
   for (const auto& t:file_.tensors())
     if (t.name.starts_with(prefix) && t.byte_size && !named_.contains(t.name) &&
-        !(experts_ && t.name.ends_with("_exps.weight")))
+        !(experts() && t.name.ends_with("_exps.weight")))
       ranges.push_back({t.byte_offset,t.byte_size});
   if (ranges.empty()) return {};
   ZERO_CHECK(open_reader());

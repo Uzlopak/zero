@@ -28,8 +28,6 @@ Result<CliOptions> qwen4_options(const std::vector<std::string>& given) {
 
 Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Files> files) {
   ZERO_ASSIGN(parsed, qwen4_options(options.qwen4));
-  if (parsed.max_expert_cache && options.parallel > 1)
-    return failure("--expert-cache-max-slots requires --parallel 1", ErrorCode::unsupported);
   ZERO_ASSIGN(config, Qwen4Config::create(files->file));
   ZERO_ASSIGN(engram, Qwen4Engram::open(parsed.engram, config));
   auto keep = std::make_shared<Qwen4Files>(Qwen4Files{files, std::move(engram)});

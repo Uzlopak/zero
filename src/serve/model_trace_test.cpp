@@ -18,13 +18,13 @@ struct Model:ServeModel {
   Status feed(std::span<const uint32_t>,size_t) override{dispatch();return fail?Status{failure("test failure")}:Status{};}
   Result<int32_t> select(std::span<const uint32_t>) override{dispatch();return 5;}
   const void* batch_group() const override{static const int group=0;return &group;}
-  Result<std::vector<std::vector<uint32_t>>> batch(std::span<const ModelStep> inputs) override {
+  Result<DecodeBatch> batch(std::span<const ModelStep> inputs) override {
     dispatch();std::vector<std::vector<uint32_t>> out;
     for(const auto& step:inputs) {
       auto* peer=dynamic_cast<Model*>(step.model);test_require(peer&&peer->profiled,"unwrap and profile every peer");
       out.push_back({step.token+1});
     }
-    return out;
+    return DecodeBatch{std::move(out),true};
   }
 };
 }
@@ -35,7 +35,7 @@ int main() {
   std::thread first([&]{test_ok(x->feed({&token,1},1));test_value(x->select({&token,1}));});first.join();
   std::thread second([&]{
     const ModelStep pair[]{ {x.get(),3,0,false},{y.get(),4,0,false} };
-    test_require(test_value(x->batch(pair))==std::vector<std::vector<uint32_t>>{{4},{5}},"joint output order survives tracing");
+    test_require(test_value(x->batch(pair)).tokens==std::vector<std::vector<uint32_t>>{{4},{5}},"joint output order survives tracing");
     test_value(y->select({&token,1}));
   });second.join();
   a->fail=true;test_require(!x->feed({&token,1},0),"errors propagate");

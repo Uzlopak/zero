@@ -1,4 +1,5 @@
 #pragma once
+#include "core/decode_batch.hpp"
 #include "serve/request.hpp"
 #include "core/status.hpp"
 #include "core/grammar.hpp"
@@ -74,7 +75,7 @@ class ServeModel {
   virtual const void* batch_group() const { return nullptr; }
   // Diagnostic harnesses enable timestamps only while holding the GPU turn.
   virtual void enable_profile(bool) {}
-  [[nodiscard]] virtual Result<std::vector<std::vector<uint32_t>>> batch(std::span<const ModelStep>) {
+  [[nodiscard]] virtual Result<DecodeBatch> batch(std::span<const ModelStep>) {
     return failure("this backend does not support joint decoding",ErrorCode::unsupported);
   }
   // A model that cannot rewind keeps checkpoints of its state: checkpoint() takes one as the sequence stands (`end`:

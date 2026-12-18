@@ -28,7 +28,7 @@ class Qwen4ZeWeights {
   // `staging` is the size of each of the two upload slots.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> create(ZeContext&, const GgufFile&,
                                                                       size_t staging = size_t(64) << 20);
-  // Called after the parent's uploads finish; only immutable, marked weight buffers are inherited.
+  // Children borrow immutable tensors and the serialized expert cache. State and activations remain private.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> sequence(std::shared_ptr<const Qwen4ZeWeights>);
   [[nodiscard]] Status commit_state(size_t positions);
   Qwen4ZeWeights(const Qwen4ZeWeights&) = delete;  // the graphs hold pointers into it (no moves either)
@@ -54,7 +54,7 @@ class Qwen4ZeWeights {
   const std::vector<std::pair<std::string,const ZeBuffer*>>& states() const noexcept { return states_; }
   // A zeroed device buffer for sequence state or activations.
   [[nodiscard]] Result<const ZeBuffer*> zeros(size_t bytes);
-  ExpertCache* experts() const { return experts_.get(); }
+  ExpertCache* experts() const { return inherited_ ? inherited_->experts() : experts_.get(); }
   [[nodiscard]] Result<ExpertPlanes> expert_planes(const Qwen4Config&,uint32_t layer,bool scalar);
   size_t device_bytes() const noexcept;
   bool captures_experts() const { return !expert_layers_.empty(); }

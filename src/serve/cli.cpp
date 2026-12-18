@@ -51,7 +51,7 @@ constexpr std::string_view usage =
     "       [--cache-disk DIR [--cache-disk-max-size MIB]]  private cache, default limit 8192 MiB\n"
     "       [--cache-ram MIB] [--ctx-checkpoints N] [--trace startup [--trace-graph DIR]]\n"
     "  --ple FILE                      Qwen4 engram table in Q8_0 or BF16 format\n"
-    "  --expert-cache-max-slots N       cache up to N experts per layer with --parallel 1 (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
+    "  --expert-cache-max-slots N       share up to N cached experts per layer across slots (auto-detect MODEL.experts/, default 0 keeps all resident)\n"
     "  --expert-cache-unpacked-path DIR  reuse packed experts or create them in a new or empty directory\n"
     "  --expert-cache-idle-timeout SEC  evict cached experts after SEC seconds of inactivity (default 300, 0 disables idle eviction)\n"
     "  --expert-cache-memory-reserve-mib N  target available memory in MiB (default 2048, 0 disables pressure eviction)\n"

@@ -230,5 +230,5 @@ the phase rate is decode-only and wall time includes the prompt.
 
 The two-sequence dry run was 3,326 MiB short with a 4 GiB reserve,
 2,048 tokens per sequence, zero RAM checkpoint budget and no drafter.
-Disk-backed experts require one sequence. These results cannot predict
+That build required one sequence for disk-backed experts. These results cannot predict
 concurrent throughput, fully resident performance or model quality.

@@ -83,7 +83,7 @@ class RunnerModel : public ServeModel {
   void enable_profile(bool on) override {
     if constexpr(requires {runner_->enable_profile(on);})runner_->enable_profile(on);
   }
-  [[nodiscard]] Result<std::vector<std::vector<uint32_t>>> batch(std::span<const ModelStep> steps) override {
+  [[nodiscard]] Result<DecodeBatch> batch(std::span<const ModelStep> steps) override {
     if constexpr(requires { typename Runner::BatchStep; }) {
       std::vector<RunnerModel*> peers;
       struct Cleanup {
@@ -101,8 +101,8 @@ class RunnerModel : public ServeModel {
         inputs.push_back({peer->runner_.get(),step.token,step.drafts?std::min(step.maximum,peer->draft_):0u,prompt});
       }
       ZERO_ASSIGN(known,Runner::speculate_batch(inputs));
-      if(known.size()!=peers.size())return failure("invalid joint result count",ErrorCode::internal);
-      for(size_t i=0;i<peers.size();++i)peers[i]->position_+=uint32_t(known[i].size());
+      if(known.tokens.size()!=peers.size())return failure("invalid joint result count",ErrorCode::internal);
+      for(size_t i=0;i<peers.size();++i)peers[i]->position_+=uint32_t(known.tokens[i].size());
       return known;
     }else return ServeModel::batch(steps);
   }

@@ -17,7 +17,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     Qwen4ZeWeights& weights, const Qwen4Config& config, const Qwen4Engram& engram, uint32_t positions, uint32_t width,
     bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode,Qwen4ZePrefill* packed) {
   const bool prefix_only=mode==Mode::prefix;
-  if (packed && (prefix_only || !segments.empty() || !nvfp4 || &packed->w_!=&weights || packed->width!=max_width))
+  if (packed && (prefix_only || !nvfp4 || &packed->w_!=&weights || packed->width!=max_width))
     return failure("Qwen4: incompatible packed verification graph");
   if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");

@@ -28,7 +28,9 @@ and drafting settings. It prefers resident experts. If they exceed the available
 budget, it tries [disk-backed experts](expert-streaming.md), largest slot count
 first. An explicit `--expert-cache-max-slots N` fixes placement, including zero
 for all resident. Specifying `--expert-cache-unpacked-path DIR` requests disk
-placement. Disk-backed experts require `--parallel 1`.
+placement. With multiple sequences, the planner counts expert storage,
+overflow and readers once. It budgets state, prompt scratch and routing
+lists per sequence, plus a shared allowance for joint graphs.
 
 The fit target also becomes the expert cache's memory pressure target unless
 `--expert-cache-memory-reserve-mib` is set explicitly. A higher explicit pressure

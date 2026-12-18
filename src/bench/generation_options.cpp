@@ -98,7 +98,6 @@ Result<Options> parse_options(std::span<const std::string_view> args) {
   if (o.files.empty()) return failure("--generate needs --prompt-file TEXT or --request-file JSON");
   ZERO_ASSIGN(common,parse_inference_bench(shared));
   if (common.engram.empty()) return failure("--generate needs --ple FILE");
-  if (common.max_expert_cache && std::ranges::max(o.parallel)>1) return failure("disk-backed experts need one sequence");
   if (common.temperature>2 || !common.generation || uint64_t(std::ranges::max(o.depths))+common.generation>=o.context)
     return failure("need temperature 0..2, positive output count and space for the prompt");
   o.model=common.model;o.ple=common.engram;o.json=common.json;

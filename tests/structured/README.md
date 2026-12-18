@@ -183,13 +183,16 @@ tokens. Native growing-cache checks also pass with an 8194-token prompt for
 NVFP4/MTP and FP32/plain, at temperatures 0 and 0.7. These are scoped correctness
 and progress results, not full-context or aggregate-throughput measurements.
 
-`qwen4_joint_check MODEL PLE build/ze [--nvfp4] [--grammar] [--mtp|--dflash2 DIR]`
+`qwen4_joint_check MODEL PLE build/ze [--nvfp4] [--grammar] [--penalties] [--mtp|--dflash2 DIR]`
 compares shared target passes against scalar decoding at different sequence
 positions. It checks every generated token and every bit of continuation logits
 for greedy, sampled and mixed-temperature peers. Individual calls alternate
 with joint calls, and `--grammar` uses two different schemas. Invalid batch
 inputs must fail without advancing either sequence. This opt-in real-model
-check supplements the scheduler/adapter CPU tests; it is not a timing test.
+check supplements the scheduler and adapter CPU tests. Add `--short` to
+exercise sparse attention at a reduced cutoff, `--stream` for an eight-slot
+expert cache or `--profile-joint` to require a shared projection in the
+profile. See the [packed NVFP4 results](../../docs/joint-decoding.md).
 
 For unprofiled aggregate throughput, run `scripts/bench_parallel_server.sh`
 with `--zero`, `--baseline`, `--model`, `--ple`, a new `--out`, and optionally

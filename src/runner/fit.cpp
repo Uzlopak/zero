@@ -52,7 +52,6 @@ Result<FitPlan> fit_memory(const FitSizes& s,const FitRequest& r) {
                    std::to_string(s.max_slots)+" experts per layer");
   if (r.require_stream && r.slots==0) return failure("fit: an expert directory requires disk-backed experts");
   const bool stream=r.require_stream || r.slots.value_or(0)>0;
-  if (stream && r.parallel>1) return failure("fit: disk-backed experts require --parallel 1",ErrorCode::unsupported);
   const auto fits=[&](const FitPlan& p) { return p.required<=r.available; };
   FitPlan smallest;
   if (!stream) {
@@ -60,7 +59,7 @@ Result<FitPlan> fit_memory(const FitSizes& s,const FitRequest& r) {
     if (fits(resident)) return resident;
     smallest=resident;
   }
-  if (r.parallel==1 && (!r.slots || *r.slots)) {
+  if (!r.slots || *r.slots) {
     const auto minimum=r.slots.value_or(s.min_slots);
     for (uint32_t n=r.slots.value_or(s.max_slots);n>=minimum;--n) {
       ZERO_ASSIGN(disk,estimate(s,r,n));
@@ -71,8 +70,7 @@ Result<FitPlan> fit_memory(const FitSizes& s,const FitRequest& r) {
   const auto shortfall=smallest.required-r.available;
   std::string message="fit: short by "+std::to_string(shortfall/mib+(shortfall%mib!=0))+
                       " MiB at the requested context and reserve";
-  if (r.parallel>1) message+="; disk-backed experts require --parallel 1";
-  else if (r.slots) message+="; explicit --expert-cache-max-slots retained";
+  if (r.slots) message+="; explicit --expert-cache-max-slots retained";
   return failure(std::move(message),ErrorCode::unsupported);
 }
 }

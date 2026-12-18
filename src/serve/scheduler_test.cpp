@@ -14,7 +14,7 @@ struct SequenceSchedulerTest {
 using namespace zero;
 using namespace zero::serve;
 struct BatchModel:ServeModel {
-  const void* group;unsigned& batches;bool fail=false,bad_count=false;uint32_t last_cap=UINT32_MAX;
+  const void* group;unsigned& batches;bool fail=false,bad_count=false,shared=true;uint32_t last_cap=UINT32_MAX;
   BatchModel(const void* g,unsigned& count):group(g),batches(count) {}
   Status configure(const SamplingParams&) override{return {};}
   Status feed(std::span<const uint32_t>,size_t) override{return {};}
@@ -24,22 +24,22 @@ struct BatchModel:ServeModel {
   Result<std::vector<uint32_t>> draft(uint32_t token) override{return draft(token,7);}
   Result<std::vector<uint32_t>> draft(uint32_t token,uint32_t cap) override{last_cap=cap;return std::vector<uint32_t>(cap+1,token+100);}
   const void* batch_group() const override{return group;}
-  Result<std::vector<std::vector<uint32_t>>> batch(std::span<const ModelStep> steps) override {
+  Result<DecodeBatch> batch(std::span<const ModelStep> steps) override {
     ++batches;
     if(fail)return failure("batch failed",ErrorCode::validation,42);
-    if(bad_count)return std::vector<std::vector<uint32_t>>{};
+    if(bad_count)return DecodeBatch{{},true};
     std::vector<std::vector<uint32_t>> out;
     for(const auto& step:steps) {
       test_require(step.maximum==3&&step.model->batch_group()==group,"share eight rows among compatible sequences");
       out.push_back({step.token+100});
     }
-    return out;
+    return DecodeBatch{std::move(out),shared};
   }
 };
 void joint_calls() {
-  for(unsigned failure:{0u,1u,2u}) {
+  for(unsigned failure:{0u,1u,2u,3u}) {
     SequenceScheduler scheduler;int group=0;unsigned batches=0;
-    BatchModel a(&group,batches),b(&group,batches);a.fail=failure==1;a.bad_count=failure==2;
+    BatchModel a(&group,batches),b(&group,batches);a.fail=failure==1;a.bad_count=failure==2;a.shared=failure!=3;
     std::promise<void> release,entered;
     auto hold=std::async(std::launch::async,[&]{auto turn=scheduler.turn();entered.set_value();release.get_future().wait();});
     entered.get_future().wait();
@@ -51,7 +51,9 @@ void joint_calls() {
     if(failure==1)test_require(!left&&!right&&left.error().native_code==42&&right.error().native_code==42,"wake all peers on a batch error");
     else if(failure==2)test_require(!left&&!right&&left.error().code==ErrorCode::internal&&right.error().code==ErrorCode::internal,"wake all peers when the backend returns the wrong count");
     else test_require(test_value(std::move(left))==std::vector<uint32_t>{101}&&test_value(std::move(right))==std::vector<uint32_t>{102},"deliver each peer its own output");
-    test_require(batches==1&&scheduler.joint_stats().sequences==2,"one shared call processes two sequences");
+    const auto stats=scheduler.joint_stats();
+    test_require(batches==1 && stats.batches==(failure?0u:1u) && stats.sequences==(failure?0u:2u),
+                 "count only completed shared passes with valid results");
     scheduler.inactive(&a);scheduler.inactive(&b);
     test_require(test_value(scheduler.execute({&a,3,0,false}))==std::vector<uint32_t>{103},"a following scalar call recovers");
   }

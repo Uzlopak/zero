@@ -14,6 +14,9 @@ Result<Options> parse(std::initializer_list<std::string_view> extra) {
   return parse_options(args);
 }
 void options() {
+  const auto streamed=test_value(parse({"--expert-cache-max-slots","16","--parallel","2"}));
+  const auto flags2=backend_options(streamed,configurations(streamed).front());
+  test_require(flags2.parallel==2 && std::ranges::contains(flags2.qwen4,"16"),"keep one expert budget for both sequences");
   const auto o=test_value(parse({"--modes","plain,mtp,ngram+dflash2","-md","drafter",
     "--parallel","1,2","-d","0,100","--spec-draft-n-max","1,3","--request-file","tool.json","--seed","42","-o","json",
     "--warmups","2"}));

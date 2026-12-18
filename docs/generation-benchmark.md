@@ -45,7 +45,7 @@ No function executes during the benchmark.
 | `-md DIR`, `--model-draft DIR` | DFlash2 checkpoint directory | Required for DFlash2 modes |
 | `--spec-draft-n-max LIST` | Draft widths to test. MTP supports 1–3, other drafters 1–7. Plain runs once per concurrency level. | Maximum for each drafter |
 | `--spec-ngram-size-n N` | Length of the matching n-gram, 1–64 | 6 |
-| `-np LIST`, `--parallel LIST` | Simultaneous sequences, 1–8. Disk-backed experts require 1. | 1 |
+| `-np LIST`, `--parallel LIST` | Simultaneous sequences, 1–8. Disk-backed sequences share the per-layer expert limit. | 1 |
 | `-c N`, `--ctx-size N` | Capacity per sequence. Must hold the depth prefix, prompt and full generation budget. | 8192 |
 | `-d LIST`, `--n-depth LIST` | Additional context lengths in tokens, prepared before timing | 0 |
 | `--depth-file FILE` | Raw text providing at least the largest requested depth in tokens | Deterministic numbered records |
@@ -102,6 +102,9 @@ Model graphs, expert weights and OS file caches can stay warm across waves.
 - **Raw samples** include joint batch counts, prompt and output lengths,
   finish reasons, validated call counts and exact output token IDs. Keep the
   JSON private when using sensitive prompts. Token IDs can reveal answers.
+  Each `joint_batches` entry counts completed target passes shared by two
+  or more sequences, including any shared final prompt rows. Requests that
+  the scheduler groups but the runner executes separately contribute zero.
 
 For a performance decision, repeat baseline and candidate runs with the
 same prompts and timing settings, alternate their order and use the

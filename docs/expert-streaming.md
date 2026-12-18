@@ -5,8 +5,13 @@ Zero keeps every expert resident by default. Pass `--expert-cache-max-slots N` t
 needed. The alias `--experts-cache-max-slots` works too. N caps the number of
 cached experts **per trunk layer**. Use 8 through 256
 for Qwen4-35B-A3B, or 0 to restore the default. The lower bound is the number of
-experts selected per token. Streaming supports one sequence (`--parallel 1`).
-It requires Intel's experimental Level Zero command-list jump functions.
+experts selected per token. With `--parallel 2` through `--parallel 8`, all
+sequences share that limit, one set of expert weights and one reader pool.
+The scheduler serializes submissions that use the cache. A joint pass plans
+the routes of all its rows together. Active hits stay pinned through the pass
+and misses that cannot fit use the existing overflow buffer. KV, recurrent
+state and prompt workspaces remain private to each sequence.
+Streaming requires Intel's experimental Level Zero command-list jump functions.
 The resident mode has no such dependency.
 
 Use `--expert-cache-idle-timeout SEC` to set the idle timeout in whole seconds for

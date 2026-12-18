@@ -8,6 +8,7 @@
 namespace zero {
 Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers, Qwen4ZeVerify* pending) {
   const uint32_t live=pending?pending->width:width;
+  const bool joint=pending && !pending->segments_.empty();
   const auto& step=pending?pending->step_:step_;
   const auto& engram_rows=pending?pending->rows_:rows_;
   auto& dense=pending?pending->dense_gate_:dense_gate_;
@@ -81,14 +82,17 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_CHECK(add("ple_gate",{streams,m,1},128,
         {buffer("key_normed"),buffer("query"),buffer("value"),buffer("ple_gated"),u(hidden),u(streams)}));
     ZERO_CHECK(normed(buffer("ple_gated"),*nc,buffer("ple_normed")));
-    // Both kernels keep the sequential convolution's operation order and history contents.
-    ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},128,{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
-        buffer("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(m)}));
-    if (pending) {
-      ZERO_CHECK(pending->commit_->add("ple_accept",kernels_.at("ple_accept").kernel,{wide/128,1,1},{128,1,1},
-          {buffer("ple_normed"),*history,pending->commit_step_,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)},false));
-    } else ZERO_CHECK(add("ple_accept",{wide/128,1,1},128,
-        {buffer("ple_normed"),*history,chunk,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)}));
+    if (joint) {
+      ZERO_CHECK(pending->joint_ple(batch,p,*conv));
+    } else {
+      ZERO_CHECK(add("ple_conv_m",{wide/128,1,1},128,{buffer("ple_normed"),buffer("ple_gated"),*conv,*history,
+          buffer("residual"),u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram),u(m)}));
+      if (pending) {
+        ZERO_CHECK(pending->commit_->add("ple_accept",kernels_.at("ple_accept").kernel,{wide/128,1,1},{128,1,1},
+            {buffer("ple_normed"),*history,pending->commit_step_,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)},false));
+      } else ZERO_CHECK(add("ple_accept",{wide/128,1,1},128,
+          {buffer("ple_normed"),*history,chunk,u(wide),u(c_.ple.conv_taps),u(c_.ple.ngram)}));
+    }
   }
 
   const uint32_t lows=rank+streams;
@@ -115,7 +119,10 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_CHECK(add("hc_up_mix_batch",{1,hidden/32,1},128,{tail("low",lows),*up,tail("residual",wide),
           *norm,tail("norms",streams),tail("mixed",hidden),u(8),u(hidden),u(lows)}));
     }
-    if (taps_ && prefix.ends_with("hc_attn")) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step,live));
+    if (prefix.ends_with("hc_attn")) {
+      if (joint) ZERO_CHECK(pending->joint_taps(batch,i));
+      else if (taps_) ZERO_CHECK(taps_->record(batch,i,buffer("mixed"),step,live));
+    }
     ZERO_CHECK(block());
     return hc.combine(w_,live==1?"":next);
   };
@@ -184,16 +191,21 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_CHECK(xmx(ZeArg(*rates.words,size_t(vh)*hidden),ZeArg(*rates.scales,size_t(vh)*hidden/16),
           *alpha,hidden,vh));
     }
-    ZERO_CHECK(add("conv",{heads,1,1},128,{*input,*conv,*mixed,*history,chunk,u(heads),
-        u(2*c_.key_heads),u(pending?2:0)}));
-    if (pending) {
-      ZERO_CHECK(pending->defer_gdn(batch,p,*input,*mixed,*alpha,*history,*memory,*dt,*a));
-    } else if (const auto gdn=gdn_dispatch(width); kernels_.contains(gdn.kernel)) {
-      ZERO_CHECK(add(gdn.kernel,{gdn.groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,
-          *alpha,buffer("beta"),chunk}));
+    if (joint) {
+      ZERO_ASSIGN(deltas,pending->scratch(p+"deltas",size_t(live)*vh*state));
+      ZERO_CHECK(pending->joint_gdn(batch,p,*input,*mixed,*alpha,*deltas,*conv,*dt,*a));
     } else {
-      ZERO_CHECK(add("gdn",{state/16,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,
-          buffer("beta"),*input /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
+      ZERO_CHECK(add("conv",{heads,1,1},128,{*input,*conv,*mixed,*history,chunk,u(heads),
+          u(2*c_.key_heads),u(pending?2:0)}));
+      if (pending) {
+        ZERO_CHECK(pending->defer_gdn(batch,p,*input,*mixed,*alpha,*history,*memory,*dt,*a));
+      } else if (const auto gdn=gdn_dispatch(width); kernels_.contains(gdn.kernel)) {
+        ZERO_CHECK(add(gdn.kernel,{gdn.groups_per_head,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,
+            *alpha,buffer("beta"),chunk}));
+      } else {
+        ZERO_CHECK(add("gdn",{state/16,vh,1},128,{*mixed,*dt,*a,buffer("delta"),*memory,*alpha,
+            buffer("beta"),*input /* deltas: unused */,chunk,u(vh),u(c_.key_heads),u(0)}));
+      }
     }
     ZERO_CHECK(add("gdn_out_q16",{(vh+15)/16,live,1},128,
         {buffer("delta"),*norm,z,tiles,tile_step,u(vh)}));
@@ -227,6 +239,18 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     batch.set_gate(&*sparse);
     ZERO_CHECK(project(buffer("mixed"),*index_q,buffer("index_q"),iq));
     batch.set_gate(nullptr);
+    if (joint) {
+      ZERO_CHECK(pending->joint_attn(batch,p,*qn,*kn,*index_qn,*index_kn));
+      // Segment gates use the full 32-run stride for both dense and sparse
+      // attention. Merge into the shared eight-row tile at each segment offset.
+      for (const auto& s:pending->segments_) {
+        const ZeArg partials(buffer("partials"),size_t(s.first)*heads*segments*(d+2)*4);
+        const ZeArg gates(buffer("qg"),size_t(s.first)*heads*2*d*4);
+        ZERO_CHECK(add("attn_merge_q16_compact",{heads,s.count,1},64,
+            {partials,gates,tiles,u(m),u(heads),u(s.first),s.dense.args},s.first+s.count==live));
+      }
+      return xmx(*wo.words,*wo.scales,buffer("block"),d*heads,hidden);
+    }
     ZERO_CHECK(add("attn_prep",{heads+kv,live,1},128,{buffer("qg"),*qn,*kn,buffer("q"),buffer("k"),buffer("v"),*keys,
         *values,chunk,u(heads),u(kv),u(d),u(c_.rope_dims)},false));
     ZERO_CHECK(add("qsa_keys",{live,1,1},128,{buffer("index_q"),buffer("index_k"),*raw,*pooled,*index_qn,*index_kn,chunk,

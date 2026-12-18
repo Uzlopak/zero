@@ -88,9 +88,10 @@ Recommended for Qwen4/OpenCode: 262144 tokens of context, NVFP4 attention KV
 the [OpenCode example](examples/opencode.json) uses 262144. These explicit flags
 select the recommended setup; the command-line defaults are unchanged.
 
-With `--parallel 1`, use `--expert-cache-max-slots 128 --expert-cache-idle-timeout 60` to
+Use `--expert-cache-max-slots 128 --expert-cache-idle-timeout 60` to
 cache up to 128 [disk-backed experts](expert-streaming.md) per layer and release
-cached weights after 60 idle seconds. The timeout defaults to 300 seconds.
+cached weights after 60 idle seconds. All parallel requests share this
+capacity and the reader pool. The timeout defaults to 300 seconds.
 Setting it to 0 disables idle eviction and leaves memory-pressure eviction active.
 Use `--expert-cache-memory-reserve-mib` to adjust the available-memory target
 (default 2048 MiB, 0 disables pressure eviction) and `--expert-cache-read-threads`
@@ -137,11 +138,12 @@ The target and MTP tensors are shared; DFlash2 currently retains its own drafter
 weights and workspaces per slot.
 
 `/metrics` exposes `zero_joint_batches_total` and `zero_joint_sequences_total`
-to distinguish shared target passes from interleaved individual passes.
-See the [two-stream correctness and throughput results](../tests/structured/README.md):
-Plain was fastest for those fixtures, even though all three modes improved
-relative to their individual-pass controls. Drafting is not automatically a
-throughput win at every concurrency level.
+to count completed shared target passes and their participating sequences.
+The runner confirms sharing after a successful pass. Failed calls and
+groups that run as separate passes leave both counters unchanged.
+The [packed NVFP4 checks](joint-decoding.md) cover these counters, joint
+throughput and cross-slot prompt reuse. Plain generation was fastest on
+that short fixture and in the [earlier two-stream tests](../tests/structured/README.md).
 
 Level Zero only. `--ple` (the engram table) is required. Speculation and the KV cache take the `zero`
 command-line flags: `--draft` (MTP block), `--model-draft DIR` (DFlash 2), `--spec-type`, `--spec-ngram-size-n`,

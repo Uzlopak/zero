@@ -22,7 +22,7 @@ class TracedModel final:public ServeModel {
     return run(ModelTrace::Phase::decode,label(),1,{model_.get()},[&]{return maximum==UINT32_MAX?model_->draft(token):model_->draft(token,maximum);});
   }
   const void* batch_group() const override {return model_->batch_group();}
-  [[nodiscard]] Result<std::vector<std::vector<uint32_t>>> batch(std::span<const ModelStep> steps) override {
+  [[nodiscard]] Result<DecodeBatch> batch(std::span<const ModelStep> steps) override {
     std::vector<ModelStep> unwrapped;std::vector<TracedModel*> peers;std::vector<ServeModel*> models;
     std::string context="joint slots ";size_t prompts=0;
     for(const auto& step:steps) {
@@ -62,8 +62,8 @@ class TracedModel final:public ServeModel {
     if(result) {
       if constexpr(std::is_same_v<decltype(result),Result<int32_t>>)selected=1;
       else if constexpr(std::is_same_v<decltype(result),Result<std::vector<uint32_t>>>)selected=result->size();
-      else if constexpr(std::is_same_v<decltype(result),Result<std::vector<std::vector<uint32_t>>>>)
-        for(const auto& tokens:*result)selected+=tokens.size();
+      else if constexpr(std::is_same_v<decltype(result),Result<DecodeBatch>>)
+        for(const auto& tokens:result->tokens)selected+=tokens.size();
     }
     trace_.steps_.push_back({phase,std::move(context),std::chrono::duration<double,std::milli>(start-trace_.epoch_).count(),
         std::chrono::duration<double,std::milli>(end-start).count(),trace.kernel_ms()-before,inputs,selected,bool(result)});

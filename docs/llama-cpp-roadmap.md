@@ -64,9 +64,9 @@ used eight readers for the packed direct I/O runs. The current default is 16.
 Zero adapts [llama.cpp's MoE cache fitting](https://github.com/ggml-org/llama.cpp/blob/master/docs/moe-cache.md#picking-the-arguments)
 to shared memory and per-layer expert slots. The planner accounts for cgroup
 limits, reports startup and estimated peak memory, and preserves explicit
-choices. Disk-backed experts currently require one sequence and driver support
-for command-list jumps. If the requested configuration cannot fit, the report
-shows the shortfall.
+choices. Disk-backed experts share one per-layer cache across sequences and
+require driver support for command-list jumps. If the requested configuration
+cannot fit, the report shows the shortfall.
 
 After [setting the model paths](../README.md#run-qwen4), preview a long context
 with 4 GiB reserved for other work.
@@ -202,11 +202,12 @@ All 1,159 UI unit tests passed after tool progress switched to the shared
 
 ## What remains
 
-**Verify concurrency with more free RAM.** Repeat the real and synthetic
-sweeps with two resident sequences, then compare cache reuse across slots.
-Check outputs and acceptance by position before drawing performance
-conclusions. Use repeated, unprofiled PP and TG measurements with the same
-fixtures for any change to inference defaults.
+**Extend concurrency coverage.** The [joint decoding checks](joint-decoding.md)
+cover two resident sequences on a short prose prompt, real and synthetic MTP
+acceptance, shared disk-backed experts and cross-slot prompt reuse. Repeat
+the wider fixture and depth sweeps with more memory, including other
+drafters. Check outputs and acceptance by position and repeat unprofiled
+PP and TG measurements before changing inference defaults.
 
 Additional model families, GPU backends, CPU inference, distributed execution,
 multimodal input, LoRA management, multi-model routing, embeddings and reranking

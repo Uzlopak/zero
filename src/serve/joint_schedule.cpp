@@ -35,25 +35,25 @@ Result<std::vector<uint32_t>> SequenceScheduler::execute(ModelStep input) {
     for(size_t i=0;i<requests.size();++i)requests[i].maximum=shares[i];
   }
   burst_=std::min(8u,burst_+uint32_t(tasks.size()));lock.unlock();
-  const auto run=[&]()->Result<std::vector<std::vector<uint32_t>>> {
+  const auto run=[&]()->Result<DecodeBatch> {
     if(tasks.size()>1)return input.model->batch(requests);
     auto& r=requests.front();
     if(r.drafts) {
       if(draft_rows_||r.maximum<r.model->draft_width()) {
         const auto cap=draft_rows_?std::min(r.maximum,draft_rows_-1):r.maximum;
-        ZERO_ASSIGN(known,r.model->draft(r.token,cap));return std::vector<std::vector<uint32_t>>{std::move(known)};
+        ZERO_ASSIGN(known,r.model->draft(r.token,cap));return DecodeBatch{{std::move(known)}};
       }
-      ZERO_ASSIGN(known,r.model->draft(r.token));return std::vector<std::vector<uint32_t>>{std::move(known)};
+      ZERO_ASSIGN(known,r.model->draft(r.token));return DecodeBatch{{std::move(known)}};
     }
-    ZERO_ASSIGN(token,r.model->select({&r.token,1}));return std::vector<std::vector<uint32_t>>{{uint32_t(token)}};
+    ZERO_ASSIGN(token,r.model->select({&r.token,1}));return DecodeBatch{{{uint32_t(token)}}};
   };
   auto result=run();lock.lock();
-  if(result&&result->size()!=tasks.size())result=failure("invalid joint result count",ErrorCode::internal);
+  if(result&&result->tokens.size()!=tasks.size())result=failure("invalid joint result count",ErrorCode::internal);
   for(size_t i=0;i<tasks.size();++i) {
-    if(result)tasks[i]->result.emplace(std::move((*result)[i]));
+    if(result)tasks[i]->result.emplace(std::move(result->tokens[i]));
     else tasks[i]->result.emplace(std::unexpected(result.error()));
   }
-  if(tasks.size()>1){++joint_.batches;joint_.sequences+=tasks.size();}
+  if(result && result->shared && tasks.size()>1){++joint_.batches;joint_.sequences+=tasks.size();}
   busy_=false;ready_.notify_all();return std::move(*task.result);
 }
 }

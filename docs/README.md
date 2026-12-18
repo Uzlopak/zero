@@ -12,6 +12,7 @@
 | [sampling-optimization.md](sampling-optimization.md) | Before and after GPU filter throughput, exact cutoff search and verification |
 | [feature-benchmarks.md](feature-benchmarks.md) | Arc 140T measurements for sampling, drafting, prompt reuse and server latency |
 | [generation-benchmark.md](generation-benchmark.md) | Compare real drafting and synthetic acceptance on the same fixtures |
+| [joint-decoding.md](joint-decoding.md) | Packed NVFP4 correctness, shared-pass counters and two-request throughput |
 | [disk-cache.md](disk-cache.md) | Bounded disk checkpoints, eviction and restart behavior |
 | [cache-identity.md](cache-identity.md) | When saved state is compatible with a model and engram |
 | [idle.md](idle.md) | Release a loaded model and wake it on demand |

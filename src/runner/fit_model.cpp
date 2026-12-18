@@ -117,7 +117,7 @@ Result<FitSizes> estimate_fit(const CliOptions& o,uint32_t parallel) {
   if (s.experts!=blocks*416*c.experts*c.layers) return failure("fit: unsupported expert tensor layout");
   // Include host staging even for packed experts because direct placement
   // can fall back to staging after Level Zero checks the mapping.
-  s.stream_fixed=fixed-3*s.page*c.layers+4ull*c.experts*(1024+2*c.layers);
+  s.stream_fixed=fixed-3*s.page*c.layers+parallel*4ull*c.experts*(1024+2*c.layers);
   const auto packed=ExpertFile::open(file,c,expert_file_path(o.gguf,o.expert_cache_unpacked_path));
   if (!o.expert_cache_unpacked_path.empty() && !packed) {
     if (packed.error().native_code!=ENOENT) return std::unexpected(packed.error());

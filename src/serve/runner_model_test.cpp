@@ -294,7 +294,7 @@ struct LimitedRunner:StubRunner {
 struct JointRunner:ConstraintRunner {
   struct BatchStep {JointRunner* sequence;uint32_t pending,maximum;bool prompt=false;};
   const void* sequence_group() const {static const int group=0;return &group;}
-  static Result<std::vector<std::vector<uint32_t>>> speculate_batch(std::span<const BatchStep> steps) {
+  static Result<DecodeBatch> speculate_batch(std::span<const BatchStep> steps) {
     std::vector<std::vector<uint32_t>> out;
     for(const auto& step:steps) {
       test_require(step.prompt==(step.pending==1),"joint prompt tails are attributed separately");
@@ -302,7 +302,7 @@ struct JointRunner:ConstraintRunner {
       if(step.sequence->fail)return failure("joint runner failed",ErrorCode::validation);
       step.sequence->fed+=step.maximum+1;out.emplace_back(step.maximum+1,step.pending+100);
     }
-    return out;
+    return DecodeBatch{std::move(out),true};
   }
 };
 void joint_selection_scope() {
@@ -315,7 +315,7 @@ void joint_selection_scope() {
     const auto known=left.batch(steps);
     if(failed)test_require(!known,"joint errors propagate");
     else {
-      test_require(known&&(*known)[0]==std::vector<uint32_t>{101}&&(*known)[1]==std::vector<uint32_t>(4,102),"plain rows get no drafts and each peer keeps its ceiling");
+      test_require(known&&known->shared&&known->tokens[0]==std::vector<uint32_t>{101}&&known->tokens[1]==std::vector<uint32_t>(4,102),"plain rows get no drafts and each peer keeps its ceiling");
       test_ok(left.rewind(1));test_ok(right.rewind(4));
     }
     test_require(!ra->active&&!rb->active,"joint success and failure clear every constraint scope");

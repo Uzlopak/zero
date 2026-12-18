@@ -1,4 +1,5 @@
 #pragma once
+#include "core/decode_batch.hpp"
 // The Qwen4 trunk on Level Zero; FP32 or NVFP4 KV, independent sequence state.
 // The CPU reads engram rows and optional expert misses. Sampling runs on the GPU.
 #include "model/config.hpp"
@@ -78,14 +79,14 @@ class Qwen4Ze {
   // Sibling sequences, one pending token plus capped drafts each, at most eight
   // rows together. Results keep input order and each sequence's scalar RNG path.
   struct BatchStep { Qwen4Ze* sequence;uint32_t pending,maximum;bool prompt=false; };
-  [[nodiscard]] static Result<std::vector<std::vector<uint32_t>>> speculate_batch(std::span<const BatchStep>);
+  [[nodiscard]] static Result<DecodeBatch> speculate_batch(std::span<const BatchStep>);
   const void* sequence_group() const { return options_.trace||layers_!=c_.layers?nullptr:group_.get(); }
   static constexpr uint32_t default_positions=8192;
   // The GGUF and the engram are borrowed and must outlive the model. Fails
   // before loading if the weights would not fit in available memory.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4Ze>> create(const GgufFile&, const Qwen4Engram&,
       const std::string& kernel_directory, const Qwen4ZeOptions& = {});
-  // Siblings share the context, immutable weights and optional activity totals. Serialize their calls.
+  // Siblings share the context, immutable weights, expert cache and optional activity totals. Serialize their calls.
   [[nodiscard]] Result<std::unique_ptr<Qwen4Ze>> new_sequence() const;
   std::shared_ptr<const ExpertActivity> expert_activity() const { return activity_; }
   std::shared_ptr<const ExpertLoadMetrics> expert_load_metrics() const {
