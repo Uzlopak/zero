@@ -18,6 +18,11 @@ int main(int argc,char** argv) {
     return loaded;
   };
   const auto pack=load("hc_pack_f32"),down=load("hc_down_q8_m32");
+  const auto& pi=pack.kernel.info();
+  const auto& di=down.kernel.info();
+  test_require(pi.registers==128 && pi.subgroup_size==8 && pi.local_bytes==64,"unexpected HC pack resources");
+  test_require(di.registers==256 && di.subgroup_size==8 && di.local_bytes==2*16*32*8*sizeof(float),
+               "unexpected HC down resources");
   const auto combine=load("hc_combine"),scalar=load("hc_down_q8");
   constexpr uint32_t capacity=136,width=2048,streams=4,wide=width*streams,n=260,rank=256;
   constexpr uint32_t sentinel=0x7fc0cd00u;
@@ -37,7 +42,8 @@ int main(int argc,char** argv) {
   };
   const auto filled=[&](size_t words) { return upload(std::vector<uint32_t>(words,sentinel)); };
   const auto residual_values=qwen4_test_noise(rng,size_t(capacity)*wide,2.f);
-  const auto weight=upload(qwen4_test_noise(rng,wide,1.5f));
+  const auto scale=qwen4_test_noise(rng,wide,1.5f);
+  const auto weight=upload(scale);
   const auto block=upload(qwen4_test_noise(rng,size_t(capacity)*width,0.2f));
   const auto raw=qwen4_test_blocks(rng,size_t(n)*wide/32,34,{0},0.001f);
   const auto packed=test_value(pack_q8_rows(raw));
@@ -66,8 +72,15 @@ int main(int argc,char** argv) {
     test_ok(batch.prepare());
     test_ok(batch.run());
     const auto at=" for "+std::to_string(m)+" tokens";
-    test_require(read(x)==read(ref),"combined residual changed"+at);
-    test_require(read(products)==read(want_products),"packed products changed"+at);
+    const auto combined=read(x),packed_bits=read(products);
+    test_require(combined==read(ref),"combined residual changed"+at);
+    test_require(packed_bits==read(want_products),"packed products changed"+at);
+    for (uint32_t i=0;i<m*wide;++i) {
+      const uint32_t slot=(i/128)*128+(i%16)*8+(i/16)%8;
+      const float weighted=std::bit_cast<float>(combined[i])*scale[i%wide];
+      test_require(packed_bits[slot]==std::bit_cast<uint32_t>(weighted),"HC pack changed an FP32 product");
+    }
+    test_require(packed_bits[m*wide]==sentinel,"HC pack wrote an inactive token"+at);
     test_require(read(norms)==read(want_norms),"norms changed"+at);
     const auto got=read(low),expected=read(want_low);
     for (uint32_t t=0;t<m;++t)

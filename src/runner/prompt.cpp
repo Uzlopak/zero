@@ -55,7 +55,7 @@ Status Qwen4Ze::exact_prefix(std::span<const uint32_t> tokens,bool select_last) 
   };
   auto* profile=profiling_?&profile_:nullptr;
   ZERO_CHECK(prefix->run(tokens,start,read_rows,{},profile));
-  if (activity_) ZERO_CHECK(collect_experts(width,UINT32_MAX>>(32-width)));
+  if (activity_) ZERO_CHECK(collect_experts(width,(1u<<width)-1));
   ZERO_CHECK(prefix->commit(width,profile));
   if (!select_last) return {};
   ZERO_CHECK(adopt(prefix->residual(width-1)));
@@ -78,13 +78,11 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     return failure("Qwen4: tokens or positions out of range");
   ZERO_CHECK(weights_->commit_state(tokens_.size()+tokens.size()));
   const auto failed=[&](Status status) { failed_=!status; return status; };
-  // DFlash 2 needs exact taps. Commit every row, but only select at the original call boundary.
+  // Leading remainders and optional exact tails commit every row and select only at the call boundary.
   const auto exact_rows=[&](std::span<const uint32_t> rows,bool select_end)->Status {
     while (!rows.empty()) {
-      uint32_t width=dflash_ && !options_.trace && options_.batched?
+      const uint32_t width=dflash_ && !options_.trace && options_.batched?
           Qwen4ZePrefill::exact_width(uint32_t(tokens_.size()),uint32_t(rows.size()),qsa_blocks()):1;
-      // Route capture and on-demand expert staging have eight-row scratch.
-      if (activity_ || weights_->experts()) width=std::min(width,Qwen4ZeVerify::max_width);
       const bool last=select_end && width==rows.size();
       if (width==1) ZERO_CHECK(step(rows.front(),last,decode));
       else ZERO_CHECK(exact_prefix(rows.first(width),last));
@@ -108,8 +106,8 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
   const uint32_t narrowest=chunks_.empty()?0:chunks_.back()->width;
   if (options_.batched && narrowest && tokens.size()>=narrowest) {
     const size_t remainder=tokens.size()%narrowest;
-    const bool plain=layers_==c_.layers && !draft_block_ && !taps_ && !options_.ngram;
-    const auto plan=plain?Qwen4ZePrefill::plan(uint32_t(tokens.size()),uint32_t(tokens_.size()),qsa_blocks(),
+    const bool can_combine=layers_==c_.layers && !draft_block_ && !options_.ngram;
+    const auto plan=can_combine?Qwen4ZePrefill::plan(uint32_t(tokens.size()),uint32_t(tokens_.size()),qsa_blocks(),
         chunks_.front()->capacity()):Qwen4ZePrefill::Plan{};
     if (plan.prefix) {
       if (const Status status=exact_prefix(tokens.first(plan.prefix));!status) return failed(status);
@@ -121,7 +119,7 @@ Status Qwen4Ze::prefill_impl(std::span<const uint32_t> tokens, size_t following,
     if (plan.combined) {
       auto graph=combined_.get(plan.combined,[&] {
         return Qwen4ZePrefill::create(*context_,kernel_directory_,*weights_,c_,layers_,engram_,positions_,
-            plan.combined,chunks_.front().get(),options_.nvfp4_kv,nullptr,options_.qsa_pair);
+            plan.combined,chunks_.front().get(),options_.nvfp4_kv,taps_?&*taps_:nullptr,options_.qsa_pair);
       });
       if (!graph) return failed(std::unexpected(graph.error()));
       last=*graph;

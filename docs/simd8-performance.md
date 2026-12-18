@@ -344,7 +344,10 @@ preserve the stored numbers exactly.
    adjacent registers for one 64-byte store. Mean PP512 rose from 552.08
    to 557.83 tokens/s. The current kernel writes 32 columns of a live
    route with one 128-byte store.
-6. **Share an expert across the exact prompt tile.** In `moe_iq4xs_m16`
+6. **Share an expert across the exact prompt tile.** The 16- and 32-token
+   DFlash 2 expert and HC up kernels described here are archived in
+   `f31361d`. The current default uses ordinary prefill with taps, following
+   the [tail comparison](rfc-dflash2-qwen4.md). In `moe_iq4xs_m16`
    and `moe_q4k_m16`, SIMD8 lane `l` searches the eight route IDs for
    tokens `l` and `l+8`. The first match owns all 16 bits of the token
    mask. Duplicate groups exit before the IQ4_XS codebook barrier.
@@ -400,9 +403,10 @@ preserve the stored numbers exactly.
   Across 80 captured projections the mean of five paired GPU timing
   medians fell from 129.0 to 124.2 microseconds per projection. A
   local build of the unprofiled benchmark with DFlash2 enabled averaged
-  153.94 and 154.45 PP32 over 48 samples per version. The default exact
-  tail is 32 tokens, so the kernel accounts for a smaller fraction of
-  longer prompts. Plain prefill uses `hc_up_mix_batch16` for full tiles.
+  153.94 and 154.45 PP32 over 48 samples per version. The exact tail
+  was 32 tokens in those tests, so the kernel accounted for a smaller
+  fraction of longer prompts. Both modes now use `hc_up_mix_batch16` for
+  full tiles.
 * **Check the reduction order before sharing HC up.** Plain prefill
   accumulates groups of eight inputs per lane. The exact kernel forms
   four-input dots and reduces across lanes in decode order. On 80 captured

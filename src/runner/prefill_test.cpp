@@ -1,5 +1,6 @@
 // What a prompt graph refuses before it loads anything. No GPU and no model needed.
 #include "runner/prefill.hpp"
+#include "runner/ze.hpp"
 #include "core/test_support.hpp"
 #include <algorithm>
 
@@ -54,18 +55,17 @@ int main() {
   }
   // Exact rows in one run must all use the same attention path.
   const auto width=Qwen4ZePrefill::exact_width;
-  test_require(width(519,32,512)==32 && width(0,7,512)==7,"DFlash2 tail and leading remainder");
-  test_require(width(0,16,512)==16 && width(0,15,512)==8,"only a complete tile uses sixteen rows");
-  test_require(width(0,31,512)==16 && width(0,64,512)==32,"use the largest complete exact tile");
-  test_require(width(2019,32,512)==32 && width(2020,32,512)==16 && width(2051,32,512)==32,
-               "a 32-token pass cannot cross the sparse boundary");
-  test_require(width(2040,16,512)==8 && width(2051,16,512)==16,"wide tile respects sparse boundary");
+  test_require(width(519,32,512)==8 && width(0,7,512)==7,"DFlash2 tail and leading remainder");
+  test_require(width(0,16,512)==8 && width(0,64,512)==8,"reuse the verifier for long exact tails");
+  test_require(width(2048,32,512)==3 && width(2051,16,512)==8,"split long tails at the sparse boundary");
   test_require(Qwen4ZeVerify::max_width==8,"keep the speculative verifier limited to eight rows");
   test_require(width(550,1,512)==1 && width(123,0,512)==0,"short exact runs");
   test_require(width(2048,8,512)==3 && width(2050,8,512)==1,"stop before the first sparse row");
   test_require(width(2051,8,512)==8 && width(2059,5,512)==5,"exact sparse runs");
   // The whole prompt's last `tail` tokens use decode arithmetic across calls.
   const auto exact=Qwen4ZePrefill::exact_tokens;
+  const Qwen4ZeOptions defaults;
+  test_require(defaults.dflash2_exact_tail==0,"DFlash2 must use regular prefill by default");
   test_require(exact(32,1024,0)==32,"the end of a prompt is exact");
   test_require(exact(32,1024,1)==31,"tokens that follow count toward the tail");
   test_require(exact(32,1024,32)==0 && exact(32,1024,5000)==0,"a piece before the tail has no exact tokens");

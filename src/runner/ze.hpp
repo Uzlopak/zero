@@ -54,7 +54,7 @@ struct Qwen4ZeOptions {
   bool draft=false;       // load the MTP block (blk.<layers>, about 0.6 GB more) for draft()
   uint32_t drafts=1;      // with draft: tokens speculate() drafts per step, 1 to 3; past the first the block runs on
                           // its own output streams (the MTP layer is trained for several steps)
-  uint32_t dflash2_exact_tail=32;  // Keep decode arithmetic for the last prompt rows so DFlash 2 reads exact taps.
+  uint32_t dflash2_exact_tail=0;  // Opt in to decode arithmetic for the last N prompt rows.
   bool dflash2_sampled=false;   // with dflash2 and sampling: the drafter samples its path (its own draws, apart from the sampling
                                 // sequence, so the output stays the same) instead of taking the best; never keeps more drafts
   bool adaptive=true;     // with dflash2: the verify width follows the confidences (dflash2_width.hpp).

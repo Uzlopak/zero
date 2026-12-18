@@ -108,7 +108,7 @@ length, so the next selection copies the restored history with the current
 request's settings. Prompt caches store no derived counts or penalty settings.
 
 When the CLI saves a prompt prefix to disk or checkpoints it for speculative
-decoding, DFlash 2 counts its exact tail from the end of that prefix in both
+decoding, DFlash 2 counts any requested exact tail from the end of that prefix in both
 modes. The final prompt token runs separately. With penalties enabled, the
 saved prefix consumes no sampling draw.
 

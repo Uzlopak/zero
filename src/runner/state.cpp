@@ -45,6 +45,8 @@ uint64_t Qwen4Ze::state_identity() const noexcept {
                              // The embeddings come from the engram table, so another table gives another state.
                              uint64_t(engram_.file().mapped_size()),engram_.rows(),uint64_t(engram_.row_bytes())})
     hash=(hash^value)*1099511628211ull;
+  // A different exact tail changes the saved taps, KV cache and recurrent state.
+  if (dflash_) hash=(hash^options_.dflash2_exact_tail)*1099511628211ull;
   return hash;
 }
 

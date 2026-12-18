@@ -17,8 +17,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     bool nvfp4, const Qwen4ZeTaps* taps,std::span<const SegmentSpec> segments,Mode mode) {
   const bool prefix_only=mode==Mode::prefix;
   if (prefix_only && !segments.empty()) return failure("Qwen4: a prompt prefix requires one sequence");
-  const bool full_prefix=prefix_only && (width==prefix_panel || width==prefix_width);
-  if (width<2 || (width>max_width && !full_prefix)) return failure("Qwen4: unsupported verify width");
+  if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
   if(!segments.empty() || prefix_only) {
     ZERO_ASSIGN(arena,ZeArena::create(context,prefix_only?size_t(8)<<20:size_t(64)<<20));
@@ -27,10 +26,6 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   }
   v->taps_=taps;
   v->ple_decoder_=qwen4_ple_decoder(engram.type());
-  if (full_prefix) {
-    ZERO_ASSIGN(q8,Qwen4ZeKernel::load(context,directory,"dense_proj_q8_m16"));
-    v->kernels_.emplace("dense_proj_q8_m16",std::move(q8));
-  }
   const bool exact=prefix_only && taps;
   if (exact) {
     ZERO_ASSIGN(router,Qwen4ZeKernel::load(context,directory,"moe_router_decode"));
@@ -40,12 +35,6 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   if (direct) {
     ZERO_ASSIGN(tiled,Qwen4ZeKernel::load(context,directory,"gdn_prefill"));
     v->kernels_.emplace("gdn_prefill",std::move(tiled));
-  }
-  if (v->exact_hc()) {
-    for (const char* name:{"hc_down_q8_m32","hc_pack_f32"}) {
-      ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
-      v->kernels_.emplace(name,std::move(kernel));
-    }
   }
   // Keep the expert pair on the same route layout and use the matching IQ4_XS group size in record_layer.
   constexpr std::string_view widened[]{"hc_down_q8_m","hc_up_q6k_m","dense_q5k_m","dense_proj_q8_m","dense_q6k_m",
@@ -59,12 +48,7 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
     if (direct && (key=="gdn" || key=="conv_commit" || key=="gdn_accept")) continue;
     const bool expert=key=="moe_iq4xs_m" || key=="moe_q4k_m";
     const bool fork=expert?v->wide_experts():width>4 && std::ranges::contains(widened,key);
-    if (key=="hc_down_q8_m" && v->exact_hc()) continue;
-    const bool native=(expert && v->exact_experts()) || (key=="hc_up_q6k_m" && v->exact_hc());
-    const bool tiled=full_prefix && (key=="dense_q5k_m" || key=="ple_bf16_m");
-    const auto suffix=native?std::to_string(width):tiled?"16":fork?"8":"";
-    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,
-        (qwen4_kv_kernel(name,nvfp4)+suffix).c_str()));
+    ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,(qwen4_kv_kernel(name,nvfp4)+(fork?"8":"")).c_str()));
     v->kernels_.emplace(name,std::move(kernel));
   }
   v->row_bytes_=size_t(config.ple.heads())*engram.row_bytes();

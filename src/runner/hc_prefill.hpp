@@ -7,8 +7,8 @@
 #include <string>
 
 namespace zero {
-// Shared by ordinary prefill and exact 16/32-token prompt graphs. The FP32 product
-// x*w goes into the PLE key scratch after its last read. RMS scaling follows the dot.
+// The FP32 product x*w goes into the PLE key scratch after its last read.
+// RMS scaling follows the dot.
 struct HcPrefill {
   static constexpr uint32_t hidden=2048, streams=4, rank=256, rows=rank+streams;
 

@@ -8,13 +8,12 @@
 #include <algorithm>
 #include <bit>
 #include <functional>
-#include <optional>
 
 namespace {
 using namespace zero;
 // With the argument "8" the test runs the 8-token forks (X_m8) over 1 to 8 tokens instead of X_m over 1 to 4.
 bool wide=false;
-std::string variant(const std::string& name,uint32_t tile=0) { return tile?name+std::to_string(tile):wide?name+"8":name; }
+std::string variant(const std::string& name) { return wide?name+"8":name; }
 std::vector<uint32_t> widths() { return wide?std::vector<uint32_t>{1,2,3,4,5,6,7,8}:std::vector<uint32_t>{1,2,3,4}; }
 std::vector<uint32_t> few() { return wide?std::vector<uint32_t>{2,4,5,8}:std::vector<uint32_t>{2,4}; }
 using Record=std::function<void(ZeBatch&, const ZeArg& x, const ZeArg& y)>;
@@ -179,32 +178,21 @@ void down_edges(ZeContext& context, const Qwen4ZeKernel& one, const Qwen4ZeKerne
 }
 
 // hc_down_q8 and hc_up_q6k per token against hc_down_q8_m and hc_up_q6k_m, at the model's shape.
-void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, uint32_t tile=0) {
+void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng) {
   constexpr uint32_t streams=4, width=2048, total=streams*width, rank=256, n=rank+streams;
-  const bool exact=tile!=0;
   const auto down=test_value(Qwen4ZeKernel::load(context,directory,"hc_down_q8"));
-  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m",exact?32:0).c_str()));
-  std::optional<Qwen4ZeKernel> pack;
-  if (exact) {
-    pack.emplace(test_value(Qwen4ZeKernel::load(context,directory,"hc_pack_f32")));
-    const auto& info=pack->kernel.info();
-    test_require(info.registers==128 && info.subgroup_size==8 && info.local_bytes==64 &&
-                 !info.spill_bytes && !info.private_bytes,"unexpected HC pack resources");
-  }
+  const auto down_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_down_q8_m").c_str()));
   const auto up=test_value(Qwen4ZeKernel::load(context,directory,"hc_up_q6k"));
-  const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_up_q6k_m",tile).c_str()));
-  if (!exact) down_edges(context,down,down_m);
+  const auto up_m=test_value(Qwen4ZeKernel::load(context,directory,variant("hc_up_q6k_m").c_str()));
+  down_edges(context,down,down_m);
   for (const auto* k:{&down,&up,&down_m,&up_m}) {
     const auto& info=k->kernel.info();
-    const bool large=exact && (k==&down_m || k==&up_m);
-    test_require(info.subgroup_size==8 && info.registers==(large?256u:128u) && !info.spill_bytes && !info.private_bytes,
-                 "unexpected SIMD8 HC kernel resources");
+    test_require(info.subgroup_size==8 && info.registers==128 && !info.spill_bytes && !info.private_bytes,
+                 "expected spill-free SIMD8 HC kernels with 128 GRFs");
   }
-  const uint32_t columns=tile==32?16u:8u;
-  if (exact) test_require(down_m.kernel.info().local_bytes==2*16*32*8*sizeof(float),
-                          "unexpected HC down partial sum storage");
-  test_require(up_m.kernel.info().local_bytes==(exact?tile:wide?8u:4u)*streams*columns*sizeof(float),
-               "HC up SLM must hold one gate tile per stream and token");
+  constexpr uint32_t columns=8;
+  test_require(up_m.kernel.info().local_bytes==(wide?8u:4u)*streams*columns*sizeof(float),
+               "HC up SLM must hold one eight-column gate tile per stream and token");
   std::vector<uint32_t> words(size_t(n)*total/4);
   for (auto& v:words) v=uint32_t(rng());
   std::vector<_Float16> scales(size_t(n)*total/32);
@@ -214,7 +202,7 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
   const auto raw=qwen4_test_blocks(rng,total,210,{208},0.002f);
   auto q6=test_value(ZeBuffer::create(context,size_t(total)*212));
   test_ok(qwen4_ze_pack(GgufType::Q6_K,raw,{q6.data<uint8_t>(),q6.size()}));
-  for (const uint32_t m:exact?std::vector<uint32_t>{tile}:widths()) {
+  for (const uint32_t m:widths()) {
     const auto residual=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(m)*total,2.f));
     const auto make=[&](size_t floats) { return test_value(ZeBuffer::create(context,floats*4)); };
     const auto guarded=[&](size_t stride) {
@@ -224,19 +212,13 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
     };
     auto low=guarded(n), low_m=guarded(n), norms=guarded(streams), norms_m=guarded(streams);
     auto mixed=guarded(width), mixed_m=guarded(width);
-    auto packed=pack?guarded(total):ZeBuffer{};
-    auto batch=test_value(ZeBatch::create(context,2*m+2+uint32_t(pack.has_value())));
+    auto batch=test_value(ZeBatch::create(context,2*m+2));
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (uint32_t t=0;t<m;++t)
       test_ok(batch.add("hc_down_q8",down.kernel,{(n+1)/2,1,1},{128,1,1},
           {ZeArg(residual,size_t(t)*total*4),norm,q8,q8_scales,ZeArg(low,size_t(t)*n*4),ZeArg(norms,size_t(t)*streams*4),
            u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f)}));
-    if (pack) {
-      test_ok(batch.add("hc_pack_f32",pack->kernel,{m*streams,1,1},{128,1,1},
-          {residual,norm,packed,norms_m,mixed,low_m,ZeArg::f32(1e-6f),u(0)}));
-      test_ok(batch.add("hc_down_q8_m32",down_m.kernel,{(n+7)/8,1,1},{128,1,1},
-          {packed,norms_m,q8,q8_scales,low_m,u(m)}));
-    } else test_ok(batch.add("hc_down_q8_m",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
+    test_ok(batch.add("hc_down_q8_m",down_m.kernel,{(n+1)/2,1,1},{128,1,1},
         {residual,norm,q8,q8_scales,low_m,norms_m,u(width),u(n),u(rank),ZeArg::f32(0.25f),ZeArg::f32(1e-6f),u(m)}));
     // Both up kernels read the same (per-token) low rows and norms.
     for (uint32_t t=0;t<m;++t)
@@ -260,15 +242,6 @@ void hyper(ZeContext& context, const std::string& directory, std::mt19937& rng, 
     check_tail(norms,streams,"single HC norms");
     check_tail(mixed,width,"single HC up");
     check_tail(low_m,n,"HC down");
-    if (pack) {
-      check_tail(packed,total,"HC pack");
-      for (uint32_t i=0;i<m*total;++i) {
-        const uint32_t slot=(i/128)*128+(i%16)*8+(i/16)%8;
-        const float weighted=residual.data<float>()[i]*norm.data<float>()[i%total];
-        test_require(std::bit_cast<uint32_t>(packed.data<float>()[slot])==std::bit_cast<uint32_t>(weighted),
-                     "HC pack changed an FP32 product");
-      }
-    }
     check_tail(norms_m,streams,"HC norms");
     check_tail(mixed_m,width,"HC up");
   }
@@ -348,27 +321,12 @@ void batched(ZeContext& context, const std::string& directory, std::mt19937& rng
       if (m<=8) identical("compact verify"+shape,expected,verify,expected.size()/4);
     }
   }
-  const auto tile=test_value(Qwen4ZeKernel::load(context,directory,"dense_proj_q8_m16"));
-  const auto info=tile.kernel.info();
-  test_require(info.registers==256 && info.subgroup_size==8 && !info.spill_bytes && !info.private_bytes,
-               "unexpected exact Q8 tile resources");
-  for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u},{320u,17u},{512u,32u},{2048u,8192u},{4096u,2048u}}) {
-    if (n>=2048 && !wide) continue;
+  for (const auto& [k,n]:{std::pair{2048u,72u},{4096u,40u},{320u,17u},{512u,32u}}) {
     std::vector<uint32_t> words(size_t(n)*k/4);
     for (auto& v:words) v=uint32_t(rng());
     std::vector<_Float16> scales(size_t(n)*k/32);
     for (auto& v:scales) v=_Float16(0.0005f*float(1+rng()%5));
     const auto q8=qwen4_test_upload(context,words), q8_scales=qwen4_test_upload(context,scales);
-    if (wide && n%16==0 && k%256==0) {
-      same(context,"dense_proj_q8_m16 k="+std::to_string(k),k,n,16,rng,
-          [&](ZeBatch& b,const ZeArg& x,const ZeArg& y) {
-            test_ok(b.add("dense_proj_q8",proj.kernel,{n/16,1,1},{128,1,1},{x,q8,q8_scales,y,u(k),u(n)}));
-          },
-          [&](ZeBatch& b,const ZeBuffer& x,const ZeBuffer& y) {
-            test_ok(b.add("dense_proj_q8_m16",tile.kernel,{n/16,1,1},{128,1,1},{x,q8,q8_scales,y,u(k),u(n)}));
-          });
-    }
-    if (n>=2048) continue;
     const auto fp32=qwen4_test_upload(context,qwen4_test_noise(rng,size_t(n)*k,0.05f));
     for (const uint32_t m:widths()) {
       const std::string at=" k="+std::to_string(k)+" m="+std::to_string(m);
@@ -516,19 +474,18 @@ void engram(ZeContext& context, const std::string& directory, std::mt19937& rng)
 // once for all of them; the results must still be bit-identical, wherever the shared expert sits in each
 // token's slots.
 template<uint32_t used>
-void experts(ZeContext& context, const std::string& directory, std::mt19937& rng, uint32_t tile=0) {
-  const bool exact=tile!=0;
+void experts(ZeContext& context, const std::string& directory, std::mt19937& rng) {
   constexpr uint32_t hidden=2048, width=512, count=used==8?24:6;
   const auto iq4=test_value(Qwen4ZeKernel::load(context,directory,"moe_iq4xs"));
   const auto& iq_info=iq4.kernel.info();
   test_require(iq_info.subgroup_size==8 && iq_info.registers==128 && !iq_info.spill_bytes && !iq_info.private_bytes,
                "moe_iq4xs requires SIMD8 with 128 GRFs and no spills or scratch");
-  const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_iq4xs_m",tile).c_str()));
+  const auto iq4_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_iq4xs_m").c_str()));
   const uint32_t iq_rows=wide?32:128;
   const auto& batch_info=iq4_m.kernel.info();
-  test_require(batch_info.subgroup_size==8 && batch_info.registers==(exact?256u:128u) &&
+  test_require(batch_info.subgroup_size==8 && batch_info.registers==128 &&
                !batch_info.spill_bytes && !batch_info.private_bytes,
-               "unexpected batched IQ4_XS kernel resources");
+               "batched IQ4_XS requires SIMD8 and 128 GRFs without spills or scratch");
   const auto interleaved=[&] {
     const auto raw=qwen4_test_blocks(rng,size_t(count)*width*(hidden/256),136,{0},0.002f);
     std::vector<uint8_t> mixed(raw.size());
@@ -537,10 +494,10 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
   };
   const auto gate=interleaved(), up=interleaved();
   const auto q4k=test_value(Qwen4ZeKernel::load(context,directory,"moe_q4k"));
-  const auto q4k_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_q4k_m",tile).c_str()));
+  const auto q4k_m=test_value(Qwen4ZeKernel::load(context,directory,variant("moe_q4k_m").c_str()));
   test_require(q4k_m.kernel.info().spill_bytes==0,"moe_q4k_m spills");
-  if (wide) test_require(q4k_m.kernel.info().subgroup_size==8 && q4k_m.kernel.info().registers==(exact?256u:128u) &&
-                         !q4k_m.kernel.info().private_bytes,"unexpected batched Q4_K kernel resources");
+  if (wide) test_require(q4k_m.kernel.info().subgroup_size==8 && q4k_m.kernel.info().registers==128 && !q4k_m.kernel.info().private_bytes,
+                         "moe_q4k_m8 route gather requires SIMD8 and the 128-GRF layout");
   const auto down=[&] {
     const auto raw=qwen4_test_blocks(rng,size_t(count)*hidden*(width/256),144,{0,2},0.002f);
     std::vector<uint8_t> mixed(raw.size());
@@ -554,16 +511,16 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
     {{3,5,1,4},{5,0,4,2},{2,3,5,1},{0,1,2,3},{1,2,3,4},{4,3,2,5},{5,4,0,1}},
     {{4,5,2,0},{1,3,5,4},{0,1,2,3},{2,0,5,4},{3,2,1,0},{5,1,0,2},{4,0,3,1}}};
   constexpr uint32_t patterns=used==8?3:2;
-  for (uint32_t pattern=0;pattern<(exact?6u:patterns+(wide?3u:0u));++pattern)
-    for (const uint32_t m:exact?std::vector<uint32_t>{tile}:widths()) {
-      const bool edges=!exact && pattern==patterns+1;
+  for (uint32_t pattern=0;pattern<patterns+(wide?3u:0u);++pattern)
+    for (const uint32_t m:widths()) {
+      const bool edges=pattern==patterns+1;
       // Three decode groups, with three 32-row strips in the last one.
       // Applying the 512-row permutation here would leave holes in the output.
-      const bool short_expert=!exact && pattern==patterns+2;
+      const bool short_expert=pattern==patterns+2;
       if ((edges || short_expert) && m!=8) continue;
       // Only one SIMD8 subgroup has rows in the last group. All four must
       // initialize the codebook when a new expert first appears late.
-      const bool partial=!exact && pattern==patterns;
+      const bool partial=pattern==patterns;
       if (partial && (m<2 || (m>5 && m!=8))) continue;
       const uint32_t rows=partial?104:short_expert?352:width;
       std::vector<uint32_t> routes(m*2*used);
@@ -575,10 +532,6 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
           id=(s+t)%used;
           if (pattern==1) id=(s+7*t)%count;
           if (pattern==2 && id<t) id+=used;
-          // Cover every multiplicity, including first owners in the upper half.
-          if (exact && pattern==3 && id+8<t) id+=used;
-          if (exact && pattern==4) id+=t<m/2?0:t==m-1?16:8;
-          if (exact && pattern==5) id+=(t&1)*8;
         } else id=t?later[pattern][t-1][s]:s;
       }
       const auto routes_b=qwen4_test_upload(context,routes);
@@ -606,9 +559,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       for (uint32_t t=0;t<m;++t)
         test_ok(batch.add("moe_iq4xs",iq4.kernel,{used,(rows+127)/128,1},{128,1,1},{ZeArg(x,size_t(t)*hidden*4),gate,up,
             ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(act,size_t(t)*used*rows*4),u(hidden),u(rows)}));
-      if (exact) test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{rows/iq_rows,m*used,1},{iq_rows,1,1},
-          {x,gate,up,routes_b,act_m}));
-      else test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{(rows+iq_rows-1)/iq_rows,m*used,1},{iq_rows,1,1},
+      test_ok(batch.add("moe_iq4xs_m",iq4_m.kernel,{(rows+iq_rows-1)/iq_rows,m*used,1},{iq_rows,1,1},
           {x,gate,up,routes_b,act_m,u(hidden),u(rows),u(used),u(m)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
@@ -629,9 +580,7 @@ void experts(ZeContext& context, const std::string& directory, std::mt19937& rng
       for (uint32_t t=0;t<m;++t)
         test_ok(downs.add("moe_q4k",q4k.kernel,{hidden/128,used,1},{128,1,1},{ZeArg(e_act,size_t(t)*used*width*4),down,
             ZeArg(routes_b,size_t(t)*2*used*4),ZeArg(out,size_t(t)*used*hidden*4),u(width),u(hidden),u(width)}));
-      if (exact) test_ok(downs.add("moe_q4k_m",q4k_m.kernel,{hidden/128,m*used,1},{128,1,1},
-          {e_act,down,routes_b,out_m}));
-      else test_ok(downs.add("moe_q4k_m",q4k_m.kernel,{hidden/128,m*used,1},{128,1,1},
+      test_ok(downs.add("moe_q4k_m",q4k_m.kernel,{hidden/128,m*used,1},{128,1,1},
           {e_act,down,routes_b,out_m,u(width),u(hidden),u(width),u(used),u(m)}));
       test_ok(downs.prepare());
       test_ok(downs.run());
@@ -650,7 +599,6 @@ int main(int argc, char** argv) {
   for (const auto type:{GgufType::Q5_K,GgufType::Q6_K}) dense(*context,argv[1],type,rng);
   if (!wide) shared_embedding(*context,argv[1],rng);
   hyper(*context,argv[1],rng);
-  if (wide) for (uint32_t tile:{16u,32u}) hyper(*context,argv[1],rng,tile);
   shared_router(*context,argv[1]);
   batched(*context,argv[1],rng);
   recurrent(*context,argv[1],rng,2,4,few());
@@ -658,6 +606,5 @@ int main(int argc, char** argv) {
   engram(*context,argv[1],rng);
   experts<4>(*context,argv[1],rng);
   experts<8>(*context,argv[1],rng);
-  if (wide) for (uint32_t tile:{16u,32u}) experts<8>(*context,argv[1],rng,tile);
   bf16(*context,argv[1],rng);
 }

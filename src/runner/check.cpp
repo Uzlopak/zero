@@ -13,6 +13,7 @@
 // select from position K + 3 on: the model's 2048 would need prompts the reference takes most of an hour over.
 // --prompt FILE: the file's text, tokenized, follows any TOKEN arguments.
 // --nvfp4: the KV cache as NVFP4 rows (kv_nvfp4.hpp), on the GPU and in the reference.
+// --text FILE [--dflash2 DIR [--exact-tail N]] compares batched prefill logits with one-token decoding.
 // --state --text FILE: checkpoints and the prompt cache on the GPU, logits and the next tokens identical to the
 //        sequence that never stopped; with --draft or --dflash2 DIR the decoding is speculative.
 // --vs-fp32 --text FILE: the logits after prefixes of the text with an FP32 cache against an NVFP4 cache (with --qsa K, the
@@ -527,8 +528,9 @@ struct Continued {
     if (error!=std::errc{} || *end) return failure("bad ZERO_STATE_HEAD");
   }
   if (no_draft && speculate) options.draft=false;   // the draftless lookup alone (--ngram)
-  if (!dflash2.empty()) {   // --speculate with the DFlash 2 drafter instead of the MTP block
-    if (!speculate && !state) return failure("--dflash2 needs --speculate or --state");
+  if (!dflash2.empty()) {
+    const bool survey_text=!texts.empty() && !profile && !vs_fp32;
+    if (!speculate && !state && !survey_text) return failure("--dflash2 needs --speculate, --state or --text");
     options.draft=false;
     options.dflash2=dflash2;
   }

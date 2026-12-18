@@ -331,26 +331,21 @@ decode arithmetic. Prompts shorter than eight tokens use ordinary decode.
 Batched projections differ slightly from one-token processing
 (`qwen4_ze_check --text` measures it).
 
-For dense attention without drafting or taps, two to seven leading rows can
-share one exact verification pass with the output head disabled. All rows
-commit. The remaining rows can share a single graph when they fit the
-available scratch space. A final eight-row tile keeps its original kernels
-while full sixteen-row tiles use the wide kernels.
+Plain and DFlash 2 prefill share the same batched projections. DFlash 2
+also saves intermediate activations (taps) for the drafter. With dense
+attention, two to seven leading rows can share one exact verification
+pass with the output head disabled. All rows commit. The remaining rows
+can share a single graph when they fit the available scratch space.
+A final eight-row tile keeps its original kernels while full sixteen-row
+tiles use the wide kernels.
 
-DFlash 2 uses the verification trunk for the leading remainder and the
-exact tail (32 tokens by default). One graph records the drafter's taps
-and commits all 32 rows together when they use the same attention path.
-Shorter runs use 16 rows or up to eight rows at a time. Route capture
-and streamed experts retain their eight-row scratch limit.
-
-On Qwen4 the top-eight routed experts and both HC projections use native
-32-token SIMD8 kernels with 256 GRFs. The HC kernels require four
-2048-channel streams and rank 256. Dense Q8, Q5_K and BF16
-projections run in two 16-row panels inside the same graph.
-The drafter and speculative verifier still use at most eight rows.
-A pass stops before the attention path changes from dense to sparse.
-Single rows still use the decode path. When selection is needed, only
-the last residual goes through the output head.
+DFlash 2 defaults to an exact tail of zero. It reserves no final prompt
+tokens for decode arithmetic. For diagnostics, `qwen4_ze_check --dflash2 DIR
+--exact-tail N` runs the final N tokens through the existing verifier in
+passes of up to eight, splitting at the dense-to-sparse attention boundary.
+Single rows use decode. When selection is needed, only the last residual
+goes through the output head. Saved DFlash 2 prompt caches must match the
+tail setting.
 
 Each sequence keeps the three most recently used exact prefix widths and
 the three most recently used combined batch widths in separate caches.
@@ -379,7 +374,10 @@ chunks with both FP32 and NVFP4 KV.
 ./build/qwen4_ze_prefill_exact_check MODEL.gguf ENGRAM build/ze
 ```
 
-Append the DFlash 2 directory to check the exact tail, including saved
-taps and a forced dense-to-sparse transition. To measure this path, use
+Append the DFlash 2 directory to check both the default and a 32-token
+exact tail, including saved taps and a forced dense-to-sparse transition.
+Use `qwen4_ze_check MODEL.gguf ENGRAM build/ze --dflash2 DIR --text prompts/prefill570.txt`
+to compare the default with one-token decoding at eight prompt lengths.
+To measure this path, use
 the CLI prompt timing with `-md` and compare the same prompt and draft
 limit across builds. Plain `zero bench` runs without a drafter.

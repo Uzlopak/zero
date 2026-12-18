@@ -355,11 +355,16 @@ output tokens identical in every mode):
 | exact tail 256                       | 65 of 99        | 33    |
 | every token one at a time            | 63 of 99 (64%)  | 33    |
 
-The drafter's acceptance falls when the nearest context's taps are approximate, and the last 32 positions exact recover nearly all
-of it. `Qwen4ZeOptions::dflash2_exact_tail` (default 32 with the drafter) controls how many final prompt tokens use decode
-arithmetic. The measurements above used one-token steps. The [current prefill path](inference-benchmark.md) groups
-up to sixteen exact rows in each prompt pass and captures their taps. The check tool accepts
-`qwen4_ze_check --exact-tail N` and `--exact-prefill`. Wall times from the original runs are not a controlled benchmark.
+In this early run, using decode arithmetic for the last 32 positions recovered
+most of the lost acceptance. Repeating the comparison at `f31361d` with Qwen4
+35B UD-IQ4_XS and `prompts/prefill570.txt` gave identical matching draft
+prefix lengths at all 128 positions of a fixed continuation for tails 0, 8,
+16 and 32. Mean KL against one-token decoding across eight prompt lengths
+was 4.00e-7 nats at tail 0 and 9.00e-6 at tail 32. The
+[current prefill path](inference-benchmark.md) defaults to zero.
+The checker still accepts `--exact-tail N` for
+passes of up to eight rows and `--exact-prefill` for one-token steps.
+Wall times from the original runs are not a controlled benchmark.
 
 ## Measured: speed and where the draft step goes, 2026-12-11
 

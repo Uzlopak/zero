@@ -2,10 +2,12 @@
 #include "runner/ze.hpp"
 #include <algorithm>
 #include <bit>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace {
@@ -68,45 +70,59 @@ struct Snapshot {
   }
   return bits;
 }
-[[nodiscard]] Status run(int argc,char** argv) {
-  if (argc!=4 && argc!=5) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR [DFLASH2_DIR]");
+[[nodiscard]] Status check_mode(char** argv,const char* drafter,bool nvfp4,bool exact_tail) {
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
   std::vector<uint32_t> tokens(1040);
   for (size_t i=0;i<tokens.size();++i) tokens[i]=uint32_t(100+i*31%10000);
-  for (bool nvfp4:{false,true}) {
-    Qwen4ZeOptions options;
-    options.positions=1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
-    if (argc==5) {
-      options.dflash2=argv[4];
-      options.qsa=64;  // Exercise the attention switch inside short exact runs.
-    }
-    const size_t tail=options.dflash2.empty()?0:options.dflash2_exact_tail;
-    ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
-    // Change the input when revisiting a cached width, including after eviction.
-    size_t offset=0;
-    constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530};
-    constexpr int draft[]{1,8,11,14,31,32,39,40,62,70,72,264,520};
-    for (int count:tail?std::span<const int>(draft):std::span<const int>(plain)) {
-      const auto input=std::span(tokens).subspan(offset%8,size_t(count)+8);
-      ++offset;
-      Snapshot a,b;
-      ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail));
-      ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail));
-      std::ifstream left(a.path,std::ios::binary),right(b.path,std::ios::binary);
-      if (!left || !right) return failure("cannot open saved states");
-      char x[8192],y[8192];
-      do {
-        left.read(x,sizeof x); right.read(y,sizeof y);
-        if (left.gcount()!=right.gcount() || !std::equal(x,x+left.gcount(),y)) {
-          std::cerr << "state mismatch for " << count << " logits equal " << (before==after) << '\n';
-          return failure("prompt state changed");
-        }
-      } while (left && right);
-      if (!left.eof() || !right.eof() || before!=after) return failure("state read or continuation mismatch");
-      std::cout << (nvfp4?"nvfp4 ":"f32 ") << count << " identical" << std::endl;
-    }
+  Qwen4ZeOptions options;
+  options.positions=1100; options.nvfp4_kv=nvfp4; options.checkpoints.count=0;
+  if (drafter) {
+    options.dflash2=drafter;
+    if (exact_tail) options.dflash2_exact_tail=32;
+    options.qsa=64;  // Exercise the attention switch inside short exact runs.
+  }
+  const size_t tail=options.dflash2.empty()?0:options.dflash2_exact_tail;
+  ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,argv[3],options));
+  // Change the input when revisiting a cached width, including after eviction.
+  size_t offset=0;
+  constexpr int plain[]{1,8,9,10,11,12,13,14,15,24,40,120,523,530,516,523,530,520,536,1023,523,29,530};
+  constexpr int draft[]{1,8,11,14,31,32,39,40,43,62,70,72,264,520};
+  for (int count:drafter?std::span<const int>(draft):std::span<const int>(plain)) {
+    const auto input=std::span(tokens).subspan(offset%8,size_t(count)+8);
+    ++offset;
+    Snapshot a,b;
+    // Run the candidate first so a missing tap write cannot reuse the reference's rows.
+    ZERO_ASSIGN(after,inspect(*gpu,input,false,b,tail));
+    ZERO_ASSIGN(before,inspect(*gpu,input,true,a,tail));
+    std::ifstream left(a.path,std::ios::binary),right(b.path,std::ios::binary);
+    if (!left || !right) return failure("cannot open saved states");
+    char x[8192],y[8192];
+    do {
+      left.read(x,sizeof x); right.read(y,sizeof y);
+      if (left.gcount()!=right.gcount() || !std::equal(x,x+left.gcount(),y)) {
+        std::cerr << "state mismatch for " << count << " logits equal " << (before==after) << '\n';
+        return failure("prompt state changed");
+      }
+    } while (left && right);
+    if (!left.eof() || !right.eof() || before!=after) return failure("state read or continuation mismatch");
+    std::cout << (nvfp4?"nvfp4 ":"f32 ") << "tail " << tail << " count " << count << " identical" << std::endl;
+  }
+  return {};
+}
+[[nodiscard]] Status run(int argc,char** argv) {
+  if (argc!=4 && argc!=5) return failure("usage: prefill_exact_check MODEL ENGRAM KERNEL_DIR [DFLASH2_DIR]");
+  // Release the driver's allocation pool before loading the next full model.
+  for (bool nvfp4:{false,true}) for (bool exact_tail:{false,true}) {
+    if (exact_tail && argc!=5) continue;
+    const auto child=fork();
+    if (child<0) return failure("cannot start prefill check");
+    if (child==0) return check_mode(argv,argc==5?argv[4]:nullptr,nvfp4,exact_tail);
+    int status=0;
+    while (waitpid(child,&status,0)<0)
+      if (errno!=EINTR) return failure("cannot wait for prefill check");
+    if (!WIFEXITED(status) || WEXITSTATUS(status)) return failure("prefill check failed");
   }
   return {};
 }
