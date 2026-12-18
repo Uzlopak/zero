@@ -134,7 +134,9 @@
 		browser &&
 			localStorage.getItem(DISMISSED_MCP_STDIO_HOW_TO_LOCALSTORAGE_KEY) === BooleanString.TRUE
 	);
-	let showStdioHowTo = $derived(!ZERO_UI && !stdioHowToDismissed && llamaServerMcpServers().length === 0);
+	let showStdioHowTo = $derived(
+		!ZERO_UI && !stdioHowToDismissed && llamaServerMcpServers().length === 0
+	);
 
 	function dismissStdioHowTo() {
 		stdioHowToDismissed = true;

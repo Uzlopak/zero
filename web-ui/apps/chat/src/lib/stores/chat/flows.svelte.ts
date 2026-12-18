@@ -75,13 +75,6 @@ export interface ChatFlowsHost {
 export class ChatMessageFlows {
 	constructor(private host: ChatFlowsHost) {}
 
-	async resumeAgent(): Promise<void> {
-		const active = conversationsStore.activeConversation;
-		if (!active || this.host.isChatLoadingInternal(active.id)) return;
-		const index = resumeAnchor(conversationsStore.activeMessages);
-		if (index >= 0) await this.continueAsNextAgenticTurn(index);
-	}
-
 	async continueAssistantMessage(messageId: string): Promise<void> {
 		const activeConv = conversationsStore.activeConversation;
 
@@ -149,7 +142,6 @@ export class ChatMessageFlows {
 				{
 					...this.host.getApiOptions(),
 					continueFinalMessage: true,
-					onQueued: (id: string, position: number) => this.host.processing.queued(msg.convId, id, position),
 					onChunk: (chunk: string) => {
 						appendedContent += chunk;
 						hasReceivedContent = true;
@@ -243,6 +235,8 @@ export class ChatMessageFlows {
 							type: error.name === 'TimeoutError' ? ErrorDialogType.TIMEOUT : ErrorDialogType.SERVER
 						});
 					},
+					onQueued: (id: string, position: number) =>
+						this.host.processing.queued(msg.convId, id, position),
 					onReasoningChunk: (chunk: string) => {
 						appendedReasoning += chunk;
 						hasReceivedContent = true;
@@ -636,6 +630,16 @@ export class ChatMessageFlows {
 		}
 	}
 
+	async resumeAgent(): Promise<void> {
+		const active = conversationsStore.activeConversation;
+
+		if (!active || this.host.isChatLoadingInternal(active.id)) return;
+
+		const index = resumeAnchor(conversationsStore.activeMessages);
+
+		if (index >= 0) await this.continueAsNextAgenticTurn(index);
+	}
+
 	async updateMessage(messageId: string, newContent: string): Promise<void> {
 		const activeConv = conversationsStore.activeConversation;
 
@@ -735,8 +739,10 @@ export class ChatMessageFlows {
 
 			if (conversationsStore.activeConversation?.id !== activeConv.id) {
 				this.host.setChatLoading(activeConv.id, false);
+
 				return;
 			}
+
 			await conversationsStore.updateCurrentNode(newAssistantMessage.id);
 			conversationsStore.updateConversationTimestamp();
 			await conversationsStore.refreshActiveMessages();

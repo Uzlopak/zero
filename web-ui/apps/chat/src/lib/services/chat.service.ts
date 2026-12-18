@@ -1,5 +1,3 @@
-import { ZERO_UI } from '#lib/constants/app.constants.ts';
-import { zeroRequest } from './zero-request';
 /**
  * ChatService - Stateless chat completion and streaming API layer
  *
@@ -7,8 +5,9 @@ import { zeroRequest } from './zero-request';
  * parsing, streaming callbacks, resume/probe logic and pre-encode KV-cache
  * warming. No reactive state; consumed by chatStore and its managers.
  */
-
 import { dropIncompleteToolCalls } from '../utils/incomplete-tool-calls';
+import { zeroRequest } from './zero-request';
+import { ZERO_UI } from '#lib/constants/app.constants.ts';
 import {
 	API_CHAT,
 	API_SLOTS,
@@ -128,6 +127,7 @@ export class ChatService {
 	static async cancelServerStream(conversationId: string, model?: string | null): Promise<void> {
 		// Zero cancels on disconnect and has no detached reply to delete.
 		if (ZERO_UI) return;
+
 		if (!conversationId) return;
 
 		try {
@@ -381,6 +381,34 @@ export class ChatService {
 		}
 
 		return result;
+	}
+
+	static async countPromptTokens(
+		messages: ApiChatMessageData[] | DatabaseMessage[],
+		options: SettingsChatServiceOptions = {},
+		signal?: AbortSignal
+	): Promise<number | null> {
+		if (!ZERO_UI || signal?.aborted) return null;
+
+		try {
+			const body = await ChatService.completionBody(messages, options);
+			const timeout = AbortSignal.timeout(5000);
+			const response = await fetch(API_CHAT.COMPLETIONS + '/count_tokens', {
+				body,
+				headers: getJsonHeaders(),
+				method: 'POST',
+				signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+			});
+
+			if (!response.ok) return null;
+
+			const { prompt_tokens } = await response.json();
+
+			return Number.isSafeInteger(prompt_tokens) && prompt_tokens >= 0 ? prompt_tokens : null;
+		} catch {
+			// A count is optional on older Zero servers. Compaction can use the local estimate.
+			return null;
+		}
 	}
 
 	/**
@@ -679,9 +707,11 @@ export class ChatService {
 
 							try {
 								const parsed: ApiChatCompletionStreamChunk = JSON.parse(data);
+
 								if (ZERO_UI && parsed.error) {
 									throw new Error(parsed.error.message || 'Zero could not finish the reply.');
 								}
+
 								const choice = parsed.choices?.[0];
 
 								if (choice?.finish_reason) finishReason = choice.finish_reason;
@@ -737,6 +767,7 @@ export class ChatService {
 								processToolCallDelta(toolCalls);
 							} catch (e) {
 								if (ZERO_UI) throw e;
+
 								console.error('Error parsing JSON chunk:', e);
 							}
 						}
@@ -856,6 +887,7 @@ export class ChatService {
 			) {
 				throw new Error('The stream ended before Zero confirmed the reply.');
 			}
+
 			if (streamFinished) {
 				finalizeOpenToolCallBatch();
 
@@ -900,6 +932,7 @@ export class ChatService {
 	 */
 	static async lookupStreamSessions(conversationIds: string[]): Promise<ApiStreamSession[]> {
 		if (ZERO_UI) return [];
+
 		const resp = await fetch(API_STREAM.LOOKUP, {
 			body: JSON.stringify({ conversation_ids: conversationIds }),
 			headers: getJsonHeaders(),
@@ -972,6 +1005,7 @@ export class ChatService {
 		tools?: OpenAIToolDefinition[]
 	): Promise<ChatMessageTimings | null> {
 		if (ZERO_UI) return null;
+
 		const normalizedMessages: ApiChatMessageData[] = await ChatService.normalizeMessagesForApi(
 			messages,
 			model
@@ -1160,6 +1194,198 @@ export class ChatService {
 		}
 
 		return running.reduce((best, cur) => (cur.started_at > best.started_at ? cur : best));
+	}
+
+	/**
+	 * Sends a chat completion request to the llama-server.
+	 * Supports both streaming and non-streaming responses with comprehensive parameter configuration.
+	 * Automatically converts database messages with attachments to the appropriate API format.
+	 *
+	 * @param messages - Array of chat messages to send to the API (supports both ApiChatMessageData and DatabaseMessage with attachments)
+	 * @param options - Configuration options for the chat completion request. See `SettingsChatServiceOptions` type for details.
+	 * @returns {Promise<string | void>} that resolves to the complete response string (non-streaming) or void (streaming)
+	 * @throws {Error} if the request fails or is aborted
+	 */
+	static async sendMessage(
+		messages: ApiChatMessageData[] | (DatabaseMessage & { extra?: DatabaseMessageExtra[] })[],
+		options: SettingsChatServiceOptions = {},
+		conversationId?: string,
+		signal?: AbortSignal
+	): Promise<string | void> {
+		const {
+			onChunk,
+			onComplete,
+			onCompletionId,
+			onConnectionState,
+			onError,
+			onModel,
+			onReasoningChunk,
+			onTimings,
+			onToolCallChunk,
+			stream
+		} = options;
+		const body = await ChatService.completionBody(messages, options);
+
+		try {
+			const headers: Record<string, string> = { ...getJsonHeaders() };
+
+			// tag streaming requests with the conversation id, this single header is the opt in for the
+			// server side replay buffer and powers discoverActiveStream on tab reopen. with an explicit
+			// model the ::model suffix keeps the per model session distinct
+			if (!ZERO_UI && stream && conversationId) {
+				headers[HEADERS.X_CONVERSATION_ID_HEADER] = streamIdentity(conversationId, options.model);
+				// persist the pending stream before the fetch: a reload during the model load or
+				// the prompt processing must still find its way back to the session once it exists
+				ChatService.saveStreamState(conversationId, 0, options.model ?? null);
+			}
+
+			const response = await fetch(API_CHAT.COMPLETIONS, {
+				body,
+				headers,
+				method: 'POST',
+				signal
+			});
+
+			if (!response.ok) {
+				// a rejected request (including one cancelled by a stop during the model load)
+				// leaves nothing to resume
+				if (conversationId) {
+					ChatService.clearStreamState(conversationId);
+				}
+
+				const error = await ChatService.parseErrorResponse(response);
+
+				if (onError) {
+					onError(error);
+				}
+
+				throw error;
+			}
+
+			if (stream) {
+				await ChatService.handleStreamResponse(
+					response,
+					onChunk,
+					onComplete,
+					onError,
+					onReasoningChunk,
+					onToolCallChunk,
+					onModel,
+					onCompletionId,
+					onTimings,
+					ZERO_UI ? undefined : conversationId,
+					signal,
+					onConnectionState,
+					options.model,
+					options.onQueued
+				);
+
+				return;
+			} else {
+				return ChatService.handleNonStreamResponse(
+					response,
+					onComplete,
+					onError,
+					onToolCallChunk,
+					onModel
+				);
+			}
+		} catch (error) {
+			if (isAbortError(error) && (!ZERO_UI || signal?.aborted)) {
+				console.log('Chat completion request was aborted');
+
+				return;
+			}
+
+			let userFriendlyError: Error;
+
+			if (error instanceof Error) {
+				if (ZERO_UI && isAbortError(error)) {
+					userFriendlyError = new Error('The stream ended before Zero confirmed the reply.');
+				} else if (error.name === 'TypeError' && error.message.includes('fetch')) {
+					userFriendlyError = new Error(
+						'Unable to connect to server - please check if the server is running'
+					);
+					userFriendlyError.name = 'NetworkError';
+				} else if (error.message.includes('ECONNREFUSED')) {
+					userFriendlyError = new Error('Connection refused - server may be offline');
+					userFriendlyError.name = 'NetworkError';
+				} else if (error.message.includes('ETIMEDOUT')) {
+					userFriendlyError = new Error('Request timed out - the server took too long to respond');
+					userFriendlyError.name = 'TimeoutError';
+				} else {
+					userFriendlyError = error;
+				}
+			} else {
+				userFriendlyError = new Error('Unknown error occurred while sending message');
+			}
+
+			console.error('Error in sendMessage:', error);
+
+			if (onError) {
+				onError(userFriendlyError);
+			}
+
+			throw userFriendlyError;
+		}
+	}
+
+	/**
+	 * Ends the current reasoning block of a running completion, targeted by its
+	 * chat completion id (streamed back as `id`). Matching the completion rather
+	 * than a slot index avoids a TOCTOU: a finished completion simply matches
+	 * nothing server side. The model is carried so the router forwards to the
+	 * right child, single model ignores it. Returns true on success.
+	 */
+	static async stopReasoning(completionId: string, model?: string | null): Promise<boolean> {
+		if (!completionId) {
+			console.error(
+				'stopReasoning: no completion id for the active message, cannot target the running completion'
+			);
+
+			return false;
+		}
+
+		const body: Record<string, unknown> = {
+			action: CONTROL_ACTION.END_REASONING,
+			id: completionId
+		};
+
+		if (model) body.model = model;
+
+		try {
+			const res = await fetch(API_CHAT.CONTROL, {
+				body: JSON.stringify(body),
+				headers: getJsonHeaders(),
+				method: 'POST'
+			});
+			const data = await res.json().catch(() => null);
+
+			if (!res.ok || data?.success !== true) {
+				console.error('stopReasoning: control request failed', {
+					completionId,
+					response: data,
+					status: res.status
+				});
+
+				return false;
+			}
+
+			return true;
+		} catch (error) {
+			console.error('stopReasoning: control request threw', { completionId, error });
+
+			return false;
+		}
+	}
+
+	// build the replay route url for a stream identity, from is the resume byte offset, omitted
+	// for the cancel route
+	private static buildStreamUrl(streamId: string, from?: number): string {
+		const query = `${STREAM_QUERY_PARAMS.CONV_ID}=${encodeURIComponent(streamId)}`;
+		const offset = from === undefined ? '' : `&${STREAM_QUERY_PARAMS.FROM}=${from}`;
+
+		return `${API_STREAM.BASE}?${query}${offset}`;
 	}
 
 	// Keep the count request byte-for-byte identical to what generation sends.
@@ -1355,226 +1581,6 @@ export class ChatService {
 		}
 
 		return JSON.stringify(ZERO_UI ? zeroRequest(requestBody, options.seed) : requestBody);
-	}
-
-	static async countPromptTokens(
-		messages: ApiChatMessageData[] | DatabaseMessage[],
-		options: SettingsChatServiceOptions = {},
-		signal?: AbortSignal
-	): Promise<number | null> {
-		if (!ZERO_UI || signal?.aborted) return null;
-
-		try {
-			const body = await ChatService.completionBody(messages, options);
-			const timeout = AbortSignal.timeout(5000);
-			const response = await fetch(API_CHAT.COMPLETIONS + '/count_tokens', {
-				body,
-				headers: getJsonHeaders(),
-				method: 'POST',
-				signal: signal ? AbortSignal.any([signal, timeout]) : timeout
-			});
-
-			if (!response.ok) return null;
-
-			const { prompt_tokens } = await response.json();
-
-			return Number.isSafeInteger(prompt_tokens) && prompt_tokens >= 0 ? prompt_tokens : null;
-		} catch {
-			// A count is optional on older Zero servers. Compaction can use the local estimate.
-			return null;
-		}
-	}
-
-	/**
-	 * Sends a chat completion request to the llama-server.
-	 * Supports both streaming and non-streaming responses with comprehensive parameter configuration.
-	 * Automatically converts database messages with attachments to the appropriate API format.
-	 *
-	 * @param messages - Array of chat messages to send to the API (supports both ApiChatMessageData and DatabaseMessage with attachments)
-	 * @param options - Configuration options for the chat completion request. See `SettingsChatServiceOptions` type for details.
-	 * @returns {Promise<string | void>} that resolves to the complete response string (non-streaming) or void (streaming)
-	 * @throws {Error} if the request fails or is aborted
-	 */
-	static async sendMessage(
-		messages: ApiChatMessageData[] | (DatabaseMessage & { extra?: DatabaseMessageExtra[] })[],
-		options: SettingsChatServiceOptions = {},
-		conversationId?: string,
-		signal?: AbortSignal
-	): Promise<string | void> {
-		const {
-			onChunk,
-			onComplete,
-			onCompletionId,
-			onConnectionState,
-			onError,
-			onModel,
-			onReasoningChunk,
-			onTimings,
-			onToolCallChunk,
-			stream
-		} = options;
-		const body = await ChatService.completionBody(messages, options);
-
-		try {
-			const headers: Record<string, string> = { ...getJsonHeaders() };
-
-			// tag streaming requests with the conversation id, this single header is the opt in for the
-			// server side replay buffer and powers discoverActiveStream on tab reopen. with an explicit
-			// model the ::model suffix keeps the per model session distinct
-			if (!ZERO_UI && stream && conversationId) {
-				headers[HEADERS.X_CONVERSATION_ID_HEADER] = streamIdentity(conversationId, options.model);
-				// persist the pending stream before the fetch: a reload during the model load or
-				// the prompt processing must still find its way back to the session once it exists
-				ChatService.saveStreamState(conversationId, 0, options.model ?? null);
-			}
-
-			const response = await fetch(API_CHAT.COMPLETIONS, {
-				body,
-				headers,
-				method: 'POST',
-				signal
-			});
-
-			if (!response.ok) {
-				// a rejected request (including one cancelled by a stop during the model load)
-				// leaves nothing to resume
-				if (conversationId) {
-					ChatService.clearStreamState(conversationId);
-				}
-
-				const error = await ChatService.parseErrorResponse(response);
-
-				if (onError) {
-					onError(error);
-				}
-
-				throw error;
-			}
-
-			if (stream) {
-				await ChatService.handleStreamResponse(
-					response,
-					onChunk,
-					onComplete,
-					onError,
-					onReasoningChunk,
-					onToolCallChunk,
-					onModel,
-					onCompletionId,
-					onTimings,
-					ZERO_UI ? undefined : conversationId,
-					signal,
-					onConnectionState,
-					options.model,
-					options.onQueued
-				);
-
-				return;
-			} else {
-				return ChatService.handleNonStreamResponse(
-					response,
-					onComplete,
-					onError,
-					onToolCallChunk,
-					onModel
-				);
-			}
-		} catch (error) {
-			if (isAbortError(error) && (!ZERO_UI || signal?.aborted)) {
-				console.log('Chat completion request was aborted');
-
-				return;
-			}
-
-			let userFriendlyError: Error;
-
-			if (error instanceof Error) {
-				if (ZERO_UI && isAbortError(error)) {
-					userFriendlyError = new Error('The stream ended before Zero confirmed the reply.');
-				} else if (error.name === 'TypeError' && error.message.includes('fetch')) {
-					userFriendlyError = new Error(
-						'Unable to connect to server - please check if the server is running'
-					);
-					userFriendlyError.name = 'NetworkError';
-				} else if (error.message.includes('ECONNREFUSED')) {
-					userFriendlyError = new Error('Connection refused - server may be offline');
-					userFriendlyError.name = 'NetworkError';
-				} else if (error.message.includes('ETIMEDOUT')) {
-					userFriendlyError = new Error('Request timed out - the server took too long to respond');
-					userFriendlyError.name = 'TimeoutError';
-				} else {
-					userFriendlyError = error;
-				}
-			} else {
-				userFriendlyError = new Error('Unknown error occurred while sending message');
-			}
-
-			console.error('Error in sendMessage:', error);
-
-			if (onError) {
-				onError(userFriendlyError);
-			}
-
-			throw userFriendlyError;
-		}
-	}
-
-	/**
-	 * Ends the current reasoning block of a running completion, targeted by its
-	 * chat completion id (streamed back as `id`). Matching the completion rather
-	 * than a slot index avoids a TOCTOU: a finished completion simply matches
-	 * nothing server side. The model is carried so the router forwards to the
-	 * right child, single model ignores it. Returns true on success.
-	 */
-	static async stopReasoning(completionId: string, model?: string | null): Promise<boolean> {
-		if (!completionId) {
-			console.error(
-				'stopReasoning: no completion id for the active message, cannot target the running completion'
-			);
-
-			return false;
-		}
-
-		const body: Record<string, unknown> = {
-			action: CONTROL_ACTION.END_REASONING,
-			id: completionId
-		};
-
-		if (model) body.model = model;
-
-		try {
-			const res = await fetch(API_CHAT.CONTROL, {
-				body: JSON.stringify(body),
-				headers: getJsonHeaders(),
-				method: 'POST'
-			});
-			const data = await res.json().catch(() => null);
-
-			if (!res.ok || data?.success !== true) {
-				console.error('stopReasoning: control request failed', {
-					completionId,
-					response: data,
-					status: res.status
-				});
-
-				return false;
-			}
-
-			return true;
-		} catch (error) {
-			console.error('stopReasoning: control request threw', { completionId, error });
-
-			return false;
-		}
-	}
-
-	// build the replay route url for a stream identity, from is the resume byte offset, omitted
-	// for the cancel route
-	private static buildStreamUrl(streamId: string, from?: number): string {
-		const query = `${STREAM_QUERY_PARAMS.CONV_ID}=${encodeURIComponent(streamId)}`;
-		const offset = from === undefined ? '' : `&${STREAM_QUERY_PARAMS.FROM}=${from}`;
-
-		return `${API_STREAM.BASE}?${query}${offset}`;
 	}
 
 	/**

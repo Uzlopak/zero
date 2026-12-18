@@ -27,8 +27,8 @@ export const SETTINGS_KEYS = {
 	DRY_PENALTY_LAST_N: 'dry_penalty_last_n',
 	DYNATEMP_EXPONENT: 'dynatemp_exponent',
 	DYNATEMP_RANGE: 'dynatemp_range',
-	ENABLE_CONTINUE_GENERATION: 'enableContinueGeneration',
 	ENABLE_BROWSER_TOOLS: 'enableBrowserTools',
+	ENABLE_CONTINUE_GENERATION: 'enableContinueGeneration',
 	ENABLE_MCP: 'enableMcp',
 	EXCLUDE_REASONING_FROM_CONTEXT: 'excludeReasoningFromContext',
 	FREQUENCY_PENALTY: 'frequency_penalty',
@@ -56,6 +56,8 @@ export const SETTINGS_KEYS = {
 	REPEAT_LAST_N: 'repeat_last_n',
 	REPEAT_PENALTY: 'repeat_penalty',
 	SAMPLERS: 'samplers',
+	// Sampling
+	SEED: 'seed',
 	SEND_ON_ENTER: 'sendOnEnter',
 	SHOW_ADVANCED_SETTINGS: 'showAdvancedSettings',
 	SHOW_AGENTIC_TURN_STATS: 'showAgenticTurnStats',
@@ -76,8 +78,6 @@ export const SETTINGS_KEYS = {
 	SHOW_WORK_IN_PROGRESS: 'showWorkInProgress',
 	SYMBOLIC_MATH_ENABLED: 'symbolicMathEnabled',
 	SYSTEM_MESSAGE: 'systemMessage',
-	// Sampling
-	SEED: 'seed',
 	TEMPERATURE: 'temperature',
 	// General
 	THEME: 'theme',

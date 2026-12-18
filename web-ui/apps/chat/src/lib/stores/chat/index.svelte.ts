@@ -349,10 +349,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 		return this.flows.continueAssistantMessage(messageId);
 	}
 
-	async resumeAgent(): Promise<void> {
-		return this.flows.resumeAgent();
-	}
-
 	async createAssistantMessage(parentId?: string): Promise<DatabaseMessage> {
 		const activeConv = conversationsStore.activeConversation;
 
@@ -745,6 +741,10 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 			return false;
 		}
+	}
+
+	async resumeAgent(): Promise<void> {
+		return this.flows.resumeAgent();
 	}
 
 	/**
@@ -1351,7 +1351,9 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 						allMessages.at(-1)?.role === MessageRole.TOOL)
 				) {
 					const interrupted = { agentInterrupted: true };
+
 					await DatabaseService.updateMessage(currentMessageId, interrupted);
+
 					if (conversationsStore.activeConversation?.id === convId) {
 						conversationsStore.updateMessageAtIndex(
 							conversationsStore.findMessageIndex(currentMessageId),
@@ -1359,6 +1361,7 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 						);
 					}
 				}
+
 				// Generate LLM based title for new conversations after agentic flow completes
 				if (firstUserMessageContent) {
 					await this.generateTitleWithLLM(firstUserMessageContent, streamedContent, convId);

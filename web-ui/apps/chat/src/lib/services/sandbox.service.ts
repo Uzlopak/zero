@@ -8,7 +8,6 @@
 
 import { buildSandboxHarness, sandboxWorkerSource } from './sandbox-harness';
 import { ZERO_UI } from '#lib/constants/app.constants.ts';
-import { withBase } from '#lib/utils/base-path.ts';
 import {
 	NEWLINE,
 	SANDBOX_EMPTY_OUTPUT,
@@ -20,6 +19,7 @@ import {
 } from '#lib/constants/index.ts';
 import { settingsStore } from '#lib/stores/settings/index.svelte.ts';
 import type { ToolExecutionResult } from '#lib/types/index.ts';
+import { withBase } from '#lib/utils/base-path.ts';
 
 /** Cached harnesses keyed by whether nerdamer is included. */
 const harnessCache: Record<string, string> = {};
@@ -35,6 +35,7 @@ async function getHarness(): Promise<string> {
 
 	if (!harnessCache[key]) {
 		const build = ZERO_UI ? sandboxWorkerSource : buildSandboxHarness;
+
 		if (enabled) {
 			const { default: loadNerdamer } = await import('virtual:nerdamer');
 
@@ -111,6 +112,7 @@ export class SandboxService {
 
 			iframe.setAttribute('sandbox', 'allow-scripts');
 			iframe.style.display = 'none';
+
 			// A srcdoc frame inherits Zero's strict script policy. The sandbox
 			// document has its own network-denying policy and opaque origin.
 			if (ZERO_UI) iframe.src = withBase('/zero-sandbox.html');
@@ -149,7 +151,8 @@ export class SandboxService {
 
 			window.addEventListener('message', onMessage);
 			signal?.addEventListener('abort', onAbort);
-			iframe.onload = () => iframe.contentWindow?.postMessage(ZERO_UI ? { code, worker: harness } : { code }, '*');
+			iframe.onload = () =>
+				iframe.contentWindow?.postMessage(ZERO_UI ? { code, worker: harness } : { code }, '*');
 			document.body.appendChild(iframe);
 		});
 	}

@@ -222,10 +222,6 @@ class AgenticStore {
 		return this.sessions.get(conversationId)?.executingToolCallId ?? null;
 	}
 
-	getToolProgress(conversationId: string): string | null {
-		return this.sessions.get(conversationId)?.toolProgress ?? null;
-	}
-
 	// read-only: safe to call from derivations, unlike getSession
 	getFlowRootMessageId(conversationId: string): string | null {
 		return this.sessions.get(conversationId)?.flowRootMessageId ?? null;
@@ -275,6 +271,10 @@ class AgenticStore {
 	/** When a call of the running flow started (ms since epoch), or null when it has not. */
 	getToolCallStartedAt(conversationId: string, toolCallId: string): number | null {
 		return this.sessions.get(conversationId)?.toolCallStartedAt[toolCallId] ?? null;
+	}
+
+	getToolProgress(conversationId: string): string | null {
+		return this.sessions.get(conversationId)?.toolProgress ?? null;
 	}
 
 	getTotalToolCalls(conversationId: string): number {
@@ -496,22 +496,25 @@ class AgenticStore {
 		const checkpoint = async (id: string) => {
 			if (!createToolResultMessage || !updateToolResultMessage)
 				throw new Error('Cannot save a tool checkpoint.');
+
 			const message = await createToolResultMessage(id, UNKNOWN_OUTCOME);
+
 			streamedResults.set(id, { content: UNKNOWN_OUTCOME, messageId: message.id });
 		};
 		const harnessTools: Tool[] = tools.map((entry) => ({
 			definition: entry.definition,
 			execute: async (toolCall, context) => {
 				if (run?.blocked(toolCall)) return { content: BLOCKED_CALL, isError: true };
+
 				return this.executeTool({
 					callbacks,
+					checkpoint,
 					context,
 					conversationId,
 					effectiveModel,
 					entry,
-					toolCall,
 					run,
-					checkpoint
+					toolCall
 				});
 			}
 		}));
@@ -755,6 +758,7 @@ class AgenticStore {
 				execution = { content: 'Tool execution was denied by the user.', isError: true };
 			} else {
 				if (params.run) await params.checkpoint(toolCall.id);
+
 				throwIfAborted(context.signal);
 				execution = await this.dispatchTool({
 					callbacks,
@@ -764,6 +768,7 @@ class AgenticStore {
 					entry,
 					toolCall
 				});
+
 				if (execution.isError) params.run?.failed(toolCall);
 			}
 		} catch (error) {

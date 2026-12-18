@@ -6,8 +6,8 @@
 		ChatMessageStatistics,
 		ChatMessageUserBubble
 	} from '#lib/components/app/chat/index.ts';
-	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
 	import { ZERO_UI } from '#lib/constants/app.constants.ts';
+	import { SETTINGS_KEYS } from '#lib/constants/index.ts';
 	import { getChatMessageEditContext } from '#lib/contexts/index.ts';
 	import { ChatMessageStatisticsMode, MessageRole } from '#lib/enums/index.ts';
 	import { useProcessingState } from '#lib/hooks/use-processing-state.svelte.ts';
@@ -63,7 +63,10 @@
 	);
 
 	let showLiveReadingStats = $derived(
-		!ZERO_UI && Boolean(currentConfig.showMessageStats) && isActivelyProcessing && storedReadingStats === null
+		!ZERO_UI &&
+			Boolean(currentConfig.showMessageStats) &&
+			isActivelyProcessing &&
+			storedReadingStats === null
 	);
 
 	$effect(() => {
