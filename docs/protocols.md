@@ -1,0 +1,108 @@
+# Responses and Messages APIs
+
+`zero serve` accepts text and client-side function tools in two additional
+wire formats. Both use the same chat template, context, scheduler, sampler,
+tool validators and prompt cache as [Chat Completions](server.md). The server
+never executes a function. Clients supply previous turns on each request.
+
+| Format | Generate | Count input tokens |
+| --- | --- | --- |
+| OpenAI Responses | `POST /v1/responses` | `POST /v1/responses/input_tokens` |
+| Anthropic Messages | `POST /v1/messages` | `POST /v1/messages/count_tokens` |
+
+Point an OpenAI client at `http://127.0.0.1:8080/v1`. The Anthropic SDK appends
+`/v1` itself, so use `http://127.0.0.1:8080`. Set the client's API key to the
+server key. Messages accepts either `x-api-key` or bearer authentication.
+
+## Try both formats
+
+Start `build/zero serve --fake --api-key local-test` to check the HTTP
+transport without loading a model. The fake engine echoes the last message
+and counts bytes with synthetic message markers. Use the real model for
+token budgeting and constrained generation.
+
+```sh
+curl -sS http://127.0.0.1:8080/v1/responses \
+  -H 'Authorization: Bearer local-test' -H 'Content-Type: application/json' \
+  -d '{"model":"zero-fake","input":"Hello","max_output_tokens":32}'
+
+curl -sS -N http://127.0.0.1:8080/v1/messages \
+  -H 'x-api-key: local-test' -H 'Content-Type: application/json' \
+  -d '{"model":"zero-fake","messages":[{"role":"user","content":"Hello"}],"max_tokens":32,"stream":true}'
+```
+
+Send the same history, instructions, tool definitions and formatting settings
+to the corresponding count route. Its `input_tokens` includes the rendered
+template and any injected tool or schema instructions. Counting does not
+acquire a generation slot, and Messages counting may omit `max_tokens`.
+
+## OpenAI Responses
+
+- `input` accepts a string or message items with `user`, `assistant`, `system`
+  or `developer` roles. Text blocks may be `input_text`, `output_text` or `text`.
+  Optional `instructions` supplies a system message.
+- Use `max_output_tokens`, `temperature`, `top_p`, `reasoning.effort` and
+  `text.format` with `text`, `json_object` or `json_schema`. The same
+  [schema limits](tool-calls.md) apply as for chat.
+- Supply flat `function` tools with `name`, `description`, `parameters` and
+  optional `strict`. Choose `auto`, `none`, `required` or a named function.
+  `parallel_tool_calls` controls whether more than one call may be returned.
+- Append the response's `output` items to history, then append one
+  `function_call_output` per tool. Copy each `call_id` exactly. The item's
+  `id` identifies the output item and is distinct from the call ID.
+- `stream: true` emits named events with increasing sequence numbers, including
+  text and function argument deltas. The terminal response carries usage and
+  status. A length limit gives `response.incomplete` with reason
+  `max_output_tokens`. Streaming failures emit `error`.
+
+Example follow-up after the client executes a function locally.
+
+```json
+{
+  "model": "qwen4",
+  "input": [
+    {"role": "user", "content": "Read line 4."},
+    {"type": "function_call", "name": "read", "arguments": "{\"line\":4}", "call_id": "call_1"},
+    {"type": "function_call_output", "call_id": "call_1", "output": "Hello"}
+  ]
+}
+```
+
+## Anthropic Messages
+
+- Use `messages` with `user` and `assistant` roles plus optional top-level
+  `system`. Generation requires a positive `max_tokens`. Text may be a string
+  or a sequence of text blocks.
+- Use `temperature`, `top_p`, [`top_k`](sampling.md), `stop_sequences` and client tools with
+  `name`, `description` and `input_schema`. Supported `tool_choice.type`
+  values are `auto`, `none`, `any` and `tool`. Named selection uses `name`.
+  Set `disable_parallel_tool_use` in the choice to request one call.
+- Set `thinking` to `{"type":"enabled","budget_tokens":256}` to limit
+  reasoning before the final answer, or `{"type":"disabled"}` to turn it off.
+  The overall `max_tokens` limit includes reasoning.
+- Preserve the assistant's `tool_use` blocks and send a `tool_result` block
+  for each `tool_use_id` at the start of the next user message. A tool input
+  is a JSON object. Set `is_error: true` to identify a failed tool result.
+- Streams follow `message_start`, content block events, `message_delta` and
+  `message_stop`. The initial event reports the full input count. The final
+  delta includes output usage and the stop reason (`end_turn`, `tool_use`,
+  `max_tokens` or `stop_sequence`). Local thinking blocks have no signature.
+
+## Boundaries and verification
+
+Both adapters deliver function arguments only after the chat path validates
+the complete call. Never execute a partial call or a response interrupted
+by a disconnect or error. Media, hosted tools, server-side conversation IDs,
+background generation, response storage and encrypted reasoning are outside
+this subset. Cache hints do not change Zero's prefix-reuse policy.
+
+Run `ctest --test-dir build -R '^serve_protocol$' --output-on-failure` for the
+in-process protocol fixtures. They exercise stream order, cancellation,
+truncation, errors, counting and tool history. Transport checks also passed
+against a loopback fake server with Node packages `openai` 7.77.0 and
+`@anthropic-ai/sdk` 1.22.0 for text, counts, streaming and tool replay.
+
+See the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create),
+[Responses events](https://developers.openai.com/api/reference/resources/responses/streaming-events)
+and [Messages events](https://platform.claude.com/docs/en/build-with-claude/streaming)
+for full protocol definitions.

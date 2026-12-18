@@ -1,0 +1,6 @@
+Generate a JSON array with 40 records, one per shipment in ascending order.
+Each record has keys "id", "route", "warehouse", "packages" and "priority".
+Start at id 1001 and increment it by one. Alternate routes "north" and "south",
+cycle warehouses "A", "B" and "C", and set packages to the id modulo 17.
+Set priority to true every fifth shipment and false otherwise.
+Return the array alone, with no prose or Markdown.

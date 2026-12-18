@@ -3,6 +3,21 @@
 | Document | Contents |
 | --- | --- |
 | [server.md](server.md) | `zero serve`: the OpenAI-compatible endpoint, its options and `/metrics` |
+| [protocols.md](protocols.md) | OpenAI Responses and Anthropic Messages, streaming, tools and token counts |
+| [sampling.md](sampling.md) | GPU sampling order, top-k, min-p, bias and output probabilities |
+| [advanced-sampling.md](advanced-sampling.md) | DRY, typical sampling, XTC and sampler order |
+| [slot-control.md](slot-control.md) | Authenticated slot save, restore and erase |
+| [continuations.md](continuations.md) | Assistant continuations and Qwen code infill |
+| [memory-fitting.md](memory-fitting.md) | Estimate memory and choose expert placement |
+| [sampling-optimization.md](sampling-optimization.md) | Before and after GPU filter throughput, exact cutoff search and verification |
+| [feature-benchmarks.md](feature-benchmarks.md) | Arc 140T measurements for sampling, drafting, prompt reuse and server latency |
+| [generation-benchmark.md](generation-benchmark.md) | Compare real drafting and synthetic acceptance on the same fixtures |
+| [disk-cache.md](disk-cache.md) | Bounded disk checkpoints, eviction and restart behavior |
+| [cache-identity.md](cache-identity.md) | When saved state is compatible with a model and engram |
+| [idle.md](idle.md) | Release a loaded model and wake it on demand |
+| [cli-schema.md](cli-schema.md) | JSON Schema and recursive GBNF constraints in the CLI |
+| [presets.md](presets.md) | Named INI presets and command-line overrides |
+| [download.md](download.md) | Explicit public Hugging Face file downloads |
 | [agentic.md](agentic.md) | OpenCode setup, reproducible coding tasks and integration results |
 | [tool-calls.md](tool-calls.md) | Tool argument validation, JSON Schema profile and pending GPU constraints |
 | [inference-benchmark.md](inference-benchmark.md) | `zero bench`: llama-bench-style throughput, its timing and logits contracts |
@@ -13,6 +28,7 @@
 | [jinja.md](jinja.md) | Hugging Face chat templates and the Rust MiniJinja engine |
 | [task.md](task.md) | Milestone details, used only when a milestone is declared active |
 | [others.md](others.md) | Ideas from other engines for Qwen4, ranked |
+| [llama-cpp-roadmap.md](llama-cpp-roadmap.md) | llama.cpp feature comparison, implementation status and remaining work |
 | [expert-streaming.md](expert-streaming.md) | Disk-backed Qwen4 experts, cache sizing, conditional jumps and benchmarks |
 | [dflash2-others.md](dflash2-others.md) | DFlash 2: approaches still open |
 | [web-ui.md](web-ui.md) | Web UI: assessment of other engines and a prioritized plan |

@@ -3,7 +3,7 @@
 ```sh
 cmake --build build --parallel --target zero
 build/zero serve --fake                       # no weights, no GPU: for client development
-build/zero serve -m MODEL.gguf                 # Qwen4 (needs --ple FILE), on http://127.0.0.1:8080/v1
+build/zero serve -m MODEL.gguf --ple ENGRAM.gguf_file  # http://127.0.0.1:8080/v1
 ```
 
 Options include `--host`, `--port`, `-c`, `--parallel` (`-np`), `--alias`, `--api-key`, `--temp`, `--top-p`,
@@ -14,9 +14,60 @@ For OpenCode, see [the project setup and coding-task checks](agentic.md).
 Common flags mirror llama.cpp names, but this is a subset: supported values and
 defaults can differ. `--spec-type draft-mtp` selects MTP; `--draft` is Zero's
 boolean shorthand. `--ple`, `--constrain-tools` and the NVFP4 KV format are
-Zero-specific. JSON Schema constraints currently enter through the chat API's
-`response_format`; llama.cpp's `--grammar`, `--json-schema` and
-`--json-schema-file` CLI options are not implemented here.
+Zero-specific. Chat requests can set `response_format` to request JSON objects
+or a specific JSON Schema. For terminal prompts and conversations, see
+[JSON Schema and grammar files](cli-schema.md).
+
+Use [named presets](presets.md) for repeatable settings. Preview expert
+placement with [`--fit-dry-run`](memory-fitting.md). To retain prompt state
+across a restart, configure [`--cache-disk DIR`](disk-cache.md). To release
+the model between sessions, set [`--sleep-idle-seconds N`](idle.md).
+
+For a saved conversation, enable [slot save, restore and erase](slot-control.md)
+with `--slot-save-path DIR` and an API key. Use [assistant continuation or
+code infill](continuations.md) for partial replies and code at the cursor.
+The [advanced sampling guide](advanced-sampling.md) covers DRY, typical
+sampling, XTC and the configurable filter order.
+
+## Inspecting a prompt
+
+Send the same JSON body you would send to `POST /v1/chat/completions` to
+either inspection endpoint. These operations leave generation slots and
+conversation history untouched. They can wake a sleeping model.
+
+| Endpoint | Response |
+| --- | --- |
+| `POST /apply-template` | The decoded, fully formatted `prompt` string |
+| `POST /v1/chat/completions/count_tokens` | `prompt_tokens`, `context_length` and `remaining_tokens` |
+
+The count includes cached tokens, tools, injected constraints and the assistant
+prefix. Oversized requests can be counted. Their remaining capacity is zero.
+`POST /detokenize` accepts `{"tokens":[...]}` and returns `{"content":"..."}`.
+Use [the Responses and Messages adapters](protocols.md) for those protocols'
+generation and counting routes.
+
+## Reasoning budgets
+
+`--reasoning-budget N` sets the server default. A chat request can override it
+with `reasoning_budget`. Enable thinking separately with `--think`,
+`enable_thinking` or a supported `reasoning_effort`. The default of −1 leaves
+reasoning unrestricted within the overall output limit. A budget of `0`
+closes the thinking phase immediately. A positive value caps the number of thinking
+tokens before the closing marker. The GPU can close earlier.
+
+For example, `"reasoning_budget":128,"max_tokens":512` leaves room for the
+closing marker and the answer if the context has enough space. Every generated
+token, including the marker, counts toward `max_tokens`. Read the reasoning
+count from `usage.completion_tokens_details.reasoning_tokens`. Request
+`stream_options.include_usage` for usage in a stream.
+
+## API keys
+
+Pass `--api-key-file FILE` to read one key per line at startup. Blank lines
+and lines beginning with `#` are ignored. Keys must be printable ASCII without
+spaces. The file must contain at least one key. An additional `--api-key KEY`
+is accepted alongside those in the file. Restrict access to the file and
+restart the server after changing it.
 
 ## Qwen4
 
@@ -415,13 +466,16 @@ Neither view measures expert weight residency or execution time.
 The Llama Chat sentinel `max_tokens: -1` allows generation up to the context limit.
 `max_completion_tokens` still requires a positive integer.
 
-Each request can set `temperature`, `top_p`, `seed`, `max_tokens` / `max_completion_tokens`, `stop`,
-`tool_choice` (`auto`, `none`, `required`, named function), `response_format` (`text`,
-`json_schema`), `reasoning_effort`, `enable_thinking` and [repetition penalties](#repetition-penalties).
-Options that would change the reply but are not implemented (`n` > 1, `logit_bias`, `logprobs`,
-unsupported response formats) are rejected with HTTP 400. `--ignore-unsupported` drops
-unimplemented optional fields; `n` > 1 is still rejected. Implemented JSON Schema and
-forced-tool requests remain checked and are never silently weakened.
+Each request can set `temperature`, `top_p`, `seed`, `max_tokens` or
+`max_completion_tokens`, `stop`, [repetition penalties](#repetition-penalties)
+and [sampling controls](sampling.md) including `top_k`, `min_p`, `logit_bias`,
+`logprobs` and `top_logprobs`. Chat accepts `tool_choice` (auto, none, required
+or a named function), `reasoning_effort`, `enable_thinking`, `reasoning_budget`
+and `response_format` types `text`, `json_object` and `json_schema`. Free-form
+JSON objects follow the [GPU generation profile](tool-calls.md#gpu-generation-profile).
+Unsupported formats return HTTP 400 unless `--ignore-unsupported` is set.
+Requests for more than one choice and invalid values of supported controls
+remain errors. Forced tools and JSON Schema constraints remain checked.
 
 Completed tool calls must name an offered function and pass its JSON Schema;
 invalid generated calls are reported as errors before tool delivery.
@@ -510,6 +564,6 @@ exactly; it takes about 160 MB (2B) or 320 MB (9B) of extra memory.
 - A client that disconnects ends its reply, streaming or not: while queued, between 1024-token
   pieces of a long prompt, or before the next token.
   A client that only shuts down its sending side counts as disconnected.
-- Listening beyond this computer requires `--api-key`. There are no CORS headers, `POST` requires
+- Listening beyond this computer requires `--api-key` or `--api-key-file`. There are no CORS headers, `POST` requires
   `Content-Type: application/json`, and a loopback server refuses other `Host` names.
 - The HTTP layer is civetweb. The engine itself still builds only on Linux.

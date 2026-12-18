@@ -1,0 +1,15 @@
+Return only a complete corrected C++23 implementation of this function, then
+three assert-based tests. The function must preserve the order of the first
+occurrence of each nonempty string, treating ASCII upper- and lowercase as
+equivalent. Preserve each retained string's original spelling. Avoid quadratic
+scans. Do not modify the input.
+
+std::vector<std::string> unique_names(const std::vector<std::string>& names) {
+    std::vector<std::string> result;
+    for (const auto& name : names) {
+        if (std::ranges::find(result, name) == result.end()) {
+            result.push_back(name);
+        }
+    }
+    return result;
+}

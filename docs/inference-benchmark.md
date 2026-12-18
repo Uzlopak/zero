@@ -1,5 +1,13 @@
 # zero bench inference throughput
 
+Both benchmark modes accept `--top-k`, `--min-p` and the [advanced sampling
+options](advanced-sampling.md). The JSON report records the filter order,
+parameters and DRY breakers. Synthetic acceptance requires filters to be off.
+See [Arc 140T feature benchmarks](feature-benchmarks.md) for example results.
+
+For real prompts, speculative acceptance and concurrency sweeps, see
+[`zero bench --generate`](generation-benchmark.md). This guide covers fixed inputs.
+
 Build `zero` (engine, `zero bench`, `zero serve`) and its Level Zero kernels with
 `./scripts/build.sh`, then run `./build/zero bench --help`. The script defaults
 to Release and accepts CMake definitions, such as `-DCMAKE_BUILD_TYPE=Debug`.

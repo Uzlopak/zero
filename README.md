@@ -130,7 +130,7 @@ curl -sS http://127.0.0.1:8080/v1/chat/completions \
 ```
 
 Use `./build/zero serve --fake` to test a client without loading weights or
-using the GPU. For remote access, configure `--api-key` and put the HTTP
+using the GPU. For remote access, configure `--api-key` or `--api-key-file` and put the HTTP
 listener behind a TLS reverse proxy.
 
 | Endpoint | Purpose |
@@ -138,7 +138,11 @@ listener behind a TLS reverse proxy.
 | `GET /health` | Check server readiness |
 | `GET /v1/models` | Discover the served model ID |
 | `POST /v1/chat/completions` | Send messages, stream replies, or request tool calls |
+| `POST /v1/chat/completions/count_tokens` | Count the full formatted chat prompt before generation |
+| `POST /v1/responses` and `POST /v1/messages` | Use the [Responses and Messages APIs](docs/protocols.md) |
 | `POST /v1/completions` | Complete a text prompt |
+| `POST /infill` | [Fill a gap in code](docs/continuations.md#fill-a-gap-in-code) |
+| `POST /slots/ID?action=save`, `restore` or `erase` | [Manage saved conversation state](docs/slot-control.md) with an API key |
 | `GET /metrics` | Scrape Prometheus metrics, including `zero_experts_loaded` and `zero_expert_cache_loads_total` |
 | `GET /experts` | Inspect per-layer routing counts when started with `--expert-activity` |
 
@@ -165,6 +169,13 @@ This runs independent tests for prompt processing (PP128) and token
 generation (TG64), with three measured repetitions each. To compare loading
 modes, repeat with `--expert-cache-max-slots 64`. Throughput excludes model
 startup. Use `--trace startup` on a separate chat or server run to time loading.
+
+See the [Arc 140T feature measurements](docs/feature-benchmarks.md) for
+sampling costs, draft acceptance, prompt reuse and server latency.
+For speculative decoding, use [real generation benchmarks](docs/generation-benchmark.md).
+The [llama.cpp comparison](docs/llama-cpp-roadmap.md) summarizes current features
+and remaining work, including [memory fitting](docs/memory-fitting.md),
+[sampling](docs/sampling.md) and [disk prompt caching](docs/disk-cache.md).
 
 Build the test targets and run the suite on a machine with a supported GPU.
 

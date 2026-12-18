@@ -1,0 +1,25 @@
+{
+  "messages": [
+    {"role": "user", "content": "Check the latest build of the compiler project on branch main. Use the build_status function and include failed tests."}
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "build_status",
+        "description": "Retrieve the most recent build for a project branch.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "project": {"type": "string"},
+            "branch": {"type": "string"},
+            "include_failed_tests": {"type": "boolean"}
+          },
+          "required": ["project", "branch", "include_failed_tests"],
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "tool_choice": "required"
+}
