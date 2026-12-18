@@ -85,6 +85,9 @@ test('generation settings inherit server defaults and send explicit overrides', 
 	await field('Frequency penalty').fill('-0.3');
 	await field('Temperature').fill('0');
 	await field('Top P').fill('0.9');
+	await page.getByLabel('Top K', { exact: true }).fill('40');
+	await field('Min P').fill('0.02');
+	await page.getByLabel('Reasoning budget', { exact: true }).fill('1024');
 	await field('Max tokens').fill('128');
 	await field('Seed').fill('42');
 	await page.getByRole('button', { name: 'Close', exact: true }).click();
@@ -94,6 +97,9 @@ test('generation settings inherit server defaults and send explicit overrides', 
 	expect(result.request().postDataJSON()).toMatchObject({
 		temperature: 0,
 		top_p: 0.9,
+		top_k: 40,
+		min_p: 0.02,
+		reasoning_budget: 1024,
 		repeat_last_n: 0,
 		repeat_penalty: 1.1,
 		presence_penalty: 0.2,

@@ -45,6 +45,7 @@ import type {
 	ApiStreamSession
 } from '#lib/types/api.js';
 import type {
+	DatabaseMessage,
 	DatabaseMessageExtraMcpPrompt,
 	DatabaseMessageExtraMcpResource,
 	OpenAIToolDefinition
@@ -169,7 +170,10 @@ export class ChatService {
 	 * as content parts suitable for the chat completion API.
 	 */
 	static async convertDbMessageToApiChatMessageData(
-		message: DatabaseMessage & { extra?: DatabaseMessageExtra[] },
+		message: Pick<
+			DatabaseMessage,
+			'role' | 'extra' | 'content' | 'toolCalls' | 'toolCallId' | 'reasoningContent'
+		>,
 		options: ApiMessageConversionOptions = {}
 	): Promise<ApiChatMessageData> {
 		// Handle tool result messages (role: 'tool')
@@ -1158,22 +1162,11 @@ export class ChatService {
 		return running.reduce((best, cur) => (cur.started_at > best.started_at ? cur : best));
 	}
 
-	/**
-	 * Sends a chat completion request to the llama-server.
-	 * Supports both streaming and non-streaming responses with comprehensive parameter configuration.
-	 * Automatically converts database messages with attachments to the appropriate API format.
-	 *
-	 * @param messages - Array of chat messages to send to the API (supports both ApiChatMessageData and DatabaseMessage with attachments)
-	 * @param options - Configuration options for the chat completion request. See `SettingsChatServiceOptions` type for details.
-	 * @returns {Promise<string | void>} that resolves to the complete response string (non-streaming) or void (streaming)
-	 * @throws {Error} if the request fails or is aborted
-	 */
-	static async sendMessage(
-		messages: ApiChatMessageData[] | (DatabaseMessage & { extra?: DatabaseMessageExtra[] })[],
-		options: SettingsChatServiceOptions = {},
-		conversationId?: string,
-		signal?: AbortSignal
-	): Promise<string | void> {
+	// Keep the count request byte-for-byte identical to what generation sends.
+	private static async completionBody(
+		messages: ApiChatMessageData[] | DatabaseMessage[],
+		options: SettingsChatServiceOptions
+	): Promise<string> {
 		const {
 			backend_sampling,
 			continueFinalMessage,
@@ -1192,15 +1185,6 @@ export class ChatService {
 			frequency_penalty,
 			max_tokens,
 			min_p,
-			onChunk,
-			onComplete,
-			onCompletionId,
-			onConnectionState,
-			onError,
-			onModel,
-			onReasoningChunk,
-			onTimings,
-			onToolCallChunk,
 			presence_penalty,
 			reasoningEffort,
 			// Penalty parameters
@@ -1370,6 +1354,67 @@ export class ChatService {
 			}
 		}
 
+		return JSON.stringify(ZERO_UI ? zeroRequest(requestBody, options.seed) : requestBody);
+	}
+
+	static async countPromptTokens(
+		messages: ApiChatMessageData[] | DatabaseMessage[],
+		options: SettingsChatServiceOptions = {},
+		signal?: AbortSignal
+	): Promise<number | null> {
+		if (!ZERO_UI || signal?.aborted) return null;
+
+		try {
+			const body = await ChatService.completionBody(messages, options);
+			const timeout = AbortSignal.timeout(5000);
+			const response = await fetch(API_CHAT.COMPLETIONS + '/count_tokens', {
+				body,
+				headers: getJsonHeaders(),
+				method: 'POST',
+				signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+			});
+
+			if (!response.ok) return null;
+
+			const { prompt_tokens } = await response.json();
+
+			return Number.isSafeInteger(prompt_tokens) && prompt_tokens >= 0 ? prompt_tokens : null;
+		} catch {
+			// A count is optional on older Zero servers. Compaction can use the local estimate.
+			return null;
+		}
+	}
+
+	/**
+	 * Sends a chat completion request to the llama-server.
+	 * Supports both streaming and non-streaming responses with comprehensive parameter configuration.
+	 * Automatically converts database messages with attachments to the appropriate API format.
+	 *
+	 * @param messages - Array of chat messages to send to the API (supports both ApiChatMessageData and DatabaseMessage with attachments)
+	 * @param options - Configuration options for the chat completion request. See `SettingsChatServiceOptions` type for details.
+	 * @returns {Promise<string | void>} that resolves to the complete response string (non-streaming) or void (streaming)
+	 * @throws {Error} if the request fails or is aborted
+	 */
+	static async sendMessage(
+		messages: ApiChatMessageData[] | (DatabaseMessage & { extra?: DatabaseMessageExtra[] })[],
+		options: SettingsChatServiceOptions = {},
+		conversationId?: string,
+		signal?: AbortSignal
+	): Promise<string | void> {
+		const {
+			onChunk,
+			onComplete,
+			onCompletionId,
+			onConnectionState,
+			onError,
+			onModel,
+			onReasoningChunk,
+			onTimings,
+			onToolCallChunk,
+			stream
+		} = options;
+		const body = await ChatService.completionBody(messages, options);
+
 		try {
 			const headers: Record<string, string> = { ...getJsonHeaders() };
 
@@ -1384,7 +1429,7 @@ export class ChatService {
 			}
 
 			const response = await fetch(API_CHAT.COMPLETIONS, {
-				body: JSON.stringify(ZERO_UI ? zeroRequest(requestBody, options.seed) : requestBody),
+				body,
 				headers,
 				method: 'POST',
 				signal

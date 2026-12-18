@@ -217,6 +217,19 @@ export function shouldAutoCompact(used: number | null, threshold: number | null)
 	return used !== null && threshold !== null && used >= threshold;
 }
 
+/** Ask for the full rendered prompt within 10% of the threshold or when timings are absent. */
+export async function shouldCompactPrompt(
+	estimate: number | null,
+	threshold: number | null,
+	count?: () => Promise<number | null>
+): Promise<boolean> {
+	if (threshold === null || (estimate !== null && estimate < 0.9 * threshold)) return false;
+
+	const exact = await count?.().catch(() => null);
+
+	return shouldAutoCompact(exact ?? estimate, threshold);
+}
+
 /**
  * How many of the latest steps a compaction of the list keeps as written: at most `maxSteps`, and
  * only as many as fit in `tailTokens` together, so a step too large for it is summarized too.

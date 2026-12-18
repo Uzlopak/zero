@@ -373,6 +373,7 @@ export {
 	overflowKeptSteps,
 	percentOfContext,
 	shouldAutoCompact,
+	shouldCompactPrompt,
 	sliceAtLastCompaction,
 	timingsTokens,
 	toolActivityOf

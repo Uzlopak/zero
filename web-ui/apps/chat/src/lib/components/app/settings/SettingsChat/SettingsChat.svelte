@@ -284,7 +284,7 @@
 					Math.min(entry?.max ?? Number.POSITIVE_INFINITY, Math.round(numeric))
 				);
 			} else {
-				committed = numeric;
+				committed = Math.max(entry?.min ?? -Infinity, Math.min(entry?.max ?? Infinity, numeric));
 			}
 		}
 

@@ -124,6 +124,7 @@
 		const pending = sections.find((section) => section.toolCallId === visiblePermission.toolCallId);
 
 		if (ZERO_UI) return pending?.toolArgs === '{}' ? undefined : pending?.toolArgs;
+
 		return pending ? parseExecShellCommandMeta(pending)?.command : undefined;
 	});
 
@@ -396,7 +397,7 @@
 	{#if toolProgress}
 		<div
 			aria-atomic="true"
-			class="min-w-0 text-sm text-muted-foreground [overflow-wrap:anywhere]"
+			class="min-w-0 text-body-sm text-muted-foreground [overflow-wrap:anywhere]"
 			data-tool-progress
 			role="status"
 		>

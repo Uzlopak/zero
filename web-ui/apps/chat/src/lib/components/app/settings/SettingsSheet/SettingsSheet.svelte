@@ -237,7 +237,7 @@
 					Math.min(field?.max ?? Number.POSITIVE_INFINITY, Math.round(numeric))
 				);
 			} else {
-				updates[key] = numeric;
+				updates[key] = Math.max(field?.min ?? -Infinity, Math.min(field?.max ?? Infinity, numeric));
 			}
 		}
 

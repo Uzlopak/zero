@@ -531,8 +531,15 @@ class AgenticStore {
 
 				return shouldContinue;
 			},
-			prepareTurn: async () => {
-				const prepared = await prepareTurn?.(lastTimings);
+			prepareTurn: async (history) => {
+				// Count the same history and frozen tool definitions that the harness will send.
+				const countPrompt = () =>
+					ChatService.countPromptTokens(
+						history as ApiChatMessageData[],
+						{ ...options, stream: true, tools: harnessTools.map((tool) => tool.definition) },
+						signal
+					);
+				const prepared = await prepareTurn?.(lastTimings, ZERO_UI ? countPrompt : undefined);
 
 				return prepared && (toAgenticMessages(prepared) as Message[]);
 			}

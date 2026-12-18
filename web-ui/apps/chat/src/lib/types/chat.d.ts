@@ -194,7 +194,8 @@ export interface ChatStreamCallbacks {
 	 * sends instead, e.g. once the conversation was compacted, or nothing to send them as they are.
 	 */
 	prepareTurn?: (
-		lastTimings: ChatMessageTimings | undefined
+		lastTimings: ChatMessageTimings | undefined,
+		countPrompt?: () => Promise<number | null>
 	) => Promise<ApiChatMessageData[] | undefined>;
 }
 

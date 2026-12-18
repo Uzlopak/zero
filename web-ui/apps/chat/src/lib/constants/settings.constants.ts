@@ -536,7 +536,9 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 		settings: [
 			{
 				defaultValue: false,
-				help: ZERO_UI ? 'Open MCP in the sidebar to add servers. Each tool call asks for permission.' : 'Use your MCP servers in chats.',
+				help: ZERO_UI
+					? 'Open MCP in the sidebar to add servers. Each tool call asks for permission.'
+					: 'Use your MCP servers in chats.',
 				isEssential: true,
 				key: SETTINGS_KEYS.ENABLE_MCP,
 				label: 'Enable MCP',
@@ -645,9 +647,13 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 			},
 			{
 				defaultValue: undefined,
-				help: 'Keeps only k top tokens.',
+				help: ZERO_UI
+					? 'Keep the K most likely tokens. Set 0 to disable or leave blank for the server default.'
+					: 'Keeps only k top tokens.',
+				isPositiveInteger: ZERO_UI,
 				key: SETTINGS_KEYS.TOP_K,
 				label: 'Top K',
+				min: ZERO_UI ? 0 : undefined,
 				sync: { paramType: SyncableParameterType.NUMBER, serverKey: SETTINGS_KEYS.TOP_K },
 				type: SettingsFieldType.INPUT
 			},
@@ -661,9 +667,13 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 			},
 			{
 				defaultValue: undefined,
-				help: 'Limits tokens based on the minimum probability for a token to be considered, relative to the probability of the most likely token.',
+				help: ZERO_UI
+					? 'Minimum probability relative to the most likely token, from 0 to 1. Set 0 to disable or leave blank for the server default.'
+					: 'Limits tokens based on the minimum probability for a token to be considered, relative to the probability of the most likely token.',
 				key: SETTINGS_KEYS.MIN_P,
 				label: 'Min P',
+				max: ZERO_UI ? 1 : undefined,
+				min: ZERO_UI ? 0 : undefined,
 				sync: { paramType: SyncableParameterType.NUMBER, serverKey: SETTINGS_KEYS.MIN_P },
 				type: SettingsFieldType.INPUT
 			},
@@ -873,7 +883,10 @@ export const SETTINGS_REGISTRY: SettingsSectionEntry[] = [
 
 const zeroSampling = new Set<string>([
 	SETTINGS_KEYS.TEMPERATURE,
+	SETTINGS_KEYS.TOP_K,
 	SETTINGS_KEYS.TOP_P,
+	SETTINGS_KEYS.MIN_P,
+	SETTINGS_KEYS.REASONING_BUDGET,
 	SETTINGS_KEYS.REPEAT_LAST_N,
 	SETTINGS_KEYS.REPEAT_PENALTY,
 	SETTINGS_KEYS.PRESENCE_PENALTY,
@@ -895,6 +908,7 @@ const zeroHidden = new Set<string>([
 
 function zeroField(section: SettingsSectionEntry, key: string): boolean {
 	if (section.slug === SETTINGS_SECTION_SLUGS.VOICE) return false;
+
 	if (section.slug === SETTINGS_SECTION_SLUGS.SAMPLING_PENALTIES) return zeroSampling.has(key);
 
 	return !zeroHidden.has(key);
@@ -902,6 +916,7 @@ function zeroField(section: SettingsSectionEntry, key: string): boolean {
 
 if (ZERO_UI) {
 	const tools = SETTINGS_REGISTRY.find((s) => s.slug === SETTINGS_SECTION_SLUGS.TOOLS);
+
 	tools?.settings.push({
 		defaultValue: false,
 		help: 'Let the model request local time, browser information, chat search and sandboxed JavaScript. You can review each call before it runs.',
@@ -913,11 +928,22 @@ if (ZERO_UI) {
 	const sampling = SETTINGS_REGISTRY.find(
 		(s) => s.slug === SETTINGS_SECTION_SLUGS.SAMPLING_PENALTIES
 	);
+
 	sampling?.settings.push({
 		defaultValue: undefined,
+		help: 'Maximum thinking tokens within the output limit. Use 0 to skip thinking, -1 for unlimited thinking or leave blank for the server default.',
+		isPositiveInteger: true,
+		key: SETTINGS_KEYS.REASONING_BUDGET,
+		label: 'Reasoning budget',
+		min: -1,
+		sync: { paramType: SyncableParameterType.NUMBER, serverKey: SETTINGS_KEYS.REASONING_BUDGET },
+		type: SettingsFieldType.INPUT
+	});
+	sampling?.settings.push({
+		defaultValue: undefined,
+		help: 'Integer sampling seed. Leave blank to use the server default.',
 		key: SETTINGS_KEYS.SEED,
 		label: 'Seed',
-		help: 'Integer sampling seed. Leave blank to use the server default.',
 		type: SettingsFieldType.INPUT
 	});
 }
@@ -996,7 +1022,10 @@ const ESSENTIAL_TYPE_ORDER: readonly SettingsFieldType[] = [
 	SettingsFieldType.TEXTAREA
 ];
 /** The switches that turn a whole feature of the app on, kept within easy reach. */
-const FEATURE_KEYS: readonly string[] = [SETTINGS_KEYS.ENABLE_BROWSER_TOOLS, SETTINGS_KEYS.ENABLE_MCP];
+const FEATURE_KEYS: readonly string[] = [
+	SETTINGS_KEYS.ENABLE_BROWSER_TOOLS,
+	SETTINGS_KEYS.ENABLE_MCP
+];
 const FIRST_LEVEL_FIELDS: SettingsFieldConfig[] = SETTINGS_CHAT_SECTIONS.flatMap(
 	(section) => section.fields ?? []
 ).filter((field) => field.isEssential);

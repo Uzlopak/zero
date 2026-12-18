@@ -69,6 +69,7 @@ import {
 	normalizeModelName,
 	overflowKeptSteps,
 	shouldAutoCompact,
+	shouldCompactPrompt,
 	sliceAtLastCompaction,
 	timingsTokens,
 	toolActivityOf
@@ -472,6 +473,9 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			apiOptions.thinkingBudgetTokens = budgetTokens;
 		}
 
+		if (ZERO_UI && hasValue(currentConfig.reasoning_budget))
+			apiOptions.thinkingBudgetTokens = Number(currentConfig.reasoning_budget);
+
 		if (hasValue(currentConfig.seed)) apiOptions.seed = Number(currentConfig.seed);
 
 		if (hasValue(currentConfig.temperature))
@@ -792,9 +796,6 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			return;
 		}
 
-		// a conversation at its threshold is compacted first, and the message goes out after it
-		if (activeConv && (await this.compactBeforeSend(activeConv.id, content, extras))) return;
-
 		// Cancel any in-flight pre-encode request
 		this.cancelPreEncode();
 
@@ -803,6 +804,9 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 			.contributions('composerAttachments')
 			.flatMap((source) => source.consume());
 		const allExtras = pendingExtras.length > 0 ? [...(extras || []), ...pendingExtras] : extras;
+
+		// Count extension attachments along with the text and files from the composer.
+		if (activeConv && (await this.compactBeforeSend(activeConv.id, content, allExtras))) return;
 
 		let isNewConversation = false;
 
@@ -1268,11 +1272,20 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 				conversationsStore.updateMessageAtIndex(idx, { timings: intermediateTimings });
 			},
-			prepareTurn: async (lastTimings?: ChatMessageTimings) => {
+			prepareTurn: async (
+				lastTimings?: ChatMessageTimings,
+				countPrompt?: () => Promise<number | null>
+			) => {
 				// the first step's request was measured before the send
 				if (lastCreatedInFlow === assistantMessage.id) return undefined;
 
-				const node = await this.compactBeforeStep(convId, lastTimings, effectiveModel);
+				const node = await this.compactBeforeStep(
+					convId,
+					lastTimings,
+					effectiveModel,
+					countPrompt,
+					abortController.signal
+				);
 
 				if (!node) return undefined;
 
@@ -1557,18 +1570,47 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 
 		const messages = [...conversationsStore.activeMessages];
 		const context = contextTokensOf(messages);
+		const threshold = this.autoCompactThreshold();
 
-		if (context === null) return false;
+		if (threshold === null || !this.canCompact(messages)) return false;
 
-		if (
-			!shouldAutoCompact(
-				context + estimateTokens([{ content, extra: extras }]),
-				this.autoCompactThreshold()
-			)
-		)
-			return false;
+		const estimate =
+			context === null ? null : context + estimateTokens([{ content, extra: extras }]);
+		const signal = this.getOrCreateAbortController(convId).signal;
+		const countPrompt = async () => {
+			this.setChatLoading(convId, true);
+			try {
+				const history = await ChatService.normalizeMessagesForApi(sliceAtLastCompaction(messages));
+				const user = await ChatService.convertDbMessageToApiChatMessageData(
+					{ content, extra: extras, role: MessageRole.USER },
+					ChatService.conversionOptionsFor()
+				);
+				const request = await agenticStore.requestFor([...history, user], this.toolPolicy());
 
-		if (!this.canCompact(messages)) return false;
+				return await ChatService.countPromptTokens(
+					request.messages,
+					{ ...this.getApiOptions(), tools: request.tools },
+					signal
+				);
+			} finally {
+				if (!signal.aborted) this.setChatLoading(convId, false);
+			}
+		};
+		const compact = await shouldCompactPrompt(
+			estimate,
+			threshold,
+			ZERO_UI ? countPrompt : undefined
+		);
+
+		if (signal.aborted) return true;
+
+		if (conversationsStore.activeConversation?.id !== convId) {
+			this.injectPendingMessage(convId, content, extras);
+
+			return true;
+		}
+
+		if (!compact) return false;
 
 		this.sendsAfterCompaction.add(convId);
 		this.injectPendingMessage(convId, content, extras);
@@ -1590,17 +1632,24 @@ class ChatStore implements ChatStreamHost, ChatFlowsHost {
 	private async compactBeforeStep(
 		convId: string,
 		lastTimings: ChatMessageTimings | undefined,
-		model?: string | null
+		model?: string | null,
+		countPrompt?: () => Promise<number | null>,
+		signal?: AbortSignal
 	): Promise<DatabaseMessage | null> {
-		if (!lastTimings || conversationsStore.activeConversation?.id !== convId) return null;
+		if (conversationsStore.activeConversation?.id !== convId) return null;
 
 		const messages = [...conversationsStore.activeMessages];
 		const lastAssistant = messages.findLastIndex((m) => m.role === MessageRole.ASSISTANT);
-		const used = timingsTokens(lastTimings) + estimateTokens(messages.slice(lastAssistant + 1));
+		const used = lastTimings
+			? timingsTokens(lastTimings) + estimateTokens(messages.slice(lastAssistant + 1))
+			: null;
+		const threshold = this.autoCompactThreshold(model);
 
-		if (!shouldAutoCompact(used, this.autoCompactThreshold(model))) return null;
+		if (threshold === null || !this.canCompact(messages)) return null;
 
-		if (!this.canCompact(messages)) return null;
+		if (!(await shouldCompactPrompt(used, threshold, countPrompt))) return null;
+
+		if (signal?.aborted || conversationsStore.activeConversation?.id !== convId) return null;
 
 		return this.compactBranch(convId, true);
 	}

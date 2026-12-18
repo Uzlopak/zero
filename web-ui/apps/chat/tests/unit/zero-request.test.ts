@@ -13,6 +13,7 @@ test('Zero sends sampling overrides and usage without llama-server controls', ()
 			chat_template_kwargs: { enable_thinking: true },
 			reasoning_effort: 'high',
 			top_k: 40,
+			min_p: 0.02,
 			repeat_penalty: 1.1,
 			repeat_last_n: -1,
 			presence_penalty: 1,
@@ -27,6 +28,9 @@ test('Zero sends sampling overrides and usage without llama-server controls', ()
 		stream: true,
 		temperature: 0,
 		top_p: 0.9,
+		top_k: 40,
+		min_p: 0.02,
+		reasoning_budget: 512,
 		repeat_penalty: 1.1,
 		repeat_last_n: -1,
 		presence_penalty: 1,
@@ -87,4 +91,12 @@ test('no-argument tool schemas are closed for GPU constraints without changing o
 	});
 	expect(result.tools?.[1].function.parameters).toEqual(map);
 	expect(parameters).not.toHaveProperty('additionalProperties');
+});
+
+test('explicit zero and unlimited overrides survive the Zero adapter', () => {
+	for (const budget of [-1, 0]) {
+		expect(
+			zeroRequest({ messages: [], top_k: 0, min_p: 0, thinking_budget_tokens: budget })
+		).toMatchObject({ top_k: 0, min_p: 0, reasoning_budget: budget });
+	}
 });
