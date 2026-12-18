@@ -54,6 +54,32 @@ size_t Checkpoint::bytes() const {
   return total;
 }
 
+bool Checkpoint::materialized() const {
+  return !tokens.empty() && !segments.empty() &&
+         std::ranges::all_of(segments,[](const auto& segment) { return segment && !segment->rows.empty(); });
+}
+
+void CheckpointRegistry::remember(uint64_t identity,const Entry& entry) {
+  if (!entry || !entry->materialized()) return;
+  std::erase_if(entries_,[](const auto& item) { return item.second.expired(); });
+  for (const auto& [model,weak]:entries_)
+    if (model==identity && weak.lock()==entry) return;
+  entries_.emplace_back(identity,entry);
+}
+
+CheckpointRegistry::Entry CheckpointRegistry::find(uint64_t identity,std::span<const uint32_t> input,size_t beyond) const {
+  Entry best;
+  for (const auto& [model,weak]:entries_) {
+    if (model!=identity) continue;
+    auto entry=weak.lock();
+    if (!entry || entry->tokens.size()<=beyond || entry->tokens.size()>=input.size()) continue;
+    if (!std::ranges::equal(entry->tokens,input.first(entry->tokens.size()))) continue;
+    beyond=entry->tokens.size();
+    best=std::move(entry);
+  }
+  return best;
+}
+
 size_t CheckpointStore::bytes() const {
   size_t total=0;
   std::unordered_set<const Segment*> seen;
@@ -68,6 +94,7 @@ size_t CheckpointStore::bytes() const {
 bool CheckpointStore::evict() {
   if (entries_.empty()) return false;
   entries_.erase(entries_.begin());
+  if (metrics_) ++metrics_->ram_evictions;
   return true;
 }
 

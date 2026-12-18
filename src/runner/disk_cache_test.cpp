@@ -65,15 +65,13 @@ void transfer() {
   auto cache=test_value(DiskCache::create(root.path,10000));
   auto a=sample(2);
   const Tokens input{1,2,3,4};
-  cache->remember(id,a);
-  test_require(test_value(cache->find(id,input,0))==a,"another slot can use immutable RAM");
-  test_require(!test_value(cache->find(id,a->tokens,0)),"proper prefix only");
-  test_require(!test_value(cache->find(id,input,3)),"skip past usable live state");
-  test_require(!test_value(cache->find(id+1,input,0)),"other layout excluded");
   test_ok(cache->spill(id,*a));
   a->whole[0].data()[0]=99;
   a->segments[0]->rows[0].data()[0]=100;
   a.reset();
+  test_require(!test_value(cache->find(id,Tokens{1,2,3},0)),"proper prefix only");
+  test_require(!test_value(cache->find(id,input,3)),"skip past usable live state");
+  test_require(!test_value(cache->find(id+1,input,0)),"other layout excluded");
   auto hit=test_value(cache->find(id,input,0));
   test_require(hit && hit->whole[0].data()[0]==2 && hit->segments[0]->rows[0].data()[0]==7,
                "the writer has independent rows and recurrent state");
@@ -110,7 +108,8 @@ void eviction() {
   test_ok(cache->flush());
   const auto bytes=fs::file_size(files(path).front());
   cache.reset();
-  cache=test_value(DiskCache::create(path,2*bytes));
+  auto counters=std::make_shared<CheckpointMetrics>();
+  cache=test_value(DiskCache::create(path,2*bytes,counters));
   test_ok(cache->spill(id,*sample(3)));
   test_ok(cache->flush());
   test_require(bool(test_value(cache->find(id,Tokens{1,2,3,4},0))),"touch oldest");
@@ -118,6 +117,8 @@ void eviction() {
   test_ok(cache->flush());
   test_require(files(path).size()==2 && !test_value(cache->find(id,Tokens{1,3,3,4},0)),"LRU eviction");
   test_require(bool(test_value(cache->find(id,Tokens{1,2,3,4},0))),"touched entry survived");
+  test_require(counters->disk_read_bytes==2*bytes && counters->disk_written_bytes==2*bytes &&
+               counters->disk_evictions==1,"disk bytes and evictions count successful operations");
   test_require(fs::exists(path+"/unrelated"),"unrelated file preserved");
   cache.reset();
   cache=test_value(DiskCache::create(path,bytes-1));
@@ -135,7 +136,6 @@ void disk_only() {
   auto cache=test_value(DiskCache::create(root.path,16u<<20));
   auto prefix=sample(2);
   no_ram.add(prefix);
-  cache->remember(id,prefix);
   test_ok(cache->spill(id,*prefix));
   prefix.reset();
   test_ok(cache->flush());

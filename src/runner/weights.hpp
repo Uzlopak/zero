@@ -31,6 +31,7 @@ class Qwen4ZeWeights {
   // Children borrow immutable tensors and the serialized expert cache. State and activations remain private.
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeWeights>> sequence(std::shared_ptr<const Qwen4ZeWeights>);
   [[nodiscard]] Status commit_state(size_t positions);
+  bool paged_state() const { return positions_!=0; }
   Qwen4ZeWeights(const Qwen4ZeWeights&) = delete;  // the graphs hold pointers into it (no moves either)
   Qwen4ZeWeights& operator=(const Qwen4ZeWeights&) = delete;
   // Uploads return with their last copy still running: the buffers hold their bytes once this has returned, so

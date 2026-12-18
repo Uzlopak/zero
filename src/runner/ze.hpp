@@ -68,6 +68,7 @@ struct Qwen4ZeOptions {
   uint32_t ngram=0;             // with dflash2: draft from an earlier repeat of the last this many tokens (ngram.cpp); 0: off
   CheckpointLimits checkpoints;  // the sequence's checkpoints in host memory (checkpoint())
   std::shared_ptr<DiskCache> disk_cache;  // optional, shared by sibling sequences
+  std::shared_ptr<CheckpointMetrics> checkpoint_metrics;
   std::vector<uint32_t> taps;   // DFlash 2 taps (taps.hpp): the trunk layers whose next attention read is kept per position
   uint32_t max_expert_cache=0;  // resident by default, otherwise maximum device slots per trunk layer
   uint32_t eviction_idle_seconds=default_eviction_idle_seconds;
@@ -186,10 +187,11 @@ class Qwen4Ze {
   [[nodiscard]] RouteLog route_log() const;
 
  private:
-  // The resident eight-row graph lends its kernels and scratch to verification.
+  // Expert placement changes weight lookup, not the projection arithmetic.
+  // Verification borrows the eight-row graph's kernels and scratch in both modes.
   Qwen4ZePrefill* packed_trunk() const {
     return options_.nvfp4_kv && options_.batched && layers_==c_.layers && !chunks_.empty() &&
-        !options_.max_expert_cache && !options_.expert_activity ? chunks_.back().get() : nullptr;
+        !options_.expert_activity ? chunks_.back().get() : nullptr;
   }
   struct Layer;
   Qwen4Ze(const GgufFile&, const Qwen4Engram&, Qwen4Config, const Qwen4ZeOptions&);
@@ -224,9 +226,10 @@ class Qwen4Ze {
   // KV rows stay in the state until something would overwrite them. rewind() is that moment for the positions from
   // `position` on: it copies out what checkpoints still share there and takes those segments off live_.
   [[nodiscard]] Status rewind(size_t position);
-  [[nodiscard]] Status fetch_rows(Segment&);
+  [[nodiscard]] Status fetch_rows(Segment&) const;
+  [[nodiscard]] Status materialize(const Checkpoint&) const;
   void clear_sequence();  // all of reset() but the rewind
-  [[nodiscard]] Status apply(const Checkpoint&);
+  [[nodiscard]] Status apply(const Checkpoint&,size_t* copied=nullptr);
   bool fits_state(const Checkpoint&) const noexcept;
   [[nodiscard]] Status initialize_draft(const std::string& directory);
   [[nodiscard]] Status initialize_dflash2(const std::string& directory);
@@ -355,6 +358,7 @@ class Qwen4Ze {
   std::vector<const ZeBuffer*> recurrent_;      // cleared by reset
   std::vector<uint32_t> tokens_;
   CheckpointStore checkpoints_;
+  std::shared_ptr<CheckpointRegistry> registry_=std::make_shared<CheckpointRegistry>();
   uint64_t reserve_=uint64_t(1)<<30;
   std::vector<std::shared_ptr<Segment>> live_;  // the state's rows from position 0, as checkpoints share them
   std::vector<float> logits_;

@@ -37,6 +37,32 @@ Tokens run(uint32_t count, uint32_t first=0) {
   return out;
 }
 
+void registry() {
+  CheckpointRegistry ram;
+  auto metrics=std::make_shared<CheckpointMetrics>();
+  CheckpointStore owner({2,300},{},metrics);
+  const auto input=run(9);
+  auto short_entry=checkpoint(run(4),{segment(0,4,30)});
+  auto longer=checkpoint(run(8),{segment(0,8,50)});
+  auto lazy=segment(0,8,50);
+  lazy->rows.clear();
+  auto pending=checkpoint(run(8),{lazy});
+  ram.remember(27,pending);
+  test_require(!ram.find(27,input,0),"never share live GPU rows");
+  for (const auto& entry:{short_entry,longer}) {
+    owner.add(entry);
+    ram.remember(27,entry);
+  }
+  test_require(ram.find(27,input,0)==longer && ram.find(27,run(8),0)==short_entry,
+               "longest proper immutable prefix");
+  test_require(!ram.find(27,input,8) && !ram.find(28,input,0) && !ram.find(27,run(9,1),0),
+               "respect live state, layout and token identity");
+  short_entry.reset();longer.reset();
+  test_require(owner.bytes()==280 && owner.evict() && owner.evict() && !ram.find(27,input,0),
+               "the registry never pins evicted bytes");
+  test_require(!owner.evict() && metrics->ram_evictions==2,"only successful RAM evictions count");
+}
+
 // One allocation serves several buffers; it goes back to where it came from when the last of them does.
 void blocks() {
   uint32_t made=0, freed=0;
@@ -171,6 +197,7 @@ void file() {
 }
 }
 int main() {
+  registry();
   blocks();
   finding();
   same_tokens_and_ends();

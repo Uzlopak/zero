@@ -54,8 +54,8 @@ class Qwen4ZePrefill {
   }
   uint32_t capacity() const { return capacity_; }
   const uint32_t width;  // live rows, including short visual tails
-  static constexpr bool single_batch(uint32_t tokens,bool streaming) {
-    return tokens==1 || streaming;
+  static constexpr bool single_batch(uint32_t tokens,bool streaming,bool paged_nvfp4) {
+    return tokens==1 || streaming || paged_nvfp4;
   }
   // The fixed 16-key/32-value-head kernels advance two or eight state
   // rows per SIMD8 subgroup, with 16 subgroups in each workgroup.
@@ -119,7 +119,7 @@ class Qwen4ZePrefill {
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,const ZeBuffer*> buffers_;  // activations, by name
   std::vector<ZeBatch> batches_;
-  std::vector<ZeBuffer> layer_counts_;  // streaming records all layers together, retain counts for profiling
+  std::vector<ZeBuffer> layer_counts_;  // Preserve every layer's counts when profiling a single submission.
   std::optional<ZeGate> dense_gate_, sparse_gate_;  // attention, see qwen4_qsa_open
   uint32_t stride_=1;                              // the most QSA blocks the caches hold
   uint32_t capacity_=0;

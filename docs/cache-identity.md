@@ -7,6 +7,10 @@ the old checkpoints. Moving or copying identical files may also cause a cold
 start. The cache key changed in layout version 5, so expect a cold first
 request when upgrading from an earlier version.
 
+Normal batched NVFP4 decoding now uses layout 7 for both resident and
+streamed experts. An older streamed checkpoint using layout 5 will miss
+on the first request. The server rebuilds it with packed arithmetic.
+
 The [source check](../src/runner/identity.cpp) reads the device, inode, size,
 modification time and status change time, including nanoseconds. It uses
 the open GGUF and engram file descriptors so a path replacement cannot

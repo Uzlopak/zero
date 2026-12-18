@@ -102,7 +102,11 @@ bool Adapter::consume(std::string_view data) {
     if (choice[streaming_?"delta":"message"].get(item)) return error(500,"missing chat output");
     if (const auto reason=text(choice,"finish_reason");!reason.empty()) finish_=reason;
     add(Kind::reasoning,text(item,"reasoning_content"));
-    add(Kind::text,text(item,"content"));
+    std::string scores;
+    Array rows;
+    if (!messages_ && !choice["logprobs"]["content"].get(rows))
+      for (auto row:rows) append(scores,simdjson::minify(row));
+    add(Kind::text,text(item,"content"),{},{},scores);
     Array calls;
     // The generation path validates each complete call before releasing its delta.
     if (!item["tool_calls"].get(calls)) for (auto tool:calls) {
@@ -123,19 +127,23 @@ void Adapter::close_block() {
   open_=false;
 }
 
-void Adapter::add(Kind kind,std::string_view body,std::string_view name,std::string_view call_id) {
+void Adapter::add(Kind kind,std::string_view body,std::string_view name,std::string_view call_id,std::string_view scores) {
   if (!connected_ || body.empty()) return;
   const bool start=!open_ || blocks_.back().kind!=kind || kind==Kind::call;
   if (start) {
     close_block();
-    blocks_.push_back({kind,{},std::string(name),std::string(call_id)});
+    blocks_.push_back({kind,{},std::string(name),std::string(call_id),{}});
     open_=true;
   }
   auto& block=blocks_.back();
   block.body+=body;
+  if (!scores.empty()) {
+    if (!block.scores.empty()) block.scores+=',';
+    block.scores+=scores;
+  }
   if (streaming_) {
     if (messages_) message_block(block,body,start,false);
-    else response_block(block,body,start,false);
+    else response_block(block,body,start,false,scores);
   }
   if (kind==Kind::call) close_block();
 }

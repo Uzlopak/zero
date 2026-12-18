@@ -44,6 +44,12 @@ acquire a generation slot, and Messages counting may omit `max_tokens`.
 - Use `max_output_tokens`, `temperature`, `top_p`, `reasoning.effort` and
   `text.format` with `text`, `json_object` or `json_schema`. The same
   [schema limits](tool-calls.md) apply as for chat.
+- Request `"include":["message.output_text.logprobs"]` for selected token
+  probabilities. Setting `top_logprobs` from 0 to 20 also enables the report
+  and requests that many alternatives. Visible text uses the same
+  [scores and byte alignment](sampling.md) as Chat Completions. Each
+  `response.output_text.delta` carries only its own scores. The done events
+  and final response include the accumulated scores for each text block.
 - Supply flat `function` tools with `name`, `description`, `parameters` and
   optional `strict`. Choose `auto`, `none`, `required` or a named function.
   `parallel_tool_calls` controls whether more than one call may be returned.

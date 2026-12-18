@@ -9,11 +9,6 @@
 
 namespace zero {
 namespace {
-bool ready(const Checkpoint& entry) {
-  return !entry.tokens.empty() && !entry.segments.empty() &&
-         std::ranges::all_of(entry.segments,[](const auto& segment) { return segment && !segment->rows.empty(); });
-}
-
 [[nodiscard]] Status detach(std::vector<HostBytes>& blocks) {
   for (auto& block:blocks) {
     ZERO_ASSIGN(copy,HostBytes::create(block.size()));
@@ -38,7 +33,6 @@ struct DiskCache::State {
   std::condition_variable changed;
   pthread_t worker{};
   bool running=false, closing=false;
-  std::vector<std::pair<uint64_t,std::weak_ptr<const Checkpoint>>> ram;
   Entry pending;
   uint64_t model=0;
   DiskFiles files;
@@ -62,9 +56,11 @@ struct DiskCache::State {
 };
 
 DiskCache::DiskCache():state_(std::make_unique<State>()) {}
-Result<std::shared_ptr<DiskCache>> DiskCache::create(const std::string& path, uint64_t max_bytes) {
+Result<std::shared_ptr<DiskCache>> DiskCache::create(const std::string& path, uint64_t max_bytes,
+                                                   std::shared_ptr<CheckpointMetrics> metrics) {
   auto cache=std::shared_ptr<DiskCache>(new DiskCache());
   auto& state=*cache->state_;
+  state.files.metrics=std::move(metrics);
   ZERO_CHECK(state.files.open(path,max_bytes));
   const int error=pthread_create(&state.worker,nullptr,[](void* data)->void* {
     static_cast<State*>(data)->run();
@@ -85,19 +81,8 @@ DiskCache::~DiskCache() {
   pthread_join(state.worker,nullptr);
 }
 
-void DiskCache::remember(uint64_t identity, const Entry& entry) {
-  if (!entry || !ready(*entry)) return;
-  auto& state=*state_;
-  std::lock_guard lock(state.mutex);
-  std::erase_if(state.ram,[](const auto& item) { return item.second.expired(); });
-  if (std::ranges::any_of(state.ram,[&](const auto& item) {
-        return item.first==identity && item.second.lock()==entry;
-      })) return;
-  state.ram.emplace_back(identity,entry);
-}
-
 Status DiskCache::spill(uint64_t identity, const Checkpoint& entry, uint64_t headroom) {
-  if (!ready(entry)) return failure("disk cache needs complete host rows",ErrorCode::internal);
+  if (!entry.materialized()) return failure("disk cache needs complete host rows",ErrorCode::internal);
   auto& state=*state_;
   std::unique_lock lock(state.mutex);
   if (entry.bytes()>std::min(headroom,state.files.max_bytes)) return {};
@@ -122,7 +107,8 @@ Status DiskCache::flush() {
 }
 
 Result<DiskCache::Entry> DiskCache::find(uint64_t identity, std::span<const uint32_t> input, size_t beyond,
-                                         const HostAlloc& memory, uint64_t headroom) {
+                                         const HostAlloc& memory, uint64_t headroom,bool* pending) {
+  if (pending) *pending=false;
   auto& state=*state_;
   std::lock_guard lock(state.mutex);
   Entry best;
@@ -136,7 +122,6 @@ Result<DiskCache::Entry> DiskCache::find(uint64_t identity, std::span<const uint
       best=std::move(entry);
     }
   };
-  for (const auto& [model,weak]:state.ram) consider(model,weak.lock());
   consider(state.model,state.pending);
   for (;;) {
     auto& entries=state.files.entries;
@@ -149,7 +134,10 @@ Result<DiskCache::Entry> DiskCache::find(uint64_t identity, std::span<const uint
       index=i;
       longest=item.tokens.size();
     }
-    if (index==entries.size()) return best;
+    if (index==entries.size()) {
+      if (pending) *pending=bool(best);
+      return best;
+    }
     ZERO_ASSIGN(loaded,state.files.load(index,memory));
     if (loaded) return loaded;
     // The broken file was removed. A shorter prefix can still be valid.

@@ -6,7 +6,7 @@ namespace zero::serve::protocol {
 enum class Kind { text, reasoning, call };
 struct Block {
   Kind kind;
-  std::string body,name,call_id;
+  std::string body,name,call_id,scores;
 };
 
 class Adapter final : public Responder {
@@ -24,10 +24,10 @@ class Adapter final : public Responder {
  private:
   bool consume(std::string_view);
   void emit(std::string_view type,std::string fields);
-  void add(Kind kind,std::string_view body,std::string_view name={},std::string_view call_id={});
+  void add(Kind kind,std::string_view body,std::string_view name={},std::string_view call_id={},std::string_view scores={});
   void close_block();
   [[nodiscard]] std::string response(bool starting) const;
-  void response_block(const Block&,std::string_view delta, bool start,bool done);
+  void response_block(const Block&,std::string_view delta, bool start,bool done,std::string_view scores={});
   [[nodiscard]] std::string message(bool starting) const;
   void message_block(const Block&,std::string_view delta,bool start,bool done);
   void message_finish();

@@ -51,17 +51,26 @@ namespace {
 }
 [[nodiscard]] Status response_options(std::string& out,Element root,const JsonDocument& source) {
   ZERO_CHECK(check_keys(root,{"model","input","instructions","stream","temperature","top_p","max_output_tokens",
-      "tools","tool_choice","parallel_tool_calls","text","reasoning","store","background","truncation","metadata","user","include"}));
+      "tools","tool_choice","parallel_tool_calls","text","reasoning","store","background","truncation","metadata","user","include","top_logprobs"}));
   for (auto key:{"store","background"})
     if (const auto option=field(root,key)) {
       bool flag=false;
       if (option->get(flag) || flag) return failure(std::string(key)+" must be false");
     }
   if (field(root,"truncation") && text(root,"truncation")!="disabled") return failure("automatic truncation is unsupported");
+  const auto alternatives=field(root,"top_logprobs");
+  bool scores=alternatives.has_value();
   if (const auto include=field(root,"include")) {
     Array fields;
-    if (include->get(fields) || fields.size()) return failure("additional response fields are unsupported");
+    if (include->get(fields)) return failure("include must be an array");
+    for (auto item:fields) {
+      std::string_view name;
+      if (item.get(name) || name!="message.output_text.logprobs") return failure("unsupported response include");
+      scores=true;
+    }
   }
+  if (scores) out+=",\"logprobs\":true";
+  if (alternatives) out+=",\"top_logprobs\":"+simdjson::minify(*alternatives);
   if (const auto parallel=field(root,"parallel_tool_calls")) out+=",\"parallel_tool_calls\":"+simdjson::minify(*parallel);
   if (const auto reasoning=field(root,"reasoning")) {
     ZERO_CHECK(check_keys(*reasoning,{"effort"}));

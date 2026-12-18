@@ -106,7 +106,13 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   p->capacity_=wider?wider->capacity():std::max(projection_width(width),std::min({positions/8*8,tile+64,widths.front()}));
   const size_t m=p->capacity_, hidden=config.hidden, wide=hidden*config.hc_count, d=config.head_dim;
   const size_t channels=size_t(2)*config.key_heads*config.state_size+config.inner, vh=config.value_heads;
-  const size_t lists=config.experts*(weights.experts()?2u:1u);
+  const bool stream=weights.experts()!=nullptr;
+  // A queue per layer and width costs several GiB at four slots. Keep activity
+  // capture on its original schedule since it supplies separate count buffers.
+  const bool paged_nvfp4=nvfp4 && weights.paged_state() && !weights.captures_experts();
+  const bool together=single_batch(width,stream,paged_nvfp4);
+  const bool per_layer=stream || paged_nvfp4;
+  const size_t lists=config.experts*(stream?2u:1u);
   const std::pair<const char*,size_t> sizes[]{
       {"residual",m*wide},{"block",m*hidden},{"norms",m*config.hc_count},{"low",m*(config.hc_rank+16)},
       {"mixed",m*hidden},{"qkv",m*channels},{"z",m*config.inner},{"beta",m*vh},{"alpha",m*vh},{"conv",m*channels},
@@ -115,7 +121,7 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
       {"index_q",m*qwen4_qsa_heads*qwen4_qsa_width},{"index_k",m*qwen4_qsa_width},{"scores",m*p->stride_},
       {"cells",m*qwen4_qsa_row(config.indexer_top_k/config.pool)},
       {"logits",m*config.experts},{"routes",m*2*config.experts_used},
-      {"gate_sum",m*16},{"counts",lists*(weights.experts()?layers:1)},{"order",lists*m},
+      {"gate_sum",m*16},{"counts",lists*(per_layer?layers:1)},{"order",lists*m},
       {"outputs",m*config.experts_used*hidden},{"s_gate",m*config.shared_width},{"s_up",m*config.shared_width},
       {"shared",m*hidden},{"embedding",m*hidden},{"key",m*wide},{"key_normed",m*wide},{"value",m*hidden},
       {"query",m*wide},{"ple_gated",m*wide},{"ple_normed",m*wide},
@@ -146,13 +152,9 @@ Result<std::unique_ptr<Qwen4ZePrefill>> Qwen4ZePrefill::create(ZeContext& contex
   }
 
   ZERO_ASSIGN(table,weights.packed("token_embd.weight",GgufType::Q5_K,config.vocab,config.hidden));
-  const bool stream=weights.experts()!=nullptr;
-  // Decode can replay one list across all layers. Batched prefill still
-  // needs layer boundaries to read each layer's expert counts when profiling.
-  const bool together=single_batch(width,stream);
   p->batches_.reserve(together?1:layers);
   for (uint32_t i=0;i<layers;++i) {
-    if (stream) {
+    if (per_layer) {
       const size_t bytes=lists*4;
       ZERO_ASSIGN(view,ZeBuffer::view(*p->buffers_.at("counts"),i*bytes,bytes));
       p->layer_counts_.push_back(std::move(view));
@@ -220,12 +222,11 @@ Status Qwen4ZePrefill::run(std::span<const uint32_t> tokens, uint32_t position,
     auto& batch=batches_[layer];
     ZERO_CHECK(batch.run(true));
     ZERO_ASSIGN(times,batch.timings());
-    // Streaming profiles need both remapped lists for every layer in this
-    // submission. The activity buffer only holds the original logical counts.
+    // One list per resident layer, or two (cached and overflow) when streaming.
     const uint32_t* counts=nullptr;
     if (!single) {
       const auto& scratch=*buffers_.at("counts");
-      const auto& source=w_.experts()?scratch:w_.expert_buffer(layer,scratch);
+      const auto& source=layer_counts_.empty()?w_.expert_buffer(layer,scratch):scratch;
       ZERO_CHECK(context_.copy(counts_.mapped(),source.mapped(),counts_.size()));
       counts=counts_.data<uint32_t>();
     }

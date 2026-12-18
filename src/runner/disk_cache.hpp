@@ -7,15 +7,15 @@ namespace zero {
 class DiskCache {
  public:
   using Entry=std::shared_ptr<const Checkpoint>;
-  [[nodiscard]] static Result<std::shared_ptr<DiskCache>> create(const std::string& path, uint64_t max_bytes);
+  [[nodiscard]] static Result<std::shared_ptr<DiskCache>> create(const std::string& path, uint64_t max_bytes,
+                                                               std::shared_ptr<CheckpointMetrics> metrics={});
   ~DiskCache();
   DiskCache(const DiskCache&)=delete;
   DiskCache& operator=(const DiskCache&)=delete;
-  void remember(uint64_t identity, const Entry& entry);
   [[nodiscard]] Status spill(uint64_t identity, const Checkpoint& entry, uint64_t headroom=UINT64_MAX);
   [[nodiscard]] Status flush();
   [[nodiscard]] Result<Entry> find(uint64_t identity, std::span<const uint32_t> input, size_t beyond,
-                                   const HostAlloc& memory={}, uint64_t headroom=UINT64_MAX);
+                                   const HostAlloc& memory={}, uint64_t headroom=UINT64_MAX,bool* pending=nullptr);
  private:
   DiskCache();
   struct State;

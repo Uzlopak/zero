@@ -2,9 +2,9 @@
 
 namespace zero::serve::protocol {
 namespace {
-std::string part(Kind kind,std::string_view text) {
+std::string part(Kind kind,std::string_view text,std::string_view scores={}) {
   if (kind==Kind::reasoning) return "{\"type\":\"reasoning_text\",\"text\":"+json_quote(text)+"}";
-  return "{\"type\":\"output_text\",\"text\":"+json_quote(text)+",\"annotations\":[],\"logprobs\":[]}";
+  return "{\"type\":\"output_text\",\"text\":"+json_quote(text)+",\"annotations\":[],\"logprobs\":["+std::string(scores)+"]}";
 }
 std::string identifier(const Block& block,const std::string& id,size_t index) {
   const auto prefix=block.kind==Kind::call?"fc_":block.kind==Kind::reasoning?"rs_":"msg_";
@@ -17,7 +17,7 @@ std::string item(const Block& block,const std::string& id,bool start,bool incomp
     return result+",\"type\":\"function_call\",\"call_id\":"+json_quote(block.call_id)+",\"name\":"+json_quote(block.name)+
       ",\"arguments\":"+(start?"\"\"":json_quote(block.body))+"}";
   result+=block.kind==Kind::reasoning?",\"type\":\"reasoning\",\"summary\":[]":",\"type\":\"message\",\"role\":\"assistant\"";
-  return result+",\"content\":["+(start?"":part(block.kind,block.body))+"]}";
+  return result+",\"content\":["+(start?"":part(block.kind,block.body,block.scores))+"]}";
 }
 }
 
@@ -39,7 +39,7 @@ std::string Adapter::response(bool starting) const {
       ",\"output\":["+output+"],\"usage\":"+usage+"}";
 }
 
-void Adapter::response_block(const Block& block,std::string_view delta,bool start,bool done) {
+void Adapter::response_block(const Block& block,std::string_view delta,bool start,bool done,std::string_view scores) {
   const auto index=blocks_.size()-1;
   const auto id=identifier(block,id_,index);
   const auto position=",\"output_index\":"+std::to_string(index);
@@ -52,11 +52,11 @@ void Adapter::response_block(const Block& block,std::string_view delta,bool star
   } else {
     const auto location=item_position+",\"content_index\":0";
     const std::string name=block.kind==Kind::reasoning?"response.reasoning_text":"response.output_text";
-    const std::string details=block.kind==Kind::text?",\"logprobs\":[]":"";
+    const std::string details=block.kind==Kind::text?",\"logprobs\":["+(done?block.scores:std::string(scores))+"]":"";
     if (start) emit("response.content_part.added",location+",\"part\":"+part(block.kind,{}));
     if (done) {
       emit(name+".done",location+",\"text\":"+json_quote(block.body)+details);
-      emit("response.content_part.done",location+",\"part\":"+part(block.kind,block.body));
+      emit("response.content_part.done",location+",\"part\":"+part(block.kind,block.body,block.scores));
     } else emit(name+".delta",location+",\"delta\":"+json_quote(delta)+details);
   }
   if (done) emit("response.output_item.done",position+",\"item\":"+item(block,id,false,finish_=="length"));

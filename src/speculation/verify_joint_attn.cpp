@@ -7,10 +7,12 @@ Status Qwen4ZeVerify::joint_attn(ZeBatch& batch,const std::string& p,const ZeBuf
   const uint32_t d=c_.head_dim,heads=c_.heads,kv=c_.kv_heads,nseg=qwen4_attn_segments;
   const uint32_t iw=qwen4_qsa_width,iq=qwen4_qsa_heads*iw,blocks=c_.indexer_top_k/c_.pool,cells=qwen4_qsa_row(blocks);
   const auto u=ZeArg::u32;
+  // With NVFP4 KV, sharing a stage barrier across mixed-position sequences
+  // intermittently corrupts attention on Arc 140T (qwen4_cache_ttft --stress).
+  const bool separate=kernels_.at("attn_prep").kernel.info().name=="attn_prep_nvfp4";
   const auto add=[&](const char* name,std::array<uint32_t,3> grid,std::initializer_list<ZeArg> args,bool wait) {
-    return batch.add(name,kernels_.at(name).kernel,grid,{128,1,1},args,wait);
+    return batch.add(name,kernels_.at(name).kernel,grid,{128,1,1},args,separate || wait);
   };
-  // Separate caches and non-overlapping token slices let each stage share one barrier.
   // A segment opens exactly one attention gate, so the two paths can share their output.
   struct Cache { const ZeBuffer *keys,*values,*pooled; };
   std::array<Cache,max_width> caches{};

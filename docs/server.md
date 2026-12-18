@@ -138,7 +138,10 @@ as their token counts grow. They retain their allocated pages for reuse; unused
 state, prompt workspaces and draft buffers still cost additional memory. Startup
 and cache growth check available memory and return errors if room runs out;
 they never reduce context or change precision. The checkpoint RAM budget is
-divided among slots. `--prompt-cache FILE` uses FILE for slot 0 and FILE.slotN
+divided among slots. Completed RAM checkpoints are reusable across slots,
+including while their owner is busy. This works without `--cache-disk`.
+See [checkpoint metrics](disk-cache.md#verify-reuse) for restore sources,
+latency, bytes and evictions. `--prompt-cache FILE` uses FILE for slot 0 and FILE.slotN
 for each additional slot.
 The target and MTP tensors are shared; DFlash2 currently retains its own drafter
 weights and workspaces per slot.

@@ -316,7 +316,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
     ZERO_ASSIGN(router_rows,qwen4_router_rows(*router,n,hidden));
     ZERO_ASSIGN(shared_rows,qwen4_router_rows(*shared_row,1,hidden));
     auto* cache=w_.experts();
-    const bool direct=live==1 && i!=0 && w==512 && (!cache || vision_) && !w_.captures_experts();
+    const bool direct=live==1 && i!=0 && w==512 && !w_.captures_experts();
     ZERO_ASSIGN(planes,w_.expert_planes(c_,i,direct));
     const auto [gate,up,down]=planes;
     // Both joint gate/up variants and the down kernel use 32-bit surface offsets.
@@ -354,7 +354,7 @@ Status Qwen4ZePrefill::record_layer(ZeBatch& batch, uint32_t i, uint32_t layers,
       ZERO_CHECK(add("moe_q4k_row",{hidden/32,1,used},32,
           {buffer("slot_tiles"),*down,ids,buffer("outputs")},false));
     } else {
-      const auto& counts=cache?layer_counts_[i]:logical;
+      const auto& counts=layer_counts_.empty()?logical:layer_counts_[i];
       // One work-group, a work-item per expert: the lists and where each begins in the tiles; its SLM slot
       // words hold choices 0..15.
       ZERO_CHECK(add("moe_group",{1,1,1},n,{buffer("routes"),counts,buffer("order"),buffer("starts"),u(live),u(used),

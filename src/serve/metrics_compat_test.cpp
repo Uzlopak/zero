@@ -107,6 +107,8 @@ std::string metrics(ServeApi& api) {
 }
 void expert_loads() {
   auto engine=fake_engine();
+  auto checkpoints=std::make_shared<CheckpointMetrics>();
+  engine.checkpoint_metrics=checkpoints;
   auto loads=std::make_shared<ExpertLoadMetrics>();
   engine.expert_loads=loads;
   ServeApi api(std::move(engine),{});
@@ -116,8 +118,16 @@ void expert_loads() {
       metric(initial,"zero_experts_loaded")==0 && metric(initial,"zero_expert_cache_loads_total")==0,
       "expert metrics start empty");
   loads->loaded=12;
+  checkpoints->shared.record(120,2500000);
+  checkpoints->ram_evictions=3;
   loads->cache_loads=21;
   const auto active=metrics(api);
+  test_require(metric(active,R"(zero_checkpoint_restores_total{source="shared_ram"})")==1 &&
+      metric(active,R"(zero_checkpoint_restore_seconds_total{source="shared_ram"})")==0.0025 &&
+      metric(active,R"(zero_checkpoint_restore_bytes_total{source="shared_ram"})")==120 &&
+      metric(active,R"(zero_checkpoint_restores_total{source="local_ram"})")==0 &&
+      metric(active,R"(zero_checkpoint_restores_total{source="disk"})")==0 &&
+      metric(active,R"(zero_checkpoint_evictions_total{tier="ram"})")==3,"checkpoint sources and costs");
   test_require(metric(active,"zero_experts_loaded")==12 && metric(active,"zero_expert_cache_loads_total")==21,
       "live expert metrics without activity tracing");
   loads->loaded=0;

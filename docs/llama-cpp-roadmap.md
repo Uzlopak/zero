@@ -1,6 +1,8 @@
 # Features to adopt from llama.cpp
 
-**Status on 2026-12-18** · Compared with Zero revision `d0a627e` for Qwen4-35B-A3B on Intel Arc 140T.
+**Status on 2026-12-18** · Qwen4-35B-A3B on Intel Arc 140T. The original
+comparison used revision `d0a627e`. The [RAM checkpoint follow-up](ram-ttft.md)
+used `11c407f` as its baseline.
 
 All **11 priorities** have implementations in the working tree. See the
 [Arc 140T benchmarks](feature-benchmarks.md) for measured costs and the
@@ -23,8 +25,8 @@ in effect unless a caller selects a new option.
 | P0 | [Exact chat token counts](server.md#inspecting-a-prompt) | Implemented | Send the chat payload to `/v1/chat/completions/count_tokens` |
 | P0 | [Top-k and min-p](sampling.md) | Implemented | Set CLI defaults or per-request sampling fields |
 | P1 | [Logit bias and logprobs](sampling.md) | Implemented | Send `logit_bias`, `logprobs` and up to 20 `top_logprobs` |
-| P1 | [Tiered prompt caching](disk-cache.md) | Implemented | Set `--cache-disk DIR` and a size limit to persist evicted checkpoints |
-| P1 | [Responses and Messages APIs](protocols.md) | Implemented for text and function tools | Use the generation and counting routes below |
+| P1 | [Tiered prompt caching](disk-cache.md) | Implemented | Slots share RAM checkpoints automatically. Add `--cache-disk DIR` for persistence |
+| P1 | [Responses and Messages APIs](protocols.md) | Implemented for text and function tools | Use the generation and counting routes below. Responses also supports text logprobs |
 | P1 | [Idle sleep and wake](idle.md) | Implemented | Set `--sleep-idle-seconds N` to unload between sessions |
 | P2 | [Named presets](presets.md) | Implemented | Supply `--preset FILE NAME` and override individual settings on the command line |
 | P2 | [General grammar files](cli-schema.md#grammar-files) | Implemented for the documented GBNF subset | `--grammar-file FILE` supports recursion and whole-token matches. Byte grammars can opt into `--grammar-depth N` |
@@ -137,6 +139,7 @@ be aligned with the original token bytes, Zero omits that metadata.
 
 ### Long sessions and client compatibility
 
+Slots can reuse [RAM checkpoints](ram-ttft.md) even when the owner is busy.
 The [disk prompt cache](disk-cache.md) extends the RAM checkpoint store
 across evictions, idle unloads and restarts. Qwen4 needs a checkpoint at a
 matching prefix because its recurrent state cannot rewind arbitrarily.
@@ -179,6 +182,11 @@ above come from earlier, separately recorded tests.
   after process restart and after waking. [The disk-cache guide](disk-cache.md#arc-140t-check)
   records the conditions and timings. A [streaming wake check](idle.md#arc-140t-wake-check)
   measured 1.84 seconds to first text when ready and 5.67 seconds after sleep.
+  In the [RAM-only check with all experts resident](ram-ttft.md#resident-performance-after-the-parity-fix),
+  median time to first token was 1,002 ms cold, 87 ms on the same slot
+  and 77 ms across slots with two concurrent requests. With four requests,
+  the medians were 1,823, 170 and 155 ms respectively. All warm requests
+  reused 320 of 321 tokens and matched the cold output IDs.
 - **Streaming and protocols.** Streaming and non-streaming Chat Completions
   returned the same answer, reasoning, token probabilities, completion count
   and finish reason on a constrained prompt. Messages and Responses each
@@ -194,7 +202,10 @@ above come from earlier, separately recorded tests.
 
 ## Test coverage
 
-The native suite ran 346 tests. Of these, 345 passed and the Level Zero
+The RAM checkpoint follow-up ran 346 native tests. Of these, 345 passed
+and the driver skipped the Level Zero hardware-counter test.
+
+The original native suite ran 346 tests. Of these, 345 passed and the Level Zero
 hardware-counter test skipped because the driver could not create a metrics
 query pool. All 47 Zero browser tests passed.
 All 1,159 UI unit tests passed after tool progress switched to the shared
@@ -204,10 +215,12 @@ All 1,159 UI unit tests passed after tool progress switched to the shared
 
 **Extend concurrency coverage.** The [joint decoding checks](joint-decoding.md)
 cover two resident sequences on a short prose prompt, real and synthetic MTP
-acceptance, shared disk-backed experts and cross-slot prompt reuse. Repeat
-the wider fixture and depth sweeps with more memory, including other
-drafters. Check outputs and acceptance by position and repeat unprofiled
-PP and TG measurements before changing inference defaults.
+acceptance, shared disk-backed experts and cross-slot prompt reuse.
+The [RAM follow-up](ram-ttft.md) adds two- and four-request latency,
+concurrent wake and short code and JSON checks at depths 0 and 32.
+Extend the tests to longer histories and tool requests. Check outputs
+and acceptance by position and repeat unprofiled PP and TG measurements
+before changing inference defaults.
 
 [Qwen4 image input](mmproj.md) is available through the optional mtmd build.
 Additional model families, GPU backends, CPU inference, distributed execution,

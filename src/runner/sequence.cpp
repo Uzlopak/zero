@@ -17,7 +17,15 @@ Result<std::unique_ptr<Qwen4Ze>> Qwen4Ze::new_sequence() const {
   ZERO_ASSIGN(weights,Qwen4ZeWeights::sequence(weights_));child->weights_=std::move(weights);
   if(options.trace)child->residuals_.resize(layers_);
   ZERO_CHECK(child->initialize(kernel_directory_));
-  ZERO_CHECK(child->state_identity());
+  ZERO_ASSIGN(identity,child->state_identity());
+  // A sibling may be attached after a solo run left lazy checkpoints.
+  if (registry_.use_count()==1) {
+    for (const auto& entry:checkpoints_.entries()) {
+      ZERO_CHECK(materialize(*entry));
+      registry_->remember(identity,entry);
+    }
+  }
+  child->registry_=registry_;
   child->keep_checkpoints_in_host_memory();
   return child;
 }

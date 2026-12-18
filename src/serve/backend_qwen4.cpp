@@ -56,8 +56,10 @@ Result<ServeEngine> load_qwen4(const BackendOptions& options, std::shared_ptr<Fi
   gpu.expert_cache_read_threads = parsed.expert_cache_read_threads;
   if (!options.parallel||options.parallel>8) return failure("--parallel must be from 1 to 8");
   gpu.paged_state=options.parallel>1;
+  gpu.checkpoint_metrics=std::make_shared<CheckpointMetrics>();
+  engine.checkpoint_metrics=gpu.checkpoint_metrics;
   if (!parsed.cache_disk.empty()) {
-    ZERO_ASSIGN(cache,DiskCache::create(parsed.cache_disk,uint64_t(parsed.cache_disk_mib)<<20));
+    ZERO_ASSIGN(cache,DiskCache::create(parsed.cache_disk,uint64_t(parsed.cache_disk_mib)<<20,gpu.checkpoint_metrics));
     gpu.disk_cache=std::move(cache);
   }
   gpu.checkpoints = {parsed.checkpoints, (size_t(parsed.cache_ram_mib) << 20)/options.parallel};

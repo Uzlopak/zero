@@ -21,5 +21,6 @@ struct DiskFiles {
   std::string root, staging;
   uint64_t max_bytes=0, bytes=0;
   std::vector<DiskEntry> entries;
+  std::shared_ptr<CheckpointMetrics> metrics;
 };
 }

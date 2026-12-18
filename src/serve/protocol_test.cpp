@@ -44,8 +44,36 @@ Capture post(ServeApi& api, std::string path, std::string body, int expected=200
   return r;
 }
 void responses(ServeApi& api) {
+  const std::string probabilities=R"({"input":"abc","include":["message.output_text.logprobs"],"top_logprobs":2)";
+  const auto scored=post(api,"/v1/responses",probabilities+"}");
+  const auto stream=post(api,"/v1/responses",probabilities+R"(,"stream":true})");
+  const auto scores=value(scored.body,"/output/0/content/0/logprobs");
+  test_require(value(scored.body,"/output/0/content/0/logprobs/0/token")=="\"a\"" &&
+               value(scored.body,"/output/0/content/0/logprobs/0/bytes/0")=="97" &&
+               value(stream.events.back(),"/response/output/0/content/0/logprobs")==scores,
+               "Responses preserves selected token bytes and scores");
+  std::string tokens;
+  for (size_t i=0;i<stream.names.size();++i) {
+    if (stream.names[i]=="response.output_text.delta") {
+      simdjson::dom::parser parser;
+      simdjson::dom::array rows;
+      test_require(!parse(parser,stream.events[i])["logprobs"].get(rows),"delta scores");
+      for (auto row:rows) {std::string_view token;test_require(!row["token"].get(token),"token");tokens+=token;}
+    }
+    if (stream.names[i]=="response.output_text.done") test_require(value(stream.events[i],"/logprobs")==scores,"done scores");
+  }
+  test_require(tokens=="abc","delta scores describe just the delta");
+  const auto selected=post(api,"/v1/responses",R"({"input":"abc","include":["message.output_text.logprobs"]})");
+  const auto top=post(api,"/v1/responses",R"({"input":"abc","top_logprobs":0})");
+  test_require(value(selected.body,"/output/0/content/0/logprobs")==scores &&
+               value(top.body,"/output/0/content/0/logprobs")==scores,"selected scores without alternatives");
+  post(api,"/v1/responses",R"({"input":"x","top_logprobs":1.5})",400);
+  post(api,"/v1/responses",R"({"input":"x","top_logprobs":21})",400);
+  post(api,"/v1/responses",R"({"input":"x","include":["unsupported"]})",400);
+  post(api,"/v1/responses",R"({"input":"x","include":[1]})",400);
   const std::string body=R"({"instructions":"help","input":[{"role":"user","content":[{"type":"input_text","text":"café"}]}])";
   auto r=post(api,"/v1/responses",body+"}");
+  test_require(value(r.body,"/output/0/content/0/logprobs")=="[]","probabilities are opt-in");
   auto object=post(api,"/v1/responses/input_tokens",body+R"(,"text":{"format":{"type":"json_object"}}})");
   test_require(value(object.body,"/input_tokens")!=value(r.body,"/usage/input_tokens"),"structured output prep must inject schema instructions");
   test_require(value(r.body,"/output/0/content/0/text")=="\"café\"" && value(r.body,"/status")=="\"completed\"","text reply");

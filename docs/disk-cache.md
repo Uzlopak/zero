@@ -8,6 +8,11 @@ It still generates the answer afresh. For example, an exact repeat of a
 321-token prompt [reused 320 tokens](feature-benchmarks.md) and processed
 the last one to start generating.
 
+With `--parallel 2` through `--parallel 8`, a slot can restore a completed
+RAM checkpoint from a busy sibling. This works with disk caching disabled.
+The [two- and four-request benchmark](ram-ttft.md) measures the time to
+the first token on each path.
+
 Use `--cache-ram 0` to disable these in-memory checkpoints. The active
 sequence still needs its own state. The cache for expert weights has a
 separate budget.
@@ -55,8 +60,16 @@ An edit after a tool call can reuse an earlier checkpoint only if all tokens
 through that checkpoint still match. The recurrent state cannot rewind to
 an arbitrary common prefix.
 
-Zero first checks the usable live state and immutable RAM checkpoints across
-slots. On startup it indexes the token headers of saved entries. It reads
+Zero first checks the slot's usable live state, then its RAM checkpoints,
+then longer matching RAM checkpoints from sibling slots. A shared index
+holds weak references, so it cannot keep evicted entries alive. Only the
+owning sequence may copy live GPU rows to host memory. Other slots can
+read the checkpoint once all its rows are present. A restored entry also
+counts against the receiving slot's budget and shares the same backing
+bytes. A single slot can still defer copying rows until overwrite.
+
+When disk caching is enabled, Zero indexes the token headers of saved
+entries on startup. It reads
 the state buffers only for a matching candidate. An estimate compares the
 additional tokens saved with the bytes to read. The initial assumptions
 are 1 GiB/s storage and 256 prompt tokens/s, so each additional token
@@ -80,6 +93,25 @@ is a miss and a shorter valid prefix can still be used. The checksum detects
 accidental corruption and provides no authentication.
 
 ## Verify reuse
+
+The server exposes cumulative checkpoint counters at `GET /metrics`.
+Automatic restores use four source labels. `local_ram` means the requesting
+slot already retained the checkpoint. `shared_ram` means a sibling retained
+it. `pending` comes from a snapshot queued for writing. `disk` comes from
+a published checkpoint file. Live prefix extensions and explicit slot or
+prompt files are tracked separately by `zero_prefix_starts_total`.
+
+| Metric | What it counts |
+| --- | --- |
+| `zero_checkpoint_restores_total{source}` | Successful automatic restores |
+| `zero_checkpoint_restore_seconds_total{source}` | Time spent finding and applying successful restores, including any disk read |
+| `zero_checkpoint_restore_bytes_total{source}` | Bytes copied to the GPU, excluding rows already in place |
+| `zero_checkpoint_evictions_total{tier}` | RAM or disk entries evicted for capacity or memory pressure |
+| `zero_checkpoint_disk_bytes_total{operation}` | File sizes for successful reads and publications, labeled `read` or `write` |
+
+Divide the increase in restore seconds by the increase in restore count
+for the same source to get mean restore latency. Request TTFT also includes
+scheduling and processing the uncached tail. Counters reset on engine reload.
 
 Run `ctest --test-dir build -R 'disk_cache|qwen4_checkpoints' --output-on-failure`
 for the host checks. For an end-to-end comparison, use one server slot,

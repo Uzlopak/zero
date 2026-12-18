@@ -54,8 +54,10 @@ int main() {
   test_require(Qwen4ZePrefill::vision_width(0,1023,512)==1023,"merge up to the scratch limit");
   test_require(Qwen4ZePrefill::vision_width(2048,7,512)==3,"stop before sparse attention starts");
   test_require(Qwen4ZePrefill::vision_width(2050,2,512)==1,"keep attention gates separate");
-  test_require(Qwen4ZePrefill::single_batch(1,false) && Qwen4ZePrefill::single_batch(8,true) &&
-               !Qwen4ZePrefill::single_batch(8,false),"only decode and streaming record the whole trunk together");
+  test_require(Qwen4ZePrefill::single_batch(1,false,false) && Qwen4ZePrefill::single_batch(8,true,false) &&
+               !Qwen4ZePrefill::single_batch(8,false,false),"preserve the single-slot and streaming schedules");
+  test_require(Qwen4ZePrefill::single_batch(320,false,true) && Qwen4ZePrefill::single_batch(8,false,true),
+               "resident multi-slot prefill must avoid a command queue per layer and width");
   const auto row=Qwen4ZePrefill::gdn_dispatch(1);
   const auto tile=Qwen4ZePrefill::gdn_dispatch(8);
   test_require(std::string_view(row.kernel)=="gdn_decode" && row.groups_per_head==4,

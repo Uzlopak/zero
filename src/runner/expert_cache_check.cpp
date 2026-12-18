@@ -1,6 +1,7 @@
 // Opt-in real-model oracle. Compare complete logit bit patterns, including the
 // exact verify prefix, packed prefill overflow, evictions and a warm reset.
 #include "runner/ze.hpp"
+#include <algorithm>
 #include <bit>
 #include <iostream>
 
@@ -46,11 +47,59 @@ struct Observed {
   std::cout<<slots<<" slots checked"<<std::endl;
   return Observed{std::move(bits),gpu->expert_activity()->snapshot()};
 }
+// Use normal serving arithmetic. Expert activity capture selects a diagnostic
+// path, so the activity comparison above cannot detect a placement mismatch.
+[[nodiscard]] Result<std::vector<uint32_t>> nvfp4_rows(const GgufFile& file,const Qwen4Engram& engram,
+                                                       const char* dir,uint32_t slots,const char* path) {
+  Qwen4ZeOptions options;
+  options.nvfp4_kv=true;
+  options.positions=512;
+  options.paged_state=true;
+  options.max_expert_cache=slots;
+  options.model_path=path;
+  ZERO_ASSIGN(gpu,Qwen4Ze::create(file,engram,dir,options));
+  // Fourth TTFT repetition, second prompt. The fourth greedy token used to
+  // differ even when the first three selections matched.
+  std::vector<uint32_t> input{67},bits;
+  for (uint32_t j=0;j<320;++j) input.push_back(100+(j*7)%2000);
+  for (const size_t length:{320u,7u}) {
+    gpu->reset();
+    ZERO_CHECK(gpu->set_sampling(0,0.9,42));
+    ZERO_CHECK(gpu->prefill(std::span(input).first(length),1));
+    for (unsigned row=0;row<10;++row) {
+      ZERO_ASSIGN(logits,gpu->logits());
+      if (logits.empty()) return failure("missing NVFP4 logits");
+      for (float value:logits) bits.push_back(std::bit_cast<uint32_t>(value));
+      ZERO_ASSIGN(token,gpu->selected());
+      bits.push_back(uint32_t(token));
+      if (row<9) ZERO_CHECK(gpu->forward(row?uint32_t(token):input[length]));
+    }
+  }
+  return bits;
+}
 [[nodiscard]] Status run(int argc,char** argv) {
-  if (argc!=4) return failure("usage: expert_cache_check MODEL ENGRAM KERNEL_DIR");
+  if (argc!=4 && !(argc==5 && std::string_view(argv[4])=="--nvfp4"))
+    return failure("usage: expert_cache_check MODEL ENGRAM KERNEL_DIR [--nvfp4]");
   ZERO_ASSIGN(file,GgufFile::open(argv[1]));
   ZERO_ASSIGN(config,Qwen4Config::create(file));
   ZERO_ASSIGN(engram,Qwen4Engram::open(argv[2],config));
+  if (argc==5) {
+    ZERO_ASSIGN(expected,nvfp4_rows(file,engram,argv[3],0,argv[1]));
+    const size_t stride=size_t(config.vocab)+1;
+    if (expected.size()!=20*stride) return failure("wrong resident NVFP4 logit count");
+    for (uint32_t slots:{64u,config.experts_used}) {
+      ZERO_ASSIGN(actual,nvfp4_rows(file,engram,argv[3],slots,argv[1]));
+      if (actual.size()!=expected.size()) return failure("wrong streamed NVFP4 logit count");
+      const auto diff=std::ranges::mismatch(expected,actual);
+      if (diff.in1!=expected.end()) {
+        const auto at=size_t(diff.in1-expected.begin());
+        return failure("NVFP4 mismatch with "+std::to_string(slots)+" slots at row "+
+                       std::to_string(at/stride)+", column "+std::to_string(at%stride));
+      }
+      std::cout<<slots<<" slots: 20 complete NVFP4 logit vectors and selections bit-identical\n";
+    }
+    return {};
+  }
   ZERO_ASSIGN(expected,collect(file,engram,argv[3],0,argv[1]));
   for (uint32_t slots:{config.experts_used,config.experts/2}) {
     ZERO_ASSIGN(actual,collect(file,engram,argv[3],slots,argv[1]));

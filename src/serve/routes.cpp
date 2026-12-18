@@ -9,6 +9,25 @@
 
 namespace zero::serve {
 namespace {
+void checkpoint_metrics(std::string& out,const CheckpointMetrics& stats) {
+  const auto family=[&](std::string_view name,std::string_view help,auto value) {
+    out+=std::format("# HELP zero_checkpoint_{} {}\n# TYPE zero_checkpoint_{} counter\n",name,help,name);
+    for (const auto& [source,totals]:{std::pair{"local_ram",&stats.local},{"shared_ram",&stats.shared},
+                                      {"pending",&stats.pending},{"disk",&stats.disk}})
+      out+=std::format("zero_checkpoint_{}{{source=\"{}\"}} {}\n",name,source,value(*totals));
+  };
+  family("restores_total","Successful automatic checkpoint restores.",[](const auto& v){return v.count.load();});
+  family("restore_seconds_total","Lookup and restore time on hits.",[](const auto& v){return double(v.nanoseconds.load())/1e9;});
+  family("restore_bytes_total","Checkpoint bytes copied to the GPU.",[](const auto& v){return v.bytes.load();});
+  out+=std::format("# HELP zero_checkpoint_evictions_total Checkpoints evicted to meet capacity or memory limits.\n"
+                   "# TYPE zero_checkpoint_evictions_total counter\nzero_checkpoint_evictions_total{{tier=\"ram\"}} {}\n"
+                   "zero_checkpoint_evictions_total{{tier=\"disk\"}} {}\n"
+                   "# HELP zero_checkpoint_disk_bytes_total Bytes in successfully loaded or published files.\n"
+                   "# TYPE zero_checkpoint_disk_bytes_total counter\nzero_checkpoint_disk_bytes_total{{operation=\"read\"}} {}\n"
+                   "zero_checkpoint_disk_bytes_total{{operation=\"write\"}} {}\n",
+                   stats.ram_evictions.load(),stats.disk_evictions.load(),stats.disk_read_bytes.load(),stats.disk_written_bytes.load());
+}
+
 bool loopback_host(std::string_view host) {
   const size_t end = host.starts_with("[::1]") ? 5 : host.find(':');
   const auto name = host.substr(0, end);
@@ -78,6 +97,7 @@ bool ServeApi::handle_control(const HttpCall& call, Responder& out) {
   }
   if (metrics) {
     auto body=metrics_.render(engine_.model_id,engine_.context,read_device_stats(),engine_.expert_loads.get());
+    if (engine_.checkpoint_metrics) checkpoint_metrics(body,*engine_.checkpoint_metrics);
     body+="# HELP zero_sleeping No model is currently available for immediate inference.\n# TYPE zero_sleeping gauge\nzero_sleeping ";
     body+=idle_slots_ ? "1\n" : "0\n";
     const auto joint=slots_.joint_stats();

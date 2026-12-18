@@ -23,7 +23,9 @@ Result<std::unique_ptr<Qwen4ZeVerify>> Qwen4ZeVerify::create(ZeContext& context,
   if (width<2 || width>max_width) return failure("Qwen4: unsupported verify width");
   auto v=std::unique_ptr<Qwen4ZeVerify>(new Qwen4ZeVerify(context,weights,config,width));
   if(!segments.empty() || prefix_only) {
-    ZERO_ASSIGN(arena,ZeArena::create(context,prefix_only?size_t(8)<<20:size_t(64)<<20));
+    // Packed joint graphs borrow the prompt activations. Grow their remaining
+    // scratch in smaller blocks, since up to 16 graphs can be cached.
+    ZERO_ASSIGN(arena,ZeArena::create(context,(prefix_only || packed)?size_t(8)<<20:size_t(64)<<20));
     v->private_arena_.emplace(std::move(arena));
     if(!segments.empty()) ZERO_CHECK(v->initialize_segments(segments));
   }

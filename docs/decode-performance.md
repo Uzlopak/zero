@@ -95,14 +95,15 @@ startup and prefill. The latest plain-decode run did not remeasure DFlash2.
 ## What feature work needs to preserve
 
 - [`packed_trunk()`](../src/runner/ze.hpp) selects the packed path for a
-  full, resident, batched NVFP4 model with prompt graphs available. Expert
-  caching or activity capture selects a different path. Check which path a
-  new feature actually exercises before comparing performance.
+  full, batched NVFP4 model with prompt graphs available, whether experts
+  are resident or streamed. Expert activity capture uses the diagnostic
+  path. Check which path a new feature exercises before comparing performance.
 - [Prompt execution](../src/runner/prompt.cpp) uses the one-row graph for
   decode and exact remainders. [Layer recording](../src/runner/prefill_record.cpp)
-  keeps the first expert layer on the higher-precision input path. Multi-row
-  prefill retains layer boundaries for profiling. Streamed experts retain
-  conditional execution.
+  keeps the first expert layer on the higher-precision input path. Later
+  single-row expert projections can use physical cache slots directly.
+  Graphs that submit multiple layers together retain per-layer expert
+  counts for profiling. Streamed experts retain conditional execution.
 - [Checkpoint identity](../src/runner/state.cpp) uses layout 7 for packed
   NVFP4 and 5 for the original mixed path. The earlier sequential experiment
   used 6. Keep incompatible recurrent states separate.

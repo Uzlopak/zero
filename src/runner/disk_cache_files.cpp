@@ -118,6 +118,7 @@ Status DiskFiles::trim(uint64_t incoming) {
     if (unlink(entries.front().path.c_str()) && errno!=ENOENT)
       return failure("cannot evict disk cache entry",ErrorCode::io,errno);
     bytes-=entries.front().bytes;
+    if (metrics) ++metrics->disk_evictions;
     entries.erase(entries.begin());
   }
   return {};
@@ -142,6 +143,7 @@ Status DiskFiles::publish(uint64_t identity, const Checkpoint& entry) {
   }
   staging=std::move(unique);
   bytes+=size;
+  if (metrics) metrics->disk_written_bytes+=size;
   entries.push_back({identity,size,entry.tokens,std::move(path),st.st_mtim});
   return {};
 }
@@ -156,6 +158,7 @@ Result<DiskCache::Entry> DiskFiles::load(size_t index, const HostAlloc& memory) 
     ZERO_CHECK(read_checkpoints(file.path(),entry.identity,restored));
     if (restored.entries().size()==1 && restored.entries().front()->tokens==entry.tokens) {
       if (futimens(file.fd,nullptr)) return failure("cannot touch cached state",ErrorCode::io,errno);
+      if (metrics) metrics->disk_read_bytes+=entry.bytes;
       std::rotate(entries.begin()+std::ptrdiff_t(index),entries.begin()+std::ptrdiff_t(index+1),entries.end());
       return restored.entries().front();
     }

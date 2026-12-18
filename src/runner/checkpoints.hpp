@@ -2,6 +2,7 @@
 // A sequence's checkpoints in host memory, apart from the GPU. A recurrent state cannot step back, so each keeps the
 // whole of it; the KV rows of a sequence are only appended, so checkpoints of one share them, in segments.
 #include "core/status.hpp"
+#include "core/checkpoint_metrics.hpp"
 
 #include <functional>
 #include <memory>
@@ -45,6 +46,17 @@ struct Checkpoint {
   uint32_t draft_position=0;                             // of the MTP block
   bool end=false;  // the sequence as a prompt or a save left it: a longer one of the same sequence replaces it
   size_t bytes() const;  // whole and every segment, shared or not
+  bool materialized() const;
+};
+
+// Sibling runs are serialized. The slot stores alone own the retained snapshots.
+class CheckpointRegistry {
+ public:
+  using Entry=std::shared_ptr<const Checkpoint>;
+  void remember(uint64_t identity,const Entry& entry);
+  [[nodiscard]] Entry find(uint64_t identity,std::span<const uint32_t> input,size_t beyond) const;
+ private:
+  std::vector<std::pair<uint64_t,std::weak_ptr<const Checkpoint>>> entries_;
 };
 
 struct CheckpointLimits {
@@ -54,7 +66,8 @@ struct CheckpointLimits {
 
 class CheckpointStore {
  public:
-  explicit CheckpointStore(CheckpointLimits limits={}, HostAlloc memory={}) : limits_(limits), memory_(std::move(memory)) {}
+  explicit CheckpointStore(CheckpointLimits limits={}, HostAlloc memory={},std::shared_ptr<CheckpointMetrics> metrics={})
+      : limits_(limits), memory_(std::move(memory)),metrics_(std::move(metrics)) {}
   const HostAlloc& memory() const { return memory_; }
   // Keeps it in place of one with the same tokens (and, for an `end` one, of the shorter `end` ones it extends);
   // the least recently used go until the limits hold. One that alone exceeds them is not kept.
@@ -73,6 +86,7 @@ class CheckpointStore {
  private:
   CheckpointLimits limits_;
   HostAlloc memory_;
+  std::shared_ptr<CheckpointMetrics> metrics_;
   std::vector<std::shared_ptr<const Checkpoint>> entries_;
 };
 

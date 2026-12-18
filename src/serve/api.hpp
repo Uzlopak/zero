@@ -1,4 +1,5 @@
 #pragma once
+#include "core/checkpoint_metrics.hpp"
 #include "text/jinja.hpp"
 #include "serve/generate.hpp"
 #include "serve/constraints.hpp"
@@ -44,6 +45,7 @@ struct ServeEngine {
   MessageStarts message_starts;  // where a chat prompt's messages begin, see generate.hpp
   std::shared_ptr<const ExpertActivity> experts;
   std::shared_ptr<const ExpertLoadMetrics> expert_loads;
+  std::shared_ptr<const CheckpointMetrics> checkpoint_metrics;
 };
 struct HttpCall {
   std::string method, path, authorization, content_type, host, body;

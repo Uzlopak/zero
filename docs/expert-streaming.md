@@ -37,7 +37,13 @@ this model.
   --expert-cache-memory-reserve-mib 4096 --expert-cache-read-threads 4
 ./build/zero bench -m MODEL.gguf --ple ENGRAM --expert-cache-max-slots 128 -p 128 -n 64 -r 3 --seed 42 -o json
 ./build/expert_cache_check MODEL.gguf ENGRAM build/ze
+./build/expert_cache_check MODEL.gguf ENGRAM build/ze --nvfp4
 ```
+
+The NVFP4 check compares each FP32 logit and selected token against
+resident execution at 64 slots and at the model's minimum slot count.
+It covers the 321-token [RAM benchmark](ram-ttft.md) regression and a
+short prompt without enabling diagnostic expert activity capture.
 
 ## Optional packed experts
 

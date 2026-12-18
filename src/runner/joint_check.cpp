@@ -56,7 +56,7 @@ Status check(int argc,char** argv) {
   a->enable_profile(true);const Qwen4Ze::BatchStep profiled[]{ {a.get(),0,0},{b.get(),0,0} };
   if(Qwen4Ze::speculate_batch(profiled))return failure("mixed profiling flags must fail before execution");
   a->enable_profile(false);
-  const bool packed=options.nvfp4_kv && !options.max_expert_cache;
+  const bool packed=options.nvfp4_kv;
   if (packed) {
     b->set_batched(false);
     ZERO_ASSIGN(separate,Qwen4Ze::speculate_batch(profiled));
