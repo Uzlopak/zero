@@ -49,8 +49,12 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
   for (const auto& [k,n]:{std::pair{256u,19u},{768u,33u},{2048u,64u}}) {
     const size_t raw_row=test_value(qwen4_row_bytes(type,k));
     const auto raw=qwen4_test_blocks(rng,n*(k/256),raw_row/(k/256),{scale},0.001f);
-    auto weights=test_value(ZeBuffer::create(context,n*(k/256)*block));
-    test_ok(qwen4_ze_pack(type,raw,{weights.data<uint8_t>(),weights.size()}));
+    // Exercise a dword-aligned weight view whose byte offset crosses a page.
+    const size_t prefix=q5k && n==33?4100:0;
+    const size_t bytes=n*(k/256)*block;
+    auto storage=test_value(ZeBuffer::create(context,prefix+bytes));
+    test_ok(qwen4_ze_pack(type,raw,{storage.data<uint8_t>()+prefix,bytes}));
+    const ZeArg weights(storage,prefix);
     const auto u=[](uint32_t v) { return ZeArg::u32(v); };
     for (const uint32_t m:widths) {
       same(context,name+" k="+std::to_string(k),k,n,m,rng,
@@ -62,15 +66,16 @@ void dense(ZeContext& context, const std::string& directory, GgufType type, std:
       if (!q5k) continue;
       // The split: rows below it in y, the rest in z, each m rows; together the unsplit result.
       const uint32_t split=n/2+3;
-      // Start one float into the allocation, with no trailing padding for a speculative next row.
-      auto x=qwen4_test_upload(context,qwen4_test_noise(rng,1+size_t(m)*k,1.f));
-      const ZeArg input(x,sizeof(float));
+      // Exercise unaligned and page-crossing activation views ending at the last live token.
+      const size_t offset=m%2?1:1027;
+      auto x=qwen4_test_upload(context,qwen4_test_noise(rng,offset+size_t(m)*k,1.f));
+      const ZeArg input(x,offset*sizeof(float));
       auto whole=test_value(ZeBuffer::create(context,size_t(m)*n*4));
       auto y=qwen4_test_upload(context,std::vector<float>(size_t(m)*split+1,-777.f));
       auto z=qwen4_test_upload(context,std::vector<float>(size_t(m)*(n-split)+1,-777.f));
       auto batch=test_value(ZeBatch::create(context,m+1));
       for (uint32_t t=0;t<m;++t)
-        test_ok(qwen4_ze_dense(batch,one.kernel,ZeArg(x,(1+size_t(t)*k)*4),weights,ZeArg(whole,size_t(t)*n*4),k,n));
+        test_ok(qwen4_ze_dense(batch,one.kernel,ZeArg(x,(offset+size_t(t)*k)*4),weights,ZeArg(whole,size_t(t)*n*4),k,n));
       test_ok(batch.add(name+"_m8",all.kernel,{(n+15)/16,1,1},{128,1,1},{input,weights,y,z,u(k),u(n),u(split),u(m)}));
       test_ok(batch.prepare());
       test_ok(batch.run());
