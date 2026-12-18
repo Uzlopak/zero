@@ -14,7 +14,7 @@
 namespace zero {
 Status Qwen4Ze::initialize_draft(const std::string& directory) {
   auto& ze=*context_;
-  ZERO_ASSIGN(join,Qwen4ZeKernel::load(ze,directory,"mtp_join"));
+  ZERO_ASSIGN(join,Qwen4ZeKernel::load(ze,directory,"mtp_join_m"));
   mtp_join_.emplace(std::move(join));
   ZERO_ASSIGN(dense,Qwen4ZeKernel::load(ze,directory,"dense_q5k_m"));
   dense_q5k_.emplace(std::move(dense));
@@ -55,8 +55,7 @@ Status Qwen4Ze::initialize_draft(const std::string& directory) {
   ZERO_CHECK(decide(*draft_,0,draft_state_,nullptr));
   ZERO_CHECK(draft_->prepare());
   if(options_.draft_prefill) {
-    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_,
-        options_.draft_prefill_join));
+    ZERO_ASSIGN(cache,Qwen4ZeMtpCache::create(ze,directory,*weights_,c_,*attn_,positions_,mtp_join_->kernel));
     draft_cache_=std::move(cache);
   }
   ZERO_ASSIGN(block,ZeBatch::create(ze,80));
@@ -125,14 +124,14 @@ Status Qwen4Ze::record_draft(ZeBatch& batch, bool head, bool chained, const Draf
     return w.packed(name,GgufType::Q5_K,rows,width);
   };
   const auto u=[](uint32_t v) { return ZeArg::u32(v); };
-  // mtp_join produces identical embedding halves. Decode each EH weight block once
+  // mtp_join_m produces identical embedding halves. Decode each EH weight block once
   // and continue the shared embedding's lane sums with each stream's own residual.
   ZERO_ASSIGN(table,q5k("token_embd.weight",c_.vocab,hidden));
   ZERO_ASSIGN(enorm,w.plain(p+"nextn.enorm.weight",GgufType::F32,1,hidden));
   ZERO_ASSIGN(hnorm,w.plain(p+"nextn.hnorm.weight",GgufType::F32,1,wide));
   ZERO_ASSIGN(eh,q5k(p+"nextn.eh_proj.weight",hidden,2*size_t(hidden)));
   ZERO_CHECK(head_->embed(batch,*io.ids,*table,*s.draft_embedding,hidden,1,c_.vocab));
-  ZERO_CHECK(batch.add("mtp_join",mtp_join_->kernel,{c_.hc_count*4,1,1},{128,1,1},
+  ZERO_CHECK(batch.add("mtp_join_m",mtp_join_->kernel,{c_.hc_count,1,1},{128,1,1},
       {*s.draft_embedding,chained?*s.draft_residual:*s.residual,*enorm,*hnorm,*s.joined,u(hidden),ZeArg::f32(c_.epsilon)}));
   for (uint32_t t=0;t<c_.hc_count;t+=4) {
     const uint32_t streams=std::min(4u,c_.hc_count-t);

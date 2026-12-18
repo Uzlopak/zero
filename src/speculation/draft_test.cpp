@@ -1,4 +1,4 @@
-// The Level Zero MTP block's kernels against the CPU reference operations: mtp_join, the block's input
+// The Level Zero MTP block's kernels against the CPU reference operations: mtp_join_m, the block's input
 // (the normed token embedding beside each normed residual stream).
 #include "reference/ops.hpp"
 #include "runner/kernel.hpp"
@@ -29,7 +29,7 @@ template<class T> ZeBuffer upload(ZeContext& context, const std::vector<T>& valu
 int main(int argc, char** argv) {
   test_require(argc==2,"usage: qwen4_ze_draft_test KERNEL_DIR");
   auto context=test_value(ZeContext::create());
-  const auto join=test_value(Qwen4ZeKernel::load(*context,argv[1],"mtp_join"));
+  const auto join=test_value(Qwen4ZeKernel::load(*context,argv[1],"mtp_join_m"));
   std::mt19937 rng(23);
   const auto noise=[&](size_t n, float scale) {
     std::vector<float> v(n);
@@ -46,8 +46,7 @@ int main(int argc, char** argv) {
   const auto e_b=upload(*context,e), h_b=upload(*context,h), enorm_b=upload(*context,enorm),
       hnorm_b=upload(*context,hnorm), joined=upload(*context,std::vector<float>(2*size_t(streams)*width));
   auto batch=test_value(ZeBatch::create(*context,1));
-  // Four groups per stream.
-  test_ok(batch.add("mtp_join",join.kernel,{streams*4,1,1},{128,1,1},
+  test_ok(batch.add("mtp_join_m",join.kernel,{streams,1,1},{128,1,1},
       {e_b,h_b,enorm_b,hnorm_b,joined,ZeArg::u32(width),ZeArg::f32(epsilon)}));
   test_ok(batch.prepare());
   test_ok(batch.run());

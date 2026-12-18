@@ -63,8 +63,6 @@ class Qwen4ZeVerify {
   const ZeBuffer* logits() const { return sample_gate_?buffers_.at("vocab_logits"):nullptr; }
 
  private:
-  // The eight-row expert kernels gather one top-8 route per SIMD8 lane even for short batches.
-  bool wide_experts() const { return width>4 || c_.experts_used==8; }
   Qwen4ZeVerify(ZeContext& context, Qwen4ZeWeights& weights, const Qwen4Config& config, uint32_t tokens)
       : width(tokens), context_(context), w_(weights), c_(config) {}
   [[nodiscard]] Status record_layer(ZeBatch&, uint32_t layer);

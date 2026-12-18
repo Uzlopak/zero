@@ -175,17 +175,14 @@ FP32 and NVFP4 retain the scalar dot-product order. Set
 `Qwen4ZeOptions::draft_prefill=false` to run the full block for each update
 as a correctness check.
 
-Eight-token tiles use a batched join by default, retaining their row-major
-inputs and original Q5_K GEMM.
-It reduces the cache dispatches per 1024-token chunk from 2943 to 2048
-without another activation buffer. Six unprofiled pp8192 samples per variant
-measured only +0.22%, close to the variation. Set
-`Qwen4ZeOptions::draft_prefill_join=false` to select the previous per-token join
-for comparisons.
+MTP predictions and cache updates share one join kernel. Each workgroup
+normalizes the embedding and one residual stream, preserving the row-major
+input layout of the Q5_K projection. The scalar join remains a bitwise
+reference in the kernel tests.
 
-The opt-in model check compares every trunk and draft logit bit for both
-eight-token joins against scalar MTP preparation, across chunk boundaries,
-sparse attention, speculative decoding and follow-up prompts, with both FP32 and NVFP4 KV.
+The opt-in model check compares every trunk and draft logit bit against
+full-block MTP preparation across chunk boundaries, sparse attention,
+speculative decoding and follow-up prompts with both FP32 and NVFP4 KV.
 
 ```sh
 ./build/qwen4_ze_mtp_prefill_check MODEL.gguf ENGRAM build/ze

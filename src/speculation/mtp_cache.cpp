@@ -3,16 +3,15 @@
 namespace zero {
 Result<std::unique_ptr<Qwen4ZeMtpCache>> Qwen4ZeMtpCache::create(ZeContext& context,
     const std::string& directory,Qwen4ZeWeights& weights,const Qwen4Config& config,
-    const Qwen4ZeAttn& attention,uint32_t positions,bool batched_join) {
+    const Qwen4ZeAttn& attention,uint32_t positions,const ZeKernel& join) {
   constexpr uint32_t tile=Qwen4ZeAttn::cache_tile;
   if(config.hc_count!=4 || !config.hidden || config.hidden%256 || !config.hc_rank || config.hc_rank%256 ||
       config.hidden>UINT32_MAX/config.hc_count || config.head_dim!=256 || !config.kv_heads ||
       !positions || !config.pool ||
       uint64_t(tile)*2*config.hidden*config.hc_count*4>UINT32_MAX)
     return failure("Qwen4: unsupported MTP prefill geometry");
-  auto p=std::unique_ptr<Qwen4ZeMtpCache>(new Qwen4ZeMtpCache(weights,config,attention,positions,batched_join));
-  const char* join=batched_join?"mtp_join_m":"mtp_join";
-  for(const char* name:{"embed_q5k",join,"dense_q5k_m8","hc_norm","hc_low","hc_mix"}) {
+  auto p=std::unique_ptr<Qwen4ZeMtpCache>(new Qwen4ZeMtpCache(weights,config,attention,positions,join));
+  for(const char* name:{"embed_q5k","dense_q5k_m8","hc_norm","hc_low","hc_mix"}) {
     ZERO_ASSIGN(kernel,Qwen4ZeKernel::load(context,directory,name));
     p->kernels_.emplace(name,std::move(kernel));
   }
@@ -55,12 +54,8 @@ Status Qwen4ZeMtpCache::record(ZeBatch& batch,const ZeBuffer& ids,const ZeBuffer
   ZERO_CHECK(add("embed_q5k",{h/128,m,1},{ids,ZeArg(*table).reads(table->size()/c_.vocab*m),
       b("embedding"),u(h),u(1),u(c_.vocab)}));
   // Attribute the norm vectors per token, as in the scalar join's profile accounting.
-  if(batched_join_)
-    ZERO_CHECK(add("mtp_join_m",{streams,m,1},{b("embedding"),residuals,
-        ZeArg(*enorm).traffic(enorm->size()*m),ZeArg(*hnorm).traffic(hnorm->size()*m),b("joined"),u(h),f(c_.epsilon)}));
-  else for(uint32_t t=0;t<m;++t)
-    ZERO_CHECK(add("mtp_join",{streams*4,1,1},{ZeArg(b("embedding"),size_t(t)*h*4),
-        ZeArg(residuals,size_t(t)*wide*4),*enorm,*hnorm,ZeArg(b("joined"),size_t(t)*2*wide*4),u(h),f(c_.epsilon)}));
+  ZERO_CHECK(batch.add("mtp_join_m",join_,{streams,m,1},{128,1,1},{b("embedding"),residuals,
+      ZeArg(*enorm).traffic(enorm->size()*m),ZeArg(*hnorm).traffic(hnorm->size()*m),b("joined"),u(h),f(c_.epsilon)}));
   // All streams use the same EH weights, so a tile can span multiple tokens.
   for(uint32_t row=0;row<m*streams;row+=tile)
     ZERO_CHECK(dense(ZeArg(b("joined"),size_t(row)*2*h*4),*eh,ZeArg(b("residual"),size_t(row)*h*4),

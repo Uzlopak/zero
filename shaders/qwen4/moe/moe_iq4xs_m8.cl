@@ -1,4 +1,3 @@
-// moe_iq4xs_m8: moe_iq4xs_m for up to 8 tokens (the same expressions in the same order, so each token's result is bit-identical); the verify trunk uses it above 4 tokens.
 // moe_iq4xs over m <= 8 tokens in one dispatch (the verify trunk): act[t][slot][r] = silu(gate_e[r] . x[t]) *
 // (up_e[r] . x[t]) with e = routes[t][slot]. Grid (n / 32, m * used), 32 work-items; group y is token
 // y / used's slot y % used. An expert several tokens route to is computed by the group of the first of them,

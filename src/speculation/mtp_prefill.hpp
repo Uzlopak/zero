@@ -13,18 +13,18 @@ namespace zero {
 class Qwen4ZeMtpCache {
  public:
   [[nodiscard]] static Result<std::unique_ptr<Qwen4ZeMtpCache>> create(ZeContext&,const std::string& directory,
-      Qwen4ZeWeights&,const Qwen4Config&,const Qwen4ZeAttn&,uint32_t positions,bool batched_join=true);
+      Qwen4ZeWeights&,const Qwen4Config&,const Qwen4ZeAttn&,uint32_t positions,const ZeKernel& join);
   [[nodiscard]] Status record(ZeBatch&,const ZeBuffer& ids,const ZeBuffer& step,
                              const ZeBuffer& residuals,uint32_t tokens);
  private:
   Qwen4ZeMtpCache(Qwen4ZeWeights& weights,const Qwen4Config& config,const Qwen4ZeAttn& attention,
-      uint32_t positions,bool batched_join):w_(weights),c_(config),attn_(attention),
-      positions_(positions),batched_join_(batched_join){}
+      uint32_t positions,const ZeKernel& join):w_(weights),c_(config),attn_(attention),
+      positions_(positions),join_(join){}
   Qwen4ZeWeights& w_;
   const Qwen4Config& c_;
   const Qwen4ZeAttn& attn_;
   uint32_t positions_;
-  bool batched_join_;
+  const ZeKernel& join_;
   std::map<std::string,Qwen4ZeKernel> kernels_;
   std::map<std::string,ZeBuffer> buffers_;
 };
